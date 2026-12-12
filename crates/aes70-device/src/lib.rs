@@ -4,10 +4,12 @@ extern crate alloc;
 #[cfg(any(test, feature = "std"))]
 extern crate std;
 
+mod base;
 mod block;
 mod context;
 mod device;
 mod handle;
+mod locks;
 /// One trait per class of the model, for a device author to implement, and
 /// one dispatch function per class.
 #[rustfmt::skip]
@@ -25,6 +27,7 @@ pub mod tcp;
 pub mod testing;
 mod tree;
 
+pub use base::{AgentBase, WorkerBase};
 pub use block::Block;
 pub use context::{Context, RaisedEvent, SessionId};
 pub use device::Device;
@@ -34,10 +37,13 @@ pub use object::{ClassDispatch, Object};
 pub use setup::{DeviceInfo, Limits};
 pub use tree::Tree;
 
-/// What [`impl_object!`] expands to names; not part of the API.
+/// What [`impl_object!`], [`impl_worker!`] and [`impl_agent!`] expand to
+/// name; not part of the API.
 #[doc(hidden)]
 pub mod __private {
-    pub use aes70_model::{ClassInfo, MethodId, OcaStatus};
+    pub use crate::base::{owner, path, set_latency, set_property};
+    pub use aes70_model::{oca_agent, oca_worker, ClassInfo, MethodId, OcaStatus};
+    pub use alloc::string::String;
     pub use alloc::vec::Vec;
 }
 
@@ -78,8 +84,23 @@ pub const PROVISIONAL: &[&str] = &[
     "closing a session, by disconnect or otherwise, removes its subscriptions",
     "a session has no heartbeat, and never times out, until its controller sends a keep-alive; the controller's latest keep-alive sets the interval",
     "a well-formed keep-alive of interval 0 (either form) turns the session's heartbeat off and does not close the session, though the wire notes call 0 invalid",
-    "after one interval with nothing queued for a session, the device queues a keep-alive in the form and value of the controller's latest one; it counts towards max_queued_bytes as responses do",
+    "after one interval with nothing queued for a session, the device queues a keep-alive of its own",
+    "the device's keep-alive is in the form (seconds or milliseconds) and value of the controller's latest one",
+    "the device's keep-alives count towards max_queued_bytes as responses do",
     "a session on which no PDU (of any type) has been received for three keep-alive intervals is closed",
     "a time earlier than one given before counts as the latest time given: no time passed",
     "a heartbeat deadline that would pass u64::MAX milliseconds never falls due",
+    "a lock belongs to the session that set it; that session's commands are never refused for it",
+    "while LockNoReadWrite is held, every command on that object from another session answers Locked, except 1.1, 1.2, 1.5 and 1.7",
+    "while LockNoWrite is held, another session's commands whose method name (the model's current name for the ID as called) starts with Get pass; the rest answer Locked",
+    "under another session's lock, a method ID the object's class does not define answers BadMethod, not Locked",
+    "locking an object another session has locked answers Locked",
+    "locking an object that is not lockable answers NotImplemented; objects are lockable unless Device::set_lockable turns it off, and turning it off ends a lock in force",
+    "Unlock by a session that does not hold the lock answers Locked; unlocking an unlocked object answers OK",
+    "the holder may change the lock kind; locking again with the same kind is OK and changes nothing",
+    "local code (Device::with) is never blocked by a lock",
+    "each change of lock state raises PropertyChanged for 1.6 (LockState), including the end of a lock when its session ends",
+    "a lock ends when its session ends, however the session ends",
+    "a worker or agent in no block (the root block) answers owner 0 and empty role and object-number paths; a path runs from the root block's member down to the object",
+    "a worker whose WorkerBase has no latency answers NotImplemented to GetLatency and SetLatency; a negative or non-finite latency is ParameterOutOfRange",
 ];

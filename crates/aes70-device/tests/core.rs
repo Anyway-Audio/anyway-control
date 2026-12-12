@@ -153,12 +153,9 @@ fn root_level_role_lockable_and_unknown_method() {
     let (role,): (String,) = p.call(&mut dev, ch1.ono(), m(1, 5), &()).unwrap();
     assert_eq!(role, "Ch 1");
     let (lockable,): (bool,) = p.call(&mut dev, ch1.ono(), m(1, 2), &()).unwrap();
-    assert!(!lockable);
+    assert!(lockable);
     let r: Result<(), _> = p.call(&mut dev, ch1.ono(), m(1, 99), &());
     assert_eq!(r, Err(OcaStatus::BadMethod));
-    // Locks arrive later.
-    let r: Result<(), _> = p.call(&mut dev, ch1.ono(), m(1, 3), &());
-    assert_eq!(r, Err(OcaStatus::NotImplemented));
     // A parameter claimed with no bytes behind it.
     let mut pdu = Vec::new();
     encode_pdu(

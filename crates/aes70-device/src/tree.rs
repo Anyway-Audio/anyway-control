@@ -1,4 +1,6 @@
-use aes70_model::ClassInfo;
+use crate::locks::Locks;
+use crate::SessionId;
+use aes70_model::{ClassInfo, OcaLockState};
 use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -14,11 +16,13 @@ struct Node {
 }
 
 /// The device's object tree: per object its class, role, the block holding
-/// it and, for a block, its members in the order they were added. Managers
-/// are in the tree but are members of no block.
+/// it, whether it can be locked and the lock on it, and, for a block, its
+/// members in the order they were added. Managers are in the tree but are
+/// members of no block.
 #[derive(Debug)]
 pub struct Tree {
     nodes: BTreeMap<u32, Node>,
+    locks: Locks,
 }
 
 impl Tree {
@@ -26,6 +30,7 @@ impl Tree {
     pub(crate) const fn new() -> Tree {
         Tree {
             nodes: BTreeMap::new(),
+            locks: Locks::new(),
         }
     }
 
@@ -56,9 +61,35 @@ impl Tree {
         self.nodes.get(&ono).map(|n| n.lockable)
     }
 
+    /// The lock on object `ono` and the session holding it; `(NoLock,
+    /// None)` when it is not locked or does not exist.
+    pub fn lock(&self, ono: u32) -> (OcaLockState, Option<SessionId>) {
+        self.locks.state(ono)
+    }
+
     /// Every object number in the tree, ascending.
     pub fn objects(&self) -> impl Iterator<Item = u32> + '_ {
         self.nodes.keys().copied()
+    }
+
+    /// The locks in force.
+    pub(crate) fn locks(&self) -> &Locks {
+        &self.locks
+    }
+
+    pub(crate) fn locks_mut(&mut self) -> &mut Locks {
+        &mut self.locks
+    }
+
+    /// Sets whether object `ono` can be locked; whether it exists.
+    pub(crate) fn set_lockable(&mut self, ono: u32, lockable: bool) -> bool {
+        match self.nodes.get_mut(&ono) {
+            Some(n) => {
+                n.lockable = lockable;
+                true
+            }
+            None => false,
+        }
     }
 
     /// Whether object `ono` exists.
@@ -85,8 +116,7 @@ impl Tree {
                 role,
                 parent,
                 children: Vec::new(),
-                // Locks arrive with lock handling; until then nothing is lockable.
-                lockable: false,
+                lockable: true,
             },
         );
     }

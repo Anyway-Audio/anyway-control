@@ -1,3 +1,4 @@
+use crate::locks::{lock_changed, lock_method};
 use crate::object::{inputs, inputs_end, outputs};
 use crate::session::{Due, QueueError, Session};
 use crate::subscriptions::Subscriptions;
@@ -6,8 +7,8 @@ use crate::{
     SessionId, SubscriptionManager, Tree,
 };
 use aes70_model::{
-    object_numbers, oca_root, MethodId, OcaClassID, OcaClassIdentification, OcaStatus,
-    FIRST_FREE_ONO, ROOT_BLOCK_ONO,
+    object_numbers, oca_root, MethodId, OcaClassID, OcaClassIdentification, OcaLockState,
+    OcaStatus, FIRST_FREE_ONO, ROOT_BLOCK_ONO,
 };
 use aes70_ocp1::{decode_pdu, Command, Encode, Pdu, Response, MIN_PDU_LEN};
 use alloc::boxed::Box;
@@ -171,7 +172,9 @@ impl Device {
     }
 
     /// Runs `f` on the object behind `h` with a context for local code (no
-    /// session). Events it raises are handled as a command's would be.
+    /// session). Events it raises are handled as a command's would be. It
+    /// takes no time of its own: it uses the latest time the caller gave.
+    /// No lock blocks local code.
     ///
     /// # Panics
     ///
@@ -200,6 +203,20 @@ impl Device {
         self.count_dropped(dropped);
         self.deliver(&events);
         result
+    }
+
+    /// Sets whether object `ono` can be locked; objects are lockable when
+    /// added. Making a locked object not lockable ends its lock. No effect
+    /// on an object that does not exist.
+    pub fn set_lockable(&mut self, ono: u32, lockable: bool) {
+        if !self.tree.set_lockable(ono, lockable) || lockable {
+            return;
+        }
+        if self.tree.locks_mut().release(ono) {
+            let mut events = Vec::new();
+            lock_changed(&self.tree, ono, OcaLockState::NoLock, &mut events);
+            self.deliver(&events);
+        }
     }
 
     /// Opens a session; `None` when `Limits::max_sessions` are open.
@@ -325,11 +342,21 @@ impl Device {
         Ok(())
     }
 
-    /// Ends session `s` and frees what it held: its queue and its
-    /// subscriptions.
+    /// Ends session `s` and frees what it held: its queue, its
+    /// subscriptions and its locks. The end of each lock is announced; a
+    /// session that announcement would take past `Limits::max_queued_bytes`
+    /// is closed in turn.
     fn close(&mut self, s: SessionId) {
-        self.sessions.remove(&s);
-        self.subscriptions.remove_session(s);
+        let mut closing = alloc::vec![s];
+        while let Some(s) = closing.pop() {
+            self.sessions.remove(&s);
+            self.subscriptions.remove_session(s);
+            let mut events = Vec::new();
+            for ono in self.tree.locks_mut().release_session(s) {
+                lock_changed(&self.tree, ono, OcaLockState::NoLock, &mut events);
+            }
+            closing.extend(self.queue_events(&events));
+        }
     }
 
     /// Takes the caller's time; one earlier than the latest given counts as
@@ -347,8 +374,16 @@ impl Device {
     /// session whose queue they would take past `Limits::max_queued_bytes`
     /// is closed.
     fn deliver(&mut self, events: &[RaisedEvent]) {
+        for s in self.queue_events(events) {
+            self.close(s);
+        }
+    }
+
+    /// Queues notifications as [`Device::deliver`] does; the sessions to
+    /// close, left open.
+    fn queue_events(&mut self, events: &[RaisedEvent]) -> Vec<SessionId> {
         if events.is_empty() {
-            return;
+            return Vec::new();
         }
         let (full, dropped) = self.subscriptions.deliver(
             events,
@@ -357,9 +392,7 @@ impl Device {
             self.clock,
         );
         self.count_dropped(dropped);
-        for s in full {
-            self.close(s);
-        }
+        full
     }
 
     /// Handles one whole PDU from session `s`; `Err` when it does not decode.
@@ -471,11 +504,10 @@ impl Device {
         events: &mut Vec<RaisedEvent>,
         out: &mut Vec<u8>,
     ) -> Result<u8, OcaStatus> {
-        if !self.tree.contains(c.target) {
-            return Err(OcaStatus::BadONo);
-        }
+        let class = self.tree.class(c.target).ok_or(OcaStatus::BadONo)?;
+        self.tree.locks().check(c.target, class, s, c.method)?;
         if c.method.level == 1 {
-            return self.root_method(c, out);
+            return self.root_method(s, c, events, out);
         }
         let object = self.objects.get_mut(&c.target).ok_or(OcaStatus::BadONo)?;
         let mut cx = Context::new(
@@ -491,9 +523,16 @@ impl Device {
         result
     }
 
-    /// Answers an `OcaRoot` (level 1) method from the tree. None of them
-    /// takes inputs; the parameter rules are those of the generated dispatch.
-    fn root_method(&self, c: &Command<'_>, out: &mut Vec<u8>) -> Result<u8, OcaStatus> {
+    /// Answers an `OcaRoot` (level 1) method from session `s` from the
+    /// tree, which holds the locks. None of them takes inputs; the parameter
+    /// rules are those of the generated dispatch.
+    fn root_method(
+        &mut self,
+        s: SessionId,
+        c: &Command<'_>,
+        events: &mut Vec<RaisedEvent>,
+        out: &mut Vec<u8>,
+    ) -> Result<u8, OcaStatus> {
         const KNOWN: [MethodId; 7] = [
             oca_root::GET_CLASS_IDENTIFICATION,
             oca_root::GET_LOCKABLE,
@@ -526,22 +565,29 @@ impl Device {
                 let role = String::from(self.tree.role(ono).unwrap_or_default());
                 outputs(out, 1, |o| role.encode(o))
             }
-            // Locks arrive later.
-            _ => Err(OcaStatus::NotImplemented),
+            oca_root::GET_LOCK_STATE => {
+                let (state, _) = self.tree.lock(ono);
+                outputs(out, 1, |o| state.encode(o))
+            }
+            // 1.3, 1.4, 1.6.
+            _ => lock_method(&mut self.tree, ono, s, c.method, events).map(|()| 0),
         }
     }
 }
 
 /// Whether `pdu`, one whole framed PDU, is a keep-alive of interval zero in
-/// either form, which `decode_pdu` rejects but which turns the heartbeat off
-/// (Provisional).
+/// either form, with a protocol version other than 0, which `decode_pdu`
+/// rejects but which turns the heartbeat off (Provisional). Version 0 does
+/// not decode, so it is left to `decode_pdu`.
 fn is_keep_alive_zero(pdu: &[u8]) -> bool {
     const KEEP_ALIVE: u8 = 4;
-    // Sync, version and size (7 bytes), type, message count 1, interval.
-    matches!(
-        pdu.get(7..),
-        Some([KEEP_ALIVE, 0, 1, 0, 0] | [KEEP_ALIVE, 0, 1, 0, 0, 0, 0])
-    )
+    // Sync, version (2 bytes), size (4 bytes), type, message count 1,
+    // interval.
+    pdu.get(1..3).is_some_and(|version| version != [0, 0])
+        && matches!(
+            pdu.get(7..),
+            Some([KEEP_ALIVE, 0, 1, 0, 0] | [KEEP_ALIVE, 0, 1, 0, 0, 0, 0])
+        )
 }
 
 /// Every command of `answers` answered `DeviceError`, with no outputs.

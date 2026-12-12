@@ -5,7 +5,7 @@ use aes70_device::generated::*;
 use aes70_device::testing::Peer;
 use aes70_device::{impl_object, Context, Device, DeviceInfo, Limits};
 use aes70_model::{
-    oca_gain, oca_subscription_manager as sm, OcaDB, OcaEvent, OcaEventID,
+    oca_gain, oca_root, oca_subscription_manager as sm, OcaDB, OcaEvent, OcaEventID, OcaLockState,
     OcaNotificationDeliveryMode, OcaStatus,
 };
 use aes70_ocp1::{decode_pdu, encode_pdu, KeepAlive, Pdu};
@@ -146,6 +146,13 @@ fn three_missed_intervals_close_the_session() {
     let mut p = Peer::connect(&mut dev);
     subscribe(&mut p, &mut dev, g.ono());
     assert_eq!(dev.subscriptions_held(p.session()), 1);
+    let () = p
+        .call(&mut dev, g.ono(), oca_root::SET_LOCK_NO_READ_WRITE, &())
+        .unwrap();
+    assert_eq!(
+        dev.tree().lock(g.ono()),
+        (OcaLockState::LockNoReadWrite, Some(p.session()))
+    );
     p.keep_alive(&mut dev, KeepAlive::Seconds(1));
     for t in [1000, 2000, 2999] {
         dev.handle_timeout(t);
@@ -159,6 +166,8 @@ fn three_missed_intervals_close_the_session() {
     dev.handle_timeout(3000);
     assert!(!dev.is_open(p.session()));
     assert_eq!(dev.subscriptions_held(p.session()), 0);
+    // Its lock went with it.
+    assert_eq!(dev.tree().lock(g.ono()), (OcaLockState::NoLock, None));
     dev.with(g, |t, cx| t.set_gain(cx, 1.0)).unwrap();
     assert!(queued(&p, &mut dev).is_empty());
     assert_eq!(dev.next_timeout(), None);
@@ -280,6 +289,10 @@ fn malformed_keepalive_closes_the_session() {
     // Three bytes of interval: neither form.
     dev.receive(p.session(), &[0x3b, 0, 1, 0, 0, 0, 12, 4, 0, 1, 0, 0, 0], 0);
     assert!(!dev.is_open(p.session()));
+    // Interval zero, but protocol version 0, which does not decode.
+    let p = Peer::connect(&mut dev);
+    dev.receive(p.session(), &[0x3b, 0, 0, 0, 0, 0, 11, 4, 0, 1, 0, 0], 0);
+    assert!(!dev.is_open(p.session()));
 }
 
 /// Peer-supplied intervals at their largest, near the end of time: no
@@ -346,7 +359,9 @@ fn keepalive_rules_are_provisional() {
         "three",
         "earlier",
         "u64::MAX",
-        "keep-alive in the form",
+        "keep-alive of its own",
+        "in the form",
+        "keep-alives count towards max_queued_bytes",
     ] {
         assert!(p.iter().any(|r| r.contains(needle)), "{needle}: {p:#?}");
     }

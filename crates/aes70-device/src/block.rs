@@ -1,22 +1,31 @@
-use crate::generated::{OcaBlock, OcaRoot, OcaWorker};
-use crate::{impl_object, Context, Tree};
+use crate::generated::{OcaBlock, OcaRoot};
+use crate::{impl_object, impl_worker, Context, Tree, WorkerBase};
 use aes70_model::{
     OcaBlockMember, OcaClassID, OcaClassIdentification, OcaObjectIdentification, OcaStatus,
 };
 use alloc::vec::Vec;
 
 /// A ready-made `OcaBlock`: lists its members, flat (3.5) and recursively
-/// (3.6), from the device's tree. Members are added with `Device::add`;
-/// everything else answers `NotImplemented`.
-#[derive(Debug, Default)]
+/// (3.6), from the device's tree, and answers the worker methods of
+/// [`impl_worker!`](crate::impl_worker) from a [`WorkerBase`]. Members are
+/// added with `Device::add`; everything else answers `NotImplemented`.
+#[derive(Debug)]
 pub struct Block {
-    _private: (),
+    base: WorkerBase,
 }
 
 impl Block {
-    /// An empty block.
+    /// An empty block: label empty, enabled, no latency.
     pub fn new() -> Block {
-        Block { _private: () }
+        Block {
+            base: WorkerBase::new(""),
+        }
+    }
+}
+
+impl Default for Block {
+    fn default() -> Block {
+        Block::new()
     }
 }
 
@@ -34,7 +43,7 @@ fn identification(tree: &Tree, ono: u32) -> Option<OcaObjectIdentification> {
 }
 
 impl OcaRoot for Block {}
-impl OcaWorker for Block {}
+impl_worker!(Block, base);
 
 impl OcaBlock for Block {
     fn get_action_objects(

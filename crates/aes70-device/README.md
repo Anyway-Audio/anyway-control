@@ -5,7 +5,7 @@ that controllers can call the device's objects. It is `no_std` (with
 `alloc`) and builds on `aes70-model` (the generated object model) and
 `aes70-ocp1` (the wire protocol).
 
-Not yet published (`publish = false`); locks are still to come. With
+Not yet published (`publish = false`). With
 feature `tokio` (which brings in `std`) it serves a device over TCP.
 
 ## What it does
@@ -28,9 +28,14 @@ feature `tokio` (which brings in `std`) it serves a device over TCP.
 - `Object`: the trait the device calls every object through.
 - `Device`: the object tree and the controllers' sessions, with no
   networking of its own: bytes and time in, bytes out. It answers the
-  `OcaRoot` methods of every object itself and holds the root block (100)
-  and a `DeviceManager` (1) filled in from `DeviceInfo`. `Block` is a
+  `OcaRoot` methods of every object itself, locks included (a lock belongs
+  to the session that set it and ends with it; `set_lockable` turns
+  locking off for an object), and holds the root block (100) and a
+  `DeviceManager` (1) filled in from `DeviceInfo`. `Block` is a
   ready-made block that lists its members.
+- `WorkerBase` and `impl_worker!`, `AgentBase` and `impl_agent!`:
+  ready-made state for the properties every worker (enabled, label,
+  latency) or agent (label) has, answering owner and path from the tree.
 - `SubscriptionManager` (4), always present: controllers subscribe to
   events in the old style (PDU type 2, with subscriber method and context)
   or the new style (PDU type 5), and the events objects raise are sent to

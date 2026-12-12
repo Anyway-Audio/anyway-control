@@ -94,7 +94,7 @@ impl Peer {
     /// When `k` is zero, or the device's output does not frame.
     pub fn keep_alive(&mut self, dev: &mut Device, k: KeepAlive) -> Vec<Vec<u8>> {
         let mut pdu = Vec::new();
-        encode_pdu(&Pdu::KeepAlive(k), &mut pdu).expect("a keep-alive of zero does not encode");
+        encode_pdu(&Pdu::KeepAlive(k), &mut pdu).expect("keep-alive interval must not be zero");
         self.send_raw(dev, &pdu)
     }
 
