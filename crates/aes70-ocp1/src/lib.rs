@@ -1,0 +1,73 @@
+#![doc = include_str!("../README.md")]
+#![no_std]
+extern crate alloc;
+
+mod basic;
+mod dynamic;
+mod error;
+mod framer;
+#[rustfmt::skip]
+#[allow(clippy::all, deprecated)]
+mod generated;
+mod message;
+mod params;
+mod reader;
+#[cfg(feature = "test-support")]
+mod sample;
+mod special;
+
+pub use dynamic::{decode_value, encode_value, skip_value, Value};
+pub use error::{DecodeError, EncodeError};
+pub use framer::{Framer, DEFAULT_MAX_PDU_LEN};
+#[cfg(feature = "test-support")]
+pub use generated::ALL_TYPES;
+pub use message::{
+    decode_pdu, encode_pdu, Command, Decoded, ExceptionData, KeepAlive, Notification1,
+    Notification2, Pdu, Response, MIN_PDU_LEN, PROTOCOL_VERSION, SYNC,
+};
+pub use params::Params;
+pub use reader::{Reader, EMPTY_ITEMS_BASE};
+#[cfg(feature = "test-support")]
+pub use sample::{sample, Rng, RoundTripError};
+pub use special::PropertyChangedRaw;
+
+/// Encodings that rest on thin or conflicting sources; do not present them as settled.
+pub const PROVISIONAL: &[&str] = &[
+    "OcaLongBlob",
+    "OcaList32",
+    "OcaArray1D",
+    "OcaList2D",
+    "OcaArray2D",
+    "OcaVariant",
+    "notification exception data",
+    "extra parameters ignored",
+];
+
+use alloc::vec::Vec;
+
+/// Writes a value in its OCP.1 wire form.
+pub trait Encode {
+    fn encode(&self, out: &mut Vec<u8>) -> Result<(), EncodeError>;
+}
+
+/// Reads a value from its OCP.1 wire form.
+pub trait Decode: Sized {
+    fn decode(r: &mut Reader<'_>) -> Result<Self, DecodeError>;
+}
+
+/// Encodes a value into a new buffer.
+pub fn to_bytes<T: Encode>(value: &T) -> Result<Vec<u8>, EncodeError> {
+    let mut out = Vec::new();
+    value.encode(&mut out)?;
+    Ok(out)
+}
+
+/// Decodes a value that must use all of `bytes`.
+pub fn from_bytes<T: Decode>(bytes: &[u8]) -> Result<T, DecodeError> {
+    let mut r = Reader::new(bytes);
+    let value = T::decode(&mut r)?;
+    if r.remaining() != 0 {
+        return Err(DecodeError::TrailingBytes);
+    }
+    Ok(value)
+}

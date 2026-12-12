@@ -3,4 +3,5 @@
 #![allow(deprecated, non_camel_case_types, non_upper_case_globals, clippy::all)]
 
 pub mod classes;
+pub mod desc;
 pub mod types;

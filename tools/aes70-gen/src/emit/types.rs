@@ -29,7 +29,7 @@ const PRIMITIVES: [(&str, &str); 14] = [
 /// newtypes in the model crate, named `crate::<Name>` at each use and given
 /// no alias. (Generic heads, [`BUILTIN_GENERICS`], are likewise mapped at
 /// each use.)
-const HAND_WRITTEN: [&str; 2] = ["OcaLongBlob", "OcaBitstring"];
+pub(crate) const HAND_WRITTEN: [&str; 2] = ["OcaLongBlob", "OcaBitstring"];
 
 const DEPRECATED_NOTE: &str = "deprecated in AES70-2024";
 
@@ -58,6 +58,8 @@ pub(crate) struct Emitter<'m> {
     type_params: HashMap<&'m str, usize>,
     /// Sites where missing generic arguments are carried as bytes.
     fills: HashSet<&'m str>,
+    /// Types written by hand in the model crate.
+    handwritten: HashSet<&'m str>,
     pub(crate) errors: Vec<String>,
 }
 
@@ -75,6 +77,12 @@ impl<'m> Emitter<'m> {
                 })
                 .collect(),
             fills: m.fills.iter().map(String::as_str).collect(),
+            handwritten: m
+                .types
+                .iter()
+                .filter(|t| t.kind == TypeKind::HandWritten)
+                .map(|t| t.name.as_str())
+                .collect(),
             errors: Vec::new(),
         }
     }
@@ -104,6 +112,9 @@ impl<'m> Emitter<'m> {
     }
 
     fn type_def(&mut self, t: &TypeDef, docs: bool) -> Option<TokenStream> {
+        if t.kind == TypeKind::HandWritten {
+            return None;
+        }
         if t.kind == TypeKind::Primitive
             && (BUILTIN_GENERICS.contains(&t.name.as_str())
                 || HAND_WRITTEN.contains(&t.name.as_str()))
@@ -134,6 +145,7 @@ impl<'m> Emitter<'m> {
                 type_params,
                 fields,
             } => self.structure(t, &name, type_params, fields)?,
+            TypeKind::HandWritten => return None,
             TypeKind::Opaque => quote! {
                 #[derive(Clone, Debug, PartialEq)]
                 pub struct #name(pub Vec<u8>);
@@ -183,16 +195,10 @@ impl<'m> Emitter<'m> {
             }
         };
         // In an open enum, the base item marks where the open values start:
-        // emitted as a constant, not a variant.
+        // emitted as a constant, not a variant. An enum opened by an
+        // `open_enum` override has no base item, so no constant.
         let is_base = |i: &EnumItem| open_from == Some(i.value) && i.name.ends_with("Base");
         let base = items.iter().find(|i| is_base(i));
-        if let (Some(b), None) = (open_from, base) {
-            ok = false;
-            self.errors.push(format!(
-                "{}: open from {b}, but no base item has that value",
-                t.name
-            ));
-        }
         let variants: Vec<&EnumItem> = items
             .iter()
             .filter(|i| current_of(i).is_none() && !is_base(i))
@@ -248,20 +254,25 @@ impl<'m> Emitter<'m> {
         }
         let repr = repr_ident(repr);
         let proprietary = Ident::new(PROPRIETARY, Span::call_site());
-        let (repr_attr, value_body) = match (open_from, base) {
-            (Some(b), Some(base)) => {
-                let id = self.ident(
-                    &rust_ident(&base.name),
-                    &format!("{}.{}", t.name, base.name),
-                )?;
+        let (repr_attr, value_body) = match open_from {
+            Some(b) => {
+                if let Some(base) = base {
+                    let id = self.ident(
+                        &rust_ident(&base.name),
+                        &format!("{}.{}", t.name, base.name),
+                    )?;
+                    let b = Literal::u32_unsuffixed(b);
+                    consts.push(quote! { pub const #id: #repr = #b; });
+                }
                 let b = Literal::u32_unsuffixed(b);
-                consts.push(quote! { pub const #id: #repr = #b; });
-                variant_tokens.push(quote! { #proprietary(#repr) });
-                arms.push(quote! { v if v >= #b => Ok(Self::#proprietary(v)), });
-                values.push(quote! { Self::#proprietary(v) => v, });
+                variant_tokens.push(quote! { #proprietary(crate::ProprietaryValue<#repr>) });
+                arms.push(quote! {
+                    v if v >= #b => Ok(Self::#proprietary(crate::ProprietaryValue::new(v))),
+                });
+                values.push(quote! { Self::#proprietary(v) => v.get(), });
                 (TokenStream::new(), quote! { match self { #(#values)* } })
             }
-            _ => (quote! { #[repr(#repr)] }, quote! { self as #repr }),
+            None => (quote! { #[repr(#repr)] }, quote! { self as #repr }),
         };
         Some(quote! {
             #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -422,7 +433,7 @@ impl<'m> Emitter<'m> {
             }
             TypeRef::Named(n) if BUILTIN_GENERICS.contains(&n.as_str()) => {
                 if self.fills.contains(site) {
-                    return Some(quote! { Vec<u8> });
+                    return Some(quote! { crate::OcaAnyValue });
                 }
                 self.errors.push(format!(
                     "{site}: generic {n} is used without type arguments"
@@ -430,6 +441,10 @@ impl<'m> Emitter<'m> {
                 None
             }
             TypeRef::Named(n) if HAND_WRITTEN.contains(&n.as_str()) => {
+                let head = Ident::new(n, Span::call_site());
+                Some(quote! { crate::#head })
+            }
+            TypeRef::Named(n) if self.handwritten.contains(n.as_str()) => {
                 let head = Ident::new(n, Span::call_site());
                 Some(quote! { crate::#head })
             }
@@ -489,8 +504,8 @@ impl<'m> Emitter<'m> {
     }
 
     /// A use of a model type, with any arguments given. A struct that has type
-    /// parameters but is used with fewer arguments gets `Vec<u8>` for each
-    /// missing one, at a `fill` site only.
+    /// parameters but is used with fewer arguments gets `crate::OcaAnyValue` for each
+    /// missing one, at a `fill` site only (`crate::OcaAnyValue`).
     fn struct_use(
         &mut self,
         name: &str,
@@ -523,7 +538,7 @@ impl<'m> Emitter<'m> {
                 ));
                 return None;
             }
-            out.resize(wanted, quote! { Vec<u8> });
+            out.resize(wanted, quote! { crate::OcaAnyValue });
         }
         Some(quote! { #ident<#(#out),*> })
     }

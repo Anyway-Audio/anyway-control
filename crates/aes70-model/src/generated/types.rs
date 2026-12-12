@@ -158,17 +158,12 @@ pub struct OcaClassAuthorityID {
     pub organization_id: OcaOrganizationID,
 }
 #[derive(Clone, Debug, PartialEq)]
-pub struct OcaClassID {
-    pub field_count: OcaUint16,
-    pub fields: crate::OcaArray1D<OcaClassIDField<Vec<u8>>>,
-}
-#[derive(Clone, Debug, PartialEq)]
 pub struct OcaClassIDField<DT> {
     pub value: DT,
 }
 #[derive(Clone, Debug, PartialEq)]
 pub struct OcaClassIdentification {
-    pub class_id: OcaClassID,
+    pub class_id: crate::OcaClassID,
     pub class_version: OcaClassVersionNumber,
 }
 pub type OcaClassVersionNumber = OcaUint16;
@@ -213,13 +208,16 @@ pub struct OcaCommandSetResult {
     pub command_results: Vec<OcaCommandResult>,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[repr(u16)]
 pub enum OcaComponent {
-    BootLoader = 0,
+    BootLoader,
+    Proprietary(crate::ProprietaryValue<u16>),
 }
 impl OcaComponent {
     pub const fn value(self) -> u16 {
-        self as u16
+        match self {
+            Self::BootLoader => 0,
+            Self::Proprietary(v) => v.get(),
+        }
     }
 }
 impl TryFrom<u16> for OcaComponent {
@@ -227,6 +225,7 @@ impl TryFrom<u16> for OcaComponent {
     fn try_from(v: u16) -> Result<Self, crate::UnknownValue> {
         match v {
             0 => Ok(Self::BootLoader),
+            v if v >= 1 => Ok(Self::Proprietary(crate::ProprietaryValue::new(v))),
             _ => Err(crate::UnknownValue(u32::from(v))),
         }
     }
@@ -330,7 +329,7 @@ pub enum OcaDeviceGenericState {
     Initializaing,
     Updating,
     Fault,
-    Proprietary(u8),
+    Proprietary(crate::ProprietaryValue<u8>),
 }
 impl OcaDeviceGenericState {
     pub const ExpansionBase: u8 = 128;
@@ -340,7 +339,7 @@ impl OcaDeviceGenericState {
             Self::Initializaing => 1,
             Self::Updating => 2,
             Self::Fault => 3,
-            Self::Proprietary(v) => v,
+            Self::Proprietary(v) => v.get(),
         }
     }
 }
@@ -352,7 +351,7 @@ impl TryFrom<u8> for OcaDeviceGenericState {
             1 => Ok(Self::Initializaing),
             2 => Ok(Self::Updating),
             3 => Ok(Self::Fault),
-            v if v >= 128 => Ok(Self::Proprietary(v)),
+            v if v >= 128 => Ok(Self::Proprietary(crate::ProprietaryValue::new(v))),
             _ => Err(crate::UnknownValue(u32::from(v))),
         }
     }
@@ -720,7 +719,7 @@ pub enum OcaLevelMeterLaw {
     LKFS,
     RMS,
     Peak,
-    Proprietary(u8),
+    Proprietary(crate::ProprietaryValue<u8>),
 }
 impl OcaLevelMeterLaw {
     pub const ProprietaryValueBase: u8 = 128;
@@ -733,7 +732,7 @@ impl OcaLevelMeterLaw {
             Self::LKFS => 5,
             Self::RMS => 6,
             Self::Peak => 7,
-            Self::Proprietary(v) => v,
+            Self::Proprietary(v) => v.get(),
         }
     }
 }
@@ -748,7 +747,7 @@ impl TryFrom<u8> for OcaLevelMeterLaw {
             5 => Ok(Self::LKFS),
             6 => Ok(Self::RMS),
             7 => Ok(Self::Peak),
-            v if v >= 128 => Ok(Self::Proprietary(v)),
+            v if v >= 128 => Ok(Self::Proprietary(crate::ProprietaryValue::new(v))),
             _ => Err(crate::UnknownValue(u32::from(v))),
         }
     }
@@ -911,7 +910,7 @@ pub type OcaLogSeverityLevel = OcaInt32;
 pub struct OcaManagerDescriptor {
     pub object_number: OcaONo,
     pub name: OcaString,
-    pub class_id: OcaClassID,
+    pub class_id: crate::OcaClassID,
     pub class_version: OcaClassVersionNumber,
 }
 #[derive(Clone, Debug, PartialEq)]
@@ -1568,7 +1567,7 @@ pub enum OcaNetworkAdvertisingService {
     DNSSD,
     MDNS_DNSSD,
     NMOS,
-    Proprietary(u8),
+    Proprietary(crate::ProprietaryValue<u8>),
 }
 impl OcaNetworkAdvertisingService {
     pub const ExpansionBase: u8 = 128;
@@ -1577,7 +1576,7 @@ impl OcaNetworkAdvertisingService {
             Self::DNSSD => 0,
             Self::MDNS_DNSSD => 1,
             Self::NMOS => 2,
-            Self::Proprietary(v) => v,
+            Self::Proprietary(v) => v.get(),
         }
     }
 }
@@ -1588,7 +1587,7 @@ impl TryFrom<u8> for OcaNetworkAdvertisingService {
             0 => Ok(Self::DNSSD),
             1 => Ok(Self::MDNS_DNSSD),
             2 => Ok(Self::NMOS),
-            v if v >= 128 => Ok(Self::Proprietary(v)),
+            v if v >= 128 => Ok(Self::Proprietary(crate::ProprietaryValue::new(v))),
             _ => Err(crate::UnknownValue(u32::from(v))),
         }
     }
@@ -2058,7 +2057,7 @@ pub enum OcaPositionCoordinateSystem {
     ItuAudioSceneBasedPolar,
     ItuAudioSceneBasedCartesian,
     NAV,
-    Proprietary(u8),
+    Proprietary(crate::ProprietaryValue<u8>),
 }
 impl OcaPositionCoordinateSystem {
     pub const ProprietaryBase: u8 = 128;
@@ -2070,7 +2069,7 @@ impl OcaPositionCoordinateSystem {
             Self::ItuAudioSceneBasedPolar => 4,
             Self::ItuAudioSceneBasedCartesian => 5,
             Self::NAV => 6,
-            Self::Proprietary(v) => v,
+            Self::Proprietary(v) => v.get(),
         }
     }
 }
@@ -2084,7 +2083,7 @@ impl TryFrom<u8> for OcaPositionCoordinateSystem {
             4 => Ok(Self::ItuAudioSceneBasedPolar),
             5 => Ok(Self::ItuAudioSceneBasedCartesian),
             6 => Ok(Self::NAV),
-            v if v >= 128 => Ok(Self::Proprietary(v)),
+            v if v >= 128 => Ok(Self::Proprietary(crate::ProprietaryValue::new(v))),
             _ => Err(crate::UnknownValue(u32::from(v))),
         }
     }
@@ -2992,7 +2991,7 @@ pub enum OcaTimeDeliveryMechanism {
     GLONASS,
     Beidou,
     INRSS,
-    Proprietary(u8),
+    Proprietary(crate::ProprietaryValue<u8>),
 }
 impl OcaTimeDeliveryMechanism {
     #[deprecated(note = "deprecated in AES70-2024")]
@@ -3023,7 +3022,7 @@ impl OcaTimeDeliveryMechanism {
             Self::GLONASS => 14,
             Self::Beidou => 15,
             Self::INRSS => 16,
-            Self::Proprietary(v) => v,
+            Self::Proprietary(v) => v.get(),
         }
     }
 }
@@ -3048,7 +3047,7 @@ impl TryFrom<u8> for OcaTimeDeliveryMechanism {
             14 => Ok(Self::GLONASS),
             15 => Ok(Self::Beidou),
             16 => Ok(Self::INRSS),
-            v if v >= 128 => Ok(Self::Proprietary(v)),
+            v if v >= 128 => Ok(Self::Proprietary(crate::ProprietaryValue::new(v))),
             _ => Err(crate::UnknownValue(u32::from(v))),
         }
     }
@@ -3098,7 +3097,7 @@ pub enum OcaTimeProtocol {
     StreamEndpoint,
     AES11,
     Genlock,
-    Proprietary(u8),
+    Proprietary(crate::ProprietaryValue<u8>),
 }
 impl OcaTimeProtocol {
     pub const ExpansionBase: u8 = 128;
@@ -3115,7 +3114,7 @@ impl OcaTimeProtocol {
             Self::StreamEndpoint => 8,
             Self::AES11 => 9,
             Self::Genlock => 10,
-            Self::Proprietary(v) => v,
+            Self::Proprietary(v) => v.get(),
         }
     }
 }
@@ -3134,7 +3133,7 @@ impl TryFrom<u8> for OcaTimeProtocol {
             8 => Ok(Self::StreamEndpoint),
             9 => Ok(Self::AES11),
             10 => Ok(Self::Genlock),
-            v if v >= 128 => Ok(Self::Proprietary(v)),
+            v if v >= 128 => Ok(Self::Proprietary(crate::ProprietaryValue::new(v))),
             _ => Err(crate::UnknownValue(u32::from(v))),
         }
     }
@@ -3146,7 +3145,7 @@ pub enum OcaTimeReferenceType {
     Local,
     Private,
     TAI,
-    Proprietary(u8),
+    Proprietary(crate::ProprietaryValue<u8>),
 }
 impl OcaTimeReferenceType {
     pub const ExpansionBase: u8 = 128;
@@ -3156,7 +3155,7 @@ impl OcaTimeReferenceType {
             Self::Local => 1,
             Self::Private => 2,
             Self::TAI => 3,
-            Self::Proprietary(v) => v,
+            Self::Proprietary(v) => v.get(),
         }
     }
 }
@@ -3168,7 +3167,7 @@ impl TryFrom<u8> for OcaTimeReferenceType {
             1 => Ok(Self::Local),
             2 => Ok(Self::Private),
             3 => Ok(Self::TAI),
-            v if v >= 128 => Ok(Self::Proprietary(v)),
+            v if v >= 128 => Ok(Self::Proprietary(crate::ProprietaryValue::new(v))),
             _ => Err(crate::UnknownValue(u32::from(v))),
         }
     }

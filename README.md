@@ -11,7 +11,8 @@ no light of its own and sets every other sphere in motion. Sibling project:
 Dual-licensed under MIT or Apache-2.0.
 
 `aes70-model` is on crates.io as an alpha release (`aes70-model = "0.1.0-alpha.1"`);
-expect it to change as the rest of the library is built.
+expect it to change as the rest of the library is built. The source here is
+`0.1.0-alpha.2`, not yet released; see "Changes since 0.1.0-alpha.1".
 
 This project is independent. It is not affiliated with or endorsed by the OCA
 Alliance or the Audio Engineering Society.
@@ -20,23 +21,27 @@ Alliance or the Audio Engineering Society.
 
 - `tools/aes70-gen`: a generator that reads the official class model and writes Rust source.
 - `crates/aes70-model`: the generated crate. It is `no_std` (with `alloc`), has no dependencies, and holds the AES70 data types and the class ID tables.
+- `crates/aes70-ocp1`: the OCP.1 wire protocol. It is `no_std` (with `alloc`) and depends only on `aes70-model`. It encodes and decodes every data type, builds and parses PDUs of all message types, and cuts a byte stream into PDUs. Not published yet. A few encodings rest on thin sources and are listed as Provisional in its README.
 
-There is no networking yet: no wire protocol, no device side, no controller
-side. Those come next, in that order. Nothing here has been checked against a
-real device or the AES70 compliance tool.
+There is no networking yet: no device side, no controller side. Those come next,
+in that order. Nothing here has been checked against a real device or the AES70
+compliance tool, and the check of the wire protocol against AES70py has not been
+run yet (it needs Python 3.12 or newer).
 
 ## Layout
 
 - `tools/aes70-gen/`: the generator, its tests, and `overrides.toml`.
 - `crates/aes70-model/`: the generated model crate; the files in `src/generated/` are never edited by hand.
+- `crates/aes70-ocp1/`: the wire protocol crate; `src/generated.rs` is written by the generator and never edited by hand.
 - `scripts/check.sh`: the full check.
-- `reference/`: the official model file (not committed).
+- `scripts/interop.sh`: checks the wire protocol against AES70py (needs `reference/aes70py` and Python 3.12 or newer; not part of the full check).
+- `reference/`: the official model file and reference checkouts (not committed).
 
 ## Check
 
     scripts/check.sh
 
-This runs formatting, clippy, the tests, the generator in `--check` mode (skipped when the model file is absent), and a build of `aes70-model` for `thumbv7em-none-eabihf`.
+This runs formatting, clippy, the tests, the generator in `--check` mode (skipped when the model file is absent), and a build of `aes70-model` and `aes70-ocp1` for `thumbv7em-none-eabihf`.
 
 Without the model file, the checks and tests that need it print `SKIP: reference model absent` and pass. Set `AES70_REQUIRE_MODEL=1` to make its absence a failure instead, in `scripts/check.sh` and in every test that reads the model:
 
@@ -44,9 +49,33 @@ Without the model file, the checks and tests that need it print `SKIP: reference
 
 ## Regenerate
 
-    cargo run -p aes70-gen -- --xmi reference/AES70-2-2024-AnnexA.xmi --out crates/aes70-model/src/generated
+    cargo run -p aes70-gen -- --xmi reference/AES70-2-2024-AnnexA.xmi --out crates/aes70-model/src/generated --ocp1-out crates/aes70-ocp1/src
 
-Add `--check` to compare without writing: it exits 3 and lists the stale files if the committed files differ. The second line of `generated/mod.rs` is the SHA-256 of the model file the code was generated from, so `--check` also reports a different model file as stale.
+This writes both the model crate's `src/generated/` and `aes70-ocp1`'s `src/generated.rs`. Add `--check` to compare without writing: it exits 3 and lists the stale files if the committed files differ. The second line of `generated/mod.rs` is the SHA-256 of the model file the code was generated from, so `--check` also reports a different model file as stale.
+
+## Changes since 0.1.0-alpha.1
+
+`aes70-model` in this repository (`0.1.0-alpha.2`, unreleased) breaks the API
+of the `0.1.0-alpha.1` on crates.io:
+
+- `ElementId` is gone. Class tables use `MethodId`, `PropertyId` and `EventId`
+  (level and index), and `ClassInfo::method`, `property` and `event` take them.
+- An open enum's proprietary variant is `Proprietary(ProprietaryValue<u8>)`, not
+  `Proprietary(u8)`. Only the enum's `TryFrom` makes a `ProprietaryValue`, so a
+  value the enum lists is never stored as proprietary.
+- `OcaClassID` is `OcaClassID(Vec<u16>)` (its fields), no longer a generated struct.
+- A field or parameter whose type only its context gives is `OcaAnyValue`, not
+  `Vec<u8>`.
+- `PropertyInfo`, `ParamInfo` and `EventInfo` have new public fields: the type
+  description (`TypeDesc`) of the property, parameter or event data.
+- `OcaComponent` is open: every value but `BootLoader` (0) is device-specific
+  and is held as `Proprietary(ProprietaryValue<u16>)`. The enum lost its
+  `#[repr(u16)]`, so `as u16` casts no longer compile; use `value()`. Its
+  description's `open_from` is `Some(1)`.
+
+Added without breaking anything: `TypeDesc` and its tables (`TYPES`, `type_desc`,
+`TYPE_COUNT`), and conversions between the ID types and `OcaMethodID`,
+`OcaPropertyID` and `OcaEventID`.
 
 ## The model file
 

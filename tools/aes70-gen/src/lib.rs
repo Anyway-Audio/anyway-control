@@ -13,6 +13,8 @@ pub struct Options {
     pub xmi: PathBuf,
     pub overrides: PathBuf,
     pub out: PathBuf,
+    /// Where the OCP.1 codecs (`generated.rs`) go; none written when unset.
+    pub ocp1_out: Option<PathBuf>,
     pub docs: bool,
     pub check: bool,
 }
@@ -20,7 +22,7 @@ pub struct Options {
 /// What `generate` did.
 #[derive(Debug)]
 pub enum Outcome {
-    /// Files written (all three, in order).
+    /// Files written (the four model files, then the codecs if asked for).
     Written(Vec<PathBuf>),
     /// `--check`: everything on disk matches.
     UpToDate,
@@ -40,17 +42,22 @@ pub fn generate(o: &Options) -> Result<Outcome, String> {
     let model = resolve::resolve(&raw, &ov).map_err(|e| e.join("\n"))?;
     let types = emit::emit_types(&model, o.docs).map_err(|e| e.join("\n"))?;
     let classes = emit::emit_classes(&model, o.docs).map_err(|e| e.join("\n"))?;
-    let files = [
-        ("mod.rs", emit::emit_mod(&sha)),
-        ("types.rs", types),
-        ("classes.rs", classes),
+    let desc = emit::emit_desc(&model).map_err(|e| e.join("\n"))?;
+    let mut files = vec![
+        (o.out.join("mod.rs"), emit::emit_mod(&sha)),
+        (o.out.join("types.rs"), types),
+        (o.out.join("classes.rs"), classes),
+        (o.out.join("desc.rs"), desc),
     ];
+    if let Some(dir) = &o.ocp1_out {
+        let codecs = emit::emit_codecs(&model).map_err(|e| e.join("\n"))?;
+        files.push((dir.join("generated.rs"), codecs));
+    }
     if o.check {
         let stale: Vec<PathBuf> = files
             .iter()
-            .map(|(name, text)| (o.out.join(name), text))
             .filter(|(path, text)| std::fs::read(path).ok().as_deref() != Some(text.as_bytes()))
-            .map(|(path, _)| path)
+            .map(|(path, _)| path.clone())
             .collect();
         return Ok(if stale.is_empty() {
             Outcome::UpToDate
@@ -58,10 +65,11 @@ pub fn generate(o: &Options) -> Result<Outcome, String> {
             Outcome::Stale(stale)
         });
     }
-    std::fs::create_dir_all(&o.out).map_err(|e| format!("{}: {e}", o.out.display()))?;
     let mut written = Vec::new();
-    for (name, text) in &files {
-        let path = o.out.join(name);
+    for (path, text) in files {
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        }
         std::fs::write(&path, text).map_err(|e| format!("{}: {e}", path.display()))?;
         written.push(path);
     }

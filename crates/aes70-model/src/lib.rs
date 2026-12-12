@@ -5,6 +5,7 @@ extern crate alloc;
 mod generated;
 
 pub use generated::classes::*;
+pub use generated::desc::*;
 pub use generated::types::*;
 
 /// A map carried as its entries in wire order (`OcaMap<K, V>`).
@@ -48,16 +49,120 @@ pub struct OcaList2D<T>(pub alloc::vec::Vec<alloc::vec::Vec<T>>);
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct OcaArray2D<T>(pub alloc::vec::Vec<alloc::vec::Vec<T>>);
 
+/// A class ID: the list of u16 fields from the root class down (1.1.1.5 is
+/// `[1, 1, 1, 5]`).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub struct OcaClassID(pub alloc::vec::Vec<u16>);
+
+impl From<&[u16]> for OcaClassID {
+    fn from(fields: &[u16]) -> Self {
+        OcaClassID(fields.to_vec())
+    }
+}
+
+/// The wire bytes of a value whose type only the context gives (for example
+/// the new value in a property-changed event, whose type is that of the
+/// property).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct OcaAnyValue(pub alloc::vec::Vec<u8>);
+
+/// A value in the proprietary range of an open enum. Only the enum's
+/// `TryFrom` makes one, so a value the enum lists never sits inside one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ProprietaryValue<T>(T);
+
+impl<T> ProprietaryValue<T> {
+    /// For the generated `TryFrom` impls only.
+    pub(crate) const fn new(value: T) -> Self {
+        ProprietaryValue(value)
+    }
+}
+
+impl<T: Copy> ProprietaryValue<T> {
+    /// The raw number.
+    pub const fn get(self) -> T {
+        self.0
+    }
+}
+
 /// A number that names no item of the enum it was converted to; the error type
 /// of every generated `TryFrom`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct UnknownValue(pub u32);
 
-/// A property, method or event ID: definition level and index within it.
+/// A method ID: definition level and index within it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct ElementId {
+pub struct MethodId {
     pub level: u16,
     pub index: u16,
+}
+
+/// A property ID: definition level and index within it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct PropertyId {
+    pub level: u16,
+    pub index: u16,
+}
+
+/// An event ID: definition level and index within it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct EventId {
+    pub level: u16,
+    pub index: u16,
+}
+
+impl From<MethodId> for OcaMethodID {
+    fn from(id: MethodId) -> Self {
+        OcaMethodID {
+            def_level: id.level,
+            method_index: id.index,
+        }
+    }
+}
+
+impl From<OcaMethodID> for MethodId {
+    fn from(id: OcaMethodID) -> Self {
+        MethodId {
+            level: id.def_level,
+            index: id.method_index,
+        }
+    }
+}
+
+impl From<PropertyId> for OcaPropertyID {
+    fn from(id: PropertyId) -> Self {
+        OcaPropertyID {
+            def_level: id.level,
+            property_index: id.index,
+        }
+    }
+}
+
+impl From<OcaPropertyID> for PropertyId {
+    fn from(id: OcaPropertyID) -> Self {
+        PropertyId {
+            level: id.def_level,
+            index: id.property_index,
+        }
+    }
+}
+
+impl From<EventId> for OcaEventID {
+    fn from(id: EventId) -> Self {
+        OcaEventID {
+            def_level: id.level,
+            event_index: id.index,
+        }
+    }
+}
+
+impl From<OcaEventID> for EventId {
+    fn from(id: OcaEventID) -> Self {
+        EventId {
+            level: id.def_level,
+            index: id.event_index,
+        }
+    }
 }
 
 /// What the model says about one class.
@@ -79,8 +184,9 @@ pub struct ClassInfo {
 #[derive(Debug)]
 pub struct PropertyInfo {
     pub name: &'static str,
-    pub id: ElementId,
+    pub id: PropertyId,
     pub type_name: &'static str,
+    pub ty: TypeDesc,
     pub deprecated: bool,
     pub alias_of: Option<&'static str>,
 }
@@ -90,7 +196,7 @@ pub struct PropertyInfo {
 #[derive(Debug)]
 pub struct MethodInfo {
     pub name: &'static str,
-    pub id: ElementId,
+    pub id: MethodId,
     pub inputs: &'static [ParamInfo],
     pub outputs: &'static [ParamInfo],
     pub deprecated: bool,
@@ -102,8 +208,9 @@ pub struct MethodInfo {
 #[derive(Debug)]
 pub struct EventInfo {
     pub name: &'static str,
-    pub id: ElementId,
+    pub id: EventId,
     pub data_type_name: &'static str,
+    pub data: TypeDesc,
     pub deprecated: bool,
     pub alias_of: Option<&'static str>,
 }
@@ -113,6 +220,81 @@ pub struct EventInfo {
 pub struct ParamInfo {
     pub name: &'static str,
     pub type_name: &'static str,
+    pub ty: TypeDesc,
+}
+
+/// The wire shape of a model type: enough to walk a value of it without the
+/// Rust type. Typedefs are described by their target.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum TypeDesc {
+    Bool,
+    U8,
+    U16,
+    U32,
+    U64,
+    I8,
+    I16,
+    I32,
+    I64,
+    F32,
+    F64,
+    String,
+    Blob,
+    LongBlob,
+    Bitstring,
+    ClassId,
+    /// Bytes whose type only the context gives (OcaAnyValue).
+    AnyValue,
+    /// A type the model does not describe; its length is unknown.
+    Opaque(&'static str),
+    /// A fixed-size array, including fixed-length blobs: Array(&U8, N).
+    Array(&'static TypeDesc, u32),
+    List(&'static TypeDesc),
+    List32(&'static TypeDesc),
+    Array1D(&'static TypeDesc),
+    List2D(&'static TypeDesc),
+    Array2D(&'static TypeDesc),
+    Map(&'static TypeDesc, &'static TypeDesc),
+    MultiMap(&'static TypeDesc, &'static TypeDesc),
+    Variant(&'static TypeDesc, &'static TypeDesc),
+    Enum(&'static EnumDesc),
+    /// Every bitset is 16 bits on the wire.
+    BitSet,
+    Struct(&'static StructDesc),
+}
+
+/// An enum: its items (current and deprecated names) and, for an open enum,
+/// the value from which every value up is legal. `wide` is true for a 16-bit
+/// enum.
+#[derive(Debug, PartialEq)]
+pub struct EnumDesc {
+    pub name: &'static str,
+    pub wide: bool,
+    pub items: &'static [(&'static str, u32)],
+    pub open_from: Option<u32>,
+}
+
+/// A struct, its fields in wire order. A generic struct has one per argument
+/// list it is used with, named as the model writes it (`OcaInterval<OcaTime>`).
+#[derive(Debug, PartialEq)]
+pub struct StructDesc {
+    pub name: &'static str,
+    pub fields: &'static [FieldDesc],
+}
+
+/// A struct field; `name` is the model's spelling (`ClassID`).
+#[derive(Debug, PartialEq)]
+pub struct FieldDesc {
+    pub name: &'static str,
+    pub ty: TypeDesc,
+}
+
+/// The description of a named, non-generic model type.
+pub fn type_desc(name: &str) -> Option<TypeDesc> {
+    TYPES
+        .binary_search_by(|(n, _)| (*n).cmp(name))
+        .ok()
+        .map(|i| TYPES[i].1)
 }
 
 impl ClassInfo {
@@ -130,7 +312,7 @@ impl ClassInfo {
 
     /// The method with this ID, searching this class then its ancestors. When
     /// two share the ID, the current one (not an old name) is returned.
-    pub fn method(&self, id: ElementId) -> Option<&'static MethodInfo> {
+    pub fn method(&self, id: MethodId) -> Option<&'static MethodInfo> {
         find(
             self,
             |c| c.methods,
@@ -140,7 +322,7 @@ impl ClassInfo {
     }
 
     /// The property with this ID; see [`ClassInfo::method`].
-    pub fn property(&self, id: ElementId) -> Option<&'static PropertyInfo> {
+    pub fn property(&self, id: PropertyId) -> Option<&'static PropertyInfo> {
         find(
             self,
             |c| c.properties,
@@ -150,7 +332,7 @@ impl ClassInfo {
     }
 
     /// The event with this ID; see [`ClassInfo::method`].
-    pub fn event(&self, id: ElementId) -> Option<&'static EventInfo> {
+    pub fn event(&self, id: EventId) -> Option<&'static EventInfo> {
         find(self, |c| c.events, |e| e.id == id, |e| e.alias_of.is_none())
     }
 }

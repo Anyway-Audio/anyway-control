@@ -22,9 +22,14 @@
 #                 (no `was`), a type the model lacks, used once referenced.
 #   member_name   class member by its original name (the `member` field).
 #   field_order   struct by name; error unless `fields` is exactly its fields.
+#   handwritten   element by name; `was` = its stereotype. The type is written by
+#                 hand in aes70-model: it is not emitted, and every reference
+#                 to it resolves to crate::<name>.
 #   fill          a use site with missing generic arguments; `was` = the type
 #                 string the model has there.
 #   bitset_width  bitset by name; error if the model gives it a bitset parent.
+#   open_enum     enum by name; error if the model already has a base item, or
+#                 if `from` is not above every item or does not fit the enum.
 
 # ---------------------------------------------------------------- not_abstract
 # Concrete stereotype (controlClass) but the UML isAbstract flag is set. The
@@ -161,7 +166,7 @@ reason = "Fields Min and Max have type 'DT', which names nothing; OcaInterval is
 [[type_param]]
 struct = "OcaClassIDField"
 param = "DT"
-reason = "Provisional. Field Value has type 'DT', which names nothing; the struct is a template over the field's data type, so DT is its type parameter. Plan 2 replaces OcaClassID, its only user, with a hand-written type."
+reason = "Provisional. Field Value has type 'DT', which names nothing; the struct is a template over the field's data type, so DT is its type parameter. Nothing uses the generated struct since OcaClassID became hand-written (see handwritten); it stays generated."
 
 [[type_param]]
 struct = "OcaPropertyChangedEventData"
@@ -178,26 +183,23 @@ struct = "OcaMapItem"
 param = "ValueType"
 reason = "Field Value has type 'ValueType', which names nothing; OcaMapItem is the entry of a generic map, so ValueType is its type parameter."
 
+# ----------------------------------------------------------------- handwritten
+
+[[handwritten]]
+name = "OcaClassID"
+was = "struct"
+reason = "The model has a struct of a field count and an array of OcaClassIDField<DT>, a template over each field's data type that no single Rust type can express. A class ID is a list of u16 fields (u16 count, then the fields), so it is written by hand as OcaClassID(Vec<u16>). OcaClassIDField stays generated; nothing uses it."
+
 # ------------------------------------------------------------------------ fill
 # A generic type used without (all of) its type arguments. Each missing
-# argument is carried as bytes (Vec<u8>) at the named site only.
-
-[[fill]]
-site = "OcaClassID.Fields"
-was = "OcaArray<OcaClassIDField>"
-reason = "Provisional. The field's element type OcaClassIDField<DT> is used without its argument: each class ID field's data type differs, so it is not one type. Carried as bytes; Plan 2 replaces OcaClassID with a hand-written type."
+# argument is carried as an OcaAnyValue (wire bytes) at the named site only.
 
 [[fill]]
 site = "OcaRoot.PropertyChanged"
 was = "OcaPropertyChangedEventData"
-reason = "Provisional. The event data OcaPropertyChangedEventData<DT> is used without its argument: the value's type is that of the changed property, known only at run time. Carried as bytes until the codec can decode it per property."
+reason = "Provisional. The event data OcaPropertyChangedEventData<DT> is used without its argument: the value's type is that of the changed property, known only at run time. Carried as an OcaAnyValue (wire bytes) until the codec can decode it per property."
 
 # ---------------------------------------------------------------------- rename
-
-[[rename]]
-from = "OcaArray<OcaClassIDField>"
-to = "OcaArray1D<OcaClassIDField>"
-reason = "Provisional. OcaClassID.Fields has 'OcaArray<OcaClassIDField>'; no type named OcaArray exists. OcaArray1D is the fixed-count array, and the count is carried by the sibling FieldCount field. Plan 2 replaces OcaClassID with a hand-written type."
 
 [[rename]]
 from = "T<ConstructionParameterDataType>"
@@ -261,6 +263,16 @@ reason = "Provisional. Stereotype bitset with no parent; every bitset that has o
 element = "OcaMediaTrackFunction"
 bits = 16
 reason = "Provisional. Stereotype bitset with no parent; every bitset that has one derives from OcaBitSet16, so 16 bits is assumed. Width to be confirmed against the AES70-2 text."
+
+# ------------------------------------------------------------------- open_enum
+# An enum the model leaves closed although its values beyond those listed are
+# defined elsewhere (for example by the device). Values from `from` up decode
+# as Proprietary and encode back unchanged.
+
+[[open_enum]]
+element = "OcaComponent"
+from = 1
+reason = "The model lists only BootLoader (0) and has no base item, but its own documentation says 'Except for the boot loader, all other values of this enum are device-specific'. Closed, it makes OcaVersion from real devices (component 1 and up) fail to decode. Opened from 1: every u16 but 0 is held as Proprietary."
 
 # ----------------------------------------------------------------- member_name
 

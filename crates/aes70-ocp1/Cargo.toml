@@ -1,0 +1,20 @@
+[package]
+name = "aes70-ocp1"
+description = "AES70 OCP.1 wire protocol: PDU framing, message codecs and data type encoding. no_std."
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
+publish = false
+
+[dependencies]
+aes70-model = { path = "../aes70-model", version = "0.1.0-alpha.2" }
+
+[features]
+# Exposes `sample` and `Rng` for tests.
+test-support = []
+
+[dev-dependencies]
+aes70-ocp1 = { path = ".", features = ["test-support"] }

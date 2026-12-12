@@ -1,0 +1,81 @@
+# aes70-ocp1
+
+The OCP.1 wire protocol of AES70 (OCA), in Rust: how values, messages and PDUs
+look as bytes on a TCP or WebSocket connection. It is `no_std` (with `alloc`)
+and its only dependency is `aes70-model`, the generated data types of the
+standard. It does no networking and holds no connection state.
+
+Not yet published (`publish = false`). It has not been checked against real
+devices, and the interop check against AES70py has not been run yet (see
+"Checks" below).
+
+## What it does
+
+- `Encode` / `Decode`, `to_bytes` / `from_bytes`: every data type of the 2024 model, including the deprecated ones, with the standard's byte layout (big-endian; strings counted in code points; bitstrings, class IDs, maps, lists and so on). `from_bytes` requires that the value uses all the bytes.
+- `encode_pdu` / `decode_pdu`: PDUs of every message type (command, command with response required, response, both notification forms, keep-alive in seconds or milliseconds). Parameters stay as raw bytes plus their count in the message types; `Params` turns a tuple of values into those bytes and back.
+- `Framer`: cuts a byte stream into whole PDUs, however the bytes arrive, with a limit on PDU size (`DEFAULT_MAX_PDU_LEN`) so a declared size never reserves memory.
+- `PropertyChangedRaw`: the data of a property-changed event, with the new value left as bytes until the property's type is known.
+- `Value`, `decode_value`, `encode_value`, `skip_value`: decode, encode or skip a value described at run time by the model's type descriptions, for cases where the type is only known from the model (for example a property's value, or an opaque value inside a list). `skip_value` decodes the value and discards it, so it allocates what `decode_value` does.
+- Behind the `test-support` feature (for tests only): `Rng`, `sample`, `RoundTripError` and `ALL_TYPES`, which build a sample of every type and check that it survives encode and decode.
+
+## Example
+
+```rust
+use aes70_model::MethodId;
+use aes70_ocp1::{decode_pdu, encode_pdu, from_bytes, to_bytes, Command, Pdu};
+
+// A value: a string is a u16 count of code points, then UTF-8.
+let bytes = to_bytes(&String::from("h\u{e9}")).unwrap();
+assert_eq!(bytes, [0, 2, b'h', 0xc3, 0xa9]);
+assert_eq!(from_bytes::<String>(&bytes).unwrap(), "h\u{e9}");
+
+// A PDU: one command, handle 1, object 10001, method 4.1, no parameters.
+let command = Command {
+    handle: 1,
+    target: 10001,
+    method: MethodId { level: 4, index: 1 },
+    param_count: 0,
+    params: &[],
+};
+let pdu = Pdu::Commands { response_required: true, messages: vec![command] };
+let mut wire = Vec::new();
+encode_pdu(&pdu, &mut wire).unwrap();
+assert_eq!(wire[0], 0x3b);
+assert_eq!(decode_pdu(&wire).unwrap().pdu, pdu);
+```
+
+## Behaviour worth knowing
+
+- The framer only cuts the stream into PDUs; the caller decodes each one. After a framing error the connection must be closed: OCP.1 over TCP cannot resynchronise, so the framer returns the same error from then on and discards what it holds.
+- A PDU with protocol version 1 or higher is accepted (real devices send others, for example 4); version 0 is an error. This crate sends version 1.
+- An opaque value takes every byte left, which may be none. In a list, map or 2-D value, an item that consumes no bytes after an opaque value has taken the rest is a decode error (`UnexpectedEnd`), so a list of two opaque values cannot decode as everything, then nothing.
+- Items that take no bytes on the wire (a struct with no fields, such as `OcaEmptyEventData`) decode whatever follows them, but one decode may produce at most 4096 of them plus one per byte of its input (`EMPTY_ITEMS_BASE` plus the length given to `Reader::new`); the budget is shared by every list, array, map and 2-D value in that decode, typed or dynamic, and running out is `DecodeError::TooManyEmptyItems`. Each call of `from_bytes`, `decode_params` or `Reader::new` starts a fresh budget.
+- A 2-D value with no columns has at most one row. More is `DecodeError::RowsWithoutColumns`, and the encoder refuses such a value with `EncodeError::RowsWithoutColumns`, so everything that encodes also decodes. No rows with a non-zero column count is accepted (and re-encodes as 0 by 0).
+- A count larger than the bytes that follow is a decode error (`UnexpectedEnd`) for items that take bytes. A count never sizes an allocation on its own: a list, map or 2-D value reserves at most 4096 bytes, and at most one item per byte left, ahead of the items it has read, and grows only as items are decoded (each from bytes that are present, or charged to the budget above); a blob, string or bitstring allocates only after its bytes are known to be present. So what a decode allocates is at most 4 KiB per level of nesting plus an amount proportional to its input's length, the factor being set by the in-memory size of the decoded types.
+- Extra parameters beyond those a method declares are ignored on decode; fewer is an error.
+- An enum value the 2024 model does not list is a decode error that names the type and value, except in the ranges the model marks as proprietary, and in `OcaComponent` every value but the boot loader's (device-specific, opened by an override in `tools/aes70-gen/overrides.toml`); those are accepted and encoded back unchanged.
+- Duplicate keys in a map are all kept.
+- `encode_pdu` refuses a keep-alive of zero (`EncodeError::BadKeepAlive`), which `decode_pdu` would reject.
+- `DecodeError` and `EncodeError` implement `Display` and `core::error::Error`, and are `#[non_exhaustive]`: match them with a wildcard arm.
+- `Response::oca_status()` reads the `status` byte as an `OcaStatus`.
+
+## Provisional encodings
+
+`aes70_ocp1::PROVISIONAL` lists these. Each rests on thin or conflicting sources and is unconfirmed against the text of the standard; do not rely on any of them.
+
+- `OcaLongBlob`: u32 length then the bytes. One library does this; the other has no such type.
+- `OcaList32`: u32 count then the items. One library reads the count as signed; nothing else confirms the type.
+- `OcaArray1D`: encoded like `OcaList` (u16 count then the items). No independent confirmation.
+- `OcaList2D` and `OcaArray2D`: u16 row count, u16 column count, then the items row by row; every row must have the same length. Three layouts were found in two libraries (rows then columns; columns then rows; a list of lists), so this is a choice, not a finding.
+- `OcaVariant`: u8 index (0 or 1) then the value. One library writes this and says the standard gives no rule.
+- Notification exception data: exception kind u8, try-again boolean, then a blob. Read from one library only.
+- Extra parameters ignored: more parameters than the method declares are skipped rather than rejected. A policy choice, not something the standard was found to say.
+
+## Where the format came from
+
+The layouts were read from two open-source implementations, SwiftOCA (Apache-2.0) and AES70py (MIT), and from the OCA Alliance's OCAMicro reference code, and then written fresh; no code was copied. One real-device capture (a property-changed notification with protocol version 4) is among the test vectors; it is the message in AES70py's test suite (`tests/test_ocp1.py`), used with thanks. The standard's text (AES70-3) had not been read when this was written, so everything above should be read as "matches what those sources agree on", and the Provisional list marks where they do not.
+
+## Checks
+
+- `cargo test -p aes70-ocp1` and the workspace check (`AES70_REQUIRE_MODEL=1 scripts/check.sh`) cover round trips for every type, the pinned test vectors, split and batched PDUs, and hostile input (huge counts, cut strings, bad sizes).
+- `scripts/interop.sh` feeds the bytes printed by `cargo run -p aes70-ocp1 --example vectors` to AES70py (decode then encode must reproduce them). AES70py is not copied or installed by the script: it needs a checkout in `reference/aes70py` and Python 3.12 or newer, and exits with code 3 and a message if no such Python is found. At the AES70py commit read for this work, about six of the sixteen lines are expected to end as LIBRARY-FAULT because of defects in that library (both command PDUs among them), so a clean run confirms less than its exit code suggests. **It has not been run yet.** A mismatch on a settled encoding is a bug here; a mismatch on a Provisional one is recorded, not fixed without a second source.

@@ -454,6 +454,57 @@ fn base_item_opens_an_enum() {
 }
 
 #[test]
+fn open_enum_override_opens_an_enum_without_a_base_item() {
+    let ov = overrides(&format!(
+        "[[open_enum]]\nelement = \"OcaMuteState\"\nfrom = 3\n{R}\n"
+    ));
+    let m = resolve(&mini(), &ov).unwrap();
+    let TypeKind::Enum {
+        open_from, items, ..
+    } = &ty(&m, "OcaMuteState").kind
+    else {
+        panic!("OcaMuteState is not an enum")
+    };
+    assert_eq!(*open_from, Some(3));
+    assert_eq!(items.len(), 2);
+}
+
+#[test]
+fn open_enum_override_errors() {
+    // From not above every item (Unmuted is 2), or too wide for a u8 enum.
+    for from in ["2", "256"] {
+        let ov = overrides(&format!(
+            "[[open_enum]]\nelement = \"OcaMuteState\"\nfrom = {from}\n{R}\n"
+        ));
+        let errs = errors(&mini(), &ov);
+        assert!(
+            has_error(&errs, &["open_enum OcaMuteState", "above every item"]),
+            "{errs:?}"
+        );
+    }
+    // The model opens it already.
+    let mut raw = mini();
+    let mut base = field(&mut raw, "OcaMuteState", "Muted").clone();
+    base.name = "ExpansionBase".to_string();
+    base.initial = Some("128".to_string());
+    element(&mut raw, "OcaMuteState").attributes.push(base);
+    let ov = overrides(&format!(
+        "[[open_enum]]\nelement = \"OcaMuteState\"\nfrom = 3\n{R}\n"
+    ));
+    let errs = errors(&raw, &ov);
+    assert!(
+        has_error(&errs, &["open_enum OcaMuteState", "ExpansionBase"]),
+        "{errs:?}"
+    );
+    // Not an enum: unused.
+    let ov = overrides(&format!(
+        "[[open_enum]]\nelement = \"OcaPair\"\nfrom = 3\n{R}\n"
+    ));
+    let errs = errors(&mini(), &ov);
+    assert!(has_error(&errs, &["open_enum OcaPair"]), "{errs:?}");
+}
+
+#[test]
 fn unknown_base_item_is_an_error() {
     let mut raw = mini();
     let mut base = field(&mut raw, "OcaMuteState", "Muted").clone();
@@ -669,6 +720,44 @@ fn type_param_override_applies() {
 }
 
 #[test]
+fn handwritten_override_leaves_the_type_to_the_model_crate() {
+    let ov = overrides(&format!(
+        "[[handwritten]]\nname = \"OcaPair\"\nwas = \"struct\"\n{R}\n"
+    ));
+    let m = resolve(&mini(), &ov).unwrap();
+    assert_eq!(ty(&m, "OcaPair").kind, TypeKind::HandWritten);
+    let src = aes70_gen::emit::emit_types(&m, false).unwrap();
+    assert!(!src.contains("struct OcaPair"), "{src}");
+}
+
+#[test]
+fn handwritten_override_naming_nothing_is_an_error() {
+    let ov = overrides(&format!(
+        "[[handwritten]]\nname = \"OcaNoSuchType\"\nwas = \"struct\"\n{R}\n"
+    ));
+    let errs = errors(&mini(), &ov);
+    assert!(
+        has_error(&errs, &["unused override", "OcaNoSuchType"]),
+        "{errs:?}"
+    );
+}
+
+#[test]
+fn handwritten_override_notices_a_corrected_model() {
+    let ov = overrides(&format!(
+        "[[handwritten]]\nname = \"OcaPair\"\nwas = \"datatype\"\n{R}\n"
+    ));
+    let errs = errors(&mini(), &ov);
+    assert!(
+        has_error(
+            &errs,
+            &["handwritten OcaPair", "\"datatype\"", "\"struct\""]
+        ),
+        "{errs:?}"
+    );
+}
+
+#[test]
 fn opaque_override_on_existing_type() {
     let ov = overrides(&format!(
         "[[opaque]]\nname = \"OcaPair\"\nwas = \"struct\"\n{R}\n"
@@ -855,7 +944,7 @@ fn bare_generic_head_needs_a_fill_override() {
     let m = resolve(&raw, &ov).unwrap();
     assert_eq!(m.fills, ["OcaPair.Left"]);
     let src = aes70_gen::emit::emit_types(&m, false).unwrap();
-    assert!(src.contains("pub left: Vec<u8>"), "{src}");
+    assert!(src.contains("pub left: crate::OcaAnyValue"), "{src}");
 }
 
 #[test]
@@ -877,7 +966,10 @@ fn bare_generic_struct_needs_a_fill_override() {
     ));
     let m = resolve(&raw, &ov).unwrap();
     let src = aes70_gen::emit::emit_classes(&m, false).unwrap();
-    assert!(src.contains("type_name: \"OcaPair<Vec<u8>>\""), "{src}");
+    assert!(
+        src.contains("type_name: \"OcaPair<crate::OcaAnyValue>\""),
+        "{src}"
+    );
 }
 
 #[test]
