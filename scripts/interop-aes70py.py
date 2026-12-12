@@ -109,20 +109,22 @@ def check_value(name, data):
     if entry is None:
         return UNCHECKED, "no AES70py type"
     make, expected = entry
-    typ = make()
     buf = bytearray(data)
     try:
-        pos, value = call("decode_from", typ.decode_from, buf, 0)
+        typ = call("building the type", make)
+        if typ is None:
+            raise LibraryFault("building the type returned None")
+        pos, value = call("decode_from", lambda b: typ.decode_from(b, 0), buf)
     except LibraryFault as e:
-        return FAULT, "%s; encode direction not tried" % e
+        return FAULT, "%s; nothing else could be compared" % e
     if pos != len(buf):
         return MISMATCH, "decoded %d of %d bytes" % (pos, len(buf))
     plain = as_plain(value)
     if plain != expected:
         return MISMATCH, "decoded to %r, expected %r" % (plain, expected)
     try:
-        out = bytearray(call("encoded_length", typ.encoded_length, plain))
-        end = call("encode_to", typ.encode_to, out, 0, plain)
+        out = bytearray(call("encoded_length", lambda v: typ.encoded_length(v), plain))
+        end = call("encode_to", lambda b, v: typ.encode_to(b, 0, v), out, plain)
     except LibraryFault as e:
         return FAULT, "AES70py decoded the expected value; %s" % e
     again = bytes(out[:end])

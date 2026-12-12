@@ -2,7 +2,8 @@
 # Interop check of aes70-ocp1 against AES70py (MIT, in reference/aes70py, not committed).
 # Not part of scripts/check.sh. Needs Python 3.12 or newer; installs nothing.
 #
-# Exit status: 0 all lines OK or UNCHECKED (or the reference checkout is absent),
+# Exit status: 0 no MISMATCH (lines may still be UNCHECKED or LIBRARY-FAULT, which
+#              do not fail the run; or the reference checkout is absent),
 #              1 a mismatch, 2 bad vector input,
 #              3 no Python >= 3.12 found (nothing was run).
 set -euo pipefail
