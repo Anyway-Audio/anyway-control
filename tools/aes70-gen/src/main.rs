@@ -1,0 +1,60 @@
+use aes70_gen::{generate, Options, Outcome};
+use clap::Parser;
+use std::path::PathBuf;
+
+/// Generates the AES70 object model crate sources from the official XMI model.
+#[derive(Parser)]
+#[command(version)]
+struct Cli {
+    /// The AES70-2-2024 Annex A XMI model.
+    #[arg(long)]
+    xmi: PathBuf,
+    /// Corrections to the official model.
+    #[arg(long, default_value = "tools/aes70-gen/overrides.toml")]
+    overrides: PathBuf,
+    /// Directory the generated files are written to.
+    #[arg(long)]
+    out: PathBuf,
+    /// Include the model's descriptive text in the generated code.
+    #[arg(long)]
+    docs: bool,
+    /// Write nothing; exit 3 if the files on disk differ from what would be generated.
+    #[arg(long)]
+    check: bool,
+}
+
+fn main() {
+    let cli = Cli::parse();
+    let options = Options {
+        xmi: cli.xmi,
+        overrides: cli.overrides,
+        out: cli.out,
+        docs: cli.docs,
+        check: cli.check,
+    };
+    let code = match generate(&options) {
+        Ok(Outcome::Written(files)) => {
+            for f in files {
+                println!("wrote {}", f.display());
+            }
+            0
+        }
+        Ok(Outcome::UpToDate) => {
+            println!("up to date");
+            0
+        }
+        Ok(Outcome::Stale(files)) => {
+            for f in files {
+                eprintln!("stale: {}", f.display());
+            }
+            3
+        }
+        Err(message) => {
+            for line in message.lines() {
+                eprintln!("error: {line}");
+            }
+            1
+        }
+    };
+    std::process::exit(code);
+}

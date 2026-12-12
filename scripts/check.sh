@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+if ! command -v cargo >/dev/null 2>&1 && [ -f "$HOME/.cargo/env" ]; then
+    . "$HOME/.cargo/env"
+fi
+cargo fmt --all --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+if [ -f reference/AES70-2-2024-AnnexA.xmi ]; then
+    cargo run -q -p aes70-gen -- --xmi reference/AES70-2-2024-AnnexA.xmi --out crates/aes70-model/src/generated --check
+elif [ "${AES70_REQUIRE_MODEL:-}" = "1" ]; then
+    echo "error: reference model absent and AES70_REQUIRE_MODEL=1: put it at reference/AES70-2-2024-AnnexA.xmi" >&2
+    exit 1
+else
+    echo "SKIP: reference model absent"
+fi
+cargo build -p aes70-model --target thumbv7em-none-eabihf

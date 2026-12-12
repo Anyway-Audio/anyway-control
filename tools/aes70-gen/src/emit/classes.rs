@@ -1,0 +1,273 @@
+//! Emit one static ID table per AES70 class, the registry and its lookup.
+
+use super::types::{deprecated, doc_attrs, Emitter};
+use super::{snake, HEADER};
+use crate::ir::{ClassDef, ElementId, Model, Param};
+use proc_macro2::{Ident, Literal, Span, TokenStream};
+use quote::quote;
+use std::collections::BTreeMap;
+
+/// Emit the tables of every class of `m` as one formatted Rust file. `docs`
+/// adds the class descriptions as doc comments. Every problem found is
+/// reported, naming the class and member.
+pub fn emit_classes(m: &Model, docs: bool) -> Result<String, Vec<String>> {
+    let mut e = Emitter::new(m);
+    let mut errors = Vec::new();
+    check_names(m, &mut errors);
+    let mut items = Vec::new();
+    for c in &m.classes {
+        if let Some(item) = class(&mut e, m, c, docs, &mut errors) {
+            items.push(item);
+        }
+    }
+    errors.append(&mut e.errors);
+    let mut order: Vec<&ClassDef> = m.classes.iter().collect();
+    order.sort_by(|a, b| a.class_id.cmp(&b.class_id));
+    for w in order.windows(2) {
+        if w[0].class_id == w[1].class_id {
+            errors.push(format!(
+                "{}: same class ID {:?} as {}",
+                w[1].name, w[1].class_id, w[0].name
+            ));
+        }
+    }
+    if !errors.is_empty() {
+        return Err(errors);
+    }
+    let registry: Vec<Ident> = order.iter().map(|c| static_ident(&c.name)).collect();
+    let file = quote! {
+        use crate::{ClassInfo, ElementId, EventInfo, MethodInfo, ParamInfo, PropertyInfo};
+        #(#items)*
+        /// Every class, sorted by class ID.
+        pub static CLASSES: &[&ClassInfo] = &[#(&#registry),*];
+        /// The class with this class ID, if the model has one.
+        pub fn class_by_id(id: &[u16]) -> Option<&'static ClassInfo> {
+            CLASSES
+                .binary_search_by(|c| c.class_id.cmp(id))
+                .ok()
+                .map(|i| CLASSES[i])
+        }
+    };
+    let file: syn::File = syn::parse2(file).map_err(|err| vec![format!("emitted code: {err}")])?;
+    Ok(format!("{HEADER}\n{}", prettyplease::unparse(&file)))
+}
+
+fn screaming(name: &str) -> String {
+    snake(name).to_ascii_uppercase()
+}
+
+fn static_ident(name: &str) -> Ident {
+    Ident::new(&screaming(name), Span::call_site())
+}
+
+/// Two classes may not share a static or module name.
+fn check_names(m: &Model, errors: &mut Vec<String>) {
+    let mut statics: BTreeMap<String, &str> = BTreeMap::new();
+    let mut modules: BTreeMap<String, &str> = BTreeMap::new();
+    for c in &m.classes {
+        if let Some(first) = statics.insert(screaming(&c.name), &c.name) {
+            errors.push(format!(
+                "{}: same static name {} as {first}",
+                c.name,
+                screaming(&c.name)
+            ));
+        }
+        if let Some(first) = modules.insert(snake(&c.name), &c.name) {
+            errors.push(format!(
+                "{}: same module name {} as {first}",
+                c.name,
+                snake(&c.name)
+            ));
+        }
+    }
+}
+
+fn id_tokens(id: ElementId) -> TokenStream {
+    let (level, index) = (
+        Literal::u16_unsuffixed(id.level),
+        Literal::u16_unsuffixed(id.index),
+    );
+    quote! { ElementId { level: #level, index: #index } }
+}
+
+fn class(
+    e: &mut Emitter,
+    m: &Model,
+    c: &ClassDef,
+    docs: bool,
+    errors: &mut Vec<String>,
+) -> Option<TokenStream> {
+    let before = (errors.len(), e.errors.len());
+    let parent = match &c.parent {
+        None => quote! { None },
+        Some(p) if m.classes.iter().any(|o| &o.name == p) => {
+            let p = static_ident(p);
+            quote! { Some(&#p) }
+        }
+        Some(p) => {
+            errors.push(format!("{}: parent class {p} is not in the model", c.name));
+            quote! { None }
+        }
+    };
+    let mut consts: Vec<TokenStream> = Vec::new();
+    let mut names: BTreeMap<String, String> = BTreeMap::new();
+    let mut constant =
+        |errors: &mut Vec<String>, const_name: String, member: String, id: ElementId, dep: bool| {
+            if let Some(first) = names.insert(const_name.clone(), member.clone()) {
+                errors.push(format!(
+                    "{}.{member}: same constant name {const_name} as {}.{first}",
+                    c.name, c.name
+                ));
+                return;
+            }
+            let Ok(ident) = syn::parse_str::<Ident>(&const_name) else {
+                errors.push(format!(
+                    "{}.{member}: {const_name:?} is not a valid Rust identifier",
+                    c.name
+                ));
+                return;
+            };
+            let attrs = if dep {
+                deprecated()
+            } else {
+                TokenStream::new()
+            };
+            let id = id_tokens(id);
+            consts.push(quote! { #attrs pub const #ident: ElementId = #id; });
+        };
+
+    let mut props = Vec::new();
+    for p in &c.properties {
+        let site = format!("{}.{}", c.name, p.name);
+        constant(
+            errors,
+            format!("PROP_{}", screaming(&p.name)),
+            p.name.clone(),
+            p.id,
+            p.deprecated,
+        );
+        let Some(ty) = e.type_string(&p.ty, &site) else {
+            continue;
+        };
+        let (name, id) = (&p.name, id_tokens(p.id));
+        let (dep, alias) = (p.deprecated, alias(&p.alias_of));
+        props.push(quote! {
+            PropertyInfo { name: #name, id: #id, type_name: #ty, deprecated: #dep, alias_of: #alias }
+        });
+    }
+    let mut methods = Vec::new();
+    for md in &c.methods {
+        let site = format!("{}.{}", c.name, md.name);
+        constant(
+            errors,
+            screaming(&md.name),
+            md.name.clone(),
+            md.id,
+            md.deprecated,
+        );
+        let inputs = params(e, &md.inputs, &site);
+        let outputs = params(e, &md.outputs, &site);
+        let (Some(inputs), Some(outputs)) = (inputs, outputs) else {
+            continue;
+        };
+        let (name, id) = (&md.name, id_tokens(md.id));
+        let (dep, alias) = (md.deprecated, alias(&md.alias_of));
+        methods.push(quote! {
+            MethodInfo {
+                name: #name, id: #id, inputs: &[#(#inputs),*], outputs: &[#(#outputs),*],
+                deprecated: #dep, alias_of: #alias,
+            }
+        });
+    }
+    let mut events = Vec::new();
+    for ev in &c.events {
+        let site = format!("{}.{}", c.name, ev.name);
+        constant(
+            errors,
+            format!("EVENT_{}", screaming(&ev.name)),
+            ev.name.clone(),
+            ev.id,
+            ev.deprecated,
+        );
+        let Some(ty) = e.type_string(&ev.data, &site) else {
+            continue;
+        };
+        let (name, id) = (&ev.name, id_tokens(ev.id));
+        let (dep, alias) = (ev.deprecated, alias(&ev.alias_of));
+        events.push(quote! {
+            EventInfo { name: #name, id: #id, data_type_name: #ty, deprecated: #dep, alias_of: #alias }
+        });
+    }
+    if (errors.len(), e.errors.len()) != before {
+        return None;
+    }
+
+    let import = if consts.is_empty() {
+        TokenStream::new()
+    } else {
+        quote! { use crate::ElementId; }
+    };
+    let id = static_ident(&c.name);
+    let module = Ident::new(&snake(&c.name), Span::call_site());
+    let name = &c.name;
+    let class_id: Vec<Literal> = c
+        .class_id
+        .iter()
+        .map(|&n| Literal::u16_unsuffixed(n))
+        .collect();
+    let version = Literal::u16_unsuffixed(c.version);
+    let (is_abstract, dep) = (c.is_abstract, c.deprecated);
+    let doc = if docs {
+        doc_attrs(c.doc.as_deref())
+    } else {
+        TokenStream::new()
+    };
+    let mark = if c.deprecated {
+        deprecated()
+    } else {
+        TokenStream::new()
+    };
+    Some(quote! {
+        #doc
+        #mark
+        pub static #id: ClassInfo = ClassInfo {
+            name: #name,
+            class_id: &[#(#class_id),*],
+            version: #version,
+            parent: #parent,
+            is_abstract: #is_abstract,
+            deprecated: #dep,
+            properties: &[#(#props),*],
+            methods: &[#(#methods),*],
+            events: &[#(#events),*],
+        };
+        #mark
+        pub mod #module {
+            #import
+            #(#consts)*
+        }
+    })
+}
+
+fn alias(a: &Option<String>) -> TokenStream {
+    match a {
+        Some(n) => quote! { Some(#n) },
+        None => quote! { None },
+    }
+}
+
+fn params(e: &mut Emitter, ps: &[Param], site: &str) -> Option<Vec<TokenStream>> {
+    let mut out = Vec::new();
+    let mut ok = true;
+    for p in ps {
+        let site = format!("{site}({})", p.name);
+        match e.type_string(&p.ty, &site) {
+            Some(ty) => {
+                let name = &p.name;
+                out.push(quote! { ParamInfo { name: #name, type_name: #ty } });
+            }
+            None => ok = false,
+        }
+    }
+    ok.then_some(out)
+}

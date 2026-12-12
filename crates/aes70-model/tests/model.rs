@@ -1,0 +1,248 @@
+use aes70_model::*;
+
+#[test]
+fn enum_values() {
+    assert_eq!(OcaMuteState::Muted as u8, 1);
+    assert_eq!(OcaMuteState::Unmuted as u8, 2);
+    assert_eq!(OcaStatus::OK as u8, 0);
+    assert_eq!(OcaStatus::ParameterOutOfRange as u8, 7);
+    assert_eq!(OcaMuteState::try_from(2u8), Ok(OcaMuteState::Unmuted));
+    assert_eq!(OcaMuteState::try_from(9u8), Err(UnknownValue(9)));
+}
+
+#[test]
+fn struct_shapes() {
+    let id = OcaMethodID {
+        def_level: 4,
+        method_index: 1,
+    };
+    assert_eq!(id.def_level, 4);
+    let _db: OcaDB = -6.0_f32;
+    let _onos: Vec<OcaONo> = vec![10001u32]; // OcaONo aliases down to u32
+}
+
+#[test]
+fn bitset() {
+    assert_eq!(OcaParameterMask::Par3.0, 4);
+}
+
+#[test]
+#[allow(deprecated)]
+fn deprecated_enum_name_is_an_alias() {
+    assert_eq!(
+        OcaTimeDeliveryMechanism::None,
+        OcaTimeDeliveryMechanism::Local
+    );
+    assert_eq!(
+        OcaTimeDeliveryMechanism::try_from(1u8),
+        Ok(OcaTimeDeliveryMechanism::Local)
+    );
+}
+
+#[test]
+fn gain_table() {
+    assert_eq!(OCA_GAIN.class_id, [1, 1, 1, 5]);
+    assert_eq!(OCA_GAIN.version, 3);
+    assert_eq!(oca_gain::GET_GAIN, ElementId { level: 4, index: 1 });
+    let m = OCA_GAIN.method(oca_gain::GET_GAIN).unwrap();
+    assert_eq!(
+        m.outputs.iter().map(|p| p.name).collect::<Vec<_>>(),
+        ["Gain", "minGain", "maxGain"]
+    );
+    assert!(m.inputs.is_empty());
+}
+
+#[test]
+fn inheritance() {
+    assert!(OCA_GAIN.is_a(&OCA_ROOT));
+    assert!(!OCA_ROOT.is_a(&OCA_GAIN));
+    // a root method is reachable from a leaf class
+    assert_eq!(
+        OCA_MUTE
+            .method(ElementId { level: 1, index: 1 })
+            .unwrap()
+            .name,
+        "GetClassIdentification"
+    );
+    assert_eq!(
+        OCA_ROOT
+            .event(ElementId { level: 1, index: 1 })
+            .unwrap()
+            .name,
+        "PropertyChanged"
+    );
+}
+
+#[test]
+fn registry() {
+    assert_eq!(CLASSES.len(), 123);
+    assert_eq!(class_by_id(&[1, 1, 1, 2]).unwrap().name, "OcaMute");
+    assert_eq!(class_by_id(&[1, 3, 1]).unwrap().name, "OcaDeviceManager");
+    assert!(class_by_id(&[9, 9]).is_none());
+    assert!(CLASSES.windows(2).all(|w| w[0].class_id < w[1].class_id)); // sorted, no duplicates
+    assert!(class_by_id(&[1, 1, 1, 5])
+        .unwrap()
+        .properties
+        .iter()
+        .all(|p| p.name != "ClassID"));
+}
+
+#[test]
+fn renamed_member_resolves_to_current_name() {
+    let id = ElementId { level: 1, index: 3 };
+    assert_eq!(OCA_ROOT.method(id).unwrap().name, "SetLockNoReadWrite");
+    let old = OCA_ROOT
+        .methods
+        .iter()
+        .find(|m| m.name == "LockTotal")
+        .unwrap();
+    assert_eq!(
+        OCA_GAIN.method(id).unwrap().name,
+        "SetLockNoReadWrite" // resolved from a descendant
+    );
+    assert_eq!(old.alias_of, Some("SetLockNoReadWrite"));
+    assert!(old.deprecated);
+    assert_eq!(old.id, id);
+}
+
+#[test]
+fn type_names_use_the_generated_spelling() {
+    let m = OCA_ROOT
+        .methods
+        .iter()
+        .flat_map(|m| m.inputs.iter().chain(m.outputs))
+        .map(|p| p.type_name)
+        .collect::<Vec<_>>();
+    assert!(!m.is_empty());
+    assert!(m.iter().all(|t| !t.contains(" <") && !t.contains("< ")));
+    // A known generic parameter, spelled as in the data types.
+    let get_members = OCA_BLOCK
+        .methods
+        .iter()
+        .find(|m| m.name == "GetMembers")
+        .unwrap();
+    assert_eq!(
+        get_members.outputs[0].type_name,
+        "Vec<OcaObjectIdentification>"
+    );
+}
+
+#[test]
+#[allow(deprecated)]
+fn position_enable_override() {
+    let p = OCA_SWITCH
+        .properties
+        .iter()
+        .find(|p| p.name == "PositionEnable")
+        .unwrap();
+    assert_eq!(p.alias_of, Some("PositionEnableFlags"));
+    assert_eq!(oca_switch::PROP_POSITION_ENABLE, p.id);
+}
+
+fn param_type(class: &ClassInfo, method: &str, param: &str) -> &'static str {
+    let m = class.methods.iter().find(|m| m.name == method).unwrap();
+    m.inputs
+        .iter()
+        .chain(m.outputs)
+        .find(|p| p.name == param)
+        .unwrap()
+        .type_name
+}
+
+fn property_type(class: &ClassInfo, property: &str) -> &'static str {
+    class
+        .properties
+        .iter()
+        .find(|p| p.name == property)
+        .unwrap()
+        .type_name
+}
+
+#[test]
+fn each_wire_form_has_its_own_rust_type() {
+    // OcaLongBlob, through a generated field that uses it.
+    let command = OcaCommand {
+        method: OcaMethod {
+            o_no: 10001,
+            method_id: OcaMethodID {
+                def_level: 4,
+                method_index: 2,
+            },
+        },
+        parameters: vec![OcaLongBlob(vec![1, 2, 3])],
+    };
+    assert_eq!(command.parameters[0].0, [1, 2, 3]);
+    // OcaList32, as OcaCommandSetAgent.Execute takes it.
+    assert_eq!(
+        param_type(&OCA_COMMAND_SET_AGENT, "Execute", "Commands"),
+        "crate::OcaList32<OcaCommand>"
+    );
+    let commands: OcaList32<OcaCommand> = OcaList32(vec![command]);
+    assert_eq!(commands.0.len(), 1);
+    // OcaBitstring, as OcaBitstringSensor.Reading has it.
+    assert_eq!(
+        property_type(&OCA_BITSTRING_SENSOR, "Reading"),
+        "crate::OcaBitstring"
+    );
+    let bits = OcaBitstring(vec![true, false, true]);
+    assert_eq!(bits.0.len(), 3);
+    // OcaArray2D, as OcaMatrix.Members has it.
+    assert_eq!(
+        property_type(&OCA_MATRIX, "Members"),
+        "crate::OcaArray2D<OcaONo>"
+    );
+    let members: OcaArray2D<OcaONo> = OcaArray2D(vec![vec![1, 2], vec![3, 4]]);
+    assert_eq!(members.0[1][0], 3);
+    // No generated member uses these yet; they exist so that no two wire
+    // forms share a Rust type.
+    let _: OcaList2D<OcaUint8> = OcaList2D(vec![vec![1]]);
+    let _: OcaArray1D<OcaUint8> = OcaArray1D(vec![1, 2]);
+    // The sized array and the fixed-length blob are plain Rust arrays.
+    #[allow(deprecated)]
+    let _: OcaModelGUID = OcaModelGUID {
+        reserved: [0],
+        mfr_code: [1, 2, 3],
+        model_code: [4, 5, 6, 7],
+    };
+}
+
+#[test]
+fn open_enum_holds_proprietary_values() {
+    type E = OcaPositionCoordinateSystem;
+    assert_eq!(E::ProprietaryBase, 128);
+    assert_eq!(E::try_from(200u8), Ok(E::Proprietary(200)));
+    assert_eq!(E::Proprietary(200).value(), 200);
+    assert_eq!(E::try_from(128u8), Ok(E::Proprietary(128)));
+    assert_eq!(E::try_from(6u8), Ok(E::NAV));
+    assert_eq!(E::NAV.value(), 6);
+    assert_eq!(E::try_from(50u8), Err(UnknownValue(50)));
+    for v in 0..=u8::MAX {
+        if let Ok(x) = E::try_from(v) {
+            assert_eq!(x.value(), v);
+        }
+    }
+}
+
+#[test]
+fn closed_enum_rejects_unlisted_values() {
+    assert_eq!(OcaMuteState::try_from(9u8), Err(UnknownValue(9)));
+    assert_eq!(OcaMuteState::try_from(200u8), Err(UnknownValue(200)));
+    assert_eq!(OcaMuteState::Unmuted.value(), 2);
+}
+
+#[test]
+#[allow(deprecated)]
+fn renamed_struct_field_is_emitted_once() {
+    // The model's deprecated Index shares ID's position: one wire field.
+    let id = OcaMediaConnectorID { id: 7 };
+    assert_eq!(id.id, 7);
+}
+
+#[test]
+#[allow(deprecated)]
+fn deprecated_class_is_still_registered() {
+    let grouper = class_by_id(&[1, 2, 2]).unwrap();
+    assert_eq!(grouper.name, "OcaGrouper");
+    assert!(grouper.deprecated);
+    assert!(core::ptr::eq(grouper, &OCA_GROUPER));
+}
