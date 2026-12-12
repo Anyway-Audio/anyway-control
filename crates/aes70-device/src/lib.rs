@@ -73,4 +73,10 @@ pub const PROVISIONAL: &[&str] = &[
     "subscribing to an event ID that the emitter's class does not define is accepted (it never delivers)",
     "notification PDUs count towards max_queued_bytes as responses do: a session whose queue would pass it is closed and its queue freed",
     "closing a session, by disconnect or otherwise, removes its subscriptions",
+    "a session has no heartbeat, and never times out, until its controller sends a keep-alive; the controller's latest keep-alive sets the interval",
+    "a well-formed keep-alive of interval 0 (either form) turns the session's heartbeat off and does not close the session, though the wire notes call 0 invalid",
+    "after one interval with nothing queued for a session, the device queues a keep-alive in the form and value of the controller's latest one; it counts towards max_queued_bytes as responses do",
+    "a session on which no PDU (of any type) has been received for three keep-alive intervals is closed",
+    "a time earlier than one given before counts as the latest time given: no time passed",
+    "a heartbeat deadline that would pass u64::MAX milliseconds never falls due",
 ];

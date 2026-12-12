@@ -6,7 +6,7 @@ that controllers can call the device's objects. It is `no_std` (with
 `aes70-ocp1` (the wire protocol).
 
 Not yet published (`publish = false`) and not yet usable on a network:
-keep-alive, locks and the TCP adapter are still to come.
+locks and the TCP adapter are still to come.
 
 ## What it does
 

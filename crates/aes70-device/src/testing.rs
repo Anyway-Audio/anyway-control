@@ -3,7 +3,7 @@
 
 use crate::{Device, SessionId};
 use aes70_model::{MethodId, OcaStatus};
-use aes70_ocp1::{decode_pdu, encode_pdu, Command, Framer, Params, Pdu};
+use aes70_ocp1::{decode_pdu, encode_pdu, Command, Framer, KeepAlive, Params, Pdu};
 use alloc::vec::Vec;
 
 /// One controller session on a [`Device`]. Its helpers panic when the
@@ -83,6 +83,19 @@ impl Peer {
             }
         }
         panic!("no response to handle {handle}");
+    }
+
+    /// Sends a keep-alive PDU of interval `k` (which must not be zero; see
+    /// [`Peer::send_raw`] for that), then returns what [`Peer::send_raw`]
+    /// does.
+    ///
+    /// # Panics
+    ///
+    /// When `k` is zero, or the device's output does not frame.
+    pub fn keep_alive(&mut self, dev: &mut Device, k: KeepAlive) -> Vec<Vec<u8>> {
+        let mut pdu = Vec::new();
+        encode_pdu(&Pdu::KeepAlive(k), &mut pdu).expect("a keep-alive of zero does not encode");
+        self.send_raw(dev, &pdu)
     }
 
     /// Sends `bytes` as received on this session, then returns every whole

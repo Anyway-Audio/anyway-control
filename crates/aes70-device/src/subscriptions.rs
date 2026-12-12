@@ -164,6 +164,12 @@ impl Subscriptions {
         }
     }
 
+    /// How many subscriptions `session` holds.
+    #[cfg(feature = "test-support")]
+    pub(crate) fn held(&self, session: SessionId) -> usize {
+        self.counts.get(&session).copied().unwrap_or(0)
+    }
+
     /// Forgets everything `session` held (one pass over the table, once per
     /// closed session).
     pub(crate) fn remove_session(&mut self, session: SessionId) {
@@ -187,6 +193,7 @@ impl Subscriptions {
         events: &[RaisedEvent],
         sessions: &mut BTreeMap<SessionId, Session>,
         max_queued_bytes: usize,
+        now: u64,
     ) -> (Vec<SessionId>, u32) {
         let mut full = Vec::new();
         let mut dropped: u32 = 0;
@@ -206,7 +213,7 @@ impl Subscriptions {
                     continue;
                 };
                 let pdu = notification(raised, holder.subscriber, context);
-                match session.queue(&pdu, max_queued_bytes) {
+                match session.queue(&pdu, max_queued_bytes, now) {
                     Ok(()) => {}
                     Err(QueueError::Full) => full.push(holder.session),
                     Err(QueueError::Encode) => dropped = dropped.saturating_add(1),

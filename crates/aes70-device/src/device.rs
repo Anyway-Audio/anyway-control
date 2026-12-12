@@ -1,5 +1,5 @@
 use crate::object::{inputs, inputs_end, outputs};
-use crate::session::{QueueError, Session};
+use crate::session::{Due, QueueError, Session};
 use crate::subscriptions::Subscriptions;
 use crate::{
     AddError, Block, Context, DeviceInfo, DeviceManager, Handle, Limits, Object, RaisedEvent,
@@ -48,7 +48,8 @@ const SUBSCRIPTION_MANAGER_ROLE: &str = "SubscriptionManager";
 /// An AES70 device: its objects, and the sessions of the controllers
 /// talking to it. Bytes and time go in, bytes come out; it does no
 /// networking of its own. Time is a monotonic count of milliseconds given by
-/// the caller.
+/// the caller; a time earlier than one given before counts as the latest one
+/// given (no time passed).
 pub struct Device {
     limits: Limits,
     tree: Tree,
@@ -58,6 +59,8 @@ pub struct Device {
     next_session: u32,
     next_ono: u32,
     dropped_events: u64,
+    /// The latest time given by the caller, in ms.
+    clock: u64,
 }
 
 impl fmt::Debug for Device {
@@ -84,6 +87,7 @@ impl Device {
             next_session: 0,
             next_ono: FIRST_FREE_ONO,
             dropped_events: 0,
+            clock: 0,
         };
         device.place(ROOT_BLOCK_ONO, ROOT_ROLE, None, Box::new(Block::new()));
         device.place(
@@ -199,7 +203,8 @@ impl Device {
     }
 
     /// Opens a session; `None` when `Limits::max_sessions` are open.
-    pub fn connect(&mut self, _now: u64) -> Option<SessionId> {
+    pub fn connect(&mut self, now: u64) -> Option<SessionId> {
+        let now = self.advance(now);
         if self.sessions.len() >= self.limits.max_sessions {
             return None;
         }
@@ -210,14 +215,15 @@ impl Device {
         }
         self.next_session = id.0.wrapping_add(1);
         self.sessions
-            .insert(id, Session::new(self.limits.max_pdu_len));
+            .insert(id, Session::new(self.limits.max_pdu_len, now));
         Some(id)
     }
 
     /// Takes bytes received on session `s`. Each whole PDU is handled in
     /// turn; bytes that do not frame, or a PDU that does not decode, close
-    /// the session.
-    pub fn receive(&mut self, s: SessionId, bytes: &[u8], _now: u64) {
+    /// the session. Every whole PDU counts as activity on the session.
+    pub fn receive(&mut self, s: SessionId, bytes: &[u8], now: u64) {
+        let now = self.advance(now);
         let Some(session) = self.sessions.get_mut(&s) else {
             return;
         };
@@ -228,6 +234,7 @@ impl Device {
             };
             match session.framer.next_pdu() {
                 Ok(Some(pdu)) => {
+                    session.received(now);
                     if self.handle_pdu(s, &pdu).is_err() {
                         self.close(s);
                         return;
@@ -247,6 +254,46 @@ impl Device {
         if let Some(session) = self.sessions.get_mut(&s) {
             out.append(&mut session.out);
         }
+    }
+
+    /// The earliest time at which [`Device::handle_timeout`] has something
+    /// to do; `None` when no session has a heartbeat.
+    ///
+    /// A session has one once its controller sends a keep-alive: the device
+    /// then queues a keep-alive of its own after one interval with nothing
+    /// queued for the session, and closes the session after three intervals
+    /// with nothing received.
+    pub fn next_timeout(&self) -> Option<u64> {
+        self.sessions.values().filter_map(Session::next_due).min()
+    }
+
+    /// Does what is due at `now`: queues keep-alives and closes sessions
+    /// that have been silent for three intervals. A keep-alive that would
+    /// take a session's queue past `Limits::max_queued_bytes` closes it.
+    pub fn handle_timeout(&mut self, now: u64) {
+        let now = self.advance(now);
+        let limit = self.limits.max_queued_bytes;
+        let mut closing = Vec::new();
+        for (&s, session) in &mut self.sessions {
+            match session.tick(now) {
+                Due::Nothing => {}
+                Due::Close => closing.push(s),
+                Due::KeepAlive(k) => {
+                    if session.queue(&Pdu::KeepAlive(k), limit, now).is_err() {
+                        closing.push(s);
+                    }
+                }
+            }
+        }
+        for s in closing {
+            self.close(s);
+        }
+    }
+
+    /// How many subscriptions session `s` holds (none once it is closed).
+    #[cfg(feature = "test-support")]
+    pub fn subscriptions_held(&self, s: SessionId) -> usize {
+        self.subscriptions.held(s)
     }
 
     /// Whether session `s` is open.
@@ -285,6 +332,13 @@ impl Device {
         self.subscriptions.remove_session(s);
     }
 
+    /// Takes the caller's time; one earlier than the latest given counts as
+    /// the latest (no time passed).
+    fn advance(&mut self, now: u64) -> u64 {
+        self.clock = self.clock.max(now);
+        self.clock
+    }
+
     fn count_dropped(&mut self, dropped: u32) {
         self.dropped_events = self.dropped_events.saturating_add(u64::from(dropped));
     }
@@ -296,9 +350,12 @@ impl Device {
         if events.is_empty() {
             return;
         }
-        let (full, dropped) =
-            self.subscriptions
-                .deliver(events, &mut self.sessions, self.limits.max_queued_bytes);
+        let (full, dropped) = self.subscriptions.deliver(
+            events,
+            &mut self.sessions,
+            self.limits.max_queued_bytes,
+            self.clock,
+        );
         self.count_dropped(dropped);
         for s in full {
             self.close(s);
@@ -311,18 +368,26 @@ impl Device {
         if bytes.get(7).is_some_and(|&kind| kind > 5) {
             return Ok(());
         }
+        if is_keep_alive_zero(bytes) {
+            if let Some(session) = self.sessions.get_mut(&s) {
+                session.set_heartbeat(None);
+            }
+            return Ok(());
+        }
         let decoded = decode_pdu(bytes).map_err(|_| ())?;
         match decoded.pdu {
             Pdu::Commands {
                 response_required,
                 messages,
             } => self.run_commands(s, response_required, &messages),
+            Pdu::KeepAlive(k) => {
+                if let Some(session) = self.sessions.get_mut(&s) {
+                    session.set_heartbeat(Some(k));
+                }
+            }
             // Responses and notifications from a controller are ignored
-            // (Provisional); keep-alive is not handled yet.
-            Pdu::Responses(_)
-            | Pdu::Notifications1(_)
-            | Pdu::Notifications2(_)
-            | Pdu::KeepAlive(_) => {}
+            // (Provisional).
+            Pdu::Responses(_) | Pdu::Notifications1(_) | Pdu::Notifications2(_) => {}
         }
         Ok(())
     }
@@ -385,9 +450,10 @@ impl Device {
                 params,
             })
             .collect();
-        let queued = match session.queue(&Pdu::Responses(responses), limit) {
+        let now = self.clock;
+        let queued = match session.queue(&Pdu::Responses(responses), limit, now) {
             Err(QueueError::Encode) => {
-                session.queue(&Pdu::Responses(failed_answers(answers)), limit)
+                session.queue(&Pdu::Responses(failed_answers(answers)), limit, now)
             }
             other => other,
         };
@@ -464,6 +530,18 @@ impl Device {
             _ => Err(OcaStatus::NotImplemented),
         }
     }
+}
+
+/// Whether `pdu`, one whole framed PDU, is a keep-alive of interval zero in
+/// either form, which `decode_pdu` rejects but which turns the heartbeat off
+/// (Provisional).
+fn is_keep_alive_zero(pdu: &[u8]) -> bool {
+    const KEEP_ALIVE: u8 = 4;
+    // Sync, version and size (7 bytes), type, message count 1, interval.
+    matches!(
+        pdu.get(7..),
+        Some([KEEP_ALIVE, 0, 1, 0, 0] | [KEEP_ALIVE, 0, 1, 0, 0, 0, 0])
+    )
 }
 
 /// Every command of `answers` answered `DeviceError`, with no outputs.
