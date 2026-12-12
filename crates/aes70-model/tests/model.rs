@@ -43,7 +43,7 @@ fn deprecated_enum_name_is_an_alias() {
 fn gain_table() {
     assert_eq!(OCA_GAIN.class_id, [1, 1, 1, 5]);
     assert_eq!(OCA_GAIN.version, 3);
-    assert_eq!(oca_gain::GET_GAIN, ElementId { level: 4, index: 1 });
+    assert_eq!(oca_gain::GET_GAIN, MethodId { level: 4, index: 1 });
     let m = OCA_GAIN.method(oca_gain::GET_GAIN).unwrap();
     assert_eq!(
         m.outputs.iter().map(|p| p.name).collect::<Vec<_>>(),
@@ -59,16 +59,13 @@ fn inheritance() {
     // a root method is reachable from a leaf class
     assert_eq!(
         OCA_MUTE
-            .method(ElementId { level: 1, index: 1 })
+            .method(MethodId { level: 1, index: 1 })
             .unwrap()
             .name,
         "GetClassIdentification"
     );
     assert_eq!(
-        OCA_ROOT
-            .event(ElementId { level: 1, index: 1 })
-            .unwrap()
-            .name,
+        OCA_ROOT.event(EventId { level: 1, index: 1 }).unwrap().name,
         "PropertyChanged"
     );
 }
@@ -89,7 +86,7 @@ fn registry() {
 
 #[test]
 fn renamed_member_resolves_to_current_name() {
-    let id = ElementId { level: 1, index: 3 };
+    let id = MethodId { level: 1, index: 3 };
     assert_eq!(OCA_ROOT.method(id).unwrap().name, "SetLockNoReadWrite");
     let old = OCA_ROOT
         .methods
@@ -245,4 +242,53 @@ fn deprecated_class_is_still_registered() {
     assert_eq!(grouper.name, "OcaGrouper");
     assert!(grouper.deprecated);
     assert!(core::ptr::eq(grouper, &OCA_GROUPER));
+}
+
+#[test]
+fn ids_are_typed() {
+    let m: MethodId = oca_gain::GET_GAIN;
+    let p: PropertyId = oca_gain::PROP_GAIN;
+    assert_eq!((m.level, m.index), (4, 1));
+    assert_eq!((p.level, p.index), (4, 1));
+    assert_eq!(
+        OcaMethodID::from(m),
+        OcaMethodID {
+            def_level: 4,
+            method_index: 1
+        }
+    );
+    assert_eq!(
+        MethodId::from(OcaMethodID {
+            def_level: 4,
+            method_index: 2
+        }),
+        oca_gain::SET_GAIN
+    );
+    let e: EventId = oca_root::EVENT_PROPERTY_CHANGED;
+    assert_eq!((e.level, e.index), (1, 1));
+}
+
+/// The model's five methods with an inout parameter list it as input and output.
+#[test]
+#[allow(deprecated)] // two of the classes are deprecated in AES70-2024
+fn inout_parameters_appear_on_both_sides() {
+    for (class, method, param) in [
+        (&OCA_MEDIA_TRANSPORT_SESSION_AGENT, "AddSession", "Session"),
+        (
+            &OCA_MEDIA_TRANSPORT_SESSION_AGENT,
+            "AddConnection",
+            "Connection",
+        ),
+        (&OCA_MEDIA_TRANSPORT_APPLICATION, "AddEndpoint", "Endpoint"),
+        (&OCA_TASK_MANAGER, "AddTask", "Task"),
+        (
+            &OCA_MEDIA_TRANSPORT_NETWORK,
+            "AddSinkConnector",
+            "Connector",
+        ),
+    ] {
+        let m = class.methods.iter().find(|m| m.name == method).unwrap();
+        assert!(m.inputs.iter().any(|p| p.name == param), "{method} input");
+        assert!(m.outputs.iter().any(|p| p.name == param), "{method} output");
+    }
 }

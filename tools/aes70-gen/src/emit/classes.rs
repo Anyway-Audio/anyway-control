@@ -36,7 +36,7 @@ pub fn emit_classes(m: &Model, docs: bool) -> Result<String, Vec<String>> {
     }
     let registry: Vec<Ident> = order.iter().map(|c| static_ident(&c.name)).collect();
     let file = quote! {
-        use crate::{ClassInfo, ElementId, EventInfo, MethodInfo, ParamInfo, PropertyInfo};
+        use crate::{ClassInfo, EventInfo, EventId, MethodId, MethodInfo, ParamInfo, PropertyId, PropertyInfo};
         #(#items)*
         /// Every class, sorted by class ID.
         pub static CLASSES: &[&ClassInfo] = &[#(&#registry),*];
@@ -82,12 +82,13 @@ fn check_names(m: &Model, errors: &mut Vec<String>) {
     }
 }
 
-fn id_tokens(id: ElementId) -> TokenStream {
+fn id_tokens(id: ElementId, kind: &str) -> TokenStream {
     let (level, index) = (
         Literal::u16_unsuffixed(id.level),
         Literal::u16_unsuffixed(id.index),
     );
-    quote! { ElementId { level: #level, index: #index } }
+    let kind = Ident::new(kind, Span::call_site());
+    quote! { #kind { level: #level, index: #index } }
 }
 
 fn class(
@@ -111,30 +112,35 @@ fn class(
     };
     let mut consts: Vec<TokenStream> = Vec::new();
     let mut names: BTreeMap<String, String> = BTreeMap::new();
-    let mut constant =
-        |errors: &mut Vec<String>, const_name: String, member: String, id: ElementId, dep: bool| {
-            if let Some(first) = names.insert(const_name.clone(), member.clone()) {
-                errors.push(format!(
-                    "{}.{member}: same constant name {const_name} as {}.{first}",
-                    c.name, c.name
-                ));
-                return;
-            }
-            let Ok(ident) = syn::parse_str::<Ident>(&const_name) else {
-                errors.push(format!(
-                    "{}.{member}: {const_name:?} is not a valid Rust identifier",
-                    c.name
-                ));
-                return;
-            };
-            let attrs = if dep {
-                deprecated()
-            } else {
-                TokenStream::new()
-            };
-            let id = id_tokens(id);
-            consts.push(quote! { #attrs pub const #ident: ElementId = #id; });
+    let mut constant = |errors: &mut Vec<String>,
+                        const_name: String,
+                        member: String,
+                        id: ElementId,
+                        kind: &str,
+                        dep: bool| {
+        if let Some(first) = names.insert(const_name.clone(), member.clone()) {
+            errors.push(format!(
+                "{}.{member}: same constant name {const_name} as {}.{first}",
+                c.name, c.name
+            ));
+            return;
+        }
+        let Ok(ident) = syn::parse_str::<Ident>(&const_name) else {
+            errors.push(format!(
+                "{}.{member}: {const_name:?} is not a valid Rust identifier",
+                c.name
+            ));
+            return;
         };
+        let attrs = if dep {
+            deprecated()
+        } else {
+            TokenStream::new()
+        };
+        let id = id_tokens(id, kind);
+        let kind = Ident::new(kind, Span::call_site());
+        consts.push(quote! { #attrs pub const #ident: #kind = #id; });
+    };
 
     let mut props = Vec::new();
     for p in &c.properties {
@@ -144,12 +150,13 @@ fn class(
             format!("PROP_{}", screaming(&p.name)),
             p.name.clone(),
             p.id,
+            "PropertyId",
             p.deprecated,
         );
         let Some(ty) = e.type_string(&p.ty, &site) else {
             continue;
         };
-        let (name, id) = (&p.name, id_tokens(p.id));
+        let (name, id) = (&p.name, id_tokens(p.id, "PropertyId"));
         let (dep, alias) = (p.deprecated, alias(&p.alias_of));
         props.push(quote! {
             PropertyInfo { name: #name, id: #id, type_name: #ty, deprecated: #dep, alias_of: #alias }
@@ -163,6 +170,7 @@ fn class(
             screaming(&md.name),
             md.name.clone(),
             md.id,
+            "MethodId",
             md.deprecated,
         );
         let inputs = params(e, &md.inputs, &site);
@@ -170,7 +178,7 @@ fn class(
         let (Some(inputs), Some(outputs)) = (inputs, outputs) else {
             continue;
         };
-        let (name, id) = (&md.name, id_tokens(md.id));
+        let (name, id) = (&md.name, id_tokens(md.id, "MethodId"));
         let (dep, alias) = (md.deprecated, alias(&md.alias_of));
         methods.push(quote! {
             MethodInfo {
@@ -187,12 +195,13 @@ fn class(
             format!("EVENT_{}", screaming(&ev.name)),
             ev.name.clone(),
             ev.id,
+            "EventId",
             ev.deprecated,
         );
         let Some(ty) = e.type_string(&ev.data, &site) else {
             continue;
         };
-        let (name, id) = (&ev.name, id_tokens(ev.id));
+        let (name, id) = (&ev.name, id_tokens(ev.id, "EventId"));
         let (dep, alias) = (ev.deprecated, alias(&ev.alias_of));
         events.push(quote! {
             EventInfo { name: #name, id: #id, data_type_name: #ty, deprecated: #dep, alias_of: #alias }
@@ -202,10 +211,20 @@ fn class(
         return None;
     }
 
+    let mut kinds = Vec::new();
+    if !c.properties.is_empty() {
+        kinds.push(Ident::new("PropertyId", Span::call_site()));
+    }
+    if !c.methods.is_empty() {
+        kinds.push(Ident::new("MethodId", Span::call_site()));
+    }
+    if !c.events.is_empty() {
+        kinds.push(Ident::new("EventId", Span::call_site()));
+    }
     let import = if consts.is_empty() {
         TokenStream::new()
     } else {
-        quote! { use crate::ElementId; }
+        quote! { use crate::{#(#kinds),*}; }
     };
     let id = static_ident(&c.name);
     let module = Ident::new(&snake(&c.name), Span::call_site());

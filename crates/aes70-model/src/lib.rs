@@ -53,11 +53,79 @@ pub struct OcaArray2D<T>(pub alloc::vec::Vec<alloc::vec::Vec<T>>);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct UnknownValue(pub u32);
 
-/// A property, method or event ID: definition level and index within it.
+/// A method ID: definition level and index within it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct ElementId {
+pub struct MethodId {
     pub level: u16,
     pub index: u16,
+}
+
+/// A property ID: definition level and index within it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct PropertyId {
+    pub level: u16,
+    pub index: u16,
+}
+
+/// An event ID: definition level and index within it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct EventId {
+    pub level: u16,
+    pub index: u16,
+}
+
+impl From<MethodId> for OcaMethodID {
+    fn from(id: MethodId) -> Self {
+        OcaMethodID {
+            def_level: id.level,
+            method_index: id.index,
+        }
+    }
+}
+
+impl From<OcaMethodID> for MethodId {
+    fn from(id: OcaMethodID) -> Self {
+        MethodId {
+            level: id.def_level,
+            index: id.method_index,
+        }
+    }
+}
+
+impl From<PropertyId> for OcaPropertyID {
+    fn from(id: PropertyId) -> Self {
+        OcaPropertyID {
+            def_level: id.level,
+            property_index: id.index,
+        }
+    }
+}
+
+impl From<OcaPropertyID> for PropertyId {
+    fn from(id: OcaPropertyID) -> Self {
+        PropertyId {
+            level: id.def_level,
+            index: id.property_index,
+        }
+    }
+}
+
+impl From<EventId> for OcaEventID {
+    fn from(id: EventId) -> Self {
+        OcaEventID {
+            def_level: id.level,
+            event_index: id.index,
+        }
+    }
+}
+
+impl From<OcaEventID> for EventId {
+    fn from(id: OcaEventID) -> Self {
+        EventId {
+            level: id.def_level,
+            index: id.event_index,
+        }
+    }
 }
 
 /// What the model says about one class.
@@ -79,7 +147,7 @@ pub struct ClassInfo {
 #[derive(Debug)]
 pub struct PropertyInfo {
     pub name: &'static str,
-    pub id: ElementId,
+    pub id: PropertyId,
     pub type_name: &'static str,
     pub deprecated: bool,
     pub alias_of: Option<&'static str>,
@@ -90,7 +158,7 @@ pub struct PropertyInfo {
 #[derive(Debug)]
 pub struct MethodInfo {
     pub name: &'static str,
-    pub id: ElementId,
+    pub id: MethodId,
     pub inputs: &'static [ParamInfo],
     pub outputs: &'static [ParamInfo],
     pub deprecated: bool,
@@ -102,7 +170,7 @@ pub struct MethodInfo {
 #[derive(Debug)]
 pub struct EventInfo {
     pub name: &'static str,
-    pub id: ElementId,
+    pub id: EventId,
     pub data_type_name: &'static str,
     pub deprecated: bool,
     pub alias_of: Option<&'static str>,
@@ -130,7 +198,7 @@ impl ClassInfo {
 
     /// The method with this ID, searching this class then its ancestors. When
     /// two share the ID, the current one (not an old name) is returned.
-    pub fn method(&self, id: ElementId) -> Option<&'static MethodInfo> {
+    pub fn method(&self, id: MethodId) -> Option<&'static MethodInfo> {
         find(
             self,
             |c| c.methods,
@@ -140,7 +208,7 @@ impl ClassInfo {
     }
 
     /// The property with this ID; see [`ClassInfo::method`].
-    pub fn property(&self, id: ElementId) -> Option<&'static PropertyInfo> {
+    pub fn property(&self, id: PropertyId) -> Option<&'static PropertyInfo> {
         find(
             self,
             |c| c.properties,
@@ -150,7 +218,7 @@ impl ClassInfo {
     }
 
     /// The event with this ID; see [`ClassInfo::method`].
-    pub fn event(&self, id: ElementId) -> Option<&'static EventInfo> {
+    pub fn event(&self, id: EventId) -> Option<&'static EventInfo> {
         find(self, |c| c.events, |e| e.id == id, |e| e.alias_of.is_none())
     }
 }
