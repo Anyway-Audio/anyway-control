@@ -225,6 +225,20 @@
 					<tag xmi:id="EAID_TTL0000000B" name="Title" value="Sample title"/>
 				</tags>
 				<attributes>
+					<attribute xmi:idref="EAID_ATClassID" name="ClassID" scope="Public">
+						<initial body="1"/>
+						<documentation/>
+						<properties type="OcaClassID" derived="0"/>
+						<stereotype/>
+						<style value="01p01"/>
+					</attribute>
+					<attribute xmi:idref="EAID_ATClassVersion" name="ClassVersion" scope="Public">
+						<initial body="1"/>
+						<documentation/>
+						<properties type="OcaClassVersionNumber" derived="0"/>
+						<stereotype/>
+						<style value="01p02"/>
+					</attribute>
 					<attribute xmi:idref="EAID_ATRole" name="Role" scope="Public">
 						<initial/>
 						<documentation/>
@@ -269,6 +283,20 @@
 					<tag xmi:id="EAID_TTL0000000C" name="Title" value="Sample title"/>
 				</tags>
 				<attributes>
+					<attribute xmi:idref="EAID_ATClassID" name="ClassID" scope="Public">
+						<initial body="1.2"/>
+						<documentation/>
+						<properties type="OcaClassID" derived="0"/>
+						<stereotype/>
+						<style value="01p01"/>
+					</attribute>
+					<attribute xmi:idref="EAID_ATClassVersion" name="ClassVersion" scope="Public">
+						<initial body="2"/>
+						<documentation/>
+						<properties type="OcaClassVersionNumber" derived="0"/>
+						<stereotype/>
+						<style value="01p02"/>
+					</attribute>
 					<attribute xmi:idref="EAID_ATState" name="State" scope="Public">
 						<initial/>
 						<documentation/>

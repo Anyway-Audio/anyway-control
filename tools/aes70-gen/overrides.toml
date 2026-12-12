@@ -1,0 +1,189 @@
+# Corrections for flaws in the official AES70-2-2024 Annex A model.
+#
+# Every entry states what the model has and why the fix is right. An entry that
+# matches nothing is an error, so stale entries cannot linger. Entries whose
+# reason says "Provisional" are conservative placeholders to revisit against the
+# AES70-2 text.
+
+# ---------------------------------------------------------------- not_abstract
+# Concrete stereotype (controlClass) but the UML isAbstract flag is set. The
+# stereotype is the model's own statement of the class's kind, and AES70 defines
+# each of these as an instantiable class with its own ClassID.
+
+[[not_abstract]]
+class = "OcaGain"
+reason = "Stereotype controlClass, but isAbstract is set. OcaGain is an instantiable actuator with ClassID 1.1.1.5 and no subclasses in the model; the flag is an export error."
+
+[[not_abstract]]
+class = "OcaAudioLevelSensor"
+reason = "Stereotype controlClass, but isAbstract is set. It is an instantiable sensor with ClassID 1.1.2.2.1; the flag is an export error."
+
+[[not_abstract]]
+class = "OcaIdentificationSensor"
+reason = "Stereotype controlClass, but isAbstract is set. It is an instantiable sensor with ClassID 1.1.2.6; the flag is an export error."
+
+[[not_abstract]]
+class = "OcaStringSensor"
+reason = "Stereotype controlClass, but isAbstract is set. It is an instantiable basic sensor with ClassID 1.1.2.1.12, like its concrete siblings OcaInt8Sensor and others; the flag is an export error."
+
+[[not_abstract]]
+class = "OcaBitstringSensor"
+reason = "Stereotype controlClass, but isAbstract is set. It is an instantiable basic sensor with ClassID 1.1.2.1.13, like its concrete siblings; the flag is an export error."
+
+[[not_abstract]]
+class = "OcaMatrix"
+reason = "Stereotype controlClass, but isAbstract is set. OcaMatrix is an instantiable worker with ClassID 1.1.5; the flag is an export error."
+
+[[not_abstract]]
+class = "OcaMediaTransportApplication"
+reason = "Stereotype controlClass, but isAbstract is set. It is the instantiable concrete network application with ClassID 1.7.1 (its parent OcaNetworkApplication is the abstract one); the flag is an export error."
+
+[[not_abstract]]
+class = "OcaDelayExtended"
+reason = "Stereotype controlClass, but isAbstract is set. It is an instantiable actuator with ClassID 1.1.1.7.1; the flag is an export error."
+
+# -------------------------------------------------------------------- class_id
+# The ClassID attribute and the ClassID tag disagree. The attribute value is
+# the one consistent with the class's place in the inheritance tree (a ClassID
+# extends its parent's ClassID by one field).
+
+[[class_id]]
+class = "OcaJsonSensor"
+value = "1.1.2.1.14"
+reason = "Attribute 1.1.2.1.14, tag 1.1.1.1.14. The parent is OcaBasicSensor (1.1.2.1); the tag repeats OcaJsonActuator's ID 1.1.1.1.14, a copy-paste error. The attribute value is right."
+
+[[class_id]]
+class = "OcaCommandSetAgent"
+value = "1.2.23"
+reason = "Attribute 1.2.23, tag 1.22.23. The parent is OcaAgent (1.2), and 1.22 is no class; the tag has a doubled digit. The attribute value is right."
+
+[[class_id]]
+class = "OcaCommandSet"
+value = "1.5.2.1"
+reason = "Attribute 1.5.2.1, tag 1.5.3. The parent is OcaProgram (1.5.2), so 1.5.2.1 follows the inheritance rule; 1.5.3 would make it a direct child of OcaDataset. The attribute value is right."
+
+# ---------------------------------------------------------------- skip_element
+
+[[skip_element]]
+name = "_OcaRoot"
+reason = "A construction-parameter datatype in 'Deprecated Control Class Construction Parameters' that carries stereotype root instead of datatype, and has no ClassID. Its siblings are datatype elements, which are skipped; so is this one."
+
+[[skip_element]]
+name = "_OcaBasicSensor"
+reason = "A construction-parameter datatype in 'Basic Sensor Construction Parameters' that carries stereotype abstract instead of datatype, and has no ClassID. Its siblings are datatype elements, which are skipped; so is this one."
+
+[[skip_element]]
+name = "OcaManagerDefaultObjectNumbers"
+reason = "Stereotype struct, but it is a table of constants (each 'field' has an initial value, the manager's fixed object number, and no style), not a wire struct; nothing refers to it as a type. Its values will be emitted as constants by a later plan."
+
+# ------------------------------------------------------------------------ kind
+
+[[kind]]
+element = "OcaTimeReferenceType"
+stereotype = "enum"
+reason = "The stereotype is deprecated (no ClassID), which names no data kind. Its attributes are all OcaEnumItem with values 0, 1, 2, 3, 128, the shape of every other enum, and OcaTimeSource and OcaMediaTransportApplication use it as a value type. It is an enum."
+
+# ----------------------------------------------------------------------- style
+
+[[style]]
+class = "OcaBlockFactory"
+member = "GlobalType"
+value = "03p04 a:2"
+reason = "The model has '03p04;a2'. Every other style separates marks with a blank and writes 'a:2'; the ';' is a typo for the separator. Same ID and mark."
+
+[[style]]
+class = "OcaBlockFactory"
+member = "GetGlobalType"
+value = "03m11 a:2"
+reason = "The model has '03m11;a2'. Every other style separates marks with a blank and writes 'a:2'; the ';' is a typo for the separator. Same ID and mark."
+
+[[style]]
+class = "OcaBlockFactory"
+member = "SetGlobalType"
+value = "03m12 a:2"
+reason = "The model has '03m12;a2'. Every other style separates marks with a blank and writes 'a:2'; the ';' is a typo for the separator. Same ID and mark."
+
+# ----------------------------------------------------------------- skip_member
+
+[[skip_member]]
+class = "OcaMediaTransportNetwork"
+member = "SinkConnectors"
+reason = "A property of a deprecated class with no style, so no property ID; a property without an ID cannot be addressed on the wire, so it is unusable."
+
+[[skip_member]]
+class = "OcaMediaTransportNetwork"
+member = "SourceConnectors"
+reason = "A property of a deprecated class with no style, so no property ID; a property without an ID cannot be addressed on the wire, so it is unusable."
+
+# ------------------------------------------------------------------ type_param
+
+[[type_param]]
+struct = "OcaInterval"
+param = "DT"
+reason = "Fields Min and Max have type 'DT', which names nothing; OcaInterval is used as the generic OcaInterval<T>, so DT is its type parameter."
+
+[[type_param]]
+struct = "OcaClassIDField"
+param = "DT"
+reason = "Field Value has type 'DT', which names nothing; the struct is a template over the field's data type, so DT is its type parameter."
+
+[[type_param]]
+struct = "OcaPropertyChangedEventData"
+param = "DT"
+reason = "Field PropertyValue has type 'DT', which names nothing; the value's type is that of the changed property, so DT is the struct's type parameter."
+
+[[type_param]]
+struct = "OcaMapItem"
+param = "KeyType"
+reason = "Field Key has type 'KeyType', which names nothing; OcaMapItem is the entry of a generic map, so KeyType is its type parameter."
+
+[[type_param]]
+struct = "OcaMapItem"
+param = "ValueType"
+reason = "Field Value has type 'ValueType', which names nothing; OcaMapItem is the entry of a generic map, so ValueType is its type parameter."
+
+# ---------------------------------------------------------------------- rename
+
+[[rename]]
+from = "OcaArray<OcaClassIDField>"
+to = "OcaArray1D<OcaClassIDField>"
+reason = "OcaClassID.Fields has 'OcaArray<OcaClassIDField>'; no type named OcaArray exists. OcaArray1D is the fixed-count array, and the count is carried by the sibling FieldCount field."
+
+[[rename]]
+from = "T<ConstructionParameterDataType>"
+to = "ConstructionParameters"
+reason = "OcaBlockFactory DefineProto* methods have 'T<ConstructionParameterDataType>', a placeholder naming no type: the class-specific construction parameters. They are carried as the opaque ConstructionParameters."
+
+[[rename]]
+from = "[zero or more class-specific parameters]"
+to = "ConstructionParameters"
+reason = "OcaBlock.ConstructMember has '[zero or more class-specific parameters]', prose rather than a type: the class-specific construction parameters. They are carried as the opaque ConstructionParameters."
+
+[[rename]]
+from = "OcaLibVolData_<LibVolClass>"
+to = "OcaLibVolData"
+reason = "Provisional. Deprecated OcaLibVol.Data has 'OcaLibVolData_<LibVolClass>', which is no generic type; the data's shape depends on the volume type (OcaLibVolData_ParamSet, _Patch, _Program exist). Carried as the opaque OcaLibVolData until revisited against the AES70-2 text."
+
+# ---------------------------------------------------------------------- opaque
+
+[[opaque]]
+name = "ConstructionParameters"
+new = true
+reason = "Class-specific construction parameters, whose layout depends on the class being constructed; the model gives them no type (see the renames). Carried as raw bytes."
+
+[[opaque]]
+name = "OcaLibVolData"
+new = true
+reason = "Provisional. Target of the OcaLibVolData_<LibVolClass> rename: library volume data whose layout depends on the volume type. Carried as raw bytes until revisited against the AES70-2 text."
+
+[[opaque]]
+name = "OcaStream"
+reason = "Provisional. Deprecated struct whose 11 fields have no style and are listed alphabetically, so the wire field order is not recoverable from the model. To be revisited against the AES70-2 text."
+
+[[opaque]]
+name = "OcaStreamConnectorIdentification"
+reason = "Provisional. Deprecated struct whose 4 fields have no style and are listed alphabetically, so the wire field order is not recoverable from the model. To be revisited against the AES70-2 text."
+
+[[opaque]]
+name = "OcaStreamIndex"
+reason = "Provisional. Deprecated, stereotype datatype (so otherwise skipped), with no fields and a generalization to OcaUint16, yet the deprecated OcaStreamConnector uses it as a type. The generalization suggests an alias of OcaUint16, but a datatype stereotype is not a typedef, so it is carried as raw bytes. To be revisited against the AES70-2 text."

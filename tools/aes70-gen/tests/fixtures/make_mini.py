@@ -16,10 +16,12 @@ add("OcaMuteState","enum","Datatypes",attrs=[A("Muted",initial="1"),A("Unmuted",
 add("OcaPair","struct","Datatypes",attrs=[A("Left","OcaUint16",style="1"),A("Right","OcaList<OcaDB>",style="2")])
 add("OcaFlags","bitset","Datatypes",attrs=[A("A",initial="1"),A("B",initial="2")])
 add("OcaRoot","root","Control Classes",abstract=True,tags=["1"],doc="Root of the sample hierarchy.",
-    attrs=[A("Role","OcaString",style="01p05")],
+    attrs=[A("ClassID","OcaClassID",initial="1",style="01p01"),A("ClassVersion","OcaClassVersionNumber",initial="1",style="01p02"),
+           A("Role","OcaString",style="01p05")],
     ops=[O("GetRole","01m05",[R("OcaStatus"),P("Role","OcaString","out")],doc="Gets the role."),O("PropertyChanged","01e01",[])])
 add("OcaMute","controlClass","Control Classes",tags=["1.2"],parent="OcaRoot",
-    attrs=[A("State","OcaMuteState",style="02p01")],
+    attrs=[A("ClassID","OcaClassID",initial="1.2",style="01p01"),A("ClassVersion","OcaClassVersionNumber",initial="2",style="01p02"),
+           A("State","OcaMuteState",style="02p01")],
     ops=[O("GetState","02m01",[R("OcaStatus"),P("State","OcaMuteState","out")]),
          O("SetState","02m02 ",[R("OcaStatus"),P("State","OcaMuteState","in")]),
          O("OldThing","02m03 d:3",[R("OcaStatus")])])

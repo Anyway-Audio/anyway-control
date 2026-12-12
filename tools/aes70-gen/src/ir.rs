@@ -1,0 +1,132 @@
+//! The checked intermediate representation that the emitters consume. Every
+//! type reference in a [`Model`] names something that exists in it.
+
+use crate::typeref::TypeRef;
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Model {
+    /// Sorted by name.
+    pub types: Vec<TypeDef>,
+    /// Sorted by name.
+    pub classes: Vec<ClassDef>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct TypeDef {
+    pub name: String,
+    pub kind: TypeKind,
+    pub deprecated: bool,
+    pub doc: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum TypeKind {
+    /// Handled by a fixed table in the emitter.
+    Primitive,
+    Alias {
+        target: TypeRef,
+    },
+    /// `enum` → U8, `enumlong` → U16. Items in ascending value order.
+    Enum {
+        repr: IntRepr,
+        items: Vec<(String, u32)>,
+    },
+    /// Always U16. Flags in ascending value order.
+    BitSet {
+        repr: IntRepr,
+        flags: Vec<(String, u32)>,
+    },
+    /// Fields in ascending order of their numeric style.
+    Struct {
+        type_params: Vec<String>,
+        fields: Vec<Field>,
+    },
+    /// Carried as raw bytes; set only by an override.
+    Opaque,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IntRepr {
+    U8,
+    U16,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Field {
+    pub name: String,
+    pub ty: TypeRef,
+    pub deprecated: bool,
+}
+
+/// A property, method or event ID: definition level and index within it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct ElementId {
+    pub level: u16,
+    pub index: u16,
+}
+
+/// Version marks from a style string's `d:`/`a:`/`n:`/`c:` suffixes.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Marks {
+    /// The `d:N` mark: deprecated in class version N.
+    pub deprecated_in: Option<u16>,
+    /// Every mark in order, letter lower-cased.
+    pub raw: Vec<(char, u16)>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ClassDef {
+    pub name: String,
+    pub class_id: Vec<u16>,
+    pub version: u16,
+    pub parent: Option<String>,
+    pub is_abstract: bool,
+    pub deprecated: bool,
+    pub doc: Option<String>,
+    /// Sorted by ID.
+    pub properties: Vec<PropertyDef>,
+    /// Sorted by ID.
+    pub methods: Vec<MethodDef>,
+    /// Sorted by ID.
+    pub events: Vec<EventDef>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct PropertyDef {
+    pub name: String,
+    pub id: ElementId,
+    pub ty: TypeRef,
+    pub deprecated: bool,
+    /// On the deprecated member of a pair sharing one ID (an old name kept
+    /// beside its renamed successor): the current member's name.
+    pub alias_of: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct MethodDef {
+    pub name: String,
+    pub id: ElementId,
+    pub inputs: Vec<Param>,
+    pub outputs: Vec<Param>,
+    pub deprecated: bool,
+    /// On the deprecated member of a pair sharing one ID (an old name kept
+    /// beside its renamed successor): the current member's name.
+    pub alias_of: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct EventDef {
+    pub name: String,
+    pub id: ElementId,
+    pub data: TypeRef,
+    pub deprecated: bool,
+    /// On the deprecated member of a pair sharing one ID (an old name kept
+    /// beside its renamed successor): the current member's name.
+    pub alias_of: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Param {
+    pub name: String,
+    pub ty: TypeRef,
+}
