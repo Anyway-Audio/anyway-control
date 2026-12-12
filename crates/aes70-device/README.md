@@ -5,8 +5,8 @@ that controllers can call the device's objects. It is `no_std` (with
 `alloc`) and builds on `aes70-model` (the generated object model) and
 `aes70-ocp1` (the wire protocol).
 
-Not yet published (`publish = false`) and not yet usable on a network:
-locks and the TCP adapter are still to come.
+Not yet published (`publish = false`); locks are still to come. With
+feature `tokio` (which brings in `std`) it serves a device over TCP.
 
 ## What it does
 
@@ -36,7 +36,16 @@ locks and the TCP adapter are still to come.
   or the new style (PDU type 5), and the events objects raise are sent to
   every matching subscription over its own session, after the responses of
   the command that raised them.
+- `tcp` (feature `tokio`): `serve_tcp` binds a port for a `Device`;
+  `Server::run` serves it, one session per connection, and keeps its time
+  (keep-alives, time-outs) with or without traffic; a `DeviceHandle` runs
+  local code on the device. Objects are `Send`.
 - `testing::Peer` (feature `test-support`): a scripted controller for tests.
+
+The `virtual-amp` example serves a bare amplifier (two empty channel
+blocks) on port 65000:
+`cargo run -p aes70-device --features tokio --example virtual-amp -- --port 65000`.
+`scripts/device-check.sh` walks it with AES70py as the controller.
 
 ## Example
 

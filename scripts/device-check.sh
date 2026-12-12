@@ -1,0 +1,108 @@
+#!/usr/bin/env bash
+# Checks the virtual-amp example of aes70-device with AES70py (MIT, in
+# reference/aes70py, not committed) as the controller. Not part of
+# scripts/check.sh. Needs Python 3.12 or newer. AES70py needs the package
+# `promise`: when the Python found cannot import it, it is installed with pip
+# into a virtual environment under target/device-check-venv (nothing else is
+# installed, and nothing outside target/).
+#
+# Starts the example on a port the system chooses and always stops it.
+#
+# Exit status: 0 no MISMATCH (LIBRARY-FAULT lines do not fail the run; or the
+#              reference checkout is absent),
+#              1 a mismatch, or the example did not start,
+#              3 no Python >= 3.12 found, or `promise` could not be installed
+#              (nothing was checked).
+set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+if ! command -v cargo >/dev/null 2>&1 && [ -f "$HOME/.cargo/env" ]; then
+    . "$HOME/.cargo/env"
+fi
+
+if [ ! -d reference/aes70py/src/aes70 ]; then
+    echo "SKIP: reference/aes70py absent; nothing was checked"
+    exit 0
+fi
+
+py=""
+for cand in python3.14 python3.13 python3.12 python3 python; do
+    if command -v "$cand" >/dev/null 2>&1 &&
+        "$cand" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 12) else 1)' >/dev/null 2>&1; then
+        py="$cand"
+        break
+    fi
+done
+if [ -z "$py" ]; then
+    echo "SKIP: no Python >= 3.12 (AES70py needs it); device check NOT RUN" >&2
+    exit 3
+fi
+if ! "$py" -c 'import promise' >/dev/null 2>&1; then
+    venv=target/device-check-venv
+    if ! "$venv/bin/python" -c 'import promise' >/dev/null 2>&1; then
+        echo "installing AES70py's dependency 'promise' into $venv"
+        if ! { "$py" -m venv "$venv" && "$venv/bin/python" -m pip install -q --disable-pip-version-check promise; }; then
+            echo "SKIP: could not install 'promise'; device check NOT RUN" >&2
+            exit 3
+        fi
+    fi
+    py="$venv/bin/python"
+fi
+
+# Build the example and find its executable, so that the process started is
+# the example itself (not cargo) and can be stopped.
+amp="$(cargo build -q -p aes70-device --features tokio --example virtual-amp --message-format=json |
+    "$py" -c '
+import json, sys
+for line in sys.stdin:
+    m = json.loads(line)
+    if m.get("reason") == "compiler-artifact" and m["target"]["name"] == "virtual-amp" and m.get("executable"):
+        print(m["executable"])
+')"
+if [ -z "$amp" ]; then
+    echo "error: the virtual-amp example was not built" >&2
+    exit 1
+fi
+
+out="$(mktemp "${TMPDIR:-/tmp}/device-check.XXXXXX")"
+amp_pid=""
+stop_amp() {
+    if [ -n "$amp_pid" ] && kill -0 "$amp_pid" 2>/dev/null; then
+        kill -INT "$amp_pid" 2>/dev/null || true
+        for _ in $(seq 1 50); do
+            kill -0 "$amp_pid" 2>/dev/null || break
+            sleep 0.1
+        done
+        if kill -0 "$amp_pid" 2>/dev/null; then
+            echo "virtual-amp did not stop on Ctrl-C; killing it" >&2
+            kill -KILL "$amp_pid" 2>/dev/null || true
+        fi
+        wait "$amp_pid" 2>/dev/null || true
+    fi
+    amp_pid=""
+}
+trap 'stop_amp; rm -f "$out"' EXIT
+trap 'exit 130' INT TERM
+
+"$amp" --port 0 >"$out" 2>&1 &
+amp_pid=$!
+port=""
+for _ in $(seq 1 100); do
+    port="$(sed -n 's/^listening on //p' "$out")"
+    [ -n "$port" ] && break
+    if ! kill -0 "$amp_pid" 2>/dev/null; then
+        break
+    fi
+    sleep 0.1
+done
+if [ -z "$port" ]; then
+    echo "error: virtual-amp did not start listening; its output:" >&2
+    cat "$out" >&2
+    exit 1
+fi
+echo "virtual-amp listening on port $port"
+
+status=0
+PYTHONPATH=reference/aes70py/src "$py" scripts/device-check-aes70py.py "$port" || status=$?
+stop_amp
+echo "virtual-amp said: $(tr '\n' ' ' <"$out")"
+exit "$status"

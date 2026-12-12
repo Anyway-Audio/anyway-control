@@ -3,8 +3,9 @@ use aes70_model::{ClassInfo, MethodId, OcaStatus};
 use aes70_ocp1::{Decode, EncodeError, Reader};
 use alloc::vec::Vec;
 
-/// An object in the device's tree, as the device calls it.
-pub trait Object: core::any::Any {
+/// An object in the device's tree, as the device calls it. `Send`, so that
+/// a device can be moved to the task or thread that serves it.
+pub trait Object: core::any::Any + Send {
     /// The object's class.
     fn class(&self) -> &'static ClassInfo;
 

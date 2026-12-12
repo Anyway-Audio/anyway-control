@@ -6,7 +6,9 @@ if ! command -v cargo >/dev/null 2>&1 && [ -f "$HOME/.cargo/env" ]; then
 fi
 cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
+cargo clippy -p aes70-device --all-targets --features tokio -- -D warnings
 cargo test --workspace
+cargo test -p aes70-device --features tokio
 if [ -f reference/AES70-2-2024-AnnexA.xmi ]; then
     cargo run -q -p aes70-gen -- --xmi reference/AES70-2-2024-AnnexA.xmi --out crates/aes70-model/src/generated --ocp1-out crates/aes70-ocp1/src --device-out crates/aes70-device/src --check
 elif [ "${AES70_REQUIRE_MODEL:-}" = "1" ]; then

@@ -1,7 +1,7 @@
 #![doc = include_str!("../README.md")]
 #![no_std]
 extern crate alloc;
-#[cfg(test)]
+#[cfg(any(test, feature = "std"))]
 extern crate std;
 
 mod block;
@@ -18,6 +18,9 @@ mod object;
 mod session;
 mod setup;
 mod subscriptions;
+/// Serving a device over TCP with tokio.
+#[cfg(feature = "tokio")]
+pub mod tcp;
 #[cfg(feature = "test-support")]
 pub mod testing;
 mod tree;
