@@ -100,3 +100,40 @@ fn padded_map_of_zero_byte_entries_fails_fast() {
         Err(DecodeError::UnexpectedEnd)
     );
 }
+
+#[test]
+fn malformed_utf8_is_rejected() {
+    for bad in [
+        "0001 ff",         // not a lead byte
+        "0001 80",         // a continuation byte as lead
+        "0001 c080",       // overlong NUL
+        "0001 eda080",     // a surrogate
+        "0001 f880808080", // a five-byte form
+    ] {
+        assert_eq!(
+            from_bytes::<String>(&hex(bad)),
+            Err(DecodeError::InvalidUtf8),
+            "{bad}"
+        );
+    }
+}
+
+#[test]
+fn hostile_map_count_fails() {
+    assert_eq!(
+        from_bytes::<OcaMap<u16, u8>>(&hex("ffff 0005 01")),
+        Err(DecodeError::UnexpectedEnd)
+    );
+}
+
+#[test]
+fn too_long_map_to_encode() {
+    let m = OcaMap(vec![(0u8, 0u8); 65536]);
+    assert_eq!(
+        to_bytes(&m),
+        Err(EncodeError::TooLong {
+            what: "map",
+            len: 65536
+        })
+    );
+}

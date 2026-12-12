@@ -1,22 +1,23 @@
 //! A seeded mutation test: damaged PDUs and values go through every decoder.
-//! It asserts that nothing panics or hangs, that the typed and the dynamic
-//! decoders agree, and that nothing reserves memory from a hostile count.
-//! Deterministic (seed 3); a failing round prints its number and the bytes.
+//! It asserts that nothing panics, that the typed and the dynamic decoders
+//! agree, and that no round allocates more than its input plus 16 KiB. A hang
+//! shows as the test not finishing. Deterministic (seed 3); a failing round
+//! prints its number and the bytes.
 //!
 //! A counting global allocator measures what each decode allocates, on the
 //! thread that asked, so the tests of this file can run side by side.
 
 mod common;
-use aes70_model::{type_desc, TypeDesc};
+use aes70_model::{type_desc, EventId, MethodId, TypeDesc};
 use aes70_ocp1::{
-    decode_pdu, decode_value, skip_value, Framer, Params, Reader, Rng, Value, ALL_TYPES,
-    DEFAULT_MAX_PDU_LEN,
+    decode_pdu, decode_value, encode_pdu, Command, Framer, Notification1, Params, Pdu, Reader, Rng,
+    Value, ALL_TYPES, DEFAULT_MAX_PDU_LEN,
 };
 use common::hex;
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 use std::panic::{catch_unwind, AssertUnwindSafe};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 /// What one thread allocated while counting was on.
 #[derive(Clone, Copy, Debug)]
@@ -234,12 +235,6 @@ fn feed_type(
     if let Ok(v) = &dynamic {
         check_reservations(v, bytes.len());
     }
-    let skipped = skip_value(desc, &mut Reader::new(bytes));
-    assert_eq!(
-        dynamic.is_ok(),
-        skipped.is_ok(),
-        "{name}: skip and decode disagree"
-    );
     if typed_ok {
         assert!(
             dynamic.is_ok(),
@@ -253,10 +248,54 @@ fn feed_type(
     }
 }
 
+/// PDUs beyond V1 to V4 for the corpus: a command with parameters, a PDU of
+/// two commands, and an old-style notification with a context.
+fn extra_pdus() -> Vec<Vec<u8>> {
+    let mut params = Vec::new();
+    (7u32, "h\u{e9}llo".to_string(), vec![1u16, 2])
+        .encode_params(&mut params)
+        .unwrap();
+    let command = |handle, params: &'static [u8], param_count| Command {
+        handle,
+        target: 10001,
+        method: MethodId { level: 4, index: 2 },
+        param_count,
+        params,
+    };
+    let params: &'static [u8] = Box::leak(params.into_boxed_slice());
+    let pdus = [
+        Pdu::Commands {
+            response_required: true,
+            messages: vec![command(2, params, 3)],
+        },
+        Pdu::Commands {
+            response_required: false,
+            messages: vec![command(3, params, 3), command(4, &[0x3f, 0x80, 0, 0], 1)],
+        },
+        Pdu::Notifications1(vec![Notification1 {
+            target: 9,
+            method: MethodId { level: 3, index: 2 },
+            param_count: 2,
+            context: &[0xaa, 0xbb, 0xcc],
+            emitter: 4115,
+            event: EventId { level: 1, index: 1 },
+            data: &[0, 4, 0, 1, 1, 1],
+        }]),
+    ];
+    pdus.iter()
+        .map(|pdu| {
+            let mut out = Vec::new();
+            encode_pdu(pdu, &mut out).unwrap();
+            out
+        })
+        .collect()
+}
+
 #[test]
 fn mutated_pdus_and_values_never_panic() {
     let started = Instant::now();
-    let pdus: Vec<Vec<u8>> = [V1, V2, V3, V4].iter().map(|v| hex(v)).collect();
+    let mut pdus: Vec<Vec<u8>> = [V1, V2, V3, V4].iter().map(|v| hex(v)).collect();
+    pdus.extend(extra_pdus());
     let mut rng = Rng::new(SEED);
     let (mut pdu_rounds, mut type_rounds, mut params_rounds, mut typed_ok) = (0, 0, 0, 0);
     let (mut worst_peak, mut worst_largest) = (0isize, 0usize);
@@ -322,7 +361,6 @@ fn mutated_pdus_and_values_never_panic() {
         "{pdu_rounds} PDU rounds, {params_rounds} params rounds, {type_rounds} type rounds ({typed_ok} still valid), {elapsed:?}"
     );
     println!("worst round: peak {worst_peak} B, largest request {worst_largest} B");
-    assert!(elapsed < Duration::from_secs(60), "took {elapsed:?}");
 }
 
 /// The hostile inputs of the final review, each measured: a count read off

@@ -1,7 +1,9 @@
 mod common;
 use aes70_model::{type_desc, StructDesc, TypeDesc, TYPES};
-use aes70_ocp1::{decode_value, encode_value, sample, skip_value, DecodeError, Reader, Rng, Value};
-use common::hex;
+use aes70_ocp1::{
+    decode_value, encode_value, sample, skip_value, DecodeError, EncodeError, Reader, Rng, Value,
+};
+use common::{hex, mentions_opaque_or_any};
 
 #[test]
 fn v9_class_identification_round_trips() {
@@ -50,6 +52,10 @@ fn every_model_type_round_trips_random_samples() {
     for (name, desc) in TYPES {
         for _ in 0..50 {
             let Some(bytes) = sample(desc, &mut rng) else {
+                assert!(
+                    mentions_opaque_or_any(desc),
+                    "{name} cannot be sampled without cause"
+                );
                 break;
             };
             sampled += 1;
@@ -211,6 +217,66 @@ fn padded_2d_grid_and_map_of_zero_byte_items_fail_fast() {
         assert_eq!(
             decode_value(&desc, &mut Reader::new(&map)),
             Err(DecodeError::UnexpectedEnd)
+        );
+    }
+}
+
+#[test]
+fn any_value_is_untyped_both_ways() {
+    assert_eq!(
+        decode_value(&TypeDesc::AnyValue, &mut Reader::new(&[1, 2])),
+        Err(DecodeError::Untyped)
+    );
+    let mut out = Vec::new();
+    assert_eq!(
+        encode_value(&TypeDesc::AnyValue, &Value::Bytes(vec![1]), &mut out),
+        Err(EncodeError::Untyped)
+    );
+}
+
+#[test]
+fn wrong_shape_values_are_untyped() {
+    static ARRAY2: TypeDesc = TypeDesc::Array(&TypeDesc::U8, 2);
+    static VARIANT: TypeDesc = TypeDesc::Variant(&TypeDesc::U8, &TypeDesc::U16);
+    let class_identification = type_desc("OcaClassIdentification").unwrap();
+    let mute = type_desc("OcaMuteState").unwrap();
+    for (desc, value) in [
+        (&TypeDesc::U8, Value::U16(1)),
+        (&ARRAY2, Value::List(vec![Value::U8(1)])),
+        (
+            &class_identification,
+            Value::Struct(vec![Value::ClassId(vec![1])]),
+        ),
+        (&mute, Value::Enum(9)),
+        (&VARIANT, Value::Variant(2, Box::new(Value::U8(1)))),
+        (&VARIANT, Value::Variant(0, Box::new(Value::U16(1)))),
+    ] {
+        let mut out = Vec::new();
+        assert_eq!(
+            encode_value(desc, &value, &mut out),
+            Err(EncodeError::Untyped),
+            "{desc:?} {value:?}"
+        );
+    }
+}
+
+#[test]
+fn hostile_counts_through_decode_value() {
+    static LIST_U64: TypeDesc = TypeDesc::List(&TypeDesc::U64);
+    static LIST32_U8: TypeDesc = TypeDesc::List32(&TypeDesc::U8);
+    static MAP: TypeDesc = TypeDesc::Map(&TypeDesc::U16, &TypeDesc::U8);
+    for (desc, bytes) in [
+        (&LIST_U64, "ffff 0000"),
+        (&LIST32_U8, "ffffffff 00"),
+        (&MAP, "ffff 0005 01"),
+        (&TypeDesc::Blob, "ffff 00"),
+        (&TypeDesc::LongBlob, "ffffffff 00"),
+        (&TypeDesc::String, "ffff 61"),
+    ] {
+        assert_eq!(
+            decode_value(desc, &mut Reader::new(&hex(bytes))),
+            Err(DecodeError::UnexpectedEnd),
+            "{desc:?} {bytes}"
         );
     }
 }

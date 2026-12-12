@@ -3,8 +3,11 @@ use aes70_model::{
     type_desc, OcaClassID, OcaClassIdentification, OcaComponent, OcaLevelMeterLaw, OcaMuteState,
     OcaParameterMask, OcaPropertyChangedEventData, TypeDesc,
 };
-use aes70_ocp1::{from_bytes, sample, to_bytes, DecodeError, Params, Rng, ALL_TYPES};
-use common::hex;
+use aes70_ocp1::{
+    decode_value, encode_value, from_bytes, sample, to_bytes, DecodeError, Params, Reader, Rng,
+    RoundTripError, ALL_TYPES,
+};
+use common::{hex, mentions_opaque_or_any};
 
 #[test]
 fn typed_struct_matches_pinned_bytes() {
@@ -157,20 +160,39 @@ fn all_types_follows_the_model_table() {
     assert_eq!(ours, model);
 }
 
-/// True when `desc` contains an `Opaque` or an `AnyValue` anywhere.
-fn mentions_opaque_or_any(desc: &TypeDesc) -> bool {
-    match desc {
-        TypeDesc::Opaque(_) | TypeDesc::AnyValue => true,
-        TypeDesc::Array(item, _)
-        | TypeDesc::List(item)
-        | TypeDesc::List32(item)
-        | TypeDesc::Array1D(item)
-        | TypeDesc::List2D(item)
-        | TypeDesc::Array2D(item) => mentions_opaque_or_any(item),
-        TypeDesc::Map(a, b) | TypeDesc::MultiMap(a, b) | TypeDesc::Variant(a, b) => {
-            mentions_opaque_or_any(a) || mentions_opaque_or_any(b)
+/// For every enum of the model and every value its width allows, the typed
+/// codec and the dynamic one accept the same values, fail the same way, and
+/// re-encode identically.
+#[test]
+fn every_enum_value_agrees_typed_and_dynamic() {
+    let (mut enums, mut accepted) = (0, 0);
+    for ((name, desc), (typed_name, typed)) in aes70_model::TYPES.iter().zip(ALL_TYPES) {
+        assert_eq!(name, typed_name);
+        let TypeDesc::Enum(e) = desc else {
+            continue;
+        };
+        enums += 1;
+        let max: u32 = if e.wide { 0xffff } else { 0xff };
+        for v in 0..=max {
+            let bytes = if e.wide {
+                (v as u16).to_be_bytes().to_vec()
+            } else {
+                vec![v as u8]
+            };
+            let mut r = Reader::new(&bytes);
+            let dynamic = decode_value(desc, &mut r);
+            match (typed(&bytes), &dynamic) {
+                (Ok(out), Ok(value)) => {
+                    let mut again = Vec::new();
+                    encode_value(desc, value, &mut again).unwrap();
+                    assert_eq!((&out, &again), (&bytes, &bytes), "{name} {v}");
+                    accepted += 1;
+                }
+                (Err(RoundTripError::Decode(t)), Err(d)) => assert_eq!(&t, d, "{name} {v}"),
+                (t, d) => panic!("{name} value {v}: typed {t:?}, dynamic {d:?}"),
+            }
         }
-        TypeDesc::Struct(s) => s.fields.iter().any(|f| mentions_opaque_or_any(&f.ty)),
-        _ => false,
     }
+    assert!(enums > 0);
+    println!("{enums} enums, {accepted} values accepted by both");
 }

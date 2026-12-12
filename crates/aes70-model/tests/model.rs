@@ -287,6 +287,34 @@ fn ids_are_typed() {
     );
     let e: EventId = oca_root::EVENT_PROPERTY_CHANGED;
     assert_eq!((e.level, e.index), (1, 1));
+    assert_eq!(
+        OcaPropertyID::from(p),
+        OcaPropertyID {
+            def_level: 4,
+            property_index: 1
+        }
+    );
+    assert_eq!(
+        PropertyId::from(OcaPropertyID {
+            def_level: 4,
+            property_index: 1
+        }),
+        p
+    );
+    assert_eq!(
+        OcaEventID::from(e),
+        OcaEventID {
+            def_level: 1,
+            event_index: 1
+        }
+    );
+    assert_eq!(
+        EventId::from(OcaEventID {
+            def_level: 1,
+            event_index: 1
+        }),
+        e
+    );
 }
 
 /// The model's five methods with an inout parameter list it as input and output.

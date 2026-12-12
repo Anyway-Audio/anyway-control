@@ -1,6 +1,7 @@
 mod common;
 use aes70_model::{
-    OcaArray2D, OcaBitstring, OcaClassID, OcaList2D, OcaList32, OcaLongBlob, OcaVariant, PropertyId,
+    OcaArray1D, OcaArray2D, OcaBitstring, OcaClassID, OcaList2D, OcaList32, OcaLongBlob,
+    OcaVariant, PropertyId,
 };
 use aes70_ocp1::{
     from_bytes, to_bytes, Decode, DecodeError, EncodeError, PropertyChangedRaw, Reader, PROVISIONAL,
@@ -231,6 +232,29 @@ fn padded_2d_grid_of_zero_byte_items_fails_fast() {
     );
     assert_eq!(
         from_bytes::<OcaArray2D<ZeroBytes>>(&bytes),
+        Err(DecodeError::UnexpectedEnd)
+    );
+}
+
+#[test]
+fn array1d_is_a_counted_list() {
+    let a = OcaArray1D(vec![1u16, 2]);
+    assert_eq!(to_bytes(&a).unwrap(), hex("0002 0001 0002"));
+    assert_eq!(from_bytes::<OcaArray1D<u16>>(&hex("0002 0001 0002")), Ok(a));
+    assert_eq!(
+        from_bytes::<OcaArray1D<u16>>(&hex("ffff 0001")),
+        Err(DecodeError::UnexpectedEnd)
+    );
+}
+
+#[test]
+fn truncated_bitstring_and_class_id_fail() {
+    assert_eq!(
+        from_bytes::<OcaBitstring>(&hex("0009 a1")),
+        Err(DecodeError::UnexpectedEnd)
+    );
+    assert_eq!(
+        from_bytes::<OcaClassID>(&hex("0003 0001")),
         Err(DecodeError::UnexpectedEnd)
     );
 }

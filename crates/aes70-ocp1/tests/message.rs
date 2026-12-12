@@ -389,3 +389,43 @@ fn errors_display_and_implement_error() {
         let _: &dyn core::error::Error = &e;
     }
 }
+
+#[test]
+fn notification_kind_byte_must_be_0_or_1() {
+    let mut b = hex("3b 0004 0000001c 05 0001 00000013 00001013 0001 0001 00 0004 0001 01 01");
+    b[22] = 2;
+    assert_eq!(
+        decode_pdu(&b),
+        Err(DecodeError::UnknownEnumValue {
+            type_name: "NotificationKind",
+            value: 2
+        })
+    );
+}
+
+#[test]
+fn truncated_message_size_field_is_bad_size() {
+    assert_eq!(
+        decode_pdu(&hex("3b 0001 0000000b 03 0001 0000")),
+        Err(DecodeError::BadSize)
+    );
+}
+
+#[test]
+fn huge_message_counts_fail_for_every_message_type() {
+    for kind in [0u8, 1, 2, 3, 5] {
+        let mut b = hex("3b 0001 00000009 00 ffff");
+        b[7] = kind;
+        assert_eq!(decode_pdu(&b), Err(DecodeError::BadSize), "type {kind}");
+    }
+}
+
+#[test]
+fn empty_params_ignore_extra_parameters() {
+    assert_eq!(<()>::decode_params(2, &[1, 2]), Ok(()));
+    assert_eq!(<()>::decode_params(1, &[]), Ok(()));
+    assert_eq!(
+        <()>::decode_params(0, &[1]),
+        Err(DecodeError::TrailingBytes)
+    );
+}
