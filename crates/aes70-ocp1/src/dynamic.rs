@@ -1,7 +1,7 @@
 //! A codec driven by [`TypeDesc`] rather than Rust types: it reads and writes
 //! exactly the bytes the typed codecs do for the same shapes.
 
-use crate::basic::count16;
+use crate::basic::{check_progress, count16};
 use crate::special::{count32, encode_bits};
 use crate::{Decode, DecodeError, Encode, EncodeError, Reader};
 use aes70_model::{EnumDesc, OcaBitstring, OcaClassID, TypeDesc};
@@ -255,8 +255,10 @@ fn decode_list(
     count: usize,
 ) -> Result<Vec<Value>, DecodeError> {
     let mut items = Vec::with_capacity(count.min(r.remaining()));
-    for _ in 0..count {
+    for done in 0..count {
+        let before = r.remaining();
         items.push(decode_value(item, r)?);
+        check_progress(before, r, count - done - 1)?;
     }
     Ok(items)
 }

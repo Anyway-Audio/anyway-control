@@ -1,5 +1,5 @@
 mod common;
-use aes70_model::{type_desc, TypeDesc, TYPES};
+use aes70_model::{type_desc, StructDesc, TypeDesc, TYPES};
 use aes70_ocp1::{decode_value, encode_value, sample, skip_value, DecodeError, Reader, Rng, Value};
 use common::hex;
 
@@ -64,4 +64,47 @@ fn every_model_type_round_trips_random_samples() {
         }
     }
     assert!(sampled > 0);
+}
+
+static EMPTY_STRUCT: StructDesc = StructDesc {
+    name: "Empty",
+    fields: &[],
+};
+static EMPTY_DESC: TypeDesc = TypeDesc::Struct(&EMPTY_STRUCT);
+
+#[test]
+fn list32_of_field_less_structs_with_hostile_count_fails_fast() {
+    let desc = TypeDesc::List32(&EMPTY_DESC);
+    let bytes = hex("ffffffff");
+    assert_eq!(
+        decode_value(&desc, &mut Reader::new(&bytes)),
+        Err(DecodeError::UnexpectedEnd)
+    );
+    assert_eq!(
+        skip_value(&desc, &mut Reader::new(&bytes)),
+        Err(DecodeError::UnexpectedEnd)
+    );
+    let list16 = TypeDesc::List(&EMPTY_DESC);
+    assert_eq!(
+        decode_value(&list16, &mut Reader::new(&hex("ffff"))),
+        Err(DecodeError::UnexpectedEnd)
+    );
+    let grid = TypeDesc::List2D(&EMPTY_DESC);
+    assert_eq!(
+        decode_value(&grid, &mut Reader::new(&hex("0001 ffff"))),
+        Err(DecodeError::UnexpectedEnd)
+    );
+}
+
+#[test]
+fn list32_of_field_less_structs_zero_and_one_still_decode() {
+    let desc = TypeDesc::List32(&EMPTY_DESC);
+    assert_eq!(
+        decode_value(&desc, &mut Reader::new(&hex("00000000"))),
+        Ok(Value::List(vec![]))
+    );
+    assert_eq!(
+        decode_value(&desc, &mut Reader::new(&hex("00000001"))),
+        Ok(Value::List(vec![Value::Struct(vec![])]))
+    );
 }

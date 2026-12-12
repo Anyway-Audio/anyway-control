@@ -96,15 +96,43 @@ impl Decode for String {
     }
 }
 
+/// Reads `count` items. The reservation is bounded by the bytes left, never by
+/// `count`.
+///
+/// An item type can take zero bytes on the wire (a struct with no fields), so
+/// a hostile count would otherwise loop for billions of rounds. When an item
+/// consumed nothing and more items are still due than bytes remain, the list
+/// fails with `UnexpectedEnd` (see [`check_progress`]). Accepted cost: a list
+/// of zero-byte items longer than one item is rejected at the end of the data,
+/// and so is a fixed array of them; the model has neither.
 pub(crate) fn decode_items<T: Decode>(
     r: &mut Reader<'_>,
     count: usize,
 ) -> Result<Vec<T>, DecodeError> {
     let mut items = Vec::with_capacity(count.min(r.remaining()));
-    for _ in 0..count {
+    for done in 0..count {
+        let before = r.remaining();
         items.push(T::decode(r)?);
+        check_progress(before, r, count - done - 1)?;
     }
     Ok(items)
+}
+
+/// Fails with `UnexpectedEnd` when an item was decoded without consuming any
+/// bytes and the `still_due` items to come exceed the bytes remaining: each
+/// one would also consume nothing, so the count cannot be honest. Shared by the
+/// typed and dynamic counted decodes. The 16-bit map entries and the 2-D
+/// zero-column case (rows of empty lists, no item decoded) are not covered:
+/// both are bounded by a 16-bit count.
+pub(crate) fn check_progress(
+    before: usize,
+    r: &Reader<'_>,
+    still_due: usize,
+) -> Result<(), DecodeError> {
+    if r.remaining() == before && still_due > r.remaining() {
+        return Err(DecodeError::UnexpectedEnd);
+    }
+    Ok(())
 }
 
 impl<T: Encode> Encode for Vec<T> {

@@ -2,7 +2,9 @@ mod common;
 use aes70_model::{
     OcaArray2D, OcaBitstring, OcaClassID, OcaList2D, OcaList32, OcaLongBlob, OcaVariant, PropertyId,
 };
-use aes70_ocp1::{from_bytes, to_bytes, DecodeError, EncodeError, PropertyChangedRaw, PROVISIONAL};
+use aes70_ocp1::{
+    from_bytes, to_bytes, Decode, DecodeError, EncodeError, PropertyChangedRaw, Reader, PROVISIONAL,
+};
 use common::hex;
 
 #[test]
@@ -141,4 +143,46 @@ fn provisional_list() {
     assert_eq!(PROVISIONAL.len(), 8);
     assert_eq!(PROVISIONAL[0], "OcaLongBlob");
     assert_eq!(PROVISIONAL[7], "extra parameters ignored");
+}
+
+/// A type that takes no bytes on the wire, like a struct with no fields.
+#[derive(Debug, PartialEq)]
+struct ZeroBytes;
+
+impl Decode for ZeroBytes {
+    fn decode(_: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        Ok(ZeroBytes)
+    }
+}
+
+#[test]
+fn list32_of_zero_byte_items_with_hostile_count_fails_fast() {
+    assert_eq!(
+        from_bytes::<OcaList32<ZeroBytes>>(&hex("ffffffff")),
+        Err(DecodeError::UnexpectedEnd)
+    );
+}
+
+#[test]
+fn list_of_zero_byte_items_with_hostile_counts_fails_fast() {
+    assert_eq!(
+        from_bytes::<Vec<ZeroBytes>>(&hex("ffff")),
+        Err(DecodeError::UnexpectedEnd)
+    );
+    assert_eq!(
+        from_bytes::<OcaList2D<ZeroBytes>>(&hex("0001 ffff")),
+        Err(DecodeError::UnexpectedEnd)
+    );
+}
+
+#[test]
+fn zero_byte_lists_of_zero_or_one_item_still_decode() {
+    assert_eq!(
+        from_bytes::<OcaList32<ZeroBytes>>(&hex("00000000")),
+        Ok(OcaList32(vec![]))
+    );
+    assert_eq!(
+        from_bytes::<OcaList32<ZeroBytes>>(&hex("00000001")),
+        Ok(OcaList32(vec![ZeroBytes]))
+    );
 }
