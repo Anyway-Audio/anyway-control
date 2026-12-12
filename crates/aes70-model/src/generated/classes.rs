@@ -18533,13 +18533,14 @@ pub static OCA_SUBSCRIPTION_MANAGER: ClassInfo = ClassInfo {
                     type_name: "OcaNetworkAddress",
                     ty: TypeDesc::Blob,
                 },
+            ],
+            outputs: &[
                 ParamInfo {
                     name: "ResultStatuses",
                     type_name: "Vec<OcaStatus>",
                     ty: TypeDesc::List(&TypeDesc::Enum(&super::desc::E_OcaStatus)),
                 },
             ],
-            outputs: &[],
             deprecated: false,
             alias_of: None,
         },
@@ -21145,6 +21146,26 @@ pub mod oca_worker {
     pub const GET_PORT_CLOCK_MAP_ENTRY: MethodId = MethodId { level: 2, index: 16 };
     pub const SET_PORT_CLOCK_MAP_ENTRY: MethodId = MethodId { level: 2, index: 17 };
     pub const DELETE_PORT_CLOCK_MAP_ENTRY: MethodId = MethodId { level: 2, index: 18 };
+}
+/// The fixed object numbers of the standard managers.
+pub mod object_numbers {
+    pub const DEVICE_MANAGER: u32 = 1;
+    pub const SECURITY_MANAGER: u32 = 2;
+    pub const FIRMWARE_MANAGER: u32 = 3;
+    pub const SUBSCRIPTION_MANAGER: u32 = 4;
+    pub const POWER_MANAGER: u32 = 5;
+    pub const NETWORK_MANAGER: u32 = 6;
+    pub const MEDIA_CLOCK_MANAGER: u32 = 7;
+    #[deprecated(note = "deprecated in AES70-2024")]
+    pub const LIBRARY_MANAGER: u32 = 8;
+    pub const AUDIO_PROCESSING_MANAGER: u32 = 9;
+    pub const DEVICE_TIME_MANAGER: u32 = 10;
+    #[deprecated(note = "deprecated in AES70-2024")]
+    pub const TASK_MANAGER: u32 = 11;
+    #[deprecated(note = "deprecated in AES70-2024")]
+    pub const CODING_MANAGER: u32 = 12;
+    pub const DIAGNOSTIC_MANAGER: u32 = 13;
+    pub const LOCK_MANAGER: u32 = 14;
 }
 /// Every class, sorted by class ID.
 pub static CLASSES: &[&ClassInfo] = &[

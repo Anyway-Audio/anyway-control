@@ -1,8 +1,8 @@
 use crate::basic::{count16, decode_items, reserve};
-use crate::{from_bytes, Decode, DecodeError, Encode, EncodeError, Reader};
+use crate::{decode_value, from_bytes, Decode, DecodeError, Encode, EncodeError, Reader, Value};
 use aes70_model::{
     OcaArray1D, OcaArray2D, OcaBitstring, OcaClassID, OcaList2D, OcaList32, OcaLongBlob,
-    OcaVariant, PropertyId,
+    OcaVariant, PropertyId, TypeDesc,
 };
 use alloc::vec::Vec;
 
@@ -226,6 +226,17 @@ impl<'a> PropertyChangedRaw<'a> {
     /// Decodes the value bytes; trailing bytes are an error.
     pub fn value_as<T: Decode>(&self) -> Result<T, DecodeError> {
         from_bytes(self.value)
+    }
+
+    /// Decodes the value bytes as the type `ty` describes (for example the
+    /// property's type from the model); trailing bytes are an error.
+    pub fn value_with(&self, ty: &TypeDesc) -> Result<Value, DecodeError> {
+        let mut r = Reader::new(self.value);
+        let value = decode_value(ty, &mut r)?;
+        if r.remaining() != 0 {
+            return Err(DecodeError::TrailingBytes);
+        }
+        Ok(value)
     }
 
     pub fn encode(&self, out: &mut Vec<u8>) {

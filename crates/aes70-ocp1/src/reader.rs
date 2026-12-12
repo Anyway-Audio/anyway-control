@@ -16,6 +16,7 @@ pub const EMPTY_ITEMS_BASE: usize = 4096;
 /// of up to 4096 such items decodes whatever follows it, and a decode of
 /// `n` bytes produces at most `n + 4096` of them in all, which bounds its
 /// work and memory by a constant plus a multiple of `n`.
+#[derive(Clone, Debug)]
 pub struct Reader<'a> {
     bytes: &'a [u8],
     empty_items_left: usize,

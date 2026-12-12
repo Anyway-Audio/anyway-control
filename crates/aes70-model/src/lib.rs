@@ -8,6 +8,13 @@ pub use generated::classes::*;
 pub use generated::desc::*;
 pub use generated::types::*;
 
+/// The object number of the root block, which every device has.
+pub const ROOT_BLOCK_ONO: u32 = 100;
+
+/// The first object number free for a device's own objects: numbers below it
+/// are reserved.
+pub const FIRST_FREE_ONO: u32 = 4096;
+
 /// A map carried as its entries in wire order (`OcaMap<K, V>`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct OcaMap<K, V>(pub alloc::vec::Vec<(K, V)>);
@@ -24,7 +31,7 @@ pub enum OcaVariant<A, B> {
     Second(B),
 }
 
-/// A list with a 32-bit count (`OcaList32<T>`), unlike [`Vec`] for `OcaList<T>`.
+/// A list with a 32-bit count (`OcaList32<T>`), unlike [`Vec`](alloc::vec::Vec) for `OcaList<T>`.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct OcaList32<T>(pub alloc::vec::Vec<T>);
 
@@ -110,6 +117,18 @@ pub struct EventId {
     pub level: u16,
     pub index: u16,
 }
+
+macro_rules! display_id {
+    ($($t:ty),+) => {$(
+        /// Prints as `level.index`, for example `4.1`.
+        impl core::fmt::Display for $t {
+            fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+                write!(f, "{}.{}", self.level, self.index)
+            }
+        }
+    )+};
+}
+display_id!(MethodId, PropertyId, EventId);
 
 impl From<MethodId> for OcaMethodID {
     fn from(id: MethodId) -> Self {

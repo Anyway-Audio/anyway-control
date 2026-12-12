@@ -30,6 +30,19 @@ pub struct Model {
     /// site is `Type.Field`, `Type` (a typedef), `Class.Member`, or
     /// `Class.Method(Param)`.
     pub fills: Vec<String>,
+    /// The constants of a table-of-constants element (an `object_numbers`
+    /// override): the managers' fixed object numbers, in the model's order.
+    pub object_numbers: Vec<ObjectNumber>,
+}
+
+/// One fixed object number: a field of the model's
+/// `OcaManagerDefaultObjectNumbers`, its initial value being the number.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ObjectNumber {
+    pub name: String,
+    pub value: u32,
+    pub deprecated: bool,
+    pub doc: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]

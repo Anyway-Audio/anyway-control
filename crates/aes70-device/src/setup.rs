@@ -1,0 +1,40 @@
+use aes70_ocp1::DEFAULT_MAX_PDU_LEN;
+use alloc::string::String;
+
+/// What the device manager reports about the device.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DeviceInfo {
+    /// The product's model name.
+    pub model: String,
+    pub manufacturer: String,
+    pub serial: String,
+    /// The device's name; controllers may change it.
+    pub name: String,
+    /// The product's revision.
+    pub version: String,
+}
+
+/// Bounds on what peers can make the device hold.
+#[derive(Clone, Debug)]
+pub struct Limits {
+    /// Sessions open at once (default 16).
+    pub max_sessions: usize,
+    /// The largest PDU accepted, sync byte included (default
+    /// [`DEFAULT_MAX_PDU_LEN`]).
+    pub max_pdu_len: usize,
+    /// Subscriptions one session may hold (default 4096).
+    pub max_subscriptions_per_session: usize,
+    /// Bytes queued for a session that is not reading (default 1 MiB).
+    pub max_queued_bytes: usize,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Limits {
+            max_sessions: 16,
+            max_pdu_len: DEFAULT_MAX_PDU_LEN,
+            max_subscriptions_per_session: 4096,
+            max_queued_bytes: 1 << 20,
+        }
+    }
+}

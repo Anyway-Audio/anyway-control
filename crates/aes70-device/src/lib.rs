@@ -1,0 +1,182 @@
+#![doc = include_str!("../README.md")]
+#![no_std]
+extern crate alloc;
+#[cfg(any(test, feature = "std"))]
+extern crate std;
+
+mod base;
+mod block;
+mod context;
+pub mod controls;
+mod device;
+mod handle;
+mod locks;
+/// One trait per class of the model, for a device author to implement, and
+/// one dispatch function per class.
+#[rustfmt::skip]
+#[allow(deprecated, unused_variables, clippy::all)]
+pub mod generated;
+mod managers;
+mod object;
+mod session;
+mod setup;
+mod subscriptions;
+/// Serving a device over TCP with tokio.
+#[cfg(feature = "tokio")]
+pub mod tcp;
+#[cfg(feature = "test-support")]
+pub mod testing;
+mod tree;
+
+pub use base::{AgentBase, WorkerBase};
+pub use block::Block;
+pub use context::{Context, RaisedEvent, SessionId};
+pub use device::Device;
+pub use handle::{AddError, Handle};
+pub use managers::{DeviceManager, SubscriptionManager};
+pub use object::{ClassDispatch, Object};
+pub use setup::{DeviceInfo, Limits};
+pub use tree::Tree;
+
+/// The object model (`aes70-model`): class descriptions, method,
+/// property and event IDs, and the data types methods take and return.
+pub use aes70_model as model;
+/// The OCP.1 wire protocol (`aes70-ocp1`): encoding and decoding values
+/// and PDUs.
+pub use aes70_ocp1 as ocp1;
+
+/// What [`impl_object!`], [`impl_worker!`] and [`impl_agent!`] expand to
+/// name; not part of the API.
+#[doc(hidden)]
+pub mod __private {
+    pub use crate::base::{owner, path, set_label, set_latency, set_property};
+    pub use aes70_model::{oca_agent, oca_worker, ClassInfo, MethodId, OcaStatus};
+    pub use alloc::string::String;
+    pub use alloc::vec::Vec;
+}
+
+/// Device-side rules that neither the model nor the wire-format notes
+/// settle, one entry per rule; do not present them as settled.
+pub const PROVISIONAL: &[&str] = &[
+    "an ID shared by a deprecated and a current method name answers in the current form",
+    "a call giving exactly the parameters a method takes, with leftover bytes after them, is ParameterError",
+    "parameters beyond those a method takes are ignored",
+    "a call claiming more parameters than the typed inputs, with no bytes after them, is ParameterError (every OCP.1 value takes at least one byte)",
+    "responses and notifications sent by a controller are ignored",
+    "a PDU of an undefined type (above 5) is ignored before any other check of its header",
+    "the root block's role is \"Root\"",
+    "the device manager's role is \"DeviceManager\"",
+    "the device manager's name in GetManagers is \"DeviceManager\"",
+    "a manager added at its fixed object number is a member of no block",
+    "the root block is object 100 (ROOT_BLOCK_ONO): the model does not give its number",
+    "object numbers below 4096 (FIRST_FREE_ONO) are reserved, and the device's own objects start there: the model does not give the number",
+    "a command PDU whose responses, with what is already queued for the session, would pass max_queued_bytes closes the session; its remaining commands are not executed",
+    "GetOcaVersion answers 3: the model gives no number for its edition",
+    "OcaManufacturer holds the manufacturer's name",
+    "OcaProduct holds the model as name and model ID, the version as revision level and the manufacturer as brand name",
+    "every other field of OcaManufacturer and OcaProduct is empty or zero",
+    "GetDeviceRole answers an empty string",
+    "GetMessage answers an empty string",
+    "GetResetCause answers PowerOn",
+    "GetOperationalState answers NormalOperation with no details",
+    "the subscription manager is always present at object 4",
+    "the subscription manager's role is \"SubscriptionManager\"",
+    "the subscription manager's name in GetManagers is \"SubscriptionManager\"",
+    "a subscription is held per session, emitter, event and style",
+    "an old-style subscription (AddSubscription, AddPropertyChangeSubscription) keeps the subscriber method and context and is notified with PDU type 2",
+    "a new-style subscription (the 2 forms) is notified with PDU type 5",
+    "a property-change subscription is one on event 1.1 filtered to one property ID",
+    "an event is delivered to every matching subscription, including those of the session whose command raised it",
+    "a session subscribed to one event in both styles gets a notification in each",
+    "a plain and a property-change subscription of one session matching one change each deliver",
+    "each notification is sent as a PDU of its own",
+    "an old-style notification (PDU type 2) has parameter count 2: the context and the event",
+    "notifications are delivered over the same session only: a non-empty destination address, or delivery mode Lightweight, is refused with NotImplemented",
+    "subscribing to an object that does not exist is BadONo",
+    "adding a subscription the session already holds (same event, property filter and style; for the old style the same subscriber method) twice is OK and delivers once",
+    "adding an old-style subscription the session already holds takes the new context",
+    "removing a subscription that does not exist, or one on an object that does not exist, is OK",
+    "the delivery mode and destination given to a removal are ignored",
+    "DisableNotifications and ReEnableNotifications act on the calling session only",
+    "notifications raised while a session's notifications are off are dropped, not held for later",
+    "a subscription past max_subscriptions_per_session is BufferOverflow",
+    "GetMaximumSubscriberContextLength answers 255",
+    "a subscriber context longer than 255 bytes is ParameterOutOfRange",
+    "the subscription manager's methods called by the device's own code (no session) are InvalidRequest",
+    "AddSubscription2List answers one status per event and the call OK",
+    "AddSubscription2List with a refused delivery mode or destination refuses the whole call",
+    "the property-change list methods pair Emitters and Properties by position; lists of different lengths are ParameterError",
+    "AddPropertyChangeSubscription2List (3.14) adds every pair or none",
+    "AddPropertyChangeSubscription2List's ResultStatuses (an output by a generator override; the model has an input) holds one OK per pair on success",
+    "AddPropertyChangeSubscription2List that fails answers the first failing status and adds nothing",
+    "a command PDU's responses are queued before the notifications its commands caused",
+    "events raised by a command that then fails are still delivered",
+    "a response PDU that does not encode is replaced by one answering every command DeviceError",
+    "a command PDU's events not delivered early are delivered at the end of the PDU, to the subscriptions held then: a subscription removed later in the same PDU gets nothing",
+    "an event that no subscription matches when it is raised is dropped at once: a subscription added later in the same PDU does not get it",
+    "when the events a command PDU has raised and not yet delivered take more than max_queued_bytes (their data plus a fixed size each), the responses so far are queued as a response PDU of their own, then those events are delivered, and the PDU runs on, its later commands answered in a later response PDU",
+    "an early delivery that closes the commanding session stops its PDU: its remaining commands are not executed",
+    "subscribing to an event ID that the emitter's class does not define is accepted (it never delivers)",
+    "notification PDUs count towards max_queued_bytes as responses do: a session whose queue would pass it is closed and its queue freed",
+    "closing a session, by disconnect or otherwise, removes its subscriptions",
+    "a session has no heartbeat, and never times out, until its controller sends a keep-alive",
+    "the controller's latest keep-alive sets the interval",
+    "a well-formed keep-alive of interval 0 (either form) turns the session's heartbeat off and does not close the session, though the wire notes call 0 invalid",
+    "after one interval with nothing queued for a session, the device queues a keep-alive of its own",
+    "the device's keep-alive is in the form (seconds or milliseconds) and value of the controller's latest one",
+    "the device's keep-alives count towards max_queued_bytes as responses do",
+    "a session on which no PDU (of any type) has been received for three keep-alive intervals is closed",
+    "a time earlier than one given before counts as the latest time given: no time passed",
+    "a heartbeat deadline that would pass u64::MAX milliseconds never falls due",
+    "a keep-alive of interval 0 is accepted with any non-zero protocol version",
+    "a lock belongs to the session that set it",
+    "the holder's commands are never refused for its own lock",
+    "while LockNoReadWrite is held, every command on that object from another session answers Locked, except 1.1, 1.2, 1.5 and 1.7",
+    "while LockNoWrite is held, another session's commands whose method name (the model's current name for the ID as called) starts with Get pass; the rest answer Locked",
+    "under another session's lock, a method ID the object's class does not define answers BadMethod, not Locked",
+    "locking an object another session has locked answers Locked",
+    "locking an object that is not lockable answers NotImplemented",
+    "objects the device author adds are lockable unless Device::set_lockable turns it off",
+    "the managers and the root block start not lockable; Device::set_lockable(ono, true) opts in",
+    "turning lockable off ends a lock in force on that object",
+    "Unlock by a session that does not hold the lock answers Locked",
+    "unlocking an unlocked object answers OK",
+    "the holder may change the lock kind",
+    "locking again with the same kind is OK and changes nothing",
+    "local code (Device::with) is never blocked by a lock",
+    "each change of lock state raises PropertyChanged for 1.6 (LockState), including the end of a lock when its session ends",
+    "a lock ends when its session ends, however the session ends",
+    "a command PDU's events are delivered before the session is closed for passing max_queued_bytes, so the end of its locks is announced last",
+    "subscriptions ignore locks: an object under another session's lock still takes subscriptions through the subscription manager",
+    "notifications ignore locks: an object under another session's LockNoReadWrite still notifies every subscriber, property values included",
+    "a worker or agent in no block (the root block) answers owner 0",
+    "a worker or agent in no block has empty role and object-number paths",
+    "a path runs from the root block's member down to the object; the root block is not in it",
+    "a worker whose WorkerBase has no latency answers NotImplemented to GetLatency and SetLatency",
+    "a negative or non-finite latency is ParameterOutOfRange",
+    "a set to the value a property already has answers OK and raises no PropertyChanged",
+    "a ready-made control refuses NaN and the infinities for a float kind with ParameterOutOfRange",
+    "a ready-made sensor's set_reading with a non-finite value keeps the old reading and raises nothing",
+    "the ready-made sensors' reading state is always Valid",
+    "a ready-made sensor's reading outside its range is clamped to it",
+    "OcaSwitch GetPosition answers min 0 and max the number of names less one (0 with no names)",
+    "an OcaSwitch position at or beyond the number of names is ParameterOutOfRange",
+    "an OcaSwitch name index at or beyond the number of names is ParameterOutOfRange",
+    "OcaSwitch SetPositionNames with another number of names than the switch has is ParameterOutOfRange",
+    "OcaBitstringActuator SetSetting with another number of bits is ParameterOutOfRange",
+    "a bit number at or beyond the number of bits (OcaBitstringActuator GetBit and SetBit, OcaBitstringSensor GetBit) is ParameterOutOfRange",
+    "OcaBitstringSensor GetBit (an OcaUint8 in the model) answers 1 for a set bit and 0 for a clear one",
+    "a ready-made control refuses a string, position name or bitstring longer than its u16 wire length with ParameterOutOfRange",
+    "a ready-made control's constructor cuts a string, position name or bitstring to the 65535 characters, names or bits a wire length allows",
+    "WorkerBase::new and AgentBase::new cut a label to its first 65535 characters",
+    "SetLabel refuses a label longer than 65535 characters with ParameterOutOfRange",
+    "a case-insensitive string comparison (OcaStringComparisonType) compares the Unicode lowercase forms of both strings",
+    "a block search's class filter matches objects of the class it names and of every class derived from it (whose class ID it begins)",
+    "a block search result field that the ResultFlags do not ask for is sent empty or zero",
+    "a block search result's label is always empty: the block cannot read another object's label",
+    "a block search result's container path lists the blocks holding the object, from the root block's member down to the object's own block; the root block is not in it",
+    "FindActionObjectsByRoleRecursive lists depth first, each block before its members",
+    "FindActionObjectsByRolePath compares each role exactly, case-sensitive",
+    "an empty role path finds nothing",
+    "a block search that would find more than 65535 results answers BufferOverflow",
+];

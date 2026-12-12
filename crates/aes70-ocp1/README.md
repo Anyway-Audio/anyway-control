@@ -12,36 +12,41 @@ devices, and the interop check against AES70py has not been run yet (see
 ## What it does
 
 - `Encode` / `Decode`, `to_bytes` / `from_bytes`: every data type of the 2024 model, including the deprecated ones, with the standard's byte layout (big-endian; strings counted in code points; bitstrings, class IDs, maps, lists and so on). `from_bytes` requires that the value uses all the bytes.
-- `encode_pdu` / `decode_pdu`: PDUs of every message type (command, command with response required, response, both notification forms, keep-alive in seconds or milliseconds). Parameters stay as raw bytes plus their count in the message types; `Params` turns a tuple of values into those bytes and back.
+- `encode_pdu` / `decode_pdu`: PDUs of every message type (command, command with response required, response, both notification forms, keep-alive in seconds or milliseconds). Parameters stay as raw bytes plus their count in the message types; `Params` turns a tuple of values into those bytes and back, and `Command::with_params` / `Response::with_params` and `params()` do so for a whole message.
 - `Framer`: cuts a byte stream into whole PDUs, however the bytes arrive, with a limit on PDU size (`DEFAULT_MAX_PDU_LEN`) so a declared size never reserves memory.
-- `PropertyChangedRaw`: the data of a property-changed event, with the new value left as bytes until the property's type is known.
+- `PropertyChangedRaw`: the data of a property-changed event, with the new value left as bytes until the property's type is known (`value_as::<T>()` for a Rust type, `value_with(&TypeDesc)` for a model type).
 - `Value`, `decode_value`, `encode_value`, `skip_value`: decode, encode or skip a value described at run time by the model's type descriptions, for cases where the type is only known from the model (for example a property's value, or an opaque value inside a list). `skip_value` decodes the value and discards it, so it allocates what `decode_value` does.
 - Behind the `test-support` feature (for tests only): `Rng`, `sample`, `RoundTripError` and `ALL_TYPES`, which build a sample of every type and check that it survives encode and decode.
 
 ## Example
 
 ```rust
-use aes70_model::MethodId;
-use aes70_ocp1::{decode_pdu, encode_pdu, from_bytes, to_bytes, Command, Pdu};
+use aes70_model::{MethodId, OcaStatus};
+use aes70_ocp1::{decode_pdu, encode_pdu, from_bytes, to_bytes, Command, Pdu, Response};
 
 // A value: a string is a u16 count of code points, then UTF-8.
 let bytes = to_bytes(&String::from("h\u{e9}")).unwrap();
 assert_eq!(bytes, [0, 2, b'h', 0xc3, 0xa9]);
 assert_eq!(from_bytes::<String>(&bytes).unwrap(), "h\u{e9}");
 
-// A PDU: one command, handle 1, object 10001, method 4.1, no parameters.
-let command = Command {
-    handle: 1,
-    target: 10001,
-    method: MethodId { level: 4, index: 1 },
-    param_count: 0,
-    params: &[],
-};
+// A command: SetGain(-6.0) on object 10001, method 4.2, handle 7.
+let mut params = Vec::new();
+let command = Command::with_params(7, 10001, MethodId { level: 4, index: 2 }, &(-6.0f32,), &mut params).unwrap();
 let pdu = Pdu::Commands { response_required: true, messages: vec![command] };
 let mut wire = Vec::new();
 encode_pdu(&pdu, &mut wire).unwrap();
 assert_eq!(wire[0], 0x3b);
 assert_eq!(decode_pdu(&wire).unwrap().pdu, pdu);
+
+// A GetGain response: status OK, then gain, minimum and maximum.
+let mut params = Vec::new();
+let response = Response::with_params(7, OcaStatus::OK, &(-6.0f32, -80.0f32, 12.0f32), &mut params).unwrap();
+let pdu = Pdu::Responses(vec![response]);
+let mut wire = Vec::new();
+encode_pdu(&pdu, &mut wire).unwrap();
+let Pdu::Responses(responses) = decode_pdu(&wire).unwrap().pdu else { panic!() };
+let (gain, min, max) = responses[0].params::<(f32, f32, f32)>().unwrap();
+assert_eq!((gain, min, max), (-6.0, -80.0, 12.0));
 ```
 
 ## Behaviour worth knowing

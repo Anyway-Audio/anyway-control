@@ -1,0 +1,327 @@
+# aes70-device
+
+The device side of AES70 (OCA), in Rust: what a device maker writes so that
+AES70 controllers can find a device's objects, read and set them, subscribe to
+their changes and lock them. It is `no_std` (with `alloc`) and builds on
+`aes70-model` (the generated object model) and `aes70-ocp1` (the OCP.1 wire
+protocol). With feature `tokio` (which brings in `std`) it serves a device
+over TCP.
+
+Not yet published (`publish = false`), and early: read "What is not there
+yet" before relying on it.
+
+## A device in twenty lines
+
+Two channels, each a block holding a gain and a mute, served on port 65000.
+Local code changes an object through `Device::with`, which hands it a
+`Context`, so that subscribed controllers are told of the change.
+
+```rust
+use aes70_device::controls::{Gain, Mute};
+use aes70_device::{Block, Device, DeviceInfo, Limits};
+
+let info = DeviceInfo {
+    model: "Virtual Amp".into(),
+    manufacturer: "Primo Mobile".into(),
+    name: "Amp 1".into(),
+    ..DeviceInfo::default()
+};
+let mut device = Device::new(info, Limits::default());
+let mut gains = Vec::new();
+for channel in ["Ch 1", "Ch 2"] {
+    let block = device.add(device.root(), channel, Block::new())?;
+    gains.push(device.add(block, "Gain", Gain::new("Gain", -80.0..=12.0, 0.0))?);
+    device.add(block, "Mute", Mute::new("Mute", false))?;
+}
+device.with(gains[0], |gain, cx| gain.set(cx, -6.0)).expect("in range");
+
+// With feature `tokio`, inside a tokio runtime:
+#[cfg(feature = "tokio")]
+async fn serve(device: Device) -> std::io::Result<()> {
+    let (server, _handle) = aes70_device::tcp::serve_tcp(device, "0.0.0.0:65000").await?;
+    server.run().await
+}
+# Ok::<(), aes70_device::AddError>(())
+```
+
+The `virtual-amp` example is this device with a level sensor per channel
+whose reading is a slow sine plus the channel's gain in dB (so a cut lowers
+it), at the bottom of its range when muted, updated ten times a second through
+a `DeviceHandle`:
+`cargo run -p aes70-device --features tokio --example virtual-amp` (port
+65000; `--port N` for another). `scripts/device-check.sh` starts it and
+drives it with AES70py as the controller.
+
+## Writing your own object
+
+For each class of the model, `generated` has a trait (`OcaRoot`,
+`OcaWorker`, `OcaActuator`, `OcaGain`, ...), each extending its parent
+class's trait. Each method of the class is a function taking a `Context` and
+the method's inputs and returning its outputs (`()`, one value, or a tuple) or
+an `OcaStatus`; every function answers `NotImplemented` until you write it.
+To make a type an object:
+
+1. implement the class's trait and each of its ancestors' (an empty `impl`
+   keeps the defaults); `impl_worker!` implements `OcaWorker` from a
+   `WorkerBase` field (enabled, label, latency, owner, path), `impl_agent!`
+   `OcaAgent` from an `AgentBase`;
+2. write `impl_object!(Type, TraitName, CLASS_INFO)`, which makes it an
+   `Object` dispatched through the class's generated dispatch function;
+3. call `cx.property_changed(property_id, &new_value)` whenever a property
+   changes, from a controller's call or from your own code: the device
+   compares nothing and guesses nothing. (`cx.event` raises any other
+   event.)
+
+The model's IDs and data types come from `aes70-model` and the wire encoding
+from `aes70-ocp1`; the crate re-exports them as `aes70_device::model` and
+`aes70_device::ocp1`, so aes70-device is the only dependency an object needs.
+
+```rust
+use aes70_device::generated::{OcaActuator, OcaGain, OcaRoot};
+use aes70_device::model::{oca_gain, OcaDB, OcaStatus};
+use aes70_device::{impl_object, impl_worker, Context, Device, DeviceInfo, Limits, WorkerBase};
+
+/// A gain that only takes whole decibels.
+struct Stepped {
+    base: WorkerBase,
+    db: OcaDB,
+}
+
+impl OcaRoot for Stepped {}
+impl_worker!(Stepped, base);
+impl OcaActuator for Stepped {}
+
+impl OcaGain for Stepped {
+    fn get_gain(&mut self, _cx: &mut Context<'_>) -> Result<(OcaDB, OcaDB, OcaDB), OcaStatus> {
+        Ok((self.db, -80.0, 12.0))
+    }
+
+    fn set_gain(&mut self, cx: &mut Context<'_>, db: OcaDB) -> Result<(), OcaStatus> {
+        if !(-80.0..=12.0).contains(&db) || db.fract() != 0.0 {
+            return Err(OcaStatus::ParameterOutOfRange);
+        }
+        if db != self.db {
+            self.db = db;
+            cx.property_changed(oca_gain::PROP_GAIN, &db);
+        }
+        Ok(())
+    }
+}
+
+impl_object!(Stepped, OcaGain, aes70_device::model::OCA_GAIN);
+
+let mut device = Device::new(DeviceInfo::default(), Limits::default());
+let gain = device.add(device.root(), "Gain", Stepped { base: WorkerBase::new("Main"), db: 0.0 })?;
+assert_eq!(device.with(gain, |g, cx| g.set_gain(cx, -6.5)), Err(OcaStatus::ParameterOutOfRange));
+assert_eq!(device.with(gain, |g, cx| g.set_gain(cx, -6.0)), Ok(()));
+assert_eq!(device.with(gain, |g, _| g.db), -6.0);
+# Ok::<(), aes70_device::AddError>(())
+```
+
+A method whose last input has no fixed layout (class-specific construction
+parameters, for example) takes `rest_count` and `rest`, the parameter count
+and bytes from that input on. A method named like a different method of an
+ancestor class gets the class name appended
+(`OcaMediaClock.GetLockState` is `get_lock_state_media_clock`). Old method
+names that share an ID with a renamed method get no function of their own.
+
+## What is in the crate
+
+- `Device`: the object tree and the controllers' sessions, with no networking
+  of its own: bytes and a millisecond clock in, bytes out. It answers the
+  `OcaRoot` methods of every object itself, locks included, and holds the root
+  block (object 100), a `DeviceManager` (1) filled in from `DeviceInfo` and a
+  `SubscriptionManager` (4). `Block` is a ready-made block that lists its
+  members and finds them by role and by role path (not by label).
+- Subscriptions in the old style (PDU type 2, with subscriber method and
+  context) and the new style (PDU type 5); events are sent to every matching
+  subscription after the responses of the command that raised them.
+- Keep-alives: once a controller sends one, the device sends its own after an
+  interval with nothing sent, and closes the session after three intervals with
+  nothing received.
+- Locks: a lock belongs to the session that set it and ends with it. Objects
+  you add are lockable; the root block and the managers are not, and
+  `Device::set_lockable` changes that.
+- `controls`: ready-made `Gain`, `Mute`, `Polarity`, `Delay`, `Switch`,
+  `LevelSensor` and the basic actuators and sensors (`BooleanActuator`,
+  `Int8Actuator` ... `Float64Sensor`, `StringActuator`, `BitstringSensor`,
+  ...). Each keeps its own state, refuses values outside its range with
+  `ParameterOutOfRange`, and raises `PropertyChanged` on every change,
+  whether a controller or local code made it.
+- `WorkerBase` and `impl_worker!`, `AgentBase` and `impl_agent!`: the
+  properties every worker or agent has.
+- `tcp` (feature `tokio`): `serve_tcp` binds a port for a `Device`;
+  `Server::run` serves it, one session per connection, and keeps its time with
+  or without traffic; a `DeviceHandle` runs local code on the device from
+  other tasks. Objects are `Send`.
+- `testing::Peer` (feature `test-support`): a scripted controller for tests.
+
+## Limits
+
+What peers can make the device hold is bounded by `Limits`: sessions open at
+once (default 16), the largest PDU accepted (`aes70_ocp1::DEFAULT_MAX_PDU_LEN`),
+subscriptions per session (4096) and bytes queued for a session that is not
+reading (1 MiB; past it the session is closed). Bytes that do not frame, or a
+PDU that does not decode, close the session. A hostile-session test
+(`tests/hostile.rs`) feeds 20,000 damaged sessions to a device beside a
+well-behaved one and checks that nothing panics, that the well-behaved session
+is still answered, that no session makes the device's memory peak pass twice
+the largest PDU plus the queue limit, and that once each damaged session is
+gone, and the device name and labels it may have changed are put back, the
+device holds no more memory than before.
+
+What a controller sets is kept after its session ends, though: it can leave up
+to 65535 characters in every label, in the device name and in each string
+setting.
+
+## What is not there yet
+
+- No network announcement (mDNS / DNS-SD): a controller must be given the
+  address and port.
+- No UDP and no WebSocket: OCP.1 over TCP only.
+- No TLS and no secure sessions.
+- Not checked against the text of the standard: it follows the class model and
+  the wire-format notes. Where they leave a rule open, the crate makes a
+  choice and lists it in `PROVISIONAL` (below); those are the rules that may
+  change.
+- Checked against one controller only (AES70py, by `scripts/device-check.sh`);
+  not yet against AES70 Explorer, other controllers, real devices or the
+  compliance tool.
+- Classes other than the ready-made ones answer `NotImplemented` until you
+  implement them.
+- No idle limit: a session whose controller never sends a keep-alive never
+  times out.
+
+## Rust version
+
+`aes70-device` declares Rust 1.85: `rust-version` covers the whole package,
+and the `tokio` feature needs 1.85, the version tokio 1.54 declares.
+`aes70-model` and `aes70-ocp1` keep the workspace's Rust 1.81;
+`scripts/check.sh` checks them with 1.81.0 when that toolchain is installed.
+
+## Provisional rules
+
+`aes70_device::PROVISIONAL` lists the device-side rules that neither the model
+nor the wire-format notes settle, one line each:
+
+- an ID shared by a deprecated and a current method name answers in the current form
+- a call giving exactly the parameters a method takes, with leftover bytes after them, is ParameterError
+- parameters beyond those a method takes are ignored
+- a call claiming more parameters than the typed inputs, with no bytes after them, is ParameterError (every OCP.1 value takes at least one byte)
+- responses and notifications sent by a controller are ignored
+- a PDU of an undefined type (above 5) is ignored before any other check of its header
+- the root block's role is "Root"
+- the device manager's role is "DeviceManager"
+- the device manager's name in GetManagers is "DeviceManager"
+- a manager added at its fixed object number is a member of no block
+- the root block is object 100 (ROOT_BLOCK_ONO): the model does not give its number
+- object numbers below 4096 (FIRST_FREE_ONO) are reserved, and the device's own objects start there: the model does not give the number
+- a command PDU whose responses, with what is already queued for the session, would pass max_queued_bytes closes the session; its remaining commands are not executed
+- GetOcaVersion answers 3: the model gives no number for its edition
+- OcaManufacturer holds the manufacturer's name
+- OcaProduct holds the model as name and model ID, the version as revision level and the manufacturer as brand name
+- every other field of OcaManufacturer and OcaProduct is empty or zero
+- GetDeviceRole answers an empty string
+- GetMessage answers an empty string
+- GetResetCause answers PowerOn
+- GetOperationalState answers NormalOperation with no details
+- the subscription manager is always present at object 4
+- the subscription manager's role is "SubscriptionManager"
+- the subscription manager's name in GetManagers is "SubscriptionManager"
+- a subscription is held per session, emitter, event and style
+- an old-style subscription (AddSubscription, AddPropertyChangeSubscription) keeps the subscriber method and context and is notified with PDU type 2
+- a new-style subscription (the 2 forms) is notified with PDU type 5
+- a property-change subscription is one on event 1.1 filtered to one property ID
+- an event is delivered to every matching subscription, including those of the session whose command raised it
+- a session subscribed to one event in both styles gets a notification in each
+- a plain and a property-change subscription of one session matching one change each deliver
+- each notification is sent as a PDU of its own
+- an old-style notification (PDU type 2) has parameter count 2: the context and the event
+- notifications are delivered over the same session only: a non-empty destination address, or delivery mode Lightweight, is refused with NotImplemented
+- subscribing to an object that does not exist is BadONo
+- adding a subscription the session already holds (same event, property filter and style; for the old style the same subscriber method) twice is OK and delivers once
+- adding an old-style subscription the session already holds takes the new context
+- removing a subscription that does not exist, or one on an object that does not exist, is OK
+- the delivery mode and destination given to a removal are ignored
+- DisableNotifications and ReEnableNotifications act on the calling session only
+- notifications raised while a session's notifications are off are dropped, not held for later
+- a subscription past max_subscriptions_per_session is BufferOverflow
+- GetMaximumSubscriberContextLength answers 255
+- a subscriber context longer than 255 bytes is ParameterOutOfRange
+- the subscription manager's methods called by the device's own code (no session) are InvalidRequest
+- AddSubscription2List answers one status per event and the call OK
+- AddSubscription2List with a refused delivery mode or destination refuses the whole call
+- the property-change list methods pair Emitters and Properties by position; lists of different lengths are ParameterError
+- AddPropertyChangeSubscription2List (3.14) adds every pair or none
+- AddPropertyChangeSubscription2List's ResultStatuses (an output by a generator override; the model has an input) holds one OK per pair on success
+- AddPropertyChangeSubscription2List that fails answers the first failing status and adds nothing
+- a command PDU's responses are queued before the notifications its commands caused
+- events raised by a command that then fails are still delivered
+- a response PDU that does not encode is replaced by one answering every command DeviceError
+- a command PDU's events not delivered early are delivered at the end of the PDU, to the subscriptions held then: a subscription removed later in the same PDU gets nothing
+- an event that no subscription matches when it is raised is dropped at once: a subscription added later in the same PDU does not get it
+- when the events a command PDU has raised and not yet delivered take more than max_queued_bytes (their data plus a fixed size each), the responses so far are queued as a response PDU of their own, then those events are delivered, and the PDU runs on, its later commands answered in a later response PDU
+- an early delivery that closes the commanding session stops its PDU: its remaining commands are not executed
+- subscribing to an event ID that the emitter's class does not define is accepted (it never delivers)
+- notification PDUs count towards max_queued_bytes as responses do: a session whose queue would pass it is closed and its queue freed
+- closing a session, by disconnect or otherwise, removes its subscriptions
+- a session has no heartbeat, and never times out, until its controller sends a keep-alive
+- the controller's latest keep-alive sets the interval
+- a well-formed keep-alive of interval 0 (either form) turns the session's heartbeat off and does not close the session, though the wire notes call 0 invalid
+- after one interval with nothing queued for a session, the device queues a keep-alive of its own
+- the device's keep-alive is in the form (seconds or milliseconds) and value of the controller's latest one
+- the device's keep-alives count towards max_queued_bytes as responses do
+- a session on which no PDU (of any type) has been received for three keep-alive intervals is closed
+- a time earlier than one given before counts as the latest time given: no time passed
+- a heartbeat deadline that would pass u64::MAX milliseconds never falls due
+- a keep-alive of interval 0 is accepted with any non-zero protocol version
+- a lock belongs to the session that set it
+- the holder's commands are never refused for its own lock
+- while LockNoReadWrite is held, every command on that object from another session answers Locked, except 1.1, 1.2, 1.5 and 1.7
+- while LockNoWrite is held, another session's commands whose method name (the model's current name for the ID as called) starts with Get pass; the rest answer Locked
+- under another session's lock, a method ID the object's class does not define answers BadMethod, not Locked
+- locking an object another session has locked answers Locked
+- locking an object that is not lockable answers NotImplemented
+- objects the device author adds are lockable unless Device::set_lockable turns it off
+- the managers and the root block start not lockable; Device::set_lockable(ono, true) opts in
+- turning lockable off ends a lock in force on that object
+- Unlock by a session that does not hold the lock answers Locked
+- unlocking an unlocked object answers OK
+- the holder may change the lock kind
+- locking again with the same kind is OK and changes nothing
+- local code (Device::with) is never blocked by a lock
+- each change of lock state raises PropertyChanged for 1.6 (LockState), including the end of a lock when its session ends
+- a lock ends when its session ends, however the session ends
+- a command PDU's events are delivered before the session is closed for passing max_queued_bytes, so the end of its locks is announced last
+- subscriptions ignore locks: an object under another session's lock still takes subscriptions through the subscription manager
+- notifications ignore locks: an object under another session's LockNoReadWrite still notifies every subscriber, property values included
+- a worker or agent in no block (the root block) answers owner 0
+- a worker or agent in no block has empty role and object-number paths
+- a path runs from the root block's member down to the object; the root block is not in it
+- a worker whose WorkerBase has no latency answers NotImplemented to GetLatency and SetLatency
+- a negative or non-finite latency is ParameterOutOfRange
+- a set to the value a property already has answers OK and raises no PropertyChanged
+- a ready-made control refuses NaN and the infinities for a float kind with ParameterOutOfRange
+- a ready-made sensor's set_reading with a non-finite value keeps the old reading and raises nothing
+- the ready-made sensors' reading state is always Valid
+- a ready-made sensor's reading outside its range is clamped to it
+- OcaSwitch GetPosition answers min 0 and max the number of names less one (0 with no names)
+- an OcaSwitch position at or beyond the number of names is ParameterOutOfRange
+- an OcaSwitch name index at or beyond the number of names is ParameterOutOfRange
+- OcaSwitch SetPositionNames with another number of names than the switch has is ParameterOutOfRange
+- OcaBitstringActuator SetSetting with another number of bits is ParameterOutOfRange
+- a bit number at or beyond the number of bits (OcaBitstringActuator GetBit and SetBit, OcaBitstringSensor GetBit) is ParameterOutOfRange
+- OcaBitstringSensor GetBit (an OcaUint8 in the model) answers 1 for a set bit and 0 for a clear one
+- a ready-made control refuses a string, position name or bitstring longer than its u16 wire length with ParameterOutOfRange
+- a ready-made control's constructor cuts a string, position name or bitstring to the 65535 characters, names or bits a wire length allows
+- WorkerBase::new and AgentBase::new cut a label to its first 65535 characters
+- SetLabel refuses a label longer than 65535 characters with ParameterOutOfRange
+- a case-insensitive string comparison (OcaStringComparisonType) compares the Unicode lowercase forms of both strings
+- a block search's class filter matches objects of the class it names and of every class derived from it (whose class ID it begins)
+- a block search result field that the ResultFlags do not ask for is sent empty or zero
+- a block search result's label is always empty: the block cannot read another object's label
+- a block search result's container path lists the blocks holding the object, from the root block's member down to the object's own block; the root block is not in it
+- FindActionObjectsByRoleRecursive lists depth first, each block before its members
+- FindActionObjectsByRolePath compares each role exactly, case-sensitive
+- an empty role path finds nothing
+- a block search that would find more than 65535 results answers BufferOverflow

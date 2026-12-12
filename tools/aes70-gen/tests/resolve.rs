@@ -1102,3 +1102,149 @@ reason = "test"
         "{errs:?}"
     );
 }
+
+const OBJECT_NUMBERS: &str =
+    "[[object_numbers]]\nelement = \"OcaManagerDefaultObjectNumbers\"\nwas = \"struct\"\n";
+
+/// The mini model with a table-of-constants element: the shape of the real
+/// `OcaManagerDefaultObjectNumbers` (a struct whose fields have initial values).
+fn with_table() -> RawModel {
+    let mut raw = mini();
+    let mut e = element(&mut raw, "OcaMuteState").clone();
+    e.name = "OcaManagerDefaultObjectNumbers".to_string();
+    e.stereotype = Some("struct".to_string());
+    e.attributes[1].stereotype = Some("deprecated".to_string());
+    raw.elements.push(e);
+    raw
+}
+
+#[test]
+fn object_numbers_override_reads_the_constants() {
+    let ov = overrides(&format!("{OBJECT_NUMBERS}{R}\n"));
+    let m = resolve(&with_table(), &ov).unwrap();
+    let got: Vec<_> = m
+        .object_numbers
+        .iter()
+        .map(|n| (n.name.as_str(), n.value, n.deprecated))
+        .collect();
+    assert_eq!(got, [("Muted", 1, false), ("Unmuted", 2, true)]);
+    assert!(m
+        .types
+        .iter()
+        .all(|t| t.name != "OcaManagerDefaultObjectNumbers"));
+}
+
+#[test]
+fn object_numbers_override_errors() {
+    // Unused: the model has no such element.
+    let ov = overrides(&format!("{OBJECT_NUMBERS}{R}\n"));
+    let errs = errors(&mini(), &ov);
+    assert!(has_error(&errs, &["object_numbers"]), "{errs:?}");
+    // The stereotype changed.
+    let mut raw = with_table();
+    element(&mut raw, "OcaManagerDefaultObjectNumbers").stereotype = Some("enum".to_string());
+    let errs = errors(&raw, &ov);
+    assert!(
+        has_error(&errs, &["object_numbers", "stereotype"]),
+        "{errs:?}"
+    );
+    // A value that is not a number, and two names with one value.
+    let mut raw = with_table();
+    field(&mut raw, "OcaManagerDefaultObjectNumbers", "Muted").initial = Some("x".to_string());
+    let errs = errors(&raw, &ov);
+    assert!(has_error(&errs, &["Muted", "not a number"]), "{errs:?}");
+    let mut raw = with_table();
+    field(&mut raw, "OcaManagerDefaultObjectNumbers", "Muted").initial = Some("2".to_string());
+    let errs = errors(&raw, &ov);
+    assert!(has_error(&errs, &["Unmuted", "same value"]), "{errs:?}");
+}
+
+#[test]
+fn real_model_object_numbers() {
+    let Some(p) = real_model_for_test() else {
+        return;
+    };
+    let ov = load_overrides(&workspace().join("tools/aes70-gen/overrides.toml")).unwrap();
+    let m = resolve(&read_xmi(&p).unwrap(), &ov).unwrap();
+    assert_eq!(m.object_numbers.len(), 14);
+    assert_eq!(m.object_numbers.iter().filter(|n| n.deprecated).count(), 3);
+    let value = |name: &str| {
+        m.object_numbers
+            .iter()
+            .find(|n| n.name == name)
+            .unwrap()
+            .value
+    };
+    assert_eq!(value("DeviceManager"), 1);
+    assert_eq!(value("SubscriptionManager"), 4);
+}
+
+const PARAM_DIRECTION: &str =
+    "[[param_direction]]\nclass = \"OcaMute\"\nmethod = \"SetState\"\nparam = \"State\"\n";
+
+#[test]
+fn param_direction_override_turns_an_input_into_an_output() {
+    let ov = overrides(&format!(
+        "{PARAM_DIRECTION}was = \"in\"\nvalue = \"out\"\n{R}\n"
+    ));
+    let m = resolve(&mini(), &ov).unwrap();
+    let set = method(class(&m, "OcaMute"), "SetState");
+    assert!(set.inputs.is_empty());
+    let outputs: Vec<_> = set.outputs.iter().map(|p| p.name.as_str()).collect();
+    assert_eq!(outputs, ["State"]);
+}
+
+#[test]
+fn param_direction_override_errors() {
+    // The model's direction is not the expected one: it may be corrected.
+    let ov = overrides(&format!(
+        "{PARAM_DIRECTION}was = \"out\"\nvalue = \"in\"\n{R}\n"
+    ));
+    let errs = errors(&mini(), &ov);
+    assert!(
+        has_error(
+            &errs,
+            &["param_direction OcaMute.SetState(State)", "direction"]
+        ),
+        "{errs:?}"
+    );
+    // Unused: no such parameter.
+    let ov = overrides(&format!(
+        "[[param_direction]]\nclass = \"OcaMute\"\nmethod = \"SetState\"\nparam = \"Nope\"\nwas = \"in\"\nvalue = \"out\"\n{R}\n"
+    ));
+    let errs = errors(&mini(), &ov);
+    assert!(
+        has_error(&errs, &["unused override", "OcaMute.SetState(Nope)"]),
+        "{errs:?}"
+    );
+    // A direction that is not in, out or inout, and one that changes nothing.
+    let bad = parse_overrides(&format!(
+        "{PARAM_DIRECTION}was = \"in\"\nvalue = \"sideways\"\n{R}\n"
+    ))
+    .unwrap_err();
+    assert!(bad.contains("sideways"), "{bad}");
+    let same = parse_overrides(&format!(
+        "{PARAM_DIRECTION}was = \"in\"\nvalue = \"in\"\n{R}\n"
+    ))
+    .unwrap_err();
+    assert!(same.contains("param_direction"), "{same}");
+}
+
+#[test]
+fn real_model_add_property_change_subscription2_list_reports_statuses() {
+    let Some(p) = real_model_for_test() else {
+        return;
+    };
+    let ov = load_overrides(&workspace().join("tools/aes70-gen/overrides.toml")).unwrap();
+    let m = resolve(&read_xmi(&p).unwrap(), &ov).unwrap();
+    let c = class(&m, "OcaSubscriptionManager");
+    for name in ["AddSubscription2List", "AddPropertyChangeSubscription2List"] {
+        let me = method(c, name);
+        let outputs: Vec<_> = me.outputs.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(outputs, ["ResultStatuses"], "{name}");
+        assert!(
+            me.inputs.iter().all(|p| p.name != "ResultStatuses"),
+            "{name}"
+        );
+    }
+}

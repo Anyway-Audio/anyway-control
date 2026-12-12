@@ -37,10 +37,12 @@ pub fn emit_classes(m: &Model, docs: bool) -> Result<String, Vec<String>> {
     if !errors.is_empty() {
         return Err(errors);
     }
+    let numbers = object_numbers(m, docs);
     let registry: Vec<Ident> = order.iter().map(|c| static_ident(&c.name)).collect();
     let file = quote! {
         use crate::{ClassInfo, EventInfo, EventId, MethodId, MethodInfo, ParamInfo, PropertyId, PropertyInfo, TypeDesc};
         #(#items)*
+        #numbers
         /// Every class, sorted by class ID.
         pub static CLASSES: &[&ClassInfo] = &[#(&#registry),*];
         /// The class with this class ID, if the model has one.
@@ -53,6 +55,31 @@ pub fn emit_classes(m: &Model, docs: bool) -> Result<String, Vec<String>> {
     };
     let file: syn::File = syn::parse2(file).map_err(|err| vec![format!("emitted code: {err}")])?;
     Ok(format!("{HEADER}\n{}", prettyplease::unparse(&file)))
+}
+
+/// The `object_numbers` module: one constant per fixed object number.
+fn object_numbers(m: &Model, docs: bool) -> TokenStream {
+    let items = m.object_numbers.iter().map(|n| {
+        let doc = if docs {
+            doc_attrs(n.doc.as_deref())
+        } else {
+            TokenStream::new()
+        };
+        let dep = if n.deprecated {
+            deprecated()
+        } else {
+            TokenStream::new()
+        };
+        let name = static_ident(&n.name);
+        let value = Literal::u32_unsuffixed(n.value);
+        quote! { #doc #dep pub const #name: u32 = #value; }
+    });
+    quote! {
+        /// The fixed object numbers of the standard managers.
+        pub mod object_numbers {
+            #(#items)*
+        }
+    }
 }
 
 fn screaming(name: &str) -> String {

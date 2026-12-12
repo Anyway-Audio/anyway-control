@@ -19,6 +19,10 @@ struct Cli {
     /// model type there (generated.rs).
     #[arg(long)]
     ocp1_out: Option<PathBuf>,
+    /// Directory of the aes70-device sources: also write the trait of every
+    /// class there (generated.rs).
+    #[arg(long)]
+    device_out: Option<PathBuf>,
     /// Include the model's descriptive text in the generated code.
     #[arg(long)]
     docs: bool,
@@ -34,6 +38,7 @@ fn main() {
         overrides: cli.overrides,
         out: cli.out,
         ocp1_out: cli.ocp1_out,
+        device_out: cli.device_out,
         docs: cli.docs,
         check: cli.check,
     };

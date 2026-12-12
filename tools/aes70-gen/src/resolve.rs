@@ -4,8 +4,8 @@
 //! not fit is reported, every problem at once.
 
 use crate::ir::{
-    ClassDef, ElementId, EnumItem, EventDef, Field, IntRepr, Marks, MethodDef, Model, Param,
-    PropertyDef, TypeDef, TypeKind, BUILTIN_GENERICS,
+    ClassDef, ElementId, EnumItem, EventDef, Field, IntRepr, Marks, MethodDef, Model, ObjectNumber,
+    Param, PropertyDef, TypeDef, TypeKind, BUILTIN_GENERICS,
 };
 use crate::typeref::{parse_type, TypeRef};
 use crate::xmi::{Direction, RawAttribute, RawElement, RawModel, RawOperation};
@@ -68,6 +68,10 @@ pub struct Overrides {
     pub bitset_width: Vec<BitsetWidth>,
     #[serde(default)]
     pub open_enum: Vec<OpenEnum>,
+    #[serde(default)]
+    pub object_numbers: Vec<ObjectNumbers>,
+    #[serde(default)]
+    pub param_direction: Vec<ParamDirection>,
 }
 
 /// Replace a type string (compared after trimming) wherever it occurs.
@@ -232,6 +236,51 @@ pub struct OpenEnum {
     pub reason: String,
 }
 
+/// Read a struct-stereotyped element that is really a table of constants (each
+/// field's initial value is the constant) as the fixed object numbers, instead
+/// of a wire struct. `was` is the element's stereotype, checked against the
+/// model.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ObjectNumbers {
+    pub element: String,
+    pub was: String,
+    pub reason: String,
+}
+
+/// Change the direction of one parameter of a method: `method` and `param`
+/// by their model names, `was` the model's direction (`in`, `out` or
+/// `inout`), checked against the model, `value` the one to use.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ParamDirection {
+    pub class: String,
+    pub method: String,
+    pub param: String,
+    pub was: String,
+    pub value: String,
+    pub reason: String,
+}
+
+/// A parameter direction as overrides write it.
+fn parse_direction(s: &str) -> Option<Direction> {
+    match s.trim() {
+        "in" => Some(Direction::In),
+        "out" => Some(Direction::Out),
+        "inout" => Some(Direction::InOut),
+        _ => None,
+    }
+}
+
+fn direction_name(d: Direction) -> &'static str {
+    match d {
+        Direction::In => "in",
+        Direction::Out => "out",
+        Direction::InOut => "inout",
+        Direction::Return => "return",
+    }
+}
+
 /// Override kinds, in the order [`Overrides::entries`] lists them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 enum OverrideKind {
@@ -250,6 +299,8 @@ enum OverrideKind {
     Fill,
     BitsetWidth,
     OpenEnum,
+    ObjectNumbers,
+    ParamDirection,
 }
 
 impl Overrides {
@@ -331,6 +382,14 @@ impl Overrides {
             let label = format!("open_enum {}", o.element);
             out.push((OverrideKind::OpenEnum, i, label, &o.reason));
         }
+        for (i, o) in self.object_numbers.iter().enumerate() {
+            let label = format!("object_numbers {}", o.element);
+            out.push((OverrideKind::ObjectNumbers, i, label, &o.reason));
+        }
+        for (i, o) in self.param_direction.iter().enumerate() {
+            let label = format!("param_direction {}.{}({})", o.class, o.method, o.param);
+            out.push((OverrideKind::ParamDirection, i, label, &o.reason));
+        }
         out
     }
 }
@@ -351,6 +410,18 @@ pub fn parse_overrides(text: &str) -> Result<Overrides, String> {
     }
     for o in &ov.class_id {
         parse_class_id(&o.value).map_err(|e| format!("class_id {}: {e}", o.class))?;
+    }
+    for o in &ov.param_direction {
+        let label = format!("param_direction {}.{}({})", o.class, o.method, o.param);
+        let (Some(was), Some(value)) = (parse_direction(&o.was), parse_direction(&o.value)) else {
+            return Err(format!(
+                "{label}: directions are \"in\", \"out\" or \"inout\", not {:?} and {:?}",
+                o.was, o.value
+            ));
+        };
+        if was == value {
+            return Err(format!("{label}: `was` and `value` are the same"));
+        }
     }
     for o in &ov.opaque {
         match (o.new, &o.was) {
@@ -398,7 +469,12 @@ pub fn resolve(raw: &RawModel, ov: &Overrides) -> Result<Model, Vec<String>> {
     }
     let mut types = Vec::new();
     let mut classes = Vec::new();
+    let mut object_numbers = Vec::new();
     for e in &raw.elements {
+        if let Some(numbers) = r.object_numbers(e) {
+            object_numbers = numbers;
+            continue;
+        }
         if r.skip_element(e) {
             continue;
         }
@@ -456,6 +532,7 @@ pub fn resolve(raw: &RawModel, ov: &Overrides) -> Result<Model, Vec<String>> {
         types,
         classes,
         fills: Vec::new(),
+        object_numbers,
     };
     r.check_model(&model);
     model.fills = r.fills.iter().cloned().collect();
@@ -549,6 +626,40 @@ impl<'o> Resolver<'o> {
         true
     }
 
+    /// The constants of an element an `object_numbers` override names: each
+    /// field's name and initial value. `None` when no override names it.
+    fn object_numbers(&mut self, e: &RawElement) -> Option<Vec<ObjectNumber>> {
+        let ov = self.ov;
+        let list = &ov.object_numbers;
+        let i = self.find(OverrideKind::ObjectNumbers, list, |o| o.element == e.name)?;
+        let label = format!("object_numbers {}", e.name);
+        self.check_was(&label, "stereotype", &list[i].was, e.stereotype.as_deref());
+        let mut out: Vec<ObjectNumber> = Vec::new();
+        for a in &e.attributes {
+            let Some(Ok(value)) = a.initial.as_deref().map(str::trim).map(str::parse::<u32>) else {
+                self.errors.push(format!(
+                    "{label}: {}.{}: value {:?} is not a number",
+                    e.name, a.name, a.initial
+                ));
+                continue;
+            };
+            if let Some(first) = out.iter().find(|n| n.value == value) {
+                self.errors.push(format!(
+                    "{label}: {} has the same value ({value}) as {}",
+                    a.name, first.name
+                ));
+                continue;
+            }
+            out.push(ObjectNumber {
+                name: a.name.clone(),
+                value,
+                deprecated: member_deprecated(a.stereotype.as_deref(), &Marks::default()),
+                doc: a.doc.clone(),
+            });
+        }
+        Some(out)
+    }
+
     fn handwritten(&mut self, e: &RawElement) -> bool {
         let ov = self.ov;
         let list = &ov.handwritten;
@@ -570,6 +681,29 @@ impl<'o> Resolver<'o> {
         let was = list[i].was.as_deref().unwrap_or(NONE);
         self.check_was(&label, "stereotype", was, e.stereotype.as_deref());
         true
+    }
+
+    /// A parameter's direction, or the one a `param_direction` override
+    /// substitutes.
+    fn param_direction(
+        &mut self,
+        class: &str,
+        method: &str,
+        param: &str,
+        raw: Direction,
+    ) -> Direction {
+        let ov = self.ov;
+        let list = &ov.param_direction;
+        let Some(i) = self.find(OverrideKind::ParamDirection, list, |o| {
+            o.class == class && o.method == method && o.param == param
+        }) else {
+            return raw;
+        };
+        let o = &list[i];
+        let label = format!("param_direction {class}.{method}({param})");
+        self.check_was(&label, "direction", &o.was, Some(direction_name(raw)));
+        // Checked when the overrides were parsed.
+        parse_direction(&o.value).unwrap_or(raw)
     }
 
     /// A member's name, or the one a `member_name` override substitutes.
@@ -1241,10 +1375,11 @@ impl<'o> Resolver<'o> {
                 name: p.name.clone(),
                 ty,
             };
-            if matches!(p.direction, Direction::Out | Direction::InOut) {
+            let direction = self.param_direction(&e.name, &o.name, &p.name, p.direction);
+            if matches!(direction, Direction::Out | Direction::InOut) {
                 outputs.push(param.clone());
             }
-            if matches!(p.direction, Direction::In | Direction::InOut) {
+            if matches!(direction, Direction::In | Direction::InOut) {
                 inputs.push(param);
             }
         }
