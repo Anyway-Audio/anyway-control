@@ -227,15 +227,19 @@ impl Overrides {
 pub fn load_overrides(path: &Path) -> Result<Overrides, String> {
     let text = std::fs::read_to_string(path)
         .map_err(|e| format!("{}: cannot read: {e}", path.display()))?;
-    let ov: Overrides = toml::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?;
+    parse_overrides(&text).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// Parse the text of an `overrides.toml`, checking every entry has a reason.
+pub fn parse_overrides(text: &str) -> Result<Overrides, String> {
+    let ov: Overrides = toml::from_str(text).map_err(|e| e.to_string())?;
     for (_, _, label, reason) in ov.entries() {
         if reason.trim().is_empty() {
-            return Err(format!("{}: {label} has an empty reason", path.display()));
+            return Err(format!("{label} has an empty reason"));
         }
     }
     for o in &ov.class_id {
-        parse_class_id(&o.value)
-            .map_err(|e| format!("{}: class_id {}: {e}", path.display(), o.class))?;
+        parse_class_id(&o.value).map_err(|e| format!("class_id {}: {e}", o.class))?;
     }
     Ok(ov)
 }

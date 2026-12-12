@@ -83,6 +83,11 @@ element = "OcaTimeReferenceType"
 stereotype = "enum"
 reason = "The stereotype is deprecated (no ClassID), which names no data kind. Its attributes are all OcaEnumItem with values 0, 1, 2, 3, 128, the shape of every other enum, and OcaTimeSource and OcaMediaTransportApplication use it as a value type. It is an enum."
 
+[[kind]]
+element = "OcaStreamIndex"
+stereotype = "typedef"
+reason = "Stereotype datatype (which would skip it), but it has no fields and a Generalization to the OcaUint16 primitive, which is how the model encodes every typedef; the deprecated OcaStreamConnector uses it as a type. It is a typedef of OcaUint16."
+
 # ----------------------------------------------------------------------- style
 
 [[style]]
@@ -183,7 +188,3 @@ reason = "Provisional. Deprecated struct whose 11 fields have no style and are l
 [[opaque]]
 name = "OcaStreamConnectorIdentification"
 reason = "Provisional. Deprecated struct whose 4 fields have no style and are listed alphabetically, so the wire field order is not recoverable from the model. To be revisited against the AES70-2 text."
-
-[[opaque]]
-name = "OcaStreamIndex"
-reason = "Provisional. Deprecated, stereotype datatype (so otherwise skipped), with no fields and a generalization to OcaUint16, yet the deprecated OcaStreamConnector uses it as a type. The generalization suggests an alias of OcaUint16, but a datatype stereotype is not a typedef, so it is carried as raw bytes. To be revisited against the AES70-2 text."
