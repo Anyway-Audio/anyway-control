@@ -7,6 +7,8 @@ mod error;
 #[rustfmt::skip]
 #[allow(clippy::all, deprecated)]
 mod generated;
+mod message;
+mod params;
 mod reader;
 #[cfg(feature = "test-support")]
 mod sample;
@@ -16,6 +18,11 @@ pub use dynamic::{decode_value, encode_value, skip_value, Value};
 pub use error::{DecodeError, EncodeError};
 #[cfg(feature = "test-support")]
 pub use generated::ALL_TYPES;
+pub use message::{
+    decode_pdu, encode_pdu, Command, Decoded, ExceptionData, KeepAlive, Notification1,
+    Notification2, Pdu, Response, MIN_PDU_LEN, PROTOCOL_VERSION, SYNC,
+};
+pub use params::Params;
 pub use reader::Reader;
 #[cfg(feature = "test-support")]
 pub use sample::{sample, Rng, RoundTripError};
