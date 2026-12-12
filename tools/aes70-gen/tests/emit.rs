@@ -1,5 +1,5 @@
 use aes70_gen::emit::{emit_classes, emit_codecs, emit_desc, emit_types, rust_ident, snake};
-use aes70_gen::ir::{ElementId, EnumItem, Field, Model, PropertyDef, TypeDef, TypeKind};
+use aes70_gen::ir::{ElementId, EnumItem, Field, IntRepr, Model, PropertyDef, TypeDef, TypeKind};
 use aes70_gen::resolve::{load_overrides, resolve, Overrides};
 use aes70_gen::typeref::TypeRef;
 use aes70_gen::xmi::{read_xmi, real_model_for_test};
@@ -620,4 +620,21 @@ fn opaque_codec_takes_the_rest() {
         "{flat}"
     );
     assert!(flat.contains("out.extend_from_slice(&self.0);"), "{flat}");
+}
+
+/// No model type is an 8-bit bitset, and the dynamic codec reads every bitset
+/// as 16 bits: the generator refuses one rather than emit an untested codec.
+#[test]
+fn eight_bit_bitset_is_refused() {
+    let mut m = mini_model();
+    let TypeKind::BitSet { repr, .. } = &mut ty(&mut m, "OcaFlags").kind else {
+        panic!("OcaFlags is a bitset")
+    };
+    *repr = IntRepr::U8;
+    let errs = emit_codecs(&m).unwrap_err();
+    assert!(
+        errs.iter()
+            .any(|e| e.contains("OcaFlags") && e.contains("8-bit bitset")),
+        "{errs:#?}"
+    );
 }

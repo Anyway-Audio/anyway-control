@@ -84,37 +84,28 @@ impl Codecs {
         })
     }
 
-    /// Always 16 bits on the wire; every bit is kept, listed or not. An
-    /// 8-bit bitset is widened on encode, and a value over 8 bits is
-    /// `UnknownEnumValue` on decode.
+    /// Always 16 bits on the wire; every bit is kept, listed or not. No model
+    /// type is an 8-bit bitset and the dynamic codec reads every bitset as 16
+    /// bits, so an 8-bit one is refused until one exists and its wire form
+    /// is known.
     fn bitset(&mut self, t: &TypeDef, repr: IntRepr) -> Option<TokenStream> {
         let id = self.ident(&t.name, &t.name)?;
-        let name = &t.name;
-        let (encode, decode) = match repr {
-            IntRepr::U16 => (
-                quote! { crate::Encode::encode(&self.0, out) },
-                quote! { Ok(Self(<u16 as crate::Decode>::decode(r)?)) },
-            ),
-            IntRepr::U8 => (
-                quote! { crate::Encode::encode(&u16::from(self.0), out) },
-                quote! {
-                    let v = <u16 as crate::Decode>::decode(r)?;
-                    u8::try_from(v).map(Self).map_err(|_| crate::DecodeError::UnknownEnumValue {
-                        type_name: #name,
-                        value: u32::from(v),
-                    })
-                },
-            ),
-        };
+        if repr == IntRepr::U8 {
+            self.errors.push(format!(
+                "{}: 8-bit bitset has no OCP.1 codec (every bitset is 16 bits on the wire)",
+                t.name
+            ));
+            return None;
+        }
         Some(quote! {
             impl crate::Encode for aes70_model::#id {
                 fn encode(&self, out: &mut alloc::vec::Vec<u8>) -> Result<(), crate::EncodeError> {
-                    #encode
+                    crate::Encode::encode(&self.0, out)
                 }
             }
             impl crate::Decode for aes70_model::#id {
                 fn decode(r: &mut crate::Reader<'_>) -> Result<Self, crate::DecodeError> {
-                    #decode
+                    Ok(Self(<u16 as crate::Decode>::decode(r)?))
                 }
             }
         })
