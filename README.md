@@ -1,15 +1,26 @@
-# aes70-rs
+# Primo Mobile
 
-An implementation of AES70-2024 (OCA), the audio device control standard, in Rust. Work in progress and unpublished.
+AES70 (OCA) device control in Rust: an open implementation of AES70-2024, the
+AES standard for controlling and monitoring networked audio devices. Early
+days; see "What exists today".
 
-Licensed under MIT OR Apache-2.0.
+The name: in Dante's *Paradiso* the Primo Mobile is the ninth sphere, which has
+no light of its own and sets every other sphere in motion. Sibling project:
+[Paradiso](https://github.com/TheChaseFiore/paradiso), AES67 audio over IP.
+
+Dual-licensed under MIT or Apache-2.0.
+
+This project is independent. It is not affiliated with or endorsed by the OCA
+Alliance or the Audio Engineering Society.
 
 ## What exists today
 
 - `tools/aes70-gen`: a generator that reads the official class model and writes Rust source.
 - `crates/aes70-model`: the generated crate. It is `no_std` (with `alloc`), has no dependencies, and holds the AES70 data types and the class ID tables.
 
-There is no networking yet.
+There is no networking yet: no wire protocol, no device side, no controller
+side. Those come next, in that order. Nothing here has been checked against a
+real device or the AES70 compliance tool.
 
 ## Layout
 
@@ -36,6 +47,8 @@ Add `--check` to compare without writing: it exits 3 and lists the stale files i
 
 ## The model file
 
-The model is AES70-2-2024 Annex A, an XMI file from the OCA Alliance website. It is not committed; put it at `reference/AES70-2-2024-AnnexA.xmi`.
+The model is AES70-2-2024 Annex A, the standard's class structure as an XMI file, © OCA Alliance, published on the [OCA Alliance website](https://ocaalliance.github.io/aes70.html). It is not committed; put it at `reference/AES70-2-2024-AnnexA.xmi`.
 
-`tools/aes70-gen/overrides.toml` records every correction to the official model, each with its reason.
+The generated code takes the standard's names, ID numbers and method signatures from that model. It does not copy the model's descriptive text.
+
+`tools/aes70-gen/overrides.toml` records every correction to the official model, each with its reason. Entries marked Provisional are best readings of the model that still need checking against the text of the standard.

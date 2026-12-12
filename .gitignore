@@ -2,3 +2,5 @@ reference/
 target/
 .DS_Store
 .superpowers/
+docs/superpowers/
+.cargo/
