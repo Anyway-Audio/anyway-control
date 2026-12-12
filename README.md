@@ -11,7 +11,8 @@ no light of its own and sets every other sphere in motion. Sibling project:
 Dual-licensed under MIT or Apache-2.0.
 
 `aes70-model` is on crates.io as an alpha release (`aes70-model = "0.1.0-alpha.1"`);
-expect it to change as the rest of the library is built.
+expect it to change as the rest of the library is built. The source here is
+`0.1.0-alpha.2`, not yet released; see "Changes since 0.1.0-alpha.1".
 
 This project is independent. It is not affiliated with or endorsed by the OCA
 Alliance or the Audio Engineering Society.
@@ -48,9 +49,29 @@ Without the model file, the checks and tests that need it print `SKIP: reference
 
 ## Regenerate
 
-    cargo run -p aes70-gen -- --xmi reference/AES70-2-2024-AnnexA.xmi --out crates/aes70-model/src/generated
+    cargo run -p aes70-gen -- --xmi reference/AES70-2-2024-AnnexA.xmi --out crates/aes70-model/src/generated --ocp1-out crates/aes70-ocp1/src
 
-Add `--check` to compare without writing: it exits 3 and lists the stale files if the committed files differ. The second line of `generated/mod.rs` is the SHA-256 of the model file the code was generated from, so `--check` also reports a different model file as stale.
+This writes both the model crate's `src/generated/` and `aes70-ocp1`'s `src/generated.rs`. Add `--check` to compare without writing: it exits 3 and lists the stale files if the committed files differ. The second line of `generated/mod.rs` is the SHA-256 of the model file the code was generated from, so `--check` also reports a different model file as stale.
+
+## Changes since 0.1.0-alpha.1
+
+`aes70-model` in this repository (`0.1.0-alpha.2`, unreleased) breaks the API
+of the `0.1.0-alpha.1` on crates.io:
+
+- `ElementId` is gone. Class tables use `MethodId`, `PropertyId` and `EventId`
+  (level and index), and `ClassInfo::method`, `property` and `event` take them.
+- An open enum's proprietary variant is `Proprietary(ProprietaryValue<u8>)`, not
+  `Proprietary(u8)`. Only the enum's `TryFrom` makes a `ProprietaryValue`, so a
+  value the enum lists is never stored as proprietary.
+- `OcaClassID` is `OcaClassID(Vec<u16>)` (its fields), no longer a generated struct.
+- A field or parameter whose type only its context gives is `OcaAnyValue`, not
+  `Vec<u8>`.
+- `PropertyInfo`, `ParamInfo` and `EventInfo` have new public fields: the type
+  description (`TypeDesc`) of the property, parameter or event data.
+
+Added without breaking anything: `TypeDesc` and its tables (`TYPES`, `type_desc`,
+`TYPE_COUNT`), and conversions between the ID types and `OcaMethodID`,
+`OcaPropertyID` and `OcaEventID`.
 
 ## The model file
 
