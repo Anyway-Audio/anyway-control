@@ -4,8 +4,8 @@
 //! not fit is reported, every problem at once.
 
 use crate::ir::{
-    ClassDef, ElementId, EventDef, Field, IntRepr, Marks, MethodDef, Model, Param, PropertyDef,
-    TypeDef, TypeKind,
+    ClassDef, ElementId, EnumItem, EventDef, Field, IntRepr, Marks, MethodDef, Model, Param,
+    PropertyDef, TypeDef, TypeKind,
 };
 use crate::typeref::{parse_type, TypeRef};
 use crate::xmi::{Direction, RawAttribute, RawElement, RawModel, RawOperation};
@@ -430,7 +430,7 @@ impl<'o> Resolver<'o> {
             Some("primitive") => TypeKind::Primitive,
             Some("typedef") => match &e.parent {
                 Some(p) => TypeKind::Alias {
-                    target: TypeRef::Named(p.clone()),
+                    target: self.typedef_target(e, p)?,
                 },
                 None => {
                     self.errors
@@ -440,15 +440,18 @@ impl<'o> Resolver<'o> {
             },
             Some("enum") => TypeKind::Enum {
                 repr: IntRepr::U8,
-                items: self.values(e)?,
+                items: self.enum_items(e)?,
             },
             Some("enumlong") => TypeKind::Enum {
                 repr: IntRepr::U16,
-                items: self.values(e)?,
+                items: self.enum_items(e)?,
             },
             Some("bitset") => TypeKind::BitSet {
                 repr: IntRepr::U16,
-                flags: self.values(e)?,
+                flags: self.values(e).map(|mut f| {
+                    f.sort_by_key(|(_, v)| *v);
+                    f
+                })?,
             },
             Some("struct") | Some("JSON") => self.struct_kind(e)?,
             other => {
@@ -468,7 +471,79 @@ impl<'o> Resolver<'o> {
         })
     }
 
-    /// Enum items or bitset flags: name and `initial` value, ascending by value.
+    /// A typedef's target: its parent, with the template arguments its
+    /// Generalization binds. A generic head needs arguments.
+    fn typedef_target(&mut self, e: &RawElement, parent: &str) -> Option<TypeRef> {
+        if e.parent_args.is_empty() {
+            if GENERIC_HEADS.contains(&parent) {
+                self.errors.push(format!(
+                    "typedef {}: generic {parent} without type arguments",
+                    e.name
+                ));
+                return None;
+            }
+            return Some(TypeRef::Named(parent.to_string()));
+        }
+        // One actual may hold several arguments ("A, B"), so the whole list is
+        // parsed as one generic type string.
+        let actuals: Vec<&str> = e.parent_args.iter().map(|(_, a)| a.as_str()).collect();
+        let s = format!("{parent}<{}>", actuals.join(","));
+        match parse_type(&s) {
+            Ok(t) => Some(t),
+            Err(err) => {
+                self.errors
+                    .push(format!("typedef {}: arguments of {parent}: {err}", e.name));
+                None
+            }
+        }
+    }
+
+    /// Enum items, ascending by value. An item is deprecated by its stereotype
+    /// or a `d:` mark in its style. Items may share a value only when exactly
+    /// one of them is not deprecated.
+    fn enum_items(&mut self, e: &RawElement) -> Option<Vec<EnumItem>> {
+        let values = self.values(e)?;
+        let mut items = Vec::new();
+        let mut ok = true;
+        for ((name, value), a) in values.into_iter().zip(&e.attributes) {
+            let marks = match a.style.as_deref().map(str::trim) {
+                None | Some("") => Marks::default(),
+                Some(s) => match parse_field_style(s)
+                    .map(|(_, m)| m)
+                    .or_else(|_| parse_marks(s))
+                {
+                    Ok(m) => m,
+                    Err(err) => {
+                        ok = false;
+                        self.errors
+                            .push(format!("{}.{name}: style {s:?}: {err}", e.name));
+                        continue;
+                    }
+                },
+            };
+            items.push(EnumItem {
+                name,
+                value,
+                deprecated: member_deprecated(a.stereotype.as_deref(), &marks),
+            });
+        }
+        items.sort_by_key(|i| i.value);
+        for group in items.chunk_by(|a, b| a.value == b.value) {
+            if group.len() > 1 && group.iter().filter(|i| !i.deprecated).count() != 1 {
+                ok = false;
+                let names: Vec<&str> = group.iter().map(|i| i.name.as_str()).collect();
+                self.errors.push(format!(
+                    "enum {}: items {} share value {}; only deprecated old names may repeat the value of exactly one current item",
+                    e.name,
+                    names.join(" and "),
+                    group[0].value
+                ));
+            }
+        }
+        ok.then_some(items)
+    }
+
+    /// Enum items or bitset flags: name and `initial` value, in file order.
     fn values(&mut self, e: &RawElement) -> Option<Vec<(String, u32)>> {
         let mut out = Vec::new();
         let mut ok = true;
@@ -484,7 +559,6 @@ impl<'o> Resolver<'o> {
                 }
             }
         }
-        out.sort_by_key(|(_, v)| *v);
         ok.then_some(out)
     }
 

@@ -27,6 +27,9 @@
 				</packagedElement>
 				<packagedElement xmi:type="uml:Class" xmi:id="EAID_0000000A_0000_4000_8000_000000000000" name="OcaFlags" visibility="public">
 				</packagedElement>
+				<packagedElement xmi:type="uml:Class" xmi:id="EAID_0000000D_0000_4000_8000_000000000000" name="OcaDBList" visibility="public">
+					<generalization xmi:type="uml:Generalization" xmi:id="EAID_GEN0000000D" general="EAID_00000006_0000_4000_8000_000000000000"/>
+				</packagedElement>
 			</packagedElement>
 			<packagedElement xmi:type="uml:Package" xmi:id="EAPK_00000004" name="Control Classes" visibility="public">
 				<packagedElement xmi:type="uml:Class" xmi:id="EAID_0000000B_0000_4000_8000_000000000000" name="OcaRoot" visibility="public" isAbstract="true">
@@ -127,6 +130,9 @@
 				</attributes>
 				<operations>
 				</operations>
+				<links>
+					<Generalization xmi:id="EAID_LNK0000000D" start="EAID_0000000D_0000_4000_8000_000000000000" end="EAID_00000006_0000_4000_8000_000000000000"/>
+				</links>
 			</element>
 			<element xmi:idref="EAID_00000007_0000_4000_8000_000000000000" xmi:type="uml:Class" name="OcaDB" scope="public">
 				<model package="EAPK_00000003" tpos="0"/>
@@ -352,6 +358,34 @@
 					<Generalization xmi:id="EAID_LNK0000000C" start="EAID_0000000C_0000_4000_8000_000000000000" end="EAID_0000000B_0000_4000_8000_000000000000"/>
 				</links>
 			</element>
+			<element xmi:idref="EAID_0000000D_0000_4000_8000_000000000000" xmi:type="uml:Class" name="OcaDBList" scope="public">
+				<model package="EAPK_00000003" tpos="0"/>
+				<properties sType="Class" scope="public" stereotype="typedef" isAbstract="false"/>
+				<tags>
+					<tag xmi:id="EAID_TTL0000000D" name="Title" value="Sample title"/>
+				</tags>
+				<attributes>
+				</attributes>
+				<operations>
+				</operations>
+				<links>
+					<Generalization xmi:id="EAID_LNK0000000D" start="EAID_0000000D_0000_4000_8000_000000000000" end="EAID_00000006_0000_4000_8000_000000000000"/>
+				</links>
+			</element>
 		</elements>
+		<connectors>
+			<connector xmi:idref="EAID_LNK00000007">
+				<properties ea_type="Generalization" direction="Source -&gt; Destination"/>
+			</connector>
+			<connector xmi:idref="EAID_LNK0000000C">
+				<properties ea_type="Generalization" direction="Source -&gt; Destination"/>
+			</connector>
+			<connector xmi:idref="EAID_LNK0000000D">
+				<properties ea_type="Generalization" direction="Source -&gt; Destination"/>
+				<parameterSubstitutions>
+					<parameterSubstitution xmi:idref="EAID_SUB0000000D00" actualName="OcaDB" formal="EAID_FRM00" formalName="DT"/>
+				</parameterSubstitutions>
+			</connector>
+		</connectors>
 	</xmi:Extension>
 </xmi:XMI>

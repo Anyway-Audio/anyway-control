@@ -26,6 +26,10 @@ pub struct RawElement {
     pub class_id_tags: Vec<String>,
     /// Name at the `end` of this element's own Generalization.
     pub parent: Option<String>,
+    /// Template arguments bound by this element's own Generalization, as
+    /// (formal name, actual text) from its connector's `parameterSubstitutions`,
+    /// in file order. Empty when there are none.
+    pub parent_args: Vec<(String, String)>,
     pub doc: Option<String>,
     pub attributes: Vec<RawAttribute>,
     pub operations: Vec<RawOperation>,
@@ -153,6 +157,7 @@ fn build(doc: &Document) -> Result<RawModel, String> {
         .find(|c| c.is_element() && c.has_tag_name("Extension"))
         .and_then(|e| child(e, "elements"))
         .ok_or("no xmi:Extension/elements")?;
+    let substitutions = extension_substitutions(root);
     let classes: Vec<Node> = children(elements, "element")
         .filter(|n| is_class(*n))
         .collect();
@@ -178,13 +183,19 @@ fn build(doc: &Document) -> Result<RawModel, String> {
             .filter(|t| t.attribute("name") == Some("ClassID"))
             .filter_map(|t| t.attribute("value").map(str::to_string))
             .collect();
-        let parent = child(n, "links")
+        let generalization = child(n, "links")
             .into_iter()
             .flat_map(|l| children(l, "Generalization"))
-            .find(|g| g.attribute("start") == Some(id))
+            .find(|g| g.attribute("start") == Some(id));
+        let parent = generalization
             .and_then(|g| g.attribute("end"))
             .and_then(|end| names.get(end))
             .map(|s| s.to_string());
+        let parent_args = generalization
+            .and_then(|g| xmi_attr(g, "id"))
+            .and_then(|gid| substitutions.get(gid))
+            .cloned()
+            .unwrap_or_default();
         let attributes = child(n, "attributes")
             .into_iter()
             .flat_map(|a| children(a, "attribute"))
@@ -202,12 +213,39 @@ fn build(doc: &Document) -> Result<RawModel, String> {
             package_path,
             class_id_tags,
             parent,
+            parent_args,
             doc: props.and_then(|p| non_empty(p.attribute("documentation"))),
             attributes,
             operations,
         });
     }
     Ok(RawModel { elements: out })
+}
+
+/// Map each connector id under `xmi:Extension/connectors` to its parameter
+/// substitutions, as (formal name, actual text) in file order.
+fn extension_substitutions<'a>(root: Node<'a, '_>) -> HashMap<&'a str, Vec<(String, String)>> {
+    root.children()
+        .filter(|c| c.is_element() && c.has_tag_name("Extension"))
+        .filter_map(|e| child(e, "connectors"))
+        .flat_map(|c| children(c, "connector"))
+        .filter_map(|c| {
+            let subs: Vec<(String, String)> = child(c, "parameterSubstitutions")
+                .into_iter()
+                .flat_map(|p| children(p, "parameterSubstitution"))
+                .map(|p| {
+                    (
+                        p.attribute("formalName").unwrap_or("").to_string(),
+                        p.attribute("actualName").unwrap_or("").to_string(),
+                    )
+                })
+                .collect();
+            if subs.is_empty() {
+                return None;
+            }
+            Some((xmi_attr(c, "idref")?, subs))
+        })
+        .collect()
 }
 
 /// Map each package id to its path (outermost first), by nesting under `uml:Model`.

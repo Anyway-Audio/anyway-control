@@ -26,10 +26,12 @@ pub enum TypeKind {
     Alias {
         target: TypeRef,
     },
-    /// `enum` → U8, `enumlong` → U16. Items in ascending value order.
+    /// `enum` → U8, `enumlong` → U16. Items in ascending value order. Items
+    /// share a value only when all but one are deprecated (old names kept
+    /// beside the current one).
     Enum {
         repr: IntRepr,
-        items: Vec<(String, u32)>,
+        items: Vec<EnumItem>,
     },
     /// Always U16. Flags in ascending value order.
     BitSet {
@@ -43,6 +45,13 @@ pub enum TypeKind {
     },
     /// Carried as raw bytes; set only by an override.
     Opaque,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct EnumItem {
+    pub name: String,
+    pub value: u32,
+    pub deprecated: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

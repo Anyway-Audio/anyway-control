@@ -7,8 +7,8 @@ def O(name,style,params,doc=None): return dict(name=name,style=style,params=para
 def P(name,type,direction): return dict(name=name,type=type,dir=direction)
 R=lambda t:P("return",t,"return")
 C=[]
-def add(n,st,pkg,abstract=False,tags=(),parent=None,doc=None,attrs=(),ops=()):
-    C.append(dict(id="EAID_%08X_0000_4000_8000_000000000000"%(len(C)+1),name=n,st=st,pkg=pkg,abs=abstract,tags=tags,parent=parent,doc=doc,attrs=attrs,ops=ops))
+def add(n,st,pkg,abstract=False,tags=(),parent=None,args=(),doc=None,attrs=(),ops=()):
+    C.append(dict(id="EAID_%08X_0000_4000_8000_000000000000"%(len(C)+1),name=n,st=st,pkg=pkg,abs=abstract,tags=tags,parent=parent,args=args,doc=doc,attrs=attrs,ops=ops))
 for p in ["OcaUint8","OcaUint16","OcaFloat32","OcaBoolean","OcaString","OcaList"]:
     add(p,"primitive","Primitives",doc="Primitive type.")
 add("OcaDB","typedef","Datatypes",parent="OcaFloat32",doc="Decibel value.")
@@ -25,6 +25,8 @@ add("OcaMute","controlClass","Control Classes",tags=["1.2"],parent="OcaRoot",
     ops=[O("GetState","02m01",[R("OcaStatus"),P("State","OcaMuteState","out")]),
          O("SetState","02m02 ",[R("OcaStatus"),P("State","OcaMuteState","in")]),
          O("OldThing","02m03 d:3",[R("OcaStatus")])])
+# A typedef of a generic: its argument is in the Generalization connector.
+add("OcaDBList","typedef","Datatypes",parent="OcaList",args=[("DT","OcaDB")])
 byname={c["name"]:c for c in C}
 def esc(s): return s.replace("&","&amp;").replace("<","&lt;").replace(">","&gt;").replace('"',"&quot;")
 L=['<?xml version="1.0" encoding="windows-1252"?>',
@@ -101,6 +103,17 @@ for c in C:
             L.append('\t\t\t\t\t<Generalization xmi:id="EAID_LNK%s" start="%s" end="%s"/>'%(c["id"][5:13],c["id"],byname[c["parent"]]["id"]))
         L.append('\t\t\t\t</links>')
     L.append('\t\t\t</element>')
-# links on root pointing to children (end = self) to exercise start/end logic
-L+=['\t\t</elements>','\t</xmi:Extension>','</xmi:XMI>','']
+L.append('\t\t</elements>')
+L.append('\t\t<connectors>')
+for c in C:
+    if not c["parent"]: continue
+    L.append('\t\t\t<connector xmi:idref="EAID_LNK%s">'%c["id"][5:13])
+    L.append('\t\t\t\t<properties ea_type="Generalization" direction="Source -&gt; Destination"/>')
+    if c["args"]:
+        L.append('\t\t\t\t<parameterSubstitutions>')
+        for i,(f,a) in enumerate(c["args"]):
+            L.append('\t\t\t\t\t<parameterSubstitution xmi:idref="EAID_SUB%s%02d" actualName="%s" formal="EAID_FRM%02d" formalName="%s"/>'%(c["id"][5:13],i,esc(a),i,esc(f)))
+        L.append('\t\t\t\t</parameterSubstitutions>')
+    L.append('\t\t\t</connector>')
+L+=['\t\t</connectors>','\t</xmi:Extension>','</xmi:XMI>','']
 open(out,"wb").write("\n".join(L).replace("@E9@","\xe9").encode("cp1252"))

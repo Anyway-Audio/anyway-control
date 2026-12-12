@@ -40,6 +40,10 @@ fn mini_reads() {
     assert_eq!(root.parent, None);
     let db = m.elements.iter().find(|e| e.name == "OcaDB").unwrap();
     assert_eq!(db.parent.as_deref(), Some("OcaFloat32"));
+    assert!(db.parent_args.is_empty());
+    let list = m.elements.iter().find(|e| e.name == "OcaDBList").unwrap();
+    assert_eq!(list.parent.as_deref(), Some("OcaList"));
+    assert_eq!(list.parent_args, [("DT".to_string(), "OcaDB".to_string())]);
     let pair = m.elements.iter().find(|e| e.name == "OcaPair").unwrap();
     assert_eq!(
         pair.attributes[1].type_str.as_deref(),
@@ -110,4 +114,13 @@ fn real_model_counts() {
         .map(|p| p.name.as_str())
         .collect();
     assert_eq!(outs, ["Gain", "minGain", "maxGain"]);
+    let with_args: Vec<&str> = m
+        .elements
+        .iter()
+        .filter(|e| !e.parent_args.is_empty())
+        .map(|e| e.name.as_str())
+        .collect();
+    assert_eq!(with_args.len(), 5);
+    let path = m.elements.iter().find(|e| e.name == "OcaONoPath").unwrap();
+    assert_eq!(path.parent_args, [("DT".to_string(), "OcaONo".to_string())]);
 }

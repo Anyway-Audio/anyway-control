@@ -274,6 +274,106 @@ fn real_model_resolves() {
             .sum::<usize>(),
         865
     );
+    assert_eq!(
+        ty(&m, "OcaONoPath").kind,
+        TypeKind::Alias {
+            target: generic("OcaList", [named("OcaONo")])
+        }
+    );
+    let TypeKind::Alias {
+        target: TypeRef::Generic { name, args },
+    } = &ty(&m, "OcaOrganizationID").kind
+    else {
+        panic!("OcaOrganizationID is not a generic alias")
+    };
+    assert_eq!(name, "OcaBlobFixedLen");
+    assert_eq!(args.last(), Some(&TypeRef::Const(3)));
+    let TypeKind::Alias {
+        target: TypeRef::Generic { name, args },
+    } = &ty(&m, "OcaWhen").kind
+    else {
+        panic!("OcaWhen is not a generic alias")
+    };
+    assert_eq!(name, "OcaVariant");
+    assert_eq!(args.len(), 2);
+    assert!(args.iter().all(|a| matches!(a, TypeRef::Named(_))));
+    let TypeKind::Enum { items, .. } = &ty(&m, "OcaTimeDeliveryMechanism").kind else {
+        panic!("OcaTimeDeliveryMechanism is not an enum")
+    };
+    let none = items.iter().find(|i| i.name == "None").unwrap();
+    assert!(none.deprecated);
+    assert_eq!(none.value, 1);
+}
+
+#[test]
+fn typedef_takes_generic_arguments_from_its_generalization() {
+    let m = resolve(&mini(), &Overrides::default()).unwrap();
+    assert_eq!(
+        ty(&m, "OcaDBList").kind,
+        TypeKind::Alias {
+            target: generic("OcaList", [named("OcaDB")])
+        }
+    );
+}
+
+#[test]
+fn typedef_of_generic_without_arguments_is_an_error() {
+    let mut raw = mini();
+    element(&mut raw, "OcaDBList").parent_args.clear();
+    let errs = errors(&raw, &Overrides::default());
+    assert!(has_error(
+        &errs,
+        &["typedef OcaDBList", "OcaList", "without type arguments"]
+    ));
+}
+
+#[test]
+fn deprecated_enum_item_may_share_a_value() {
+    let mut raw = mini();
+    let mut old = field(&mut raw, "OcaMuteState", "Muted").clone();
+    old.name = "Silenced".to_string();
+    old.stereotype = Some("deprecated".to_string());
+    element(&mut raw, "OcaMuteState").attributes.push(old);
+    let m = resolve(&raw, &Overrides::default()).unwrap();
+    let TypeKind::Enum { items, .. } = &ty(&m, "OcaMuteState").kind else {
+        panic!("OcaMuteState is not an enum")
+    };
+    let names: Vec<(&str, u32, bool)> = items
+        .iter()
+        .map(|i| (i.name.as_str(), i.value, i.deprecated))
+        .collect();
+    assert_eq!(
+        names,
+        [
+            ("Muted", 1, false),
+            ("Silenced", 1, true),
+            ("Unmuted", 2, false)
+        ]
+    );
+}
+
+#[test]
+fn enum_items_sharing_a_value_without_one_current_is_an_error() {
+    // Two current items.
+    let mut raw = mini();
+    field(&mut raw, "OcaMuteState", "Unmuted").initial = Some("1".to_string());
+    let errs = errors(&raw, &Overrides::default());
+    assert!(has_error(
+        &errs,
+        &["OcaMuteState", "Muted and Unmuted", "share value 1"]
+    ));
+
+    // Two deprecated items and no current one.
+    let mut raw = mini();
+    field(&mut raw, "OcaMuteState", "Unmuted").initial = Some("1".to_string());
+    for a in &mut element(&mut raw, "OcaMuteState").attributes {
+        a.style = Some("d:2".to_string());
+    }
+    let errs = errors(&raw, &Overrides::default());
+    assert!(has_error(
+        &errs,
+        &["OcaMuteState", "Muted and Unmuted", "share value 1"]
+    ));
 }
 
 const R: &str = "reason = \"test\"";
