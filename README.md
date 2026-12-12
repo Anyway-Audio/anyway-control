@@ -10,6 +10,9 @@ no light of its own and sets every other sphere in motion. Sibling project:
 
 Dual-licensed under MIT or Apache-2.0.
 
+`aes70-model` is on crates.io as an alpha release (`aes70-model = "0.1.0-alpha.1"`);
+expect it to change as the rest of the library is built.
+
 This project is independent. It is not affiliated with or endorsed by the OCA
 Alliance or the Audio Engineering Society.
 
