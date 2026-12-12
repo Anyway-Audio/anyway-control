@@ -2,7 +2,7 @@ use std::path::Path;
 
 fn main() {
     // TEMPORARY until Task 6: `aes70-gen --temp-types` regenerates the data
-    // types of aes70-model from the reference model, by fixed workspace paths.
+    // types and class tables of aes70-model from the reference model, by fixed workspace paths.
     if std::env::args().nth(1).as_deref() == Some("--temp-types") {
         temporary_generate_types();
         return;
@@ -27,9 +27,11 @@ fn temporary_generate_types() {
         .unwrap_or_else(|e| fail(vec![e]));
     let model = resolve::resolve(&raw, &ov).unwrap_or_else(|e| fail(e));
     let types = emit::emit_types(&model, false).unwrap_or_else(|e| fail(e));
+    let classes = emit::emit_classes(&model, false).unwrap_or_else(|e| fail(e));
     let out = root.join("crates/aes70-model/src/generated");
     std::fs::create_dir_all(&out).unwrap_or_else(|e| fail(vec![e.to_string()]));
     std::fs::write(out.join("mod.rs"), emit::emit_mod())
         .unwrap_or_else(|e| fail(vec![e.to_string()]));
     std::fs::write(out.join("types.rs"), types).unwrap_or_else(|e| fail(vec![e.to_string()]));
+    std::fs::write(out.join("classes.rs"), classes).unwrap_or_else(|e| fail(vec![e.to_string()]));
 }

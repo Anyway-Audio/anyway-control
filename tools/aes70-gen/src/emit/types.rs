@@ -49,19 +49,7 @@ const DEPRECATED_NOTE: &str = "deprecated in AES70-2024";
 /// descriptions as doc comments. Every problem found is reported, naming the
 /// type and member.
 pub fn emit_types(m: &Model, docs: bool) -> Result<String, Vec<String>> {
-    let mut e = Emitter {
-        type_params: m
-            .types
-            .iter()
-            .filter_map(|t| match &t.kind {
-                TypeKind::Struct { type_params, .. } if !type_params.is_empty() => {
-                    Some((t.name.as_str(), type_params.len()))
-                }
-                _ => None,
-            })
-            .collect(),
-        errors: Vec::new(),
-    };
+    let mut e = Emitter::new(m);
     let items: Vec<TokenStream> = m.types.iter().filter_map(|t| e.type_def(t, docs)).collect();
     if !e.errors.is_empty() {
         return Err(e.errors);
@@ -74,13 +62,39 @@ pub fn emit_types(m: &Model, docs: bool) -> Result<String, Vec<String>> {
     Ok(format!("{HEADER}\n{}", prettyplease::unparse(&file)))
 }
 
-struct Emitter<'m> {
+pub(crate) struct Emitter<'m> {
     /// Structs with type parameters: name → parameter count.
     type_params: HashMap<&'m str, usize>,
-    errors: Vec<String>,
+    pub(crate) errors: Vec<String>,
 }
 
-impl Emitter<'_> {
+impl<'m> Emitter<'m> {
+    pub(crate) fn new(m: &'m Model) -> Self {
+        Emitter {
+            type_params: m
+                .types
+                .iter()
+                .filter_map(|t| match &t.kind {
+                    TypeKind::Struct { type_params, .. } if !type_params.is_empty() => {
+                        Some((t.name.as_str(), type_params.len()))
+                    }
+                    _ => None,
+                })
+                .collect(),
+            errors: Vec::new(),
+        }
+    }
+
+    /// The Rust spelling of a type reference used at `site`, as written in
+    /// the generated data types (`Vec<OcaONo>`).
+    pub(crate) fn type_string(&mut self, t: &TypeRef, site: &str) -> Option<String> {
+        let ty = self.ty(t, &[], site, false)?;
+        let file: syn::File = syn::parse2(quote! { type T = #ty; }).ok()?;
+        let text = prettyplease::unparse(&file);
+        let body = text.trim().strip_prefix("type T =")?.strip_suffix(';')?;
+        Some(body.split_whitespace().collect::<Vec<_>>().join(" "))
+    }
+
     fn type_def(&mut self, t: &TypeDef, docs: bool) -> Option<TokenStream> {
         if t.kind == TypeKind::Primitive && GENERIC_HEADS.contains(&t.name.as_str()) {
             return None;
@@ -459,11 +473,11 @@ fn repr_ident(repr: IntRepr) -> Ident {
     Ident::new(s, Span::call_site())
 }
 
-fn deprecated() -> TokenStream {
+pub(crate) fn deprecated() -> TokenStream {
     quote! { #[deprecated(note = #DEPRECATED_NOTE)] }
 }
 
-fn doc_attrs(doc: Option<&str>) -> TokenStream {
+pub(crate) fn doc_attrs(doc: Option<&str>) -> TokenStream {
     let Some(doc) = doc.map(str::trim).filter(|d| !d.is_empty()) else {
         return TokenStream::new();
     };

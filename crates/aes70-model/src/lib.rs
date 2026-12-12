@@ -4,6 +4,7 @@ extern crate alloc;
 #[rustfmt::skip]
 mod generated;
 
+pub use generated::classes::*;
 pub use generated::types::*;
 
 /// A map carried as its entries in wire order (`OcaMap<K, V>`).
@@ -26,3 +27,125 @@ pub enum OcaVariant<A, B> {
 /// of every generated `TryFrom`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct UnknownValue(pub u32);
+
+/// A property, method or event ID: definition level and index within it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct ElementId {
+    pub level: u16,
+    pub index: u16,
+}
+
+/// What the model says about one class.
+#[derive(Debug)]
+pub struct ClassInfo {
+    pub name: &'static str,
+    pub class_id: &'static [u16],
+    pub version: u16,
+    pub parent: Option<&'static ClassInfo>,
+    pub is_abstract: bool,
+    pub deprecated: bool,
+    pub properties: &'static [PropertyInfo],
+    pub methods: &'static [MethodInfo],
+    pub events: &'static [EventInfo],
+}
+
+/// A property. `alias_of` is set on a deprecated old name that shares its ID
+/// with the renamed, current property.
+#[derive(Debug)]
+pub struct PropertyInfo {
+    pub name: &'static str,
+    pub id: ElementId,
+    pub type_name: &'static str,
+    pub deprecated: bool,
+    pub alias_of: Option<&'static str>,
+}
+
+/// A method. `alias_of` is set on a deprecated old name that shares its ID
+/// with the renamed, current method.
+#[derive(Debug)]
+pub struct MethodInfo {
+    pub name: &'static str,
+    pub id: ElementId,
+    pub inputs: &'static [ParamInfo],
+    pub outputs: &'static [ParamInfo],
+    pub deprecated: bool,
+    pub alias_of: Option<&'static str>,
+}
+
+/// An event. `alias_of` is set on a deprecated old name that shares its ID
+/// with the renamed, current event.
+#[derive(Debug)]
+pub struct EventInfo {
+    pub name: &'static str,
+    pub id: ElementId,
+    pub data_type_name: &'static str,
+    pub deprecated: bool,
+    pub alias_of: Option<&'static str>,
+}
+
+/// A method parameter; `type_name` is the Rust spelling of its type.
+#[derive(Debug)]
+pub struct ParamInfo {
+    pub name: &'static str,
+    pub type_name: &'static str,
+}
+
+impl ClassInfo {
+    /// True when `ancestor` is this class or one of its ancestors.
+    pub fn is_a(&self, ancestor: &ClassInfo) -> bool {
+        let mut class = Some(self);
+        while let Some(c) = class {
+            if c.class_id == ancestor.class_id {
+                return true;
+            }
+            class = c.parent;
+        }
+        false
+    }
+
+    /// The method with this ID, searching this class then its ancestors. When
+    /// two share the ID, the current one (not an old name) is returned.
+    pub fn method(&self, id: ElementId) -> Option<&'static MethodInfo> {
+        find(
+            self,
+            |c| c.methods,
+            |m| m.id == id,
+            |m| m.alias_of.is_none(),
+        )
+    }
+
+    /// The property with this ID; see [`ClassInfo::method`].
+    pub fn property(&self, id: ElementId) -> Option<&'static PropertyInfo> {
+        find(
+            self,
+            |c| c.properties,
+            |p| p.id == id,
+            |p| p.alias_of.is_none(),
+        )
+    }
+
+    /// The event with this ID; see [`ClassInfo::method`].
+    pub fn event(&self, id: ElementId) -> Option<&'static EventInfo> {
+        find(self, |c| c.events, |e| e.id == id, |e| e.alias_of.is_none())
+    }
+}
+
+/// Search `class` then its ancestors for an item matching `is_id`, preferring
+/// one that is `current` within the same class.
+fn find<T>(
+    class: &ClassInfo,
+    items: fn(&ClassInfo) -> &'static [T],
+    is_id: impl Fn(&T) -> bool,
+    current: impl Fn(&T) -> bool,
+) -> Option<&'static T> {
+    let mut class = Some(class);
+    while let Some(c) = class {
+        let mut matches = items(c).iter().filter(|i| is_id(i));
+        let first = matches.next();
+        if let Some(i) = matches.find(|i| current(i)).or(first) {
+            return Some(i);
+        }
+        class = c.parent;
+    }
+    None
+}
