@@ -1,10 +1,12 @@
 //! Emitters: the checked IR turned into formatted Rust source.
 
 mod classes;
+mod codec;
 mod desc;
 mod types;
 
 pub use classes::emit_classes;
+pub use codec::emit_codecs;
 pub use desc::emit_desc;
 pub use types::emit_types;
 

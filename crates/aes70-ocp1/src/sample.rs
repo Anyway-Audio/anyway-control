@@ -1,6 +1,7 @@
 //! Random valid encodings of described types, for tests (feature `test-support`).
 
 use crate::dynamic::enum_allows;
+use crate::{from_bytes, to_bytes, Decode, DecodeError, Encode, EncodeError};
 use aes70_model::{EnumDesc, TypeDesc};
 use alloc::vec::Vec;
 
@@ -37,6 +38,19 @@ impl Rng {
     fn count(&mut self) -> usize {
         self.below(4) as usize
     }
+}
+
+/// Why a typed round trip failed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RoundTripError {
+    Decode(DecodeError),
+    Encode(EncodeError),
+}
+
+/// Decodes `bytes` fully as a `T` and encodes the result.
+pub(crate) fn round_trip<T: Encode + Decode>(bytes: &[u8]) -> Result<Vec<u8>, RoundTripError> {
+    let value: T = from_bytes(bytes).map_err(RoundTripError::Decode)?;
+    to_bytes(&value).map_err(RoundTripError::Encode)
 }
 
 /// Characters strings are drawn from: one, two, three and four UTF-8 bytes.

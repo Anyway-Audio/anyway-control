@@ -15,6 +15,10 @@ struct Cli {
     /// Directory the generated files are written to.
     #[arg(long)]
     out: PathBuf,
+    /// Directory of the aes70-ocp1 sources: also write the codecs of every
+    /// model type there (generated.rs).
+    #[arg(long)]
+    ocp1_out: Option<PathBuf>,
     /// Include the model's descriptive text in the generated code.
     #[arg(long)]
     docs: bool,
@@ -29,6 +33,7 @@ fn main() {
         xmi: cli.xmi,
         overrides: cli.overrides,
         out: cli.out,
+        ocp1_out: cli.ocp1_out,
         docs: cli.docs,
         check: cli.check,
     };

@@ -94,7 +94,7 @@ pub fn emit_desc(m: &Model) -> Result<String, Vec<String>> {
 
 /// True for a type that `TYPES` lists: every type the model crate exposes by
 /// name (hand-written ones included), except generic ones.
-fn listed(t: &TypeDef) -> bool {
+pub(crate) fn listed(t: &TypeDef) -> bool {
     match &t.kind {
         TypeKind::Primitive => !BUILTIN_GENERICS.contains(&t.name.as_str()),
         TypeKind::Struct { type_params, .. } => type_params.is_empty(),

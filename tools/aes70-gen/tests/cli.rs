@@ -68,6 +68,41 @@ fn writes_four_files() {
 }
 
 #[test]
+fn codecs_written_only_with_ocp1_out() {
+    let s = Scratch::new("ocp1");
+    let ov = s.empty_overrides();
+    let (out, ocp1) = (s.path("out"), s.path("ocp1"));
+    assert_eq!(run(&mini(), &ov, &out, &[]).status.code(), Some(0));
+    assert!(!out.join("generated.rs").exists() && !ocp1.exists());
+    let flag = ["--ocp1-out", ocp1.to_str().unwrap()];
+    let o = run(&mini(), &ov, &out, &flag);
+    assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
+    assert!(ocp1.join("generated.rs").is_file());
+    assert!(!out.join("generated.rs").exists());
+}
+
+#[test]
+fn check_covers_the_codecs() {
+    let s = Scratch::new("ocp1check");
+    let ov = s.empty_overrides();
+    let (out, ocp1) = (s.path("out"), s.path("ocp1"));
+    let flag = ["--ocp1-out", ocp1.to_str().unwrap()];
+    let check = ["--ocp1-out", ocp1.to_str().unwrap(), "--check"];
+    assert_eq!(run(&mini(), &ov, &out, &flag).status.code(), Some(0));
+    assert_eq!(run(&mini(), &ov, &out, &check).status.code(), Some(0));
+    let codecs = ocp1.join("generated.rs");
+    let mut edited = std::fs::read(&codecs).unwrap();
+    edited.push(b' ');
+    std::fs::write(&codecs, &edited).unwrap();
+    let o = run(&mini(), &ov, &out, &check);
+    assert_eq!(o.status.code(), Some(3), "{}", stderr(&o));
+    assert!(stderr(&o).contains("generated.rs"), "{}", stderr(&o));
+    assert!(!stderr(&o).contains("types.rs"), "{}", stderr(&o));
+    // Without the flag the codecs are not checked.
+    assert_eq!(run(&mini(), &ov, &out, &["--check"]).status.code(), Some(0));
+}
+
+#[test]
 fn second_run_is_byte_identical() {
     let s = Scratch::new("identical");
     let ov = s.empty_overrides();
@@ -197,7 +232,13 @@ fn committed_model_is_current() {
         return;
     };
     let out = manifest().join("../../crates/aes70-model/src/generated");
+    let ocp1 = manifest().join("../../crates/aes70-ocp1/src");
     let overrides = manifest().join("overrides.toml");
-    let o = run(&p, &overrides, &out, &["--check"]);
+    let o = run(
+        &p,
+        &overrides,
+        &out,
+        &["--ocp1-out", ocp1.to_str().unwrap(), "--check"],
+    );
     assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
 }

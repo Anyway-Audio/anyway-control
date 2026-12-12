@@ -4,6 +4,9 @@ extern crate alloc;
 mod basic;
 mod dynamic;
 mod error;
+#[rustfmt::skip]
+#[allow(clippy::all, deprecated)]
+mod generated;
 mod reader;
 #[cfg(feature = "test-support")]
 mod sample;
@@ -11,9 +14,11 @@ mod special;
 
 pub use dynamic::{decode_value, encode_value, skip_value, Value};
 pub use error::{DecodeError, EncodeError};
+#[cfg(feature = "test-support")]
+pub use generated::ALL_TYPES;
 pub use reader::Reader;
 #[cfg(feature = "test-support")]
-pub use sample::{sample, Rng};
+pub use sample::{sample, Rng, RoundTripError};
 pub use special::PropertyChangedRaw;
 
 /// Encodings that rest on thin or conflicting sources; do not present them as settled.
