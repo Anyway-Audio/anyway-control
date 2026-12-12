@@ -5,9 +5,8 @@ that controllers can call the device's objects. It is `no_std` (with
 `alloc`) and builds on `aes70-model` (the generated object model) and
 `aes70-ocp1` (the wire protocol).
 
-Not yet published (`publish = false`) and not yet usable on its own: the
-object tree and the code that decodes a call and routes it to a trait
-function are still to come.
+Not yet published (`publish = false`) and not yet usable on a network:
+subscriptions, keep-alive, locks and the TCP adapter are still to come.
 
 ## What it does
 
@@ -27,6 +26,12 @@ function are still to come.
   any other). An event whose data cannot be encoded is dropped and counted
   (`dropped_events`), never a panic.
 - `Object`: the trait the device calls every object through.
+- `Device`: the object tree and the controllers' sessions, with no
+  networking of its own: bytes and time in, bytes out. It answers the
+  `OcaRoot` methods of every object itself and holds the root block (100)
+  and a `DeviceManager` (1) filled in from `DeviceInfo`. `Block` is a
+  ready-made block that lists its members.
+- `testing::Peer` (feature `test-support`): a scripted controller for tests.
 
 ## Example
 

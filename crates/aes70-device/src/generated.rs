@@ -18922,133 +18922,258 @@ pub fn class_traits_generated() -> &'static [&'static str] {
     ]
 }
 /// An object of every class that implements no trait function.
+#[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub struct NothingImplemented;
+#[cfg(feature = "test-support")]
 impl OcaRoot for NothingImplemented {}
+#[cfg(feature = "test-support")]
 impl OcaWorker for NothingImplemented {}
+#[cfg(feature = "test-support")]
 impl OcaActuator for NothingImplemented {}
+#[cfg(feature = "test-support")]
 impl OcaBasicActuator for NothingImplemented {}
+#[cfg(feature = "test-support")]
 impl OcaBooleanActuator for NothingImplemented {}
+#[cfg(feature = "test-support")]
 impl OcaInt8Actuator for NothingImplemented {}
+#[cfg(feature = "test-support")]
 impl OcaInt16Actuator for NothingImplemented {}
+#[cfg(feature = "test-support")]
 impl OcaInt32Actuator for NothingImplemented {}
+#[cfg(feature = "test-support")]
 impl OcaInt64Actuator for NothingImplemented {}
+#[cfg(feature = "test-support")]
 impl OcaUint8Actuator for NothingImplemented {}
+#[cfg(feature = "test-support")]
 impl OcaUint16Actuator for NothingImplemented {}
+#[cfg(feature = "test-support")]
 impl OcaUint32Actuator for NothingImplemented {}
+#[cfg(feature = "test-support")]
 impl OcaUint64Actuator for NothingImplemented {}
+#[cfg(feature = "test-support")]
 impl OcaFloat32Actuator for NothingImplemented {}
+#[cfg(feature = "test-support")]
 impl OcaFloat64Actuator for NothingImplemented {}
+#[cfg(feature = "test-support")]
 impl OcaStringActuator for NothingImplemented {}
+#[cfg(feature = "test-support")]
 impl OcaBitstringActuator for NothingImplemented {}
+#[cfg(feature = "test-support")]
 impl OcaJsonActuator for NothingImplemented {}
+#[cfg(feature = "test-support")]
 impl OcaMute for NothingImplemented {}
+#[cfg(feature = "test-support")]
 impl OcaPolarity for NothingImplemented {}
+#[cfg(feature = "test-support")]
 impl OcaSwitch for NothingImplemented {}
+#[cfg(feature = "test-support")]
 impl OcaGain for NothingImplemented {}
+#[cfg(feature = "test-support")]
 impl OcaPanBalance for NothingImplemented {}
+#[cfg(feature = "test-support")]
 impl OcaDelay for NothingImplemented {}
+#[cfg(feature = "test-support")]
 impl OcaDelayExtended for NothingImplemented {}
+#[cfg(feature = "test-support")]
 impl OcaFrequencyActuator for NothingImplemented {}
+#[cfg(feature = "test-support")]
 impl OcaFilterClassical for NothingImplemented {}
+#[cfg(feature = "test-support")]
 impl OcaFilterParametric for NothingImplemented {}
+#[cfg(feature = "test-support")]
 impl OcaFilterPolynomial for NothingImplemented {}
+#[cfg(feature = "test-support")]
 impl OcaFilterFIR for NothingImplemented {}
+#[cfg(feature = "test-support")]
 impl OcaFilterArbitraryCurve for NothingImplemented {}
+#[cfg(feature = "test-support")]
 impl OcaDynamics for NothingImplemented {}
+#[cfg(feature = "test-support")]
 impl OcaDynamicsDetector for NothingImplemented {}
+#[cfg(feature = "test-support")]
 impl OcaDynamicsCurve for NothingImplemented {}
+#[cfg(feature = "test-support")]
 impl OcaSignalGenerator for NothingImplemented {}
+#[cfg(feature = "test-support")]
 impl OcaSignalInput for NothingImplemented {}
+#[cfg(feature = "test-support")]
 impl OcaSignalOutput for NothingImplemented {}
+#[cfg(feature = "test-support")]
 impl OcaTemperatureActuator for NothingImplemented {}
+#[cfg(feature = "test-support")]
 impl OcaIdentificationActuator for NothingImplemented {}
+#[cfg(feature = "test-support")]
 impl OcaSummingPoint for NothingImplemented {}
+#[cfg(feature = "test-support")]
 impl OcaSamplingRateConverter for NothingImplemented {}
+#[cfg(feature = "test-support")]
 impl OcaSensor for NothingImplemented {}
+#[cfg(feature = "test-support")]
 impl OcaBasicSensor for NothingImplemented {}
+#[cfg(feature = "test-support")]
 impl OcaBooleanSensor for NothingImplemented {}
+#[cfg(feature = "test-support")]
 impl OcaInt8Sensor for NothingImplemented {}
+#[cfg(feature = "test-support")]
 impl OcaInt16Sensor for NothingImplemented {}
+#[cfg(feature = "test-support")]
 impl OcaInt32Sensor for NothingImplemented {}
+#[cfg(feature = "test-support")]
 impl OcaInt64Sensor for NothingImplemented {}
+#[cfg(feature = "test-support")]
 impl OcaUint8Sensor for NothingImplemented {}
+#[cfg(feature = "test-support")]
 impl OcaUint16Sensor for NothingImplemented {}
+#[cfg(feature = "test-support")]
 impl OcaUint32Sensor for NothingImplemented {}
+#[cfg(feature = "test-support")]
 impl OcaUint64Sensor for NothingImplemented {}
+#[cfg(feature = "test-support")]
 impl OcaFloat32Sensor for NothingImplemented {}
+#[cfg(feature = "test-support")]
 impl OcaFloat64Sensor for NothingImplemented {}
+#[cfg(feature = "test-support")]
 impl OcaStringSensor for NothingImplemented {}
+#[cfg(feature = "test-support")]
 impl OcaBitstringSensor for NothingImplemented {}
+#[cfg(feature = "test-support")]
 impl OcaJsonSensor for NothingImplemented {}
+#[cfg(feature = "test-support")]
 impl OcaLevelSensor for NothingImplemented {}
+#[cfg(feature = "test-support")]
 impl OcaAudioLevelSensor for NothingImplemented {}
+#[cfg(feature = "test-support")]
 impl OcaTimeIntervalSensor for NothingImplemented {}
+#[cfg(feature = "test-support")]
 impl OcaFrequencySensor for NothingImplemented {}
+#[cfg(feature = "test-support")]
 impl OcaTemperatureSensor for NothingImplemented {}
+#[cfg(feature = "test-support")]
 impl OcaIdentificationSensor for NothingImplemented {}
+#[cfg(feature = "test-support")]
 impl OcaVoltageSensor for NothingImplemented {}
+#[cfg(feature = "test-support")]
 impl OcaCurrentSensor for NothingImplemented {}
+#[cfg(feature = "test-support")]
 impl OcaImpedanceSensor for NothingImplemented {}
+#[cfg(feature = "test-support")]
 impl OcaGainSensor for NothingImplemented {}
+#[cfg(feature = "test-support")]
 impl OcaPowerSensor for NothingImplemented {}
+#[cfg(feature = "test-support")]
 impl OcaStateSensor for NothingImplemented {}
+#[cfg(feature = "test-support")]
 impl OcaBlock for NothingImplemented {}
+#[cfg(feature = "test-support")]
 impl OcaBlockFactory for NothingImplemented {}
+#[cfg(feature = "test-support")]
 impl OcaMatrix for NothingImplemented {}
+#[cfg(feature = "test-support")]
 impl OcaNetworkSignalChannel for NothingImplemented {}
+#[cfg(feature = "test-support")]
 impl OcaDatasetWorker for NothingImplemented {}
+#[cfg(feature = "test-support")]
 impl OcaMediaRecorderPlayer for NothingImplemented {}
+#[cfg(feature = "test-support")]
 impl OcaAgent for NothingImplemented {}
+#[cfg(feature = "test-support")]
 impl OcaNetwork for NothingImplemented {}
+#[cfg(feature = "test-support")]
 impl OcaGrouper for NothingImplemented {}
+#[cfg(feature = "test-support")]
 impl OcaRamper for NothingImplemented {}
+#[cfg(feature = "test-support")]
 impl OcaNumericObserver for NothingImplemented {}
+#[cfg(feature = "test-support")]
 impl OcaLibrary for NothingImplemented {}
+#[cfg(feature = "test-support")]
 impl OcaMediaClock for NothingImplemented {}
+#[cfg(feature = "test-support")]
 impl OcaPowerSupply for NothingImplemented {}
+#[cfg(feature = "test-support")]
 impl OcaEventHandler for NothingImplemented {}
+#[cfg(feature = "test-support")]
 impl OcaNumericObserverList for NothingImplemented {}
+#[cfg(feature = "test-support")]
 impl OcaStreamNetwork for NothingImplemented {}
+#[cfg(feature = "test-support")]
 impl OcaStreamConnector for NothingImplemented {}
+#[cfg(feature = "test-support")]
 impl OcaTaskAgent for NothingImplemented {}
+#[cfg(feature = "test-support")]
 impl OcaTaskScheduler for NothingImplemented {}
+#[cfg(feature = "test-support")]
 impl OcaMediaClock3 for NothingImplemented {}
+#[cfg(feature = "test-support")]
 impl OcaTimeSource for NothingImplemented {}
+#[cfg(feature = "test-support")]
 impl OcaPhysicalPosition for NothingImplemented {}
+#[cfg(feature = "test-support")]
 impl OcaCounterNotifier for NothingImplemented {}
+#[cfg(feature = "test-support")]
 impl OcaCounterSetAgent for NothingImplemented {}
+#[cfg(feature = "test-support")]
 impl OcaMediaTransportSessionAgent for NothingImplemented {}
+#[cfg(feature = "test-support")]
 impl OcaBlockFactoryAgent for NothingImplemented {}
+#[cfg(feature = "test-support")]
 impl OcaGroup for NothingImplemented {}
+#[cfg(feature = "test-support")]
 impl OcaCommandSetAgent for NothingImplemented {}
+#[cfg(feature = "test-support")]
 impl OcaManager for NothingImplemented {}
+#[cfg(feature = "test-support")]
 impl OcaDeviceManager for NothingImplemented {}
+#[cfg(feature = "test-support")]
 impl OcaSecurityManager for NothingImplemented {}
+#[cfg(feature = "test-support")]
 impl OcaFirmwareManager for NothingImplemented {}
+#[cfg(feature = "test-support")]
 impl OcaSubscriptionManager for NothingImplemented {}
+#[cfg(feature = "test-support")]
 impl OcaPowerManager for NothingImplemented {}
+#[cfg(feature = "test-support")]
 impl OcaNetworkManager for NothingImplemented {}
+#[cfg(feature = "test-support")]
 impl OcaMediaClockManager for NothingImplemented {}
+#[cfg(feature = "test-support")]
 impl OcaLibraryManager for NothingImplemented {}
+#[cfg(feature = "test-support")]
 impl OcaAudioProcessingManager for NothingImplemented {}
+#[cfg(feature = "test-support")]
 impl OcaDeviceTimeManager for NothingImplemented {}
+#[cfg(feature = "test-support")]
 impl OcaTaskManager for NothingImplemented {}
+#[cfg(feature = "test-support")]
 impl OcaCodingManager for NothingImplemented {}
+#[cfg(feature = "test-support")]
 impl OcaDiagnosticManager for NothingImplemented {}
+#[cfg(feature = "test-support")]
 impl OcaLockManager for NothingImplemented {}
+#[cfg(feature = "test-support")]
 impl OcaApplicationNetwork for NothingImplemented {}
+#[cfg(feature = "test-support")]
 impl OcaControlNetwork for NothingImplemented {}
+#[cfg(feature = "test-support")]
 impl OcaMediaTransportNetwork for NothingImplemented {}
+#[cfg(feature = "test-support")]
 impl OcaDataset for NothingImplemented {}
+#[cfg(feature = "test-support")]
 impl OcaLog for NothingImplemented {}
+#[cfg(feature = "test-support")]
 impl OcaProgram for NothingImplemented {}
+#[cfg(feature = "test-support")]
 impl OcaCommandSet for NothingImplemented {}
+#[cfg(feature = "test-support")]
 impl OcaNetworkInterface for NothingImplemented {}
+#[cfg(feature = "test-support")]
 impl OcaNetworkApplication for NothingImplemented {}
+#[cfg(feature = "test-support")]
 impl OcaMediaTransportApplication for NothingImplemented {}
 /// Dispatches to a [`NothingImplemented`] as an object of class
 /// `class`; `None` when the model has no such class. For tests.
+#[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub fn dispatch_default_by_class(
     class: &str,

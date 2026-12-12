@@ -1,0 +1,513 @@
+use crate::object::{inputs, inputs_end, outputs};
+use crate::session::Session;
+use crate::{Block, Context, DeviceManager, Object, RaisedEvent, SessionId, Tree};
+use aes70_model::{
+    object_numbers, oca_root, MethodId, OcaClassID, OcaClassIdentification, OcaStatus,
+    FIRST_FREE_ONO, ROOT_BLOCK_ONO,
+};
+use aes70_ocp1::{decode_pdu, encode_pdu, Command, Encode, Pdu, Response, DEFAULT_MAX_PDU_LEN};
+use alloc::boxed::Box;
+use alloc::collections::BTreeMap;
+use alloc::string::{String, ToString};
+use alloc::vec::Vec;
+use core::fmt;
+use core::marker::PhantomData;
+
+/// What the device manager reports about the device.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DeviceInfo {
+    /// The product's model name.
+    pub model: String,
+    pub manufacturer: String,
+    pub serial: String,
+    /// The device's name; controllers may change it.
+    pub name: String,
+    /// The product's revision.
+    pub version: String,
+}
+
+/// Bounds on what peers can make the device hold.
+#[derive(Clone, Debug)]
+pub struct Limits {
+    /// Sessions open at once (default 16).
+    pub max_sessions: usize,
+    /// The largest PDU accepted, sync byte included (default
+    /// [`DEFAULT_MAX_PDU_LEN`]).
+    pub max_pdu_len: usize,
+    /// Subscriptions one session may hold (default 4096).
+    pub max_subscriptions_per_session: usize,
+    /// Bytes queued for a session that is not reading (default 1 MiB).
+    pub max_queued_bytes: usize,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Limits {
+            max_sessions: 16,
+            max_pdu_len: DEFAULT_MAX_PDU_LEN,
+            max_subscriptions_per_session: 4096,
+            max_queued_bytes: 1 << 20,
+        }
+    }
+}
+
+/// An object of type `T` in a device's tree, as returned by
+/// [`Device::add`].
+pub struct Handle<T> {
+    ono: u32,
+    _type: PhantomData<fn() -> T>,
+}
+
+impl<T> Handle<T> {
+    pub(crate) fn new(ono: u32) -> Handle<T> {
+        Handle {
+            ono,
+            _type: PhantomData,
+        }
+    }
+
+    /// The object's number.
+    pub fn ono(self) -> u32 {
+        self.ono
+    }
+}
+
+impl<T> Clone for Handle<T> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<T> Copy for Handle<T> {}
+
+impl<T> PartialEq for Handle<T> {
+    fn eq(&self, other: &Self) -> bool {
+        self.ono == other.ono
+    }
+}
+
+impl<T> Eq for Handle<T> {}
+
+impl<T> fmt::Debug for Handle<T> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_tuple("Handle").field(&self.ono).finish()
+    }
+}
+
+/// Why an object could not be added.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AddError {
+    /// The parent is not in this device.
+    UnknownParent,
+    /// The parent is not a block.
+    NotABlock,
+    /// The number is taken (or, for [`Device::add`], no number is left).
+    ObjectNumberInUse,
+    /// The number is below [`FIRST_FREE_ONO`] and is not the fixed number of
+    /// a manager added as that manager.
+    ReservedObjectNumber,
+}
+
+impl fmt::Display for AddError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            AddError::UnknownParent => "the parent is not in this device",
+            AddError::NotABlock => "the parent is not a block",
+            AddError::ObjectNumberInUse => "the object number is in use",
+            AddError::ReservedObjectNumber => "the object number is reserved",
+        })
+    }
+}
+
+impl core::error::Error for AddError {}
+
+/// The managers' fixed object numbers.
+#[allow(deprecated)]
+const MANAGER_NUMBERS: &[u32] = &[
+    object_numbers::DEVICE_MANAGER,
+    object_numbers::SECURITY_MANAGER,
+    object_numbers::FIRMWARE_MANAGER,
+    object_numbers::SUBSCRIPTION_MANAGER,
+    object_numbers::POWER_MANAGER,
+    object_numbers::NETWORK_MANAGER,
+    object_numbers::MEDIA_CLOCK_MANAGER,
+    object_numbers::LIBRARY_MANAGER,
+    object_numbers::AUDIO_PROCESSING_MANAGER,
+    object_numbers::DEVICE_TIME_MANAGER,
+    object_numbers::TASK_MANAGER,
+    object_numbers::CODING_MANAGER,
+    object_numbers::DIAGNOSTIC_MANAGER,
+    object_numbers::LOCK_MANAGER,
+];
+
+/// Role of the root block. Provisional.
+const ROOT_ROLE: &str = "Root";
+/// Role (and name in `GetManagers`) of the device manager. Provisional.
+const DEVICE_MANAGER_ROLE: &str = "DeviceManager";
+
+/// An AES70 device: its objects, and the sessions of the controllers
+/// talking to it. Bytes and time go in, bytes come out; it does no
+/// networking of its own. Time is a monotonic count of milliseconds given by
+/// the caller.
+pub struct Device {
+    limits: Limits,
+    tree: Tree,
+    objects: BTreeMap<u32, Box<dyn Object>>,
+    sessions: BTreeMap<SessionId, Session>,
+    next_session: u32,
+    next_ono: u32,
+    dropped_events: u64,
+}
+
+impl fmt::Debug for Device {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Device")
+            .field("limits", &self.limits)
+            .field("tree", &self.tree)
+            .field("sessions", &self.sessions.len())
+            .finish_non_exhaustive()
+    }
+}
+
+impl Device {
+    /// A device holding the root block (object 100) and the device manager
+    /// (object 1), described by `info`.
+    pub fn new(info: DeviceInfo, limits: Limits) -> Device {
+        let mut device = Device {
+            limits,
+            tree: Tree::new(),
+            objects: BTreeMap::new(),
+            sessions: BTreeMap::new(),
+            next_session: 0,
+            next_ono: FIRST_FREE_ONO,
+            dropped_events: 0,
+        };
+        device.place(ROOT_BLOCK_ONO, ROOT_ROLE, None, Box::new(Block::new()));
+        device.place(
+            object_numbers::DEVICE_MANAGER,
+            DEVICE_MANAGER_ROLE,
+            None,
+            Box::new(DeviceManager::new(info)),
+        );
+        device
+    }
+
+    /// The root block.
+    pub fn root(&self) -> Handle<Block> {
+        Handle::new(ROOT_BLOCK_ONO)
+    }
+
+    /// The device manager.
+    pub fn device_manager(&self) -> Handle<DeviceManager> {
+        Handle::new(object_numbers::DEVICE_MANAGER)
+    }
+
+    /// The object tree.
+    pub fn tree(&self) -> &Tree {
+        &self.tree
+    }
+
+    /// Events dropped so far, device-wide, because their data could not be
+    /// encoded; see [`Context::dropped_events`].
+    pub fn dropped_events(&self) -> u64 {
+        self.dropped_events
+    }
+
+    /// Adds `object` as the last member of block `parent`, with role
+    /// `role`, at the lowest free object number from [`FIRST_FREE_ONO`] up.
+    pub fn add<T: Object>(
+        &mut self,
+        parent: Handle<Block>,
+        role: &str,
+        object: T,
+    ) -> Result<Handle<T>, AddError> {
+        self.check_parent(parent)?;
+        let mut ono = self.next_ono;
+        while self.tree.contains(ono) {
+            ono = ono.checked_add(1).ok_or(AddError::ObjectNumberInUse)?;
+        }
+        self.place(ono, role, Some(parent.ono), Box::new(object));
+        self.next_ono = ono.saturating_add(1);
+        Ok(Handle::new(ono))
+    }
+
+    /// Adds `object` at object number `ono`, as [`Device::add`] does.
+    /// Numbers below [`FIRST_FREE_ONO`] are reserved, except that a manager
+    /// class may be added at a manager's fixed number; a manager is then a
+    /// member of no block (`parent` is checked but not recorded).
+    pub fn add_at<T: Object>(
+        &mut self,
+        parent: Handle<Block>,
+        ono: u32,
+        role: &str,
+        object: T,
+    ) -> Result<Handle<T>, AddError> {
+        self.check_parent(parent)?;
+        if self.tree.contains(ono) {
+            return Err(AddError::ObjectNumberInUse);
+        }
+        let parent = if ono >= FIRST_FREE_ONO {
+            Some(parent.ono)
+        } else if MANAGER_NUMBERS.contains(&ono) && object.class().is_a(&aes70_model::OCA_MANAGER) {
+            None
+        } else {
+            return Err(AddError::ReservedObjectNumber);
+        };
+        self.place(ono, role, parent, Box::new(object));
+        Ok(Handle::new(ono))
+    }
+
+    /// Runs `f` on the object behind `h` with a context for local code (no
+    /// session). Events it raises are handled as a command's would be.
+    ///
+    /// # Panics
+    ///
+    /// If `h` comes from another device and this one has no object of type
+    /// `T` at its number.
+    pub fn with<T: Object, R>(
+        &mut self,
+        h: Handle<T>,
+        f: impl FnOnce(&mut T, &mut Context<'_>) -> R,
+    ) -> R {
+        let mut events = Vec::new();
+        let object = self
+            .objects
+            .get_mut(&h.ono)
+            .and_then(|o| (**o).as_any_mut().downcast_mut::<T>())
+            .expect("the handle belongs to another device");
+        let mut cx = Context::new(h.ono, None, &self.tree, &mut events);
+        let result = f(object, &mut cx);
+        let dropped = cx.dropped_events();
+        self.count_dropped(dropped);
+        self.deliver(events);
+        result
+    }
+
+    /// Opens a session; `None` when `Limits::max_sessions` are open.
+    pub fn connect(&mut self, _now: u64) -> Option<SessionId> {
+        if self.sessions.len() >= self.limits.max_sessions {
+            return None;
+        }
+        // Fewer sessions are open than there are ids, so this ends.
+        let mut id = SessionId(self.next_session);
+        while self.sessions.contains_key(&id) {
+            id = SessionId(id.0.wrapping_add(1));
+        }
+        self.next_session = id.0.wrapping_add(1);
+        self.sessions
+            .insert(id, Session::new(self.limits.max_pdu_len));
+        Some(id)
+    }
+
+    /// Takes bytes received on session `s`. Each whole PDU is handled in
+    /// turn; bytes that do not frame, or a PDU that does not decode, close
+    /// the session.
+    pub fn receive(&mut self, s: SessionId, bytes: &[u8], _now: u64) {
+        let Some(session) = self.sessions.get_mut(&s) else {
+            return;
+        };
+        session.framer.push(bytes);
+        loop {
+            let Some(session) = self.sessions.get_mut(&s) else {
+                return;
+            };
+            match session.framer.next_pdu() {
+                Ok(Some(pdu)) => {
+                    if self.handle_pdu(s, &pdu).is_err() {
+                        self.close(s);
+                        return;
+                    }
+                }
+                Ok(None) => return,
+                Err(_) => {
+                    self.close(s);
+                    return;
+                }
+            }
+        }
+    }
+
+    /// Appends the bytes queued for session `s` to `out` and forgets them.
+    pub fn transmit(&mut self, s: SessionId, out: &mut Vec<u8>) {
+        if let Some(session) = self.sessions.get_mut(&s) {
+            out.append(&mut session.out);
+        }
+    }
+
+    /// Whether session `s` is open.
+    pub fn is_open(&self, s: SessionId) -> bool {
+        self.sessions.contains_key(&s)
+    }
+
+    /// Ends session `s`, dropping what was queued for it.
+    pub fn disconnect(&mut self, s: SessionId) {
+        self.close(s);
+    }
+
+    /// Records an object; the caller has checked the number and parent.
+    fn place(&mut self, ono: u32, role: &str, parent: Option<u32>, object: Box<dyn Object>) {
+        self.tree
+            .insert(ono, object.class(), role.to_string(), parent);
+        self.objects.insert(ono, object);
+    }
+
+    fn check_parent(&self, parent: Handle<Block>) -> Result<(), AddError> {
+        let class = self.tree.class(parent.ono).ok_or(AddError::UnknownParent)?;
+        if !class.is_a(&aes70_model::OCA_BLOCK) {
+            return Err(AddError::NotABlock);
+        }
+        Ok(())
+    }
+
+    /// Ends session `s` and frees what it held.
+    fn close(&mut self, s: SessionId) {
+        self.sessions.remove(&s);
+    }
+
+    fn count_dropped(&mut self, dropped: u32) {
+        self.dropped_events = self.dropped_events.saturating_add(u64::from(dropped));
+    }
+
+    /// Sends raised events to their subscribers. Subscriptions do not exist
+    /// yet, so the events are dropped.
+    fn deliver(&mut self, events: Vec<RaisedEvent>) {
+        drop(events);
+    }
+
+    /// Handles one whole PDU from session `s`; `Err` when it does not decode.
+    fn handle_pdu(&mut self, s: SessionId, bytes: &[u8]) -> Result<(), ()> {
+        // A type the protocol does not define is ignored (Provisional).
+        if bytes.get(7).is_some_and(|&kind| kind > 5) {
+            return Ok(());
+        }
+        let decoded = decode_pdu(bytes).map_err(|_| ())?;
+        match decoded.pdu {
+            Pdu::Commands {
+                response_required,
+                messages,
+            } => self.run_commands(s, response_required, &messages),
+            // Responses and notifications from a controller are ignored
+            // (Provisional); keep-alive is not handled yet.
+            Pdu::Responses(_)
+            | Pdu::Notifications1(_)
+            | Pdu::Notifications2(_)
+            | Pdu::KeepAlive(_) => {}
+        }
+        Ok(())
+    }
+
+    /// Executes `commands` in order; when a response is required, queues one
+    /// response PDU answering all of them. Events raised are delivered after
+    /// the responses are queued.
+    fn run_commands(&mut self, s: SessionId, response_required: bool, commands: &[Command<'_>]) {
+        let mut events = Vec::new();
+        let mut answers = Vec::with_capacity(commands.len());
+        for c in commands {
+            let mut out = Vec::new();
+            let answer = match self.execute(s, c, &mut events, &mut out) {
+                Ok(count) => (c.handle, OcaStatus::OK, count, out),
+                Err(status) => (c.handle, status, 0, Vec::new()),
+            };
+            answers.push(answer);
+        }
+        if response_required {
+            self.queue_responses(s, &answers);
+        }
+        self.deliver(events);
+    }
+
+    /// Queues one response PDU for session `s`. Should it not encode, every
+    /// command is answered `DeviceError` instead.
+    fn queue_responses(&mut self, s: SessionId, answers: &[(u32, OcaStatus, u8, Vec<u8>)]) {
+        let Some(session) = self.sessions.get_mut(&s) else {
+            return;
+        };
+        let responses = answers
+            .iter()
+            .map(|(handle, status, count, params)| Response {
+                handle: *handle,
+                status: *status as u8,
+                param_count: *count,
+                params,
+            })
+            .collect();
+        if encode_pdu(&Pdu::Responses(responses), &mut session.out).is_ok() {
+            return;
+        }
+        let failed = answers
+            .iter()
+            .map(|(handle, ..)| Response {
+                handle: *handle,
+                status: OcaStatus::DeviceError as u8,
+                param_count: 0,
+                params: &[],
+            })
+            .collect();
+        if encode_pdu(&Pdu::Responses(failed), &mut session.out).is_err() {
+            self.close(s);
+        }
+    }
+
+    /// Executes one command from session `s`: `Ok(n)` with `n` output
+    /// parameters written to `out`, or the failure status.
+    fn execute(
+        &mut self,
+        s: SessionId,
+        c: &Command<'_>,
+        events: &mut Vec<RaisedEvent>,
+        out: &mut Vec<u8>,
+    ) -> Result<u8, OcaStatus> {
+        if !self.tree.contains(c.target) {
+            return Err(OcaStatus::BadONo);
+        }
+        if c.method.level == 1 {
+            return self.root_method(c, out);
+        }
+        let object = self.objects.get_mut(&c.target).ok_or(OcaStatus::BadONo)?;
+        let mut cx = Context::new(c.target, Some(s), &self.tree, events);
+        let result = object.dispatch(&mut cx, c.method, c.param_count, c.params, out);
+        let dropped = cx.dropped_events();
+        self.count_dropped(dropped);
+        result
+    }
+
+    /// Answers an `OcaRoot` (level 1) method from the tree. None of them
+    /// takes inputs; the parameter rules are those of the generated dispatch.
+    fn root_method(&self, c: &Command<'_>, out: &mut Vec<u8>) -> Result<u8, OcaStatus> {
+        const KNOWN: [MethodId; 7] = [
+            oca_root::GET_CLASS_IDENTIFICATION,
+            oca_root::GET_LOCKABLE,
+            oca_root::SET_LOCK_NO_READ_WRITE,
+            oca_root::UNLOCK,
+            oca_root::GET_ROLE,
+            oca_root::SET_LOCK_NO_WRITE,
+            oca_root::GET_LOCK_STATE,
+        ];
+        if !KNOWN.contains(&c.method) {
+            return Err(OcaStatus::BadMethod);
+        }
+        let r = inputs(c.param_count, c.params, 0)?;
+        inputs_end(&r, c.param_count, 0)?;
+        let ono = c.target;
+        let class = self.tree.class(ono).ok_or(OcaStatus::BadONo)?;
+        match c.method {
+            oca_root::GET_CLASS_IDENTIFICATION => outputs(out, 1, |o| {
+                OcaClassIdentification {
+                    class_id: OcaClassID::from(class.class_id),
+                    class_version: class.version,
+                }
+                .encode(o)
+            }),
+            oca_root::GET_LOCKABLE => {
+                let lockable = self.tree.lockable(ono).unwrap_or(false);
+                outputs(out, 1, |o| lockable.encode(o))
+            }
+            oca_root::GET_ROLE => {
+                let role = String::from(self.tree.role(ono).unwrap_or_default());
+                outputs(out, 1, |o| role.encode(o))
+            }
+            // Locks arrive later.
+            _ => Err(OcaStatus::NotImplemented),
+        }
+    }
+}

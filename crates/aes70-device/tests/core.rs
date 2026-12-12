@@ -1,0 +1,402 @@
+//! The device core: tree, sessions, command handling, root block and
+//! device manager, driven through `testing::Peer` and raw bytes.
+
+use aes70_device::generated::*;
+use aes70_device::testing::Peer;
+use aes70_device::{impl_object, AddError, Block, Context, Device, DeviceInfo, Limits};
+use aes70_model::{
+    EventId, MethodId, OcaBlockMember, OcaClassID, OcaClassIdentification, OcaDB,
+    OcaManagerDescriptor, OcaObjectIdentification, OcaStatus, OCA_BLOCK,
+};
+use aes70_ocp1::{decode_pdu, encode_pdu, Command, Pdu};
+
+fn m(level: u16, index: u16) -> MethodId {
+    MethodId { level, index }
+}
+
+fn info() -> DeviceInfo {
+    DeviceInfo {
+        model: "Virtual Amp".into(),
+        manufacturer: "Primo Mobile".into(),
+        serial: "0001".into(),
+        name: "Amp 1".into(),
+        version: "0.1".into(),
+    }
+}
+
+fn device() -> Device {
+    Device::new(info(), Limits::default())
+}
+
+/// A gain: a non-block object for the tests.
+struct G(f32);
+impl OcaRoot for G {}
+impl OcaWorker for G {}
+impl OcaActuator for G {}
+impl OcaGain for G {
+    fn get_gain(&mut self, _cx: &mut Context<'_>) -> Result<(OcaDB, OcaDB, OcaDB), OcaStatus> {
+        Ok((self.0, -80.0, 12.0))
+    }
+}
+impl_object!(G, OcaGain, aes70_model::OCA_GAIN);
+
+/// The bytes of one command PDU holding `commands` as (handle, target, method).
+fn command_pdu(response_required: bool, commands: &[(u32, u32, MethodId)]) -> Vec<u8> {
+    let messages = commands
+        .iter()
+        .map(|&(handle, target, method)| Command {
+            handle,
+            target,
+            method,
+            param_count: 0,
+            params: &[],
+        })
+        .collect();
+    let mut out = Vec::new();
+    encode_pdu(
+        &Pdu::Commands {
+            response_required,
+            messages,
+        },
+        &mut out,
+    )
+    .unwrap();
+    out
+}
+
+#[test]
+fn class_identification_of_root_block() {
+    let mut dev = device();
+    let mut p = Peer::connect(&mut dev);
+    let (id,): (OcaClassIdentification,) = p.call(&mut dev, 100, m(1, 1), &()).unwrap();
+    assert_eq!(id.class_id, OcaClassID(vec![1, 1, 3]));
+    assert_eq!(id.class_version, OCA_BLOCK.version);
+}
+
+#[test]
+fn unknown_object_is_bad_ono() {
+    let mut dev = device();
+    let mut p = Peer::connect(&mut dev);
+    let r: Result<(OcaClassIdentification,), _> = p.call(&mut dev, 9999, m(1, 1), &());
+    assert_eq!(r, Err(OcaStatus::BadONo));
+}
+
+#[test]
+fn root_level_role_lockable_and_unknown_method() {
+    let mut dev = device();
+    let ch1 = dev.add(dev.root(), "Ch 1", Block::new()).unwrap();
+    let mut p = Peer::connect(&mut dev);
+    let (role,): (String,) = p.call(&mut dev, ch1.ono(), m(1, 5), &()).unwrap();
+    assert_eq!(role, "Ch 1");
+    let (lockable,): (bool,) = p.call(&mut dev, ch1.ono(), m(1, 2), &()).unwrap();
+    assert!(!lockable);
+    let r: Result<(), _> = p.call(&mut dev, ch1.ono(), m(1, 99), &());
+    assert_eq!(r, Err(OcaStatus::BadMethod));
+    // Locks arrive later.
+    let r: Result<(), _> = p.call(&mut dev, ch1.ono(), m(1, 3), &());
+    assert_eq!(r, Err(OcaStatus::NotImplemented));
+    // A parameter claimed with no bytes behind it.
+    let mut pdu = Vec::new();
+    encode_pdu(
+        &Pdu::Commands {
+            response_required: true,
+            messages: vec![Command {
+                handle: 9,
+                target: 100,
+                method: m(1, 1),
+                param_count: 1,
+                params: &[],
+            }],
+        },
+        &mut pdu,
+    )
+    .unwrap();
+    let back = p.send_raw(&mut dev, &pdu);
+    let Pdu::Responses(rs) = decode_pdu(&back[0]).unwrap().pdu else {
+        panic!("not a response PDU")
+    };
+    assert_eq!(rs[0].status, OcaStatus::ParameterError as u8);
+}
+
+#[test]
+fn members_listed_in_order() {
+    let mut dev = device();
+    let ch1 = dev.add(dev.root(), "Ch 1", Block::new()).unwrap();
+    let ch2 = dev.add(dev.root(), "Ch 2", Block::new()).unwrap();
+    let inner = dev.add(ch1, "Inner", Block::new()).unwrap();
+    assert_eq!((ch1.ono(), ch2.ono(), inner.ono()), (4096, 4097, 4098));
+
+    let mut p = Peer::connect(&mut dev);
+    let (flat,): (Vec<OcaObjectIdentification>,) = p.call(&mut dev, 100, m(3, 5), &()).unwrap();
+    let onos: Vec<u32> = flat.iter().map(|o| o.o_no).collect();
+    assert_eq!(onos, [4096, 4097]);
+    assert_eq!(
+        flat[0].class_identification.class_id,
+        OcaClassID(vec![1, 1, 3])
+    );
+
+    let (deep,): (Vec<OcaBlockMember>,) = p.call(&mut dev, 100, m(3, 6), &()).unwrap();
+    let got: Vec<(u32, u32)> = deep
+        .iter()
+        .map(|b| {
+            (
+                b.member_object_identification.o_no,
+                b.container_object_number,
+            )
+        })
+        .collect();
+    assert_eq!(got, [(4096, 100), (4098, 4096), (4097, 100)]);
+
+    // The tree as local code sees it.
+    let tree = dev.tree();
+    assert_eq!(tree.children(100), [4096, 4097]);
+    assert_eq!(tree.parent(4098), Some(4096));
+    assert_eq!(tree.role(4097), Some("Ch 2"));
+    assert_eq!(tree.class(4098).map(|c| c.name), Some("OcaBlock"));
+    // Managers are not members of the root block.
+    assert_eq!(tree.parent(1), None);
+}
+
+/// Review Focus 4: 3.5 and 3.6 answer in their current forms (object
+/// identifications; block members), pinned byte for byte.
+#[test]
+fn alias_ids_answer_current_form() {
+    let mut dev = device();
+    dev.add(dev.root(), "Ch 1", Block::new()).unwrap();
+    let mut p = Peer::connect(&mut dev);
+
+    let back = p.send_raw(&mut dev, &command_pdu(true, &[(7, 100, m(3, 5))]));
+    #[rustfmt::skip]
+    let want_3_5: &[u8] = &[
+        0x3B, 0, 1, 0, 0, 0, 0x23, 3, 0, 1,     // header: size 35, responses, 1 message
+        0, 0, 0, 0x1A, 0, 0, 0, 7, 0, 1,        // size 26, handle 7, OK, 1 parameter
+        0, 1,                                   // one item
+        0, 0, 0x10, 0,                          // object 4096
+        0, 3, 0, 1, 0, 1, 0, 3,                 // class ID 1.1.3
+        0, 3,                                   // class version 3
+    ];
+    assert_eq!(back, [want_3_5.to_vec()]);
+
+    let back = p.send_raw(&mut dev, &command_pdu(true, &[(8, 100, m(3, 6))]));
+    #[rustfmt::skip]
+    let want_3_6: &[u8] = &[
+        0x3B, 0, 1, 0, 0, 0, 0x27, 3, 0, 1,     // header: size 39, responses, 1 message
+        0, 0, 0, 0x1E, 0, 0, 0, 8, 0, 1,        // size 30, handle 8, OK, 1 parameter
+        0, 1,                                   // one item
+        0, 0, 0x10, 0,                          // object 4096
+        0, 3, 0, 1, 0, 1, 0, 3,                 // class ID 1.1.3
+        0, 3,                                   // class version 3
+        0, 0, 0, 100,                           // container: the root block
+    ];
+    assert_eq!(back, [want_3_6.to_vec()]);
+}
+
+/// Review Focus 2.
+#[test]
+fn several_commands_one_pdu() {
+    let mut dev = device();
+    dev.add(dev.root(), "Ch 1", Block::new()).unwrap();
+    let mut p = Peer::connect(&mut dev);
+    let cmds = [(1, 100, m(1, 1)), (2, 9999, m(1, 1)), (3, 100, m(3, 5))];
+
+    let back = p.send_raw(&mut dev, &command_pdu(true, &cmds));
+    assert_eq!(back.len(), 1, "one response PDU");
+    let Pdu::Responses(rs) = decode_pdu(&back[0]).unwrap().pdu else {
+        panic!("not a response PDU")
+    };
+    let got: Vec<(u32, u8)> = rs.iter().map(|r| (r.handle, r.status)).collect();
+    assert_eq!(
+        got,
+        [
+            (1, OcaStatus::OK as u8),
+            (2, OcaStatus::BadONo as u8),
+            (3, OcaStatus::OK as u8)
+        ]
+    );
+
+    let back = p.send_raw(&mut dev, &command_pdu(false, &cmds));
+    assert!(back.is_empty());
+    let mut out = Vec::new();
+    dev.transmit(p.session(), &mut out);
+    assert!(out.is_empty());
+}
+
+#[test]
+fn garbage_closes_only_that_session() {
+    let mut dev = device();
+    let mut a = Peer::connect(&mut dev);
+    let mut b = Peer::connect(&mut dev);
+    dev.receive(a.session(), &[0x3B, 0, 1, 0xFF, 0xFF, 0xFF, 0xFF], 0);
+    let mut x: u32 = 0x1234_5678;
+    let noise: Vec<u8> = (0..32)
+        .map(|_| {
+            x = x.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (x >> 24) as u8
+        })
+        .collect();
+    dev.receive(a.session(), &noise, 0);
+    assert!(!dev.is_open(a.session()));
+    let mut out = Vec::new();
+    dev.transmit(a.session(), &mut out);
+    assert!(out.is_empty());
+
+    assert!(dev.is_open(b.session()));
+    let (id,): (OcaClassIdentification,) = b.call(&mut dev, 100, m(1, 1), &()).unwrap();
+    assert_eq!(id.class_id, OcaClassID(vec![1, 1, 3]));
+    let _ = &mut a;
+}
+
+#[test]
+fn undecodable_pdu_closes_the_session() {
+    let mut dev = device();
+    let p = Peer::connect(&mut dev);
+    // A well-framed command PDU whose one message claims a size of 3.
+    let pdu = [0x3B, 0, 1, 0, 0, 0, 13, 1, 0, 1, 0, 0, 0, 3];
+    dev.receive(p.session(), &pdu, 0);
+    assert!(!dev.is_open(p.session()));
+}
+
+#[test]
+fn max_sessions() {
+    let limits = Limits {
+        max_sessions: 2,
+        ..Limits::default()
+    };
+    let mut dev = Device::new(info(), limits);
+    let a = dev.connect(0).unwrap();
+    let _b = dev.connect(0).unwrap();
+    assert_eq!(dev.connect(0), None);
+    dev.disconnect(a);
+    assert!(!dev.is_open(a));
+    let c = dev.connect(0).unwrap();
+    assert_ne!(c, a);
+}
+
+#[test]
+fn device_manager_answers() {
+    let mut dev = device();
+    let mut p = Peer::connect(&mut dev);
+    let (name,): (String,) = p.call(&mut dev, 1, m(3, 4), &()).unwrap();
+    assert_eq!(name, "Amp 1");
+    let () = p
+        .call(&mut dev, 1, m(3, 5), &(String::from("Stage left"),))
+        .unwrap();
+    let (name,): (String,) = p.call(&mut dev, 1, m(3, 4), &()).unwrap();
+    assert_eq!(name, "Stage left");
+    let (serial,): (String,) = p.call(&mut dev, 1, m(3, 3), &()).unwrap();
+    assert_eq!(serial, "0001");
+
+    let (managers,): (Vec<OcaManagerDescriptor>,) = p.call(&mut dev, 1, m(3, 19), &()).unwrap();
+    assert_eq!(
+        managers,
+        [OcaManagerDescriptor {
+            object_number: 1,
+            name: "DeviceManager".into(),
+            class_id: OcaClassID(vec![1, 3, 1]),
+            class_version: aes70_model::OCA_DEVICE_MANAGER.version,
+        }]
+    );
+    let (manufacturer,): (aes70_model::OcaManufacturer,) =
+        p.call(&mut dev, 1, m(3, 21), &()).unwrap();
+    assert_eq!(manufacturer.name, "Primo Mobile");
+    let (product,): (aes70_model::OcaProduct,) = p.call(&mut dev, 1, m(3, 22), &()).unwrap();
+    assert_eq!(
+        (product.name.as_str(), product.revision_level.as_str()),
+        ("Virtual Amp", "0.1")
+    );
+    // Not provided: answers NotImplemented.
+    let r: Result<(), _> = p.call(&mut dev, 1, m(3, 16), &());
+    assert_eq!(r, Err(OcaStatus::NotImplemented));
+}
+
+#[test]
+fn local_rename_through_with() {
+    let mut dev = device();
+    let dm = dev.device_manager();
+    dev.with(dm, |d, cx| d.set_device_name(cx, "Renamed".into()))
+        .unwrap();
+    let mut p = Peer::connect(&mut dev);
+    let (name,): (String,) = p.call(&mut dev, 1, m(3, 4), &()).unwrap();
+    assert_eq!(name, "Renamed");
+}
+
+#[test]
+fn add_errors() {
+    let mut dev = device();
+    assert_eq!(
+        dev.add_at(dev.root(), 50, "x", Block::new()).err(),
+        Some(AddError::ReservedObjectNumber)
+    );
+    assert_eq!(
+        dev.add_at(dev.root(), 0, "x", Block::new()).err(),
+        Some(AddError::ReservedObjectNumber)
+    );
+    let h = dev.add_at(dev.root(), 5000, "x", Block::new()).unwrap();
+    assert_eq!(h.ono(), 5000);
+    assert_eq!(
+        dev.add_at(dev.root(), 5000, "y", Block::new()).err(),
+        Some(AddError::ObjectNumberInUse)
+    );
+    assert_eq!(
+        dev.add_at(dev.root(), 100, "y", Block::new()).err(),
+        Some(AddError::ObjectNumberInUse)
+    );
+
+    // Handles from another device: a parent that is not here, and one that
+    // is here but not a block.
+    let mut other = device();
+    let far = other
+        .add_at(other.root(), 6000, "far", Block::new())
+        .unwrap();
+    assert_eq!(
+        dev.add(far, "y", Block::new()).err(),
+        Some(AddError::UnknownParent)
+    );
+    let gain_parent = other.add_at(other.root(), 7000, "b", Block::new()).unwrap();
+    dev.add_at(dev.root(), 7000, "gain", G(0.0)).unwrap();
+    assert_eq!(
+        dev.add(gain_parent, "y", Block::new()).err(),
+        Some(AddError::NotABlock)
+    );
+}
+
+#[test]
+fn automatic_numbers_skip_used_ones() {
+    let mut dev = device();
+    dev.add_at(dev.root(), 4096, "a", Block::new()).unwrap();
+    let b = dev.add(dev.root(), "b", G(1.0)).unwrap();
+    assert_eq!(b.ono(), 4097);
+    let mut p = Peer::connect(&mut dev);
+    let (g, _, _): (f32, f32, f32) = p.call(&mut dev, 4097, m(4, 1), &()).unwrap();
+    assert_eq!(g, 1.0);
+}
+
+#[test]
+fn dropped_events_are_counted_device_wide() {
+    let mut dev = device();
+    let g = dev.add(dev.root(), "gain", G(0.0)).unwrap();
+    assert_eq!(dev.dropped_events(), 0);
+    // A string longer than 65535 bytes cannot be encoded.
+    dev.with(g, |_, cx| {
+        cx.event(EventId { level: 1, index: 1 }, &"x".repeat(70_000))
+    });
+    dev.with(g, |_, cx| {
+        cx.event(EventId { level: 1, index: 1 }, &"x".repeat(70_000))
+    });
+    assert_eq!(dev.dropped_events(), 2);
+}
+
+#[test]
+fn core_rules_are_provisional() {
+    let p = aes70_device::PROVISIONAL;
+    for needle in [
+        "above 5",
+        "\"Root\"",
+        "member of no block",
+        "GetOcaVersion",
+        "OcaProduct",
+        "GetResetCause",
+    ] {
+        assert!(p.iter().any(|r| r.contains(needle)), "{needle}: {p:#?}");
+    }
+}

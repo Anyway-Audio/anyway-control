@@ -488,7 +488,10 @@ fn class_lists(m: &Model, errors: &mut Vec<String>) -> TokenStream {
             continue;
         };
         let name = &c.name;
-        impls.push(quote! { impl #t for NothingImplemented {} });
+        impls.push(quote! {
+            #[cfg(feature = "test-support")]
+            impl #t for NothingImplemented {}
+        });
         arms.push(quote! { #name => #d(obj, cx, method, param_count, params, out), });
     }
     quote! {
@@ -499,12 +502,14 @@ fn class_lists(m: &Model, errors: &mut Vec<String>) -> TokenStream {
         }
 
         /// An object of every class that implements no trait function.
+        #[cfg(feature = "test-support")]
         #[doc(hidden)]
         pub struct NothingImplemented;
         #(#impls)*
 
         /// Dispatches to a [`NothingImplemented`] as an object of class
         /// `class`; `None` when the model has no such class. For tests.
+        #[cfg(feature = "test-support")]
         #[doc(hidden)]
         pub fn dispatch_default_by_class(
             class: &str,

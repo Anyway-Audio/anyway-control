@@ -1,3 +1,4 @@
+use crate::Tree;
 use aes70_model::{oca_root, EventId, OcaPropertyChangeType, PropertyId};
 use aes70_ocp1::{to_bytes, Encode, EncodeError};
 use alloc::vec::Vec;
@@ -16,13 +17,7 @@ pub struct RaisedEvent {
     pub data: Vec<u8>,
 }
 
-/// The device's object tree. For now an empty placeholder.
-#[derive(Debug)]
-pub struct Tree {
-    _private: (),
-}
-
-static EMPTY_TREE: Tree = Tree { _private: () };
+static EMPTY_TREE: Tree = Tree::new();
 
 /// What a method call can see and do beyond its own object: which object
 /// and session it serves, the rest of the tree, and raising events.
@@ -36,6 +31,23 @@ pub struct Context<'a> {
 }
 
 impl<'a> Context<'a> {
+    /// A context for a call on object `this` made by `session` (`None`:
+    /// the device's own code), raised events pushed onto `events`.
+    pub(crate) fn new(
+        this: u32,
+        session: Option<SessionId>,
+        tree: &'a Tree,
+        events: &'a mut Vec<RaisedEvent>,
+    ) -> Context<'a> {
+        Context {
+            this,
+            session,
+            tree,
+            events,
+            dropped: 0,
+        }
+    }
+
     /// The object number of the object being called.
     pub fn this(&self) -> u32 {
         self.this
@@ -75,13 +87,7 @@ impl<'a> Context<'a> {
     /// events pushed onto `events`.
     #[doc(hidden)]
     pub fn for_test(this: u32, events: &'a mut Vec<RaisedEvent>) -> Context<'a> {
-        Context {
-            this,
-            session: None,
-            tree: &EMPTY_TREE,
-            events,
-            dropped: 0,
-        }
+        Context::new(this, None, &EMPTY_TREE, events)
     }
 
     fn raise(&mut self, event: EventId, data: Result<Vec<u8>, EncodeError>) {
