@@ -50,6 +50,7 @@ assert_eq!(decode_pdu(&wire).unwrap().pdu, pdu);
 - A PDU with protocol version 1 or higher is accepted (real devices send others, for example 4); version 0 is an error. This crate sends version 1.
 - An opaque value with no bytes left is a decode error.
 - A counted collection of items that take zero bytes on the wire is rejected when the count is larger than the number of bytes remaining.
+- The exception to that rule is a 2-D value with zero columns: its rows take no bytes, so up to 65535 empty rows decode from four bytes.
 - A count larger than the bytes that follow is a decode error (`UnexpectedEnd`); no allocation is sized from a count read off the wire.
 - Extra parameters beyond those a method declares are ignored on decode; fewer is an error.
 - An enum value the 2024 model does not list is a decode error that names the type and value, except in the ranges the model marks as proprietary, which are accepted and encoded back unchanged.

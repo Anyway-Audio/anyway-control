@@ -12,7 +12,7 @@ if ! command -v cargo >/dev/null 2>&1 && [ -f "$HOME/.cargo/env" ]; then
 fi
 
 if [ ! -d reference/aes70py/src/aes70 ]; then
-    echo "SKIP: reference/aes70py absent"
+    echo "SKIP: reference/aes70py absent; nothing was checked"
     exit 0
 fi
 
