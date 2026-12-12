@@ -51,12 +51,12 @@ fn v2_response() {
     let d = decode_pdu(&bytes).unwrap();
     assert_eq!(d.pdu, pdu);
     let Pdu::Responses(r) = d.pdu else { panic!() };
-    assert_eq!(r[0].status(), Ok(OcaStatus::OK));
+    assert_eq!(r[0].oca_status(), Ok(OcaStatus::OK));
     let odd = Response {
         status: 200,
         ..r[0].clone()
     };
-    assert!(odd.status().is_err());
+    assert!(odd.oca_status().is_err());
 }
 
 #[test]
@@ -278,4 +278,114 @@ fn encode_failure_leaves_buffer_unchanged() {
         })
     );
     assert_eq!(out, vec![1, 2]);
+}
+
+#[test]
+fn zero_keep_alive_is_not_encoded() {
+    for keep in [KeepAlive::Seconds(0), KeepAlive::Millis(0)] {
+        let mut out = vec![7];
+        assert_eq!(
+            encode_pdu(&Pdu::KeepAlive(keep), &mut out),
+            Err(EncodeError::BadKeepAlive)
+        );
+        assert_eq!(out, [7]);
+    }
+}
+
+#[test]
+fn property_id_codec() {
+    let p = PropertyId { level: 4, index: 1 };
+    assert_eq!(to_bytes(&p).unwrap(), hex("0004 0001"));
+    assert_eq!(from_bytes::<PropertyId>(&hex("0004 0001")), Ok(p));
+    assert_eq!(
+        from_bytes::<PropertyId>(&hex("0004 00")),
+        Err(DecodeError::UnexpectedEnd)
+    );
+}
+
+#[test]
+fn errors_display_and_implement_error() {
+    fn first_pdu(bytes: &[u8]) -> Result<u16, Box<dyn std::error::Error + Send + Sync>> {
+        Ok(decode_pdu(bytes)?.version)
+    }
+    assert_eq!(
+        first_pdu(&[0x3c; 10]).unwrap_err().to_string(),
+        "bad sync byte 0x3c (expected 0x3b)"
+    );
+    fn encoded(pdu: &Pdu<'_>) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+        let mut out = Vec::new();
+        encode_pdu(pdu, &mut out)?;
+        Ok(out)
+    }
+    assert_eq!(
+        encoded(&Pdu::KeepAlive(KeepAlive::Seconds(0)))
+            .unwrap_err()
+            .to_string(),
+        "keep-alive interval of zero"
+    );
+    let decode = [
+        (DecodeError::UnexpectedEnd, "unexpected end of data"),
+        (
+            DecodeError::TrailingBytes,
+            "bytes left over after the value",
+        ),
+        (DecodeError::InvalidUtf8, "invalid UTF-8 in a string"),
+        (
+            DecodeError::UnknownEnumValue {
+                type_name: "OcaMuteState",
+                value: 9,
+            },
+            "9 is not a value of OcaMuteState",
+        ),
+        (
+            DecodeError::BadVariantIndex(2),
+            "variant index 2 is not 0 or 1",
+        ),
+        (
+            DecodeError::Untyped,
+            "the type is not described (OcaAnyValue)",
+        ),
+        (
+            DecodeError::BadSync(0x3c),
+            "bad sync byte 0x3c (expected 0x3b)",
+        ),
+        (DecodeError::BadVersion(0), "bad protocol version 0"),
+        (DecodeError::BadPduType(6), "unknown PDU type 6"),
+        (DecodeError::BadSize, "a size field does not match the data"),
+        (DecodeError::BadKeepAlive, "malformed keep-alive"),
+        (DecodeError::PduTooLarge(9), "PDU size 9 is over the limit"),
+        (
+            DecodeError::ParameterCount {
+                expected: 3,
+                found: 2,
+            },
+            "expected 3 parameters, found 2",
+        ),
+    ];
+    for (e, text) in decode {
+        assert_eq!(e.to_string(), text);
+        let _: &dyn core::error::Error = &e;
+    }
+    let encode = [
+        (
+            EncodeError::TooLong {
+                what: "list",
+                len: 65536,
+            },
+            "list too long to encode: 65536",
+        ),
+        (
+            EncodeError::RaggedRows,
+            "rows of a 2-D value differ in length",
+        ),
+        (
+            EncodeError::Untyped,
+            "the value does not match its type description",
+        ),
+        (EncodeError::BadKeepAlive, "keep-alive interval of zero"),
+    ];
+    for (e, text) in encode {
+        assert_eq!(e.to_string(), text);
+        let _: &dyn core::error::Error = &e;
+    }
 }

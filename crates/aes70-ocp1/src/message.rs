@@ -1,6 +1,6 @@
 use crate::basic::reserve;
 use crate::{Decode, DecodeError, Encode, EncodeError, Reader};
-use aes70_model::{EventId, MethodId, OcaStatus, UnknownValue};
+use aes70_model::{EventId, MethodId, OcaStatus, PropertyId, UnknownValue};
 use alloc::vec::Vec;
 
 /// First byte of every PDU.
@@ -25,6 +25,22 @@ impl Encode for MethodId {
 impl Decode for MethodId {
     fn decode(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
         Ok(MethodId {
+            level: u16::decode(r)?,
+            index: u16::decode(r)?,
+        })
+    }
+}
+
+impl Encode for PropertyId {
+    fn encode(&self, out: &mut Vec<u8>) -> Result<(), EncodeError> {
+        self.level.encode(out)?;
+        self.index.encode(out)
+    }
+}
+
+impl Decode for PropertyId {
+    fn decode(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        Ok(PropertyId {
             level: u16::decode(r)?,
             index: u16::decode(r)?,
         })
@@ -67,8 +83,9 @@ pub struct Response<'a> {
 }
 
 impl Response<'_> {
-    /// The status as a model value; `Err` carries a value the model does not list.
-    pub fn status(&self) -> Result<OcaStatus, UnknownValue> {
+    /// The `status` byte as a model value; `Err` carries a value the model
+    /// does not list.
+    pub fn oca_status(&self) -> Result<OcaStatus, UnknownValue> {
         OcaStatus::try_from(self.status)
     }
 }
@@ -368,6 +385,9 @@ fn write_pdu(pdu: &Pdu<'_>, out: &mut Vec<u8>) -> Result<(), EncodeError> {
                 })?;
             }
         }
+        Pdu::KeepAlive(KeepAlive::Seconds(0) | KeepAlive::Millis(0)) => {
+            return Err(EncodeError::BadKeepAlive)
+        }
         Pdu::KeepAlive(KeepAlive::Seconds(s)) => s.encode(out)?,
         Pdu::KeepAlive(KeepAlive::Millis(ms)) => ms.encode(out)?,
     }
@@ -377,6 +397,7 @@ fn write_pdu(pdu: &Pdu<'_>, out: &mut Vec<u8>) -> Result<(), EncodeError> {
 }
 
 /// Appends one PDU (protocol version 1) to `out`. On error `out` is left as it was.
+/// A keep-alive of zero is `EncodeError::BadKeepAlive`, as `decode_pdu` rejects it.
 pub fn encode_pdu(pdu: &Pdu<'_>, out: &mut Vec<u8>) -> Result<(), EncodeError> {
     let start = out.len();
     let result = write_pdu(pdu, out);

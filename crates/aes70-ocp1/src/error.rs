@@ -1,5 +1,8 @@
+use core::fmt;
+
 /// Why bytes could not be decoded.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum DecodeError {
     UnexpectedEnd,
     TrailingBytes,
@@ -16,10 +19,55 @@ pub enum DecodeError {
     ParameterCount { expected: u8, found: u8 },
 }
 
+impl fmt::Display for DecodeError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            DecodeError::UnexpectedEnd => f.write_str("unexpected end of data"),
+            DecodeError::TrailingBytes => f.write_str("bytes left over after the value"),
+            DecodeError::InvalidUtf8 => f.write_str("invalid UTF-8 in a string"),
+            DecodeError::UnknownEnumValue { type_name, value } => {
+                write!(f, "{value} is not a value of {type_name}")
+            }
+            DecodeError::BadVariantIndex(n) => write!(f, "variant index {n} is not 0 or 1"),
+            DecodeError::Untyped => f.write_str("the type is not described (OcaAnyValue)"),
+            DecodeError::BadSync(b) => write!(f, "bad sync byte {b:#04x} (expected 0x3b)"),
+            DecodeError::BadVersion(v) => write!(f, "bad protocol version {v}"),
+            DecodeError::BadPduType(t) => write!(f, "unknown PDU type {t}"),
+            DecodeError::BadSize => f.write_str("a size field does not match the data"),
+            DecodeError::BadKeepAlive => f.write_str("malformed keep-alive"),
+            DecodeError::PduTooLarge(n) => write!(f, "PDU size {n} is over the limit"),
+            DecodeError::ParameterCount { expected, found } => {
+                write!(f, "expected {expected} parameters, found {found}")
+            }
+        }
+    }
+}
+
+impl core::error::Error for DecodeError {}
+
 /// Why a value could not be encoded.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum EncodeError {
-    TooLong { what: &'static str, len: usize },
+    TooLong {
+        what: &'static str,
+        len: usize,
+    },
     RaggedRows,
     Untyped,
+    /// A keep-alive interval of zero, which the decoder rejects.
+    BadKeepAlive,
 }
+
+impl fmt::Display for EncodeError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            EncodeError::TooLong { what, len } => write!(f, "{what} too long to encode: {len}"),
+            EncodeError::RaggedRows => f.write_str("rows of a 2-D value differ in length"),
+            EncodeError::Untyped => f.write_str("the value does not match its type description"),
+            EncodeError::BadKeepAlive => f.write_str("keep-alive interval of zero"),
+        }
+    }
+}
+
+impl core::error::Error for EncodeError {}

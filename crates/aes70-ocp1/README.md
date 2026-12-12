@@ -54,6 +54,9 @@ assert_eq!(decode_pdu(&wire).unwrap().pdu, pdu);
 - Extra parameters beyond those a method declares are ignored on decode; fewer is an error.
 - An enum value the 2024 model does not list is a decode error that names the type and value, except in the ranges the model marks as proprietary, which are accepted and encoded back unchanged.
 - Duplicate keys in a map are all kept.
+- `encode_pdu` refuses a keep-alive of zero (`EncodeError::BadKeepAlive`), which `decode_pdu` would reject.
+- `DecodeError` and `EncodeError` implement `Display` and `core::error::Error`, and are `#[non_exhaustive]`: match them with a wildcard arm.
+- `Response::oca_status()` reads the `status` byte as an `OcaStatus`.
 
 ## Provisional encodings
 

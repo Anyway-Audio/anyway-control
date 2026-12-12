@@ -191,10 +191,9 @@ impl<'a> PropertyChangedRaw<'a> {
         }
         let (body, last) = data.split_at(data.len() - 1);
         let mut r = Reader::new(body);
-        let level = u16::decode(&mut r)?;
-        let index = u16::decode(&mut r)?;
+        let property = PropertyId::decode(&mut r)?;
         Ok(PropertyChangedRaw {
-            property: PropertyId { level, index },
+            property,
             value: r.rest(),
             change_type: last[0],
         })
