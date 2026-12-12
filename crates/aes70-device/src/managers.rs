@@ -1,9 +1,11 @@
-use crate::generated::{OcaDeviceManager, OcaManager, OcaRoot};
-use crate::{impl_object, Context, DeviceInfo};
+use crate::generated::{OcaDeviceManager, OcaManager, OcaRoot, OcaSubscriptionManager};
+use crate::subscriptions::{Style, Subscription, Subscriptions, MAX_CONTEXT_LEN};
+use crate::{impl_object, Context, DeviceInfo, SessionId};
 use aes70_model::{
-    oca_device_manager, OcaClassID, OcaDeviceGenericState, OcaDeviceOperationalState,
-    OcaManagerDescriptor, OcaManufacturer, OcaProduct, OcaResetCause, OcaStatus, OcaString,
-    OcaUint16, OCA_MANAGER,
+    oca_device_manager, oca_root, EventId, MethodId, OcaBlob, OcaClassID, OcaDeviceGenericState,
+    OcaDeviceOperationalState, OcaEvent, OcaManagerDescriptor, OcaManufacturer, OcaMethod,
+    OcaNetworkAddress, OcaNotificationDeliveryMode, OcaONo, OcaProduct, OcaPropertyID,
+    OcaResetCause, OcaStatus, OcaString, OcaUint16, PropertyId, OCA_MANAGER,
 };
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -118,4 +120,336 @@ impl_object!(
     DeviceManager,
     OcaDeviceManager,
     aes70_model::OCA_DEVICE_MANAGER
+);
+
+/// The ready-made `OcaSubscriptionManager`, always present at
+/// `object_numbers::SUBSCRIPTION_MANAGER`. The subscriptions themselves are
+/// the device's, per session; notifications go back over the subscribing
+/// session only.
+#[derive(Debug, Default)]
+pub struct SubscriptionManager {
+    _private: (),
+}
+
+impl SubscriptionManager {
+    pub(crate) fn new() -> SubscriptionManager {
+        SubscriptionManager::default()
+    }
+}
+
+/// The calling session and the subscription table; `InvalidRequest` for
+/// the device's own code, which has no session.
+fn table<'c>(cx: &'c mut Context<'_>) -> Result<(SessionId, &'c mut Subscriptions), OcaStatus> {
+    let session = cx.session().ok_or(OcaStatus::InvalidRequest)?;
+    let table = cx.subscriptions().ok_or(OcaStatus::InvalidRequest)?;
+    Ok((session, table))
+}
+
+/// Delivery over the calling session is all that is supported.
+fn same_session(
+    mode: OcaNotificationDeliveryMode,
+    destination: &OcaNetworkAddress,
+) -> Result<(), OcaStatus> {
+    if mode != OcaNotificationDeliveryMode::Normal || !destination.is_empty() {
+        return Err(OcaStatus::NotImplemented);
+    }
+    Ok(())
+}
+
+fn exists(cx: &Context<'_>, ono: OcaONo) -> Result<(), OcaStatus> {
+    if cx.tree().contains(ono) {
+        Ok(())
+    } else {
+        Err(OcaStatus::BadONo)
+    }
+}
+
+fn event_of(event: &OcaEvent) -> (u32, EventId) {
+    (
+        event.emitter_o_no,
+        EventId {
+            level: event.event_id.def_level,
+            index: event.event_id.event_index,
+        },
+    )
+}
+
+fn property_of(property: &OcaPropertyID) -> PropertyId {
+    PropertyId {
+        level: property.def_level,
+        index: property.property_index,
+    }
+}
+
+fn old_style(subscriber: &OcaMethod, context: OcaBlob) -> Style {
+    Style::Old {
+        target: subscriber.o_no,
+        method: MethodId {
+            level: subscriber.method_id.def_level,
+            index: subscriber.method_id.method_index,
+        },
+        context,
+    }
+}
+
+/// A subscription to event `event`.
+fn on_event(event: &OcaEvent, style: Style) -> Subscription {
+    let (emitter, event) = event_of(event);
+    Subscription {
+        emitter,
+        event,
+        property: None,
+        style,
+    }
+}
+
+/// A subscription to changes of `property` of `emitter`.
+fn on_property(emitter: OcaONo, property: &OcaPropertyID, style: Style) -> Subscription {
+    Subscription {
+        emitter,
+        event: oca_root::EVENT_PROPERTY_CHANGED,
+        property: Some(property_of(property)),
+        style,
+    }
+}
+
+/// Adds `sub` for the caller after checking that its emitter exists.
+fn add(cx: &mut Context<'_>, sub: Subscription) -> Result<(), OcaStatus> {
+    exists(cx, sub.emitter)?;
+    let (session, table) = table(cx)?;
+    table.add(session, sub).map(|_| ())
+}
+
+fn remove(cx: &mut Context<'_>, sub: &Subscription) -> Result<(), OcaStatus> {
+    let (session, table) = table(cx)?;
+    table.remove(session, sub);
+    Ok(())
+}
+
+fn check_context(context: &OcaBlob) -> Result<(), OcaStatus> {
+    if context.len() > usize::from(MAX_CONTEXT_LEN) {
+        return Err(OcaStatus::ParameterOutOfRange);
+    }
+    Ok(())
+}
+
+/// Emitters and properties paired by position; `ParameterError` when the
+/// lists differ in length.
+fn pairs<'p>(
+    emitters: &'p [OcaONo],
+    properties: &'p [OcaPropertyID],
+) -> Result<impl Iterator<Item = (OcaONo, &'p OcaPropertyID)>, OcaStatus> {
+    if emitters.len() != properties.len() {
+        return Err(OcaStatus::ParameterError);
+    }
+    Ok(emitters.iter().copied().zip(properties))
+}
+
+impl OcaRoot for SubscriptionManager {}
+impl OcaManager for SubscriptionManager {}
+
+#[allow(deprecated)]
+impl OcaSubscriptionManager for SubscriptionManager {
+    fn add_subscription(
+        &mut self,
+        cx: &mut Context<'_>,
+        event: OcaEvent,
+        subscriber: OcaMethod,
+        subscriber_context: OcaBlob,
+        notification_delivery_mode: OcaNotificationDeliveryMode,
+        destination_information: OcaNetworkAddress,
+    ) -> Result<(), OcaStatus> {
+        same_session(notification_delivery_mode, &destination_information)?;
+        check_context(&subscriber_context)?;
+        add(
+            cx,
+            on_event(&event, old_style(&subscriber, subscriber_context)),
+        )
+    }
+
+    fn remove_subscription(
+        &mut self,
+        cx: &mut Context<'_>,
+        event: OcaEvent,
+        subscriber: OcaMethod,
+    ) -> Result<(), OcaStatus> {
+        remove(
+            cx,
+            &on_event(&event, old_style(&subscriber, OcaBlob::new())),
+        )
+    }
+
+    fn disable_notifications(&mut self, cx: &mut Context<'_>) -> Result<(), OcaStatus> {
+        let (session, table) = table(cx)?;
+        table.set_enabled(session, false);
+        Ok(())
+    }
+
+    fn re_enable_notifications(&mut self, cx: &mut Context<'_>) -> Result<(), OcaStatus> {
+        let (session, table) = table(cx)?;
+        table.set_enabled(session, true);
+        Ok(())
+    }
+
+    fn add_property_change_subscription(
+        &mut self,
+        cx: &mut Context<'_>,
+        emitter: OcaONo,
+        property: OcaPropertyID,
+        subscriber: OcaMethod,
+        subscriber_context: OcaBlob,
+        notification_delivery_mode: OcaNotificationDeliveryMode,
+        destination_information: OcaNetworkAddress,
+    ) -> Result<(), OcaStatus> {
+        same_session(notification_delivery_mode, &destination_information)?;
+        check_context(&subscriber_context)?;
+        let style = old_style(&subscriber, subscriber_context);
+        add(cx, on_property(emitter, &property, style))
+    }
+
+    fn remove_property_change_subscription(
+        &mut self,
+        cx: &mut Context<'_>,
+        emitter: OcaONo,
+        property: OcaPropertyID,
+        subscriber: OcaMethod,
+    ) -> Result<(), OcaStatus> {
+        let style = old_style(&subscriber, OcaBlob::new());
+        remove(cx, &on_property(emitter, &property, style))
+    }
+
+    fn get_maximum_subscriber_context_length(
+        &mut self,
+        _cx: &mut Context<'_>,
+    ) -> Result<OcaUint16, OcaStatus> {
+        Ok(MAX_CONTEXT_LEN)
+    }
+
+    fn add_subscription2(
+        &mut self,
+        cx: &mut Context<'_>,
+        event: OcaEvent,
+        notification_delivery_mode: OcaNotificationDeliveryMode,
+        destination_information: OcaNetworkAddress,
+    ) -> Result<(), OcaStatus> {
+        same_session(notification_delivery_mode, &destination_information)?;
+        add(cx, on_event(&event, Style::New))
+    }
+
+    fn remove_subscription2(
+        &mut self,
+        cx: &mut Context<'_>,
+        event: OcaEvent,
+        _notification_delivery_mode: OcaNotificationDeliveryMode,
+        _destination_information: OcaNetworkAddress,
+    ) -> Result<(), OcaStatus> {
+        remove(cx, &on_event(&event, Style::New))
+    }
+
+    fn add_property_change_subscription2(
+        &mut self,
+        cx: &mut Context<'_>,
+        emitter: OcaONo,
+        property: OcaPropertyID,
+        notification_delivery_mode: OcaNotificationDeliveryMode,
+        destination_information: OcaNetworkAddress,
+    ) -> Result<(), OcaStatus> {
+        same_session(notification_delivery_mode, &destination_information)?;
+        add(cx, on_property(emitter, &property, Style::New))
+    }
+
+    fn remove_property_change_subscription2(
+        &mut self,
+        cx: &mut Context<'_>,
+        emitter: OcaONo,
+        property: OcaPropertyID,
+        _notification_delivery_mode: OcaNotificationDeliveryMode,
+        _destination_information: OcaNetworkAddress,
+    ) -> Result<(), OcaStatus> {
+        remove(cx, &on_property(emitter, &property, Style::New))
+    }
+
+    fn add_subscription2_list(
+        &mut self,
+        cx: &mut Context<'_>,
+        events: Vec<OcaEvent>,
+        notification_delivery_mode: OcaNotificationDeliveryMode,
+        destination_information: OcaNetworkAddress,
+    ) -> Result<Vec<OcaStatus>, OcaStatus> {
+        same_session(notification_delivery_mode, &destination_information)?;
+        Ok(events
+            .iter()
+            .map(|event| match add(cx, on_event(event, Style::New)) {
+                Ok(()) => OcaStatus::OK,
+                Err(status) => status,
+            })
+            .collect())
+    }
+
+    fn remove_subscription2_list(
+        &mut self,
+        cx: &mut Context<'_>,
+        events: Vec<OcaEvent>,
+        _notification_delivery_mode: OcaNotificationDeliveryMode,
+        _destination_information: OcaNetworkAddress,
+    ) -> Result<(), OcaStatus> {
+        for event in &events {
+            remove(cx, &on_event(event, Style::New))?;
+        }
+        Ok(())
+    }
+
+    /// Adds every pair or none. `result_statuses` is an input in the model
+    /// (an output in the 3.12 list form); it is ignored.
+    fn add_property_change_subscription2_list(
+        &mut self,
+        cx: &mut Context<'_>,
+        emitters: Vec<OcaONo>,
+        properties: Vec<OcaPropertyID>,
+        notification_delivery_mode: OcaNotificationDeliveryMode,
+        destination_information: OcaNetworkAddress,
+        _result_statuses: Vec<OcaStatus>,
+    ) -> Result<(), OcaStatus> {
+        same_session(notification_delivery_mode, &destination_information)?;
+        for (emitter, _) in pairs(&emitters, &properties)? {
+            exists(cx, emitter)?;
+        }
+        let (session, table) = table(cx)?;
+        let mut added = Vec::new();
+        for (emitter, property) in pairs(&emitters, &properties)? {
+            let sub = on_property(emitter, property, Style::New);
+            match table.add(session, sub.clone()) {
+                Ok(true) => added.push(sub),
+                Ok(false) => {}
+                Err(status) => {
+                    for sub in &added {
+                        table.remove(session, sub);
+                    }
+                    return Err(status);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn remove_property_change_subscription2_list(
+        &mut self,
+        cx: &mut Context<'_>,
+        emitters: Vec<OcaONo>,
+        properties: Vec<OcaPropertyID>,
+        _notification_delivery_mode: OcaNotificationDeliveryMode,
+        _destination_information: OcaNetworkAddress,
+    ) -> Result<(), OcaStatus> {
+        let (session, table) = table(cx)?;
+        for (emitter, property) in pairs(&emitters, &properties)? {
+            table.remove(session, &on_property(emitter, property, Style::New));
+        }
+        Ok(())
+    }
+}
+
+impl_object!(
+    SubscriptionManager,
+    OcaSubscriptionManager,
+    aes70_model::OCA_SUBSCRIPTION_MANAGER
 );

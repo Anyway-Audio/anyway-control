@@ -94,6 +94,17 @@ impl Peer {
     /// When the device's output does not frame.
     pub fn send_raw(&mut self, dev: &mut Device, bytes: &[u8]) -> Vec<Vec<u8>> {
         dev.receive(self.session, bytes, self.now);
+        self.poll(dev)
+    }
+
+    /// Takes what the device queued for this session without sending
+    /// anything: every whole PDU except notifications, which are kept for
+    /// [`Peer::take_notifications`].
+    ///
+    /// # Panics
+    ///
+    /// When the device's output does not frame.
+    pub fn poll(&mut self, dev: &mut Device) -> Vec<Vec<u8>> {
         let mut out = Vec::new();
         dev.transmit(self.session, &mut out);
         self.framer.push(&out);

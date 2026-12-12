@@ -1,0 +1,669 @@
+//! Subscriptions and notifications, both styles, driven through
+//! `testing::Peer` and raw bytes.
+
+#![allow(deprecated)]
+
+use aes70_device::generated::*;
+use aes70_device::testing::Peer;
+use aes70_device::{impl_object, Context, Device, DeviceInfo, Limits};
+use aes70_model::{
+    oca_gain, oca_subscription_manager as sm, EventId, MethodId, OcaDB, OcaEvent, OcaEventID,
+    OcaMethod, OcaMethodID, OcaNotificationDeliveryMode, OcaPropertyID, OcaStatus, PropertyId,
+    TypeDesc,
+};
+use aes70_ocp1::{decode_pdu, encode_pdu, Command, Framer, Pdu, PropertyChangedRaw, Value};
+
+const SUBSCRIPTION_MANAGER: u32 = aes70_model::object_numbers::SUBSCRIPTION_MANAGER;
+const NORMAL: OcaNotificationDeliveryMode = OcaNotificationDeliveryMode::Normal;
+const LIGHTWEIGHT: OcaNotificationDeliveryMode = OcaNotificationDeliveryMode::Lightweight;
+const LABEL: PropertyId = PropertyId { level: 2, index: 3 };
+
+/// A gain whose `set_gain` raises `PropertyChanged` for property 4.1.
+struct TestGain(f32);
+impl OcaRoot for TestGain {}
+impl OcaWorker for TestGain {}
+impl OcaActuator for TestGain {}
+impl OcaGain for TestGain {
+    fn get_gain(&mut self, _cx: &mut Context<'_>) -> Result<(OcaDB, OcaDB, OcaDB), OcaStatus> {
+        Ok((self.0, -80.0, 12.0))
+    }
+    fn set_gain(&mut self, cx: &mut Context<'_>, gain: OcaDB) -> Result<(), OcaStatus> {
+        self.0 = gain;
+        cx.property_changed(oca_gain::PROP_GAIN, &gain);
+        Ok(())
+    }
+}
+impl_object!(TestGain, OcaGain, aes70_model::OCA_GAIN);
+
+fn info() -> DeviceInfo {
+    DeviceInfo {
+        model: "Virtual Amp".into(),
+        name: "Amp 1".into(),
+        ..DeviceInfo::default()
+    }
+}
+
+/// A device holding one `TestGain` (object 4096).
+fn device_with(limits: Limits) -> (Device, u32) {
+    let mut dev = Device::new(info(), limits);
+    let g = dev.add(dev.root(), "gain", TestGain(0.0)).unwrap();
+    (dev, g.ono())
+}
+
+fn device() -> (Device, u32) {
+    device_with(Limits::default())
+}
+
+/// Event 1.1 (`PropertyChanged`) of object `ono`.
+fn changed(ono: u32) -> OcaEvent {
+    OcaEvent {
+        emitter_o_no: ono,
+        event_id: OcaEventID {
+            def_level: 1,
+            event_index: 1,
+        },
+    }
+}
+
+fn prop(id: PropertyId) -> OcaPropertyID {
+    OcaPropertyID {
+        def_level: id.level,
+        property_index: id.index,
+    }
+}
+
+fn subscriber() -> OcaMethod {
+    OcaMethod {
+        o_no: 55,
+        method_id: OcaMethodID {
+            def_level: 1,
+            method_index: 1,
+        },
+    }
+}
+
+/// 3.8 on event 1.1 of `ono`, delivery mode Normal, no destination.
+fn add2(p: &mut Peer, dev: &mut Device, ono: u32) -> Result<(), OcaStatus> {
+    p.call(
+        dev,
+        SUBSCRIPTION_MANAGER,
+        sm::ADD_SUBSCRIPTION2,
+        &(changed(ono), NORMAL, Vec::<u8>::new()),
+    )
+}
+
+/// 3.1 on event 1.1 of `ono` for subscriber 55 / 1.1 with `context`.
+fn add1(p: &mut Peer, dev: &mut Device, ono: u32, context: &[u8]) -> Result<(), OcaStatus> {
+    p.call(
+        dev,
+        SUBSCRIPTION_MANAGER,
+        sm::ADD_SUBSCRIPTION,
+        &(
+            changed(ono),
+            subscriber(),
+            context.to_vec(),
+            NORMAL,
+            Vec::<u8>::new(),
+        ),
+    )
+}
+
+fn set_gain(p: &mut Peer, dev: &mut Device, g: u32, value: f32) {
+    let () = p.call(dev, g, oca_gain::SET_GAIN, &(value,)).unwrap();
+}
+
+/// What session `p` has been sent since it last looked: its responses are
+/// discarded, its notifications returned.
+fn notifications(p: &mut Peer, dev: &mut Device) -> Vec<Vec<u8>> {
+    p.poll(dev);
+    p.take_notifications()
+}
+
+/// The (emitter, event, data) of every new-style notification in `pdus`.
+fn new_style(pdus: &[Vec<u8>]) -> Vec<(u32, EventId, Vec<u8>)> {
+    let mut all = Vec::new();
+    for pdu in pdus {
+        if let Pdu::Notifications2(ns) = decode_pdu(pdu).unwrap().pdu {
+            for n in ns {
+                assert!(!n.exception);
+                all.push((n.emitter, n.event, n.data.to_vec()));
+            }
+        }
+    }
+    all
+}
+
+/// How many old-style notification messages `pdus` hold.
+fn old_style_count(pdus: &[Vec<u8>]) -> usize {
+    pdus.iter()
+        .map(|pdu| match decode_pdu(pdu).unwrap().pdu {
+            Pdu::Notifications1(ns) => ns.len(),
+            _ => 0,
+        })
+        .sum()
+}
+
+const EVENT_1_1: EventId = EventId { level: 1, index: 1 };
+
+#[test]
+fn new_style_notification_bytes() {
+    let (mut dev, g) = device();
+    let mut p = Peer::connect(&mut dev);
+    add2(&mut p, &mut dev, g).unwrap();
+
+    // Set the gain by hand, to see the order of everything queued.
+    let mut buf = Vec::new();
+    let cmd = Command::with_params(77, g, oca_gain::SET_GAIN, &(3.0f32,), &mut buf).unwrap();
+    let mut pdu = Vec::new();
+    encode_pdu(
+        &Pdu::Commands {
+            response_required: true,
+            messages: vec![cmd],
+        },
+        &mut pdu,
+    )
+    .unwrap();
+    dev.receive(p.session(), &pdu, 0);
+    let mut out = Vec::new();
+    dev.transmit(p.session(), &mut out);
+    let mut framer = Framer::default();
+    framer.push(&out);
+    let mut pdus = Vec::new();
+    while let Some(pdu) = framer.next_pdu().unwrap() {
+        pdus.push(pdu);
+    }
+    assert_eq!(pdus.len(), 2, "a response, then a notification");
+    let Pdu::Responses(rs) = decode_pdu(&pdus[0]).unwrap().pdu else {
+        panic!("the response comes first")
+    };
+    assert_eq!((rs[0].handle, rs[0].status), (77, OcaStatus::OK as u8));
+
+    let Pdu::Notifications2(ns) = decode_pdu(&pdus[1]).unwrap().pdu else {
+        panic!("then a type-5 notification")
+    };
+    assert_eq!(ns.len(), 1);
+    assert_eq!((ns[0].emitter, ns[0].event), (g, EVENT_1_1));
+    assert!(!ns[0].exception);
+    let data = PropertyChangedRaw::parse(ns[0].data).unwrap();
+    assert_eq!(data.property, PropertyId { level: 4, index: 1 });
+    assert_eq!(data.value_with(&TypeDesc::F32).unwrap(), Value::F32(3.0));
+    assert_eq!(data.change_type, 1);
+
+    #[rustfmt::skip]
+    let want: &[u8] = &[
+        0x3B, 0, 1, 0, 0, 0, 0x1F, 5, 0, 1,     // header: size 31, notification (new), 1 message
+        0, 0, 0, 0x16,                          // size 22
+        0, 0, 0x10, 0, 0, 1, 0, 1,              // emitter 4096, event 1.1
+        0,                                      // an event, not an exception
+        0, 4, 0, 1, 0x40, 0x40, 0, 0, 1,        // property 4.1, 3.0, CurrentChanged
+    ];
+    assert_eq!(pdus[1], want);
+}
+
+#[test]
+fn old_style_notification_carries_context() {
+    let (mut dev, g) = device();
+    let mut p = Peer::connect(&mut dev);
+    add1(&mut p, &mut dev, g, &[1, 2, 3]).unwrap();
+    set_gain(&mut p, &mut dev, g, -6.0);
+    let got = p.take_notifications();
+    assert_eq!(got.len(), 1);
+    let Pdu::Notifications1(ns) = decode_pdu(&got[0]).unwrap().pdu else {
+        panic!("a type-2 notification")
+    };
+    assert_eq!(ns.len(), 1);
+    let n = &ns[0];
+    assert_eq!(n.target, 55);
+    assert_eq!(n.method, MethodId { level: 1, index: 1 });
+    assert_eq!(n.param_count, 2);
+    assert_eq!(n.context, [1, 2, 3]);
+    assert_eq!((n.emitter, n.event), (g, EVENT_1_1));
+    let data = PropertyChangedRaw::parse(n.data).unwrap();
+    assert_eq!(data.property, oca_gain::PROP_GAIN);
+    assert_eq!(data.value_as::<f32>().unwrap(), -6.0);
+}
+
+#[test]
+fn both_styles_both_delivered() {
+    let (mut dev, g) = device();
+    let mut p = Peer::connect(&mut dev);
+    add1(&mut p, &mut dev, g, &[]).unwrap();
+    add2(&mut p, &mut dev, g).unwrap();
+    set_gain(&mut p, &mut dev, g, 1.0);
+    let got = p.take_notifications();
+    assert_eq!(new_style(&got).len(), 1);
+    assert_eq!(old_style_count(&got), 1);
+}
+
+#[test]
+fn duplicate_subscription_delivers_once() {
+    let (mut dev, g) = device();
+    let mut p = Peer::connect(&mut dev);
+    add2(&mut p, &mut dev, g).unwrap();
+    add2(&mut p, &mut dev, g).unwrap();
+    add1(&mut p, &mut dev, g, &[9]).unwrap();
+    add1(&mut p, &mut dev, g, &[9]).unwrap();
+    set_gain(&mut p, &mut dev, g, 1.0);
+    let got = p.take_notifications();
+    assert_eq!(new_style(&got).len(), 1);
+    assert_eq!(old_style_count(&got), 1);
+}
+
+#[test]
+fn other_session_is_notified_and_unsubscribed_is_not() {
+    let (mut dev, g) = device();
+    let mut a = Peer::connect(&mut dev);
+    let mut b = Peer::connect(&mut dev);
+    let mut c = Peer::connect(&mut dev);
+    add2(&mut a, &mut dev, g).unwrap();
+    add2(&mut b, &mut dev, g).unwrap();
+    set_gain(&mut c, &mut dev, g, 2.0);
+    assert!(c.take_notifications().is_empty());
+    assert!(c.poll(&mut dev).is_empty(), "C got only its response");
+    for p in [&mut a, &mut b] {
+        let got = new_style(&notifications(p, &mut dev));
+        assert_eq!(got.len(), 1);
+        assert_eq!((got[0].0, got[0].1), (g, EVENT_1_1));
+    }
+}
+
+#[test]
+fn local_change_notifies() {
+    let (mut dev, g) = device();
+    let handle = dev.add(dev.root(), "second", TestGain(0.0)).unwrap();
+    // No sessions at all: nothing to do.
+    dev.with(handle, |t, cx| t.set_gain(cx, -20.0)).unwrap();
+
+    let mut p = Peer::connect(&mut dev);
+    add2(&mut p, &mut dev, handle.ono()).unwrap();
+    add2(&mut p, &mut dev, g).unwrap();
+    dev.with(handle, |t, cx| t.set_gain(cx, -20.0)).unwrap();
+    let got = new_style(&notifications(&mut p, &mut dev));
+    assert_eq!(got.len(), 1);
+    assert_eq!(got[0].0, handle.ono());
+    let data = PropertyChangedRaw::parse(&got[0].2).unwrap();
+    assert_eq!(data.value_as::<f32>().unwrap(), -20.0);
+}
+
+#[test]
+fn property_filter() {
+    let (mut dev, g) = device();
+    let mut on_gain = Peer::connect(&mut dev);
+    let mut on_label = Peer::connect(&mut dev);
+    let () = on_gain
+        .call(
+            &mut dev,
+            SUBSCRIPTION_MANAGER,
+            sm::ADD_PROPERTY_CHANGE_SUBSCRIPTION2,
+            &(g, prop(oca_gain::PROP_GAIN), NORMAL, Vec::<u8>::new()),
+        )
+        .unwrap();
+    let () = on_label
+        .call(
+            &mut dev,
+            SUBSCRIPTION_MANAGER,
+            sm::ADD_PROPERTY_CHANGE_SUBSCRIPTION2,
+            &(g, prop(LABEL), NORMAL, Vec::<u8>::new()),
+        )
+        .unwrap();
+    set_gain(&mut on_gain, &mut dev, g, 4.0);
+    assert_eq!(new_style(&on_gain.take_notifications()).len(), 1);
+    assert!(notifications(&mut on_label, &mut dev).is_empty());
+
+    // The old form (3.5) filters the same way and carries its context.
+    let () = on_label
+        .call(
+            &mut dev,
+            SUBSCRIPTION_MANAGER,
+            sm::ADD_PROPERTY_CHANGE_SUBSCRIPTION,
+            &(
+                g,
+                prop(oca_gain::PROP_GAIN),
+                subscriber(),
+                vec![7u8],
+                NORMAL,
+                Vec::<u8>::new(),
+            ),
+        )
+        .unwrap();
+    set_gain(&mut on_gain, &mut dev, g, 5.0);
+    assert_eq!(new_style(&on_gain.take_notifications()).len(), 1);
+    assert_eq!(old_style_count(&notifications(&mut on_label, &mut dev)), 1);
+
+    // Removing the property subscriptions stops them.
+    let () = on_gain
+        .call(
+            &mut dev,
+            SUBSCRIPTION_MANAGER,
+            sm::REMOVE_PROPERTY_CHANGE_SUBSCRIPTION2,
+            &(g, prop(oca_gain::PROP_GAIN), NORMAL, Vec::<u8>::new()),
+        )
+        .unwrap();
+    let () = on_label
+        .call(
+            &mut dev,
+            SUBSCRIPTION_MANAGER,
+            sm::REMOVE_PROPERTY_CHANGE_SUBSCRIPTION,
+            &(g, prop(oca_gain::PROP_GAIN), subscriber()),
+        )
+        .unwrap();
+    set_gain(&mut on_gain, &mut dev, g, 6.0);
+    assert!(on_gain.take_notifications().is_empty());
+    assert!(notifications(&mut on_label, &mut dev).is_empty());
+}
+
+#[test]
+fn disable_and_reenable() {
+    let (mut dev, g) = device();
+    let mut a = Peer::connect(&mut dev);
+    let mut b = Peer::connect(&mut dev);
+    add2(&mut a, &mut dev, g).unwrap();
+    add2(&mut b, &mut dev, g).unwrap();
+    let () = a
+        .call(
+            &mut dev,
+            SUBSCRIPTION_MANAGER,
+            sm::DISABLE_NOTIFICATIONS,
+            &(),
+        )
+        .unwrap();
+    set_gain(&mut a, &mut dev, g, 1.0);
+    assert!(a.take_notifications().is_empty(), "A disabled its own");
+    assert_eq!(new_style(&notifications(&mut b, &mut dev)).len(), 1);
+
+    let () = a
+        .call(
+            &mut dev,
+            SUBSCRIPTION_MANAGER,
+            sm::RE_ENABLE_NOTIFICATIONS,
+            &(),
+        )
+        .unwrap();
+    set_gain(&mut a, &mut dev, g, 2.0);
+    let got = new_style(&a.take_notifications());
+    assert_eq!(got.len(), 1);
+    let data = PropertyChangedRaw::parse(&got[0].2).unwrap();
+    assert_eq!(data.value_as::<f32>().unwrap(), 2.0);
+}
+
+#[test]
+fn remove_subscription() {
+    let (mut dev, g) = device();
+    let mut p = Peer::connect(&mut dev);
+    add2(&mut p, &mut dev, g).unwrap();
+    add1(&mut p, &mut dev, g, &[1]).unwrap();
+    let () = p
+        .call(
+            &mut dev,
+            SUBSCRIPTION_MANAGER,
+            sm::REMOVE_SUBSCRIPTION2,
+            &(changed(g), NORMAL, Vec::<u8>::new()),
+        )
+        .unwrap();
+    let () = p
+        .call(
+            &mut dev,
+            SUBSCRIPTION_MANAGER,
+            sm::REMOVE_SUBSCRIPTION,
+            &(changed(g), subscriber()),
+        )
+        .unwrap();
+    set_gain(&mut p, &mut dev, g, 1.0);
+    assert!(p.take_notifications().is_empty());
+    // Removing what does not exist, even on an unknown object, is OK.
+    let () = p
+        .call(
+            &mut dev,
+            SUBSCRIPTION_MANAGER,
+            sm::REMOVE_SUBSCRIPTION2,
+            &(changed(9999), NORMAL, Vec::<u8>::new()),
+        )
+        .unwrap();
+    let () = p
+        .call(
+            &mut dev,
+            SUBSCRIPTION_MANAGER,
+            sm::REMOVE_SUBSCRIPTION2,
+            &(changed(g), NORMAL, Vec::<u8>::new()),
+        )
+        .unwrap();
+}
+
+#[test]
+fn list_forms() {
+    let (mut dev, g) = device();
+    let mut p = Peer::connect(&mut dev);
+    let (statuses,): (Vec<OcaStatus>,) = p
+        .call(
+            &mut dev,
+            SUBSCRIPTION_MANAGER,
+            sm::ADD_SUBSCRIPTION2_LIST,
+            &(vec![changed(g), changed(9999)], NORMAL, Vec::<u8>::new()),
+        )
+        .unwrap();
+    assert_eq!(statuses, [OcaStatus::OK, OcaStatus::BadONo]);
+    set_gain(&mut p, &mut dev, g, 1.0);
+    assert_eq!(new_style(&p.take_notifications()).len(), 1);
+    let () = p
+        .call(
+            &mut dev,
+            SUBSCRIPTION_MANAGER,
+            sm::REMOVE_SUBSCRIPTION2_LIST,
+            &(vec![changed(g), changed(9999)], NORMAL, Vec::<u8>::new()),
+        )
+        .unwrap();
+    set_gain(&mut p, &mut dev, g, 2.0);
+    assert!(p.take_notifications().is_empty());
+
+    // Property lists pair emitters and properties by position; the model
+    // gives 3.14 its result statuses as an input, which is ignored.
+    let () = p
+        .call(
+            &mut dev,
+            SUBSCRIPTION_MANAGER,
+            sm::ADD_PROPERTY_CHANGE_SUBSCRIPTION2_LIST,
+            &(
+                vec![g, g],
+                vec![prop(oca_gain::PROP_GAIN), prop(LABEL)],
+                NORMAL,
+                Vec::<u8>::new(),
+                Vec::<OcaStatus>::new(),
+            ),
+        )
+        .unwrap();
+    set_gain(&mut p, &mut dev, g, 3.0);
+    assert_eq!(new_style(&p.take_notifications()).len(), 1);
+    // Lists of different lengths, or an unknown object: nothing is added.
+    let r: Result<(), _> = p.call(
+        &mut dev,
+        SUBSCRIPTION_MANAGER,
+        sm::ADD_PROPERTY_CHANGE_SUBSCRIPTION2_LIST,
+        &(
+            vec![g],
+            Vec::<OcaPropertyID>::new(),
+            NORMAL,
+            Vec::<u8>::new(),
+            Vec::<OcaStatus>::new(),
+        ),
+    );
+    assert_eq!(r, Err(OcaStatus::ParameterError));
+    let r: Result<(), _> = p.call(
+        &mut dev,
+        SUBSCRIPTION_MANAGER,
+        sm::ADD_PROPERTY_CHANGE_SUBSCRIPTION2_LIST,
+        &(
+            vec![100, 9999],
+            vec![prop(LABEL), prop(LABEL)],
+            NORMAL,
+            Vec::<u8>::new(),
+            Vec::<OcaStatus>::new(),
+        ),
+    );
+    assert_eq!(r, Err(OcaStatus::BadONo));
+    let () = p
+        .call(
+            &mut dev,
+            SUBSCRIPTION_MANAGER,
+            sm::REMOVE_PROPERTY_CHANGE_SUBSCRIPTION2_LIST,
+            &(
+                vec![g, g],
+                vec![prop(oca_gain::PROP_GAIN), prop(LABEL)],
+                NORMAL,
+                Vec::<u8>::new(),
+            ),
+        )
+        .unwrap();
+    set_gain(&mut p, &mut dev, g, 4.0);
+    assert!(p.take_notifications().is_empty());
+}
+
+#[test]
+fn subscribe_unknown_object_is_bad_ono() {
+    let (mut dev, _) = device();
+    let mut p = Peer::connect(&mut dev);
+    assert_eq!(add2(&mut p, &mut dev, 9999), Err(OcaStatus::BadONo));
+    assert_eq!(add1(&mut p, &mut dev, 9999, &[]), Err(OcaStatus::BadONo));
+    let r: Result<(), _> = p.call(
+        &mut dev,
+        SUBSCRIPTION_MANAGER,
+        sm::ADD_PROPERTY_CHANGE_SUBSCRIPTION2,
+        &(9999u32, prop(LABEL), NORMAL, Vec::<u8>::new()),
+    );
+    assert_eq!(r, Err(OcaStatus::BadONo));
+}
+
+#[test]
+fn lightweight_is_not_implemented() {
+    let (mut dev, g) = device();
+    let mut p = Peer::connect(&mut dev);
+    let r: Result<(), _> = p.call(
+        &mut dev,
+        SUBSCRIPTION_MANAGER,
+        sm::ADD_SUBSCRIPTION2,
+        &(changed(g), LIGHTWEIGHT, Vec::<u8>::new()),
+    );
+    assert_eq!(r, Err(OcaStatus::NotImplemented));
+    // Delivery elsewhere than this session.
+    let r: Result<(), _> = p.call(
+        &mut dev,
+        SUBSCRIPTION_MANAGER,
+        sm::ADD_SUBSCRIPTION2,
+        &(changed(g), NORMAL, vec![10u8, 0, 0, 1]),
+    );
+    assert_eq!(r, Err(OcaStatus::NotImplemented));
+    let r: Result<(), _> = p.call(
+        &mut dev,
+        SUBSCRIPTION_MANAGER,
+        sm::ADD_SUBSCRIPTION,
+        &(
+            changed(g),
+            subscriber(),
+            Vec::<u8>::new(),
+            LIGHTWEIGHT,
+            Vec::<u8>::new(),
+        ),
+    );
+    assert_eq!(r, Err(OcaStatus::NotImplemented));
+    set_gain(&mut p, &mut dev, g, 1.0);
+    assert!(p.take_notifications().is_empty());
+}
+
+#[test]
+fn limit_is_buffer_overflow() {
+    let limits = Limits {
+        max_subscriptions_per_session: 2,
+        ..Limits::default()
+    };
+    let (mut dev, g) = device_with(limits);
+    let mut p = Peer::connect(&mut dev);
+    add2(&mut p, &mut dev, g).unwrap();
+    add1(&mut p, &mut dev, g, &[]).unwrap();
+    assert_eq!(add2(&mut p, &mut dev, 100), Err(OcaStatus::BufferOverflow));
+    // Adding one it already holds is still OK.
+    add2(&mut p, &mut dev, g).unwrap();
+    // The limit is per session.
+    let mut q = Peer::connect(&mut dev);
+    add2(&mut q, &mut dev, 100).unwrap();
+}
+
+#[test]
+fn subscriber_context_length() {
+    let (mut dev, g) = device();
+    let mut p = Peer::connect(&mut dev);
+    let (max,): (u16,) = p
+        .call(
+            &mut dev,
+            SUBSCRIPTION_MANAGER,
+            sm::GET_MAXIMUM_SUBSCRIBER_CONTEXT_LENGTH,
+            &(),
+        )
+        .unwrap();
+    assert_eq!(max, 255);
+    add1(&mut p, &mut dev, g, &[0; 255]).unwrap();
+    assert_eq!(
+        add1(&mut p, &mut dev, 100, &[0; 256]),
+        Err(OcaStatus::ParameterOutOfRange)
+    );
+}
+
+/// Review Focus 3.
+#[test]
+fn disconnect_removes_subscriptions() {
+    let mut dev = Device::new(info(), Limits::default());
+    let h = dev.add(dev.root(), "gain", TestGain(0.0)).unwrap();
+    let mut p = Peer::connect(&mut dev);
+    add2(&mut p, &mut dev, h.ono()).unwrap();
+    add1(&mut p, &mut dev, h.ono(), &[]).unwrap();
+    dev.disconnect(p.session());
+    dev.with(h, |t, cx| t.set_gain(cx, 1.0)).unwrap();
+    let mut q = Peer::connect(&mut dev);
+    dev.with(h, |t, cx| t.set_gain(cx, 2.0)).unwrap();
+    let mut out = Vec::new();
+    dev.transmit(p.session(), &mut out);
+    assert!(out.is_empty());
+    assert!(notifications(&mut q, &mut dev).is_empty());
+}
+
+/// Notifications count towards `max_queued_bytes` as responses do: a
+/// session not reading them is closed once they would pass it.
+#[test]
+fn notifications_count_towards_the_queue_limit() {
+    let limits = Limits {
+        max_queued_bytes: 200,
+        ..Limits::default()
+    };
+    let mut dev = Device::new(info(), limits);
+    let h = dev.add(dev.root(), "gain", TestGain(0.0)).unwrap();
+    let g = h.ono();
+    let mut slow = Peer::connect(&mut dev);
+    let mut reader = Peer::connect(&mut dev);
+    add2(&mut slow, &mut dev, g).unwrap();
+    add2(&mut reader, &mut dev, g).unwrap();
+    // Each notification PDU is 32 bytes: six fit in 200, the seventh does not.
+    for i in 0..6 {
+        dev.with(h, |t, cx| t.set_gain(cx, i as f32)).unwrap();
+        assert_eq!(new_style(&notifications(&mut reader, &mut dev)).len(), 1);
+    }
+    assert!(dev.is_open(slow.session()));
+    dev.with(h, |t, cx| t.set_gain(cx, 9.0)).unwrap();
+    assert!(!dev.is_open(slow.session()));
+    assert!(dev.is_open(reader.session()));
+    assert_eq!(new_style(&notifications(&mut reader, &mut dev)).len(), 1);
+}
+
+#[test]
+fn subscription_rules_are_provisional() {
+    let p = aes70_device::PROVISIONAL;
+    for needle in [
+        "same session",
+        "Lightweight",
+        "twice",
+        "DisableNotifications",
+        "255",
+        "parameter count 2",
+        "SubscriptionManager",
+        "ResultStatuses",
+    ] {
+        assert!(p.iter().any(|r| r.contains(needle)), "{needle}: {p:#?}");
+    }
+}

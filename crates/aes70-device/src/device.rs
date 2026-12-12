@@ -1,14 +1,15 @@
 use crate::object::{inputs, inputs_end, outputs};
-use crate::session::Session;
+use crate::session::{QueueError, Session};
+use crate::subscriptions::Subscriptions;
 use crate::{
     AddError, Block, Context, DeviceInfo, DeviceManager, Handle, Limits, Object, RaisedEvent,
-    SessionId, Tree,
+    SessionId, SubscriptionManager, Tree,
 };
 use aes70_model::{
     object_numbers, oca_root, MethodId, OcaClassID, OcaClassIdentification, OcaStatus,
     FIRST_FREE_ONO, ROOT_BLOCK_ONO,
 };
-use aes70_ocp1::{decode_pdu, encode_pdu, Command, Encode, Pdu, Response, MIN_PDU_LEN};
+use aes70_ocp1::{decode_pdu, Command, Encode, Pdu, Response, MIN_PDU_LEN};
 use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
 use alloc::string::{String, ToString};
@@ -41,6 +42,8 @@ const RESPONSE_FIXED: usize = 10;
 const ROOT_ROLE: &str = "Root";
 /// Role (and name in `GetManagers`) of the device manager. Provisional.
 const DEVICE_MANAGER_ROLE: &str = "DeviceManager";
+/// Role (and name in `GetManagers`) of the subscription manager. Provisional.
+const SUBSCRIPTION_MANAGER_ROLE: &str = "SubscriptionManager";
 
 /// An AES70 device: its objects, and the sessions of the controllers
 /// talking to it. Bytes and time go in, bytes come out; it does no
@@ -51,6 +54,7 @@ pub struct Device {
     tree: Tree,
     objects: BTreeMap<u32, Box<dyn Object>>,
     sessions: BTreeMap<SessionId, Session>,
+    subscriptions: Subscriptions,
     next_session: u32,
     next_ono: u32,
     dropped_events: u64,
@@ -67,10 +71,12 @@ impl fmt::Debug for Device {
 }
 
 impl Device {
-    /// A device holding the root block (object 100) and the device manager
-    /// (object 1), described by `info`.
+    /// A device holding the root block (object 100), the device manager
+    /// (object 1), described by `info`, and the subscription manager (object
+    /// 4).
     pub fn new(info: DeviceInfo, limits: Limits) -> Device {
         let mut device = Device {
+            subscriptions: Subscriptions::new(limits.max_subscriptions_per_session),
             limits,
             tree: Tree::new(),
             objects: BTreeMap::new(),
@@ -85,6 +91,12 @@ impl Device {
             DEVICE_MANAGER_ROLE,
             None,
             Box::new(DeviceManager::new(info)),
+        );
+        device.place(
+            object_numbers::SUBSCRIPTION_MANAGER,
+            SUBSCRIPTION_MANAGER_ROLE,
+            None,
+            Box::new(SubscriptionManager::new()),
         );
         device
     }
@@ -172,11 +184,17 @@ impl Device {
             .get_mut(&h.ono())
             .and_then(|o| (**o).as_any_mut().downcast_mut::<T>())
             .expect("the handle belongs to another device");
-        let mut cx = Context::new(h.ono(), None, &self.tree, &mut events);
+        let mut cx = Context::new(
+            h.ono(),
+            None,
+            &self.tree,
+            &mut events,
+            Some(&mut self.subscriptions),
+        );
         let result = f(object, &mut cx);
         let dropped = cx.dropped_events();
         self.count_dropped(dropped);
-        self.deliver(events);
+        self.deliver(&events);
         result
     }
 
@@ -236,7 +254,8 @@ impl Device {
         self.sessions.contains_key(&s)
     }
 
-    /// Ends session `s`, dropping what was queued for it.
+    /// Ends session `s`, dropping what was queued for it and its
+    /// subscriptions.
     pub fn disconnect(&mut self, s: SessionId) {
         self.close(s);
     }
@@ -259,19 +278,31 @@ impl Device {
         Ok(())
     }
 
-    /// Ends session `s` and frees what it held.
+    /// Ends session `s` and frees what it held: its queue and its
+    /// subscriptions.
     fn close(&mut self, s: SessionId) {
         self.sessions.remove(&s);
+        self.subscriptions.remove_session(s);
     }
 
     fn count_dropped(&mut self, dropped: u32) {
         self.dropped_events = self.dropped_events.saturating_add(u64::from(dropped));
     }
 
-    /// Sends raised events to their subscribers. Subscriptions do not exist
-    /// yet, so the events are dropped.
-    fn deliver(&mut self, events: Vec<RaisedEvent>) {
-        drop(events);
+    /// Queues notifications of raised events for their subscribers; a
+    /// session whose queue they would take past `Limits::max_queued_bytes`
+    /// is closed.
+    fn deliver(&mut self, events: &[RaisedEvent]) {
+        if events.is_empty() {
+            return;
+        }
+        let (full, dropped) =
+            self.subscriptions
+                .deliver(events, &mut self.sessions, self.limits.max_queued_bytes);
+        self.count_dropped(dropped);
+        for s in full {
+            self.close(s);
+        }
     }
 
     /// Handles one whole PDU from session `s`; `Err` when it does not decode.
@@ -304,9 +335,12 @@ impl Device {
     fn run_commands(&mut self, s: SessionId, response_required: bool, commands: &[Command<'_>]) {
         let mut events = Vec::new();
         let mut answers = Vec::new();
-        // The size the response PDU would have, plus what is queued.
-        let queued = self.sessions.get(&s).map_or(0, |session| session.out.len());
-        let mut total = queued.saturating_add(MIN_PDU_LEN);
+        // The size the response PDU would have, against the room left.
+        let room = self
+            .sessions
+            .get(&s)
+            .map_or(0, |session| session.room(self.limits.max_queued_bytes));
+        let mut total = MIN_PDU_LEN;
         let mut overflow = false;
         for c in commands {
             let mut out = Vec::new();
@@ -319,7 +353,7 @@ impl Device {
                 Err(status) => (c.handle, status, 0, Vec::new()),
             };
             total = total.saturating_add(RESPONSE_FIXED.saturating_add(answer.3.len()));
-            if total > self.limits.max_queued_bytes {
+            if total > room {
                 overflow = true;
                 break;
             }
@@ -331,12 +365,14 @@ impl Device {
         } else if response_required {
             self.queue_responses(s, &answers);
         }
-        self.deliver(events);
+        self.deliver(&events);
     }
 
     /// Queues one response PDU for session `s`. Should it not encode, every
-    /// command is answered `DeviceError` instead.
+    /// command is answered `DeviceError` instead; should that not encode or
+    /// fit either, the session is closed.
     fn queue_responses(&mut self, s: SessionId, answers: &[(u32, OcaStatus, u8, Vec<u8>)]) {
+        let limit = self.limits.max_queued_bytes;
         let Some(session) = self.sessions.get_mut(&s) else {
             return;
         };
@@ -349,19 +385,13 @@ impl Device {
                 params,
             })
             .collect();
-        if encode_pdu(&Pdu::Responses(responses), &mut session.out).is_ok() {
-            return;
-        }
-        let failed = answers
-            .iter()
-            .map(|(handle, ..)| Response {
-                handle: *handle,
-                status: OcaStatus::DeviceError as u8,
-                param_count: 0,
-                params: &[],
-            })
-            .collect();
-        if encode_pdu(&Pdu::Responses(failed), &mut session.out).is_err() {
+        let queued = match session.queue(&Pdu::Responses(responses), limit) {
+            Err(QueueError::Encode) => {
+                session.queue(&Pdu::Responses(failed_answers(answers)), limit)
+            }
+            other => other,
+        };
+        if queued.is_err() {
             self.close(s);
         }
     }
@@ -382,7 +412,13 @@ impl Device {
             return self.root_method(c, out);
         }
         let object = self.objects.get_mut(&c.target).ok_or(OcaStatus::BadONo)?;
-        let mut cx = Context::new(c.target, Some(s), &self.tree, events);
+        let mut cx = Context::new(
+            c.target,
+            Some(s),
+            &self.tree,
+            events,
+            Some(&mut self.subscriptions),
+        );
         let result = object.dispatch(&mut cx, c.method, c.param_count, c.params, out);
         let dropped = cx.dropped_events();
         self.count_dropped(dropped);
@@ -428,4 +464,17 @@ impl Device {
             _ => Err(OcaStatus::NotImplemented),
         }
     }
+}
+
+/// Every command of `answers` answered `DeviceError`, with no outputs.
+fn failed_answers(answers: &[(u32, OcaStatus, u8, Vec<u8>)]) -> Vec<Response<'static>> {
+    answers
+        .iter()
+        .map(|(handle, ..)| Response {
+            handle: *handle,
+            status: OcaStatus::DeviceError as u8,
+            param_count: 0,
+            params: &[],
+        })
+        .collect()
 }

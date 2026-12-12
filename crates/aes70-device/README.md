@@ -6,7 +6,7 @@ that controllers can call the device's objects. It is `no_std` (with
 `aes70-ocp1` (the wire protocol).
 
 Not yet published (`publish = false`) and not yet usable on a network:
-subscriptions, keep-alive, locks and the TCP adapter are still to come.
+keep-alive, locks and the TCP adapter are still to come.
 
 ## What it does
 
@@ -31,6 +31,11 @@ subscriptions, keep-alive, locks and the TCP adapter are still to come.
   `OcaRoot` methods of every object itself and holds the root block (100)
   and a `DeviceManager` (1) filled in from `DeviceInfo`. `Block` is a
   ready-made block that lists its members.
+- `SubscriptionManager` (4), always present: controllers subscribe to
+  events in the old style (PDU type 2, with subscriber method and context)
+  or the new style (PDU type 5), and the events objects raise are sent to
+  every matching subscription over its own session, after the responses of
+  the command that raised them.
 - `testing::Peer` (feature `test-support`): a scripted controller for tests.
 
 ## Example

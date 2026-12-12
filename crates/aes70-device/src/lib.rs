@@ -15,6 +15,7 @@ mod managers;
 mod object;
 mod session;
 mod setup;
+mod subscriptions;
 #[cfg(feature = "test-support")]
 pub mod testing;
 mod tree;
@@ -23,7 +24,7 @@ pub use block::Block;
 pub use context::{Context, RaisedEvent, SessionId};
 pub use device::Device;
 pub use handle::{AddError, Handle};
-pub use managers::DeviceManager;
+pub use managers::{DeviceManager, SubscriptionManager};
 pub use object::{ClassDispatch, Object};
 pub use setup::{DeviceInfo, Limits};
 pub use tree::Tree;
@@ -49,4 +50,23 @@ pub const PROVISIONAL: &[&str] = &[
     "GetOcaVersion answers 3: the model gives no number for its edition",
     "OcaManufacturer is the manufacturer's name; OcaProduct is the model as name and model ID, the version as revision level, the manufacturer as brand name; every other field is empty or zero",
     "GetDeviceRole and GetMessage answer an empty string, GetResetCause PowerOn, GetOperationalState NormalOperation with no details",
+    "the subscription manager is always present at object 4; its role, and its name in GetManagers, is \"SubscriptionManager\"",
+    "a subscription is (session, emitter, event, style): old style (AddSubscription, AddPropertyChangeSubscription) keeps the subscriber method and context and sends PDU type 2; new style (the 2 forms) sends PDU type 5; a property-change subscription is one on event 1.1 filtered to one property ID",
+    "an event is delivered to every matching subscription, including those of the session whose command raised it; a session subscribed in both styles gets both, and a plain and a property-change subscription matching one change each deliver",
+    "each notification is sent as a PDU of its own",
+    "an old-style notification (PDU type 2) has parameter count 2: the context and the event",
+    "notifications are delivered over the same session only: a non-empty destination address, or delivery mode Lightweight, is refused with NotImplemented",
+    "subscribing to an object that does not exist is BadONo",
+    "adding a subscription the session already holds (same event, property filter and style; for the old style the same subscriber method) twice is OK and delivers once; an old-style re-add takes the new context",
+    "removing a subscription that does not exist, or one on an object that does not exist, is OK; the delivery mode and destination given to a removal are ignored",
+    "DisableNotifications and ReEnableNotifications act on the calling session only; notifications raised meanwhile are dropped, not held for later",
+    "a subscription past max_subscriptions_per_session is BufferOverflow",
+    "GetMaximumSubscriberContextLength answers 255; a longer subscriber context is ParameterOutOfRange",
+    "the subscription manager's methods called by the device's own code (no session) are InvalidRequest",
+    "AddSubscription2List answers one status per event and the call OK; a refused delivery mode or destination refuses the whole call",
+    "the property-change list methods pair Emitters and Properties by position; lists of different lengths are ParameterError; AddPropertyChangeSubscription2List adds every pair or none",
+    "the model gives AddPropertyChangeSubscription2List (3.14) ResultStatuses as an input (in the 3.12 list form it is an output): it is read as the model says and ignored",
+    "a command PDU's responses are queued before the notifications its commands caused",
+    "notification PDUs count towards max_queued_bytes as responses do: a session whose queue would pass it is closed and its queue freed",
+    "closing a session, by disconnect or otherwise, removes its subscriptions",
 ];

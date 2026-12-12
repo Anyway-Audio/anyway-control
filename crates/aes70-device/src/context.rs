@@ -1,3 +1,4 @@
+use crate::subscriptions::Subscriptions;
 use crate::Tree;
 use aes70_model::{oca_root, EventId, OcaPropertyChangeType, PropertyId};
 use aes70_ocp1::{to_bytes, Encode, EncodeError};
@@ -27,23 +28,27 @@ pub struct Context<'a> {
     session: Option<SessionId>,
     tree: &'a Tree,
     events: &'a mut Vec<RaisedEvent>,
+    subscriptions: Option<&'a mut Subscriptions>,
     dropped: u32,
 }
 
 impl<'a> Context<'a> {
     /// A context for a call on object `this` made by `session` (`None`:
-    /// the device's own code), raised events pushed onto `events`.
+    /// the device's own code), raised events pushed onto `events`, the
+    /// device's subscription table at hand.
     pub(crate) fn new(
         this: u32,
         session: Option<SessionId>,
         tree: &'a Tree,
         events: &'a mut Vec<RaisedEvent>,
+        subscriptions: Option<&'a mut Subscriptions>,
     ) -> Context<'a> {
         Context {
             this,
             session,
             tree,
             events,
+            subscriptions,
             dropped: 0,
         }
     }
@@ -87,7 +92,12 @@ impl<'a> Context<'a> {
     /// events pushed onto `events`.
     #[doc(hidden)]
     pub fn for_test(this: u32, events: &'a mut Vec<RaisedEvent>) -> Context<'a> {
-        Context::new(this, None, &EMPTY_TREE, events)
+        Context::new(this, None, &EMPTY_TREE, events, None)
+    }
+
+    /// The device's subscription table; `None` in a test context.
+    pub(crate) fn subscriptions(&mut self) -> Option<&mut Subscriptions> {
+        self.subscriptions.as_deref_mut()
     }
 
     fn raise(&mut self, event: EventId, data: Result<Vec<u8>, EncodeError>) {

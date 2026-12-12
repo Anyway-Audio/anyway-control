@@ -443,12 +443,20 @@ fn device_manager_answers() {
     let (managers,): (Vec<OcaManagerDescriptor>,) = p.call(&mut dev, 1, m(3, 19), &()).unwrap();
     assert_eq!(
         managers,
-        [OcaManagerDescriptor {
-            object_number: 1,
-            name: "DeviceManager".into(),
-            class_id: OcaClassID(vec![1, 3, 1]),
-            class_version: aes70_model::OCA_DEVICE_MANAGER.version,
-        }]
+        [
+            OcaManagerDescriptor {
+                object_number: 1,
+                name: "DeviceManager".into(),
+                class_id: OcaClassID(vec![1, 3, 1]),
+                class_version: aes70_model::OCA_DEVICE_MANAGER.version,
+            },
+            OcaManagerDescriptor {
+                object_number: 4,
+                name: "SubscriptionManager".into(),
+                class_id: OcaClassID(vec![1, 3, 4]),
+                class_version: aes70_model::OCA_SUBSCRIPTION_MANAGER.version,
+            },
+        ]
     );
     let (manufacturer,): (aes70_model::OcaManufacturer,) =
         p.call(&mut dev, 1, m(3, 21), &()).unwrap();
