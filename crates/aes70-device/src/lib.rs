@@ -42,7 +42,7 @@ pub use tree::Tree;
 /// name; not part of the API.
 #[doc(hidden)]
 pub mod __private {
-    pub use crate::base::{owner, path, set_latency, set_property};
+    pub use crate::base::{owner, path, set_label, set_latency, set_property};
     pub use aes70_model::{oca_agent, oca_worker, ClassInfo, MethodId, OcaStatus};
     pub use alloc::string::String;
     pub use alloc::vec::Vec;
@@ -129,4 +129,5 @@ pub const PROVISIONAL: &[&str] = &[
     "a bit number at or beyond the number of bits (OcaBitstringActuator GetBit and SetBit, OcaBitstringSensor GetBit) is ParameterOutOfRange",
     "OcaBitstringSensor GetBit (an OcaUint8 in the model) answers 1 for a set bit and 0 for a clear one",
     "a ready-made control refuses a string, position name or bitstring longer than its u16 wire length with ParameterOutOfRange; its constructor truncates one",
+    "WorkerBase::new and AgentBase::new cut a label to its first 65535 characters; SetLabel refuses a label longer than 65535 characters with ParameterOutOfRange",
 ];

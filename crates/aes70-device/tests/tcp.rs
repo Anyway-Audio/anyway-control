@@ -176,21 +176,50 @@ async fn answers_closes_garbage_and_runs_local_code() {
 
 /// Time is driven by the server: a peer that sent a keep-alive and then
 /// says nothing gets the device's keep-alives, then is closed after three
-/// intervals.
-#[tokio::test(start_paused = true)]
-async fn silent_peer_after_keepalive_is_closed() {
+/// intervals. It runs in a runtime of its own with paused time, watched
+/// in real time: a timer regression that never closes the peer, or that
+/// keeps the server busy so that paused time never moves, fails the test
+/// after 60 s instead of hanging it.
+#[test]
+fn silent_peer_after_keepalive_is_closed() {
+    let (done, finished) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .start_paused(true)
+            .build()
+            .unwrap();
+        // Sends the outcome, a panic included, so the watcher sees it.
+        let outcome =
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| rt.block_on(silent_peer())));
+        let _ = done.send(outcome);
+    });
+    match finished.recv_timeout(Duration::from_secs(60)) {
+        Ok(Ok(())) => {}
+        Ok(Err(panic)) => std::panic::resume_unwind(panic),
+        Err(_) => panic!("the silent peer was not closed within 60 s of real time"),
+    }
+}
+
+async fn silent_peer() {
     let (addr, _handle) = start(Limits::default()).await;
     let mut c = Client::connect(addr).await;
     let started = Instant::now();
     c.send(&keep_alive(KeepAlive::Seconds(1))).await;
     let mut keep_alives = 0;
-    while let Some(pdu) = c.next_pdu().await {
-        assert_eq!(
-            decode_pdu(&pdu).unwrap().pdu,
-            Pdu::KeepAlive(KeepAlive::Seconds(1))
-        );
-        keep_alives += 1;
-    }
+    // A server that kept sending keep-alives and never closed would loop
+    // here for good: fail instead.
+    timeout(Duration::from_secs(10), async {
+        while let Some(pdu) = c.next_pdu().await {
+            assert_eq!(
+                decode_pdu(&pdu).unwrap().pdu,
+                Pdu::KeepAlive(KeepAlive::Seconds(1))
+            );
+            keep_alives += 1;
+        }
+    })
+    .await
+    .expect("the silent peer was not closed within 10 s");
     let waited = started.elapsed();
     assert!(keep_alives >= 2, "{keep_alives} keep-alives");
     assert!(

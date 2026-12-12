@@ -31,6 +31,11 @@ const READ_CHUNK: usize = 64 * 1024;
 /// Calls from [`DeviceHandle`]s waiting for the server.
 const JOB_QUEUE: usize = 16;
 
+/// How long the server stops accepting after an accept error that is
+/// neither about one incoming connection nor fatal to the listener (running
+/// out of file descriptors or memory, say).
+const ACCEPT_PAUSE: Duration = Duration::from_millis(100);
+
 type Job = Box<dyn FnOnce(&mut Device) + Send>;
 
 /// A device listening on a TCP port; [`Server::run`] serves it.
@@ -81,6 +86,10 @@ impl DeviceHandle {
     /// other work, and returns what it returns; `None` once the server has
     /// stopped. What `f` makes the device queue (notifications, say) is
     /// sent as any other output.
+    ///
+    /// It waits until [`Server::run`] is being polled: called before the
+    /// server runs (or from the task that is to run it, before it does), it
+    /// waits for good.
     pub async fn with<R: Send + 'static>(
         &self,
         f: impl FnOnce(&mut Device) -> R + Send + 'static,
@@ -161,6 +170,8 @@ impl Connection {
 enum Wake {
     Accepted(TcpStream),
     AcceptFailed(io::Error),
+    /// The pause after an accept error is over.
+    AcceptResumed,
     Job(Job),
     JobsEnded,
     Timeout,
@@ -169,19 +180,27 @@ enum Wake {
 }
 
 /// Every source that is ready, or `Pending` with a waker registered on
-/// each of them.
+/// each of them. While `accept_pause` is given, the listener is left alone
+/// and the pause is polled instead.
 fn poll_wakes(
     cx: &mut Context<'_>,
     listener: &TcpListener,
+    accept_pause: Option<Pin<&mut Sleep>>,
     jobs: Option<&mut mpsc::Receiver<Job>>,
     timer: Option<Pin<&mut Sleep>>,
     connections: &[Connection],
 ) -> Poll<Vec<Wake>> {
     let mut wakes = Vec::new();
-    match listener.poll_accept(cx) {
-        Poll::Ready(Ok((stream, _))) => wakes.push(Wake::Accepted(stream)),
-        Poll::Ready(Err(e)) => wakes.push(Wake::AcceptFailed(e)),
-        Poll::Pending => {}
+    if let Some(pause) = accept_pause {
+        if pause.poll(cx).is_ready() {
+            wakes.push(Wake::AcceptResumed);
+        }
+    } else {
+        match listener.poll_accept(cx) {
+            Poll::Ready(Ok((stream, _))) => wakes.push(Wake::Accepted(stream)),
+            Poll::Ready(Err(e)) => wakes.push(Wake::AcceptFailed(e)),
+            Poll::Pending => {}
+        }
     }
     if let Some(jobs) = jobs {
         match jobs.poll_recv(cx) {
@@ -216,16 +235,30 @@ fn millis_since(start: Instant) -> u64 {
     u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX)
 }
 
-/// An accept error that concerns one incoming connection only.
-fn is_per_connection(e: &io::Error) -> bool {
-    matches!(
-        e.kind(),
+/// What the server does after an accept error.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum AcceptError {
+    /// It concerns one incoming connection only: accept the next at once.
+    Skip,
+    /// The listener itself is unusable (it is not a listening socket, or
+    /// the system does not support accepting on it): `run` returns it.
+    Fatal,
+    /// Anything else, such as running out of file descriptors or memory:
+    /// stop accepting for [`ACCEPT_PAUSE`], serving the open connections
+    /// meanwhile, then try again.
+    Pause,
+}
+
+fn accept_error(e: &io::Error) -> AcceptError {
+    match e.kind() {
         io::ErrorKind::ConnectionAborted
-            | io::ErrorKind::ConnectionReset
-            | io::ErrorKind::ConnectionRefused
-            | io::ErrorKind::Interrupted
-            | io::ErrorKind::WouldBlock
-    )
+        | io::ErrorKind::ConnectionReset
+        | io::ErrorKind::ConnectionRefused
+        | io::ErrorKind::Interrupted
+        | io::ErrorKind::WouldBlock => AcceptError::Skip,
+        io::ErrorKind::InvalidInput | io::ErrorKind::Unsupported => AcceptError::Fatal,
+        _ => AcceptError::Pause,
+    }
 }
 
 impl Server {
@@ -235,8 +268,12 @@ impl Server {
         self.local_addr
     }
 
-    /// Serves the device until an accept error that is not about one
-    /// incoming connection (which is returned). Each connection gets a
+    /// Serves the device until the listener itself is unusable (an accept
+    /// error of kind `InvalidInput` or `Unsupported`, which is returned).
+    /// An accept error about one incoming connection (aborted, reset,
+    /// refused, interrupted) is skipped; any other (running out of file
+    /// descriptors or memory, say) stops accepting for 100 ms, the open
+    /// connections still served, and is not reported. Each connection gets a
     /// session (`TCP_NODELAY` on); a connection past
     /// `Limits::max_sessions` is closed at once. The socket is closed when
     /// the device closes the session, and the session when the peer closes
@@ -255,6 +292,8 @@ impl Server {
         let mut connections: Vec<Connection> = Vec::new();
         let mut buf = vec![0u8; READ_CHUNK];
         let mut timer = Box::pin(sleep_until(start));
+        let mut accept_pause = Box::pin(sleep_until(start));
+        let mut accept_paused = false;
         loop {
             for c in &mut connections {
                 c.flush(&mut device);
@@ -271,6 +310,7 @@ impl Server {
                 poll_wakes(
                     cx,
                     &listener,
+                    accept_paused.then_some(accept_pause.as_mut()),
                     jobs.as_mut(),
                     deadline.map(|_| timer.as_mut()),
                     &connections,
@@ -296,8 +336,15 @@ impl Server {
                             });
                         }
                     }
-                    Wake::AcceptFailed(e) if is_per_connection(&e) => {}
-                    Wake::AcceptFailed(e) => return Err(e),
+                    Wake::AcceptFailed(e) => match accept_error(&e) {
+                        AcceptError::Skip => {}
+                        AcceptError::Fatal => return Err(e),
+                        AcceptError::Pause => {
+                            accept_pause.as_mut().reset(Instant::now() + ACCEPT_PAUSE);
+                            accept_paused = true;
+                        }
+                    },
+                    Wake::AcceptResumed => accept_paused = false,
                     Wake::Job(job) => job(&mut device),
                     // Every handle is gone; the device is served on.
                     Wake::JobsEnded => jobs = None,
@@ -311,6 +358,34 @@ impl Server {
                     Wake::Writable => {}
                 }
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn accept_errors_are_sorted() {
+        for kind in [
+            io::ErrorKind::ConnectionAborted,
+            io::ErrorKind::ConnectionReset,
+            io::ErrorKind::Interrupted,
+        ] {
+            assert_eq!(accept_error(&kind.into()), AcceptError::Skip, "{kind:?}");
+        }
+        for kind in [io::ErrorKind::InvalidInput, io::ErrorKind::Unsupported] {
+            assert_eq!(accept_error(&kind.into()), AcceptError::Fatal, "{kind:?}");
+        }
+        for kind in [io::ErrorKind::OutOfMemory, io::ErrorKind::Other] {
+            assert_eq!(accept_error(&kind.into()), AcceptError::Pause, "{kind:?}");
+        }
+        // EMFILE and ENFILE: out of file descriptors.
+        #[cfg(unix)]
+        for errno in [24, 23] {
+            let e = io::Error::from_raw_os_error(errno);
+            assert_eq!(accept_error(&e), AcceptError::Pause, "{e}");
         }
     }
 }

@@ -12,6 +12,11 @@ use alloc::vec::Vec;
 /// its methods answer `NotImplemented`. Owner and path come from the
 /// device's tree. Implement `OcaWorker` from a field of this type with
 /// [`impl_worker!`](crate::impl_worker).
+///
+/// A label goes on the wire with a 16-bit length: [`WorkerBase::new`] cuts
+/// a longer one, and `SetLabel` refuses one. A label longer than 65535
+/// characters written to the field directly makes `GetLabel` answer
+/// `DeviceError`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct WorkerBase {
     pub enabled: bool,
@@ -20,11 +25,12 @@ pub struct WorkerBase {
 }
 
 impl WorkerBase {
-    /// A worker labelled `label`, enabled, with no latency.
+    /// A worker labelled `label` (cut to its first 65535 characters, the
+    /// most the wire format carries), enabled, with no latency.
     pub fn new(label: impl Into<String>) -> WorkerBase {
         WorkerBase {
             enabled: true,
-            label: label.into(),
+            label: truncated(label.into()),
             latency: None,
         }
     }
@@ -32,18 +38,29 @@ impl WorkerBase {
 
 /// The state behind `OcaAgent`'s `Label` (2.1). Owner and path come from
 /// the device's tree. Implement `OcaAgent` from a field of this type with
-/// [`impl_agent!`](crate::impl_agent).
+/// [`impl_agent!`](crate::impl_agent). Labels are bounded as
+/// [`WorkerBase`]'s are.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct AgentBase {
     pub label: String,
 }
 
+impl AgentBase {
+    /// An agent labelled `label`, cut to its first 65535 characters.
+    pub fn new(label: impl Into<String>) -> AgentBase {
+        AgentBase {
+            label: truncated(label.into()),
+        }
+    }
+}
+
 /// Implements `OcaWorker` for a type from its [`WorkerBase`] field:
 /// `impl_worker!(Type, field)`, where `field` is a named field (not a
 /// tuple index) of type `WorkerBase`. The type must also implement
-/// `OcaRoot`. Answers 2.1 and 2.2 (enabled), 2.8 and 2.9
-/// (label), 2.10 (owner), 2.11 and 2.12 (latency) and 2.13 (path); the port
-/// methods keep their default (`NotImplemented`). A set that changes a
+/// `OcaRoot`. Answers 2.1 and 2.2 (enabled), 2.8 and 2.9 (label; a label
+/// past 65535 characters is `ParameterOutOfRange`), 2.10 (owner), 2.11 and
+/// 2.12 (latency) and 2.13 (path); the port methods keep their default
+/// (`NotImplemented`). A set that changes a
 /// value raises `PropertyChanged` for its property.
 #[macro_export]
 macro_rules! impl_worker {
@@ -83,13 +100,12 @@ macro_rules! impl_worker {
                 cx: &mut $crate::Context<'_>,
                 label: $crate::__private::String,
             ) -> ::core::result::Result<(), $crate::__private::OcaStatus> {
-                $crate::__private::set_property(
+                $crate::__private::set_label(
                     cx,
                     &mut self.$field.label,
                     label,
                     $crate::__private::oca_worker::PROP_LABEL,
-                );
-                ::core::result::Result::Ok(())
+                )
             }
 
             fn get_owner(
@@ -135,7 +151,8 @@ macro_rules! impl_worker {
 /// Implements `OcaAgent` for a type from its [`AgentBase`] field:
 /// `impl_agent!(Type, field)`, where `field` is a named field (not a
 /// tuple index) of type `AgentBase`. The type must also implement
-/// `OcaRoot`. Answers 2.1 and 2.2 (label), 2.3 (owner)
+/// `OcaRoot`. Answers 2.1 and 2.2 (label; a label past 65535 characters
+/// is `ParameterOutOfRange`), 2.3 (owner)
 /// and 2.4 (path). A label set that changes it raises `PropertyChanged`
 /// for property 2.1.
 #[macro_export]
@@ -155,13 +172,12 @@ macro_rules! impl_agent {
                 cx: &mut $crate::Context<'_>,
                 label: $crate::__private::String,
             ) -> ::core::result::Result<(), $crate::__private::OcaStatus> {
-                $crate::__private::set_property(
+                $crate::__private::set_label(
                     cx,
                     &mut self.$field.label,
                     label,
                     $crate::__private::oca_agent::PROP_LABEL,
-                );
-                ::core::result::Result::Ok(())
+                )
             }
 
             fn get_owner(
@@ -188,6 +204,38 @@ macro_rules! impl_agent {
 }
 
 // Helpers of the macros above.
+
+/// The most characters, bits or list entries a 16-bit wire length allows.
+pub(crate) const MAX_LEN: usize = u16::MAX as usize;
+
+/// Whether `s` fits a 16-bit wire length.
+pub(crate) fn fits(s: &str) -> bool {
+    s.chars().nth(MAX_LEN).is_none()
+}
+
+/// `s` cut to the first 65535 characters.
+pub(crate) fn truncated(s: String) -> String {
+    if fits(&s) {
+        s
+    } else {
+        s.chars().take(MAX_LEN).collect()
+    }
+}
+
+/// Sets a label as `SetLabel` does: `ParameterOutOfRange` past 65535
+/// characters, else [`set_property`] for property `id`.
+pub fn set_label(
+    cx: &mut Context<'_>,
+    slot: &mut String,
+    label: String,
+    id: PropertyId,
+) -> Result<(), OcaStatus> {
+    if !fits(&label) {
+        return Err(OcaStatus::ParameterOutOfRange);
+    }
+    set_property(cx, slot, label, id);
+    Ok(())
+}
 
 /// Sets `*slot` to `value`; when that changes it, raises `PropertyChanged`
 /// for property `id`.

@@ -22,12 +22,13 @@ Alliance or the Audio Engineering Society.
 - `tools/aes70-gen`: a generator that reads the official class model and writes Rust source.
 - `crates/aes70-model`: the generated crate. It is `no_std` (with `alloc`), has no dependencies, and holds the AES70 data types and the class ID tables.
 - `crates/aes70-ocp1`: the OCP.1 wire protocol. It is `no_std` (with `alloc`) and depends only on `aes70-model`. It encodes and decodes every data type, builds and parses PDUs of all message types, and cuts a byte stream into PDUs. Not published yet. A few encodings rest on thin sources and are listed as Provisional in its README.
-- `crates/aes70-device`: the device side, just begun. It is `no_std` (with `alloc`) and holds one generated trait per class for a device author to implement, the `Object` trait and the call context. Not published and not usable yet: the object tree and the routing of calls to the traits come next.
+- `crates/aes70-device`: the device side. Its core is `no_std` (with `alloc`): one generated trait per class for a device maker to implement, a `Device` holding the object tree and the controllers' sessions (subscriptions, keep-alives, locks), and ready-made blocks, managers and controls (gain, mute, level sensor and more). With feature `tokio` it serves a device over TCP; its `virtual-amp` example is a two-channel amplifier. Not published yet; see its README for what is missing.
 
-There is no networking yet, the device side is only begun, and there is no
-controller side. Those come next, in that order. Nothing here has been checked against a real device or the AES70
-compliance tool, and the check of the wire protocol against AES70py has not been
-run yet (it needs Python 3.12 or newer).
+There is no controller side yet, and the device side speaks OCP.1 over TCP only:
+no network announcement (mDNS / DNS-SD), no UDP, no WebSocket, no TLS. Nothing
+here has been checked against the text of the standard, a real device or the
+AES70 compliance tool; the device side has been driven by one controller,
+AES70py (`scripts/device-check.sh`).
 
 ## Layout
 
@@ -37,6 +38,7 @@ run yet (it needs Python 3.12 or newer).
 - `crates/aes70-device/`: the device-side crate; `src/generated.rs` is written by the generator and never edited by hand.
 - `scripts/check.sh`: the full check.
 - `scripts/interop.sh`: checks the wire protocol against AES70py (needs `reference/aes70py` and Python 3.12 or newer; not part of the full check).
+- `scripts/device-check.sh`: starts the `virtual-amp` example and drives it with AES70py as the controller (same needs; not part of the full check).
 - `reference/`: the official model file and reference checkouts (not committed).
 
 ## Check

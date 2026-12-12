@@ -240,6 +240,46 @@ fn worker_base_starts_enabled_without_latency() {
     assert_eq!(base.latency, None);
 }
 
+/// A label goes on the wire with a 16-bit length: the constructors cut a
+/// longer one to 65535 characters, and SetLabel (here called by local code,
+/// the only way to pass a longer one) refuses it.
+#[test]
+fn labels_fit_the_wire() {
+    let long = "é".repeat(70_000);
+    assert_eq!(WorkerBase::new(long.clone()).label.chars().count(), 65_535);
+    assert_eq!(AgentBase::new(long.clone()).label.chars().count(), 65_535);
+    assert_eq!(AgentBase::new("Front").label, "Front");
+
+    let mut dev = device();
+    let g = dev.add(dev.root(), "Gain", gain()).unwrap();
+    let pos = dev
+        .add(
+            dev.root(),
+            "Position",
+            Position {
+                base: AgentBase::new("Front"),
+            },
+        )
+        .unwrap();
+    let mut p = Peer::connect(&mut dev);
+    subscribe(&mut p, &mut dev, g.ono());
+    subscribe(&mut p, &mut dev, pos.ono());
+    let too_long: String = long.chars().take(65_536).collect();
+    let longest: String = long.chars().take(65_535).collect();
+    let r = dev.with(g, |t, cx| OcaWorker::set_label(t, cx, too_long.clone()));
+    assert_eq!(r, Err(OcaStatus::ParameterOutOfRange));
+    let r = dev.with(pos, |t, cx| OcaAgent::set_label(t, cx, too_long.clone()));
+    assert_eq!(r, Err(OcaStatus::ParameterOutOfRange));
+    assert!(changes(&mut p, &mut dev).is_empty());
+    assert_eq!(dev.with(g, |t, _| t.base.label.clone()), "Gain");
+    assert_eq!(dev.with(pos, |t, _| t.base.label.clone()), "Front");
+    let r = dev.with(g, |t, cx| OcaWorker::set_label(t, cx, longest.clone()));
+    assert_eq!(r, Ok(()));
+    let r = dev.with(pos, |t, cx| OcaAgent::set_label(t, cx, longest.clone()));
+    assert_eq!(r, Ok(()));
+    assert_eq!(changes(&mut p, &mut dev).len(), 2);
+}
+
 #[test]
 fn worker_rules_are_provisional() {
     let p = aes70_device::PROVISIONAL;
@@ -249,6 +289,7 @@ fn worker_rules_are_provisional() {
         "from the root block's member down",
         "no latency answers NotImplemented",
         "negative or non-finite latency is ParameterOutOfRange",
+        "SetLabel refuses a label longer than 65535 characters",
     ] {
         assert!(p.iter().any(|r| r.contains(needle)), "{needle}: {p:#?}");
     }

@@ -560,3 +560,15 @@ fn core_rules_are_provisional() {
         assert!(p.iter().any(|r| r.contains(needle)), "{needle}: {p:#?}");
     }
 }
+
+/// The README lists every Provisional rule, word for word.
+#[test]
+fn readme_lists_every_provisional_rule() {
+    let readme = include_str!("../README.md");
+    for rule in aes70_device::PROVISIONAL {
+        assert!(
+            readme.contains(&format!("- {rule}\n")),
+            "missing from the README: {rule}"
+        );
+    }
+}

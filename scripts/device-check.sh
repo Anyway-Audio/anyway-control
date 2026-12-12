@@ -2,15 +2,15 @@
 # Checks the virtual-amp example of aes70-device with AES70py (MIT, in
 # reference/aes70py, not committed) as the controller. Not part of
 # scripts/check.sh. Needs Python 3.12 or newer. AES70py needs the package
-# `promise`: when the Python found cannot import it, it is installed with pip
-# into a virtual environment under target/device-check-venv (nothing else is
-# installed, and nothing outside target/).
+# `promise`: when the Python found cannot import it, version 2.3 is installed
+# with pip into a virtual environment under target/device-check-venv (with its
+# own dependency, `six`; nothing outside target/).
 #
 # Starts the example on a port the system chooses and always stops it.
 #
 # Exit status: 0 no MISMATCH (LIBRARY-FAULT lines do not fail the run; or the
 #              reference checkout is absent),
-#              1 a mismatch, or the example did not start,
+#              1 a mismatch, the example did not build, or it did not start,
 #              3 no Python >= 3.12 found, or `promise` could not be installed
 #              (nothing was checked).
 set -euo pipefail
@@ -36,11 +36,13 @@ if [ -z "$py" ]; then
     echo "SKIP: no Python >= 3.12 (AES70py needs it); device check NOT RUN" >&2
     exit 3
 fi
+# The version pinned is the one this script was checked with.
+promise_version=2.3
 if ! "$py" -c 'import promise' >/dev/null 2>&1; then
     venv=target/device-check-venv
     if ! "$venv/bin/python" -c 'import promise' >/dev/null 2>&1; then
         echo "installing AES70py's dependency 'promise' into $venv"
-        if ! { "$py" -m venv "$venv" && "$venv/bin/python" -m pip install -q --disable-pip-version-check promise; }; then
+        if ! { "$py" -m venv "$venv" && "$venv/bin/python" -m pip install -q --disable-pip-version-check "promise==$promise_version"; }; then
             echo "SKIP: could not install 'promise'; device check NOT RUN" >&2
             exit 3
         fi
@@ -50,16 +52,19 @@ fi
 
 # Build the example and find its executable, so that the process started is
 # the example itself (not cargo) and can be stopped.
-amp="$(cargo build -q -p aes70-device --features tokio --example virtual-amp --message-format=json |
+# Compiler messages are rendered to stderr, so a build error is visible.
+build_status=0
+amp="$(cargo build -q -p aes70-device --features tokio --example virtual-amp \
+    --message-format=json-render-diagnostics |
     "$py" -c '
 import json, sys
 for line in sys.stdin:
     m = json.loads(line)
     if m.get("reason") == "compiler-artifact" and m["target"]["name"] == "virtual-amp" and m.get("executable"):
         print(m["executable"])
-')"
-if [ -z "$amp" ]; then
-    echo "error: the virtual-amp example was not built" >&2
+')" || build_status=$?
+if [ "$build_status" -ne 0 ] || [ -z "$amp" ]; then
+    echo "error: the virtual-amp example did not build (see the compiler output above); nothing was checked" >&2
     exit 1
 fi
 

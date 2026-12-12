@@ -77,33 +77,19 @@ pub use basic::{
 };
 pub use text::{BitstringActuator, BitstringSensor, StringActuator, StringSensor};
 
-use crate::base::set_property;
+use crate::base::{set_property, truncated};
 use crate::{Context, WorkerBase};
 use aes70_model::{OcaStatus, PropertyId};
 use aes70_ocp1::Encode;
 use alloc::string::String;
 use core::ops::RangeInclusive;
 
-/// The most characters, bits or list entries a 16-bit wire length allows.
-const MAX_LEN: usize = u16::MAX as usize;
+pub(crate) use crate::base::{fits, MAX_LEN};
 
-/// Whether `s` fits a 16-bit wire length.
-fn fits(s: &str) -> bool {
-    s.chars().nth(MAX_LEN).is_none()
-}
-
-/// `s` cut to the first 65535 characters.
-fn truncated(s: String) -> String {
-    if fits(&s) {
-        s
-    } else {
-        s.chars().take(MAX_LEN).collect()
-    }
-}
-
-/// The worker state of a control labelled `label`, truncated to fit.
+/// The worker state of a control labelled `label` (`WorkerBase::new` cuts
+/// it to fit).
 fn worker(label: impl Into<String>) -> WorkerBase {
-    WorkerBase::new(truncated(label.into()))
+    WorkerBase::new(label)
 }
 
 /// A number a ranged control can hold.
