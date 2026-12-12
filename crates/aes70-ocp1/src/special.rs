@@ -6,23 +6,29 @@ use aes70_model::{
 };
 use alloc::vec::Vec;
 
-fn count32(what: &'static str, len: usize) -> Result<u32, EncodeError> {
+pub(crate) fn count32(what: &'static str, len: usize) -> Result<u32, EncodeError> {
     u32::try_from(len).map_err(|_| EncodeError::TooLong { what, len })
+}
+
+/// Writes a bitstring: bit count, then the bits packed from the 0x80 bit of the
+/// first byte, padding bits zero.
+pub(crate) fn encode_bits(bits: &[bool], out: &mut Vec<u8>) -> Result<(), EncodeError> {
+    count16("bitstring", bits.len())?.encode(out)?;
+    for chunk in bits.chunks(8) {
+        let mut byte = 0u8;
+        for (i, bit) in chunk.iter().enumerate() {
+            if *bit {
+                byte |= 0x80 >> i;
+            }
+        }
+        out.push(byte);
+    }
+    Ok(())
 }
 
 impl Encode for OcaBitstring {
     fn encode(&self, out: &mut Vec<u8>) -> Result<(), EncodeError> {
-        count16("bitstring", self.0.len())?.encode(out)?;
-        for chunk in self.0.chunks(8) {
-            let mut byte = 0u8;
-            for (i, bit) in chunk.iter().enumerate() {
-                if *bit {
-                    byte |= 0x80 >> i;
-                }
-            }
-            out.push(byte);
-        }
-        Ok(())
+        encode_bits(&self.0, out)
     }
 }
 

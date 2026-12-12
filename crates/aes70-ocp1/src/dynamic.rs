@@ -1,0 +1,295 @@
+//! A codec driven by [`TypeDesc`] rather than Rust types: it reads and writes
+//! exactly the bytes the typed codecs do for the same shapes.
+
+use crate::basic::count16;
+use crate::special::{count32, encode_bits};
+use crate::{Decode, DecodeError, Encode, EncodeError, Reader};
+use aes70_model::{EnumDesc, OcaBitstring, OcaClassID, TypeDesc};
+use alloc::boxed::Box;
+use alloc::string::String;
+use alloc::vec::Vec;
+
+/// A decoded value of any described type.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Value {
+    Bool(bool),
+    U8(u8),
+    U16(u16),
+    U32(u32),
+    U64(u64),
+    I8(i8),
+    I16(i16),
+    I32(i32),
+    I64(i64),
+    F32(f32),
+    F64(f64),
+    String(String),
+    /// A blob, long blob or opaque value.
+    Bytes(Vec<u8>),
+    Bits(Vec<bool>),
+    ClassId(Vec<u16>),
+    /// A list, 32-bit list or array.
+    List(Vec<Value>),
+    /// A 2-D list or array, as rows.
+    Grid(Vec<Vec<Value>>),
+    /// A map or multimap, its entries in wire order.
+    Map(Vec<(Value, Value)>),
+    /// A variant: index 0 or 1, then the value.
+    Variant(u8, Box<Value>),
+    Enum(u32),
+    BitSet(u16),
+    /// A struct's fields in wire order.
+    Struct(Vec<Value>),
+}
+
+/// Reads a value of the described type.
+///
+/// An `Opaque` type has no known length, so it takes everything left in the
+/// reader and fails with `UnexpectedEnd` when nothing is left: it can only be
+/// decoded when nothing follows it, so a second list element of it fails.
+/// `AnyValue` is `Untyped`.
+pub fn decode_value(desc: &TypeDesc, r: &mut Reader<'_>) -> Result<Value, DecodeError> {
+    Ok(match desc {
+        TypeDesc::Bool => Value::Bool(bool::decode(r)?),
+        TypeDesc::U8 => Value::U8(u8::decode(r)?),
+        TypeDesc::U16 => Value::U16(u16::decode(r)?),
+        TypeDesc::U32 => Value::U32(u32::decode(r)?),
+        TypeDesc::U64 => Value::U64(u64::decode(r)?),
+        TypeDesc::I8 => Value::I8(i8::decode(r)?),
+        TypeDesc::I16 => Value::I16(i16::decode(r)?),
+        TypeDesc::I32 => Value::I32(i32::decode(r)?),
+        TypeDesc::I64 => Value::I64(i64::decode(r)?),
+        TypeDesc::F32 => Value::F32(f32::decode(r)?),
+        TypeDesc::F64 => Value::F64(f64::decode(r)?),
+        TypeDesc::String => Value::String(String::decode(r)?),
+        TypeDesc::Blob => {
+            let len = usize::from(u16::decode(r)?);
+            Value::Bytes(r.take(len)?.to_vec())
+        }
+        TypeDesc::LongBlob => {
+            let len = count_from_u32(r)?;
+            Value::Bytes(r.take(len)?.to_vec())
+        }
+        TypeDesc::Bitstring => Value::Bits(OcaBitstring::decode(r)?.0),
+        TypeDesc::ClassId => Value::ClassId(OcaClassID::decode(r)?.0),
+        TypeDesc::AnyValue => return Err(DecodeError::Untyped),
+        TypeDesc::Opaque(_) => {
+            if r.remaining() == 0 {
+                return Err(DecodeError::UnexpectedEnd);
+            }
+            Value::Bytes(r.rest().to_vec())
+        }
+        TypeDesc::Array(item, n) => {
+            let n = usize::try_from(*n).map_err(|_| DecodeError::UnexpectedEnd)?;
+            Value::List(decode_list(item, r, n)?)
+        }
+        TypeDesc::List(item) | TypeDesc::Array1D(item) => {
+            let count = usize::from(u16::decode(r)?);
+            Value::List(decode_list(item, r, count)?)
+        }
+        TypeDesc::List32(item) => {
+            let count = count_from_u32(r)?;
+            Value::List(decode_list(item, r, count)?)
+        }
+        TypeDesc::List2D(item) | TypeDesc::Array2D(item) => {
+            let rows = usize::from(u16::decode(r)?);
+            let columns = usize::from(u16::decode(r)?);
+            let mut grid = Vec::with_capacity(rows.min(r.remaining()));
+            for _ in 0..rows {
+                grid.push(decode_list(item, r, columns)?);
+            }
+            Value::Grid(grid)
+        }
+        TypeDesc::Map(key, value) | TypeDesc::MultiMap(key, value) => {
+            let count = usize::from(u16::decode(r)?);
+            let mut entries = Vec::with_capacity(count.min(r.remaining()));
+            for _ in 0..count {
+                let k = decode_value(key, r)?;
+                entries.push((k, decode_value(value, r)?));
+            }
+            Value::Map(entries)
+        }
+        TypeDesc::Variant(first, second) => match u8::decode(r)? {
+            0 => Value::Variant(0, Box::new(decode_value(first, r)?)),
+            1 => Value::Variant(1, Box::new(decode_value(second, r)?)),
+            n => return Err(DecodeError::BadVariantIndex(n)),
+        },
+        TypeDesc::Enum(e) => {
+            let raw = if e.wide {
+                u32::from(u16::decode(r)?)
+            } else {
+                u32::from(u8::decode(r)?)
+            };
+            if !enum_allows(e, raw) {
+                return Err(DecodeError::UnknownEnumValue {
+                    type_name: e.name,
+                    value: raw,
+                });
+            }
+            Value::Enum(raw)
+        }
+        TypeDesc::BitSet => Value::BitSet(u16::decode(r)?),
+        TypeDesc::Struct(s) => {
+            let mut fields = Vec::with_capacity(s.fields.len());
+            for field in s.fields {
+                fields.push(decode_value(&field.ty, r)?);
+            }
+            Value::Struct(fields)
+        }
+    })
+}
+
+/// Steps over a value of the described type, with the same checks as
+/// [`decode_value`].
+pub fn skip_value(desc: &TypeDesc, r: &mut Reader<'_>) -> Result<(), DecodeError> {
+    decode_value(desc, r).map(drop)
+}
+
+/// Writes a value of the described type. A value whose shape does not match
+/// the description (including an enum value the enum does not allow, or an
+/// array of the wrong length) is `Untyped`, as is any `AnyValue`.
+pub fn encode_value(desc: &TypeDesc, value: &Value, out: &mut Vec<u8>) -> Result<(), EncodeError> {
+    match (desc, value) {
+        (TypeDesc::Bool, Value::Bool(v)) => v.encode(out),
+        (TypeDesc::U8, Value::U8(v)) => v.encode(out),
+        (TypeDesc::U16, Value::U16(v)) => v.encode(out),
+        (TypeDesc::U32, Value::U32(v)) => v.encode(out),
+        (TypeDesc::U64, Value::U64(v)) => v.encode(out),
+        (TypeDesc::I8, Value::I8(v)) => v.encode(out),
+        (TypeDesc::I16, Value::I16(v)) => v.encode(out),
+        (TypeDesc::I32, Value::I32(v)) => v.encode(out),
+        (TypeDesc::I64, Value::I64(v)) => v.encode(out),
+        (TypeDesc::F32, Value::F32(v)) => v.encode(out),
+        (TypeDesc::F64, Value::F64(v)) => v.encode(out),
+        (TypeDesc::String, Value::String(v)) => v.encode(out),
+        (TypeDesc::Blob, Value::Bytes(v)) => {
+            count16("blob", v.len())?.encode(out)?;
+            out.extend_from_slice(v);
+            Ok(())
+        }
+        (TypeDesc::LongBlob, Value::Bytes(v)) => {
+            count32("long blob", v.len())?.encode(out)?;
+            out.extend_from_slice(v);
+            Ok(())
+        }
+        (TypeDesc::Bitstring, Value::Bits(v)) => encode_bits(v, out),
+        (TypeDesc::ClassId, Value::ClassId(v)) => {
+            count16("class ID", v.len())?.encode(out)?;
+            v.iter().try_for_each(|f| f.encode(out))
+        }
+        (TypeDesc::Opaque(_), Value::Bytes(v)) => {
+            out.extend_from_slice(v);
+            Ok(())
+        }
+        (TypeDesc::Array(item, n), Value::List(items)) => {
+            if usize::try_from(*n).ok() != Some(items.len()) {
+                return Err(EncodeError::Untyped);
+            }
+            encode_list(item, items, out)
+        }
+        (TypeDesc::List(item) | TypeDesc::Array1D(item), Value::List(items)) => {
+            count16("list", items.len())?.encode(out)?;
+            encode_list(item, items, out)
+        }
+        (TypeDesc::List32(item), Value::List(items)) => {
+            count32("list32", items.len())?.encode(out)?;
+            encode_list(item, items, out)
+        }
+        (TypeDesc::List2D(item), Value::Grid(rows)) => encode_grid("list2d", item, rows, out),
+        (TypeDesc::Array2D(item), Value::Grid(rows)) => encode_grid("array2d", item, rows, out),
+        (TypeDesc::Map(key, val), Value::Map(entries)) => {
+            encode_entries("map", key, val, entries, out)
+        }
+        (TypeDesc::MultiMap(key, val), Value::Map(entries)) => {
+            encode_entries("multimap", key, val, entries, out)
+        }
+        (TypeDesc::Variant(first, second), Value::Variant(index, v)) => {
+            let arm = match index {
+                0 => first,
+                1 => second,
+                _ => return Err(EncodeError::Untyped),
+            };
+            out.push(*index);
+            encode_value(arm, v, out)
+        }
+        (TypeDesc::Enum(e), Value::Enum(v)) => {
+            if !enum_allows(e, *v) {
+                return Err(EncodeError::Untyped);
+            }
+            if e.wide {
+                u16::try_from(*v)
+                    .map_err(|_| EncodeError::Untyped)?
+                    .encode(out)
+            } else {
+                u8::try_from(*v)
+                    .map_err(|_| EncodeError::Untyped)?
+                    .encode(out)
+            }
+        }
+        (TypeDesc::BitSet, Value::BitSet(v)) => v.encode(out),
+        (TypeDesc::Struct(s), Value::Struct(fields)) => {
+            if s.fields.len() != fields.len() {
+                return Err(EncodeError::Untyped);
+            }
+            s.fields
+                .iter()
+                .zip(fields)
+                .try_for_each(|(field, v)| encode_value(&field.ty, v, out))
+        }
+        _ => Err(EncodeError::Untyped),
+    }
+}
+
+/// True when the enum lists `value` or it lies in the enum's open range.
+pub(crate) fn enum_allows(e: &EnumDesc, value: u32) -> bool {
+    e.items.iter().any(|(_, v)| *v == value) || e.open_from.is_some_and(|from| value >= from)
+}
+
+fn count_from_u32(r: &mut Reader<'_>) -> Result<usize, DecodeError> {
+    usize::try_from(u32::decode(r)?).map_err(|_| DecodeError::UnexpectedEnd)
+}
+
+fn decode_list(
+    item: &TypeDesc,
+    r: &mut Reader<'_>,
+    count: usize,
+) -> Result<Vec<Value>, DecodeError> {
+    let mut items = Vec::with_capacity(count.min(r.remaining()));
+    for _ in 0..count {
+        items.push(decode_value(item, r)?);
+    }
+    Ok(items)
+}
+
+fn encode_list(item: &TypeDesc, items: &[Value], out: &mut Vec<u8>) -> Result<(), EncodeError> {
+    items.iter().try_for_each(|v| encode_value(item, v, out))
+}
+
+fn encode_grid(
+    what: &'static str,
+    item: &TypeDesc,
+    rows: &[Vec<Value>],
+    out: &mut Vec<u8>,
+) -> Result<(), EncodeError> {
+    let columns = rows.first().map_or(0, Vec::len);
+    if rows.iter().any(|row| row.len() != columns) {
+        return Err(EncodeError::RaggedRows);
+    }
+    count16(what, rows.len())?.encode(out)?;
+    count16(what, columns)?.encode(out)?;
+    rows.iter().try_for_each(|row| encode_list(item, row, out))
+}
+
+fn encode_entries(
+    what: &'static str,
+    key: &TypeDesc,
+    val: &TypeDesc,
+    entries: &[(Value, Value)],
+    out: &mut Vec<u8>,
+) -> Result<(), EncodeError> {
+    count16(what, entries.len())?.encode(out)?;
+    entries.iter().try_for_each(|(k, v)| {
+        encode_value(key, k, out)?;
+        encode_value(val, v, out)
+    })
+}

@@ -2,12 +2,18 @@
 extern crate alloc;
 
 mod basic;
+mod dynamic;
 mod error;
 mod reader;
+#[cfg(feature = "test-support")]
+mod sample;
 mod special;
 
+pub use dynamic::{decode_value, encode_value, skip_value, Value};
 pub use error::{DecodeError, EncodeError};
 pub use reader::Reader;
+#[cfg(feature = "test-support")]
+pub use sample::{sample, Rng};
 pub use special::PropertyChangedRaw;
 
 /// Encodings that rest on thin or conflicting sources; do not present them as settled.

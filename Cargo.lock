@@ -27,6 +27,7 @@ name = "aes70-ocp1"
 version = "0.1.0-alpha.1"
 dependencies = [
  "aes70-model",
+ "aes70-ocp1",
 ]
 
 [[package]]

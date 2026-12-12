@@ -11,3 +11,10 @@ publish = false
 
 [dependencies]
 aes70-model = { path = "../aes70-model", version = "0.1.0-alpha.1" }
+
+[features]
+# Exposes `sample` and `Rng` for tests.
+test-support = []
+
+[dev-dependencies]
+aes70-ocp1 = { path = ".", features = ["test-support"] }
