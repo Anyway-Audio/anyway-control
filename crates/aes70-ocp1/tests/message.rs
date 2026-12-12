@@ -1,8 +1,8 @@
 mod common;
-use aes70_model::{EventId, MethodId, OcaStatus, PropertyId};
+use aes70_model::{EventId, MethodId, OcaStatus, PropertyId, TypeDesc};
 use aes70_ocp1::{
     decode_pdu, encode_pdu, from_bytes, to_bytes, Command, DecodeError, EncodeError, ExceptionData,
-    KeepAlive, Notification1, Notification2, Params, Pdu, PropertyChangedRaw, Response,
+    KeepAlive, Notification1, Notification2, Params, Pdu, PropertyChangedRaw, Response, Value,
 };
 use common::hex;
 
@@ -440,4 +440,78 @@ fn empty_params_ignore_extra_parameters() {
         <()>::decode_params(0, &[1]),
         Err(DecodeError::TrailingBytes)
     );
+}
+
+#[test]
+fn command_with_params_fills_count_and_bytes() {
+    let mut buf = Vec::new();
+    let c = Command::with_params(
+        7,
+        10001,
+        MethodId { level: 4, index: 2 },
+        &(-6.0f32,),
+        &mut buf,
+    )
+    .unwrap();
+    assert_eq!(c.param_count, 1);
+    assert_eq!(c.params, &[0xC0, 0xC0, 0x00, 0x00]);
+    assert_eq!(c.params::<(f32,)>().unwrap(), (-6.0,));
+}
+
+#[test]
+fn with_params_clears_the_buffer_first() {
+    let mut buf = vec![9, 9, 9];
+    let c = Command::with_params(1, 2, MethodId { level: 1, index: 1 }, &(), &mut buf).unwrap();
+    assert_eq!((c.param_count, c.params.len()), (0, 0));
+}
+
+#[test]
+fn response_with_params_round_trips() {
+    let mut buf = Vec::new();
+    let r =
+        Response::with_params(7, OcaStatus::OK, &(-6.0f32, -80.0f32, 12.0f32), &mut buf).unwrap();
+    assert_eq!((r.status, r.param_count, r.params.len()), (0, 3, 12));
+    assert_eq!(r.params::<(f32, f32, f32)>().unwrap(), (-6.0, -80.0, 12.0));
+    assert_eq!(
+        r.params::<(f32, f32, f32, f32)>(),
+        Err(DecodeError::ParameterCount {
+            expected: 4,
+            found: 3
+        })
+    );
+}
+
+#[test]
+fn property_changed_value_with_type() {
+    // property 4.1, value f32 -6.0, change type 1 (current)
+    let raw = PropertyChangedRaw::parse(&[0, 4, 0, 1, 0xC0, 0xC0, 0, 0, 1]).unwrap();
+    assert_eq!(raw.value_with(&TypeDesc::F32).unwrap(), Value::F32(-6.0));
+    assert_eq!(
+        raw.value_with(&TypeDesc::U16),
+        Err(DecodeError::TrailingBytes)
+    );
+}
+
+#[test]
+fn ids_print_as_level_dot_index() {
+    assert_eq!(MethodId { level: 4, index: 1 }.to_string(), "4.1");
+    assert_eq!(
+        PropertyId {
+            level: 3,
+            index: 12
+        }
+        .to_string(),
+        "3.12"
+    );
+    assert_eq!(EventId { level: 1, index: 1 }.to_string(), "1.1");
+}
+
+#[test]
+fn framer_default_and_reader_clone() {
+    let mut f = aes70_ocp1::Framer::default();
+    f.push(&v1());
+    assert_eq!(f.next_pdu().unwrap().unwrap(), v1());
+    let r = aes70_ocp1::Reader::new(&[1, 2]);
+    assert_eq!(r.clone().remaining(), 2);
+    assert!(format!("{r:?}").contains("Reader"));
 }

@@ -1,6 +1,20 @@
 use aes70_model::*;
 
 #[test]
+fn ids_display_as_level_dot_index() {
+    assert_eq!(MethodId { level: 4, index: 1 }.to_string(), "4.1");
+    assert_eq!(
+        PropertyId {
+            level: 3,
+            index: 12
+        }
+        .to_string(),
+        "3.12"
+    );
+    assert_eq!(EventId { level: 1, index: 1 }.to_string(), "1.1");
+}
+
+#[test]
 fn enum_values() {
     assert_eq!(OcaMuteState::Muted as u8, 1);
     assert_eq!(OcaMuteState::Unmuted as u8, 2);

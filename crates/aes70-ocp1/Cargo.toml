@@ -2,6 +2,7 @@
 name = "aes70-ocp1"
 description = "AES70 OCP.1 wire protocol: PDU framing, message codecs and data type encoding. no_std."
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 version.workspace = true
 repository.workspace = true

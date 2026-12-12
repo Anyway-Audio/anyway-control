@@ -1,5 +1,5 @@
 use crate::basic::reserve;
-use crate::{Decode, DecodeError, Encode, EncodeError, Reader};
+use crate::{Decode, DecodeError, Encode, EncodeError, Params, Reader};
 use aes70_model::{EventId, MethodId, OcaStatus, PropertyId, UnknownValue};
 use alloc::vec::Vec;
 
@@ -73,6 +73,36 @@ pub struct Command<'a> {
     pub params: &'a [u8],
 }
 
+impl<'a> Command<'a> {
+    /// Builds a command whose parameters are `params`, encoded into `buf` (cleared
+    /// first); `param_count` is `P::COUNT`.
+    pub fn with_params<P: Params>(
+        handle: u32,
+        target: u32,
+        method: MethodId,
+        params: &P,
+        buf: &'a mut Vec<u8>,
+    ) -> Result<Command<'a>, EncodeError> {
+        buf.clear();
+        params.encode_params(buf)?;
+        let params: &'a [u8] = buf;
+        Ok(Command {
+            handle,
+            target,
+            method,
+            param_count: P::COUNT,
+            params,
+        })
+    }
+}
+
+impl Command<'_> {
+    /// Decodes the parameters as the tuple `P`; see [`Params::decode_params`].
+    pub fn params<P: Params>(&self) -> Result<P, DecodeError> {
+        P::decode_params(self.param_count, self.params)
+    }
+}
+
 /// A response to a command.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Response<'a> {
@@ -82,7 +112,33 @@ pub struct Response<'a> {
     pub params: &'a [u8],
 }
 
+impl<'a> Response<'a> {
+    /// Builds a response whose parameters are `params`, encoded into `buf` (cleared
+    /// first); `param_count` is `P::COUNT`.
+    pub fn with_params<P: Params>(
+        handle: u32,
+        status: OcaStatus,
+        params: &P,
+        buf: &'a mut Vec<u8>,
+    ) -> Result<Response<'a>, EncodeError> {
+        buf.clear();
+        params.encode_params(buf)?;
+        let params: &'a [u8] = buf;
+        Ok(Response {
+            handle,
+            status: status as u8,
+            param_count: P::COUNT,
+            params,
+        })
+    }
+}
+
 impl Response<'_> {
+    /// Decodes the parameters as the tuple `P`; see [`Params::decode_params`].
+    pub fn params<P: Params>(&self) -> Result<P, DecodeError> {
+        P::decode_params(self.param_count, self.params)
+    }
+
     /// The `status` byte as a model value; `Err` carries a value the model
     /// does not list.
     pub fn oca_status(&self) -> Result<OcaStatus, UnknownValue> {

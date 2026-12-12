@@ -4,6 +4,9 @@ members = ["crates/*", "tools/*"]
 
 [workspace.package]
 edition = "2021"
+# The libraries build on this version (checked with cargo check --all-targets on
+# 1.81.0; core::error::Error needs 1.81). aes70-gen sets its own, higher one.
+rust-version = "1.81"
 license = "MIT OR Apache-2.0"
 version = "0.1.0-alpha.2"
 repository = "https://github.com/TheChaseFiore/primo-mobile"

@@ -4,6 +4,13 @@ use alloc::vec::Vec;
 /// Default upper bound on a whole PDU, sync byte included.
 pub const DEFAULT_MAX_PDU_LEN: usize = 1 << 20;
 
+impl Default for Framer {
+    /// A framer limited to [`DEFAULT_MAX_PDU_LEN`].
+    fn default() -> Self {
+        Framer::new(DEFAULT_MAX_PDU_LEN)
+    }
+}
+
 /// Bytes needed to read the sync byte, version and size field.
 const HEADER_LEN: usize = 7;
 const SIZE_AT: usize = 3;

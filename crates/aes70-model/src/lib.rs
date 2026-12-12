@@ -111,6 +111,18 @@ pub struct EventId {
     pub index: u16,
 }
 
+macro_rules! display_id {
+    ($($t:ty),+) => {$(
+        /// Prints as `level.index`, for example `4.1`.
+        impl core::fmt::Display for $t {
+            fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+                write!(f, "{}.{}", self.level, self.index)
+            }
+        }
+    )+};
+}
+display_id!(MethodId, PropertyId, EventId);
+
 impl From<MethodId> for OcaMethodID {
     fn from(id: MethodId) -> Self {
         OcaMethodID {
