@@ -7,4 +7,9 @@ fi
 cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
+if [ -f reference/AES70-2-2024-AnnexA.xmi ]; then
+    cargo run -q -p aes70-gen -- --xmi reference/AES70-2-2024-AnnexA.xmi --out crates/aes70-model/src/generated --check
+else
+    echo "SKIP: reference model absent"
+fi
 cargo build -p aes70-model --target thumbv7em-none-eabihf

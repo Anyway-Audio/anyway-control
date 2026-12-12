@@ -1,37 +1,60 @@
-use std::path::Path;
+use aes70_gen::{generate, Options, Outcome};
+use clap::Parser;
+use std::path::PathBuf;
 
-fn main() {
-    // TEMPORARY until Task 6: `aes70-gen --temp-types` regenerates the data
-    // types and class tables of aes70-model from the reference model, by fixed workspace paths.
-    if std::env::args().nth(1).as_deref() == Some("--temp-types") {
-        temporary_generate_types();
-        return;
-    }
-    eprintln!("usage: aes70-gen <model.xmi> <output-dir> [--docs]");
-    std::process::exit(2);
+/// Generates the AES70 object model crate sources from the official XMI model.
+#[derive(Parser)]
+#[command(version)]
+struct Cli {
+    /// The AES70-2-2024 Annex A XMI model.
+    #[arg(long)]
+    xmi: PathBuf,
+    /// Corrections to the official model.
+    #[arg(long, default_value = "tools/aes70-gen/overrides.toml")]
+    overrides: PathBuf,
+    /// Directory the generated files are written to.
+    #[arg(long)]
+    out: PathBuf,
+    /// Include the model's descriptive text in the generated code.
+    #[arg(long)]
+    docs: bool,
+    /// Write nothing; exit 3 if the files on disk differ from what would be generated.
+    #[arg(long)]
+    check: bool,
 }
 
-// TEMPORARY until Task 6.
-fn temporary_generate_types() {
-    use aes70_gen::{emit, resolve, xmi};
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let fail = |errs: Vec<String>| -> ! {
-        for e in errs {
-            eprintln!("error: {e}");
-        }
-        std::process::exit(1);
+fn main() {
+    let cli = Cli::parse();
+    let options = Options {
+        xmi: cli.xmi,
+        overrides: cli.overrides,
+        out: cli.out,
+        docs: cli.docs,
+        check: cli.check,
     };
-    let raw = xmi::read_xmi(&root.join("reference/AES70-2-2024-AnnexA.xmi"))
-        .unwrap_or_else(|e| fail(vec![e.to_string()]));
-    let ov = resolve::load_overrides(&root.join("tools/aes70-gen/overrides.toml"))
-        .unwrap_or_else(|e| fail(vec![e]));
-    let model = resolve::resolve(&raw, &ov).unwrap_or_else(|e| fail(e));
-    let types = emit::emit_types(&model, false).unwrap_or_else(|e| fail(e));
-    let classes = emit::emit_classes(&model, false).unwrap_or_else(|e| fail(e));
-    let out = root.join("crates/aes70-model/src/generated");
-    std::fs::create_dir_all(&out).unwrap_or_else(|e| fail(vec![e.to_string()]));
-    std::fs::write(out.join("mod.rs"), emit::emit_mod())
-        .unwrap_or_else(|e| fail(vec![e.to_string()]));
-    std::fs::write(out.join("types.rs"), types).unwrap_or_else(|e| fail(vec![e.to_string()]));
-    std::fs::write(out.join("classes.rs"), classes).unwrap_or_else(|e| fail(vec![e.to_string()]));
+    let code = match generate(&options) {
+        Ok(Outcome::Written(files)) => {
+            for f in files {
+                println!("wrote {}", f.display());
+            }
+            0
+        }
+        Ok(Outcome::UpToDate) => {
+            println!("up to date");
+            0
+        }
+        Ok(Outcome::Stale(files)) => {
+            for f in files {
+                eprintln!("stale: {}", f.display());
+            }
+            3
+        }
+        Err(message) => {
+            for line in message.lines() {
+                eprintln!("error: {line}");
+            }
+            1
+        }
+    };
+    std::process::exit(code);
 }

@@ -222,6 +222,7 @@ fn error_constant_name_collision() {
     assert!(
         errs.iter().any(|e| e.contains("OcaMute")
             && e.contains(first)
+            && e.contains("Get_State")
             && e.contains("same constant name")),
         "{errs:#?}"
     );
