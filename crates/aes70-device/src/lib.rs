@@ -133,4 +133,13 @@ pub const PROVISIONAL: &[&str] = &[
     "OcaBitstringSensor GetBit (an OcaUint8 in the model) answers 1 for a set bit and 0 for a clear one",
     "a ready-made control refuses a string, position name or bitstring longer than its u16 wire length with ParameterOutOfRange; its constructor truncates one",
     "WorkerBase::new and AgentBase::new cut a label to its first 65535 characters; SetLabel refuses a label longer than 65535 characters with ParameterOutOfRange",
+    "a case-insensitive string comparison (OcaStringComparisonType) compares the Unicode lowercase forms of both strings",
+    "a block search's class filter matches objects of the class it names and of every class derived from it (whose class ID it begins)",
+    "a block search result field that the ResultFlags do not ask for is sent empty or zero",
+    "a block search result's label is always empty: the block cannot read another object's label",
+    "a block search result's container path lists the blocks holding the object, from the root block's member down to the object's own block; the root block is not in it",
+    "FindActionObjectsByRoleRecursive lists depth first, each block before its members",
+    "FindActionObjectsByRolePath compares each role exactly, case-sensitive",
+    "an empty role path finds nothing",
+    "a block search that would find more than 65535 results answers BufferOverflow",
 ];

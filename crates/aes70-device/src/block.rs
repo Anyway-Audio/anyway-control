@@ -1,12 +1,17 @@
+use crate::base::MAX_LEN;
 use crate::generated::{OcaBlock, OcaRoot};
 use crate::{impl_object, impl_worker, Context, Tree, WorkerBase};
 use aes70_model::{
-    OcaBlockMember, OcaClassID, OcaClassIdentification, OcaObjectIdentification, OcaStatus,
+    OcaActionObjectSearchResult, OcaActionObjectSearchResultFlags, OcaBlockMember, OcaClassID,
+    OcaClassIdentification, OcaObjectIdentification, OcaRolePath, OcaStatus, OcaString,
+    OcaStringComparisonType,
 };
+use alloc::string::String;
 use alloc::vec::Vec;
 
 /// A ready-made `OcaBlock`: lists its members, flat (3.5) and recursively
-/// (3.6), from the device's tree, and answers the worker methods of
+/// (3.6), and finds them by role (3.17, 3.18) and by role path (3.20), from
+/// the device's tree, and answers the worker methods of
 /// [`impl_worker!`](crate::impl_worker) from a [`WorkerBase`]. Members are
 /// added with `Device::add`; everything else answers `NotImplemented`.
 #[derive(Debug)]
@@ -42,6 +47,111 @@ fn identification(tree: &Tree, ono: u32) -> Option<OcaObjectIdentification> {
     })
 }
 
+/// Every member of block `ono` and of the blocks inside it, depth first,
+/// each block before its members, with the block holding it.
+fn members_recursive(tree: &Tree, ono: u32) -> Vec<(u32, u32)> {
+    let mut found = Vec::new();
+    // Members still to visit, the next one last.
+    let mut todo: Vec<(u32, u32)> = tree
+        .children(ono)
+        .iter()
+        .rev()
+        .map(|&member| (member, ono))
+        .collect();
+    while let Some((member, container)) = todo.pop() {
+        found.push((member, container));
+        todo.extend(
+            tree.children(member)
+                .iter()
+                .rev()
+                .map(|&child| (child, member)),
+        );
+    }
+    found
+}
+
+/// Whether `role` matches `key` under `how`: `Substring` is "starts
+/// with", `Contains` "anywhere in"; the case-insensitive forms compare the
+/// lowercase forms of both.
+fn role_matches(role: &str, key: &str, how: OcaStringComparisonType) -> bool {
+    use OcaStringComparisonType as C;
+    match how {
+        C::Exact => role == key,
+        C::Substring => role.starts_with(key),
+        C::Contains => role.contains(key),
+        C::ExactCaseInsensitive => role.to_lowercase() == key.to_lowercase(),
+        C::SubstringCaseInsensitive => role.to_lowercase().starts_with(&key.to_lowercase()),
+        C::ContainsCaseInsensitive => role.to_lowercase().contains(&key.to_lowercase()),
+    }
+}
+
+/// Whether object `ono` is of class `class` or of a class derived from it
+/// (`class` begins its class ID); an empty `class` matches every object.
+fn class_matches(tree: &Tree, ono: u32, class: &OcaClassID) -> bool {
+    tree.class(ono)
+        .is_some_and(|info| info.class_id.starts_with(&class.0))
+}
+
+/// The search result for object `ono`, with the fields `flags` ask for;
+/// the others are empty or zero. The label is always empty: a block
+/// cannot read another object's label.
+fn search_result(
+    tree: &Tree,
+    ono: u32,
+    flags: OcaActionObjectSearchResultFlags,
+) -> OcaActionObjectSearchResult {
+    type F = OcaActionObjectSearchResultFlags;
+    let class = tree
+        .class(ono)
+        .filter(|_| flags.contains(F::ClassIdentification));
+    let mut container_path = Vec::new();
+    if flags.contains(F::ContainerPath) {
+        let mut at = tree.parent(ono);
+        // The tree has no cycles: every parent was in it before its members.
+        while let Some(block) = at {
+            let Some(parent) = tree.parent(block) else {
+                break;
+            };
+            container_path.push(block);
+            at = Some(parent);
+        }
+        container_path.reverse();
+    }
+    OcaActionObjectSearchResult {
+        identification: OcaObjectIdentification {
+            o_no: if flags.contains(F::ONo) { ono } else { 0 },
+            class_identification: OcaClassIdentification {
+                class_id: class.map_or(OcaClassID(Vec::new()), |c| OcaClassID::from(c.class_id)),
+                class_version: class.map_or(0, |c| c.version),
+            },
+        },
+        container_path,
+        role: if flags.contains(F::Role) {
+            String::from(tree.role(ono).unwrap_or_default())
+        } else {
+            String::new()
+        },
+        label: String::new(),
+    }
+}
+
+/// The search results for `found`; `BufferOverflow` past the 65535
+/// entries a list can carry.
+fn search_results(
+    tree: &Tree,
+    found: impl Iterator<Item = u32>,
+    flags: OcaActionObjectSearchResultFlags,
+) -> Result<Vec<OcaActionObjectSearchResult>, OcaStatus> {
+    let mut results = Vec::new();
+    for ono in found {
+        if results.len() >= MAX_LEN {
+            return Err(OcaStatus::BufferOverflow);
+        }
+        results.push(search_result(tree, ono, flags));
+    }
+    Ok(results)
+}
+
 impl OcaRoot for Block {}
 impl_worker!(Block, base);
 
@@ -64,24 +174,80 @@ impl OcaBlock for Block {
         cx: &mut Context<'_>,
     ) -> Result<Vec<OcaBlockMember>, OcaStatus> {
         let tree = cx.tree();
-        let mut found = Vec::new();
-        // Members still to visit, the next one last.
-        let mut todo: Vec<(u32, u32)> = tree
-            .children(cx.this())
-            .iter()
-            .rev()
-            .map(|&ono| (ono, cx.this()))
-            .collect();
-        while let Some((ono, container)) = todo.pop() {
-            if let Some(id) = identification(tree, ono) {
-                found.push(OcaBlockMember {
-                    member_object_identification: id,
+        Ok(members_recursive(tree, cx.this())
+            .into_iter()
+            .filter_map(|(ono, container)| {
+                Some(OcaBlockMember {
+                    member_object_identification: identification(tree, ono)?,
                     container_object_number: container,
-                });
-            }
-            todo.extend(tree.children(ono).iter().rev().map(|&child| (child, ono)));
+                })
+            })
+            .collect())
+    }
+
+    fn find_action_objects_by_role(
+        &mut self,
+        cx: &mut Context<'_>,
+        search_name: OcaString,
+        name_comparison_type: OcaStringComparisonType,
+        search_class_id: OcaClassID,
+        result_flags: OcaActionObjectSearchResultFlags,
+    ) -> Result<Vec<OcaActionObjectSearchResult>, OcaStatus> {
+        let tree = cx.tree();
+        let found = tree.children(cx.this()).iter().copied().filter(|&ono| {
+            role_matches(
+                tree.role(ono).unwrap_or_default(),
+                &search_name,
+                name_comparison_type,
+            ) && class_matches(tree, ono, &search_class_id)
+        });
+        search_results(tree, found, result_flags)
+    }
+
+    /// Depth first, each block before its members.
+    fn find_action_objects_by_role_recursive(
+        &mut self,
+        cx: &mut Context<'_>,
+        search_name: OcaString,
+        name_comparison_type: OcaStringComparisonType,
+        search_class_id: OcaClassID,
+        result_flags: OcaActionObjectSearchResultFlags,
+    ) -> Result<Vec<OcaActionObjectSearchResult>, OcaStatus> {
+        let tree = cx.tree();
+        let found = members_recursive(tree, cx.this())
+            .into_iter()
+            .map(|(ono, _)| ono)
+            .filter(|&ono| {
+                role_matches(
+                    tree.role(ono).unwrap_or_default(),
+                    &search_name,
+                    name_comparison_type,
+                ) && class_matches(tree, ono, &search_class_id)
+            });
+        search_results(tree, found, result_flags)
+    }
+
+    /// Roles compared exactly, from this block's members down; an empty
+    /// path finds nothing.
+    fn find_action_objects_by_role_path(
+        &mut self,
+        cx: &mut Context<'_>,
+        search_path: OcaRolePath,
+        result_flags: OcaActionObjectSearchResultFlags,
+    ) -> Result<Vec<OcaActionObjectSearchResult>, OcaStatus> {
+        let tree = cx.tree();
+        let mut at = Vec::new();
+        if !search_path.is_empty() {
+            at.push(cx.this());
         }
-        Ok(found)
+        for role in &search_path {
+            at = at
+                .iter()
+                .flat_map(|&block| tree.children(block).iter().copied())
+                .filter(|&ono| tree.role(ono) == Some(role.as_str()))
+                .collect();
+        }
+        search_results(tree, at.into_iter(), result_flags)
     }
 }
 
