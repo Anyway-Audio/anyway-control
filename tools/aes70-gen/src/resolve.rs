@@ -70,6 +70,8 @@ pub struct Overrides {
     pub open_enum: Vec<OpenEnum>,
     #[serde(default)]
     pub object_numbers: Vec<ObjectNumbers>,
+    #[serde(default)]
+    pub param_direction: Vec<ParamDirection>,
 }
 
 /// Replace a type string (compared after trimming) wherever it occurs.
@@ -246,6 +248,39 @@ pub struct ObjectNumbers {
     pub reason: String,
 }
 
+/// Change the direction of one parameter of a method: `method` and `param`
+/// by their model names, `was` the model's direction (`in`, `out` or
+/// `inout`), checked against the model, `value` the one to use.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ParamDirection {
+    pub class: String,
+    pub method: String,
+    pub param: String,
+    pub was: String,
+    pub value: String,
+    pub reason: String,
+}
+
+/// A parameter direction as overrides write it.
+fn parse_direction(s: &str) -> Option<Direction> {
+    match s.trim() {
+        "in" => Some(Direction::In),
+        "out" => Some(Direction::Out),
+        "inout" => Some(Direction::InOut),
+        _ => None,
+    }
+}
+
+fn direction_name(d: Direction) -> &'static str {
+    match d {
+        Direction::In => "in",
+        Direction::Out => "out",
+        Direction::InOut => "inout",
+        Direction::Return => "return",
+    }
+}
+
 /// Override kinds, in the order [`Overrides::entries`] lists them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 enum OverrideKind {
@@ -265,6 +300,7 @@ enum OverrideKind {
     BitsetWidth,
     OpenEnum,
     ObjectNumbers,
+    ParamDirection,
 }
 
 impl Overrides {
@@ -350,6 +386,10 @@ impl Overrides {
             let label = format!("object_numbers {}", o.element);
             out.push((OverrideKind::ObjectNumbers, i, label, &o.reason));
         }
+        for (i, o) in self.param_direction.iter().enumerate() {
+            let label = format!("param_direction {}.{}({})", o.class, o.method, o.param);
+            out.push((OverrideKind::ParamDirection, i, label, &o.reason));
+        }
         out
     }
 }
@@ -370,6 +410,18 @@ pub fn parse_overrides(text: &str) -> Result<Overrides, String> {
     }
     for o in &ov.class_id {
         parse_class_id(&o.value).map_err(|e| format!("class_id {}: {e}", o.class))?;
+    }
+    for o in &ov.param_direction {
+        let label = format!("param_direction {}.{}({})", o.class, o.method, o.param);
+        let (Some(was), Some(value)) = (parse_direction(&o.was), parse_direction(&o.value)) else {
+            return Err(format!(
+                "{label}: directions are \"in\", \"out\" or \"inout\", not {:?} and {:?}",
+                o.was, o.value
+            ));
+        };
+        if was == value {
+            return Err(format!("{label}: `was` and `value` are the same"));
+        }
     }
     for o in &ov.opaque {
         match (o.new, &o.was) {
@@ -629,6 +681,29 @@ impl<'o> Resolver<'o> {
         let was = list[i].was.as_deref().unwrap_or(NONE);
         self.check_was(&label, "stereotype", was, e.stereotype.as_deref());
         true
+    }
+
+    /// A parameter's direction, or the one a `param_direction` override
+    /// substitutes.
+    fn param_direction(
+        &mut self,
+        class: &str,
+        method: &str,
+        param: &str,
+        raw: Direction,
+    ) -> Direction {
+        let ov = self.ov;
+        let list = &ov.param_direction;
+        let Some(i) = self.find(OverrideKind::ParamDirection, list, |o| {
+            o.class == class && o.method == method && o.param == param
+        }) else {
+            return raw;
+        };
+        let o = &list[i];
+        let label = format!("param_direction {class}.{method}({param})");
+        self.check_was(&label, "direction", &o.was, Some(direction_name(raw)));
+        // Checked when the overrides were parsed.
+        parse_direction(&o.value).unwrap_or(raw)
     }
 
     /// A member's name, or the one a `member_name` override substitutes.
@@ -1300,10 +1375,11 @@ impl<'o> Resolver<'o> {
                 name: p.name.clone(),
                 ty,
             };
-            if matches!(p.direction, Direction::Out | Direction::InOut) {
+            let direction = self.param_direction(&e.name, &o.name, &p.name, p.direction);
+            if matches!(direction, Direction::Out | Direction::InOut) {
                 outputs.push(param.clone());
             }
-            if matches!(p.direction, Direction::In | Direction::InOut) {
+            if matches!(direction, Direction::In | Direction::InOut) {
                 inputs.push(param);
             }
         }

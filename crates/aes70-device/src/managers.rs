@@ -399,8 +399,7 @@ impl OcaSubscriptionManager for SubscriptionManager {
         Ok(())
     }
 
-    /// Adds every pair or none. `result_statuses` is an input in the model
-    /// (an output in the 3.12 list form); it is ignored.
+    /// Adds every pair or none: on success, one `OK` per pair.
     fn add_property_change_subscription2_list(
         &mut self,
         cx: &mut Context<'_>,
@@ -408,8 +407,7 @@ impl OcaSubscriptionManager for SubscriptionManager {
         properties: Vec<OcaPropertyID>,
         notification_delivery_mode: OcaNotificationDeliveryMode,
         destination_information: OcaNetworkAddress,
-        _result_statuses: Vec<OcaStatus>,
-    ) -> Result<(), OcaStatus> {
+    ) -> Result<Vec<OcaStatus>, OcaStatus> {
         same_session(notification_delivery_mode, &destination_information)?;
         for (emitter, _) in pairs(&emitters, &properties)? {
             exists(cx, emitter)?;
@@ -429,7 +427,7 @@ impl OcaSubscriptionManager for SubscriptionManager {
                 }
             }
         }
-        Ok(())
+        Ok(alloc::vec![OcaStatus::OK; emitters.len()])
     }
 
     fn remove_property_change_subscription2_list(

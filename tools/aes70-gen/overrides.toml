@@ -32,6 +32,8 @@
 #                 if `from` is not above every item or does not fit the enum.
 #   object_numbers  element by name, `was` its stereotype; error if a value is
 #                 not a number or two fields share one.
+#   param_direction  method parameter by class, method and parameter name (as
+#                 the model has them); `was` = its direction (in, out, inout).
 
 # ---------------------------------------------------------------- not_abstract
 # Concrete stereotype (controlClass) but the UML isAbstract flag is set. The
@@ -280,6 +282,17 @@ reason = "The model lists only BootLoader (0) and has no base item, but its own 
 element = "OcaManagerDefaultObjectNumbers"
 was = "struct"
 reason = "Stereotype struct, but it is a table of constants (each 'field' has an initial value, the manager's fixed object number, and no style), not a wire struct; nothing refers to it as a type. Its values are emitted as the constants of `object_numbers`."
+
+# ------------------------------------------------------------ param_direction
+# A method parameter whose direction the model gets wrong.
+
+[[param_direction]]
+class = "OcaSubscriptionManager"
+method = "AddPropertyChangeSubscription2List"
+param = "ResultStatuses"
+was = "in"
+value = "out"
+reason = "Provisional. The model makes ResultStatuses (a list of OcaStatus) an input, so a controller would have to send the statuses it asks for, and the method would report nothing. Its twin AddSubscription2List (3.12) has the same parameter as an output: one status per subscription requested. Read as an output, as in 3.12."
 
 # ----------------------------------------------------------------- member_name
 

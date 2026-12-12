@@ -1178,3 +1178,73 @@ fn real_model_object_numbers() {
     assert_eq!(value("DeviceManager"), 1);
     assert_eq!(value("SubscriptionManager"), 4);
 }
+
+const PARAM_DIRECTION: &str =
+    "[[param_direction]]\nclass = \"OcaMute\"\nmethod = \"SetState\"\nparam = \"State\"\n";
+
+#[test]
+fn param_direction_override_turns_an_input_into_an_output() {
+    let ov = overrides(&format!(
+        "{PARAM_DIRECTION}was = \"in\"\nvalue = \"out\"\n{R}\n"
+    ));
+    let m = resolve(&mini(), &ov).unwrap();
+    let set = method(class(&m, "OcaMute"), "SetState");
+    assert!(set.inputs.is_empty());
+    let outputs: Vec<_> = set.outputs.iter().map(|p| p.name.as_str()).collect();
+    assert_eq!(outputs, ["State"]);
+}
+
+#[test]
+fn param_direction_override_errors() {
+    // The model's direction is not the expected one: it may be corrected.
+    let ov = overrides(&format!(
+        "{PARAM_DIRECTION}was = \"out\"\nvalue = \"in\"\n{R}\n"
+    ));
+    let errs = errors(&mini(), &ov);
+    assert!(
+        has_error(
+            &errs,
+            &["param_direction OcaMute.SetState(State)", "direction"]
+        ),
+        "{errs:?}"
+    );
+    // Unused: no such parameter.
+    let ov = overrides(&format!(
+        "[[param_direction]]\nclass = \"OcaMute\"\nmethod = \"SetState\"\nparam = \"Nope\"\nwas = \"in\"\nvalue = \"out\"\n{R}\n"
+    ));
+    let errs = errors(&mini(), &ov);
+    assert!(
+        has_error(&errs, &["unused override", "OcaMute.SetState(Nope)"]),
+        "{errs:?}"
+    );
+    // A direction that is not in, out or inout, and one that changes nothing.
+    let bad = parse_overrides(&format!(
+        "{PARAM_DIRECTION}was = \"in\"\nvalue = \"sideways\"\n{R}\n"
+    ))
+    .unwrap_err();
+    assert!(bad.contains("sideways"), "{bad}");
+    let same = parse_overrides(&format!(
+        "{PARAM_DIRECTION}was = \"in\"\nvalue = \"in\"\n{R}\n"
+    ))
+    .unwrap_err();
+    assert!(same.contains("param_direction"), "{same}");
+}
+
+#[test]
+fn real_model_add_property_change_subscription2_list_reports_statuses() {
+    let Some(p) = real_model_for_test() else {
+        return;
+    };
+    let ov = load_overrides(&workspace().join("tools/aes70-gen/overrides.toml")).unwrap();
+    let m = resolve(&read_xmi(&p).unwrap(), &ov).unwrap();
+    let c = class(&m, "OcaSubscriptionManager");
+    for name in ["AddSubscription2List", "AddPropertyChangeSubscription2List"] {
+        let me = method(c, name);
+        let outputs: Vec<_> = me.outputs.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(outputs, ["ResultStatuses"], "{name}");
+        assert!(
+            me.inputs.iter().all(|p| p.name != "ResultStatuses"),
+            "{name}"
+        );
+    }
+}

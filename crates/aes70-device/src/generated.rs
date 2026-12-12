@@ -6272,8 +6272,7 @@ pub trait OcaSubscriptionManager: OcaManager {
         properties: Vec<aes70_model::OcaPropertyID>,
         notification_delivery_mode: aes70_model::OcaNotificationDeliveryMode,
         destination_information: aes70_model::OcaNetworkAddress,
-        result_statuses: Vec<aes70_model::OcaStatus>,
-    ) -> Result<(), aes70_model::OcaStatus> {
+    ) -> Result<Vec<aes70_model::OcaStatus>, aes70_model::OcaStatus> {
         Err(aes70_model::OcaStatus::NotImplemented)
     }
     /// Method 3.15 (`RemovePropertyChangeSubscription2List`).
@@ -17300,7 +17299,7 @@ pub fn dispatch_oca_subscription_manager<T: OcaSubscriptionManager + ?Sized>(
                     Ok(0)
                 }
                 14 => {
-                    let mut r = inputs(param_count, params, 5)?;
+                    let mut r = inputs(param_count, params, 4)?;
                     let arg_emitters: Vec<aes70_model::OcaONo> = input(&mut r)?;
                     let arg_properties: Vec<aes70_model::OcaPropertyID> = input(&mut r)?;
                     let arg_notification_delivery_mode: aes70_model::OcaNotificationDeliveryMode = input(
@@ -17309,20 +17308,16 @@ pub fn dispatch_oca_subscription_manager<T: OcaSubscriptionManager + ?Sized>(
                     let arg_destination_information: aes70_model::OcaNetworkAddress = input(
                         &mut r,
                     )?;
-                    let arg_result_statuses: Vec<aes70_model::OcaStatus> = input(
-                        &mut r,
-                    )?;
-                    inputs_end(&r, param_count, 5)?;
-                    <T as OcaSubscriptionManager>::add_property_change_subscription2_list(
+                    inputs_end(&r, param_count, 4)?;
+                    let value = <T as OcaSubscriptionManager>::add_property_change_subscription2_list(
                         obj,
                         cx,
                         arg_emitters,
                         arg_properties,
                         arg_notification_delivery_mode,
                         arg_destination_information,
-                        arg_result_statuses,
                     )?;
-                    Ok(0)
+                    outputs(out, 1, |out| aes70_ocp1::Encode::encode(&value, out))
                 }
                 15 => {
                     let mut r = inputs(param_count, params, 4)?;

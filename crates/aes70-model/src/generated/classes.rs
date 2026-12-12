@@ -18533,13 +18533,14 @@ pub static OCA_SUBSCRIPTION_MANAGER: ClassInfo = ClassInfo {
                     type_name: "OcaNetworkAddress",
                     ty: TypeDesc::Blob,
                 },
+            ],
+            outputs: &[
                 ParamInfo {
                     name: "ResultStatuses",
                     type_name: "Vec<OcaStatus>",
                     ty: TypeDesc::List(&TypeDesc::Enum(&super::desc::E_OcaStatus)),
                 },
             ],
-            outputs: &[],
             deprecated: false,
             alias_of: None,
         },

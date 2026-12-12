@@ -455,9 +455,9 @@ fn list_forms() {
     set_gain(&mut p, &mut dev, g, 2.0);
     assert!(p.take_notifications().is_empty());
 
-    // Property lists pair emitters and properties by position; the model
-    // gives 3.14 its result statuses as an input, which is ignored.
-    let () = p
+    // Property lists pair emitters and properties by position; 3.14 answers
+    // one status per pair (an output by a generator override).
+    let (statuses,): (Vec<OcaStatus>,) = p
         .call(
             &mut dev,
             SUBSCRIPTION_MANAGER,
@@ -467,14 +467,14 @@ fn list_forms() {
                 vec![prop(oca_gain::PROP_GAIN), prop(LABEL)],
                 NORMAL,
                 Vec::<u8>::new(),
-                Vec::<OcaStatus>::new(),
             ),
         )
         .unwrap();
+    assert_eq!(statuses, [OcaStatus::OK, OcaStatus::OK]);
     set_gain(&mut p, &mut dev, g, 3.0);
     assert_eq!(new_style(&p.take_notifications()).len(), 1);
     // Lists of different lengths, or an unknown object: nothing is added.
-    let r: Result<(), _> = p.call(
+    let r: Result<(Vec<OcaStatus>,), _> = p.call(
         &mut dev,
         SUBSCRIPTION_MANAGER,
         sm::ADD_PROPERTY_CHANGE_SUBSCRIPTION2_LIST,
@@ -483,11 +483,10 @@ fn list_forms() {
             Vec::<OcaPropertyID>::new(),
             NORMAL,
             Vec::<u8>::new(),
-            Vec::<OcaStatus>::new(),
         ),
     );
-    assert_eq!(r, Err(OcaStatus::ParameterError));
-    let r: Result<(), _> = p.call(
+    assert_eq!(r.unwrap_err(), OcaStatus::ParameterError);
+    let r: Result<(Vec<OcaStatus>,), _> = p.call(
         &mut dev,
         SUBSCRIPTION_MANAGER,
         sm::ADD_PROPERTY_CHANGE_SUBSCRIPTION2_LIST,
@@ -496,10 +495,9 @@ fn list_forms() {
             vec![prop(LABEL), prop(LABEL)],
             NORMAL,
             Vec::<u8>::new(),
-            Vec::<OcaStatus>::new(),
         ),
     );
-    assert_eq!(r, Err(OcaStatus::BadONo));
+    assert_eq!(r.unwrap_err(), OcaStatus::BadONo);
     let () = p
         .call(
             &mut dev,
