@@ -16,3 +16,4 @@ else
     echo "SKIP: reference model absent"
 fi
 cargo build -p aes70-model --target thumbv7em-none-eabihf
+cargo build -p aes70-ocp1 --target thumbv7em-none-eabihf

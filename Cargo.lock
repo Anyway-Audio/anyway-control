@@ -23,6 +23,13 @@ name = "aes70-model"
 version = "0.1.0-alpha.1"
 
 [[package]]
+name = "aes70-ocp1"
+version = "0.1.0-alpha.1"
+dependencies = [
+ "aes70-model",
+]
+
+[[package]]
 name = "anstream"
 version = "1.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"

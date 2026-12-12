@@ -1,0 +1,38 @@
+#![no_std]
+extern crate alloc;
+
+mod basic;
+mod error;
+mod reader;
+
+pub use error::{DecodeError, EncodeError};
+pub use reader::Reader;
+
+use alloc::vec::Vec;
+
+/// Writes a value in its OCP.1 wire form.
+pub trait Encode {
+    fn encode(&self, out: &mut Vec<u8>) -> Result<(), EncodeError>;
+}
+
+/// Reads a value from its OCP.1 wire form.
+pub trait Decode: Sized {
+    fn decode(r: &mut Reader<'_>) -> Result<Self, DecodeError>;
+}
+
+/// Encodes a value into a new buffer.
+pub fn to_bytes<T: Encode>(value: &T) -> Result<Vec<u8>, EncodeError> {
+    let mut out = Vec::new();
+    value.encode(&mut out)?;
+    Ok(out)
+}
+
+/// Decodes a value that must use all of `bytes`.
+pub fn from_bytes<T: Decode>(bytes: &[u8]) -> Result<T, DecodeError> {
+    let mut r = Reader::new(bytes);
+    let value = T::decode(&mut r)?;
+    if r.remaining() != 0 {
+        return Err(DecodeError::TrailingBytes);
+    }
+    Ok(value)
+}
