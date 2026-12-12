@@ -47,7 +47,7 @@ pub(crate) static E_OcaComponent: EnumDesc = EnumDesc {
     name: "OcaComponent",
     wide: true,
     items: &[("BootLoader", 0)],
-    open_from: None,
+    open_from: Some(1),
 };
 pub(crate) static E_OcaDelayUnit: EnumDesc = EnumDesc {
     name: "OcaDelayUnit",

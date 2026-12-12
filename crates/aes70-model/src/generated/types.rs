@@ -208,13 +208,16 @@ pub struct OcaCommandSetResult {
     pub command_results: Vec<OcaCommandResult>,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[repr(u16)]
 pub enum OcaComponent {
-    BootLoader = 0,
+    BootLoader,
+    Proprietary(crate::ProprietaryValue<u16>),
 }
 impl OcaComponent {
     pub const fn value(self) -> u16 {
-        self as u16
+        match self {
+            Self::BootLoader => 0,
+            Self::Proprietary(v) => v.get(),
+        }
     }
 }
 impl TryFrom<u16> for OcaComponent {
@@ -222,6 +225,7 @@ impl TryFrom<u16> for OcaComponent {
     fn try_from(v: u16) -> Result<Self, crate::UnknownValue> {
         match v {
             0 => Ok(Self::BootLoader),
+            v if v >= 1 => Ok(Self::Proprietary(crate::ProprietaryValue::new(v))),
             _ => Err(crate::UnknownValue(u32::from(v))),
         }
     }

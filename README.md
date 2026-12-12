@@ -68,6 +68,10 @@ of the `0.1.0-alpha.1` on crates.io:
   `Vec<u8>`.
 - `PropertyInfo`, `ParamInfo` and `EventInfo` have new public fields: the type
   description (`TypeDesc`) of the property, parameter or event data.
+- `OcaComponent` is open: every value but `BootLoader` (0) is device-specific
+  and is held as `Proprietary(ProprietaryValue<u16>)`. The enum lost its
+  `#[repr(u16)]`, so `as u16` casts no longer compile; use `value()`. Its
+  description's `open_from` is `Some(1)`.
 
 Added without breaking anything: `TypeDesc` and its tables (`TYPES`, `type_desc`,
 `TYPE_COUNT`), and conversions between the ID types and `OcaMethodID`,

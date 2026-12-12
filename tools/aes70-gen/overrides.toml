@@ -28,6 +28,8 @@
 #   fill          a use site with missing generic arguments; `was` = the type
 #                 string the model has there.
 #   bitset_width  bitset by name; error if the model gives it a bitset parent.
+#   open_enum     enum by name; error if the model already has a base item, or
+#                 if `from` is not above every item or does not fit the enum.
 
 # ---------------------------------------------------------------- not_abstract
 # Concrete stereotype (controlClass) but the UML isAbstract flag is set. The
@@ -261,6 +263,16 @@ reason = "Provisional. Stereotype bitset with no parent; every bitset that has o
 element = "OcaMediaTrackFunction"
 bits = 16
 reason = "Provisional. Stereotype bitset with no parent; every bitset that has one derives from OcaBitSet16, so 16 bits is assumed. Width to be confirmed against the AES70-2 text."
+
+# ------------------------------------------------------------------- open_enum
+# An enum the model leaves closed although its values beyond those listed are
+# defined elsewhere (for example by the device). Values from `from` up decode
+# as Proprietary and encode back unchanged.
+
+[[open_enum]]
+element = "OcaComponent"
+from = 1
+reason = "The model lists only BootLoader (0) and has no base item, but its own documentation says 'Except for the boot loader, all other values of this enum are device-specific'. Closed, it makes OcaVersion from real devices (component 1 and up) fail to decode. Opened from 1: every u16 but 0 is held as Proprietary."
 
 # ----------------------------------------------------------------- member_name
 

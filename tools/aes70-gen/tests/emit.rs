@@ -327,6 +327,30 @@ fn open_enum_holds_proprietary_values() {
     assert!(!flat.contains("ExpansionBase = 128"), "{flat}");
 }
 
+/// Opened by an `open_enum` override: no base item, so no base constant.
+#[test]
+fn open_enum_without_a_base_item() {
+    let mut m = mini_model();
+    let TypeKind::Enum { open_from, .. } = &mut ty(&mut m, "OcaMuteState").kind else {
+        panic!("OcaMuteState is an enum")
+    };
+    *open_from = Some(3);
+    let src = emit_types(&m, false).unwrap();
+    syn::parse_file(&src).unwrap();
+    let flat: String = src.split_whitespace().collect::<Vec<_>>().join(" ");
+    for want in [
+        "pub enum OcaMuteState { Muted, Unmuted, Proprietary(crate::ProprietaryValue<u8>), }",
+        "v if v >= 3 => Ok(Self::Proprietary(crate::ProprietaryValue::new(v))),",
+        "pub const fn value(self) -> u8 { match self { Self::Muted => 1, Self::Unmuted => 2, Self::Proprietary(v) => v.get(), } }",
+    ] {
+        assert!(flat.contains(want), "{want} missing:\n{flat}");
+    }
+    assert!(
+        flat.contains("impl OcaMuteState { pub const fn value(self)"),
+        "{flat}"
+    );
+}
+
 #[test]
 fn open_enum_variant_named_proprietary_is_an_error() {
     let mut m = mini_model();

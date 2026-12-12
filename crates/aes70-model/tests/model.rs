@@ -223,6 +223,20 @@ fn open_enum_has_one_form_per_value() {
     assert_eq!(OcaLevelMeterLaw::try_from(100u8), Err(UnknownValue(100)));
 }
 
+/// Open by an `open_enum` override: every value but the boot loader's is
+/// device-specific, and the model has no base item to say so.
+#[test]
+fn component_is_open_from_one() {
+    use aes70_model::OcaComponent as C;
+    assert_eq!(C::try_from(0u16), Ok(C::BootLoader));
+    assert_eq!(C::BootLoader.value(), 0);
+    for v in [1u16, 2, 0x7fff, u16::MAX] {
+        let c = C::try_from(v).unwrap();
+        assert!(matches!(c, C::Proprietary(p) if p.get() == v));
+        assert_eq!(c.value(), v);
+    }
+}
+
 #[test]
 fn open_enum_holds_proprietary_values() {
     type E = OcaPositionCoordinateSystem;

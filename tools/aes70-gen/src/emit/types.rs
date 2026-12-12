@@ -195,16 +195,10 @@ impl<'m> Emitter<'m> {
             }
         };
         // In an open enum, the base item marks where the open values start:
-        // emitted as a constant, not a variant.
+        // emitted as a constant, not a variant. An enum opened by an
+        // `open_enum` override has no base item, so no constant.
         let is_base = |i: &EnumItem| open_from == Some(i.value) && i.name.ends_with("Base");
         let base = items.iter().find(|i| is_base(i));
-        if let (Some(b), None) = (open_from, base) {
-            ok = false;
-            self.errors.push(format!(
-                "{}: open from {b}, but no base item has that value",
-                t.name
-            ));
-        }
         let variants: Vec<&EnumItem> = items
             .iter()
             .filter(|i| current_of(i).is_none() && !is_base(i))
@@ -260,14 +254,17 @@ impl<'m> Emitter<'m> {
         }
         let repr = repr_ident(repr);
         let proprietary = Ident::new(PROPRIETARY, Span::call_site());
-        let (repr_attr, value_body) = match (open_from, base) {
-            (Some(b), Some(base)) => {
-                let id = self.ident(
-                    &rust_ident(&base.name),
-                    &format!("{}.{}", t.name, base.name),
-                )?;
+        let (repr_attr, value_body) = match open_from {
+            Some(b) => {
+                if let Some(base) = base {
+                    let id = self.ident(
+                        &rust_ident(&base.name),
+                        &format!("{}.{}", t.name, base.name),
+                    )?;
+                    let b = Literal::u32_unsuffixed(b);
+                    consts.push(quote! { pub const #id: #repr = #b; });
+                }
                 let b = Literal::u32_unsuffixed(b);
-                consts.push(quote! { pub const #id: #repr = #b; });
                 variant_tokens.push(quote! { #proprietary(crate::ProprietaryValue<#repr>) });
                 arms.push(quote! {
                     v if v >= #b => Ok(Self::#proprietary(crate::ProprietaryValue::new(v))),
@@ -275,7 +272,7 @@ impl<'m> Emitter<'m> {
                 values.push(quote! { Self::#proprietary(v) => v.get(), });
                 (TokenStream::new(), quote! { match self { #(#values)* } })
             }
-            _ => (quote! { #[repr(#repr)] }, quote! { self as #repr }),
+            None => (quote! { #[repr(#repr)] }, quote! { self as #repr }),
         };
         Some(quote! {
             #[derive(Clone, Copy, Debug, PartialEq, Eq)]

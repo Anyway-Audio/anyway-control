@@ -44,6 +44,28 @@ fn enums_and_bitsets() {
     ); // unknown bits kept
 }
 
+/// A device's version entry: every component but the boot loader (0) is
+/// device-specific, so OcaComponent is open (PR #3 review, finding 2).
+#[test]
+fn version_with_a_device_specific_component_round_trips() {
+    use aes70_model::OcaVersion;
+    let bytes = hex("00000001 00000002 00000003 0001");
+    let v: OcaVersion = from_bytes(&bytes).unwrap();
+    assert_eq!((v.major, v.minor, v.build), (1, 2, 3));
+    assert_eq!(v.component.value(), 1);
+    assert_eq!(to_bytes(&v).unwrap(), bytes);
+    let desc = type_desc("OcaVersion").unwrap();
+    let value = decode_value(&desc, &mut Reader::new(&bytes)).unwrap();
+    let mut out = Vec::new();
+    encode_value(&desc, &value, &mut out).unwrap();
+    assert_eq!(out, bytes);
+    let list = hex("0002 00000001 00000000 00000000 0000 00000002 00000000 00000000 ffff");
+    let versions: Vec<OcaVersion> = from_bytes(&list).unwrap();
+    assert_eq!(versions[0].component, OcaComponent::BootLoader);
+    assert_eq!(versions[1].component.value(), 0xffff);
+    assert_eq!(to_bytes(&versions).unwrap(), list);
+}
+
 #[test]
 fn typed_property_changed() {
     let d: OcaPropertyChangedEventData<u8> = from_bytes(&hex("0004 0001 01 01")).unwrap();

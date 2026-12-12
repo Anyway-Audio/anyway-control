@@ -66,6 +66,8 @@ pub struct Overrides {
     pub fill: Vec<Fill>,
     #[serde(default)]
     pub bitset_width: Vec<BitsetWidth>,
+    #[serde(default)]
+    pub open_enum: Vec<OpenEnum>,
 }
 
 /// Replace a type string (compared after trimming) wherever it occurs.
@@ -219,6 +221,17 @@ pub struct BitsetWidth {
     pub reason: String,
 }
 
+/// Open an enum the model leaves closed: every value from `from` up is legal
+/// (held as `Proprietary`). For an enum whose model has no base item to say
+/// so; `from` must lie above every item.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OpenEnum {
+    pub element: String,
+    pub from: u32,
+    pub reason: String,
+}
+
 /// Override kinds, in the order [`Overrides::entries`] lists them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 enum OverrideKind {
@@ -236,6 +249,7 @@ enum OverrideKind {
     FieldOrder,
     Fill,
     BitsetWidth,
+    OpenEnum,
 }
 
 impl Overrides {
@@ -312,6 +326,10 @@ impl Overrides {
         for (i, o) in self.bitset_width.iter().enumerate() {
             let label = format!("bitset_width {}", o.element);
             out.push((OverrideKind::BitsetWidth, i, label, &o.reason));
+        }
+        for (i, o) in self.open_enum.iter().enumerate() {
+            let label = format!("open_enum {}", o.element);
+            out.push((OverrideKind::OpenEnum, i, label, &o.reason));
         }
         out
     }
@@ -772,7 +790,10 @@ impl<'o> Resolver<'o> {
 
     /// An enum. A base item (one of [`OPEN_BASE_ITEMS`]) opens it: every value
     /// from the base item's up is legal. Any other item whose name ends in
-    /// `Base` is an error, so that a new spelling is noticed.
+    /// `Base` is an error, so that a new spelling is noticed. An `open_enum`
+    /// override opens an enum that has no base item, from a value above every
+    /// item; on an enum with a base item it is an error (the model was
+    /// corrected).
     fn enumeration(&mut self, e: &RawElement, repr: IntRepr) -> Option<TypeKind> {
         let items = self.enum_items(e)?;
         let bases: Vec<&EnumItem> = items.iter().filter(|i| i.name.ends_with("Base")).collect();
@@ -797,7 +818,33 @@ impl<'o> Resolver<'o> {
                 names.join(", ")
             ));
         }
-        let open_from = bases.first().map(|b| b.value);
+        let mut open_from = bases.first().map(|b| b.value);
+        let ov = self.ov;
+        let list = &ov.open_enum;
+        if let Some(i) = self.find(OverrideKind::OpenEnum, list, |o| o.element == e.name) {
+            let from = list[i].from;
+            let max = match repr {
+                IntRepr::U8 => u32::from(u8::MAX),
+                IntRepr::U16 => u32::from(u16::MAX),
+            };
+            let largest = items.iter().map(|i| i.value).max();
+            if let Some(b) = bases.first() {
+                ok = false;
+                self.errors.push(format!(
+                    "open_enum {}: the model opens it already (base item {}); review the override",
+                    e.name, b.name
+                ));
+            } else if largest.is_some_and(|l| from <= l) || from > max {
+                ok = false;
+                self.errors.push(format!(
+                    "open_enum {}: from = {from} must lie above every item (largest {}) and fit the enum (at most {max})",
+                    e.name,
+                    largest.unwrap_or(0)
+                ));
+            } else {
+                open_from = Some(from);
+            }
+        }
         ok.then_some(TypeKind::Enum {
             repr,
             items,

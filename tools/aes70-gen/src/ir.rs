@@ -55,7 +55,8 @@ pub enum TypeKind {
         items: Vec<EnumItem>,
         /// Set when the model lists a base item (`ExpansionBase`,
         /// `ProprietaryBase` or `ProprietaryValueBase`; it stays in `items`):
-        /// its value, from which every value up is legal.
+        /// its value, from which every value up is legal. Also set, with no
+        /// base item, by an `open_enum` override.
         open_from: Option<u32>,
     },
     /// Width from the bitset's parent (`OcaBitSet16`) or a `bitset_width`

@@ -454,6 +454,57 @@ fn base_item_opens_an_enum() {
 }
 
 #[test]
+fn open_enum_override_opens_an_enum_without_a_base_item() {
+    let ov = overrides(&format!(
+        "[[open_enum]]\nelement = \"OcaMuteState\"\nfrom = 3\n{R}\n"
+    ));
+    let m = resolve(&mini(), &ov).unwrap();
+    let TypeKind::Enum {
+        open_from, items, ..
+    } = &ty(&m, "OcaMuteState").kind
+    else {
+        panic!("OcaMuteState is not an enum")
+    };
+    assert_eq!(*open_from, Some(3));
+    assert_eq!(items.len(), 2);
+}
+
+#[test]
+fn open_enum_override_errors() {
+    // From not above every item (Unmuted is 2), or too wide for a u8 enum.
+    for from in ["2", "256"] {
+        let ov = overrides(&format!(
+            "[[open_enum]]\nelement = \"OcaMuteState\"\nfrom = {from}\n{R}\n"
+        ));
+        let errs = errors(&mini(), &ov);
+        assert!(
+            has_error(&errs, &["open_enum OcaMuteState", "above every item"]),
+            "{errs:?}"
+        );
+    }
+    // The model opens it already.
+    let mut raw = mini();
+    let mut base = field(&mut raw, "OcaMuteState", "Muted").clone();
+    base.name = "ExpansionBase".to_string();
+    base.initial = Some("128".to_string());
+    element(&mut raw, "OcaMuteState").attributes.push(base);
+    let ov = overrides(&format!(
+        "[[open_enum]]\nelement = \"OcaMuteState\"\nfrom = 3\n{R}\n"
+    ));
+    let errs = errors(&raw, &ov);
+    assert!(
+        has_error(&errs, &["open_enum OcaMuteState", "ExpansionBase"]),
+        "{errs:?}"
+    );
+    // Not an enum: unused.
+    let ov = overrides(&format!(
+        "[[open_enum]]\nelement = \"OcaPair\"\nfrom = 3\n{R}\n"
+    ));
+    let errs = errors(&mini(), &ov);
+    assert!(has_error(&errs, &["open_enum OcaPair"]), "{errs:?}");
+}
+
+#[test]
 fn unknown_base_item_is_an_error() {
     let mut raw = mini();
     let mut base = field(&mut raw, "OcaMuteState", "Muted").clone();
