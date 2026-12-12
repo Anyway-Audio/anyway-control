@@ -243,7 +243,13 @@ fn worker_base_starts_enabled_without_latency() {
 #[test]
 fn worker_rules_are_provisional() {
     let p = aes70_device::PROVISIONAL;
-    for needle in ["owner 0", "latency"] {
+    for needle in [
+        "answers owner 0",
+        "empty role and object-number paths",
+        "from the root block's member down",
+        "no latency answers NotImplemented",
+        "negative or non-finite latency is ParameterOutOfRange",
+    ] {
         assert!(p.iter().any(|r| r.contains(needle)), "{needle}: {p:#?}");
     }
 }

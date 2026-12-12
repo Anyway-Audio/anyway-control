@@ -29,8 +29,8 @@ feature `tokio` (which brings in `std`) it serves a device over TCP.
 - `Device`: the object tree and the controllers' sessions, with no
   networking of its own: bytes and time in, bytes out. It answers the
   `OcaRoot` methods of every object itself, locks included (a lock belongs
-  to the session that set it and ends with it; `set_lockable` turns
-  locking off for an object), and holds the root block (100) and a
+  to the session that set it and ends with it; user objects are lockable,
+  the root block and managers are not, and `set_lockable` changes that), and holds the root block (100) and a
   `DeviceManager` (1) filled in from `DeviceInfo`. `Block` is a
   ready-made block that lists its members.
 - `WorkerBase` and `impl_worker!`, `AgentBase` and `impl_agent!`:

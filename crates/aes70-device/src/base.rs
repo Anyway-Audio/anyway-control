@@ -39,7 +39,9 @@ pub struct AgentBase {
 }
 
 /// Implements `OcaWorker` for a type from its [`WorkerBase`] field:
-/// `impl_worker!(Type, field)`. Answers 2.1 and 2.2 (enabled), 2.8 and 2.9
+/// `impl_worker!(Type, field)`, where `field` is a named field (not a
+/// tuple index) of type `WorkerBase`. The type must also implement
+/// `OcaRoot`. Answers 2.1 and 2.2 (enabled), 2.8 and 2.9
 /// (label), 2.10 (owner), 2.11 and 2.12 (latency) and 2.13 (path); the port
 /// methods keep their default (`NotImplemented`). A set that changes a
 /// value raises `PropertyChanged` for its property.
@@ -131,7 +133,9 @@ macro_rules! impl_worker {
 }
 
 /// Implements `OcaAgent` for a type from its [`AgentBase`] field:
-/// `impl_agent!(Type, field)`. Answers 2.1 and 2.2 (label), 2.3 (owner)
+/// `impl_agent!(Type, field)`, where `field` is a named field (not a
+/// tuple index) of type `AgentBase`. The type must also implement
+/// `OcaRoot`. Answers 2.1 and 2.2 (label), 2.3 (owner)
 /// and 2.4 (path). A label set that changes it raises `PropertyChanged`
 /// for property 2.1.
 #[macro_export]
@@ -217,7 +221,7 @@ pub fn set_latency(
 }
 
 /// The block holding the called object; 0 for an object in no block (the
-/// root block).
+/// root block) and for an object not in the tree (a test context).
 pub fn owner(cx: &Context<'_>) -> OcaONo {
     cx.tree().parent(cx.this()).unwrap_or(0)
 }

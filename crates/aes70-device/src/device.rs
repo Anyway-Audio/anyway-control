@@ -205,8 +205,9 @@ impl Device {
         result
     }
 
-    /// Sets whether object `ono` can be locked; objects are lockable when
-    /// added. Making a locked object not lockable ends its lock. No effect
+    /// Sets whether object `ono` can be locked. Objects are lockable when
+    /// added, except the root block and the managers, which start not
+    /// lockable. Making a locked object not lockable ends its lock. No effect
     /// on an object that does not exist.
     pub fn set_lockable(&mut self, ono: u32, lockable: bool) {
         if !self.tree.set_lockable(ono, lockable) || lockable {
@@ -325,9 +326,14 @@ impl Device {
     }
 
     /// Records an object; the caller has checked the number and parent.
+    /// The root block and an object at a manager's number start not
+    /// lockable (Provisional); every other object starts lockable.
     fn place(&mut self, ono: u32, role: &str, parent: Option<u32>, object: Box<dyn Object>) {
         self.tree
             .insert(ono, object.class(), role.to_string(), parent);
+        if ono == ROOT_BLOCK_ONO || MANAGER_NUMBERS.contains(&ono) {
+            self.tree.set_lockable(ono, false);
+        }
         self.objects.insert(ono, object);
     }
 
@@ -429,7 +435,8 @@ impl Device {
     /// response PDU answering all of them. Should that PDU, with what is
     /// already queued for the session, pass `Limits::max_queued_bytes`, the
     /// remaining commands are not executed and the session is closed. Events
-    /// raised are delivered after the responses are queued.
+    /// raised are delivered after the responses are queued, and before the
+    /// session is closed, so that the end of its locks is announced last.
     fn run_commands(&mut self, s: SessionId, response_required: bool, commands: &[Command<'_>]) {
         let mut events = Vec::new();
         let mut answers = Vec::new();
@@ -457,22 +464,27 @@ impl Device {
             }
             answers.push(answer);
         }
-        if overflow {
-            drop(answers);
-            self.close(s);
+        let must_close = if overflow {
+            true
         } else if response_required {
-            self.queue_responses(s, &answers);
-        }
+            !self.queue_responses(s, &answers)
+        } else {
+            false
+        };
+        drop(answers);
         self.deliver(&events);
+        if must_close {
+            self.close(s);
+        }
     }
 
     /// Queues one response PDU for session `s`. Should it not encode, every
-    /// command is answered `DeviceError` instead; should that not encode or
-    /// fit either, the session is closed.
-    fn queue_responses(&mut self, s: SessionId, answers: &[(u32, OcaStatus, u8, Vec<u8>)]) {
+    /// command is answered `DeviceError` instead; `false` when that does not
+    /// encode or fit either, and the session is to be closed.
+    fn queue_responses(&mut self, s: SessionId, answers: &[(u32, OcaStatus, u8, Vec<u8>)]) -> bool {
         let limit = self.limits.max_queued_bytes;
         let Some(session) = self.sessions.get_mut(&s) else {
-            return;
+            return true;
         };
         let responses = answers
             .iter()
@@ -490,9 +502,7 @@ impl Device {
             }
             other => other,
         };
-        if queued.is_err() {
-            self.close(s);
-        }
+        queued.is_ok()
     }
 
     /// Executes one command from session `s`: `Ok(n)` with `n` output

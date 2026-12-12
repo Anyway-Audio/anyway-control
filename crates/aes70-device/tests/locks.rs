@@ -8,7 +8,7 @@ use aes70_model::{
     oca_gain, oca_root, oca_subscription_manager as sm, MethodId, OcaClassIdentification, OcaDB,
     OcaEvent, OcaEventID, OcaLockState, OcaNotificationDeliveryMode, OcaStatus,
 };
-use aes70_ocp1::{decode_pdu, KeepAlive, Pdu};
+use aes70_ocp1::{decode_pdu, encode_pdu, Command, KeepAlive, Pdu};
 
 const SUBSCRIPTION_MANAGER: u32 = aes70_model::object_numbers::SUBSCRIPTION_MANAGER;
 
@@ -199,8 +199,8 @@ fn unlock_by_other_session_is_refused() {
 fn not_lockable_is_not_implemented() {
     let (mut dev, g) = device();
     let mut a = Peer::connect(&mut dev);
-    // Objects are lockable by default, the root block included.
-    let (lockable,): (bool,) = a.call(&mut dev, 100, m(1, 2), &()).unwrap();
+    // Objects added by the device author are lockable by default.
+    let (lockable,): (bool,) = a.call(&mut dev, g, m(1, 2), &()).unwrap();
     assert!(lockable);
     dev.set_lockable(g, false);
     let (lockable,): (bool,) = a.call(&mut dev, g, m(1, 2), &()).unwrap();
@@ -324,6 +324,8 @@ fn closing_releases_only_that_sessions_locks() {
     let (mut dev, g) = device();
     let mut a = Peer::connect(&mut dev);
     let mut b = Peer::connect(&mut dev);
+    dev.set_lockable(100, true);
+    dev.set_lockable(1, true);
     lock_no_write(&mut a, &mut dev, g).unwrap();
     lock_no_write(&mut a, &mut dev, 100).unwrap();
     lock_no_write(&mut b, &mut dev, 1).unwrap();
@@ -338,19 +340,172 @@ fn closing_releases_only_that_sessions_locks() {
     assert_eq!(dev.tree().lock(9999), (OcaLockState::NoLock, None));
 }
 
+/// The managers and the root block start not lockable; `set_lockable` opts
+/// in.
+#[test]
+fn managers_and_root_block_start_not_lockable() {
+    let (mut dev, _) = device();
+    let mut a = Peer::connect(&mut dev);
+    for ono in [1, SUBSCRIPTION_MANAGER, 100] {
+        let (lockable,): (bool,) = a.call(&mut dev, ono, m(1, 2), &()).unwrap();
+        assert!(!lockable, "{ono}");
+        assert_eq!(
+            lock_no_write(&mut a, &mut dev, ono),
+            Err(OcaStatus::NotImplemented),
+            "{ono}"
+        );
+        assert_eq!(
+            lock_no_read_write(&mut a, &mut dev, ono),
+            Err(OcaStatus::NotImplemented),
+            "{ono}"
+        );
+    }
+    dev.set_lockable(100, true);
+    let (lockable,): (bool,) = a.call(&mut dev, 100, m(1, 2), &()).unwrap();
+    assert!(lockable);
+    lock_no_read_write(&mut a, &mut dev, 100).unwrap();
+    assert_eq!(
+        lock_state(&mut a, &mut dev, 100),
+        OcaLockState::LockNoReadWrite
+    );
+}
+
+/// One PDU that locks and then passes `max_queued_bytes`: the session
+/// closes, and its lock's announcements reach the subscriber in order, so
+/// the last one it sees is NoLock.
+#[test]
+fn lock_then_overflow_in_one_pdu_ends_unlocked() {
+    let mut dev = Device::new(
+        DeviceInfo::default(),
+        Limits {
+            max_queued_bytes: 100,
+            ..Limits::default()
+        },
+    );
+    let g = dev.add(dev.root(), "gain", TestGain(0.0)).unwrap().ono();
+    let mut a = Peer::connect(&mut dev);
+    let mut b = Peer::connect(&mut dev);
+    subscribe(&mut b, &mut dev, g);
+    // A lock (a 10-byte response), then GetRole on the root block six times
+    // (16 bytes each): 10 + 10 + 96 passes 100.
+    let mut messages = vec![Command {
+        handle: 1,
+        target: g,
+        method: oca_root::SET_LOCK_NO_WRITE,
+        param_count: 0,
+        params: &[],
+    }];
+    for handle in 2..8 {
+        messages.push(Command {
+            handle,
+            target: 100,
+            method: oca_root::GET_ROLE,
+            param_count: 0,
+            params: &[],
+        });
+    }
+    let mut pdu = Vec::new();
+    encode_pdu(
+        &Pdu::Commands {
+            response_required: true,
+            messages,
+        },
+        &mut pdu,
+    )
+    .unwrap();
+    a.send_raw(&mut dev, &pdu);
+    assert!(!dev.is_open(a.session()));
+    assert_eq!(dev.tree().lock(g), (OcaLockState::NoLock, None));
+    assert_eq!(lock_changes(&mut b, &mut dev).last(), Some(&0));
+    assert_eq!(lock_state(&mut b, &mut dev, g), OcaLockState::NoLock);
+}
+
+/// The announcement of one session's lock ending overflows another
+/// session's queue and closes it, which ends its own lock in turn; a third
+/// session hears of both.
+#[test]
+fn lock_release_that_overflows_closes_and_releases_in_turn() {
+    let mut dev = Device::new(
+        DeviceInfo::default(),
+        Limits {
+            max_queued_bytes: 100,
+            ..Limits::default()
+        },
+    );
+    let g1 = dev.add(dev.root(), "g1", TestGain(0.0)).unwrap();
+    let g2 = dev.add(dev.root(), "g2", TestGain(0.0)).unwrap().ono();
+    let mut a = Peer::connect(&mut dev);
+    let mut b = Peer::connect(&mut dev);
+    let mut c = Peer::connect(&mut dev);
+    subscribe(&mut b, &mut dev, g1.ono());
+    subscribe(&mut c, &mut dev, g1.ono());
+    subscribe(&mut c, &mut dev, g2);
+    lock_no_write(&mut a, &mut dev, g1.ono()).unwrap();
+    lock_no_write(&mut b, &mut dev, g2).unwrap();
+    lock_changes(&mut c, &mut dev);
+    // Three gain notifications (31 bytes each) left unread by B: 93 of 100.
+    for i in 0..3 {
+        dev.with(g1, |t, cx| t.set_gain(cx, i as f32)).unwrap();
+        c.poll(&mut dev);
+        c.take_notifications();
+    }
+    assert!(dev.is_open(b.session()));
+    // NoLock for g1 (29 bytes) does not fit in B's queue.
+    dev.disconnect(a.session());
+    assert!(!dev.is_open(b.session()));
+    assert!(dev.is_open(c.session()));
+    assert_eq!(dev.tree().lock(g1.ono()), (OcaLockState::NoLock, None));
+    assert_eq!(dev.tree().lock(g2), (OcaLockState::NoLock, None));
+    assert_eq!(lock_changes(&mut c, &mut dev), [0, 0]);
+}
+
+/// Subscriptions and notifications ignore locks: an object under another
+/// session's LockNoReadWrite still takes subscriptions through object 4 and
+/// still notifies, values included.
+#[test]
+fn subscriptions_and_notifications_ignore_locks() {
+    let (mut dev, g) = device();
+    let mut a = Peer::connect(&mut dev);
+    let mut b = Peer::connect(&mut dev);
+    lock_no_read_write(&mut a, &mut dev, g).unwrap();
+    assert_eq!(get_gain(&mut b, &mut dev, g), Err(OcaStatus::Locked));
+    subscribe(&mut b, &mut dev, g);
+    set_gain(&mut a, &mut dev, g, 3.0).unwrap();
+    b.poll(&mut dev);
+    let got = b.take_notifications();
+    assert_eq!(got.len(), 1);
+    let Pdu::Notifications2(ns) = decode_pdu(&got[0]).unwrap().pdu else {
+        panic!("a new-style notification")
+    };
+    // Property 4.1, 3.0, CurrentChanged.
+    assert_eq!(ns[0].emitter, g);
+    assert_eq!(ns[0].data, [0, 4, 0, 1, 0x40, 0x40, 0, 0, 1]);
+}
+
 #[test]
 fn lock_rules_are_provisional() {
     let p = aes70_device::PROVISIONAL;
     for needle in [
-        "belongs to the session",
+        "belongs to the session that set it",
+        "the holder's commands are never refused",
         "LockNoReadWrite",
         "starts with Get",
-        "not lockable",
-        "Unlock",
-        "kind",
+        "answers BadMethod, not Locked",
+        "another session has locked answers Locked",
+        "not lockable answers NotImplemented",
+        "lockable unless Device::set_lockable",
+        "the managers and the root block start not lockable",
+        "turning lockable off ends",
+        "does not hold the lock answers Locked",
+        "unlocking an unlocked object answers OK",
+        "may change the lock kind",
+        "same kind is OK and changes nothing",
         "Device::with",
         "LockState",
-        "session ends",
+        "when its session ends, however",
+        "notifications ignore locks",
+        "subscriptions ignore locks",
+        "delivered before the session is closed",
     ] {
         assert!(p.iter().any(|r| r.contains(needle)), "{needle}: {p:#?}");
     }
