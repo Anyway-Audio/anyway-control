@@ -1,9 +1,13 @@
 [package]
 name = "aes70-model"
-description = "AES70 object model types"
+description = "AES70 (OCA) object model: the standard's data types and class ID tables. no_std, no dependencies."
 edition.workspace = true
 license.workspace = true
 version.workspace = true
-publish.workspace = true
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
+readme = "../../README.md"
+publish = true
 
 [dependencies]
