@@ -226,3 +226,16 @@ fn error_constant_name_collision() {
         "{errs:#?}"
     );
 }
+
+#[test]
+fn error_member_name_not_an_identifier() {
+    let mut m = mini_model();
+    let c = m.classes.iter_mut().find(|c| c.name == "OcaMute").unwrap();
+    c.methods[0].name = "GetState[]".to_string();
+    let errs = emit_classes(&m, false).unwrap_err();
+    assert!(
+        errs.iter()
+            .any(|e| e.contains("OcaMute.GetState[]") && e.contains("not a valid Rust identifier")),
+        "{errs:#?}"
+    );
+}

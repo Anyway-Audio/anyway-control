@@ -89,9 +89,23 @@ impl<'m> Emitter<'m> {
     /// the generated data types (`Vec<OcaONo>`).
     pub(crate) fn type_string(&mut self, t: &TypeRef, site: &str) -> Option<String> {
         let ty = self.ty(t, &[], site, false)?;
-        let file: syn::File = syn::parse2(quote! { type T = #ty; }).ok()?;
+        let fail = |e: &mut Self, why: String| -> Option<String> {
+            e.errors
+                .push(format!("{site}: cannot spell the type as Rust: {why}"));
+            None
+        };
+        let file: syn::File = match syn::parse2(quote! { type T = #ty; }) {
+            Ok(f) => f,
+            Err(err) => return fail(self, err.to_string()),
+        };
         let text = prettyplease::unparse(&file);
-        let body = text.trim().strip_prefix("type T =")?.strip_suffix(';')?;
+        let Some(body) = text
+            .trim()
+            .strip_prefix("type T =")
+            .and_then(|b| b.strip_suffix(';'))
+        else {
+            return fail(self, format!("unexpected formatted form {text:?}"));
+        };
         Some(body.split_whitespace().collect::<Vec<_>>().join(" "))
     }
 

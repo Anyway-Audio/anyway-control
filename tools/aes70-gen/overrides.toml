@@ -188,3 +188,11 @@ reason = "Provisional. Deprecated struct whose 11 fields have no style and are l
 [[opaque]]
 name = "OcaStreamConnectorIdentification"
 reason = "Provisional. Deprecated struct whose 4 fields have no style and are listed alphabetically, so the wire field order is not recoverable from the model. To be revisited against the AES70-2 text."
+
+# ----------------------------------------------------------------- member_name
+
+[[member_name]]
+class = "OcaSwitch"
+member = "PositionEnable[]"
+value = "PositionEnable"
+reason = "Provisional. The model names this property 'PositionEnable[]', which is no identifier; the '[]' is UML array notation leaked into the name (the property is a deprecated old name sharing its ID with PositionEnableFlags, a list of booleans). Renamed to PositionEnable, which nothing else in OcaSwitch uses. To be revisited against the AES70-2 text."

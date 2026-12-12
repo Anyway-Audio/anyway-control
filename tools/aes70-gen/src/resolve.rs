@@ -64,6 +64,8 @@ pub struct Overrides {
     pub style: Vec<StyleFix>,
     #[serde(default)]
     pub kind: Vec<KindFix>,
+    #[serde(default)]
+    pub member_name: Vec<MemberName>,
 }
 
 /// Replace a type string (compared after trimming) wherever it occurs.
@@ -150,6 +152,16 @@ pub struct KindFix {
     pub reason: String,
 }
 
+/// Replace the name of a class member.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MemberName {
+    pub class: String,
+    pub member: String,
+    pub value: String,
+    pub reason: String,
+}
+
 /// Override kinds, in the order [`Overrides::entries`] lists them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 enum OverrideKind {
@@ -162,6 +174,7 @@ enum OverrideKind {
     SkipElement,
     Style,
     Kind,
+    MemberName,
 }
 
 impl Overrides {
@@ -219,6 +232,10 @@ impl Overrides {
                 format!("kind {}", o.element),
                 &o.reason,
             ));
+        }
+        for (i, o) in self.member_name.iter().enumerate() {
+            let label = format!("member_name {}.{}", o.class, o.member);
+            out.push((OverrideKind::MemberName, i, label, &o.reason));
         }
         out
     }
@@ -367,6 +384,18 @@ impl<'o> Resolver<'o> {
         let list = &ov.opaque;
         self.find(OverrideKind::Opaque, list, |o| !o.new && o.name == name)
             .is_some()
+    }
+
+    /// A member's name, or the one a `member_name` override substitutes.
+    fn member_name(&mut self, class: &str, member: &str) -> String {
+        let ov = self.ov;
+        let list = &ov.member_name;
+        match self.find(OverrideKind::MemberName, list, |o| {
+            o.class == class && o.member == member
+        }) {
+            Some(i) => list[i].value.clone(),
+            None => member.to_string(),
+        }
     }
 
     fn skip_member(&mut self, class: &str, member: &str) -> bool {
@@ -749,7 +778,7 @@ impl<'o> Resolver<'o> {
         }
         let ty = self.type_at(&site, a.type_str.as_deref())?;
         Some(PropertyDef {
-            name: a.name.clone(),
+            name: self.member_name(&e.name, &a.name),
             id,
             ty,
             deprecated: member_deprecated(a.stereotype.as_deref(), &marks),
@@ -796,7 +825,7 @@ impl<'o> Resolver<'o> {
             };
             if let Some(data) = data {
                 events.push(EventDef {
-                    name: o.name.clone(),
+                    name: self.member_name(&e.name, &o.name),
                     id,
                     data,
                     deprecated,
@@ -827,7 +856,7 @@ impl<'o> Resolver<'o> {
         }
         if ok {
             methods.push(MethodDef {
-                name: o.name.clone(),
+                name: self.member_name(&e.name, &o.name),
                 id,
                 inputs,
                 outputs,

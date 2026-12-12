@@ -96,6 +96,10 @@ fn renamed_member_resolves_to_current_name() {
         .iter()
         .find(|m| m.name == "LockTotal")
         .unwrap();
+    assert_eq!(
+        OCA_GAIN.method(id).unwrap().name,
+        "SetLockNoReadWrite" // resolved from a descendant
+    );
     assert_eq!(old.alias_of, Some("SetLockNoReadWrite"));
     assert!(old.deprecated);
     assert_eq!(old.id, id);
@@ -111,4 +115,26 @@ fn type_names_use_the_generated_spelling() {
         .collect::<Vec<_>>();
     assert!(!m.is_empty());
     assert!(m.iter().all(|t| !t.contains(" <") && !t.contains("< ")));
+    // A known generic parameter, spelled as in the data types.
+    let get_members = OCA_BLOCK
+        .methods
+        .iter()
+        .find(|m| m.name == "GetMembers")
+        .unwrap();
+    assert_eq!(
+        get_members.outputs[0].type_name,
+        "Vec<OcaObjectIdentification>"
+    );
+}
+
+#[test]
+#[allow(deprecated)]
+fn position_enable_override() {
+    let p = OCA_SWITCH
+        .properties
+        .iter()
+        .find(|p| p.name == "PositionEnable")
+        .unwrap();
+    assert_eq!(p.alias_of, Some("PositionEnableFlags"));
+    assert_eq!(oca_switch::PROP_POSITION_ENABLE, p.id);
 }

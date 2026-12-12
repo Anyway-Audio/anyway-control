@@ -550,3 +550,38 @@ fn number_outside_generic_argument_is_an_error() {
         &["OcaPair.Left", "16"]
     ));
 }
+
+#[test]
+fn member_name_override_renames_a_member() {
+    let ov = overrides(
+        r#"
+[[member_name]]
+class = "OcaMute"
+member = "GetState"
+value = "ReadState"
+reason = "test"
+"#,
+    );
+    let m = resolve(&mini(), &ov).unwrap();
+    let c = class(&m, "OcaMute");
+    assert!(c.methods.iter().any(|m| m.name == "ReadState"));
+    assert!(c.methods.iter().all(|m| m.name != "GetState"));
+}
+
+#[test]
+fn unused_member_name_override_is_an_error() {
+    let ov = overrides(
+        r#"
+[[member_name]]
+class = "OcaMute"
+member = "NoSuchMember"
+value = "Other"
+reason = "test"
+"#,
+    );
+    let errs = errors(&mini(), &ov);
+    assert!(
+        has_error(&errs, &["unused override", "OcaMute.NoSuchMember"]),
+        "{errs:?}"
+    );
+}

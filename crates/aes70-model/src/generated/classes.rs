@@ -16962,7 +16962,7 @@ pub static OCA_SWITCH: ClassInfo = ClassInfo {
             alias_of: None,
         },
         PropertyInfo {
-            name: "PositionEnable[]",
+            name: "PositionEnable",
             id: ElementId { level: 4, index: 3 },
             type_name: "Vec<OcaBoolean>",
             deprecated: true,
@@ -17196,7 +17196,7 @@ pub mod oca_switch {
     pub const PROP_POSITION_NAMES: ElementId = ElementId { level: 4, index: 2 };
     pub const PROP_POSITION_ENABLE_FLAGS: ElementId = ElementId { level: 4, index: 3 };
     #[deprecated(note = "deprecated in AES70-2024")]
-    pub const PROP_POSITION_ENABLE_ARRAY: ElementId = ElementId { level: 4, index: 3 };
+    pub const PROP_POSITION_ENABLE: ElementId = ElementId { level: 4, index: 3 };
     pub const GET_POSITION: ElementId = ElementId { level: 4, index: 1 };
     pub const SET_POSITION: ElementId = ElementId { level: 4, index: 2 };
     pub const GET_POSITION_NAME: ElementId = ElementId { level: 4, index: 3 };
@@ -19351,7 +19351,6 @@ pub static CLASSES: &[&ClassInfo] = &[
     &OCA_NETWORK_APPLICATION,
     &OCA_MEDIA_TRANSPORT_APPLICATION,
 ];
-const _: () = assert!(CLASSES.len() == 123);
 /// The class with this class ID, if the model has one.
 pub fn class_by_id(id: &[u16]) -> Option<&'static ClassInfo> {
     CLASSES.binary_search_by(|c| c.class_id.cmp(id)).ok().map(|i| CLASSES[i])

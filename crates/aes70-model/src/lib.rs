@@ -140,10 +140,15 @@ fn find<T>(
 ) -> Option<&'static T> {
     let mut class = Some(class);
     while let Some(c) = class {
-        let mut matches = items(c).iter().filter(|i| is_id(i));
-        let first = matches.next();
-        if let Some(i) = matches.find(|i| current(i)).or(first) {
-            return Some(i);
+        let mut first = None;
+        for i in items(c).iter().filter(|i| is_id(i)) {
+            if current(i) {
+                return Some(i);
+            }
+            first = first.or(Some(i));
+        }
+        if first.is_some() {
+            return first;
         }
         class = c.parent;
     }

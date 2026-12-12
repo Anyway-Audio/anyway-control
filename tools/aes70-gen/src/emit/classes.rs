@@ -15,11 +15,9 @@ pub fn emit_classes(m: &Model, docs: bool) -> Result<String, Vec<String>> {
     let mut errors = Vec::new();
     check_names(m, &mut errors);
     let mut items = Vec::new();
-    let mut statics = Vec::new();
     for c in &m.classes {
         if let Some(item) = class(&mut e, m, c, docs, &mut errors) {
             items.push(item);
-            statics.push(static_ident(&c.name));
         }
     }
     errors.append(&mut e.errors);
@@ -37,13 +35,11 @@ pub fn emit_classes(m: &Model, docs: bool) -> Result<String, Vec<String>> {
         return Err(errors);
     }
     let registry: Vec<Ident> = order.iter().map(|c| static_ident(&c.name)).collect();
-    let count = Literal::usize_unsuffixed(registry.len());
     let file = quote! {
         use crate::{ClassInfo, ElementId, EventInfo, MethodInfo, ParamInfo, PropertyInfo};
         #(#items)*
         /// Every class, sorted by class ID.
         pub static CLASSES: &[&ClassInfo] = &[#(&#registry),*];
-        const _: () = assert!(CLASSES.len() == #count);
         /// The class with this class ID, if the model has one.
         pub fn class_by_id(id: &[u16]) -> Option<&'static ClassInfo> {
             CLASSES
@@ -56,10 +52,8 @@ pub fn emit_classes(m: &Model, docs: bool) -> Result<String, Vec<String>> {
     Ok(format!("{HEADER}\n{}", prettyplease::unparse(&file)))
 }
 
-/// A model name in SCREAMING_SNAKE. A trailing `[]` (a few array-valued
-/// properties) reads as `Array`.
 fn screaming(name: &str) -> String {
-    snake(&name.replace("[]", "Array")).to_ascii_uppercase()
+    snake(name).to_ascii_uppercase()
 }
 
 fn static_ident(name: &str) -> Ident {
