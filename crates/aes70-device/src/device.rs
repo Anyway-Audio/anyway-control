@@ -1,125 +1,19 @@
 use crate::object::{inputs, inputs_end, outputs};
 use crate::session::Session;
-use crate::{Block, Context, DeviceManager, Object, RaisedEvent, SessionId, Tree};
+use crate::{
+    AddError, Block, Context, DeviceInfo, DeviceManager, Handle, Limits, Object, RaisedEvent,
+    SessionId, Tree,
+};
 use aes70_model::{
     object_numbers, oca_root, MethodId, OcaClassID, OcaClassIdentification, OcaStatus,
     FIRST_FREE_ONO, ROOT_BLOCK_ONO,
 };
-use aes70_ocp1::{decode_pdu, encode_pdu, Command, Encode, Pdu, Response, DEFAULT_MAX_PDU_LEN};
+use aes70_ocp1::{decode_pdu, encode_pdu, Command, Encode, Pdu, Response, MIN_PDU_LEN};
 use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use core::fmt;
-use core::marker::PhantomData;
-
-/// What the device manager reports about the device.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct DeviceInfo {
-    /// The product's model name.
-    pub model: String,
-    pub manufacturer: String,
-    pub serial: String,
-    /// The device's name; controllers may change it.
-    pub name: String,
-    /// The product's revision.
-    pub version: String,
-}
-
-/// Bounds on what peers can make the device hold.
-#[derive(Clone, Debug)]
-pub struct Limits {
-    /// Sessions open at once (default 16).
-    pub max_sessions: usize,
-    /// The largest PDU accepted, sync byte included (default
-    /// [`DEFAULT_MAX_PDU_LEN`]).
-    pub max_pdu_len: usize,
-    /// Subscriptions one session may hold (default 4096).
-    pub max_subscriptions_per_session: usize,
-    /// Bytes queued for a session that is not reading (default 1 MiB).
-    pub max_queued_bytes: usize,
-}
-
-impl Default for Limits {
-    fn default() -> Self {
-        Limits {
-            max_sessions: 16,
-            max_pdu_len: DEFAULT_MAX_PDU_LEN,
-            max_subscriptions_per_session: 4096,
-            max_queued_bytes: 1 << 20,
-        }
-    }
-}
-
-/// An object of type `T` in a device's tree, as returned by
-/// [`Device::add`].
-pub struct Handle<T> {
-    ono: u32,
-    _type: PhantomData<fn() -> T>,
-}
-
-impl<T> Handle<T> {
-    pub(crate) fn new(ono: u32) -> Handle<T> {
-        Handle {
-            ono,
-            _type: PhantomData,
-        }
-    }
-
-    /// The object's number.
-    pub fn ono(self) -> u32 {
-        self.ono
-    }
-}
-
-impl<T> Clone for Handle<T> {
-    fn clone(&self) -> Self {
-        *self
-    }
-}
-
-impl<T> Copy for Handle<T> {}
-
-impl<T> PartialEq for Handle<T> {
-    fn eq(&self, other: &Self) -> bool {
-        self.ono == other.ono
-    }
-}
-
-impl<T> Eq for Handle<T> {}
-
-impl<T> fmt::Debug for Handle<T> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_tuple("Handle").field(&self.ono).finish()
-    }
-}
-
-/// Why an object could not be added.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum AddError {
-    /// The parent is not in this device.
-    UnknownParent,
-    /// The parent is not a block.
-    NotABlock,
-    /// The number is taken (or, for [`Device::add`], no number is left).
-    ObjectNumberInUse,
-    /// The number is below [`FIRST_FREE_ONO`] and is not the fixed number of
-    /// a manager added as that manager.
-    ReservedObjectNumber,
-}
-
-impl fmt::Display for AddError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            AddError::UnknownParent => "the parent is not in this device",
-            AddError::NotABlock => "the parent is not a block",
-            AddError::ObjectNumberInUse => "the object number is in use",
-            AddError::ReservedObjectNumber => "the object number is reserved",
-        })
-    }
-}
-
-impl core::error::Error for AddError {}
 
 /// The managers' fixed object numbers.
 #[allow(deprecated)]
@@ -139,6 +33,9 @@ const MANAGER_NUMBERS: &[u32] = &[
     object_numbers::DIAGNOSTIC_MANAGER,
     object_numbers::LOCK_MANAGER,
 ];
+
+/// A response message without its parameters: size, handle, status, count.
+const RESPONSE_FIXED: usize = 10;
 
 /// Role of the root block. Provisional.
 const ROOT_ROLE: &str = "Root";
@@ -226,7 +123,7 @@ impl Device {
         while self.tree.contains(ono) {
             ono = ono.checked_add(1).ok_or(AddError::ObjectNumberInUse)?;
         }
-        self.place(ono, role, Some(parent.ono), Box::new(object));
+        self.place(ono, role, Some(parent.ono()), Box::new(object));
         self.next_ono = ono.saturating_add(1);
         Ok(Handle::new(ono))
     }
@@ -247,7 +144,7 @@ impl Device {
             return Err(AddError::ObjectNumberInUse);
         }
         let parent = if ono >= FIRST_FREE_ONO {
-            Some(parent.ono)
+            Some(parent.ono())
         } else if MANAGER_NUMBERS.contains(&ono) && object.class().is_a(&aes70_model::OCA_MANAGER) {
             None
         } else {
@@ -272,10 +169,10 @@ impl Device {
         let mut events = Vec::new();
         let object = self
             .objects
-            .get_mut(&h.ono)
+            .get_mut(&h.ono())
             .and_then(|o| (**o).as_any_mut().downcast_mut::<T>())
             .expect("the handle belongs to another device");
-        let mut cx = Context::new(h.ono, None, &self.tree, &mut events);
+        let mut cx = Context::new(h.ono(), None, &self.tree, &mut events);
         let result = f(object, &mut cx);
         let dropped = cx.dropped_events();
         self.count_dropped(dropped);
@@ -352,7 +249,10 @@ impl Device {
     }
 
     fn check_parent(&self, parent: Handle<Block>) -> Result<(), AddError> {
-        let class = self.tree.class(parent.ono).ok_or(AddError::UnknownParent)?;
+        let class = self
+            .tree
+            .class(parent.ono())
+            .ok_or(AddError::UnknownParent)?;
         if !class.is_a(&aes70_model::OCA_BLOCK) {
             return Err(AddError::NotABlock);
         }
@@ -397,20 +297,38 @@ impl Device {
     }
 
     /// Executes `commands` in order; when a response is required, queues one
-    /// response PDU answering all of them. Events raised are delivered after
-    /// the responses are queued.
+    /// response PDU answering all of them. Should that PDU, with what is
+    /// already queued for the session, pass `Limits::max_queued_bytes`, the
+    /// remaining commands are not executed and the session is closed. Events
+    /// raised are delivered after the responses are queued.
     fn run_commands(&mut self, s: SessionId, response_required: bool, commands: &[Command<'_>]) {
         let mut events = Vec::new();
-        let mut answers = Vec::with_capacity(commands.len());
+        let mut answers = Vec::new();
+        // The size the response PDU would have, plus what is queued.
+        let queued = self.sessions.get(&s).map_or(0, |session| session.out.len());
+        let mut total = queued.saturating_add(MIN_PDU_LEN);
+        let mut overflow = false;
         for c in commands {
             let mut out = Vec::new();
-            let answer = match self.execute(s, c, &mut events, &mut out) {
+            let result = self.execute(s, c, &mut events, &mut out);
+            if !response_required {
+                continue;
+            }
+            let answer = match result {
                 Ok(count) => (c.handle, OcaStatus::OK, count, out),
                 Err(status) => (c.handle, status, 0, Vec::new()),
             };
+            total = total.saturating_add(RESPONSE_FIXED.saturating_add(answer.3.len()));
+            if total > self.limits.max_queued_bytes {
+                overflow = true;
+                break;
+            }
             answers.push(answer);
         }
-        if response_required {
+        if overflow {
+            drop(answers);
+            self.close(s);
+        } else if response_required {
             self.queue_responses(s, &answers);
         }
         self.deliver(events);

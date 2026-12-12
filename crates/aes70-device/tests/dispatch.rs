@@ -296,11 +296,12 @@ fn opaque_input_without_bytes_is_a_parameter_error() {
 
 #[test]
 fn dispatch_rules_are_provisional() {
-    // The dispatch rules come first; later entries belong to the device core.
-    let p = aes70_device::PROVISIONAL
-        .get(..4)
-        .expect("the dispatch rules");
+    let p = aes70_device::PROVISIONAL;
     assert!(p.iter().any(|r| r.contains("leftover bytes")), "{p:#?}");
-    assert!(p.iter().any(|r| r.contains("ignored")), "{p:#?}");
+    assert!(
+        p.iter()
+            .any(|r| r.contains("parameters beyond those a method takes are ignored")),
+        "{p:#?}"
+    );
     assert!(p.iter().any(|r| r.contains("no bytes")), "{p:#?}");
 }

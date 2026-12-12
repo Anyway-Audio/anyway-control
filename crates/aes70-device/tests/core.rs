@@ -9,6 +9,70 @@ use aes70_model::{
     OcaManagerDescriptor, OcaObjectIdentification, OcaStatus, OCA_BLOCK,
 };
 use aes70_ocp1::{decode_pdu, encode_pdu, Command, Pdu};
+use std::alloc::{GlobalAlloc, Layout, System};
+use std::cell::Cell;
+
+// A counting global allocator, as in aes70-ocp1's hostile test: it measures
+// what one thread allocates while `measure` runs, so tests can run side by
+// side.
+
+/// Bytes allocated and not yet freed since counting began, and the highest
+/// that reached; `None` when counting is off.
+#[derive(Clone, Copy)]
+struct Stats {
+    live: isize,
+    peak: isize,
+}
+
+thread_local! {
+    static STATS: Cell<Option<Stats>> = const { Cell::new(None) };
+}
+
+fn record(delta: isize) {
+    let _ = STATS.try_with(|cell| {
+        if let Some(mut s) = cell.get() {
+            s.live += delta;
+            s.peak = s.peak.max(s.live);
+            cell.set(Some(s));
+        }
+    });
+}
+
+struct Counting;
+
+// SAFETY: every call is passed on to `System` unchanged; the counters are
+// thread-local cells that never allocate.
+unsafe impl GlobalAlloc for Counting {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        record(layout.size() as isize);
+        System.alloc(layout)
+    }
+    unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
+        record(layout.size() as isize);
+        System.alloc_zeroed(layout)
+    }
+    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+        record(-(layout.size() as isize));
+        System.dealloc(ptr, layout)
+    }
+    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
+        record(new_size as isize - layout.size() as isize);
+        System.realloc(ptr, layout, new_size)
+    }
+}
+
+#[global_allocator]
+static ALLOCATOR: Counting = Counting;
+
+/// Runs `f`; the peak of what this thread allocated meanwhile, in bytes.
+fn peak_allocation(f: impl FnOnce()) -> usize {
+    STATS.with(|cell| cell.set(Some(Stats { live: 0, peak: 0 })));
+    f();
+    let s = STATS
+        .with(|cell| cell.replace(None))
+        .expect("counting was on");
+    s.peak.max(0) as usize
+}
 
 fn m(level: u16, index: u16) -> MethodId {
     MethodId { level, index }
@@ -214,11 +278,101 @@ fn several_commands_one_pdu() {
         ]
     );
 
-    let back = p.send_raw(&mut dev, &command_pdu(false, &cmds));
+    // No response wanted: the commands still run (the rename takes effect)
+    // and nothing is sent.
+    let mut buf = Vec::new();
+    let rename =
+        Command::with_params(4, 1, m(3, 5), &(String::from("Quiet rename"),), &mut buf).unwrap();
+    let mut messages: Vec<Command<'_>> = cmds
+        .iter()
+        .map(|&(handle, target, method)| Command {
+            handle,
+            target,
+            method,
+            param_count: 0,
+            params: &[],
+        })
+        .collect();
+    messages.push(rename);
+    let mut pdu = Vec::new();
+    encode_pdu(
+        &Pdu::Commands {
+            response_required: false,
+            messages,
+        },
+        &mut pdu,
+    )
+    .unwrap();
+    let back = p.send_raw(&mut dev, &pdu);
     assert!(back.is_empty());
     let mut out = Vec::new();
     dev.transmit(p.session(), &mut out);
     assert!(out.is_empty());
+    let (name,): (String,) = p.call(&mut dev, 1, m(3, 4), &()).unwrap();
+    assert_eq!(name, "Quiet rename");
+}
+
+/// One PDU of thousands of commands each answered with the whole tree: once
+/// the answers pass `max_queued_bytes`, the session is closed and the rest
+/// is not executed, so memory stays bounded by the limit and the input.
+#[test]
+fn answers_past_queue_limit_close_the_session() {
+    const LIMIT: usize = 4096;
+    let limits = Limits {
+        max_queued_bytes: LIMIT,
+        ..Limits::default()
+    };
+    let mut dev = Device::new(info(), limits);
+    for i in 0..40 {
+        dev.add(dev.root(), &format!("Ch {i}"), Block::new())
+            .unwrap();
+    }
+    let a = Peer::connect(&mut dev);
+    let mut b = Peer::connect(&mut dev);
+    // 3,000 recursive listings of about 720 bytes each: some 2 MB of answers.
+    let cmds: Vec<(u32, u32, MethodId)> = (0..3000).map(|h| (h, 100, m(3, 6))).collect();
+    let pdu = command_pdu(true, &cmds);
+
+    let peak = peak_allocation(|| dev.receive(a.session(), &pdu, 0));
+    assert!(!dev.is_open(a.session()));
+    let bound = 4 * (LIMIT + pdu.len());
+    println!("input {} B, peak {peak} B, bound {bound} B", pdu.len());
+    assert!(
+        peak <= bound,
+        "peak {peak} B, bound {bound} B (input {} B)",
+        pdu.len()
+    );
+
+    let (id,): (OcaClassIdentification,) = b.call(&mut dev, 100, m(1, 1), &()).unwrap();
+    assert_eq!(id.class_id, OcaClassID(vec![1, 1, 3]));
+}
+
+/// Answers that stay within the limit are sent; what is already queued for
+/// the session counts towards it.
+#[test]
+fn queued_bytes_count_towards_the_limit() {
+    let limits = Limits {
+        max_queued_bytes: 100,
+        ..Limits::default()
+    };
+    let mut dev = Device::new(info(), limits);
+    let p = Peer::connect(&mut dev);
+    // 100 / 1.1 is answered with a 30-byte response PDU.
+    let one = command_pdu(true, &[(1, 100, m(1, 1))]);
+    for _ in 0..3 {
+        dev.receive(p.session(), &one, 0);
+    }
+    assert!(dev.is_open(p.session()));
+    let mut out = Vec::new();
+    dev.transmit(p.session(), &mut out);
+    assert_eq!(out.len(), 3 * 30);
+    // Not reading: 90 queued again, then the next answer would pass 100.
+    for _ in 0..3 {
+        dev.receive(p.session(), &one, 0);
+    }
+    assert!(dev.is_open(p.session()));
+    dev.receive(p.session(), &one, 0);
+    assert!(!dev.is_open(p.session()));
 }
 
 #[test]
@@ -396,6 +550,7 @@ fn core_rules_are_provisional() {
         "GetOcaVersion",
         "OcaProduct",
         "GetResetCause",
+        "max_queued_bytes",
     ] {
         assert!(p.iter().any(|r| r.contains(needle)), "{needle}: {p:#?}");
     }
