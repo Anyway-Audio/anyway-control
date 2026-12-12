@@ -48,6 +48,42 @@ pub struct OcaList2D<T>(pub alloc::vec::Vec<alloc::vec::Vec<T>>);
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct OcaArray2D<T>(pub alloc::vec::Vec<alloc::vec::Vec<T>>);
 
+/// A class ID: the list of u16 fields from the root class down (1.1.1.5 is
+/// `[1, 1, 1, 5]`).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub struct OcaClassID(pub alloc::vec::Vec<u16>);
+
+impl From<&[u16]> for OcaClassID {
+    fn from(fields: &[u16]) -> Self {
+        OcaClassID(fields.to_vec())
+    }
+}
+
+/// The wire bytes of a value whose type only the context gives (for example
+/// the new value in a property-changed event, whose type is that of the
+/// property).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct OcaAnyValue(pub alloc::vec::Vec<u8>);
+
+/// A value in the proprietary range of an open enum. Only the enum's
+/// `TryFrom` makes one, so a value the enum lists never sits inside one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ProprietaryValue<T>(T);
+
+impl<T> ProprietaryValue<T> {
+    /// For the generated `TryFrom` impls only.
+    pub(crate) const fn new(value: T) -> Self {
+        ProprietaryValue(value)
+    }
+}
+
+impl<T: Copy> ProprietaryValue<T> {
+    /// The raw number.
+    pub const fn get(self) -> T {
+        self.0
+    }
+}
+
 /// A number that names no item of the enum it was converted to; the error type
 /// of every generated `TryFrom`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

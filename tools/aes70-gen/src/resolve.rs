@@ -43,6 +43,8 @@ pub struct Overrides {
     #[serde(default)]
     pub opaque: Vec<Opaque>,
     #[serde(default)]
+    pub handwritten: Vec<HandWritten>,
+    #[serde(default)]
     pub type_param: Vec<TypeParam>,
     #[serde(default)]
     pub not_abstract: Vec<NotAbstract>,
@@ -86,6 +88,17 @@ pub struct Opaque {
     #[serde(default)]
     pub new: bool,
     pub was: Option<String>,
+    pub reason: String,
+}
+
+/// A type written by hand in the model crate: the element is not emitted, and
+/// references to it resolve to `crate::<name>`. `was` is the element's
+/// stereotype, checked against the model.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HandWritten {
+    pub name: String,
+    pub was: String,
     pub reason: String,
 }
 
@@ -211,6 +224,7 @@ pub struct BitsetWidth {
 enum OverrideKind {
     Rename,
     Opaque,
+    HandWritten,
     TypeParam,
     NotAbstract,
     ClassId,
@@ -243,6 +257,10 @@ impl Overrides {
                 format!("opaque {}", o.name),
                 &o.reason,
             ));
+        }
+        for (i, o) in self.handwritten.iter().enumerate() {
+            let label = format!("handwritten {}", o.name);
+            out.push((OverrideKind::HandWritten, i, label, &o.reason));
         }
         for (i, o) in self.type_param.iter().enumerate() {
             let label = format!("type_param {}.{}", o.struct_name, o.param);
@@ -364,6 +382,15 @@ pub fn resolve(raw: &RawModel, ov: &Overrides) -> Result<Model, Vec<String>> {
     let mut classes = Vec::new();
     for e in &raw.elements {
         if r.skip_element(e) {
+            continue;
+        }
+        if r.handwritten(e) {
+            types.push(TypeDef {
+                name: e.name.clone(),
+                kind: TypeKind::HandWritten,
+                deprecated: element_deprecated(e),
+                doc: e.doc.clone(),
+            });
             continue;
         }
         if r.opaque(e) {
@@ -500,6 +527,17 @@ impl<'o> Resolver<'o> {
             return false;
         };
         let label = format!("skip_element {}", e.name);
+        self.check_was(&label, "stereotype", &list[i].was, e.stereotype.as_deref());
+        true
+    }
+
+    fn handwritten(&mut self, e: &RawElement) -> bool {
+        let ov = self.ov;
+        let list = &ov.handwritten;
+        let Some(i) = self.find(OverrideKind::HandWritten, list, |o| o.name == e.name) else {
+            return false;
+        };
+        let label = format!("handwritten {}", e.name);
         self.check_was(&label, "stereotype", &list[i].was, e.stereotype.as_deref());
         true
     }

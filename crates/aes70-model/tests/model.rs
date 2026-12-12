@@ -204,12 +204,33 @@ fn each_wire_form_has_its_own_rust_type() {
 }
 
 #[test]
+fn class_id_is_a_list_of_fields() {
+    let id = OcaClassID::from(&[1u16, 1, 1, 5][..]);
+    assert_eq!(id.0, OCA_GAIN.class_id);
+    let ident = OcaClassIdentification {
+        class_id: id,
+        class_version: 3,
+    };
+    assert_eq!(ident.class_version, 3);
+}
+
+#[test]
+fn open_enum_has_one_form_per_value() {
+    assert_eq!(OcaLevelMeterLaw::try_from(1u8), Ok(OcaLevelMeterLaw::VU));
+    let p = OcaLevelMeterLaw::try_from(200u8).unwrap();
+    assert!(matches!(p, OcaLevelMeterLaw::Proprietary(v) if v.get() == 200));
+    assert_eq!(p.value(), 200);
+    assert_eq!(OcaLevelMeterLaw::try_from(100u8), Err(UnknownValue(100)));
+}
+
+#[test]
 fn open_enum_holds_proprietary_values() {
     type E = OcaPositionCoordinateSystem;
     assert_eq!(E::ProprietaryBase, 128);
-    assert_eq!(E::try_from(200u8), Ok(E::Proprietary(200)));
-    assert_eq!(E::Proprietary(200).value(), 200);
-    assert_eq!(E::try_from(128u8), Ok(E::Proprietary(128)));
+    let p = E::try_from(200u8).unwrap();
+    assert!(matches!(p, E::Proprietary(v) if v.get() == 200));
+    assert_eq!(p.value(), 200);
+    assert!(matches!(E::try_from(128u8), Ok(E::Proprietary(v)) if v.get() == 128));
     assert_eq!(E::try_from(6u8), Ok(E::NAV));
     assert_eq!(E::NAV.value(), 6);
     assert_eq!(E::try_from(50u8), Err(UnknownValue(50)));

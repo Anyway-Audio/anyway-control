@@ -669,6 +669,44 @@ fn type_param_override_applies() {
 }
 
 #[test]
+fn handwritten_override_leaves_the_type_to_the_model_crate() {
+    let ov = overrides(&format!(
+        "[[handwritten]]\nname = \"OcaPair\"\nwas = \"struct\"\n{R}\n"
+    ));
+    let m = resolve(&mini(), &ov).unwrap();
+    assert_eq!(ty(&m, "OcaPair").kind, TypeKind::HandWritten);
+    let src = aes70_gen::emit::emit_types(&m, false).unwrap();
+    assert!(!src.contains("struct OcaPair"), "{src}");
+}
+
+#[test]
+fn handwritten_override_naming_nothing_is_an_error() {
+    let ov = overrides(&format!(
+        "[[handwritten]]\nname = \"OcaNoSuchType\"\nwas = \"struct\"\n{R}\n"
+    ));
+    let errs = errors(&mini(), &ov);
+    assert!(
+        has_error(&errs, &["unused override", "OcaNoSuchType"]),
+        "{errs:?}"
+    );
+}
+
+#[test]
+fn handwritten_override_notices_a_corrected_model() {
+    let ov = overrides(&format!(
+        "[[handwritten]]\nname = \"OcaPair\"\nwas = \"datatype\"\n{R}\n"
+    ));
+    let errs = errors(&mini(), &ov);
+    assert!(
+        has_error(
+            &errs,
+            &["handwritten OcaPair", "\"datatype\"", "\"struct\""]
+        ),
+        "{errs:?}"
+    );
+}
+
+#[test]
 fn opaque_override_on_existing_type() {
     let ov = overrides(&format!(
         "[[opaque]]\nname = \"OcaPair\"\nwas = \"struct\"\n{R}\n"
@@ -855,7 +893,7 @@ fn bare_generic_head_needs_a_fill_override() {
     let m = resolve(&raw, &ov).unwrap();
     assert_eq!(m.fills, ["OcaPair.Left"]);
     let src = aes70_gen::emit::emit_types(&m, false).unwrap();
-    assert!(src.contains("pub left: Vec<u8>"), "{src}");
+    assert!(src.contains("pub left: crate::OcaAnyValue"), "{src}");
 }
 
 #[test]
@@ -877,7 +915,10 @@ fn bare_generic_struct_needs_a_fill_override() {
     ));
     let m = resolve(&raw, &ov).unwrap();
     let src = aes70_gen::emit::emit_classes(&m, false).unwrap();
-    assert!(src.contains("type_name: \"OcaPair<Vec<u8>>\""), "{src}");
+    assert!(
+        src.contains("type_name: \"OcaPair<crate::OcaAnyValue>\""),
+        "{src}"
+    );
 }
 
 #[test]

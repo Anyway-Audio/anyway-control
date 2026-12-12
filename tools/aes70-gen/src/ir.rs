@@ -25,7 +25,8 @@ pub struct Model {
     /// Sorted by name.
     pub classes: Vec<ClassDef>,
     /// Use sites, sorted, where a generic type used without (all of) its type
-    /// arguments is carried as bytes, each approved by a `fill` override. A
+    /// arguments is carried as `crate::OcaAnyValue` (the wire bytes of a value whose
+    /// type only the context gives), each approved by a `fill` override. A
     /// site is `Type.Field`, `Type` (a typedef), `Class.Member`, or
     /// `Class.Method(Param)`.
     pub fills: Vec<String>,
@@ -71,6 +72,9 @@ pub enum TypeKind {
     },
     /// Carried as raw bytes; set only by an override.
     Opaque,
+    /// Written by hand in the model crate (a `handwritten` override); not
+    /// emitted, and references to it spell `crate::<name>`.
+    HandWritten,
 }
 
 #[derive(Debug, Clone, PartialEq)]

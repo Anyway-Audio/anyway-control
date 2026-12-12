@@ -160,8 +160,8 @@ fn bare_variant_and_fixed_blob_are_bytes_only_at_a_fill_site() {
     ));
     m.fills = vec!["OcaOrgID".to_string(), "OcaWhen".to_string()];
     let src = emit_types(&m, false).unwrap();
-    assert!(src.contains("pub type OcaWhen = Vec<u8>;"));
-    assert!(src.contains("pub type OcaOrgID = Vec<u8>;"));
+    assert!(src.contains("pub type OcaWhen = crate::OcaAnyValue;"));
+    assert!(src.contains("pub type OcaOrgID = crate::OcaAnyValue;"));
     assert!(!src.contains("pub type OcaVariant"));
 }
 
@@ -311,12 +311,12 @@ fn open_enum_holds_proprietary_values() {
     syn::parse_file(&src).unwrap();
     let flat: String = src.split_whitespace().collect::<Vec<_>>().join(" ");
     for want in [
-        "pub enum OcaMuteState { Muted, Unmuted, Proprietary(u8), }",
+        "pub enum OcaMuteState { Muted, Unmuted, Proprietary(crate::ProprietaryValue<u8>), }",
         "pub const ExpansionBase: u8 = 128;",
         "1 => Ok(Self::Muted),",
-        "v if v >= 128 => Ok(Self::Proprietary(v)),",
+        "v if v >= 128 => Ok(Self::Proprietary(crate::ProprietaryValue::new(v))),",
         "_ => Err(crate::UnknownValue(u32::from(v))),",
-        "pub const fn value(self) -> u8 { match self { Self::Muted => 1, Self::Unmuted => 2, Self::Proprietary(v) => v, } }",
+        "pub const fn value(self) -> u8 { match self { Self::Muted => 1, Self::Unmuted => 2, Self::Proprietary(v) => v.get(), } }",
     ] {
         assert!(flat.contains(want), "{want} missing:\n{flat}");
     }

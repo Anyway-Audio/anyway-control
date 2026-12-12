@@ -718,7 +718,7 @@ pub static OCA_BLOCK: ClassInfo = ClassInfo {
             inputs: &[
                 ParamInfo {
                     name: "ClassID",
-                    type_name: "OcaClassID",
+                    type_name: "crate::OcaClassID",
                 },
                 ParamInfo {
                     name: "ConstructionParameters",
@@ -740,7 +740,7 @@ pub static OCA_BLOCK: ClassInfo = ClassInfo {
             inputs: &[
                 ParamInfo {
                     name: "ClassID",
-                    type_name: "OcaClassID",
+                    type_name: "crate::OcaClassID",
                 },
                 ParamInfo {
                     name: "ConstructionParameters",
@@ -1006,7 +1006,7 @@ pub static OCA_BLOCK: ClassInfo = ClassInfo {
                 },
                 ParamInfo {
                     name: "SearchClassID",
-                    type_name: "OcaClassID",
+                    type_name: "crate::OcaClassID",
                 },
                 ParamInfo {
                     name: "ResultFlags",
@@ -1036,7 +1036,7 @@ pub static OCA_BLOCK: ClassInfo = ClassInfo {
                 },
                 ParamInfo {
                     name: "SearchClassID",
-                    type_name: "OcaClassID",
+                    type_name: "crate::OcaClassID",
                 },
                 ParamInfo {
                     name: "ResultFlags",
@@ -1066,7 +1066,7 @@ pub static OCA_BLOCK: ClassInfo = ClassInfo {
                 },
                 ParamInfo {
                     name: "SearchClassID",
-                    type_name: "OcaClassID",
+                    type_name: "crate::OcaClassID",
                 },
                 ParamInfo {
                     name: "ResultFlags",
@@ -1096,7 +1096,7 @@ pub static OCA_BLOCK: ClassInfo = ClassInfo {
                 },
                 ParamInfo {
                     name: "SearchClassID",
-                    type_name: "OcaClassID",
+                    type_name: "crate::OcaClassID",
                 },
                 ParamInfo {
                     name: "ResultFlags",
@@ -1126,7 +1126,7 @@ pub static OCA_BLOCK: ClassInfo = ClassInfo {
                 },
                 ParamInfo {
                     name: "SearchClassID",
-                    type_name: "OcaClassID",
+                    type_name: "crate::OcaClassID",
                 },
                 ParamInfo {
                     name: "ResultFlags",
@@ -1156,7 +1156,7 @@ pub static OCA_BLOCK: ClassInfo = ClassInfo {
                 },
                 ParamInfo {
                     name: "SearchClassID",
-                    type_name: "OcaClassID",
+                    type_name: "crate::OcaClassID",
                 },
                 ParamInfo {
                     name: "ResultFlags",
@@ -1300,7 +1300,7 @@ pub static OCA_BLOCK: ClassInfo = ClassInfo {
             inputs: &[
                 ParamInfo {
                     name: "ClassID",
-                    type_name: "OcaClassID",
+                    type_name: "crate::OcaClassID",
                 },
                 ParamInfo {
                     name: "Name",
@@ -1672,7 +1672,7 @@ pub static OCA_BLOCK_FACTORY: ClassInfo = ClassInfo {
             inputs: &[
                 ParamInfo {
                     name: "ClassIdentification",
-                    type_name: "OcaClassID",
+                    type_name: "crate::OcaClassID",
                 },
                 ParamInfo {
                     name: "ConstructionParameters",
@@ -1694,7 +1694,7 @@ pub static OCA_BLOCK_FACTORY: ClassInfo = ClassInfo {
             inputs: &[
                 ParamInfo {
                     name: "ClassIdentification",
-                    type_name: "OcaClassID",
+                    type_name: "crate::OcaClassID",
                 },
                 ParamInfo {
                     name: "ConstructionParameters",
@@ -1921,7 +1921,7 @@ pub static OCA_BLOCK_FACTORY: ClassInfo = ClassInfo {
             inputs: &[
                 ParamInfo {
                     name: "ClassIdentification",
-                    type_name: "OcaClassID",
+                    type_name: "crate::OcaClassID",
                 },
                 ParamInfo {
                     name: "ConstructionParameters",
@@ -2105,7 +2105,7 @@ pub static OCA_BLOCK_FACTORY_AGENT: ClassInfo = ClassInfo {
             inputs: &[
                 ParamInfo {
                     name: "ClassIdentification",
-                    type_name: "OcaClassID",
+                    type_name: "crate::OcaClassID",
                 },
                 ParamInfo {
                     name: "ConstructionParameters",
@@ -2158,7 +2158,7 @@ pub static OCA_BLOCK_FACTORY_AGENT: ClassInfo = ClassInfo {
             inputs: &[
                 ParamInfo {
                     name: "ClassIdentification",
-                    type_name: "OcaClassID",
+                    type_name: "crate::OcaClassID",
                 },
                 ParamInfo {
                     name: "ConstructionParameters",
@@ -15055,7 +15055,7 @@ pub static OCA_ROOT: ClassInfo = ClassInfo {
         EventInfo {
             name: "PropertyChanged",
             id: EventId { level: 1, index: 1 },
-            data_type_name: "OcaPropertyChangedEventData<Vec<u8>>",
+            data_type_name: "OcaPropertyChangedEventData<crate::OcaAnyValue>",
             deprecated: false,
             alias_of: None,
         },
