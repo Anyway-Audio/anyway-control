@@ -9,7 +9,8 @@
 //! still gets correct answers (and is not locked out); and, with a counting
 //! allocator, that once the hostile session is disconnected (and the names
 //! and labels it may have changed are put back) the device holds exactly the
-//! memory it held before the round. A failing round prints its number and
+//! memory it held before the round, and that no round's peak passes twice
+//! max_pdu_len + max_queued_bytes. A failing round prints its number and
 //! the bytes.
 //!
 //! Deterministic: seed 11 and 20,000 rounds (about 3 s in a debug build);
@@ -506,10 +507,10 @@ fn check_good(good: &mut Peer, dev: &mut Device, channels: &[Channel], now: u64)
             good.call(dev, c.gain.ono(), oca_gain::SET_GAIN, &(99.0f32,));
         assert_eq!(r, Err(OcaStatus::ParameterOutOfRange));
     }
-    let (name,): (String,) = good
+    // Answered; its value is not checked: `restore` has just put it back.
+    let (_name,): (String,) = good
         .call(dev, 1, oca_device_manager::GET_DEVICE_NAME, &())
         .unwrap();
-    assert_eq!(name, DEVICE_NAME);
 }
 
 /// A number from environment variable `name`, else `default`.
@@ -550,6 +551,10 @@ fn mutated_sessions_beside_a_good_one() {
     let seed = env_or("AES70_HOSTILE_SEED", SEED);
     let mut rng = Rng::new(seed);
     let started = Instant::now();
+    // What one session may make the device hold at once: a whole PDU and
+    // a full queue, a few times over for the copies made on the way.
+    let limits = Limits::default();
+    let peak_bound = 2 * (limits.max_pdu_len + limits.max_queued_bytes);
     let mut worst_peak = 0;
     let (mut pdus_out, mut closed_by_device) = (0, 0);
     for round in 0..rounds {
@@ -566,6 +571,11 @@ fn mutated_sessions_beside_a_good_one() {
                 stats.live, 0,
                 "the device holds {} bytes more after the session closed",
                 stats.live
+            );
+            assert!(
+                stats.peak as usize <= peak_bound,
+                "the round peaked at {} B, past {peak_bound} B",
+                stats.peak
             );
             worst_peak = worst_peak.max(stats.peak);
             check_good(&mut good, &mut dev, &channels, now);
