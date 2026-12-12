@@ -31,48 +31,90 @@
 //! `OK` and raises nothing. Constructors never panic:
 //!
 //! - an initial value outside the range is clamped into it;
-//! - an inverted range (start above end), or one with a NaN bound,
-//!   collapses to the initial value;
-//! - a NaN initial value counts as 0.
+//! - an inverted range (start above end), or one with a non-finite bound
+//!   (NaN or an infinity), collapses to the initial value;
+//! - a non-finite initial value counts as 0.
 //!
-//! A sensor's reading starts at the low end (start) of its range, so an
-//! inverted range collapses to its start and a range with a NaN bound to 0.
-//! Its `set_reading` clamps the reading into the range and ignores NaN; its
-//! reading state is always `Valid`.
+//! So every stored value is finite. A sensor's reading starts at the low
+//! end (start) of its range: an inverted range, or one with a non-finite
+//! bound, collapses to its start when that is finite, else to 0. Its
+//! `set_reading` clamps the reading into the range; a non-finite reading
+//! keeps the old one and raises nothing. Its reading state is always
+//! `Valid`.
+//!
+//! # Lengths
+//!
+//! A string (counted in characters), a list of switch position names and a
+//! bitstring (counted in bits) go on the wire with a 16-bit length, so none
+//! may pass 65535. Setters refuse a longer value with `ParameterOutOfRange`;
+//! constructors truncate one (labels included) to 65535. So every stored
+//! value encodes, and no event is dropped for being unencodable.
+
+/// `OcaSensor` for a ready-made sensor: the reading state is always `Valid`.
+macro_rules! valid_sensor {
+    ($ty:ident) => {
+        impl $crate::generated::OcaSensor for $ty {
+            fn get_reading_state(
+                &mut self,
+                _cx: &mut $crate::Context<'_>,
+            ) -> Result<aes70_model::OcaSensorReadingState, aes70_model::OcaStatus> {
+                Ok(aes70_model::OcaSensorReadingState::Valid)
+            }
+        }
+    };
+}
 
 mod audio;
 mod basic;
+mod text;
 
 pub use audio::{Delay, Gain, LevelSensor, Mute, Polarity, Switch};
 pub use basic::{
-    BitstringActuator, BitstringSensor, BooleanActuator, BooleanSensor, Float32Actuator,
-    Float32Sensor, Float64Actuator, Float64Sensor, Int16Actuator, Int16Sensor, Int32Actuator,
-    Int32Sensor, Int64Actuator, Int64Sensor, Int8Actuator, Int8Sensor, StringActuator,
-    StringSensor, Uint16Actuator, Uint16Sensor, Uint32Actuator, Uint32Sensor, Uint64Actuator,
-    Uint64Sensor, Uint8Actuator, Uint8Sensor,
+    BooleanActuator, BooleanSensor, Float32Actuator, Float32Sensor, Float64Actuator, Float64Sensor,
+    Int16Actuator, Int16Sensor, Int32Actuator, Int32Sensor, Int64Actuator, Int64Sensor,
+    Int8Actuator, Int8Sensor, Uint16Actuator, Uint16Sensor, Uint32Actuator, Uint32Sensor,
+    Uint64Actuator, Uint64Sensor, Uint8Actuator, Uint8Sensor,
 };
+pub use text::{BitstringActuator, BitstringSensor, StringActuator, StringSensor};
 
 use crate::base::set_property;
-use crate::Context;
+use crate::{Context, WorkerBase};
 use aes70_model::{OcaStatus, PropertyId};
 use aes70_ocp1::Encode;
-use core::cmp::Ordering;
+use alloc::string::String;
 use core::ops::RangeInclusive;
+
+/// The most characters, bits or list entries a 16-bit wire length allows.
+const MAX_LEN: usize = u16::MAX as usize;
+
+/// Whether `s` fits a 16-bit wire length.
+fn fits(s: &str) -> bool {
+    s.chars().nth(MAX_LEN).is_none()
+}
+
+/// `s` cut to the first 65535 characters.
+fn truncated(s: String) -> String {
+    if fits(&s) {
+        s
+    } else {
+        s.chars().take(MAX_LEN).collect()
+    }
+}
+
+/// The worker state of a control labelled `label`, truncated to fit.
+fn worker(label: impl Into<String>) -> WorkerBase {
+    WorkerBase::new(truncated(label.into()))
+}
 
 /// A number a ranged control can hold.
 trait Scalar: Copy + PartialOrd + Default + Encode {
-    /// NaN, for a float kind.
-    fn is_nan(self) -> bool;
-    /// Neither NaN nor an infinity.
+    /// Neither NaN nor an infinity; always true for an integer kind.
     fn is_finite(self) -> bool;
 }
 
 macro_rules! int_scalar {
     ($($t:ty),*) => {$(
         impl Scalar for $t {
-            fn is_nan(self) -> bool {
-                false
-            }
             fn is_finite(self) -> bool {
                 true
             }
@@ -84,9 +126,6 @@ int_scalar!(i8, i16, i32, i64, u8, u16, u32, u64);
 macro_rules! float_scalar {
     ($($t:ty),*) => {$(
         impl Scalar for $t {
-            fn is_nan(self) -> bool {
-                <$t>::is_nan(self)
-            }
             fn is_finite(self) -> bool {
                 <$t>::is_finite(self)
             }
@@ -96,7 +135,7 @@ macro_rules! float_scalar {
 float_scalar!(f32, f64);
 
 /// A value and the inclusive range it stays in; `min <= value <= max`,
-/// and none of them NaN.
+/// all finite.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Bounded<T> {
     value: T,
@@ -107,17 +146,13 @@ struct Bounded<T> {
 impl<T: Scalar> Bounded<T> {
     /// `initial` in `range`, by the rules in the module docs.
     fn new(range: RangeInclusive<T>, initial: T) -> Bounded<T> {
-        let initial = if initial.is_nan() {
-            T::default()
-        } else {
+        let initial = if initial.is_finite() {
             initial
+        } else {
+            T::default()
         };
         let (min, max) = range.into_inner();
-        // None for a NaN bound, Greater for an inverted range.
-        if !matches!(
-            min.partial_cmp(&max),
-            Some(Ordering::Less | Ordering::Equal)
-        ) {
+        if !min.is_finite() || !max.is_finite() || min > max {
             return Bounded {
                 value: initial,
                 min: initial,
@@ -153,17 +188,17 @@ impl<T: Scalar> Bounded<T> {
         Ok(())
     }
 
-    /// Sets the value clamped into the range, as a sensor's reading; NaN is
-    /// ignored.
+    /// Sets the value clamped into the range, as a sensor's reading; a
+    /// non-finite value keeps the old one and raises nothing.
     fn set_clamped(&mut self, cx: &mut Context<'_>, value: T, id: PropertyId) {
-        if value.is_nan() {
+        if !value.is_finite() {
             return;
         }
         set_property(cx, &mut self.value, clamp(value, self.min, self.max), id);
     }
 }
 
-/// `value` limited to `min..=max` (`min <= max`, `value` not NaN).
+/// `value` limited to `min..=max` (`min <= max`, all finite).
 fn clamp<T: PartialOrd>(value: T, min: T, max: T) -> T {
     if value < min {
         min

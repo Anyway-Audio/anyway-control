@@ -1,6 +1,6 @@
 //! Gain, mute, polarity, delay, switch and level sensor.
 
-use super::Bounded;
+use super::{fits, truncated, worker, Bounded, MAX_LEN};
 use crate::base::set_property;
 use crate::generated::{
     OcaActuator, OcaDelay, OcaGain, OcaLevelSensor, OcaMute, OcaPolarity, OcaRoot, OcaSensor,
@@ -29,7 +29,7 @@ impl Gain {
     /// arguments follow the [module docs](super).
     pub fn new(label: impl Into<String>, range: RangeInclusive<OcaDB>, initial: OcaDB) -> Gain {
         Gain {
-            base: WorkerBase::new(label),
+            base: worker(label),
             gain: Bounded::new(range, initial),
         }
     }
@@ -74,7 +74,7 @@ impl Mute {
     /// A mute labelled `label`, muted when `muted`.
     pub fn new(label: impl Into<String>, muted: bool) -> Mute {
         Mute {
-            base: WorkerBase::new(label),
+            base: worker(label),
             state: if muted {
                 OcaMuteState::Muted
             } else {
@@ -127,7 +127,7 @@ impl Polarity {
     /// A polarity labelled `label`, inverted when `inverted`.
     pub fn new(label: impl Into<String>, inverted: bool) -> Polarity {
         Polarity {
-            base: WorkerBase::new(label),
+            base: worker(label),
             state: if inverted {
                 OcaPolarityState::Inverted
             } else {
@@ -191,7 +191,7 @@ impl Delay {
         initial: OcaTimeInterval,
     ) -> Delay {
         Delay {
-            base: WorkerBase::new(label),
+            base: worker(label),
             delay: Bounded::new(range_seconds, initial),
         }
     }
@@ -240,7 +240,8 @@ impl_object!(Delay, OcaDelay, aes70_model::OCA_DELAY);
 /// there are no names. A position, or a name index, at or beyond the number
 /// of names is `ParameterOutOfRange`, so a switch with no names takes no
 /// position. `SetPositionNames` must give as many names as the switch has;
-/// another number is `ParameterOutOfRange`.
+/// another number is `ParameterOutOfRange`. A name past 65535 characters is
+/// `ParameterOutOfRange` too.
 #[derive(Debug)]
 pub struct Switch {
     base: WorkerBase,
@@ -251,15 +252,18 @@ pub struct Switch {
 impl Switch {
     /// A switch labelled `label` with one position per name in
     /// `position_names`, at `initial`; an initial position beyond the names is
-    /// position 0.
-    pub fn new(label: impl Into<String>, position_names: Vec<String>, initial: u16) -> Switch {
+    /// position 0. The label and each name are truncated to 65535
+    /// characters, and the names to the first 65535.
+    pub fn new(label: impl Into<String>, mut position_names: Vec<String>, initial: u16) -> Switch {
+        position_names.truncate(MAX_LEN);
+        let position_names: Vec<String> = position_names.into_iter().map(truncated).collect();
         let position = if usize::from(initial) < position_names.len() {
             initial
         } else {
             0
         };
         Switch {
-            base: WorkerBase::new(label),
+            base: worker(label),
             position,
             names: position_names,
         }
@@ -317,6 +321,9 @@ impl OcaSwitch for Switch {
         index: u16,
         name: String,
     ) -> Result<(), OcaStatus> {
+        if !fits(&name) {
+            return Err(OcaStatus::ParameterOutOfRange);
+        }
         let slot = self
             .names
             .get_mut(usize::from(index))
@@ -337,7 +344,7 @@ impl OcaSwitch for Switch {
         cx: &mut Context<'_>,
         names: Vec<String>,
     ) -> Result<(), OcaStatus> {
-        if names.len() != self.names.len() {
+        if names.len() != self.names.len() || !names.iter().all(|n| fits(n)) {
             return Err(OcaStatus::ParameterOutOfRange);
         }
         set_property(cx, &mut self.names, names, oca_switch::PROP_POSITION_NAMES);
@@ -361,7 +368,7 @@ impl LevelSensor {
     /// end of the range.
     pub fn new(label: impl Into<String>, range: RangeInclusive<OcaDB>) -> LevelSensor {
         LevelSensor {
-            base: WorkerBase::new(label),
+            base: worker(label),
             reading: Bounded::sensor(range),
         }
     }

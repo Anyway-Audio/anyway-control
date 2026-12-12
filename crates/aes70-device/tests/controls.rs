@@ -150,6 +150,25 @@ fn constructors_take_odd_arguments() {
         (Gain::new("", -80.0..=f32::NAN, 3.0), (3.0, 3.0, 3.0)),
         (Gain::new("", -80.0..=12.0, f32::NAN), (0.0, -80.0, 12.0)),
         (Gain::new("", 1.0..=12.0, f32::NAN), (1.0, 1.0, 12.0)),
+        // A non-finite bound is treated as a NaN one; a non-finite initial
+        // value counts as 0.
+        (
+            Gain::new("", f32::NEG_INFINITY..=12.0, 3.0),
+            (3.0, 3.0, 3.0),
+        ),
+        (Gain::new("", -80.0..=f32::INFINITY, 3.0), (3.0, 3.0, 3.0)),
+        (
+            Gain::new("", -80.0..=12.0, f32::INFINITY),
+            (0.0, -80.0, 12.0),
+        ),
+        (
+            Gain::new("", -80.0..=12.0, f32::NEG_INFINITY),
+            (0.0, -80.0, 12.0),
+        ),
+        (
+            Gain::new("", f32::NEG_INFINITY..=f32::INFINITY, f32::INFINITY),
+            (0.0, 0.0, 0.0),
+        ),
     ];
     let mut p = Peer::connect(&mut dev);
     for (gain, want) in cases {
@@ -157,6 +176,17 @@ fn constructors_take_odd_arguments() {
         let got: (f32, f32, f32) = p.call(&mut dev, h.ono(), oca_gain::GET_GAIN, &()).unwrap();
         assert_eq!(got, want);
     }
+    let h = dev
+        .add(
+            root,
+            "F64",
+            Float64Actuator::new("", f64::NEG_INFINITY..=1.0, 0.5),
+        )
+        .unwrap();
+    let got: (f64, f64, f64) = p
+        .call(&mut dev, h.ono(), oca_float64_actuator::GET_SETTING, &())
+        .unwrap();
+    assert_eq!(got, (0.5, 0.5, 0.5));
     let h = dev
         .add(
             root,
@@ -168,12 +198,16 @@ fn constructors_take_odd_arguments() {
         .call(&mut dev, h.ono(), oca_int8_actuator::GET_SETTING, &())
         .unwrap();
     assert_eq!(got, (3, 3, 3));
-    // A sensor starts at the low end of its range; an inverted range
-    // collapses to its low end, a NaN one to 0.
+    // A sensor starts at the low end of its range; an inverted range, or
+    // one with a non-finite bound, collapses to its low end when that is
+    // finite, else to 0.
     for (range, want) in [
         (-60.0f32..=0.0, (-60.0, -60.0, 0.0)),
         (0.0..=-60.0, (0.0, 0.0, 0.0)),
         (f32::NAN..=0.0, (0.0, 0.0, 0.0)),
+        (f32::NEG_INFINITY..=0.0, (0.0, 0.0, 0.0)),
+        (-60.0..=f32::INFINITY, (-60.0, -60.0, -60.0)),
+        (-60.0..=f32::NAN, (-60.0, -60.0, -60.0)),
     ] {
         let h = dev.add(root, "Meter", LevelSensor::new("", range)).unwrap();
         let got: (f32, f32, f32) = p
@@ -427,9 +461,8 @@ fn level_sensor_reading_clamps_and_notifies() {
             0.0f32.to_be_bytes().to_vec()
         )]
     );
-    dev.with(h, |s, cx| s.set_reading(cx, f32::INFINITY));
-    assert!(changes(&mut p, &mut dev).is_empty());
-    dev.with(h, |s, cx| s.set_reading(cx, f32::NEG_INFINITY));
+    // Below the range: clamped to the bottom.
+    dev.with(h, |s, cx| s.set_reading(cx, -100.0));
     assert_eq!(
         changes(&mut p, &mut dev),
         [(
@@ -437,13 +470,17 @@ fn level_sensor_reading_clamps_and_notifies() {
             (-60.0f32).to_be_bytes().to_vec()
         )]
     );
-    // NaN is ignored.
-    dev.with(h, |s, cx| s.set_reading(cx, f32::NAN));
-    assert!(changes(&mut p, &mut dev).is_empty());
-    let got: (f32, f32, f32) = p
-        .call(&mut dev, h.ono(), oca_level_sensor::GET_READING, &())
-        .unwrap();
-    assert_eq!(got, (-60.0, -60.0, 0.0));
+    dev.with(h, |s, cx| s.set_reading(cx, -3.0));
+    assert_eq!(changes(&mut p, &mut dev).len(), 1);
+    // A non-finite reading keeps the old one and raises nothing.
+    for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+        dev.with(h, |s, cx| s.set_reading(cx, bad));
+        assert!(changes(&mut p, &mut dev).is_empty(), "{bad}");
+        let got: (f32, f32, f32) = p
+            .call(&mut dev, h.ono(), oca_level_sensor::GET_READING, &())
+            .unwrap();
+        assert_eq!(got, (-3.0, -60.0, 0.0), "{bad}");
+    }
 }
 
 /// One numeric basic actuator: get, a set in range (one notification, read
@@ -473,6 +510,16 @@ macro_rules! numeric_actuator {
         for bad in $bad {
             let r: Result<(), _> = p.call(&mut dev, h.ono(), $module::SET_SETTING, &(bad,));
             assert_eq!(r, Err(POOR), stringify!($ty));
+            assert_eq!(
+                dev.with(h, |a, cx| a.set(cx, bad)),
+                Err(POOR),
+                stringify!($ty)
+            );
+            let got: ($t, $t, $t) = p
+                .call(&mut dev, h.ono(), $module::GET_SETTING, &())
+                .unwrap();
+            assert_eq!(got, ($new, lo, hi), stringify!($ty));
+            assert!(changes(&mut p, &mut dev).is_empty(), stringify!($ty));
         }
         let () = p
             .call(&mut dev, h.ono(), $module::SET_SETTING, &($new,))
@@ -670,11 +717,11 @@ fn every_basic_actuator_and_sensor() {
         [(oca_string_actuator::PROP_SETTING, vec![0, 2, b'h', b'i'])]
     );
     assert_eq!(dev.with(h, |a, _| a.get().to_string()), "hi");
-    dev.with(h, |a, cx| a.set(cx, "hi"));
+    assert_eq!(dev.with(h, |a, cx| a.set(cx, "hi")), Ok(()));
     assert!(changes(&mut p, &mut dev).is_empty());
 
     let (mut dev, mut p, h) = setup(StringSensor::new(""));
-    dev.with(h, |s, cx| s.set_reading(cx, "ok"));
+    assert_eq!(dev.with(h, |s, cx| s.set_reading(cx, "ok")), Ok(()));
     assert_eq!(
         changes(&mut p, &mut dev),
         [(oca_string_sensor::PROP_READING, vec![0, 2, b'o', b'k'])]
@@ -753,7 +800,10 @@ fn every_basic_actuator_and_sensor() {
         .call(&mut dev, h.ono(), oca_bitstring_sensor::GET_NR_BITS, &())
         .unwrap();
     assert_eq!(n, 0);
-    dev.with(h, |s, cx| s.set_reading(cx, bits(&[true, false])));
+    assert_eq!(
+        dev.with(h, |s, cx| s.set_reading(cx, bits(&[true, false]))),
+        Ok(())
+    );
     assert_eq!(
         changes(&mut p, &mut dev),
         [(oca_bitstring_sensor::PROP_READING, vec![0, 2, 0b1000_0000])]
@@ -772,4 +822,110 @@ fn every_basic_actuator_and_sensor() {
         dev.with(h, |s, _| s.reading().clone()),
         bits(&[true, false])
     );
+}
+
+/// Strings, names and bitstrings longer than the u16 wire length are
+/// refused by setters and truncated by constructors, so every stored value
+/// encodes.
+#[test]
+fn over_long_values_refused_or_truncated() {
+    const MAX: usize = u16::MAX as usize;
+    let long = "x".repeat(MAX + 1);
+    // Characters count, not bytes.
+    let wide = "é".repeat(MAX);
+
+    let (mut dev, mut p, h) = setup(StringActuator::new(long.clone(), long.clone()));
+    assert_eq!(dev.with(h, |a, _| a.get().chars().count()), MAX);
+    let (label,): (String,) = p
+        .call(&mut dev, h.ono(), aes70_model::oca_worker::GET_LABEL, &())
+        .unwrap();
+    assert_eq!(label.chars().count(), MAX);
+    assert_eq!(dev.with(h, |a, cx| a.set(cx, long.clone())), Err(POOR));
+    assert_eq!(dev.with(h, |a, _| a.get().chars().count()), MAX);
+    assert!(changes(&mut p, &mut dev).is_empty());
+    assert_eq!(dev.with(h, |a, cx| a.set(cx, wide.clone())), Ok(()));
+    assert_eq!(changes(&mut p, &mut dev).len(), 1);
+
+    let (mut dev, mut p, h) = setup(StringSensor::new(""));
+    assert_eq!(
+        dev.with(h, |s, cx| s.set_reading(cx, long.clone())),
+        Err(POOR)
+    );
+    assert_eq!(dev.with(h, |s, _| s.reading().to_string()), "");
+    assert!(changes(&mut p, &mut dev).is_empty());
+    assert_eq!(dev.with(h, |s, cx| s.set_reading(cx, wide.clone())), Ok(()));
+    assert_eq!(changes(&mut p, &mut dev).len(), 1);
+
+    let (mut dev, _p, h) = setup(BitstringActuator::new(
+        "",
+        OcaBitstring(vec![true; MAX + 1]),
+    ));
+    assert_eq!(dev.with(h, |a, _| a.get().0.len()), MAX);
+    let mut p = Peer::connect(&mut dev);
+    let (n,): (u16,) = p
+        .call(&mut dev, h.ono(), oca_bitstring_actuator::GET_NR_BITS, &())
+        .unwrap();
+    assert_eq!(n, u16::MAX);
+
+    let (mut dev, mut p, h) = setup(BitstringSensor::new(""));
+    let too_many = OcaBitstring(vec![true; MAX + 1]);
+    assert_eq!(dev.with(h, |s, cx| s.set_reading(cx, too_many)), Err(POOR));
+    assert!(dev.with(h, |s, _| s.reading().0.is_empty()));
+    assert!(changes(&mut p, &mut dev).is_empty());
+    let most = OcaBitstring(vec![true; MAX]);
+    assert_eq!(dev.with(h, |s, cx| s.set_reading(cx, most)), Ok(()));
+    assert_eq!(changes(&mut p, &mut dev).len(), 1);
+
+    // Switch: each name truncated, the list cut to u16::MAX names.
+    let names = vec![long.clone(), "B".to_string()];
+    let (mut dev, mut p, h) = setup(Switch::new("", names, 0));
+    assert_eq!(
+        dev.with(h, |s, _| s.position_names()[0].chars().count()),
+        MAX
+    );
+    let r = dev.with(h, |s, cx| {
+        aes70_device::generated::OcaSwitch::set_position_name(s, cx, 1, long.clone())
+    });
+    assert_eq!(r, Err(POOR));
+    let r = dev.with(h, |s, cx| {
+        aes70_device::generated::OcaSwitch::set_position_names(
+            s,
+            cx,
+            vec!["A".to_string(), long.clone()],
+        )
+    });
+    assert_eq!(r, Err(POOR));
+    assert_eq!(dev.with(h, |s, _| s.position_names()[1].clone()), "B");
+    assert!(changes(&mut p, &mut dev).is_empty());
+
+    let many: Vec<String> = (0..=MAX).map(|_| String::new()).collect();
+    let (mut dev, mut p, h) = setup(Switch::new("", many, 0));
+    assert_eq!(dev.with(h, |s, _| s.position_names().len()), MAX);
+    let got: (u16, u16, u16) = p
+        .call(&mut dev, h.ono(), oca_switch::GET_POSITION, &())
+        .unwrap();
+    assert_eq!(got, (0, 0, u16::MAX - 1));
+}
+
+#[test]
+fn control_rules_are_provisional() {
+    let p = aes70_device::PROVISIONAL;
+    for needle in [
+        "a set to the value a property already has answers OK",
+        "refuses NaN and the infinities for a float kind",
+        "set_reading with a non-finite value keeps the old reading",
+        "reading state is always Valid",
+        "a ready-made sensor's reading outside its range is clamped",
+        "OcaSwitch GetPosition answers min 0",
+        "an OcaSwitch position at or beyond the number of names",
+        "an OcaSwitch name index at or beyond the number of names",
+        "OcaSwitch SetPositionNames with another number of names",
+        "OcaBitstringActuator SetSetting with another number of bits",
+        "bit number at or beyond the number of bits",
+        "OcaBitstringSensor GetBit (an OcaUint8 in the model) answers 1",
+        "longer than its u16 wire length",
+    ] {
+        let hits = p.iter().filter(|r| r.contains(needle)).count();
+        assert_eq!(hits, 1, "{needle}: {p:#?}");
+    }
 }

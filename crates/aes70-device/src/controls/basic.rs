@@ -1,36 +1,18 @@
-//! The basic actuators and sensors: one setting or reading of a plain type.
+//! The numeric and boolean basic actuators and sensors.
 
-use super::Bounded;
+use super::{worker, Bounded};
 use crate::base::set_property;
 use crate::generated::{
-    OcaActuator, OcaBasicActuator, OcaBasicSensor, OcaBitstringActuator, OcaBitstringSensor,
-    OcaBooleanActuator, OcaBooleanSensor, OcaFloat32Actuator, OcaFloat32Sensor, OcaFloat64Actuator,
-    OcaFloat64Sensor, OcaInt16Actuator, OcaInt16Sensor, OcaInt32Actuator, OcaInt32Sensor,
-    OcaInt64Actuator, OcaInt64Sensor, OcaInt8Actuator, OcaInt8Sensor, OcaRoot, OcaSensor,
-    OcaStringActuator, OcaStringSensor, OcaUint16Actuator, OcaUint16Sensor, OcaUint32Actuator,
+    OcaActuator, OcaBasicActuator, OcaBasicSensor, OcaBooleanActuator, OcaBooleanSensor,
+    OcaFloat32Actuator, OcaFloat32Sensor, OcaFloat64Actuator, OcaFloat64Sensor, OcaInt16Actuator,
+    OcaInt16Sensor, OcaInt32Actuator, OcaInt32Sensor, OcaInt64Actuator, OcaInt64Sensor,
+    OcaInt8Actuator, OcaInt8Sensor, OcaRoot, OcaUint16Actuator, OcaUint16Sensor, OcaUint32Actuator,
     OcaUint32Sensor, OcaUint64Actuator, OcaUint64Sensor, OcaUint8Actuator, OcaUint8Sensor,
 };
 use crate::{impl_object, impl_worker, Context, WorkerBase};
-use aes70_model::{
-    oca_bitstring_actuator, oca_bitstring_sensor, oca_boolean_actuator, oca_boolean_sensor,
-    OcaBitstring, OcaSensorReadingState, OcaStatus,
-};
+use aes70_model::{oca_boolean_actuator, oca_boolean_sensor, OcaStatus};
 use alloc::string::String;
 use core::ops::RangeInclusive;
-
-/// `OcaSensor` for a ready-made sensor: the reading state is always `Valid`.
-macro_rules! valid_sensor {
-    ($ty:ident) => {
-        impl OcaSensor for $ty {
-            fn get_reading_state(
-                &mut self,
-                _cx: &mut Context<'_>,
-            ) -> Result<OcaSensorReadingState, OcaStatus> {
-                Ok(OcaSensorReadingState::Valid)
-            }
-        }
-    };
-}
 
 /// A numeric basic actuator: setting within a range.
 macro_rules! numeric_actuator {
@@ -49,7 +31,7 @@ macro_rules! numeric_actuator {
             /// odd arguments follow the [module docs](super).
             pub fn new(label: impl Into<String>, range: RangeInclusive<$t>, initial: $t) -> $ty {
                 $ty {
-                    base: WorkerBase::new(label),
+                    base: worker(label),
                     setting: Bounded::new(range, initial),
                 }
             }
@@ -104,7 +86,7 @@ macro_rules! numeric_sensor {
             /// end of the range.
             pub fn new(label: impl Into<String>, range: RangeInclusive<$t>) -> $ty {
                 $ty {
-                    base: WorkerBase::new(label),
+                    base: worker(label),
                     reading: Bounded::sensor(range),
                 }
             }
@@ -290,7 +272,7 @@ impl BooleanActuator {
     /// An actuator labelled `label`, at `initial`.
     pub fn new(label: impl Into<String>, initial: bool) -> BooleanActuator {
         BooleanActuator {
-            base: WorkerBase::new(label),
+            base: worker(label),
             setting: initial,
         }
     }
@@ -345,7 +327,7 @@ impl BooleanSensor {
     /// A sensor labelled `label`, reading false.
     pub fn new(label: impl Into<String>) -> BooleanSensor {
         BooleanSensor {
-            base: WorkerBase::new(label),
+            base: worker(label),
             reading: false,
         }
     }
@@ -381,267 +363,4 @@ impl_object!(
     BooleanSensor,
     OcaBooleanSensor,
     aes70_model::OCA_BOOLEAN_SENSOR
-);
-
-/// A ready-made `OcaStringActuator`: a text setting. `GetMaxLen` answers
-/// `NotImplemented`.
-#[derive(Debug)]
-pub struct StringActuator {
-    base: WorkerBase,
-    setting: String,
-}
-
-impl StringActuator {
-    /// An actuator labelled `label`, at `initial`.
-    pub fn new(label: impl Into<String>, initial: impl Into<String>) -> StringActuator {
-        StringActuator {
-            base: WorkerBase::new(label),
-            setting: initial.into(),
-        }
-    }
-
-    /// The setting.
-    pub fn get(&self) -> &str {
-        &self.setting
-    }
-
-    /// Sets the setting, raising `PropertyChanged` when it changes.
-    pub fn set(&mut self, cx: &mut Context<'_>, setting: impl Into<String>) {
-        set_property(
-            cx,
-            &mut self.setting,
-            setting.into(),
-            aes70_model::oca_string_actuator::PROP_SETTING,
-        );
-    }
-}
-
-impl OcaRoot for StringActuator {}
-impl_worker!(StringActuator, base);
-impl OcaActuator for StringActuator {}
-impl OcaBasicActuator for StringActuator {}
-
-impl OcaStringActuator for StringActuator {
-    fn get_setting(&mut self, _cx: &mut Context<'_>) -> Result<String, OcaStatus> {
-        Ok(self.setting.clone())
-    }
-
-    fn set_setting(&mut self, cx: &mut Context<'_>, setting: String) -> Result<(), OcaStatus> {
-        self.set(cx, setting);
-        Ok(())
-    }
-}
-
-impl_object!(
-    StringActuator,
-    OcaStringActuator,
-    aes70_model::OCA_STRING_ACTUATOR
-);
-
-/// A ready-made `OcaStringSensor`: a text reading set by the device's own
-/// code, starting empty; the reading state is always `Valid`. `GetMaxLen` and
-/// `SetMaxLen` answer `NotImplemented`.
-#[derive(Debug)]
-pub struct StringSensor {
-    base: WorkerBase,
-    reading: String,
-}
-
-impl StringSensor {
-    /// A sensor labelled `label`, reading the empty string.
-    pub fn new(label: impl Into<String>) -> StringSensor {
-        StringSensor {
-            base: WorkerBase::new(label),
-            reading: String::new(),
-        }
-    }
-
-    /// The reading.
-    pub fn reading(&self) -> &str {
-        &self.reading
-    }
-
-    /// Sets the reading, raising `PropertyChanged` when it changes.
-    pub fn set_reading(&mut self, cx: &mut Context<'_>, reading: impl Into<String>) {
-        set_property(
-            cx,
-            &mut self.reading,
-            reading.into(),
-            aes70_model::oca_string_sensor::PROP_READING,
-        );
-    }
-}
-
-impl OcaRoot for StringSensor {}
-impl_worker!(StringSensor, base);
-valid_sensor!(StringSensor);
-impl OcaBasicSensor for StringSensor {}
-
-impl OcaStringSensor for StringSensor {
-    fn get_reading(&mut self, _cx: &mut Context<'_>) -> Result<String, OcaStatus> {
-        Ok(self.reading.clone())
-    }
-}
-
-impl_object!(
-    StringSensor,
-    OcaStringSensor,
-    aes70_model::OCA_STRING_SENSOR
-);
-
-/// The number of bits in `bits`, saturating at `u16::MAX`.
-fn nr_bits(bits: &OcaBitstring) -> u16 {
-    u16::try_from(bits.0.len()).unwrap_or(u16::MAX)
-}
-
-/// A ready-made `OcaBitstringActuator`: a setting of bits whose number is
-/// fixed by the initial setting. A setting of another number of bits, or a
-/// bit number at or beyond it, is `ParameterOutOfRange`.
-#[derive(Debug)]
-pub struct BitstringActuator {
-    base: WorkerBase,
-    setting: OcaBitstring,
-}
-
-impl BitstringActuator {
-    /// An actuator labelled `label`, at `initial`, which also fixes its number
-    /// of bits.
-    pub fn new(label: impl Into<String>, initial: OcaBitstring) -> BitstringActuator {
-        BitstringActuator {
-            base: WorkerBase::new(label),
-            setting: initial,
-        }
-    }
-
-    /// The setting.
-    pub fn get(&self) -> &OcaBitstring {
-        &self.setting
-    }
-
-    /// Sets the setting as `SetSetting` does, raising `PropertyChanged` when
-    /// it changes: `ParameterOutOfRange` for another number of bits.
-    pub fn set(&mut self, cx: &mut Context<'_>, setting: OcaBitstring) -> Result<(), OcaStatus> {
-        if setting.0.len() != self.setting.0.len() {
-            return Err(OcaStatus::ParameterOutOfRange);
-        }
-        set_property(
-            cx,
-            &mut self.setting,
-            setting,
-            oca_bitstring_actuator::PROP_SETTING,
-        );
-        Ok(())
-    }
-}
-
-impl OcaRoot for BitstringActuator {}
-impl_worker!(BitstringActuator, base);
-impl OcaActuator for BitstringActuator {}
-impl OcaBasicActuator for BitstringActuator {}
-
-impl OcaBitstringActuator for BitstringActuator {
-    fn get_nr_bits(&mut self, _cx: &mut Context<'_>) -> Result<u16, OcaStatus> {
-        Ok(nr_bits(&self.setting))
-    }
-
-    fn get_bit(&mut self, _cx: &mut Context<'_>, bit_nr: u16) -> Result<bool, OcaStatus> {
-        self.setting
-            .0
-            .get(usize::from(bit_nr))
-            .copied()
-            .ok_or(OcaStatus::ParameterOutOfRange)
-    }
-
-    fn set_bit(&mut self, cx: &mut Context<'_>, bit_nr: u16, value: bool) -> Result<(), OcaStatus> {
-        let mut setting = self.setting.clone();
-        let bit = setting
-            .0
-            .get_mut(usize::from(bit_nr))
-            .ok_or(OcaStatus::ParameterOutOfRange)?;
-        *bit = value;
-        self.set(cx, setting)
-    }
-
-    fn get_setting(&mut self, _cx: &mut Context<'_>) -> Result<OcaBitstring, OcaStatus> {
-        Ok(self.setting.clone())
-    }
-
-    fn set_setting(
-        &mut self,
-        cx: &mut Context<'_>,
-        setting: OcaBitstring,
-    ) -> Result<(), OcaStatus> {
-        self.set(cx, setting)
-    }
-}
-
-impl_object!(
-    BitstringActuator,
-    OcaBitstringActuator,
-    aes70_model::OCA_BITSTRING_ACTUATOR
-);
-
-/// A ready-made `OcaBitstringSensor`: a reading of bits set by the device's
-/// own code, starting empty, of any number of bits; the reading state is
-/// always `Valid`. `GetBit` answers 1 or 0 (the model's output is an
-/// `OcaUint8`); a bit number at or beyond the number of bits is
-/// `ParameterOutOfRange`.
-#[derive(Debug)]
-pub struct BitstringSensor {
-    base: WorkerBase,
-    reading: OcaBitstring,
-}
-
-impl BitstringSensor {
-    /// A sensor labelled `label`, reading no bits.
-    pub fn new(label: impl Into<String>) -> BitstringSensor {
-        BitstringSensor {
-            base: WorkerBase::new(label),
-            reading: OcaBitstring::default(),
-        }
-    }
-
-    /// The reading.
-    pub fn reading(&self) -> &OcaBitstring {
-        &self.reading
-    }
-
-    /// Sets the reading, raising `PropertyChanged` when it changes.
-    pub fn set_reading(&mut self, cx: &mut Context<'_>, reading: OcaBitstring) {
-        set_property(
-            cx,
-            &mut self.reading,
-            reading,
-            oca_bitstring_sensor::PROP_READING,
-        );
-    }
-}
-
-impl OcaRoot for BitstringSensor {}
-impl_worker!(BitstringSensor, base);
-valid_sensor!(BitstringSensor);
-impl OcaBasicSensor for BitstringSensor {}
-
-impl OcaBitstringSensor for BitstringSensor {
-    fn get_nr_bits(&mut self, _cx: &mut Context<'_>) -> Result<u16, OcaStatus> {
-        Ok(nr_bits(&self.reading))
-    }
-
-    fn get_bit(&mut self, _cx: &mut Context<'_>, bit_nr: u16) -> Result<u8, OcaStatus> {
-        self.reading
-            .0
-            .get(usize::from(bit_nr))
-            .map(|&bit| u8::from(bit))
-            .ok_or(OcaStatus::ParameterOutOfRange)
-    }
-
-    fn get_reading(&mut self, _cx: &mut Context<'_>) -> Result<OcaBitstring, OcaStatus> {
-        Ok(self.reading.clone())
-    }
-}
-
-impl_object!(
-    BitstringSensor,
-    OcaBitstringSensor,
-    aes70_model::OCA_BITSTRING_SENSOR
 );
