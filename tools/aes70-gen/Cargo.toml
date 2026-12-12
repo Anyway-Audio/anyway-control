@@ -1,0 +1,9 @@
+[package]
+name = "aes70-gen"
+description = "Generator for the AES70 object model"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+publish.workspace = true
+
+[dependencies]

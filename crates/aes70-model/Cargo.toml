@@ -1,0 +1,9 @@
+[package]
+name = "aes70-model"
+description = "AES70 object model types"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+publish.workspace = true
+
+[dependencies]
