@@ -93,11 +93,11 @@ fn padded_map_of_zero_byte_entries_fails_fast() {
     bytes.extend(vec![0u8; 1024]);
     assert_eq!(
         from_bytes::<OcaMap<ZeroBytes, ZeroBytes>>(&bytes),
-        Err(DecodeError::UnexpectedEnd)
+        Err(DecodeError::TooManyEmptyItems)
     );
     assert_eq!(
         from_bytes::<OcaMultiMap<ZeroBytes, ZeroBytes>>(&bytes),
-        Err(DecodeError::UnexpectedEnd)
+        Err(DecodeError::TooManyEmptyItems)
     );
 }
 

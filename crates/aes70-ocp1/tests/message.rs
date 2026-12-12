@@ -361,6 +361,14 @@ fn errors_display_and_implement_error() {
             },
             "expected 3 parameters, found 2",
         ),
+        (
+            DecodeError::RowsWithoutColumns,
+            "a 2-D value has more than one row but no columns",
+        ),
+        (
+            DecodeError::TooManyEmptyItems,
+            "too many items that take no bytes on the wire",
+        ),
     ];
     for (e, text) in decode {
         assert_eq!(e.to_string(), text);
@@ -383,6 +391,10 @@ fn errors_display_and_implement_error() {
             "the value does not match its type description",
         ),
         (EncodeError::BadKeepAlive, "keep-alive interval of zero"),
+        (
+            EncodeError::RowsWithoutColumns,
+            "a 2-D value has more than one row but no columns",
+        ),
     ];
     for (e, text) in encode {
         assert_eq!(e.to_string(), text);

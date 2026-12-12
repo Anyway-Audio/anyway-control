@@ -163,9 +163,8 @@ fn write(desc: &TypeDesc, rng: &mut Rng, out: &mut Vec<u8>) {
             let mut rows = rng.count();
             // With no rows the column count is zero, as the encoder writes it.
             let columns = if rows == 0 { 0 } else { rng.count() };
-            // Rows of no columns take no bytes; more than one of them is only
-            // accepted when enough bytes follow, which the end of a sample
-            // does not guarantee.
+            // With no columns there is at most one row: the encoder refuses
+            // more and the decoder rejects them (`RowsWithoutColumns`).
             if columns == 0 {
                 rows = rows.min(1);
             }

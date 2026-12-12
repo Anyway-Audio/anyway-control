@@ -7,7 +7,10 @@ pub enum DecodeError {
     UnexpectedEnd,
     TrailingBytes,
     InvalidUtf8,
-    UnknownEnumValue { type_name: &'static str, value: u32 },
+    UnknownEnumValue {
+        type_name: &'static str,
+        value: u32,
+    },
     BadVariantIndex(u8),
     Untyped,
     BadSync(u8),
@@ -16,7 +19,15 @@ pub enum DecodeError {
     BadSize,
     BadKeepAlive,
     PduTooLarge(u32),
-    ParameterCount { expected: u8, found: u8 },
+    ParameterCount {
+        expected: u8,
+        found: u8,
+    },
+    /// A 2-D value with no columns and more than one row.
+    RowsWithoutColumns,
+    /// More items that take no bytes than the decode's budget allows (see
+    /// [`Reader`](crate::Reader)).
+    TooManyEmptyItems,
 }
 
 impl fmt::Display for DecodeError {
@@ -39,6 +50,12 @@ impl fmt::Display for DecodeError {
             DecodeError::ParameterCount { expected, found } => {
                 write!(f, "expected {expected} parameters, found {found}")
             }
+            DecodeError::RowsWithoutColumns => {
+                f.write_str("a 2-D value has more than one row but no columns")
+            }
+            DecodeError::TooManyEmptyItems => {
+                f.write_str("too many items that take no bytes on the wire")
+            }
         }
     }
 }
@@ -57,6 +74,9 @@ pub enum EncodeError {
     Untyped,
     /// A keep-alive interval of zero, which the decoder rejects.
     BadKeepAlive,
+    /// A 2-D value with no columns and more than one row, which the decoder
+    /// rejects.
+    RowsWithoutColumns,
 }
 
 impl fmt::Display for EncodeError {
@@ -66,6 +86,9 @@ impl fmt::Display for EncodeError {
             EncodeError::RaggedRows => f.write_str("rows of a 2-D value differ in length"),
             EncodeError::Untyped => f.write_str("the value does not match its type description"),
             EncodeError::BadKeepAlive => f.write_str("keep-alive interval of zero"),
+            EncodeError::RowsWithoutColumns => {
+                f.write_str("a 2-D value has more than one row but no columns")
+            }
         }
     }
 }

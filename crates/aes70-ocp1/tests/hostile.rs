@@ -377,9 +377,10 @@ fn hostile_counts_allocate_little() {
     // A 32-bit count, then 1 MiB of the same junk.
     let mut list32 = hex("ffffffff");
     list32.extend(vec![0xff; 1024 * 1024]);
-    // A list of 100 grids of 65535 rows and no columns.
-    let mut grids = hex("0064");
-    (0..100).for_each(|_| grids.extend(hex("ffff 0000")));
+    // The review's input: a list of 16640 grids of 65535 rows and no columns
+    // (66,562 bytes), which once allocated about 535 MB.
+    let mut grids = (16640u16).to_be_bytes().to_vec();
+    (0..16640).for_each(|_| grids.extend(hex("ffff 0000")));
 
     let (r, s) = measure(|| from_bytes::<Vec<OcaMediaStreamEndpoint>>(&list16));
     assert!(r.is_err());
@@ -388,8 +389,8 @@ fn hostile_counts_allocate_little() {
     assert!(r.is_err());
     assert_bounded("typed list32 of OcaMediaStreamEndpoint", list32.len(), s);
     let (r, s) = measure(|| from_bytes::<Vec<OcaList2D<u8>>>(&grids));
-    assert_eq!(r, Err(DecodeError::UnexpectedEnd));
-    assert_bounded("typed list of 100 zero-column grids", grids.len(), s);
+    assert_small("typed list of 16640 zero-column grids", s);
+    assert_eq!(r, Err(DecodeError::RowsWithoutColumns));
 
     let endpoint: &'static TypeDesc =
         Box::leak(Box::new(type_desc("OcaMediaStreamEndpoint").unwrap()));
@@ -405,16 +406,25 @@ fn hostile_counts_allocate_little() {
             TypeDesc::List32(endpoint),
             &list32,
         ),
-        (
-            "dynamic list of 100 zero-column grids",
-            TypeDesc::List(&GRID),
-            &grids,
-        ),
     ] {
         let (r, s) = measure(|| decode_value(&desc, &mut Reader::new(bytes)));
         assert!(r.is_err(), "{what}: {r:?}");
         assert_bounded(what, bytes.len(), s);
     }
-    let (r, _) = measure(|| decode_value(&TypeDesc::List(&GRID), &mut Reader::new(&grids)));
-    assert_eq!(r, Err(DecodeError::UnexpectedEnd));
+    let (r, s) = measure(|| decode_value(&TypeDesc::List(&GRID), &mut Reader::new(&grids)));
+    assert_small("dynamic list of 16640 zero-column grids", s);
+    assert_eq!(r, Err(DecodeError::RowsWithoutColumns));
+}
+
+/// Fails unless the peak and the largest request are under 64 KiB, whatever
+/// the input's length.
+fn assert_small(what: &str, s: Stats) {
+    const SMALL: usize = 64 * 1024;
+    println!("{what}: peak {} B, largest request {} B", s.peak, s.largest);
+    assert!(
+        (s.peak.max(0) as usize) < SMALL && s.largest < SMALL,
+        "{what}: peak {} B, largest request {} B, bound {SMALL} B",
+        s.peak,
+        s.largest
+    );
 }

@@ -84,21 +84,56 @@ fn list32_of_field_less_structs_with_hostile_count_fails_fast() {
     let bytes = hex("ffffffff");
     assert_eq!(
         decode_value(&desc, &mut Reader::new(&bytes)),
-        Err(DecodeError::UnexpectedEnd)
+        Err(DecodeError::TooManyEmptyItems)
     );
     assert_eq!(
         skip_value(&desc, &mut Reader::new(&bytes)),
-        Err(DecodeError::UnexpectedEnd)
+        Err(DecodeError::TooManyEmptyItems)
     );
     let list16 = TypeDesc::List(&EMPTY_DESC);
     assert_eq!(
         decode_value(&list16, &mut Reader::new(&hex("ffff"))),
-        Err(DecodeError::UnexpectedEnd)
+        Err(DecodeError::TooManyEmptyItems)
     );
     let grid = TypeDesc::List2D(&EMPTY_DESC);
     assert_eq!(
         decode_value(&grid, &mut Reader::new(&hex("0001 ffff"))),
-        Err(DecodeError::UnexpectedEnd)
+        Err(DecodeError::TooManyEmptyItems)
+    );
+}
+
+/// Field-less structs decode whatever follows them, within the budget of
+/// 4096 such items plus one per byte of input, shared by the whole decode.
+#[test]
+fn field_less_structs_decode_whatever_follows_within_one_budget() {
+    let list = TypeDesc::List(&EMPTY_DESC);
+    let three = Value::List(vec![Value::Struct(vec![]); 3]);
+    let bytes = hex("0003 07");
+    let mut r = Reader::new(&bytes);
+    assert_eq!(decode_value(&list, &mut r), Ok(three));
+    assert_eq!(decode_value(&TypeDesc::U8, &mut r), Ok(Value::U8(7)));
+    let len = |v: Result<Value, DecodeError>| match v {
+        Ok(Value::List(items)) => Ok(items.len()),
+        other => Err(other),
+    };
+    assert_eq!(
+        len(decode_value(&list, &mut Reader::new(&hex("03e8")))),
+        Ok(1000)
+    );
+    assert_eq!(
+        len(decode_value(&list, &mut Reader::new(&hex("1002")))),
+        Ok(4098)
+    );
+    assert_eq!(
+        decode_value(&list, &mut Reader::new(&hex("1003"))),
+        Err(DecodeError::TooManyEmptyItems)
+    );
+    static LIST: TypeDesc = TypeDesc::List(&EMPTY_DESC);
+    let nested = TypeDesc::List(&LIST);
+    assert!(decode_value(&nested, &mut Reader::new(&hex("0001 0bb8"))).is_ok());
+    assert_eq!(
+        decode_value(&nested, &mut Reader::new(&hex("0002 0bb8 0bb8"))),
+        Err(DecodeError::TooManyEmptyItems)
     );
 }
 
@@ -118,28 +153,45 @@ fn list32_of_field_less_structs_zero_and_one_still_decode() {
 static GRID_U8: TypeDesc = TypeDesc::List2D(&TypeDesc::U8);
 
 #[test]
-fn zero_column_grids_fail_fast_when_rows_outnumber_bytes() {
+fn zero_column_grids_have_at_most_one_row() {
     assert_eq!(
         decode_value(&GRID_U8, &mut Reader::new(&hex("0001 0000"))),
         Ok(Value::Grid(vec![vec![]]))
     );
     assert_eq!(
-        decode_value(&GRID_U8, &mut Reader::new(&hex("ffff 0000"))),
-        Err(DecodeError::UnexpectedEnd)
+        decode_value(&GRID_U8, &mut Reader::new(&hex("0000 0005"))),
+        Ok(Value::Grid(vec![]))
     );
-    let followed = hex("0003 0000 0007");
-    let mut r = Reader::new(&followed);
     assert_eq!(
-        decode_value(&GRID_U8, &mut r),
-        Ok(Value::Grid(vec![vec![], vec![], vec![]]))
+        decode_value(&GRID_U8, &mut Reader::new(&hex("ffff 0000"))),
+        Err(DecodeError::RowsWithoutColumns)
     );
-    assert_eq!(r.remaining(), 2);
-    let mut nested = hex("0064");
-    (0..100).for_each(|_| nested.extend(hex("ffff 0000")));
+    assert_eq!(
+        decode_value(&GRID_U8, &mut Reader::new(&hex("0003 0000 0007"))),
+        Err(DecodeError::RowsWithoutColumns)
+    );
+    // The review's input: 16640 grids of 65535 rows and no columns.
+    let mut nested = (16640u16).to_be_bytes().to_vec();
+    (0..16640).for_each(|_| nested.extend(hex("ffff 0000")));
     assert_eq!(
         decode_value(&TypeDesc::List(&GRID_U8), &mut Reader::new(&nested)),
-        Err(DecodeError::UnexpectedEnd)
+        Err(DecodeError::RowsWithoutColumns)
     );
+    let mut out = Vec::new();
+    assert_eq!(
+        encode_value(&GRID_U8, &Value::Grid(vec![vec![]; 2]), &mut out),
+        Err(EncodeError::RowsWithoutColumns)
+    );
+    assert_eq!(
+        encode_value(
+            &TypeDesc::Array2D(&TypeDesc::U8),
+            &Value::Grid(vec![vec![]; 3]),
+            &mut out
+        ),
+        Err(EncodeError::RowsWithoutColumns)
+    );
+    encode_value(&GRID_U8, &Value::Grid(vec![vec![]]), &mut out).unwrap();
+    assert_eq!(out, hex("0001 0000"));
 }
 
 static OPAQUE: TypeDesc = TypeDesc::Opaque("ConstructionParameters");
@@ -205,7 +257,7 @@ fn padded_2d_grid_and_map_of_zero_byte_items_fail_fast() {
     ] {
         assert_eq!(
             decode_value(&desc, &mut Reader::new(&grid)),
-            Err(DecodeError::UnexpectedEnd)
+            Err(DecodeError::TooManyEmptyItems)
         );
     }
     let mut map = hex("ffff");
@@ -216,7 +268,7 @@ fn padded_2d_grid_and_map_of_zero_byte_items_fail_fast() {
     ] {
         assert_eq!(
             decode_value(&desc, &mut Reader::new(&map)),
-            Err(DecodeError::UnexpectedEnd)
+            Err(DecodeError::TooManyEmptyItems)
         );
     }
 }

@@ -4,7 +4,8 @@ use aes70_model::{
     OcaVariant, PropertyId,
 };
 use aes70_ocp1::{
-    from_bytes, to_bytes, Decode, DecodeError, EncodeError, PropertyChangedRaw, Reader, PROVISIONAL,
+    from_bytes, to_bytes, Decode, DecodeError, EncodeError, Params, PropertyChangedRaw, Reader,
+    PROVISIONAL,
 };
 use common::hex;
 
@@ -79,41 +80,68 @@ fn list2d_empty_and_zero_columns() {
     let empty = OcaList2D::<u8>(vec![]);
     assert_eq!(to_bytes(&empty).unwrap(), hex("0000 0000"));
     assert_eq!(from_bytes::<OcaList2D<u8>>(&hex("0000 0000")), Ok(empty));
+    let one = OcaList2D::<u8>(vec![vec![]]);
+    assert_eq!(to_bytes(&one).unwrap(), hex("0001 0000"));
+    assert_eq!(from_bytes::<OcaList2D<u8>>(&hex("0001 0000")), Ok(one));
+    // No rows with some columns is accepted (and re-encodes as 0 by 0).
     assert_eq!(
-        from_bytes::<OcaList2D<u8>>(&hex("0001 0000")),
-        Ok(OcaList2D(vec![vec![]]))
+        from_bytes::<OcaList2D<u8>>(&hex("0000 0005")),
+        Ok(OcaList2D(vec![]))
     );
-    // Rows of no columns take no bytes: more of them than the bytes that
-    // follow is an error, as for any zero-byte item.
+    // With no columns, at most one row, whatever follows.
     assert_eq!(
-        from_bytes::<OcaList2D<u8>>(&hex("0003 0000")),
-        Err(DecodeError::UnexpectedEnd)
+        from_bytes::<OcaList2D<u8>>(&hex("0002 0000")),
+        Err(DecodeError::RowsWithoutColumns)
     );
     assert_eq!(
         from_bytes::<OcaArray2D<u8>>(&hex("ffff 0000")),
-        Err(DecodeError::UnexpectedEnd)
+        Err(DecodeError::RowsWithoutColumns)
     );
-    // Followed by enough bytes, they decode.
     let followed = hex("0003 0000 0007");
-    let mut r = Reader::new(&followed);
     assert_eq!(
-        OcaList2D::<u8>::decode(&mut r),
-        Ok(OcaList2D(vec![vec![], vec![], vec![]]))
+        OcaList2D::<u8>::decode(&mut Reader::new(&followed)),
+        Err(DecodeError::RowsWithoutColumns)
     );
-    assert_eq!(r.remaining(), 2);
+    // The encoder refuses what the decoder would.
+    assert_eq!(
+        to_bytes(&OcaList2D::<u8>(vec![vec![], vec![]])),
+        Err(EncodeError::RowsWithoutColumns)
+    );
+    assert_eq!(
+        to_bytes(&OcaArray2D::<u8>(vec![vec![]; 3])),
+        Err(EncodeError::RowsWithoutColumns)
+    );
 }
 
+/// The review's cases: a zero-column grid followed by bytes encoded and then
+/// failed to decode. Now the encoder refuses them.
+#[test]
+fn zero_column_grids_followed_by_bytes_are_refused_at_encode() {
+    let mut out = Vec::new();
+    assert_eq!(
+        (OcaList2D::<u8>(vec![vec![]; 3]), 7u8).encode_params(&mut out),
+        Err(EncodeError::RowsWithoutColumns)
+    );
+    let mut out = Vec::new();
+    assert_eq!(
+        (OcaList2D::<u8>(vec![vec![]; 6]), 7u32).encode_params(&mut out),
+        Err(EncodeError::RowsWithoutColumns)
+    );
+}
+
+/// The review's input: 16640 grids of 65535 rows and no columns. It used to
+/// allocate about 535 MB; now the first grid is refused.
 #[test]
 fn nested_zero_column_grids_fail_fast() {
-    let mut bytes = hex("0064");
-    (0..100).for_each(|_| bytes.extend(hex("ffff 0000")));
+    let mut bytes = (16640u16).to_be_bytes().to_vec();
+    (0..16640).for_each(|_| bytes.extend(hex("ffff 0000")));
     assert_eq!(
         from_bytes::<Vec<OcaList2D<u8>>>(&bytes),
-        Err(DecodeError::UnexpectedEnd)
+        Err(DecodeError::RowsWithoutColumns)
     );
     assert_eq!(
         from_bytes::<Vec<OcaArray2D<u8>>>(&bytes),
-        Err(DecodeError::UnexpectedEnd)
+        Err(DecodeError::RowsWithoutColumns)
     );
 }
 
@@ -192,7 +220,7 @@ impl Decode for ZeroBytes {
 fn list32_of_zero_byte_items_with_hostile_count_fails_fast() {
     assert_eq!(
         from_bytes::<OcaList32<ZeroBytes>>(&hex("ffffffff")),
-        Err(DecodeError::UnexpectedEnd)
+        Err(DecodeError::TooManyEmptyItems)
     );
 }
 
@@ -200,11 +228,11 @@ fn list32_of_zero_byte_items_with_hostile_count_fails_fast() {
 fn list_of_zero_byte_items_with_hostile_counts_fails_fast() {
     assert_eq!(
         from_bytes::<Vec<ZeroBytes>>(&hex("ffff")),
-        Err(DecodeError::UnexpectedEnd)
+        Err(DecodeError::TooManyEmptyItems)
     );
     assert_eq!(
         from_bytes::<OcaList2D<ZeroBytes>>(&hex("0001 ffff")),
-        Err(DecodeError::UnexpectedEnd)
+        Err(DecodeError::TooManyEmptyItems)
     );
 }
 
@@ -220,19 +248,61 @@ fn zero_byte_lists_of_zero_or_one_item_still_decode() {
     );
 }
 
+/// Items that take no bytes decode whatever follows them, within the budget.
+#[test]
+fn zero_byte_items_decode_whatever_follows() {
+    use aes70_model::OcaEmptyEventData as Empty;
+    let bytes = hex("0003 07");
+    let mut r = Reader::new(&bytes);
+    assert_eq!(
+        Vec::<Empty>::decode(&mut r),
+        Ok(vec![Empty {}, Empty {}, Empty {}])
+    );
+    assert_eq!(u8::decode(&mut r), Ok(7));
+    assert_eq!(r.remaining(), 0);
+    // 1000 of them at the very end of the input.
+    assert_eq!(
+        from_bytes::<Vec<Empty>>(&hex("03e8")).map(|v| v.len()),
+        Ok(1000)
+    );
+}
+
+/// The budget: 4096 items that take no bytes, plus one per byte of input.
+#[test]
+fn zero_byte_items_share_one_budget() {
+    // Two bytes of input: 4098 items.
+    assert_eq!(
+        from_bytes::<Vec<ZeroBytes>>(&hex("1002")).map(|v| v.len()),
+        Ok(4098)
+    );
+    assert_eq!(
+        from_bytes::<Vec<ZeroBytes>>(&hex("1003")),
+        Err(DecodeError::TooManyEmptyItems)
+    );
+    // Nested lists draw on the same budget: two lists of 3000 fit alone,
+    // not together (6 bytes of input: 4102 items).
+    assert_eq!(
+        from_bytes::<Vec<Vec<ZeroBytes>>>(&hex("0001 0bb8")).map(|v| v[0].len()),
+        Ok(3000)
+    );
+    assert_eq!(
+        from_bytes::<Vec<Vec<ZeroBytes>>>(&hex("0002 0bb8 0bb8")),
+        Err(DecodeError::TooManyEmptyItems)
+    );
+}
+
 #[test]
 fn padded_2d_grid_of_zero_byte_items_fails_fast() {
-    // rows 65535, columns 65534, then 64 KiB of padding: every row alone
-    // would pass, the whole grid is about 4.3e9 items.
+    // rows 65535, columns 65534, then 64 KiB of padding: about 4.3e9 items.
     let mut bytes = hex("ffff fffe");
     bytes.extend(vec![0u8; 65536]);
     assert_eq!(
         from_bytes::<OcaList2D<ZeroBytes>>(&bytes),
-        Err(DecodeError::UnexpectedEnd)
+        Err(DecodeError::TooManyEmptyItems)
     );
     assert_eq!(
         from_bytes::<OcaArray2D<ZeroBytes>>(&bytes),
-        Err(DecodeError::UnexpectedEnd)
+        Err(DecodeError::TooManyEmptyItems)
     );
 }
 

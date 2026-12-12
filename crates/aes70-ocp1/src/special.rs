@@ -1,4 +1,4 @@
-use crate::basic::{check_progress, count16, decode_items, reserve, rows_still_due};
+use crate::basic::{count16, decode_items, reserve};
 use crate::{from_bytes, Decode, DecodeError, Encode, EncodeError, Reader};
 use aes70_model::{
     OcaArray1D, OcaArray2D, OcaBitstring, OcaClassID, OcaList2D, OcaList32, OcaLongBlob,
@@ -99,29 +99,53 @@ impl<T: Decode> Decode for OcaArray1D<T> {
     }
 }
 
-fn encode_rows<T: Encode>(
+/// Writes the row and column counts of a 2-D value: every row must have the
+/// same length, and with no columns there may be at most one row (the rule
+/// [`grid_shape`] applies on decode). Shared by the typed and dynamic codecs.
+pub(crate) fn encode_grid_shape<R>(
     what: &'static str,
-    rows: &[Vec<T>],
+    rows: &[Vec<R>],
     out: &mut Vec<u8>,
 ) -> Result<(), EncodeError> {
     let columns = rows.first().map_or(0, Vec::len);
     if rows.iter().any(|row| row.len() != columns) {
         return Err(EncodeError::RaggedRows);
     }
+    if columns == 0 && rows.len() > 1 {
+        return Err(EncodeError::RowsWithoutColumns);
+    }
     count16(what, rows.len())?.encode(out)?;
-    count16(what, columns)?.encode(out)?;
+    count16(what, columns)?.encode(out)
+}
+
+/// Reads the row and column counts of a 2-D value. A row of no columns takes
+/// no bytes, so more than one of them is `RowsWithoutColumns`; no rows with
+/// any column count is accepted. Every row then has at least one item, each
+/// of which consumes bytes or is charged to the reader's budget.
+pub(crate) fn grid_shape(r: &mut Reader<'_>) -> Result<(usize, usize), DecodeError> {
+    let rows = usize::from(u16::decode(r)?);
+    let columns = usize::from(u16::decode(r)?);
+    if columns == 0 && rows > 1 {
+        return Err(DecodeError::RowsWithoutColumns);
+    }
+    Ok((rows, columns))
+}
+
+fn encode_rows<T: Encode>(
+    what: &'static str,
+    rows: &[Vec<T>],
+    out: &mut Vec<u8>,
+) -> Result<(), EncodeError> {
+    encode_grid_shape(what, rows, out)?;
     rows.iter().flatten().try_for_each(|item| item.encode(out))
 }
 
 fn decode_rows<T: Decode>(r: &mut Reader<'_>) -> Result<Vec<Vec<T>>, DecodeError> {
-    let rows = usize::from(u16::decode(r)?);
-    let columns = usize::from(u16::decode(r)?);
+    let (rows, columns) = grid_shape(r)?;
     // rows * columns can be huge, so only the row list is reserved, bounded in bytes.
     let mut out = reserve(rows, r.remaining());
-    for done in 0..rows {
-        let before = r.remaining();
+    for _ in 0..rows {
         out.push(decode_items(r, columns)?);
-        check_progress(before, r, done, rows_still_due(rows, done, columns))?;
     }
     Ok(out)
 }

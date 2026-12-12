@@ -1,8 +1,8 @@
 //! A codec driven by [`TypeDesc`] rather than Rust types: it reads and writes
 //! exactly the bytes the typed codecs do for the same shapes.
 
-use crate::basic::{check_progress, count16, reserve, rows_still_due};
-use crate::special::{count32, encode_bits};
+use crate::basic::{count16, reserve};
+use crate::special::{count32, encode_bits, encode_grid_shape, grid_shape};
 use crate::{Decode, DecodeError, Encode, EncodeError, Reader};
 use aes70_model::{EnumDesc, OcaBitstring, OcaClassID, TypeDesc};
 use alloc::boxed::Box;
@@ -46,13 +46,16 @@ pub enum Value {
 ///
 /// An `Opaque` type has no known length, so it takes everything left in the
 /// reader, which may be nothing: it can only be decoded when nothing follows
-/// it. In a list, map or grid an item after the first that starts with
-/// nothing left and consumes nothing is `UnexpectedEnd`, so a list of two
-/// opaque values cannot decode as everything, then nothing.
-/// `AnyValue` is `Untyped`.
+/// it. In a list, map or grid an item that consumes nothing after an opaque
+/// value has taken the rest is `UnexpectedEnd`, so a list of two opaque
+/// values cannot decode as everything, then nothing. `AnyValue` is
+/// `Untyped`.
 ///
-/// No reservation is sized from a count: each is at most 4096 bytes, and
-/// vectors grow as items are decoded.
+/// Items that consume no bytes are charged to the reader's budget (see
+/// [`Reader`]), and a 2-D value with no columns has at most one row, exactly
+/// as in the typed decoders. No reservation is sized from a count alone: each
+/// is at most 4096 bytes and at most one item per byte left, and vectors grow
+/// as items are decoded.
 pub fn decode_value(desc: &TypeDesc, r: &mut Reader<'_>) -> Result<Value, DecodeError> {
     Ok(match desc {
         TypeDesc::Bool => Value::Bool(bool::decode(r)?),
@@ -92,24 +95,18 @@ pub fn decode_value(desc: &TypeDesc, r: &mut Reader<'_>) -> Result<Value, Decode
             Value::List(decode_list(item, r, count)?)
         }
         TypeDesc::List2D(item) | TypeDesc::Array2D(item) => {
-            let rows = usize::from(u16::decode(r)?);
-            let columns = usize::from(u16::decode(r)?);
+            let (rows, columns) = grid_shape(r)?;
             let mut grid: Vec<Vec<Value>> = reserve(rows, r.remaining());
-            for done in 0..rows {
-                let before = r.remaining();
+            for _ in 0..rows {
                 grid.push(decode_list(item, r, columns)?);
-                check_progress(before, r, done, rows_still_due(rows, done, columns))?;
             }
             Value::Grid(grid)
         }
         TypeDesc::Map(key, value) | TypeDesc::MultiMap(key, value) => {
             let count = usize::from(u16::decode(r)?);
             let mut entries: Vec<(Value, Value)> = reserve(count, r.remaining());
-            for done in 0..count {
-                let before = r.remaining();
-                let k = decode_value(key, r)?;
-                entries.push((k, decode_value(value, r)?));
-                check_progress(before, r, done, (count - done - 1) as u64)?;
+            for _ in 0..count {
+                entries.push(r.item(|r| Ok((decode_value(key, r)?, decode_value(value, r)?)))?);
             }
             Value::Map(entries)
         }
@@ -260,10 +257,8 @@ fn decode_list(
     count: usize,
 ) -> Result<Vec<Value>, DecodeError> {
     let mut items: Vec<Value> = reserve(count, r.remaining());
-    for done in 0..count {
-        let before = r.remaining();
-        items.push(decode_value(item, r)?);
-        check_progress(before, r, done, (count - done - 1) as u64)?;
+    for _ in 0..count {
+        items.push(r.item(|r| decode_value(item, r))?);
     }
     Ok(items)
 }
@@ -278,12 +273,7 @@ fn encode_grid(
     rows: &[Vec<Value>],
     out: &mut Vec<u8>,
 ) -> Result<(), EncodeError> {
-    let columns = rows.first().map_or(0, Vec::len);
-    if rows.iter().any(|row| row.len() != columns) {
-        return Err(EncodeError::RaggedRows);
-    }
-    count16(what, rows.len())?.encode(out)?;
-    count16(what, columns)?.encode(out)?;
+    encode_grid_shape(what, rows, out)?;
     rows.iter().try_for_each(|row| encode_list(item, row, out))
 }
 

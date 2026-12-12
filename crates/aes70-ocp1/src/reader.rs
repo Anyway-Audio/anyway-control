@@ -1,13 +1,34 @@
 use crate::DecodeError;
 
+/// The items that take no bytes on the wire (see [`Reader`]) one decode may
+/// produce before counting the input's length.
+pub const EMPTY_ITEMS_BASE: usize = 4096;
+
 /// A cursor over bytes being decoded.
+///
+/// It also keeps the budget for items that take no bytes on the wire (a
+/// struct with no fields, such as `OcaEmptyEventData`, or a struct of such
+/// fields). Every item of a list, fixed array, map or 2-D value that consumes
+/// no bytes is charged one unit; the budget starts at [`EMPTY_ITEMS_BASE`]
+/// plus the length of the bytes given to [`Reader::new`], and is shared by
+/// everything decoded through this reader, typed or dynamic, nested or not.
+/// When it runs out the decode fails with `TooManyEmptyItems`. So any list
+/// of up to 4096 such items decodes whatever follows it, and a decode of
+/// `n` bytes produces at most `n + 4096` of them in all, which bounds its
+/// work and memory by a constant plus a multiple of `n`.
 pub struct Reader<'a> {
     bytes: &'a [u8],
+    empty_items_left: usize,
+    rest_taken: bool,
 }
 
 impl<'a> Reader<'a> {
     pub fn new(bytes: &'a [u8]) -> Self {
-        Reader { bytes }
+        Reader {
+            bytes,
+            empty_items_left: EMPTY_ITEMS_BASE.saturating_add(bytes.len()),
+            rest_taken: false,
+        }
     }
 
     pub fn remaining(&self) -> usize {
@@ -26,11 +47,37 @@ impl<'a> Reader<'a> {
 
     /// Takes everything left.
     pub fn rest(&mut self) -> &'a [u8] {
+        self.rest_taken = true;
         core::mem::take(&mut self.bytes)
     }
 
     /// Looks at everything left without consuming it.
     pub(crate) fn peek(&self) -> &'a [u8] {
         self.bytes
+    }
+
+    /// Decodes one item of a counted structure (a list, fixed array, map or
+    /// row of a 2-D value) with `decode`. An item that consumes no bytes is
+    /// charged against the budget (`TooManyEmptyItems` once it is spent),
+    /// and is `UnexpectedEnd` if an earlier value already took the rest of
+    /// the input ([`Reader::rest`], an opaque value): so a list of two
+    /// opaque values cannot decode as everything, then nothing.
+    pub(crate) fn item<T>(
+        &mut self,
+        decode: impl FnOnce(&mut Self) -> Result<T, DecodeError>,
+    ) -> Result<T, DecodeError> {
+        let before = self.remaining();
+        let rest_taken_before = self.rest_taken;
+        let item = decode(self)?;
+        if self.remaining() == before {
+            if rest_taken_before {
+                return Err(DecodeError::UnexpectedEnd);
+            }
+            self.empty_items_left = self
+                .empty_items_left
+                .checked_sub(1)
+                .ok_or(DecodeError::TooManyEmptyItems)?;
+        }
+        Ok(item)
     }
 }
