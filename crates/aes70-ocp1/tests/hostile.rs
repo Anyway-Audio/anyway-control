@@ -1,8 +1,11 @@
 //! A seeded mutation test: damaged PDUs and values go through every decoder.
-//! It asserts that nothing panics, that the typed and the dynamic decoders
-//! agree, and that no round allocates more than its input plus 16 KiB. A hang
-//! shows as the test not finishing. Deterministic (seed 3); a failing round
-//! prints its number and the bytes.
+//! It asserts that nothing panics; that for every value the typed decoder
+//! (`from_bytes`) and `decode_value` agree on accepting or rejecting, in both
+//! directions, and that when both accept, re-encoding each result gives the
+//! same bytes; and that no round allocates more than 16 KiB plus 8 bytes per
+//! byte of input. Some mutations repeat part of the input up to 16 KiB, so the
+//! per-byte bound is exercised. A hang shows as the test not finishing.
+//! Deterministic (seed 3); a failing round prints its number and the bytes.
 //!
 //! A counting global allocator measures what each decode allocates, on the
 //! thread that asked, so the tests of this file can run side by side.
@@ -10,8 +13,8 @@
 mod common;
 use aes70_model::{type_desc, EventId, MethodId, TypeDesc};
 use aes70_ocp1::{
-    decode_pdu, decode_value, encode_pdu, Command, Framer, Notification1, Params, Pdu, Reader, Rng,
-    Value, ALL_TYPES, DEFAULT_MAX_PDU_LEN,
+    decode_pdu, decode_value, encode_pdu, encode_value, Command, DecodeError, Framer,
+    Notification1, Params, Pdu, Reader, Rng, RoundTripError, Value, ALL_TYPES, DEFAULT_MAX_PDU_LEN,
 };
 use common::hex;
 use std::alloc::{GlobalAlloc, Layout, System};
@@ -93,6 +96,13 @@ fn measure<R>(f: impl FnOnce() -> R) -> (R, Stats) {
 /// beyond memory that bytes actually present could justify.
 const SLACK: usize = 16 * 1024;
 
+/// What a mutation round may allocate per byte of input, on top of `SLACK`:
+/// both decodes and both re-encodes of a value count (the worst round seen
+/// with seed 3 is under 4 bytes per input byte). Rounds of 1 to 16 KiB make
+/// it bite: an amplification like the 8000-fold one of the zero-column grids
+/// fails here.
+const PER_INPUT_BYTE: usize = 8;
+
 /// Fails unless the peak and the largest request are within the input's
 /// length plus `SLACK`.
 fn assert_bounded(what: &str, input_len: usize, s: Stats) {
@@ -120,17 +130,33 @@ fn below(rng: &mut Rng, n: usize) -> usize {
     (rng.next_u64() % n as u64) as usize
 }
 
+/// The bytes in hex, the first 256 of them for a longer input.
 fn to_hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
+    let shown: String = bytes.iter().take(256).map(|b| format!("{b:02x}")).collect();
+    match bytes.len() {
+        0..=256 => shown,
+        n => format!("{shown}... ({n} bytes)"),
+    }
 }
 
 fn random_bytes(rng: &mut Rng, len: usize) -> Vec<u8> {
     (0..len).map(|_| rng.next_u64() as u8).collect()
 }
 
-/// Damages `bytes` in one of five ways.
+/// Damages `bytes` in one of six ways. The last repeats a slice of the
+/// input until it is 1 to 16 KiB long, the shape of a list whose items
+/// multiply what they cost (many copies of one header).
 fn mutate(bytes: &mut Vec<u8>, rng: &mut Rng) {
-    match below(rng, 5) {
+    match below(rng, 6) {
+        5 if !bytes.is_empty() => {
+            let start = below(rng, bytes.len());
+            let end = start + 1 + below(rng, bytes.len() - start);
+            let slice = bytes[start..end].to_vec();
+            let target = 1024 * (1 + below(rng, 16));
+            while bytes.len() < target {
+                bytes.extend_from_slice(&slice);
+            }
+        }
         0 if !bytes.is_empty() => {
             let i = below(rng, bytes.len());
             bytes[i] ^= 1 << below(rng, 8);
@@ -223,28 +249,38 @@ fn feed_params(bytes: &[u8], found: u8) {
     let _ = <ShapeB as Params>::decode_params(found, bytes);
 }
 
+/// Decodes `bytes` as the type both ways. The typed decoder (`from_bytes`)
+/// and `decode_value` (which must then have used every byte) must agree on
+/// accepting or rejecting, and when both accept, re-encoding each result must
+/// give the same bytes.
 fn feed_type(
     name: &str,
     desc: &TypeDesc,
-    typed: fn(&[u8]) -> Result<Vec<u8>, aes70_ocp1::RoundTripError>,
+    typed: fn(&[u8]) -> Result<Vec<u8>, RoundTripError>,
     bytes: &[u8],
 ) {
-    let typed_ok = typed(bytes).is_ok();
+    let typed = typed(bytes);
     let mut r = Reader::new(bytes);
     let dynamic = decode_value(desc, &mut r);
     if let Ok(v) = &dynamic {
         check_reservations(v, bytes.len());
     }
-    if typed_ok {
-        assert!(
-            dynamic.is_ok(),
-            "{name}: typed decoder accepted, decode_value refused: {dynamic:?}"
-        );
-        assert_eq!(
-            r.remaining(),
-            0,
-            "{name}: decode_value left bytes the typed decoder used"
-        );
+    let dynamic = dynamic.and_then(|v| match r.remaining() {
+        0 => Ok(v),
+        _ => Err(DecodeError::TrailingBytes),
+    });
+    let typed_accepts = !matches!(typed, Err(RoundTripError::Decode(_)));
+    assert_eq!(
+        typed_accepts,
+        dynamic.is_ok(),
+        "{name}: the decoders disagree: typed {typed:?}, dynamic {dynamic:?}"
+    );
+    if let Ok(v) = dynamic {
+        let typed = typed.unwrap_or_else(|e| panic!("{name}: typed re-encode failed: {e:?}"));
+        let mut out = Vec::new();
+        encode_value(desc, &v, &mut out)
+            .unwrap_or_else(|e| panic!("{name}: dynamic re-encode failed: {e:?}"));
+        assert_eq!(typed, out, "{name}: the re-encodings differ");
     }
 }
 
@@ -299,6 +335,7 @@ fn mutated_pdus_and_values_never_panic() {
     let mut rng = Rng::new(SEED);
     let (mut pdu_rounds, mut type_rounds, mut params_rounds, mut typed_ok) = (0, 0, 0, 0);
     let (mut worst_peak, mut worst_largest) = (0isize, 0usize);
+    let (mut long_rounds, mut worst_per_byte) = (0usize, 0f64);
     for round in 0..ROUNDS {
         let kind = below(&mut rng, 10);
         let pdu_shaped = kind < 4;
@@ -337,7 +374,7 @@ fn mutated_pdus_and_values_never_panic() {
                 to_hex(&bytes)
             );
         }
-        let bound = bytes.len() + SLACK;
+        let bound = SLACK + PER_INPUT_BYTE * bytes.len();
         assert!(
             stats.peak.max(0) as usize <= bound && stats.largest <= bound,
             "round {round} ({name}) allocated peak {} B, largest request {} B, bound {bound} B, on bytes {}",
@@ -346,6 +383,10 @@ fn mutated_pdus_and_values_never_panic() {
             to_hex(&bytes)
         );
         worst_peak = worst_peak.max(stats.peak);
+        if bytes.len() >= 1024 {
+            long_rounds += 1;
+            worst_per_byte = worst_per_byte.max(stats.peak.max(0) as f64 / bytes.len() as f64);
+        }
         worst_largest = worst_largest.max(stats.largest);
         if let Some((_, typed)) = &entry {
             type_rounds += 1;
@@ -361,6 +402,9 @@ fn mutated_pdus_and_values_never_panic() {
         "{pdu_rounds} PDU rounds, {params_rounds} params rounds, {type_rounds} type rounds ({typed_ok} still valid), {elapsed:?}"
     );
     println!("worst round: peak {worst_peak} B, largest request {worst_largest} B");
+    println!(
+        "{long_rounds} rounds of 1 KiB or more, worst peak per input byte {worst_per_byte:.2}"
+    );
 }
 
 /// The hostile inputs of the final review, each measured: a count read off
@@ -368,7 +412,7 @@ fn mutated_pdus_and_values_never_panic() {
 #[test]
 fn hostile_counts_allocate_little() {
     use aes70_model::{OcaList2D, OcaList32, OcaMediaStreamEndpoint};
-    use aes70_ocp1::{from_bytes, DecodeError};
+    use aes70_ocp1::from_bytes;
 
     // A 16-bit count of ffff of a large struct, then 64 KiB of junk on which
     // the first item fails (its blob length runs past the end).
