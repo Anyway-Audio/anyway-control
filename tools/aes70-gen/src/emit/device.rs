@@ -422,11 +422,11 @@ fn method_arm(
     } else {
         quote! { let mut r = inputs(param_count, params, #needed_lit)?; }
     };
+    let typed_lit = Literal::u8_unsuffixed(typed_n);
     let (end, rest_args) = if s.rest.is_some() {
-        let typed_lit = Literal::u8_unsuffixed(typed_n);
         (
             quote! {
-                // At least one parameter more than the typed inputs: checked above.
+                inputs_end(&r, param_count, #typed_lit)?;
                 let rest_count = param_count.saturating_sub(#typed_lit);
                 let rest = r.rest();
             },
@@ -434,7 +434,7 @@ fn method_arm(
         )
     } else {
         (
-            quote! { inputs_end(&r, param_count, #needed_lit)?; },
+            quote! { inputs_end(&r, param_count, #typed_lit)?; },
             TokenStream::new(),
         )
     };

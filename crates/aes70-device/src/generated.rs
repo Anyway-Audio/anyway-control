@@ -7981,6 +7981,7 @@ pub fn dispatch_oca_block_factory<T: OcaBlockFactory + ?Sized>(
                     let arg_class_identification: aes70_model::OcaClassID = input(
                         &mut r,
                     )?;
+                    inputs_end(&r, param_count, 1)?;
                     let rest_count = param_count.saturating_sub(1);
                     let rest = r.rest();
                     let value = <T as OcaBlockFactory>::define_proto_control_object(
@@ -8103,6 +8104,7 @@ pub fn dispatch_oca_block_factory<T: OcaBlockFactory + ?Sized>(
                     let arg_class_identification: aes70_model::OcaClassID = input(
                         &mut r,
                     )?;
+                    inputs_end(&r, param_count, 1)?;
                     let rest_count = param_count.saturating_sub(1);
                     let rest = r.rest();
                     let value = <T as OcaBlockFactory>::define_proto_dataset(
@@ -16720,6 +16722,7 @@ pub fn dispatch_oca_stream_connector<T: OcaStreamConnector + ?Sized>(
                 }
                 7 => {
                     let mut r = inputs(param_count, params, 1)?;
+                    inputs_end(&r, param_count, 0)?;
                     let rest_count = param_count.saturating_sub(0);
                     let rest = r.rest();
                     let value = <T as OcaStreamConnector>::connect_stream(

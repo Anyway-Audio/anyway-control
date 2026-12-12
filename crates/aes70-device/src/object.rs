@@ -11,6 +11,8 @@ pub trait Object: core::any::Any {
     /// Calls method `method` with `param_count` parameters encoded in
     /// `params`. `Ok(n)`: the call succeeded and wrote its `n` output
     /// parameters to `out`; `Err(status)`: it failed with that status.
+    /// `DeviceError` can also mean the trait function ran (and acted) but
+    /// its outputs could not be encoded; `out` is then left as it was.
     fn dispatch(
         &mut self,
         cx: &mut Context<'_>,
@@ -95,10 +97,13 @@ pub(crate) fn input<T: Decode>(r: &mut Reader<'_>) -> Result<T, OcaStatus> {
     T::decode(r).map_err(|_| OcaStatus::ParameterError)
 }
 
-/// After the last input: a call that gave exactly the `needed` parameters
-/// may have no bytes left. Parameters beyond those needed are ignored.
-pub(crate) fn inputs_end(r: &Reader<'_>, param_count: u8, needed: u8) -> Result<(), OcaStatus> {
-    if param_count == needed && r.remaining() != 0 {
+/// After the `typed` inputs: a call that gave exactly that many parameters
+/// may have no bytes left, and one that claims more (extra parameters, or an
+/// opaque last input) must have bytes left, since every OCP.1 value takes at
+/// least one byte. Extra parameters that have bytes are ignored.
+pub(crate) fn inputs_end(r: &Reader<'_>, param_count: u8, typed: u8) -> Result<(), OcaStatus> {
+    let bytes_left = r.remaining() != 0;
+    if bytes_left != (param_count > typed) {
         return Err(OcaStatus::ParameterError);
     }
     Ok(())

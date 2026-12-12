@@ -262,3 +262,43 @@ fn alias_ids_answer_in_the_current_form() {
         }
     }
 }
+
+#[test]
+fn claimed_parameters_without_bytes_are_a_parameter_error() {
+    let mut g = G(-6.0);
+    // Every OCP.1 value takes at least one byte.
+    assert_eq!(call(&mut g, 4, 1, 1, &[]), Err(OcaStatus::ParameterError));
+    assert_eq!(call(&mut g, 4, 2, 1, &[]), Err(OcaStatus::ParameterError));
+    // Gain given, one more parameter claimed but no bytes for it.
+    assert_eq!(
+        call(&mut g, 4, 2, 2, &[0x40, 0x40, 0, 0]),
+        Err(OcaStatus::ParameterError)
+    );
+    assert_eq!(g.0, -6.0);
+}
+
+#[test]
+fn opaque_input_without_bytes_is_a_parameter_error() {
+    let mut f = F(None);
+    let mut ev = Vec::new();
+    let mut cx = Context::for_test(5, &mut ev);
+    let mut out = Vec::new();
+    let id = MethodId { level: 3, index: 4 };
+    // Class ID 1.1.1.5, and a claimed opaque parameter with no bytes.
+    let params = [0, 4, 0, 1, 0, 1, 0, 1, 0, 5];
+    assert_eq!(
+        dispatch_oca_block_factory(&mut f, &mut cx, id, 2, &params, &mut out),
+        Err(OcaStatus::ParameterError)
+    );
+    assert_eq!(f.0, None);
+    assert!(out.is_empty());
+}
+
+#[test]
+fn dispatch_rules_are_provisional() {
+    let p = aes70_device::PROVISIONAL;
+    assert_eq!(p.len(), 4, "{p:#?}");
+    assert!(p.iter().any(|r| r.contains("leftover bytes")), "{p:#?}");
+    assert!(p.iter().any(|r| r.contains("ignored")), "{p:#?}");
+    assert!(p.iter().any(|r| r.contains("no bytes")), "{p:#?}");
+}
