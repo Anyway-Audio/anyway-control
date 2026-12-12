@@ -7,6 +7,8 @@ pub const DEFAULT_MAX_PDU_LEN: usize = 1 << 20;
 /// Bytes needed to read the sync byte, version and size field.
 const HEADER_LEN: usize = 7;
 const SIZE_AT: usize = 3;
+/// Capacity kept when the buffer empties; anything larger is released.
+const KEEP_CAPACITY: usize = 4096;
 
 /// Cuts a byte stream (TCP, WebSocket) into whole PDUs.
 ///
@@ -16,6 +18,8 @@ const SIZE_AT: usize = 3;
 pub struct Framer {
     max_pdu_len: usize,
     buf: Vec<u8>,
+    /// Start of the unconsumed bytes in `buf`.
+    start: usize,
     failed: Option<DecodeError>,
 }
 
@@ -25,6 +29,7 @@ impl Framer {
         Framer {
             max_pdu_len,
             buf: Vec::new(),
+            start: 0,
             failed: None,
         }
     }
@@ -47,6 +52,7 @@ impl Framer {
             Err(e) => {
                 self.failed = Some(e);
                 self.buf = Vec::new();
+                self.start = 0;
                 Err(e)
             }
             ok => ok,
@@ -55,23 +61,37 @@ impl Framer {
 
     /// Bytes held that do not yet form a returned PDU.
     pub fn buffered(&self) -> usize {
-        self.buf.len()
+        self.buf.len() - self.start
+    }
+
+    /// Drops consumed bytes: all at once when the buffer is empty, otherwise only when
+    /// they are at least half of it, so the cost per byte stays constant on average.
+    fn release(&mut self) {
+        if self.start == self.buf.len() {
+            self.buf.clear();
+            self.buf.shrink_to(KEEP_CAPACITY);
+            self.start = 0;
+        } else if self.start >= self.buf.len() / 2 {
+            self.buf.drain(..self.start);
+            self.start = 0;
+        }
     }
 
     fn try_next(&mut self) -> Result<Option<Vec<u8>>, DecodeError> {
-        match self.buf.first() {
+        let data = &self.buf[self.start..];
+        match data.first() {
             None => return Ok(None),
             Some(&b) if b != SYNC => return Err(DecodeError::BadSync(b)),
             Some(_) => {}
         }
-        if self.buf.len() < HEADER_LEN {
+        if data.len() < HEADER_LEN {
             return Ok(None);
         }
         let size = u32::from_be_bytes([
-            self.buf[SIZE_AT],
-            self.buf[SIZE_AT + 1],
-            self.buf[SIZE_AT + 2],
-            self.buf[SIZE_AT + 3],
+            data[SIZE_AT],
+            data[SIZE_AT + 1],
+            data[SIZE_AT + 2],
+            data[SIZE_AT + 3],
         ]);
         // The size counts everything after the sync byte.
         if (size as usize) < MIN_PDU_LEN - 1 {
@@ -82,9 +102,12 @@ impl Framer {
             return Err(DecodeError::PduTooLarge(size));
         }
         let total = total as usize;
-        if self.buf.len() < total {
+        if data.len() < total {
             return Ok(None);
         }
-        Ok(Some(self.buf.drain(..total).collect()))
+        let pdu = data[..total].to_vec();
+        self.start += total;
+        self.release();
+        Ok(Some(pdu))
     }
 }

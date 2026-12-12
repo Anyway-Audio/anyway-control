@@ -58,7 +58,7 @@ fn split_at_every_point() {
 #[test]
 fn oversize_is_reported_from_the_header_and_sticks() {
     let mut f = Framer::new(1 << 20);
-    f.push(&hex("3b 0001 00200000 01 00 01 00"));
+    f.push(&hex("3b 0001 00200000 01 0001"));
     assert_eq!(f.next_pdu(), Err(DecodeError::PduTooLarge(0x0020_0000)));
     assert_eq!(f.next_pdu(), Err(DecodeError::PduTooLarge(0x0020_0000)));
     f.push(&hex(V3));
@@ -116,6 +116,36 @@ fn smallest_size_is_accepted() {
     let p = hex("3b 0001 00000009 04 0000");
     f.push(&p);
     assert_eq!(f.next_pdu(), Ok(Some(p)));
+}
+
+#[test]
+fn many_small_pdus_in_one_chunk() {
+    let one = hex(V3);
+    let n = 100_000;
+    let mut f = Framer::new(DEFAULT_MAX_PDU_LEN);
+    f.push(&one.repeat(n));
+    let mut count = 0;
+    while let Some(p) = f.next_pdu().unwrap() {
+        assert_eq!(p, one);
+        count += 1;
+    }
+    assert_eq!(count, n);
+    assert_eq!(f.buffered(), 0);
+}
+
+#[test]
+fn buffered_is_exact_mid_stream() {
+    let one = hex(V3);
+    let mut f = Framer::new(DEFAULT_MAX_PDU_LEN);
+    f.push(&one.repeat(3));
+    f.push(&one[..5]);
+    assert_eq!(f.buffered(), 41);
+    f.next_pdu().unwrap().unwrap();
+    assert_eq!(f.buffered(), 29);
+    f.next_pdu().unwrap().unwrap();
+    f.next_pdu().unwrap().unwrap();
+    assert_eq!(f.next_pdu(), Ok(None));
+    assert_eq!(f.buffered(), 5);
 }
 
 #[test]
