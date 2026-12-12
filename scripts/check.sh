@@ -9,6 +9,9 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 if [ -f reference/AES70-2-2024-AnnexA.xmi ]; then
     cargo run -q -p aes70-gen -- --xmi reference/AES70-2-2024-AnnexA.xmi --out crates/aes70-model/src/generated --check
+elif [ "${AES70_REQUIRE_MODEL:-}" = "1" ]; then
+    echo "error: reference model absent and AES70_REQUIRE_MODEL=1: put it at reference/AES70-2-2024-AnnexA.xmi" >&2
+    exit 1
 else
     echo "SKIP: reference model absent"
 fi

@@ -1,4 +1,4 @@
-use aes70_gen::xmi::{read_xmi, real_model_path, Direction};
+use aes70_gen::xmi::{read_xmi, real_model_for_test, Direction};
 use std::path::{Path, PathBuf};
 
 fn fixture(name: &str) -> PathBuf {
@@ -76,9 +76,32 @@ fn missing_file_is_an_error_with_path() {
 }
 
 #[test]
+fn unnamed_class_element_is_reported_by_idref() {
+    let text = std::fs::read(fixture("mini.xmi")).unwrap();
+    let needle = b" name=\"OcaDB\" scope=\"public\">";
+    let at = text
+        .windows(needle.len())
+        .position(|w| w == needle)
+        .unwrap();
+    let mut broken = text[..at].to_vec();
+    broken.extend_from_slice(b" scope=\"public\">");
+    broken.extend_from_slice(&text[at + needle.len()..]);
+    let dir = std::env::temp_dir().join(format!("aes70-gen-unnamed-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("unnamed.xmi");
+    std::fs::write(&path, broken).unwrap();
+    let err = read_xmi(&path).unwrap_err().to_string();
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert!(err.contains("without a name"), "{err}");
+    assert!(
+        err.contains("EAID_00000007_0000_4000_8000_000000000000"),
+        "{err}"
+    );
+}
+
+#[test]
 fn real_model_counts() {
-    let Some(p) = real_model_path() else {
-        eprintln!("SKIP: reference model absent");
+    let Some(p) = real_model_for_test() else {
         return;
     };
     let m = read_xmi(&p).unwrap();

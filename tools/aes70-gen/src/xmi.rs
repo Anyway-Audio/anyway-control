@@ -94,6 +94,23 @@ pub fn real_model_path() -> Option<PathBuf> {
     p.is_file().then_some(p)
 }
 
+/// Set to `1` to make the real model's absence a failure, not a skip.
+pub const REQUIRE_MODEL_ENV: &str = "AES70_REQUIRE_MODEL";
+
+/// The real model, for a test that needs it. When the file is absent: with
+/// `AES70_REQUIRE_MODEL=1` this panics, failing the test; otherwise it prints
+/// `SKIP: reference model absent` and returns `None`.
+pub fn real_model_for_test() -> Option<PathBuf> {
+    if let Some(p) = real_model_path() {
+        return Some(p);
+    }
+    if std::env::var(REQUIRE_MODEL_ENV).as_deref() == Ok("1") {
+        panic!("reference model absent and {REQUIRE_MODEL_ENV}=1: put it at reference/AES70-2-2024-AnnexA.xmi");
+    }
+    eprintln!("SKIP: reference model absent");
+    None
+}
+
 pub fn read_xmi(path: &Path) -> Result<RawModel, XmiError> {
     let err = |message: String| XmiError {
         path: path.to_path_buf(),
@@ -170,7 +187,9 @@ fn build(doc: &Document) -> Result<RawModel, String> {
     let mut out = Vec::with_capacity(classes.len());
     for n in classes {
         let id = xmi_attr(n, "idref").unwrap_or("");
-        let name = n.attribute("name").ok_or("class element without a name")?;
+        let name = n
+            .attribute("name")
+            .ok_or_else(|| format!("class element without a name (xmi:idref {id:?})"))?;
         let props = child(n, "properties");
         let package_path = child(n, "model")
             .and_then(|m| m.attribute("package"))

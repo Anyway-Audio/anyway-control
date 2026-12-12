@@ -1,3 +1,4 @@
+use aes70_gen::xmi::real_model_for_test;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -9,11 +10,6 @@ fn manifest() -> &'static Path {
 
 fn mini() -> PathBuf {
     manifest().join("tests/fixtures/mini.xmi")
-}
-
-fn real_model_path() -> Option<PathBuf> {
-    let p = manifest().join("../../reference/AES70-2-2024-AnnexA.xmi");
-    p.exists().then_some(p)
 }
 
 /// A unique scratch directory, removed on drop.
@@ -119,6 +115,45 @@ fn check_reports_missing_files_and_writes_nothing() {
 }
 
 #[test]
+fn mod_rs_names_the_model_by_its_sha256() {
+    use sha2::{Digest, Sha256};
+    let s = Scratch::new("sha");
+    let out = s.path("out");
+    assert_eq!(
+        run(&mini(), &s.empty_overrides(), &out, &[]).status.code(),
+        Some(0)
+    );
+    let text = std::fs::read_to_string(out.join("mod.rs")).unwrap();
+    let hex: String = Sha256::digest(std::fs::read(mini()).unwrap())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    assert_eq!(
+        text.lines().nth(1),
+        Some(format!("// model sha256: {hex}").as_str())
+    );
+    let types = std::fs::read_to_string(out.join("types.rs")).unwrap();
+    assert!(!types.contains("sha256"));
+}
+
+#[test]
+fn check_reports_stale_for_a_different_model_file() {
+    let s = Scratch::new("othermodel");
+    let ov = s.empty_overrides();
+    let out = s.path("out");
+    assert_eq!(run(&mini(), &ov, &out, &[]).status.code(), Some(0));
+    // Same model content, different bytes.
+    let mut bytes = std::fs::read(mini()).unwrap();
+    bytes.extend_from_slice(b"\n");
+    let other = s.path("other.xmi");
+    std::fs::write(&other, bytes).unwrap();
+    let o = run(&other, &ov, &out, &["--check"]);
+    assert_eq!(o.status.code(), Some(3), "{}", stderr(&o));
+    assert!(stderr(&o).contains("mod.rs"), "{}", stderr(&o));
+    assert!(!stderr(&o).contains("types.rs"), "{}", stderr(&o));
+}
+
+#[test]
 fn missing_model_exits_1_with_path() {
     let s = Scratch::new("nomodel");
     let o = run(
@@ -158,8 +193,7 @@ fn resolve_errors_are_all_listed() {
 
 #[test]
 fn committed_model_is_current() {
-    let Some(p) = real_model_path() else {
-        eprintln!("SKIP: reference model absent");
+    let Some(p) = real_model_for_test() else {
         return;
     };
     let out = manifest().join("../../crates/aes70-model/src/generated");

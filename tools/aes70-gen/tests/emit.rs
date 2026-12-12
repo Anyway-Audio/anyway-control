@@ -119,6 +119,7 @@ fn error_const_where_type_required() {
             args: vec![TypeRef::Const(3)],
         },
         deprecated: false,
+        alias_of: None,
     });
     assert!(fails_with(&m, &["OcaPair.Count", "3", "not a type"]));
 
@@ -130,7 +131,7 @@ fn error_const_where_type_required() {
 }
 
 #[test]
-fn bare_variant_and_fixed_blob_are_bytes() {
+fn bare_variant_and_fixed_blob_are_bytes_only_at_a_fill_site() {
     let mut m = mini_model();
     for (name, head) in [("OcaVariant", "OcaWhen"), ("OcaBlobFixedLen", "OcaOrgID")] {
         m.types.push(TypeDef {
@@ -149,10 +150,90 @@ fn bare_variant_and_fixed_blob_are_bytes() {
         });
     }
     m.types.sort_by(|a, b| a.name.cmp(&b.name));
+    assert!(fails_with(
+        &m,
+        &["OcaWhen", "OcaVariant", "without type arguments"]
+    ));
+    assert!(fails_with(
+        &m,
+        &["OcaOrgID", "OcaBlobFixedLen", "without type arguments"]
+    ));
+    m.fills = vec!["OcaOrgID".to_string(), "OcaWhen".to_string()];
     let src = emit_types(&m, false).unwrap();
     assert!(src.contains("pub type OcaWhen = Vec<u8>;"));
     assert!(src.contains("pub type OcaOrgID = Vec<u8>;"));
     assert!(!src.contains("pub type OcaVariant"));
+}
+
+#[test]
+fn each_wire_form_has_its_own_rust_type() {
+    let mut m = mini_model();
+    for name in [
+        "OcaList32",
+        "OcaList2D",
+        "OcaArray1D",
+        "OcaArray2D",
+        "OcaBlob",
+        "OcaLongBlob",
+        "OcaBitstring",
+    ] {
+        m.types.push(TypeDef {
+            name: name.to_string(),
+            kind: TypeKind::Primitive,
+            deprecated: false,
+            doc: None,
+        });
+    }
+    m.types.sort_by(|a, b| a.name.cmp(&b.name));
+    let db = || named("OcaDB");
+    let g = |head: &str, args: Vec<TypeRef>| TypeRef::Generic {
+        name: head.to_string(),
+        args,
+    };
+    let uses = [
+        ("A", g("OcaList", vec![db()])),
+        ("B", g("OcaList32", vec![db()])),
+        ("C", g("OcaList2D", vec![db()])),
+        ("D", g("OcaArray1D", vec![db()])),
+        ("E", g("OcaArray1D", vec![db(), TypeRef::Const(4)])),
+        ("F", g("OcaArray2D", vec![db()])),
+        ("G", named("OcaBlob")),
+        ("H", named("OcaLongBlob")),
+        ("I", named("OcaBitstring")),
+    ];
+    let TypeKind::Struct { fields, .. } = &mut ty(&mut m, "OcaPair").kind else {
+        panic!("OcaPair is a struct")
+    };
+    for (name, t) in uses {
+        fields.push(Field {
+            name: name.to_string(),
+            ty: t,
+            deprecated: false,
+            alias_of: None,
+        });
+    }
+    let src = emit_types(&m, false).unwrap();
+    for want in [
+        "pub a: Vec<OcaDB>",
+        "pub b: crate::OcaList32<OcaDB>",
+        "pub c: crate::OcaList2D<OcaDB>",
+        "pub d: crate::OcaArray1D<OcaDB>",
+        "pub e: [OcaDB; 4]",
+        "pub f: crate::OcaArray2D<OcaDB>",
+        "pub g: OcaBlob",
+        "pub h: crate::OcaLongBlob",
+        "pub i: crate::OcaBitstring",
+        "pub type OcaBlob = Vec<u8>;",
+    ] {
+        assert!(src.contains(want), "{want} missing:\n{src}");
+    }
+    for absent in [
+        "pub type OcaLongBlob",
+        "pub type OcaBitstring",
+        "pub type OcaList32",
+    ] {
+        assert!(!src.contains(absent), "{absent} present:\n{src}");
+    }
 }
 
 #[test]
@@ -200,6 +281,72 @@ fn deprecated_old_name_becomes_a_constant() {
 }
 
 #[test]
+fn closed_enum_has_repr_and_value() {
+    let src = emit_types(&mini_model(), false).unwrap();
+    let flat: String = src.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(flat.contains("#[repr(u8)] pub enum OcaMuteState"), "{flat}");
+    assert!(
+        flat.contains("pub const fn value(self) -> u8 { self as u8 }"),
+        "{flat}"
+    );
+    assert!(!flat.contains("Proprietary"), "{flat}");
+}
+
+#[test]
+fn open_enum_holds_proprietary_values() {
+    let mut m = mini_model();
+    let TypeKind::Enum {
+        items, open_from, ..
+    } = &mut ty(&mut m, "OcaMuteState").kind
+    else {
+        panic!("OcaMuteState is an enum")
+    };
+    items.push(EnumItem {
+        name: "ExpansionBase".to_string(),
+        value: 128,
+        deprecated: false,
+    });
+    *open_from = Some(128);
+    let src = emit_types(&m, false).unwrap();
+    syn::parse_file(&src).unwrap();
+    let flat: String = src.split_whitespace().collect::<Vec<_>>().join(" ");
+    for want in [
+        "pub enum OcaMuteState { Muted, Unmuted, Proprietary(u8), }",
+        "pub const ExpansionBase: u8 = 128;",
+        "1 => Ok(Self::Muted),",
+        "v if v >= 128 => Ok(Self::Proprietary(v)),",
+        "_ => Err(crate::UnknownValue(u32::from(v))),",
+        "pub const fn value(self) -> u8 { match self { Self::Muted => 1, Self::Unmuted => 2, Self::Proprietary(v) => v, } }",
+    ] {
+        assert!(flat.contains(want), "{want} missing:\n{flat}");
+    }
+    assert!(
+        !flat.contains("#[repr(u8)] pub enum OcaMuteState"),
+        "{flat}"
+    );
+    assert!(!flat.contains("ExpansionBase = 128"), "{flat}");
+}
+
+#[test]
+fn open_enum_variant_named_proprietary_is_an_error() {
+    let mut m = mini_model();
+    let TypeKind::Enum {
+        items, open_from, ..
+    } = &mut ty(&mut m, "OcaMuteState").kind
+    else {
+        panic!("OcaMuteState is an enum")
+    };
+    items[0].name = "Proprietary".to_string();
+    items.push(EnumItem {
+        name: "ExpansionBase".to_string(),
+        value: 128,
+        deprecated: false,
+    });
+    *open_from = Some(128);
+    assert!(fails_with(&m, &["OcaMuteState", "Proprietary"]));
+}
+
+#[test]
 fn mini_classes_emit() {
     let src = emit_classes(&mini_model(), false).unwrap();
     assert!(src.starts_with("// @generated by aes70-gen"));
@@ -207,6 +354,25 @@ fn mini_classes_emit() {
     assert!(src.contains("pub const SET_STATE: ElementId = ElementId { level: 2, index: 2 }"));
     assert!(src.contains("parent: Some(&OCA_ROOT)"));
     syn::parse_file(&src).unwrap();
+}
+
+#[test]
+fn deprecated_class_is_marked_deprecated() {
+    let mut m = mini_model();
+    let c = m.classes.iter_mut().find(|c| c.name == "OcaMute").unwrap();
+    c.deprecated = true;
+    let src = emit_classes(&m, false).unwrap();
+    let flat: String = src.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mark = "#[deprecated(note = \"deprecated in AES70-2024\")]";
+    assert!(
+        flat.contains(&format!("{mark} pub static OCA_MUTE: ClassInfo")),
+        "{flat}"
+    );
+    assert!(flat.contains(&format!("{mark} pub mod oca_mute")), "{flat}");
+    assert!(
+        !flat.contains(&format!("{mark} pub static OCA_ROOT")),
+        "{flat}"
+    );
 }
 
 #[test]

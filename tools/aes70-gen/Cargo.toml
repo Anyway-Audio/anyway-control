@@ -14,5 +14,6 @@ proc-macro2 = "1.0.107"
 quote = "1.0.47"
 roxmltree = "0.21.3"
 serde = { version = "1.0.230", features = ["derive"] }
+sha2 = "0.11.3"
 syn = { version = "3.0.10", features = ["full"] }
 toml = "1.2.3"

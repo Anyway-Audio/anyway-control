@@ -1,7 +1,7 @@
-use aes70_gen::ir::{ClassDef, ElementId, Field, MethodDef, Model, TypeDef, TypeKind};
+use aes70_gen::ir::{ClassDef, ElementId, Field, IntRepr, MethodDef, Model, TypeDef, TypeKind};
 use aes70_gen::resolve::{load_overrides, parse_overrides, resolve, Overrides};
 use aes70_gen::typeref::{parse_type, TypeRef};
-use aes70_gen::xmi::{read_xmi, real_model_path, RawAttribute, RawModel, RawOperation};
+use aes70_gen::xmi::{read_xmi, real_model_for_test, RawAttribute, RawModel, RawOperation};
 use std::path::{Path, PathBuf};
 
 fn named(s: &str) -> TypeRef {
@@ -229,7 +229,11 @@ fn override_without_reason_is_rejected() {
     let dir = std::env::temp_dir().join(format!("aes70-gen-noreason-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("o.toml");
-    std::fs::write(&path, "[[skip_element]]\nname = \"OcaFlags\"\n").unwrap();
+    std::fs::write(
+        &path,
+        "[[skip_element]]\nname = \"OcaFlags\"\nwas = \"bitset\"\n",
+    )
+    .unwrap();
     let err = load_overrides(&path).unwrap_err();
     std::fs::remove_file(&path).unwrap();
     assert!(err.contains("reason"), "{err}");
@@ -237,8 +241,7 @@ fn override_without_reason_is_rejected() {
 
 #[test]
 fn real_model_resolves() {
-    let Some(p) = real_model_path() else {
-        eprintln!("SKIP: reference model absent");
+    let Some(p) = real_model_for_test() else {
         return;
     };
     let ov = load_overrides(&workspace().join("tools/aes70-gen/overrides.toml")).unwrap();
@@ -303,6 +306,44 @@ fn real_model_resolves() {
     let none = items.iter().find(|i| i.name == "None").unwrap();
     assert!(none.deprecated);
     assert_eq!(none.value, 1);
+    // Deprecated old names sharing an ID with their renamed successor.
+    let renamed: usize = m
+        .classes
+        .iter()
+        .map(|c| {
+            c.properties.iter().filter(|p| p.alias_of.is_some()).count()
+                + c.methods.iter().filter(|x| x.alias_of.is_some()).count()
+                + c.events.iter().filter(|x| x.alias_of.is_some()).count()
+        })
+        .sum();
+    assert_eq!(renamed, 45);
+    // A renamed struct field: the deprecated old name is kept only in the IR.
+    let (_, fs) = fields(&m, "OcaMediaConnectorID");
+    let emitted: Vec<&str> = fs
+        .iter()
+        .filter(|f| f.alias_of.is_none())
+        .map(|f| f.name.as_str())
+        .collect();
+    assert_eq!(emitted, ["ID"]);
+    let index = fs.iter().find(|f| f.name == "Index").unwrap();
+    assert_eq!(index.alias_of.as_deref(), Some("ID"));
+    // Two fields at position 2, ordered by a field_order override.
+    let names: Vec<String> = fields(&m, "OcaJobQueueItem")
+        .1
+        .into_iter()
+        .map(|f| f.name)
+        .collect();
+    assert_eq!(
+        names,
+        [
+            "ID",
+            "ProgramONo",
+            "RunMode",
+            "RunParameters",
+            "RunWhen",
+            "RunWhere"
+        ]
+    );
 }
 
 #[test]
@@ -328,6 +369,43 @@ fn typedef_of_generic_without_arguments_is_an_error() {
 }
 
 #[test]
+fn typedef_with_more_than_one_formal_parameter_is_an_error() {
+    let mut raw = mini();
+    element(&mut raw, "OcaDBList")
+        .parent_args
+        .push(("KT".to_string(), "OcaUint8".to_string()));
+    let errs = errors(&raw, &Overrides::default());
+    assert!(
+        has_error(&errs, &["typedef OcaDBList", "2 formal parameters"]),
+        "{errs:?}"
+    );
+}
+
+#[test]
+fn large_model_without_the_deprecation_package_is_an_error() {
+    let mut raw = mini();
+    let filler = element(&mut raw, "OcaUint8").clone();
+    for i in 0..100 {
+        let mut e = filler.clone();
+        e.name = format!("Filler{i}");
+        raw.elements.push(e);
+    }
+    assert!(raw.elements.len() > 100);
+    let errs = errors(&raw, &Overrides::default());
+    assert!(
+        has_error(
+            &errs,
+            &["deprecation package not found", "Deprecated Components"]
+        ),
+        "{errs:?}"
+    );
+    element(&mut raw, "Filler0")
+        .package_path
+        .push("Deprecated Components".to_string());
+    resolve(&raw, &Overrides::default()).unwrap();
+}
+
+#[test]
 fn deprecated_enum_item_may_share_a_value() {
     let mut raw = mini();
     let mut old = field(&mut raw, "OcaMuteState", "Muted").clone();
@@ -349,6 +427,43 @@ fn deprecated_enum_item_may_share_a_value() {
             ("Silenced", 1, true),
             ("Unmuted", 2, false)
         ]
+    );
+}
+
+#[test]
+fn base_item_opens_an_enum() {
+    let mut raw = mini();
+    let mut base = field(&mut raw, "OcaMuteState", "Muted").clone();
+    base.name = "ExpansionBase".to_string();
+    base.initial = Some("128".to_string());
+    element(&mut raw, "OcaMuteState").attributes.push(base);
+    let m = resolve(&raw, &Overrides::default()).unwrap();
+    let TypeKind::Enum {
+        open_from, items, ..
+    } = &ty(&m, "OcaMuteState").kind
+    else {
+        panic!("OcaMuteState is not an enum")
+    };
+    assert_eq!(*open_from, Some(128));
+    assert_eq!(items.len(), 3);
+    let m = resolve(&mini(), &Overrides::default()).unwrap();
+    let TypeKind::Enum { open_from, .. } = &ty(&m, "OcaMuteState").kind else {
+        panic!("OcaMuteState is not an enum")
+    };
+    assert_eq!(*open_from, None);
+}
+
+#[test]
+fn unknown_base_item_is_an_error() {
+    let mut raw = mini();
+    let mut base = field(&mut raw, "OcaMuteState", "Muted").clone();
+    base.name = "VendorBase".to_string();
+    base.initial = Some("128".to_string());
+    element(&mut raw, "OcaMuteState").attributes.push(base);
+    let errs = errors(&raw, &Overrides::default());
+    assert!(
+        has_error(&errs, &["OcaMuteState", "VendorBase", "ExpansionBase"]),
+        "{errs:?}"
     );
 }
 
@@ -398,12 +513,24 @@ fn kind_override_applies() {
         &["OcaMuteState"]
     ));
     let ov = overrides(&format!(
-        "[[kind]]\nelement = \"OcaMuteState\"\nstereotype = \"enum\"\n{R}\n"
+        "[[kind]]\nelement = \"OcaMuteState\"\nwas = \"deprecated\"\nstereotype = \"enum\"\n{R}\n"
     ));
     let m = resolve(&raw, &ov).unwrap();
     let t = ty(&m, "OcaMuteState");
     assert!(matches!(t.kind, TypeKind::Enum { .. }));
     assert!(t.deprecated);
+}
+
+#[test]
+fn kind_override_notices_a_corrected_model() {
+    let ov = overrides(&format!(
+        "[[kind]]\nelement = \"OcaMuteState\"\nwas = \"deprecated\"\nstereotype = \"enum\"\n{R}\n"
+    ));
+    let errs = errors(&mini(), &ov);
+    assert!(
+        has_error(&errs, &["kind OcaMuteState", "\"deprecated\"", "\"enum\""]),
+        "{errs:?}"
+    );
 }
 
 #[test]
@@ -451,7 +578,7 @@ fn style_override_applies() {
         &["OcaMute.SetState", ";a2"]
     ));
     let ov = overrides(&format!(
-        "[[style]]\nclass = \"OcaMute\"\nmember = \"SetState\"\nvalue = \"02m02 a:2\"\n{R}\n"
+        "[[style]]\nclass = \"OcaMute\"\nmember = \"SetState\"\nwas = \" 02m02;a2 \"\nvalue = \"02m02 a:2\"\n{R}\n"
     ));
     let m = resolve(&raw, &ov).unwrap();
     assert_eq!(
@@ -461,17 +588,67 @@ fn style_override_applies() {
 }
 
 #[test]
+fn style_override_notices_a_corrected_model() {
+    let ov = overrides(&format!(
+        "[[style]]\nclass = \"OcaMute\"\nmember = \"SetState\"\nwas = \"02m02;a2\"\nvalue = \"02m02 a:2\"\n{R}\n"
+    ));
+    let errs = errors(&mini(), &ov);
+    assert!(
+        has_error(&errs, &["style OcaMute.SetState", "02m02;a2", "\"02m02\""]),
+        "{errs:?}"
+    );
+}
+
+#[test]
 fn skip_overrides_remove_members_and_elements() {
     let ov = overrides(&format!(
-        "[[skip_member]]\nclass = \"OcaMute\"\nmember = \"OldThing\"\n{R}\n\
-         [[skip_element]]\nname = \"OcaFlags\"\n{R}\n"
+        "[[skip_member]]\nclass = \"OcaMute\"\nmember = \"OldThing\"\nwas = \"02m03 d:3\"\n{R}\n\
+         [[skip_member]]\nclass = \"OcaRoot\"\nmember = \"Role\"\nwas = \"01p05\"\n{R}\n\
+         [[skip_element]]\nname = \"OcaFlags\"\nwas = \"bitset\"\n{R}\n"
     ));
     let m = resolve(&mini(), &ov).unwrap();
     assert!(class(&m, "OcaMute")
         .methods
         .iter()
         .all(|x| x.name != "OldThing"));
+    assert!(class(&m, "OcaRoot")
+        .properties
+        .iter()
+        .all(|x| x.name != "Role"));
     assert!(m.types.iter().all(|t| t.name != "OcaFlags"));
+}
+
+#[test]
+fn skip_member_without_style_is_matched_by_none() {
+    let mut raw = mini();
+    field(&mut raw, "OcaRoot", "Role").style = None;
+    let ov = overrides(&format!(
+        "[[skip_member]]\nclass = \"OcaRoot\"\nmember = \"Role\"\nwas = \"<none>\"\n{R}\n"
+    ));
+    resolve(&raw, &ov).unwrap();
+}
+
+#[test]
+fn skip_overrides_notice_a_corrected_model() {
+    let ov = overrides(&format!(
+        "[[skip_member]]\nclass = \"OcaMute\"\nmember = \"OldThing\"\nwas = \"<none>\"\n{R}\n"
+    ));
+    let errs = errors(&mini(), &ov);
+    assert!(
+        has_error(
+            &errs,
+            &["skip_member OcaMute.OldThing", "<none>", "02m03 d:3"]
+        ),
+        "{errs:?}"
+    );
+    let ov = overrides(&format!(
+        "[[skip_element]]\nname = \"OcaFlags\"\nwas = \"enum\"\n{R}\n"
+    ));
+    let errs = errors(&mini(), &ov);
+    assert!(
+        has_error(&errs, &["skip_element OcaFlags", "\"enum\"", "\"bitset\""]),
+        "{errs:?}"
+    );
 }
 
 #[test]
@@ -493,9 +670,40 @@ fn type_param_override_applies() {
 
 #[test]
 fn opaque_override_on_existing_type() {
-    let ov = overrides(&format!("[[opaque]]\nname = \"OcaPair\"\n{R}\n"));
+    let ov = overrides(&format!(
+        "[[opaque]]\nname = \"OcaPair\"\nwas = \"struct\"\n{R}\n"
+    ));
     let m = resolve(&mini(), &ov).unwrap();
     assert_eq!(ty(&m, "OcaPair").kind, TypeKind::Opaque);
+}
+
+#[test]
+fn opaque_override_notices_a_corrected_model() {
+    let ov = overrides(&format!(
+        "[[opaque]]\nname = \"OcaPair\"\nwas = \"datatype\"\n{R}\n"
+    ));
+    let errs = errors(&mini(), &ov);
+    assert!(
+        has_error(&errs, &["opaque OcaPair", "\"datatype\"", "\"struct\""]),
+        "{errs:?}"
+    );
+}
+
+#[test]
+fn opaque_was_is_required_for_an_existing_type_and_refused_for_a_new_one() {
+    let err = parse_overrides(&format!("[[opaque]]\nname = \"OcaPair\"\n{R}\n")).unwrap_err();
+    assert!(
+        err.contains("opaque OcaPair") && err.contains("was"),
+        "{err}"
+    );
+    let err = parse_overrides(&format!(
+        "[[opaque]]\nname = \"RawBytes\"\nnew = true\nwas = \"struct\"\n{R}\n"
+    ))
+    .unwrap_err();
+    assert!(
+        err.contains("opaque RawBytes") && err.contains("was"),
+        "{err}"
+    );
 }
 
 #[test]
@@ -566,6 +774,223 @@ reason = "test"
     let c = class(&m, "OcaMute");
     assert!(c.methods.iter().any(|m| m.name == "ReadState"));
     assert!(c.methods.iter().all(|m| m.name != "GetState"));
+}
+
+#[test]
+fn struct_fields_sharing_a_position_is_an_error() {
+    let mut raw = mini();
+    field(&mut raw, "OcaPair", "Right").style = Some("1".to_string());
+    let errs = errors(&raw, &Overrides::default());
+    assert!(
+        has_error(&errs, &["OcaPair", "Left", "Right", "position 1"]),
+        "{errs:?}"
+    );
+}
+
+#[test]
+fn deprecated_struct_field_sharing_a_position_is_a_rename() {
+    let mut raw = mini();
+    let mut old = field(&mut raw, "OcaPair", "Left").clone();
+    old.name = "OldLeft".to_string();
+    old.style = Some("1 d:2".to_string());
+    element(&mut raw, "OcaPair").attributes.push(old);
+    let m = resolve(&raw, &Overrides::default()).unwrap();
+    let (_, fs) = fields(&m, "OcaPair");
+    let names: Vec<(&str, Option<&str>)> = fs
+        .iter()
+        .map(|f| (f.name.as_str(), f.alias_of.as_deref()))
+        .collect();
+    assert_eq!(
+        names,
+        [("Left", None), ("OldLeft", Some("Left")), ("Right", None)]
+    );
+    let src = aes70_gen::emit::emit_types(&m, false).unwrap();
+    assert!(src.contains("pub left: OcaUint16"), "{src}");
+    assert!(!src.contains("old_left"), "{src}");
+}
+
+#[test]
+fn field_order_override_orders_fields() {
+    let mut raw = mini();
+    field(&mut raw, "OcaPair", "Right").style = Some("1".to_string());
+    let ov = overrides(&format!(
+        "[[field_order]]\nstruct = \"OcaPair\"\nfields = [\"Right\", \"Left\"]\n{R}\n"
+    ));
+    let m = resolve(&raw, &ov).unwrap();
+    let names: Vec<String> = fields(&m, "OcaPair")
+        .1
+        .into_iter()
+        .map(|f| f.name)
+        .collect();
+    assert_eq!(names, ["Right", "Left"]);
+}
+
+#[test]
+fn field_order_override_must_list_every_field() {
+    let ov = overrides(&format!(
+        "[[field_order]]\nstruct = \"OcaPair\"\nfields = [\"Left\"]\n{R}\n"
+    ));
+    let errs = errors(&mini(), &ov);
+    assert!(
+        has_error(&errs, &["field_order OcaPair", "Left", "Right"]),
+        "{errs:?}"
+    );
+}
+
+#[test]
+fn bare_generic_head_needs_a_fill_override() {
+    let mut raw = mini();
+    field(&mut raw, "OcaPair", "Left").type_str = Some("OcaList".to_string());
+    let errs = errors(&raw, &Overrides::default());
+    assert!(
+        has_error(
+            &errs,
+            &["OcaPair.Left", "OcaList", "without type arguments", "fill"]
+        ),
+        "{errs:?}"
+    );
+    let ov = overrides(&format!(
+        "[[fill]]\nsite = \"OcaPair.Left\"\nwas = \"OcaList\"\n{R}\n"
+    ));
+    let m = resolve(&raw, &ov).unwrap();
+    assert_eq!(m.fills, ["OcaPair.Left"]);
+    let src = aes70_gen::emit::emit_types(&m, false).unwrap();
+    assert!(src.contains("pub left: Vec<u8>"), "{src}");
+}
+
+#[test]
+fn bare_generic_struct_needs_a_fill_override() {
+    let mut raw = mini();
+    field(&mut raw, "OcaPair", "Left").type_str = Some("DT".to_string());
+    field(&mut raw, "OcaMute", "State").type_str = Some("OcaPair".to_string());
+    let param = format!("[[type_param]]\nstruct = \"OcaPair\"\nparam = \"DT\"\n{R}\n");
+    let errs = errors(&raw, &overrides(&param));
+    assert!(
+        has_error(
+            &errs,
+            &["OcaMute.State", "OcaPair", "without type arguments"]
+        ),
+        "{errs:?}"
+    );
+    let ov = overrides(&format!(
+        "{param}[[fill]]\nsite = \"OcaMute.State\"\nwas = \"OcaPair\"\n{R}\n"
+    ));
+    let m = resolve(&raw, &ov).unwrap();
+    let src = aes70_gen::emit::emit_classes(&m, false).unwrap();
+    assert!(src.contains("type_name: \"OcaPair<Vec<u8>>\""), "{src}");
+}
+
+#[test]
+fn generic_model_struct_is_accepted_as_a_head() {
+    let mut raw = mini();
+    field(&mut raw, "OcaPair", "Left").type_str = Some("DT".to_string());
+    field(&mut raw, "OcaMute", "State").type_str = Some("OcaPair<OcaUint8>".to_string());
+    let ov = overrides(&format!(
+        "[[type_param]]\nstruct = \"OcaPair\"\nparam = \"DT\"\n{R}\n"
+    ));
+    let m = resolve(&raw, &ov).unwrap();
+    let src = aes70_gen::emit::emit_classes(&m, false).unwrap();
+    assert!(src.contains("type_name: \"OcaPair<OcaUint8>\""), "{src}");
+
+    // A struct without type parameters is no generic head.
+    let mut raw = mini();
+    field(&mut raw, "OcaMute", "State").type_str = Some("OcaPair<OcaUint8>".to_string());
+    let errs = errors(&raw, &Overrides::default());
+    assert!(
+        has_error(
+            &errs,
+            &["OcaMute.State", "OcaPair", "not a known generic type"]
+        ),
+        "{errs:?}"
+    );
+}
+
+#[test]
+fn fill_override_notices_a_corrected_model() {
+    let ov = overrides(&format!(
+        "[[fill]]\nsite = \"OcaPair.Right\"\nwas = \"OcaList\"\n{R}\n"
+    ));
+    let errs = errors(&mini(), &ov);
+    assert!(
+        has_error(&errs, &["unused override", "fill OcaPair.Right"]),
+        "{errs:?}"
+    );
+    let mut raw = mini();
+    field(&mut raw, "OcaPair", "Left").type_str = Some("OcaList".to_string());
+    let ov = overrides(&format!(
+        "[[fill]]\nsite = \"OcaPair.Left\"\nwas = \"OcaList<OcaDB>\"\n{R}\n"
+    ));
+    let errs = errors(&raw, &ov);
+    assert!(
+        has_error(
+            &errs,
+            &["fill OcaPair.Left", "OcaList<OcaDB>", "\"OcaList\""]
+        ),
+        "{errs:?}"
+    );
+}
+
+#[test]
+fn bitset_width_comes_from_its_parent() {
+    let m = resolve(&mini(), &Overrides::default()).unwrap();
+    assert!(matches!(
+        ty(&m, "OcaFlags").kind,
+        TypeKind::BitSet {
+            repr: IntRepr::U16,
+            ..
+        }
+    ));
+}
+
+#[test]
+fn bitset_without_a_bitset_parent_needs_a_width_override() {
+    let mut raw = mini();
+    element(&mut raw, "OcaFlags").parent = None;
+    let errs = errors(&raw, &Overrides::default());
+    assert!(
+        has_error(&errs, &["bitset OcaFlags", "bitset_width"]),
+        "{errs:?}"
+    );
+    let width = |bits: u32| {
+        overrides(&format!(
+            "[[bitset_width]]\nelement = \"OcaFlags\"\nbits = {bits}\n{R}\n"
+        ))
+    };
+    let m = resolve(&raw, &width(8)).unwrap();
+    assert!(matches!(
+        ty(&m, "OcaFlags").kind,
+        TypeKind::BitSet {
+            repr: IntRepr::U8,
+            ..
+        }
+    ));
+    let m = resolve(&raw, &width(16)).unwrap();
+    assert!(matches!(
+        ty(&m, "OcaFlags").kind,
+        TypeKind::BitSet {
+            repr: IntRepr::U16,
+            ..
+        }
+    ));
+    let errs = errors(&raw, &width(12));
+    assert!(
+        has_error(&errs, &["bitset_width OcaFlags", "12"]),
+        "{errs:?}"
+    );
+    // The model gives a width: the override is in the way.
+    let errs = errors(&mini(), &width(16));
+    assert!(
+        has_error(&errs, &["bitset_width OcaFlags", "OcaBitSet16"]),
+        "{errs:?}"
+    );
+    // A parent that is no bitset width.
+    let mut raw = mini();
+    element(&mut raw, "OcaFlags").parent = Some("OcaUint16".to_string());
+    let errs = errors(&raw, &Overrides::default());
+    assert!(
+        has_error(&errs, &["bitset OcaFlags", "OcaUint16"]),
+        "{errs:?}"
+    );
 }
 
 #[test]

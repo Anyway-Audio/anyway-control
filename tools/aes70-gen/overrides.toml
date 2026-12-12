@@ -4,6 +4,27 @@
 # matches nothing is an error, so stale entries cannot linger. Entries whose
 # reason says "Provisional" are conservative placeholders to revisit against the
 # AES70-2 text.
+#
+# What each kind matches, and what resolve checks so that a corrected model is
+# noticed instead of silently overridden (`was` is compared after trimming;
+# "<none>" stands for an absent style or stereotype):
+#   not_abstract  class by name; error unless its stereotype says concrete AND
+#                 isAbstract is set.
+#   class_id      class by name; error unless the ClassID attribute and tags
+#                 disagree.
+#   skip_element  element by name; `was` = its stereotype.
+#   kind          element by name; `was` = its original stereotype.
+#   style         class member by name; `was` = its raw original style.
+#   skip_member   class member by name; `was` = its raw style, or "<none>".
+#   type_param    struct by name; used only once a field refers to the param.
+#   rename        type string (trimmed), exact; used once it occurs.
+#   opaque        element by name, `was` = its stereotype; or, with new = true
+#                 (no `was`), a type the model lacks, used once referenced.
+#   member_name   class member by its original name (the `member` field).
+#   field_order   struct by name; error unless `fields` is exactly its fields.
+#   fill          a use site with missing generic arguments; `was` = the type
+#                 string the model has there.
+#   bitset_width  bitset by name; error if the model gives it a bitset parent.
 
 # ---------------------------------------------------------------- not_abstract
 # Concrete stereotype (controlClass) but the UML isAbstract flag is set. The
@@ -66,25 +87,30 @@ reason = "Attribute 1.5.2.1, tag 1.5.3. The parent is OcaProgram (1.5.2), so 1.5
 
 [[skip_element]]
 name = "_OcaRoot"
+was = "root"
 reason = "A construction-parameter datatype in 'Deprecated Control Class Construction Parameters' that carries stereotype root instead of datatype, and has no ClassID. Its siblings are datatype elements, which are skipped; so is this one."
 
 [[skip_element]]
 name = "_OcaBasicSensor"
+was = "abstract"
 reason = "A construction-parameter datatype in 'Basic Sensor Construction Parameters' that carries stereotype abstract instead of datatype, and has no ClassID. Its siblings are datatype elements, which are skipped; so is this one."
 
 [[skip_element]]
 name = "OcaManagerDefaultObjectNumbers"
+was = "struct"
 reason = "Stereotype struct, but it is a table of constants (each 'field' has an initial value, the manager's fixed object number, and no style), not a wire struct; nothing refers to it as a type. Its values will be emitted as constants by a later plan."
 
 # ------------------------------------------------------------------------ kind
 
 [[kind]]
 element = "OcaTimeReferenceType"
+was = "deprecated"
 stereotype = "enum"
 reason = "The stereotype is deprecated (no ClassID), which names no data kind. Its attributes are all OcaEnumItem with values 0, 1, 2, 3, 128, the shape of every other enum, and OcaTimeSource and OcaMediaTransportApplication use it as a value type. It is an enum."
 
 [[kind]]
 element = "OcaStreamIndex"
+was = "datatype"
 stereotype = "typedef"
 reason = "Stereotype datatype (which would skip it), but it has no fields and a Generalization to the OcaUint16 primitive, which is how the model encodes every typedef; the deprecated OcaStreamConnector uses it as a type. It is a typedef of OcaUint16."
 
@@ -93,18 +119,21 @@ reason = "Stereotype datatype (which would skip it), but it has no fields and a 
 [[style]]
 class = "OcaBlockFactory"
 member = "GlobalType"
+was = "03p04;a2"
 value = "03p04 a:2"
 reason = "The model has '03p04;a2'. Every other style separates marks with a blank and writes 'a:2'; the ';' is a typo for the separator. Same ID and mark."
 
 [[style]]
 class = "OcaBlockFactory"
 member = "GetGlobalType"
+was = "03m11;a2"
 value = "03m11 a:2"
 reason = "The model has '03m11;a2'. Every other style separates marks with a blank and writes 'a:2'; the ';' is a typo for the separator. Same ID and mark."
 
 [[style]]
 class = "OcaBlockFactory"
 member = "SetGlobalType"
+was = "03m12;a2"
 value = "03m12 a:2"
 reason = "The model has '03m12;a2'. Every other style separates marks with a blank and writes 'a:2'; the ';' is a typo for the separator. Same ID and mark."
 
@@ -113,11 +142,13 @@ reason = "The model has '03m12;a2'. Every other style separates marks with a bla
 [[skip_member]]
 class = "OcaMediaTransportNetwork"
 member = "SinkConnectors"
+was = "<none>"
 reason = "A property of a deprecated class with no style, so no property ID; a property without an ID cannot be addressed on the wire, so it is unusable."
 
 [[skip_member]]
 class = "OcaMediaTransportNetwork"
 member = "SourceConnectors"
+was = "<none>"
 reason = "A property of a deprecated class with no style, so no property ID; a property without an ID cannot be addressed on the wire, so it is unusable."
 
 # ------------------------------------------------------------------ type_param
@@ -130,7 +161,7 @@ reason = "Fields Min and Max have type 'DT', which names nothing; OcaInterval is
 [[type_param]]
 struct = "OcaClassIDField"
 param = "DT"
-reason = "Field Value has type 'DT', which names nothing; the struct is a template over the field's data type, so DT is its type parameter."
+reason = "Provisional. Field Value has type 'DT', which names nothing; the struct is a template over the field's data type, so DT is its type parameter. Plan 2 replaces OcaClassID, its only user, with a hand-written type."
 
 [[type_param]]
 struct = "OcaPropertyChangedEventData"
@@ -147,12 +178,26 @@ struct = "OcaMapItem"
 param = "ValueType"
 reason = "Field Value has type 'ValueType', which names nothing; OcaMapItem is the entry of a generic map, so ValueType is its type parameter."
 
+# ------------------------------------------------------------------------ fill
+# A generic type used without (all of) its type arguments. Each missing
+# argument is carried as bytes (Vec<u8>) at the named site only.
+
+[[fill]]
+site = "OcaClassID.Fields"
+was = "OcaArray<OcaClassIDField>"
+reason = "Provisional. The field's element type OcaClassIDField<DT> is used without its argument: each class ID field's data type differs, so it is not one type. Carried as bytes; Plan 2 replaces OcaClassID with a hand-written type."
+
+[[fill]]
+site = "OcaRoot.PropertyChanged"
+was = "OcaPropertyChangedEventData"
+reason = "Provisional. The event data OcaPropertyChangedEventData<DT> is used without its argument: the value's type is that of the changed property, known only at run time. Carried as bytes until the codec can decode it per property."
+
 # ---------------------------------------------------------------------- rename
 
 [[rename]]
 from = "OcaArray<OcaClassIDField>"
 to = "OcaArray1D<OcaClassIDField>"
-reason = "OcaClassID.Fields has 'OcaArray<OcaClassIDField>'; no type named OcaArray exists. OcaArray1D is the fixed-count array, and the count is carried by the sibling FieldCount field."
+reason = "Provisional. OcaClassID.Fields has 'OcaArray<OcaClassIDField>'; no type named OcaArray exists. OcaArray1D is the fixed-count array, and the count is carried by the sibling FieldCount field. Plan 2 replaces OcaClassID with a hand-written type."
 
 [[rename]]
 from = "T<ConstructionParameterDataType>"
@@ -174,7 +219,7 @@ reason = "Provisional. Deprecated OcaLibVol.Data has 'OcaLibVolData_<LibVolClass
 [[opaque]]
 name = "ConstructionParameters"
 new = true
-reason = "Class-specific construction parameters, whose layout depends on the class being constructed; the model gives them no type (see the renames). Carried as raw bytes."
+reason = "Provisional. Class-specific construction parameters, whose layout depends on the class being constructed. The methods that carry them name no type (see the renames). The model does describe them, as 87 '_Oca*' construction-parameter elements with stereotype datatype (plus _OcaRoot and _OcaBasicSensor, skipped above), but this generator skips datatype elements, so none of those is a type here. Carried as raw bytes until a later plan generates them."
 
 [[opaque]]
 name = "OcaLibVolData"
@@ -183,11 +228,39 @@ reason = "Provisional. Target of the OcaLibVolData_<LibVolClass> rename: library
 
 [[opaque]]
 name = "OcaStream"
+was = "struct"
 reason = "Provisional. Deprecated struct whose 11 fields have no style and are listed alphabetically, so the wire field order is not recoverable from the model. To be revisited against the AES70-2 text."
 
 [[opaque]]
 name = "OcaStreamConnectorIdentification"
+was = "struct"
 reason = "Provisional. Deprecated struct whose 4 fields have no style and are listed alphabetically, so the wire field order is not recoverable from the model. To be revisited against the AES70-2 text."
+
+# ----------------------------------------------------------------- field_order
+
+[[field_order]]
+struct = "OcaJobQueueItem"
+fields = ["ID", "ProgramONo", "RunMode", "RunParameters", "RunWhen", "RunWhere"]
+reason = "Provisional. The model gives two fields position 2 (ProgramONo and RunMode, styles 1, 2, 2, 3, 4, 5), and neither is deprecated, so the wire order is not recoverable from the model; this is the model's file order. Order to be confirmed against the AES70-2 text."
+
+# ---------------------------------------------------------------- bitset_width
+# A bitset whose Generalization names no bitset type (the others derive from
+# OcaBitSet16), so the model does not give its width.
+
+[[bitset_width]]
+element = "OcaBlockConfigurability"
+bits = 16
+reason = "Provisional. Stereotype bitset with no parent; every bitset that has one derives from OcaBitSet16, so 16 bits is assumed. Width to be confirmed against the AES70-2 text."
+
+[[bitset_width]]
+element = "OcaProgramRunMode"
+bits = 16
+reason = "Provisional. Stereotype bitset with no parent; every bitset that has one derives from OcaBitSet16, so 16 bits is assumed. Width to be confirmed against the AES70-2 text."
+
+[[bitset_width]]
+element = "OcaMediaTrackFunction"
+bits = 16
+reason = "Provisional. Stereotype bitset with no parent; every bitset that has one derives from OcaBitSet16, so 16 bits is assumed. Width to be confirmed against the AES70-2 text."
 
 # ----------------------------------------------------------------- member_name
 

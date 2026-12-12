@@ -3,12 +3,32 @@
 
 use crate::typeref::TypeRef;
 
+/// The generic types AES70 defines outside the model's structs, such as
+/// `OcaList<T>`: the only names, besides structs with type parameters, that
+/// may head a generic type. Each has a fixed mapping in the emitter.
+pub const BUILTIN_GENERICS: [&str; 9] = [
+    "OcaList",
+    "OcaList32",
+    "OcaList2D",
+    "OcaArray1D",
+    "OcaArray2D",
+    "OcaMap",
+    "OcaMultiMap",
+    "OcaVariant",
+    "OcaBlobFixedLen",
+];
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Model {
     /// Sorted by name.
     pub types: Vec<TypeDef>,
     /// Sorted by name.
     pub classes: Vec<ClassDef>,
+    /// Use sites, sorted, where a generic type used without (all of) its type
+    /// arguments is carried as bytes, each approved by a `fill` override. A
+    /// site is `Type.Field`, `Type` (a typedef), `Class.Member`, or
+    /// `Class.Method(Param)`.
+    pub fills: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -32,13 +52,19 @@ pub enum TypeKind {
     Enum {
         repr: IntRepr,
         items: Vec<EnumItem>,
+        /// Set when the model lists a base item (`ExpansionBase`,
+        /// `ProprietaryBase` or `ProprietaryValueBase`; it stays in `items`):
+        /// its value, from which every value up is legal.
+        open_from: Option<u32>,
     },
-    /// Always U16. Flags in ascending value order.
+    /// Width from the bitset's parent (`OcaBitSet16`) or a `bitset_width`
+    /// override. Flags in ascending value order.
     BitSet {
         repr: IntRepr,
         flags: Vec<(String, u32)>,
     },
-    /// Fields in ascending order of their numeric style.
+    /// Fields in wire order: ascending order of their numeric style, or the
+    /// order a `field_order` override gives.
     Struct {
         type_params: Vec<String>,
         fields: Vec<Field>,
@@ -65,6 +91,10 @@ pub struct Field {
     pub name: String,
     pub ty: TypeRef,
     pub deprecated: bool,
+    /// On the deprecated field of a pair sharing one position (an old name
+    /// kept beside its renamed successor): the current field's name. Such a
+    /// field is not emitted.
+    pub alias_of: Option<String>,
 }
 
 /// A property, method or event ID: definition level and index within it.

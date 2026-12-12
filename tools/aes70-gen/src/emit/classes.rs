@@ -222,8 +222,14 @@ fn class(
     } else {
         TokenStream::new()
     };
+    let mark = if c.deprecated {
+        deprecated()
+    } else {
+        TokenStream::new()
+    };
     Some(quote! {
         #doc
+        #mark
         pub static #id: ClassInfo = ClassInfo {
             name: #name,
             class_id: &[#(#class_id),*],
@@ -235,6 +241,7 @@ fn class(
             methods: &[#(#methods),*],
             events: &[#(#events),*],
         };
+        #mark
         pub mod #module {
             #import
             #(#consts)*

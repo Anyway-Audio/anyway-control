@@ -35,6 +35,11 @@ pub enum OcaApplicationNetworkCommand {
     Prepare = 1,
     Start = 2,
 }
+impl OcaApplicationNetworkCommand {
+    pub const fn value(self) -> u8 {
+        self as u8
+    }
+}
 impl TryFrom<u8> for OcaApplicationNetworkCommand {
     type Error = crate::UnknownValue;
     fn try_from(v: u8) -> Result<Self, crate::UnknownValue> {
@@ -55,6 +60,11 @@ pub enum OcaApplicationNetworkState {
     Unknown = 0,
     NotReady = 1,
     Readying = 2,
+}
+impl OcaApplicationNetworkState {
+    pub const fn value(self) -> u8 {
+        self as u8
+    }
 }
 impl TryFrom<u8> for OcaApplicationNetworkState {
     type Error = crate::UnknownValue;
@@ -88,6 +98,11 @@ pub enum OcaBaseDataType {
     OcaBlobFixedLen = 15,
     OcaBit = 16,
 }
+impl OcaBaseDataType {
+    pub const fn value(self) -> u8 {
+        self as u8
+    }
+}
 impl TryFrom<u8> for OcaBaseDataType {
     type Error = crate::UnknownValue;
     fn try_from(v: u8) -> Result<Self, crate::UnknownValue> {
@@ -116,7 +131,6 @@ impl TryFrom<u8> for OcaBaseDataType {
 #[deprecated(note = "deprecated in AES70-2024")]
 pub type OcaBit = bool;
 pub type OcaBitSet16 = OcaUint16;
-pub type OcaBitstring = Vec<u8>;
 pub type OcaBlob = Vec<u8>;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct OcaBlockConfigurability(pub u16);
@@ -146,7 +160,7 @@ pub struct OcaClassAuthorityID {
 #[derive(Clone, Debug, PartialEq)]
 pub struct OcaClassID {
     pub field_count: OcaUint16,
-    pub fields: Vec<OcaClassIDField<Vec<u8>>>,
+    pub fields: crate::OcaArray1D<OcaClassIDField<Vec<u8>>>,
 }
 #[derive(Clone, Debug, PartialEq)]
 pub struct OcaClassIDField<DT> {
@@ -166,6 +180,11 @@ pub enum OcaClassicalFilterShape {
     Chebyshev = 3,
     LinkwitzRiley = 4,
 }
+impl OcaClassicalFilterShape {
+    pub const fn value(self) -> u8 {
+        self as u8
+    }
+}
 impl TryFrom<u8> for OcaClassicalFilterShape {
     type Error = crate::UnknownValue;
     fn try_from(v: u8) -> Result<Self, crate::UnknownValue> {
@@ -181,12 +200,12 @@ impl TryFrom<u8> for OcaClassicalFilterShape {
 #[derive(Clone, Debug, PartialEq)]
 pub struct OcaCommand {
     pub method: OcaMethod,
-    pub parameters: Vec<OcaLongBlob>,
+    pub parameters: Vec<crate::OcaLongBlob>,
 }
 #[derive(Clone, Debug, PartialEq)]
 pub struct OcaCommandResult {
     pub status: OcaStatus,
-    pub data: Vec<OcaLongBlob>,
+    pub data: Vec<crate::OcaLongBlob>,
 }
 #[derive(Clone, Debug, PartialEq)]
 pub struct OcaCommandSetResult {
@@ -197,6 +216,11 @@ pub struct OcaCommandSetResult {
 #[repr(u16)]
 pub enum OcaComponent {
     BootLoader = 0,
+}
+impl OcaComponent {
+    pub const fn value(self) -> u16 {
+        self as u16
+    }
 }
 impl TryFrom<u16> for OcaComponent {
     type Error = crate::UnknownValue;
@@ -273,6 +297,11 @@ pub enum OcaDelayUnit {
     Inches = 7,
     Feet = 8,
 }
+impl OcaDelayUnit {
+    pub const fn value(self) -> u8 {
+        self as u8
+    }
+}
 impl TryFrom<u8> for OcaDelayUnit {
     type Error = crate::UnknownValue;
     fn try_from(v: u8) -> Result<Self, crate::UnknownValue> {
@@ -296,13 +325,24 @@ pub struct OcaDelayValue {
     pub delay_unit: OcaDelayUnit,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[repr(u8)]
 pub enum OcaDeviceGenericState {
-    NormalOperation = 0,
-    Initializaing = 1,
-    Updating = 2,
-    Fault = 3,
-    ExpansionBase = 128,
+    NormalOperation,
+    Initializaing,
+    Updating,
+    Fault,
+    Proprietary(u8),
+}
+impl OcaDeviceGenericState {
+    pub const ExpansionBase: u8 = 128;
+    pub const fn value(self) -> u8 {
+        match self {
+            Self::NormalOperation => 0,
+            Self::Initializaing => 1,
+            Self::Updating => 2,
+            Self::Fault => 3,
+            Self::Proprietary(v) => v,
+        }
+    }
 }
 impl TryFrom<u8> for OcaDeviceGenericState {
     type Error = crate::UnknownValue;
@@ -312,7 +352,7 @@ impl TryFrom<u8> for OcaDeviceGenericState {
             1 => Ok(Self::Initializaing),
             2 => Ok(Self::Updating),
             3 => Ok(Self::Fault),
-            128 => Ok(Self::ExpansionBase),
+            v if v >= 128 => Ok(Self::Proprietary(v)),
             _ => Err(crate::UnknownValue(u32::from(v))),
         }
     }
@@ -346,6 +386,11 @@ pub enum OcaDynamicsFunction {
     Limit = 2,
     Expand = 3,
     Gate = 4,
+}
+impl OcaDynamicsFunction {
+    pub const fn value(self) -> u8 {
+        self as u8
+    }
 }
 impl TryFrom<u8> for OcaDynamicsFunction {
     type Error = crate::UnknownValue;
@@ -381,6 +426,11 @@ pub enum OcaExecutableType {
     Program = 1,
     Commandset = 2,
 }
+impl OcaExecutableType {
+    pub const fn value(self) -> u8 {
+        self as u8
+    }
+}
 impl TryFrom<u8> for OcaExecutableType {
     type Error = crate::UnknownValue;
     fn try_from(v: u8) -> Result<Self, crate::UnknownValue> {
@@ -400,6 +450,11 @@ pub enum OcaFilterPassband {
     BandPass = 3,
     BandReject = 4,
     AllPass = 5,
+}
+impl OcaFilterPassband {
+    pub const fn value(self) -> u8 {
+        self as u8
+    }
 }
 impl TryFrom<u8> for OcaFilterPassband {
     type Error = crate::UnknownValue;
@@ -424,6 +479,11 @@ pub enum OcaGenericEndState {
     CompletedAbnormally = 2,
     Interrupted = 3,
     Failed = 4,
+}
+impl OcaGenericEndState {
+    pub const fn value(self) -> u8 {
+        self as u8
+    }
 }
 impl TryFrom<u8> for OcaGenericEndState {
     type Error = crate::UnknownValue;
@@ -476,6 +536,11 @@ pub enum OcaGrouperMode {
     Hierarchical = 1,
     PeerToPeer = 2,
 }
+impl OcaGrouperMode {
+    pub const fn value(self) -> u8 {
+        self as u8
+    }
+}
 impl TryFrom<u8> for OcaGrouperMode {
     type Error = crate::UnknownValue;
     fn try_from(v: u8) -> Result<Self, crate::UnknownValue> {
@@ -505,6 +570,11 @@ pub enum OcaGrouperStatusChangeType {
     enrollment = 6,
     unEnrollment = 7,
 }
+impl OcaGrouperStatusChangeType {
+    pub const fn value(self) -> u8 {
+        self as u8
+    }
+}
 impl TryFrom<u8> for OcaGrouperStatusChangeType {
     type Error = crate::UnknownValue;
     fn try_from(v: u8) -> Result<Self, crate::UnknownValue> {
@@ -527,6 +597,11 @@ pub type OcaID32 = OcaUint32;
 pub enum OcaIODirection {
     Input = 1,
     Output = 2,
+}
+impl OcaIODirection {
+    pub const fn value(self) -> u8 {
+        self as u8
+    }
 }
 impl TryFrom<u8> for OcaIODirection {
     type Error = crate::UnknownValue;
@@ -584,6 +659,11 @@ pub enum OcaJobDisposition {
     FailedToStart_ResourceUnavailable = 5,
     FailedToStart_DeviceError = 6,
 }
+impl OcaJobDisposition {
+    pub const fn value(self) -> u8 {
+        self as u8
+    }
+}
 impl TryFrom<u8> for OcaJobDisposition {
     type Error = crate::UnknownValue;
     fn try_from(v: u8) -> Result<Self, crate::UnknownValue> {
@@ -615,6 +695,11 @@ pub enum OcaLevelDetectionLaw {
     RMS = 1,
     Peak = 2,
 }
+impl OcaLevelDetectionLaw {
+    pub const fn value(self) -> u8 {
+        self as u8
+    }
+}
 impl TryFrom<u8> for OcaLevelDetectionLaw {
     type Error = crate::UnknownValue;
     fn try_from(v: u8) -> Result<Self, crate::UnknownValue> {
@@ -627,16 +712,30 @@ impl TryFrom<u8> for OcaLevelDetectionLaw {
     }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[repr(u8)]
 pub enum OcaLevelMeterLaw {
-    VU = 1,
-    StandardVU = 2,
-    PPM1 = 3,
-    PPM2 = 4,
-    LKFS = 5,
-    RMS = 6,
-    Peak = 7,
-    ProprietaryValueBase = 128,
+    VU,
+    StandardVU,
+    PPM1,
+    PPM2,
+    LKFS,
+    RMS,
+    Peak,
+    Proprietary(u8),
+}
+impl OcaLevelMeterLaw {
+    pub const ProprietaryValueBase: u8 = 128;
+    pub const fn value(self) -> u8 {
+        match self {
+            Self::VU => 1,
+            Self::StandardVU => 2,
+            Self::PPM1 => 3,
+            Self::PPM2 => 4,
+            Self::LKFS => 5,
+            Self::RMS => 6,
+            Self::Peak => 7,
+            Self::Proprietary(v) => v,
+        }
+    }
 }
 impl TryFrom<u8> for OcaLevelMeterLaw {
     type Error = crate::UnknownValue;
@@ -649,7 +748,7 @@ impl TryFrom<u8> for OcaLevelMeterLaw {
             5 => Ok(Self::LKFS),
             6 => Ok(Self::RMS),
             7 => Ok(Self::Peak),
-            128 => Ok(Self::ProprietaryValueBase),
+            v if v >= 128 => Ok(Self::Proprietary(v)),
             _ => Err(crate::UnknownValue(u32::from(v))),
         }
     }
@@ -662,6 +761,11 @@ pub enum OcaLibAccess {
     ReadOnly = 1,
     ReadExpand = 2,
     Full = 3,
+}
+impl OcaLibAccess {
+    pub const fn value(self) -> u8 {
+        self as u8
+    }
 }
 impl TryFrom<u8> for OcaLibAccess {
     type Error = crate::UnknownValue;
@@ -735,6 +839,11 @@ pub enum OcaLibVolStandardTypeID {
     Patch = 2,
     Program = 3,
 }
+impl OcaLibVolStandardTypeID {
+    pub const fn value(self) -> u8 {
+        self as u8
+    }
+}
 impl TryFrom<u8> for OcaLibVolStandardTypeID {
     type Error = crate::UnknownValue;
     fn try_from(v: u8) -> Result<Self, crate::UnknownValue> {
@@ -766,6 +875,11 @@ pub enum OcaLockState {
     LockNoWrite = 1,
     LockNoReadWrite = 2,
 }
+impl OcaLockState {
+    pub const fn value(self) -> u8 {
+        self as u8
+    }
+}
 impl TryFrom<u8> for OcaLockState {
     type Error = crate::UnknownValue;
     fn try_from(v: u8) -> Result<Self, crate::UnknownValue> {
@@ -793,7 +907,6 @@ pub struct OcaLogRecord {
     pub payload: OcaBlob,
 }
 pub type OcaLogSeverityLevel = OcaInt32;
-pub type OcaLongBlob = Vec<u8>;
 #[derive(Clone, Debug, PartialEq)]
 pub struct OcaManagerDescriptor {
     pub object_number: OcaONo,
@@ -819,7 +932,7 @@ pub struct OcaMapItem<KeyType, ValueType> {
 pub struct OcaMatrixCommand {
     pub coordinates: OcaMatrixCoordinates,
     pub id: OcaMethodID,
-    pub parameters: Vec<OcaLongBlob>,
+    pub parameters: Vec<crate::OcaLongBlob>,
 }
 pub type OcaMatrixCoordinate = OcaUint16;
 #[derive(Clone, Debug, PartialEq)]
@@ -833,6 +946,11 @@ pub enum OcaMediaAccessMode {
     None = 0,
     Play = 1,
     Record = 2,
+}
+impl OcaMediaAccessMode {
+    pub const fn value(self) -> u8 {
+        self as u8
+    }
 }
 impl TryFrom<u8> for OcaMediaAccessMode {
     type Error = crate::UnknownValue;
@@ -850,6 +968,11 @@ impl TryFrom<u8> for OcaMediaAccessMode {
 pub enum OcaMediaClockAvailability {
     Unavailable = 0,
     Available = 1,
+}
+impl OcaMediaClockAvailability {
+    pub const fn value(self) -> u8 {
+        self as u8
+    }
 }
 impl TryFrom<u8> for OcaMediaClockAvailability {
     type Error = crate::UnknownValue;
@@ -870,6 +993,11 @@ pub enum OcaMediaClockLockState {
     Synchronizing = 2,
     FreeRun = 3,
     Stopped = 4,
+}
+impl OcaMediaClockLockState {
+    pub const fn value(self) -> u8 {
+        self as u8
+    }
 }
 impl TryFrom<u8> for OcaMediaClockLockState {
     type Error = crate::UnknownValue;
@@ -899,6 +1027,11 @@ pub enum OcaMediaClockType {
     Internal = 1,
     Network = 2,
     External = 3,
+}
+impl OcaMediaClockType {
+    pub const fn value(self) -> u8 {
+        self as u8
+    }
 }
 impl TryFrom<u8> for OcaMediaClockType {
     type Error = crate::UnknownValue;
@@ -937,6 +1070,11 @@ pub enum OcaMediaConnectorCommand {
     Start = 1,
     Pause = 2,
 }
+impl OcaMediaConnectorCommand {
+    pub const fn value(self) -> u8 {
+        self as u8
+    }
+}
 impl TryFrom<u8> for OcaMediaConnectorCommand {
     type Error = crate::UnknownValue;
     fn try_from(v: u8) -> Result<Self, crate::UnknownValue> {
@@ -968,8 +1106,6 @@ impl OcaMediaConnectorElement {
 #[derive(Clone, Debug, PartialEq)]
 pub struct OcaMediaConnectorID {
     pub id: OcaID16,
-    #[deprecated(note = "deprecated in AES70-2024")]
-    pub index: OcaUint16,
 }
 #[deprecated(note = "deprecated in AES70-2024")]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -980,6 +1116,11 @@ pub enum OcaMediaConnectorState {
     Running = 2,
     Paused = 3,
     Fault = 4,
+}
+impl OcaMediaConnectorState {
+    pub const fn value(self) -> u8 {
+        self as u8
+    }
 }
 impl TryFrom<u8> for OcaMediaConnectorState {
     type Error = crate::UnknownValue;
@@ -1014,6 +1155,11 @@ pub enum OcaMediaFrameFormat {
     USB_AUDIO_2_0 = 5,
     ExtensionPoint = 65,
 }
+impl OcaMediaFrameFormat {
+    pub const fn value(self) -> u8 {
+        self as u8
+    }
+}
 impl TryFrom<u8> for OcaMediaFrameFormat {
     type Error = crate::UnknownValue;
     fn try_from(v: u8) -> Result<Self, crate::UnknownValue> {
@@ -1036,6 +1182,11 @@ pub enum OcaMediaPlayOption {
     Autoclose = 1,
     RepeatInterval = 2,
 }
+impl OcaMediaPlayOption {
+    pub const fn value(self) -> u8 {
+        self as u8
+    }
+}
 impl TryFrom<u8> for OcaMediaPlayOption {
     type Error = crate::UnknownValue;
     fn try_from(v: u8) -> Result<Self, crate::UnknownValue> {
@@ -1055,6 +1206,11 @@ pub enum OcaMediaRecorderPlayerState {
     Seeking = 2,
     Recording = 3,
     Playing = 4,
+}
+impl OcaMediaRecorderPlayerState {
+    pub const fn value(self) -> u8 {
+        self as u8
+    }
 }
 impl TryFrom<u8> for OcaMediaRecorderPlayerState {
     type Error = crate::UnknownValue;
@@ -1115,6 +1271,11 @@ pub enum OcaMediaStreamCastMode {
     Unicast = 1,
     Multicast = 2,
 }
+impl OcaMediaStreamCastMode {
+    pub const fn value(self) -> u8 {
+        self as u8
+    }
+}
 impl TryFrom<u8> for OcaMediaStreamCastMode {
     type Error = crate::UnknownValue;
     fn try_from(v: u8) -> Result<Self, crate::UnknownValue> {
@@ -1156,6 +1317,11 @@ pub enum OcaMediaStreamEndpointCommand {
     Start = 6,
     Stop = 7,
 }
+impl OcaMediaStreamEndpointCommand {
+    pub const fn value(self) -> u8 {
+        self as u8
+    }
+}
 impl TryFrom<u8> for OcaMediaStreamEndpointCommand {
     type Error = crate::UnknownValue;
     fn try_from(v: u8) -> Result<Self, crate::UnknownValue> {
@@ -1182,6 +1348,11 @@ pub enum OcaMediaStreamEndpointState {
     Connected = 3,
     Running = 4,
     ErrorHalt = 5,
+}
+impl OcaMediaStreamEndpointState {
+    pub const fn value(self) -> u8 {
+        self as u8
+    }
 }
 impl TryFrom<u8> for OcaMediaStreamEndpointState {
     type Error = crate::UnknownValue;
@@ -1285,6 +1456,11 @@ pub enum OcaMediaTransportSessionState {
     ConnectedStreaming = 4,
     Error = 5,
 }
+impl OcaMediaTransportSessionState {
+    pub const fn value(self) -> u8 {
+        self as u8
+    }
+}
 impl TryFrom<u8> for OcaMediaTransportSessionState {
     type Error = crate::UnknownValue;
     fn try_from(v: u8) -> Result<Self, crate::UnknownValue> {
@@ -1319,6 +1495,11 @@ pub struct OcaMediaVolumePosition {
 pub enum OcaMediaVolumePositionType {
     Samples = 0,
     Seconds = 1,
+}
+impl OcaMediaVolumePositionType {
+    pub const fn value(self) -> u8 {
+        self as u8
+    }
 }
 impl TryFrom<u8> for OcaMediaVolumePositionType {
     type Error = crate::UnknownValue;
@@ -1361,6 +1542,11 @@ pub enum OcaMuteState {
     Muted = 1,
     Unmuted = 2,
 }
+impl OcaMuteState {
+    pub const fn value(self) -> u8 {
+        self as u8
+    }
+}
 impl TryFrom<u8> for OcaMuteState {
     type Error = crate::UnknownValue;
     fn try_from(v: u8) -> Result<Self, crate::UnknownValue> {
@@ -1378,12 +1564,22 @@ pub struct OcaNetworkAdvertisingMechanism {
     pub parameters: OcaParameterRecord,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[repr(u8)]
 pub enum OcaNetworkAdvertisingService {
-    DNSSD = 0,
-    MDNS_DNSSD = 1,
-    NMOS = 2,
-    ExpansionBase = 128,
+    DNSSD,
+    MDNS_DNSSD,
+    NMOS,
+    Proprietary(u8),
+}
+impl OcaNetworkAdvertisingService {
+    pub const ExpansionBase: u8 = 128;
+    pub const fn value(self) -> u8 {
+        match self {
+            Self::DNSSD => 0,
+            Self::MDNS_DNSSD => 1,
+            Self::NMOS => 2,
+            Self::Proprietary(v) => v,
+        }
+    }
 }
 impl TryFrom<u8> for OcaNetworkAdvertisingService {
     type Error = crate::UnknownValue;
@@ -1392,7 +1588,7 @@ impl TryFrom<u8> for OcaNetworkAdvertisingService {
             0 => Ok(Self::DNSSD),
             1 => Ok(Self::MDNS_DNSSD),
             2 => Ok(Self::NMOS),
-            128 => Ok(Self::ExpansionBase),
+            v if v >= 128 => Ok(Self::Proprietary(v)),
             _ => Err(crate::UnknownValue(u32::from(v))),
         }
     }
@@ -1405,6 +1601,11 @@ pub enum OcaNetworkControlProtocol {
     OCP01 = 1,
     OCP02 = 2,
     OCP03 = 3,
+}
+impl OcaNetworkControlProtocol {
+    pub const fn value(self) -> u8 {
+        self as u8
+    }
 }
 impl TryFrom<u8> for OcaNetworkControlProtocol {
     type Error = crate::UnknownValue;
@@ -1435,6 +1636,11 @@ pub enum OcaNetworkInterfaceCommand {
     Stop = 1,
     Restart = 2,
 }
+impl OcaNetworkInterfaceCommand {
+    pub const fn value(self) -> u8 {
+        self as u8
+    }
+}
 impl TryFrom<u8> for OcaNetworkInterfaceCommand {
     type Error = crate::UnknownValue;
     fn try_from(v: u8) -> Result<Self, crate::UnknownValue> {
@@ -1452,6 +1658,11 @@ pub enum OcaNetworkInterfaceState {
     NotReady = 0,
     Ready = 1,
     Fault = 2,
+}
+impl OcaNetworkInterfaceState {
+    pub const fn value(self) -> u8 {
+        self as u8
+    }
 }
 impl TryFrom<u8> for OcaNetworkInterfaceState {
     type Error = crate::UnknownValue;
@@ -1478,6 +1689,11 @@ pub enum OcaNetworkLinkType {
     EthernetWireless = 2,
     USB = 3,
     SerialP2P = 4,
+}
+impl OcaNetworkLinkType {
+    pub const fn value(self) -> u8 {
+        self as u8
+    }
 }
 impl TryFrom<u8> for OcaNetworkLinkType {
     type Error = crate::UnknownValue;
@@ -1506,6 +1722,11 @@ pub enum OcaNetworkMediaProtocol {
     LiveWire = 7,
     ExtensionPoint = 65,
 }
+impl OcaNetworkMediaProtocol {
+    pub const fn value(self) -> u8 {
+        self as u8
+    }
+}
 impl TryFrom<u8> for OcaNetworkMediaProtocol {
     type Error = crate::UnknownValue;
     fn try_from(v: u8) -> Result<Self, crate::UnknownValue> {
@@ -1531,6 +1752,11 @@ pub enum OcaNetworkMediaSourceOrSink {
     Source = 1,
     Sink = 2,
 }
+impl OcaNetworkMediaSourceOrSink {
+    pub const fn value(self) -> u8 {
+        self as u8
+    }
+}
 impl TryFrom<u8> for OcaNetworkMediaSourceOrSink {
     type Error = crate::UnknownValue;
     fn try_from(v: u8) -> Result<Self, crate::UnknownValue> {
@@ -1553,6 +1779,11 @@ pub enum OcaNetworkSignalChannelStatus {
     NotConnected = 0,
     Connected = 1,
     Muted = 2,
+}
+impl OcaNetworkSignalChannelStatus {
+    pub const fn value(self) -> u8 {
+        self as u8
+    }
 }
 impl TryFrom<u8> for OcaNetworkSignalChannelStatus {
     type Error = crate::UnknownValue;
@@ -1580,6 +1811,11 @@ pub enum OcaNetworkStatus {
     StartingUp = 2,
     Stopped = 3,
 }
+impl OcaNetworkStatus {
+    pub const fn value(self) -> u8 {
+        self as u8
+    }
+}
 impl TryFrom<u8> for OcaNetworkStatus {
     type Error = crate::UnknownValue;
     fn try_from(v: u8) -> Result<Self, crate::UnknownValue> {
@@ -1605,6 +1841,11 @@ pub struct OcaNetworkSystemInterfaceID {
 pub enum OcaNotificationDeliveryMode {
     Normal = 1,
     Lightweight = 2,
+}
+impl OcaNotificationDeliveryMode {
+    pub const fn value(self) -> u8 {
+        self as u8
+    }
 }
 impl TryFrom<u8> for OcaNotificationDeliveryMode {
     type Error = crate::UnknownValue;
@@ -1672,6 +1913,11 @@ pub enum OcaObserverState {
     NotTriggered = 0,
     Triggered = 1,
 }
+impl OcaObserverState {
+    pub const fn value(self) -> u8 {
+        self as u8
+    }
+}
 impl TryFrom<u8> for OcaObserverState {
     type Error = crate::UnknownValue;
     fn try_from(v: u8) -> Result<Self, crate::UnknownValue> {
@@ -1727,6 +1973,11 @@ pub enum OcaParametricEQShape {
     ToneControlHighFixed = 11,
     ToneControlHighSliding = 12,
 }
+impl OcaParametricEQShape {
+    pub const fn value(self) -> u8 {
+        self as u8
+    }
+}
 impl TryFrom<u8> for OcaParametricEQShape {
     type Error = crate::UnknownValue;
     fn try_from(v: u8) -> Result<Self, crate::UnknownValue> {
@@ -1763,6 +2014,11 @@ pub enum OcaPolarityState {
     NonInverted = 1,
     Inverted = 2,
 }
+impl OcaPolarityState {
+    pub const fn value(self) -> u8 {
+        self as u8
+    }
+}
 impl TryFrom<u8> for OcaPolarityState {
     type Error = crate::UnknownValue;
     fn try_from(v: u8) -> Result<Self, crate::UnknownValue> {
@@ -1795,15 +2051,28 @@ pub struct OcaPortIdentification {
     pub id: OcaPortID,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[repr(u8)]
 pub enum OcaPositionCoordinateSystem {
-    Robotic = 1,
-    ItuAudioObjectBasedPolar = 2,
-    ItuAudioObjectBasedCartesian = 3,
-    ItuAudioSceneBasedPolar = 4,
-    ItuAudioSceneBasedCartesian = 5,
-    NAV = 6,
-    ProprietaryBase = 128,
+    Robotic,
+    ItuAudioObjectBasedPolar,
+    ItuAudioObjectBasedCartesian,
+    ItuAudioSceneBasedPolar,
+    ItuAudioSceneBasedCartesian,
+    NAV,
+    Proprietary(u8),
+}
+impl OcaPositionCoordinateSystem {
+    pub const ProprietaryBase: u8 = 128;
+    pub const fn value(self) -> u8 {
+        match self {
+            Self::Robotic => 1,
+            Self::ItuAudioObjectBasedPolar => 2,
+            Self::ItuAudioObjectBasedCartesian => 3,
+            Self::ItuAudioSceneBasedPolar => 4,
+            Self::ItuAudioSceneBasedCartesian => 5,
+            Self::NAV => 6,
+            Self::Proprietary(v) => v,
+        }
+    }
 }
 impl TryFrom<u8> for OcaPositionCoordinateSystem {
     type Error = crate::UnknownValue;
@@ -1815,7 +2084,7 @@ impl TryFrom<u8> for OcaPositionCoordinateSystem {
             4 => Ok(Self::ItuAudioSceneBasedPolar),
             5 => Ok(Self::ItuAudioSceneBasedCartesian),
             6 => Ok(Self::NAV),
-            128 => Ok(Self::ProprietaryBase),
+            v if v >= 128 => Ok(Self::Proprietary(v)),
             _ => Err(crate::UnknownValue(u32::from(v))),
         }
     }
@@ -1850,6 +2119,11 @@ pub enum OcaPowerState {
     Standby = 2,
     Off = 3,
 }
+impl OcaPowerState {
+    pub const fn value(self) -> u8 {
+        self as u8
+    }
+}
 impl TryFrom<u8> for OcaPowerState {
     type Error = crate::UnknownValue;
     fn try_from(v: u8) -> Result<Self, crate::UnknownValue> {
@@ -1869,6 +2143,11 @@ pub enum OcaPowerSupplyLocation {
     Internal = 2,
     External = 3,
 }
+impl OcaPowerSupplyLocation {
+    pub const fn value(self) -> u8 {
+        self as u8
+    }
+}
 impl TryFrom<u8> for OcaPowerSupplyLocation {
     type Error = crate::UnknownValue;
     fn try_from(v: u8) -> Result<Self, crate::UnknownValue> {
@@ -1887,6 +2166,11 @@ pub enum OcaPowerSupplyState {
     Unavailable = 1,
     Available = 2,
     Active = 3,
+}
+impl OcaPowerSupplyState {
+    pub const fn value(self) -> u8 {
+        self as u8
+    }
 }
 impl TryFrom<u8> for OcaPowerSupplyState {
     type Error = crate::UnknownValue;
@@ -1909,6 +2193,11 @@ pub enum OcaPowerSupplyType {
     Phantom = 3,
     Solar = 4,
 }
+impl OcaPowerSupplyType {
+    pub const fn value(self) -> u8 {
+        self as u8
+    }
+}
 impl TryFrom<u8> for OcaPowerSupplyType {
     type Error = crate::UnknownValue;
     fn try_from(v: u8) -> Result<Self, crate::UnknownValue> {
@@ -1928,6 +2217,11 @@ pub enum OcaPresentationUnit {
     dBu = 0,
     dBV = 1,
     V = 2,
+}
+impl OcaPresentationUnit {
+    pub const fn value(self) -> u8 {
+        self as u8
+    }
 }
 impl TryFrom<u8> for OcaPresentationUnit {
     type Error = crate::UnknownValue;
@@ -1980,6 +2274,11 @@ pub enum OcaPropertyChangeType {
     ItemAdded = 4,
     ItemChanged = 5,
     ItemDeleted = 6,
+}
+impl OcaPropertyChangeType {
+    pub const fn value(self) -> u8 {
+        self as u8
+    }
 }
 impl TryFrom<u8> for OcaPropertyChangeType {
     type Error = crate::UnknownValue;
@@ -2053,6 +2352,11 @@ pub enum OcaRamperCommand {
     Start = 2,
     Halt = 3,
 }
+impl OcaRamperCommand {
+    pub const fn value(self) -> u8 {
+        self as u8
+    }
+}
 impl TryFrom<u8> for OcaRamperCommand {
     type Error = crate::UnknownValue;
     fn try_from(v: u8) -> Result<Self, crate::UnknownValue> {
@@ -2071,6 +2375,11 @@ pub enum OcaRamperInterpolationLaw {
     ReverseLinear = 2,
     Sine = 3,
     Exponential = 4,
+}
+impl OcaRamperInterpolationLaw {
+    pub const fn value(self) -> u8 {
+        self as u8
+    }
 }
 impl TryFrom<u8> for OcaRamperInterpolationLaw {
     type Error = crate::UnknownValue;
@@ -2092,6 +2401,11 @@ pub enum OcaRamperState {
     Scheduled = 3,
     Enabled = 4,
     Ramping = 5,
+}
+impl OcaRamperState {
+    pub const fn value(self) -> u8 {
+        self as u8
+    }
 }
 impl TryFrom<u8> for OcaRamperState {
     type Error = crate::UnknownValue;
@@ -2117,6 +2431,11 @@ pub enum OcaRelationalOperator {
     LessThan = 5,
     LessThanOrEqual = 6,
 }
+impl OcaRelationalOperator {
+    pub const fn value(self) -> u8 {
+        self as u8
+    }
+}
 impl TryFrom<u8> for OcaRelationalOperator {
     type Error = crate::UnknownValue;
     fn try_from(v: u8) -> Result<Self, crate::UnknownValue> {
@@ -2141,6 +2460,11 @@ pub enum OcaResetCause {
     ExternalRequest = 3,
     Unknown = 255,
 }
+impl OcaResetCause {
+    pub const fn value(self) -> u8 {
+        self as u8
+    }
+}
 impl TryFrom<u8> for OcaResetCause {
     type Error = crate::UnknownValue;
     fn try_from(v: u8) -> Result<Self, crate::UnknownValue> {
@@ -2163,6 +2487,11 @@ pub enum OcaSamplingRateConverterType {
     Synchronous = 1,
     Asynchronous = 2,
 }
+impl OcaSamplingRateConverterType {
+    pub const fn value(self) -> u8 {
+        self as u8
+    }
+}
 impl TryFrom<u8> for OcaSamplingRateConverterType {
     type Error = crate::UnknownValue;
     fn try_from(v: u8) -> Result<Self, crate::UnknownValue> {
@@ -2179,6 +2508,11 @@ impl TryFrom<u8> for OcaSamplingRateConverterType {
 pub enum OcaSecurityType {
     None = 0,
     Default = 1,
+}
+impl OcaSecurityType {
+    pub const fn value(self) -> u8 {
+        self as u8
+    }
 }
 impl TryFrom<u8> for OcaSecurityType {
     type Error = crate::UnknownValue;
@@ -2198,6 +2532,11 @@ pub enum OcaSensorReadingState {
     Underrange = 2,
     Overrange = 3,
     Error = 4,
+}
+impl OcaSensorReadingState {
+    pub const fn value(self) -> u8 {
+        self as u8
+    }
 }
 impl TryFrom<u8> for OcaSensorReadingState {
     type Error = crate::UnknownValue;
@@ -2238,6 +2577,11 @@ pub enum OcaStatus {
     PermissionDenied = 15,
     OutOfMemory = 16,
     Busy = 17,
+}
+impl OcaStatus {
+    pub const fn value(self) -> u8 {
+        self as u8
+    }
 }
 impl TryFrom<u8> for OcaStatus {
     type Error = crate::UnknownValue;
@@ -2284,6 +2628,11 @@ pub enum OcaStreamConnectorStatus {
     Connected = 2,
     Paused = 3,
 }
+impl OcaStreamConnectorStatus {
+    pub const fn value(self) -> u8 {
+        self as u8
+    }
+}
 impl TryFrom<u8> for OcaStreamConnectorStatus {
     type Error = crate::UnknownValue;
     fn try_from(v: u8) -> Result<Self, crate::UnknownValue> {
@@ -2310,6 +2659,11 @@ pub enum OcaStreamStatus {
     Connected = 1,
     Paused = 2,
 }
+impl OcaStreamStatus {
+    pub const fn value(self) -> u8 {
+        self as u8
+    }
+}
 impl TryFrom<u8> for OcaStreamStatus {
     type Error = crate::UnknownValue;
     fn try_from(v: u8) -> Result<Self, crate::UnknownValue> {
@@ -2328,6 +2682,11 @@ pub enum OcaStreamType {
     None = 0,
     Unicast = 1,
     Multicast = 2,
+}
+impl OcaStreamType {
+    pub const fn value(self) -> u8 {
+        self as u8
+    }
 }
 impl TryFrom<u8> for OcaStreamType {
     type Error = crate::UnknownValue;
@@ -2351,6 +2710,11 @@ pub enum OcaStringComparisonType {
     SubstringCaseInsensitive = 4,
     ContainsCaseInsensitive = 5,
 }
+impl OcaStringComparisonType {
+    pub const fn value(self) -> u8 {
+        self as u8
+    }
+}
 impl TryFrom<u8> for OcaStringComparisonType {
     type Error = crate::UnknownValue;
     fn try_from(v: u8) -> Result<Self, crate::UnknownValue> {
@@ -2371,6 +2735,11 @@ pub enum OcaSubscriptionManagerState {
     Normal = 1,
     EventsDisabled = 2,
 }
+impl OcaSubscriptionManagerState {
+    pub const fn value(self) -> u8 {
+        self as u8
+    }
+}
 impl TryFrom<u8> for OcaSubscriptionManagerState {
     type Error = crate::UnknownValue;
     fn try_from(v: u8) -> Result<Self, crate::UnknownValue> {
@@ -2387,6 +2756,11 @@ pub enum OcaSweepType {
     None = 0,
     Linear = 1,
     Logarithmic = 2,
+}
+impl OcaSweepType {
+    pub const fn value(self) -> u8 {
+        self as u8
+    }
 }
 impl TryFrom<u8> for OcaSweepType {
     type Error = crate::UnknownValue;
@@ -2424,6 +2798,11 @@ pub enum OcaTaskCommand {
     Disable = 6,
     Clear = 7,
 }
+impl OcaTaskCommand {
+    pub const fn value(self) -> u8 {
+        self as u8
+    }
+}
 impl TryFrom<u8> for OcaTaskCommand {
     type Error = crate::UnknownValue;
     fn try_from(v: u8) -> Result<Self, crate::UnknownValue> {
@@ -2454,6 +2833,11 @@ pub enum OcaTaskGenericState {
     Running = 3,
     Ended = 4,
 }
+impl OcaTaskGenericState {
+    pub const fn value(self) -> u8 {
+        self as u8
+    }
+}
 impl TryFrom<u8> for OcaTaskGenericState {
     type Error = crate::UnknownValue;
     fn try_from(v: u8) -> Result<Self, crate::UnknownValue> {
@@ -2476,6 +2860,11 @@ pub enum OcaTaskManagerState {
     None = 0,
     Enabled = 1,
     Disabled = 2,
+}
+impl OcaTaskManagerState {
+    pub const fn value(self) -> u8 {
+        self as u8
+    }
 }
 impl TryFrom<u8> for OcaTaskManagerState {
     type Error = crate::UnknownValue;
@@ -2501,6 +2890,11 @@ pub enum OcaTaskSchedulerState {
     Paused = 2,
     Draining = 3,
     Stopped = 4,
+}
+impl OcaTaskSchedulerState {
+    pub const fn value(self) -> u8 {
+        self as u8
+    }
 }
 impl TryFrom<u8> for OcaTaskSchedulerState {
     type Error = crate::UnknownValue;
@@ -2528,6 +2922,11 @@ pub enum OcaTaskState {
     Failed = 6,
     Stopped = 7,
     Aborted = 8,
+}
+impl OcaTaskState {
+    pub const fn value(self) -> u8 {
+        self as u8
+    }
 }
 impl TryFrom<u8> for OcaTaskState {
     type Error = crate::UnknownValue;
@@ -2575,26 +2974,25 @@ pub struct OcaTime {
     pub nanoseconds: OcaUint32,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[repr(u8)]
 pub enum OcaTimeDeliveryMechanism {
-    Undefined = 0,
-    Local = 1,
-    Private = 2,
-    NTP = 3,
-    SNTP = 4,
-    IEEE1588_2002 = 5,
-    IEEE1588_2008 = 6,
-    IEEE1588_2019 = 7,
-    IEEE8021AS = 8,
-    StreamEndpoint = 9,
-    AES11 = 10,
-    TerrestrialRadio = 11,
-    GPS = 12,
-    Galileo = 13,
-    GLONASS = 14,
-    Beidou = 15,
-    INRSS = 16,
-    ExpansionBase = 128,
+    Undefined,
+    Local,
+    Private,
+    NTP,
+    SNTP,
+    IEEE1588_2002,
+    IEEE1588_2008,
+    IEEE1588_2019,
+    IEEE8021AS,
+    StreamEndpoint,
+    AES11,
+    TerrestrialRadio,
+    GPS,
+    Galileo,
+    GLONASS,
+    Beidou,
+    INRSS,
+    Proprietary(u8),
 }
 impl OcaTimeDeliveryMechanism {
     #[deprecated(note = "deprecated in AES70-2024")]
@@ -2605,6 +3003,29 @@ impl OcaTimeDeliveryMechanism {
     pub const IEEE1588v2: Self = Self::IEEE1588_2008;
     #[deprecated(note = "deprecated in AES70-2024")]
     pub const IEEE1588v2_1: Self = Self::IEEE1588_2019;
+    pub const ExpansionBase: u8 = 128;
+    pub const fn value(self) -> u8 {
+        match self {
+            Self::Undefined => 0,
+            Self::Local => 1,
+            Self::Private => 2,
+            Self::NTP => 3,
+            Self::SNTP => 4,
+            Self::IEEE1588_2002 => 5,
+            Self::IEEE1588_2008 => 6,
+            Self::IEEE1588_2019 => 7,
+            Self::IEEE8021AS => 8,
+            Self::StreamEndpoint => 9,
+            Self::AES11 => 10,
+            Self::TerrestrialRadio => 11,
+            Self::GPS => 12,
+            Self::Galileo => 13,
+            Self::GLONASS => 14,
+            Self::Beidou => 15,
+            Self::INRSS => 16,
+            Self::Proprietary(v) => v,
+        }
+    }
 }
 impl TryFrom<u8> for OcaTimeDeliveryMechanism {
     type Error = crate::UnknownValue;
@@ -2627,7 +3048,7 @@ impl TryFrom<u8> for OcaTimeDeliveryMechanism {
             14 => Ok(Self::GLONASS),
             15 => Ok(Self::Beidou),
             16 => Ok(Self::INRSS),
-            128 => Ok(Self::ExpansionBase),
+            v if v >= 128 => Ok(Self::Proprietary(v)),
             _ => Err(crate::UnknownValue(u32::from(v))),
         }
     }
@@ -2643,6 +3064,11 @@ pub type OcaTimeInterval = OcaFloat32;
 pub enum OcaTimeMode {
     Absolute = 1,
     Relative = 2,
+}
+impl OcaTimeMode {
+    pub const fn value(self) -> u8 {
+        self as u8
+    }
 }
 impl TryFrom<u8> for OcaTimeMode {
     type Error = crate::UnknownValue;
@@ -2660,20 +3086,38 @@ pub type OcaTimeNTP = OcaUint64;
 pub type OcaTimeOfDay = OcaUint64;
 #[deprecated(note = "deprecated in AES70-2024")]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[repr(u8)]
 pub enum OcaTimeProtocol {
-    Undefined = 0,
-    None = 1,
-    Private = 2,
-    NTP = 3,
-    SNTP = 4,
-    IEEE1588_2002 = 5,
-    IEEE1588_2008 = 6,
-    IEEE_802_1AS = 7,
-    StreamEndpoint = 8,
-    AES11 = 9,
-    Genlock = 10,
-    ExpansionBase = 128,
+    Undefined,
+    None,
+    Private,
+    NTP,
+    SNTP,
+    IEEE1588_2002,
+    IEEE1588_2008,
+    IEEE_802_1AS,
+    StreamEndpoint,
+    AES11,
+    Genlock,
+    Proprietary(u8),
+}
+impl OcaTimeProtocol {
+    pub const ExpansionBase: u8 = 128;
+    pub const fn value(self) -> u8 {
+        match self {
+            Self::Undefined => 0,
+            Self::None => 1,
+            Self::Private => 2,
+            Self::NTP => 3,
+            Self::SNTP => 4,
+            Self::IEEE1588_2002 => 5,
+            Self::IEEE1588_2008 => 6,
+            Self::IEEE_802_1AS => 7,
+            Self::StreamEndpoint => 8,
+            Self::AES11 => 9,
+            Self::Genlock => 10,
+            Self::Proprietary(v) => v,
+        }
+    }
 }
 impl TryFrom<u8> for OcaTimeProtocol {
     type Error = crate::UnknownValue;
@@ -2690,20 +3134,31 @@ impl TryFrom<u8> for OcaTimeProtocol {
             8 => Ok(Self::StreamEndpoint),
             9 => Ok(Self::AES11),
             10 => Ok(Self::Genlock),
-            128 => Ok(Self::ExpansionBase),
+            v if v >= 128 => Ok(Self::Proprietary(v)),
             _ => Err(crate::UnknownValue(u32::from(v))),
         }
     }
 }
 #[deprecated(note = "deprecated in AES70-2024")]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[repr(u8)]
 pub enum OcaTimeReferenceType {
-    Undefined = 0,
-    Local = 1,
-    Private = 2,
-    TAI = 3,
-    ExpansionBase = 128,
+    Undefined,
+    Local,
+    Private,
+    TAI,
+    Proprietary(u8),
+}
+impl OcaTimeReferenceType {
+    pub const ExpansionBase: u8 = 128;
+    pub const fn value(self) -> u8 {
+        match self {
+            Self::Undefined => 0,
+            Self::Local => 1,
+            Self::Private => 2,
+            Self::TAI => 3,
+            Self::Proprietary(v) => v,
+        }
+    }
 }
 impl TryFrom<u8> for OcaTimeReferenceType {
     type Error = crate::UnknownValue;
@@ -2713,7 +3168,7 @@ impl TryFrom<u8> for OcaTimeReferenceType {
             1 => Ok(Self::Local),
             2 => Ok(Self::Private),
             3 => Ok(Self::TAI),
-            128 => Ok(Self::ExpansionBase),
+            v if v >= 128 => Ok(Self::Proprietary(v)),
             _ => Err(crate::UnknownValue(u32::from(v))),
         }
     }
@@ -2723,6 +3178,11 @@ impl TryFrom<u8> for OcaTimeReferenceType {
 pub enum OcaTimeSourceAvailability {
     Unavailable = 0,
     Available = 1,
+}
+impl OcaTimeSourceAvailability {
+    pub const fn value(self) -> u8 {
+        self as u8
+    }
 }
 impl TryFrom<u8> for OcaTimeSourceAvailability {
     type Error = crate::UnknownValue;
@@ -2741,6 +3201,11 @@ pub enum OcaTimeSourceSyncStatus {
     Unsynchronized = 1,
     Synchronizing = 2,
     Synchronized = 3,
+}
+impl OcaTimeSourceSyncStatus {
+    pub const fn value(self) -> u8 {
+        self as u8
+    }
 }
 impl TryFrom<u8> for OcaTimeSourceSyncStatus {
     type Error = crate::UnknownValue;
@@ -2780,6 +3245,11 @@ pub enum OcaUnitOfMeasure {
     Ampere = 4,
     Ohm = 5,
 }
+impl OcaUnitOfMeasure {
+    pub const fn value(self) -> u8 {
+        self as u8
+    }
+}
 impl TryFrom<u8> for OcaUnitOfMeasure {
     type Error = crate::UnknownValue;
     fn try_from(v: u8) -> Result<Self, crate::UnknownValue> {
@@ -2813,6 +3283,11 @@ pub enum OcaWaveformType {
     NoisePink = 5,
     NoiseWhite = 6,
     PolarityTest = 7,
+}
+impl OcaWaveformType {
+    pub const fn value(self) -> u8 {
+        self as u8
+    }
 }
 impl TryFrom<u8> for OcaWaveformType {
     type Error = crate::UnknownValue;

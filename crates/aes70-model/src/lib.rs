@@ -23,6 +23,31 @@ pub enum OcaVariant<A, B> {
     Second(B),
 }
 
+/// A list with a 32-bit count (`OcaList32<T>`), unlike [`Vec`] for `OcaList<T>`.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct OcaList32<T>(pub alloc::vec::Vec<T>);
+
+/// A blob with a 32-bit length (`OcaLongBlob`), unlike `OcaBlob`.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct OcaLongBlob(pub alloc::vec::Vec<u8>);
+
+/// A string of bits (`OcaBitstring`), one `bool` per bit.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct OcaBitstring(pub alloc::vec::Vec<bool>);
+
+/// An array whose length is not part of its type (`OcaArray1D<T>`); the sized
+/// form `OcaArray1D<T, N>` is `[T; N]`.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct OcaArray1D<T>(pub alloc::vec::Vec<T>);
+
+/// A two-dimensional list (`OcaList2D<T>`), as rows.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct OcaList2D<T>(pub alloc::vec::Vec<alloc::vec::Vec<T>>);
+
+/// A two-dimensional array (`OcaArray2D<T>`), as rows.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct OcaArray2D<T>(pub alloc::vec::Vec<alloc::vec::Vec<T>>);
+
 /// A number that names no item of the enum it was converted to; the error type
 /// of every generated `TryFrom`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

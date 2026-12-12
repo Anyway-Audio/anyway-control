@@ -5,6 +5,7 @@ pub mod resolve;
 pub mod typeref;
 pub mod xmi;
 
+use sha2::{Digest, Sha256};
 use std::path::PathBuf;
 
 /// What to generate, from where, and where to.
@@ -30,12 +31,17 @@ pub enum Outcome {
 /// Runs the pipeline. Every message of a failing stage is in the `Err`, one per line.
 pub fn generate(o: &Options) -> Result<Outcome, String> {
     let raw = xmi::read_xmi(&o.xmi).map_err(|e| e.to_string())?;
+    let bytes = std::fs::read(&o.xmi).map_err(|e| format!("{}: {e}", o.xmi.display()))?;
+    let sha: String = Sha256::digest(&bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
     let ov = resolve::load_overrides(&o.overrides)?;
     let model = resolve::resolve(&raw, &ov).map_err(|e| e.join("\n"))?;
     let types = emit::emit_types(&model, o.docs).map_err(|e| e.join("\n"))?;
     let classes = emit::emit_classes(&model, o.docs).map_err(|e| e.join("\n"))?;
     let files = [
-        ("mod.rs", emit::emit_mod()),
+        ("mod.rs", emit::emit_mod(&sha)),
         ("types.rs", types),
         ("classes.rs", classes),
     ];

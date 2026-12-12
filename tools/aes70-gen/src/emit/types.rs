@@ -1,14 +1,14 @@
 //! Emit every AES70 data type as Rust source.
 
 use super::{rust_ident, snake, HEADER};
-use crate::ir::{EnumItem, Field, IntRepr, Model, TypeDef, TypeKind};
+use crate::ir::{EnumItem, Field, IntRepr, Model, TypeDef, TypeKind, BUILTIN_GENERICS};
 use crate::typeref::TypeRef;
 use proc_macro2::{Ident, Literal, Span, TokenStream};
 use quote::quote;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// Primitives emitted as `pub type Name = Target;`.
-const PRIMITIVES: [(&str, &str); 16] = [
+const PRIMITIVES: [(&str, &str); 14] = [
     ("OcaBoolean", "bool"),
     ("OcaBit", "bool"),
     ("OcaInt8", "i8"),
@@ -23,27 +23,18 @@ const PRIMITIVES: [(&str, &str); 16] = [
     ("OcaFloat64", "f64"),
     ("OcaString", "alloc::string::String"),
     ("OcaBlob", "Vec<u8>"),
-    ("OcaLongBlob", "Vec<u8>"),
-    ("OcaBitstring", "Vec<u8>"),
 ];
 
-/// Generic heads mapped at each use site; they get no alias of their own.
-const GENERIC_HEADS: [&str; 9] = [
-    "OcaList",
-    "OcaList32",
-    "OcaList2D",
-    "OcaArray1D",
-    "OcaArray2D",
-    "OcaMap",
-    "OcaMultiMap",
-    "OcaVariant",
-    "OcaBlobFixedLen",
-];
-
-/// Generic heads that stand for raw bytes when used without arguments.
-const BARE_AS_BYTES: [&str; 2] = ["OcaVariant", "OcaBlobFixedLen"];
+/// Primitives whose wire form differs from every type above: hand-written
+/// newtypes in the model crate, named `crate::<Name>` at each use and given
+/// no alias. (Generic heads, [`BUILTIN_GENERICS`], are likewise mapped at
+/// each use.)
+const HAND_WRITTEN: [&str; 2] = ["OcaLongBlob", "OcaBitstring"];
 
 const DEPRECATED_NOTE: &str = "deprecated in AES70-2024";
+
+/// The variant of an open enum that holds a value at or above its base item.
+const PROPRIETARY: &str = "Proprietary";
 
 /// Emit every type of `m` as one formatted Rust file. `docs` adds the model's
 /// descriptions as doc comments. Every problem found is reported, naming the
@@ -65,6 +56,8 @@ pub fn emit_types(m: &Model, docs: bool) -> Result<String, Vec<String>> {
 pub(crate) struct Emitter<'m> {
     /// Structs with type parameters: name → parameter count.
     type_params: HashMap<&'m str, usize>,
+    /// Sites where missing generic arguments are carried as bytes.
+    fills: HashSet<&'m str>,
     pub(crate) errors: Vec<String>,
 }
 
@@ -81,6 +74,7 @@ impl<'m> Emitter<'m> {
                     _ => None,
                 })
                 .collect(),
+            fills: m.fills.iter().map(String::as_str).collect(),
             errors: Vec::new(),
         }
     }
@@ -110,7 +104,10 @@ impl<'m> Emitter<'m> {
     }
 
     fn type_def(&mut self, t: &TypeDef, docs: bool) -> Option<TokenStream> {
-        if t.kind == TypeKind::Primitive && GENERIC_HEADS.contains(&t.name.as_str()) {
+        if t.kind == TypeKind::Primitive
+            && (BUILTIN_GENERICS.contains(&t.name.as_str())
+                || HAND_WRITTEN.contains(&t.name.as_str()))
+        {
             return None;
         }
         let name = self.ident(&t.name, &t.name)?;
@@ -127,7 +124,11 @@ impl<'m> Emitter<'m> {
                 let target = self.ty(target, &[], &t.name, false)?;
                 quote! { pub type #name = #target; }
             }
-            TypeKind::Enum { repr, items } => self.enumeration(t, &name, *repr, items)?,
+            TypeKind::Enum {
+                repr,
+                items,
+                open_from,
+            } => self.enumeration(t, &name, *repr, items, *open_from)?,
             TypeKind::BitSet { repr, flags } => self.bitset(t, &name, *repr, flags)?,
             TypeKind::Struct {
                 type_params,
@@ -161,6 +162,7 @@ impl<'m> Emitter<'m> {
         name: &Ident,
         repr: IntRepr,
         items: &[EnumItem],
+        open_from: Option<u32>,
     ) -> Option<TokenStream> {
         if items.is_empty() {
             self.errors.push(format!("{}: enum has no items", t.name));
@@ -180,7 +182,21 @@ impl<'m> Emitter<'m> {
                 _ => None,
             }
         };
-        let variants: Vec<&EnumItem> = items.iter().filter(|i| current_of(i).is_none()).collect();
+        // In an open enum, the base item marks where the open values start:
+        // emitted as a constant, not a variant.
+        let is_base = |i: &EnumItem| open_from == Some(i.value) && i.name.ends_with("Base");
+        let base = items.iter().find(|i| is_base(i));
+        if let (Some(b), None) = (open_from, base) {
+            ok = false;
+            self.errors.push(format!(
+                "{}: open from {b}, but no base item has that value",
+                t.name
+            ));
+        }
+        let variants: Vec<&EnumItem> = items
+            .iter()
+            .filter(|i| current_of(i).is_none() && !is_base(i))
+            .collect();
         let mut seen: BTreeMap<u32, &str> = BTreeMap::new();
         for i in &variants {
             if let Some(first) = seen.insert(i.value, &i.name) {
@@ -190,12 +206,20 @@ impl<'m> Emitter<'m> {
                     t.name, i.name, i.value, t.name
                 ));
             }
+            if open_from.is_some() && rust_ident(&i.name) == PROPRIETARY {
+                ok = false;
+                self.errors.push(format!(
+                    "{}.{}: same Rust name as the {PROPRIETARY} variant of an open enum",
+                    t.name, i.name
+                ));
+            }
         }
         if !ok {
             return None;
         }
         let mut variant_tokens = Vec::new();
         let mut arms = Vec::new();
+        let mut values = Vec::new();
         for i in &variants {
             let id = self.ident(&rust_ident(&i.name), &format!("{}.{}", t.name, i.name))?;
             let v = Literal::u32_unsuffixed(i.value);
@@ -204,8 +228,14 @@ impl<'m> Emitter<'m> {
             } else {
                 TokenStream::new()
             };
-            variant_tokens.push(quote! { #attrs #id = #v });
+            // A discriminant needs a #[repr], which an enum with a data-carrying
+            // variant does not get.
+            variant_tokens.push(match open_from {
+                None => quote! { #attrs #id = #v },
+                Some(_) => quote! { #attrs #id },
+            });
             arms.push(quote! { #v => Ok(Self::#id), });
+            values.push(quote! { Self::#id => #v, });
         }
         let mut consts = Vec::new();
         for i in items {
@@ -216,17 +246,31 @@ impl<'m> Emitter<'m> {
                 consts.push(quote! { #attrs pub const #id: Self = Self::#cur; });
             }
         }
-        let consts = if consts.is_empty() {
-            TokenStream::new()
-        } else {
-            quote! { impl #name { #(#consts)* } }
-        };
         let repr = repr_ident(repr);
+        let proprietary = Ident::new(PROPRIETARY, Span::call_site());
+        let (repr_attr, value_body) = match (open_from, base) {
+            (Some(b), Some(base)) => {
+                let id = self.ident(
+                    &rust_ident(&base.name),
+                    &format!("{}.{}", t.name, base.name),
+                )?;
+                let b = Literal::u32_unsuffixed(b);
+                consts.push(quote! { pub const #id: #repr = #b; });
+                variant_tokens.push(quote! { #proprietary(#repr) });
+                arms.push(quote! { v if v >= #b => Ok(Self::#proprietary(v)), });
+                values.push(quote! { Self::#proprietary(v) => v, });
+                (TokenStream::new(), quote! { match self { #(#values)* } })
+            }
+            _ => (quote! { #[repr(#repr)] }, quote! { self as #repr }),
+        };
         Some(quote! {
             #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-            #[repr(#repr)]
+            #repr_attr
             pub enum #name { #(#variant_tokens,)* }
-            #consts
+            impl #name {
+                #(#consts)*
+                pub const fn value(self) -> #repr { #value_body }
+            }
             impl TryFrom<#repr> for #name {
                 type Error = crate::UnknownValue;
                 fn try_from(v: #repr) -> Result<Self, crate::UnknownValue> {
@@ -316,7 +360,9 @@ impl<'m> Emitter<'m> {
             .collect();
         let mut seen: BTreeMap<String, &str> = BTreeMap::new();
         let mut out = Vec::new();
-        for f in fields {
+        // A deprecated old name sharing its position with a current field is
+        // the same wire field: only the current one is emitted.
+        for f in fields.iter().filter(|f| f.alias_of.is_none()) {
             let site = format!("{}.{}", t.name, f.name);
             let fname = snake(&f.name);
             if let Some(first) = seen.insert(fname.clone(), &f.name) {
@@ -374,12 +420,18 @@ impl<'m> Emitter<'m> {
             TypeRef::Named(n) if params.contains(n) => {
                 self.ident(&rust_ident(n), site).map(|i| quote! { #i })
             }
-            TypeRef::Named(n) if BARE_AS_BYTES.contains(&n.as_str()) => Some(quote! { Vec<u8> }),
-            TypeRef::Named(n) if GENERIC_HEADS.contains(&n.as_str()) => {
+            TypeRef::Named(n) if BUILTIN_GENERICS.contains(&n.as_str()) => {
+                if self.fills.contains(site) {
+                    return Some(quote! { Vec<u8> });
+                }
                 self.errors.push(format!(
                     "{site}: generic {n} is used without type arguments"
                 ));
                 None
+            }
+            TypeRef::Named(n) if HAND_WRITTEN.contains(&n.as_str()) => {
+                let head = Ident::new(n, Span::call_site());
+                Some(quote! { crate::#head })
             }
             TypeRef::Named(n) => self.struct_use(n, &[], params, site),
             TypeRef::Generic { name, args } => self.generic(name, args, params, site),
@@ -393,7 +445,7 @@ impl<'m> Emitter<'m> {
         params: &[String],
         site: &str,
     ) -> Option<TokenStream> {
-        if !GENERIC_HEADS.contains(&name) {
+        if !BUILTIN_GENERICS.contains(&name) {
             return self.struct_use(name, args, params, site);
         }
         let arity_error = |e: &mut Self| {
@@ -413,13 +465,15 @@ impl<'m> Emitter<'m> {
                 let n = Literal::usize_unsuffixed(*n as usize);
                 Some(quote! { [#a; #n] })
             }
-            ("OcaList" | "OcaList32" | "OcaArray1D", [a]) => {
+            ("OcaList", [a]) => {
                 let a = self.ty(a, params, site, true)?;
                 Some(quote! { Vec<#a> })
             }
-            ("OcaList2D" | "OcaArray2D", [a]) => {
+            // Each has its own wire form, so its own hand-written newtype.
+            ("OcaList32" | "OcaArray1D" | "OcaList2D" | "OcaArray2D", [a]) => {
+                let head = Ident::new(name, Span::call_site());
                 let a = self.ty(a, params, site, true)?;
-                Some(quote! { Vec<Vec<#a>> })
+                Some(quote! { crate::#head<#a> })
             }
             ("OcaMap" | "OcaMultiMap" | "OcaVariant", [a, b]) => {
                 let head = Ident::new(name, Span::call_site());
@@ -436,7 +490,7 @@ impl<'m> Emitter<'m> {
 
     /// A use of a model type, with any arguments given. A struct that has type
     /// parameters but is used with fewer arguments gets `Vec<u8>` for each
-    /// missing one.
+    /// missing one, at a `fill` site only.
     fn struct_use(
         &mut self,
         name: &str,
@@ -461,8 +515,16 @@ impl<'m> Emitter<'m> {
             out.push(self.ty(a, params, site, true));
         }
         let mut out: Vec<TokenStream> = out.into_iter().collect::<Option<_>>()?;
-        // provisional: value type is known only at run time
-        out.resize(wanted, quote! { Vec<u8> });
+        if out.len() < wanted {
+            if !self.fills.contains(site) {
+                self.errors.push(format!(
+                    "{site}: generic {name} is used without type arguments ({wanted} needed, {} given)",
+                    out.len()
+                ));
+                return None;
+            }
+            out.resize(wanted, quote! { Vec<u8> });
+        }
         Some(quote! { #ident<#(#out),*> })
     }
 

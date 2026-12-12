@@ -5,27 +5,13 @@
 
 use crate::ir::{
     ClassDef, ElementId, EnumItem, EventDef, Field, IntRepr, Marks, MethodDef, Model, Param,
-    PropertyDef, TypeDef, TypeKind,
+    PropertyDef, TypeDef, TypeKind, BUILTIN_GENERICS,
 };
 use crate::typeref::{parse_type, TypeRef};
 use crate::xmi::{Direction, RawAttribute, RawElement, RawModel, RawOperation};
 use serde::Deserialize;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
-
-/// Names accepted as the head of a generic type such as `OcaList<T>`.
-pub const GENERIC_HEADS: [&str; 10] = [
-    "OcaList",
-    "OcaList32",
-    "OcaList2D",
-    "OcaArray1D",
-    "OcaArray2D",
-    "OcaMap",
-    "OcaMultiMap",
-    "OcaInterval",
-    "OcaVariant",
-    "OcaBlobFixedLen",
-];
 
 const CLASS_STEREOTYPES: [&str; 6] = [
     "controlClass",
@@ -38,6 +24,12 @@ const CLASS_STEREOTYPES: [&str; 6] = [
 /// Class stereotypes that say the class is instantiable.
 const CONCRETE_STEREOTYPES: [&str; 3] = ["controlClass", "singleton", "manager"];
 const DEPRECATED_PACKAGE: &str = "Deprecated Components";
+/// Above this many elements, a model must have a [`DEPRECATED_PACKAGE`].
+const LARGE_MODEL: usize = 100;
+/// Parents that give a bitset its width.
+const BITSET_PARENTS: [(&str, IntRepr); 1] = [("OcaBitSet16", IntRepr::U16)];
+/// Enum items that mark the first of the values left open to extensions.
+const OPEN_BASE_ITEMS: [&str; 3] = ["ExpansionBase", "ProprietaryBase", "ProprietaryValueBase"];
 const CLASS_ID_ATTR: &str = "ClassID";
 const CLASS_VERSION_ATTR: &str = "ClassVersion";
 
@@ -66,6 +58,12 @@ pub struct Overrides {
     pub kind: Vec<KindFix>,
     #[serde(default)]
     pub member_name: Vec<MemberName>,
+    #[serde(default)]
+    pub field_order: Vec<FieldOrder>,
+    #[serde(default)]
+    pub fill: Vec<Fill>,
+    #[serde(default)]
+    pub bitset_width: Vec<BitsetWidth>,
 }
 
 /// Replace a type string (compared after trimming) wherever it occurs.
@@ -78,14 +76,16 @@ pub struct Rename {
 }
 
 /// Carry a type as raw bytes. Without `new`, it names a model element, which
-/// becomes opaque whatever its stereotype. With `new = true`, it defines a type
-/// the model lacks; it must then be referenced somewhere (usually via `rename`).
+/// becomes opaque; `was` is the element's stereotype, checked against the
+/// model. With `new = true`, it defines a type the model lacks (and takes no
+/// `was`); it must then be referenced somewhere (usually via `rename`).
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Opaque {
     pub name: String,
     #[serde(default)]
     pub new: bool,
+    pub was: Option<String>,
     pub reason: String,
 }
 
@@ -116,41 +116,53 @@ pub struct ClassIdChoice {
     pub reason: String,
 }
 
-/// Drop a property, method or event of a class.
+/// Drop a property, method or event of a class. `was` is the member's raw
+/// style string, or [`NONE`] when it has none, checked against the model.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SkipMember {
     pub class: String,
     pub member: String,
+    pub was: String,
     pub reason: String,
 }
 
-/// Drop a whole model element.
+/// Drop a whole model element. `was` is the element's stereotype, checked
+/// against the model.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SkipElement {
     pub name: String,
+    pub was: String,
     pub reason: String,
 }
 
-/// Replace the style string of a class member.
+/// Replace the style string of a class member. `was` is the original style
+/// string, checked against the model.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct StyleFix {
     pub class: String,
     pub member: String,
+    pub was: String,
     pub value: String,
     pub reason: String,
 }
 
-/// Resolve an element as if it had another stereotype.
+/// Resolve an element as if it had another stereotype. `was` is the original
+/// stereotype, checked against the model.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct KindFix {
     pub element: String,
+    pub was: String,
     pub stereotype: String,
     pub reason: String,
 }
+
+/// The `was` of an override for something the model leaves out (no style, no
+/// stereotype).
+pub const NONE: &str = "<none>";
 
 /// Replace the name of a class member.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -159,6 +171,38 @@ pub struct MemberName {
     pub class: String,
     pub member: String,
     pub value: String,
+    pub reason: String,
+}
+
+/// The wire order of a struct's fields, replacing the order of their styles.
+/// `fields` lists every field of the struct, by its model name.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FieldOrder {
+    #[serde(rename = "struct")]
+    pub struct_name: String,
+    pub fields: Vec<String>,
+    pub reason: String,
+}
+
+/// Carry the missing type arguments of a generic type used at `site` as bytes
+/// (`Vec<u8>`). `site` is `Type.Field`, `Type` (a typedef), `Class.Member` or
+/// `Class.Method(Param)`, as in the generator's error messages; `was` is the
+/// type string the model has there, checked against the model.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Fill {
+    pub site: String,
+    pub was: String,
+    pub reason: String,
+}
+
+/// The width of a bitset that has no bitset parent to give it one.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BitsetWidth {
+    pub element: String,
+    pub bits: u32,
     pub reason: String,
 }
 
@@ -175,6 +219,9 @@ enum OverrideKind {
     Style,
     Kind,
     MemberName,
+    FieldOrder,
+    Fill,
+    BitsetWidth,
 }
 
 impl Overrides {
@@ -237,6 +284,17 @@ impl Overrides {
             let label = format!("member_name {}.{}", o.class, o.member);
             out.push((OverrideKind::MemberName, i, label, &o.reason));
         }
+        for (i, o) in self.field_order.iter().enumerate() {
+            let label = format!("field_order {}", o.struct_name);
+            out.push((OverrideKind::FieldOrder, i, label, &o.reason));
+        }
+        for (i, o) in self.fill.iter().enumerate() {
+            out.push((OverrideKind::Fill, i, format!("fill {}", o.site), &o.reason));
+        }
+        for (i, o) in self.bitset_width.iter().enumerate() {
+            let label = format!("bitset_width {}", o.element);
+            out.push((OverrideKind::BitsetWidth, i, label, &o.reason));
+        }
         out
     }
 }
@@ -258,6 +316,23 @@ pub fn parse_overrides(text: &str) -> Result<Overrides, String> {
     for o in &ov.class_id {
         parse_class_id(&o.value).map_err(|e| format!("class_id {}: {e}", o.class))?;
     }
+    for o in &ov.opaque {
+        match (o.new, &o.was) {
+            (true, Some(_)) => {
+                return Err(format!(
+                    "opaque {}: a new type takes no `was` (the model has no such element)",
+                    o.name
+                ))
+            }
+            (false, None) => {
+                return Err(format!(
+                    "opaque {}: `was` (the element's stereotype) is required",
+                    o.name
+                ))
+            }
+            _ => {}
+        }
+    }
     Ok(ov)
 }
 
@@ -267,15 +342,31 @@ pub fn resolve(raw: &RawModel, ov: &Overrides) -> Result<Model, Vec<String>> {
         ov,
         used: HashSet::new(),
         referenced: HashSet::new(),
+        raw_types: HashMap::new(),
+        fills: BTreeSet::new(),
         errors: Vec::new(),
     };
+    // Deprecation is read from the package path, so a renamed package would
+    // silently un-deprecate everything in it. (A small model, such as a test
+    // fixture, may have no deprecated elements.)
+    if raw.elements.len() > LARGE_MODEL
+        && !raw
+            .elements
+            .iter()
+            .any(|e| e.package_path.iter().any(|p| p == DEPRECATED_PACKAGE))
+    {
+        r.errors.push(format!(
+            "deprecation package not found: no element of this {}-element model is in a package named {DEPRECATED_PACKAGE:?}",
+            raw.elements.len()
+        ));
+    }
     let mut types = Vec::new();
     let mut classes = Vec::new();
     for e in &raw.elements {
-        if r.skip_element(&e.name) {
+        if r.skip_element(e) {
             continue;
         }
-        if r.opaque(&e.name) {
+        if r.opaque(e) {
             types.push(TypeDef {
                 name: e.name.clone(),
                 kind: TypeKind::Opaque,
@@ -316,8 +407,13 @@ pub fn resolve(raw: &RawModel, ov: &Overrides) -> Result<Model, Vec<String>> {
     }
     types.sort_by(|a, b| a.name.cmp(&b.name));
     classes.sort_by(|a, b| a.name.cmp(&b.name));
-    let model = Model { types, classes };
+    let mut model = Model {
+        types,
+        classes,
+        fills: Vec::new(),
+    };
     r.check_model(&model);
+    model.fills = r.fills.iter().cloned().collect();
     r.check_unused();
     if r.errors.is_empty() {
         Ok(model)
@@ -331,7 +427,19 @@ struct Resolver<'o> {
     used: HashSet<(OverrideKind, usize)>,
     /// Every type name referenced from a checked site.
     referenced: HashSet<String>,
+    /// The type string the model has at each use site, keyed as `fill`
+    /// sites are.
+    raw_types: HashMap<String, String>,
+    /// Sites whose missing generic arguments a `fill` override approved.
+    fills: BTreeSet<String>,
     errors: Vec<String>,
+}
+
+/// What a type reference may name, for the whole-model checks.
+struct Scope<'m> {
+    known: HashSet<&'m str>,
+    /// Structs with type parameters: name → parameter count.
+    generic_structs: HashMap<&'m str, usize>,
 }
 
 /// Common view of properties, methods and events for the shared-ID check.
@@ -372,18 +480,40 @@ impl<'o> Resolver<'o> {
         Some(i)
     }
 
-    fn skip_element(&mut self, name: &str) -> bool {
-        let ov = self.ov;
-        let list = &ov.skip_element;
-        self.find(OverrideKind::SkipElement, list, |o| o.name == name)
-            .is_some()
+    /// Record an error when an override's `was` no longer matches what the
+    /// model has (compared after trimming; absent is [`NONE`]): the model may
+    /// have been corrected, so the override must be reviewed.
+    fn check_was(&mut self, label: &str, what: &str, was: &str, actual: Option<&str>) {
+        let actual = actual.map(str::trim).unwrap_or(NONE);
+        if was.trim() != actual {
+            self.errors.push(format!(
+                "{label}: expects {what} {:?} but the model has {actual:?}; the model may have been corrected, so review the override",
+                was.trim()
+            ));
+        }
     }
 
-    fn opaque(&mut self, name: &str) -> bool {
+    fn skip_element(&mut self, e: &RawElement) -> bool {
+        let ov = self.ov;
+        let list = &ov.skip_element;
+        let Some(i) = self.find(OverrideKind::SkipElement, list, |o| o.name == e.name) else {
+            return false;
+        };
+        let label = format!("skip_element {}", e.name);
+        self.check_was(&label, "stereotype", &list[i].was, e.stereotype.as_deref());
+        true
+    }
+
+    fn opaque(&mut self, e: &RawElement) -> bool {
         let ov = self.ov;
         let list = &ov.opaque;
-        self.find(OverrideKind::Opaque, list, |o| !o.new && o.name == name)
-            .is_some()
+        let Some(i) = self.find(OverrideKind::Opaque, list, |o| !o.new && o.name == e.name) else {
+            return false;
+        };
+        let label = format!("opaque {}", e.name);
+        let was = list[i].was.as_deref().unwrap_or(NONE);
+        self.check_was(&label, "stereotype", was, e.stereotype.as_deref());
+        true
     }
 
     /// A member's name, or the one a `member_name` override substitutes.
@@ -398,13 +528,17 @@ impl<'o> Resolver<'o> {
         }
     }
 
-    fn skip_member(&mut self, class: &str, member: &str) -> bool {
+    fn skip_member(&mut self, class: &str, member: &str, style: Option<&str>) -> bool {
         let ov = self.ov;
         let list = &ov.skip_member;
-        self.find(OverrideKind::SkipMember, list, |o| {
+        let Some(i) = self.find(OverrideKind::SkipMember, list, |o| {
             o.class == class && o.member == member
-        })
-        .is_some()
+        }) else {
+            return false;
+        };
+        let label = format!("skip_member {class}.{member}");
+        self.check_was(&label, "style", &list[i].was, style);
+        true
     }
 
     /// The element's stereotype, or the one a `kind` override substitutes.
@@ -412,7 +546,11 @@ impl<'o> Resolver<'o> {
         let ov = self.ov;
         let list = &ov.kind;
         match self.find(OverrideKind::Kind, list, |o| o.element == e.name) {
-            Some(i) => Some(list[i].stereotype.clone()),
+            Some(i) => {
+                let label = format!("kind {}", e.name);
+                self.check_was(&label, "stereotype", &list[i].was, e.stereotype.as_deref());
+                Some(list[i].stereotype.clone())
+            }
             None => e.stereotype.clone(),
         }
     }
@@ -427,8 +565,19 @@ impl<'o> Resolver<'o> {
         match self.find(OverrideKind::Style, list, |o| {
             o.class == class && o.member == member
         }) {
-            Some(i) => Some(list[i].value.as_str()),
+            Some(i) => {
+                let label = format!("style {class}.{member}");
+                self.check_was(&label, "style", &list[i].was, raw);
+                Some(list[i].value.as_str())
+            }
             None => raw,
+        }
+    }
+
+    /// Remember the type string the model has at a `fill` site.
+    fn note_raw(&mut self, fill_site: String, s: Option<&str>) {
+        if let Some(s) = s {
+            self.raw_types.insert(fill_site, s.to_string());
         }
     }
 
@@ -467,21 +616,19 @@ impl<'o> Resolver<'o> {
                     return None;
                 }
             },
-            Some("enum") => TypeKind::Enum {
-                repr: IntRepr::U8,
-                items: self.enum_items(e)?,
-            },
-            Some("enumlong") => TypeKind::Enum {
-                repr: IntRepr::U16,
-                items: self.enum_items(e)?,
-            },
-            Some("bitset") => TypeKind::BitSet {
-                repr: IntRepr::U16,
-                flags: self.values(e).map(|mut f| {
+            Some("enum") => self.enumeration(e, IntRepr::U8)?,
+            Some("enumlong") => self.enumeration(e, IntRepr::U16)?,
+            Some("bitset") => {
+                let repr = self.bitset_repr(e);
+                let flags = self.values(e).map(|mut f| {
                     f.sort_by_key(|(_, v)| *v);
                     f
-                })?,
-            },
+                });
+                TypeKind::BitSet {
+                    repr: repr?,
+                    flags: flags?,
+                }
+            }
             Some("struct") | Some("JSON") => self.struct_kind(e)?,
             other => {
                 self.errors.push(format!(
@@ -500,23 +647,81 @@ impl<'o> Resolver<'o> {
         })
     }
 
-    /// A typedef's target: its parent, with the template arguments its
-    /// Generalization binds. A generic head needs arguments.
-    fn typedef_target(&mut self, e: &RawElement, parent: &str) -> Option<TypeRef> {
-        if e.parent_args.is_empty() {
-            if GENERIC_HEADS.contains(&parent) {
+    /// A bitset's width: given by its parent, one of [`BITSET_PARENTS`], or,
+    /// for a bitset without a parent, by a `bitset_width` override.
+    fn bitset_repr(&mut self, e: &RawElement) -> Option<IntRepr> {
+        let ov = self.ov;
+        let list = &ov.bitset_width;
+        let choice = self.find(OverrideKind::BitsetWidth, list, |o| o.element == e.name);
+        let from_parent = e.parent.as_deref().map(|p| {
+            BITSET_PARENTS
+                .iter()
+                .find(|(n, _)| *n == p)
+                .map(|(_, r)| *r)
+        });
+        match (from_parent, choice) {
+            (Some(Some(repr)), None) => Some(repr),
+            (Some(Some(_)), Some(_)) => {
                 self.errors.push(format!(
-                    "typedef {}: generic {parent} without type arguments",
+                    "bitset_width {}: the model gives the width (parent {})",
+                    e.name,
+                    e.parent.as_deref().unwrap_or("")
+                ));
+                None
+            }
+            (Some(None), _) => {
+                self.errors.push(format!(
+                    "bitset {}: parent {} is not a bitset width ({})",
+                    e.name,
+                    e.parent.as_deref().unwrap_or(""),
+                    BITSET_PARENTS.map(|(n, _)| n).join(", ")
+                ));
+                None
+            }
+            (None, Some(i)) => match list[i].bits {
+                8 => Some(IntRepr::U8),
+                16 => Some(IntRepr::U16),
+                bits => {
+                    self.errors.push(format!(
+                        "bitset_width {}: bits = {bits}, expected 8 or 16",
+                        e.name
+                    ));
+                    None
+                }
+            },
+            (None, None) => {
+                self.errors.push(format!(
+                    "bitset {}: no bitset parent gives its width; add a bitset_width override",
                     e.name
                 ));
-                return None;
+                None
             }
+        }
+    }
+
+    /// A typedef's target: its parent, with the template arguments its
+    /// Generalization binds. (A generic parent without arguments is caught by
+    /// the whole-model checks.)
+    fn typedef_target(&mut self, e: &RawElement, parent: &str) -> Option<TypeRef> {
+        if e.parent_args.is_empty() {
+            self.note_raw(e.name.clone(), Some(parent));
             return Some(TypeRef::Named(parent.to_string()));
+        }
+        // Arguments are bound in file order, not by `formalName`; that is
+        // sound only while there is one formal parameter.
+        if e.parent_args.len() > 1 {
+            self.errors.push(format!(
+                "typedef {}: its Generalization binds {} formal parameters; only one is supported",
+                e.name,
+                e.parent_args.len()
+            ));
+            return None;
         }
         // One actual may hold several arguments ("A, B"), so the whole list is
         // parsed as one generic type string.
         let actuals: Vec<&str> = e.parent_args.iter().map(|(_, a)| a.as_str()).collect();
         let s = format!("{parent}<{}>", actuals.join(","));
+        self.note_raw(e.name.clone(), Some(&s));
         match parse_type(&s) {
             Ok(t) => Some(t),
             Err(err) => {
@@ -525,6 +730,41 @@ impl<'o> Resolver<'o> {
                 None
             }
         }
+    }
+
+    /// An enum. A base item (one of [`OPEN_BASE_ITEMS`]) opens it: every value
+    /// from the base item's up is legal. Any other item whose name ends in
+    /// `Base` is an error, so that a new spelling is noticed.
+    fn enumeration(&mut self, e: &RawElement, repr: IntRepr) -> Option<TypeKind> {
+        let items = self.enum_items(e)?;
+        let bases: Vec<&EnumItem> = items.iter().filter(|i| i.name.ends_with("Base")).collect();
+        let mut ok = true;
+        for b in &bases {
+            if !OPEN_BASE_ITEMS.contains(&b.name.as_str()) {
+                ok = false;
+                self.errors.push(format!(
+                    "enum {}: item {} ends in Base but is none of the known base items {}",
+                    e.name,
+                    b.name,
+                    OPEN_BASE_ITEMS.join(", ")
+                ));
+            }
+        }
+        if bases.len() > 1 {
+            ok = false;
+            let names: Vec<&str> = bases.iter().map(|b| b.name.as_str()).collect();
+            self.errors.push(format!(
+                "enum {}: more than one base item ({})",
+                e.name,
+                names.join(", ")
+            ));
+        }
+        let open_from = bases.first().map(|b| b.value);
+        ok.then_some(TypeKind::Enum {
+            repr,
+            items,
+            open_from,
+        })
     }
 
     /// Enum items, ascending by value. An item is deprecated by its stereotype
@@ -619,6 +859,7 @@ impl<'o> Resolver<'o> {
                     continue;
                 }
             };
+            self.note_raw(site.clone(), a.type_str.as_deref());
             let Some(ty) = self.type_at(&site, a.type_str.as_deref()) else {
                 ok = false;
                 continue;
@@ -629,14 +870,74 @@ impl<'o> Resolver<'o> {
                     name: a.name.clone(),
                     ty,
                     deprecated: member_deprecated(a.stereotype.as_deref(), &marks),
+                    alias_of: None,
                 },
             ));
         }
-        fields.sort_by_key(|(order, _)| *order);
-        ok.then(|| TypeKind::Struct {
+        if !ok {
+            return None;
+        }
+        let ov = self.ov;
+        let list = &ov.field_order;
+        let fields = match self.find(OverrideKind::FieldOrder, list, |o| o.struct_name == e.name) {
+            Some(i) => self.listed_order(&list[i], fields)?,
+            None => self.style_order(&e.name, fields)?,
+        };
+        Some(TypeKind::Struct {
             type_params,
-            fields: fields.into_iter().map(|(_, f)| f).collect(),
+            fields,
         })
+    }
+
+    /// Fields in the order a `field_order` override lists, which must name
+    /// every field exactly once.
+    fn listed_order(&mut self, o: &FieldOrder, fields: Vec<(u32, Field)>) -> Option<Vec<Field>> {
+        let mut have: Vec<&str> = fields.iter().map(|(_, f)| f.name.as_str()).collect();
+        let mut listed: Vec<&str> = o.fields.iter().map(String::as_str).collect();
+        have.sort_unstable();
+        listed.sort_unstable();
+        if have != listed {
+            self.errors.push(format!(
+                "field_order {}: lists fields [{}] but the struct has fields [{}]",
+                o.struct_name,
+                o.fields.join(", "),
+                have.join(", ")
+            ));
+            return None;
+        }
+        let mut fields: Vec<Field> = fields.into_iter().map(|(_, f)| f).collect();
+        fields.sort_by_key(|f| o.fields.iter().position(|n| *n == f.name));
+        Some(fields)
+    }
+
+    /// Fields in ascending order of their style numbers. Two fields may share
+    /// a position only when exactly one is deprecated: an old name kept beside
+    /// its renamed successor. The deprecated one gets `alias_of` = the current
+    /// name.
+    fn style_order(&mut self, name: &str, mut fields: Vec<(u32, Field)>) -> Option<Vec<Field>> {
+        fields.sort_by_key(|(order, _)| *order);
+        let mut ok = true;
+        for group in fields.chunk_by_mut(|a, b| a.0 == b.0) {
+            if group.len() == 1 {
+                continue;
+            }
+            let deprecated: Vec<usize> = (0..group.len())
+                .filter(|&i| group[i].1.deprecated)
+                .collect();
+            if let ([d], 2) = (deprecated.as_slice(), group.len()) {
+                let current = group[1 - d].1.name.clone();
+                group[*d].1.alias_of = Some(current);
+            } else {
+                ok = false;
+                let names: Vec<&str> = group.iter().map(|(_, f)| f.name.as_str()).collect();
+                self.errors.push(format!(
+                    "struct {name}: fields {} share position {}; only a deprecated old name may repeat the position of exactly one current field (or add a field_order override)",
+                    names.join(" and "),
+                    group[0].0
+                ));
+            }
+        }
+        ok.then(|| fields.into_iter().map(|(_, f)| f).collect())
     }
 
     fn class(&mut self, e: &RawElement, stereotype: &str) -> Option<ClassDef> {
@@ -674,7 +975,7 @@ impl<'o> Resolver<'o> {
             if a.name == CLASS_ID_ATTR || a.name == CLASS_VERSION_ATTR {
                 continue;
             }
-            if self.skip_member(&e.name, &a.name) {
+            if self.skip_member(&e.name, &a.name, a.style.as_deref()) {
                 continue;
             }
             if let Some(p) = self.property(e, a) {
@@ -684,7 +985,7 @@ impl<'o> Resolver<'o> {
         let mut methods = Vec::new();
         let mut events = Vec::new();
         for o in &e.operations {
-            if self.skip_member(&e.name, &o.name) {
+            if self.skip_member(&e.name, &o.name, o.style.as_deref()) {
                 continue;
             }
             self.operation(e, o, &mut methods, &mut events);
@@ -776,9 +1077,11 @@ impl<'o> Resolver<'o> {
             ));
             return None;
         }
+        let name = self.member_name(&e.name, &a.name);
+        self.note_raw(format!("{}.{name}", e.name), a.type_str.as_deref());
         let ty = self.type_at(&site, a.type_str.as_deref())?;
         Some(PropertyDef {
-            name: self.member_name(&e.name, &a.name),
+            name,
             id,
             ty,
             deprecated: member_deprecated(a.stereotype.as_deref(), &marks),
@@ -811,10 +1114,14 @@ impl<'o> Resolver<'o> {
             .iter()
             .filter(|p| p.direction != Direction::Return)
             .collect();
+        let name = self.member_name(&e.name, &o.name);
         if is_event {
             let data = match args.as_slice() {
                 [] => Some(TypeRef::Void),
-                [p] => self.type_at(&format!("{site}({})", p.name), p.type_str.as_deref()),
+                [p] => {
+                    self.note_raw(format!("{}.{name}", e.name), p.type_str.as_deref());
+                    self.type_at(&format!("{site}({})", p.name), p.type_str.as_deref())
+                }
                 _ => {
                     self.errors.push(format!(
                         "{site}: event has {} parameters, expected at most one",
@@ -825,7 +1132,7 @@ impl<'o> Resolver<'o> {
             };
             if let Some(data) = data {
                 events.push(EventDef {
-                    name: self.member_name(&e.name, &o.name),
+                    name,
                     id,
                     data,
                     deprecated,
@@ -838,6 +1145,8 @@ impl<'o> Resolver<'o> {
         let mut outputs = Vec::new();
         let mut ok = true;
         for p in args {
+            let fill_site = format!("{}.{name}({})", e.name, p.name);
+            self.note_raw(fill_site, p.type_str.as_deref());
             let Some(ty) = self.type_at(&format!("{site}({})", p.name), p.type_str.as_deref())
             else {
                 ok = false;
@@ -856,7 +1165,7 @@ impl<'o> Resolver<'o> {
         }
         if ok {
             methods.push(MethodDef {
-                name: self.member_name(&e.name, &o.name),
+                name,
                 id,
                 inputs,
                 outputs,
@@ -945,10 +1254,24 @@ impl<'o> Resolver<'o> {
             }
         }
 
+        let scope = Scope {
+            known: names,
+            generic_structs: m
+                .types
+                .iter()
+                .filter_map(|t| match &t.kind {
+                    TypeKind::Struct { type_params, .. } if !type_params.is_empty() => {
+                        Some((t.name.as_str(), type_params.len()))
+                    }
+                    _ => None,
+                })
+                .collect(),
+        };
         for t in &m.types {
             match &t.kind {
                 TypeKind::Alias { target } => {
-                    self.check_ref(&names, &[], target, &format!("typedef {}", t.name), false)
+                    let site = format!("typedef {}", t.name);
+                    self.check_ref(&scope, &[], target, &site, &t.name, false)
                 }
                 TypeKind::Struct {
                     type_params,
@@ -956,7 +1279,7 @@ impl<'o> Resolver<'o> {
                 } => {
                     for f in fields {
                         let site = format!("{}.{}", t.name, f.name);
-                        self.check_ref(&names, type_params, &f.ty, &site, false);
+                        self.check_ref(&scope, type_params, &f.ty, &site, &site, false);
                     }
                     for p in type_params {
                         let i = self
@@ -977,18 +1300,18 @@ impl<'o> Resolver<'o> {
         for c in &m.classes {
             for p in &c.properties {
                 let site = format!("{}.{}", c.name, p.name);
-                self.check_ref(&names, &[], &p.ty, &site, false);
+                self.check_ref(&scope, &[], &p.ty, &site, &site, false);
             }
             for me in &c.methods {
                 for p in me.inputs.iter().chain(&me.outputs) {
                     let site = format!("{}.{}({})", c.name, me.name, p.name);
-                    self.check_ref(&names, &[], &p.ty, &site, false);
+                    self.check_ref(&scope, &[], &p.ty, &site, &site, false);
                 }
             }
             for v in &c.events {
                 let site = format!("{}.{}", c.name, v.name);
                 if v.data != TypeRef::Void {
-                    self.check_ref(&names, &[], &v.data, &site, false);
+                    self.check_ref(&scope, &[], &v.data, &site, &site, false);
                 }
             }
         }
@@ -999,12 +1322,15 @@ impl<'o> Resolver<'o> {
         }
     }
 
+    /// Check a type reference used at `site` (an error location) whose `fill`
+    /// site is `fill_site`. `params` are the type parameters in scope.
     fn check_ref(
         &mut self,
-        known: &HashSet<&str>,
+        scope: &Scope,
         params: &[String],
         t: &TypeRef,
         site: &str,
+        fill_site: &str,
         is_arg: bool,
     ) {
         match t {
@@ -1017,19 +1343,52 @@ impl<'o> Resolver<'o> {
             }
             TypeRef::Named(n) => {
                 self.referenced.insert(n.clone());
-                if !known.contains(n.as_str()) && !params.contains(n) {
+                if params.contains(n) {
+                    return;
+                }
+                if !scope.known.contains(n.as_str()) {
                     self.errors.push(format!("{site}: unknown type {n}"));
+                } else if BUILTIN_GENERICS.contains(&n.as_str())
+                    || scope.generic_structs.contains_key(n.as_str())
+                {
+                    self.bare(site, fill_site, n);
                 }
             }
             TypeRef::Generic { name, args } => {
-                if !GENERIC_HEADS.contains(&name.as_str()) {
-                    self.errors
-                        .push(format!("{site}: {name} is not a known generic type"));
+                match scope.generic_structs.get(name.as_str()) {
+                    Some(&wanted) => {
+                        self.referenced.insert(name.clone());
+                        if args.len() < wanted {
+                            self.bare(site, fill_site, name);
+                        }
+                    }
+                    None if BUILTIN_GENERICS.contains(&name.as_str()) => {}
+                    None => self
+                        .errors
+                        .push(format!("{site}: {name} is not a known generic type")),
                 }
                 for a in args {
-                    self.check_ref(known, params, a, site, true);
+                    self.check_ref(scope, params, a, site, fill_site, true);
                 }
             }
+        }
+    }
+
+    /// A generic type used without (all of) its type arguments: an error
+    /// unless a `fill` override names the site.
+    fn bare(&mut self, site: &str, fill_site: &str, name: &str) {
+        let ov = self.ov;
+        let list = &ov.fill;
+        match self.find(OverrideKind::Fill, list, |o| o.site == fill_site) {
+            Some(i) => {
+                let label = format!("fill {fill_site}");
+                let raw = self.raw_types.get(fill_site).cloned();
+                self.check_was(&label, "type", &list[i].was, raw.as_deref());
+                self.fills.insert(fill_site.to_string());
+            }
+            None => self.errors.push(format!(
+                "{site}: generic {name} is used without type arguments (a `fill` override for site {fill_site:?} would carry the missing ones as bytes)"
+            )),
         }
     }
 

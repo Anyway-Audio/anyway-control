@@ -105,6 +105,7 @@ pub mod oca_agent {
     pub const GET_OWNER: ElementId = ElementId { level: 2, index: 3 };
     pub const GET_PATH: ElementId = ElementId { level: 2, index: 4 };
 }
+#[deprecated(note = "deprecated in AES70-2024")]
 pub static OCA_APPLICATION_NETWORK: ClassInfo = ClassInfo {
     name: "OcaApplicationNetwork",
     class_id: &[1, 4],
@@ -307,6 +308,7 @@ pub static OCA_APPLICATION_NETWORK: ClassInfo = ClassInfo {
     ],
     events: &[],
 };
+#[deprecated(note = "deprecated in AES70-2024")]
 pub mod oca_application_network {
     use crate::ElementId;
     pub const PROP_LABEL: ElementId = ElementId { level: 2, index: 1 };
@@ -426,14 +428,14 @@ pub static OCA_BITSTRING_ACTUATOR: ClassInfo = ClassInfo {
         PropertyInfo {
             name: "Setting",
             id: ElementId { level: 5, index: 1 },
-            type_name: "OcaBitstring",
+            type_name: "crate::OcaBitstring",
             deprecated: false,
             alias_of: None,
         },
         PropertyInfo {
             name: "Bitstring",
             id: ElementId { level: 5, index: 1 },
-            type_name: "OcaBitstring",
+            type_name: "crate::OcaBitstring",
             deprecated: true,
             alias_of: Some("Setting"),
         },
@@ -494,7 +496,7 @@ pub static OCA_BITSTRING_ACTUATOR: ClassInfo = ClassInfo {
             outputs: &[
                 ParamInfo {
                     name: "Setting",
-                    type_name: "OcaBitstring",
+                    type_name: "crate::OcaBitstring",
                 },
             ],
             deprecated: false,
@@ -506,7 +508,7 @@ pub static OCA_BITSTRING_ACTUATOR: ClassInfo = ClassInfo {
             inputs: &[
                 ParamInfo {
                     name: "Setting",
-                    type_name: "OcaBitstring",
+                    type_name: "crate::OcaBitstring",
                 },
             ],
             outputs: &[],
@@ -538,14 +540,14 @@ pub static OCA_BITSTRING_SENSOR: ClassInfo = ClassInfo {
         PropertyInfo {
             name: "Reading",
             id: ElementId { level: 5, index: 1 },
-            type_name: "OcaBitstring",
+            type_name: "crate::OcaBitstring",
             deprecated: false,
             alias_of: None,
         },
         PropertyInfo {
             name: "BitString",
             id: ElementId { level: 5, index: 1 },
-            type_name: "OcaBitstring",
+            type_name: "crate::OcaBitstring",
             deprecated: true,
             alias_of: Some("Reading"),
         },
@@ -589,7 +591,7 @@ pub static OCA_BITSTRING_SENSOR: ClassInfo = ClassInfo {
             outputs: &[
                 ParamInfo {
                     name: "Reading",
-                    type_name: "OcaBitstring",
+                    type_name: "crate::OcaBitstring",
                 },
             ],
             deprecated: false,
@@ -1270,7 +1272,7 @@ pub static OCA_BLOCK: ClassInfo = ClassInfo {
             outputs: &[
                 ParamInfo {
                     name: "Data",
-                    type_name: "OcaLongBlob",
+                    type_name: "crate::OcaLongBlob",
                 },
             ],
             deprecated: false,
@@ -1283,7 +1285,7 @@ pub static OCA_BLOCK: ClassInfo = ClassInfo {
             outputs: &[
                 ParamInfo {
                     name: "Data",
-                    type_name: "OcaLongBlob",
+                    type_name: "crate::OcaLongBlob",
                 },
             ],
             deprecated: false,
@@ -1311,7 +1313,7 @@ pub static OCA_BLOCK: ClassInfo = ClassInfo {
                 },
                 ParamInfo {
                     name: "InitialContents",
-                    type_name: "OcaLongBlob",
+                    type_name: "crate::OcaLongBlob",
                 },
             ],
             outputs: &[
@@ -1571,6 +1573,7 @@ pub mod oca_block {
     pub const FIND_DATASETS_RECURSIVE: ElementId = ElementId { level: 3, index: 32 };
     pub const GET_BLOCK_FACTORY_O_NO: ElementId = ElementId { level: 3, index: 33 };
 }
+#[deprecated(note = "deprecated in AES70-2024")]
 pub static OCA_BLOCK_FACTORY: ClassInfo = ClassInfo {
     name: "OcaBlockFactory",
     class_id: &[1, 1, 4],
@@ -1983,6 +1986,7 @@ pub static OCA_BLOCK_FACTORY: ClassInfo = ClassInfo {
     ],
     events: &[],
 };
+#[deprecated(note = "deprecated in AES70-2024")]
 pub mod oca_block_factory {
     use crate::ElementId;
     pub const PROP_PROTO_PORTS: ElementId = ElementId { level: 3, index: 1 };
@@ -2531,6 +2535,7 @@ pub mod oca_boolean_sensor {
     pub const PROP_READING: ElementId = ElementId { level: 5, index: 1 };
     pub const GET_READING: ElementId = ElementId { level: 5, index: 1 };
 }
+#[deprecated(note = "deprecated in AES70-2024")]
 pub static OCA_CODING_MANAGER: ClassInfo = ClassInfo {
     name: "OcaCodingManager",
     class_id: &[1, 3, 12],
@@ -2584,6 +2589,7 @@ pub static OCA_CODING_MANAGER: ClassInfo = ClassInfo {
     ],
     events: &[],
 };
+#[deprecated(note = "deprecated in AES70-2024")]
 pub mod oca_coding_manager {
     use crate::ElementId;
     pub const PROP_AVAILABLE_ENCODING_SCHEMES: ElementId = ElementId {
@@ -2748,13 +2754,13 @@ pub static OCA_COMMAND_SET_AGENT: ClassInfo = ClassInfo {
             inputs: &[
                 ParamInfo {
                     name: "Commands",
-                    type_name: "Vec<OcaCommand>",
+                    type_name: "crate::OcaList32<OcaCommand>",
                 },
             ],
             outputs: &[
                 ParamInfo {
                     name: "Results",
-                    type_name: "Vec<OcaCommandResult>",
+                    type_name: "crate::OcaList32<OcaCommandResult>",
                 },
             ],
             deprecated: false,
@@ -2767,6 +2773,7 @@ pub mod oca_command_set_agent {
     use crate::ElementId;
     pub const EXECUTE: ElementId = ElementId { level: 3, index: 1 };
 }
+#[deprecated(note = "deprecated in AES70-2024")]
 pub static OCA_CONTROL_NETWORK: ClassInfo = ClassInfo {
     name: "OcaControlNetwork",
     class_id: &[1, 4, 1],
@@ -2800,6 +2807,7 @@ pub static OCA_CONTROL_NETWORK: ClassInfo = ClassInfo {
     ],
     events: &[],
 };
+#[deprecated(note = "deprecated in AES70-2024")]
 pub mod oca_control_network {
     use crate::ElementId;
     pub const PROP_PROTOCOL: ElementId = ElementId { level: 3, index: 1 };
@@ -3189,7 +3197,7 @@ pub static OCA_DATASET: ClassInfo = ClassInfo {
                 },
                 ParamInfo {
                     name: "Part",
-                    type_name: "OcaLongBlob",
+                    type_name: "crate::OcaLongBlob",
                 },
             ],
             deprecated: false,
@@ -3209,7 +3217,7 @@ pub static OCA_DATASET: ClassInfo = ClassInfo {
                 },
                 ParamInfo {
                     name: "Part",
-                    type_name: "OcaLongBlob",
+                    type_name: "crate::OcaLongBlob",
                 },
             ],
             outputs: &[],
@@ -3475,6 +3483,7 @@ pub mod oca_delay {
     pub const GET_DELAY_TIME: ElementId = ElementId { level: 4, index: 1 };
     pub const SET_DELAY_TIME: ElementId = ElementId { level: 4, index: 2 };
 }
+#[deprecated(note = "deprecated in AES70-2024")]
 pub static OCA_DELAY_EXTENDED: ClassInfo = ClassInfo {
     name: "OcaDelayExtended",
     class_id: &[1, 1, 1, 7, 1],
@@ -3547,6 +3556,7 @@ pub static OCA_DELAY_EXTENDED: ClassInfo = ClassInfo {
     ],
     events: &[],
 };
+#[deprecated(note = "deprecated in AES70-2024")]
 pub mod oca_delay_extended {
     use crate::ElementId;
     pub const PROP_DELAY_VALUE: ElementId = ElementId { level: 5, index: 1 };
@@ -5639,6 +5649,7 @@ pub mod oca_dynamics_detector {
     pub const SET_HOLD_TIME: ElementId = ElementId { level: 4, index: 8 };
     pub const SET_MULTIPLE: ElementId = ElementId { level: 4, index: 9 };
 }
+#[deprecated(note = "deprecated in AES70-2024")]
 pub static OCA_EVENT_HANDLER: ClassInfo = ClassInfo {
     name: "OcaEventHandler",
     class_id: &[1, 2, 8],
@@ -5668,6 +5679,7 @@ pub static OCA_EVENT_HANDLER: ClassInfo = ClassInfo {
     ],
     events: &[],
 };
+#[deprecated(note = "deprecated in AES70-2024")]
 pub mod oca_event_handler {
     use crate::ElementId;
     pub const ON_EVENT: ElementId = ElementId { level: 3, index: 1 };
@@ -7368,6 +7380,7 @@ pub mod oca_group {
     pub const SET_SATURATION_RULE: ElementId = ElementId { level: 3, index: 10 };
     pub const EVENT_GROUP_EXCEPTION: ElementId = ElementId { level: 3, index: 1 };
 }
+#[deprecated(note = "deprecated in AES70-2024")]
 pub static OCA_GROUPER: ClassInfo = ClassInfo {
     name: "OcaGrouper",
     class_id: &[1, 2, 2],
@@ -7647,6 +7660,7 @@ pub static OCA_GROUPER: ClassInfo = ClassInfo {
         },
     ],
 };
+#[deprecated(note = "deprecated in AES70-2024")]
 pub mod oca_grouper {
     use crate::ElementId;
     pub const PROP_ACTUATOR_OR_SENSOR: ElementId = ElementId { level: 3, index: 1 };
@@ -8410,6 +8424,7 @@ pub mod oca_level_sensor {
     pub const PROP_READING: ElementId = ElementId { level: 4, index: 1 };
     pub const GET_READING: ElementId = ElementId { level: 4, index: 1 };
 }
+#[deprecated(note = "deprecated in AES70-2024")]
 pub static OCA_LIBRARY: ClassInfo = ClassInfo {
     name: "OcaLibrary",
     class_id: &[1, 2, 5],
@@ -8570,6 +8585,7 @@ pub static OCA_LIBRARY: ClassInfo = ClassInfo {
         },
     ],
 };
+#[deprecated(note = "deprecated in AES70-2024")]
 pub mod oca_library {
     use crate::ElementId;
     pub const PROP_VOLUME_TYPE: ElementId = ElementId { level: 3, index: 1 };
@@ -8585,6 +8601,7 @@ pub mod oca_library {
     pub const SET_ACCESS: ElementId = ElementId { level: 3, index: 8 };
     pub const EVENT_OCA_LIB_VOL_CHANGED: ElementId = ElementId { level: 3, index: 1 };
 }
+#[deprecated(note = "deprecated in AES70-2024")]
 pub static OCA_LIBRARY_MANAGER: ClassInfo = ClassInfo {
     name: "OcaLibraryManager",
     class_id: &[1, 3, 8],
@@ -8705,6 +8722,7 @@ pub static OCA_LIBRARY_MANAGER: ClassInfo = ClassInfo {
     ],
     events: &[],
 };
+#[deprecated(note = "deprecated in AES70-2024")]
 pub mod oca_library_manager {
     use crate::ElementId;
     pub const PROP_LIBRARIES: ElementId = ElementId { level: 3, index: 1 };
@@ -8996,7 +9014,7 @@ pub static OCA_MATRIX: ClassInfo = ClassInfo {
         PropertyInfo {
             name: "Members",
             id: ElementId { level: 3, index: 5 },
-            type_name: "Vec<Vec<OcaONo>>",
+            type_name: "crate::OcaArray2D<OcaONo>",
             deprecated: false,
             alias_of: None,
         },
@@ -9114,7 +9132,7 @@ pub static OCA_MATRIX: ClassInfo = ClassInfo {
             outputs: &[
                 ParamInfo {
                     name: "members",
-                    type_name: "Vec<Vec<OcaONo>>",
+                    type_name: "crate::OcaArray2D<OcaONo>",
                 },
             ],
             deprecated: false,
@@ -9126,7 +9144,7 @@ pub static OCA_MATRIX: ClassInfo = ClassInfo {
             inputs: &[
                 ParamInfo {
                     name: "members",
-                    type_name: "Vec<Vec<OcaONo>>",
+                    type_name: "crate::OcaArray2D<OcaONo>",
                 },
             ],
             outputs: &[],
@@ -9285,7 +9303,7 @@ pub static OCA_MATRIX: ClassInfo = ClassInfo {
             inputs: &[
                 ParamInfo {
                     name: "TargetMembers",
-                    type_name: "Vec<OcaMatrixCoordinates>",
+                    type_name: "crate::OcaList32<OcaMatrixCoordinates>",
                 },
                 ParamInfo {
                     name: "TargetMethod",
@@ -9293,7 +9311,7 @@ pub static OCA_MATRIX: ClassInfo = ClassInfo {
                 },
                 ParamInfo {
                     name: "InData",
-                    type_name: "Vec<OcaLongBlob>",
+                    type_name: "Vec<crate::OcaLongBlob>",
                 },
             ],
             outputs: &[
@@ -9311,13 +9329,13 @@ pub static OCA_MATRIX: ClassInfo = ClassInfo {
             inputs: &[
                 ParamInfo {
                     name: "Commands",
-                    type_name: "Vec<OcaMatrixCommand>",
+                    type_name: "crate::OcaList32<OcaMatrixCommand>",
                 },
             ],
             outputs: &[
                 ParamInfo {
                     name: "Results",
-                    type_name: "Vec<OcaCommandResult>",
+                    type_name: "crate::OcaList32<OcaCommandResult>",
                 },
             ],
             deprecated: false,
@@ -9364,6 +9382,7 @@ pub mod oca_matrix {
     pub const EXECUTE_METHOD: ElementId = ElementId { level: 3, index: 17 };
     pub const EXECUTE_COMMANDS: ElementId = ElementId { level: 3, index: 18 };
 }
+#[deprecated(note = "deprecated in AES70-2024")]
 pub static OCA_MEDIA_CLOCK: ClassInfo = ClassInfo {
     name: "OcaMediaClock",
     class_id: &[1, 2, 6],
@@ -9516,6 +9535,7 @@ pub static OCA_MEDIA_CLOCK: ClassInfo = ClassInfo {
     ],
     events: &[],
 };
+#[deprecated(note = "deprecated in AES70-2024")]
 pub mod oca_media_clock {
     use crate::ElementId;
     pub const PROP_TYPE_: ElementId = ElementId { level: 3, index: 1 };
@@ -10954,6 +10974,7 @@ pub mod oca_media_transport_application {
         index: 41,
     };
 }
+#[deprecated(note = "deprecated in AES70-2024")]
 pub static OCA_MEDIA_TRANSPORT_NETWORK: ClassInfo = ClassInfo {
     name: "OcaMediaTransportNetwork",
     class_id: &[1, 4, 2],
@@ -11464,6 +11485,7 @@ pub static OCA_MEDIA_TRANSPORT_NETWORK: ClassInfo = ClassInfo {
         },
     ],
 };
+#[deprecated(note = "deprecated in AES70-2024")]
 pub mod oca_media_transport_network {
     use crate::ElementId;
     pub const PROP_PROTOCOL: ElementId = ElementId { level: 3, index: 1 };
@@ -11927,6 +11949,7 @@ pub mod oca_mute {
     pub const GET_STATE: ElementId = ElementId { level: 4, index: 1 };
     pub const SET_STATE: ElementId = ElementId { level: 4, index: 2 };
 }
+#[deprecated(note = "deprecated in AES70-2024")]
 pub static OCA_NETWORK: ClassInfo = ClassInfo {
     name: "OcaNetwork",
     class_id: &[1, 2, 1],
@@ -12150,6 +12173,7 @@ pub static OCA_NETWORK: ClassInfo = ClassInfo {
     ],
     events: &[],
 };
+#[deprecated(note = "deprecated in AES70-2024")]
 pub mod oca_network {
     use crate::ElementId;
     pub const PROP_LINK_TYPE: ElementId = ElementId { level: 3, index: 1 };
@@ -13105,6 +13129,7 @@ pub mod oca_network_manager {
     pub const GET_NETWORK_INTERFACES: ElementId = ElementId { level: 3, index: 5 };
     pub const GET_NETWORK_APPLICATIONS: ElementId = ElementId { level: 3, index: 6 };
 }
+#[deprecated(note = "deprecated in AES70-2024")]
 pub static OCA_NETWORK_SIGNAL_CHANNEL: ClassInfo = ClassInfo {
     name: "OcaNetworkSignalChannel",
     class_id: &[1, 1, 6],
@@ -13307,6 +13332,7 @@ pub static OCA_NETWORK_SIGNAL_CHANNEL: ClassInfo = ClassInfo {
     ],
     events: &[],
 };
+#[deprecated(note = "deprecated in AES70-2024")]
 pub mod oca_network_signal_channel {
     use crate::ElementId;
     pub const PROP_ID_ADVERTISED: ElementId = ElementId { level: 3, index: 1 };
@@ -15758,6 +15784,7 @@ pub mod oca_state_sensor {
     pub const GET_STATE_NAMES: ElementId = ElementId { level: 4, index: 2 };
     pub const SET_STATE_NAMES: ElementId = ElementId { level: 4, index: 3 };
 }
+#[deprecated(note = "deprecated in AES70-2024")]
 pub static OCA_STREAM_CONNECTOR: ClassInfo = ClassInfo {
     name: "OcaStreamConnector",
     class_id: &[1, 2, 11],
@@ -15961,6 +15988,7 @@ pub static OCA_STREAM_CONNECTOR: ClassInfo = ClassInfo {
     ],
     events: &[],
 };
+#[deprecated(note = "deprecated in AES70-2024")]
 pub mod oca_stream_connector {
     use crate::ElementId;
     pub const PROP_OWNER_NETWORK: ElementId = ElementId { level: 3, index: 1 };
@@ -15981,6 +16009,7 @@ pub mod oca_stream_connector {
     pub const GET_PINS: ElementId = ElementId { level: 3, index: 10 };
     pub const GET_STATUS: ElementId = ElementId { level: 3, index: 11 };
 }
+#[deprecated(note = "deprecated in AES70-2024")]
 pub static OCA_STREAM_NETWORK: ClassInfo = ClassInfo {
     name: "OcaStreamNetwork",
     class_id: &[1, 2, 10],
@@ -16316,6 +16345,7 @@ pub static OCA_STREAM_NETWORK: ClassInfo = ClassInfo {
     ],
     events: &[],
 };
+#[deprecated(note = "deprecated in AES70-2024")]
 pub mod oca_stream_network {
     use crate::ElementId;
     pub const PROP_LINK_TYPE: ElementId = ElementId { level: 3, index: 1 };
@@ -17453,6 +17483,7 @@ pub mod oca_task_agent {
     pub const GET_RUN_MODE: ElementId = ElementId { level: 3, index: 12 };
     pub const EVENT_EXECUTION_TERMINATED: ElementId = ElementId { level: 3, index: 1 };
 }
+#[deprecated(note = "deprecated in AES70-2024")]
 pub static OCA_TASK_MANAGER: ClassInfo = ClassInfo {
     name: "OcaTaskManager",
     class_id: &[1, 3, 11],
@@ -17683,6 +17714,7 @@ pub static OCA_TASK_MANAGER: ClassInfo = ClassInfo {
         },
     ],
 };
+#[deprecated(note = "deprecated in AES70-2024")]
 pub mod oca_task_manager {
     use crate::ElementId;
     pub const PROP_STATE: ElementId = ElementId { level: 3, index: 1 };

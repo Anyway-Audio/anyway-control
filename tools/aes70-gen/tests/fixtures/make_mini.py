@@ -14,7 +14,7 @@ for p in ["OcaUint8","OcaUint16","OcaFloat32","OcaBoolean","OcaString","OcaList"
 add("OcaDB","typedef","Datatypes",parent="OcaFloat32",doc="Decibel value.")
 add("OcaMuteState","enum","Datatypes",attrs=[A("Muted",initial="1"),A("Unmuted",initial="2")],doc="Caf@E9@ state of a mute.")
 add("OcaPair","struct","Datatypes",attrs=[A("Left","OcaUint16",style="1"),A("Right","OcaList<OcaDB>",style="2")])
-add("OcaFlags","bitset","Datatypes",attrs=[A("A",initial="1"),A("B",initial="2")])
+add("OcaFlags","bitset","Datatypes",parent="OcaBitSet16",attrs=[A("A",initial="1"),A("B",initial="2")])
 add("OcaRoot","root","Control Classes",abstract=True,tags=["1"],doc="Root of the sample hierarchy.",
     attrs=[A("ClassID","OcaClassID",initial="1",style="01p01"),A("ClassVersion","OcaClassVersionNumber",initial="1",style="01p02"),
            A("Role","OcaString",style="01p05")],
@@ -27,6 +27,8 @@ add("OcaMute","controlClass","Control Classes",tags=["1.2"],parent="OcaRoot",
          O("OldThing","02m03 d:3",[R("OcaStatus")])])
 # A typedef of a generic: its argument is in the Generalization connector.
 add("OcaDBList","typedef","Datatypes",parent="OcaList",args=[("DT","OcaDB")])
+# The width of a bitset is given by its parent.
+add("OcaBitSet16","typedef","Datatypes",parent="OcaUint16")
 byname={c["name"]:c for c in C}
 def esc(s): return s.replace("&","&amp;").replace("<","&lt;").replace(">","&gt;").replace('"',"&quot;")
 L=['<?xml version="1.0" encoding="windows-1252"?>',

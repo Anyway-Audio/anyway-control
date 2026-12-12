@@ -24,11 +24,15 @@ There is no networking yet.
 
 This runs formatting, clippy, the tests, the generator in `--check` mode (skipped when the model file is absent), and a build of `aes70-model` for `thumbv7em-none-eabihf`.
 
+Without the model file, the checks and tests that need it print `SKIP: reference model absent` and pass. Set `AES70_REQUIRE_MODEL=1` to make its absence a failure instead, in `scripts/check.sh` and in every test that reads the model:
+
+    AES70_REQUIRE_MODEL=1 scripts/check.sh
+
 ## Regenerate
 
     cargo run -p aes70-gen -- --xmi reference/AES70-2-2024-AnnexA.xmi --out crates/aes70-model/src/generated
 
-Add `--check` to compare without writing: it exits 3 and lists the stale files if the committed files differ.
+Add `--check` to compare without writing: it exits 3 and lists the stale files if the committed files differ. The second line of `generated/mod.rs` is the SHA-256 of the model file the code was generated from, so `--check` also reports a different model file as stale.
 
 ## The model file
 
