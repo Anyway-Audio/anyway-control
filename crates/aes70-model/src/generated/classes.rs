@@ -2,7 +2,7 @@
 
 use crate::{
     ClassInfo, EventInfo, EventId, MethodId, MethodInfo, ParamInfo, PropertyId,
-    PropertyInfo,
+    PropertyInfo, TypeDesc,
 };
 pub static OCA_ACTUATOR: ClassInfo = ClassInfo {
     name: "OcaActuator",
@@ -28,6 +28,7 @@ pub static OCA_AGENT: ClassInfo = ClassInfo {
             name: "Label",
             id: PropertyId { level: 2, index: 1 },
             type_name: "OcaString",
+            ty: TypeDesc::String,
             deprecated: false,
             alias_of: None,
         },
@@ -35,6 +36,7 @@ pub static OCA_AGENT: ClassInfo = ClassInfo {
             name: "Owner",
             id: PropertyId { level: 2, index: 2 },
             type_name: "OcaONo",
+            ty: TypeDesc::U32,
             deprecated: false,
             alias_of: None,
         },
@@ -48,6 +50,7 @@ pub static OCA_AGENT: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Label",
                     type_name: "OcaString",
+                    ty: TypeDesc::String,
                 },
             ],
             deprecated: false,
@@ -60,6 +63,7 @@ pub static OCA_AGENT: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Label",
                     type_name: "OcaString",
+                    ty: TypeDesc::String,
                 },
             ],
             outputs: &[],
@@ -74,6 +78,7 @@ pub static OCA_AGENT: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Owner",
                     type_name: "OcaONo",
+                    ty: TypeDesc::U32,
                 },
             ],
             deprecated: false,
@@ -87,10 +92,12 @@ pub static OCA_AGENT: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "RolePath",
                     type_name: "OcaRolePath",
+                    ty: TypeDesc::List(&TypeDesc::String),
                 },
                 ParamInfo {
                     name: "ONoPath",
                     type_name: "OcaONoPath",
+                    ty: TypeDesc::List(&TypeDesc::U32),
                 },
             ],
             deprecated: false,
@@ -121,6 +128,7 @@ pub static OCA_APPLICATION_NETWORK: ClassInfo = ClassInfo {
             name: "Label",
             id: PropertyId { level: 2, index: 1 },
             type_name: "OcaString",
+            ty: TypeDesc::String,
             deprecated: false,
             alias_of: None,
         },
@@ -128,6 +136,7 @@ pub static OCA_APPLICATION_NETWORK: ClassInfo = ClassInfo {
             name: "Owner",
             id: PropertyId { level: 2, index: 2 },
             type_name: "OcaONo",
+            ty: TypeDesc::U32,
             deprecated: false,
             alias_of: None,
         },
@@ -135,6 +144,7 @@ pub static OCA_APPLICATION_NETWORK: ClassInfo = ClassInfo {
             name: "ServiceID",
             id: PropertyId { level: 2, index: 3 },
             type_name: "OcaApplicationNetworkServiceID",
+            ty: TypeDesc::Blob,
             deprecated: false,
             alias_of: None,
         },
@@ -142,6 +152,7 @@ pub static OCA_APPLICATION_NETWORK: ClassInfo = ClassInfo {
             name: "SystemInterfaces",
             id: PropertyId { level: 2, index: 4 },
             type_name: "Vec<OcaNetworkSystemInterfaceDescriptor>",
+            ty: TypeDesc::List(&TypeDesc::Blob),
             deprecated: false,
             alias_of: None,
         },
@@ -149,6 +160,7 @@ pub static OCA_APPLICATION_NETWORK: ClassInfo = ClassInfo {
             name: "State",
             id: PropertyId { level: 2, index: 5 },
             type_name: "OcaApplicationNetworkState",
+            ty: TypeDesc::Enum(&super::desc::E_OcaApplicationNetworkState),
             deprecated: false,
             alias_of: None,
         },
@@ -156,6 +168,7 @@ pub static OCA_APPLICATION_NETWORK: ClassInfo = ClassInfo {
             name: "ErrorCode",
             id: PropertyId { level: 2, index: 6 },
             type_name: "OcaUint16",
+            ty: TypeDesc::U16,
             deprecated: false,
             alias_of: None,
         },
@@ -169,6 +182,7 @@ pub static OCA_APPLICATION_NETWORK: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Label",
                     type_name: "OcaString",
+                    ty: TypeDesc::String,
                 },
             ],
             deprecated: false,
@@ -181,6 +195,7 @@ pub static OCA_APPLICATION_NETWORK: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Label",
                     type_name: "OcaString",
+                    ty: TypeDesc::String,
                 },
             ],
             outputs: &[],
@@ -195,6 +210,7 @@ pub static OCA_APPLICATION_NETWORK: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Owner",
                     type_name: "OcaONo",
+                    ty: TypeDesc::U32,
                 },
             ],
             deprecated: false,
@@ -208,6 +224,7 @@ pub static OCA_APPLICATION_NETWORK: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Name",
                     type_name: "OcaApplicationNetworkServiceID",
+                    ty: TypeDesc::Blob,
                 },
             ],
             deprecated: false,
@@ -220,6 +237,7 @@ pub static OCA_APPLICATION_NETWORK: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Name",
                     type_name: "OcaApplicationNetworkServiceID",
+                    ty: TypeDesc::Blob,
                 },
             ],
             outputs: &[],
@@ -234,6 +252,7 @@ pub static OCA_APPLICATION_NETWORK: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "SystemInterfaces",
                     type_name: "Vec<OcaNetworkSystemInterfaceDescriptor>",
+                    ty: TypeDesc::List(&TypeDesc::Blob),
                 },
             ],
             deprecated: false,
@@ -246,6 +265,7 @@ pub static OCA_APPLICATION_NETWORK: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Descriptors",
                     type_name: "Vec<OcaNetworkSystemInterfaceDescriptor>",
+                    ty: TypeDesc::List(&TypeDesc::Blob),
                 },
             ],
             outputs: &[],
@@ -260,6 +280,7 @@ pub static OCA_APPLICATION_NETWORK: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "State",
                     type_name: "OcaApplicationNetworkState",
+                    ty: TypeDesc::Enum(&super::desc::E_OcaApplicationNetworkState),
                 },
             ],
             deprecated: false,
@@ -273,6 +294,7 @@ pub static OCA_APPLICATION_NETWORK: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "ErrorCode",
                     type_name: "OcaUint16",
+                    ty: TypeDesc::U16,
                 },
             ],
             deprecated: false,
@@ -285,6 +307,7 @@ pub static OCA_APPLICATION_NETWORK: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Command",
                     type_name: "OcaApplicationNetworkCommand",
+                    ty: TypeDesc::Enum(&super::desc::E_OcaApplicationNetworkCommand),
                 },
             ],
             outputs: &[],
@@ -299,10 +322,12 @@ pub static OCA_APPLICATION_NETWORK: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "RolePath",
                     type_name: "OcaRolePath",
+                    ty: TypeDesc::List(&TypeDesc::String),
                 },
                 ParamInfo {
                     name: "ONoPath",
                     type_name: "OcaONoPath",
+                    ty: TypeDesc::List(&TypeDesc::U32),
                 },
             ],
             deprecated: false,
@@ -344,6 +369,7 @@ pub static OCA_AUDIO_LEVEL_SENSOR: ClassInfo = ClassInfo {
             name: "Law",
             id: PropertyId { level: 5, index: 1 },
             type_name: "OcaLevelMeterLaw",
+            ty: TypeDesc::Enum(&super::desc::E_OcaLevelMeterLaw),
             deprecated: false,
             alias_of: None,
         },
@@ -357,6 +383,7 @@ pub static OCA_AUDIO_LEVEL_SENSOR: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "law",
                     type_name: "OcaLevelMeterLaw",
+                    ty: TypeDesc::Enum(&super::desc::E_OcaLevelMeterLaw),
                 },
             ],
             deprecated: false,
@@ -369,6 +396,7 @@ pub static OCA_AUDIO_LEVEL_SENSOR: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "law",
                     type_name: "OcaLevelMeterLaw",
+                    ty: TypeDesc::Enum(&super::desc::E_OcaLevelMeterLaw),
                 },
             ],
             outputs: &[],
@@ -432,6 +460,7 @@ pub static OCA_BITSTRING_ACTUATOR: ClassInfo = ClassInfo {
             name: "Setting",
             id: PropertyId { level: 5, index: 1 },
             type_name: "crate::OcaBitstring",
+            ty: TypeDesc::Bitstring,
             deprecated: false,
             alias_of: None,
         },
@@ -439,6 +468,7 @@ pub static OCA_BITSTRING_ACTUATOR: ClassInfo = ClassInfo {
             name: "Bitstring",
             id: PropertyId { level: 5, index: 1 },
             type_name: "crate::OcaBitstring",
+            ty: TypeDesc::Bitstring,
             deprecated: true,
             alias_of: Some("Setting"),
         },
@@ -452,6 +482,7 @@ pub static OCA_BITSTRING_ACTUATOR: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "nrBits",
                     type_name: "OcaUint16",
+                    ty: TypeDesc::U16,
                 },
             ],
             deprecated: false,
@@ -464,12 +495,14 @@ pub static OCA_BITSTRING_ACTUATOR: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "bitNr",
                     type_name: "OcaUint16",
+                    ty: TypeDesc::U16,
                 },
             ],
             outputs: &[
                 ParamInfo {
                     name: "Value",
                     type_name: "OcaBoolean",
+                    ty: TypeDesc::Bool,
                 },
             ],
             deprecated: false,
@@ -482,10 +515,12 @@ pub static OCA_BITSTRING_ACTUATOR: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "bitNr",
                     type_name: "OcaUint16",
+                    ty: TypeDesc::U16,
                 },
                 ParamInfo {
                     name: "Value",
                     type_name: "OcaBoolean",
+                    ty: TypeDesc::Bool,
                 },
             ],
             outputs: &[],
@@ -500,6 +535,7 @@ pub static OCA_BITSTRING_ACTUATOR: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Setting",
                     type_name: "crate::OcaBitstring",
+                    ty: TypeDesc::Bitstring,
                 },
             ],
             deprecated: false,
@@ -512,6 +548,7 @@ pub static OCA_BITSTRING_ACTUATOR: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Setting",
                     type_name: "crate::OcaBitstring",
+                    ty: TypeDesc::Bitstring,
                 },
             ],
             outputs: &[],
@@ -544,6 +581,7 @@ pub static OCA_BITSTRING_SENSOR: ClassInfo = ClassInfo {
             name: "Reading",
             id: PropertyId { level: 5, index: 1 },
             type_name: "crate::OcaBitstring",
+            ty: TypeDesc::Bitstring,
             deprecated: false,
             alias_of: None,
         },
@@ -551,6 +589,7 @@ pub static OCA_BITSTRING_SENSOR: ClassInfo = ClassInfo {
             name: "BitString",
             id: PropertyId { level: 5, index: 1 },
             type_name: "crate::OcaBitstring",
+            ty: TypeDesc::Bitstring,
             deprecated: true,
             alias_of: Some("Reading"),
         },
@@ -564,6 +603,7 @@ pub static OCA_BITSTRING_SENSOR: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "NrBits",
                     type_name: "OcaUint16",
+                    ty: TypeDesc::U16,
                 },
             ],
             deprecated: false,
@@ -576,12 +616,14 @@ pub static OCA_BITSTRING_SENSOR: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "bitNr",
                     type_name: "OcaUint16",
+                    ty: TypeDesc::U16,
                 },
             ],
             outputs: &[
                 ParamInfo {
                     name: "bit",
                     type_name: "OcaUint8",
+                    ty: TypeDesc::U8,
                 },
             ],
             deprecated: false,
@@ -595,6 +637,7 @@ pub static OCA_BITSTRING_SENSOR: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Reading",
                     type_name: "crate::OcaBitstring",
+                    ty: TypeDesc::Bitstring,
                 },
             ],
             deprecated: false,
@@ -624,6 +667,7 @@ pub static OCA_BLOCK: ClassInfo = ClassInfo {
             name: "Type",
             id: PropertyId { level: 3, index: 1 },
             type_name: "OcaONo",
+            ty: TypeDesc::U32,
             deprecated: true,
             alias_of: None,
         },
@@ -631,6 +675,9 @@ pub static OCA_BLOCK: ClassInfo = ClassInfo {
             name: "ActionObjects",
             id: PropertyId { level: 3, index: 2 },
             type_name: "Vec<OcaObjectIdentification>",
+            ty: TypeDesc::List(
+                &TypeDesc::Struct(&super::desc::S_OcaObjectIdentification),
+            ),
             deprecated: false,
             alias_of: None,
         },
@@ -638,6 +685,9 @@ pub static OCA_BLOCK: ClassInfo = ClassInfo {
             name: "Members",
             id: PropertyId { level: 3, index: 2 },
             type_name: "Vec<OcaObjectIdentification>",
+            ty: TypeDesc::List(
+                &TypeDesc::Struct(&super::desc::S_OcaObjectIdentification),
+            ),
             deprecated: true,
             alias_of: Some("ActionObjects"),
         },
@@ -645,6 +695,10 @@ pub static OCA_BLOCK: ClassInfo = ClassInfo {
             name: "SignalPaths",
             id: PropertyId { level: 3, index: 3 },
             type_name: "crate::OcaMap<OcaID16, OcaSignalPath>",
+            ty: TypeDesc::Map(
+                &TypeDesc::U16,
+                &TypeDesc::Struct(&super::desc::S_OcaSignalPath),
+            ),
             deprecated: false,
             alias_of: None,
         },
@@ -652,6 +706,7 @@ pub static OCA_BLOCK: ClassInfo = ClassInfo {
             name: "MostRecentParamSetIdentifier",
             id: PropertyId { level: 3, index: 4 },
             type_name: "OcaLibVolID",
+            ty: TypeDesc::U32,
             deprecated: true,
             alias_of: None,
         },
@@ -659,6 +714,7 @@ pub static OCA_BLOCK: ClassInfo = ClassInfo {
             name: "GlobalType",
             id: PropertyId { level: 3, index: 5 },
             type_name: "OcaGlobalTypeIdentifier",
+            ty: TypeDesc::Struct(&super::desc::S_OcaGlobalTypeIdentifier),
             deprecated: false,
             alias_of: None,
         },
@@ -666,6 +722,7 @@ pub static OCA_BLOCK: ClassInfo = ClassInfo {
             name: "ONoMap",
             id: PropertyId { level: 3, index: 6 },
             type_name: "crate::OcaMap<OcaProtoONo, OcaONo>",
+            ty: TypeDesc::Map(&TypeDesc::U32, &TypeDesc::U32),
             deprecated: false,
             alias_of: None,
         },
@@ -673,6 +730,9 @@ pub static OCA_BLOCK: ClassInfo = ClassInfo {
             name: "DatasetObjects",
             id: PropertyId { level: 3, index: 7 },
             type_name: "Vec<OcaObjectIdentification>",
+            ty: TypeDesc::List(
+                &TypeDesc::Struct(&super::desc::S_OcaObjectIdentification),
+            ),
             deprecated: false,
             alias_of: None,
         },
@@ -680,6 +740,7 @@ pub static OCA_BLOCK: ClassInfo = ClassInfo {
             name: "Configurability",
             id: PropertyId { level: 3, index: 8 },
             type_name: "OcaBlockConfigurability",
+            ty: TypeDesc::BitSet,
             deprecated: false,
             alias_of: None,
         },
@@ -687,6 +748,7 @@ pub static OCA_BLOCK: ClassInfo = ClassInfo {
             name: "MostRecentParamDatasetONo",
             id: PropertyId { level: 3, index: 9 },
             type_name: "OcaONo",
+            ty: TypeDesc::U32,
             deprecated: false,
             alias_of: None,
         },
@@ -694,6 +756,7 @@ pub static OCA_BLOCK: ClassInfo = ClassInfo {
             name: "BlockFactoryONo",
             id: PropertyId { level: 3, index: 10 },
             type_name: "OcaONo",
+            ty: TypeDesc::U32,
             deprecated: false,
             alias_of: None,
         },
@@ -707,6 +770,7 @@ pub static OCA_BLOCK: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Type",
                     type_name: "OcaONo",
+                    ty: TypeDesc::U32,
                 },
             ],
             deprecated: true,
@@ -719,16 +783,21 @@ pub static OCA_BLOCK: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "ClassID",
                     type_name: "crate::OcaClassID",
+                    ty: TypeDesc::ClassId,
                 },
                 ParamInfo {
                     name: "ConstructionParameters",
                     type_name: "Vec<OcaConstructionParameter>",
+                    ty: TypeDesc::List(
+                        &TypeDesc::Struct(&super::desc::S_OcaConstructionParameter),
+                    ),
                 },
             ],
             outputs: &[
                 ParamInfo {
                     name: "ObjectNumber",
                     type_name: "OcaONo",
+                    ty: TypeDesc::U32,
                 },
             ],
             deprecated: false,
@@ -741,16 +810,19 @@ pub static OCA_BLOCK: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "ClassID",
                     type_name: "crate::OcaClassID",
+                    ty: TypeDesc::ClassId,
                 },
                 ParamInfo {
                     name: "ConstructionParameters",
                     type_name: "ConstructionParameters",
+                    ty: TypeDesc::Opaque("ConstructionParameters"),
                 },
             ],
             outputs: &[
                 ParamInfo {
                     name: "ObjectNumber",
                     type_name: "OcaONo",
+                    ty: TypeDesc::U32,
                 },
             ],
             deprecated: true,
@@ -763,12 +835,14 @@ pub static OCA_BLOCK: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "FactoryONo",
                     type_name: "OcaONo",
+                    ty: TypeDesc::U32,
                 },
             ],
             outputs: &[
                 ParamInfo {
                     name: "ObjectNumber",
                     type_name: "OcaONo",
+                    ty: TypeDesc::U32,
                 },
             ],
             deprecated: false,
@@ -781,12 +855,14 @@ pub static OCA_BLOCK: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "FactoryONo",
                     type_name: "OcaONo",
+                    ty: TypeDesc::U32,
                 },
             ],
             outputs: &[
                 ParamInfo {
                     name: "ObjectNumber",
                     type_name: "OcaONo",
+                    ty: TypeDesc::U32,
                 },
             ],
             deprecated: true,
@@ -799,6 +875,7 @@ pub static OCA_BLOCK: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "ObjectNumber",
                     type_name: "OcaONo",
+                    ty: TypeDesc::U32,
                 },
             ],
             outputs: &[],
@@ -813,6 +890,9 @@ pub static OCA_BLOCK: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Objects",
                     type_name: "Vec<OcaObjectIdentification>",
+                    ty: TypeDesc::List(
+                        &TypeDesc::Struct(&super::desc::S_OcaObjectIdentification),
+                    ),
                 },
             ],
             deprecated: false,
@@ -826,6 +906,9 @@ pub static OCA_BLOCK: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Members",
                     type_name: "Vec<OcaObjectIdentification>",
+                    ty: TypeDesc::List(
+                        &TypeDesc::Struct(&super::desc::S_OcaObjectIdentification),
+                    ),
                 },
             ],
             deprecated: true,
@@ -839,6 +922,7 @@ pub static OCA_BLOCK: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Objects",
                     type_name: "Vec<OcaBlockMember>",
+                    ty: TypeDesc::List(&TypeDesc::Struct(&super::desc::S_OcaBlockMember)),
                 },
             ],
             deprecated: false,
@@ -852,6 +936,9 @@ pub static OCA_BLOCK: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Members",
                     type_name: "Vec<OcaObjectSearchResult>",
+                    ty: TypeDesc::List(
+                        &TypeDesc::Struct(&super::desc::S_OcaObjectSearchResult),
+                    ),
                 },
             ],
             deprecated: true,
@@ -864,12 +951,14 @@ pub static OCA_BLOCK: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Path",
                     type_name: "OcaSignalPath",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaSignalPath),
                 },
             ],
             outputs: &[
                 ParamInfo {
                     name: "Index",
                     type_name: "OcaID16",
+                    ty: TypeDesc::U16,
                 },
             ],
             deprecated: false,
@@ -882,6 +971,7 @@ pub static OCA_BLOCK: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Index",
                     type_name: "OcaID16",
+                    ty: TypeDesc::U16,
                 },
             ],
             outputs: &[],
@@ -896,6 +986,10 @@ pub static OCA_BLOCK: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Members",
                     type_name: "crate::OcaMap<OcaID16, OcaSignalPath>",
+                    ty: TypeDesc::Map(
+                        &TypeDesc::U16,
+                        &TypeDesc::Struct(&super::desc::S_OcaSignalPath),
+                    ),
                 },
             ],
             deprecated: false,
@@ -909,6 +1003,10 @@ pub static OCA_BLOCK: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "SignalPaths",
                     type_name: "crate::OcaMap<OcaID16, OcaSignalPath>",
+                    ty: TypeDesc::Map(
+                        &TypeDesc::U16,
+                        &TypeDesc::Struct(&super::desc::S_OcaSignalPath),
+                    ),
                 },
             ],
             deprecated: false,
@@ -922,6 +1020,7 @@ pub static OCA_BLOCK: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Identifier",
                     type_name: "OcaLibVolIdentifier",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaLibVolIdentifier),
                 },
             ],
             deprecated: true,
@@ -935,6 +1034,7 @@ pub static OCA_BLOCK: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Identifier",
                     type_name: "OcaLibVolIdentifier",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaLibVolIdentifier),
                 },
             ],
             deprecated: true,
@@ -948,6 +1048,7 @@ pub static OCA_BLOCK: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Data",
                     type_name: "OcaLibVolData_ParamSet",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaLibVolData_ParamSet),
                 },
             ],
             deprecated: true,
@@ -960,6 +1061,7 @@ pub static OCA_BLOCK: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Identifier",
                     type_name: "OcaLibVolIdentifier",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaLibVolIdentifier),
                 },
             ],
             outputs: &[],
@@ -974,6 +1076,7 @@ pub static OCA_BLOCK: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "GlobalType",
                     type_name: "OcaGlobalTypeIdentifier",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaGlobalTypeIdentifier),
                 },
             ],
             deprecated: false,
@@ -987,6 +1090,7 @@ pub static OCA_BLOCK: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "ONoMap",
                     type_name: "crate::OcaMap<OcaProtoONo, OcaONo>",
+                    ty: TypeDesc::Map(&TypeDesc::U32, &TypeDesc::U32),
                 },
             ],
             deprecated: false,
@@ -999,24 +1103,31 @@ pub static OCA_BLOCK: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "SearchName",
                     type_name: "OcaString",
+                    ty: TypeDesc::String,
                 },
                 ParamInfo {
                     name: "NameComparisonType",
                     type_name: "OcaStringComparisonType",
+                    ty: TypeDesc::Enum(&super::desc::E_OcaStringComparisonType),
                 },
                 ParamInfo {
                     name: "SearchClassID",
                     type_name: "crate::OcaClassID",
+                    ty: TypeDesc::ClassId,
                 },
                 ParamInfo {
                     name: "ResultFlags",
                     type_name: "OcaActionObjectSearchResultFlags",
+                    ty: TypeDesc::BitSet,
                 },
             ],
             outputs: &[
                 ParamInfo {
                     name: "Result",
                     type_name: "Vec<OcaActionObjectSearchResult>",
+                    ty: TypeDesc::List(
+                        &TypeDesc::Struct(&super::desc::S_OcaActionObjectSearchResult),
+                    ),
                 },
             ],
             deprecated: false,
@@ -1029,24 +1140,31 @@ pub static OCA_BLOCK: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "SearchName",
                     type_name: "OcaString",
+                    ty: TypeDesc::String,
                 },
                 ParamInfo {
                     name: "NameComparisonType",
                     type_name: "OcaStringComparisonType",
+                    ty: TypeDesc::Enum(&super::desc::E_OcaStringComparisonType),
                 },
                 ParamInfo {
                     name: "SearchClassID",
                     type_name: "crate::OcaClassID",
+                    ty: TypeDesc::ClassId,
                 },
                 ParamInfo {
                     name: "ResultFlags",
                     type_name: "OcaObjectSearchResultFlags",
+                    ty: TypeDesc::BitSet,
                 },
             ],
             outputs: &[
                 ParamInfo {
                     name: "Result",
                     type_name: "Vec<OcaObjectSearchResult>",
+                    ty: TypeDesc::List(
+                        &TypeDesc::Struct(&super::desc::S_OcaObjectSearchResult),
+                    ),
                 },
             ],
             deprecated: true,
@@ -1059,24 +1177,31 @@ pub static OCA_BLOCK: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "SearchName",
                     type_name: "OcaString",
+                    ty: TypeDesc::String,
                 },
                 ParamInfo {
                     name: "NameComparisonType",
                     type_name: "OcaStringComparisonType",
+                    ty: TypeDesc::Enum(&super::desc::E_OcaStringComparisonType),
                 },
                 ParamInfo {
                     name: "SearchClassID",
                     type_name: "crate::OcaClassID",
+                    ty: TypeDesc::ClassId,
                 },
                 ParamInfo {
                     name: "ResultFlags",
                     type_name: "OcaActionObjectSearchResultFlags",
+                    ty: TypeDesc::BitSet,
                 },
             ],
             outputs: &[
                 ParamInfo {
                     name: "Result",
                     type_name: "Vec<OcaActionObjectSearchResult>",
+                    ty: TypeDesc::List(
+                        &TypeDesc::Struct(&super::desc::S_OcaActionObjectSearchResult),
+                    ),
                 },
             ],
             deprecated: false,
@@ -1089,24 +1214,31 @@ pub static OCA_BLOCK: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "SearchName",
                     type_name: "OcaString",
+                    ty: TypeDesc::String,
                 },
                 ParamInfo {
                     name: "NameComparisonType",
                     type_name: "OcaStringComparisonType",
+                    ty: TypeDesc::Enum(&super::desc::E_OcaStringComparisonType),
                 },
                 ParamInfo {
                     name: "SearchClassID",
                     type_name: "crate::OcaClassID",
+                    ty: TypeDesc::ClassId,
                 },
                 ParamInfo {
                     name: "ResultFlags",
                     type_name: "OcaObjectSearchResultFlags",
+                    ty: TypeDesc::BitSet,
                 },
             ],
             outputs: &[
                 ParamInfo {
                     name: "Result",
                     type_name: "Vec<OcaObjectSearchResult>",
+                    ty: TypeDesc::List(
+                        &TypeDesc::Struct(&super::desc::S_OcaObjectSearchResult),
+                    ),
                 },
             ],
             deprecated: true,
@@ -1119,24 +1251,31 @@ pub static OCA_BLOCK: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "SearchName",
                     type_name: "OcaString",
+                    ty: TypeDesc::String,
                 },
                 ParamInfo {
                     name: "NameComparisonType",
                     type_name: "OcaStringComparisonType",
+                    ty: TypeDesc::Enum(&super::desc::E_OcaStringComparisonType),
                 },
                 ParamInfo {
                     name: "SearchClassID",
                     type_name: "crate::OcaClassID",
+                    ty: TypeDesc::ClassId,
                 },
                 ParamInfo {
                     name: "ResultFlags",
                     type_name: "OcaActionObjectSearchResultFlags",
+                    ty: TypeDesc::BitSet,
                 },
             ],
             outputs: &[
                 ParamInfo {
                     name: "Result",
                     type_name: "Vec<OcaActionObjectSearchResult>",
+                    ty: TypeDesc::List(
+                        &TypeDesc::Struct(&super::desc::S_OcaActionObjectSearchResult),
+                    ),
                 },
             ],
             deprecated: false,
@@ -1149,24 +1288,31 @@ pub static OCA_BLOCK: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "SearchName",
                     type_name: "OcaString",
+                    ty: TypeDesc::String,
                 },
                 ParamInfo {
                     name: "NameComparisonType",
                     type_name: "OcaStringComparisonType",
+                    ty: TypeDesc::Enum(&super::desc::E_OcaStringComparisonType),
                 },
                 ParamInfo {
                     name: "SearchClassID",
                     type_name: "crate::OcaClassID",
+                    ty: TypeDesc::ClassId,
                 },
                 ParamInfo {
                     name: "ResultFlags",
                     type_name: "OcaObjectSearchResultFlags",
+                    ty: TypeDesc::BitSet,
                 },
             ],
             outputs: &[
                 ParamInfo {
                     name: "Result",
                     type_name: "Vec<OcaObjectSearchResult>",
+                    ty: TypeDesc::List(
+                        &TypeDesc::Struct(&super::desc::S_OcaObjectSearchResult),
+                    ),
                 },
             ],
             deprecated: true,
@@ -1179,16 +1325,21 @@ pub static OCA_BLOCK: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "SearchPath",
                     type_name: "OcaRolePath",
+                    ty: TypeDesc::List(&TypeDesc::String),
                 },
                 ParamInfo {
                     name: "ResultFlags",
                     type_name: "OcaActionObjectSearchResultFlags",
+                    ty: TypeDesc::BitSet,
                 },
             ],
             outputs: &[
                 ParamInfo {
                     name: "Result",
                     type_name: "Vec<OcaActionObjectSearchResult>",
+                    ty: TypeDesc::List(
+                        &TypeDesc::Struct(&super::desc::S_OcaActionObjectSearchResult),
+                    ),
                 },
             ],
             deprecated: false,
@@ -1201,16 +1352,21 @@ pub static OCA_BLOCK: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "SearchPath",
                     type_name: "OcaRolePath",
+                    ty: TypeDesc::List(&TypeDesc::String),
                 },
                 ParamInfo {
                     name: "ResultFlags",
                     type_name: "OcaObjectSearchResultFlags",
+                    ty: TypeDesc::BitSet,
                 },
             ],
             outputs: &[
                 ParamInfo {
                     name: "Result",
                     type_name: "Vec<OcaObjectSearchResult>",
+                    ty: TypeDesc::List(
+                        &TypeDesc::Struct(&super::desc::S_OcaObjectSearchResult),
+                    ),
                 },
             ],
             deprecated: true,
@@ -1224,6 +1380,7 @@ pub static OCA_BLOCK: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Configurability",
                     type_name: "OcaBlockConfigurability",
+                    ty: TypeDesc::BitSet,
                 },
             ],
             deprecated: false,
@@ -1237,6 +1394,7 @@ pub static OCA_BLOCK: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "ONo",
                     type_name: "OcaONo",
+                    ty: TypeDesc::U32,
                 },
             ],
             deprecated: false,
@@ -1249,6 +1407,7 @@ pub static OCA_BLOCK: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "ONo",
                     type_name: "OcaONo",
+                    ty: TypeDesc::U32,
                 },
             ],
             outputs: &[],
@@ -1262,6 +1421,7 @@ pub static OCA_BLOCK: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "ONo",
                     type_name: "OcaONo",
+                    ty: TypeDesc::U32,
                 },
             ],
             outputs: &[],
@@ -1276,6 +1436,7 @@ pub static OCA_BLOCK: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Data",
                     type_name: "crate::OcaLongBlob",
+                    ty: TypeDesc::LongBlob,
                 },
             ],
             deprecated: false,
@@ -1289,6 +1450,7 @@ pub static OCA_BLOCK: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Data",
                     type_name: "crate::OcaLongBlob",
+                    ty: TypeDesc::LongBlob,
                 },
             ],
             deprecated: false,
@@ -1301,28 +1463,34 @@ pub static OCA_BLOCK: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "ClassID",
                     type_name: "crate::OcaClassID",
+                    ty: TypeDesc::ClassId,
                 },
                 ParamInfo {
                     name: "Name",
                     type_name: "OcaString",
+                    ty: TypeDesc::String,
                 },
                 ParamInfo {
                     name: "Type",
                     type_name: "OcaMimeType",
+                    ty: TypeDesc::String,
                 },
                 ParamInfo {
                     name: "MaxSize",
                     type_name: "OcaUint64",
+                    ty: TypeDesc::U64,
                 },
                 ParamInfo {
                     name: "InitialContents",
                     type_name: "crate::OcaLongBlob",
+                    ty: TypeDesc::LongBlob,
                 },
             ],
             outputs: &[
                 ParamInfo {
                     name: "ObjectNumber",
                     type_name: "OcaONo",
+                    ty: TypeDesc::U32,
                 },
             ],
             deprecated: false,
@@ -1335,24 +1503,29 @@ pub static OCA_BLOCK: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "OldONo",
                     type_name: "OcaONo",
+                    ty: TypeDesc::U32,
                 },
                 ParamInfo {
                     name: "TargetBlockONo",
                     type_name: "OcaONo",
+                    ty: TypeDesc::U32,
                 },
                 ParamInfo {
                     name: "NewName",
                     type_name: "OcaString",
+                    ty: TypeDesc::String,
                 },
                 ParamInfo {
                     name: "NewMaxSize",
                     type_name: "OcaUint64",
+                    ty: TypeDesc::U64,
                 },
             ],
             outputs: &[
                 ParamInfo {
                     name: "NewONo",
                     type_name: "OcaONo",
+                    ty: TypeDesc::U32,
                 },
             ],
             deprecated: false,
@@ -1366,6 +1539,9 @@ pub static OCA_BLOCK: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Objects",
                     type_name: "Vec<OcaObjectIdentification>",
+                    ty: TypeDesc::List(
+                        &TypeDesc::Struct(&super::desc::S_OcaObjectIdentification),
+                    ),
                 },
             ],
             deprecated: false,
@@ -1379,6 +1555,7 @@ pub static OCA_BLOCK: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Objects",
                     type_name: "Vec<OcaBlockMember>",
+                    ty: TypeDesc::List(&TypeDesc::Struct(&super::desc::S_OcaBlockMember)),
                 },
             ],
             deprecated: false,
@@ -1391,24 +1568,31 @@ pub static OCA_BLOCK: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Name",
                     type_name: "OcaString",
+                    ty: TypeDesc::String,
                 },
                 ParamInfo {
                     name: "NameComparisonType",
                     type_name: "OcaStringComparisonType",
+                    ty: TypeDesc::Enum(&super::desc::E_OcaStringComparisonType),
                 },
                 ParamInfo {
                     name: "Type",
                     type_name: "OcaMimeType",
+                    ty: TypeDesc::String,
                 },
                 ParamInfo {
                     name: "TypeComparisonType",
                     type_name: "OcaStringComparisonType",
+                    ty: TypeDesc::Enum(&super::desc::E_OcaStringComparisonType),
                 },
             ],
             outputs: &[
                 ParamInfo {
                     name: "Datasets",
                     type_name: "Vec<OcaDatasetSearchResult>",
+                    ty: TypeDesc::List(
+                        &TypeDesc::Struct(&super::desc::S_OcaDatasetSearchResult),
+                    ),
                 },
             ],
             deprecated: false,
@@ -1421,24 +1605,31 @@ pub static OCA_BLOCK: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Name",
                     type_name: "OcaString",
+                    ty: TypeDesc::String,
                 },
                 ParamInfo {
                     name: "NameComparisonType",
                     type_name: "OcaStringComparisonType",
+                    ty: TypeDesc::Enum(&super::desc::E_OcaStringComparisonType),
                 },
                 ParamInfo {
                     name: "Type",
                     type_name: "OcaMimeType",
+                    ty: TypeDesc::String,
                 },
                 ParamInfo {
                     name: "TypeComparisonType",
                     type_name: "OcaStringComparisonType",
+                    ty: TypeDesc::Enum(&super::desc::E_OcaStringComparisonType),
                 },
             ],
             outputs: &[
                 ParamInfo {
                     name: "Datasets",
                     type_name: "Vec<OcaDatasetSearchResult>",
+                    ty: TypeDesc::List(
+                        &TypeDesc::Struct(&super::desc::S_OcaDatasetSearchResult),
+                    ),
                 },
             ],
             deprecated: false,
@@ -1452,6 +1643,7 @@ pub static OCA_BLOCK: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "ONo",
                     type_name: "OcaONo",
+                    ty: TypeDesc::U32,
                 },
             ],
             deprecated: false,
@@ -1571,6 +1763,7 @@ pub static OCA_BLOCK_FACTORY: ClassInfo = ClassInfo {
             name: "ProtoPorts",
             id: PropertyId { level: 3, index: 1 },
             type_name: "Vec<OcaProtoPort>",
+            ty: TypeDesc::List(&TypeDesc::Struct(&super::desc::S_OcaProtoPort)),
             deprecated: false,
             alias_of: None,
         },
@@ -1578,6 +1771,9 @@ pub static OCA_BLOCK_FACTORY: ClassInfo = ClassInfo {
             name: "ProtoControlObjects",
             id: PropertyId { level: 3, index: 2 },
             type_name: "Vec<OcaProtoObjectIdentification>",
+            ty: TypeDesc::List(
+                &TypeDesc::Struct(&super::desc::S_OcaProtoObjectIdentification),
+            ),
             deprecated: false,
             alias_of: None,
         },
@@ -1585,6 +1781,9 @@ pub static OCA_BLOCK_FACTORY: ClassInfo = ClassInfo {
             name: "ProtoMembers",
             id: PropertyId { level: 3, index: 2 },
             type_name: "Vec<OcaProtoObjectIdentification>",
+            ty: TypeDesc::List(
+                &TypeDesc::Struct(&super::desc::S_OcaProtoObjectIdentification),
+            ),
             deprecated: true,
             alias_of: Some("ProtoControlObjects"),
         },
@@ -1592,6 +1791,10 @@ pub static OCA_BLOCK_FACTORY: ClassInfo = ClassInfo {
             name: "ProtoSignalPaths",
             id: PropertyId { level: 3, index: 3 },
             type_name: "crate::OcaMap<OcaID16, OcaProtoSignalPath>",
+            ty: TypeDesc::Map(
+                &TypeDesc::U16,
+                &TypeDesc::Struct(&super::desc::S_OcaProtoSignalPath),
+            ),
             deprecated: false,
             alias_of: None,
         },
@@ -1599,6 +1802,7 @@ pub static OCA_BLOCK_FACTORY: ClassInfo = ClassInfo {
             name: "GlobalType",
             id: PropertyId { level: 3, index: 4 },
             type_name: "OcaGlobalTypeIdentifier",
+            ty: TypeDesc::Struct(&super::desc::S_OcaGlobalTypeIdentifier),
             deprecated: false,
             alias_of: None,
         },
@@ -1606,6 +1810,9 @@ pub static OCA_BLOCK_FACTORY: ClassInfo = ClassInfo {
             name: "ProtoDatasets",
             id: PropertyId { level: 3, index: 5 },
             type_name: "Vec<OcaProtoObjectIdentification>",
+            ty: TypeDesc::List(
+                &TypeDesc::Struct(&super::desc::S_OcaProtoObjectIdentification),
+            ),
             deprecated: false,
             alias_of: None,
         },
@@ -1613,6 +1820,10 @@ pub static OCA_BLOCK_FACTORY: ClassInfo = ClassInfo {
             name: "ProtoPortClockMap",
             id: PropertyId { level: 3, index: 6 },
             type_name: "crate::OcaMap<OcaPortID, OcaProtoPortClockMapEntry>",
+            ty: TypeDesc::Map(
+                &TypeDesc::Struct(&super::desc::S_OcaPortID),
+                &TypeDesc::Struct(&super::desc::S_OcaProtoPortClockMapEntry),
+            ),
             deprecated: false,
             alias_of: None,
         },
@@ -1625,16 +1836,19 @@ pub static OCA_BLOCK_FACTORY: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "name",
                     type_name: "OcaString",
+                    ty: TypeDesc::String,
                 },
                 ParamInfo {
                     name: "portmode",
                     type_name: "OcaIODirection",
+                    ty: TypeDesc::Enum(&super::desc::E_OcaIODirection),
                 },
             ],
             outputs: &[
                 ParamInfo {
                     name: "id",
                     type_name: "OcaPortID",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaPortID),
                 },
             ],
             deprecated: false,
@@ -1647,6 +1861,7 @@ pub static OCA_BLOCK_FACTORY: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "ProtoPortID",
                     type_name: "OcaPortID",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaPortID),
                 },
             ],
             outputs: &[],
@@ -1661,6 +1876,7 @@ pub static OCA_BLOCK_FACTORY: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Ports",
                     type_name: "Vec<OcaProtoPort>",
+                    ty: TypeDesc::List(&TypeDesc::Struct(&super::desc::S_OcaProtoPort)),
                 },
             ],
             deprecated: false,
@@ -1673,16 +1889,19 @@ pub static OCA_BLOCK_FACTORY: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "ClassIdentification",
                     type_name: "crate::OcaClassID",
+                    ty: TypeDesc::ClassId,
                 },
                 ParamInfo {
                     name: "ConstructionParameters",
                     type_name: "ConstructionParameters",
+                    ty: TypeDesc::Opaque("ConstructionParameters"),
                 },
             ],
             outputs: &[
                 ParamInfo {
                     name: "ProtoObjectNumber",
                     type_name: "OcaProtoONo",
+                    ty: TypeDesc::U32,
                 },
             ],
             deprecated: false,
@@ -1695,16 +1914,19 @@ pub static OCA_BLOCK_FACTORY: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "ClassIdentification",
                     type_name: "crate::OcaClassID",
+                    ty: TypeDesc::ClassId,
                 },
                 ParamInfo {
                     name: "ConstructionParameters",
                     type_name: "ConstructionParameters",
+                    ty: TypeDesc::Opaque("ConstructionParameters"),
                 },
             ],
             outputs: &[
                 ParamInfo {
                     name: "ProtoObjectNumber",
                     type_name: "OcaProtoONo",
+                    ty: TypeDesc::U32,
                 },
             ],
             deprecated: true,
@@ -1717,12 +1939,14 @@ pub static OCA_BLOCK_FACTORY: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "FactoryONo",
                     type_name: "OcaONo",
+                    ty: TypeDesc::U32,
                 },
             ],
             outputs: &[
                 ParamInfo {
                     name: "ProtoObjectNumber",
                     type_name: "OcaProtoONo",
+                    ty: TypeDesc::U32,
                 },
             ],
             deprecated: false,
@@ -1735,12 +1959,14 @@ pub static OCA_BLOCK_FACTORY: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "FactoryONo",
                     type_name: "OcaONo",
+                    ty: TypeDesc::U32,
                 },
             ],
             outputs: &[
                 ParamInfo {
                     name: "ProtoObjectNumber",
                     type_name: "OcaProtoONo",
+                    ty: TypeDesc::U32,
                 },
             ],
             deprecated: true,
@@ -1753,6 +1979,7 @@ pub static OCA_BLOCK_FACTORY: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "ProtoObjectNumber",
                     type_name: "OcaProtoONo",
+                    ty: TypeDesc::U32,
                 },
             ],
             outputs: &[],
@@ -1766,6 +1993,7 @@ pub static OCA_BLOCK_FACTORY: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "ProtoObjectNumber",
                     type_name: "OcaProtoONo",
+                    ty: TypeDesc::U32,
                 },
             ],
             outputs: &[],
@@ -1780,6 +2008,9 @@ pub static OCA_BLOCK_FACTORY: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Members",
                     type_name: "Vec<OcaProtoObjectIdentification>",
+                    ty: TypeDesc::List(
+                        &TypeDesc::Struct(&super::desc::S_OcaProtoObjectIdentification),
+                    ),
                 },
             ],
             deprecated: false,
@@ -1793,6 +2024,9 @@ pub static OCA_BLOCK_FACTORY: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Members",
                     type_name: "Vec<OcaProtoObjectIdentification>",
+                    ty: TypeDesc::List(
+                        &TypeDesc::Struct(&super::desc::S_OcaProtoObjectIdentification),
+                    ),
                 },
             ],
             deprecated: true,
@@ -1805,12 +2039,14 @@ pub static OCA_BLOCK_FACTORY: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Path",
                     type_name: "OcaProtoSignalPath",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaProtoSignalPath),
                 },
             ],
             outputs: &[
                 ParamInfo {
                     name: "Index",
                     type_name: "OcaUint16",
+                    ty: TypeDesc::U16,
                 },
             ],
             deprecated: false,
@@ -1824,6 +2060,7 @@ pub static OCA_BLOCK_FACTORY: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Index",
                     type_name: "OcaUint16",
+                    ty: TypeDesc::U16,
                 },
             ],
             deprecated: false,
@@ -1837,6 +2074,10 @@ pub static OCA_BLOCK_FACTORY: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Members",
                     type_name: "crate::OcaMap<OcaUint16, OcaProtoSignalPath>",
+                    ty: TypeDesc::Map(
+                        &TypeDesc::U16,
+                        &TypeDesc::Struct(&super::desc::S_OcaProtoSignalPath),
+                    ),
                 },
             ],
             deprecated: false,
@@ -1850,6 +2091,7 @@ pub static OCA_BLOCK_FACTORY: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "GlobalType",
                     type_name: "OcaGlobalTypeIdentifier",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaGlobalTypeIdentifier),
                 },
             ],
             deprecated: false,
@@ -1862,6 +2104,7 @@ pub static OCA_BLOCK_FACTORY: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "GlobalType",
                     type_name: "OcaGlobalTypeIdentifier",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaGlobalTypeIdentifier),
                 },
             ],
             outputs: &[],
@@ -1875,10 +2118,12 @@ pub static OCA_BLOCK_FACTORY: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "PortID",
                     type_name: "OcaPortID",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaPortID),
                 },
                 ParamInfo {
                     name: "ClockONo",
                     type_name: "OcaONo",
+                    ty: TypeDesc::U32,
                 },
             ],
             outputs: &[],
@@ -1892,10 +2137,12 @@ pub static OCA_BLOCK_FACTORY: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "PortID",
                     type_name: "OcaPortID",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaPortID),
                 },
                 ParamInfo {
                     name: "ClockONo",
                     type_name: "OcaONo",
+                    ty: TypeDesc::U32,
                 },
             ],
             outputs: &[],
@@ -1910,6 +2157,10 @@ pub static OCA_BLOCK_FACTORY: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Map",
                     type_name: "crate::OcaMap<OcaPortID, OcaONo>",
+                    ty: TypeDesc::Map(
+                        &TypeDesc::Struct(&super::desc::S_OcaPortID),
+                        &TypeDesc::U32,
+                    ),
                 },
             ],
             deprecated: false,
@@ -1922,16 +2173,19 @@ pub static OCA_BLOCK_FACTORY: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "ClassIdentification",
                     type_name: "crate::OcaClassID",
+                    ty: TypeDesc::ClassId,
                 },
                 ParamInfo {
                     name: "ConstructionParameters",
                     type_name: "ConstructionParameters",
+                    ty: TypeDesc::Opaque("ConstructionParameters"),
                 },
             ],
             outputs: &[
                 ParamInfo {
                     name: "ProtoObjectNumber",
                     type_name: "OcaProtoONo",
+                    ty: TypeDesc::U32,
                 },
             ],
             deprecated: false,
@@ -1944,6 +2198,7 @@ pub static OCA_BLOCK_FACTORY: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "ProtoObjectNumber",
                     type_name: "OcaProtoONo",
+                    ty: TypeDesc::U32,
                 },
             ],
             outputs: &[],
@@ -1957,12 +2212,14 @@ pub static OCA_BLOCK_FACTORY: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "FactoryONo",
                     type_name: "OcaONo",
+                    ty: TypeDesc::U32,
                 },
             ],
             outputs: &[
                 ParamInfo {
                     name: "ProtoObjectNumber",
                     type_name: "OcaProtoONo",
+                    ty: TypeDesc::U32,
                 },
             ],
             deprecated: false,
@@ -2033,6 +2290,7 @@ pub static OCA_BLOCK_FACTORY_AGENT: ClassInfo = ClassInfo {
             name: "GlobalType",
             id: PropertyId { level: 3, index: 1 },
             type_name: "OcaGlobalTypeIdentifier",
+            ty: TypeDesc::Struct(&super::desc::S_OcaGlobalTypeIdentifier),
             deprecated: false,
             alias_of: None,
         },
@@ -2040,6 +2298,9 @@ pub static OCA_BLOCK_FACTORY_AGENT: ClassInfo = ClassInfo {
             name: "ProtoActionObjects",
             id: PropertyId { level: 3, index: 2 },
             type_name: "Vec<OcaProtoObjectIdentification>",
+            ty: TypeDesc::List(
+                &TypeDesc::Struct(&super::desc::S_OcaProtoObjectIdentification),
+            ),
             deprecated: false,
             alias_of: None,
         },
@@ -2047,6 +2308,9 @@ pub static OCA_BLOCK_FACTORY_AGENT: ClassInfo = ClassInfo {
             name: "ProtoDatasetObjects",
             id: PropertyId { level: 3, index: 3 },
             type_name: "Vec<OcaProtoObjectIdentification>",
+            ty: TypeDesc::List(
+                &TypeDesc::Struct(&super::desc::S_OcaProtoObjectIdentification),
+            ),
             deprecated: false,
             alias_of: None,
         },
@@ -2054,6 +2318,7 @@ pub static OCA_BLOCK_FACTORY_AGENT: ClassInfo = ClassInfo {
             name: "ProtoBlockPorts",
             id: PropertyId { level: 3, index: 4 },
             type_name: "Vec<OcaProtoPort>",
+            ty: TypeDesc::List(&TypeDesc::Struct(&super::desc::S_OcaProtoPort)),
             deprecated: false,
             alias_of: None,
         },
@@ -2061,6 +2326,10 @@ pub static OCA_BLOCK_FACTORY_AGENT: ClassInfo = ClassInfo {
             name: "ProtoBlockPortClockMap",
             id: PropertyId { level: 3, index: 5 },
             type_name: "crate::OcaMap<OcaPortID, OcaProtoPortClockMapEntry>",
+            ty: TypeDesc::Map(
+                &TypeDesc::Struct(&super::desc::S_OcaPortID),
+                &TypeDesc::Struct(&super::desc::S_OcaProtoPortClockMapEntry),
+            ),
             deprecated: false,
             alias_of: None,
         },
@@ -2068,6 +2337,10 @@ pub static OCA_BLOCK_FACTORY_AGENT: ClassInfo = ClassInfo {
             name: "ProtoSignalPaths",
             id: PropertyId { level: 3, index: 6 },
             type_name: "crate::OcaMap<OcaID16, OcaProtoSignalPath>",
+            ty: TypeDesc::Map(
+                &TypeDesc::U16,
+                &TypeDesc::Struct(&super::desc::S_OcaProtoSignalPath),
+            ),
             deprecated: false,
             alias_of: None,
         },
@@ -2081,6 +2354,7 @@ pub static OCA_BLOCK_FACTORY_AGENT: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "GlobalType",
                     type_name: "OcaGlobalTypeIdentifier",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaGlobalTypeIdentifier),
                 },
             ],
             deprecated: false,
@@ -2093,6 +2367,7 @@ pub static OCA_BLOCK_FACTORY_AGENT: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "GlobalType",
                     type_name: "OcaGlobalTypeIdentifier",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaGlobalTypeIdentifier),
                 },
             ],
             outputs: &[],
@@ -2106,16 +2381,21 @@ pub static OCA_BLOCK_FACTORY_AGENT: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "ClassIdentification",
                     type_name: "crate::OcaClassID",
+                    ty: TypeDesc::ClassId,
                 },
                 ParamInfo {
                     name: "ConstructionParameters",
                     type_name: "Vec<OcaConstructionParameter>",
+                    ty: TypeDesc::List(
+                        &TypeDesc::Struct(&super::desc::S_OcaConstructionParameter),
+                    ),
                 },
             ],
             outputs: &[
                 ParamInfo {
                     name: "ProtoObjectNumber",
                     type_name: "OcaProtoONo",
+                    ty: TypeDesc::U32,
                 },
             ],
             deprecated: false,
@@ -2128,12 +2408,14 @@ pub static OCA_BLOCK_FACTORY_AGENT: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "FactoryONo",
                     type_name: "OcaONo",
+                    ty: TypeDesc::U32,
                 },
             ],
             outputs: &[
                 ParamInfo {
                     name: "ProtoObjectNumber",
                     type_name: "OcaProtoONo",
+                    ty: TypeDesc::U32,
                 },
             ],
             deprecated: false,
@@ -2147,6 +2429,9 @@ pub static OCA_BLOCK_FACTORY_AGENT: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Objects",
                     type_name: "Vec<OcaProtoObjectIdentification>",
+                    ty: TypeDesc::List(
+                        &TypeDesc::Struct(&super::desc::S_OcaProtoObjectIdentification),
+                    ),
                 },
             ],
             deprecated: false,
@@ -2159,16 +2444,21 @@ pub static OCA_BLOCK_FACTORY_AGENT: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "ClassIdentification",
                     type_name: "crate::OcaClassID",
+                    ty: TypeDesc::ClassId,
                 },
                 ParamInfo {
                     name: "ConstructionParameters",
                     type_name: "Vec<OcaConstructionParameter>",
+                    ty: TypeDesc::List(
+                        &TypeDesc::Struct(&super::desc::S_OcaConstructionParameter),
+                    ),
                 },
             ],
             outputs: &[
                 ParamInfo {
                     name: "ProtoObjectNumber",
                     type_name: "OcaProtoONo",
+                    ty: TypeDesc::U32,
                 },
             ],
             deprecated: false,
@@ -2182,6 +2472,9 @@ pub static OCA_BLOCK_FACTORY_AGENT: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Datasets",
                     type_name: "Vec<OcaProtoObjectIdentification>",
+                    ty: TypeDesc::List(
+                        &TypeDesc::Struct(&super::desc::S_OcaProtoObjectIdentification),
+                    ),
                 },
             ],
             deprecated: false,
@@ -2194,6 +2487,7 @@ pub static OCA_BLOCK_FACTORY_AGENT: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "ProtoObjectNumber",
                     type_name: "OcaProtoONo",
+                    ty: TypeDesc::U32,
                 },
             ],
             outputs: &[],
@@ -2208,6 +2502,7 @@ pub static OCA_BLOCK_FACTORY_AGENT: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Ports",
                     type_name: "Vec<OcaProtoPort>",
+                    ty: TypeDesc::List(&TypeDesc::Struct(&super::desc::S_OcaProtoPort)),
                 },
             ],
             deprecated: false,
@@ -2220,6 +2515,7 @@ pub static OCA_BLOCK_FACTORY_AGENT: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Ports",
                     type_name: "Vec<OcaProtoPort>",
+                    ty: TypeDesc::List(&TypeDesc::Struct(&super::desc::S_OcaProtoPort)),
                 },
             ],
             outputs: &[],
@@ -2233,16 +2529,19 @@ pub static OCA_BLOCK_FACTORY_AGENT: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Name",
                     type_name: "OcaString",
+                    ty: TypeDesc::String,
                 },
                 ParamInfo {
                     name: "PortMode",
                     type_name: "OcaIODirection",
+                    ty: TypeDesc::Enum(&super::desc::E_OcaIODirection),
                 },
             ],
             outputs: &[
                 ParamInfo {
                     name: "ID",
                     type_name: "OcaPortID",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaPortID),
                 },
             ],
             deprecated: false,
@@ -2255,6 +2554,7 @@ pub static OCA_BLOCK_FACTORY_AGENT: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "ProtoPortID",
                     type_name: "OcaPortID",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaPortID),
                 },
             ],
             outputs: &[],
@@ -2269,6 +2569,10 @@ pub static OCA_BLOCK_FACTORY_AGENT: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "SignalPaths",
                     type_name: "crate::OcaMap<OcaUint16, OcaProtoSignalPath>",
+                    ty: TypeDesc::Map(
+                        &TypeDesc::U16,
+                        &TypeDesc::Struct(&super::desc::S_OcaProtoSignalPath),
+                    ),
                 },
             ],
             deprecated: false,
@@ -2281,6 +2585,10 @@ pub static OCA_BLOCK_FACTORY_AGENT: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "SignalPaths",
                     type_name: "crate::OcaMap<OcaUint16, OcaProtoSignalPath>",
+                    ty: TypeDesc::Map(
+                        &TypeDesc::U16,
+                        &TypeDesc::Struct(&super::desc::S_OcaProtoSignalPath),
+                    ),
                 },
             ],
             outputs: &[],
@@ -2294,12 +2602,14 @@ pub static OCA_BLOCK_FACTORY_AGENT: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Path",
                     type_name: "OcaProtoSignalPath",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaProtoSignalPath),
                 },
             ],
             outputs: &[
                 ParamInfo {
                     name: "Index",
                     type_name: "OcaUint16",
+                    ty: TypeDesc::U16,
                 },
             ],
             deprecated: false,
@@ -2313,6 +2623,7 @@ pub static OCA_BLOCK_FACTORY_AGENT: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Index",
                     type_name: "OcaUint16",
+                    ty: TypeDesc::U16,
                 },
             ],
             deprecated: false,
@@ -2326,6 +2637,10 @@ pub static OCA_BLOCK_FACTORY_AGENT: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Map",
                     type_name: "crate::OcaMap<OcaPortID, OcaProtoPortClockMapEntry>",
+                    ty: TypeDesc::Map(
+                        &TypeDesc::Struct(&super::desc::S_OcaPortID),
+                        &TypeDesc::Struct(&super::desc::S_OcaProtoPortClockMapEntry),
+                    ),
                 },
             ],
             deprecated: false,
@@ -2338,6 +2653,10 @@ pub static OCA_BLOCK_FACTORY_AGENT: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Map",
                     type_name: "crate::OcaMap<OcaPortID, OcaProtoPortClockMapEntry>",
+                    ty: TypeDesc::Map(
+                        &TypeDesc::Struct(&super::desc::S_OcaPortID),
+                        &TypeDesc::Struct(&super::desc::S_OcaProtoPortClockMapEntry),
+                    ),
                 },
             ],
             outputs: &[],
@@ -2351,10 +2670,12 @@ pub static OCA_BLOCK_FACTORY_AGENT: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Port",
                     type_name: "OcaPortID",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaPortID),
                 },
                 ParamInfo {
                     name: "MapEntry",
                     type_name: "OcaProtoPortClockMapEntry",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaProtoPortClockMapEntry),
                 },
             ],
             outputs: &[],
@@ -2368,6 +2689,7 @@ pub static OCA_BLOCK_FACTORY_AGENT: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "PortID",
                     type_name: "OcaPortID",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaPortID),
                 },
             ],
             outputs: &[],
@@ -2433,6 +2755,7 @@ pub static OCA_BOOLEAN_ACTUATOR: ClassInfo = ClassInfo {
             name: "Setting",
             id: PropertyId { level: 5, index: 1 },
             type_name: "OcaBoolean",
+            ty: TypeDesc::Bool,
             deprecated: false,
             alias_of: None,
         },
@@ -2446,6 +2769,7 @@ pub static OCA_BOOLEAN_ACTUATOR: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Setting",
                     type_name: "OcaBoolean",
+                    ty: TypeDesc::Bool,
                 },
             ],
             deprecated: false,
@@ -2458,6 +2782,7 @@ pub static OCA_BOOLEAN_ACTUATOR: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Setting",
                     type_name: "OcaBoolean",
+                    ty: TypeDesc::Bool,
                 },
             ],
             outputs: &[],
@@ -2485,6 +2810,7 @@ pub static OCA_BOOLEAN_SENSOR: ClassInfo = ClassInfo {
             name: "Reading",
             id: PropertyId { level: 5, index: 1 },
             type_name: "OcaBoolean",
+            ty: TypeDesc::Bool,
             deprecated: false,
             alias_of: None,
         },
@@ -2498,6 +2824,7 @@ pub static OCA_BOOLEAN_SENSOR: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Reading",
                     type_name: "OcaBoolean",
+                    ty: TypeDesc::Bool,
                 },
             ],
             deprecated: false,
@@ -2524,6 +2851,7 @@ pub static OCA_CODING_MANAGER: ClassInfo = ClassInfo {
             name: "AvailableEncodingSchemes",
             id: PropertyId { level: 3, index: 1 },
             type_name: "crate::OcaMap<OcaMediaCodingSchemeID, OcaString>",
+            ty: TypeDesc::Map(&TypeDesc::U16, &TypeDesc::String),
             deprecated: false,
             alias_of: None,
         },
@@ -2531,6 +2859,7 @@ pub static OCA_CODING_MANAGER: ClassInfo = ClassInfo {
             name: "AvailableDecodingSchemes",
             id: PropertyId { level: 3, index: 2 },
             type_name: "crate::OcaMap<OcaMediaCodingSchemeID, OcaString>",
+            ty: TypeDesc::Map(&TypeDesc::U16, &TypeDesc::String),
             deprecated: false,
             alias_of: None,
         },
@@ -2544,6 +2873,7 @@ pub static OCA_CODING_MANAGER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Schemes",
                     type_name: "crate::OcaMap<OcaMediaCodingSchemeID, OcaString>",
+                    ty: TypeDesc::Map(&TypeDesc::U16, &TypeDesc::String),
                 },
             ],
             deprecated: false,
@@ -2557,6 +2887,7 @@ pub static OCA_CODING_MANAGER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Schemes",
                     type_name: "crate::OcaMap<OcaMediaCodingSchemeID, OcaString>",
+                    ty: TypeDesc::Map(&TypeDesc::U16, &TypeDesc::String),
                 },
             ],
             deprecated: false,
@@ -2591,6 +2922,7 @@ pub static OCA_COMMAND_SET: ClassInfo = ClassInfo {
             name: "Commands",
             id: PropertyId { level: 4, index: 1 },
             type_name: "Vec<OcaCommand>",
+            ty: TypeDesc::List(&TypeDesc::Struct(&super::desc::S_OcaCommand)),
             deprecated: false,
             alias_of: None,
         },
@@ -2604,6 +2936,7 @@ pub static OCA_COMMAND_SET: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Commands",
                     type_name: "Vec<OcaCommand>",
+                    ty: TypeDesc::List(&TypeDesc::Struct(&super::desc::S_OcaCommand)),
                 },
             ],
             deprecated: false,
@@ -2616,6 +2949,7 @@ pub static OCA_COMMAND_SET: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Commands",
                     type_name: "Vec<OcaCommand>",
+                    ty: TypeDesc::List(&TypeDesc::Struct(&super::desc::S_OcaCommand)),
                 },
             ],
             outputs: &[],
@@ -2629,12 +2963,14 @@ pub static OCA_COMMAND_SET: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Index",
                     type_name: "OcaUint16",
+                    ty: TypeDesc::U16,
                 },
             ],
             outputs: &[
                 ParamInfo {
                     name: "Command",
                     type_name: "OcaCommand",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaCommand),
                 },
             ],
             deprecated: false,
@@ -2647,10 +2983,12 @@ pub static OCA_COMMAND_SET: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Index",
                     type_name: "OcaUint16",
+                    ty: TypeDesc::U16,
                 },
                 ParamInfo {
                     name: "Command",
                     type_name: "OcaCommand",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaCommand),
                 },
             ],
             outputs: &[],
@@ -2664,10 +3002,12 @@ pub static OCA_COMMAND_SET: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Index",
                     type_name: "OcaUint16",
+                    ty: TypeDesc::U16,
                 },
                 ParamInfo {
                     name: "Command",
                     type_name: "OcaCommand",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaCommand),
                 },
             ],
             outputs: &[],
@@ -2681,6 +3021,7 @@ pub static OCA_COMMAND_SET: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Index",
                     type_name: "OcaUint16",
+                    ty: TypeDesc::U16,
                 },
             ],
             outputs: &[],
@@ -2725,12 +3066,16 @@ pub static OCA_COMMAND_SET_AGENT: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Commands",
                     type_name: "crate::OcaList32<OcaCommand>",
+                    ty: TypeDesc::List32(&TypeDesc::Struct(&super::desc::S_OcaCommand)),
                 },
             ],
             outputs: &[
                 ParamInfo {
                     name: "Results",
                     type_name: "crate::OcaList32<OcaCommandResult>",
+                    ty: TypeDesc::List32(
+                        &TypeDesc::Struct(&super::desc::S_OcaCommandResult),
+                    ),
                 },
             ],
             deprecated: false,
@@ -2756,6 +3101,7 @@ pub static OCA_CONTROL_NETWORK: ClassInfo = ClassInfo {
             name: "Protocol",
             id: PropertyId { level: 3, index: 1 },
             type_name: "OcaNetworkControlProtocol",
+            ty: TypeDesc::Enum(&super::desc::E_OcaNetworkControlProtocol),
             deprecated: false,
             alias_of: None,
         },
@@ -2769,6 +3115,7 @@ pub static OCA_CONTROL_NETWORK: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Protocol",
                     type_name: "OcaNetworkControlProtocol",
+                    ty: TypeDesc::Enum(&super::desc::E_OcaNetworkControlProtocol),
                 },
             ],
             deprecated: false,
@@ -2795,6 +3142,7 @@ pub static OCA_COUNTER_NOTIFIER: ClassInfo = ClassInfo {
             name: "FilterParameters",
             id: PropertyId { level: 3, index: 1 },
             type_name: "OcaCounterNotifierFilterParameters",
+            ty: TypeDesc::Struct(&super::desc::S_OcaCounterNotifierFilterParameters),
             deprecated: false,
             alias_of: None,
         },
@@ -2808,6 +3156,9 @@ pub static OCA_COUNTER_NOTIFIER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Notifications",
                     type_name: "Vec<OcaCounterUpdate>",
+                    ty: TypeDesc::List(
+                        &TypeDesc::Struct(&super::desc::S_OcaCounterUpdate),
+                    ),
                 },
             ],
             deprecated: false,
@@ -2821,6 +3172,9 @@ pub static OCA_COUNTER_NOTIFIER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Parameters",
                     type_name: "OcaCounterNotifierFilterParameters",
+                    ty: TypeDesc::Struct(
+                        &super::desc::S_OcaCounterNotifierFilterParameters,
+                    ),
                 },
             ],
             deprecated: false,
@@ -2833,6 +3187,9 @@ pub static OCA_COUNTER_NOTIFIER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Parameters",
                     type_name: "OcaCounterNotifierFilterParameters",
+                    ty: TypeDesc::Struct(
+                        &super::desc::S_OcaCounterNotifierFilterParameters,
+                    ),
                 },
             ],
             outputs: &[],
@@ -2845,6 +3202,7 @@ pub static OCA_COUNTER_NOTIFIER: ClassInfo = ClassInfo {
             name: "CounterUpdate",
             id: EventId { level: 3, index: 1 },
             data_type_name: "OcaCounterUpdateEventData",
+            data: TypeDesc::Struct(&super::desc::S_OcaCounterUpdateEventData),
             deprecated: false,
             alias_of: None,
         },
@@ -2870,6 +3228,7 @@ pub static OCA_COUNTER_SET_AGENT: ClassInfo = ClassInfo {
             name: "CounterSet",
             id: PropertyId { level: 3, index: 1 },
             type_name: "OcaCounterSet",
+            ty: TypeDesc::Struct(&super::desc::S_OcaCounterSet),
             deprecated: false,
             alias_of: None,
         },
@@ -2883,6 +3242,7 @@ pub static OCA_COUNTER_SET_AGENT: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "CounterSet",
                     type_name: "OcaCounterSet",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaCounterSet),
                 },
             ],
             deprecated: false,
@@ -2895,6 +3255,7 @@ pub static OCA_COUNTER_SET_AGENT: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "CounterSet",
                     type_name: "OcaCounterSet",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaCounterSet),
                 },
             ],
             outputs: &[],
@@ -2908,12 +3269,14 @@ pub static OCA_COUNTER_SET_AGENT: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "ID",
                     type_name: "OcaID16",
+                    ty: TypeDesc::U16,
                 },
             ],
             outputs: &[
                 ParamInfo {
                     name: "OcaCounter",
                     type_name: "OcaCounter",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaCounter),
                 },
             ],
             deprecated: false,
@@ -2926,10 +3289,12 @@ pub static OCA_COUNTER_SET_AGENT: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "ID",
                     type_name: "OcaID16",
+                    ty: TypeDesc::U16,
                 },
                 ParamInfo {
                     name: "ONo",
                     type_name: "OcaONo",
+                    ty: TypeDesc::U32,
                 },
             ],
             outputs: &[],
@@ -2943,10 +3308,12 @@ pub static OCA_COUNTER_SET_AGENT: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "ID",
                     type_name: "OcaID16",
+                    ty: TypeDesc::U16,
                 },
                 ParamInfo {
                     name: "ONo",
                     type_name: "OcaONo",
+                    ty: TypeDesc::U32,
                 },
             ],
             outputs: &[],
@@ -2968,6 +3335,7 @@ pub static OCA_COUNTER_SET_AGENT: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "ID",
                     type_name: "OcaID16",
+                    ty: TypeDesc::U16,
                 },
             ],
             outputs: &[],
@@ -3000,6 +3368,7 @@ pub static OCA_CURRENT_SENSOR: ClassInfo = ClassInfo {
             name: "Reading",
             id: PropertyId { level: 4, index: 1 },
             type_name: "OcaCurrent",
+            ty: TypeDesc::F32,
             deprecated: false,
             alias_of: None,
         },
@@ -3013,14 +3382,17 @@ pub static OCA_CURRENT_SENSOR: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Reading",
                     type_name: "OcaCurrent",
+                    ty: TypeDesc::F32,
                 },
                 ParamInfo {
                     name: "minReading",
                     type_name: "OcaCurrent",
+                    ty: TypeDesc::F32,
                 },
                 ParamInfo {
                     name: "maxReading",
                     type_name: "OcaCurrent",
+                    ty: TypeDesc::F32,
                 },
             ],
             deprecated: false,
@@ -3046,6 +3418,7 @@ pub static OCA_DATASET: ClassInfo = ClassInfo {
             name: "Owner",
             id: PropertyId { level: 2, index: 1 },
             type_name: "OcaONo",
+            ty: TypeDesc::U32,
             deprecated: false,
             alias_of: None,
         },
@@ -3053,6 +3426,7 @@ pub static OCA_DATASET: ClassInfo = ClassInfo {
             name: "Name",
             id: PropertyId { level: 2, index: 2 },
             type_name: "OcaString",
+            ty: TypeDesc::String,
             deprecated: false,
             alias_of: None,
         },
@@ -3060,6 +3434,7 @@ pub static OCA_DATASET: ClassInfo = ClassInfo {
             name: "Type",
             id: PropertyId { level: 2, index: 3 },
             type_name: "OcaMimeType",
+            ty: TypeDesc::String,
             deprecated: false,
             alias_of: None,
         },
@@ -3067,6 +3442,7 @@ pub static OCA_DATASET: ClassInfo = ClassInfo {
             name: "ReadOnly",
             id: PropertyId { level: 2, index: 4 },
             type_name: "OcaBoolean",
+            ty: TypeDesc::Bool,
             deprecated: false,
             alias_of: None,
         },
@@ -3074,6 +3450,7 @@ pub static OCA_DATASET: ClassInfo = ClassInfo {
             name: "LastModificationTime",
             id: PropertyId { level: 2, index: 5 },
             type_name: "OcaTime",
+            ty: TypeDesc::Struct(&super::desc::S_OcaTime),
             deprecated: false,
             alias_of: None,
         },
@@ -3081,6 +3458,7 @@ pub static OCA_DATASET: ClassInfo = ClassInfo {
             name: "MaxSize",
             id: PropertyId { level: 2, index: 6 },
             type_name: "OcaUint64",
+            ty: TypeDesc::U64,
             deprecated: false,
             alias_of: None,
         },
@@ -3093,16 +3471,19 @@ pub static OCA_DATASET: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "RequestedLockState",
                     type_name: "OcaLockState",
+                    ty: TypeDesc::Enum(&super::desc::E_OcaLockState),
                 },
             ],
             outputs: &[
                 ParamInfo {
                     name: "DatasetSize",
                     type_name: "OcaUint64",
+                    ty: TypeDesc::U64,
                 },
                 ParamInfo {
                     name: "Handle",
                     type_name: "OcaIOSessionHandle",
+                    ty: TypeDesc::U32,
                 },
             ],
             deprecated: false,
@@ -3115,16 +3496,19 @@ pub static OCA_DATASET: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "RequestedLockState",
                     type_name: "OcaLockState",
+                    ty: TypeDesc::Enum(&super::desc::E_OcaLockState),
                 },
             ],
             outputs: &[
                 ParamInfo {
                     name: "MaxPartSize",
                     type_name: "OcaUint64",
+                    ty: TypeDesc::U64,
                 },
                 ParamInfo {
                     name: "Handle",
                     type_name: "OcaIOSessionHandle",
+                    ty: TypeDesc::U32,
                 },
             ],
             deprecated: false,
@@ -3137,6 +3521,7 @@ pub static OCA_DATASET: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Handle",
                     type_name: "OcaIOSessionHandle",
+                    ty: TypeDesc::U32,
                 },
             ],
             outputs: &[],
@@ -3150,24 +3535,29 @@ pub static OCA_DATASET: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Handle",
                     type_name: "OcaIOSessionHandle",
+                    ty: TypeDesc::U32,
                 },
                 ParamInfo {
                     name: "Position",
                     type_name: "OcaUint64",
+                    ty: TypeDesc::U64,
                 },
                 ParamInfo {
                     name: "PartSize",
                     type_name: "OcaUint64",
+                    ty: TypeDesc::U64,
                 },
             ],
             outputs: &[
                 ParamInfo {
                     name: "EndOfData",
                     type_name: "OcaBoolean",
+                    ty: TypeDesc::Bool,
                 },
                 ParamInfo {
                     name: "Part",
                     type_name: "crate::OcaLongBlob",
+                    ty: TypeDesc::LongBlob,
                 },
             ],
             deprecated: false,
@@ -3180,14 +3570,17 @@ pub static OCA_DATASET: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Handle",
                     type_name: "OcaIOSessionHandle",
+                    ty: TypeDesc::U32,
                 },
                 ParamInfo {
                     name: "Position",
                     type_name: "OcaUint64",
+                    ty: TypeDesc::U64,
                 },
                 ParamInfo {
                     name: "Part",
                     type_name: "crate::OcaLongBlob",
+                    ty: TypeDesc::LongBlob,
                 },
             ],
             outputs: &[],
@@ -3201,6 +3594,7 @@ pub static OCA_DATASET: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Handle",
                     type_name: "OcaIOSessionHandle",
+                    ty: TypeDesc::U32,
                 },
             ],
             outputs: &[],
@@ -3215,6 +3609,7 @@ pub static OCA_DATASET: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Owner",
                     type_name: "OcaONo",
+                    ty: TypeDesc::U32,
                 },
             ],
             deprecated: false,
@@ -3228,6 +3623,7 @@ pub static OCA_DATASET: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Name",
                     type_name: "OcaString",
+                    ty: TypeDesc::String,
                 },
             ],
             deprecated: false,
@@ -3240,6 +3636,7 @@ pub static OCA_DATASET: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Name",
                     type_name: "OcaString",
+                    ty: TypeDesc::String,
                 },
             ],
             outputs: &[],
@@ -3254,6 +3651,7 @@ pub static OCA_DATASET: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Type",
                     type_name: "OcaString",
+                    ty: TypeDesc::String,
                 },
             ],
             deprecated: false,
@@ -3266,6 +3664,7 @@ pub static OCA_DATASET: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Type",
                     type_name: "OcaString",
+                    ty: TypeDesc::String,
                 },
             ],
             outputs: &[],
@@ -3280,6 +3679,7 @@ pub static OCA_DATASET: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "ReadOnly",
                     type_name: "OcaBoolean",
+                    ty: TypeDesc::Bool,
                 },
             ],
             deprecated: false,
@@ -3292,6 +3692,7 @@ pub static OCA_DATASET: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "ReadOnly",
                     type_name: "OcaBoolean",
+                    ty: TypeDesc::Bool,
                 },
             ],
             outputs: &[],
@@ -3306,6 +3707,7 @@ pub static OCA_DATASET: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Time",
                     type_name: "OcaTime",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaTime),
                 },
             ],
             deprecated: false,
@@ -3319,10 +3721,12 @@ pub static OCA_DATASET: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "CurrentSize",
                     type_name: "OcaUint64",
+                    ty: TypeDesc::U64,
                 },
                 ParamInfo {
                     name: "MaxSize",
                     type_name: "OcaUint64",
+                    ty: TypeDesc::U64,
                 },
             ],
             deprecated: false,
@@ -3370,6 +3774,7 @@ pub static OCA_DATASET_WORKER: ClassInfo = ClassInfo {
             name: "DatasetONo",
             id: PropertyId { level: 3, index: 1 },
             type_name: "OcaONo",
+            ty: TypeDesc::U32,
             deprecated: false,
             alias_of: None,
         },
@@ -3383,6 +3788,7 @@ pub static OCA_DATASET_WORKER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "ONo",
                     type_name: "OcaONo",
+                    ty: TypeDesc::U32,
                 },
             ],
             deprecated: false,
@@ -3408,6 +3814,7 @@ pub static OCA_DELAY: ClassInfo = ClassInfo {
             name: "DelayTime",
             id: PropertyId { level: 4, index: 1 },
             type_name: "OcaTimeInterval",
+            ty: TypeDesc::F32,
             deprecated: false,
             alias_of: None,
         },
@@ -3421,14 +3828,17 @@ pub static OCA_DELAY: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Time",
                     type_name: "OcaTimeInterval",
+                    ty: TypeDesc::F32,
                 },
                 ParamInfo {
                     name: "minTime",
                     type_name: "OcaTimeInterval",
+                    ty: TypeDesc::F32,
                 },
                 ParamInfo {
                     name: "maxTime",
                     type_name: "OcaTimeInterval",
+                    ty: TypeDesc::F32,
                 },
             ],
             deprecated: false,
@@ -3441,6 +3851,7 @@ pub static OCA_DELAY: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "delayTime",
                     type_name: "OcaTimeInterval",
+                    ty: TypeDesc::F32,
                 },
             ],
             outputs: &[],
@@ -3469,6 +3880,7 @@ pub static OCA_DELAY_EXTENDED: ClassInfo = ClassInfo {
             name: "DelayValue",
             id: PropertyId { level: 5, index: 1 },
             type_name: "OcaDelayValue",
+            ty: TypeDesc::Struct(&super::desc::S_OcaDelayValue),
             deprecated: false,
             alias_of: None,
         },
@@ -3482,14 +3894,17 @@ pub static OCA_DELAY_EXTENDED: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Value",
                     type_name: "OcaDelayValue",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaDelayValue),
                 },
                 ParamInfo {
                     name: "minValue",
                     type_name: "OcaDelayValue",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaDelayValue),
                 },
                 ParamInfo {
                     name: "maxValue",
                     type_name: "OcaDelayValue",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaDelayValue),
                 },
             ],
             deprecated: false,
@@ -3502,6 +3917,7 @@ pub static OCA_DELAY_EXTENDED: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Value",
                     type_name: "OcaDelayValue",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaDelayValue),
                 },
             ],
             outputs: &[],
@@ -3515,12 +3931,14 @@ pub static OCA_DELAY_EXTENDED: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "UoM",
                     type_name: "OcaDelayUnit",
+                    ty: TypeDesc::Enum(&super::desc::E_OcaDelayUnit),
                 },
             ],
             outputs: &[
                 ParamInfo {
                     name: "Value",
                     type_name: "OcaDelayValue",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaDelayValue),
                 },
             ],
             deprecated: false,
@@ -3549,6 +3967,7 @@ pub static OCA_DEVICE_MANAGER: ClassInfo = ClassInfo {
             name: "ModelGUID",
             id: PropertyId { level: 3, index: 1 },
             type_name: "OcaModelGUID",
+            ty: TypeDesc::Struct(&super::desc::S_OcaModelGUID),
             deprecated: true,
             alias_of: None,
         },
@@ -3556,6 +3975,7 @@ pub static OCA_DEVICE_MANAGER: ClassInfo = ClassInfo {
             name: "SerialNumber",
             id: PropertyId { level: 3, index: 2 },
             type_name: "OcaString",
+            ty: TypeDesc::String,
             deprecated: false,
             alias_of: None,
         },
@@ -3563,6 +3983,7 @@ pub static OCA_DEVICE_MANAGER: ClassInfo = ClassInfo {
             name: "ModelDescription",
             id: PropertyId { level: 3, index: 3 },
             type_name: "OcaModelDescription",
+            ty: TypeDesc::Struct(&super::desc::S_OcaModelDescription),
             deprecated: true,
             alias_of: None,
         },
@@ -3570,6 +3991,7 @@ pub static OCA_DEVICE_MANAGER: ClassInfo = ClassInfo {
             name: "DeviceName",
             id: PropertyId { level: 3, index: 4 },
             type_name: "OcaString",
+            ty: TypeDesc::String,
             deprecated: false,
             alias_of: None,
         },
@@ -3577,6 +3999,7 @@ pub static OCA_DEVICE_MANAGER: ClassInfo = ClassInfo {
             name: "OcaVersion",
             id: PropertyId { level: 3, index: 5 },
             type_name: "OcaUint16",
+            ty: TypeDesc::U16,
             deprecated: false,
             alias_of: None,
         },
@@ -3584,6 +4007,7 @@ pub static OCA_DEVICE_MANAGER: ClassInfo = ClassInfo {
             name: "DeviceRole",
             id: PropertyId { level: 3, index: 6 },
             type_name: "OcaString",
+            ty: TypeDesc::String,
             deprecated: false,
             alias_of: None,
         },
@@ -3591,6 +4015,7 @@ pub static OCA_DEVICE_MANAGER: ClassInfo = ClassInfo {
             name: "Role",
             id: PropertyId { level: 3, index: 6 },
             type_name: "OcaString",
+            ty: TypeDesc::String,
             deprecated: true,
             alias_of: Some("DeviceRole"),
         },
@@ -3598,6 +4023,7 @@ pub static OCA_DEVICE_MANAGER: ClassInfo = ClassInfo {
             name: "UserInventoryCode",
             id: PropertyId { level: 3, index: 7 },
             type_name: "OcaString",
+            ty: TypeDesc::String,
             deprecated: false,
             alias_of: None,
         },
@@ -3605,6 +4031,7 @@ pub static OCA_DEVICE_MANAGER: ClassInfo = ClassInfo {
             name: "ControlEnabled",
             id: PropertyId { level: 3, index: 8 },
             type_name: "OcaBoolean",
+            ty: TypeDesc::Bool,
             deprecated: false,
             alias_of: None,
         },
@@ -3612,6 +4039,7 @@ pub static OCA_DEVICE_MANAGER: ClassInfo = ClassInfo {
             name: "Enabled",
             id: PropertyId { level: 3, index: 8 },
             type_name: "OcaBoolean",
+            ty: TypeDesc::Bool,
             deprecated: true,
             alias_of: Some("ControlEnabled"),
         },
@@ -3619,6 +4047,7 @@ pub static OCA_DEVICE_MANAGER: ClassInfo = ClassInfo {
             name: "State",
             id: PropertyId { level: 3, index: 9 },
             type_name: "OcaDeviceState",
+            ty: TypeDesc::BitSet,
             deprecated: true,
             alias_of: None,
         },
@@ -3626,6 +4055,7 @@ pub static OCA_DEVICE_MANAGER: ClassInfo = ClassInfo {
             name: "Busy",
             id: PropertyId { level: 3, index: 10 },
             type_name: "OcaBoolean",
+            ty: TypeDesc::Bool,
             deprecated: true,
             alias_of: None,
         },
@@ -3633,6 +4063,7 @@ pub static OCA_DEVICE_MANAGER: ClassInfo = ClassInfo {
             name: "ResetCause",
             id: PropertyId { level: 3, index: 11 },
             type_name: "OcaResetCause",
+            ty: TypeDesc::Enum(&super::desc::E_OcaResetCause),
             deprecated: false,
             alias_of: None,
         },
@@ -3640,6 +4071,7 @@ pub static OCA_DEVICE_MANAGER: ClassInfo = ClassInfo {
             name: "Message",
             id: PropertyId { level: 3, index: 12 },
             type_name: "OcaString",
+            ty: TypeDesc::String,
             deprecated: false,
             alias_of: None,
         },
@@ -3647,6 +4079,7 @@ pub static OCA_DEVICE_MANAGER: ClassInfo = ClassInfo {
             name: "Managers",
             id: PropertyId { level: 3, index: 13 },
             type_name: "Vec<OcaManagerDescriptor>",
+            ty: TypeDesc::List(&TypeDesc::Struct(&super::desc::S_OcaManagerDescriptor)),
             deprecated: false,
             alias_of: None,
         },
@@ -3654,6 +4087,7 @@ pub static OCA_DEVICE_MANAGER: ClassInfo = ClassInfo {
             name: "DeviceRevisionID",
             id: PropertyId { level: 3, index: 14 },
             type_name: "OcaString",
+            ty: TypeDesc::String,
             deprecated: true,
             alias_of: None,
         },
@@ -3661,6 +4095,7 @@ pub static OCA_DEVICE_MANAGER: ClassInfo = ClassInfo {
             name: "Manufacturer",
             id: PropertyId { level: 3, index: 15 },
             type_name: "OcaManufacturer",
+            ty: TypeDesc::Struct(&super::desc::S_OcaManufacturer),
             deprecated: false,
             alias_of: None,
         },
@@ -3668,6 +4103,7 @@ pub static OCA_DEVICE_MANAGER: ClassInfo = ClassInfo {
             name: "Product",
             id: PropertyId { level: 3, index: 16 },
             type_name: "OcaProduct",
+            ty: TypeDesc::Struct(&super::desc::S_OcaProduct),
             deprecated: false,
             alias_of: None,
         },
@@ -3675,6 +4111,7 @@ pub static OCA_DEVICE_MANAGER: ClassInfo = ClassInfo {
             name: "OperationalState",
             id: PropertyId { level: 3, index: 17 },
             type_name: "OcaDeviceOperationalState",
+            ty: TypeDesc::Struct(&super::desc::S_OcaDeviceOperationalState),
             deprecated: false,
             alias_of: None,
         },
@@ -3682,6 +4119,7 @@ pub static OCA_DEVICE_MANAGER: ClassInfo = ClassInfo {
             name: "LoggingEnabled",
             id: PropertyId { level: 3, index: 18 },
             type_name: "OcaBoolean",
+            ty: TypeDesc::Bool,
             deprecated: false,
             alias_of: None,
         },
@@ -3689,6 +4127,7 @@ pub static OCA_DEVICE_MANAGER: ClassInfo = ClassInfo {
             name: "MostRecentPatchDatasetONo",
             id: PropertyId { level: 3, index: 19 },
             type_name: "OcaONo",
+            ty: TypeDesc::U32,
             deprecated: false,
             alias_of: None,
         },
@@ -3702,6 +4141,7 @@ pub static OCA_DEVICE_MANAGER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "OcaVersion",
                     type_name: "OcaUint16",
+                    ty: TypeDesc::U16,
                 },
             ],
             deprecated: false,
@@ -3715,6 +4155,7 @@ pub static OCA_DEVICE_MANAGER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "GUID",
                     type_name: "OcaModelGUID",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaModelGUID),
                 },
             ],
             deprecated: true,
@@ -3728,6 +4169,7 @@ pub static OCA_DEVICE_MANAGER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "serialNumber",
                     type_name: "OcaString",
+                    ty: TypeDesc::String,
                 },
             ],
             deprecated: false,
@@ -3741,6 +4183,7 @@ pub static OCA_DEVICE_MANAGER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Name",
                     type_name: "OcaString",
+                    ty: TypeDesc::String,
                 },
             ],
             deprecated: false,
@@ -3753,6 +4196,7 @@ pub static OCA_DEVICE_MANAGER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Name",
                     type_name: "OcaString",
+                    ty: TypeDesc::String,
                 },
             ],
             outputs: &[],
@@ -3767,6 +4211,7 @@ pub static OCA_DEVICE_MANAGER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Description",
                     type_name: "OcaModelDescription",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaModelDescription),
                 },
             ],
             deprecated: true,
@@ -3780,6 +4225,7 @@ pub static OCA_DEVICE_MANAGER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "role",
                     type_name: "OcaString",
+                    ty: TypeDesc::String,
                 },
             ],
             deprecated: false,
@@ -3792,6 +4238,7 @@ pub static OCA_DEVICE_MANAGER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "role",
                     type_name: "OcaString",
+                    ty: TypeDesc::String,
                 },
             ],
             outputs: &[],
@@ -3806,6 +4253,7 @@ pub static OCA_DEVICE_MANAGER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Code",
                     type_name: "OcaString",
+                    ty: TypeDesc::String,
                 },
             ],
             deprecated: false,
@@ -3818,6 +4266,7 @@ pub static OCA_DEVICE_MANAGER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Code",
                     type_name: "OcaString",
+                    ty: TypeDesc::String,
                 },
             ],
             outputs: &[],
@@ -3832,6 +4281,7 @@ pub static OCA_DEVICE_MANAGER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "enabled",
                     type_name: "OcaBoolean",
+                    ty: TypeDesc::Bool,
                 },
             ],
             deprecated: true,
@@ -3844,6 +4294,7 @@ pub static OCA_DEVICE_MANAGER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "enabled",
                     type_name: "OcaBoolean",
+                    ty: TypeDesc::Bool,
                 },
             ],
             outputs: &[],
@@ -3858,6 +4309,7 @@ pub static OCA_DEVICE_MANAGER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "state",
                     type_name: "OcaDeviceState",
+                    ty: TypeDesc::BitSet,
                 },
             ],
             deprecated: true,
@@ -3870,10 +4322,12 @@ pub static OCA_DEVICE_MANAGER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Key",
                     type_name: "[u8; 16]",
+                    ty: TypeDesc::Array(&TypeDesc::U8, 16),
                 },
                 ParamInfo {
                     name: "Address",
                     type_name: "OcaNetworkAddress",
+                    ty: TypeDesc::Blob,
                 },
             ],
             outputs: &[],
@@ -3888,6 +4342,7 @@ pub static OCA_DEVICE_MANAGER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "resetCause",
                     type_name: "OcaResetCause",
+                    ty: TypeDesc::Enum(&super::desc::E_OcaResetCause),
                 },
             ],
             deprecated: false,
@@ -3909,6 +4364,7 @@ pub static OCA_DEVICE_MANAGER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Message",
                     type_name: "OcaString",
+                    ty: TypeDesc::String,
                 },
             ],
             deprecated: false,
@@ -3921,6 +4377,7 @@ pub static OCA_DEVICE_MANAGER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Text",
                     type_name: "OcaString",
+                    ty: TypeDesc::String,
                 },
             ],
             outputs: &[],
@@ -3935,6 +4392,9 @@ pub static OCA_DEVICE_MANAGER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Managers",
                     type_name: "Vec<OcaManagerDescriptor>",
+                    ty: TypeDesc::List(
+                        &TypeDesc::Struct(&super::desc::S_OcaManagerDescriptor),
+                    ),
                 },
             ],
             deprecated: false,
@@ -3948,6 +4408,7 @@ pub static OCA_DEVICE_MANAGER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "ID",
                     type_name: "OcaString",
+                    ty: TypeDesc::String,
                 },
             ],
             deprecated: true,
@@ -3961,6 +4422,7 @@ pub static OCA_DEVICE_MANAGER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Manufacturer",
                     type_name: "OcaManufacturer",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaManufacturer),
                 },
             ],
             deprecated: false,
@@ -3974,6 +4436,7 @@ pub static OCA_DEVICE_MANAGER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Product",
                     type_name: "OcaProduct",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaProduct),
                 },
             ],
             deprecated: false,
@@ -3987,6 +4450,7 @@ pub static OCA_DEVICE_MANAGER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "State",
                     type_name: "OcaDeviceOperationalState",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaDeviceOperationalState),
                 },
             ],
             deprecated: false,
@@ -4000,6 +4464,7 @@ pub static OCA_DEVICE_MANAGER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Enabled",
                     type_name: "OcaBoolean",
+                    ty: TypeDesc::Bool,
                 },
             ],
             deprecated: false,
@@ -4012,6 +4477,7 @@ pub static OCA_DEVICE_MANAGER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Enabled",
                     type_name: "OcaBoolean",
+                    ty: TypeDesc::Bool,
                 },
             ],
             outputs: &[],
@@ -4026,6 +4492,7 @@ pub static OCA_DEVICE_MANAGER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "ONo",
                     type_name: "OcaONo",
+                    ty: TypeDesc::U32,
                 },
             ],
             deprecated: false,
@@ -4038,6 +4505,7 @@ pub static OCA_DEVICE_MANAGER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "ONo",
                     type_name: "OcaONo",
+                    ty: TypeDesc::U32,
                 },
             ],
             outputs: &[],
@@ -4129,6 +4597,7 @@ pub static OCA_DEVICE_TIME_MANAGER: ClassInfo = ClassInfo {
             name: "TimeSources",
             id: PropertyId { level: 3, index: 1 },
             type_name: "Vec<OcaONo>",
+            ty: TypeDesc::List(&TypeDesc::U32),
             deprecated: false,
             alias_of: None,
         },
@@ -4136,6 +4605,7 @@ pub static OCA_DEVICE_TIME_MANAGER: ClassInfo = ClassInfo {
             name: "CurrentDeviceTimeSource",
             id: PropertyId { level: 3, index: 2 },
             type_name: "OcaONo",
+            ty: TypeDesc::U32,
             deprecated: false,
             alias_of: None,
         },
@@ -4143,6 +4613,7 @@ pub static OCA_DEVICE_TIME_MANAGER: ClassInfo = ClassInfo {
             name: "DeviceTime",
             id: PropertyId { level: 3, index: 3 },
             type_name: "OcaTime",
+            ty: TypeDesc::Struct(&super::desc::S_OcaTime),
             deprecated: false,
             alias_of: None,
         },
@@ -4150,6 +4621,7 @@ pub static OCA_DEVICE_TIME_MANAGER: ClassInfo = ClassInfo {
             name: "TimeOfDay",
             id: PropertyId { level: 3, index: 3 },
             type_name: "OcaTime",
+            ty: TypeDesc::Struct(&super::desc::S_OcaTime),
             deprecated: true,
             alias_of: Some("DeviceTime"),
         },
@@ -4163,6 +4635,7 @@ pub static OCA_DEVICE_TIME_MANAGER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "DeviceTime",
                     type_name: "OcaTimeNTP",
+                    ty: TypeDesc::U64,
                 },
             ],
             deprecated: true,
@@ -4175,6 +4648,7 @@ pub static OCA_DEVICE_TIME_MANAGER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "DeviceTime",
                     type_name: "OcaTimeNTP",
+                    ty: TypeDesc::U64,
                 },
             ],
             outputs: &[],
@@ -4189,6 +4663,7 @@ pub static OCA_DEVICE_TIME_MANAGER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "TimeSourceONos",
                     type_name: "Vec<OcaONo>",
+                    ty: TypeDesc::List(&TypeDesc::U32),
                 },
             ],
             deprecated: false,
@@ -4202,6 +4677,7 @@ pub static OCA_DEVICE_TIME_MANAGER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "TimeSourceONo",
                     type_name: "OcaONo",
+                    ty: TypeDesc::U32,
                 },
             ],
             deprecated: false,
@@ -4214,6 +4690,7 @@ pub static OCA_DEVICE_TIME_MANAGER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "TimeSourceONo",
                     type_name: "OcaONo",
+                    ty: TypeDesc::U32,
                 },
             ],
             outputs: &[],
@@ -4228,6 +4705,7 @@ pub static OCA_DEVICE_TIME_MANAGER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "DeviceTime",
                     type_name: "OcaTime",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaTime),
                 },
             ],
             deprecated: false,
@@ -4241,6 +4719,7 @@ pub static OCA_DEVICE_TIME_MANAGER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "DeviceTime",
                     type_name: "OcaTime",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaTime),
                 },
             ],
             deprecated: true,
@@ -4253,6 +4732,7 @@ pub static OCA_DEVICE_TIME_MANAGER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "DeviceTime",
                     type_name: "OcaTime",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaTime),
                 },
             ],
             outputs: &[],
@@ -4266,6 +4746,7 @@ pub static OCA_DEVICE_TIME_MANAGER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "DeviceTime",
                     type_name: "OcaTime",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaTime),
                 },
             ],
             outputs: &[],
@@ -4323,6 +4804,7 @@ pub static OCA_DYNAMICS: ClassInfo = ClassInfo {
             name: "Triggered",
             id: PropertyId { level: 4, index: 1 },
             type_name: "OcaBoolean",
+            ty: TypeDesc::Bool,
             deprecated: false,
             alias_of: None,
         },
@@ -4330,6 +4812,7 @@ pub static OCA_DYNAMICS: ClassInfo = ClassInfo {
             name: "DynamicGain",
             id: PropertyId { level: 4, index: 2 },
             type_name: "OcaDB",
+            ty: TypeDesc::F32,
             deprecated: false,
             alias_of: None,
         },
@@ -4337,6 +4820,7 @@ pub static OCA_DYNAMICS: ClassInfo = ClassInfo {
             name: "Function",
             id: PropertyId { level: 4, index: 3 },
             type_name: "OcaDynamicsFunction",
+            ty: TypeDesc::Enum(&super::desc::E_OcaDynamicsFunction),
             deprecated: false,
             alias_of: None,
         },
@@ -4344,6 +4828,7 @@ pub static OCA_DYNAMICS: ClassInfo = ClassInfo {
             name: "Ratio",
             id: PropertyId { level: 4, index: 4 },
             type_name: "OcaFloat32",
+            ty: TypeDesc::F32,
             deprecated: true,
             alias_of: None,
         },
@@ -4351,6 +4836,7 @@ pub static OCA_DYNAMICS: ClassInfo = ClassInfo {
             name: "Threshold",
             id: PropertyId { level: 4, index: 5 },
             type_name: "OcaDBr",
+            ty: TypeDesc::Struct(&super::desc::S_OcaDBr),
             deprecated: false,
             alias_of: None,
         },
@@ -4358,6 +4844,7 @@ pub static OCA_DYNAMICS: ClassInfo = ClassInfo {
             name: "ThresholdPresentationUnits",
             id: PropertyId { level: 4, index: 6 },
             type_name: "OcaPresentationUnit",
+            ty: TypeDesc::Enum(&super::desc::E_OcaPresentationUnit),
             deprecated: false,
             alias_of: None,
         },
@@ -4365,6 +4852,7 @@ pub static OCA_DYNAMICS: ClassInfo = ClassInfo {
             name: "DetectorLaw",
             id: PropertyId { level: 4, index: 7 },
             type_name: "OcaLevelDetectionLaw",
+            ty: TypeDesc::Enum(&super::desc::E_OcaLevelDetectionLaw),
             deprecated: false,
             alias_of: None,
         },
@@ -4372,6 +4860,7 @@ pub static OCA_DYNAMICS: ClassInfo = ClassInfo {
             name: "AttackTime",
             id: PropertyId { level: 4, index: 8 },
             type_name: "OcaTimeInterval",
+            ty: TypeDesc::F32,
             deprecated: false,
             alias_of: None,
         },
@@ -4379,6 +4868,7 @@ pub static OCA_DYNAMICS: ClassInfo = ClassInfo {
             name: "ReleaseTime",
             id: PropertyId { level: 4, index: 9 },
             type_name: "OcaTimeInterval",
+            ty: TypeDesc::F32,
             deprecated: false,
             alias_of: None,
         },
@@ -4386,6 +4876,7 @@ pub static OCA_DYNAMICS: ClassInfo = ClassInfo {
             name: "HoldTime",
             id: PropertyId { level: 4, index: 10 },
             type_name: "OcaTimeInterval",
+            ty: TypeDesc::F32,
             deprecated: false,
             alias_of: None,
         },
@@ -4393,6 +4884,7 @@ pub static OCA_DYNAMICS: ClassInfo = ClassInfo {
             name: "DynamicGainCeiling",
             id: PropertyId { level: 4, index: 11 },
             type_name: "OcaDB",
+            ty: TypeDesc::F32,
             deprecated: false,
             alias_of: None,
         },
@@ -4400,6 +4892,7 @@ pub static OCA_DYNAMICS: ClassInfo = ClassInfo {
             name: "DynamicGainFloor",
             id: PropertyId { level: 4, index: 12 },
             type_name: "OcaDB",
+            ty: TypeDesc::F32,
             deprecated: false,
             alias_of: None,
         },
@@ -4407,6 +4900,7 @@ pub static OCA_DYNAMICS: ClassInfo = ClassInfo {
             name: "KneeParameter",
             id: PropertyId { level: 4, index: 13 },
             type_name: "OcaFloat32",
+            ty: TypeDesc::F32,
             deprecated: false,
             alias_of: None,
         },
@@ -4414,6 +4908,7 @@ pub static OCA_DYNAMICS: ClassInfo = ClassInfo {
             name: "Slope",
             id: PropertyId { level: 4, index: 14 },
             type_name: "OcaFloat32",
+            ty: TypeDesc::F32,
             deprecated: false,
             alias_of: None,
         },
@@ -4427,6 +4922,7 @@ pub static OCA_DYNAMICS: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "triggered",
                     type_name: "OcaBoolean",
+                    ty: TypeDesc::Bool,
                 },
             ],
             deprecated: false,
@@ -4440,6 +4936,7 @@ pub static OCA_DYNAMICS: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Gain",
                     type_name: "OcaDB",
+                    ty: TypeDesc::F32,
                 },
             ],
             deprecated: false,
@@ -4453,6 +4950,7 @@ pub static OCA_DYNAMICS: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Func",
                     type_name: "OcaDynamicsFunction",
+                    ty: TypeDesc::Enum(&super::desc::E_OcaDynamicsFunction),
                 },
             ],
             deprecated: false,
@@ -4465,6 +4963,7 @@ pub static OCA_DYNAMICS: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Func",
                     type_name: "OcaDynamicsFunction",
+                    ty: TypeDesc::Enum(&super::desc::E_OcaDynamicsFunction),
                 },
             ],
             outputs: &[],
@@ -4479,14 +4978,17 @@ pub static OCA_DYNAMICS: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Ratio",
                     type_name: "OcaFloat32",
+                    ty: TypeDesc::F32,
                 },
                 ParamInfo {
                     name: "minRatio",
                     type_name: "OcaFloat32",
+                    ty: TypeDesc::F32,
                 },
                 ParamInfo {
                     name: "maxRatio",
                     type_name: "OcaFloat32",
+                    ty: TypeDesc::F32,
                 },
             ],
             deprecated: false,
@@ -4499,6 +5001,7 @@ pub static OCA_DYNAMICS: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Ratio",
                     type_name: "OcaFloat32",
+                    ty: TypeDesc::F32,
                 },
             ],
             outputs: &[],
@@ -4513,14 +5016,17 @@ pub static OCA_DYNAMICS: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Threshold",
                     type_name: "OcaDBr",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaDBr),
                 },
                 ParamInfo {
                     name: "minThreshold",
                     type_name: "OcaDBz",
+                    ty: TypeDesc::F32,
                 },
                 ParamInfo {
                     name: "maxThreshold",
                     type_name: "OcaDBz",
+                    ty: TypeDesc::F32,
                 },
             ],
             deprecated: false,
@@ -4533,6 +5039,7 @@ pub static OCA_DYNAMICS: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "threshold",
                     type_name: "OcaDBr",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaDBr),
                 },
             ],
             outputs: &[],
@@ -4547,6 +5054,7 @@ pub static OCA_DYNAMICS: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Units",
                     type_name: "OcaPresentationUnit",
+                    ty: TypeDesc::Enum(&super::desc::E_OcaPresentationUnit),
                 },
             ],
             deprecated: false,
@@ -4559,6 +5067,7 @@ pub static OCA_DYNAMICS: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Units",
                     type_name: "OcaPresentationUnit",
+                    ty: TypeDesc::Enum(&super::desc::E_OcaPresentationUnit),
                 },
             ],
             outputs: &[],
@@ -4573,6 +5082,7 @@ pub static OCA_DYNAMICS: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Law",
                     type_name: "OcaLevelDetectionLaw",
+                    ty: TypeDesc::Enum(&super::desc::E_OcaLevelDetectionLaw),
                 },
             ],
             deprecated: false,
@@ -4585,6 +5095,7 @@ pub static OCA_DYNAMICS: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Law",
                     type_name: "OcaLevelDetectionLaw",
+                    ty: TypeDesc::Enum(&super::desc::E_OcaLevelDetectionLaw),
                 },
             ],
             outputs: &[],
@@ -4599,14 +5110,17 @@ pub static OCA_DYNAMICS: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Time",
                     type_name: "OcaTimeInterval",
+                    ty: TypeDesc::F32,
                 },
                 ParamInfo {
                     name: "minTime",
                     type_name: "OcaTimeInterval",
+                    ty: TypeDesc::F32,
                 },
                 ParamInfo {
                     name: "maxTime",
                     type_name: "OcaTimeInterval",
+                    ty: TypeDesc::F32,
                 },
             ],
             deprecated: false,
@@ -4619,6 +5133,7 @@ pub static OCA_DYNAMICS: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Time",
                     type_name: "OcaTimeInterval",
+                    ty: TypeDesc::F32,
                 },
             ],
             outputs: &[],
@@ -4633,14 +5148,17 @@ pub static OCA_DYNAMICS: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Time",
                     type_name: "OcaTimeInterval",
+                    ty: TypeDesc::F32,
                 },
                 ParamInfo {
                     name: "minTime",
                     type_name: "OcaTimeInterval",
+                    ty: TypeDesc::F32,
                 },
                 ParamInfo {
                     name: "maxTime",
                     type_name: "OcaTimeInterval",
+                    ty: TypeDesc::F32,
                 },
             ],
             deprecated: false,
@@ -4653,6 +5171,7 @@ pub static OCA_DYNAMICS: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Time",
                     type_name: "OcaTimeInterval",
+                    ty: TypeDesc::F32,
                 },
             ],
             outputs: &[],
@@ -4667,14 +5186,17 @@ pub static OCA_DYNAMICS: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Time",
                     type_name: "OcaTimeInterval",
+                    ty: TypeDesc::F32,
                 },
                 ParamInfo {
                     name: "minTime",
                     type_name: "OcaTimeInterval",
+                    ty: TypeDesc::F32,
                 },
                 ParamInfo {
                     name: "maxTime",
                     type_name: "OcaTimeInterval",
+                    ty: TypeDesc::F32,
                 },
             ],
             deprecated: false,
@@ -4687,6 +5209,7 @@ pub static OCA_DYNAMICS: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Time",
                     type_name: "OcaTimeInterval",
+                    ty: TypeDesc::F32,
                 },
             ],
             outputs: &[],
@@ -4701,14 +5224,17 @@ pub static OCA_DYNAMICS: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Limit",
                     type_name: "OcaDB",
+                    ty: TypeDesc::F32,
                 },
                 ParamInfo {
                     name: "minLimit",
                     type_name: "OcaDB",
+                    ty: TypeDesc::F32,
                 },
                 ParamInfo {
                     name: "maxLimit",
                     type_name: "OcaDB",
+                    ty: TypeDesc::F32,
                 },
             ],
             deprecated: false,
@@ -4721,6 +5247,7 @@ pub static OCA_DYNAMICS: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Limit",
                     type_name: "OcaDB",
+                    ty: TypeDesc::F32,
                 },
             ],
             outputs: &[],
@@ -4735,14 +5262,17 @@ pub static OCA_DYNAMICS: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Limit",
                     type_name: "OcaDB",
+                    ty: TypeDesc::F32,
                 },
                 ParamInfo {
                     name: "minLimit",
                     type_name: "OcaDB",
+                    ty: TypeDesc::F32,
                 },
                 ParamInfo {
                     name: "maxLimit",
                     type_name: "OcaDB",
+                    ty: TypeDesc::F32,
                 },
             ],
             deprecated: false,
@@ -4755,6 +5285,7 @@ pub static OCA_DYNAMICS: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Limit",
                     type_name: "OcaDB",
+                    ty: TypeDesc::F32,
                 },
             ],
             outputs: &[],
@@ -4769,14 +5300,17 @@ pub static OCA_DYNAMICS: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Parameter",
                     type_name: "OcaFloat32",
+                    ty: TypeDesc::F32,
                 },
                 ParamInfo {
                     name: "minParameter",
                     type_name: "OcaFloat32",
+                    ty: TypeDesc::F32,
                 },
                 ParamInfo {
                     name: "maxParameter",
                     type_name: "OcaFloat32",
+                    ty: TypeDesc::F32,
                 },
             ],
             deprecated: false,
@@ -4789,6 +5323,7 @@ pub static OCA_DYNAMICS: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Parameter",
                     type_name: "OcaFloat32",
+                    ty: TypeDesc::F32,
                 },
             ],
             outputs: &[],
@@ -4803,14 +5338,17 @@ pub static OCA_DYNAMICS: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Slope",
                     type_name: "OcaFloat32",
+                    ty: TypeDesc::F32,
                 },
                 ParamInfo {
                     name: "minSlope",
                     type_name: "OcaFloat32",
+                    ty: TypeDesc::F32,
                 },
                 ParamInfo {
                     name: "maxSlope",
                     type_name: "OcaFloat32",
+                    ty: TypeDesc::F32,
                 },
             ],
             deprecated: false,
@@ -4823,6 +5361,7 @@ pub static OCA_DYNAMICS: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Slope",
                     type_name: "OcaFloat32",
+                    ty: TypeDesc::F32,
                 },
             ],
             outputs: &[],
@@ -4836,50 +5375,62 @@ pub static OCA_DYNAMICS: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Mask",
                     type_name: "OcaParameterMask",
+                    ty: TypeDesc::BitSet,
                 },
                 ParamInfo {
                     name: "Function",
                     type_name: "OcaDynamicsFunction",
+                    ty: TypeDesc::Enum(&super::desc::E_OcaDynamicsFunction),
                 },
                 ParamInfo {
                     name: "Threshold",
                     type_name: "OcaDBr",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaDBr),
                 },
                 ParamInfo {
                     name: "ThresholdPresentationUnits",
                     type_name: "OcaPresentationUnit",
+                    ty: TypeDesc::Enum(&super::desc::E_OcaPresentationUnit),
                 },
                 ParamInfo {
                     name: "DetectorLaw",
                     type_name: "OcaLevelDetectionLaw",
+                    ty: TypeDesc::Enum(&super::desc::E_OcaLevelDetectionLaw),
                 },
                 ParamInfo {
                     name: "AttackTime",
                     type_name: "OcaTimeInterval",
+                    ty: TypeDesc::F32,
                 },
                 ParamInfo {
                     name: "ReleaseTime",
                     type_name: "OcaTimeInterval",
+                    ty: TypeDesc::F32,
                 },
                 ParamInfo {
                     name: "HoldTime",
                     type_name: "OcaTimeInterval",
+                    ty: TypeDesc::F32,
                 },
                 ParamInfo {
                     name: "DynamicGainCeiling",
                     type_name: "OcaDB",
+                    ty: TypeDesc::F32,
                 },
                 ParamInfo {
                     name: "DynamicGainFloor",
                     type_name: "OcaDB",
+                    ty: TypeDesc::F32,
                 },
                 ParamInfo {
                     name: "KneeParameter",
                     type_name: "OcaFloat32",
+                    ty: TypeDesc::F32,
                 },
                 ParamInfo {
                     name: "Slope",
                     type_name: "OcaFloat32",
+                    ty: TypeDesc::F32,
                 },
             ],
             outputs: &[],
@@ -4955,6 +5506,7 @@ pub static OCA_DYNAMICS_CURVE: ClassInfo = ClassInfo {
             name: "nSegments",
             id: PropertyId { level: 4, index: 1 },
             type_name: "OcaUint8",
+            ty: TypeDesc::U8,
             deprecated: false,
             alias_of: None,
         },
@@ -4962,6 +5514,7 @@ pub static OCA_DYNAMICS_CURVE: ClassInfo = ClassInfo {
             name: "Thresholds",
             id: PropertyId { level: 4, index: 2 },
             type_name: "Vec<OcaDBr>",
+            ty: TypeDesc::List(&TypeDesc::Struct(&super::desc::S_OcaDBr)),
             deprecated: false,
             alias_of: None,
         },
@@ -4969,6 +5522,7 @@ pub static OCA_DYNAMICS_CURVE: ClassInfo = ClassInfo {
             name: "Threshold",
             id: PropertyId { level: 4, index: 2 },
             type_name: "Vec<OcaDBr>",
+            ty: TypeDesc::List(&TypeDesc::Struct(&super::desc::S_OcaDBr)),
             deprecated: true,
             alias_of: Some("Thresholds"),
         },
@@ -4976,6 +5530,7 @@ pub static OCA_DYNAMICS_CURVE: ClassInfo = ClassInfo {
             name: "Slopes",
             id: PropertyId { level: 4, index: 3 },
             type_name: "Vec<OcaFloat32>",
+            ty: TypeDesc::List(&TypeDesc::F32),
             deprecated: false,
             alias_of: None,
         },
@@ -4983,6 +5538,7 @@ pub static OCA_DYNAMICS_CURVE: ClassInfo = ClassInfo {
             name: "Slope",
             id: PropertyId { level: 4, index: 3 },
             type_name: "Vec<OcaFloat32>",
+            ty: TypeDesc::List(&TypeDesc::F32),
             deprecated: true,
             alias_of: Some("Slopes"),
         },
@@ -4990,6 +5546,7 @@ pub static OCA_DYNAMICS_CURVE: ClassInfo = ClassInfo {
             name: "KneeParameters",
             id: PropertyId { level: 4, index: 4 },
             type_name: "Vec<OcaFloat32>",
+            ty: TypeDesc::List(&TypeDesc::F32),
             deprecated: false,
             alias_of: None,
         },
@@ -4997,6 +5554,7 @@ pub static OCA_DYNAMICS_CURVE: ClassInfo = ClassInfo {
             name: "KneeParameter",
             id: PropertyId { level: 4, index: 4 },
             type_name: "Vec<OcaFloat32>",
+            ty: TypeDesc::List(&TypeDesc::F32),
             deprecated: true,
             alias_of: Some("KneeParameters"),
         },
@@ -5004,6 +5562,7 @@ pub static OCA_DYNAMICS_CURVE: ClassInfo = ClassInfo {
             name: "DynamicGainFloor",
             id: PropertyId { level: 4, index: 5 },
             type_name: "OcaDB",
+            ty: TypeDesc::F32,
             deprecated: false,
             alias_of: None,
         },
@@ -5011,6 +5570,7 @@ pub static OCA_DYNAMICS_CURVE: ClassInfo = ClassInfo {
             name: "DynamicGainCeiling",
             id: PropertyId { level: 4, index: 6 },
             type_name: "OcaDB",
+            ty: TypeDesc::F32,
             deprecated: false,
             alias_of: None,
         },
@@ -5024,14 +5584,17 @@ pub static OCA_DYNAMICS_CURVE: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "NSegments",
                     type_name: "OcaUint8",
+                    ty: TypeDesc::U8,
                 },
                 ParamInfo {
                     name: "minN",
                     type_name: "OcaUint8",
+                    ty: TypeDesc::U8,
                 },
                 ParamInfo {
                     name: "maxN",
                     type_name: "OcaUint8",
+                    ty: TypeDesc::U8,
                 },
             ],
             deprecated: false,
@@ -5044,6 +5607,7 @@ pub static OCA_DYNAMICS_CURVE: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Slope",
                     type_name: "OcaUint8",
+                    ty: TypeDesc::U8,
                 },
             ],
             outputs: &[],
@@ -5058,14 +5622,17 @@ pub static OCA_DYNAMICS_CURVE: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Threshold",
                     type_name: "OcaDBr",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaDBr),
                 },
                 ParamInfo {
                     name: "minThreshold",
                     type_name: "OcaDBz",
+                    ty: TypeDesc::F32,
                 },
                 ParamInfo {
                     name: "maxThreshold",
                     type_name: "OcaDBz",
+                    ty: TypeDesc::F32,
                 },
             ],
             deprecated: true,
@@ -5078,6 +5645,7 @@ pub static OCA_DYNAMICS_CURVE: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Threshold",
                     type_name: "Vec<OcaDBr>",
+                    ty: TypeDesc::List(&TypeDesc::Struct(&super::desc::S_OcaDBr)),
                 },
             ],
             outputs: &[],
@@ -5091,6 +5659,7 @@ pub static OCA_DYNAMICS_CURVE: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Threshold",
                     type_name: "Vec<OcaDBr>",
+                    ty: TypeDesc::List(&TypeDesc::Struct(&super::desc::S_OcaDBr)),
                 },
             ],
             outputs: &[],
@@ -5105,14 +5674,17 @@ pub static OCA_DYNAMICS_CURVE: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Slopes",
                     type_name: "Vec<OcaFloat32>",
+                    ty: TypeDesc::List(&TypeDesc::F32),
                 },
                 ParamInfo {
                     name: "minSlope",
                     type_name: "Vec<OcaFloat32>",
+                    ty: TypeDesc::List(&TypeDesc::F32),
                 },
                 ParamInfo {
                     name: "maxSlope",
                     type_name: "Vec<OcaFloat32>",
+                    ty: TypeDesc::List(&TypeDesc::F32),
                 },
             ],
             deprecated: false,
@@ -5126,14 +5698,17 @@ pub static OCA_DYNAMICS_CURVE: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "slope",
                     type_name: "Vec<OcaFloat32>",
+                    ty: TypeDesc::List(&TypeDesc::F32),
                 },
                 ParamInfo {
                     name: "minSlope",
                     type_name: "Vec<OcaFloat32>",
+                    ty: TypeDesc::List(&TypeDesc::F32),
                 },
                 ParamInfo {
                     name: "maxSlope",
                     type_name: "Vec<OcaFloat32>",
+                    ty: TypeDesc::List(&TypeDesc::F32),
                 },
             ],
             deprecated: true,
@@ -5146,6 +5721,7 @@ pub static OCA_DYNAMICS_CURVE: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "slope",
                     type_name: "Vec<OcaFloat32>",
+                    ty: TypeDesc::List(&TypeDesc::F32),
                 },
             ],
             outputs: &[],
@@ -5159,6 +5735,7 @@ pub static OCA_DYNAMICS_CURVE: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "slope",
                     type_name: "Vec<OcaFloat32>",
+                    ty: TypeDesc::List(&TypeDesc::F32),
                 },
             ],
             outputs: &[],
@@ -5173,14 +5750,17 @@ pub static OCA_DYNAMICS_CURVE: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Parameters",
                     type_name: "Vec<OcaFloat32>",
+                    ty: TypeDesc::List(&TypeDesc::F32),
                 },
                 ParamInfo {
                     name: "minParameter",
                     type_name: "Vec<OcaFloat32>",
+                    ty: TypeDesc::List(&TypeDesc::F32),
                 },
                 ParamInfo {
                     name: "maxParameter",
                     type_name: "Vec<OcaFloat32>",
+                    ty: TypeDesc::List(&TypeDesc::F32),
                 },
             ],
             deprecated: false,
@@ -5194,14 +5774,17 @@ pub static OCA_DYNAMICS_CURVE: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "parameter",
                     type_name: "Vec<OcaFloat32>",
+                    ty: TypeDesc::List(&TypeDesc::F32),
                 },
                 ParamInfo {
                     name: "minParameter",
                     type_name: "Vec<OcaFloat32>",
+                    ty: TypeDesc::List(&TypeDesc::F32),
                 },
                 ParamInfo {
                     name: "maxParameter",
                     type_name: "Vec<OcaFloat32>",
+                    ty: TypeDesc::List(&TypeDesc::F32),
                 },
             ],
             deprecated: true,
@@ -5214,6 +5797,7 @@ pub static OCA_DYNAMICS_CURVE: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Parameters",
                     type_name: "Vec<OcaFloat32>",
+                    ty: TypeDesc::List(&TypeDesc::F32),
                 },
             ],
             outputs: &[],
@@ -5227,6 +5811,7 @@ pub static OCA_DYNAMICS_CURVE: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "parameter",
                     type_name: "Vec<OcaFloat32>",
+                    ty: TypeDesc::List(&TypeDesc::F32),
                 },
             ],
             outputs: &[],
@@ -5241,14 +5826,17 @@ pub static OCA_DYNAMICS_CURVE: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Gain",
                     type_name: "OcaDB",
+                    ty: TypeDesc::F32,
                 },
                 ParamInfo {
                     name: "minGain",
                     type_name: "OcaDB",
+                    ty: TypeDesc::F32,
                 },
                 ParamInfo {
                     name: "maxGain",
                     type_name: "OcaDB",
+                    ty: TypeDesc::F32,
                 },
             ],
             deprecated: false,
@@ -5261,6 +5849,7 @@ pub static OCA_DYNAMICS_CURVE: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "gain",
                     type_name: "OcaDB",
+                    ty: TypeDesc::F32,
                 },
             ],
             outputs: &[],
@@ -5275,14 +5864,17 @@ pub static OCA_DYNAMICS_CURVE: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Gain",
                     type_name: "OcaDB",
+                    ty: TypeDesc::F32,
                 },
                 ParamInfo {
                     name: "minGain",
                     type_name: "OcaDB",
+                    ty: TypeDesc::F32,
                 },
                 ParamInfo {
                     name: "maxGain",
                     type_name: "OcaDB",
+                    ty: TypeDesc::F32,
                 },
             ],
             deprecated: false,
@@ -5295,6 +5887,7 @@ pub static OCA_DYNAMICS_CURVE: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Gain",
                     type_name: "OcaDB",
+                    ty: TypeDesc::F32,
                 },
             ],
             outputs: &[],
@@ -5308,30 +5901,37 @@ pub static OCA_DYNAMICS_CURVE: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Mask",
                     type_name: "OcaParameterMask",
+                    ty: TypeDesc::BitSet,
                 },
                 ParamInfo {
                     name: "NSegments",
                     type_name: "OcaUint8",
+                    ty: TypeDesc::U8,
                 },
                 ParamInfo {
                     name: "Thresholds",
                     type_name: "Vec<OcaDBr>",
+                    ty: TypeDesc::List(&TypeDesc::Struct(&super::desc::S_OcaDBr)),
                 },
                 ParamInfo {
                     name: "Slope",
                     type_name: "Vec<OcaFloat32>",
+                    ty: TypeDesc::List(&TypeDesc::F32),
                 },
                 ParamInfo {
                     name: "KneeParameter",
                     type_name: "Vec<OcaFloat32>",
+                    ty: TypeDesc::List(&TypeDesc::F32),
                 },
                 ParamInfo {
                     name: "DynamicGainFloor",
                     type_name: "OcaDB",
+                    ty: TypeDesc::F32,
                 },
                 ParamInfo {
                     name: "DynamicGainCeiling",
                     type_name: "OcaDB",
+                    ty: TypeDesc::F32,
                 },
             ],
             outputs: &[],
@@ -5346,14 +5946,17 @@ pub static OCA_DYNAMICS_CURVE: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Thresholds",
                     type_name: "Vec<OcaDBr>",
+                    ty: TypeDesc::List(&TypeDesc::Struct(&super::desc::S_OcaDBr)),
                 },
                 ParamInfo {
                     name: "minThreshold",
                     type_name: "OcaDBz",
+                    ty: TypeDesc::F32,
                 },
                 ParamInfo {
                     name: "maxThreshold",
                     type_name: "OcaDBz",
+                    ty: TypeDesc::F32,
                 },
             ],
             deprecated: false,
@@ -5414,6 +6017,7 @@ pub static OCA_DYNAMICS_DETECTOR: ClassInfo = ClassInfo {
             name: "Law",
             id: PropertyId { level: 4, index: 1 },
             type_name: "OcaLevelDetectionLaw",
+            ty: TypeDesc::Enum(&super::desc::E_OcaLevelDetectionLaw),
             deprecated: false,
             alias_of: None,
         },
@@ -5421,6 +6025,7 @@ pub static OCA_DYNAMICS_DETECTOR: ClassInfo = ClassInfo {
             name: "AttackTime",
             id: PropertyId { level: 4, index: 2 },
             type_name: "OcaTimeInterval",
+            ty: TypeDesc::F32,
             deprecated: false,
             alias_of: None,
         },
@@ -5428,6 +6033,7 @@ pub static OCA_DYNAMICS_DETECTOR: ClassInfo = ClassInfo {
             name: "ReleaseTime",
             id: PropertyId { level: 4, index: 3 },
             type_name: "OcaTimeInterval",
+            ty: TypeDesc::F32,
             deprecated: false,
             alias_of: None,
         },
@@ -5435,6 +6041,7 @@ pub static OCA_DYNAMICS_DETECTOR: ClassInfo = ClassInfo {
             name: "HoldTime",
             id: PropertyId { level: 4, index: 4 },
             type_name: "OcaTimeInterval",
+            ty: TypeDesc::F32,
             deprecated: false,
             alias_of: None,
         },
@@ -5448,6 +6055,7 @@ pub static OCA_DYNAMICS_DETECTOR: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Law",
                     type_name: "OcaLevelDetectionLaw",
+                    ty: TypeDesc::Enum(&super::desc::E_OcaLevelDetectionLaw),
                 },
             ],
             deprecated: false,
@@ -5460,6 +6068,7 @@ pub static OCA_DYNAMICS_DETECTOR: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Law",
                     type_name: "OcaLevelDetectionLaw",
+                    ty: TypeDesc::Enum(&super::desc::E_OcaLevelDetectionLaw),
                 },
             ],
             outputs: &[],
@@ -5474,14 +6083,17 @@ pub static OCA_DYNAMICS_DETECTOR: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Time",
                     type_name: "OcaTimeInterval",
+                    ty: TypeDesc::F32,
                 },
                 ParamInfo {
                     name: "minTime",
                     type_name: "OcaTimeInterval",
+                    ty: TypeDesc::F32,
                 },
                 ParamInfo {
                     name: "maxTime",
                     type_name: "OcaTimeInterval",
+                    ty: TypeDesc::F32,
                 },
             ],
             deprecated: false,
@@ -5494,6 +6106,7 @@ pub static OCA_DYNAMICS_DETECTOR: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Time",
                     type_name: "OcaTimeInterval",
+                    ty: TypeDesc::F32,
                 },
             ],
             outputs: &[],
@@ -5508,14 +6121,17 @@ pub static OCA_DYNAMICS_DETECTOR: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Time",
                     type_name: "OcaTimeInterval",
+                    ty: TypeDesc::F32,
                 },
                 ParamInfo {
                     name: "minTime",
                     type_name: "OcaTimeInterval",
+                    ty: TypeDesc::F32,
                 },
                 ParamInfo {
                     name: "maxTime",
                     type_name: "OcaTimeInterval",
+                    ty: TypeDesc::F32,
                 },
             ],
             deprecated: false,
@@ -5528,6 +6144,7 @@ pub static OCA_DYNAMICS_DETECTOR: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Time",
                     type_name: "OcaTimeInterval",
+                    ty: TypeDesc::F32,
                 },
             ],
             outputs: &[],
@@ -5542,14 +6159,17 @@ pub static OCA_DYNAMICS_DETECTOR: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Time",
                     type_name: "OcaTimeInterval",
+                    ty: TypeDesc::F32,
                 },
                 ParamInfo {
                     name: "minTime",
                     type_name: "OcaTimeInterval",
+                    ty: TypeDesc::F32,
                 },
                 ParamInfo {
                     name: "maxTime",
                     type_name: "OcaTimeInterval",
+                    ty: TypeDesc::F32,
                 },
             ],
             deprecated: false,
@@ -5562,6 +6182,7 @@ pub static OCA_DYNAMICS_DETECTOR: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Time",
                     type_name: "OcaTimeInterval",
+                    ty: TypeDesc::F32,
                 },
             ],
             outputs: &[],
@@ -5575,22 +6196,27 @@ pub static OCA_DYNAMICS_DETECTOR: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Mask",
                     type_name: "OcaParameterMask",
+                    ty: TypeDesc::BitSet,
                 },
                 ParamInfo {
                     name: "Law",
                     type_name: "OcaLevelDetectionLaw",
+                    ty: TypeDesc::Enum(&super::desc::E_OcaLevelDetectionLaw),
                 },
                 ParamInfo {
                     name: "AttackTime",
                     type_name: "OcaTimeInterval",
+                    ty: TypeDesc::F32,
                 },
                 ParamInfo {
                     name: "ReleaseTime",
                     type_name: "OcaTimeInterval",
+                    ty: TypeDesc::F32,
                 },
                 ParamInfo {
                     name: "HoldTime",
                     type_name: "OcaTimeInterval",
+                    ty: TypeDesc::F32,
                 },
             ],
             outputs: &[],
@@ -5633,10 +6259,12 @@ pub static OCA_EVENT_HANDLER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Context",
                     type_name: "OcaBlob",
+                    ty: TypeDesc::Blob,
                 },
                 ParamInfo {
                     name: "eventData",
                     type_name: "OcaEmptyEventData",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaEmptyEventData),
                 },
             ],
             outputs: &[],
@@ -5663,6 +6291,7 @@ pub static OCA_FILTER_ARBITRARY_CURVE: ClassInfo = ClassInfo {
             name: "TransferFunction",
             id: PropertyId { level: 4, index: 1 },
             type_name: "OcaTransferFunction",
+            ty: TypeDesc::Struct(&super::desc::S_OcaTransferFunction),
             deprecated: false,
             alias_of: None,
         },
@@ -5670,6 +6299,7 @@ pub static OCA_FILTER_ARBITRARY_CURVE: ClassInfo = ClassInfo {
             name: "SampleRate",
             id: PropertyId { level: 4, index: 2 },
             type_name: "OcaFrequency",
+            ty: TypeDesc::F32,
             deprecated: false,
             alias_of: None,
         },
@@ -5677,6 +6307,7 @@ pub static OCA_FILTER_ARBITRARY_CURVE: ClassInfo = ClassInfo {
             name: "TFMinLength",
             id: PropertyId { level: 4, index: 3 },
             type_name: "OcaUint16",
+            ty: TypeDesc::U16,
             deprecated: false,
             alias_of: None,
         },
@@ -5684,6 +6315,7 @@ pub static OCA_FILTER_ARBITRARY_CURVE: ClassInfo = ClassInfo {
             name: "TFMaxLength",
             id: PropertyId { level: 4, index: 4 },
             type_name: "OcaUint16",
+            ty: TypeDesc::U16,
             deprecated: false,
             alias_of: None,
         },
@@ -5697,6 +6329,7 @@ pub static OCA_FILTER_ARBITRARY_CURVE: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "TransferFunction",
                     type_name: "OcaTransferFunction",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaTransferFunction),
                 },
             ],
             deprecated: false,
@@ -5709,14 +6342,17 @@ pub static OCA_FILTER_ARBITRARY_CURVE: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Frequency",
                     type_name: "Vec<OcaFrequency>",
+                    ty: TypeDesc::List(&TypeDesc::F32),
                 },
                 ParamInfo {
                     name: "Amplitude",
                     type_name: "Vec<OcaDB>",
+                    ty: TypeDesc::List(&TypeDesc::F32),
                 },
                 ParamInfo {
                     name: "Phase",
                     type_name: "Vec<OcaFloat32>",
+                    ty: TypeDesc::List(&TypeDesc::F32),
                 },
             ],
             outputs: &[],
@@ -5731,14 +6367,17 @@ pub static OCA_FILTER_ARBITRARY_CURVE: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Rate",
                     type_name: "OcaFrequency",
+                    ty: TypeDesc::F32,
                 },
                 ParamInfo {
                     name: "minRate",
                     type_name: "OcaFrequency",
+                    ty: TypeDesc::F32,
                 },
                 ParamInfo {
                     name: "maxRate",
                     type_name: "OcaFrequency",
+                    ty: TypeDesc::F32,
                 },
             ],
             deprecated: false,
@@ -5751,6 +6390,7 @@ pub static OCA_FILTER_ARBITRARY_CURVE: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Rate",
                     type_name: "OcaFrequency",
+                    ty: TypeDesc::F32,
                 },
             ],
             outputs: &[],
@@ -5765,6 +6405,7 @@ pub static OCA_FILTER_ARBITRARY_CURVE: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Min",
                     type_name: "OcaUint16",
+                    ty: TypeDesc::U16,
                 },
             ],
             deprecated: false,
@@ -5778,6 +6419,7 @@ pub static OCA_FILTER_ARBITRARY_CURVE: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Max",
                     type_name: "OcaUint16",
+                    ty: TypeDesc::U16,
                 },
             ],
             deprecated: false,
@@ -5811,6 +6453,7 @@ pub static OCA_FILTER_CLASSICAL: ClassInfo = ClassInfo {
             name: "Frequency",
             id: PropertyId { level: 4, index: 1 },
             type_name: "OcaFrequency",
+            ty: TypeDesc::F32,
             deprecated: false,
             alias_of: None,
         },
@@ -5818,6 +6461,7 @@ pub static OCA_FILTER_CLASSICAL: ClassInfo = ClassInfo {
             name: "Passband",
             id: PropertyId { level: 4, index: 2 },
             type_name: "OcaFilterPassband",
+            ty: TypeDesc::Enum(&super::desc::E_OcaFilterPassband),
             deprecated: false,
             alias_of: None,
         },
@@ -5825,6 +6469,7 @@ pub static OCA_FILTER_CLASSICAL: ClassInfo = ClassInfo {
             name: "Shape",
             id: PropertyId { level: 4, index: 3 },
             type_name: "OcaClassicalFilterShape",
+            ty: TypeDesc::Enum(&super::desc::E_OcaClassicalFilterShape),
             deprecated: false,
             alias_of: None,
         },
@@ -5832,6 +6477,7 @@ pub static OCA_FILTER_CLASSICAL: ClassInfo = ClassInfo {
             name: "Order",
             id: PropertyId { level: 4, index: 4 },
             type_name: "OcaUint16",
+            ty: TypeDesc::U16,
             deprecated: false,
             alias_of: None,
         },
@@ -5839,6 +6485,7 @@ pub static OCA_FILTER_CLASSICAL: ClassInfo = ClassInfo {
             name: "Parameter",
             id: PropertyId { level: 4, index: 5 },
             type_name: "OcaFloat32",
+            ty: TypeDesc::F32,
             deprecated: false,
             alias_of: None,
         },
@@ -5852,14 +6499,17 @@ pub static OCA_FILTER_CLASSICAL: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Frequency",
                     type_name: "OcaFrequency",
+                    ty: TypeDesc::F32,
                 },
                 ParamInfo {
                     name: "minFrequency",
                     type_name: "OcaFrequency",
+                    ty: TypeDesc::F32,
                 },
                 ParamInfo {
                     name: "maxFrequency",
                     type_name: "OcaFrequency",
+                    ty: TypeDesc::F32,
                 },
             ],
             deprecated: false,
@@ -5872,6 +6522,7 @@ pub static OCA_FILTER_CLASSICAL: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "frequency",
                     type_name: "OcaFrequency",
+                    ty: TypeDesc::F32,
                 },
             ],
             outputs: &[],
@@ -5886,6 +6537,7 @@ pub static OCA_FILTER_CLASSICAL: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Passband",
                     type_name: "OcaFilterPassband",
+                    ty: TypeDesc::Enum(&super::desc::E_OcaFilterPassband),
                 },
             ],
             deprecated: false,
@@ -5898,6 +6550,7 @@ pub static OCA_FILTER_CLASSICAL: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Passband",
                     type_name: "OcaFilterPassband",
+                    ty: TypeDesc::Enum(&super::desc::E_OcaFilterPassband),
                 },
             ],
             outputs: &[],
@@ -5912,6 +6565,7 @@ pub static OCA_FILTER_CLASSICAL: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Shape",
                     type_name: "OcaClassicalFilterShape",
+                    ty: TypeDesc::Enum(&super::desc::E_OcaClassicalFilterShape),
                 },
             ],
             deprecated: false,
@@ -5924,6 +6578,7 @@ pub static OCA_FILTER_CLASSICAL: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Shape",
                     type_name: "OcaClassicalFilterShape",
+                    ty: TypeDesc::Enum(&super::desc::E_OcaClassicalFilterShape),
                 },
             ],
             outputs: &[],
@@ -5938,14 +6593,17 @@ pub static OCA_FILTER_CLASSICAL: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Order",
                     type_name: "OcaUint16",
+                    ty: TypeDesc::U16,
                 },
                 ParamInfo {
                     name: "minOrder",
                     type_name: "OcaUint16",
+                    ty: TypeDesc::U16,
                 },
                 ParamInfo {
                     name: "maxOrder",
                     type_name: "OcaUint16",
+                    ty: TypeDesc::U16,
                 },
             ],
             deprecated: false,
@@ -5958,6 +6616,7 @@ pub static OCA_FILTER_CLASSICAL: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Order",
                     type_name: "OcaUint16",
+                    ty: TypeDesc::U16,
                 },
             ],
             outputs: &[],
@@ -5972,14 +6631,17 @@ pub static OCA_FILTER_CLASSICAL: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Parameter",
                     type_name: "OcaFloat32",
+                    ty: TypeDesc::F32,
                 },
                 ParamInfo {
                     name: "minParameter",
                     type_name: "OcaFloat32",
+                    ty: TypeDesc::F32,
                 },
                 ParamInfo {
                     name: "maxParameter",
                     type_name: "OcaFloat32",
+                    ty: TypeDesc::F32,
                 },
             ],
             deprecated: false,
@@ -5992,6 +6654,7 @@ pub static OCA_FILTER_CLASSICAL: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Parameter",
                     type_name: "OcaFloat32",
+                    ty: TypeDesc::F32,
                 },
             ],
             outputs: &[],
@@ -6005,26 +6668,32 @@ pub static OCA_FILTER_CLASSICAL: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Mask",
                     type_name: "OcaParameterMask",
+                    ty: TypeDesc::BitSet,
                 },
                 ParamInfo {
                     name: "Frequency",
                     type_name: "OcaFrequency",
+                    ty: TypeDesc::F32,
                 },
                 ParamInfo {
                     name: "Passband",
                     type_name: "OcaFilterPassband",
+                    ty: TypeDesc::Enum(&super::desc::E_OcaFilterPassband),
                 },
                 ParamInfo {
                     name: "Shape",
                     type_name: "OcaClassicalFilterShape",
+                    ty: TypeDesc::Enum(&super::desc::E_OcaClassicalFilterShape),
                 },
                 ParamInfo {
                     name: "Order",
                     type_name: "OcaUint16",
+                    ty: TypeDesc::U16,
                 },
                 ParamInfo {
                     name: "Parameter",
                     type_name: "OcaFloat32",
+                    ty: TypeDesc::F32,
                 },
             ],
             outputs: &[],
@@ -6065,6 +6734,7 @@ pub static OCA_FILTER_FIR: ClassInfo = ClassInfo {
             name: "Length",
             id: PropertyId { level: 4, index: 1 },
             type_name: "OcaUint32",
+            ty: TypeDesc::U32,
             deprecated: false,
             alias_of: None,
         },
@@ -6072,6 +6742,7 @@ pub static OCA_FILTER_FIR: ClassInfo = ClassInfo {
             name: "Coefficients",
             id: PropertyId { level: 4, index: 2 },
             type_name: "Vec<OcaFloat32>",
+            ty: TypeDesc::List(&TypeDesc::F32),
             deprecated: false,
             alias_of: None,
         },
@@ -6079,6 +6750,7 @@ pub static OCA_FILTER_FIR: ClassInfo = ClassInfo {
             name: "SampleRate",
             id: PropertyId { level: 4, index: 3 },
             type_name: "OcaFrequency",
+            ty: TypeDesc::F32,
             deprecated: false,
             alias_of: None,
         },
@@ -6092,14 +6764,17 @@ pub static OCA_FILTER_FIR: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Length",
                     type_name: "OcaUint32",
+                    ty: TypeDesc::U32,
                 },
                 ParamInfo {
                     name: "minLength",
                     type_name: "OcaUint32",
+                    ty: TypeDesc::U32,
                 },
                 ParamInfo {
                     name: "maxLength",
                     type_name: "OcaUint32",
+                    ty: TypeDesc::U32,
                 },
             ],
             deprecated: false,
@@ -6113,6 +6788,7 @@ pub static OCA_FILTER_FIR: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Coefficients",
                     type_name: "Vec<OcaFloat32>",
+                    ty: TypeDesc::List(&TypeDesc::F32),
                 },
             ],
             deprecated: false,
@@ -6125,6 +6801,7 @@ pub static OCA_FILTER_FIR: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Coefficients",
                     type_name: "Vec<OcaFloat32>",
+                    ty: TypeDesc::List(&TypeDesc::F32),
                 },
             ],
             outputs: &[],
@@ -6139,14 +6816,17 @@ pub static OCA_FILTER_FIR: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Rate",
                     type_name: "OcaFrequency",
+                    ty: TypeDesc::F32,
                 },
                 ParamInfo {
                     name: "minRate",
                     type_name: "OcaFrequency",
+                    ty: TypeDesc::F32,
                 },
                 ParamInfo {
                     name: "maxRate",
                     type_name: "OcaFrequency",
+                    ty: TypeDesc::F32,
                 },
             ],
             deprecated: false,
@@ -6159,6 +6839,7 @@ pub static OCA_FILTER_FIR: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Rate",
                     type_name: "OcaFrequency",
+                    ty: TypeDesc::F32,
                 },
             ],
             outputs: &[],
@@ -6191,6 +6872,7 @@ pub static OCA_FILTER_PARAMETRIC: ClassInfo = ClassInfo {
             name: "Frequency",
             id: PropertyId { level: 4, index: 1 },
             type_name: "OcaFrequency",
+            ty: TypeDesc::F32,
             deprecated: false,
             alias_of: None,
         },
@@ -6198,6 +6880,7 @@ pub static OCA_FILTER_PARAMETRIC: ClassInfo = ClassInfo {
             name: "Shape",
             id: PropertyId { level: 4, index: 2 },
             type_name: "OcaParametricEQShape",
+            ty: TypeDesc::Enum(&super::desc::E_OcaParametricEQShape),
             deprecated: false,
             alias_of: None,
         },
@@ -6205,6 +6888,7 @@ pub static OCA_FILTER_PARAMETRIC: ClassInfo = ClassInfo {
             name: "WidthParameter",
             id: PropertyId { level: 4, index: 3 },
             type_name: "OcaFloat32",
+            ty: TypeDesc::F32,
             deprecated: false,
             alias_of: None,
         },
@@ -6212,6 +6896,7 @@ pub static OCA_FILTER_PARAMETRIC: ClassInfo = ClassInfo {
             name: "InBandGain",
             id: PropertyId { level: 4, index: 4 },
             type_name: "OcaDB",
+            ty: TypeDesc::F32,
             deprecated: false,
             alias_of: None,
         },
@@ -6219,6 +6904,7 @@ pub static OCA_FILTER_PARAMETRIC: ClassInfo = ClassInfo {
             name: "ShapeParameter",
             id: PropertyId { level: 4, index: 5 },
             type_name: "OcaFloat32",
+            ty: TypeDesc::F32,
             deprecated: false,
             alias_of: None,
         },
@@ -6232,14 +6918,17 @@ pub static OCA_FILTER_PARAMETRIC: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Frequency",
                     type_name: "OcaFrequency",
+                    ty: TypeDesc::F32,
                 },
                 ParamInfo {
                     name: "minFrequency",
                     type_name: "OcaFrequency",
+                    ty: TypeDesc::F32,
                 },
                 ParamInfo {
                     name: "maxFrequency",
                     type_name: "OcaFrequency",
+                    ty: TypeDesc::F32,
                 },
             ],
             deprecated: false,
@@ -6252,6 +6941,7 @@ pub static OCA_FILTER_PARAMETRIC: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Frequency",
                     type_name: "OcaFrequency",
+                    ty: TypeDesc::F32,
                 },
             ],
             outputs: &[],
@@ -6266,6 +6956,7 @@ pub static OCA_FILTER_PARAMETRIC: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "type",
                     type_name: "OcaParametricEQShape",
+                    ty: TypeDesc::Enum(&super::desc::E_OcaParametricEQShape),
                 },
             ],
             deprecated: false,
@@ -6278,6 +6969,7 @@ pub static OCA_FILTER_PARAMETRIC: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "type",
                     type_name: "OcaParametricEQShape",
+                    ty: TypeDesc::Enum(&super::desc::E_OcaParametricEQShape),
                 },
             ],
             outputs: &[],
@@ -6292,14 +6984,17 @@ pub static OCA_FILTER_PARAMETRIC: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Width",
                     type_name: "OcaFloat32",
+                    ty: TypeDesc::F32,
                 },
                 ParamInfo {
                     name: "minWidth",
                     type_name: "OcaFloat32",
+                    ty: TypeDesc::F32,
                 },
                 ParamInfo {
                     name: "maxWidth",
                     type_name: "OcaFloat32",
+                    ty: TypeDesc::F32,
                 },
             ],
             deprecated: false,
@@ -6312,6 +7007,7 @@ pub static OCA_FILTER_PARAMETRIC: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Width",
                     type_name: "OcaFloat32",
+                    ty: TypeDesc::F32,
                 },
             ],
             outputs: &[],
@@ -6326,14 +7022,17 @@ pub static OCA_FILTER_PARAMETRIC: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "gain",
                     type_name: "OcaDB",
+                    ty: TypeDesc::F32,
                 },
                 ParamInfo {
                     name: "minGain",
                     type_name: "OcaDB",
+                    ty: TypeDesc::F32,
                 },
                 ParamInfo {
                     name: "maxGain",
                     type_name: "OcaDB",
+                    ty: TypeDesc::F32,
                 },
             ],
             deprecated: false,
@@ -6346,6 +7045,7 @@ pub static OCA_FILTER_PARAMETRIC: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "gain",
                     type_name: "OcaDB",
+                    ty: TypeDesc::F32,
                 },
             ],
             outputs: &[],
@@ -6359,6 +7059,7 @@ pub static OCA_FILTER_PARAMETRIC: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "gain",
                     type_name: "OcaDB",
+                    ty: TypeDesc::F32,
                 },
             ],
             outputs: &[],
@@ -6373,14 +7074,17 @@ pub static OCA_FILTER_PARAMETRIC: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "shape",
                     type_name: "OcaFloat32",
+                    ty: TypeDesc::F32,
                 },
                 ParamInfo {
                     name: "minShape",
                     type_name: "OcaFloat32",
+                    ty: TypeDesc::F32,
                 },
                 ParamInfo {
                     name: "maxShape",
                     type_name: "OcaFloat32",
+                    ty: TypeDesc::F32,
                 },
             ],
             deprecated: false,
@@ -6393,6 +7097,7 @@ pub static OCA_FILTER_PARAMETRIC: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "shape",
                     type_name: "OcaFloat32",
+                    ty: TypeDesc::F32,
                 },
             ],
             outputs: &[],
@@ -6406,26 +7111,32 @@ pub static OCA_FILTER_PARAMETRIC: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Mask",
                     type_name: "OcaParameterMask",
+                    ty: TypeDesc::BitSet,
                 },
                 ParamInfo {
                     name: "Frequency",
                     type_name: "OcaFrequency",
+                    ty: TypeDesc::F32,
                 },
                 ParamInfo {
                     name: "Shape",
                     type_name: "OcaParametricEQShape",
+                    ty: TypeDesc::Enum(&super::desc::E_OcaParametricEQShape),
                 },
                 ParamInfo {
                     name: "WidthParameter",
                     type_name: "OcaFloat32",
+                    ty: TypeDesc::F32,
                 },
                 ParamInfo {
                     name: "InBandGain",
                     type_name: "OcaDB",
+                    ty: TypeDesc::F32,
                 },
                 ParamInfo {
                     name: "ShapeParameter",
                     type_name: "OcaFloat32",
+                    ty: TypeDesc::F32,
                 },
             ],
             outputs: &[],
@@ -6468,6 +7179,7 @@ pub static OCA_FILTER_POLYNOMIAL: ClassInfo = ClassInfo {
             name: "A",
             id: PropertyId { level: 4, index: 1 },
             type_name: "Vec<OcaFloat32>",
+            ty: TypeDesc::List(&TypeDesc::F32),
             deprecated: false,
             alias_of: None,
         },
@@ -6475,6 +7187,7 @@ pub static OCA_FILTER_POLYNOMIAL: ClassInfo = ClassInfo {
             name: "B",
             id: PropertyId { level: 4, index: 2 },
             type_name: "Vec<OcaFloat32>",
+            ty: TypeDesc::List(&TypeDesc::F32),
             deprecated: false,
             alias_of: None,
         },
@@ -6482,6 +7195,7 @@ pub static OCA_FILTER_POLYNOMIAL: ClassInfo = ClassInfo {
             name: "SampleRate",
             id: PropertyId { level: 4, index: 3 },
             type_name: "OcaFrequency",
+            ty: TypeDesc::F32,
             deprecated: false,
             alias_of: None,
         },
@@ -6489,6 +7203,7 @@ pub static OCA_FILTER_POLYNOMIAL: ClassInfo = ClassInfo {
             name: "MaxOrder",
             id: PropertyId { level: 4, index: 4 },
             type_name: "OcaUint8",
+            ty: TypeDesc::U8,
             deprecated: false,
             alias_of: None,
         },
@@ -6502,10 +7217,12 @@ pub static OCA_FILTER_POLYNOMIAL: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "A",
                     type_name: "Vec<OcaFloat32>",
+                    ty: TypeDesc::List(&TypeDesc::F32),
                 },
                 ParamInfo {
                     name: "B",
                     type_name: "Vec<OcaFloat32>",
+                    ty: TypeDesc::List(&TypeDesc::F32),
                 },
             ],
             deprecated: false,
@@ -6518,10 +7235,12 @@ pub static OCA_FILTER_POLYNOMIAL: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "A",
                     type_name: "Vec<OcaFloat32>",
+                    ty: TypeDesc::List(&TypeDesc::F32),
                 },
                 ParamInfo {
                     name: "B",
                     type_name: "Vec<OcaFloat32>",
+                    ty: TypeDesc::List(&TypeDesc::F32),
                 },
             ],
             outputs: &[],
@@ -6536,14 +7255,17 @@ pub static OCA_FILTER_POLYNOMIAL: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Rate",
                     type_name: "OcaFrequency",
+                    ty: TypeDesc::F32,
                 },
                 ParamInfo {
                     name: "minRate",
                     type_name: "OcaFrequency",
+                    ty: TypeDesc::F32,
                 },
                 ParamInfo {
                     name: "maxRate",
                     type_name: "OcaFrequency",
+                    ty: TypeDesc::F32,
                 },
             ],
             deprecated: false,
@@ -6556,6 +7278,7 @@ pub static OCA_FILTER_POLYNOMIAL: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Rate",
                     type_name: "OcaFrequency",
+                    ty: TypeDesc::F32,
                 },
             ],
             outputs: &[],
@@ -6570,6 +7293,7 @@ pub static OCA_FILTER_POLYNOMIAL: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Order",
                     type_name: "OcaUint8",
+                    ty: TypeDesc::U8,
                 },
             ],
             deprecated: false,
@@ -6602,6 +7326,7 @@ pub static OCA_FIRMWARE_MANAGER: ClassInfo = ClassInfo {
             name: "ComponentVersions",
             id: PropertyId { level: 3, index: 1 },
             type_name: "Vec<OcaVersion>",
+            ty: TypeDesc::List(&TypeDesc::Struct(&super::desc::S_OcaVersion)),
             deprecated: false,
             alias_of: None,
         },
@@ -6615,6 +7340,7 @@ pub static OCA_FIRMWARE_MANAGER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "componentVersions",
                     type_name: "Vec<OcaVersion>",
+                    ty: TypeDesc::List(&TypeDesc::Struct(&super::desc::S_OcaVersion)),
                 },
             ],
             deprecated: false,
@@ -6635,6 +7361,7 @@ pub static OCA_FIRMWARE_MANAGER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "component",
                     type_name: "OcaComponent",
+                    ty: TypeDesc::Enum(&super::desc::E_OcaComponent),
                 },
             ],
             outputs: &[],
@@ -6648,10 +7375,12 @@ pub static OCA_FIRMWARE_MANAGER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "id",
                     type_name: "OcaUint32",
+                    ty: TypeDesc::U32,
                 },
                 ParamInfo {
                     name: "imageData",
                     type_name: "OcaBlob",
+                    ty: TypeDesc::Blob,
                 },
             ],
             outputs: &[],
@@ -6665,6 +7394,7 @@ pub static OCA_FIRMWARE_MANAGER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "verifyData",
                     type_name: "OcaBlob",
+                    ty: TypeDesc::Blob,
                 },
             ],
             outputs: &[],
@@ -6686,14 +7416,17 @@ pub static OCA_FIRMWARE_MANAGER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "component",
                     type_name: "OcaComponent",
+                    ty: TypeDesc::Enum(&super::desc::E_OcaComponent),
                 },
                 ParamInfo {
                     name: "serverAddress",
                     type_name: "OcaNetworkAddress",
+                    ty: TypeDesc::Blob,
                 },
                 ParamInfo {
                     name: "updateFileName",
                     type_name: "OcaString",
+                    ty: TypeDesc::String,
                 },
             ],
             outputs: &[],
@@ -6735,6 +7468,7 @@ pub static OCA_FLOAT32_ACTUATOR: ClassInfo = ClassInfo {
             name: "Setting",
             id: PropertyId { level: 5, index: 1 },
             type_name: "OcaFloat32",
+            ty: TypeDesc::F32,
             deprecated: false,
             alias_of: None,
         },
@@ -6748,14 +7482,17 @@ pub static OCA_FLOAT32_ACTUATOR: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Setting",
                     type_name: "OcaFloat32",
+                    ty: TypeDesc::F32,
                 },
                 ParamInfo {
                     name: "minSetting",
                     type_name: "OcaFloat32",
+                    ty: TypeDesc::F32,
                 },
                 ParamInfo {
                     name: "maxSetting",
                     type_name: "OcaFloat32",
+                    ty: TypeDesc::F32,
                 },
             ],
             deprecated: false,
@@ -6768,6 +7505,7 @@ pub static OCA_FLOAT32_ACTUATOR: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Setting",
                     type_name: "OcaFloat32",
+                    ty: TypeDesc::F32,
                 },
             ],
             outputs: &[],
@@ -6795,6 +7533,7 @@ pub static OCA_FLOAT32_SENSOR: ClassInfo = ClassInfo {
             name: "Reading",
             id: PropertyId { level: 5, index: 1 },
             type_name: "OcaFloat32",
+            ty: TypeDesc::F32,
             deprecated: false,
             alias_of: None,
         },
@@ -6808,14 +7547,17 @@ pub static OCA_FLOAT32_SENSOR: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Reading",
                     type_name: "OcaFloat32",
+                    ty: TypeDesc::F32,
                 },
                 ParamInfo {
                     name: "minReading",
                     type_name: "OcaFloat32",
+                    ty: TypeDesc::F32,
                 },
                 ParamInfo {
                     name: "maxReading",
                     type_name: "OcaFloat32",
+                    ty: TypeDesc::F32,
                 },
             ],
             deprecated: false,
@@ -6841,6 +7583,7 @@ pub static OCA_FLOAT64_ACTUATOR: ClassInfo = ClassInfo {
             name: "Setting",
             id: PropertyId { level: 5, index: 1 },
             type_name: "OcaFloat64",
+            ty: TypeDesc::F64,
             deprecated: false,
             alias_of: None,
         },
@@ -6854,14 +7597,17 @@ pub static OCA_FLOAT64_ACTUATOR: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Setting",
                     type_name: "OcaFloat64",
+                    ty: TypeDesc::F64,
                 },
                 ParamInfo {
                     name: "minSetting",
                     type_name: "OcaFloat64",
+                    ty: TypeDesc::F64,
                 },
                 ParamInfo {
                     name: "maxSetting",
                     type_name: "OcaFloat64",
+                    ty: TypeDesc::F64,
                 },
             ],
             deprecated: false,
@@ -6874,6 +7620,7 @@ pub static OCA_FLOAT64_ACTUATOR: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Setting",
                     type_name: "OcaFloat64",
+                    ty: TypeDesc::F64,
                 },
             ],
             outputs: &[],
@@ -6901,6 +7648,7 @@ pub static OCA_FLOAT64_SENSOR: ClassInfo = ClassInfo {
             name: "Reading",
             id: PropertyId { level: 5, index: 1 },
             type_name: "OcaFloat64",
+            ty: TypeDesc::F64,
             deprecated: false,
             alias_of: None,
         },
@@ -6914,14 +7662,17 @@ pub static OCA_FLOAT64_SENSOR: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Reading",
                     type_name: "OcaFloat64",
+                    ty: TypeDesc::F64,
                 },
                 ParamInfo {
                     name: "minReading",
                     type_name: "OcaFloat64",
+                    ty: TypeDesc::F64,
                 },
                 ParamInfo {
                     name: "maxReading",
                     type_name: "OcaFloat64",
+                    ty: TypeDesc::F64,
                 },
             ],
             deprecated: false,
@@ -6947,6 +7698,7 @@ pub static OCA_FREQUENCY_ACTUATOR: ClassInfo = ClassInfo {
             name: "Frequency",
             id: PropertyId { level: 4, index: 1 },
             type_name: "OcaFrequency",
+            ty: TypeDesc::F32,
             deprecated: false,
             alias_of: None,
         },
@@ -6960,14 +7712,17 @@ pub static OCA_FREQUENCY_ACTUATOR: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Frequency",
                     type_name: "OcaFrequency",
+                    ty: TypeDesc::F32,
                 },
                 ParamInfo {
                     name: "minFrequency",
                     type_name: "OcaFrequency",
+                    ty: TypeDesc::F32,
                 },
                 ParamInfo {
                     name: "maxFrequency",
                     type_name: "OcaFrequency",
+                    ty: TypeDesc::F32,
                 },
             ],
             deprecated: false,
@@ -6980,6 +7735,7 @@ pub static OCA_FREQUENCY_ACTUATOR: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Frequency",
                     type_name: "OcaFrequency",
+                    ty: TypeDesc::F32,
                 },
             ],
             outputs: &[],
@@ -7007,6 +7763,7 @@ pub static OCA_FREQUENCY_SENSOR: ClassInfo = ClassInfo {
             name: "Reading",
             id: PropertyId { level: 4, index: 1 },
             type_name: "OcaFrequency",
+            ty: TypeDesc::F32,
             deprecated: false,
             alias_of: None,
         },
@@ -7020,14 +7777,17 @@ pub static OCA_FREQUENCY_SENSOR: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Reading",
                     type_name: "OcaFrequency",
+                    ty: TypeDesc::F32,
                 },
                 ParamInfo {
                     name: "minReading",
                     type_name: "OcaFrequency",
+                    ty: TypeDesc::F32,
                 },
                 ParamInfo {
                     name: "maxReading",
                     type_name: "OcaFrequency",
+                    ty: TypeDesc::F32,
                 },
             ],
             deprecated: false,
@@ -7053,6 +7813,7 @@ pub static OCA_GAIN: ClassInfo = ClassInfo {
             name: "Gain",
             id: PropertyId { level: 4, index: 1 },
             type_name: "OcaDB",
+            ty: TypeDesc::F32,
             deprecated: false,
             alias_of: None,
         },
@@ -7066,14 +7827,17 @@ pub static OCA_GAIN: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Gain",
                     type_name: "OcaDB",
+                    ty: TypeDesc::F32,
                 },
                 ParamInfo {
                     name: "minGain",
                     type_name: "OcaDB",
+                    ty: TypeDesc::F32,
                 },
                 ParamInfo {
                     name: "maxGain",
                     type_name: "OcaDB",
+                    ty: TypeDesc::F32,
                 },
             ],
             deprecated: false,
@@ -7086,6 +7850,7 @@ pub static OCA_GAIN: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Gain",
                     type_name: "OcaDB",
+                    ty: TypeDesc::F32,
                 },
             ],
             outputs: &[],
@@ -7113,6 +7878,7 @@ pub static OCA_GAIN_SENSOR: ClassInfo = ClassInfo {
             name: "Reading",
             id: PropertyId { level: 4, index: 1 },
             type_name: "OcaDB",
+            ty: TypeDesc::F32,
             deprecated: false,
             alias_of: None,
         },
@@ -7126,14 +7892,17 @@ pub static OCA_GAIN_SENSOR: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Reading",
                     type_name: "OcaDB",
+                    ty: TypeDesc::F32,
                 },
                 ParamInfo {
                     name: "minReading",
                     type_name: "OcaDB",
+                    ty: TypeDesc::F32,
                 },
                 ParamInfo {
                     name: "maxReading",
                     type_name: "OcaDB",
+                    ty: TypeDesc::F32,
                 },
             ],
             deprecated: false,
@@ -7159,6 +7928,7 @@ pub static OCA_GROUP: ClassInfo = ClassInfo {
             name: "Members",
             id: PropertyId { level: 3, index: 1 },
             type_name: "Vec<OcaONo>",
+            ty: TypeDesc::List(&TypeDesc::U32),
             deprecated: false,
             alias_of: None,
         },
@@ -7166,6 +7936,7 @@ pub static OCA_GROUP: ClassInfo = ClassInfo {
             name: "GroupControllerONo",
             id: PropertyId { level: 3, index: 2 },
             type_name: "OcaONo",
+            ty: TypeDesc::U32,
             deprecated: false,
             alias_of: None,
         },
@@ -7173,6 +7944,7 @@ pub static OCA_GROUP: ClassInfo = ClassInfo {
             name: "AggregationRule",
             id: PropertyId { level: 3, index: 3 },
             type_name: "OcaString",
+            ty: TypeDesc::String,
             deprecated: false,
             alias_of: None,
         },
@@ -7180,6 +7952,7 @@ pub static OCA_GROUP: ClassInfo = ClassInfo {
             name: "SaturationRule",
             id: PropertyId { level: 3, index: 4 },
             type_name: "OcaString",
+            ty: TypeDesc::String,
             deprecated: false,
             alias_of: None,
         },
@@ -7193,6 +7966,7 @@ pub static OCA_GROUP: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Members",
                     type_name: "Vec<OcaONo>",
+                    ty: TypeDesc::List(&TypeDesc::U32),
                 },
             ],
             deprecated: false,
@@ -7205,6 +7979,7 @@ pub static OCA_GROUP: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Members",
                     type_name: "Vec<OcaONo>",
+                    ty: TypeDesc::List(&TypeDesc::U32),
                 },
             ],
             outputs: &[],
@@ -7218,6 +7993,7 @@ pub static OCA_GROUP: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Member",
                     type_name: "OcaONo",
+                    ty: TypeDesc::U32,
                 },
             ],
             outputs: &[],
@@ -7231,6 +8007,7 @@ pub static OCA_GROUP: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Member",
                     type_name: "OcaONo",
+                    ty: TypeDesc::U32,
                 },
             ],
             outputs: &[],
@@ -7245,6 +8022,7 @@ pub static OCA_GROUP: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "ONo",
                     type_name: "OcaONo",
+                    ty: TypeDesc::U32,
                 },
             ],
             deprecated: false,
@@ -7257,6 +8035,7 @@ pub static OCA_GROUP: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "ONo",
                     type_name: "OcaONo",
+                    ty: TypeDesc::U32,
                 },
             ],
             outputs: &[],
@@ -7271,6 +8050,7 @@ pub static OCA_GROUP: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Rule",
                     type_name: "OcaString",
+                    ty: TypeDesc::String,
                 },
             ],
             deprecated: false,
@@ -7283,6 +8063,7 @@ pub static OCA_GROUP: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Rule",
                     type_name: "OcaString",
+                    ty: TypeDesc::String,
                 },
             ],
             outputs: &[],
@@ -7297,6 +8078,7 @@ pub static OCA_GROUP: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Rule",
                     type_name: "OcaString",
+                    ty: TypeDesc::String,
                 },
             ],
             deprecated: false,
@@ -7309,6 +8091,7 @@ pub static OCA_GROUP: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Rule",
                     type_name: "OcaString",
+                    ty: TypeDesc::String,
                 },
             ],
             outputs: &[],
@@ -7321,6 +8104,7 @@ pub static OCA_GROUP: ClassInfo = ClassInfo {
             name: "GroupException",
             id: EventId { level: 3, index: 1 },
             data_type_name: "OcaGroupExceptionEventData",
+            data: TypeDesc::List(&TypeDesc::Struct(&super::desc::S_OcaGroupException)),
             deprecated: false,
             alias_of: None,
         },
@@ -7357,6 +8141,7 @@ pub static OCA_GROUPER: ClassInfo = ClassInfo {
             name: "ActuatorOrSensor",
             id: PropertyId { level: 3, index: 1 },
             type_name: "OcaBoolean",
+            ty: TypeDesc::Bool,
             deprecated: false,
             alias_of: None,
         },
@@ -7364,6 +8149,7 @@ pub static OCA_GROUPER: ClassInfo = ClassInfo {
             name: "Groups",
             id: PropertyId { level: 3, index: 2 },
             type_name: "Vec<OcaGrouperGroup>",
+            ty: TypeDesc::List(&TypeDesc::Struct(&super::desc::S_OcaGrouperGroup)),
             deprecated: false,
             alias_of: None,
         },
@@ -7371,6 +8157,7 @@ pub static OCA_GROUPER: ClassInfo = ClassInfo {
             name: "Citizens",
             id: PropertyId { level: 3, index: 3 },
             type_name: "Vec<OcaGrouperCitizen>",
+            ty: TypeDesc::List(&TypeDesc::Struct(&super::desc::S_OcaGrouperCitizen)),
             deprecated: false,
             alias_of: None,
         },
@@ -7378,6 +8165,7 @@ pub static OCA_GROUPER: ClassInfo = ClassInfo {
             name: "Enrollments",
             id: PropertyId { level: 3, index: 4 },
             type_name: "Vec<OcaGrouperEnrollment>",
+            ty: TypeDesc::List(&TypeDesc::Struct(&super::desc::S_OcaGrouperEnrollment)),
             deprecated: false,
             alias_of: None,
         },
@@ -7385,6 +8173,7 @@ pub static OCA_GROUPER: ClassInfo = ClassInfo {
             name: "Mode",
             id: PropertyId { level: 3, index: 5 },
             type_name: "OcaGrouperMode",
+            ty: TypeDesc::Enum(&super::desc::E_OcaGrouperMode),
             deprecated: false,
             alias_of: None,
         },
@@ -7397,16 +8186,19 @@ pub static OCA_GROUPER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Name",
                     type_name: "OcaString",
+                    ty: TypeDesc::String,
                 },
             ],
             outputs: &[
                 ParamInfo {
                     name: "Index",
                     type_name: "OcaUint16",
+                    ty: TypeDesc::U16,
                 },
                 ParamInfo {
                     name: "ProxyONo",
                     type_name: "OcaONo",
+                    ty: TypeDesc::U32,
                 },
             ],
             deprecated: false,
@@ -7419,6 +8211,7 @@ pub static OCA_GROUPER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Index",
                     type_name: "OcaUint16",
+                    ty: TypeDesc::U16,
                 },
             ],
             outputs: &[],
@@ -7433,6 +8226,7 @@ pub static OCA_GROUPER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Count",
                     type_name: "OcaUint16",
+                    ty: TypeDesc::U16,
                 },
             ],
             deprecated: false,
@@ -7446,6 +8240,9 @@ pub static OCA_GROUPER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "GroupList",
                     type_name: "Vec<OcaGrouperGroup>",
+                    ty: TypeDesc::List(
+                        &TypeDesc::Struct(&super::desc::S_OcaGrouperGroup),
+                    ),
                 },
             ],
             deprecated: false,
@@ -7458,12 +8255,14 @@ pub static OCA_GROUPER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Citizen",
                     type_name: "OcaGrouperCitizen",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaGrouperCitizen),
                 },
             ],
             outputs: &[
                 ParamInfo {
                     name: "CitizenIndex",
                     type_name: "OcaUint16",
+                    ty: TypeDesc::U16,
                 },
             ],
             deprecated: false,
@@ -7476,6 +8275,7 @@ pub static OCA_GROUPER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Index",
                     type_name: "OcaUint16",
+                    ty: TypeDesc::U16,
                 },
             ],
             outputs: &[],
@@ -7490,6 +8290,7 @@ pub static OCA_GROUPER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Count",
                     type_name: "OcaUint16",
+                    ty: TypeDesc::U16,
                 },
             ],
             deprecated: false,
@@ -7503,6 +8304,9 @@ pub static OCA_GROUPER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "List",
                     type_name: "Vec<OcaGrouperCitizen>",
+                    ty: TypeDesc::List(
+                        &TypeDesc::Struct(&super::desc::S_OcaGrouperCitizen),
+                    ),
                 },
             ],
             deprecated: false,
@@ -7515,12 +8319,14 @@ pub static OCA_GROUPER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Enrollment",
                     type_name: "OcaGrouperEnrollment",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaGrouperEnrollment),
                 },
             ],
             outputs: &[
                 ParamInfo {
                     name: "IsMember",
                     type_name: "OcaBoolean",
+                    ty: TypeDesc::Bool,
                 },
             ],
             deprecated: false,
@@ -7533,10 +8339,12 @@ pub static OCA_GROUPER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Enrollment",
                     type_name: "OcaGrouperEnrollment",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaGrouperEnrollment),
                 },
                 ParamInfo {
                     name: "IsMember",
                     type_name: "OcaBoolean",
+                    ty: TypeDesc::Bool,
                 },
             ],
             outputs: &[],
@@ -7550,12 +8358,16 @@ pub static OCA_GROUPER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Index",
                     type_name: "OcaUint16",
+                    ty: TypeDesc::U16,
                 },
             ],
             outputs: &[
                 ParamInfo {
                     name: "Members",
                     type_name: "Vec<OcaGrouperCitizen>",
+                    ty: TypeDesc::List(
+                        &TypeDesc::Struct(&super::desc::S_OcaGrouperCitizen),
+                    ),
                 },
             ],
             deprecated: false,
@@ -7569,6 +8381,7 @@ pub static OCA_GROUPER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "ActuatorOrSensor",
                     type_name: "OcaBoolean",
+                    ty: TypeDesc::Bool,
                 },
             ],
             deprecated: false,
@@ -7581,6 +8394,7 @@ pub static OCA_GROUPER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "ActuatorOrSensor",
                     type_name: "OcaBoolean",
+                    ty: TypeDesc::Bool,
                 },
             ],
             outputs: &[],
@@ -7595,6 +8409,7 @@ pub static OCA_GROUPER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Mode",
                     type_name: "OcaGrouperMode",
+                    ty: TypeDesc::Enum(&super::desc::E_OcaGrouperMode),
                 },
             ],
             deprecated: false,
@@ -7607,6 +8422,7 @@ pub static OCA_GROUPER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Mode",
                     type_name: "OcaGrouperMode",
+                    ty: TypeDesc::Enum(&super::desc::E_OcaGrouperMode),
                 },
             ],
             outputs: &[],
@@ -7619,6 +8435,7 @@ pub static OCA_GROUPER: ClassInfo = ClassInfo {
             name: "StatusChange",
             id: EventId { level: 3, index: 1 },
             data_type_name: "OcaGrouperStatusChangeEventData",
+            data: TypeDesc::Struct(&super::desc::S_OcaGrouperStatusChangeEventData),
             deprecated: false,
             alias_of: None,
         },
@@ -7661,6 +8478,7 @@ pub static OCA_IDENTIFICATION_ACTUATOR: ClassInfo = ClassInfo {
             name: "Active",
             id: PropertyId { level: 4, index: 1 },
             type_name: "OcaBoolean",
+            ty: TypeDesc::Bool,
             deprecated: false,
             alias_of: None,
         },
@@ -7674,6 +8492,7 @@ pub static OCA_IDENTIFICATION_ACTUATOR: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "active",
                     type_name: "OcaBoolean",
+                    ty: TypeDesc::Bool,
                 },
             ],
             deprecated: false,
@@ -7686,6 +8505,7 @@ pub static OCA_IDENTIFICATION_ACTUATOR: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "active",
                     type_name: "OcaBoolean",
+                    ty: TypeDesc::Bool,
                 },
             ],
             outputs: &[],
@@ -7715,6 +8535,7 @@ pub static OCA_IDENTIFICATION_SENSOR: ClassInfo = ClassInfo {
             name: "Identify",
             id: EventId { level: 4, index: 1 },
             data_type_name: "OcaEmptyEventData",
+            data: TypeDesc::Struct(&super::desc::S_OcaEmptyEventData),
             deprecated: false,
             alias_of: None,
         },
@@ -7736,6 +8557,7 @@ pub static OCA_IMPEDANCE_SENSOR: ClassInfo = ClassInfo {
             name: "Reading",
             id: PropertyId { level: 4, index: 1 },
             type_name: "OcaImpedance",
+            ty: TypeDesc::Struct(&super::desc::S_OcaImpedance),
             deprecated: false,
             alias_of: None,
         },
@@ -7749,14 +8571,17 @@ pub static OCA_IMPEDANCE_SENSOR: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Reading",
                     type_name: "OcaImpedance",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaImpedance),
                 },
                 ParamInfo {
                     name: "minReading",
                     type_name: "OcaImpedance",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaImpedance),
                 },
                 ParamInfo {
                     name: "maxReading",
                     type_name: "OcaImpedance",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaImpedance),
                 },
             ],
             deprecated: false,
@@ -7782,6 +8607,7 @@ pub static OCA_INT16_ACTUATOR: ClassInfo = ClassInfo {
             name: "Setting",
             id: PropertyId { level: 5, index: 1 },
             type_name: "OcaInt16",
+            ty: TypeDesc::I16,
             deprecated: false,
             alias_of: None,
         },
@@ -7795,14 +8621,17 @@ pub static OCA_INT16_ACTUATOR: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Setting",
                     type_name: "OcaInt16",
+                    ty: TypeDesc::I16,
                 },
                 ParamInfo {
                     name: "minSetting",
                     type_name: "OcaInt16",
+                    ty: TypeDesc::I16,
                 },
                 ParamInfo {
                     name: "maxSetting",
                     type_name: "OcaInt16",
+                    ty: TypeDesc::I16,
                 },
             ],
             deprecated: false,
@@ -7815,6 +8644,7 @@ pub static OCA_INT16_ACTUATOR: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Setting",
                     type_name: "OcaInt16",
+                    ty: TypeDesc::I16,
                 },
             ],
             outputs: &[],
@@ -7842,6 +8672,7 @@ pub static OCA_INT16_SENSOR: ClassInfo = ClassInfo {
             name: "Reading",
             id: PropertyId { level: 5, index: 1 },
             type_name: "OcaInt16",
+            ty: TypeDesc::I16,
             deprecated: false,
             alias_of: None,
         },
@@ -7855,14 +8686,17 @@ pub static OCA_INT16_SENSOR: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Reading",
                     type_name: "OcaInt16",
+                    ty: TypeDesc::I16,
                 },
                 ParamInfo {
                     name: "minReading",
                     type_name: "OcaInt16",
+                    ty: TypeDesc::I16,
                 },
                 ParamInfo {
                     name: "maxReading",
                     type_name: "OcaInt16",
+                    ty: TypeDesc::I16,
                 },
             ],
             deprecated: false,
@@ -7888,6 +8722,7 @@ pub static OCA_INT32_ACTUATOR: ClassInfo = ClassInfo {
             name: "Setting",
             id: PropertyId { level: 5, index: 1 },
             type_name: "OcaInt32",
+            ty: TypeDesc::I32,
             deprecated: false,
             alias_of: None,
         },
@@ -7901,14 +8736,17 @@ pub static OCA_INT32_ACTUATOR: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Setting",
                     type_name: "OcaInt32",
+                    ty: TypeDesc::I32,
                 },
                 ParamInfo {
                     name: "minSetting",
                     type_name: "OcaInt32",
+                    ty: TypeDesc::I32,
                 },
                 ParamInfo {
                     name: "maxSetting",
                     type_name: "OcaInt32",
+                    ty: TypeDesc::I32,
                 },
             ],
             deprecated: false,
@@ -7921,6 +8759,7 @@ pub static OCA_INT32_ACTUATOR: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Setting",
                     type_name: "OcaInt32",
+                    ty: TypeDesc::I32,
                 },
             ],
             outputs: &[],
@@ -7948,6 +8787,7 @@ pub static OCA_INT32_SENSOR: ClassInfo = ClassInfo {
             name: "Reading",
             id: PropertyId { level: 5, index: 1 },
             type_name: "OcaInt32",
+            ty: TypeDesc::I32,
             deprecated: false,
             alias_of: None,
         },
@@ -7961,14 +8801,17 @@ pub static OCA_INT32_SENSOR: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Reading",
                     type_name: "OcaInt32",
+                    ty: TypeDesc::I32,
                 },
                 ParamInfo {
                     name: "minReading",
                     type_name: "OcaInt32",
+                    ty: TypeDesc::I32,
                 },
                 ParamInfo {
                     name: "maxReading",
                     type_name: "OcaInt32",
+                    ty: TypeDesc::I32,
                 },
             ],
             deprecated: false,
@@ -7994,6 +8837,7 @@ pub static OCA_INT64_ACTUATOR: ClassInfo = ClassInfo {
             name: "Setting",
             id: PropertyId { level: 5, index: 1 },
             type_name: "OcaInt64",
+            ty: TypeDesc::I64,
             deprecated: false,
             alias_of: None,
         },
@@ -8007,14 +8851,17 @@ pub static OCA_INT64_ACTUATOR: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Setting",
                     type_name: "OcaInt64",
+                    ty: TypeDesc::I64,
                 },
                 ParamInfo {
                     name: "minSetting",
                     type_name: "OcaInt64",
+                    ty: TypeDesc::I64,
                 },
                 ParamInfo {
                     name: "maxSetting",
                     type_name: "OcaInt64",
+                    ty: TypeDesc::I64,
                 },
             ],
             deprecated: false,
@@ -8027,6 +8874,7 @@ pub static OCA_INT64_ACTUATOR: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Value",
                     type_name: "OcaInt64",
+                    ty: TypeDesc::I64,
                 },
             ],
             outputs: &[],
@@ -8054,6 +8902,7 @@ pub static OCA_INT64_SENSOR: ClassInfo = ClassInfo {
             name: "Reading",
             id: PropertyId { level: 5, index: 1 },
             type_name: "OcaInt64",
+            ty: TypeDesc::I64,
             deprecated: false,
             alias_of: None,
         },
@@ -8067,14 +8916,17 @@ pub static OCA_INT64_SENSOR: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Reading",
                     type_name: "OcaInt64",
+                    ty: TypeDesc::I64,
                 },
                 ParamInfo {
                     name: "minReading",
                     type_name: "OcaInt64",
+                    ty: TypeDesc::I64,
                 },
                 ParamInfo {
                     name: "maxReading",
                     type_name: "OcaInt64",
+                    ty: TypeDesc::I64,
                 },
             ],
             deprecated: false,
@@ -8100,6 +8952,7 @@ pub static OCA_INT8_ACTUATOR: ClassInfo = ClassInfo {
             name: "Setting",
             id: PropertyId { level: 5, index: 1 },
             type_name: "OcaInt8",
+            ty: TypeDesc::I8,
             deprecated: false,
             alias_of: None,
         },
@@ -8113,14 +8966,17 @@ pub static OCA_INT8_ACTUATOR: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Setting",
                     type_name: "OcaInt8",
+                    ty: TypeDesc::I8,
                 },
                 ParamInfo {
                     name: "minSetting",
                     type_name: "OcaInt8",
+                    ty: TypeDesc::I8,
                 },
                 ParamInfo {
                     name: "maxSetting",
                     type_name: "OcaInt8",
+                    ty: TypeDesc::I8,
                 },
             ],
             deprecated: false,
@@ -8133,6 +8989,7 @@ pub static OCA_INT8_ACTUATOR: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Setting",
                     type_name: "OcaInt8",
+                    ty: TypeDesc::I8,
                 },
             ],
             outputs: &[],
@@ -8160,6 +9017,7 @@ pub static OCA_INT8_SENSOR: ClassInfo = ClassInfo {
             name: "Reading",
             id: PropertyId { level: 5, index: 1 },
             type_name: "OcaInt8",
+            ty: TypeDesc::I8,
             deprecated: false,
             alias_of: None,
         },
@@ -8173,14 +9031,17 @@ pub static OCA_INT8_SENSOR: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Reading",
                     type_name: "OcaInt8",
+                    ty: TypeDesc::I8,
                 },
                 ParamInfo {
                     name: "minReading",
                     type_name: "OcaInt8",
+                    ty: TypeDesc::I8,
                 },
                 ParamInfo {
                     name: "maxReading",
                     type_name: "OcaInt8",
+                    ty: TypeDesc::I8,
                 },
             ],
             deprecated: false,
@@ -8206,6 +9067,7 @@ pub static OCA_JSON_ACTUATOR: ClassInfo = ClassInfo {
             name: "Value",
             id: PropertyId { level: 5, index: 1 },
             type_name: "OcaJsonValue",
+            ty: TypeDesc::String,
             deprecated: false,
             alias_of: None,
         },
@@ -8213,6 +9075,7 @@ pub static OCA_JSON_ACTUATOR: ClassInfo = ClassInfo {
             name: "MaxLen",
             id: PropertyId { level: 5, index: 2 },
             type_name: "OcaUint16",
+            ty: TypeDesc::U16,
             deprecated: false,
             alias_of: None,
         },
@@ -8226,6 +9089,7 @@ pub static OCA_JSON_ACTUATOR: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Value",
                     type_name: "OcaJsonValue",
+                    ty: TypeDesc::String,
                 },
             ],
             deprecated: false,
@@ -8238,6 +9102,7 @@ pub static OCA_JSON_ACTUATOR: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Setting",
                     type_name: "OcaJsonValue",
+                    ty: TypeDesc::String,
                 },
             ],
             outputs: &[],
@@ -8252,6 +9117,7 @@ pub static OCA_JSON_ACTUATOR: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Len",
                     type_name: "OcaUint16",
+                    ty: TypeDesc::U16,
                 },
             ],
             deprecated: false,
@@ -8280,6 +9146,7 @@ pub static OCA_JSON_SENSOR: ClassInfo = ClassInfo {
             name: "Value",
             id: PropertyId { level: 5, index: 1 },
             type_name: "OcaJsonValue",
+            ty: TypeDesc::String,
             deprecated: false,
             alias_of: None,
         },
@@ -8287,6 +9154,7 @@ pub static OCA_JSON_SENSOR: ClassInfo = ClassInfo {
             name: "MaxLen",
             id: PropertyId { level: 5, index: 2 },
             type_name: "OcaUint16",
+            ty: TypeDesc::U16,
             deprecated: false,
             alias_of: None,
         },
@@ -8300,6 +9168,7 @@ pub static OCA_JSON_SENSOR: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Value",
                     type_name: "OcaJsonValue",
+                    ty: TypeDesc::String,
                 },
             ],
             deprecated: false,
@@ -8313,6 +9182,7 @@ pub static OCA_JSON_SENSOR: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Len",
                     type_name: "OcaUint16",
+                    ty: TypeDesc::U16,
                 },
             ],
             deprecated: false,
@@ -8325,6 +9195,7 @@ pub static OCA_JSON_SENSOR: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Len",
                     type_name: "OcaUint16",
+                    ty: TypeDesc::U16,
                 },
             ],
             outputs: &[],
@@ -8354,6 +9225,7 @@ pub static OCA_LEVEL_SENSOR: ClassInfo = ClassInfo {
             name: "Reading",
             id: PropertyId { level: 4, index: 1 },
             type_name: "OcaDB",
+            ty: TypeDesc::F32,
             deprecated: false,
             alias_of: None,
         },
@@ -8367,14 +9239,17 @@ pub static OCA_LEVEL_SENSOR: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Reading",
                     type_name: "OcaDB",
+                    ty: TypeDesc::F32,
                 },
                 ParamInfo {
                     name: "minReading",
                     type_name: "OcaDB",
+                    ty: TypeDesc::F32,
                 },
                 ParamInfo {
                     name: "maxReading",
                     type_name: "OcaDB",
+                    ty: TypeDesc::F32,
                 },
             ],
             deprecated: false,
@@ -8401,6 +9276,7 @@ pub static OCA_LIBRARY: ClassInfo = ClassInfo {
             name: "VolumeType",
             id: PropertyId { level: 3, index: 1 },
             type_name: "OcaLibVolType",
+            ty: TypeDesc::Struct(&super::desc::S_OcaLibVolType),
             deprecated: false,
             alias_of: None,
         },
@@ -8408,6 +9284,7 @@ pub static OCA_LIBRARY: ClassInfo = ClassInfo {
             name: "Access",
             id: PropertyId { level: 3, index: 2 },
             type_name: "OcaLibAccess",
+            ty: TypeDesc::Enum(&super::desc::E_OcaLibAccess),
             deprecated: false,
             alias_of: None,
         },
@@ -8415,6 +9292,10 @@ pub static OCA_LIBRARY: ClassInfo = ClassInfo {
             name: "Volumes",
             id: PropertyId { level: 3, index: 3 },
             type_name: "crate::OcaMap<OcaLibVolID, OcaLibVol>",
+            ty: TypeDesc::Map(
+                &TypeDesc::U32,
+                &TypeDesc::Struct(&super::desc::S_OcaLibVol),
+            ),
             deprecated: false,
             alias_of: None,
         },
@@ -8427,12 +9308,14 @@ pub static OCA_LIBRARY: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Volume",
                     type_name: "OcaLibVol",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaLibVol),
                 },
             ],
             outputs: &[
                 ParamInfo {
                     name: "ID",
                     type_name: "OcaLibVolID",
+                    ty: TypeDesc::U32,
                 },
             ],
             deprecated: false,
@@ -8445,10 +9328,12 @@ pub static OCA_LIBRARY: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "ID",
                     type_name: "OcaLibVolID",
+                    ty: TypeDesc::U32,
                 },
                 ParamInfo {
                     name: "Volume",
                     type_name: "OcaLibVol",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaLibVol),
                 },
             ],
             outputs: &[],
@@ -8462,6 +9347,7 @@ pub static OCA_LIBRARY: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "ID",
                     type_name: "OcaLibVolID",
+                    ty: TypeDesc::U32,
                 },
             ],
             outputs: &[],
@@ -8475,12 +9361,14 @@ pub static OCA_LIBRARY: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "ID",
                     type_name: "OcaLibVolID",
+                    ty: TypeDesc::U32,
                 },
             ],
             outputs: &[
                 ParamInfo {
                     name: "Volume",
                     type_name: "OcaLibVol",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaLibVol),
                 },
             ],
             deprecated: false,
@@ -8494,6 +9382,7 @@ pub static OCA_LIBRARY: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Count",
                     type_name: "OcaUint16",
+                    ty: TypeDesc::U16,
                 },
             ],
             deprecated: false,
@@ -8507,6 +9396,10 @@ pub static OCA_LIBRARY: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Volumes",
                     type_name: "crate::OcaMap<OcaLibVolID, OcaLibVol>",
+                    ty: TypeDesc::Map(
+                        &TypeDesc::U32,
+                        &TypeDesc::Struct(&super::desc::S_OcaLibVol),
+                    ),
                 },
             ],
             deprecated: false,
@@ -8520,6 +9413,7 @@ pub static OCA_LIBRARY: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Access",
                     type_name: "OcaLibAccess",
+                    ty: TypeDesc::Enum(&super::desc::E_OcaLibAccess),
                 },
             ],
             deprecated: false,
@@ -8532,6 +9426,7 @@ pub static OCA_LIBRARY: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Access",
                     type_name: "OcaLibAccess",
+                    ty: TypeDesc::Enum(&super::desc::E_OcaLibAccess),
                 },
             ],
             outputs: &[],
@@ -8544,6 +9439,7 @@ pub static OCA_LIBRARY: ClassInfo = ClassInfo {
             name: "OcaLibVolChanged",
             id: EventId { level: 3, index: 1 },
             data_type_name: "OcaLibVolChangedEventData",
+            data: TypeDesc::Struct(&super::desc::S_OcaLibVolChangedEventData),
             deprecated: false,
             alias_of: None,
         },
@@ -8578,6 +9474,7 @@ pub static OCA_LIBRARY_MANAGER: ClassInfo = ClassInfo {
             name: "Libraries",
             id: PropertyId { level: 3, index: 1 },
             type_name: "Vec<OcaLibraryIdentifier>",
+            ty: TypeDesc::List(&TypeDesc::Struct(&super::desc::S_OcaLibraryIdentifier)),
             deprecated: false,
             alias_of: None,
         },
@@ -8585,6 +9482,7 @@ pub static OCA_LIBRARY_MANAGER: ClassInfo = ClassInfo {
             name: "CurrentPatch",
             id: PropertyId { level: 3, index: 2 },
             type_name: "OcaClassVersionNumber",
+            ty: TypeDesc::U16,
             deprecated: false,
             alias_of: None,
         },
@@ -8597,12 +9495,14 @@ pub static OCA_LIBRARY_MANAGER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Type",
                     type_name: "OcaLibVolType",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaLibVolType),
                 },
             ],
             outputs: &[
                 ParamInfo {
                     name: "Identifier",
                     type_name: "OcaLibraryIdentifier",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaLibraryIdentifier),
                 },
             ],
             deprecated: false,
@@ -8615,6 +9515,7 @@ pub static OCA_LIBRARY_MANAGER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "ID",
                     type_name: "OcaONo",
+                    ty: TypeDesc::U32,
                 },
             ],
             outputs: &[],
@@ -8628,12 +9529,14 @@ pub static OCA_LIBRARY_MANAGER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Type",
                     type_name: "OcaLibVolType",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaLibVolType),
                 },
             ],
             outputs: &[
                 ParamInfo {
                     name: "Count",
                     type_name: "OcaUint16",
+                    ty: TypeDesc::U16,
                 },
             ],
             deprecated: false,
@@ -8646,12 +9549,16 @@ pub static OCA_LIBRARY_MANAGER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Type",
                     type_name: "OcaLibVolType",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaLibVolType),
                 },
             ],
             outputs: &[
                 ParamInfo {
                     name: "Libraries",
                     type_name: "Vec<OcaLibraryIdentifier>",
+                    ty: TypeDesc::List(
+                        &TypeDesc::Struct(&super::desc::S_OcaLibraryIdentifier),
+                    ),
                 },
             ],
             deprecated: false,
@@ -8665,6 +9572,7 @@ pub static OCA_LIBRARY_MANAGER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "ID",
                     type_name: "OcaLibVolIdentifier",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaLibVolIdentifier),
                 },
             ],
             deprecated: false,
@@ -8677,6 +9585,7 @@ pub static OCA_LIBRARY_MANAGER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "ID",
                     type_name: "OcaLibVolIdentifier",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaLibVolIdentifier),
                 },
             ],
             outputs: &[],
@@ -8714,14 +9623,17 @@ pub static OCA_LOCK_MANAGER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "target",
                     type_name: "OcaONo",
+                    ty: TypeDesc::U32,
                 },
                 ParamInfo {
                     name: "type",
                     type_name: "OcaLockState",
+                    ty: TypeDesc::Enum(&super::desc::E_OcaLockState),
                 },
                 ParamInfo {
                     name: "timeout",
                     type_name: "OcaTimeInterval",
+                    ty: TypeDesc::F32,
                 },
             ],
             outputs: &[],
@@ -8735,6 +9647,7 @@ pub static OCA_LOCK_MANAGER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "ONo",
                     type_name: "OcaONo",
+                    ty: TypeDesc::U32,
                 },
             ],
             outputs: &[],
@@ -8761,6 +9674,7 @@ pub static OCA_LOG: ClassInfo = ClassInfo {
             name: "Enabled",
             id: PropertyId { level: 3, index: 1 },
             type_name: "OcaBoolean",
+            ty: TypeDesc::Bool,
             deprecated: false,
             alias_of: None,
         },
@@ -8768,6 +9682,7 @@ pub static OCA_LOG: ClassInfo = ClassInfo {
             name: "SeverityThreshold",
             id: PropertyId { level: 3, index: 2 },
             type_name: "OcaLogSeverityLevel",
+            ty: TypeDesc::I32,
             deprecated: false,
             alias_of: None,
         },
@@ -8780,6 +9695,7 @@ pub static OCA_LOG: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Entry",
                     type_name: "OcaLogRecord",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaLogRecord),
                 },
             ],
             outputs: &[],
@@ -8794,6 +9710,7 @@ pub static OCA_LOG: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Severity",
                     type_name: "OcaLogSeverityLevel",
+                    ty: TypeDesc::I32,
                 },
             ],
             deprecated: false,
@@ -8806,6 +9723,7 @@ pub static OCA_LOG: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Severity",
                     type_name: "OcaLogSeverityLevel",
+                    ty: TypeDesc::I32,
                 },
             ],
             outputs: &[],
@@ -8819,16 +9737,19 @@ pub static OCA_LOG: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "LockType",
                     type_name: "OcaLockState",
+                    ty: TypeDesc::Enum(&super::desc::E_OcaLockState),
                 },
                 ParamInfo {
                     name: "Filter",
                     type_name: "OcaLogFilter",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaLogFilter),
                 },
             ],
             outputs: &[
                 ParamInfo {
                     name: "Handle",
                     type_name: "OcaIOSessionHandle",
+                    ty: TypeDesc::U32,
                 },
             ],
             deprecated: false,
@@ -8841,6 +9762,7 @@ pub static OCA_LOG: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Handle",
                     type_name: "OcaIOSessionHandle",
+                    ty: TypeDesc::U32,
                 },
             ],
             outputs: &[],
@@ -8854,32 +9776,39 @@ pub static OCA_LOG: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Handle",
                     type_name: "OcaIOSessionHandle",
+                    ty: TypeDesc::U32,
                 },
                 ParamInfo {
                     name: "RecStartNo",
                     type_name: "OcaUint64",
+                    ty: TypeDesc::U64,
                 },
                 ParamInfo {
                     name: "RecCount",
                     type_name: "OcaUint16",
+                    ty: TypeDesc::U16,
                 },
                 ParamInfo {
                     name: "MaxDataLength",
                     type_name: "OcaUint64",
+                    ty: TypeDesc::U64,
                 },
             ],
             outputs: &[
                 ParamInfo {
                     name: "EndOfData",
                     type_name: "OcaBoolean",
+                    ty: TypeDesc::Bool,
                 },
                 ParamInfo {
                     name: "LengthOfRequestedData",
                     type_name: "OcaUint64",
+                    ty: TypeDesc::U64,
                 },
                 ParamInfo {
                     name: "Records",
                     type_name: "Vec<OcaLogRecord>",
+                    ty: TypeDesc::List(&TypeDesc::Struct(&super::desc::S_OcaLogRecord)),
                 },
             ],
             deprecated: false,
@@ -8893,6 +9822,7 @@ pub static OCA_LOG: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Enabled",
                     type_name: "OcaBoolean",
+                    ty: TypeDesc::Bool,
                 },
             ],
             deprecated: false,
@@ -8905,6 +9835,7 @@ pub static OCA_LOG: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Enabled",
                     type_name: "OcaBoolean",
+                    ty: TypeDesc::Bool,
                 },
             ],
             outputs: &[],
@@ -8951,6 +9882,7 @@ pub static OCA_MATRIX: ClassInfo = ClassInfo {
             name: "X",
             id: PropertyId { level: 3, index: 1 },
             type_name: "OcaMatrixCoordinate",
+            ty: TypeDesc::U16,
             deprecated: true,
             alias_of: None,
         },
@@ -8958,6 +9890,7 @@ pub static OCA_MATRIX: ClassInfo = ClassInfo {
             name: "Y",
             id: PropertyId { level: 3, index: 2 },
             type_name: "OcaMatrixCoordinate",
+            ty: TypeDesc::U16,
             deprecated: true,
             alias_of: None,
         },
@@ -8965,6 +9898,7 @@ pub static OCA_MATRIX: ClassInfo = ClassInfo {
             name: "xSize",
             id: PropertyId { level: 3, index: 3 },
             type_name: "OcaMatrixCoordinate",
+            ty: TypeDesc::U16,
             deprecated: false,
             alias_of: None,
         },
@@ -8972,6 +9906,7 @@ pub static OCA_MATRIX: ClassInfo = ClassInfo {
             name: "ySize",
             id: PropertyId { level: 3, index: 4 },
             type_name: "OcaMatrixCoordinate",
+            ty: TypeDesc::U16,
             deprecated: false,
             alias_of: None,
         },
@@ -8979,6 +9914,7 @@ pub static OCA_MATRIX: ClassInfo = ClassInfo {
             name: "Members",
             id: PropertyId { level: 3, index: 5 },
             type_name: "crate::OcaArray2D<OcaONo>",
+            ty: TypeDesc::Array2D(&TypeDesc::U32),
             deprecated: false,
             alias_of: None,
         },
@@ -8986,6 +9922,7 @@ pub static OCA_MATRIX: ClassInfo = ClassInfo {
             name: "Proxy",
             id: PropertyId { level: 3, index: 6 },
             type_name: "OcaONo",
+            ty: TypeDesc::U32,
             deprecated: true,
             alias_of: None,
         },
@@ -8993,6 +9930,7 @@ pub static OCA_MATRIX: ClassInfo = ClassInfo {
             name: "PortsPerRow",
             id: PropertyId { level: 3, index: 7 },
             type_name: "OcaUint8",
+            ty: TypeDesc::U8,
             deprecated: false,
             alias_of: None,
         },
@@ -9000,6 +9938,7 @@ pub static OCA_MATRIX: ClassInfo = ClassInfo {
             name: "PortsPerColumn",
             id: PropertyId { level: 3, index: 8 },
             type_name: "OcaUint8",
+            ty: TypeDesc::U8,
             deprecated: false,
             alias_of: None,
         },
@@ -9013,10 +9952,12 @@ pub static OCA_MATRIX: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "x",
                     type_name: "OcaMatrixCoordinate",
+                    ty: TypeDesc::U16,
                 },
                 ParamInfo {
                     name: "y",
                     type_name: "OcaMatrixCoordinate",
+                    ty: TypeDesc::U16,
                 },
             ],
             deprecated: true,
@@ -9029,10 +9970,12 @@ pub static OCA_MATRIX: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "x",
                     type_name: "OcaMatrixCoordinate",
+                    ty: TypeDesc::U16,
                 },
                 ParamInfo {
                     name: "y",
                     type_name: "OcaMatrixCoordinate",
+                    ty: TypeDesc::U16,
                 },
             ],
             outputs: &[],
@@ -9047,26 +9990,32 @@ pub static OCA_MATRIX: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "xSize",
                     type_name: "OcaMatrixCoordinate",
+                    ty: TypeDesc::U16,
                 },
                 ParamInfo {
                     name: "ySize",
                     type_name: "OcaMatrixCoordinate",
+                    ty: TypeDesc::U16,
                 },
                 ParamInfo {
                     name: "minXSize",
                     type_name: "OcaMatrixCoordinate",
+                    ty: TypeDesc::U16,
                 },
                 ParamInfo {
                     name: "maxXSize",
                     type_name: "OcaMatrixCoordinate",
+                    ty: TypeDesc::U16,
                 },
                 ParamInfo {
                     name: "minYSize",
                     type_name: "OcaMatrixCoordinate",
+                    ty: TypeDesc::U16,
                 },
                 ParamInfo {
                     name: "maxYSize",
                     type_name: "OcaMatrixCoordinate",
+                    ty: TypeDesc::U16,
                 },
             ],
             deprecated: false,
@@ -9079,10 +10028,12 @@ pub static OCA_MATRIX: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "xSize",
                     type_name: "OcaMatrixCoordinate",
+                    ty: TypeDesc::U16,
                 },
                 ParamInfo {
                     name: "ySize",
                     type_name: "OcaMatrixCoordinate",
+                    ty: TypeDesc::U16,
                 },
             ],
             outputs: &[],
@@ -9097,6 +10048,7 @@ pub static OCA_MATRIX: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "members",
                     type_name: "crate::OcaArray2D<OcaONo>",
+                    ty: TypeDesc::Array2D(&TypeDesc::U32),
                 },
             ],
             deprecated: false,
@@ -9109,6 +10061,7 @@ pub static OCA_MATRIX: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "members",
                     type_name: "crate::OcaArray2D<OcaONo>",
+                    ty: TypeDesc::Array2D(&TypeDesc::U32),
                 },
             ],
             outputs: &[],
@@ -9122,16 +10075,19 @@ pub static OCA_MATRIX: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "x",
                     type_name: "OcaMatrixCoordinate",
+                    ty: TypeDesc::U16,
                 },
                 ParamInfo {
                     name: "y",
                     type_name: "OcaMatrixCoordinate",
+                    ty: TypeDesc::U16,
                 },
             ],
             outputs: &[
                 ParamInfo {
                     name: "memberONo",
                     type_name: "OcaONo",
+                    ty: TypeDesc::U32,
                 },
             ],
             deprecated: false,
@@ -9144,14 +10100,17 @@ pub static OCA_MATRIX: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "x",
                     type_name: "OcaMatrixCoordinate",
+                    ty: TypeDesc::U16,
                 },
                 ParamInfo {
                     name: "y",
                     type_name: "OcaMatrixCoordinate",
+                    ty: TypeDesc::U16,
                 },
                 ParamInfo {
                     name: "memberONo",
                     type_name: "OcaONo",
+                    ty: TypeDesc::U32,
                 },
             ],
             outputs: &[],
@@ -9166,6 +10125,7 @@ pub static OCA_MATRIX: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "ONo",
                     type_name: "OcaONo",
+                    ty: TypeDesc::U32,
                 },
             ],
             deprecated: true,
@@ -9178,6 +10138,7 @@ pub static OCA_MATRIX: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "ONo",
                     type_name: "OcaONo",
+                    ty: TypeDesc::U32,
                 },
             ],
             outputs: &[],
@@ -9192,6 +10153,7 @@ pub static OCA_MATRIX: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Ports",
                     type_name: "OcaUint8",
+                    ty: TypeDesc::U8,
                 },
             ],
             deprecated: false,
@@ -9204,6 +10166,7 @@ pub static OCA_MATRIX: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Ports",
                     type_name: "OcaUint8",
+                    ty: TypeDesc::U8,
                 },
             ],
             outputs: &[],
@@ -9218,6 +10181,7 @@ pub static OCA_MATRIX: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Ports",
                     type_name: "OcaUint8",
+                    ty: TypeDesc::U8,
                 },
             ],
             deprecated: false,
@@ -9230,6 +10194,7 @@ pub static OCA_MATRIX: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Ports",
                     type_name: "OcaUint8",
+                    ty: TypeDesc::U8,
                 },
             ],
             outputs: &[],
@@ -9243,10 +10208,12 @@ pub static OCA_MATRIX: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "x",
                     type_name: "OcaMatrixCoordinate",
+                    ty: TypeDesc::U16,
                 },
                 ParamInfo {
                     name: "y",
                     type_name: "OcaMatrixCoordinate",
+                    ty: TypeDesc::U16,
                 },
             ],
             outputs: &[],
@@ -9268,20 +10235,28 @@ pub static OCA_MATRIX: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "TargetMembers",
                     type_name: "crate::OcaList32<OcaMatrixCoordinates>",
+                    ty: TypeDesc::List32(
+                        &TypeDesc::Struct(&super::desc::S_OcaMatrixCoordinates),
+                    ),
                 },
                 ParamInfo {
                     name: "TargetMethod",
                     type_name: "OcaMethodID",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaMethodID),
                 },
                 ParamInfo {
                     name: "InData",
                     type_name: "Vec<crate::OcaLongBlob>",
+                    ty: TypeDesc::List(&TypeDesc::LongBlob),
                 },
             ],
             outputs: &[
                 ParamInfo {
                     name: "Results",
                     type_name: "Vec<OcaCommandResult>",
+                    ty: TypeDesc::List(
+                        &TypeDesc::Struct(&super::desc::S_OcaCommandResult),
+                    ),
                 },
             ],
             deprecated: false,
@@ -9294,12 +10269,18 @@ pub static OCA_MATRIX: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Commands",
                     type_name: "crate::OcaList32<OcaMatrixCommand>",
+                    ty: TypeDesc::List32(
+                        &TypeDesc::Struct(&super::desc::S_OcaMatrixCommand),
+                    ),
                 },
             ],
             outputs: &[
                 ParamInfo {
                     name: "Results",
                     type_name: "crate::OcaList32<OcaCommandResult>",
+                    ty: TypeDesc::List32(
+                        &TypeDesc::Struct(&super::desc::S_OcaCommandResult),
+                    ),
                 },
             ],
             deprecated: false,
@@ -9359,6 +10340,7 @@ pub static OCA_MEDIA_CLOCK: ClassInfo = ClassInfo {
             name: "Type",
             id: PropertyId { level: 3, index: 1 },
             type_name: "OcaMediaClockType",
+            ty: TypeDesc::Enum(&super::desc::E_OcaMediaClockType),
             deprecated: false,
             alias_of: None,
         },
@@ -9366,6 +10348,7 @@ pub static OCA_MEDIA_CLOCK: ClassInfo = ClassInfo {
             name: "DomainID",
             id: PropertyId { level: 3, index: 2 },
             type_name: "OcaUint16",
+            ty: TypeDesc::U16,
             deprecated: false,
             alias_of: None,
         },
@@ -9373,6 +10356,7 @@ pub static OCA_MEDIA_CLOCK: ClassInfo = ClassInfo {
             name: "RatesSupported",
             id: PropertyId { level: 3, index: 3 },
             type_name: "Vec<OcaMediaClockRate>",
+            ty: TypeDesc::List(&TypeDesc::Struct(&super::desc::S_OcaMediaClockRate)),
             deprecated: false,
             alias_of: None,
         },
@@ -9380,6 +10364,7 @@ pub static OCA_MEDIA_CLOCK: ClassInfo = ClassInfo {
             name: "CurrentRate",
             id: PropertyId { level: 3, index: 4 },
             type_name: "OcaMediaClockRate",
+            ty: TypeDesc::Struct(&super::desc::S_OcaMediaClockRate),
             deprecated: false,
             alias_of: None,
         },
@@ -9387,6 +10372,7 @@ pub static OCA_MEDIA_CLOCK: ClassInfo = ClassInfo {
             name: "LockState",
             id: PropertyId { level: 3, index: 5 },
             type_name: "OcaMediaClockLockState",
+            ty: TypeDesc::Enum(&super::desc::E_OcaMediaClockLockState),
             deprecated: false,
             alias_of: None,
         },
@@ -9400,6 +10386,7 @@ pub static OCA_MEDIA_CLOCK: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Type",
                     type_name: "OcaMediaClockType",
+                    ty: TypeDesc::Enum(&super::desc::E_OcaMediaClockType),
                 },
             ],
             deprecated: false,
@@ -9412,6 +10399,7 @@ pub static OCA_MEDIA_CLOCK: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Type",
                     type_name: "OcaMediaClockType",
+                    ty: TypeDesc::Enum(&super::desc::E_OcaMediaClockType),
                 },
             ],
             outputs: &[],
@@ -9426,6 +10414,7 @@ pub static OCA_MEDIA_CLOCK: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "ID",
                     type_name: "OcaUint16",
+                    ty: TypeDesc::U16,
                 },
             ],
             deprecated: false,
@@ -9438,6 +10427,7 @@ pub static OCA_MEDIA_CLOCK: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "ID",
                     type_name: "OcaUint16",
+                    ty: TypeDesc::U16,
                 },
             ],
             outputs: &[],
@@ -9452,6 +10442,9 @@ pub static OCA_MEDIA_CLOCK: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "ID",
                     type_name: "Vec<OcaMediaClockRate>",
+                    ty: TypeDesc::List(
+                        &TypeDesc::Struct(&super::desc::S_OcaMediaClockRate),
+                    ),
                 },
             ],
             deprecated: false,
@@ -9465,6 +10458,7 @@ pub static OCA_MEDIA_CLOCK: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "rate",
                     type_name: "OcaMediaClockRate",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaMediaClockRate),
                 },
             ],
             deprecated: false,
@@ -9477,6 +10471,7 @@ pub static OCA_MEDIA_CLOCK: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "rate",
                     type_name: "OcaMediaClockRate",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaMediaClockRate),
                 },
             ],
             outputs: &[],
@@ -9491,6 +10486,7 @@ pub static OCA_MEDIA_CLOCK: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "state",
                     type_name: "OcaMediaClockLockState",
+                    ty: TypeDesc::Enum(&super::desc::E_OcaMediaClockLockState),
                 },
             ],
             deprecated: false,
@@ -9528,6 +10524,7 @@ pub static OCA_MEDIA_CLOCK3: ClassInfo = ClassInfo {
             name: "Availability",
             id: PropertyId { level: 3, index: 1 },
             type_name: "OcaMediaClockAvailability",
+            ty: TypeDesc::Enum(&super::desc::E_OcaMediaClockAvailability),
             deprecated: false,
             alias_of: None,
         },
@@ -9535,6 +10532,7 @@ pub static OCA_MEDIA_CLOCK3: ClassInfo = ClassInfo {
             name: "TimeSourceONo",
             id: PropertyId { level: 3, index: 2 },
             type_name: "OcaONo",
+            ty: TypeDesc::U32,
             deprecated: false,
             alias_of: None,
         },
@@ -9542,6 +10540,7 @@ pub static OCA_MEDIA_CLOCK3: ClassInfo = ClassInfo {
             name: "Offset",
             id: PropertyId { level: 3, index: 3 },
             type_name: "OcaTime",
+            ty: TypeDesc::Struct(&super::desc::S_OcaTime),
             deprecated: false,
             alias_of: None,
         },
@@ -9549,6 +10548,7 @@ pub static OCA_MEDIA_CLOCK3: ClassInfo = ClassInfo {
             name: "CurrentRate",
             id: PropertyId { level: 3, index: 4 },
             type_name: "OcaMediaClockRate",
+            ty: TypeDesc::Struct(&super::desc::S_OcaMediaClockRate),
             deprecated: false,
             alias_of: None,
         },
@@ -9556,6 +10556,10 @@ pub static OCA_MEDIA_CLOCK3: ClassInfo = ClassInfo {
             name: "SupportedRates",
             id: PropertyId { level: 3, index: 5 },
             type_name: "crate::OcaMap<OcaONo, Vec<OcaMediaClockRate>>",
+            ty: TypeDesc::Map(
+                &TypeDesc::U32,
+                &TypeDesc::List(&TypeDesc::Struct(&super::desc::S_OcaMediaClockRate)),
+            ),
             deprecated: false,
             alias_of: None,
         },
@@ -9569,6 +10573,7 @@ pub static OCA_MEDIA_CLOCK3: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Availability",
                     type_name: "OcaMediaClockAvailability",
+                    ty: TypeDesc::Enum(&super::desc::E_OcaMediaClockAvailability),
                 },
             ],
             deprecated: false,
@@ -9581,6 +10586,7 @@ pub static OCA_MEDIA_CLOCK3: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Availability",
                     type_name: "OcaMediaClockAvailability",
+                    ty: TypeDesc::Enum(&super::desc::E_OcaMediaClockAvailability),
                 },
             ],
             outputs: &[],
@@ -9595,10 +10601,12 @@ pub static OCA_MEDIA_CLOCK3: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Rate",
                     type_name: "OcaMediaClockRate",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaMediaClockRate),
                 },
                 ParamInfo {
                     name: "TimeSourceONo",
                     type_name: "OcaONo",
+                    ty: TypeDesc::U32,
                 },
             ],
             deprecated: false,
@@ -9611,10 +10619,12 @@ pub static OCA_MEDIA_CLOCK3: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Rate",
                     type_name: "OcaMediaClockRate",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaMediaClockRate),
                 },
                 ParamInfo {
                     name: "TimeSourceONo",
                     type_name: "OcaONo",
+                    ty: TypeDesc::U32,
                 },
             ],
             outputs: &[],
@@ -9629,6 +10639,7 @@ pub static OCA_MEDIA_CLOCK3: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Offset",
                     type_name: "OcaTime",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaTime),
                 },
             ],
             deprecated: false,
@@ -9641,6 +10652,7 @@ pub static OCA_MEDIA_CLOCK3: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Offset",
                     type_name: "OcaTime",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaTime),
                 },
             ],
             outputs: &[],
@@ -9655,6 +10667,12 @@ pub static OCA_MEDIA_CLOCK3: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Rates",
                     type_name: "crate::OcaMap<OcaONo, Vec<OcaMediaClockRate>>",
+                    ty: TypeDesc::Map(
+                        &TypeDesc::U32,
+                        &TypeDesc::List(
+                            &TypeDesc::Struct(&super::desc::S_OcaMediaClockRate),
+                        ),
+                    ),
                 },
             ],
             deprecated: false,
@@ -9690,6 +10708,7 @@ pub static OCA_MEDIA_CLOCK_MANAGER: ClassInfo = ClassInfo {
             name: "ClockSourceTypesSupported",
             id: PropertyId { level: 3, index: 1 },
             type_name: "Vec<OcaMediaClockType>",
+            ty: TypeDesc::List(&TypeDesc::Enum(&super::desc::E_OcaMediaClockType)),
             deprecated: true,
             alias_of: None,
         },
@@ -9697,6 +10716,7 @@ pub static OCA_MEDIA_CLOCK_MANAGER: ClassInfo = ClassInfo {
             name: "Clocks",
             id: PropertyId { level: 3, index: 2 },
             type_name: "Vec<OcaONo>",
+            ty: TypeDesc::List(&TypeDesc::U32),
             deprecated: true,
             alias_of: None,
         },
@@ -9704,6 +10724,7 @@ pub static OCA_MEDIA_CLOCK_MANAGER: ClassInfo = ClassInfo {
             name: "Clock3s",
             id: PropertyId { level: 3, index: 3 },
             type_name: "Vec<OcaONo>",
+            ty: TypeDesc::List(&TypeDesc::U32),
             deprecated: false,
             alias_of: None,
         },
@@ -9717,6 +10738,7 @@ pub static OCA_MEDIA_CLOCK_MANAGER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Clocks",
                     type_name: "Vec<OcaONo>",
+                    ty: TypeDesc::List(&TypeDesc::U32),
                 },
             ],
             deprecated: true,
@@ -9730,6 +10752,9 @@ pub static OCA_MEDIA_CLOCK_MANAGER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "MediaClockTypes",
                     type_name: "Vec<OcaMediaClockType>",
+                    ty: TypeDesc::List(
+                        &TypeDesc::Enum(&super::desc::E_OcaMediaClockType),
+                    ),
                 },
             ],
             deprecated: true,
@@ -9743,6 +10768,7 @@ pub static OCA_MEDIA_CLOCK_MANAGER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Clocks",
                     type_name: "Vec<OcaONo>",
+                    ty: TypeDesc::List(&TypeDesc::U32),
                 },
             ],
             deprecated: false,
@@ -9782,6 +10808,7 @@ pub static OCA_MEDIA_RECORDER_PLAYER: ClassInfo = ClassInfo {
             name: "State",
             id: PropertyId { level: 4, index: 1 },
             type_name: "OcaMediaRecorderPlayerState",
+            ty: TypeDesc::Enum(&super::desc::E_OcaMediaRecorderPlayerState),
             deprecated: false,
             alias_of: None,
         },
@@ -9789,6 +10816,7 @@ pub static OCA_MEDIA_RECORDER_PLAYER: ClassInfo = ClassInfo {
             name: "TrackCount",
             id: PropertyId { level: 4, index: 2 },
             type_name: "OcaUint16",
+            ty: TypeDesc::U16,
             deprecated: false,
             alias_of: None,
         },
@@ -9796,6 +10824,7 @@ pub static OCA_MEDIA_RECORDER_PLAYER: ClassInfo = ClassInfo {
             name: "TrackFunctions",
             id: PropertyId { level: 4, index: 3 },
             type_name: "Vec<OcaMediaTrackFunction>",
+            ty: TypeDesc::List(&TypeDesc::BitSet),
             deprecated: false,
             alias_of: None,
         },
@@ -9803,6 +10832,7 @@ pub static OCA_MEDIA_RECORDER_PLAYER: ClassInfo = ClassInfo {
             name: "PlayOption",
             id: PropertyId { level: 4, index: 4 },
             type_name: "OcaMediaPlayOption",
+            ty: TypeDesc::Enum(&super::desc::E_OcaMediaPlayOption),
             deprecated: false,
             alias_of: None,
         },
@@ -9810,6 +10840,7 @@ pub static OCA_MEDIA_RECORDER_PLAYER: ClassInfo = ClassInfo {
             name: "WindowStart",
             id: PropertyId { level: 4, index: 5 },
             type_name: "OcaMediaVolumePosition",
+            ty: TypeDesc::Struct(&super::desc::S_OcaMediaVolumePosition),
             deprecated: false,
             alias_of: None,
         },
@@ -9817,6 +10848,7 @@ pub static OCA_MEDIA_RECORDER_PLAYER: ClassInfo = ClassInfo {
             name: "WindowEnd",
             id: PropertyId { level: 4, index: 6 },
             type_name: "OcaMediaVolumePosition",
+            ty: TypeDesc::Struct(&super::desc::S_OcaMediaVolumePosition),
             deprecated: false,
             alias_of: None,
         },
@@ -9824,6 +10856,7 @@ pub static OCA_MEDIA_RECORDER_PLAYER: ClassInfo = ClassInfo {
             name: "Position",
             id: PropertyId { level: 4, index: 7 },
             type_name: "OcaMediaVolumePosition",
+            ty: TypeDesc::Struct(&super::desc::S_OcaMediaVolumePosition),
             deprecated: false,
             alias_of: None,
         },
@@ -9836,14 +10869,17 @@ pub static OCA_MEDIA_RECORDER_PLAYER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "DatasetONo",
                     type_name: "OcaONo",
+                    ty: TypeDesc::U32,
                 },
                 ParamInfo {
                     name: "AccessMode",
                     type_name: "OcaMediaAccessMode",
+                    ty: TypeDesc::Enum(&super::desc::E_OcaMediaAccessMode),
                 },
                 ParamInfo {
                     name: "LockState",
                     type_name: "OcaLockState",
+                    ty: TypeDesc::Enum(&super::desc::E_OcaLockState),
                 },
             ],
             outputs: &[],
@@ -9898,6 +10934,7 @@ pub static OCA_MEDIA_RECORDER_PLAYER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "State",
                     type_name: "OcaMediaRecorderPlayerState",
+                    ty: TypeDesc::Enum(&super::desc::E_OcaMediaRecorderPlayerState),
                 },
             ],
             deprecated: false,
@@ -9911,6 +10948,7 @@ pub static OCA_MEDIA_RECORDER_PLAYER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "TrackCount",
                     type_name: "OcaUint16",
+                    ty: TypeDesc::U16,
                 },
             ],
             deprecated: false,
@@ -9923,6 +10961,7 @@ pub static OCA_MEDIA_RECORDER_PLAYER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "TrackCount",
                     type_name: "OcaUint16",
+                    ty: TypeDesc::U16,
                 },
             ],
             outputs: &[],
@@ -9937,6 +10976,7 @@ pub static OCA_MEDIA_RECORDER_PLAYER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Functions",
                     type_name: "Vec<OcaMediaTrackFunction>",
+                    ty: TypeDesc::List(&TypeDesc::BitSet),
                 },
             ],
             deprecated: false,
@@ -9949,6 +10989,7 @@ pub static OCA_MEDIA_RECORDER_PLAYER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Functions",
                     type_name: "Vec<OcaMediaTrackFunction>",
+                    ty: TypeDesc::List(&TypeDesc::BitSet),
                 },
             ],
             outputs: &[],
@@ -9963,6 +11004,7 @@ pub static OCA_MEDIA_RECORDER_PLAYER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Option",
                     type_name: "OcaMediaPlayOption",
+                    ty: TypeDesc::Enum(&super::desc::E_OcaMediaPlayOption),
                 },
             ],
             deprecated: false,
@@ -9975,6 +11017,7 @@ pub static OCA_MEDIA_RECORDER_PLAYER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Option",
                     type_name: "OcaMediaPlayOption",
+                    ty: TypeDesc::Enum(&super::desc::E_OcaMediaPlayOption),
                 },
             ],
             outputs: &[],
@@ -9989,6 +11032,7 @@ pub static OCA_MEDIA_RECORDER_PLAYER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Position",
                     type_name: "OcaMediaVolumePosition",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaMediaVolumePosition),
                 },
             ],
             deprecated: false,
@@ -10001,6 +11045,7 @@ pub static OCA_MEDIA_RECORDER_PLAYER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Position",
                     type_name: "OcaMediaVolumePosition",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaMediaVolumePosition),
                 },
             ],
             outputs: &[],
@@ -10015,10 +11060,12 @@ pub static OCA_MEDIA_RECORDER_PLAYER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "FirstPosition",
                     type_name: "OcaMediaVolumePosition",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaMediaVolumePosition),
                 },
                 ParamInfo {
                     name: "LastPosition",
                     type_name: "OcaMediaVolumePosition",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaMediaVolumePosition),
                 },
             ],
             deprecated: false,
@@ -10031,10 +11078,12 @@ pub static OCA_MEDIA_RECORDER_PLAYER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "FirstPosition",
                     type_name: "OcaMediaVolumePosition",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaMediaVolumePosition),
                 },
                 ParamInfo {
                     name: "LastPosition",
                     type_name: "OcaMediaVolumePosition",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaMediaVolumePosition),
                 },
             ],
             outputs: &[],
@@ -10083,6 +11132,7 @@ pub static OCA_MEDIA_TRANSPORT_APPLICATION: ClassInfo = ClassInfo {
             name: "Ports",
             id: PropertyId { level: 3, index: 1 },
             type_name: "Vec<OcaPort>",
+            ty: TypeDesc::List(&TypeDesc::Struct(&super::desc::S_OcaPort)),
             deprecated: false,
             alias_of: None,
         },
@@ -10090,6 +11140,10 @@ pub static OCA_MEDIA_TRANSPORT_APPLICATION: ClassInfo = ClassInfo {
             name: "PortClockMap",
             id: PropertyId { level: 3, index: 2 },
             type_name: "crate::OcaMap<OcaPortID, OcaPortClockMapEntry>",
+            ty: TypeDesc::Map(
+                &TypeDesc::Struct(&super::desc::S_OcaPortID),
+                &TypeDesc::Struct(&super::desc::S_OcaPortClockMapEntry),
+            ),
             deprecated: false,
             alias_of: None,
         },
@@ -10097,6 +11151,7 @@ pub static OCA_MEDIA_TRANSPORT_APPLICATION: ClassInfo = ClassInfo {
             name: "MaxInputEndpoints",
             id: PropertyId { level: 3, index: 3 },
             type_name: "OcaUint16",
+            ty: TypeDesc::U16,
             deprecated: false,
             alias_of: None,
         },
@@ -10104,6 +11159,7 @@ pub static OCA_MEDIA_TRANSPORT_APPLICATION: ClassInfo = ClassInfo {
             name: "MaxOutputEndpoints",
             id: PropertyId { level: 3, index: 4 },
             type_name: "OcaUint16",
+            ty: TypeDesc::U16,
             deprecated: false,
             alias_of: None,
         },
@@ -10111,6 +11167,7 @@ pub static OCA_MEDIA_TRANSPORT_APPLICATION: ClassInfo = ClassInfo {
             name: "MaxPortsPerChannel",
             id: PropertyId { level: 3, index: 5 },
             type_name: "OcaUint16",
+            ty: TypeDesc::U16,
             deprecated: false,
             alias_of: None,
         },
@@ -10118,6 +11175,7 @@ pub static OCA_MEDIA_TRANSPORT_APPLICATION: ClassInfo = ClassInfo {
             name: "MaxChannelsPerEndpoint",
             id: PropertyId { level: 3, index: 6 },
             type_name: "OcaUint16",
+            ty: TypeDesc::U16,
             deprecated: false,
             alias_of: None,
         },
@@ -10125,6 +11183,9 @@ pub static OCA_MEDIA_TRANSPORT_APPLICATION: ClassInfo = ClassInfo {
             name: "MediaStreamModeCapabilities",
             id: PropertyId { level: 3, index: 7 },
             type_name: "Vec<OcaMediaStreamModeCapability>",
+            ty: TypeDesc::List(
+                &TypeDesc::Struct(&super::desc::S_OcaMediaStreamModeCapability),
+            ),
             deprecated: false,
             alias_of: None,
         },
@@ -10132,6 +11193,7 @@ pub static OCA_MEDIA_TRANSPORT_APPLICATION: ClassInfo = ClassInfo {
             name: "TransportTimingParameters",
             id: PropertyId { level: 3, index: 8 },
             type_name: "OcaMediaTransportTimingParameters",
+            ty: TypeDesc::Struct(&super::desc::S_OcaMediaTransportTimingParameters),
             deprecated: false,
             alias_of: None,
         },
@@ -10139,6 +11201,7 @@ pub static OCA_MEDIA_TRANSPORT_APPLICATION: ClassInfo = ClassInfo {
             name: "AlignmentLevelLimits",
             id: PropertyId { level: 3, index: 9 },
             type_name: "OcaInterval<OcaDBFS>",
+            ty: TypeDesc::Struct(&super::desc::G_OcaInterval_OcaDBFS_),
             deprecated: false,
             alias_of: None,
         },
@@ -10146,6 +11209,9 @@ pub static OCA_MEDIA_TRANSPORT_APPLICATION: ClassInfo = ClassInfo {
             name: "Endpoints",
             id: PropertyId { level: 3, index: 10 },
             type_name: "Vec<OcaMediaStreamEndpoint>",
+            ty: TypeDesc::List(
+                &TypeDesc::Struct(&super::desc::S_OcaMediaStreamEndpoint),
+            ),
             deprecated: false,
             alias_of: None,
         },
@@ -10153,6 +11219,10 @@ pub static OCA_MEDIA_TRANSPORT_APPLICATION: ClassInfo = ClassInfo {
             name: "EndpointStatuses",
             id: PropertyId { level: 3, index: 11 },
             type_name: "crate::OcaMap<OcaMediaStreamEndpointID, OcaMediaStreamEndpointStatus>",
+            ty: TypeDesc::Map(
+                &TypeDesc::U32,
+                &TypeDesc::Struct(&super::desc::S_OcaMediaStreamEndpointStatus),
+            ),
             deprecated: false,
             alias_of: None,
         },
@@ -10160,6 +11230,10 @@ pub static OCA_MEDIA_TRANSPORT_APPLICATION: ClassInfo = ClassInfo {
             name: "EndpointCounterSets",
             id: PropertyId { level: 3, index: 12 },
             type_name: "crate::OcaMap<OcaID16, OcaCounterSet>",
+            ty: TypeDesc::Map(
+                &TypeDesc::U16,
+                &TypeDesc::Struct(&super::desc::S_OcaCounterSet),
+            ),
             deprecated: false,
             alias_of: None,
         },
@@ -10167,6 +11241,7 @@ pub static OCA_MEDIA_TRANSPORT_APPLICATION: ClassInfo = ClassInfo {
             name: "TransportSessionControlAgentONos",
             id: PropertyId { level: 3, index: 13 },
             type_name: "Vec<OcaONo>",
+            ty: TypeDesc::List(&TypeDesc::U32),
             deprecated: false,
             alias_of: None,
         },
@@ -10179,16 +11254,19 @@ pub static OCA_MEDIA_TRANSPORT_APPLICATION: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Name",
                     type_name: "OcaString",
+                    ty: TypeDesc::String,
                 },
                 ParamInfo {
                     name: "Mode",
                     type_name: "OcaIODirection",
+                    ty: TypeDesc::Enum(&super::desc::E_OcaIODirection),
                 },
             ],
             outputs: &[
                 ParamInfo {
                     name: "ID",
                     type_name: "OcaPortID",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaPortID),
                 },
             ],
             deprecated: false,
@@ -10201,6 +11279,7 @@ pub static OCA_MEDIA_TRANSPORT_APPLICATION: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "ID",
                     type_name: "OcaPortID",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaPortID),
                 },
             ],
             outputs: &[],
@@ -10215,6 +11294,7 @@ pub static OCA_MEDIA_TRANSPORT_APPLICATION: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "OcaPorts",
                     type_name: "Vec<OcaPort>",
+                    ty: TypeDesc::List(&TypeDesc::Struct(&super::desc::S_OcaPort)),
                 },
             ],
             deprecated: false,
@@ -10227,12 +11307,14 @@ pub static OCA_MEDIA_TRANSPORT_APPLICATION: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "PortID",
                     type_name: "OcaPortID",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaPortID),
                 },
             ],
             outputs: &[
                 ParamInfo {
                     name: "Name",
                     type_name: "OcaString",
+                    ty: TypeDesc::String,
                 },
             ],
             deprecated: false,
@@ -10245,10 +11327,12 @@ pub static OCA_MEDIA_TRANSPORT_APPLICATION: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "PortID",
                     type_name: "OcaPortID",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaPortID),
                 },
                 ParamInfo {
                     name: "Name",
                     type_name: "OcaString",
+                    ty: TypeDesc::String,
                 },
             ],
             outputs: &[],
@@ -10263,6 +11347,10 @@ pub static OCA_MEDIA_TRANSPORT_APPLICATION: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Map",
                     type_name: "crate::OcaMap<OcaPortID, OcaPortClockMapEntry>",
+                    ty: TypeDesc::Map(
+                        &TypeDesc::Struct(&super::desc::S_OcaPortID),
+                        &TypeDesc::Struct(&super::desc::S_OcaPortClockMapEntry),
+                    ),
                 },
             ],
             deprecated: false,
@@ -10275,6 +11363,10 @@ pub static OCA_MEDIA_TRANSPORT_APPLICATION: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Map",
                     type_name: "crate::OcaMap<OcaPortID, OcaPortClockMapEntry>",
+                    ty: TypeDesc::Map(
+                        &TypeDesc::Struct(&super::desc::S_OcaPortID),
+                        &TypeDesc::Struct(&super::desc::S_OcaPortClockMapEntry),
+                    ),
                 },
             ],
             outputs: &[],
@@ -10288,10 +11380,12 @@ pub static OCA_MEDIA_TRANSPORT_APPLICATION: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "ID",
                     type_name: "OcaPortID",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaPortID),
                 },
                 ParamInfo {
                     name: "Entry",
                     type_name: "OcaPortClockMapEntry",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaPortClockMapEntry),
                 },
             ],
             outputs: &[],
@@ -10305,6 +11399,7 @@ pub static OCA_MEDIA_TRANSPORT_APPLICATION: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "ID",
                     type_name: "OcaPortID",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaPortID),
                 },
             ],
             outputs: &[],
@@ -10318,12 +11413,14 @@ pub static OCA_MEDIA_TRANSPORT_APPLICATION: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "ID",
                     type_name: "OcaPortID",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaPortID),
                 },
             ],
             outputs: &[
                 ParamInfo {
                     name: "Entry",
                     type_name: "OcaPortClockMapEntry",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaPortClockMapEntry),
                 },
             ],
             deprecated: false,
@@ -10337,10 +11434,12 @@ pub static OCA_MEDIA_TRANSPORT_APPLICATION: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "MaxOutputCount",
                     type_name: "OcaUint16",
+                    ty: TypeDesc::U16,
                 },
                 ParamInfo {
                     name: "MaxInputCount",
                     type_name: "OcaUint16",
+                    ty: TypeDesc::U16,
                 },
             ],
             deprecated: false,
@@ -10354,6 +11453,7 @@ pub static OCA_MEDIA_TRANSPORT_APPLICATION: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Value",
                     type_name: "OcaUint16",
+                    ty: TypeDesc::U16,
                 },
             ],
             deprecated: false,
@@ -10367,6 +11467,7 @@ pub static OCA_MEDIA_TRANSPORT_APPLICATION: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Value",
                     type_name: "OcaUint16",
+                    ty: TypeDesc::U16,
                 },
             ],
             deprecated: false,
@@ -10379,6 +11480,7 @@ pub static OCA_MEDIA_TRANSPORT_APPLICATION: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Limits",
                     type_name: "OcaInterval<OcaDBFS>",
+                    ty: TypeDesc::Struct(&super::desc::G_OcaInterval_OcaDBFS_),
                 },
             ],
             outputs: &[],
@@ -10393,6 +11495,9 @@ pub static OCA_MEDIA_TRANSPORT_APPLICATION: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Capabilities",
                     type_name: "Vec<OcaMediaStreamModeCapability>",
+                    ty: TypeDesc::List(
+                        &TypeDesc::Struct(&super::desc::S_OcaMediaStreamModeCapability),
+                    ),
                 },
             ],
             deprecated: false,
@@ -10405,6 +11510,9 @@ pub static OCA_MEDIA_TRANSPORT_APPLICATION: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Capabilities",
                     type_name: "Vec<OcaMediaStreamModeCapability>",
+                    ty: TypeDesc::List(
+                        &TypeDesc::Struct(&super::desc::S_OcaMediaStreamModeCapability),
+                    ),
                 },
             ],
             outputs: &[],
@@ -10418,12 +11526,14 @@ pub static OCA_MEDIA_TRANSPORT_APPLICATION: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "CapabilityID",
                     type_name: "OcaID16",
+                    ty: TypeDesc::U16,
                 },
             ],
             outputs: &[
                 ParamInfo {
                     name: "Capability",
                     type_name: "OcaMediaStreamModeCapability",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaMediaStreamModeCapability),
                 },
             ],
             deprecated: false,
@@ -10437,6 +11547,9 @@ pub static OCA_MEDIA_TRANSPORT_APPLICATION: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Parameters",
                     type_name: "OcaMediaTransportTimingParameters",
+                    ty: TypeDesc::Struct(
+                        &super::desc::S_OcaMediaTransportTimingParameters,
+                    ),
                 },
             ],
             deprecated: false,
@@ -10449,6 +11562,9 @@ pub static OCA_MEDIA_TRANSPORT_APPLICATION: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Parameters",
                     type_name: "OcaMediaTransportTimingParameters",
+                    ty: TypeDesc::Struct(
+                        &super::desc::S_OcaMediaTransportTimingParameters,
+                    ),
                 },
             ],
             outputs: &[],
@@ -10463,6 +11579,7 @@ pub static OCA_MEDIA_TRANSPORT_APPLICATION: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Limits",
                     type_name: "OcaInterval<OcaDBFS>",
+                    ty: TypeDesc::Struct(&super::desc::G_OcaInterval_OcaDBFS_),
                 },
             ],
             deprecated: false,
@@ -10476,6 +11593,9 @@ pub static OCA_MEDIA_TRANSPORT_APPLICATION: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Endpoints",
                     type_name: "Vec<OcaMediaStreamEndpoint>",
+                    ty: TypeDesc::List(
+                        &TypeDesc::Struct(&super::desc::S_OcaMediaStreamEndpoint),
+                    ),
                 },
             ],
             deprecated: false,
@@ -10488,12 +11608,14 @@ pub static OCA_MEDIA_TRANSPORT_APPLICATION: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "ID",
                     type_name: "OcaMediaStreamEndpointID",
+                    ty: TypeDesc::U32,
                 },
             ],
             outputs: &[
                 ParamInfo {
                     name: "Endpoint",
                     type_name: "OcaMediaStreamEndpoint",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaMediaStreamEndpoint),
                 },
             ],
             deprecated: false,
@@ -10507,6 +11629,10 @@ pub static OCA_MEDIA_TRANSPORT_APPLICATION: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Statuses",
                     type_name: "crate::OcaMap<OcaMediaStreamEndpointID, OcaMediaStreamEndpointStatus>",
+                    ty: TypeDesc::Map(
+                        &TypeDesc::U32,
+                        &TypeDesc::Struct(&super::desc::S_OcaMediaStreamEndpointStatus),
+                    ),
                 },
             ],
             deprecated: false,
@@ -10519,12 +11645,14 @@ pub static OCA_MEDIA_TRANSPORT_APPLICATION: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "ID",
                     type_name: "OcaMediaStreamEndpointID",
+                    ty: TypeDesc::U32,
                 },
             ],
             outputs: &[
                 ParamInfo {
                     name: "Status",
                     type_name: "OcaMediaStreamEndpointStatus",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaMediaStreamEndpointStatus),
                 },
             ],
             deprecated: false,
@@ -10537,16 +11665,19 @@ pub static OCA_MEDIA_TRANSPORT_APPLICATION: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Endpoint",
                     type_name: "OcaMediaStreamEndpoint",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaMediaStreamEndpoint),
                 },
                 ParamInfo {
                     name: "InitialStatus",
                     type_name: "OcaMediaStreamEndpointState",
+                    ty: TypeDesc::Enum(&super::desc::E_OcaMediaStreamEndpointState),
                 },
             ],
             outputs: &[
                 ParamInfo {
                     name: "Endpoint",
                     type_name: "OcaMediaStreamEndpoint",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaMediaStreamEndpoint),
                 },
             ],
             deprecated: false,
@@ -10559,6 +11690,7 @@ pub static OCA_MEDIA_TRANSPORT_APPLICATION: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "ID",
                     type_name: "OcaMediaStreamEndpointID",
+                    ty: TypeDesc::U32,
                 },
             ],
             outputs: &[],
@@ -10572,10 +11704,12 @@ pub static OCA_MEDIA_TRANSPORT_APPLICATION: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "EndpointID",
                     type_name: "OcaMediaStreamEndpointID",
+                    ty: TypeDesc::U32,
                 },
                 ParamInfo {
                     name: "Command",
                     type_name: "OcaMediaStreamEndpointCommand",
+                    ty: TypeDesc::Enum(&super::desc::E_OcaMediaStreamEndpointCommand),
                 },
             ],
             outputs: &[],
@@ -10589,10 +11723,12 @@ pub static OCA_MEDIA_TRANSPORT_APPLICATION: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "EndpointID",
                     type_name: "OcaMediaStreamEndpointID",
+                    ty: TypeDesc::U32,
                 },
                 ParamInfo {
                     name: "Label",
                     type_name: "OcaString",
+                    ty: TypeDesc::String,
                 },
             ],
             outputs: &[],
@@ -10606,10 +11742,12 @@ pub static OCA_MEDIA_TRANSPORT_APPLICATION: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "EndpointID",
                     type_name: "OcaMediaStreamEndpointID",
+                    ty: TypeDesc::U32,
                 },
                 ParamInfo {
                     name: "StreamMode",
                     type_name: "OcaMediaStreamMode",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaMediaStreamMode),
                 },
             ],
             outputs: &[],
@@ -10623,10 +11761,15 @@ pub static OCA_MEDIA_TRANSPORT_APPLICATION: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "EndpointID",
                     type_name: "OcaMediaStreamEndpointID",
+                    ty: TypeDesc::U32,
                 },
                 ParamInfo {
                     name: "ChannelMap",
                     type_name: "crate::OcaMultiMap<OcaID16, OcaPortID>",
+                    ty: TypeDesc::MultiMap(
+                        &TypeDesc::U16,
+                        &TypeDesc::Struct(&super::desc::S_OcaPortID),
+                    ),
                 },
             ],
             outputs: &[],
@@ -10640,10 +11783,12 @@ pub static OCA_MEDIA_TRANSPORT_APPLICATION: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "EndpointID",
                     type_name: "OcaMediaStreamEndpointID",
+                    ty: TypeDesc::U32,
                 },
                 ParamInfo {
                     name: "Level",
                     type_name: "OcaDBFS",
+                    ty: TypeDesc::F32,
                 },
             ],
             outputs: &[],
@@ -10657,16 +11802,19 @@ pub static OCA_MEDIA_TRANSPORT_APPLICATION: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "ID",
                     type_name: "OcaMediaStreamEndpointID",
+                    ty: TypeDesc::U32,
                 },
             ],
             outputs: &[
                 ParamInfo {
                     name: "ReferenceType",
                     type_name: "OcaTimeReferenceType",
+                    ty: TypeDesc::Enum(&super::desc::E_OcaTimeReferenceType),
                 },
                 ParamInfo {
                     name: "ReferenceID",
                     type_name: "OcaString",
+                    ty: TypeDesc::String,
                 },
             ],
             deprecated: false,
@@ -10679,10 +11827,12 @@ pub static OCA_MEDIA_TRANSPORT_APPLICATION: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "EndpointID",
                     type_name: "OcaMediaStreamEndpointID",
+                    ty: TypeDesc::U32,
                 },
                 ParamInfo {
                     name: "Data",
                     type_name: "OcaAdaptationData",
+                    ty: TypeDesc::Blob,
                 },
             ],
             outputs: &[],
@@ -10697,6 +11847,10 @@ pub static OCA_MEDIA_TRANSPORT_APPLICATION: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Sets",
                     type_name: "crate::OcaMap<OcaMediaStreamEndpointID, OcaCounterSet>",
+                    ty: TypeDesc::Map(
+                        &TypeDesc::U32,
+                        &TypeDesc::Struct(&super::desc::S_OcaCounterSet),
+                    ),
                 },
             ],
             deprecated: false,
@@ -10709,12 +11863,14 @@ pub static OCA_MEDIA_TRANSPORT_APPLICATION: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "EndpointID",
                     type_name: "OcaMediaStreamEndpointID",
+                    ty: TypeDesc::U32,
                 },
             ],
             outputs: &[
                 ParamInfo {
                     name: "CounterSet",
                     type_name: "OcaCounterSet",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaCounterSet),
                 },
             ],
             deprecated: false,
@@ -10727,16 +11883,19 @@ pub static OCA_MEDIA_TRANSPORT_APPLICATION: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "EndpointID",
                     type_name: "OcaMediaStreamEndpointID",
+                    ty: TypeDesc::U32,
                 },
                 ParamInfo {
                     name: "CounterID",
                     type_name: "OcaID16",
+                    ty: TypeDesc::U16,
                 },
             ],
             outputs: &[
                 ParamInfo {
                     name: "Counter",
                     type_name: "OcaCounter",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaCounter),
                 },
             ],
             deprecated: false,
@@ -10749,14 +11908,17 @@ pub static OCA_MEDIA_TRANSPORT_APPLICATION: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "EndpointID",
                     type_name: "OcaMediaStreamEndpointID",
+                    ty: TypeDesc::U32,
                 },
                 ParamInfo {
                     name: "CounterID",
                     type_name: "OcaID16",
+                    ty: TypeDesc::U16,
                 },
                 ParamInfo {
                     name: "NotifierONo",
                     type_name: "OcaONo",
+                    ty: TypeDesc::U32,
                 },
             ],
             outputs: &[],
@@ -10770,14 +11932,17 @@ pub static OCA_MEDIA_TRANSPORT_APPLICATION: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "EndpointID",
                     type_name: "OcaMediaStreamEndpointID",
+                    ty: TypeDesc::U32,
                 },
                 ParamInfo {
                     name: "CounterID",
                     type_name: "OcaID16",
+                    ty: TypeDesc::U16,
                 },
                 ParamInfo {
                     name: "NotifierONo",
                     type_name: "OcaONo",
+                    ty: TypeDesc::U32,
                 },
             ],
             outputs: &[],
@@ -10791,10 +11956,12 @@ pub static OCA_MEDIA_TRANSPORT_APPLICATION: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "EndpointID",
                     type_name: "OcaMediaStreamEndpointID",
+                    ty: TypeDesc::U32,
                 },
                 ParamInfo {
                     name: "CounterID",
                     type_name: "OcaID16",
+                    ty: TypeDesc::U16,
                 },
             ],
             outputs: &[],
@@ -10809,6 +11976,7 @@ pub static OCA_MEDIA_TRANSPORT_APPLICATION: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "ONos",
                     type_name: "Vec<OcaONo>",
+                    ty: TypeDesc::List(&TypeDesc::U32),
                 },
             ],
             deprecated: false,
@@ -10821,6 +11989,7 @@ pub static OCA_MEDIA_TRANSPORT_APPLICATION: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "ONos",
                     type_name: "Vec<OcaONo>",
+                    ty: TypeDesc::List(&TypeDesc::U32),
                 },
             ],
             outputs: &[],
@@ -10948,6 +12117,7 @@ pub static OCA_MEDIA_TRANSPORT_NETWORK: ClassInfo = ClassInfo {
             name: "Protocol",
             id: PropertyId { level: 3, index: 1 },
             type_name: "OcaNetworkMediaProtocol",
+            ty: TypeDesc::Enum(&super::desc::E_OcaNetworkMediaProtocol),
             deprecated: false,
             alias_of: None,
         },
@@ -10955,6 +12125,7 @@ pub static OCA_MEDIA_TRANSPORT_NETWORK: ClassInfo = ClassInfo {
             name: "Ports",
             id: PropertyId { level: 3, index: 2 },
             type_name: "Vec<OcaPort>",
+            ty: TypeDesc::List(&TypeDesc::Struct(&super::desc::S_OcaPort)),
             deprecated: false,
             alias_of: None,
         },
@@ -10962,6 +12133,7 @@ pub static OCA_MEDIA_TRANSPORT_NETWORK: ClassInfo = ClassInfo {
             name: "MaxSourceConnectors",
             id: PropertyId { level: 3, index: 3 },
             type_name: "OcaUint16",
+            ty: TypeDesc::U16,
             deprecated: false,
             alias_of: None,
         },
@@ -10969,6 +12141,7 @@ pub static OCA_MEDIA_TRANSPORT_NETWORK: ClassInfo = ClassInfo {
             name: "MaxSinkConnectors",
             id: PropertyId { level: 3, index: 4 },
             type_name: "OcaUint16",
+            ty: TypeDesc::U16,
             deprecated: false,
             alias_of: None,
         },
@@ -10976,6 +12149,7 @@ pub static OCA_MEDIA_TRANSPORT_NETWORK: ClassInfo = ClassInfo {
             name: "MaxPinsPerConnector",
             id: PropertyId { level: 3, index: 5 },
             type_name: "OcaUint16",
+            ty: TypeDesc::U16,
             deprecated: false,
             alias_of: None,
         },
@@ -10983,6 +12157,7 @@ pub static OCA_MEDIA_TRANSPORT_NETWORK: ClassInfo = ClassInfo {
             name: "MaxPortsPerPin",
             id: PropertyId { level: 3, index: 6 },
             type_name: "OcaUint16",
+            ty: TypeDesc::U16,
             deprecated: false,
             alias_of: None,
         },
@@ -10990,6 +12165,7 @@ pub static OCA_MEDIA_TRANSPORT_NETWORK: ClassInfo = ClassInfo {
             name: "AlignmentLevel",
             id: PropertyId { level: 3, index: 7 },
             type_name: "OcaDBFS",
+            ty: TypeDesc::F32,
             deprecated: false,
             alias_of: None,
         },
@@ -10997,6 +12173,7 @@ pub static OCA_MEDIA_TRANSPORT_NETWORK: ClassInfo = ClassInfo {
             name: "AlignmentGain",
             id: PropertyId { level: 3, index: 8 },
             type_name: "OcaDB",
+            ty: TypeDesc::F32,
             deprecated: false,
             alias_of: None,
         },
@@ -11010,6 +12187,7 @@ pub static OCA_MEDIA_TRANSPORT_NETWORK: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Protocol",
                     type_name: "OcaNetworkMediaProtocol",
+                    ty: TypeDesc::Enum(&super::desc::E_OcaNetworkMediaProtocol),
                 },
             ],
             deprecated: false,
@@ -11023,6 +12201,7 @@ pub static OCA_MEDIA_TRANSPORT_NETWORK: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "OcaPorts",
                     type_name: "Vec<OcaPort>",
+                    ty: TypeDesc::List(&TypeDesc::Struct(&super::desc::S_OcaPort)),
                 },
             ],
             deprecated: false,
@@ -11035,12 +12214,14 @@ pub static OCA_MEDIA_TRANSPORT_NETWORK: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "PortID",
                     type_name: "OcaPortID",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaPortID),
                 },
             ],
             outputs: &[
                 ParamInfo {
                     name: "Name",
                     type_name: "OcaString",
+                    ty: TypeDesc::String,
                 },
             ],
             deprecated: false,
@@ -11053,10 +12234,12 @@ pub static OCA_MEDIA_TRANSPORT_NETWORK: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "PortID",
                     type_name: "OcaPortID",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaPortID),
                 },
                 ParamInfo {
                     name: "Name",
                     type_name: "OcaString",
+                    ty: TypeDesc::String,
                 },
             ],
             outputs: &[],
@@ -11071,6 +12254,7 @@ pub static OCA_MEDIA_TRANSPORT_NETWORK: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "MaxSourceConnectors",
                     type_name: "OcaUint16",
+                    ty: TypeDesc::U16,
                 },
             ],
             deprecated: false,
@@ -11084,6 +12268,7 @@ pub static OCA_MEDIA_TRANSPORT_NETWORK: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "MaxSinkConnectors",
                     type_name: "OcaUint16",
+                    ty: TypeDesc::U16,
                 },
             ],
             deprecated: false,
@@ -11097,6 +12282,7 @@ pub static OCA_MEDIA_TRANSPORT_NETWORK: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "MaxPins",
                     type_name: "OcaUint16",
+                    ty: TypeDesc::U16,
                 },
             ],
             deprecated: false,
@@ -11110,6 +12296,7 @@ pub static OCA_MEDIA_TRANSPORT_NETWORK: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "MaxPins",
                     type_name: "OcaUint16",
+                    ty: TypeDesc::U16,
                 },
             ],
             deprecated: false,
@@ -11123,6 +12310,9 @@ pub static OCA_MEDIA_TRANSPORT_NETWORK: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Connectors",
                     type_name: "Vec<OcaMediaSourceConnector>",
+                    ty: TypeDesc::List(
+                        &TypeDesc::Struct(&super::desc::S_OcaMediaSourceConnector),
+                    ),
                 },
             ],
             deprecated: false,
@@ -11135,12 +12325,14 @@ pub static OCA_MEDIA_TRANSPORT_NETWORK: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "ID",
                     type_name: "OcaMediaConnectorID",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaMediaConnectorID),
                 },
             ],
             outputs: &[
                 ParamInfo {
                     name: "Connector",
                     type_name: "OcaMediaSourceConnector",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaMediaSourceConnector),
                 },
             ],
             deprecated: false,
@@ -11154,6 +12346,9 @@ pub static OCA_MEDIA_TRANSPORT_NETWORK: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Connectors",
                     type_name: "Vec<OcaMediaSinkConnector>",
+                    ty: TypeDesc::List(
+                        &TypeDesc::Struct(&super::desc::S_OcaMediaSinkConnector),
+                    ),
                 },
             ],
             deprecated: false,
@@ -11166,12 +12361,14 @@ pub static OCA_MEDIA_TRANSPORT_NETWORK: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "ID",
                     type_name: "OcaMediaConnectorID",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaMediaConnectorID),
                 },
             ],
             outputs: &[
                 ParamInfo {
                     name: "Connector",
                     type_name: "OcaMediaSinkConnector",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaMediaSinkConnector),
                 },
             ],
             deprecated: false,
@@ -11185,6 +12382,9 @@ pub static OCA_MEDIA_TRANSPORT_NETWORK: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Statuses",
                     type_name: "Vec<OcaMediaConnectorStatus>",
+                    ty: TypeDesc::List(
+                        &TypeDesc::Struct(&super::desc::S_OcaMediaConnectorStatus),
+                    ),
                 },
             ],
             deprecated: false,
@@ -11197,12 +12397,14 @@ pub static OCA_MEDIA_TRANSPORT_NETWORK: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "ConnectorID",
                     type_name: "OcaMediaConnectorID",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaMediaConnectorID),
                 },
             ],
             outputs: &[
                 ParamInfo {
                     name: "Status",
                     type_name: "OcaMediaConnectorStatus",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaMediaConnectorStatus),
                 },
             ],
             deprecated: false,
@@ -11215,10 +12417,12 @@ pub static OCA_MEDIA_TRANSPORT_NETWORK: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Connector",
                     type_name: "OcaMediaSourceConnector",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaMediaSourceConnector),
                 },
                 ParamInfo {
                     name: "InitialStatus",
                     type_name: "OcaMediaConnectorState",
+                    ty: TypeDesc::Enum(&super::desc::E_OcaMediaConnectorState),
                 },
             ],
             outputs: &[],
@@ -11232,16 +12436,19 @@ pub static OCA_MEDIA_TRANSPORT_NETWORK: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "InitialStatus",
                     type_name: "OcaMediaConnectorStatus",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaMediaConnectorStatus),
                 },
                 ParamInfo {
                     name: "Connector",
                     type_name: "OcaMediaSinkConnector",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaMediaSinkConnector),
                 },
             ],
             outputs: &[
                 ParamInfo {
                     name: "Connector",
                     type_name: "OcaMediaSinkConnector",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaMediaSinkConnector),
                 },
             ],
             deprecated: false,
@@ -11254,10 +12461,12 @@ pub static OCA_MEDIA_TRANSPORT_NETWORK: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "ConnectorID",
                     type_name: "OcaMediaConnectorID",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaMediaConnectorID),
                 },
                 ParamInfo {
                     name: "Command",
                     type_name: "OcaMediaConnectorCommand",
+                    ty: TypeDesc::Enum(&super::desc::E_OcaMediaConnectorCommand),
                 },
             ],
             outputs: &[],
@@ -11271,10 +12480,15 @@ pub static OCA_MEDIA_TRANSPORT_NETWORK: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "ConnectorID",
                     type_name: "OcaMediaConnectorID",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaMediaConnectorID),
                 },
                 ParamInfo {
                     name: "ChannelPinMap",
                     type_name: "crate::OcaMap<OcaUint16, OcaPortID>",
+                    ty: TypeDesc::Map(
+                        &TypeDesc::U16,
+                        &TypeDesc::Struct(&super::desc::S_OcaPortID),
+                    ),
                 },
             ],
             outputs: &[],
@@ -11288,10 +12502,15 @@ pub static OCA_MEDIA_TRANSPORT_NETWORK: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "ConnectorID",
                     type_name: "OcaMediaConnectorID",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaMediaConnectorID),
                 },
                 ParamInfo {
                     name: "ChannelPinMap",
                     type_name: "crate::OcaMultiMap<OcaUint16, OcaPortID>",
+                    ty: TypeDesc::MultiMap(
+                        &TypeDesc::U16,
+                        &TypeDesc::Struct(&super::desc::S_OcaPortID),
+                    ),
                 },
             ],
             outputs: &[],
@@ -11305,10 +12524,12 @@ pub static OCA_MEDIA_TRANSPORT_NETWORK: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "ConnectorID",
                     type_name: "OcaMediaConnectorID",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaMediaConnectorID),
                 },
                 ParamInfo {
                     name: "Connection",
                     type_name: "OcaMediaConnection",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaMediaConnection),
                 },
             ],
             outputs: &[],
@@ -11322,10 +12543,12 @@ pub static OCA_MEDIA_TRANSPORT_NETWORK: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "ConnectorID",
                     type_name: "OcaMediaConnectorID",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaMediaConnectorID),
                 },
                 ParamInfo {
                     name: "Coding",
                     type_name: "OcaMediaCoding",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaMediaCoding),
                 },
             ],
             outputs: &[],
@@ -11339,10 +12562,12 @@ pub static OCA_MEDIA_TRANSPORT_NETWORK: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "ConnectorID",
                     type_name: "OcaMediaConnectorID",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaMediaConnectorID),
                 },
                 ParamInfo {
                     name: "Level",
                     type_name: "OcaDBFS",
+                    ty: TypeDesc::F32,
                 },
             ],
             outputs: &[],
@@ -11356,10 +12581,12 @@ pub static OCA_MEDIA_TRANSPORT_NETWORK: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "ConnectorID",
                     type_name: "OcaMediaConnectorID",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaMediaConnectorID),
                 },
                 ParamInfo {
                     name: "Gain",
                     type_name: "OcaDB",
+                    ty: TypeDesc::F32,
                 },
             ],
             outputs: &[],
@@ -11373,6 +12600,7 @@ pub static OCA_MEDIA_TRANSPORT_NETWORK: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "ID",
                     type_name: "OcaMediaConnectorID",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaMediaConnectorID),
                 },
             ],
             outputs: &[],
@@ -11387,14 +12615,17 @@ pub static OCA_MEDIA_TRANSPORT_NETWORK: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Level",
                     type_name: "OcaDBFS",
+                    ty: TypeDesc::F32,
                 },
                 ParamInfo {
                     name: "MinLevel",
                     type_name: "OcaDBFS",
+                    ty: TypeDesc::F32,
                 },
                 ParamInfo {
                     name: "MaxLevel",
                     type_name: "OcaDBFS",
+                    ty: TypeDesc::F32,
                 },
             ],
             deprecated: false,
@@ -11408,14 +12639,17 @@ pub static OCA_MEDIA_TRANSPORT_NETWORK: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Gain",
                     type_name: "OcaDB",
+                    ty: TypeDesc::F32,
                 },
                 ParamInfo {
                     name: "minGain",
                     type_name: "OcaDB",
+                    ty: TypeDesc::F32,
                 },
                 ParamInfo {
                     name: "maxGain",
                     type_name: "OcaDB",
+                    ty: TypeDesc::F32,
                 },
             ],
             deprecated: false,
@@ -11427,6 +12661,9 @@ pub static OCA_MEDIA_TRANSPORT_NETWORK: ClassInfo = ClassInfo {
             name: "SourceConnectorChanged",
             id: EventId { level: 3, index: 1 },
             data_type_name: "OcaMediaSourceConnectorChangedEventData",
+            data: TypeDesc::Struct(
+                &super::desc::S_OcaMediaSourceConnectorChangedEventData,
+            ),
             deprecated: false,
             alias_of: None,
         },
@@ -11434,6 +12671,9 @@ pub static OCA_MEDIA_TRANSPORT_NETWORK: ClassInfo = ClassInfo {
             name: "SinkConnectorChanged",
             id: EventId { level: 3, index: 2 },
             data_type_name: "OcaMediaSinkConnectorChangedEventData",
+            data: TypeDesc::Struct(
+                &super::desc::S_OcaMediaSinkConnectorChangedEventData,
+            ),
             deprecated: false,
             alias_of: None,
         },
@@ -11441,6 +12681,7 @@ pub static OCA_MEDIA_TRANSPORT_NETWORK: ClassInfo = ClassInfo {
             name: "ConnectorStatusChanged",
             id: EventId { level: 3, index: 3 },
             data_type_name: "OcaMediaConnectorStatusChangedEventData",
+            data: TypeDesc::Struct(&super::desc::S_OcaMediaConnectorStatus),
             deprecated: false,
             alias_of: None,
         },
@@ -11502,6 +12743,7 @@ pub static OCA_MEDIA_TRANSPORT_SESSION_AGENT: ClassInfo = ClassInfo {
             name: "SessionType",
             id: PropertyId { level: 3, index: 1 },
             type_name: "OcaString",
+            ty: TypeDesc::String,
             deprecated: false,
             alias_of: None,
         },
@@ -11509,6 +12751,9 @@ pub static OCA_MEDIA_TRANSPORT_SESSION_AGENT: ClassInfo = ClassInfo {
             name: "Sessions",
             id: PropertyId { level: 3, index: 2 },
             type_name: "Vec<OcaMediaTransportSession>",
+            ty: TypeDesc::List(
+                &TypeDesc::Struct(&super::desc::S_OcaMediaTransportSession),
+            ),
             deprecated: false,
             alias_of: None,
         },
@@ -11516,6 +12761,10 @@ pub static OCA_MEDIA_TRANSPORT_SESSION_AGENT: ClassInfo = ClassInfo {
             name: "SessionStatuses",
             id: PropertyId { level: 3, index: 3 },
             type_name: "crate::OcaMap<OcaMediaTransportSessionID, OcaMediaTransportSessionStatus>",
+            ty: TypeDesc::Map(
+                &TypeDesc::U32,
+                &TypeDesc::Struct(&super::desc::S_OcaMediaTransportSessionStatus),
+            ),
             deprecated: false,
             alias_of: None,
         },
@@ -11523,6 +12772,7 @@ pub static OCA_MEDIA_TRANSPORT_SESSION_AGENT: ClassInfo = ClassInfo {
             name: "AdaptationData",
             id: PropertyId { level: 3, index: 4 },
             type_name: "OcaAdaptationData",
+            ty: TypeDesc::Blob,
             deprecated: false,
             alias_of: None,
         },
@@ -11536,6 +12786,7 @@ pub static OCA_MEDIA_TRANSPORT_SESSION_AGENT: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Type",
                     type_name: "OcaString",
+                    ty: TypeDesc::String,
                 },
             ],
             deprecated: false,
@@ -11549,6 +12800,9 @@ pub static OCA_MEDIA_TRANSPORT_SESSION_AGENT: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Sessions",
                     type_name: "Vec<OcaMediaTransportSession>",
+                    ty: TypeDesc::List(
+                        &TypeDesc::Struct(&super::desc::S_OcaMediaTransportSession),
+                    ),
                 },
             ],
             deprecated: false,
@@ -11561,12 +12815,14 @@ pub static OCA_MEDIA_TRANSPORT_SESSION_AGENT: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "ID",
                     type_name: "OcaMediaTransportSessionID",
+                    ty: TypeDesc::U32,
                 },
             ],
             outputs: &[
                 ParamInfo {
                     name: "Session",
                     type_name: "OcaMediaTransportSession",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaMediaTransportSession),
                 },
             ],
             deprecated: false,
@@ -11579,12 +12835,14 @@ pub static OCA_MEDIA_TRANSPORT_SESSION_AGENT: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Session",
                     type_name: "OcaMediaTransportSession",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaMediaTransportSession),
                 },
             ],
             outputs: &[
                 ParamInfo {
                     name: "Session",
                     type_name: "OcaMediaTransportSession",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaMediaTransportSession),
                 },
             ],
             deprecated: false,
@@ -11597,18 +12855,22 @@ pub static OCA_MEDIA_TRANSPORT_SESSION_AGENT: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "IDinternal",
                     type_name: "OcaMediaTransportSessionID",
+                    ty: TypeDesc::U32,
                 },
                 ParamInfo {
                     name: "IDexternal",
                     type_name: "OcaBlob",
+                    ty: TypeDesc::Blob,
                 },
                 ParamInfo {
                     name: "UserLabel",
                     type_name: "OcaString",
+                    ty: TypeDesc::String,
                 },
                 ParamInfo {
                     name: "AdaptationData",
                     type_name: "OcaBlob",
+                    ty: TypeDesc::Blob,
                 },
             ],
             outputs: &[],
@@ -11622,6 +12884,7 @@ pub static OCA_MEDIA_TRANSPORT_SESSION_AGENT: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "ID",
                     type_name: "OcaMediaTransportSessionID",
+                    ty: TypeDesc::U32,
                 },
             ],
             outputs: &[],
@@ -11635,6 +12898,7 @@ pub static OCA_MEDIA_TRANSPORT_SESSION_AGENT: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "ID",
                     type_name: "OcaMediaTransportSessionID",
+                    ty: TypeDesc::U32,
                 },
             ],
             outputs: &[],
@@ -11648,10 +12912,12 @@ pub static OCA_MEDIA_TRANSPORT_SESSION_AGENT: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "ID",
                     type_name: "OcaMediaTransportSessionID",
+                    ty: TypeDesc::U32,
                 },
                 ParamInfo {
                     name: "Active",
                     type_name: "OcaBoolean",
+                    ty: TypeDesc::Bool,
                 },
             ],
             outputs: &[],
@@ -11665,6 +12931,7 @@ pub static OCA_MEDIA_TRANSPORT_SESSION_AGENT: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "ID",
                     type_name: "OcaMediaTransportSessionID",
+                    ty: TypeDesc::U32,
                 },
             ],
             outputs: &[],
@@ -11678,6 +12945,7 @@ pub static OCA_MEDIA_TRANSPORT_SESSION_AGENT: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "ID",
                     type_name: "OcaMediaTransportSessionID",
+                    ty: TypeDesc::U32,
                 },
             ],
             outputs: &[],
@@ -11692,6 +12960,10 @@ pub static OCA_MEDIA_TRANSPORT_SESSION_AGENT: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Sessions",
                     type_name: "crate::OcaMap<OcaMediaTransportSessionID, OcaMediaTransportSessionStatus>",
+                    ty: TypeDesc::Map(
+                        &TypeDesc::U32,
+                        &TypeDesc::Struct(&super::desc::S_OcaMediaTransportSessionStatus),
+                    ),
                 },
             ],
             deprecated: false,
@@ -11704,12 +12976,14 @@ pub static OCA_MEDIA_TRANSPORT_SESSION_AGENT: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "ID",
                     type_name: "OcaMediaTransportSessionID",
+                    ty: TypeDesc::U32,
                 },
             ],
             outputs: &[
                 ParamInfo {
                     name: "Session",
                     type_name: "OcaMediaTransportSessionStatus",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaMediaTransportSessionStatus),
                 },
             ],
             deprecated: false,
@@ -11722,16 +12996,23 @@ pub static OCA_MEDIA_TRANSPORT_SESSION_AGENT: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "SessionID",
                     type_name: "OcaMediaTransportSessionID",
+                    ty: TypeDesc::U32,
                 },
                 ParamInfo {
                     name: "Connection",
                     type_name: "OcaMediaTransportSessionConnection",
+                    ty: TypeDesc::Struct(
+                        &super::desc::S_OcaMediaTransportSessionConnection,
+                    ),
                 },
             ],
             outputs: &[
                 ParamInfo {
                     name: "Connection",
                     type_name: "OcaMediaTransportSessionConnection",
+                    ty: TypeDesc::Struct(
+                        &super::desc::S_OcaMediaTransportSessionConnection,
+                    ),
                 },
             ],
             deprecated: false,
@@ -11744,18 +13025,22 @@ pub static OCA_MEDIA_TRANSPORT_SESSION_AGENT: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "SessionID",
                     type_name: "OcaMediaTransportSessionID",
+                    ty: TypeDesc::U32,
                 },
                 ParamInfo {
                     name: "ConnectionID",
                     type_name: "OcaMediaTransportSessionConnectionID",
+                    ty: TypeDesc::U32,
                 },
                 ParamInfo {
                     name: "LocalEndpointID",
                     type_name: "OcaMediaStreamEndpointID",
+                    ty: TypeDesc::U32,
                 },
                 ParamInfo {
                     name: "RemoteEndpointID",
                     type_name: "OcaBlob",
+                    ty: TypeDesc::Blob,
                 },
             ],
             outputs: &[],
@@ -11769,10 +13054,12 @@ pub static OCA_MEDIA_TRANSPORT_SESSION_AGENT: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "SessionID",
                     type_name: "OcaMediaTransportSessionID",
+                    ty: TypeDesc::U32,
                 },
                 ParamInfo {
                     name: "ConnectionID",
                     type_name: "OcaMediaTransportSessionConnectionID",
+                    ty: TypeDesc::U32,
                 },
             ],
             outputs: &[],
@@ -11786,6 +13073,7 @@ pub static OCA_MEDIA_TRANSPORT_SESSION_AGENT: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "SessionID",
                     type_name: "OcaMediaTransportSessionID",
+                    ty: TypeDesc::U32,
                 },
             ],
             outputs: &[],
@@ -11800,6 +13088,7 @@ pub static OCA_MEDIA_TRANSPORT_SESSION_AGENT: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Data",
                     type_name: "OcaAdaptationData",
+                    ty: TypeDesc::Blob,
                 },
             ],
             deprecated: false,
@@ -11812,6 +13101,7 @@ pub static OCA_MEDIA_TRANSPORT_SESSION_AGENT: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Data",
                     type_name: "OcaAdaptationData",
+                    ty: TypeDesc::Blob,
                 },
             ],
             outputs: &[],
@@ -11858,6 +13148,7 @@ pub static OCA_MUTE: ClassInfo = ClassInfo {
             name: "State",
             id: PropertyId { level: 4, index: 1 },
             type_name: "OcaMuteState",
+            ty: TypeDesc::Enum(&super::desc::E_OcaMuteState),
             deprecated: false,
             alias_of: None,
         },
@@ -11871,6 +13162,7 @@ pub static OCA_MUTE: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "state",
                     type_name: "OcaMuteState",
+                    ty: TypeDesc::Enum(&super::desc::E_OcaMuteState),
                 },
             ],
             deprecated: false,
@@ -11883,6 +13175,7 @@ pub static OCA_MUTE: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "state",
                     type_name: "OcaMuteState",
+                    ty: TypeDesc::Enum(&super::desc::E_OcaMuteState),
                 },
             ],
             outputs: &[],
@@ -11911,6 +13204,7 @@ pub static OCA_NETWORK: ClassInfo = ClassInfo {
             name: "LinkType",
             id: PropertyId { level: 3, index: 1 },
             type_name: "OcaNetworkLinkType",
+            ty: TypeDesc::Enum(&super::desc::E_OcaNetworkLinkType),
             deprecated: false,
             alias_of: None,
         },
@@ -11918,6 +13212,7 @@ pub static OCA_NETWORK: ClassInfo = ClassInfo {
             name: "IDAdvertised",
             id: PropertyId { level: 3, index: 2 },
             type_name: "OcaApplicationNetworkServiceID",
+            ty: TypeDesc::Blob,
             deprecated: false,
             alias_of: None,
         },
@@ -11925,6 +13220,7 @@ pub static OCA_NETWORK: ClassInfo = ClassInfo {
             name: "ControlProtocol",
             id: PropertyId { level: 3, index: 3 },
             type_name: "OcaNetworkControlProtocol",
+            ty: TypeDesc::Enum(&super::desc::E_OcaNetworkControlProtocol),
             deprecated: false,
             alias_of: None,
         },
@@ -11932,6 +13228,7 @@ pub static OCA_NETWORK: ClassInfo = ClassInfo {
             name: "MediaProtocol",
             id: PropertyId { level: 3, index: 4 },
             type_name: "OcaNetworkMediaProtocol",
+            ty: TypeDesc::Enum(&super::desc::E_OcaNetworkMediaProtocol),
             deprecated: false,
             alias_of: None,
         },
@@ -11939,6 +13236,7 @@ pub static OCA_NETWORK: ClassInfo = ClassInfo {
             name: "Status",
             id: PropertyId { level: 3, index: 5 },
             type_name: "OcaNetworkStatus",
+            ty: TypeDesc::Enum(&super::desc::E_OcaNetworkStatus),
             deprecated: false,
             alias_of: None,
         },
@@ -11946,6 +13244,9 @@ pub static OCA_NETWORK: ClassInfo = ClassInfo {
             name: "SystemInterfaces",
             id: PropertyId { level: 3, index: 6 },
             type_name: "Vec<OcaNetworkSystemInterfaceID>",
+            ty: TypeDesc::List(
+                &TypeDesc::Struct(&super::desc::S_OcaNetworkSystemInterfaceID),
+            ),
             deprecated: false,
             alias_of: None,
         },
@@ -11953,6 +13254,7 @@ pub static OCA_NETWORK: ClassInfo = ClassInfo {
             name: "MediaPorts",
             id: PropertyId { level: 3, index: 7 },
             type_name: "Vec<OcaONo>",
+            ty: TypeDesc::List(&TypeDesc::U32),
             deprecated: false,
             alias_of: None,
         },
@@ -11960,6 +13262,7 @@ pub static OCA_NETWORK: ClassInfo = ClassInfo {
             name: "Statistics",
             id: PropertyId { level: 3, index: 8 },
             type_name: "OcaNetworkStatistics",
+            ty: TypeDesc::Struct(&super::desc::S_OcaNetworkStatistics),
             deprecated: false,
             alias_of: None,
         },
@@ -11973,6 +13276,7 @@ pub static OCA_NETWORK: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Type",
                     type_name: "OcaNetworkLinkType",
+                    ty: TypeDesc::Enum(&super::desc::E_OcaNetworkLinkType),
                 },
             ],
             deprecated: false,
@@ -11986,6 +13290,7 @@ pub static OCA_NETWORK: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Name",
                     type_name: "OcaApplicationNetworkServiceID",
+                    ty: TypeDesc::Blob,
                 },
             ],
             deprecated: false,
@@ -11998,6 +13303,7 @@ pub static OCA_NETWORK: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Name",
                     type_name: "OcaApplicationNetworkServiceID",
+                    ty: TypeDesc::Blob,
                 },
             ],
             outputs: &[],
@@ -12012,6 +13318,7 @@ pub static OCA_NETWORK: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Protocol",
                     type_name: "OcaNetworkControlProtocol",
+                    ty: TypeDesc::Enum(&super::desc::E_OcaNetworkControlProtocol),
                 },
             ],
             deprecated: false,
@@ -12025,6 +13332,7 @@ pub static OCA_NETWORK: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Protocol",
                     type_name: "OcaNetworkMediaProtocol",
+                    ty: TypeDesc::Enum(&super::desc::E_OcaNetworkMediaProtocol),
                 },
             ],
             deprecated: false,
@@ -12038,6 +13346,7 @@ pub static OCA_NETWORK: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Status",
                     type_name: "OcaNetworkStatus",
+                    ty: TypeDesc::Enum(&super::desc::E_OcaNetworkStatus),
                 },
             ],
             deprecated: false,
@@ -12051,6 +13360,7 @@ pub static OCA_NETWORK: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Status",
                     type_name: "OcaNetworkStatistics",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaNetworkStatistics),
                 },
             ],
             deprecated: false,
@@ -12072,6 +13382,9 @@ pub static OCA_NETWORK: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Interfaces",
                     type_name: "Vec<OcaNetworkSystemInterfaceID>",
+                    ty: TypeDesc::List(
+                        &TypeDesc::Struct(&super::desc::S_OcaNetworkSystemInterfaceID),
+                    ),
                 },
             ],
             deprecated: false,
@@ -12084,6 +13397,9 @@ pub static OCA_NETWORK: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Interfaces",
                     type_name: "Vec<OcaNetworkSystemInterfaceID>",
+                    ty: TypeDesc::List(
+                        &TypeDesc::Struct(&super::desc::S_OcaNetworkSystemInterfaceID),
+                    ),
                 },
             ],
             outputs: &[],
@@ -12098,6 +13414,7 @@ pub static OCA_NETWORK: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Ports",
                     type_name: "Vec<OcaONo>",
+                    ty: TypeDesc::List(&TypeDesc::U32),
                 },
             ],
             deprecated: false,
@@ -12159,6 +13476,7 @@ pub static OCA_NETWORK_APPLICATION: ClassInfo = ClassInfo {
             name: "Label",
             id: PropertyId { level: 2, index: 1 },
             type_name: "OcaString",
+            ty: TypeDesc::String,
             deprecated: false,
             alias_of: None,
         },
@@ -12166,6 +13484,7 @@ pub static OCA_NETWORK_APPLICATION: ClassInfo = ClassInfo {
             name: "Owner",
             id: PropertyId { level: 2, index: 2 },
             type_name: "OcaONo",
+            ty: TypeDesc::U32,
             deprecated: false,
             alias_of: None,
         },
@@ -12173,6 +13492,9 @@ pub static OCA_NETWORK_APPLICATION: ClassInfo = ClassInfo {
             name: "NetworkInterfaceAssignments",
             id: PropertyId { level: 2, index: 3 },
             type_name: "Vec<OcaNetworkInterfaceAssignment>",
+            ty: TypeDesc::List(
+                &TypeDesc::Struct(&super::desc::S_OcaNetworkInterfaceAssignment),
+            ),
             deprecated: false,
             alias_of: None,
         },
@@ -12180,6 +13502,7 @@ pub static OCA_NETWORK_APPLICATION: ClassInfo = ClassInfo {
             name: "AdaptationIdentifier",
             id: PropertyId { level: 2, index: 4 },
             type_name: "OcaAdaptationIdentifier",
+            ty: TypeDesc::String,
             deprecated: false,
             alias_of: None,
         },
@@ -12187,6 +13510,7 @@ pub static OCA_NETWORK_APPLICATION: ClassInfo = ClassInfo {
             name: "AdaptationData",
             id: PropertyId { level: 2, index: 5 },
             type_name: "OcaAdaptationData",
+            ty: TypeDesc::Blob,
             deprecated: false,
             alias_of: None,
         },
@@ -12194,6 +13518,7 @@ pub static OCA_NETWORK_APPLICATION: ClassInfo = ClassInfo {
             name: "CounterSet",
             id: PropertyId { level: 2, index: 6 },
             type_name: "OcaCounterSet",
+            ty: TypeDesc::Struct(&super::desc::S_OcaCounterSet),
             deprecated: false,
             alias_of: None,
         },
@@ -12207,6 +13532,7 @@ pub static OCA_NETWORK_APPLICATION: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Label",
                     type_name: "OcaString",
+                    ty: TypeDesc::String,
                 },
             ],
             deprecated: false,
@@ -12219,6 +13545,7 @@ pub static OCA_NETWORK_APPLICATION: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Label",
                     type_name: "OcaString",
+                    ty: TypeDesc::String,
                 },
             ],
             outputs: &[],
@@ -12233,6 +13560,7 @@ pub static OCA_NETWORK_APPLICATION: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Owner",
                     type_name: "OcaONo",
+                    ty: TypeDesc::U32,
                 },
             ],
             deprecated: false,
@@ -12246,10 +13574,12 @@ pub static OCA_NETWORK_APPLICATION: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "RolePath",
                     type_name: "OcaRolePath",
+                    ty: TypeDesc::List(&TypeDesc::String),
                 },
                 ParamInfo {
                     name: "ONoPath",
                     type_name: "OcaONoPath",
+                    ty: TypeDesc::List(&TypeDesc::U32),
                 },
             ],
             deprecated: false,
@@ -12263,6 +13593,9 @@ pub static OCA_NETWORK_APPLICATION: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Assignments",
                     type_name: "Vec<OcaNetworkInterfaceAssignment>",
+                    ty: TypeDesc::List(
+                        &TypeDesc::Struct(&super::desc::S_OcaNetworkInterfaceAssignment),
+                    ),
                 },
             ],
             deprecated: false,
@@ -12275,6 +13608,9 @@ pub static OCA_NETWORK_APPLICATION: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Assignments",
                     type_name: "Vec<OcaNetworkInterfaceAssignment>",
+                    ty: TypeDesc::List(
+                        &TypeDesc::Struct(&super::desc::S_OcaNetworkInterfaceAssignment),
+                    ),
                 },
             ],
             outputs: &[],
@@ -12289,6 +13625,7 @@ pub static OCA_NETWORK_APPLICATION: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Identifier",
                     type_name: "OcaString",
+                    ty: TypeDesc::String,
                 },
             ],
             deprecated: false,
@@ -12302,6 +13639,7 @@ pub static OCA_NETWORK_APPLICATION: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Data",
                     type_name: "OcaAdaptationData",
+                    ty: TypeDesc::Blob,
                 },
             ],
             deprecated: false,
@@ -12314,6 +13652,7 @@ pub static OCA_NETWORK_APPLICATION: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Data",
                     type_name: "OcaAdaptationData",
+                    ty: TypeDesc::Blob,
                 },
             ],
             outputs: &[],
@@ -12328,6 +13667,7 @@ pub static OCA_NETWORK_APPLICATION: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "CounterSet",
                     type_name: "OcaCounterSet",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaCounterSet),
                 },
             ],
             deprecated: false,
@@ -12340,12 +13680,14 @@ pub static OCA_NETWORK_APPLICATION: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "CounterID",
                     type_name: "OcaID16",
+                    ty: TypeDesc::U16,
                 },
             ],
             outputs: &[
                 ParamInfo {
                     name: "Counter",
                     type_name: "OcaCounter",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaCounter),
                 },
             ],
             deprecated: false,
@@ -12358,10 +13700,12 @@ pub static OCA_NETWORK_APPLICATION: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "CounterID",
                     type_name: "OcaID16",
+                    ty: TypeDesc::U16,
                 },
                 ParamInfo {
                     name: "ONo",
                     type_name: "OcaONo",
+                    ty: TypeDesc::U32,
                 },
             ],
             outputs: &[],
@@ -12375,10 +13719,12 @@ pub static OCA_NETWORK_APPLICATION: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "CounterID",
                     type_name: "OcaID16",
+                    ty: TypeDesc::U16,
                 },
                 ParamInfo {
                     name: "ONo",
                     type_name: "OcaONo",
+                    ty: TypeDesc::U32,
                 },
             ],
             outputs: &[],
@@ -12440,6 +13786,7 @@ pub static OCA_NETWORK_INTERFACE: ClassInfo = ClassInfo {
             name: "Label",
             id: PropertyId { level: 2, index: 1 },
             type_name: "OcaString",
+            ty: TypeDesc::String,
             deprecated: false,
             alias_of: None,
         },
@@ -12447,6 +13794,7 @@ pub static OCA_NETWORK_INTERFACE: ClassInfo = ClassInfo {
             name: "Owner",
             id: PropertyId { level: 2, index: 2 },
             type_name: "OcaONo",
+            ty: TypeDesc::U32,
             deprecated: false,
             alias_of: None,
         },
@@ -12454,6 +13802,7 @@ pub static OCA_NETWORK_INTERFACE: ClassInfo = ClassInfo {
             name: "Enabled",
             id: PropertyId { level: 2, index: 3 },
             type_name: "OcaBoolean",
+            ty: TypeDesc::Bool,
             deprecated: false,
             alias_of: None,
         },
@@ -12461,6 +13810,7 @@ pub static OCA_NETWORK_INTERFACE: ClassInfo = ClassInfo {
             name: "SystemIoInterfaceName",
             id: PropertyId { level: 2, index: 4 },
             type_name: "OcaString",
+            ty: TypeDesc::String,
             deprecated: false,
             alias_of: None,
         },
@@ -12468,6 +13818,7 @@ pub static OCA_NETWORK_INTERFACE: ClassInfo = ClassInfo {
             name: "GroupID",
             id: PropertyId { level: 2, index: 5 },
             type_name: "OcaUint16",
+            ty: TypeDesc::U16,
             deprecated: false,
             alias_of: None,
         },
@@ -12475,6 +13826,7 @@ pub static OCA_NETWORK_INTERFACE: ClassInfo = ClassInfo {
             name: "Precedence",
             id: PropertyId { level: 2, index: 6 },
             type_name: "OcaUint16",
+            ty: TypeDesc::U16,
             deprecated: false,
             alias_of: None,
         },
@@ -12482,6 +13834,7 @@ pub static OCA_NETWORK_INTERFACE: ClassInfo = ClassInfo {
             name: "AdaptationIdentifier",
             id: PropertyId { level: 2, index: 7 },
             type_name: "OcaAdaptationIdentifier",
+            ty: TypeDesc::String,
             deprecated: false,
             alias_of: None,
         },
@@ -12489,6 +13842,7 @@ pub static OCA_NETWORK_INTERFACE: ClassInfo = ClassInfo {
             name: "ActiveNetworkSettings",
             id: PropertyId { level: 2, index: 8 },
             type_name: "OcaAdaptationData",
+            ty: TypeDesc::Blob,
             deprecated: false,
             alias_of: None,
         },
@@ -12496,6 +13850,7 @@ pub static OCA_NETWORK_INTERFACE: ClassInfo = ClassInfo {
             name: "TargetNetworkSettings",
             id: PropertyId { level: 2, index: 9 },
             type_name: "OcaAdaptationData",
+            ty: TypeDesc::Blob,
             deprecated: false,
             alias_of: None,
         },
@@ -12503,6 +13858,7 @@ pub static OCA_NETWORK_INTERFACE: ClassInfo = ClassInfo {
             name: "NetworkSettingsPending",
             id: PropertyId { level: 2, index: 10 },
             type_name: "OcaBoolean",
+            ty: TypeDesc::Bool,
             deprecated: false,
             alias_of: None,
         },
@@ -12510,6 +13866,7 @@ pub static OCA_NETWORK_INTERFACE: ClassInfo = ClassInfo {
             name: "Status",
             id: PropertyId { level: 2, index: 11 },
             type_name: "OcaNetworkInterfaceStatus",
+            ty: TypeDesc::Struct(&super::desc::S_OcaNetworkInterfaceStatus),
             deprecated: false,
             alias_of: None,
         },
@@ -12517,6 +13874,7 @@ pub static OCA_NETWORK_INTERFACE: ClassInfo = ClassInfo {
             name: "ErrorCode",
             id: PropertyId { level: 2, index: 12 },
             type_name: "OcaUint16",
+            ty: TypeDesc::U16,
             deprecated: false,
             alias_of: None,
         },
@@ -12524,6 +13882,7 @@ pub static OCA_NETWORK_INTERFACE: ClassInfo = ClassInfo {
             name: "CounterSet",
             id: PropertyId { level: 2, index: 13 },
             type_name: "OcaCounterSet",
+            ty: TypeDesc::Struct(&super::desc::S_OcaCounterSet),
             deprecated: false,
             alias_of: None,
         },
@@ -12537,6 +13896,7 @@ pub static OCA_NETWORK_INTERFACE: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Label",
                     type_name: "OcaString",
+                    ty: TypeDesc::String,
                 },
             ],
             deprecated: false,
@@ -12549,6 +13909,7 @@ pub static OCA_NETWORK_INTERFACE: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Label",
                     type_name: "OcaString",
+                    ty: TypeDesc::String,
                 },
             ],
             outputs: &[],
@@ -12563,6 +13924,7 @@ pub static OCA_NETWORK_INTERFACE: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Owner",
                     type_name: "OcaONo",
+                    ty: TypeDesc::U32,
                 },
             ],
             deprecated: false,
@@ -12576,10 +13938,12 @@ pub static OCA_NETWORK_INTERFACE: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "RolePath",
                     type_name: "OcaRolePath",
+                    ty: TypeDesc::List(&TypeDesc::String),
                 },
                 ParamInfo {
                     name: "ONoPath",
                     type_name: "OcaONoPath",
+                    ty: TypeDesc::List(&TypeDesc::U32),
                 },
             ],
             deprecated: false,
@@ -12593,6 +13957,7 @@ pub static OCA_NETWORK_INTERFACE: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Enabled",
                     type_name: "OcaBoolean",
+                    ty: TypeDesc::Bool,
                 },
             ],
             deprecated: false,
@@ -12605,6 +13970,7 @@ pub static OCA_NETWORK_INTERFACE: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Enabled",
                     type_name: "OcaBoolean",
+                    ty: TypeDesc::Bool,
                 },
             ],
             outputs: &[],
@@ -12619,6 +13985,7 @@ pub static OCA_NETWORK_INTERFACE: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Name",
                     type_name: "OcaString",
+                    ty: TypeDesc::String,
                 },
             ],
             deprecated: false,
@@ -12631,6 +13998,7 @@ pub static OCA_NETWORK_INTERFACE: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Identifier",
                     type_name: "OcaString",
+                    ty: TypeDesc::String,
                 },
             ],
             outputs: &[],
@@ -12645,6 +14013,7 @@ pub static OCA_NETWORK_INTERFACE: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Id",
                     type_name: "OcaUint16",
+                    ty: TypeDesc::U16,
                 },
             ],
             deprecated: false,
@@ -12657,6 +14026,7 @@ pub static OCA_NETWORK_INTERFACE: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Id",
                     type_name: "OcaUint16",
+                    ty: TypeDesc::U16,
                 },
             ],
             outputs: &[],
@@ -12671,6 +14041,7 @@ pub static OCA_NETWORK_INTERFACE: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Precedence",
                     type_name: "OcaUint8",
+                    ty: TypeDesc::U8,
                 },
             ],
             deprecated: false,
@@ -12683,6 +14054,7 @@ pub static OCA_NETWORK_INTERFACE: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Precedence",
                     type_name: "OcaUint8",
+                    ty: TypeDesc::U8,
                 },
             ],
             outputs: &[],
@@ -12697,6 +14069,7 @@ pub static OCA_NETWORK_INTERFACE: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Identifier",
                     type_name: "OcaString",
+                    ty: TypeDesc::String,
                 },
             ],
             deprecated: false,
@@ -12710,6 +14083,7 @@ pub static OCA_NETWORK_INTERFACE: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Settings",
                     type_name: "OcaBlob",
+                    ty: TypeDesc::Blob,
                 },
             ],
             deprecated: false,
@@ -12723,6 +14097,7 @@ pub static OCA_NETWORK_INTERFACE: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Settings",
                     type_name: "OcaBlob",
+                    ty: TypeDesc::Blob,
                 },
             ],
             deprecated: false,
@@ -12735,6 +14110,7 @@ pub static OCA_NETWORK_INTERFACE: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Settings",
                     type_name: "OcaBlob",
+                    ty: TypeDesc::Blob,
                 },
             ],
             outputs: &[],
@@ -12749,6 +14125,7 @@ pub static OCA_NETWORK_INTERFACE: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Pending",
                     type_name: "OcaBoolean",
+                    ty: TypeDesc::Bool,
                 },
             ],
             deprecated: false,
@@ -12762,6 +14139,7 @@ pub static OCA_NETWORK_INTERFACE: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Status",
                     type_name: "OcaNetworkInterfaceStatus",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaNetworkInterfaceStatus),
                 },
             ],
             deprecated: false,
@@ -12775,6 +14153,7 @@ pub static OCA_NETWORK_INTERFACE: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "ErrorCode",
                     type_name: "OcaUint16",
+                    ty: TypeDesc::U16,
                 },
             ],
             deprecated: false,
@@ -12788,6 +14167,7 @@ pub static OCA_NETWORK_INTERFACE: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "CounterSet",
                     type_name: "OcaCounterSet",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaCounterSet),
                 },
             ],
             deprecated: false,
@@ -12800,12 +14180,14 @@ pub static OCA_NETWORK_INTERFACE: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "CounterID",
                     type_name: "OcaID16",
+                    ty: TypeDesc::U16,
                 },
             ],
             outputs: &[
                 ParamInfo {
                     name: "Counter",
                     type_name: "OcaCounter",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaCounter),
                 },
             ],
             deprecated: false,
@@ -12818,10 +14200,12 @@ pub static OCA_NETWORK_INTERFACE: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "CounterID",
                     type_name: "OcaID16",
+                    ty: TypeDesc::U16,
                 },
                 ParamInfo {
                     name: "ONo",
                     type_name: "OcaONo",
+                    ty: TypeDesc::U32,
                 },
             ],
             outputs: &[],
@@ -12835,10 +14219,12 @@ pub static OCA_NETWORK_INTERFACE: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "CounterID",
                     type_name: "OcaID16",
+                    ty: TypeDesc::U16,
                 },
                 ParamInfo {
                     name: "ONo",
                     type_name: "OcaONo",
+                    ty: TypeDesc::U32,
                 },
             ],
             outputs: &[],
@@ -12860,6 +14246,7 @@ pub static OCA_NETWORK_INTERFACE: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Command",
                     type_name: "OcaNetworkInterfaceCommand",
+                    ty: TypeDesc::Enum(&super::desc::E_OcaNetworkInterfaceCommand),
                 },
             ],
             outputs: &[],
@@ -12934,6 +14321,7 @@ pub static OCA_NETWORK_MANAGER: ClassInfo = ClassInfo {
             name: "Networks",
             id: PropertyId { level: 3, index: 1 },
             type_name: "Vec<OcaONo>",
+            ty: TypeDesc::List(&TypeDesc::U32),
             deprecated: true,
             alias_of: None,
         },
@@ -12941,6 +14329,7 @@ pub static OCA_NETWORK_MANAGER: ClassInfo = ClassInfo {
             name: "StreamNetworks",
             id: PropertyId { level: 3, index: 2 },
             type_name: "Vec<OcaONo>",
+            ty: TypeDesc::List(&TypeDesc::U32),
             deprecated: true,
             alias_of: None,
         },
@@ -12948,6 +14337,7 @@ pub static OCA_NETWORK_MANAGER: ClassInfo = ClassInfo {
             name: "ControlNetworks",
             id: PropertyId { level: 3, index: 3 },
             type_name: "Vec<OcaONo>",
+            ty: TypeDesc::List(&TypeDesc::U32),
             deprecated: true,
             alias_of: None,
         },
@@ -12955,6 +14345,7 @@ pub static OCA_NETWORK_MANAGER: ClassInfo = ClassInfo {
             name: "MediaTransportNetworks",
             id: PropertyId { level: 3, index: 4 },
             type_name: "Vec<OcaONo>",
+            ty: TypeDesc::List(&TypeDesc::U32),
             deprecated: true,
             alias_of: None,
         },
@@ -12962,6 +14353,7 @@ pub static OCA_NETWORK_MANAGER: ClassInfo = ClassInfo {
             name: "NetworkInterfaces",
             id: PropertyId { level: 3, index: 5 },
             type_name: "Vec<OcaONo>",
+            ty: TypeDesc::List(&TypeDesc::U32),
             deprecated: false,
             alias_of: None,
         },
@@ -12969,6 +14361,7 @@ pub static OCA_NETWORK_MANAGER: ClassInfo = ClassInfo {
             name: "NetworkApplications",
             id: PropertyId { level: 3, index: 6 },
             type_name: "Vec<OcaONo>",
+            ty: TypeDesc::List(&TypeDesc::U32),
             deprecated: false,
             alias_of: None,
         },
@@ -12982,6 +14375,7 @@ pub static OCA_NETWORK_MANAGER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Networks",
                     type_name: "Vec<OcaONo>",
+                    ty: TypeDesc::List(&TypeDesc::U32),
                 },
             ],
             deprecated: true,
@@ -12995,6 +14389,7 @@ pub static OCA_NETWORK_MANAGER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "StreamNetworks",
                     type_name: "Vec<OcaONo>",
+                    ty: TypeDesc::List(&TypeDesc::U32),
                 },
             ],
             deprecated: true,
@@ -13008,6 +14403,7 @@ pub static OCA_NETWORK_MANAGER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "ControlNetworks",
                     type_name: "Vec<OcaONo>",
+                    ty: TypeDesc::List(&TypeDesc::U32),
                 },
             ],
             deprecated: true,
@@ -13021,6 +14417,7 @@ pub static OCA_NETWORK_MANAGER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "MediaTransportNetworks",
                     type_name: "Vec<OcaONo>",
+                    ty: TypeDesc::List(&TypeDesc::U32),
                 },
             ],
             deprecated: true,
@@ -13034,6 +14431,7 @@ pub static OCA_NETWORK_MANAGER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "ONos",
                     type_name: "Vec<OcaONo>",
+                    ty: TypeDesc::List(&TypeDesc::U32),
                 },
             ],
             deprecated: false,
@@ -13047,6 +14445,7 @@ pub static OCA_NETWORK_MANAGER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "ONos",
                     type_name: "Vec<OcaONo>",
+                    ty: TypeDesc::List(&TypeDesc::U32),
                 },
             ],
             deprecated: false,
@@ -13094,6 +14493,7 @@ pub static OCA_NETWORK_SIGNAL_CHANNEL: ClassInfo = ClassInfo {
             name: "IDAdvertised",
             id: PropertyId { level: 3, index: 1 },
             type_name: "OcaNetworkSignalChannelID",
+            ty: TypeDesc::Blob,
             deprecated: false,
             alias_of: None,
         },
@@ -13101,6 +14501,7 @@ pub static OCA_NETWORK_SIGNAL_CHANNEL: ClassInfo = ClassInfo {
             name: "Network",
             id: PropertyId { level: 3, index: 2 },
             type_name: "OcaONo",
+            ty: TypeDesc::U32,
             deprecated: false,
             alias_of: None,
         },
@@ -13108,6 +14509,7 @@ pub static OCA_NETWORK_SIGNAL_CHANNEL: ClassInfo = ClassInfo {
             name: "ConnectorPins",
             id: PropertyId { level: 3, index: 3 },
             type_name: "crate::OcaMap<OcaONo, OcaStreamConnectorPinIndex>",
+            ty: TypeDesc::Map(&TypeDesc::U32, &TypeDesc::U16),
             deprecated: false,
             alias_of: None,
         },
@@ -13115,6 +14517,7 @@ pub static OCA_NETWORK_SIGNAL_CHANNEL: ClassInfo = ClassInfo {
             name: "RemoteChannelID",
             id: PropertyId { level: 3, index: 4 },
             type_name: "OcaNetworkSignalChannelID",
+            ty: TypeDesc::Blob,
             deprecated: false,
             alias_of: None,
         },
@@ -13122,6 +14525,7 @@ pub static OCA_NETWORK_SIGNAL_CHANNEL: ClassInfo = ClassInfo {
             name: "SourceOrSink",
             id: PropertyId { level: 3, index: 5 },
             type_name: "OcaNetworkMediaSourceOrSink",
+            ty: TypeDesc::Enum(&super::desc::E_OcaNetworkMediaSourceOrSink),
             deprecated: false,
             alias_of: None,
         },
@@ -13129,6 +14533,7 @@ pub static OCA_NETWORK_SIGNAL_CHANNEL: ClassInfo = ClassInfo {
             name: "Status",
             id: PropertyId { level: 3, index: 6 },
             type_name: "OcaNetworkSignalChannelStatus",
+            ty: TypeDesc::Enum(&super::desc::E_OcaNetworkSignalChannelStatus),
             deprecated: false,
             alias_of: None,
         },
@@ -13142,6 +14547,7 @@ pub static OCA_NETWORK_SIGNAL_CHANNEL: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "IDAdvertised",
                     type_name: "OcaNetworkSignalChannelID",
+                    ty: TypeDesc::Blob,
                 },
             ],
             deprecated: false,
@@ -13154,6 +14560,7 @@ pub static OCA_NETWORK_SIGNAL_CHANNEL: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "IDAdvertised",
                     type_name: "OcaNetworkSignalChannelID",
+                    ty: TypeDesc::Blob,
                 },
             ],
             outputs: &[],
@@ -13168,6 +14575,7 @@ pub static OCA_NETWORK_SIGNAL_CHANNEL: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Network",
                     type_name: "OcaONo",
+                    ty: TypeDesc::U32,
                 },
             ],
             deprecated: false,
@@ -13180,6 +14588,7 @@ pub static OCA_NETWORK_SIGNAL_CHANNEL: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Network",
                     type_name: "OcaONo",
+                    ty: TypeDesc::U32,
                 },
             ],
             outputs: &[],
@@ -13194,6 +14603,7 @@ pub static OCA_NETWORK_SIGNAL_CHANNEL: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "ConnectorPins",
                     type_name: "crate::OcaMap<OcaONo, OcaStreamConnectorPinIndex>",
+                    ty: TypeDesc::Map(&TypeDesc::U32, &TypeDesc::U16),
                 },
             ],
             deprecated: false,
@@ -13206,10 +14616,12 @@ pub static OCA_NETWORK_SIGNAL_CHANNEL: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Connector",
                     type_name: "OcaONo",
+                    ty: TypeDesc::U32,
                 },
                 ParamInfo {
                     name: "Index",
                     type_name: "OcaStreamConnectorPinIndex",
+                    ty: TypeDesc::U16,
                 },
             ],
             outputs: &[],
@@ -13223,6 +14635,7 @@ pub static OCA_NETWORK_SIGNAL_CHANNEL: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Connector",
                     type_name: "OcaONo",
+                    ty: TypeDesc::U32,
                 },
             ],
             outputs: &[],
@@ -13237,6 +14650,7 @@ pub static OCA_NETWORK_SIGNAL_CHANNEL: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "RemoteChannelID",
                     type_name: "OcaNetworkSignalChannelID",
+                    ty: TypeDesc::Blob,
                 },
             ],
             deprecated: false,
@@ -13249,6 +14663,7 @@ pub static OCA_NETWORK_SIGNAL_CHANNEL: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "RemoteChannelID",
                     type_name: "OcaNetworkSignalChannelID",
+                    ty: TypeDesc::Blob,
                 },
             ],
             outputs: &[],
@@ -13263,6 +14678,7 @@ pub static OCA_NETWORK_SIGNAL_CHANNEL: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "SourceOrSink",
                     type_name: "OcaNetworkMediaSourceOrSink",
+                    ty: TypeDesc::Enum(&super::desc::E_OcaNetworkMediaSourceOrSink),
                 },
             ],
             deprecated: false,
@@ -13276,6 +14692,7 @@ pub static OCA_NETWORK_SIGNAL_CHANNEL: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Status",
                     type_name: "OcaNetworkSignalChannelStatus",
+                    ty: TypeDesc::Enum(&super::desc::E_OcaNetworkSignalChannelStatus),
                 },
             ],
             deprecated: false,
@@ -13317,6 +14734,7 @@ pub static OCA_NUMERIC_OBSERVER: ClassInfo = ClassInfo {
             name: "State",
             id: PropertyId { level: 3, index: 1 },
             type_name: "OcaObserverState",
+            ty: TypeDesc::Enum(&super::desc::E_OcaObserverState),
             deprecated: false,
             alias_of: None,
         },
@@ -13324,6 +14742,7 @@ pub static OCA_NUMERIC_OBSERVER: ClassInfo = ClassInfo {
             name: "ObservedProperty",
             id: PropertyId { level: 3, index: 2 },
             type_name: "OcaProperty",
+            ty: TypeDesc::Struct(&super::desc::S_OcaProperty),
             deprecated: false,
             alias_of: None,
         },
@@ -13331,6 +14750,7 @@ pub static OCA_NUMERIC_OBSERVER: ClassInfo = ClassInfo {
             name: "Threshold",
             id: PropertyId { level: 3, index: 3 },
             type_name: "OcaFloat64",
+            ty: TypeDesc::F64,
             deprecated: false,
             alias_of: None,
         },
@@ -13338,6 +14758,7 @@ pub static OCA_NUMERIC_OBSERVER: ClassInfo = ClassInfo {
             name: "Operator",
             id: PropertyId { level: 3, index: 4 },
             type_name: "OcaRelationalOperator",
+            ty: TypeDesc::Enum(&super::desc::E_OcaRelationalOperator),
             deprecated: false,
             alias_of: None,
         },
@@ -13345,6 +14766,7 @@ pub static OCA_NUMERIC_OBSERVER: ClassInfo = ClassInfo {
             name: "TwoWay",
             id: PropertyId { level: 3, index: 5 },
             type_name: "OcaBoolean",
+            ty: TypeDesc::Bool,
             deprecated: false,
             alias_of: None,
         },
@@ -13352,6 +14774,7 @@ pub static OCA_NUMERIC_OBSERVER: ClassInfo = ClassInfo {
             name: "Hysteresis",
             id: PropertyId { level: 3, index: 6 },
             type_name: "OcaFloat64",
+            ty: TypeDesc::F64,
             deprecated: false,
             alias_of: None,
         },
@@ -13359,6 +14782,7 @@ pub static OCA_NUMERIC_OBSERVER: ClassInfo = ClassInfo {
             name: "Period",
             id: PropertyId { level: 3, index: 7 },
             type_name: "OcaTimeInterval",
+            ty: TypeDesc::F32,
             deprecated: false,
             alias_of: None,
         },
@@ -13372,6 +14796,7 @@ pub static OCA_NUMERIC_OBSERVER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Observation",
                     type_name: "OcaFloat64",
+                    ty: TypeDesc::F64,
                 },
             ],
             deprecated: false,
@@ -13385,6 +14810,7 @@ pub static OCA_NUMERIC_OBSERVER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "state",
                     type_name: "OcaObserverState",
+                    ty: TypeDesc::Enum(&super::desc::E_OcaObserverState),
                 },
             ],
             deprecated: false,
@@ -13398,6 +14824,7 @@ pub static OCA_NUMERIC_OBSERVER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "property",
                     type_name: "OcaProperty",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaProperty),
                 },
             ],
             deprecated: false,
@@ -13410,6 +14837,7 @@ pub static OCA_NUMERIC_OBSERVER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "property",
                     type_name: "OcaProperty",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaProperty),
                 },
             ],
             outputs: &[],
@@ -13424,6 +14852,7 @@ pub static OCA_NUMERIC_OBSERVER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Threshold",
                     type_name: "OcaFloat64",
+                    ty: TypeDesc::F64,
                 },
             ],
             deprecated: false,
@@ -13436,6 +14865,7 @@ pub static OCA_NUMERIC_OBSERVER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Threshold",
                     type_name: "OcaFloat64",
+                    ty: TypeDesc::F64,
                 },
             ],
             outputs: &[],
@@ -13450,6 +14880,7 @@ pub static OCA_NUMERIC_OBSERVER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "operator",
                     type_name: "OcaRelationalOperator",
+                    ty: TypeDesc::Enum(&super::desc::E_OcaRelationalOperator),
                 },
             ],
             deprecated: false,
@@ -13462,6 +14893,7 @@ pub static OCA_NUMERIC_OBSERVER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "operator",
                     type_name: "OcaRelationalOperator",
+                    ty: TypeDesc::Enum(&super::desc::E_OcaRelationalOperator),
                 },
             ],
             outputs: &[],
@@ -13476,6 +14908,7 @@ pub static OCA_NUMERIC_OBSERVER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "twoWay",
                     type_name: "OcaBoolean",
+                    ty: TypeDesc::Bool,
                 },
             ],
             deprecated: false,
@@ -13488,6 +14921,7 @@ pub static OCA_NUMERIC_OBSERVER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "twoWay",
                     type_name: "OcaBoolean",
+                    ty: TypeDesc::Bool,
                 },
             ],
             outputs: &[],
@@ -13502,6 +14936,7 @@ pub static OCA_NUMERIC_OBSERVER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "hysteresis",
                     type_name: "OcaFloat64",
+                    ty: TypeDesc::F64,
                 },
             ],
             deprecated: false,
@@ -13514,6 +14949,7 @@ pub static OCA_NUMERIC_OBSERVER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "hysteresis",
                     type_name: "OcaFloat64",
+                    ty: TypeDesc::F64,
                 },
             ],
             outputs: &[],
@@ -13528,6 +14964,7 @@ pub static OCA_NUMERIC_OBSERVER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "period",
                     type_name: "OcaTimeInterval",
+                    ty: TypeDesc::F32,
                 },
             ],
             deprecated: false,
@@ -13540,6 +14977,7 @@ pub static OCA_NUMERIC_OBSERVER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "period",
                     type_name: "OcaTimeInterval",
+                    ty: TypeDesc::F32,
                 },
             ],
             outputs: &[],
@@ -13552,6 +14990,7 @@ pub static OCA_NUMERIC_OBSERVER: ClassInfo = ClassInfo {
             name: "Observation",
             id: EventId { level: 3, index: 1 },
             data_type_name: "OcaObservationEventData",
+            data: TypeDesc::Struct(&super::desc::S_OcaObservationEventData),
             deprecated: false,
             alias_of: None,
         },
@@ -13594,6 +15033,7 @@ pub static OCA_NUMERIC_OBSERVER_LIST: ClassInfo = ClassInfo {
             name: "State",
             id: PropertyId { level: 3, index: 1 },
             type_name: "OcaObserverState",
+            ty: TypeDesc::Enum(&super::desc::E_OcaObserverState),
             deprecated: false,
             alias_of: None,
         },
@@ -13601,6 +15041,7 @@ pub static OCA_NUMERIC_OBSERVER_LIST: ClassInfo = ClassInfo {
             name: "ObservedProperties",
             id: PropertyId { level: 3, index: 2 },
             type_name: "Vec<OcaProperty>",
+            ty: TypeDesc::List(&TypeDesc::Struct(&super::desc::S_OcaProperty)),
             deprecated: false,
             alias_of: None,
         },
@@ -13608,6 +15049,7 @@ pub static OCA_NUMERIC_OBSERVER_LIST: ClassInfo = ClassInfo {
             name: "Threshold",
             id: PropertyId { level: 3, index: 3 },
             type_name: "OcaFloat64",
+            ty: TypeDesc::F64,
             deprecated: false,
             alias_of: None,
         },
@@ -13615,6 +15057,7 @@ pub static OCA_NUMERIC_OBSERVER_LIST: ClassInfo = ClassInfo {
             name: "Operator",
             id: PropertyId { level: 3, index: 4 },
             type_name: "OcaRelationalOperator",
+            ty: TypeDesc::Enum(&super::desc::E_OcaRelationalOperator),
             deprecated: false,
             alias_of: None,
         },
@@ -13622,6 +15065,7 @@ pub static OCA_NUMERIC_OBSERVER_LIST: ClassInfo = ClassInfo {
             name: "TwoWay",
             id: PropertyId { level: 3, index: 5 },
             type_name: "OcaBoolean",
+            ty: TypeDesc::Bool,
             deprecated: false,
             alias_of: None,
         },
@@ -13629,6 +15073,7 @@ pub static OCA_NUMERIC_OBSERVER_LIST: ClassInfo = ClassInfo {
             name: "Hysteresis",
             id: PropertyId { level: 3, index: 6 },
             type_name: "OcaFloat64",
+            ty: TypeDesc::F64,
             deprecated: false,
             alias_of: None,
         },
@@ -13636,6 +15081,7 @@ pub static OCA_NUMERIC_OBSERVER_LIST: ClassInfo = ClassInfo {
             name: "Period",
             id: PropertyId { level: 3, index: 7 },
             type_name: "OcaTimeInterval",
+            ty: TypeDesc::F32,
             deprecated: false,
             alias_of: None,
         },
@@ -13649,6 +15095,7 @@ pub static OCA_NUMERIC_OBSERVER_LIST: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Observation",
                     type_name: "Vec<OcaFloat64>",
+                    ty: TypeDesc::List(&TypeDesc::F64),
                 },
             ],
             deprecated: false,
@@ -13662,6 +15109,7 @@ pub static OCA_NUMERIC_OBSERVER_LIST: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "state",
                     type_name: "OcaObserverState",
+                    ty: TypeDesc::Enum(&super::desc::E_OcaObserverState),
                 },
             ],
             deprecated: false,
@@ -13675,6 +15123,7 @@ pub static OCA_NUMERIC_OBSERVER_LIST: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "properties",
                     type_name: "Vec<OcaProperty>",
+                    ty: TypeDesc::List(&TypeDesc::Struct(&super::desc::S_OcaProperty)),
                 },
             ],
             deprecated: false,
@@ -13687,6 +15136,7 @@ pub static OCA_NUMERIC_OBSERVER_LIST: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "property",
                     type_name: "Vec<OcaProperty>",
+                    ty: TypeDesc::List(&TypeDesc::Struct(&super::desc::S_OcaProperty)),
                 },
             ],
             outputs: &[],
@@ -13701,6 +15151,7 @@ pub static OCA_NUMERIC_OBSERVER_LIST: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Threshold",
                     type_name: "OcaFloat64",
+                    ty: TypeDesc::F64,
                 },
             ],
             deprecated: false,
@@ -13713,6 +15164,7 @@ pub static OCA_NUMERIC_OBSERVER_LIST: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Threshold",
                     type_name: "OcaFloat64",
+                    ty: TypeDesc::F64,
                 },
             ],
             outputs: &[],
@@ -13727,6 +15179,7 @@ pub static OCA_NUMERIC_OBSERVER_LIST: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "operator",
                     type_name: "OcaRelationalOperator",
+                    ty: TypeDesc::Enum(&super::desc::E_OcaRelationalOperator),
                 },
             ],
             deprecated: false,
@@ -13739,6 +15192,7 @@ pub static OCA_NUMERIC_OBSERVER_LIST: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "operator",
                     type_name: "OcaRelationalOperator",
+                    ty: TypeDesc::Enum(&super::desc::E_OcaRelationalOperator),
                 },
             ],
             outputs: &[],
@@ -13753,6 +15207,7 @@ pub static OCA_NUMERIC_OBSERVER_LIST: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "twoWay",
                     type_name: "OcaBoolean",
+                    ty: TypeDesc::Bool,
                 },
             ],
             deprecated: false,
@@ -13765,6 +15220,7 @@ pub static OCA_NUMERIC_OBSERVER_LIST: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "twoWay",
                     type_name: "OcaBoolean",
+                    ty: TypeDesc::Bool,
                 },
             ],
             outputs: &[],
@@ -13779,6 +15235,7 @@ pub static OCA_NUMERIC_OBSERVER_LIST: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "hysteresis",
                     type_name: "OcaFloat64",
+                    ty: TypeDesc::F64,
                 },
             ],
             deprecated: false,
@@ -13791,6 +15248,7 @@ pub static OCA_NUMERIC_OBSERVER_LIST: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "hysteresis",
                     type_name: "OcaFloat64",
+                    ty: TypeDesc::F64,
                 },
             ],
             outputs: &[],
@@ -13805,6 +15263,7 @@ pub static OCA_NUMERIC_OBSERVER_LIST: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "period",
                     type_name: "OcaTimeInterval",
+                    ty: TypeDesc::F32,
                 },
             ],
             deprecated: false,
@@ -13817,6 +15276,7 @@ pub static OCA_NUMERIC_OBSERVER_LIST: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "period",
                     type_name: "OcaTimeInterval",
+                    ty: TypeDesc::F32,
                 },
             ],
             outputs: &[],
@@ -13829,6 +15289,7 @@ pub static OCA_NUMERIC_OBSERVER_LIST: ClassInfo = ClassInfo {
             name: "Observation",
             id: EventId { level: 3, index: 1 },
             data_type_name: "OcaObservationListEventData",
+            data: TypeDesc::Struct(&super::desc::S_OcaObservationListEventData),
             deprecated: false,
             alias_of: None,
         },
@@ -13871,6 +15332,7 @@ pub static OCA_PAN_BALANCE: ClassInfo = ClassInfo {
             name: "Position",
             id: PropertyId { level: 4, index: 1 },
             type_name: "OcaFloat32",
+            ty: TypeDesc::F32,
             deprecated: false,
             alias_of: None,
         },
@@ -13878,6 +15340,7 @@ pub static OCA_PAN_BALANCE: ClassInfo = ClassInfo {
             name: "MidpointGain",
             id: PropertyId { level: 4, index: 2 },
             type_name: "OcaDB",
+            ty: TypeDesc::F32,
             deprecated: false,
             alias_of: None,
         },
@@ -13891,14 +15354,17 @@ pub static OCA_PAN_BALANCE: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Position",
                     type_name: "OcaFloat32",
+                    ty: TypeDesc::F32,
                 },
                 ParamInfo {
                     name: "minPosition",
                     type_name: "OcaFloat32",
+                    ty: TypeDesc::F32,
                 },
                 ParamInfo {
                     name: "maxPosition",
                     type_name: "OcaFloat32",
+                    ty: TypeDesc::F32,
                 },
             ],
             deprecated: false,
@@ -13911,6 +15377,7 @@ pub static OCA_PAN_BALANCE: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Position",
                     type_name: "OcaFloat32",
+                    ty: TypeDesc::F32,
                 },
             ],
             outputs: &[],
@@ -13925,14 +15392,17 @@ pub static OCA_PAN_BALANCE: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Gain",
                     type_name: "OcaDB",
+                    ty: TypeDesc::F32,
                 },
                 ParamInfo {
                     name: "minGain",
                     type_name: "OcaDB",
+                    ty: TypeDesc::F32,
                 },
                 ParamInfo {
                     name: "maxGain",
                     type_name: "OcaDB",
+                    ty: TypeDesc::F32,
                 },
             ],
             deprecated: false,
@@ -13945,6 +15415,7 @@ pub static OCA_PAN_BALANCE: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Gain",
                     type_name: "OcaDB",
+                    ty: TypeDesc::F32,
                 },
             ],
             outputs: &[],
@@ -13975,6 +15446,7 @@ pub static OCA_PHYSICAL_POSITION: ClassInfo = ClassInfo {
             name: "CoordinateSystem",
             id: PropertyId { level: 3, index: 1 },
             type_name: "OcaPositionCoordinateSystem",
+            ty: TypeDesc::Enum(&super::desc::E_OcaPositionCoordinateSystem),
             deprecated: false,
             alias_of: None,
         },
@@ -13982,6 +15454,7 @@ pub static OCA_PHYSICAL_POSITION: ClassInfo = ClassInfo {
             name: "PositionDescriptorFieldFlags",
             id: PropertyId { level: 3, index: 2 },
             type_name: "OcaPositionDescriptorFieldFlags",
+            ty: TypeDesc::BitSet,
             deprecated: false,
             alias_of: None,
         },
@@ -13989,6 +15462,7 @@ pub static OCA_PHYSICAL_POSITION: ClassInfo = ClassInfo {
             name: "PositionDescriptor",
             id: PropertyId { level: 3, index: 3 },
             type_name: "OcaPositionDescriptor",
+            ty: TypeDesc::Struct(&super::desc::S_OcaPositionDescriptor),
             deprecated: false,
             alias_of: None,
         },
@@ -14002,6 +15476,7 @@ pub static OCA_PHYSICAL_POSITION: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "CoordinateSystem",
                     type_name: "OcaPositionCoordinateSystem",
+                    ty: TypeDesc::Enum(&super::desc::E_OcaPositionCoordinateSystem),
                 },
             ],
             deprecated: false,
@@ -14015,6 +15490,7 @@ pub static OCA_PHYSICAL_POSITION: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Flags",
                     type_name: "OcaPositionDescriptorFieldFlags",
+                    ty: TypeDesc::BitSet,
                 },
             ],
             deprecated: false,
@@ -14028,14 +15504,17 @@ pub static OCA_PHYSICAL_POSITION: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "PositionDescriptor",
                     type_name: "OcaPositionDescriptor",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaPositionDescriptor),
                 },
                 ParamInfo {
                     name: "minPositionDescriptor",
                     type_name: "OcaPositionDescriptor",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaPositionDescriptor),
                 },
                 ParamInfo {
                     name: "maxPositionDescriptor",
                     type_name: "OcaPositionDescriptor",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaPositionDescriptor),
                 },
             ],
             deprecated: false,
@@ -14048,6 +15527,7 @@ pub static OCA_PHYSICAL_POSITION: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "PositionDescriptor",
                     type_name: "OcaPositionDescriptor",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaPositionDescriptor),
                 },
             ],
             outputs: &[],
@@ -14085,6 +15565,7 @@ pub static OCA_POLARITY: ClassInfo = ClassInfo {
             name: "State",
             id: PropertyId { level: 4, index: 1 },
             type_name: "OcaPolarityState",
+            ty: TypeDesc::Enum(&super::desc::E_OcaPolarityState),
             deprecated: false,
             alias_of: None,
         },
@@ -14098,6 +15579,7 @@ pub static OCA_POLARITY: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "state",
                     type_name: "OcaPolarityState",
+                    ty: TypeDesc::Enum(&super::desc::E_OcaPolarityState),
                 },
             ],
             deprecated: false,
@@ -14110,6 +15592,7 @@ pub static OCA_POLARITY: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "state",
                     type_name: "OcaPolarityState",
+                    ty: TypeDesc::Enum(&super::desc::E_OcaPolarityState),
                 },
             ],
             outputs: &[],
@@ -14137,6 +15620,7 @@ pub static OCA_POWER_MANAGER: ClassInfo = ClassInfo {
             name: "State",
             id: PropertyId { level: 3, index: 1 },
             type_name: "OcaPowerState",
+            ty: TypeDesc::Enum(&super::desc::E_OcaPowerState),
             deprecated: false,
             alias_of: None,
         },
@@ -14144,6 +15628,7 @@ pub static OCA_POWER_MANAGER: ClassInfo = ClassInfo {
             name: "PowerSupplies",
             id: PropertyId { level: 3, index: 2 },
             type_name: "Vec<OcaONo>",
+            ty: TypeDesc::List(&TypeDesc::U32),
             deprecated: false,
             alias_of: None,
         },
@@ -14151,6 +15636,7 @@ pub static OCA_POWER_MANAGER: ClassInfo = ClassInfo {
             name: "ActivePowerSupplies",
             id: PropertyId { level: 3, index: 3 },
             type_name: "Vec<OcaONo>",
+            ty: TypeDesc::List(&TypeDesc::U32),
             deprecated: false,
             alias_of: None,
         },
@@ -14158,6 +15644,7 @@ pub static OCA_POWER_MANAGER: ClassInfo = ClassInfo {
             name: "AutoState",
             id: PropertyId { level: 3, index: 4 },
             type_name: "OcaBoolean",
+            ty: TypeDesc::Bool,
             deprecated: false,
             alias_of: None,
         },
@@ -14165,6 +15652,7 @@ pub static OCA_POWER_MANAGER: ClassInfo = ClassInfo {
             name: "TargetState",
             id: PropertyId { level: 3, index: 5 },
             type_name: "OcaPowerState",
+            ty: TypeDesc::Enum(&super::desc::E_OcaPowerState),
             deprecated: false,
             alias_of: None,
         },
@@ -14178,6 +15666,7 @@ pub static OCA_POWER_MANAGER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "State",
                     type_name: "OcaPowerState",
+                    ty: TypeDesc::Enum(&super::desc::E_OcaPowerState),
                 },
             ],
             deprecated: false,
@@ -14190,6 +15679,7 @@ pub static OCA_POWER_MANAGER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "State",
                     type_name: "OcaPowerState",
+                    ty: TypeDesc::Enum(&super::desc::E_OcaPowerState),
                 },
             ],
             outputs: &[],
@@ -14203,6 +15693,7 @@ pub static OCA_POWER_MANAGER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "State",
                     type_name: "OcaPowerState",
+                    ty: TypeDesc::Enum(&super::desc::E_OcaPowerState),
                 },
             ],
             outputs: &[],
@@ -14217,6 +15708,7 @@ pub static OCA_POWER_MANAGER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "psuList",
                     type_name: "Vec<OcaONo>",
+                    ty: TypeDesc::List(&TypeDesc::U32),
                 },
             ],
             deprecated: false,
@@ -14230,6 +15722,7 @@ pub static OCA_POWER_MANAGER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "psuList",
                     type_name: "Vec<OcaONo>",
+                    ty: TypeDesc::List(&TypeDesc::U32),
                 },
             ],
             deprecated: false,
@@ -14242,14 +15735,17 @@ pub static OCA_POWER_MANAGER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "oldPsu",
                     type_name: "OcaONo",
+                    ty: TypeDesc::U32,
                 },
                 ParamInfo {
                     name: "newPsu",
                     type_name: "OcaONo",
+                    ty: TypeDesc::U32,
                 },
                 ParamInfo {
                     name: "powerOffOld",
                     type_name: "OcaBoolean",
+                    ty: TypeDesc::Bool,
                 },
             ],
             outputs: &[],
@@ -14264,6 +15760,7 @@ pub static OCA_POWER_MANAGER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "state",
                     type_name: "OcaBoolean",
+                    ty: TypeDesc::Bool,
                 },
             ],
             deprecated: false,
@@ -14277,6 +15774,7 @@ pub static OCA_POWER_MANAGER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "State",
                     type_name: "OcaPowerState",
+                    ty: TypeDesc::Enum(&super::desc::E_OcaPowerState),
                 },
             ],
             deprecated: false,
@@ -14314,6 +15812,7 @@ pub static OCA_POWER_SENSOR: ClassInfo = ClassInfo {
             name: "Power",
             id: PropertyId { level: 4, index: 1 },
             type_name: "OcaFloat32",
+            ty: TypeDesc::F32,
             deprecated: false,
             alias_of: None,
         },
@@ -14321,6 +15820,7 @@ pub static OCA_POWER_SENSOR: ClassInfo = ClassInfo {
             name: "PowerFactor",
             id: PropertyId { level: 4, index: 2 },
             type_name: "OcaFloat32",
+            ty: TypeDesc::F32,
             deprecated: false,
             alias_of: None,
         },
@@ -14334,18 +15834,22 @@ pub static OCA_POWER_SENSOR: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Power",
                     type_name: "OcaFloat32",
+                    ty: TypeDesc::F32,
                 },
                 ParamInfo {
                     name: "PowerFactor",
                     type_name: "OcaFloat32",
+                    ty: TypeDesc::F32,
                 },
                 ParamInfo {
                     name: "minPower",
                     type_name: "OcaFloat32",
+                    ty: TypeDesc::F32,
                 },
                 ParamInfo {
                     name: "maxPower",
                     type_name: "OcaFloat32",
+                    ty: TypeDesc::F32,
                 },
             ],
             deprecated: false,
@@ -14372,6 +15876,7 @@ pub static OCA_POWER_SUPPLY: ClassInfo = ClassInfo {
             name: "Type",
             id: PropertyId { level: 3, index: 1 },
             type_name: "OcaPowerSupplyType",
+            ty: TypeDesc::Enum(&super::desc::E_OcaPowerSupplyType),
             deprecated: false,
             alias_of: None,
         },
@@ -14379,6 +15884,7 @@ pub static OCA_POWER_SUPPLY: ClassInfo = ClassInfo {
             name: "ModelInfo",
             id: PropertyId { level: 3, index: 2 },
             type_name: "OcaString",
+            ty: TypeDesc::String,
             deprecated: false,
             alias_of: None,
         },
@@ -14386,6 +15892,7 @@ pub static OCA_POWER_SUPPLY: ClassInfo = ClassInfo {
             name: "State",
             id: PropertyId { level: 3, index: 3 },
             type_name: "OcaPowerSupplyState",
+            ty: TypeDesc::Enum(&super::desc::E_OcaPowerSupplyState),
             deprecated: false,
             alias_of: None,
         },
@@ -14393,6 +15900,7 @@ pub static OCA_POWER_SUPPLY: ClassInfo = ClassInfo {
             name: "Charging",
             id: PropertyId { level: 3, index: 4 },
             type_name: "OcaBoolean",
+            ty: TypeDesc::Bool,
             deprecated: false,
             alias_of: None,
         },
@@ -14400,6 +15908,7 @@ pub static OCA_POWER_SUPPLY: ClassInfo = ClassInfo {
             name: "LoadFractionAvailable",
             id: PropertyId { level: 3, index: 5 },
             type_name: "OcaFloat32",
+            ty: TypeDesc::F32,
             deprecated: false,
             alias_of: None,
         },
@@ -14407,6 +15916,7 @@ pub static OCA_POWER_SUPPLY: ClassInfo = ClassInfo {
             name: "StorageFractionAvailable",
             id: PropertyId { level: 3, index: 6 },
             type_name: "OcaFloat32",
+            ty: TypeDesc::F32,
             deprecated: false,
             alias_of: None,
         },
@@ -14414,6 +15924,7 @@ pub static OCA_POWER_SUPPLY: ClassInfo = ClassInfo {
             name: "Location",
             id: PropertyId { level: 3, index: 7 },
             type_name: "OcaPowerSupplyLocation",
+            ty: TypeDesc::Enum(&super::desc::E_OcaPowerSupplyLocation),
             deprecated: false,
             alias_of: None,
         },
@@ -14427,6 +15938,7 @@ pub static OCA_POWER_SUPPLY: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "type",
                     type_name: "OcaPowerSupplyType",
+                    ty: TypeDesc::Enum(&super::desc::E_OcaPowerSupplyType),
                 },
             ],
             deprecated: false,
@@ -14440,6 +15952,7 @@ pub static OCA_POWER_SUPPLY: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "info",
                     type_name: "OcaString",
+                    ty: TypeDesc::String,
                 },
             ],
             deprecated: false,
@@ -14453,6 +15966,7 @@ pub static OCA_POWER_SUPPLY: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "state",
                     type_name: "OcaPowerSupplyState",
+                    ty: TypeDesc::Enum(&super::desc::E_OcaPowerSupplyState),
                 },
             ],
             deprecated: false,
@@ -14465,6 +15979,7 @@ pub static OCA_POWER_SUPPLY: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "state",
                     type_name: "OcaPowerSupplyState",
+                    ty: TypeDesc::Enum(&super::desc::E_OcaPowerSupplyState),
                 },
             ],
             outputs: &[],
@@ -14479,6 +15994,7 @@ pub static OCA_POWER_SUPPLY: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "charging",
                     type_name: "OcaBoolean",
+                    ty: TypeDesc::Bool,
                 },
             ],
             deprecated: false,
@@ -14492,6 +16008,7 @@ pub static OCA_POWER_SUPPLY: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "fraction",
                     type_name: "OcaFloat32",
+                    ty: TypeDesc::F32,
                 },
             ],
             deprecated: false,
@@ -14505,6 +16022,7 @@ pub static OCA_POWER_SUPPLY: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "fraction",
                     type_name: "OcaFloat32",
+                    ty: TypeDesc::F32,
                 },
             ],
             deprecated: false,
@@ -14518,6 +16036,7 @@ pub static OCA_POWER_SUPPLY: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Location",
                     type_name: "OcaPowerSupplyLocation",
+                    ty: TypeDesc::Enum(&super::desc::E_OcaPowerSupplyLocation),
                 },
             ],
             deprecated: false,
@@ -14562,6 +16081,7 @@ pub static OCA_PROGRAM: ClassInfo = ClassInfo {
             name: "SupportedRunModes",
             id: PropertyId { level: 3, index: 1 },
             type_name: "Vec<OcaProgramRunMode>",
+            ty: TypeDesc::List(&TypeDesc::BitSet),
             deprecated: false,
             alias_of: None,
         },
@@ -14575,6 +16095,7 @@ pub static OCA_PROGRAM: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "RunModes",
                     type_name: "Vec<OcaProgramRunMode>",
+                    ty: TypeDesc::List(&TypeDesc::BitSet),
                 },
             ],
             deprecated: false,
@@ -14587,6 +16108,7 @@ pub static OCA_PROGRAM: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "RunModes",
                     type_name: "Vec<OcaProgramRunMode>",
+                    ty: TypeDesc::List(&TypeDesc::BitSet),
                 },
             ],
             outputs: &[],
@@ -14614,6 +16136,7 @@ pub static OCA_RAMPER: ClassInfo = ClassInfo {
             name: "State",
             id: PropertyId { level: 3, index: 1 },
             type_name: "OcaRamperState",
+            ty: TypeDesc::Enum(&super::desc::E_OcaRamperState),
             deprecated: false,
             alias_of: None,
         },
@@ -14621,6 +16144,7 @@ pub static OCA_RAMPER: ClassInfo = ClassInfo {
             name: "RampedProperty",
             id: PropertyId { level: 3, index: 2 },
             type_name: "OcaProperty",
+            ty: TypeDesc::Struct(&super::desc::S_OcaProperty),
             deprecated: false,
             alias_of: None,
         },
@@ -14628,6 +16152,7 @@ pub static OCA_RAMPER: ClassInfo = ClassInfo {
             name: "TimeMode",
             id: PropertyId { level: 3, index: 3 },
             type_name: "OcaTimeMode",
+            ty: TypeDesc::Enum(&super::desc::E_OcaTimeMode),
             deprecated: true,
             alias_of: None,
         },
@@ -14635,6 +16160,7 @@ pub static OCA_RAMPER: ClassInfo = ClassInfo {
             name: "StartTime",
             id: PropertyId { level: 3, index: 4 },
             type_name: "OcaTimeNTP",
+            ty: TypeDesc::U64,
             deprecated: true,
             alias_of: None,
         },
@@ -14642,6 +16168,7 @@ pub static OCA_RAMPER: ClassInfo = ClassInfo {
             name: "Duration",
             id: PropertyId { level: 3, index: 5 },
             type_name: "OcaTimeInterval",
+            ty: TypeDesc::F32,
             deprecated: false,
             alias_of: None,
         },
@@ -14649,6 +16176,7 @@ pub static OCA_RAMPER: ClassInfo = ClassInfo {
             name: "InterpolationLaw",
             id: PropertyId { level: 3, index: 6 },
             type_name: "OcaRamperInterpolationLaw",
+            ty: TypeDesc::Enum(&super::desc::E_OcaRamperInterpolationLaw),
             deprecated: false,
             alias_of: None,
         },
@@ -14656,6 +16184,7 @@ pub static OCA_RAMPER: ClassInfo = ClassInfo {
             name: "Goal",
             id: PropertyId { level: 3, index: 7 },
             type_name: "OcaFloat64",
+            ty: TypeDesc::F64,
             deprecated: false,
             alias_of: None,
         },
@@ -14663,6 +16192,10 @@ pub static OCA_RAMPER: ClassInfo = ClassInfo {
             name: "StartWhen",
             id: PropertyId { level: 3, index: 8 },
             type_name: "OcaWhen",
+            ty: TypeDesc::Variant(
+                &TypeDesc::Struct(&super::desc::S_OcaWhenPhysicalAbsolute),
+                &TypeDesc::Struct(&super::desc::S_OcaWhenPhysicalRelative),
+            ),
             deprecated: false,
             alias_of: None,
         },
@@ -14675,6 +16208,7 @@ pub static OCA_RAMPER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Command",
                     type_name: "OcaRamperCommand",
+                    ty: TypeDesc::Enum(&super::desc::E_OcaRamperCommand),
                 },
             ],
             outputs: &[],
@@ -14689,6 +16223,7 @@ pub static OCA_RAMPER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "State",
                     type_name: "OcaRamperState",
+                    ty: TypeDesc::Enum(&super::desc::E_OcaRamperState),
                 },
             ],
             deprecated: false,
@@ -14702,6 +16237,7 @@ pub static OCA_RAMPER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "property",
                     type_name: "OcaProperty",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaProperty),
                 },
             ],
             deprecated: false,
@@ -14714,6 +16250,7 @@ pub static OCA_RAMPER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "property",
                     type_name: "OcaProperty",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaProperty),
                 },
             ],
             outputs: &[],
@@ -14728,6 +16265,7 @@ pub static OCA_RAMPER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "TimeMode",
                     type_name: "OcaTimeMode",
+                    ty: TypeDesc::Enum(&super::desc::E_OcaTimeMode),
                 },
             ],
             deprecated: true,
@@ -14740,6 +16278,7 @@ pub static OCA_RAMPER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "TimeMode",
                     type_name: "OcaTimeMode",
+                    ty: TypeDesc::Enum(&super::desc::E_OcaTimeMode),
                 },
             ],
             outputs: &[],
@@ -14754,6 +16293,7 @@ pub static OCA_RAMPER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "StartTime",
                     type_name: "OcaTimeNTP",
+                    ty: TypeDesc::U64,
                 },
             ],
             deprecated: true,
@@ -14766,6 +16306,7 @@ pub static OCA_RAMPER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "TimeMode",
                     type_name: "OcaTimeNTP",
+                    ty: TypeDesc::U64,
                 },
             ],
             outputs: &[],
@@ -14780,14 +16321,17 @@ pub static OCA_RAMPER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Duration",
                     type_name: "OcaTimeInterval",
+                    ty: TypeDesc::F32,
                 },
                 ParamInfo {
                     name: "minDuration",
                     type_name: "OcaTimeInterval",
+                    ty: TypeDesc::F32,
                 },
                 ParamInfo {
                     name: "maxDuration",
                     type_name: "OcaTimeInterval",
+                    ty: TypeDesc::F32,
                 },
             ],
             deprecated: false,
@@ -14800,6 +16344,7 @@ pub static OCA_RAMPER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Duration",
                     type_name: "OcaTimeInterval",
+                    ty: TypeDesc::F32,
                 },
             ],
             outputs: &[],
@@ -14814,6 +16359,7 @@ pub static OCA_RAMPER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "law",
                     type_name: "OcaRamperInterpolationLaw",
+                    ty: TypeDesc::Enum(&super::desc::E_OcaRamperInterpolationLaw),
                 },
             ],
             deprecated: false,
@@ -14826,6 +16372,7 @@ pub static OCA_RAMPER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "law",
                     type_name: "OcaRamperInterpolationLaw",
+                    ty: TypeDesc::Enum(&super::desc::E_OcaRamperInterpolationLaw),
                 },
             ],
             outputs: &[],
@@ -14840,6 +16387,7 @@ pub static OCA_RAMPER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "goal",
                     type_name: "OcaFloat64",
+                    ty: TypeDesc::F64,
                 },
             ],
             deprecated: false,
@@ -14852,6 +16400,7 @@ pub static OCA_RAMPER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "goal",
                     type_name: "OcaFloat64",
+                    ty: TypeDesc::F64,
                 },
             ],
             outputs: &[],
@@ -14866,6 +16415,10 @@ pub static OCA_RAMPER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "When",
                     type_name: "OcaWhen",
+                    ty: TypeDesc::Variant(
+                        &TypeDesc::Struct(&super::desc::S_OcaWhenPhysicalAbsolute),
+                        &TypeDesc::Struct(&super::desc::S_OcaWhenPhysicalRelative),
+                    ),
                 },
             ],
             deprecated: false,
@@ -14878,6 +16431,10 @@ pub static OCA_RAMPER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "When",
                     type_name: "OcaWhen",
+                    ty: TypeDesc::Variant(
+                        &TypeDesc::Struct(&super::desc::S_OcaWhenPhysicalAbsolute),
+                        &TypeDesc::Struct(&super::desc::S_OcaWhenPhysicalRelative),
+                    ),
                 },
             ],
             outputs: &[],
@@ -14932,6 +16489,7 @@ pub static OCA_ROOT: ClassInfo = ClassInfo {
             name: "ObjectNumber",
             id: PropertyId { level: 1, index: 3 },
             type_name: "OcaONo",
+            ty: TypeDesc::U32,
             deprecated: false,
             alias_of: None,
         },
@@ -14939,6 +16497,7 @@ pub static OCA_ROOT: ClassInfo = ClassInfo {
             name: "Lockable",
             id: PropertyId { level: 1, index: 4 },
             type_name: "OcaBoolean",
+            ty: TypeDesc::Bool,
             deprecated: false,
             alias_of: None,
         },
@@ -14946,6 +16505,7 @@ pub static OCA_ROOT: ClassInfo = ClassInfo {
             name: "Role",
             id: PropertyId { level: 1, index: 5 },
             type_name: "OcaString",
+            ty: TypeDesc::String,
             deprecated: false,
             alias_of: None,
         },
@@ -14953,6 +16513,7 @@ pub static OCA_ROOT: ClassInfo = ClassInfo {
             name: "LockState",
             id: PropertyId { level: 1, index: 6 },
             type_name: "OcaLockState",
+            ty: TypeDesc::Enum(&super::desc::E_OcaLockState),
             deprecated: false,
             alias_of: None,
         },
@@ -14966,6 +16527,7 @@ pub static OCA_ROOT: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "ClassIdentification",
                     type_name: "OcaClassIdentification",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaClassIdentification),
                 },
             ],
             deprecated: false,
@@ -14979,6 +16541,7 @@ pub static OCA_ROOT: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "lockable",
                     type_name: "OcaBoolean",
+                    ty: TypeDesc::Bool,
                 },
             ],
             deprecated: false,
@@ -15016,6 +16579,7 @@ pub static OCA_ROOT: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Role",
                     type_name: "OcaString",
+                    ty: TypeDesc::String,
                 },
             ],
             deprecated: false,
@@ -15045,6 +16609,7 @@ pub static OCA_ROOT: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "State",
                     type_name: "OcaLockState",
+                    ty: TypeDesc::Enum(&super::desc::E_OcaLockState),
                 },
             ],
             deprecated: false,
@@ -15056,6 +16621,9 @@ pub static OCA_ROOT: ClassInfo = ClassInfo {
             name: "PropertyChanged",
             id: EventId { level: 1, index: 1 },
             data_type_name: "OcaPropertyChangedEventData<crate::OcaAnyValue>",
+            data: TypeDesc::Struct(
+                &super::desc::G_OcaPropertyChangedEventData_OcaAnyValue_,
+            ),
             deprecated: false,
             alias_of: None,
         },
@@ -15092,6 +16660,7 @@ pub static OCA_SAMPLING_RATE_CONVERTER: ClassInfo = ClassInfo {
             name: "Type",
             id: PropertyId { level: 4, index: 1 },
             type_name: "OcaSamplingRateConverterType",
+            ty: TypeDesc::Enum(&super::desc::E_OcaSamplingRateConverterType),
             deprecated: false,
             alias_of: None,
         },
@@ -15105,6 +16674,7 @@ pub static OCA_SAMPLING_RATE_CONVERTER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "SrcType",
                     type_name: "OcaSamplingRateConverterType",
+                    ty: TypeDesc::Enum(&super::desc::E_OcaSamplingRateConverterType),
                 },
             ],
             deprecated: false,
@@ -15130,6 +16700,7 @@ pub static OCA_SECURITY_MANAGER: ClassInfo = ClassInfo {
             name: "secureControlData",
             id: PropertyId { level: 3, index: 1 },
             type_name: "OcaBoolean",
+            ty: TypeDesc::Bool,
             deprecated: false,
             alias_of: None,
         },
@@ -15158,10 +16729,12 @@ pub static OCA_SECURITY_MANAGER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "identity",
                     type_name: "OcaString",
+                    ty: TypeDesc::String,
                 },
                 ParamInfo {
                     name: "newKey",
                     type_name: "OcaBlob",
+                    ty: TypeDesc::Blob,
                 },
             ],
             outputs: &[],
@@ -15175,10 +16748,12 @@ pub static OCA_SECURITY_MANAGER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "identity",
                     type_name: "OcaString",
+                    ty: TypeDesc::String,
                 },
                 ParamInfo {
                     name: "key",
                     type_name: "OcaBlob",
+                    ty: TypeDesc::Blob,
                 },
             ],
             outputs: &[],
@@ -15192,6 +16767,7 @@ pub static OCA_SECURITY_MANAGER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "identity",
                     type_name: "OcaString",
+                    ty: TypeDesc::String,
                 },
             ],
             outputs: &[],
@@ -15222,6 +16798,7 @@ pub static OCA_SENSOR: ClassInfo = ClassInfo {
             name: "ReadingState",
             id: PropertyId { level: 3, index: 1 },
             type_name: "OcaSensorReadingState",
+            ty: TypeDesc::Enum(&super::desc::E_OcaSensorReadingState),
             deprecated: false,
             alias_of: None,
         },
@@ -15235,6 +16812,7 @@ pub static OCA_SENSOR: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "state",
                     type_name: "OcaSensorReadingState",
+                    ty: TypeDesc::Enum(&super::desc::E_OcaSensorReadingState),
                 },
             ],
             deprecated: false,
@@ -15260,6 +16838,7 @@ pub static OCA_SIGNAL_GENERATOR: ClassInfo = ClassInfo {
             name: "Frequency1",
             id: PropertyId { level: 4, index: 1 },
             type_name: "OcaFrequency",
+            ty: TypeDesc::F32,
             deprecated: false,
             alias_of: None,
         },
@@ -15267,6 +16846,7 @@ pub static OCA_SIGNAL_GENERATOR: ClassInfo = ClassInfo {
             name: "Frequency2",
             id: PropertyId { level: 4, index: 2 },
             type_name: "OcaFrequency",
+            ty: TypeDesc::F32,
             deprecated: false,
             alias_of: None,
         },
@@ -15274,6 +16854,7 @@ pub static OCA_SIGNAL_GENERATOR: ClassInfo = ClassInfo {
             name: "Level",
             id: PropertyId { level: 4, index: 3 },
             type_name: "OcaDBz",
+            ty: TypeDesc::F32,
             deprecated: false,
             alias_of: None,
         },
@@ -15281,6 +16862,7 @@ pub static OCA_SIGNAL_GENERATOR: ClassInfo = ClassInfo {
             name: "Waveform",
             id: PropertyId { level: 4, index: 4 },
             type_name: "OcaWaveformType",
+            ty: TypeDesc::Enum(&super::desc::E_OcaWaveformType),
             deprecated: false,
             alias_of: None,
         },
@@ -15288,6 +16870,7 @@ pub static OCA_SIGNAL_GENERATOR: ClassInfo = ClassInfo {
             name: "SweepType",
             id: PropertyId { level: 4, index: 5 },
             type_name: "OcaSweepType",
+            ty: TypeDesc::Enum(&super::desc::E_OcaSweepType),
             deprecated: false,
             alias_of: None,
         },
@@ -15295,6 +16878,7 @@ pub static OCA_SIGNAL_GENERATOR: ClassInfo = ClassInfo {
             name: "SweepTime",
             id: PropertyId { level: 4, index: 6 },
             type_name: "OcaTimeInterval",
+            ty: TypeDesc::F32,
             deprecated: false,
             alias_of: None,
         },
@@ -15302,6 +16886,7 @@ pub static OCA_SIGNAL_GENERATOR: ClassInfo = ClassInfo {
             name: "SweepRepeat",
             id: PropertyId { level: 4, index: 7 },
             type_name: "OcaBoolean",
+            ty: TypeDesc::Bool,
             deprecated: false,
             alias_of: None,
         },
@@ -15309,6 +16894,7 @@ pub static OCA_SIGNAL_GENERATOR: ClassInfo = ClassInfo {
             name: "Generating",
             id: PropertyId { level: 4, index: 8 },
             type_name: "OcaBoolean",
+            ty: TypeDesc::Bool,
             deprecated: false,
             alias_of: None,
         },
@@ -15322,14 +16908,17 @@ pub static OCA_SIGNAL_GENERATOR: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Frequency",
                     type_name: "OcaFrequency",
+                    ty: TypeDesc::F32,
                 },
                 ParamInfo {
                     name: "minFrequency",
                     type_name: "OcaFrequency",
+                    ty: TypeDesc::F32,
                 },
                 ParamInfo {
                     name: "maxFrequency",
                     type_name: "OcaFrequency",
+                    ty: TypeDesc::F32,
                 },
             ],
             deprecated: false,
@@ -15342,6 +16931,7 @@ pub static OCA_SIGNAL_GENERATOR: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Frequency",
                     type_name: "OcaFrequency",
+                    ty: TypeDesc::F32,
                 },
             ],
             outputs: &[],
@@ -15356,14 +16946,17 @@ pub static OCA_SIGNAL_GENERATOR: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "frequency",
                     type_name: "OcaFrequency",
+                    ty: TypeDesc::F32,
                 },
                 ParamInfo {
                     name: "minFrequency",
                     type_name: "OcaFrequency",
+                    ty: TypeDesc::F32,
                 },
                 ParamInfo {
                     name: "maxFrequency",
                     type_name: "OcaFrequency",
+                    ty: TypeDesc::F32,
                 },
             ],
             deprecated: false,
@@ -15376,6 +16969,7 @@ pub static OCA_SIGNAL_GENERATOR: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "frequency",
                     type_name: "OcaFrequency",
+                    ty: TypeDesc::F32,
                 },
             ],
             outputs: &[],
@@ -15390,14 +16984,17 @@ pub static OCA_SIGNAL_GENERATOR: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Level",
                     type_name: "OcaDBz",
+                    ty: TypeDesc::F32,
                 },
                 ParamInfo {
                     name: "minLevel",
                     type_name: "OcaDBz",
+                    ty: TypeDesc::F32,
                 },
                 ParamInfo {
                     name: "maxLevel",
                     type_name: "OcaDBz",
+                    ty: TypeDesc::F32,
                 },
             ],
             deprecated: false,
@@ -15410,6 +17007,7 @@ pub static OCA_SIGNAL_GENERATOR: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Level",
                     type_name: "OcaDBz",
+                    ty: TypeDesc::F32,
                 },
             ],
             outputs: &[],
@@ -15424,6 +17022,7 @@ pub static OCA_SIGNAL_GENERATOR: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "waveform",
                     type_name: "OcaWaveformType",
+                    ty: TypeDesc::Enum(&super::desc::E_OcaWaveformType),
                 },
             ],
             deprecated: false,
@@ -15436,6 +17035,7 @@ pub static OCA_SIGNAL_GENERATOR: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "waveform",
                     type_name: "OcaWaveformType",
+                    ty: TypeDesc::Enum(&super::desc::E_OcaWaveformType),
                 },
             ],
             outputs: &[],
@@ -15450,6 +17050,7 @@ pub static OCA_SIGNAL_GENERATOR: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "sweepType",
                     type_name: "OcaSweepType",
+                    ty: TypeDesc::Enum(&super::desc::E_OcaSweepType),
                 },
             ],
             deprecated: false,
@@ -15462,6 +17063,7 @@ pub static OCA_SIGNAL_GENERATOR: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "sweepType",
                     type_name: "OcaSweepType",
+                    ty: TypeDesc::Enum(&super::desc::E_OcaSweepType),
                 },
             ],
             outputs: &[],
@@ -15476,14 +17078,17 @@ pub static OCA_SIGNAL_GENERATOR: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "sweepTime",
                     type_name: "OcaTimeInterval",
+                    ty: TypeDesc::F32,
                 },
                 ParamInfo {
                     name: "minSweepTime",
                     type_name: "OcaTimeInterval",
+                    ty: TypeDesc::F32,
                 },
                 ParamInfo {
                     name: "maxSweepTime",
                     type_name: "OcaTimeInterval",
+                    ty: TypeDesc::F32,
                 },
             ],
             deprecated: false,
@@ -15496,6 +17101,7 @@ pub static OCA_SIGNAL_GENERATOR: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "sweepTime",
                     type_name: "OcaTimeInterval",
+                    ty: TypeDesc::F32,
                 },
             ],
             outputs: &[],
@@ -15510,6 +17116,7 @@ pub static OCA_SIGNAL_GENERATOR: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "sweepRepeat",
                     type_name: "OcaBoolean",
+                    ty: TypeDesc::Bool,
                 },
             ],
             deprecated: false,
@@ -15522,6 +17129,7 @@ pub static OCA_SIGNAL_GENERATOR: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "sweepRepeat",
                     type_name: "OcaBoolean",
+                    ty: TypeDesc::Bool,
                 },
             ],
             outputs: &[],
@@ -15536,6 +17144,7 @@ pub static OCA_SIGNAL_GENERATOR: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "generating",
                     type_name: "OcaBoolean",
+                    ty: TypeDesc::Bool,
                 },
             ],
             deprecated: false,
@@ -15564,34 +17173,42 @@ pub static OCA_SIGNAL_GENERATOR: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Mask",
                     type_name: "OcaParameterMask",
+                    ty: TypeDesc::BitSet,
                 },
                 ParamInfo {
                     name: "Frequency1",
                     type_name: "OcaFrequency",
+                    ty: TypeDesc::F32,
                 },
                 ParamInfo {
                     name: "Frequency2",
                     type_name: "OcaFrequency",
+                    ty: TypeDesc::F32,
                 },
                 ParamInfo {
                     name: "Level",
                     type_name: "OcaDBz",
+                    ty: TypeDesc::F32,
                 },
                 ParamInfo {
                     name: "Waveform",
                     type_name: "OcaWaveformType",
+                    ty: TypeDesc::Enum(&super::desc::E_OcaWaveformType),
                 },
                 ParamInfo {
                     name: "SweepType",
                     type_name: "OcaSweepType",
+                    ty: TypeDesc::Enum(&super::desc::E_OcaSweepType),
                 },
                 ParamInfo {
                     name: "SweepTime",
                     type_name: "OcaTimeInterval",
+                    ty: TypeDesc::F32,
                 },
                 ParamInfo {
                     name: "SweepRepeat",
                     type_name: "OcaBoolean",
+                    ty: TypeDesc::Bool,
                 },
             ],
             outputs: &[],
@@ -15666,6 +17283,7 @@ pub static OCA_STATE_SENSOR: ClassInfo = ClassInfo {
             name: "State",
             id: PropertyId { level: 4, index: 1 },
             type_name: "OcaUint16",
+            ty: TypeDesc::U16,
             deprecated: false,
             alias_of: None,
         },
@@ -15673,6 +17291,7 @@ pub static OCA_STATE_SENSOR: ClassInfo = ClassInfo {
             name: "StateNames",
             id: PropertyId { level: 4, index: 2 },
             type_name: "Vec<OcaString>",
+            ty: TypeDesc::List(&TypeDesc::String),
             deprecated: false,
             alias_of: None,
         },
@@ -15686,14 +17305,17 @@ pub static OCA_STATE_SENSOR: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "State",
                     type_name: "OcaUint16",
+                    ty: TypeDesc::U16,
                 },
                 ParamInfo {
                     name: "minState",
                     type_name: "OcaUint16",
+                    ty: TypeDesc::U16,
                 },
                 ParamInfo {
                     name: "maxState",
                     type_name: "OcaUint16",
+                    ty: TypeDesc::U16,
                 },
             ],
             deprecated: false,
@@ -15707,6 +17329,7 @@ pub static OCA_STATE_SENSOR: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Names",
                     type_name: "Vec<OcaString>",
+                    ty: TypeDesc::List(&TypeDesc::String),
                 },
             ],
             deprecated: false,
@@ -15719,6 +17342,7 @@ pub static OCA_STATE_SENSOR: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Names",
                     type_name: "Vec<OcaString>",
+                    ty: TypeDesc::List(&TypeDesc::String),
                 },
             ],
             outputs: &[],
@@ -15749,6 +17373,7 @@ pub static OCA_STREAM_CONNECTOR: ClassInfo = ClassInfo {
             name: "OwnerNetwork",
             id: PropertyId { level: 3, index: 1 },
             type_name: "OcaONo",
+            ty: TypeDesc::U32,
             deprecated: false,
             alias_of: None,
         },
@@ -15756,6 +17381,7 @@ pub static OCA_STREAM_CONNECTOR: ClassInfo = ClassInfo {
             name: "IDAdvertised",
             id: PropertyId { level: 3, index: 2 },
             type_name: "OcaStreamConnectorID",
+            ty: TypeDesc::Blob,
             deprecated: false,
             alias_of: None,
         },
@@ -15763,6 +17389,7 @@ pub static OCA_STREAM_CONNECTOR: ClassInfo = ClassInfo {
             name: "SourceOrSink",
             id: PropertyId { level: 3, index: 3 },
             type_name: "OcaNetworkMediaSourceOrSink",
+            ty: TypeDesc::Enum(&super::desc::E_OcaNetworkMediaSourceOrSink),
             deprecated: false,
             alias_of: None,
         },
@@ -15770,6 +17397,7 @@ pub static OCA_STREAM_CONNECTOR: ClassInfo = ClassInfo {
             name: "Streams",
             id: PropertyId { level: 3, index: 4 },
             type_name: "crate::OcaMap<OcaStreamIndex, OcaStream>",
+            ty: TypeDesc::Map(&TypeDesc::U16, &TypeDesc::Opaque("OcaStream")),
             deprecated: false,
             alias_of: None,
         },
@@ -15777,6 +17405,7 @@ pub static OCA_STREAM_CONNECTOR: ClassInfo = ClassInfo {
             name: "Pins",
             id: PropertyId { level: 3, index: 5 },
             type_name: "crate::OcaMap<OcaStreamConnectorPinIndex, OcaONo>",
+            ty: TypeDesc::Map(&TypeDesc::U16, &TypeDesc::U32),
             deprecated: false,
             alias_of: None,
         },
@@ -15784,6 +17413,7 @@ pub static OCA_STREAM_CONNECTOR: ClassInfo = ClassInfo {
             name: "Status",
             id: PropertyId { level: 3, index: 6 },
             type_name: "OcaStreamConnectorStatus",
+            ty: TypeDesc::Enum(&super::desc::E_OcaStreamConnectorStatus),
             deprecated: false,
             alias_of: None,
         },
@@ -15797,6 +17427,7 @@ pub static OCA_STREAM_CONNECTOR: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Network",
                     type_name: "OcaONo",
+                    ty: TypeDesc::U32,
                 },
             ],
             deprecated: false,
@@ -15809,6 +17440,7 @@ pub static OCA_STREAM_CONNECTOR: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Network",
                     type_name: "OcaONo",
+                    ty: TypeDesc::U32,
                 },
             ],
             outputs: &[],
@@ -15823,6 +17455,7 @@ pub static OCA_STREAM_CONNECTOR: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "IDAdvertised",
                     type_name: "OcaStreamConnectorID",
+                    ty: TypeDesc::Blob,
                 },
             ],
             deprecated: false,
@@ -15835,6 +17468,7 @@ pub static OCA_STREAM_CONNECTOR: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "IDAdvertised",
                     type_name: "OcaStreamConnectorID",
+                    ty: TypeDesc::Blob,
                 },
             ],
             outputs: &[],
@@ -15849,6 +17483,7 @@ pub static OCA_STREAM_CONNECTOR: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "SourceOrSink",
                     type_name: "OcaNetworkMediaSourceOrSink",
+                    ty: TypeDesc::Enum(&super::desc::E_OcaNetworkMediaSourceOrSink),
                 },
             ],
             deprecated: false,
@@ -15861,6 +17496,7 @@ pub static OCA_STREAM_CONNECTOR: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "SourceOrSink",
                     type_name: "OcaNetworkMediaSourceOrSink",
+                    ty: TypeDesc::Enum(&super::desc::E_OcaNetworkMediaSourceOrSink),
                 },
             ],
             outputs: &[],
@@ -15874,12 +17510,14 @@ pub static OCA_STREAM_CONNECTOR: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Stream",
                     type_name: "OcaStream",
+                    ty: TypeDesc::Opaque("OcaStream"),
                 },
             ],
             outputs: &[
                 ParamInfo {
                     name: "Index",
                     type_name: "OcaStreamIndex",
+                    ty: TypeDesc::U16,
                 },
             ],
             deprecated: false,
@@ -15892,6 +17530,7 @@ pub static OCA_STREAM_CONNECTOR: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "StreamID",
                     type_name: "OcaStreamIndex",
+                    ty: TypeDesc::U16,
                 },
             ],
             outputs: &[],
@@ -15906,6 +17545,7 @@ pub static OCA_STREAM_CONNECTOR: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Streams",
                     type_name: "crate::OcaMap<OcaStreamIndex, OcaStream>",
+                    ty: TypeDesc::Map(&TypeDesc::U16, &TypeDesc::Opaque("OcaStream")),
                 },
             ],
             deprecated: false,
@@ -15919,6 +17559,7 @@ pub static OCA_STREAM_CONNECTOR: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Pins",
                     type_name: "crate::OcaMap<OcaStreamConnectorPinIndex, OcaONo>",
+                    ty: TypeDesc::Map(&TypeDesc::U16, &TypeDesc::U32),
                 },
             ],
             deprecated: false,
@@ -15932,6 +17573,7 @@ pub static OCA_STREAM_CONNECTOR: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Status",
                     type_name: "OcaStreamConnectorStatus",
+                    ty: TypeDesc::Enum(&super::desc::E_OcaStreamConnectorStatus),
                 },
             ],
             deprecated: false,
@@ -15974,6 +17616,7 @@ pub static OCA_STREAM_NETWORK: ClassInfo = ClassInfo {
             name: "LinkType",
             id: PropertyId { level: 3, index: 1 },
             type_name: "OcaNetworkLinkType",
+            ty: TypeDesc::Enum(&super::desc::E_OcaNetworkLinkType),
             deprecated: false,
             alias_of: None,
         },
@@ -15981,6 +17624,7 @@ pub static OCA_STREAM_NETWORK: ClassInfo = ClassInfo {
             name: "IDAdvertised",
             id: PropertyId { level: 3, index: 2 },
             type_name: "OcaNetworkNodeID",
+            ty: TypeDesc::Blob,
             deprecated: false,
             alias_of: None,
         },
@@ -15988,6 +17632,7 @@ pub static OCA_STREAM_NETWORK: ClassInfo = ClassInfo {
             name: "ControlProtocol",
             id: PropertyId { level: 3, index: 3 },
             type_name: "OcaNetworkControlProtocol",
+            ty: TypeDesc::Enum(&super::desc::E_OcaNetworkControlProtocol),
             deprecated: false,
             alias_of: None,
         },
@@ -15995,6 +17640,7 @@ pub static OCA_STREAM_NETWORK: ClassInfo = ClassInfo {
             name: "MediaProtocol",
             id: PropertyId { level: 3, index: 4 },
             type_name: "OcaNetworkMediaProtocol",
+            ty: TypeDesc::Enum(&super::desc::E_OcaNetworkMediaProtocol),
             deprecated: false,
             alias_of: None,
         },
@@ -16002,6 +17648,7 @@ pub static OCA_STREAM_NETWORK: ClassInfo = ClassInfo {
             name: "Status",
             id: PropertyId { level: 3, index: 5 },
             type_name: "OcaNetworkStatus",
+            ty: TypeDesc::Enum(&super::desc::E_OcaNetworkStatus),
             deprecated: false,
             alias_of: None,
         },
@@ -16009,6 +17656,9 @@ pub static OCA_STREAM_NETWORK: ClassInfo = ClassInfo {
             name: "SystemInterfaces",
             id: PropertyId { level: 3, index: 6 },
             type_name: "Vec<OcaNetworkSystemInterfaceID>",
+            ty: TypeDesc::List(
+                &TypeDesc::Struct(&super::desc::S_OcaNetworkSystemInterfaceID),
+            ),
             deprecated: false,
             alias_of: None,
         },
@@ -16016,6 +17666,7 @@ pub static OCA_STREAM_NETWORK: ClassInfo = ClassInfo {
             name: "StreamConnectorsSource",
             id: PropertyId { level: 3, index: 7 },
             type_name: "Vec<OcaONo>",
+            ty: TypeDesc::List(&TypeDesc::U32),
             deprecated: false,
             alias_of: None,
         },
@@ -16023,6 +17674,7 @@ pub static OCA_STREAM_NETWORK: ClassInfo = ClassInfo {
             name: "StreamConnectorsSink",
             id: PropertyId { level: 3, index: 8 },
             type_name: "Vec<OcaONo>",
+            ty: TypeDesc::List(&TypeDesc::U32),
             deprecated: false,
             alias_of: None,
         },
@@ -16030,6 +17682,7 @@ pub static OCA_STREAM_NETWORK: ClassInfo = ClassInfo {
             name: "SignalChannelsSource",
             id: PropertyId { level: 3, index: 9 },
             type_name: "Vec<OcaONo>",
+            ty: TypeDesc::List(&TypeDesc::U32),
             deprecated: false,
             alias_of: None,
         },
@@ -16037,6 +17690,7 @@ pub static OCA_STREAM_NETWORK: ClassInfo = ClassInfo {
             name: "SignalChannelsSink",
             id: PropertyId { level: 3, index: 10 },
             type_name: "Vec<OcaONo>",
+            ty: TypeDesc::List(&TypeDesc::U32),
             deprecated: false,
             alias_of: None,
         },
@@ -16044,6 +17698,7 @@ pub static OCA_STREAM_NETWORK: ClassInfo = ClassInfo {
             name: "Statistics",
             id: PropertyId { level: 3, index: 11 },
             type_name: "OcaNetworkStatistics",
+            ty: TypeDesc::Struct(&super::desc::S_OcaNetworkStatistics),
             deprecated: false,
             alias_of: None,
         },
@@ -16057,6 +17712,7 @@ pub static OCA_STREAM_NETWORK: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Type",
                     type_name: "OcaNetworkLinkType",
+                    ty: TypeDesc::Enum(&super::desc::E_OcaNetworkLinkType),
                 },
             ],
             deprecated: false,
@@ -16070,6 +17726,7 @@ pub static OCA_STREAM_NETWORK: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Name",
                     type_name: "OcaNetworkNodeID",
+                    ty: TypeDesc::Blob,
                 },
             ],
             deprecated: false,
@@ -16082,6 +17739,7 @@ pub static OCA_STREAM_NETWORK: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Name",
                     type_name: "OcaNetworkNodeID",
+                    ty: TypeDesc::Blob,
                 },
             ],
             outputs: &[],
@@ -16096,6 +17754,7 @@ pub static OCA_STREAM_NETWORK: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Protocol",
                     type_name: "OcaNetworkControlProtocol",
+                    ty: TypeDesc::Enum(&super::desc::E_OcaNetworkControlProtocol),
                 },
             ],
             deprecated: false,
@@ -16109,6 +17768,7 @@ pub static OCA_STREAM_NETWORK: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Protocol",
                     type_name: "OcaNetworkMediaProtocol",
+                    ty: TypeDesc::Enum(&super::desc::E_OcaNetworkMediaProtocol),
                 },
             ],
             deprecated: false,
@@ -16122,6 +17782,7 @@ pub static OCA_STREAM_NETWORK: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Status",
                     type_name: "OcaNetworkStatus",
+                    ty: TypeDesc::Enum(&super::desc::E_OcaNetworkStatus),
                 },
             ],
             deprecated: false,
@@ -16135,6 +17796,7 @@ pub static OCA_STREAM_NETWORK: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Status",
                     type_name: "OcaNetworkStatistics",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaNetworkStatistics),
                 },
             ],
             deprecated: false,
@@ -16156,6 +17818,9 @@ pub static OCA_STREAM_NETWORK: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Interfaces",
                     type_name: "Vec<OcaNetworkSystemInterfaceID>",
+                    ty: TypeDesc::List(
+                        &TypeDesc::Struct(&super::desc::S_OcaNetworkSystemInterfaceID),
+                    ),
                 },
             ],
             deprecated: false,
@@ -16168,6 +17833,9 @@ pub static OCA_STREAM_NETWORK: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Interfaces",
                     type_name: "Vec<OcaNetworkSystemInterfaceID>",
+                    ty: TypeDesc::List(
+                        &TypeDesc::Struct(&super::desc::S_OcaNetworkSystemInterfaceID),
+                    ),
                 },
             ],
             outputs: &[],
@@ -16182,6 +17850,7 @@ pub static OCA_STREAM_NETWORK: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "StreamConnectors",
                     type_name: "Vec<OcaONo>",
+                    ty: TypeDesc::List(&TypeDesc::U32),
                 },
             ],
             deprecated: false,
@@ -16194,6 +17863,7 @@ pub static OCA_STREAM_NETWORK: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "StreamConnectors",
                     type_name: "Vec<OcaONo>",
+                    ty: TypeDesc::List(&TypeDesc::U32),
                 },
             ],
             outputs: &[],
@@ -16208,6 +17878,7 @@ pub static OCA_STREAM_NETWORK: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "StreamConnectors",
                     type_name: "Vec<OcaONo>",
+                    ty: TypeDesc::List(&TypeDesc::U32),
                 },
             ],
             deprecated: false,
@@ -16220,6 +17891,7 @@ pub static OCA_STREAM_NETWORK: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "StreamConnectors",
                     type_name: "Vec<OcaONo>",
+                    ty: TypeDesc::List(&TypeDesc::U32),
                 },
             ],
             outputs: &[],
@@ -16234,6 +17906,7 @@ pub static OCA_STREAM_NETWORK: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "SignalChannels",
                     type_name: "Vec<OcaONo>",
+                    ty: TypeDesc::List(&TypeDesc::U32),
                 },
             ],
             deprecated: false,
@@ -16246,6 +17919,7 @@ pub static OCA_STREAM_NETWORK: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "SignalChannels",
                     type_name: "Vec<OcaONo>",
+                    ty: TypeDesc::List(&TypeDesc::U32),
                 },
             ],
             outputs: &[],
@@ -16260,6 +17934,7 @@ pub static OCA_STREAM_NETWORK: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "SignalChannels",
                     type_name: "Vec<OcaONo>",
+                    ty: TypeDesc::List(&TypeDesc::U32),
                 },
             ],
             deprecated: false,
@@ -16272,6 +17947,7 @@ pub static OCA_STREAM_NETWORK: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "SignalChannels",
                     type_name: "Vec<OcaONo>",
+                    ty: TypeDesc::List(&TypeDesc::U32),
                 },
             ],
             outputs: &[],
@@ -16353,6 +18029,7 @@ pub static OCA_STRING_ACTUATOR: ClassInfo = ClassInfo {
             name: "Setting",
             id: PropertyId { level: 5, index: 1 },
             type_name: "OcaString",
+            ty: TypeDesc::String,
             deprecated: false,
             alias_of: None,
         },
@@ -16360,6 +18037,7 @@ pub static OCA_STRING_ACTUATOR: ClassInfo = ClassInfo {
             name: "MaxLen",
             id: PropertyId { level: 5, index: 2 },
             type_name: "OcaUint16",
+            ty: TypeDesc::U16,
             deprecated: false,
             alias_of: None,
         },
@@ -16373,6 +18051,7 @@ pub static OCA_STRING_ACTUATOR: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Setting",
                     type_name: "OcaString",
+                    ty: TypeDesc::String,
                 },
             ],
             deprecated: false,
@@ -16385,6 +18064,7 @@ pub static OCA_STRING_ACTUATOR: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Setting",
                     type_name: "OcaString",
+                    ty: TypeDesc::String,
                 },
             ],
             outputs: &[],
@@ -16399,6 +18079,7 @@ pub static OCA_STRING_ACTUATOR: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Len",
                     type_name: "OcaUint16",
+                    ty: TypeDesc::U16,
                 },
             ],
             deprecated: false,
@@ -16427,6 +18108,7 @@ pub static OCA_STRING_SENSOR: ClassInfo = ClassInfo {
             name: "Reading",
             id: PropertyId { level: 5, index: 1 },
             type_name: "OcaString",
+            ty: TypeDesc::String,
             deprecated: false,
             alias_of: None,
         },
@@ -16434,6 +18116,7 @@ pub static OCA_STRING_SENSOR: ClassInfo = ClassInfo {
             name: "String",
             id: PropertyId { level: 5, index: 1 },
             type_name: "OcaString",
+            ty: TypeDesc::String,
             deprecated: true,
             alias_of: Some("Reading"),
         },
@@ -16441,6 +18124,7 @@ pub static OCA_STRING_SENSOR: ClassInfo = ClassInfo {
             name: "MaxLen",
             id: PropertyId { level: 5, index: 2 },
             type_name: "OcaUint16",
+            ty: TypeDesc::U16,
             deprecated: false,
             alias_of: None,
         },
@@ -16454,6 +18138,7 @@ pub static OCA_STRING_SENSOR: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Reading",
                     type_name: "OcaString",
+                    ty: TypeDesc::String,
                 },
             ],
             deprecated: false,
@@ -16467,6 +18152,7 @@ pub static OCA_STRING_SENSOR: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "maxLen",
                     type_name: "OcaUint16",
+                    ty: TypeDesc::U16,
                 },
             ],
             deprecated: false,
@@ -16479,6 +18165,7 @@ pub static OCA_STRING_SENSOR: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "maxLen",
                     type_name: "OcaUint16",
+                    ty: TypeDesc::U16,
                 },
             ],
             outputs: &[],
@@ -16510,6 +18197,7 @@ pub static OCA_SUBSCRIPTION_MANAGER: ClassInfo = ClassInfo {
             name: "State",
             id: PropertyId { level: 3, index: 1 },
             type_name: "OcaSubscriptionManagerState",
+            ty: TypeDesc::Enum(&super::desc::E_OcaSubscriptionManagerState),
             deprecated: false,
             alias_of: None,
         },
@@ -16522,22 +18210,27 @@ pub static OCA_SUBSCRIPTION_MANAGER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Event",
                     type_name: "OcaEvent",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaEvent),
                 },
                 ParamInfo {
                     name: "Subscriber",
                     type_name: "OcaMethod",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaMethod),
                 },
                 ParamInfo {
                     name: "SubscriberContext",
                     type_name: "OcaBlob",
+                    ty: TypeDesc::Blob,
                 },
                 ParamInfo {
                     name: "NotificationDeliveryMode",
                     type_name: "OcaNotificationDeliveryMode",
+                    ty: TypeDesc::Enum(&super::desc::E_OcaNotificationDeliveryMode),
                 },
                 ParamInfo {
                     name: "DestinationInformation",
                     type_name: "OcaNetworkAddress",
+                    ty: TypeDesc::Blob,
                 },
             ],
             outputs: &[],
@@ -16551,10 +18244,12 @@ pub static OCA_SUBSCRIPTION_MANAGER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Event",
                     type_name: "OcaEvent",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaEvent),
                 },
                 ParamInfo {
                     name: "Subscriber",
                     type_name: "OcaMethod",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaMethod),
                 },
             ],
             outputs: &[],
@@ -16584,26 +18279,32 @@ pub static OCA_SUBSCRIPTION_MANAGER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Emitter",
                     type_name: "OcaONo",
+                    ty: TypeDesc::U32,
                 },
                 ParamInfo {
                     name: "Property",
                     type_name: "OcaPropertyID",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaPropertyID),
                 },
                 ParamInfo {
                     name: "Subscriber",
                     type_name: "OcaMethod",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaMethod),
                 },
                 ParamInfo {
                     name: "SubscriberContext",
                     type_name: "OcaBlob",
+                    ty: TypeDesc::Blob,
                 },
                 ParamInfo {
                     name: "NotificationDeliveryMode",
                     type_name: "OcaNotificationDeliveryMode",
+                    ty: TypeDesc::Enum(&super::desc::E_OcaNotificationDeliveryMode),
                 },
                 ParamInfo {
                     name: "DestinationInformation",
                     type_name: "OcaNetworkAddress",
+                    ty: TypeDesc::Blob,
                 },
             ],
             outputs: &[],
@@ -16617,14 +18318,17 @@ pub static OCA_SUBSCRIPTION_MANAGER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Emitter",
                     type_name: "OcaONo",
+                    ty: TypeDesc::U32,
                 },
                 ParamInfo {
                     name: "Property",
                     type_name: "OcaPropertyID",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaPropertyID),
                 },
                 ParamInfo {
                     name: "Subscriber",
                     type_name: "OcaMethod",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaMethod),
                 },
             ],
             outputs: &[],
@@ -16639,6 +18343,7 @@ pub static OCA_SUBSCRIPTION_MANAGER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Max",
                     type_name: "OcaUint16",
+                    ty: TypeDesc::U16,
                 },
             ],
             deprecated: true,
@@ -16651,14 +18356,17 @@ pub static OCA_SUBSCRIPTION_MANAGER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Event",
                     type_name: "OcaEvent",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaEvent),
                 },
                 ParamInfo {
                     name: "NotificationDeliveryMode",
                     type_name: "OcaNotificationDeliveryMode",
+                    ty: TypeDesc::Enum(&super::desc::E_OcaNotificationDeliveryMode),
                 },
                 ParamInfo {
                     name: "DestinationInformation",
                     type_name: "OcaNetworkAddress",
+                    ty: TypeDesc::Blob,
                 },
             ],
             outputs: &[],
@@ -16672,14 +18380,17 @@ pub static OCA_SUBSCRIPTION_MANAGER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Event",
                     type_name: "OcaEvent",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaEvent),
                 },
                 ParamInfo {
                     name: "NotificationDeliveryMode",
                     type_name: "OcaNotificationDeliveryMode",
+                    ty: TypeDesc::Enum(&super::desc::E_OcaNotificationDeliveryMode),
                 },
                 ParamInfo {
                     name: "DestinationInformation",
                     type_name: "OcaNetworkAddress",
+                    ty: TypeDesc::Blob,
                 },
             ],
             outputs: &[],
@@ -16693,18 +18404,22 @@ pub static OCA_SUBSCRIPTION_MANAGER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Emitter",
                     type_name: "OcaONo",
+                    ty: TypeDesc::U32,
                 },
                 ParamInfo {
                     name: "Property",
                     type_name: "OcaPropertyID",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaPropertyID),
                 },
                 ParamInfo {
                     name: "NotificationDeliveryMode",
                     type_name: "OcaNotificationDeliveryMode",
+                    ty: TypeDesc::Enum(&super::desc::E_OcaNotificationDeliveryMode),
                 },
                 ParamInfo {
                     name: "DestinationInformation",
                     type_name: "OcaNetworkAddress",
+                    ty: TypeDesc::Blob,
                 },
             ],
             outputs: &[],
@@ -16718,18 +18433,22 @@ pub static OCA_SUBSCRIPTION_MANAGER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Emitter",
                     type_name: "OcaONo",
+                    ty: TypeDesc::U32,
                 },
                 ParamInfo {
                     name: "Property",
                     type_name: "OcaPropertyID",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaPropertyID),
                 },
                 ParamInfo {
                     name: "NotificationDeliveryMode",
                     type_name: "OcaNotificationDeliveryMode",
+                    ty: TypeDesc::Enum(&super::desc::E_OcaNotificationDeliveryMode),
                 },
                 ParamInfo {
                     name: "DestinationInformation",
                     type_name: "OcaNetworkAddress",
+                    ty: TypeDesc::Blob,
                 },
             ],
             outputs: &[],
@@ -16743,20 +18462,24 @@ pub static OCA_SUBSCRIPTION_MANAGER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Events",
                     type_name: "Vec<OcaEvent>",
+                    ty: TypeDesc::List(&TypeDesc::Struct(&super::desc::S_OcaEvent)),
                 },
                 ParamInfo {
                     name: "NotificationDeliveryMode",
                     type_name: "OcaNotificationDeliveryMode",
+                    ty: TypeDesc::Enum(&super::desc::E_OcaNotificationDeliveryMode),
                 },
                 ParamInfo {
                     name: "DestinationInformation",
                     type_name: "OcaNetworkAddress",
+                    ty: TypeDesc::Blob,
                 },
             ],
             outputs: &[
                 ParamInfo {
                     name: "ResultStatuses",
                     type_name: "Vec<OcaStatus>",
+                    ty: TypeDesc::List(&TypeDesc::Enum(&super::desc::E_OcaStatus)),
                 },
             ],
             deprecated: false,
@@ -16769,14 +18492,17 @@ pub static OCA_SUBSCRIPTION_MANAGER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Events",
                     type_name: "Vec<OcaEvent>",
+                    ty: TypeDesc::List(&TypeDesc::Struct(&super::desc::S_OcaEvent)),
                 },
                 ParamInfo {
                     name: "NotificationDeliveryMode",
                     type_name: "OcaNotificationDeliveryMode",
+                    ty: TypeDesc::Enum(&super::desc::E_OcaNotificationDeliveryMode),
                 },
                 ParamInfo {
                     name: "DestinationInformation",
                     type_name: "OcaNetworkAddress",
+                    ty: TypeDesc::Blob,
                 },
             ],
             outputs: &[],
@@ -16790,22 +18516,27 @@ pub static OCA_SUBSCRIPTION_MANAGER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Emitters",
                     type_name: "Vec<OcaONo>",
+                    ty: TypeDesc::List(&TypeDesc::U32),
                 },
                 ParamInfo {
                     name: "Properties",
                     type_name: "Vec<OcaPropertyID>",
+                    ty: TypeDesc::List(&TypeDesc::Struct(&super::desc::S_OcaPropertyID)),
                 },
                 ParamInfo {
                     name: "NotificationDeliveryMode",
                     type_name: "OcaNotificationDeliveryMode",
+                    ty: TypeDesc::Enum(&super::desc::E_OcaNotificationDeliveryMode),
                 },
                 ParamInfo {
                     name: "DestinationInformation",
                     type_name: "OcaNetworkAddress",
+                    ty: TypeDesc::Blob,
                 },
                 ParamInfo {
                     name: "ResultStatuses",
                     type_name: "Vec<OcaStatus>",
+                    ty: TypeDesc::List(&TypeDesc::Enum(&super::desc::E_OcaStatus)),
                 },
             ],
             outputs: &[],
@@ -16819,18 +18550,22 @@ pub static OCA_SUBSCRIPTION_MANAGER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Emitters",
                     type_name: "Vec<OcaONo>",
+                    ty: TypeDesc::List(&TypeDesc::U32),
                 },
                 ParamInfo {
                     name: "Properties",
                     type_name: "Vec<OcaPropertyID>",
+                    ty: TypeDesc::List(&TypeDesc::Struct(&super::desc::S_OcaPropertyID)),
                 },
                 ParamInfo {
                     name: "NotificationDeliveryMode",
                     type_name: "OcaNotificationDeliveryMode",
+                    ty: TypeDesc::Enum(&super::desc::E_OcaNotificationDeliveryMode),
                 },
                 ParamInfo {
                     name: "DestinationInformation",
                     type_name: "OcaNetworkAddress",
+                    ty: TypeDesc::Blob,
                 },
             ],
             outputs: &[],
@@ -16843,6 +18578,7 @@ pub static OCA_SUBSCRIPTION_MANAGER: ClassInfo = ClassInfo {
             name: "NotificationsDisabled",
             id: EventId { level: 3, index: 1 },
             data_type_name: "OcaEmptyEventData",
+            data: TypeDesc::Struct(&super::desc::S_OcaEmptyEventData),
             deprecated: false,
             alias_of: None,
         },
@@ -16850,6 +18586,7 @@ pub static OCA_SUBSCRIPTION_MANAGER: ClassInfo = ClassInfo {
             name: "SynchronizeState",
             id: EventId { level: 3, index: 2 },
             data_type_name: "OcaObjectListEventData",
+            data: TypeDesc::Struct(&super::desc::S_OcaObjectListEventData),
             deprecated: false,
             alias_of: None,
         },
@@ -16926,6 +18663,7 @@ pub static OCA_SWITCH: ClassInfo = ClassInfo {
             name: "Position",
             id: PropertyId { level: 4, index: 1 },
             type_name: "OcaUint16",
+            ty: TypeDesc::U16,
             deprecated: false,
             alias_of: None,
         },
@@ -16933,6 +18671,7 @@ pub static OCA_SWITCH: ClassInfo = ClassInfo {
             name: "PositionNames",
             id: PropertyId { level: 4, index: 2 },
             type_name: "Vec<OcaString>",
+            ty: TypeDesc::List(&TypeDesc::String),
             deprecated: false,
             alias_of: None,
         },
@@ -16940,6 +18679,7 @@ pub static OCA_SWITCH: ClassInfo = ClassInfo {
             name: "PositionEnableFlags",
             id: PropertyId { level: 4, index: 3 },
             type_name: "Vec<OcaBoolean>",
+            ty: TypeDesc::List(&TypeDesc::Bool),
             deprecated: false,
             alias_of: None,
         },
@@ -16947,6 +18687,7 @@ pub static OCA_SWITCH: ClassInfo = ClassInfo {
             name: "PositionEnable",
             id: PropertyId { level: 4, index: 3 },
             type_name: "Vec<OcaBoolean>",
+            ty: TypeDesc::List(&TypeDesc::Bool),
             deprecated: true,
             alias_of: Some("PositionEnableFlags"),
         },
@@ -16960,14 +18701,17 @@ pub static OCA_SWITCH: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "position",
                     type_name: "OcaUint16",
+                    ty: TypeDesc::U16,
                 },
                 ParamInfo {
                     name: "minPosition",
                     type_name: "OcaUint16",
+                    ty: TypeDesc::U16,
                 },
                 ParamInfo {
                     name: "maxPosition",
                     type_name: "OcaUint16",
+                    ty: TypeDesc::U16,
                 },
             ],
             deprecated: false,
@@ -16980,6 +18724,7 @@ pub static OCA_SWITCH: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "position",
                     type_name: "OcaUint16",
+                    ty: TypeDesc::U16,
                 },
             ],
             outputs: &[],
@@ -16993,12 +18738,14 @@ pub static OCA_SWITCH: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Index",
                     type_name: "OcaUint16",
+                    ty: TypeDesc::U16,
                 },
             ],
             outputs: &[
                 ParamInfo {
                     name: "Name",
                     type_name: "OcaString",
+                    ty: TypeDesc::String,
                 },
             ],
             deprecated: false,
@@ -17011,10 +18758,12 @@ pub static OCA_SWITCH: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Index",
                     type_name: "OcaUint16",
+                    ty: TypeDesc::U16,
                 },
                 ParamInfo {
                     name: "Name",
                     type_name: "OcaString",
+                    ty: TypeDesc::String,
                 },
             ],
             outputs: &[],
@@ -17029,6 +18778,7 @@ pub static OCA_SWITCH: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Names",
                     type_name: "Vec<OcaString>",
+                    ty: TypeDesc::List(&TypeDesc::String),
                 },
             ],
             deprecated: false,
@@ -17041,6 +18791,7 @@ pub static OCA_SWITCH: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Names",
                     type_name: "Vec<OcaString>",
+                    ty: TypeDesc::List(&TypeDesc::String),
                 },
             ],
             outputs: &[],
@@ -17054,12 +18805,14 @@ pub static OCA_SWITCH: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Index",
                     type_name: "OcaUint16",
+                    ty: TypeDesc::U16,
                 },
             ],
             outputs: &[
                 ParamInfo {
                     name: "Enabled",
                     type_name: "OcaBoolean",
+                    ty: TypeDesc::Bool,
                 },
             ],
             deprecated: false,
@@ -17072,12 +18825,14 @@ pub static OCA_SWITCH: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Index",
                     type_name: "OcaUint16",
+                    ty: TypeDesc::U16,
                 },
             ],
             outputs: &[
                 ParamInfo {
                     name: "enabled",
                     type_name: "OcaBoolean",
+                    ty: TypeDesc::Bool,
                 },
             ],
             deprecated: true,
@@ -17090,10 +18845,12 @@ pub static OCA_SWITCH: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Index",
                     type_name: "OcaUint16",
+                    ty: TypeDesc::U16,
                 },
                 ParamInfo {
                     name: "enabled",
                     type_name: "OcaBoolean",
+                    ty: TypeDesc::Bool,
                 },
             ],
             outputs: &[],
@@ -17107,10 +18864,12 @@ pub static OCA_SWITCH: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Index",
                     type_name: "OcaUint16",
+                    ty: TypeDesc::U16,
                 },
                 ParamInfo {
                     name: "enabled",
                     type_name: "OcaBoolean",
+                    ty: TypeDesc::Bool,
                 },
             ],
             outputs: &[],
@@ -17125,6 +18884,7 @@ pub static OCA_SWITCH: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "flags",
                     type_name: "Vec<OcaBoolean>",
+                    ty: TypeDesc::List(&TypeDesc::Bool),
                 },
             ],
             deprecated: false,
@@ -17138,6 +18898,7 @@ pub static OCA_SWITCH: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "enableds",
                     type_name: "Vec<OcaBoolean>",
+                    ty: TypeDesc::List(&TypeDesc::Bool),
                 },
             ],
             deprecated: true,
@@ -17150,6 +18911,7 @@ pub static OCA_SWITCH: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "flags",
                     type_name: "Vec<OcaBoolean>",
+                    ty: TypeDesc::List(&TypeDesc::Bool),
                 },
             ],
             outputs: &[],
@@ -17163,6 +18925,7 @@ pub static OCA_SWITCH: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "enableds",
                     type_name: "Vec<OcaBoolean>",
+                    ty: TypeDesc::List(&TypeDesc::Bool),
                 },
             ],
             outputs: &[],
@@ -17210,6 +18973,7 @@ pub static OCA_TASK_AGENT: ClassInfo = ClassInfo {
             name: "ExecutableONo",
             id: PropertyId { level: 3, index: 1 },
             type_name: "OcaONo",
+            ty: TypeDesc::U32,
             deprecated: false,
             alias_of: None,
         },
@@ -17217,6 +18981,7 @@ pub static OCA_TASK_AGENT: ClassInfo = ClassInfo {
             name: "GroupID",
             id: PropertyId { level: 3, index: 2 },
             type_name: "OcaID16",
+            ty: TypeDesc::U16,
             deprecated: false,
             alias_of: None,
         },
@@ -17224,6 +18989,7 @@ pub static OCA_TASK_AGENT: ClassInfo = ClassInfo {
             name: "ExecutionParameters",
             id: PropertyId { level: 3, index: 3 },
             type_name: "OcaBlob",
+            ty: TypeDesc::Blob,
             deprecated: false,
             alias_of: None,
         },
@@ -17231,6 +18997,7 @@ pub static OCA_TASK_AGENT: ClassInfo = ClassInfo {
             name: "RunMode",
             id: PropertyId { level: 3, index: 4 },
             type_name: "OcaProgramRunMode",
+            ty: TypeDesc::BitSet,
             deprecated: false,
             alias_of: None,
         },
@@ -17238,6 +19005,7 @@ pub static OCA_TASK_AGENT: ClassInfo = ClassInfo {
             name: "Blocked",
             id: PropertyId { level: 3, index: 5 },
             type_name: "OcaBoolean",
+            ty: TypeDesc::Bool,
             deprecated: false,
             alias_of: None,
         },
@@ -17245,6 +19013,7 @@ pub static OCA_TASK_AGENT: ClassInfo = ClassInfo {
             name: "OperationalState",
             id: PropertyId { level: 3, index: 6 },
             type_name: "OcaTaskOperationalState",
+            ty: TypeDesc::Struct(&super::desc::S_OcaTaskOperationalState),
             deprecated: false,
             alias_of: None,
         },
@@ -17257,14 +19026,17 @@ pub static OCA_TASK_AGENT: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Program",
                     type_name: "OcaONo",
+                    ty: TypeDesc::U32,
                 },
                 ParamInfo {
                     name: "ExecutionParameters",
                     type_name: "OcaBlob",
+                    ty: TypeDesc::Blob,
                 },
                 ParamInfo {
                     name: "RunMode",
                     type_name: "OcaProgramRunMode",
+                    ty: TypeDesc::BitSet,
                 },
             ],
             outputs: &[],
@@ -17278,14 +19050,17 @@ pub static OCA_TASK_AGENT: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Program",
                     type_name: "OcaONo",
+                    ty: TypeDesc::U32,
                 },
                 ParamInfo {
                     name: "ExecutionParameters",
                     type_name: "OcaBlob",
+                    ty: TypeDesc::Blob,
                 },
                 ParamInfo {
                     name: "RunMode",
                     type_name: "OcaProgramRunMode",
+                    ty: TypeDesc::BitSet,
                 },
             ],
             outputs: &[],
@@ -17332,6 +19107,7 @@ pub static OCA_TASK_AGENT: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Blocked",
                     type_name: "OcaBoolean",
+                    ty: TypeDesc::Bool,
                 },
             ],
             deprecated: false,
@@ -17344,6 +19120,7 @@ pub static OCA_TASK_AGENT: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Blocked",
                     type_name: "OcaBoolean",
+                    ty: TypeDesc::Bool,
                 },
             ],
             outputs: &[],
@@ -17358,6 +19135,7 @@ pub static OCA_TASK_AGENT: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "State",
                     type_name: "OcaTaskOperationalState",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaTaskOperationalState),
                 },
             ],
             deprecated: false,
@@ -17371,6 +19149,7 @@ pub static OCA_TASK_AGENT: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "ONo",
                     type_name: "OcaONo",
+                    ty: TypeDesc::U32,
                 },
             ],
             deprecated: false,
@@ -17384,6 +19163,7 @@ pub static OCA_TASK_AGENT: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Parameters",
                     type_name: "OcaBlob",
+                    ty: TypeDesc::Blob,
                 },
             ],
             deprecated: false,
@@ -17397,6 +19177,7 @@ pub static OCA_TASK_AGENT: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "RunMode",
                     type_name: "OcaProgramRunMode",
+                    ty: TypeDesc::BitSet,
                 },
             ],
             deprecated: false,
@@ -17408,6 +19189,7 @@ pub static OCA_TASK_AGENT: ClassInfo = ClassInfo {
             name: "ExecutionTerminated",
             id: EventId { level: 3, index: 1 },
             data_type_name: "OcaTaskExecutionTerminatedEventData",
+            data: TypeDesc::Struct(&super::desc::S_OcaTaskExecutionTerminatedEventData),
             deprecated: false,
             alias_of: None,
         },
@@ -17448,6 +19230,7 @@ pub static OCA_TASK_MANAGER: ClassInfo = ClassInfo {
             name: "State",
             id: PropertyId { level: 3, index: 1 },
             type_name: "OcaTaskManagerState",
+            ty: TypeDesc::Enum(&super::desc::E_OcaTaskManagerState),
             deprecated: false,
             alias_of: None,
         },
@@ -17455,6 +19238,10 @@ pub static OCA_TASK_MANAGER: ClassInfo = ClassInfo {
             name: "Tasks",
             id: PropertyId { level: 3, index: 2 },
             type_name: "crate::OcaMap<OcaTaskID, OcaTask>",
+            ty: TypeDesc::Map(
+                &TypeDesc::U32,
+                &TypeDesc::Struct(&super::desc::S_OcaTask),
+            ),
             deprecated: false,
             alias_of: None,
         },
@@ -17467,6 +19254,7 @@ pub static OCA_TASK_MANAGER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Enable",
                     type_name: "OcaBoolean",
+                    ty: TypeDesc::Bool,
                 },
             ],
             outputs: &[],
@@ -17480,10 +19268,12 @@ pub static OCA_TASK_MANAGER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Command",
                     type_name: "OcaTaskCommand",
+                    ty: TypeDesc::Enum(&super::desc::E_OcaTaskCommand),
                 },
                 ParamInfo {
                     name: "ApplicationTaskParameter",
                     type_name: "OcaBlob",
+                    ty: TypeDesc::Blob,
                 },
             ],
             outputs: &[],
@@ -17497,14 +19287,17 @@ pub static OCA_TASK_MANAGER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "GroupID",
                     type_name: "OcaID16",
+                    ty: TypeDesc::U16,
                 },
                 ParamInfo {
                     name: "Command",
                     type_name: "OcaTaskCommand",
+                    ty: TypeDesc::Enum(&super::desc::E_OcaTaskCommand),
                 },
                 ParamInfo {
                     name: "ApplicationTaskParameter",
                     type_name: "OcaBlob",
+                    ty: TypeDesc::Blob,
                 },
             ],
             outputs: &[],
@@ -17518,14 +19311,17 @@ pub static OCA_TASK_MANAGER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "TaskID",
                     type_name: "OcaTaskID",
+                    ty: TypeDesc::U32,
                 },
                 ParamInfo {
                     name: "Command",
                     type_name: "OcaTaskCommand",
+                    ty: TypeDesc::Enum(&super::desc::E_OcaTaskCommand),
                 },
                 ParamInfo {
                     name: "ApplicationTaskParameter",
                     type_name: "OcaBlob",
+                    ty: TypeDesc::Blob,
                 },
             ],
             outputs: &[],
@@ -17540,6 +19336,7 @@ pub static OCA_TASK_MANAGER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "State",
                     type_name: "OcaTaskManagerState",
+                    ty: TypeDesc::Enum(&super::desc::E_OcaTaskManagerState),
                 },
             ],
             deprecated: false,
@@ -17553,6 +19350,7 @@ pub static OCA_TASK_MANAGER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Statuses",
                     type_name: "OcaTaskStatus",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaTaskStatus),
                 },
             ],
             deprecated: false,
@@ -17565,12 +19363,14 @@ pub static OCA_TASK_MANAGER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "TaskID",
                     type_name: "OcaTaskID",
+                    ty: TypeDesc::U32,
                 },
             ],
             outputs: &[
                 ParamInfo {
                     name: "Status",
                     type_name: "OcaTaskStatus",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaTaskStatus),
                 },
             ],
             deprecated: false,
@@ -17583,12 +19383,14 @@ pub static OCA_TASK_MANAGER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Task",
                     type_name: "OcaTask",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaTask),
                 },
             ],
             outputs: &[
                 ParamInfo {
                     name: "Task",
                     type_name: "OcaTask",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaTask),
                 },
             ],
             deprecated: false,
@@ -17602,6 +19404,10 @@ pub static OCA_TASK_MANAGER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Tasks",
                     type_name: "crate::OcaMap<OcaTaskID, OcaTask>",
+                    ty: TypeDesc::Map(
+                        &TypeDesc::U32,
+                        &TypeDesc::Struct(&super::desc::S_OcaTask),
+                    ),
                 },
             ],
             deprecated: false,
@@ -17614,12 +19420,14 @@ pub static OCA_TASK_MANAGER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "ID",
                     type_name: "OcaTaskID",
+                    ty: TypeDesc::U32,
                 },
             ],
             outputs: &[
                 ParamInfo {
                     name: "Task",
                     type_name: "OcaTask",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaTask),
                 },
             ],
             deprecated: false,
@@ -17632,10 +19440,12 @@ pub static OCA_TASK_MANAGER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "ID",
                     type_name: "OcaTaskID",
+                    ty: TypeDesc::U32,
                 },
                 ParamInfo {
                     name: "Task",
                     type_name: "OcaTask",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaTask),
                 },
             ],
             outputs: &[],
@@ -17649,6 +19459,7 @@ pub static OCA_TASK_MANAGER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "ID",
                     type_name: "OcaTaskID",
+                    ty: TypeDesc::U32,
                 },
             ],
             outputs: &[],
@@ -17661,6 +19472,7 @@ pub static OCA_TASK_MANAGER: ClassInfo = ClassInfo {
             name: "TaskStateChanged",
             id: EventId { level: 3, index: 1 },
             data_type_name: "OcaTaskStatusChangedEventData",
+            data: TypeDesc::Struct(&super::desc::S_OcaTaskStatusChangedEventData),
             deprecated: false,
             alias_of: None,
         },
@@ -17697,6 +19509,7 @@ pub static OCA_TASK_SCHEDULER: ClassInfo = ClassInfo {
             name: "State",
             id: PropertyId { level: 3, index: 1 },
             type_name: "OcaTaskSchedulerState",
+            ty: TypeDesc::Enum(&super::desc::E_OcaTaskSchedulerState),
             deprecated: false,
             alias_of: None,
         },
@@ -17704,6 +19517,7 @@ pub static OCA_TASK_SCHEDULER: ClassInfo = ClassInfo {
             name: "TaskAgents",
             id: PropertyId { level: 3, index: 2 },
             type_name: "Vec<OcaONo>",
+            ty: TypeDesc::List(&TypeDesc::U32),
             deprecated: false,
             alias_of: None,
         },
@@ -17711,6 +19525,7 @@ pub static OCA_TASK_SCHEDULER: ClassInfo = ClassInfo {
             name: "JobQueue",
             id: PropertyId { level: 3, index: 3 },
             type_name: "Vec<OcaJobQueueItem>",
+            ty: TypeDesc::List(&TypeDesc::Struct(&super::desc::S_OcaJobQueueItem)),
             deprecated: false,
             alias_of: None,
         },
@@ -17756,6 +19571,7 @@ pub static OCA_TASK_SCHEDULER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "State",
                     type_name: "OcaTaskSchedulerState",
+                    ty: TypeDesc::Enum(&super::desc::E_OcaTaskSchedulerState),
                 },
             ],
             deprecated: false,
@@ -17769,6 +19585,7 @@ pub static OCA_TASK_SCHEDULER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "ONos",
                     type_name: "Vec<OcaONo>",
+                    ty: TypeDesc::List(&TypeDesc::U32),
                 },
             ],
             deprecated: false,
@@ -17782,6 +19599,9 @@ pub static OCA_TASK_SCHEDULER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Queue",
                     type_name: "Vec<OcaJobQueueItem>",
+                    ty: TypeDesc::List(
+                        &TypeDesc::Struct(&super::desc::S_OcaJobQueueItem),
+                    ),
                 },
             ],
             deprecated: false,
@@ -17794,12 +19614,14 @@ pub static OCA_TASK_SCHEDULER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "ID",
                     type_name: "OcaID32",
+                    ty: TypeDesc::U32,
                 },
             ],
             outputs: &[
                 ParamInfo {
                     name: "Item",
                     type_name: "OcaJobQueueItem",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaJobQueueItem),
                 },
             ],
             deprecated: false,
@@ -17812,10 +19634,12 @@ pub static OCA_TASK_SCHEDULER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "ID",
                     type_name: "OcaID32",
+                    ty: TypeDesc::U32,
                 },
                 ParamInfo {
                     name: "Item",
                     type_name: "OcaJobQueueItem",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaJobQueueItem),
                 },
             ],
             outputs: &[],
@@ -17829,12 +19653,14 @@ pub static OCA_TASK_SCHEDULER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Item",
                     type_name: "OcaJobQueueItem",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaJobQueueItem),
                 },
             ],
             outputs: &[
                 ParamInfo {
                     name: "ID",
                     type_name: "OcaID32",
+                    ty: TypeDesc::U32,
                 },
             ],
             deprecated: false,
@@ -17847,6 +19673,7 @@ pub static OCA_TASK_SCHEDULER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "ID",
                     type_name: "OcaID32",
+                    ty: TypeDesc::U32,
                 },
             ],
             outputs: &[],
@@ -17867,6 +19694,7 @@ pub static OCA_TASK_SCHEDULER: ClassInfo = ClassInfo {
             name: "JobDisposed",
             id: EventId { level: 3, index: 1 },
             data_type_name: "OcaJobDisposedEventData",
+            data: TypeDesc::Struct(&super::desc::S_OcaJobDisposedEventData),
             deprecated: false,
             alias_of: None,
         },
@@ -17903,6 +19731,7 @@ pub static OCA_TEMPERATURE_ACTUATOR: ClassInfo = ClassInfo {
             name: "Temperature",
             id: PropertyId { level: 4, index: 1 },
             type_name: "OcaTemperature",
+            ty: TypeDesc::F32,
             deprecated: false,
             alias_of: None,
         },
@@ -17916,14 +19745,17 @@ pub static OCA_TEMPERATURE_ACTUATOR: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "temperature",
                     type_name: "OcaTemperature",
+                    ty: TypeDesc::F32,
                 },
                 ParamInfo {
                     name: "minTemperature",
                     type_name: "OcaTemperature",
+                    ty: TypeDesc::F32,
                 },
                 ParamInfo {
                     name: "maxTemperature",
                     type_name: "OcaTemperature",
+                    ty: TypeDesc::F32,
                 },
             ],
             deprecated: false,
@@ -17936,6 +19768,7 @@ pub static OCA_TEMPERATURE_ACTUATOR: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "temperature",
                     type_name: "OcaTemperature",
+                    ty: TypeDesc::F32,
                 },
             ],
             outputs: &[],
@@ -17963,6 +19796,7 @@ pub static OCA_TEMPERATURE_SENSOR: ClassInfo = ClassInfo {
             name: "Reading",
             id: PropertyId { level: 4, index: 1 },
             type_name: "OcaTemperature",
+            ty: TypeDesc::F32,
             deprecated: false,
             alias_of: None,
         },
@@ -17976,14 +19810,17 @@ pub static OCA_TEMPERATURE_SENSOR: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Reading",
                     type_name: "OcaTemperature",
+                    ty: TypeDesc::F32,
                 },
                 ParamInfo {
                     name: "minReading",
                     type_name: "OcaTemperature",
+                    ty: TypeDesc::F32,
                 },
                 ParamInfo {
                     name: "maxReading",
                     type_name: "OcaTemperature",
+                    ty: TypeDesc::F32,
                 },
             ],
             deprecated: false,
@@ -18009,6 +19846,7 @@ pub static OCA_TIME_INTERVAL_SENSOR: ClassInfo = ClassInfo {
             name: "Reading",
             id: PropertyId { level: 4, index: 1 },
             type_name: "OcaTimeInterval",
+            ty: TypeDesc::F32,
             deprecated: false,
             alias_of: None,
         },
@@ -18022,14 +19860,17 @@ pub static OCA_TIME_INTERVAL_SENSOR: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Reading",
                     type_name: "OcaTimeInterval",
+                    ty: TypeDesc::F32,
                 },
                 ParamInfo {
                     name: "minReading",
                     type_name: "OcaTimeInterval",
+                    ty: TypeDesc::F32,
                 },
                 ParamInfo {
                     name: "maxReading",
                     type_name: "OcaTimeInterval",
+                    ty: TypeDesc::F32,
                 },
             ],
             deprecated: false,
@@ -18055,6 +19896,7 @@ pub static OCA_TIME_SOURCE: ClassInfo = ClassInfo {
             name: "Availability",
             id: PropertyId { level: 3, index: 1 },
             type_name: "OcaTimeSourceAvailability",
+            ty: TypeDesc::Enum(&super::desc::E_OcaTimeSourceAvailability),
             deprecated: false,
             alias_of: None,
         },
@@ -18062,6 +19904,7 @@ pub static OCA_TIME_SOURCE: ClassInfo = ClassInfo {
             name: "TimeDeliveryMechanism",
             id: PropertyId { level: 3, index: 2 },
             type_name: "OcaTimeDeliveryMechanism",
+            ty: TypeDesc::Enum(&super::desc::E_OcaTimeDeliveryMechanism),
             deprecated: false,
             alias_of: None,
         },
@@ -18069,6 +19912,7 @@ pub static OCA_TIME_SOURCE: ClassInfo = ClassInfo {
             name: "Protocol",
             id: PropertyId { level: 3, index: 2 },
             type_name: "OcaTimeProtocol",
+            ty: TypeDesc::Enum(&super::desc::E_OcaTimeProtocol),
             deprecated: true,
             alias_of: Some("TimeDeliveryMechanism"),
         },
@@ -18076,6 +19920,7 @@ pub static OCA_TIME_SOURCE: ClassInfo = ClassInfo {
             name: "ReferenceSDPDescription",
             id: PropertyId { level: 3, index: 3 },
             type_name: "OcaSDPString",
+            ty: TypeDesc::String,
             deprecated: false,
             alias_of: None,
         },
@@ -18083,6 +19928,7 @@ pub static OCA_TIME_SOURCE: ClassInfo = ClassInfo {
             name: "Parameters",
             id: PropertyId { level: 3, index: 3 },
             type_name: "OcaSDPString",
+            ty: TypeDesc::String,
             deprecated: true,
             alias_of: Some("ReferenceSDPDescription"),
         },
@@ -18090,6 +19936,7 @@ pub static OCA_TIME_SOURCE: ClassInfo = ClassInfo {
             name: "ReferenceType",
             id: PropertyId { level: 3, index: 4 },
             type_name: "OcaTimeReferenceType",
+            ty: TypeDesc::Enum(&super::desc::E_OcaTimeReferenceType),
             deprecated: true,
             alias_of: None,
         },
@@ -18097,6 +19944,7 @@ pub static OCA_TIME_SOURCE: ClassInfo = ClassInfo {
             name: "ReferenceID",
             id: PropertyId { level: 3, index: 5 },
             type_name: "OcaString",
+            ty: TypeDesc::String,
             deprecated: true,
             alias_of: None,
         },
@@ -18104,6 +19952,7 @@ pub static OCA_TIME_SOURCE: ClassInfo = ClassInfo {
             name: "SyncStatus",
             id: PropertyId { level: 3, index: 6 },
             type_name: "OcaTimeSourceSyncStatus",
+            ty: TypeDesc::Enum(&super::desc::E_OcaTimeSourceSyncStatus),
             deprecated: false,
             alias_of: None,
         },
@@ -18111,6 +19960,7 @@ pub static OCA_TIME_SOURCE: ClassInfo = ClassInfo {
             name: "TimeDeliveryParameters",
             id: PropertyId { level: 3, index: 7 },
             type_name: "OcaParameterRecord",
+            ty: TypeDesc::String,
             deprecated: false,
             alias_of: None,
         },
@@ -18124,6 +19974,7 @@ pub static OCA_TIME_SOURCE: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Availability",
                     type_name: "OcaTimeSourceAvailability",
+                    ty: TypeDesc::Enum(&super::desc::E_OcaTimeSourceAvailability),
                 },
             ],
             deprecated: false,
@@ -18137,6 +19988,7 @@ pub static OCA_TIME_SOURCE: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Mechanism",
                     type_name: "OcaTimeDeliveryMechanism",
+                    ty: TypeDesc::Enum(&super::desc::E_OcaTimeDeliveryMechanism),
                 },
             ],
             deprecated: false,
@@ -18150,6 +20002,7 @@ pub static OCA_TIME_SOURCE: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Protocol",
                     type_name: "OcaTimeProtocol",
+                    ty: TypeDesc::Enum(&super::desc::E_OcaTimeProtocol),
                 },
             ],
             deprecated: true,
@@ -18162,6 +20015,7 @@ pub static OCA_TIME_SOURCE: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Mechanism",
                     type_name: "OcaTimeDeliveryMechanism",
+                    ty: TypeDesc::Enum(&super::desc::E_OcaTimeDeliveryMechanism),
                 },
             ],
             outputs: &[],
@@ -18175,6 +20029,7 @@ pub static OCA_TIME_SOURCE: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Protocol",
                     type_name: "OcaTimeProtocol",
+                    ty: TypeDesc::Enum(&super::desc::E_OcaTimeProtocol),
                 },
             ],
             outputs: &[],
@@ -18189,6 +20044,7 @@ pub static OCA_TIME_SOURCE: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Parameters",
                     type_name: "OcaSDPString",
+                    ty: TypeDesc::String,
                 },
             ],
             deprecated: false,
@@ -18202,6 +20058,7 @@ pub static OCA_TIME_SOURCE: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Parameters",
                     type_name: "OcaSDPString",
+                    ty: TypeDesc::String,
                 },
             ],
             deprecated: true,
@@ -18214,6 +20071,7 @@ pub static OCA_TIME_SOURCE: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Parameters",
                     type_name: "OcaSDPString",
+                    ty: TypeDesc::String,
                 },
             ],
             outputs: &[],
@@ -18227,6 +20085,7 @@ pub static OCA_TIME_SOURCE: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Parameters",
                     type_name: "OcaSDPString",
+                    ty: TypeDesc::String,
                 },
             ],
             outputs: &[],
@@ -18241,6 +20100,7 @@ pub static OCA_TIME_SOURCE: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "ReferenceType",
                     type_name: "OcaTimeReferenceType",
+                    ty: TypeDesc::Enum(&super::desc::E_OcaTimeReferenceType),
                 },
             ],
             deprecated: true,
@@ -18253,6 +20113,7 @@ pub static OCA_TIME_SOURCE: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "ReferenceType",
                     type_name: "OcaTimeReferenceType",
+                    ty: TypeDesc::Enum(&super::desc::E_OcaTimeReferenceType),
                 },
             ],
             outputs: &[],
@@ -18267,6 +20128,7 @@ pub static OCA_TIME_SOURCE: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "ID",
                     type_name: "OcaString",
+                    ty: TypeDesc::String,
                 },
             ],
             deprecated: false,
@@ -18279,6 +20141,7 @@ pub static OCA_TIME_SOURCE: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "ID",
                     type_name: "OcaString",
+                    ty: TypeDesc::String,
                 },
             ],
             outputs: &[],
@@ -18293,6 +20156,7 @@ pub static OCA_TIME_SOURCE: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "SyncStatus",
                     type_name: "OcaTimeSourceSyncStatus",
+                    ty: TypeDesc::Enum(&super::desc::E_OcaTimeSourceSyncStatus),
                 },
             ],
             deprecated: false,
@@ -18314,6 +20178,7 @@ pub static OCA_TIME_SOURCE: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Record",
                     type_name: "OcaParameterRecord",
+                    ty: TypeDesc::String,
                 },
             ],
             deprecated: false,
@@ -18326,6 +20191,7 @@ pub static OCA_TIME_SOURCE: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Record",
                     type_name: "OcaParameterRecord",
+                    ty: TypeDesc::String,
                 },
             ],
             outputs: &[],
@@ -18395,6 +20261,7 @@ pub static OCA_UINT16_ACTUATOR: ClassInfo = ClassInfo {
             name: "Setting",
             id: PropertyId { level: 5, index: 1 },
             type_name: "OcaUint16",
+            ty: TypeDesc::U16,
             deprecated: false,
             alias_of: None,
         },
@@ -18408,14 +20275,17 @@ pub static OCA_UINT16_ACTUATOR: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Setting",
                     type_name: "OcaUint16",
+                    ty: TypeDesc::U16,
                 },
                 ParamInfo {
                     name: "minSetting",
                     type_name: "OcaUint16",
+                    ty: TypeDesc::U16,
                 },
                 ParamInfo {
                     name: "maxSetting",
                     type_name: "OcaUint16",
+                    ty: TypeDesc::U16,
                 },
             ],
             deprecated: false,
@@ -18428,6 +20298,7 @@ pub static OCA_UINT16_ACTUATOR: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Setting",
                     type_name: "OcaUint16",
+                    ty: TypeDesc::U16,
                 },
             ],
             outputs: &[],
@@ -18455,6 +20326,7 @@ pub static OCA_UINT16_SENSOR: ClassInfo = ClassInfo {
             name: "Reading",
             id: PropertyId { level: 5, index: 1 },
             type_name: "OcaUint16",
+            ty: TypeDesc::U16,
             deprecated: false,
             alias_of: None,
         },
@@ -18468,14 +20340,17 @@ pub static OCA_UINT16_SENSOR: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Reading",
                     type_name: "OcaUint16",
+                    ty: TypeDesc::U16,
                 },
                 ParamInfo {
                     name: "minReading",
                     type_name: "OcaUint16",
+                    ty: TypeDesc::U16,
                 },
                 ParamInfo {
                     name: "maxReading",
                     type_name: "OcaUint16",
+                    ty: TypeDesc::U16,
                 },
             ],
             deprecated: false,
@@ -18501,6 +20376,7 @@ pub static OCA_UINT32_ACTUATOR: ClassInfo = ClassInfo {
             name: "Setting",
             id: PropertyId { level: 5, index: 1 },
             type_name: "OcaUint32",
+            ty: TypeDesc::U32,
             deprecated: false,
             alias_of: None,
         },
@@ -18514,14 +20390,17 @@ pub static OCA_UINT32_ACTUATOR: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Setting",
                     type_name: "OcaUint32",
+                    ty: TypeDesc::U32,
                 },
                 ParamInfo {
                     name: "minSetting",
                     type_name: "OcaUint32",
+                    ty: TypeDesc::U32,
                 },
                 ParamInfo {
                     name: "maxSetting",
                     type_name: "OcaUint32",
+                    ty: TypeDesc::U32,
                 },
             ],
             deprecated: false,
@@ -18534,6 +20413,7 @@ pub static OCA_UINT32_ACTUATOR: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Setting",
                     type_name: "OcaUint32",
+                    ty: TypeDesc::U32,
                 },
             ],
             outputs: &[],
@@ -18561,6 +20441,7 @@ pub static OCA_UINT32_SENSOR: ClassInfo = ClassInfo {
             name: "Reading",
             id: PropertyId { level: 5, index: 1 },
             type_name: "OcaUint32",
+            ty: TypeDesc::U32,
             deprecated: false,
             alias_of: None,
         },
@@ -18574,14 +20455,17 @@ pub static OCA_UINT32_SENSOR: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Reading",
                     type_name: "OcaUint32",
+                    ty: TypeDesc::U32,
                 },
                 ParamInfo {
                     name: "minReading",
                     type_name: "OcaUint32",
+                    ty: TypeDesc::U32,
                 },
                 ParamInfo {
                     name: "maxReading",
                     type_name: "OcaUint32",
+                    ty: TypeDesc::U32,
                 },
             ],
             deprecated: false,
@@ -18607,6 +20491,7 @@ pub static OCA_UINT64_ACTUATOR: ClassInfo = ClassInfo {
             name: "Setting",
             id: PropertyId { level: 5, index: 1 },
             type_name: "OcaUint64",
+            ty: TypeDesc::U64,
             deprecated: false,
             alias_of: None,
         },
@@ -18620,14 +20505,17 @@ pub static OCA_UINT64_ACTUATOR: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Setting",
                     type_name: "OcaUint64",
+                    ty: TypeDesc::U64,
                 },
                 ParamInfo {
                     name: "minSetting",
                     type_name: "OcaUint64",
+                    ty: TypeDesc::U64,
                 },
                 ParamInfo {
                     name: "maxSetting",
                     type_name: "OcaUint64",
+                    ty: TypeDesc::U64,
                 },
             ],
             deprecated: false,
@@ -18640,6 +20528,7 @@ pub static OCA_UINT64_ACTUATOR: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Setting",
                     type_name: "OcaUint64",
+                    ty: TypeDesc::U64,
                 },
             ],
             outputs: &[],
@@ -18667,6 +20556,7 @@ pub static OCA_UINT64_SENSOR: ClassInfo = ClassInfo {
             name: "Reading",
             id: PropertyId { level: 5, index: 1 },
             type_name: "OcaUint64",
+            ty: TypeDesc::U64,
             deprecated: false,
             alias_of: None,
         },
@@ -18680,14 +20570,17 @@ pub static OCA_UINT64_SENSOR: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Reading",
                     type_name: "OcaUint64",
+                    ty: TypeDesc::U64,
                 },
                 ParamInfo {
                     name: "minReading",
                     type_name: "OcaUint64",
+                    ty: TypeDesc::U64,
                 },
                 ParamInfo {
                     name: "maxReading",
                     type_name: "OcaUint64",
+                    ty: TypeDesc::U64,
                 },
             ],
             deprecated: false,
@@ -18713,6 +20606,7 @@ pub static OCA_UINT8_ACTUATOR: ClassInfo = ClassInfo {
             name: "Setting",
             id: PropertyId { level: 5, index: 1 },
             type_name: "OcaUint8",
+            ty: TypeDesc::U8,
             deprecated: false,
             alias_of: None,
         },
@@ -18726,14 +20620,17 @@ pub static OCA_UINT8_ACTUATOR: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Setting",
                     type_name: "OcaUint8",
+                    ty: TypeDesc::U8,
                 },
                 ParamInfo {
                     name: "minSetting",
                     type_name: "OcaUint8",
+                    ty: TypeDesc::U8,
                 },
                 ParamInfo {
                     name: "maxSetting",
                     type_name: "OcaUint8",
+                    ty: TypeDesc::U8,
                 },
             ],
             deprecated: false,
@@ -18746,6 +20643,7 @@ pub static OCA_UINT8_ACTUATOR: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Setting",
                     type_name: "OcaUint8",
+                    ty: TypeDesc::U8,
                 },
             ],
             outputs: &[],
@@ -18773,6 +20671,7 @@ pub static OCA_UINT8_SENSOR: ClassInfo = ClassInfo {
             name: "Reading",
             id: PropertyId { level: 5, index: 1 },
             type_name: "OcaUint8",
+            ty: TypeDesc::U8,
             deprecated: false,
             alias_of: None,
         },
@@ -18786,14 +20685,17 @@ pub static OCA_UINT8_SENSOR: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Reading",
                     type_name: "OcaUint8",
+                    ty: TypeDesc::U8,
                 },
                 ParamInfo {
                     name: "minReading",
                     type_name: "OcaUint8",
+                    ty: TypeDesc::U8,
                 },
                 ParamInfo {
                     name: "maxReading",
                     type_name: "OcaUint8",
+                    ty: TypeDesc::U8,
                 },
             ],
             deprecated: false,
@@ -18819,6 +20721,7 @@ pub static OCA_VOLTAGE_SENSOR: ClassInfo = ClassInfo {
             name: "Reading",
             id: PropertyId { level: 4, index: 1 },
             type_name: "OcaVoltage",
+            ty: TypeDesc::F32,
             deprecated: false,
             alias_of: None,
         },
@@ -18832,14 +20735,17 @@ pub static OCA_VOLTAGE_SENSOR: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Reading",
                     type_name: "OcaVoltage",
+                    ty: TypeDesc::F32,
                 },
                 ParamInfo {
                     name: "minReading",
                     type_name: "OcaVoltage",
+                    ty: TypeDesc::F32,
                 },
                 ParamInfo {
                     name: "maxReading",
                     type_name: "OcaVoltage",
+                    ty: TypeDesc::F32,
                 },
             ],
             deprecated: false,
@@ -18865,6 +20771,7 @@ pub static OCA_WORKER: ClassInfo = ClassInfo {
             name: "Enabled",
             id: PropertyId { level: 2, index: 1 },
             type_name: "OcaBoolean",
+            ty: TypeDesc::Bool,
             deprecated: false,
             alias_of: None,
         },
@@ -18872,6 +20779,7 @@ pub static OCA_WORKER: ClassInfo = ClassInfo {
             name: "Ports",
             id: PropertyId { level: 2, index: 2 },
             type_name: "Vec<OcaPort>",
+            ty: TypeDesc::List(&TypeDesc::Struct(&super::desc::S_OcaPort)),
             deprecated: false,
             alias_of: None,
         },
@@ -18879,6 +20787,7 @@ pub static OCA_WORKER: ClassInfo = ClassInfo {
             name: "Label",
             id: PropertyId { level: 2, index: 3 },
             type_name: "OcaString",
+            ty: TypeDesc::String,
             deprecated: false,
             alias_of: None,
         },
@@ -18886,6 +20795,7 @@ pub static OCA_WORKER: ClassInfo = ClassInfo {
             name: "Owner",
             id: PropertyId { level: 2, index: 4 },
             type_name: "OcaONo",
+            ty: TypeDesc::U32,
             deprecated: false,
             alias_of: None,
         },
@@ -18893,6 +20803,7 @@ pub static OCA_WORKER: ClassInfo = ClassInfo {
             name: "Latency",
             id: PropertyId { level: 2, index: 5 },
             type_name: "OcaTimeInterval",
+            ty: TypeDesc::F32,
             deprecated: false,
             alias_of: None,
         },
@@ -18900,6 +20811,10 @@ pub static OCA_WORKER: ClassInfo = ClassInfo {
             name: "PortClockMap",
             id: PropertyId { level: 2, index: 6 },
             type_name: "crate::OcaMap<OcaPortID, OcaPortClockMapEntry>",
+            ty: TypeDesc::Map(
+                &TypeDesc::Struct(&super::desc::S_OcaPortID),
+                &TypeDesc::Struct(&super::desc::S_OcaPortClockMapEntry),
+            ),
             deprecated: false,
             alias_of: None,
         },
@@ -18913,6 +20828,7 @@ pub static OCA_WORKER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "enabled",
                     type_name: "OcaBoolean",
+                    ty: TypeDesc::Bool,
                 },
             ],
             deprecated: false,
@@ -18925,6 +20841,7 @@ pub static OCA_WORKER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "enabled",
                     type_name: "OcaBoolean",
+                    ty: TypeDesc::Bool,
                 },
             ],
             outputs: &[],
@@ -18938,16 +20855,19 @@ pub static OCA_WORKER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Name",
                     type_name: "OcaString",
+                    ty: TypeDesc::String,
                 },
                 ParamInfo {
                     name: "Mode",
                     type_name: "OcaIODirection",
+                    ty: TypeDesc::Enum(&super::desc::E_OcaIODirection),
                 },
             ],
             outputs: &[
                 ParamInfo {
                     name: "ID",
                     type_name: "OcaPortID",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaPortID),
                 },
             ],
             deprecated: false,
@@ -18960,6 +20880,7 @@ pub static OCA_WORKER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "ID",
                     type_name: "OcaPortID",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaPortID),
                 },
             ],
             outputs: &[],
@@ -18974,6 +20895,7 @@ pub static OCA_WORKER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "OcaPorts",
                     type_name: "Vec<OcaPort>",
+                    ty: TypeDesc::List(&TypeDesc::Struct(&super::desc::S_OcaPort)),
                 },
             ],
             deprecated: false,
@@ -18986,12 +20908,14 @@ pub static OCA_WORKER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "PortID",
                     type_name: "OcaPortID",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaPortID),
                 },
             ],
             outputs: &[
                 ParamInfo {
                     name: "Name",
                     type_name: "OcaString",
+                    ty: TypeDesc::String,
                 },
             ],
             deprecated: false,
@@ -19004,10 +20928,12 @@ pub static OCA_WORKER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "ID",
                     type_name: "OcaPortID",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaPortID),
                 },
                 ParamInfo {
                     name: "Name",
                     type_name: "OcaString",
+                    ty: TypeDesc::String,
                 },
             ],
             outputs: &[],
@@ -19022,6 +20948,7 @@ pub static OCA_WORKER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "label",
                     type_name: "OcaString",
+                    ty: TypeDesc::String,
                 },
             ],
             deprecated: false,
@@ -19034,6 +20961,7 @@ pub static OCA_WORKER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "label",
                     type_name: "OcaString",
+                    ty: TypeDesc::String,
                 },
             ],
             outputs: &[],
@@ -19048,6 +20976,7 @@ pub static OCA_WORKER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "owner",
                     type_name: "OcaONo",
+                    ty: TypeDesc::U32,
                 },
             ],
             deprecated: false,
@@ -19061,6 +20990,7 @@ pub static OCA_WORKER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "latency",
                     type_name: "OcaTimeInterval",
+                    ty: TypeDesc::F32,
                 },
             ],
             deprecated: false,
@@ -19073,6 +21003,7 @@ pub static OCA_WORKER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "latency",
                     type_name: "OcaTimeInterval",
+                    ty: TypeDesc::F32,
                 },
             ],
             outputs: &[],
@@ -19087,10 +21018,12 @@ pub static OCA_WORKER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "RolePath",
                     type_name: "OcaRolePath",
+                    ty: TypeDesc::List(&TypeDesc::String),
                 },
                 ParamInfo {
                     name: "ONoPath",
                     type_name: "OcaONoPath",
+                    ty: TypeDesc::List(&TypeDesc::U32),
                 },
             ],
             deprecated: false,
@@ -19104,6 +21037,10 @@ pub static OCA_WORKER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Map",
                     type_name: "crate::OcaMap<OcaPortID, OcaPortClockMapEntry>",
+                    ty: TypeDesc::Map(
+                        &TypeDesc::Struct(&super::desc::S_OcaPortID),
+                        &TypeDesc::Struct(&super::desc::S_OcaPortClockMapEntry),
+                    ),
                 },
             ],
             deprecated: false,
@@ -19116,6 +21053,10 @@ pub static OCA_WORKER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "Map",
                     type_name: "crate::OcaMap<OcaPortID, OcaPortClockMapEntry>",
+                    ty: TypeDesc::Map(
+                        &TypeDesc::Struct(&super::desc::S_OcaPortID),
+                        &TypeDesc::Struct(&super::desc::S_OcaPortClockMapEntry),
+                    ),
                 },
             ],
             outputs: &[],
@@ -19129,12 +21070,14 @@ pub static OCA_WORKER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "ID",
                     type_name: "OcaPortID",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaPortID),
                 },
             ],
             outputs: &[
                 ParamInfo {
                     name: "Entry",
                     type_name: "OcaPortClockMapEntry",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaPortClockMapEntry),
                 },
             ],
             deprecated: false,
@@ -19147,10 +21090,12 @@ pub static OCA_WORKER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "PortID",
                     type_name: "OcaPortID",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaPortID),
                 },
                 ParamInfo {
                     name: "Entry",
                     type_name: "OcaPortClockMapEntry",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaPortClockMapEntry),
                 },
             ],
             outputs: &[],
@@ -19164,6 +21109,7 @@ pub static OCA_WORKER: ClassInfo = ClassInfo {
                 ParamInfo {
                     name: "ID",
                     type_name: "OcaPortID",
+                    ty: TypeDesc::Struct(&super::desc::S_OcaPortID),
                 },
             ],
             outputs: &[],

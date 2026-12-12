@@ -1,5 +1,6 @@
 //! Emit one static ID table per AES70 class, the registry and its lookup.
 
+use super::desc::Describer;
 use super::types::{deprecated, doc_attrs, Emitter};
 use super::{snake, HEADER};
 use crate::ir::{ClassDef, ElementId, Model, Param};
@@ -12,15 +13,17 @@ use std::collections::BTreeMap;
 /// reported, naming the class and member.
 pub fn emit_classes(m: &Model, docs: bool) -> Result<String, Vec<String>> {
     let mut e = Emitter::new(m);
+    let mut d = Describer::new(m, quote! { super::desc:: });
     let mut errors = Vec::new();
     check_names(m, &mut errors);
     let mut items = Vec::new();
     for c in &m.classes {
-        if let Some(item) = class(&mut e, m, c, docs, &mut errors) {
+        if let Some(item) = class(&mut e, &mut d, m, c, docs, &mut errors) {
             items.push(item);
         }
     }
     errors.append(&mut e.errors);
+    errors.append(&mut d.errors);
     let mut order: Vec<&ClassDef> = m.classes.iter().collect();
     order.sort_by(|a, b| a.class_id.cmp(&b.class_id));
     for w in order.windows(2) {
@@ -36,7 +39,7 @@ pub fn emit_classes(m: &Model, docs: bool) -> Result<String, Vec<String>> {
     }
     let registry: Vec<Ident> = order.iter().map(|c| static_ident(&c.name)).collect();
     let file = quote! {
-        use crate::{ClassInfo, EventInfo, EventId, MethodId, MethodInfo, ParamInfo, PropertyId, PropertyInfo};
+        use crate::{ClassInfo, EventInfo, EventId, MethodId, MethodInfo, ParamInfo, PropertyId, PropertyInfo, TypeDesc};
         #(#items)*
         /// Every class, sorted by class ID.
         pub static CLASSES: &[&ClassInfo] = &[#(&#registry),*];
@@ -93,12 +96,13 @@ fn id_tokens(id: ElementId, kind: &str) -> TokenStream {
 
 fn class(
     e: &mut Emitter,
+    d: &mut Describer,
     m: &Model,
     c: &ClassDef,
     docs: bool,
     errors: &mut Vec<String>,
 ) -> Option<TokenStream> {
-    let before = (errors.len(), e.errors.len());
+    let before = (errors.len(), e.errors.len(), d.errors.len());
     let parent = match &c.parent {
         None => quote! { None },
         Some(p) if m.classes.iter().any(|o| &o.name == p) => {
@@ -156,10 +160,15 @@ fn class(
         let Some(ty) = e.type_string(&p.ty, &site) else {
             continue;
         };
+        let Some(desc) = d.desc(&p.ty, &site) else {
+            continue;
+        };
         let (name, id) = (&p.name, id_tokens(p.id, "PropertyId"));
         let (dep, alias) = (p.deprecated, alias(&p.alias_of));
         props.push(quote! {
-            PropertyInfo { name: #name, id: #id, type_name: #ty, deprecated: #dep, alias_of: #alias }
+            PropertyInfo {
+                name: #name, id: #id, type_name: #ty, ty: #desc, deprecated: #dep, alias_of: #alias,
+            }
         });
     }
     let mut methods = Vec::new();
@@ -173,8 +182,8 @@ fn class(
             "MethodId",
             md.deprecated,
         );
-        let inputs = params(e, &md.inputs, &site);
-        let outputs = params(e, &md.outputs, &site);
+        let inputs = params(e, d, &md.inputs, &site);
+        let outputs = params(e, d, &md.outputs, &site);
         let (Some(inputs), Some(outputs)) = (inputs, outputs) else {
             continue;
         };
@@ -201,13 +210,18 @@ fn class(
         let Some(ty) = e.type_string(&ev.data, &site) else {
             continue;
         };
+        let Some(desc) = d.desc(&ev.data, &site) else {
+            continue;
+        };
         let (name, id) = (&ev.name, id_tokens(ev.id, "EventId"));
         let (dep, alias) = (ev.deprecated, alias(&ev.alias_of));
         events.push(quote! {
-            EventInfo { name: #name, id: #id, data_type_name: #ty, deprecated: #dep, alias_of: #alias }
+            EventInfo {
+                name: #name, id: #id, data_type_name: #ty, data: #desc, deprecated: #dep, alias_of: #alias,
+            }
         });
     }
-    if (errors.len(), e.errors.len()) != before {
+    if (errors.len(), e.errors.len(), d.errors.len()) != before {
         return None;
     }
 
@@ -275,15 +289,24 @@ fn alias(a: &Option<String>) -> TokenStream {
     }
 }
 
-fn params(e: &mut Emitter, ps: &[Param], site: &str) -> Option<Vec<TokenStream>> {
+fn params(
+    e: &mut Emitter,
+    d: &mut Describer,
+    ps: &[Param],
+    site: &str,
+) -> Option<Vec<TokenStream>> {
     let mut out = Vec::new();
     let mut ok = true;
     for p in ps {
         let site = format!("{site}({})", p.name);
-        match e.type_string(&p.ty, &site) {
-            Some(ty) => {
+        let Some(ty) = e.type_string(&p.ty, &site) else {
+            ok = false;
+            continue;
+        };
+        match d.desc(&p.ty, &site) {
+            Some(desc) => {
                 let name = &p.name;
-                out.push(quote! { ParamInfo { name: #name, type_name: #ty } });
+                out.push(quote! { ParamInfo { name: #name, type_name: #ty, ty: #desc } });
             }
             None => ok = false,
         }

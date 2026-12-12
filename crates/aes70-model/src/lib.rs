@@ -5,6 +5,7 @@ extern crate alloc;
 mod generated;
 
 pub use generated::classes::*;
+pub use generated::desc::*;
 pub use generated::types::*;
 
 /// A map carried as its entries in wire order (`OcaMap<K, V>`).
@@ -185,6 +186,7 @@ pub struct PropertyInfo {
     pub name: &'static str,
     pub id: PropertyId,
     pub type_name: &'static str,
+    pub ty: TypeDesc,
     pub deprecated: bool,
     pub alias_of: Option<&'static str>,
 }
@@ -208,6 +210,7 @@ pub struct EventInfo {
     pub name: &'static str,
     pub id: EventId,
     pub data_type_name: &'static str,
+    pub data: TypeDesc,
     pub deprecated: bool,
     pub alias_of: Option<&'static str>,
 }
@@ -217,6 +220,81 @@ pub struct EventInfo {
 pub struct ParamInfo {
     pub name: &'static str,
     pub type_name: &'static str,
+    pub ty: TypeDesc,
+}
+
+/// The wire shape of a model type: enough to walk a value of it without the
+/// Rust type. Typedefs are described by their target.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum TypeDesc {
+    Bool,
+    U8,
+    U16,
+    U32,
+    U64,
+    I8,
+    I16,
+    I32,
+    I64,
+    F32,
+    F64,
+    String,
+    Blob,
+    LongBlob,
+    Bitstring,
+    ClassId,
+    /// Bytes whose type only the context gives (OcaAnyValue).
+    AnyValue,
+    /// A type the model does not describe; its length is unknown.
+    Opaque(&'static str),
+    /// A fixed-size array, including fixed-length blobs: Array(&U8, N).
+    Array(&'static TypeDesc, u32),
+    List(&'static TypeDesc),
+    List32(&'static TypeDesc),
+    Array1D(&'static TypeDesc),
+    List2D(&'static TypeDesc),
+    Array2D(&'static TypeDesc),
+    Map(&'static TypeDesc, &'static TypeDesc),
+    MultiMap(&'static TypeDesc, &'static TypeDesc),
+    Variant(&'static TypeDesc, &'static TypeDesc),
+    Enum(&'static EnumDesc),
+    /// Every bitset is 16 bits on the wire.
+    BitSet,
+    Struct(&'static StructDesc),
+}
+
+/// An enum: its items (current and deprecated names) and, for an open enum,
+/// the value from which every value up is legal. `wide` is true for a 16-bit
+/// enum.
+#[derive(Debug, PartialEq)]
+pub struct EnumDesc {
+    pub name: &'static str,
+    pub wide: bool,
+    pub items: &'static [(&'static str, u32)],
+    pub open_from: Option<u32>,
+}
+
+/// A struct, its fields in wire order. A generic struct has one per argument
+/// list it is used with, named as the model writes it (`OcaInterval<OcaTime>`).
+#[derive(Debug, PartialEq)]
+pub struct StructDesc {
+    pub name: &'static str,
+    pub fields: &'static [FieldDesc],
+}
+
+/// A struct field; `name` is the model's spelling (`ClassID`).
+#[derive(Debug, PartialEq)]
+pub struct FieldDesc {
+    pub name: &'static str,
+    pub ty: TypeDesc,
+}
+
+/// The description of a named, non-generic model type.
+pub fn type_desc(name: &str) -> Option<TypeDesc> {
+    TYPES
+        .binary_search_by(|(n, _)| (*n).cmp(name))
+        .ok()
+        .map(|i| TYPES[i].1)
 }
 
 impl ClassInfo {

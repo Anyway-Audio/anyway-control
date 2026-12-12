@@ -20,7 +20,7 @@ pub struct Options {
 /// What `generate` did.
 #[derive(Debug)]
 pub enum Outcome {
-    /// Files written (all three, in order).
+    /// Files written (all four, in order).
     Written(Vec<PathBuf>),
     /// `--check`: everything on disk matches.
     UpToDate,
@@ -40,10 +40,12 @@ pub fn generate(o: &Options) -> Result<Outcome, String> {
     let model = resolve::resolve(&raw, &ov).map_err(|e| e.join("\n"))?;
     let types = emit::emit_types(&model, o.docs).map_err(|e| e.join("\n"))?;
     let classes = emit::emit_classes(&model, o.docs).map_err(|e| e.join("\n"))?;
+    let desc = emit::emit_desc(&model).map_err(|e| e.join("\n"))?;
     let files = [
         ("mod.rs", emit::emit_mod(&sha)),
         ("types.rs", types),
         ("classes.rs", classes),
+        ("desc.rs", desc),
     ];
     if o.check {
         let stale: Vec<PathBuf> = files

@@ -57,12 +57,12 @@ fn stderr(o: &Output) -> String {
 }
 
 #[test]
-fn writes_three_files() {
+fn writes_four_files() {
     let s = Scratch::new("writes");
     let out = s.path("out");
     let o = run(&mini(), &s.empty_overrides(), &out, &[]);
     assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
-    for f in ["mod.rs", "types.rs", "classes.rs"] {
+    for f in ["mod.rs", "types.rs", "classes.rs", "desc.rs"] {
         assert!(out.join(f).is_file(), "{f} missing");
     }
 }
@@ -74,7 +74,7 @@ fn second_run_is_byte_identical() {
     let (a, b) = (s.path("a"), s.path("b"));
     assert_eq!(run(&mini(), &ov, &a, &[]).status.code(), Some(0));
     assert_eq!(run(&mini(), &ov, &b, &[]).status.code(), Some(0));
-    for f in ["mod.rs", "types.rs", "classes.rs"] {
+    for f in ["mod.rs", "types.rs", "classes.rs", "desc.rs"] {
         assert_eq!(
             std::fs::read(a.join(f)).unwrap(),
             std::fs::read(b.join(f)).unwrap(),
@@ -108,7 +108,7 @@ fn check_reports_missing_files_and_writes_nothing() {
     let out = s.path("out");
     let o = run(&mini(), &s.empty_overrides(), &out, &["--check"]);
     assert_eq!(o.status.code(), Some(3), "{}", stderr(&o));
-    for f in ["mod.rs", "types.rs", "classes.rs"] {
+    for f in ["mod.rs", "types.rs", "classes.rs", "desc.rs"] {
         assert!(stderr(&o).contains(f), "{}", stderr(&o));
     }
     assert!(!out.exists());

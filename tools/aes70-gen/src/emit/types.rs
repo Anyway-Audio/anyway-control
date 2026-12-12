@@ -29,7 +29,7 @@ const PRIMITIVES: [(&str, &str); 14] = [
 /// newtypes in the model crate, named `crate::<Name>` at each use and given
 /// no alias. (Generic heads, [`BUILTIN_GENERICS`], are likewise mapped at
 /// each use.)
-const HAND_WRITTEN: [&str; 2] = ["OcaLongBlob", "OcaBitstring"];
+pub(crate) const HAND_WRITTEN: [&str; 2] = ["OcaLongBlob", "OcaBitstring"];
 
 const DEPRECATED_NOTE: &str = "deprecated in AES70-2024";
 
