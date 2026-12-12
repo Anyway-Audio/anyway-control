@@ -616,7 +616,7 @@ fn opaque_codec_takes_the_rest() {
     ty(&mut m, "OcaPair").kind = TypeKind::Opaque;
     let flat = flat(&emit_codecs(&m).unwrap());
     assert!(
-        flat.contains("let rest = r.rest(); if rest.is_empty() { return Err(crate::DecodeError::UnexpectedEnd); } Ok(Self(rest.to_vec()))"),
+        flat.contains("fn decode(r: &mut crate::Reader<'_>) -> Result<Self, crate::DecodeError> { Ok(Self(r.rest().to_vec())) }"),
         "{flat}"
     );
     assert!(flat.contains("out.extend_from_slice(&self.0);"), "{flat}");

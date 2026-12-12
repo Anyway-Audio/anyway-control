@@ -1,7 +1,7 @@
 //! A codec driven by [`TypeDesc`] rather than Rust types: it reads and writes
 //! exactly the bytes the typed codecs do for the same shapes.
 
-use crate::basic::{check_progress, count16};
+use crate::basic::{check_progress, count16, reserve, rows_still_due};
 use crate::special::{count32, encode_bits};
 use crate::{Decode, DecodeError, Encode, EncodeError, Reader};
 use aes70_model::{EnumDesc, OcaBitstring, OcaClassID, TypeDesc};
@@ -45,9 +45,14 @@ pub enum Value {
 /// Reads a value of the described type.
 ///
 /// An `Opaque` type has no known length, so it takes everything left in the
-/// reader and fails with `UnexpectedEnd` when nothing is left: it can only be
-/// decoded when nothing follows it, so a second list element of it fails.
+/// reader, which may be nothing: it can only be decoded when nothing follows
+/// it. In a list, map or grid an item after the first that starts with
+/// nothing left and consumes nothing is `UnexpectedEnd`, so a list of two
+/// opaque values cannot decode as everything, then nothing.
 /// `AnyValue` is `Untyped`.
+///
+/// No reservation is sized from a count: each is at most 4096 bytes, and
+/// vectors grow as items are decoded.
 pub fn decode_value(desc: &TypeDesc, r: &mut Reader<'_>) -> Result<Value, DecodeError> {
     Ok(match desc {
         TypeDesc::Bool => Value::Bool(bool::decode(r)?),
@@ -73,12 +78,7 @@ pub fn decode_value(desc: &TypeDesc, r: &mut Reader<'_>) -> Result<Value, Decode
         TypeDesc::Bitstring => Value::Bits(OcaBitstring::decode(r)?.0),
         TypeDesc::ClassId => Value::ClassId(OcaClassID::decode(r)?.0),
         TypeDesc::AnyValue => return Err(DecodeError::Untyped),
-        TypeDesc::Opaque(_) => {
-            if r.remaining() == 0 {
-                return Err(DecodeError::UnexpectedEnd);
-            }
-            Value::Bytes(r.rest().to_vec())
-        }
+        TypeDesc::Opaque(_) => Value::Bytes(r.rest().to_vec()),
         TypeDesc::Array(item, n) => {
             let n = usize::try_from(*n).map_err(|_| DecodeError::UnexpectedEnd)?;
             Value::List(decode_list(item, r, n)?)
@@ -94,24 +94,22 @@ pub fn decode_value(desc: &TypeDesc, r: &mut Reader<'_>) -> Result<Value, Decode
         TypeDesc::List2D(item) | TypeDesc::Array2D(item) => {
             let rows = usize::from(u16::decode(r)?);
             let columns = usize::from(u16::decode(r)?);
-            let mut grid = Vec::with_capacity(rows.min(r.remaining()));
+            let mut grid: Vec<Vec<Value>> = reserve(rows, r.remaining());
             for done in 0..rows {
                 let before = r.remaining();
                 grid.push(decode_list(item, r, columns)?);
-                if columns > 0 {
-                    check_progress(before, r, ((rows - done - 1) * columns) as u64)?;
-                }
+                check_progress(before, r, done, rows_still_due(rows, done, columns))?;
             }
             Value::Grid(grid)
         }
         TypeDesc::Map(key, value) | TypeDesc::MultiMap(key, value) => {
             let count = usize::from(u16::decode(r)?);
-            let mut entries = Vec::with_capacity(count.min(r.remaining()));
+            let mut entries: Vec<(Value, Value)> = reserve(count, r.remaining());
             for done in 0..count {
                 let before = r.remaining();
                 let k = decode_value(key, r)?;
                 entries.push((k, decode_value(value, r)?));
-                check_progress(before, r, (count - done - 1) as u64)?;
+                check_progress(before, r, done, (count - done - 1) as u64)?;
             }
             Value::Map(entries)
         }
@@ -260,11 +258,11 @@ fn decode_list(
     r: &mut Reader<'_>,
     count: usize,
 ) -> Result<Vec<Value>, DecodeError> {
-    let mut items = Vec::with_capacity(count.min(r.remaining()));
+    let mut items: Vec<Value> = reserve(count, r.remaining());
     for done in 0..count {
         let before = r.remaining();
         items.push(decode_value(item, r)?);
-        check_progress(before, r, (count - done - 1) as u64)?;
+        check_progress(before, r, done, (count - done - 1) as u64)?;
     }
     Ok(items)
 }

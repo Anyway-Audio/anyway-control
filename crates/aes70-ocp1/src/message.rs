@@ -1,3 +1,4 @@
+use crate::basic::reserve;
 use crate::{Decode, DecodeError, Encode, EncodeError, Reader};
 use aes70_model::{EventId, MethodId, OcaStatus, UnknownValue};
 use alloc::vec::Vec;
@@ -162,8 +163,9 @@ fn read_messages<'a, T>(
     fixed: usize,
     mut one: impl FnMut(&mut Reader<'a>) -> Result<T, DecodeError>,
 ) -> Result<Vec<T>, DecodeError> {
-    // Never size the allocation from the declared count alone.
-    let mut out = Vec::with_capacity(usize::from(count).min(r.remaining() / fixed));
+    // Never size the allocation from the declared count: at most one message
+    // per `fixed` bytes left, and at most 4096 bytes reserved.
+    let mut out = reserve(usize::from(count), r.remaining() / fixed);
     for _ in 0..count {
         let mut body = message_body(r, fixed)?;
         out.push(one(&mut body)?);

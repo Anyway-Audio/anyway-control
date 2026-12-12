@@ -139,7 +139,8 @@ fn write(desc: &TypeDesc, rng: &mut Rng, out: &mut Vec<u8>) {
             random_bytes(rng, 2 * n, out);
         }
         TypeDesc::Opaque(_) => {
-            let n = 1 + rng.below(3) as usize;
+            // Empty is a legal opaque value.
+            let n = rng.count();
             random_bytes(rng, n, out);
         }
         TypeDesc::AnyValue => unreachable!("sample checks for AnyValue first"),
@@ -159,9 +160,15 @@ fn write(desc: &TypeDesc, rng: &mut Rng, out: &mut Vec<u8>) {
             (0..n).for_each(|_| write(item, rng, out));
         }
         TypeDesc::List2D(item) | TypeDesc::Array2D(item) => {
-            let rows = rng.count();
+            let mut rows = rng.count();
             // With no rows the column count is zero, as the encoder writes it.
             let columns = if rows == 0 { 0 } else { rng.count() };
+            // Rows of no columns take no bytes; more than one of them is only
+            // accepted when enough bytes follow, which the end of a sample
+            // does not guarantee.
+            if columns == 0 {
+                rows = rows.min(1);
+            }
             push_u16(rows, out);
             push_u16(columns, out);
             (0..rows * columns).for_each(|_| write(item, rng, out));

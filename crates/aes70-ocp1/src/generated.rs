@@ -8,11 +8,7 @@ impl crate::Encode for aes70_model::ConstructionParameters {
 }
 impl crate::Decode for aes70_model::ConstructionParameters {
     fn decode(r: &mut crate::Reader<'_>) -> Result<Self, crate::DecodeError> {
-        let rest = r.rest();
-        if rest.is_empty() {
-            return Err(crate::DecodeError::UnexpectedEnd);
-        }
-        Ok(Self(rest.to_vec()))
+        Ok(Self(r.rest().to_vec()))
     }
 }
 impl crate::Encode for aes70_model::OcaActionObjectSearchResult {
@@ -874,11 +870,7 @@ impl crate::Encode for aes70_model::OcaLibVolData {
 }
 impl crate::Decode for aes70_model::OcaLibVolData {
     fn decode(r: &mut crate::Reader<'_>) -> Result<Self, crate::DecodeError> {
-        let rest = r.rest();
-        if rest.is_empty() {
-            return Err(crate::DecodeError::UnexpectedEnd);
-        }
-        Ok(Self(rest.to_vec()))
+        Ok(Self(r.rest().to_vec()))
     }
 }
 impl crate::Encode for aes70_model::OcaLibVolData_ParamSet {
@@ -2801,11 +2793,7 @@ impl crate::Encode for aes70_model::OcaStream {
 }
 impl crate::Decode for aes70_model::OcaStream {
     fn decode(r: &mut crate::Reader<'_>) -> Result<Self, crate::DecodeError> {
-        let rest = r.rest();
-        if rest.is_empty() {
-            return Err(crate::DecodeError::UnexpectedEnd);
-        }
-        Ok(Self(rest.to_vec()))
+        Ok(Self(r.rest().to_vec()))
     }
 }
 impl crate::Encode for aes70_model::OcaStreamConnectorIdentification {
@@ -2816,11 +2804,7 @@ impl crate::Encode for aes70_model::OcaStreamConnectorIdentification {
 }
 impl crate::Decode for aes70_model::OcaStreamConnectorIdentification {
     fn decode(r: &mut crate::Reader<'_>) -> Result<Self, crate::DecodeError> {
-        let rest = r.rest();
-        if rest.is_empty() {
-            return Err(crate::DecodeError::UnexpectedEnd);
-        }
-        Ok(Self(rest.to_vec()))
+        Ok(Self(r.rest().to_vec()))
     }
 }
 impl crate::Encode for aes70_model::OcaStreamConnectorStatus {

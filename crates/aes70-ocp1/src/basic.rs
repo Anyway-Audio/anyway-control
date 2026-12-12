@@ -96,8 +96,20 @@ impl Decode for String {
     }
 }
 
-/// Reads `count` items. The reservation is bounded by the bytes left, never by
-/// `count`.
+/// The most memory, in bytes, a decode reserves ahead of the items it has
+/// actually read. Past this the vector grows as items arrive.
+const RESERVE_BYTES: usize = 4096;
+
+/// An empty vector for `count` items of `T` with `remaining` bytes left. It
+/// reserves at most `min(count, remaining, RESERVE_BYTES / size_of::<T>())`
+/// items, so a count read off the wire never sizes an allocation: the vector
+/// grows only as items are decoded from bytes that are present.
+pub(crate) fn reserve<T>(count: usize, remaining: usize) -> Vec<T> {
+    let cap = RESERVE_BYTES / core::mem::size_of::<T>().max(1);
+    Vec::with_capacity(count.min(remaining).min(cap))
+}
+
+/// Reads `count` items. The reservation is bounded in bytes (see [`reserve`]).
 ///
 /// An item type can take zero bytes on the wire (a struct with no fields), so
 /// a hostile count would otherwise loop for billions of rounds. Guarantee: once
@@ -112,31 +124,45 @@ pub(crate) fn decode_items<T: Decode>(
     r: &mut Reader<'_>,
     count: usize,
 ) -> Result<Vec<T>, DecodeError> {
-    let mut items = Vec::with_capacity(count.min(r.remaining()));
+    let mut items = reserve(count, r.remaining());
     for done in 0..count {
         let before = r.remaining();
         items.push(T::decode(r)?);
-        check_progress(before, r, (count - done - 1) as u64)?;
+        check_progress(before, r, done, (count - done - 1) as u64)?;
     }
     Ok(items)
 }
 
-/// Fails with `UnexpectedEnd` when an item was decoded without consuming any
-/// bytes (`r.remaining() == before`) and the `still_due` items to come exceed
-/// the bytes remaining. Callers pass the items due in the whole structure, not
-/// the part they are looping over: a list passes its remaining items, a map its
-/// remaining entries, a 2-D grid (after each row) rows left times columns, in
-/// u64. Shared by the typed and dynamic decodes. Not covered: a 2-D grid with
-/// zero columns (rows of empty lists decode no item; at most 65535 rows).
+/// Called after item number `done` (from 0) of a counted structure, which
+/// started with `before` bytes left. When the item consumed no bytes
+/// (`r.remaining() == before`) it fails with `UnexpectedEnd` if either
+///
+/// - the `still_due` items to come exceed the bytes remaining, or
+/// - it is not the first item and it started with nothing left. An opaque
+///   value takes everything left and may be empty; this keeps a list of two
+///   of them from decoding as "everything, then nothing".
+///
+/// Callers pass the items due in the whole structure, not the part they are
+/// looping over: a list passes its remaining items, a map its remaining
+/// entries, a 2-D grid (after each row) rows left times columns, counting a
+/// row of zero columns as one item, in u64. Shared by the typed and dynamic
+/// decodes.
 pub(crate) fn check_progress(
     before: usize,
     r: &Reader<'_>,
+    done: usize,
     still_due: u64,
 ) -> Result<(), DecodeError> {
-    if r.remaining() == before && still_due > r.remaining() as u64 {
+    if r.remaining() == before && ((done > 0 && before == 0) || still_due > before as u64) {
         return Err(DecodeError::UnexpectedEnd);
     }
     Ok(())
+}
+
+/// The items still due in a grid after row `done` of `rows`: the rows left
+/// times the columns, a row of no columns counting as one item.
+pub(crate) fn rows_still_due(rows: usize, done: usize, columns: usize) -> u64 {
+    (rows - done - 1) as u64 * columns.max(1) as u64
 }
 
 impl<T: Encode> Encode for Vec<T> {
@@ -181,12 +207,12 @@ fn encode_entries<K: Encode, V: Encode>(
 
 fn decode_entries<K: Decode, V: Decode>(r: &mut Reader<'_>) -> Result<Vec<(K, V)>, DecodeError> {
     let count = usize::from(u16::decode(r)?);
-    let mut entries = Vec::with_capacity(count.min(r.remaining()));
+    let mut entries = reserve(count, r.remaining());
     for done in 0..count {
         let before = r.remaining();
         let k = K::decode(r)?;
         entries.push((k, V::decode(r)?));
-        check_progress(before, r, (count - done - 1) as u64)?;
+        check_progress(before, r, done, (count - done - 1) as u64)?;
     }
     Ok(entries)
 }

@@ -174,7 +174,8 @@ impl Codecs {
     }
 
     /// Its bytes as they are; read as everything left in the reader, which
-    /// must not be empty.
+    /// may be nothing (the counted decodes keep a later list item from
+    /// starting at the end).
     fn opaque(&mut self, t: &TypeDef) -> Option<TokenStream> {
         let id = self.ident(&t.name, &t.name)?;
         Some(quote! {
@@ -186,11 +187,7 @@ impl Codecs {
             }
             impl crate::Decode for aes70_model::#id {
                 fn decode(r: &mut crate::Reader<'_>) -> Result<Self, crate::DecodeError> {
-                    let rest = r.rest();
-                    if rest.is_empty() {
-                        return Err(crate::DecodeError::UnexpectedEnd);
-                    }
-                    Ok(Self(rest.to_vec()))
+                    Ok(Self(r.rest().to_vec()))
                 }
             }
         })

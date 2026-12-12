@@ -79,8 +79,40 @@ fn list2d_empty_and_zero_columns() {
     assert_eq!(to_bytes(&empty).unwrap(), hex("0000 0000"));
     assert_eq!(from_bytes::<OcaList2D<u8>>(&hex("0000 0000")), Ok(empty));
     assert_eq!(
+        from_bytes::<OcaList2D<u8>>(&hex("0001 0000")),
+        Ok(OcaList2D(vec![vec![]]))
+    );
+    // Rows of no columns take no bytes: more of them than the bytes that
+    // follow is an error, as for any zero-byte item.
+    assert_eq!(
         from_bytes::<OcaList2D<u8>>(&hex("0003 0000")),
+        Err(DecodeError::UnexpectedEnd)
+    );
+    assert_eq!(
+        from_bytes::<OcaArray2D<u8>>(&hex("ffff 0000")),
+        Err(DecodeError::UnexpectedEnd)
+    );
+    // Followed by enough bytes, they decode.
+    let followed = hex("0003 0000 0007");
+    let mut r = Reader::new(&followed);
+    assert_eq!(
+        OcaList2D::<u8>::decode(&mut r),
         Ok(OcaList2D(vec![vec![], vec![], vec![]]))
+    );
+    assert_eq!(r.remaining(), 2);
+}
+
+#[test]
+fn nested_zero_column_grids_fail_fast() {
+    let mut bytes = hex("0064");
+    (0..100).for_each(|_| bytes.extend(hex("ffff 0000")));
+    assert_eq!(
+        from_bytes::<Vec<OcaList2D<u8>>>(&bytes),
+        Err(DecodeError::UnexpectedEnd)
+    );
+    assert_eq!(
+        from_bytes::<Vec<OcaArray2D<u8>>>(&bytes),
+        Err(DecodeError::UnexpectedEnd)
     );
 }
 

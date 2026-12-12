@@ -52,14 +52,6 @@ fn string_counts_code_points() {
 }
 
 #[test]
-fn hostile_count_does_not_allocate() {
-    assert_eq!(
-        from_bytes::<Vec<u64>>(&hex("ffff 0000")),
-        Err(DecodeError::UnexpectedEnd)
-    );
-}
-
-#[test]
 fn too_long_to_encode() {
     let e = to_bytes(&vec![0u8; 65536]).unwrap_err();
     assert_eq!(

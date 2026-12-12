@@ -1,4 +1,4 @@
-use crate::basic::{check_progress, count16, decode_items};
+use crate::basic::{check_progress, count16, decode_items, reserve, rows_still_due};
 use crate::{from_bytes, Decode, DecodeError, Encode, EncodeError, Reader};
 use aes70_model::{
     OcaArray1D, OcaArray2D, OcaBitstring, OcaClassID, OcaList2D, OcaList32, OcaLongBlob,
@@ -116,14 +116,12 @@ fn encode_rows<T: Encode>(
 fn decode_rows<T: Decode>(r: &mut Reader<'_>) -> Result<Vec<Vec<T>>, DecodeError> {
     let rows = usize::from(u16::decode(r)?);
     let columns = usize::from(u16::decode(r)?);
-    // rows * columns can be huge, so only the row list is reserved, bounded by the input.
-    let mut out = Vec::with_capacity(rows.min(r.remaining()));
+    // rows * columns can be huge, so only the row list is reserved, bounded in bytes.
+    let mut out = reserve(rows, r.remaining());
     for done in 0..rows {
         let before = r.remaining();
         out.push(decode_items(r, columns)?);
-        if columns > 0 {
-            check_progress(before, r, ((rows - done - 1) * columns) as u64)?;
-        }
+        check_progress(before, r, done, rows_still_due(rows, done, columns))?;
     }
     Ok(out)
 }

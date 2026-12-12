@@ -48,10 +48,9 @@ assert_eq!(decode_pdu(&wire).unwrap().pdu, pdu);
 
 - The framer only cuts the stream into PDUs; the caller decodes each one. After a framing error the connection must be closed: OCP.1 over TCP cannot resynchronise, so the framer returns the same error from then on and discards what it holds.
 - A PDU with protocol version 1 or higher is accepted (real devices send others, for example 4); version 0 is an error. This crate sends version 1.
-- An opaque value with no bytes left is a decode error.
-- A counted collection of items that take zero bytes on the wire is rejected when the count is larger than the number of bytes remaining.
-- The exception to that rule is a 2-D value with zero columns: its rows take no bytes, so up to 65535 empty rows decode from four bytes.
-- A count larger than the bytes that follow is a decode error (`UnexpectedEnd`); no allocation is sized from a count read off the wire.
+- An opaque value takes every byte left, which may be none. In a list, map or 2-D value, an item after the first that starts with no bytes left and consumes none is a decode error, so a list of two opaque values cannot decode as everything, then nothing.
+- A counted collection of items that take zero bytes on the wire is rejected when the count is larger than the number of bytes remaining. The rows of a 2-D value with zero columns count as such items.
+- A count larger than the bytes that follow is a decode error (`UnexpectedEnd`). No allocation is sized from a count read off the wire: a list, map or 2-D value reserves at most 4096 bytes ahead of the items it has read and grows only as items are decoded from bytes that are present, and a blob, string or bitstring allocates only after its bytes are known to be present.
 - Extra parameters beyond those a method declares are ignored on decode; fewer is an error.
 - An enum value the 2024 model does not list is a decode error that names the type and value, except in the ranges the model marks as proprietary, which are accepted and encoded back unchanged.
 - Duplicate keys in a map are all kept.

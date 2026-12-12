@@ -3,7 +3,7 @@ use aes70_model::{
     type_desc, OcaClassID, OcaClassIdentification, OcaComponent, OcaLevelMeterLaw, OcaMuteState,
     OcaParameterMask, OcaPropertyChangedEventData, TypeDesc,
 };
-use aes70_ocp1::{from_bytes, sample, to_bytes, DecodeError, Rng, ALL_TYPES};
+use aes70_ocp1::{from_bytes, sample, to_bytes, DecodeError, Params, Rng, ALL_TYPES};
 use common::hex;
 
 #[test]
@@ -59,13 +59,63 @@ fn unknown_enum_value_inside_a_struct() {
     );
 }
 
-/// An opaque value takes the rest of the bytes, and there must be some.
+/// An opaque value takes the rest of the bytes, which may be none.
 #[test]
-fn opaque_takes_the_rest_and_is_never_empty() {
+fn opaque_takes_the_rest_and_may_be_empty() {
     use aes70_model::ConstructionParameters as P;
     assert_eq!(from_bytes::<P>(&[1, 2, 3]), Ok(P(vec![1, 2, 3])));
-    assert_eq!(from_bytes::<P>(&[]), Err(DecodeError::UnexpectedEnd));
+    assert_eq!(from_bytes::<P>(&[]), Ok(P(vec![])));
     assert_eq!(to_bytes(&P(vec![7, 8])).unwrap(), [7, 8]);
+    assert_eq!(to_bytes(&P(vec![])).unwrap(), []);
+}
+
+/// OcaBlock.ConstructMember with zero construction parameters.
+#[test]
+fn construct_member_with_empty_construction_parameters() {
+    use aes70_model::ConstructionParameters as P;
+    let class_id = hex("0004 0001 0001 0001 0005");
+    assert_eq!(
+        <(OcaClassID, P)>::decode_params(2, &class_id),
+        Ok((OcaClassID(vec![1, 1, 1, 5]), P(vec![])))
+    );
+}
+
+/// A deprecated library volume whose data is empty round-trips.
+#[test]
+#[allow(deprecated)]
+fn lib_vol_with_empty_data_round_trips() {
+    use aes70_model::{OcaLibVol, OcaLibVolData, OcaLibVolMetadata};
+    let desc = type_desc("OcaLibVolMetadata").unwrap();
+    let metadata = sample(&desc, &mut Rng::new(5)).unwrap();
+    let meta: OcaLibVolMetadata = from_bytes(&metadata).unwrap();
+    let v: OcaLibVol = from_bytes(&metadata).unwrap();
+    assert_eq!(
+        v,
+        OcaLibVol {
+            metadata: meta,
+            data: OcaLibVolData(vec![])
+        }
+    );
+    assert_eq!(to_bytes(&v).unwrap(), metadata);
+}
+
+/// Two opaque values in a list cannot decode as everything, then nothing.
+#[test]
+fn opaque_list_cannot_end_in_an_empty_item() {
+    use aes70_model::ConstructionParameters as P;
+    assert_eq!(
+        from_bytes::<Vec<P>>(&hex("0002 0102")),
+        Err(DecodeError::UnexpectedEnd)
+    );
+    assert_eq!(from_bytes::<Vec<P>>(&hex("0001")), Ok(vec![P(vec![])]));
+    assert_eq!(
+        from_bytes::<Vec<P>>(&hex("0001 0102")),
+        Ok(vec![P(vec![1, 2])])
+    );
+    assert_eq!(
+        from_bytes::<aes70_model::OcaList2D<P>>(&hex("0002 0001 0102")),
+        Err(DecodeError::UnexpectedEnd)
+    );
 }
 
 /// Every typed codec agrees, byte for byte, with the description-driven one.

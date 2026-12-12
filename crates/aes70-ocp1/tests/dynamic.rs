@@ -109,6 +109,86 @@ fn list32_of_field_less_structs_zero_and_one_still_decode() {
     );
 }
 
+static GRID_U8: TypeDesc = TypeDesc::List2D(&TypeDesc::U8);
+
+#[test]
+fn zero_column_grids_fail_fast_when_rows_outnumber_bytes() {
+    assert_eq!(
+        decode_value(&GRID_U8, &mut Reader::new(&hex("0001 0000"))),
+        Ok(Value::Grid(vec![vec![]]))
+    );
+    assert_eq!(
+        decode_value(&GRID_U8, &mut Reader::new(&hex("ffff 0000"))),
+        Err(DecodeError::UnexpectedEnd)
+    );
+    let followed = hex("0003 0000 0007");
+    let mut r = Reader::new(&followed);
+    assert_eq!(
+        decode_value(&GRID_U8, &mut r),
+        Ok(Value::Grid(vec![vec![], vec![], vec![]]))
+    );
+    assert_eq!(r.remaining(), 2);
+    let mut nested = hex("0064");
+    (0..100).for_each(|_| nested.extend(hex("ffff 0000")));
+    assert_eq!(
+        decode_value(&TypeDesc::List(&GRID_U8), &mut Reader::new(&nested)),
+        Err(DecodeError::UnexpectedEnd)
+    );
+}
+
+static OPAQUE: TypeDesc = TypeDesc::Opaque("ConstructionParameters");
+
+#[test]
+fn opaque_may_be_empty_but_a_later_item_may_not_start_at_the_end() {
+    assert_eq!(
+        decode_value(&OPAQUE, &mut Reader::new(&[])),
+        Ok(Value::Bytes(vec![]))
+    );
+    let list = TypeDesc::List(&OPAQUE);
+    assert_eq!(
+        decode_value(&list, &mut Reader::new(&hex("0001"))),
+        Ok(Value::List(vec![Value::Bytes(vec![])]))
+    );
+    assert_eq!(
+        decode_value(&list, &mut Reader::new(&hex("0001 0102"))),
+        Ok(Value::List(vec![Value::Bytes(vec![1, 2])]))
+    );
+    // Not "everything, then empty".
+    assert_eq!(
+        decode_value(&list, &mut Reader::new(&hex("0002 0102"))),
+        Err(DecodeError::UnexpectedEnd)
+    );
+    assert_eq!(
+        decode_value(
+            &TypeDesc::List2D(&OPAQUE),
+            &mut Reader::new(&hex("0002 0001 0102"))
+        ),
+        Err(DecodeError::UnexpectedEnd)
+    );
+    assert_eq!(
+        decode_value(
+            &TypeDesc::Map(&TypeDesc::U8, &OPAQUE),
+            &mut Reader::new(&hex("0002 01 0203"))
+        ),
+        Err(DecodeError::UnexpectedEnd)
+    );
+    // A struct ending in an empty opaque value (OcaLibVol with no data).
+    let lib_vol = type_desc("OcaLibVol").unwrap();
+    let TypeDesc::Struct(s) = lib_vol else {
+        panic!("OcaLibVol is a struct")
+    };
+    let metadata = sample(&s.fields[0].ty, &mut Rng::new(5)).unwrap();
+    let mut r = Reader::new(&metadata);
+    let value = decode_value(&lib_vol, &mut r).unwrap();
+    let Value::Struct(fields) = &value else {
+        panic!("{value:?}")
+    };
+    assert_eq!(fields[1], Value::Bytes(vec![]));
+    let mut out = Vec::new();
+    encode_value(&lib_vol, &value, &mut out).unwrap();
+    assert_eq!(out, metadata);
+}
+
 #[test]
 fn padded_2d_grid_and_map_of_zero_byte_items_fail_fast() {
     let mut grid = hex("ffff fffe");

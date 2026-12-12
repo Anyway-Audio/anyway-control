@@ -2,6 +2,9 @@
 //! It asserts that nothing panics or hangs, that the typed and the dynamic
 //! decoders agree, and that nothing reserves memory from a hostile count.
 //! Deterministic (seed 3); a failing round prints its number and the bytes.
+//!
+//! A counting global allocator measures what each decode allocates, on the
+//! thread that asked, so the tests of this file can run side by side.
 
 mod common;
 use aes70_model::{type_desc, TypeDesc};
@@ -10,8 +13,100 @@ use aes70_ocp1::{
     DEFAULT_MAX_PDU_LEN,
 };
 use common::hex;
+use std::alloc::{GlobalAlloc, Layout, System};
+use std::cell::Cell;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::time::{Duration, Instant};
+
+/// What one thread allocated while counting was on.
+#[derive(Clone, Copy, Debug)]
+struct Stats {
+    on: bool,
+    /// Bytes allocated and not yet freed, from the start of counting.
+    live: isize,
+    /// The highest `live` reached.
+    peak: isize,
+    /// The largest single request, in bytes.
+    largest: usize,
+}
+
+const OFF: Stats = Stats {
+    on: false,
+    live: 0,
+    peak: 0,
+    largest: 0,
+};
+
+thread_local! {
+    static STATS: Cell<Stats> = const { Cell::new(OFF) };
+}
+
+/// The system allocator, counting for threads inside [`measure`].
+struct Counting;
+
+fn record(delta: isize, requested: usize) {
+    let _ = STATS.try_with(|cell| {
+        let mut s = cell.get();
+        if s.on {
+            s.live += delta;
+            s.peak = s.peak.max(s.live);
+            s.largest = s.largest.max(requested);
+            cell.set(s);
+        }
+    });
+}
+
+// SAFETY: every call is passed on to `System` unchanged; the counters are
+// thread-local cells that never allocate.
+unsafe impl GlobalAlloc for Counting {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        record(layout.size() as isize, layout.size());
+        System.alloc(layout)
+    }
+    unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
+        record(layout.size() as isize, layout.size());
+        System.alloc_zeroed(layout)
+    }
+    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+        record(-(layout.size() as isize), 0);
+        System.dealloc(ptr, layout)
+    }
+    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
+        record(new_size as isize - layout.size() as isize, new_size);
+        System.realloc(ptr, layout, new_size)
+    }
+}
+
+#[global_allocator]
+static ALLOCATOR: Counting = Counting;
+
+/// Runs `f` and reports what this thread allocated meanwhile.
+fn measure<R>(f: impl FnOnce() -> R) -> (R, Stats) {
+    STATS.with(|cell| cell.set(Stats { on: true, ..OFF }));
+    let result = f();
+    let stats = STATS.with(|cell| cell.replace(OFF));
+    (result, stats)
+}
+
+/// Allowance on top of the input's own size: what a decode may allocate
+/// beyond memory that bytes actually present could justify.
+const SLACK: usize = 16 * 1024;
+
+/// Fails unless the peak and the largest request are within the input's
+/// length plus `SLACK`.
+fn assert_bounded(what: &str, input_len: usize, s: Stats) {
+    let bound = input_len + SLACK;
+    println!(
+        "{what}: input {input_len} B, peak {} B, largest request {} B",
+        s.peak, s.largest
+    );
+    assert!(
+        s.peak.max(0) as usize <= bound && s.largest <= bound,
+        "{what}: peak {} B, largest request {} B, bound {bound} B",
+        s.peak,
+        s.largest
+    );
+}
 
 const SEED: u64 = 3;
 const ROUNDS: usize = 20_000;
@@ -164,6 +259,7 @@ fn mutated_pdus_and_values_never_panic() {
     let pdus: Vec<Vec<u8>> = [V1, V2, V3, V4].iter().map(|v| hex(v)).collect();
     let mut rng = Rng::new(SEED);
     let (mut pdu_rounds, mut type_rounds, mut params_rounds, mut typed_ok) = (0, 0, 0, 0);
+    let (mut worst_peak, mut worst_largest) = (0isize, 0usize);
     for round in 0..ROUNDS {
         let kind = below(&mut rng, 10);
         let pdu_shaped = kind < 4;
@@ -189,17 +285,29 @@ fn mutated_pdus_and_values_never_panic() {
             (name, bytes, Some((desc, typed)))
         };
         mutate(&mut bytes, &mut rng);
-        let outcome = catch_unwind(AssertUnwindSafe(|| match &entry {
-            None if params_shaped => feed_params(&bytes, (split % 5) as u8),
-            None => feed_pdu(&bytes, split),
-            Some((desc, typed)) => feed_type(name, desc, *typed, &bytes),
-        }));
+        let (outcome, stats) = measure(|| {
+            catch_unwind(AssertUnwindSafe(|| match &entry {
+                None if params_shaped => feed_params(&bytes, (split % 5) as u8),
+                None => feed_pdu(&bytes, split),
+                Some((desc, typed)) => feed_type(name, desc, *typed, &bytes),
+            }))
+        });
         if outcome.is_err() {
             panic!(
                 "round {round} ({name}, split {split}) failed on bytes {}",
                 to_hex(&bytes)
             );
         }
+        let bound = bytes.len() + SLACK;
+        assert!(
+            stats.peak.max(0) as usize <= bound && stats.largest <= bound,
+            "round {round} ({name}) allocated peak {} B, largest request {} B, bound {bound} B, on bytes {}",
+            stats.peak,
+            stats.largest,
+            to_hex(&bytes)
+        );
+        worst_peak = worst_peak.max(stats.peak);
+        worst_largest = worst_largest.max(stats.largest);
         if let Some((_, typed)) = &entry {
             type_rounds += 1;
             typed_ok += usize::from(typed(&bytes).is_ok());
@@ -213,5 +321,62 @@ fn mutated_pdus_and_values_never_panic() {
     println!(
         "{pdu_rounds} PDU rounds, {params_rounds} params rounds, {type_rounds} type rounds ({typed_ok} still valid), {elapsed:?}"
     );
+    println!("worst round: peak {worst_peak} B, largest request {worst_largest} B");
     assert!(elapsed < Duration::from_secs(60), "took {elapsed:?}");
+}
+
+/// The hostile inputs of the final review, each measured: a count read off
+/// the wire must not size an allocation, typed or dynamic.
+#[test]
+fn hostile_counts_allocate_little() {
+    use aes70_model::{OcaList2D, OcaList32, OcaMediaStreamEndpoint};
+    use aes70_ocp1::{from_bytes, DecodeError};
+
+    // A 16-bit count of ffff of a large struct, then 64 KiB of junk on which
+    // the first item fails (its blob length runs past the end).
+    let mut list16 = hex("ffff");
+    list16.extend(vec![0xff; 64 * 1024]);
+    // A 32-bit count, then 1 MiB of the same junk.
+    let mut list32 = hex("ffffffff");
+    list32.extend(vec![0xff; 1024 * 1024]);
+    // A list of 100 grids of 65535 rows and no columns.
+    let mut grids = hex("0064");
+    (0..100).for_each(|_| grids.extend(hex("ffff 0000")));
+
+    let (r, s) = measure(|| from_bytes::<Vec<OcaMediaStreamEndpoint>>(&list16));
+    assert!(r.is_err());
+    assert_bounded("typed list16 of OcaMediaStreamEndpoint", list16.len(), s);
+    let (r, s) = measure(|| from_bytes::<OcaList32<OcaMediaStreamEndpoint>>(&list32));
+    assert!(r.is_err());
+    assert_bounded("typed list32 of OcaMediaStreamEndpoint", list32.len(), s);
+    let (r, s) = measure(|| from_bytes::<Vec<OcaList2D<u8>>>(&grids));
+    assert_eq!(r, Err(DecodeError::UnexpectedEnd));
+    assert_bounded("typed list of 100 zero-column grids", grids.len(), s);
+
+    let endpoint: &'static TypeDesc =
+        Box::leak(Box::new(type_desc("OcaMediaStreamEndpoint").unwrap()));
+    static GRID: TypeDesc = TypeDesc::List2D(&TypeDesc::U8);
+    for (what, desc, bytes) in [
+        (
+            "dynamic list16 of OcaMediaStreamEndpoint",
+            TypeDesc::List(endpoint),
+            &list16,
+        ),
+        (
+            "dynamic list32 of OcaMediaStreamEndpoint",
+            TypeDesc::List32(endpoint),
+            &list32,
+        ),
+        (
+            "dynamic list of 100 zero-column grids",
+            TypeDesc::List(&GRID),
+            &grids,
+        ),
+    ] {
+        let (r, s) = measure(|| decode_value(&desc, &mut Reader::new(bytes)));
+        assert!(r.is_err(), "{what}: {r:?}");
+        assert_bounded(what, bytes.len(), s);
+    }
+    let (r, _) = measure(|| decode_value(&TypeDesc::List(&GRID), &mut Reader::new(&grids)));
+    assert_eq!(r, Err(DecodeError::UnexpectedEnd));
 }
