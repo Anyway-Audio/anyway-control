@@ -33,6 +33,12 @@ feature `tokio` (which brings in `std`) it serves a device over TCP.
   the root block and managers are not, and `set_lockable` changes that), and holds the root block (100) and a
   `DeviceManager` (1) filled in from `DeviceInfo`. `Block` is a
   ready-made block that lists its members.
+- `controls`: ready-made `Gain`, `Mute`, `Polarity`, `Delay`, `Switch`,
+  `LevelSensor` and the basic actuators and sensors (`BooleanActuator`,
+  `Int8Actuator` ... `Float64Sensor`, `StringActuator`, `BitstringSensor`,
+  ...). Each keeps its own state, refuses values outside its range with
+  `ParameterOutOfRange`, and raises `PropertyChanged` on every change,
+  whether a controller or local code (`Device::with`) made it.
 - `WorkerBase` and `impl_worker!`, `AgentBase` and `impl_agent!`:
   ready-made state for the properties every worker (enabled, label,
   latency) or agent (label) has, answering owner and path from the tree.

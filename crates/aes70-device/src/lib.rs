@@ -7,6 +7,7 @@ extern crate std;
 mod base;
 mod block;
 mod context;
+pub mod controls;
 mod device;
 mod handle;
 mod locks;
@@ -115,4 +116,11 @@ pub const PROVISIONAL: &[&str] = &[
     "a path runs from the root block's member down to the object; the root block is not in it",
     "a worker whose WorkerBase has no latency answers NotImplemented to GetLatency and SetLatency",
     "a negative or non-finite latency is ParameterOutOfRange",
+    "a set to the value a property already has answers OK and raises no PropertyChanged",
+    "a ready-made control refuses NaN and the infinities for a float kind with ParameterOutOfRange, even when its range has an infinite bound",
+    "the ready-made sensors' reading state is always Valid; a reading outside the range is clamped to it",
+    "OcaSwitch GetPosition answers min 0 and max the number of names less one (0 with no names); a position or name index at or beyond the number of names is ParameterOutOfRange",
+    "OcaSwitch SetPositionNames with another number of names than the switch has is ParameterOutOfRange",
+    "OcaBitstringActuator SetSetting with another number of bits is ParameterOutOfRange; GetBit and SetBit at or beyond the number of bits are ParameterOutOfRange",
+    "OcaBitstringSensor GetBit (output OcaUint8 in the model) answers 1 for a set bit and 0 for a clear one; a bit number at or beyond the number of bits is ParameterOutOfRange",
 ];
