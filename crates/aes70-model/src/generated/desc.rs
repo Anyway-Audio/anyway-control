@@ -2779,6 +2779,7 @@ pub static TYPES: &[(&str, TypeDesc)] = &[
     ("OcaBaseDataType", TypeDesc::Enum(&E_OcaBaseDataType)),
     ("OcaBit", TypeDesc::Bool),
     ("OcaBitSet16", TypeDesc::U16),
+    ("OcaBitstring", TypeDesc::Bitstring),
     ("OcaBlob", TypeDesc::Blob),
     ("OcaBlockConfigurability", TypeDesc::BitSet),
     ("OcaBlockMember", TypeDesc::Struct(&S_OcaBlockMember)),
@@ -2876,6 +2877,7 @@ pub static TYPES: &[(&str, TypeDesc)] = &[
     ("OcaLogFilter", TypeDesc::Struct(&S_OcaLogFilter)),
     ("OcaLogRecord", TypeDesc::Struct(&S_OcaLogRecord)),
     ("OcaLogSeverityLevel", TypeDesc::I32),
+    ("OcaLongBlob", TypeDesc::LongBlob),
     ("OcaManagerDescriptor", TypeDesc::Struct(&S_OcaManagerDescriptor)),
     ("OcaManufacturer", TypeDesc::Struct(&S_OcaManufacturer)),
     ("OcaMatrixCommand", TypeDesc::Struct(&S_OcaMatrixCommand)),
@@ -3106,4 +3108,4 @@ pub static TYPES: &[(&str, TypeDesc)] = &[
     ("OcaWhenPhysicalRelative", TypeDesc::Struct(&S_OcaWhenPhysicalRelative)),
 ];
 /// The number of entries in [`TYPES`].
-pub const TYPE_COUNT: usize = 279;
+pub const TYPE_COUNT: usize = 281;

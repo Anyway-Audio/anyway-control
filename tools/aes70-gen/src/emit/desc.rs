@@ -1,7 +1,6 @@
 //! Emit the static description of every type: what a codec needs to walk a
 //! value of it (`TypeDesc` and friends in the model crate).
 
-use super::types::HAND_WRITTEN;
 use super::HEADER;
 use crate::ir::{ClassDef, Model, TypeDef, TypeKind, BUILTIN_GENERICS};
 use crate::typeref::TypeRef;
@@ -94,12 +93,10 @@ pub fn emit_desc(m: &Model) -> Result<String, Vec<String>> {
 }
 
 /// True for a type that `TYPES` lists: every type the model crate exposes by
-/// name, except generic ones.
+/// name (hand-written ones included), except generic ones.
 fn listed(t: &TypeDef) -> bool {
     match &t.kind {
-        TypeKind::Primitive => {
-            !BUILTIN_GENERICS.contains(&t.name.as_str()) && !HAND_WRITTEN.contains(&t.name.as_str())
-        }
+        TypeKind::Primitive => !BUILTIN_GENERICS.contains(&t.name.as_str()),
         TypeKind::Struct { type_params, .. } => type_params.is_empty(),
         _ => true,
     }

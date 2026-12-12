@@ -114,7 +114,8 @@ fn write(desc: &TypeDesc, rng: &mut Rng, out: &mut Vec<u8>) {
             push_u16(bits, out);
             for byte in 0..bits.div_ceil(8) {
                 let used = (bits - byte * 8).min(8);
-                let mask = !(0xffu8 >> used);
+                // The top `used` bits (all eight for a full byte).
+                let mask = (0xff00u16 >> used) as u8;
                 out.push(rng.next_u64() as u8 & mask);
             }
         }

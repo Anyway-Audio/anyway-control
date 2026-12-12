@@ -563,7 +563,7 @@ fn real_model_type_count() {
     let m = resolve(&read_xmi(&p).unwrap(), &ov).unwrap();
     let src = emit_desc(&m).unwrap();
     assert!(
-        src.contains("pub const TYPE_COUNT: usize = 279;"),
+        src.contains("pub const TYPE_COUNT: usize = 281;"),
         "{}",
         src.lines()
             .find(|l| l.contains("TYPE_COUNT:"))
