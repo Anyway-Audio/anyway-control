@@ -60,6 +60,10 @@ pub(crate) struct Emitter<'m> {
     fills: HashSet<&'m str>,
     /// Types written by hand in the model crate.
     handwritten: HashSet<&'m str>,
+    /// The path of the model crate as seen from the emitted code: `None`
+    /// inside the model crate itself (`crate`, and model types by bare name),
+    /// `Some(path)` from another crate (every model type spelled `path::Name`).
+    root: Option<TokenStream>,
     pub(crate) errors: Vec<String>,
 }
 
@@ -83,8 +87,28 @@ impl<'m> Emitter<'m> {
                 .filter(|t| t.kind == TypeKind::HandWritten)
                 .map(|t| t.name.as_str())
                 .collect(),
+            root: None,
             errors: Vec::new(),
         }
+    }
+
+    /// An emitter for code outside the model crate, which reaches the model
+    /// types through `root` (`aes70_model`).
+    pub(crate) fn with_root(m: &'m Model, root: TokenStream) -> Self {
+        Emitter {
+            root: Some(root),
+            ..Emitter::new(m)
+        }
+    }
+
+    /// The model crate's path: `crate` inside it, else the root given.
+    fn krate(&self) -> TokenStream {
+        self.root.clone().unwrap_or_else(|| quote! { crate })
+    }
+
+    /// The Rust type of a type reference used at `site`, as tokens.
+    pub(crate) fn type_tokens(&mut self, t: &TypeRef, site: &str) -> Option<TokenStream> {
+        self.ty(t, &[], site, false)
     }
 
     /// The Rust spelling of a type reference used at `site`, as written in
@@ -433,20 +457,19 @@ impl<'m> Emitter<'m> {
             }
             TypeRef::Named(n) if BUILTIN_GENERICS.contains(&n.as_str()) => {
                 if self.fills.contains(site) {
-                    return Some(quote! { crate::OcaAnyValue });
+                    let k = self.krate();
+                    return Some(quote! { #k::OcaAnyValue });
                 }
                 self.errors.push(format!(
                     "{site}: generic {n} is used without type arguments"
                 ));
                 None
             }
-            TypeRef::Named(n) if HAND_WRITTEN.contains(&n.as_str()) => {
-                let head = Ident::new(n, Span::call_site());
-                Some(quote! { crate::#head })
-            }
-            TypeRef::Named(n) if self.handwritten.contains(n.as_str()) => {
-                let head = Ident::new(n, Span::call_site());
-                Some(quote! { crate::#head })
+            TypeRef::Named(n)
+                if HAND_WRITTEN.contains(&n.as_str()) || self.handwritten.contains(n.as_str()) =>
+            {
+                let (k, head) = (self.krate(), Ident::new(n, Span::call_site()));
+                Some(quote! { #k::#head })
             }
             TypeRef::Named(n) => self.struct_use(n, &[], params, site),
             TypeRef::Generic { name, args } => self.generic(name, args, params, site),
@@ -488,7 +511,8 @@ impl<'m> Emitter<'m> {
             ("OcaList32" | "OcaArray1D" | "OcaList2D" | "OcaArray2D", [a]) => {
                 let head = Ident::new(name, Span::call_site());
                 let a = self.ty(a, params, site, true)?;
-                Some(quote! { crate::#head<#a> })
+                let k = self.krate();
+                Some(quote! { #k::#head<#a> })
             }
             ("OcaMap" | "OcaMultiMap" | "OcaVariant", [a, b]) => {
                 let head = Ident::new(name, Span::call_site());
@@ -497,7 +521,8 @@ impl<'m> Emitter<'m> {
                     self.ty(b, params, site, true),
                 );
                 let (a, b) = (a?, b?);
-                Some(quote! { crate::#head<#a, #b> })
+                let k = self.krate();
+                Some(quote! { #k::#head<#a, #b> })
             }
             _ => arity_error(self),
         }
@@ -522,8 +547,12 @@ impl<'m> Emitter<'m> {
             ));
             return None;
         }
+        let ident = match &self.root {
+            Some(root) => quote! { #root::#ident },
+            None => quote! { #ident },
+        };
         if wanted == 0 {
-            return Some(quote! { #ident });
+            return Some(ident);
         }
         let mut out = Vec::new();
         for a in args {
@@ -538,7 +567,8 @@ impl<'m> Emitter<'m> {
                 ));
                 return None;
             }
-            out.resize(wanted, quote! { crate::OcaAnyValue });
+            let k = self.krate();
+            out.resize(wanted, quote! { #k::OcaAnyValue });
         }
         Some(quote! { #ident<#(#out),*> })
     }

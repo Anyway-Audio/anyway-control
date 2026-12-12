@@ -1,0 +1,15 @@
+[package]
+name = "aes70-device"
+description = "AES70 device side: the object trait, the call context and one trait per model class for device authors to implement. no_std."
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+version.workspace = true
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
+publish = false
+
+[dependencies]
+aes70-model = { path = "../aes70-model", version = "0.1.0-alpha.2" }
+aes70-ocp1 = { path = "../aes70-ocp1", version = "0.1.0-alpha.2" }

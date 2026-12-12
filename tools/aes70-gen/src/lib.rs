@@ -15,6 +15,8 @@ pub struct Options {
     pub out: PathBuf,
     /// Where the OCP.1 codecs (`generated.rs`) go; none written when unset.
     pub ocp1_out: Option<PathBuf>,
+    /// Where the device-side class traits (`generated.rs`) go; none written when unset.
+    pub device_out: Option<PathBuf>,
     pub docs: bool,
     pub check: bool,
 }
@@ -22,7 +24,8 @@ pub struct Options {
 /// What `generate` did.
 #[derive(Debug)]
 pub enum Outcome {
-    /// Files written (the four model files, then the codecs if asked for).
+    /// Files written (the four model files, then the codecs and the class
+    /// traits if asked for).
     Written(Vec<PathBuf>),
     /// `--check`: everything on disk matches.
     UpToDate,
@@ -52,6 +55,10 @@ pub fn generate(o: &Options) -> Result<Outcome, String> {
     if let Some(dir) = &o.ocp1_out {
         let codecs = emit::emit_codecs(&model).map_err(|e| e.join("\n"))?;
         files.push((dir.join("generated.rs"), codecs));
+    }
+    if let Some(dir) = &o.device_out {
+        let traits = emit::emit_device(&model, o.docs).map_err(|e| e.join("\n"))?;
+        files.push((dir.join("generated.rs"), traits));
     }
     if o.check {
         let stale: Vec<PathBuf> = files

@@ -1,0 +1,106 @@
+use aes70_model::{oca_root, EventId, OcaPropertyChangeType, PropertyId};
+use aes70_ocp1::{to_bytes, Encode, EncodeError};
+use alloc::vec::Vec;
+
+/// A controller's session with the device: one per connection.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct SessionId(pub u32);
+
+/// An event an object raised during a call, its data already encoded: the
+/// device sends it to the event's subscribers once the call is done.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RaisedEvent {
+    /// The object number of the object that raised it.
+    pub emitter: u32,
+    pub event: EventId,
+    pub data: Vec<u8>,
+}
+
+/// The device's object tree. For now an empty placeholder.
+#[derive(Debug)]
+pub struct Tree {
+    _private: (),
+}
+
+static EMPTY_TREE: Tree = Tree { _private: () };
+
+/// What a method call can see and do beyond its own object: which object
+/// and session it serves, the rest of the tree, and raising events.
+#[derive(Debug)]
+pub struct Context<'a> {
+    this: u32,
+    session: Option<SessionId>,
+    tree: &'a Tree,
+    events: &'a mut Vec<RaisedEvent>,
+    dropped: u32,
+}
+
+impl<'a> Context<'a> {
+    /// The object number of the object being called.
+    pub fn this(&self) -> u32 {
+        self.this
+    }
+
+    /// The session that made the call; `None` when the device's own code did.
+    pub fn session(&self) -> Option<SessionId> {
+        self.session
+    }
+
+    /// The device's object tree.
+    pub fn tree(&self) -> &Tree {
+        self.tree
+    }
+
+    /// Raises `OcaRoot.PropertyChanged` (event 1.1) from this object: property
+    /// `id` has the current value `value` (change type `CurrentChanged`).
+    pub fn property_changed<T: Encode>(&mut self, id: PropertyId, value: &T) {
+        let data = property_changed_data(id, value);
+        self.raise(oca_root::EVENT_PROPERTY_CHANGED, data);
+    }
+
+    /// Raises event `id` from this object with `data` as its data.
+    pub fn event<T: Encode>(&mut self, id: EventId, data: &T) {
+        let data = to_bytes(data);
+        self.raise(id, data);
+    }
+
+    /// Events dropped so far through this context because their data could
+    /// not be encoded (a value too long for its count, for example). A debug
+    /// aid: such an event is never sent, and raising it never panics.
+    pub fn dropped_events(&self) -> u32 {
+        self.dropped
+    }
+
+    /// A context for tests: object `this`, no session, an empty tree, raised
+    /// events pushed onto `events`.
+    #[doc(hidden)]
+    pub fn for_test(this: u32, events: &'a mut Vec<RaisedEvent>) -> Context<'a> {
+        Context {
+            this,
+            session: None,
+            tree: &EMPTY_TREE,
+            events,
+            dropped: 0,
+        }
+    }
+
+    fn raise(&mut self, event: EventId, data: Result<Vec<u8>, EncodeError>) {
+        match data {
+            Ok(data) => self.events.push(RaisedEvent {
+                emitter: self.this,
+                event,
+                data,
+            }),
+            Err(_) => self.dropped = self.dropped.saturating_add(1),
+        }
+    }
+}
+
+/// `OcaPropertyChangedEventData`: property ID, value, change type.
+fn property_changed_data<T: Encode>(id: PropertyId, value: &T) -> Result<Vec<u8>, EncodeError> {
+    let mut data = Vec::new();
+    id.encode(&mut data)?;
+    value.encode(&mut data)?;
+    OcaPropertyChangeType::CurrentChanged.encode(&mut data)?;
+    Ok(data)
+}

@@ -82,6 +82,39 @@ fn codecs_written_only_with_ocp1_out() {
 }
 
 #[test]
+fn traits_written_only_with_device_out() {
+    let s = Scratch::new("device");
+    let ov = s.empty_overrides();
+    let (out, ocp1, device) = (s.path("out"), s.path("ocp1"), s.path("device"));
+    let o1 = ["--ocp1-out", ocp1.to_str().unwrap()];
+    assert_eq!(run(&mini(), &ov, &out, &o1).status.code(), Some(0));
+    assert!(!device.exists());
+    let both = [
+        "--ocp1-out",
+        ocp1.to_str().unwrap(),
+        "--device-out",
+        device.to_str().unwrap(),
+    ];
+    let o = run(&mini(), &ov, &out, &both);
+    assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
+    let traits = std::fs::read_to_string(device.join("generated.rs")).unwrap();
+    assert!(traits.contains("pub trait OcaMute: OcaRoot"), "{traits}");
+    // The codecs are not the traits.
+    assert_ne!(
+        std::fs::read(ocp1.join("generated.rs")).unwrap(),
+        traits.as_bytes()
+    );
+    // --check covers the traits too.
+    let mut check = both.to_vec();
+    check.push("--check");
+    assert_eq!(run(&mini(), &ov, &out, &check).status.code(), Some(0));
+    std::fs::write(device.join("generated.rs"), format!("{traits} ")).unwrap();
+    let o = run(&mini(), &ov, &out, &check);
+    assert_eq!(o.status.code(), Some(3), "{}", stderr(&o));
+    assert!(stderr(&o).contains("device"), "{}", stderr(&o));
+}
+
+#[test]
 fn check_covers_the_codecs() {
     let s = Scratch::new("ocp1check");
     let ov = s.empty_overrides();
@@ -233,12 +266,19 @@ fn committed_model_is_current() {
     };
     let out = manifest().join("../../crates/aes70-model/src/generated");
     let ocp1 = manifest().join("../../crates/aes70-ocp1/src");
+    let device = manifest().join("../../crates/aes70-device/src");
     let overrides = manifest().join("overrides.toml");
     let o = run(
         &p,
         &overrides,
         &out,
-        &["--ocp1-out", ocp1.to_str().unwrap(), "--check"],
+        &[
+            "--ocp1-out",
+            ocp1.to_str().unwrap(),
+            "--device-out",
+            device.to_str().unwrap(),
+            "--check",
+        ],
     );
     assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
 }
