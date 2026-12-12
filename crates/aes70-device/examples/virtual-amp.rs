@@ -81,8 +81,8 @@ fn virtual_amp() -> (Device, Vec<Channel>) {
     (device, channels)
 }
 
-/// The level of channel `index` at `t` seconds: a slow sine raised by the
-/// gain, or the bottom of the range when muted.
+/// The level of channel `index` at `t` seconds: a slow sine plus the gain
+/// in dB, or the bottom of the range when muted.
 fn level(index: usize, t: f32, gain: f32, muted: bool) -> f32 {
     if muted {
         return -120.0;

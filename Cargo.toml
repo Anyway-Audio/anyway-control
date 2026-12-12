@@ -4,8 +4,10 @@ members = ["crates/*", "tools/*"]
 
 [workspace.package]
 edition = "2021"
-# The libraries build on this version (checked with cargo check --all-targets on
-# 1.81.0; core::error::Error needs 1.81). aes70-gen sets its own, higher one.
+# aes70-model and aes70-ocp1 build on this version (scripts/check.sh checks
+# them with 1.81.0 when it is installed; core::error::Error needs 1.81).
+# aes70-device (1.85, for its tokio feature) and aes70-gen set their own,
+# higher ones.
 rust-version = "1.81"
 license = "MIT OR Apache-2.0"
 version = "0.1.0-alpha.2"

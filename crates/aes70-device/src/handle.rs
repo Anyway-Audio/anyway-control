@@ -2,7 +2,7 @@ use core::fmt;
 use core::marker::PhantomData;
 
 /// An object of type `T` in a device's tree, as returned by
-/// [`Device::add`].
+/// [`Device::add`](crate::Device::add).
 pub struct Handle<T> {
     ono: u32,
     _type: PhantomData<fn() -> T>,
@@ -51,7 +51,8 @@ pub enum AddError {
     UnknownParent,
     /// The parent is not a block.
     NotABlock,
-    /// The number is taken (or, for [`Device::add`], no number is left).
+    /// The number is taken (or, for [`Device::add`](crate::Device::add), no
+    /// number is left).
     ObjectNumberInUse,
     /// The number is below
     /// [`FIRST_FREE_ONO`](aes70_model::FIRST_FREE_ONO) and is not the fixed

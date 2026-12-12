@@ -38,6 +38,13 @@ pub use object::{ClassDispatch, Object};
 pub use setup::{DeviceInfo, Limits};
 pub use tree::Tree;
 
+/// The object model (`aes70-model`): class descriptions, method,
+/// property and event IDs, and the data types methods take and return.
+pub use aes70_model as model;
+/// The OCP.1 wire protocol (`aes70-ocp1`): encoding and decoding values
+/// and PDUs.
+pub use aes70_ocp1 as ocp1;
+
 /// What [`impl_object!`], [`impl_worker!`] and [`impl_agent!`] expand to
 /// name; not part of the API.
 #[doc(hidden)]

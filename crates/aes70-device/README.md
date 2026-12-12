@@ -45,8 +45,9 @@ async fn serve(device: Device) -> std::io::Result<()> {
 ```
 
 The `virtual-amp` example is this device with a level sensor per channel
-whose reading follows a slow sine, raised by the gain and forced to the bottom
-when muted, updated ten times a second through a `DeviceHandle`:
+whose reading is a slow sine plus the channel's gain in dB (so a cut lowers
+it), at the bottom of its range when muted, updated ten times a second through
+a `DeviceHandle`:
 `cargo run -p aes70-device --features tokio --example virtual-amp` (port
 65000; `--port N` for another). `scripts/device-check.sh` starts it and
 drives it with AES70py as the controller.
@@ -71,10 +72,14 @@ To make a type an object:
    compares nothing and guesses nothing. (`cx.event` raises any other
    event.)
 
+The model's IDs and data types come from `aes70-model` and the wire encoding
+from `aes70-ocp1`; the crate re-exports them as `aes70_device::model` and
+`aes70_device::ocp1`, so aes70-device is the only dependency an object needs.
+
 ```rust
 use aes70_device::generated::{OcaActuator, OcaGain, OcaRoot};
+use aes70_device::model::{oca_gain, OcaDB, OcaStatus};
 use aes70_device::{impl_object, impl_worker, Context, Device, DeviceInfo, Limits, WorkerBase};
-use aes70_model::{oca_gain, OcaDB, OcaStatus};
 
 /// A gain that only takes whole decibels.
 struct Stepped {
@@ -103,7 +108,7 @@ impl OcaGain for Stepped {
     }
 }
 
-impl_object!(Stepped, OcaGain, aes70_model::OCA_GAIN);
+impl_object!(Stepped, OcaGain, aes70_device::model::OCA_GAIN);
 
 let mut device = Device::new(DeviceInfo::default(), Limits::default());
 let gain = device.add(device.root(), "Gain", Stepped { base: WorkerBase::new("Main"), db: 0.0 })?;
@@ -159,9 +164,15 @@ subscriptions per session (4096) and bytes queued for a session that is not
 reading (1 MiB; past it the session is closed). Bytes that do not frame, or a
 PDU that does not decode, close the session. A hostile-session test
 (`tests/hostile.rs`) feeds 20,000 damaged sessions to a device beside a
-well-behaved one and checks that nothing panics, the well-behaved session is
-still answered, and the device holds no more memory once each damaged session
-is gone.
+well-behaved one and checks that nothing panics, that the well-behaved session
+is still answered, that no session makes the device's memory peak pass twice
+the largest PDU plus the queue limit, and that once each damaged session is
+gone, and the device name and labels it may have changed are put back, the
+device holds no more memory than before.
+
+What a controller sets is kept after its session ends, though: it can leave up
+to 65535 characters in every label, in the device name and in each string
+setting.
 
 ## What is not there yet
 
@@ -178,12 +189,15 @@ is gone.
   compliance tool.
 - Classes other than the ready-made ones answer `NotImplemented` until you
   implement them.
+- No idle limit: a session whose controller never sends a keep-alive never
+  times out.
 
 ## Rust version
 
-The crate without features builds on Rust 1.81 (the workspace's
-`rust-version`). The `tokio` feature, the example and the crate's own tests
-need Rust 1.85, the version tokio 1.54 declares.
+`aes70-device` declares Rust 1.85: `rust-version` covers the whole package,
+and the `tokio` feature needs 1.85, the version tokio 1.54 declares.
+`aes70-model` and `aes70-ocp1` keep the workspace's Rust 1.81;
+`scripts/check.sh` checks them with 1.81.0 when that toolchain is installed.
 
 ## Provisional rules
 

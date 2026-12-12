@@ -31,7 +31,7 @@ pub enum OcaVariant<A, B> {
     Second(B),
 }
 
-/// A list with a 32-bit count (`OcaList32<T>`), unlike [`Vec`] for `OcaList<T>`.
+/// A list with a 32-bit count (`OcaList32<T>`), unlike [`Vec`](alloc::vec::Vec) for `OcaList<T>`.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct OcaList32<T>(pub alloc::vec::Vec<T>);
 

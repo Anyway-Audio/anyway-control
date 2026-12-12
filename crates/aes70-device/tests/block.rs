@@ -5,8 +5,8 @@ use aes70_device::controls::{Gain, Mute};
 use aes70_device::testing::Peer;
 use aes70_device::{Block, Device, DeviceInfo, Limits};
 use aes70_model::{
-    oca_block, OcaActionObjectSearchResult, OcaActionObjectSearchResultFlags as Flags, OcaClassID,
-    OcaStatus, OcaStringComparisonType as Cmp, OCA_BLOCK, OCA_GAIN, OCA_MUTE,
+    oca_block, oca_worker, OcaActionObjectSearchResult, OcaActionObjectSearchResultFlags as Flags,
+    OcaClassID, OcaStatus, OcaStringComparisonType as Cmp, OCA_BLOCK, OCA_GAIN, OCA_MUTE,
 };
 
 /// The root block holds "Ch 1" (4096: "Gain" 4097, "Mute" 4098), "Ch 2"
@@ -285,6 +285,28 @@ fn more_results_than_a_list_carries_is_buffer_overflow() {
         &(vec!["x".to_string()], Flags::ONo),
     );
     assert_eq!(r, Err(OcaStatus::BufferOverflow));
+}
+
+#[test]
+fn block_with_label() {
+    let mut dev = Device::new(DeviceInfo::default(), Limits::default());
+    let ch = dev
+        .add(dev.root(), "Ch 1", Block::with_label("Input 1"))
+        .unwrap();
+    let long = dev
+        .add(dev.root(), "Long", Block::with_label("x".repeat(70_000)))
+        .unwrap();
+    let mut p = Peer::connect(&mut dev);
+    let (label,): (String,) = p
+        .call(&mut dev, ch.ono(), oca_worker::GET_LABEL, &())
+        .unwrap();
+    assert_eq!(label, "Input 1");
+    let (label,): (String,) = p
+        .call(&mut dev, long.ono(), oca_worker::GET_LABEL, &())
+        .unwrap();
+    assert_eq!(label.chars().count(), 65535);
+    let (label,): (String,) = p.call(&mut dev, 100, oca_worker::GET_LABEL, &()).unwrap();
+    assert_eq!(label, "");
 }
 
 #[test]

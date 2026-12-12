@@ -29,7 +29,7 @@ pub trait Object: core::any::Any + Send {
 
 /// The dispatch function of class trait `C`, given as `dyn C`: every
 /// implementor of `OcaGain` implements `ClassDispatch<dyn OcaGain>` by
-/// calling `generated::dispatch_oca_gain`. This is how [`impl_object!`]
+/// calling `generated::dispatch_oca_gain`. This is how [`impl_object!`](crate::impl_object)
 /// reaches a class's dispatch function from the trait's name.
 pub trait ClassDispatch<C: ?Sized> {
     /// Calls method `method` as an object of class `C`; see

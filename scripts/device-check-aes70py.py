@@ -306,6 +306,11 @@ def main():
     except Exception as e:
         check.report(FAULT, "run", "unexpected %s: %s" % (type(e).__name__, e))
     status = check.summary()
+    print(
+        "NOTE: unsubscribing is not checked: AES70py stops reading answers"
+        " after it unsubscribes",
+        flush=True,
+    )
     # AES70py prints lines of its own as the connection closes; the run is
     # over, so they are dropped.
     sys.stdout = sys.stderr = io.StringIO()

@@ -1,10 +1,10 @@
 //! Serves a [`Device`] to controllers over OCP.1 on TCP, with tokio
 //! (feature `tokio`).
 //!
-//! One task, the one running [`Server::run`], owns the device and every
-//! connection: it accepts, reads, writes and keeps time itself, so the
-//! device needs no lock. Local code reaches the device through a
-//! [`DeviceHandle`].
+//! One task, the one running [`Server::run`](crate::tcp::Server::run), owns
+//! the device and every connection: it accepts, reads, writes and keeps
+//! time itself, so the device needs no lock. Local code reaches the device
+//! through a [`DeviceHandle`](crate::tcp::DeviceHandle).
 //!
 //! The adapter holds, per connection, at most one batch of what the device
 //! queued (taken only once the previous one is written), so a peer that

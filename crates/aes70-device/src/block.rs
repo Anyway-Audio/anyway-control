@@ -22,8 +22,14 @@ pub struct Block {
 impl Block {
     /// An empty block: label empty, enabled, no latency.
     pub fn new() -> Block {
+        Block::with_label("")
+    }
+
+    /// An empty block labelled `label` (cut to its first 65535
+    /// characters, as [`WorkerBase::new`] does): enabled, no latency.
+    pub fn with_label(label: impl Into<String>) -> Block {
         Block {
-            base: WorkerBase::new(""),
+            base: WorkerBase::new(label),
         }
     }
 }

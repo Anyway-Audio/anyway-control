@@ -1,8 +1,10 @@
 [package]
 name = "aes70-device"
-description = "AES70 device side: the object trait, the call context and one trait per model class for device authors to implement. no_std."
+description = "AES70 device side: a networking-free device core (object tree, sessions, subscriptions, locks, keep-alives) with ready-made blocks, managers and controls, one trait per model class, and a tokio TCP adapter. no_std."
 edition.workspace = true
-rust-version.workspace = true
+# Higher than the workspace's: the field covers the whole package, and the
+# tokio feature needs 1.85 (the version tokio 1.54 declares).
+rust-version = "1.85"
 license.workspace = true
 version.workspace = true
 repository.workspace = true
@@ -26,6 +28,9 @@ tokio = ["dep:tokio", "std"]
 [dev-dependencies]
 aes70-device = { path = ".", features = ["test-support"] }
 tokio = { version = "1", default-features = false, features = ["io-util", "macros", "net", "rt", "signal", "test-util", "time"] }
+
+[package.metadata.docs.rs]
+all-features = true
 
 [[test]]
 name = "tcp"
