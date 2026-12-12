@@ -100,11 +100,14 @@ impl Decode for String {
 /// `count`.
 ///
 /// An item type can take zero bytes on the wire (a struct with no fields), so
-/// a hostile count would otherwise loop for billions of rounds. When an item
-/// consumed nothing and more items are still due than bytes remain, the list
-/// fails with `UnexpectedEnd` (see [`check_progress`]). Accepted cost: a list
-/// of zero-byte items longer than one item is rejected at the end of the data,
-/// and so is a fixed array of them; the model has neither.
+/// a hostile count would otherwise loop for billions of rounds. Guarantee: once
+/// an item has consumed no bytes, the decode fails with `UnexpectedEnd` unless
+/// the items still due number no more than the bytes remaining; every later
+/// item consumes nothing as well, so the loop then runs at most that many more
+/// times. Accepted cost: with no bytes left, a list of two or more zero-byte
+/// items is rejected (count 0 and 1 decode), and so is a fixed array of them;
+/// the model has neither. The 2-D, map and dynamic paths apply the same check
+/// across their whole count (see [`check_progress`]).
 pub(crate) fn decode_items<T: Decode>(
     r: &mut Reader<'_>,
     count: usize,
@@ -113,23 +116,24 @@ pub(crate) fn decode_items<T: Decode>(
     for done in 0..count {
         let before = r.remaining();
         items.push(T::decode(r)?);
-        check_progress(before, r, count - done - 1)?;
+        check_progress(before, r, (count - done - 1) as u64)?;
     }
     Ok(items)
 }
 
 /// Fails with `UnexpectedEnd` when an item was decoded without consuming any
-/// bytes and the `still_due` items to come exceed the bytes remaining: each
-/// one would also consume nothing, so the count cannot be honest. Shared by the
-/// typed and dynamic counted decodes. The 16-bit map entries and the 2-D
-/// zero-column case (rows of empty lists, no item decoded) are not covered:
-/// both are bounded by a 16-bit count.
+/// bytes (`r.remaining() == before`) and the `still_due` items to come exceed
+/// the bytes remaining. Callers pass the items due in the whole structure, not
+/// the part they are looping over: a list passes its remaining items, a map its
+/// remaining entries, a 2-D grid (after each row) rows left times columns, in
+/// u64. Shared by the typed and dynamic decodes. Not covered: a 2-D grid with
+/// zero columns (rows of empty lists decode no item; at most 65535 rows).
 pub(crate) fn check_progress(
     before: usize,
     r: &Reader<'_>,
-    still_due: usize,
+    still_due: u64,
 ) -> Result<(), DecodeError> {
-    if r.remaining() == before && still_due > r.remaining() {
+    if r.remaining() == before && still_due > r.remaining() as u64 {
         return Err(DecodeError::UnexpectedEnd);
     }
     Ok(())
@@ -178,9 +182,11 @@ fn encode_entries<K: Encode, V: Encode>(
 fn decode_entries<K: Decode, V: Decode>(r: &mut Reader<'_>) -> Result<Vec<(K, V)>, DecodeError> {
     let count = usize::from(u16::decode(r)?);
     let mut entries = Vec::with_capacity(count.min(r.remaining()));
-    for _ in 0..count {
+    for done in 0..count {
+        let before = r.remaining();
         let k = K::decode(r)?;
         entries.push((k, V::decode(r)?));
+        check_progress(before, r, (count - done - 1) as u64)?;
     }
     Ok(entries)
 }

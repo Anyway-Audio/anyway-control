@@ -6,7 +6,7 @@
 mod common;
 use aes70_model::{type_desc, TypeDesc};
 use aes70_ocp1::{
-    decode_pdu, decode_value, skip_value, Framer, Reader, Rng, Value, ALL_TYPES,
+    decode_pdu, decode_value, skip_value, Framer, Params, Reader, Rng, Value, ALL_TYPES,
     DEFAULT_MAX_PDU_LEN,
 };
 use common::hex;
@@ -118,6 +118,15 @@ fn feed_pdu(bytes: &[u8], split: usize) {
     let _ = framer.buffered();
 }
 
+type ShapeA = (u32, String, Vec<u16>);
+type ShapeB = (bool, aes70_model::OcaList32<u8>, Vec<Vec<u8>>, [u16; 2]);
+
+/// Feeds parameter bytes to two tuple shapes with a declared count of 0 to 4.
+fn feed_params(bytes: &[u8], found: u8) {
+    let _ = <ShapeA as Params>::decode_params(found, bytes);
+    let _ = <ShapeB as Params>::decode_params(found, bytes);
+}
+
 fn feed_type(
     name: &str,
     desc: &TypeDesc,
@@ -154,11 +163,24 @@ fn mutated_pdus_and_values_never_panic() {
     let started = Instant::now();
     let pdus: Vec<Vec<u8>> = [V1, V2, V3, V4].iter().map(|v| hex(v)).collect();
     let mut rng = Rng::new(SEED);
-    let (mut pdu_rounds, mut type_rounds, mut typed_ok) = (0, 0, 0);
+    let (mut pdu_rounds, mut type_rounds, mut params_rounds, mut typed_ok) = (0, 0, 0, 0);
     for round in 0..ROUNDS {
-        let pdu_shaped = below(&mut rng, 2) == 0;
+        let kind = below(&mut rng, 10);
+        let pdu_shaped = kind < 4;
+        let params_shaped = kind >= 8;
         let split = below(&mut rng, 64);
-        let (name, mut bytes, entry) = if pdu_shaped {
+        let (name, mut bytes, entry) = if params_shaped {
+            let valid: ShapeA = (7, "h\u{e9}llo".to_string(), vec![1, 2]);
+            (
+                "params",
+                {
+                    let mut out = Vec::new();
+                    valid.encode_params(&mut out).unwrap();
+                    out
+                },
+                None,
+            )
+        } else if pdu_shaped {
             ("pdu", pdus[below(&mut rng, pdus.len())].clone(), None)
         } else {
             let (name, typed) = ALL_TYPES[below(&mut rng, ALL_TYPES.len())];
@@ -168,22 +190,28 @@ fn mutated_pdus_and_values_never_panic() {
         };
         mutate(&mut bytes, &mut rng);
         let outcome = catch_unwind(AssertUnwindSafe(|| match &entry {
+            None if params_shaped => feed_params(&bytes, (split % 5) as u8),
             None => feed_pdu(&bytes, split),
             Some((desc, typed)) => feed_type(name, desc, *typed, &bytes),
         }));
         if outcome.is_err() {
-            panic!("round {round} ({name}) failed on bytes {}", to_hex(&bytes));
+            panic!(
+                "round {round} ({name}, split {split}) failed on bytes {}",
+                to_hex(&bytes)
+            );
         }
         if let Some((_, typed)) = &entry {
             type_rounds += 1;
             typed_ok += usize::from(typed(&bytes).is_ok());
-        } else {
+        } else if pdu_shaped {
             pdu_rounds += 1;
+        } else {
+            params_rounds += 1;
         }
     }
     let elapsed = started.elapsed();
     println!(
-        "{pdu_rounds} PDU rounds, {type_rounds} type rounds ({typed_ok} still valid), {elapsed:?}"
+        "{pdu_rounds} PDU rounds, {params_rounds} params rounds, {type_rounds} type rounds ({typed_ok} still valid), {elapsed:?}"
     );
     assert!(elapsed < Duration::from_secs(60), "took {elapsed:?}");
 }

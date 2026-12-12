@@ -95,17 +95,23 @@ pub fn decode_value(desc: &TypeDesc, r: &mut Reader<'_>) -> Result<Value, Decode
             let rows = usize::from(u16::decode(r)?);
             let columns = usize::from(u16::decode(r)?);
             let mut grid = Vec::with_capacity(rows.min(r.remaining()));
-            for _ in 0..rows {
+            for done in 0..rows {
+                let before = r.remaining();
                 grid.push(decode_list(item, r, columns)?);
+                if columns > 0 {
+                    check_progress(before, r, ((rows - done - 1) * columns) as u64)?;
+                }
             }
             Value::Grid(grid)
         }
         TypeDesc::Map(key, value) | TypeDesc::MultiMap(key, value) => {
             let count = usize::from(u16::decode(r)?);
             let mut entries = Vec::with_capacity(count.min(r.remaining()));
-            for _ in 0..count {
+            for done in 0..count {
+                let before = r.remaining();
                 let k = decode_value(key, r)?;
                 entries.push((k, decode_value(value, r)?));
+                check_progress(before, r, (count - done - 1) as u64)?;
             }
             Value::Map(entries)
         }
@@ -258,7 +264,7 @@ fn decode_list(
     for done in 0..count {
         let before = r.remaining();
         items.push(decode_value(item, r)?);
-        check_progress(before, r, count - done - 1)?;
+        check_progress(before, r, (count - done - 1) as u64)?;
     }
     Ok(items)
 }

@@ -1,6 +1,6 @@
 mod common;
 use aes70_model::{OcaMap, OcaMultiMap};
-use aes70_ocp1::{from_bytes, to_bytes, DecodeError, EncodeError};
+use aes70_ocp1::{from_bytes, to_bytes, Decode, DecodeError, EncodeError, Reader};
 use common::hex;
 
 #[test]
@@ -83,4 +83,28 @@ fn map_keeps_wire_order_and_duplicates() {
 fn fixed_array_has_no_count() {
     assert_eq!(to_bytes(&[1u8, 2, 3]).unwrap(), [1, 2, 3]);
     assert_eq!(from_bytes::<[u8; 3]>(&[1, 2, 3]), Ok([1, 2, 3]));
+}
+
+/// Takes no bytes on the wire.
+#[derive(Debug, PartialEq)]
+struct ZeroBytes;
+
+impl Decode for ZeroBytes {
+    fn decode(_: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        Ok(ZeroBytes)
+    }
+}
+
+#[test]
+fn padded_map_of_zero_byte_entries_fails_fast() {
+    let mut bytes = hex("ffff");
+    bytes.extend(vec![0u8; 1024]);
+    assert_eq!(
+        from_bytes::<OcaMap<ZeroBytes, ZeroBytes>>(&bytes),
+        Err(DecodeError::UnexpectedEnd)
+    );
+    assert_eq!(
+        from_bytes::<OcaMultiMap<ZeroBytes, ZeroBytes>>(&bytes),
+        Err(DecodeError::UnexpectedEnd)
+    );
 }

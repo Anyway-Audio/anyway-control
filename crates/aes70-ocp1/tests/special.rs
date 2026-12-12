@@ -186,3 +186,19 @@ fn zero_byte_lists_of_zero_or_one_item_still_decode() {
         Ok(OcaList32(vec![ZeroBytes]))
     );
 }
+
+#[test]
+fn padded_2d_grid_of_zero_byte_items_fails_fast() {
+    // rows 65535, columns 65534, then 64 KiB of padding: every row alone
+    // would pass, the whole grid is about 4.3e9 items.
+    let mut bytes = hex("ffff fffe");
+    bytes.extend(vec![0u8; 65536]);
+    assert_eq!(
+        from_bytes::<OcaList2D<ZeroBytes>>(&bytes),
+        Err(DecodeError::UnexpectedEnd)
+    );
+    assert_eq!(
+        from_bytes::<OcaArray2D<ZeroBytes>>(&bytes),
+        Err(DecodeError::UnexpectedEnd)
+    );
+}

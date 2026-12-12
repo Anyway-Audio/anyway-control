@@ -108,3 +108,29 @@ fn list32_of_field_less_structs_zero_and_one_still_decode() {
         Ok(Value::List(vec![Value::Struct(vec![])]))
     );
 }
+
+#[test]
+fn padded_2d_grid_and_map_of_zero_byte_items_fail_fast() {
+    let mut grid = hex("ffff fffe");
+    grid.extend(vec![0u8; 65536]);
+    for desc in [
+        TypeDesc::List2D(&EMPTY_DESC),
+        TypeDesc::Array2D(&EMPTY_DESC),
+    ] {
+        assert_eq!(
+            decode_value(&desc, &mut Reader::new(&grid)),
+            Err(DecodeError::UnexpectedEnd)
+        );
+    }
+    let mut map = hex("ffff");
+    map.extend(vec![0u8; 1024]);
+    for desc in [
+        TypeDesc::Map(&EMPTY_DESC, &EMPTY_DESC),
+        TypeDesc::MultiMap(&EMPTY_DESC, &EMPTY_DESC),
+    ] {
+        assert_eq!(
+            decode_value(&desc, &mut Reader::new(&map)),
+            Err(DecodeError::UnexpectedEnd)
+        );
+    }
+}
