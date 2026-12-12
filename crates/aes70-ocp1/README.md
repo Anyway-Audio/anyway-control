@@ -6,8 +6,8 @@ and its only dependency is `aes70-model`, the generated data types of the
 standard. It does no networking and holds no connection state.
 
 Not yet published (`publish = false`). It has not been checked against real
-devices, and the interop check against AES70py has not been run on this
-machine (see "Checks" below).
+devices, and the interop check against AES70py has not been run yet (see
+"Checks" below).
 
 ## What it does
 
@@ -15,7 +15,7 @@ machine (see "Checks" below).
 - `encode_pdu` / `decode_pdu`: PDUs of every message type (command, command with response required, response, both notification forms, keep-alive in seconds or milliseconds). Parameters stay as raw bytes plus their count in the message types; `Params` turns a tuple of values into those bytes and back.
 - `Framer`: cuts a byte stream into whole PDUs, however the bytes arrive, with a limit on PDU size (`DEFAULT_MAX_PDU_LEN`) so a declared size never reserves memory.
 - `PropertyChangedRaw`: the data of a property-changed event, with the new value left as bytes until the property's type is known.
-- `Value`, `decode_value`, `encode_value`, `skip_value`: decode, encode or skip a value described at run time by the model's type descriptions, for cases where the type is only known from the model (for example a property's value, or an opaque value inside a list).
+- `Value`, `decode_value`, `encode_value`, `skip_value`: decode, encode or skip a value described at run time by the model's type descriptions, for cases where the type is only known from the model (for example a property's value, or an opaque value inside a list). `skip_value` decodes the value and discards it, so it allocates what `decode_value` does.
 - Behind the `test-support` feature (for tests only): `Rng`, `sample`, `RoundTripError` and `ALL_TYPES`, which build a sample of every type and check that it survives encode and decode.
 
 ## Example
@@ -72,9 +72,9 @@ assert_eq!(decode_pdu(&wire).unwrap().pdu, pdu);
 
 ## Where the format came from
 
-The layouts were read from two open-source implementations, SwiftOCA (Apache-2.0) and AES70py (MIT), and from the OCA Alliance's OCAMicro reference code, and then written fresh; no code was copied. One real-device capture (a property-changed notification with protocol version 4) is among the test vectors. The standard's text (AES70-3) had not been read when this was written, so everything above should be read as "matches what those sources agree on", and the Provisional list marks where they do not.
+The layouts were read from two open-source implementations, SwiftOCA (Apache-2.0) and AES70py (MIT), and from the OCA Alliance's OCAMicro reference code, and then written fresh; no code was copied. One real-device capture (a property-changed notification with protocol version 4) is among the test vectors; it is the message in AES70py's test suite (`tests/test_ocp1.py`), used with thanks. The standard's text (AES70-3) had not been read when this was written, so everything above should be read as "matches what those sources agree on", and the Provisional list marks where they do not.
 
 ## Checks
 
 - `cargo test -p aes70-ocp1` and the workspace check (`AES70_REQUIRE_MODEL=1 scripts/check.sh`) cover round trips for every type, the pinned test vectors, split and batched PDUs, and hostile input (huge counts, cut strings, bad sizes).
-- `scripts/interop.sh` feeds the bytes printed by `cargo run -p aes70-ocp1 --example vectors` to AES70py (decode then encode must reproduce them). AES70py is not copied or installed by the script: it needs a checkout in `reference/aes70py` and Python 3.12 or newer, and exits with code 3 and a message if no such Python is found. At the AES70py commit read for this work, about six of the sixteen lines are expected to end as LIBRARY-FAULT because of defects in that library (both command PDUs among them), so a clean run confirms less than its exit code suggests. **It has not been run yet**: this machine has only Python 3.9. A mismatch on a settled encoding is a bug here; a mismatch on a Provisional one is recorded, not fixed without a second source.
+- `scripts/interop.sh` feeds the bytes printed by `cargo run -p aes70-ocp1 --example vectors` to AES70py (decode then encode must reproduce them). AES70py is not copied or installed by the script: it needs a checkout in `reference/aes70py` and Python 3.12 or newer, and exits with code 3 and a message if no such Python is found. At the AES70py commit read for this work, about six of the sixteen lines are expected to end as LIBRARY-FAULT because of defects in that library (both command PDUs among them), so a clean run confirms less than its exit code suggests. **It has not been run yet.** A mismatch on a settled encoding is a bug here; a mismatch on a Provisional one is recorded, not fixed without a second source.

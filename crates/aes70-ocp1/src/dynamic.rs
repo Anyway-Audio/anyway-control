@@ -144,7 +144,8 @@ pub fn decode_value(desc: &TypeDesc, r: &mut Reader<'_>) -> Result<Value, Decode
 }
 
 /// Steps over a value of the described type, with the same checks as
-/// [`decode_value`].
+/// [`decode_value`]. It decodes the value and discards it, so it allocates
+/// everything `decode_value` would; it is not a cheaper path.
 pub fn skip_value(desc: &TypeDesc, r: &mut Reader<'_>) -> Result<(), DecodeError> {
     decode_value(desc, r).map(drop)
 }
