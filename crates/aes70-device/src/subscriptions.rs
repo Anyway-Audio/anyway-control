@@ -7,6 +7,7 @@ use aes70_model::{oca_root, EventId, MethodId, OcaStatus, PropertyId};
 use aes70_ocp1::{Decode, Notification1, Notification2, Pdu, Reader};
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec::Vec;
+use core::cmp::Ordering;
 
 /// The longest subscriber context an old-style subscription may carry.
 pub(crate) const MAX_CONTEXT_LEN: u16 = 255;
@@ -39,38 +40,60 @@ pub(crate) struct Subscription {
     pub(crate) style: Style,
 }
 
-/// A subscription as the table holds it, under its (emitter, event).
-#[derive(Clone, Debug)]
-struct Entry {
+/// What tells subscriptions to one (emitter, event) apart: the session, the
+/// property filter, and the style, an old-style one by its subscriber method
+/// (not its context).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Holder {
     session: SessionId,
     property: Option<PropertyId>,
-    style: Style,
+    /// `None`: new style; `Some((target, method))`: old style.
+    subscriber: Option<(u32, MethodId)>,
 }
 
-impl Entry {
-    /// Whether `self` and `other` are the same subscription: an old-style
-    /// one is told apart by its subscriber method, not its context.
-    fn same(&self, other: &Entry) -> bool {
-        let style = match (&self.style, &other.style) {
-            (Style::New, Style::New) => true,
-            (
-                Style::Old { target, method, .. },
-                Style::Old {
-                    target: t,
-                    method: m,
-                    ..
-                },
-            ) => target == t && method == m,
-            _ => false,
+impl Holder {
+    fn of(session: SessionId, sub: &Subscription) -> (Holder, Vec<u8>) {
+        let (subscriber, context) = match &sub.style {
+            Style::New => (None, Vec::new()),
+            Style::Old {
+                target,
+                method,
+                context,
+            } => (Some((*target, *method)), context.clone()),
         };
-        style && self.session == other.session && self.property == other.property
+        let holder = Holder {
+            session,
+            property: sub.property,
+            subscriber,
+        };
+        (holder, context)
     }
 }
 
-/// Every session's subscriptions, indexed by what they listen to.
+impl Ord for Holder {
+    fn cmp(&self, other: &Holder) -> Ordering {
+        #[cfg(test)]
+        tests::count_comparison();
+        (self.session, self.property, self.subscriber).cmp(&(
+            other.session,
+            other.property,
+            other.subscriber,
+        ))
+    }
+}
+
+impl PartialOrd for Holder {
+    fn partial_cmp(&self, other: &Holder) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+/// Every session's subscriptions: per (emitter, event), the holders and the
+/// context of each (empty for the new style). Finding, adding and removing a
+/// subscription are lookups, never scans.
 #[derive(Debug)]
 pub(crate) struct Subscriptions {
-    by_event: BTreeMap<(u32, EventId), Vec<Entry>>,
+    by_event: BTreeMap<(u32, EventId), BTreeMap<Holder, Vec<u8>>>,
     counts: BTreeMap<SessionId, usize>,
     disabled: BTreeSet<SessionId>,
     max_per_session: usize,
@@ -91,24 +114,24 @@ impl Subscriptions {
     /// when the session held it already (an old-style one then takes the new
     /// context), `BufferOverflow` when the session holds its limit.
     pub(crate) fn add(&mut self, session: SessionId, sub: Subscription) -> Result<bool, OcaStatus> {
-        let entry = Entry {
-            session,
-            property: sub.property,
-            style: sub.style,
-        };
-        let count = self.counts.get(&session).copied().unwrap_or(0);
-        let list = self.by_event.entry((sub.emitter, sub.event)).or_default();
-        if let Some(held) = list.iter_mut().find(|e| e.same(&entry)) {
-            held.style = entry.style;
+        let key = (sub.emitter, sub.event);
+        let (holder, context) = Holder::of(session, &sub);
+        if let Some(held) = self
+            .by_event
+            .get_mut(&key)
+            .and_then(|holders| holders.get_mut(&holder))
+        {
+            *held = context;
             return Ok(false);
         }
+        let count = self.counts.get(&session).copied().unwrap_or(0);
         if count >= self.max_per_session {
-            if list.is_empty() {
-                self.by_event.remove(&(sub.emitter, sub.event));
-            }
             return Err(OcaStatus::BufferOverflow);
         }
-        list.push(entry);
+        self.by_event
+            .entry(key)
+            .or_default()
+            .insert(holder, context);
         self.counts.insert(session, count.saturating_add(1));
         Ok(true)
     }
@@ -116,23 +139,20 @@ impl Subscriptions {
     /// Removes `sub` from `session`, when it holds it.
     pub(crate) fn remove(&mut self, session: SessionId, sub: &Subscription) {
         let key = (sub.emitter, sub.event);
-        let gone = Entry {
-            session,
-            property: sub.property,
-            style: sub.style.clone(),
-        };
-        let Some(list) = self.by_event.get_mut(&key) else {
+        let (holder, _) = Holder::of(session, sub);
+        let Some(holders) = self.by_event.get_mut(&key) else {
             return;
         };
-        let before = list.len();
-        list.retain(|e| !e.same(&gone));
-        let removed = before.saturating_sub(list.len());
-        if list.is_empty() {
+        if holders.remove(&holder).is_none() {
+            return;
+        }
+        if holders.is_empty() {
             self.by_event.remove(&key);
         }
-        if removed > 0 {
-            self.uncount(session, removed);
-        }
+        match self.counts.get(&session).copied().unwrap_or(0) {
+            0 | 1 => self.counts.remove(&session),
+            n => self.counts.insert(session, n - 1),
+        };
     }
 
     /// Turns notifications to `session` on or off.
@@ -144,30 +164,17 @@ impl Subscriptions {
         }
     }
 
-    /// Forgets everything `session` held.
+    /// Forgets everything `session` held (one pass over the table, once per
+    /// closed session).
     pub(crate) fn remove_session(&mut self, session: SessionId) {
         self.disabled.remove(&session);
         if self.counts.remove(&session).is_none() {
             return;
         }
-        self.by_event.retain(|_, list| {
-            list.retain(|e| e.session != session);
-            !list.is_empty()
+        self.by_event.retain(|_, holders| {
+            holders.retain(|h, _| h.session != session);
+            !holders.is_empty()
         });
-    }
-
-    fn uncount(&mut self, session: SessionId, removed: usize) {
-        let left = self
-            .counts
-            .get(&session)
-            .copied()
-            .unwrap_or(0)
-            .saturating_sub(removed);
-        if left == 0 {
-            self.counts.remove(&session);
-        } else {
-            self.counts.insert(session, left);
-        }
     }
 
     /// Queues a notification of each of `events`, in order, for every
@@ -184,23 +191,24 @@ impl Subscriptions {
         let mut full = Vec::new();
         let mut dropped: u32 = 0;
         for raised in events {
-            let Some(list) = self.by_event.get(&(raised.emitter, raised.event)) else {
+            let Some(holders) = self.by_event.get(&(raised.emitter, raised.event)) else {
                 continue;
             };
             let changed = changed_property(raised);
-            for entry in list {
-                if self.disabled.contains(&entry.session) || full.contains(&entry.session) {
+            for (holder, context) in holders {
+                if self.disabled.contains(&holder.session) || full.contains(&holder.session) {
                     continue;
                 }
-                if entry.property.is_some() && entry.property != changed {
+                if holder.property.is_some() && holder.property != changed {
                     continue;
                 }
-                let Some(session) = sessions.get_mut(&entry.session) else {
+                let Some(session) = sessions.get_mut(&holder.session) else {
                     continue;
                 };
-                match session.queue(&notification(raised, &entry.style), max_queued_bytes) {
+                let pdu = notification(raised, holder.subscriber, context);
+                match session.queue(&pdu, max_queued_bytes) {
                     Ok(()) => {}
-                    Err(QueueError::Full) => full.push(entry.session),
+                    Err(QueueError::Full) => full.push(holder.session),
                     Err(QueueError::Encode) => dropped = dropped.saturating_add(1),
                 }
             }
@@ -218,22 +226,23 @@ fn changed_property(raised: &RaisedEvent) -> Option<PropertyId> {
     PropertyId::decode(&mut Reader::new(&raised.data)).ok()
 }
 
-/// The one-message notification PDU of `raised` in `style`.
-fn notification<'a>(raised: &'a RaisedEvent, style: &'a Style) -> Pdu<'a> {
-    match style {
-        Style::New => Pdu::Notifications2(alloc::vec![Notification2 {
+/// The one-message notification PDU of `raised`: new style when there is no
+/// `subscriber`, else old style to it with `context`.
+fn notification<'a>(
+    raised: &'a RaisedEvent,
+    subscriber: Option<(u32, MethodId)>,
+    context: &'a [u8],
+) -> Pdu<'a> {
+    match subscriber {
+        None => Pdu::Notifications2(alloc::vec![Notification2 {
             emitter: raised.emitter,
             event: raised.event,
             exception: false,
             data: &raised.data,
         }]),
-        Style::Old {
+        Some((target, method)) => Pdu::Notifications1(alloc::vec![Notification1 {
             target,
             method,
-            context,
-        } => Pdu::Notifications1(alloc::vec![Notification1 {
-            target: *target,
-            method: *method,
             param_count: OLD_STYLE_PARAM_COUNT,
             context,
             emitter: raised.emitter,
@@ -246,6 +255,20 @@ fn notification<'a>(raised: &'a RaisedEvent, style: &'a Style) -> Pdu<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::cell::Cell;
+
+    std::thread_local! {
+        static COMPARISONS: Cell<u64> = const { Cell::new(0) };
+    }
+
+    /// Counts one comparison of two holders, on this thread.
+    pub(super) fn count_comparison() {
+        COMPARISONS.with(|c| c.set(c.get() + 1));
+    }
+
+    fn comparisons() -> u64 {
+        COMPARISONS.with(Cell::get)
+    }
 
     fn sub(emitter: u32, style: Style) -> Subscription {
         Subscription {
@@ -254,6 +277,26 @@ mod tests {
             property: None,
             style,
         }
+    }
+
+    fn old(context: Vec<u8>) -> Style {
+        Style::Old {
+            target: 55,
+            method: MethodId { level: 1, index: 1 },
+            context,
+        }
+    }
+
+    /// The counts agree with what `by_event` holds, and no list is empty.
+    fn assert_consistent(t: &Subscriptions) {
+        let mut held: BTreeMap<SessionId, usize> = BTreeMap::new();
+        for holders in t.by_event.values() {
+            assert!(!holders.is_empty(), "an empty list is left behind");
+            for h in holders.keys() {
+                *held.entry(h.session).or_default() += 1;
+            }
+        }
+        assert_eq!(held, t.counts);
     }
 
     #[test]
@@ -268,6 +311,7 @@ mod tests {
         assert!(!t.counts.contains_key(&a) && !t.disabled.contains(&a));
         assert_eq!(t.by_event.len(), 1, "only b's subscription to 10 is left");
         assert_eq!(t.counts.get(&b), Some(&1));
+        assert_consistent(&t);
         // a starts again from nothing: its limit is free.
         t.add(a, sub(12, Style::New)).unwrap();
         t.add(a, sub(13, Style::New)).unwrap();
@@ -276,21 +320,87 @@ mod tests {
             Err(OcaStatus::BufferOverflow)
         );
         assert_eq!(t.by_event.len(), 3, "a refused add leaves no empty list");
+        assert_consistent(&t);
     }
 
     #[test]
     fn remove_frees_the_count() {
         let a = SessionId(1);
-        let old = |context: Vec<u8>| Style::Old {
-            target: 55,
-            method: MethodId { level: 1, index: 1 },
-            context,
-        };
         let mut t = Subscriptions::new(1);
         assert_eq!(t.add(a, sub(10, old(alloc::vec![1]))), Ok(true));
         assert_eq!(t.add(a, sub(10, old(alloc::vec![2]))), Ok(false));
+        let context = &t.by_event.values().next().unwrap().values().next().unwrap();
+        assert_eq!(context.as_slice(), [2], "a re-add takes the new context");
         t.remove(a, &sub(10, old(Vec::new())));
         assert!(t.by_event.is_empty() && t.counts.is_empty());
         assert_eq!(t.add(a, sub(11, Style::New)), Ok(true));
+        assert_consistent(&t);
+    }
+
+    /// The counts and `by_event` stay consistent through a mixed sequence of
+    /// adds (new, duplicate, refused), removes (held, not held) and session
+    /// removals.
+    #[test]
+    fn counts_and_table_stay_consistent() {
+        let mut t = Subscriptions::new(3);
+        let mut x: u32 = 7;
+        for step in 0..2000u32 {
+            x = x.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            let session = SessionId((x >> 8) % 4);
+            let emitter = (x >> 12) % 5;
+            let property = ((x >> 16) % 3 == 0).then_some(PropertyId { level: 4, index: 1 });
+            let style = if (x >> 20) % 2 == 0 {
+                Style::New
+            } else {
+                old(alloc::vec![(x >> 24) as u8])
+            };
+            let s = Subscription {
+                emitter,
+                event: oca_root::EVENT_PROPERTY_CHANGED,
+                property,
+                style,
+            };
+            match (x >> 28) % 8 {
+                0..=3 => {
+                    let _ = t.add(session, s);
+                }
+                4..=6 => t.remove(session, &s),
+                _ => t.remove_session(session),
+            }
+            assert_consistent(&t);
+            assert!(t.counts.values().all(|&n| n <= 3), "step {step}");
+        }
+    }
+
+    /// Review finding: 3.12 and 3.13 lists naming one (emitter, event) that
+    /// thousands of sessions subscribe to cost a lookup per item, not a scan.
+    #[test]
+    fn crowded_event_costs_lookups_not_scans() {
+        const SESSIONS: u32 = 4000;
+        const ITEMS: u64 = 3000;
+        let mut t = Subscriptions::new(4096);
+        for s in 0..SESSIONS {
+            t.add(SessionId(s), sub(10, Style::New)).unwrap();
+        }
+        // The last holder in the list: the worst case for a scan.
+        let a = SessionId(SESSIONS - 1);
+        let before = comparisons();
+        // What a 3.12 list of ITEMS repeats of one held event does, then a
+        // 3.13 list removing ITEMS subscriptions not held.
+        for _ in 0..ITEMS {
+            assert_eq!(t.add(a, sub(10, Style::New)), Ok(false));
+        }
+        for _ in 0..ITEMS {
+            t.remove(a, &sub(10, old(Vec::new())));
+        }
+        let spent = comparisons() - before;
+        // A scan would compare about SESSIONS / 2 holders per item (some 12
+        // million in all); a B-tree lookup some tens.
+        assert!(spent <= 2 * ITEMS * 64, "{spent} comparisons");
+        assert_eq!(
+            t.by_event[&(10, oca_root::EVENT_PROPERTY_CHANGED)].len(),
+            4000
+        );
+        assert_consistent(&t);
     }
 }

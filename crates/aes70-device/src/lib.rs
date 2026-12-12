@@ -1,6 +1,8 @@
 #![doc = include_str!("../README.md")]
 #![no_std]
 extern crate alloc;
+#[cfg(test)]
+extern crate std;
 
 mod block;
 mod context;
@@ -67,6 +69,8 @@ pub const PROVISIONAL: &[&str] = &[
     "the property-change list methods pair Emitters and Properties by position; lists of different lengths are ParameterError",
     "AddPropertyChangeSubscription2List (3.14) adds every pair or none: on success its ResultStatuses (an output by a generator override; the model has an input) holds one OK per pair, on failure the call answers the first failing status and adds nothing",
     "a command PDU's responses are queued before the notifications its commands caused",
+    "events are delivered after the whole PDU has run, so they reach the subscriptions held at the end of the PDU (a subscription added or removed later in the same PDU counts)",
+    "subscribing to an event ID that the emitter's class does not define is accepted (it never delivers)",
     "notification PDUs count towards max_queued_bytes as responses do: a session whose queue would pass it is closed and its queue freed",
     "closing a session, by disconnect or otherwise, removes its subscriptions",
 ];

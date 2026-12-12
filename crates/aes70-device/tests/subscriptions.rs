@@ -221,6 +221,22 @@ fn old_style_notification_carries_context() {
     let data = PropertyChangedRaw::parse(n.data).unwrap();
     assert_eq!(data.property, oca_gain::PROP_GAIN);
     assert_eq!(data.value_as::<f32>().unwrap(), -6.0);
+
+    // The layout of docs/superpowers/ocp1-wire-format-notes.md, "Notification,
+    // old form (type 2)": size, target, method ID, parameter count, context
+    // (u16 length + bytes), event (emitter, level, index), event data.
+    #[rustfmt::skip]
+    let want: &[u8] = &[
+        0x3B, 0, 1, 0, 0, 0, 0x2C, 2, 0, 1,     // header: size 44, notification (old), 1 message
+        0, 0, 0, 0x23,                          // size 35
+        0, 0, 0, 55,                            // target: the subscriber, object 55
+        0, 1, 0, 1,                             // its method 1.1
+        2,                                      // parameter count
+        0, 3, 1, 2, 3,                          // context: 3 bytes
+        0, 0, 0x10, 0, 0, 1, 0, 1,              // emitter 4096, event 1.1
+        0, 4, 0, 1, 0xC0, 0xC0, 0, 0, 1,        // property 4.1, -6.0, CurrentChanged
+    ];
+    assert_eq!(got[0], want);
 }
 
 #[test]
@@ -515,6 +531,43 @@ fn list_forms() {
     assert!(p.take_notifications().is_empty());
 }
 
+/// 3.14 adds every pair or none: an overflow part-way through the list
+/// takes back the pairs already added.
+#[test]
+fn property_list_rolls_back_on_overflow() {
+    let limits = Limits {
+        max_subscriptions_per_session: 3,
+        ..Limits::default()
+    };
+    let (mut dev, g) = device_with(limits);
+    let mut p = Peer::connect(&mut dev);
+    add2(&mut p, &mut dev, g).unwrap();
+    // Two pairs fit, the third does not.
+    let r: Result<(Vec<OcaStatus>,), _> = p.call(
+        &mut dev,
+        SUBSCRIPTION_MANAGER,
+        sm::ADD_PROPERTY_CHANGE_SUBSCRIPTION2_LIST,
+        &(
+            vec![g, g, g],
+            vec![
+                prop(oca_gain::PROP_GAIN),
+                prop(LABEL),
+                prop(PropertyId { level: 2, index: 4 }),
+            ],
+            NORMAL,
+            Vec::<u8>::new(),
+        ),
+    );
+    assert_eq!(r.unwrap_err(), OcaStatus::BufferOverflow);
+    // Only the plain subscription delivers: the 4.1 pair was taken back.
+    set_gain(&mut p, &mut dev, g, 1.0);
+    assert_eq!(new_style(&p.take_notifications()).len(), 1);
+    // And its place in the limit is free again: two more fit, not three.
+    add2(&mut p, &mut dev, 100).unwrap();
+    add2(&mut p, &mut dev, 1).unwrap();
+    assert_eq!(add2(&mut p, &mut dev, 4), Err(OcaStatus::BufferOverflow));
+}
+
 #[test]
 fn subscribe_unknown_object_is_bad_ono() {
     let (mut dev, _) = device();
@@ -661,6 +714,8 @@ fn subscription_rules_are_provisional() {
         "parameter count 2",
         "SubscriptionManager",
         "ResultStatuses",
+        "end of the PDU",
+        "does not define",
     ] {
         assert!(p.iter().any(|r| r.contains(needle)), "{needle}: {p:#?}");
     }
