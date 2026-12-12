@@ -1,0 +1,329 @@
+<?xml version="1.0" encoding="windows-1252"?>
+<xmi:XMI xmi:version="2.1" xmlns:uml="http://schema.omg.org/spec/UML/2.1" xmlns:xmi="http://schema.omg.org/spec/XMI/2.1">
+	<xmi:Documentation exporter="Test Fixture" exporterVersion="1.0"/>
+	<uml:Model xmi:type="uml:Model" name="Test_Model" visibility="public">
+		<packagedElement xmi:type="uml:Package" xmi:id="EAPK_00000001" name="Mini" visibility="public">
+			<packagedElement xmi:type="uml:Package" xmi:id="EAPK_00000002" name="Primitives" visibility="public">
+				<packagedElement xmi:type="uml:Class" xmi:id="EAID_00000001_0000_4000_8000_000000000000" name="OcaUint8" visibility="public">
+				</packagedElement>
+				<packagedElement xmi:type="uml:Class" xmi:id="EAID_00000002_0000_4000_8000_000000000000" name="OcaUint16" visibility="public">
+				</packagedElement>
+				<packagedElement xmi:type="uml:Class" xmi:id="EAID_00000003_0000_4000_8000_000000000000" name="OcaFloat32" visibility="public">
+				</packagedElement>
+				<packagedElement xmi:type="uml:Class" xmi:id="EAID_00000004_0000_4000_8000_000000000000" name="OcaBoolean" visibility="public">
+				</packagedElement>
+				<packagedElement xmi:type="uml:Class" xmi:id="EAID_00000005_0000_4000_8000_000000000000" name="OcaString" visibility="public">
+				</packagedElement>
+				<packagedElement xmi:type="uml:Class" xmi:id="EAID_00000006_0000_4000_8000_000000000000" name="OcaList" visibility="public">
+				</packagedElement>
+			</packagedElement>
+			<packagedElement xmi:type="uml:Package" xmi:id="EAPK_00000003" name="Datatypes" visibility="public">
+				<packagedElement xmi:type="uml:Class" xmi:id="EAID_00000007_0000_4000_8000_000000000000" name="OcaDB" visibility="public">
+					<generalization xmi:type="uml:Generalization" xmi:id="EAID_GEN00000007" general="EAID_00000003_0000_4000_8000_000000000000"/>
+				</packagedElement>
+				<packagedElement xmi:type="uml:Class" xmi:id="EAID_00000008_0000_4000_8000_000000000000" name="OcaMuteState" visibility="public">
+				</packagedElement>
+				<packagedElement xmi:type="uml:Class" xmi:id="EAID_00000009_0000_4000_8000_000000000000" name="OcaPair" visibility="public">
+				</packagedElement>
+				<packagedElement xmi:type="uml:Class" xmi:id="EAID_0000000A_0000_4000_8000_000000000000" name="OcaFlags" visibility="public">
+				</packagedElement>
+			</packagedElement>
+			<packagedElement xmi:type="uml:Package" xmi:id="EAPK_00000004" name="Control Classes" visibility="public">
+				<packagedElement xmi:type="uml:Class" xmi:id="EAID_0000000B_0000_4000_8000_000000000000" name="OcaRoot" visibility="public" isAbstract="true">
+					<ownedOperation xmi:id="EAID_OP100000" name="GetRole" visibility="public">
+						<ownedParameter xmi:id="EAID_RT000000_EAID_OP100000" name="return" direction="return"/>
+						<ownedParameter xmi:id="EAID_PA10010000" name="Role" direction="out"/>
+					</ownedOperation>
+					<ownedOperation xmi:id="EAID_OP100001" name="PropertyChanged" visibility="public">
+					</ownedOperation>
+				</packagedElement>
+				<packagedElement xmi:type="uml:Class" xmi:id="EAID_0000000C_0000_4000_8000_000000000000" name="OcaMute" visibility="public">
+					<ownedOperation xmi:id="EAID_OP110000" name="GetState" visibility="public">
+						<ownedParameter xmi:id="EAID_RT000000_EAID_OP110000" name="return" direction="return"/>
+						<ownedParameter xmi:id="EAID_PA11010000" name="State" direction="out"/>
+					</ownedOperation>
+					<ownedOperation xmi:id="EAID_OP110001" name="SetState" visibility="public">
+						<ownedParameter xmi:id="EAID_RT000000_EAID_OP110001" name="return" direction="return"/>
+						<ownedParameter xmi:id="EAID_PA11010001" name="State" direction="in"/>
+					</ownedOperation>
+					<ownedOperation xmi:id="EAID_OP110002" name="OldThing" visibility="public">
+						<ownedParameter xmi:id="EAID_RT000000_EAID_OP110002" name="return" direction="return"/>
+					</ownedOperation>
+					<generalization xmi:type="uml:Generalization" xmi:id="EAID_GEN0000000C" general="EAID_0000000B_0000_4000_8000_000000000000"/>
+				</packagedElement>
+			</packagedElement>
+		</packagedElement>
+	</uml:Model>
+	<xmi:Extension extender="Test Fixture" extenderID="1.0">
+		<elements>
+			<element xmi:idref="EAPK_00000002" xmi:type="uml:Package" name="Primitives" scope="public"/>
+			<element xmi:idref="EAPK_00000003" xmi:type="uml:Package" name="Datatypes" scope="public"/>
+			<element xmi:idref="EAPK_00000004" xmi:type="uml:Package" name="Control Classes" scope="public"/>
+			<element xmi:idref="EAID_00000001_0000_4000_8000_000000000000" xmi:type="uml:Class" name="OcaUint8" scope="public">
+				<model package="EAPK_00000002" tpos="0"/>
+				<properties documentation="Primitive type." sType="Class" scope="public" stereotype="primitive" isAbstract="false"/>
+				<tags>
+					<tag xmi:id="EAID_TTL00000001" name="Title" value="Sample title"/>
+				</tags>
+				<attributes>
+				</attributes>
+				<operations>
+				</operations>
+			</element>
+			<element xmi:idref="EAID_00000002_0000_4000_8000_000000000000" xmi:type="uml:Class" name="OcaUint16" scope="public">
+				<model package="EAPK_00000002" tpos="0"/>
+				<properties documentation="Primitive type." sType="Class" scope="public" stereotype="primitive" isAbstract="false"/>
+				<tags>
+					<tag xmi:id="EAID_TTL00000002" name="Title" value="Sample title"/>
+				</tags>
+				<attributes>
+				</attributes>
+				<operations>
+				</operations>
+			</element>
+			<element xmi:idref="EAID_00000003_0000_4000_8000_000000000000" xmi:type="uml:Class" name="OcaFloat32" scope="public">
+				<model package="EAPK_00000002" tpos="0"/>
+				<properties documentation="Primitive type." sType="Class" scope="public" stereotype="primitive" isAbstract="false"/>
+				<tags>
+					<tag xmi:id="EAID_TTL00000003" name="Title" value="Sample title"/>
+				</tags>
+				<attributes>
+				</attributes>
+				<operations>
+				</operations>
+				<links>
+					<Generalization xmi:id="EAID_LNK00000007" start="EAID_00000007_0000_4000_8000_000000000000" end="EAID_00000003_0000_4000_8000_000000000000"/>
+				</links>
+			</element>
+			<element xmi:idref="EAID_00000004_0000_4000_8000_000000000000" xmi:type="uml:Class" name="OcaBoolean" scope="public">
+				<model package="EAPK_00000002" tpos="0"/>
+				<properties documentation="Primitive type." sType="Class" scope="public" stereotype="primitive" isAbstract="false"/>
+				<tags>
+					<tag xmi:id="EAID_TTL00000004" name="Title" value="Sample title"/>
+				</tags>
+				<attributes>
+				</attributes>
+				<operations>
+				</operations>
+			</element>
+			<element xmi:idref="EAID_00000005_0000_4000_8000_000000000000" xmi:type="uml:Class" name="OcaString" scope="public">
+				<model package="EAPK_00000002" tpos="0"/>
+				<properties documentation="Primitive type." sType="Class" scope="public" stereotype="primitive" isAbstract="false"/>
+				<tags>
+					<tag xmi:id="EAID_TTL00000005" name="Title" value="Sample title"/>
+				</tags>
+				<attributes>
+				</attributes>
+				<operations>
+				</operations>
+			</element>
+			<element xmi:idref="EAID_00000006_0000_4000_8000_000000000000" xmi:type="uml:Class" name="OcaList" scope="public">
+				<model package="EAPK_00000002" tpos="0"/>
+				<properties documentation="Primitive type." sType="Class" scope="public" stereotype="primitive" isAbstract="false"/>
+				<tags>
+					<tag xmi:id="EAID_TTL00000006" name="Title" value="Sample title"/>
+				</tags>
+				<attributes>
+				</attributes>
+				<operations>
+				</operations>
+			</element>
+			<element xmi:idref="EAID_00000007_0000_4000_8000_000000000000" xmi:type="uml:Class" name="OcaDB" scope="public">
+				<model package="EAPK_00000003" tpos="0"/>
+				<properties documentation="Decibel value." sType="Class" scope="public" stereotype="typedef" isAbstract="false"/>
+				<tags>
+					<tag xmi:id="EAID_TTL00000007" name="Title" value="Sample title"/>
+				</tags>
+				<attributes>
+				</attributes>
+				<operations>
+				</operations>
+				<links>
+					<Generalization xmi:id="EAID_LNK00000007" start="EAID_00000007_0000_4000_8000_000000000000" end="EAID_00000003_0000_4000_8000_000000000000"/>
+				</links>
+			</element>
+			<element xmi:idref="EAID_00000008_0000_4000_8000_000000000000" xmi:type="uml:Class" name="OcaMuteState" scope="public">
+				<model package="EAPK_00000003" tpos="0"/>
+				<properties documentation="Café state of a mute." sType="Class" scope="public" stereotype="enum" isAbstract="false"/>
+				<tags>
+					<tag xmi:id="EAID_TTL00000008" name="Title" value="Sample title"/>
+				</tags>
+				<attributes>
+					<attribute xmi:idref="EAID_ATMuted" name="Muted" scope="Public">
+						<initial body="1"/>
+						<documentation/>
+						<properties derived="0"/>
+						<stereotype/>
+						<style/>
+					</attribute>
+					<attribute xmi:idref="EAID_ATUnmuted" name="Unmuted" scope="Public">
+						<initial body="2"/>
+						<documentation/>
+						<properties derived="0"/>
+						<stereotype/>
+						<style/>
+					</attribute>
+				</attributes>
+				<operations>
+				</operations>
+			</element>
+			<element xmi:idref="EAID_00000009_0000_4000_8000_000000000000" xmi:type="uml:Class" name="OcaPair" scope="public">
+				<model package="EAPK_00000003" tpos="0"/>
+				<properties sType="Class" scope="public" stereotype="struct" isAbstract="false"/>
+				<tags>
+					<tag xmi:id="EAID_TTL00000009" name="Title" value="Sample title"/>
+				</tags>
+				<attributes>
+					<attribute xmi:idref="EAID_ATLeft" name="Left" scope="Public">
+						<initial/>
+						<documentation/>
+						<properties type="OcaUint16" derived="0"/>
+						<stereotype/>
+						<style value="1"/>
+					</attribute>
+					<attribute xmi:idref="EAID_ATRight" name="Right" scope="Public">
+						<initial/>
+						<documentation/>
+						<properties type="OcaList&lt;OcaDB&gt;" derived="0"/>
+						<stereotype/>
+						<style value="2"/>
+					</attribute>
+				</attributes>
+				<operations>
+				</operations>
+			</element>
+			<element xmi:idref="EAID_0000000A_0000_4000_8000_000000000000" xmi:type="uml:Class" name="OcaFlags" scope="public">
+				<model package="EAPK_00000003" tpos="0"/>
+				<properties sType="Class" scope="public" stereotype="bitset" isAbstract="false"/>
+				<tags>
+					<tag xmi:id="EAID_TTL0000000A" name="Title" value="Sample title"/>
+				</tags>
+				<attributes>
+					<attribute xmi:idref="EAID_ATA" name="A" scope="Public">
+						<initial body="1"/>
+						<documentation/>
+						<properties derived="0"/>
+						<stereotype/>
+						<style/>
+					</attribute>
+					<attribute xmi:idref="EAID_ATB" name="B" scope="Public">
+						<initial body="2"/>
+						<documentation/>
+						<properties derived="0"/>
+						<stereotype/>
+						<style/>
+					</attribute>
+				</attributes>
+				<operations>
+				</operations>
+			</element>
+			<element xmi:idref="EAID_0000000B_0000_4000_8000_000000000000" xmi:type="uml:Class" name="OcaRoot" scope="public">
+				<model package="EAPK_00000004" tpos="0"/>
+				<properties documentation="Root of the sample hierarchy." sType="Class" scope="public" stereotype="root" isAbstract="true"/>
+				<tags>
+					<tag xmi:id="EAID_TAG0000000B" name="ClassID" value="1"/>
+					<tag xmi:id="EAID_TTL0000000B" name="Title" value="Sample title"/>
+				</tags>
+				<attributes>
+					<attribute xmi:idref="EAID_ATRole" name="Role" scope="Public">
+						<initial/>
+						<documentation/>
+						<properties type="OcaString" derived="0"/>
+						<stereotype/>
+						<style value="01p05"/>
+					</attribute>
+				</attributes>
+				<operations>
+					<operation xmi:idref="EAID_OP100000" name="GetRole" scope="Public">
+						<stereotype/>
+						<style value="01m05"/>
+						<documentation value="Gets the role."/>
+						<parameters>
+							<parameter xmi:idref="EAID_RETURNID_EAID_OP100000" visibility="public">
+								<properties pos="0" type="OcaStatus"/>
+								<documentation/>
+							</parameter>
+							<parameter xmi:idref="EAID_PA10010000" visibility="public">
+								<properties pos="0" type="OcaString"/>
+								<documentation/>
+							</parameter>
+						</parameters>
+					</operation>
+					<operation xmi:idref="EAID_OP100001" name="PropertyChanged" scope="Public">
+						<stereotype/>
+						<style value="01e01"/>
+						<documentation/>
+						<parameters>
+						</parameters>
+					</operation>
+				</operations>
+				<links>
+					<Generalization xmi:id="EAID_LNK0000000C" start="EAID_0000000C_0000_4000_8000_000000000000" end="EAID_0000000B_0000_4000_8000_000000000000"/>
+				</links>
+			</element>
+			<element xmi:idref="EAID_0000000C_0000_4000_8000_000000000000" xmi:type="uml:Class" name="OcaMute" scope="public">
+				<model package="EAPK_00000004" tpos="0"/>
+				<properties sType="Class" scope="public" stereotype="controlClass" isAbstract="false"/>
+				<tags>
+					<tag xmi:id="EAID_TAG0000000C" name="ClassID" value="1.2"/>
+					<tag xmi:id="EAID_TTL0000000C" name="Title" value="Sample title"/>
+				</tags>
+				<attributes>
+					<attribute xmi:idref="EAID_ATState" name="State" scope="Public">
+						<initial/>
+						<documentation/>
+						<properties type="OcaMuteState" derived="0"/>
+						<stereotype/>
+						<style value="02p01"/>
+					</attribute>
+				</attributes>
+				<operations>
+					<operation xmi:idref="EAID_OP110000" name="GetState" scope="Public">
+						<stereotype/>
+						<style value="02m01"/>
+						<documentation/>
+						<parameters>
+							<parameter xmi:idref="EAID_RETURNID_EAID_OP110000" visibility="public">
+								<properties pos="0" type="OcaStatus"/>
+								<documentation/>
+							</parameter>
+							<parameter xmi:idref="EAID_PA11010000" visibility="public">
+								<properties pos="0" type="OcaMuteState"/>
+								<documentation/>
+							</parameter>
+						</parameters>
+					</operation>
+					<operation xmi:idref="EAID_OP110001" name="SetState" scope="Public">
+						<stereotype/>
+						<style value="02m02 "/>
+						<documentation/>
+						<parameters>
+							<parameter xmi:idref="EAID_RETURNID_EAID_OP110001" visibility="public">
+								<properties pos="0" type="OcaStatus"/>
+								<documentation/>
+							</parameter>
+							<parameter xmi:idref="EAID_PA11010001" visibility="public">
+								<properties pos="0" type="OcaMuteState"/>
+								<documentation/>
+							</parameter>
+						</parameters>
+					</operation>
+					<operation xmi:idref="EAID_OP110002" name="OldThing" scope="Public">
+						<stereotype/>
+						<style value="02m03 d:3"/>
+						<documentation/>
+						<parameters>
+							<parameter xmi:idref="EAID_RETURNID_EAID_OP110002" visibility="public">
+								<properties pos="0" type="OcaStatus"/>
+								<documentation/>
+							</parameter>
+						</parameters>
+					</operation>
+				</operations>
+				<links>
+					<Generalization xmi:id="EAID_LNK0000000C" start="EAID_0000000C_0000_4000_8000_000000000000" end="EAID_0000000B_0000_4000_8000_000000000000"/>
+				</links>
+			</element>
+		</elements>
+	</xmi:Extension>
+</xmi:XMI>
