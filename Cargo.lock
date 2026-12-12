@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "aes70-gen"
-version = "0.1.0"
+version = "0.1.0-alpha.1"
 dependencies = [
  "clap",
  "encoding_rs",
@@ -20,7 +20,7 @@ dependencies = [
 
 [[package]]
 name = "aes70-model"
-version = "0.1.0"
+version = "0.1.0-alpha.1"
 
 [[package]]
 name = "anstream"
