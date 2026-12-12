@@ -662,3 +662,36 @@ fn eight_bit_bitset_is_refused() {
         "{errs:#?}"
     );
 }
+
+#[test]
+fn object_numbers_become_constants() {
+    use aes70_gen::ir::ObjectNumber;
+    let mut m = mini_model();
+    m.object_numbers = vec![
+        ObjectNumber {
+            name: "DeviceManager".to_string(),
+            value: 1,
+            deprecated: false,
+            doc: None,
+        },
+        ObjectNumber {
+            name: "OldManager".to_string(),
+            value: 8,
+            deprecated: true,
+            doc: Some("Gone.".to_string()),
+        },
+    ];
+    let src = emit_classes(&m, true).unwrap();
+    syn::parse_file(&src).unwrap();
+    let flat: String = src.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(flat.contains("pub mod object_numbers {"), "{flat}");
+    assert!(
+        flat.contains("pub const DEVICE_MANAGER: u32 = 1;"),
+        "{flat}"
+    );
+    assert!(
+        flat.contains("/// Gone. #[deprecated(")
+            && flat.contains("pub const OLD_MANAGER: u32 = 8;"),
+        "{flat}"
+    );
+}

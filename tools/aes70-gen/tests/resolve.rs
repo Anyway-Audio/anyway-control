@@ -1102,3 +1102,79 @@ reason = "test"
         "{errs:?}"
     );
 }
+
+const OBJECT_NUMBERS: &str =
+    "[[object_numbers]]\nelement = \"OcaManagerDefaultObjectNumbers\"\nwas = \"struct\"\n";
+
+/// The mini model with a table-of-constants element: the shape of the real
+/// `OcaManagerDefaultObjectNumbers` (a struct whose fields have initial values).
+fn with_table() -> RawModel {
+    let mut raw = mini();
+    let mut e = element(&mut raw, "OcaMuteState").clone();
+    e.name = "OcaManagerDefaultObjectNumbers".to_string();
+    e.stereotype = Some("struct".to_string());
+    e.attributes[1].stereotype = Some("deprecated".to_string());
+    raw.elements.push(e);
+    raw
+}
+
+#[test]
+fn object_numbers_override_reads_the_constants() {
+    let ov = overrides(&format!("{OBJECT_NUMBERS}{R}\n"));
+    let m = resolve(&with_table(), &ov).unwrap();
+    let got: Vec<_> = m
+        .object_numbers
+        .iter()
+        .map(|n| (n.name.as_str(), n.value, n.deprecated))
+        .collect();
+    assert_eq!(got, [("Muted", 1, false), ("Unmuted", 2, true)]);
+    assert!(m
+        .types
+        .iter()
+        .all(|t| t.name != "OcaManagerDefaultObjectNumbers"));
+}
+
+#[test]
+fn object_numbers_override_errors() {
+    // Unused: the model has no such element.
+    let ov = overrides(&format!("{OBJECT_NUMBERS}{R}\n"));
+    let errs = errors(&mini(), &ov);
+    assert!(has_error(&errs, &["object_numbers"]), "{errs:?}");
+    // The stereotype changed.
+    let mut raw = with_table();
+    element(&mut raw, "OcaManagerDefaultObjectNumbers").stereotype = Some("enum".to_string());
+    let errs = errors(&raw, &ov);
+    assert!(
+        has_error(&errs, &["object_numbers", "stereotype"]),
+        "{errs:?}"
+    );
+    // A value that is not a number, and two names with one value.
+    let mut raw = with_table();
+    field(&mut raw, "OcaManagerDefaultObjectNumbers", "Muted").initial = Some("x".to_string());
+    let errs = errors(&raw, &ov);
+    assert!(has_error(&errs, &["Muted", "not a number"]), "{errs:?}");
+    let mut raw = with_table();
+    field(&mut raw, "OcaManagerDefaultObjectNumbers", "Muted").initial = Some("2".to_string());
+    let errs = errors(&raw, &ov);
+    assert!(has_error(&errs, &["Unmuted", "same value"]), "{errs:?}");
+}
+
+#[test]
+fn real_model_object_numbers() {
+    let Some(p) = real_model_for_test() else {
+        return;
+    };
+    let ov = load_overrides(&workspace().join("tools/aes70-gen/overrides.toml")).unwrap();
+    let m = resolve(&read_xmi(&p).unwrap(), &ov).unwrap();
+    assert_eq!(m.object_numbers.len(), 14);
+    assert_eq!(m.object_numbers.iter().filter(|n| n.deprecated).count(), 3);
+    let value = |name: &str| {
+        m.object_numbers
+            .iter()
+            .find(|n| n.name == name)
+            .unwrap()
+            .value
+    };
+    assert_eq!(value("DeviceManager"), 1);
+    assert_eq!(value("SubscriptionManager"), 4);
+}

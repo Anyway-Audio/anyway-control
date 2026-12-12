@@ -4,8 +4,8 @@
 //! not fit is reported, every problem at once.
 
 use crate::ir::{
-    ClassDef, ElementId, EnumItem, EventDef, Field, IntRepr, Marks, MethodDef, Model, Param,
-    PropertyDef, TypeDef, TypeKind, BUILTIN_GENERICS,
+    ClassDef, ElementId, EnumItem, EventDef, Field, IntRepr, Marks, MethodDef, Model, ObjectNumber,
+    Param, PropertyDef, TypeDef, TypeKind, BUILTIN_GENERICS,
 };
 use crate::typeref::{parse_type, TypeRef};
 use crate::xmi::{Direction, RawAttribute, RawElement, RawModel, RawOperation};
@@ -68,6 +68,8 @@ pub struct Overrides {
     pub bitset_width: Vec<BitsetWidth>,
     #[serde(default)]
     pub open_enum: Vec<OpenEnum>,
+    #[serde(default)]
+    pub object_numbers: Vec<ObjectNumbers>,
 }
 
 /// Replace a type string (compared after trimming) wherever it occurs.
@@ -232,6 +234,18 @@ pub struct OpenEnum {
     pub reason: String,
 }
 
+/// Read a struct-stereotyped element that is really a table of constants (each
+/// field's initial value is the constant) as the fixed object numbers, instead
+/// of a wire struct. `was` is the element's stereotype, checked against the
+/// model.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ObjectNumbers {
+    pub element: String,
+    pub was: String,
+    pub reason: String,
+}
+
 /// Override kinds, in the order [`Overrides::entries`] lists them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 enum OverrideKind {
@@ -250,6 +264,7 @@ enum OverrideKind {
     Fill,
     BitsetWidth,
     OpenEnum,
+    ObjectNumbers,
 }
 
 impl Overrides {
@@ -331,6 +346,10 @@ impl Overrides {
             let label = format!("open_enum {}", o.element);
             out.push((OverrideKind::OpenEnum, i, label, &o.reason));
         }
+        for (i, o) in self.object_numbers.iter().enumerate() {
+            let label = format!("object_numbers {}", o.element);
+            out.push((OverrideKind::ObjectNumbers, i, label, &o.reason));
+        }
         out
     }
 }
@@ -398,7 +417,12 @@ pub fn resolve(raw: &RawModel, ov: &Overrides) -> Result<Model, Vec<String>> {
     }
     let mut types = Vec::new();
     let mut classes = Vec::new();
+    let mut object_numbers = Vec::new();
     for e in &raw.elements {
+        if let Some(numbers) = r.object_numbers(e) {
+            object_numbers = numbers;
+            continue;
+        }
         if r.skip_element(e) {
             continue;
         }
@@ -456,6 +480,7 @@ pub fn resolve(raw: &RawModel, ov: &Overrides) -> Result<Model, Vec<String>> {
         types,
         classes,
         fills: Vec::new(),
+        object_numbers,
     };
     r.check_model(&model);
     model.fills = r.fills.iter().cloned().collect();
@@ -547,6 +572,40 @@ impl<'o> Resolver<'o> {
         let label = format!("skip_element {}", e.name);
         self.check_was(&label, "stereotype", &list[i].was, e.stereotype.as_deref());
         true
+    }
+
+    /// The constants of an element an `object_numbers` override names: each
+    /// field's name and initial value. `None` when no override names it.
+    fn object_numbers(&mut self, e: &RawElement) -> Option<Vec<ObjectNumber>> {
+        let ov = self.ov;
+        let list = &ov.object_numbers;
+        let i = self.find(OverrideKind::ObjectNumbers, list, |o| o.element == e.name)?;
+        let label = format!("object_numbers {}", e.name);
+        self.check_was(&label, "stereotype", &list[i].was, e.stereotype.as_deref());
+        let mut out: Vec<ObjectNumber> = Vec::new();
+        for a in &e.attributes {
+            let Some(Ok(value)) = a.initial.as_deref().map(str::trim).map(str::parse::<u32>) else {
+                self.errors.push(format!(
+                    "{label}: {}.{}: value {:?} is not a number",
+                    e.name, a.name, a.initial
+                ));
+                continue;
+            };
+            if let Some(first) = out.iter().find(|n| n.value == value) {
+                self.errors.push(format!(
+                    "{label}: {} has the same value ({value}) as {}",
+                    a.name, first.name
+                ));
+                continue;
+            }
+            out.push(ObjectNumber {
+                name: a.name.clone(),
+                value,
+                deprecated: member_deprecated(a.stereotype.as_deref(), &Marks::default()),
+                doc: a.doc.clone(),
+            });
+        }
+        Some(out)
     }
 
     fn handwritten(&mut self, e: &RawElement) -> bool {

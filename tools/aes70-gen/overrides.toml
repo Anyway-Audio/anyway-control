@@ -30,6 +30,8 @@
 #   bitset_width  bitset by name; error if the model gives it a bitset parent.
 #   open_enum     enum by name; error if the model already has a base item, or
 #                 if `from` is not above every item or does not fit the enum.
+#   object_numbers  element by name, `was` its stereotype; error if a value is
+#                 not a number or two fields share one.
 
 # ---------------------------------------------------------------- not_abstract
 # Concrete stereotype (controlClass) but the UML isAbstract flag is set. The
@@ -99,11 +101,6 @@ reason = "A construction-parameter datatype in 'Deprecated Control Class Constru
 name = "_OcaBasicSensor"
 was = "abstract"
 reason = "A construction-parameter datatype in 'Basic Sensor Construction Parameters' that carries stereotype abstract instead of datatype, and has no ClassID. Its siblings are datatype elements, which are skipped; so is this one."
-
-[[skip_element]]
-name = "OcaManagerDefaultObjectNumbers"
-was = "struct"
-reason = "Stereotype struct, but it is a table of constants (each 'field' has an initial value, the manager's fixed object number, and no style), not a wire struct; nothing refers to it as a type. Its values will be emitted as constants by a later plan."
 
 # ------------------------------------------------------------------------ kind
 
@@ -273,6 +270,16 @@ reason = "Provisional. Stereotype bitset with no parent; every bitset that has o
 element = "OcaComponent"
 from = 1
 reason = "The model lists only BootLoader (0) and has no base item, but its own documentation says 'Except for the boot loader, all other values of this enum are device-specific'. Closed, it makes OcaVersion from real devices (component 1 and up) fail to decode. Opened from 1: every u16 but 0 is held as Proprietary."
+
+# ------------------------------------------------------------- object_numbers
+# An element that is a table of constants although its stereotype says struct:
+# each field's initial value is the constant. Emitted as the `object_numbers`
+# module of constants instead of a wire struct.
+
+[[object_numbers]]
+element = "OcaManagerDefaultObjectNumbers"
+was = "struct"
+reason = "Stereotype struct, but it is a table of constants (each 'field' has an initial value, the manager's fixed object number, and no style), not a wire struct; nothing refers to it as a type. Its values are emitted as the constants of `object_numbers`."
 
 # ----------------------------------------------------------------- member_name
 

@@ -8,6 +8,13 @@ pub use generated::classes::*;
 pub use generated::desc::*;
 pub use generated::types::*;
 
+/// The object number of the root block, which every device has.
+pub const ROOT_BLOCK_ONO: u32 = 100;
+
+/// The first object number free for a device's own objects: numbers below it
+/// are reserved.
+pub const FIRST_FREE_ONO: u32 = 4096;
+
 /// A map carried as its entries in wire order (`OcaMap<K, V>`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct OcaMap<K, V>(pub alloc::vec::Vec<(K, V)>);
