@@ -362,6 +362,7 @@ fn keepalive_rules_are_provisional() {
         "keep-alive of its own",
         "in the form",
         "keep-alives count towards max_queued_bytes",
+        "latest keep-alive sets the interval",
     ] {
         assert!(p.iter().any(|r| r.contains(needle)), "{needle}: {p:#?}");
     }

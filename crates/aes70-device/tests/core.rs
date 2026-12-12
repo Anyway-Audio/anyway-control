@@ -556,6 +556,14 @@ fn core_rules_are_provisional() {
         "OcaProduct",
         "GetResetCause",
         "max_queued_bytes",
+        "GetMessage answers",
+        "the device manager's name in GetManagers",
+        "before any other check of its header",
+        "any non-zero protocol version",
+        "a command that then fails",
+        "answering every command DeviceError",
+        "ROOT_BLOCK_ONO",
+        "FIRST_FREE_ONO",
     ] {
         assert!(p.iter().any(|r| r.contains(needle)), "{needle}: {p:#?}");
     }

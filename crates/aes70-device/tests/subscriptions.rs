@@ -896,6 +896,12 @@ fn subscription_rules_are_provisional() {
         "not yet delivered take more than max_queued_bytes",
         "dropped at once",
         "stops its PDU",
+        "AddSubscription2List with a refused",
+        "takes the new context",
+        "given to a removal are ignored",
+        "longer than 255 bytes",
+        "gets a notification in each",
+        "the subscription manager's name in GetManagers",
     ] {
         assert!(p.iter().any(|r| r.contains(needle)), "{needle}: {p:#?}");
     }

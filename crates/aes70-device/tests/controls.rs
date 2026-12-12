@@ -924,6 +924,7 @@ fn control_rules_are_provisional() {
         "bit number at or beyond the number of bits",
         "OcaBitstringSensor GetBit (an OcaUint8 in the model) answers 1",
         "longer than its u16 wire length",
+        "constructor cuts a string, position name or bitstring",
     ] {
         let hits = p.iter().filter(|r| r.contains(needle)).count();
         assert_eq!(hits, 1, "{needle}: {p:#?}");

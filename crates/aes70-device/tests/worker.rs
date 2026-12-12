@@ -290,6 +290,7 @@ fn worker_rules_are_provisional() {
         "no latency answers NotImplemented",
         "negative or non-finite latency is ParameterOutOfRange",
         "SetLabel refuses a label longer than 65535 characters",
+        "cut a label to its first 65535 characters",
     ] {
         assert!(p.iter().any(|r| r.contains(needle)), "{needle}: {p:#?}");
     }
