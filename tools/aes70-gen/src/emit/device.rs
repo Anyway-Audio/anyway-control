@@ -1,12 +1,13 @@
 //! Emit the device side of every class (written into the `aes70-device`
 //! crate): one trait per class, holding one function per method, for a device
-//! author to implement.
+//! author to implement, and one dispatch function per class, which decodes a
+//! command's parameters, calls the trait function and encodes its outputs.
 
 use super::types::{deprecated, doc_attrs, Emitter};
 use super::{snake, HEADER};
 use crate::ir::{ClassDef, MethodDef, Model, TypeKind};
 use crate::typeref::TypeRef;
-use proc_macro2::{Ident, TokenStream};
+use proc_macro2::{Ident, Literal, TokenStream};
 use quote::quote;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -32,14 +33,24 @@ pub fn emit_device(m: &Model, docs: bool) -> Result<String, Vec<String>> {
         .iter()
         .filter_map(|c| class_trait(m, c, &sigs[c.name.as_str()], docs, &mut errors))
         .collect();
+    let dispatch: Vec<TokenStream> = m
+        .classes
+        .iter()
+        .filter_map(|c| class_dispatch(m, c, &sigs[c.name.as_str()], &mut errors))
+        .collect();
+    let lists = class_lists(m, &mut errors);
     errors.append(&mut e.errors);
     if !errors.is_empty() {
         return Err(errors);
     }
     let file = quote! {
-        use crate::Context;
+        use crate::object::{inputs, inputs_end, input, outputs};
+        use crate::{ClassDispatch, Context};
+        use aes70_model::{MethodId, OcaStatus};
         use alloc::vec::Vec;
         #(#traits)*
+        #(#dispatch)*
+        #lists
     };
     let file: syn::File = syn::parse2(file).map_err(|err| vec![format!("emitted code: {err}")])?;
     Ok(format!("{HEADER}\n{}", prettyplease::unparse(&file)))
@@ -275,6 +286,239 @@ fn function(s: &Signature) -> TokenStream {
             -> Result<#result, aes70_model::OcaStatus>
         {
             Err(aes70_model::OcaStatus::NotImplemented)
+        }
+    }
+}
+
+/// The name of the dispatch function of class `class`: `dispatch_oca_gain`.
+fn dispatch_name(class: &str, errors: &mut Vec<String>) -> Option<Ident> {
+    ident(&format!("dispatch_{}", snake(class)), class, errors)
+}
+
+/// The dispatch function of class `c`, and its `ClassDispatch` impl. A
+/// method of the class's own level (its depth in the class tree) is decoded
+/// and called; a lower level goes to the parent's dispatch function; any
+/// other method is `BadMethod`. Every method of the class must be at its
+/// level.
+fn class_dispatch(
+    m: &Model,
+    c: &ClassDef,
+    sigs: &[Signature],
+    errors: &mut Vec<String>,
+) -> Option<TokenStream> {
+    let depth = chain(m, c).len();
+    let Ok(level) = u16::try_from(depth) else {
+        errors.push(format!("{}: class level {depth} is not a u16", c.name));
+        return None;
+    };
+    let before = errors.len();
+    for md in &c.methods {
+        if md.id.level != level {
+            errors.push(format!(
+                "{}.{}: method {}.{} is at level {}, but the class is at level {level}",
+                c.name, md.name, md.id.level, md.id.index, md.id.level
+            ));
+        }
+    }
+    let trait_name = ident(&c.name, &c.name, errors)?;
+    let name = dispatch_name(&c.name, errors)?;
+    let arms: Vec<TokenStream> = sigs
+        .iter()
+        .filter_map(|s| method_arm(c, &trait_name, s, errors))
+        .collect();
+    if errors.len() != before {
+        return None;
+    }
+    let own = if arms.is_empty() {
+        TokenStream::new()
+    } else {
+        let l = Literal::u16_unsuffixed(level);
+        quote! {
+            #l => match method.index {
+                #(#arms)*
+                _ => Err(OcaStatus::BadMethod),
+            },
+        }
+    };
+    let parent = match (&c.parent, level) {
+        (Some(p), 2..) => {
+            let p = dispatch_name(p, errors)?;
+            let below = if level == 2 {
+                quote! { 1 }
+            } else {
+                let top = Literal::u16_unsuffixed(level - 1);
+                quote! { 1..=#top }
+            };
+            quote! { #below => #p(obj, cx, method, param_count, params, out), }
+        }
+        _ => TokenStream::new(),
+    };
+    let doc = format!(
+        " Calls method `method` of `obj` as an `{}`, with `param_count` parameters encoded in `params`; see [`crate::Object::dispatch`].",
+        c.name
+    );
+    Some(quote! {
+        #[doc = #doc]
+        pub fn #name<T: #trait_name + ?Sized>(
+            obj: &mut T,
+            cx: &mut Context<'_>,
+            method: MethodId,
+            param_count: u8,
+            params: &[u8],
+            out: &mut Vec<u8>,
+        ) -> Result<u8, OcaStatus> {
+            match method.level {
+                #own
+                #parent
+                _ => Err(OcaStatus::BadMethod),
+            }
+        }
+        impl<T: #trait_name + ?Sized> ClassDispatch<dyn #trait_name> for T {
+            fn dispatch_class(
+                &mut self,
+                cx: &mut Context<'_>,
+                method: MethodId,
+                param_count: u8,
+                params: &[u8],
+                out: &mut Vec<u8>,
+            ) -> Result<u8, OcaStatus> {
+                #name(self, cx, method, param_count, params, out)
+            }
+        }
+    })
+}
+
+/// The match arm of one method in its class's dispatch function: decode the
+/// inputs, call the trait function, encode its outputs.
+fn method_arm(
+    c: &ClassDef,
+    trait_name: &Ident,
+    s: &Signature,
+    errors: &mut Vec<String>,
+) -> Option<TokenStream> {
+    let site = format!("{}.{}", c.name, s.method.name);
+    let typed = s.inputs.len();
+    // The opaque last input counts as one parameter, which must be there.
+    let needed = typed + usize::from(s.rest.is_some());
+    let (Ok(typed_n), Ok(needed_n), Ok(out_n)) = (
+        u8::try_from(typed),
+        u8::try_from(needed),
+        u8::try_from(s.outputs.len()),
+    ) else {
+        errors.push(format!("{site}: more than 255 inputs or outputs"));
+        return None;
+    };
+    let index = Literal::u16_unsuffixed(s.method.id.index);
+    let needed_lit = Literal::u8_unsuffixed(needed_n);
+    // Bound as `arg_<name>`, so no input shadows a local of the function.
+    let names: Vec<Ident> = s
+        .inputs
+        .iter()
+        .map(|(n, _)| quote::format_ident!("arg_{}", n))
+        .collect();
+    let types: Vec<&TokenStream> = s.inputs.iter().map(|(_, t)| t).collect();
+    let reader = if needed == 0 {
+        quote! { let r = inputs(param_count, params, 0)?; }
+    } else {
+        quote! { let mut r = inputs(param_count, params, #needed_lit)?; }
+    };
+    let (end, rest_args) = if s.rest.is_some() {
+        let typed_lit = Literal::u8_unsuffixed(typed_n);
+        (
+            quote! {
+                // At least one parameter more than the typed inputs: checked above.
+                let rest_count = param_count.saturating_sub(#typed_lit);
+                let rest = r.rest();
+            },
+            quote! { rest_count, rest, },
+        )
+    } else {
+        (
+            quote! { inputs_end(&r, param_count, #needed_lit)?; },
+            TokenStream::new(),
+        )
+    };
+    let fname = &s.name;
+    let call = quote! { <T as #trait_name>::#fname(obj, cx, #(#names,)* #rest_args) };
+    let finish = match out_n {
+        0 => quote! {
+            #call?;
+            Ok(0)
+        },
+        1 => quote! {
+            let value = #call?;
+            outputs(out, 1, |out| aes70_ocp1::Encode::encode(&value, out))
+        },
+        n => {
+            let fields = (0..s.outputs.len()).map(syn::Index::from);
+            let n = Literal::u8_unsuffixed(n);
+            quote! {
+                let value = #call?;
+                outputs(out, #n, |out| {
+                    #(aes70_ocp1::Encode::encode(&value.#fields, out)?;)*
+                    Ok(())
+                })
+            }
+        }
+    };
+    Some(quote! {
+        #index => {
+            #reader
+            #(let #names: #types = input(&mut r)?;)*
+            #end
+            #finish
+        }
+    })
+}
+
+/// The lists over every class: their names in class-ID order, and, for
+/// tests, an object implementing no function of any class, dispatched by
+/// class name.
+fn class_lists(m: &Model, errors: &mut Vec<String>) -> TokenStream {
+    let mut order: Vec<&ClassDef> = m.classes.iter().collect();
+    order.sort_by(|a, b| a.class_id.cmp(&b.class_id));
+    let names: Vec<&str> = order.iter().map(|c| c.name.as_str()).collect();
+    let mut impls = Vec::new();
+    let mut arms = Vec::new();
+    for c in &order {
+        let (Some(t), Some(d)) = (
+            ident(&c.name, &c.name, errors),
+            dispatch_name(&c.name, errors),
+        ) else {
+            continue;
+        };
+        let name = &c.name;
+        impls.push(quote! { impl #t for NothingImplemented {} });
+        arms.push(quote! { #name => #d(obj, cx, method, param_count, params, out), });
+    }
+    quote! {
+        /// The name of every class that has a trait and a dispatch function,
+        /// in class-ID order.
+        pub fn class_traits_generated() -> &'static [&'static str] {
+            &[#(#names),*]
+        }
+
+        /// An object of every class that implements no trait function.
+        #[doc(hidden)]
+        pub struct NothingImplemented;
+        #(#impls)*
+
+        /// Dispatches to a [`NothingImplemented`] as an object of class
+        /// `class`; `None` when the model has no such class. For tests.
+        #[doc(hidden)]
+        pub fn dispatch_default_by_class(
+            class: &str,
+            cx: &mut Context<'_>,
+            method: MethodId,
+            param_count: u8,
+            params: &[u8],
+            out: &mut Vec<u8>,
+        ) -> Option<Result<u8, OcaStatus>> {
+            let obj = &mut NothingImplemented;
+            Some(match class {
+                #(#arms)*
+                _ => return None,
+            })
         }
     }
 }

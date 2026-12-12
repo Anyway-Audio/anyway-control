@@ -210,6 +210,7 @@ fn real_model_traits() {
     };
     let src = emit_device(&m, false).unwrap();
     assert_eq!(flat(&src).matches("pub trait ").count(), 123);
+    assert_eq!(flat(&src).matches("pub fn dispatch_oca_").count(), 123);
     assert!(flat(&src).contains("pub trait OcaGain: OcaActuator {"));
     let block = trait_text(&src, "pub trait OcaBlock: OcaWorker {");
     let at = block.find("Method 3.5 ").expect("method 3.5 documented");
@@ -229,4 +230,39 @@ fn real_model_traits() {
     assert!(clock.contains("fn get_lock_state_media_clock("), "{clock}");
     let set = trait_text(&src, "pub trait OcaCommandSet: OcaProgram {");
     assert!(set.contains("fn clear_command_set("), "{set}");
+}
+
+#[test]
+fn mini_dispatch_emits() {
+    let src = emit_device(&mini_model(), false).unwrap();
+    let f = tight(&src);
+    assert!(f.contains(&tight("pub fn dispatch_oca_mute<T: OcaMute + ?Sized>(obj: &mut T, cx: &mut Context<'_>, method: MethodId, param_count: u8, params: &[u8], out: &mut Vec<u8>) -> Result<u8, OcaStatus>")), "{src}");
+    // Its own level is decoded and called; lower levels go to the parent.
+    assert!(f.contains(&tight("let arg_state: aes70_model::OcaMuteState = input(&mut r)?; inputs_end(&r, param_count, 1)?; <T as OcaMute>::set_state(obj, cx, arg_state)")), "{src}");
+    assert!(
+        f.contains(&tight(
+            "1 => dispatch_oca_root(obj, cx, method, param_count, params, out)"
+        )),
+        "{src}"
+    );
+    assert!(
+        f.contains(&tight(
+            "impl<T: OcaMute + ?Sized> ClassDispatch<dyn OcaMute> for T"
+        )),
+        "{src}"
+    );
+    assert!(f.contains(&tight(r#"pub fn class_traits_generated() -> &'static [&'static str] { &["OcaRoot", "OcaMute"] }"#)), "{src}");
+}
+
+#[test]
+fn error_method_level_is_not_class_level() {
+    let mut m = mini_model();
+    mute(&mut m).id.level = 3;
+    let errs = emit_device(&m, false).unwrap_err();
+    assert!(
+        errs.iter().any(|e| e.contains("OcaMute.SetState")
+            && e.contains("level 3")
+            && e.contains("level 2")),
+        "{errs:#?}"
+    );
 }
