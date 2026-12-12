@@ -70,7 +70,14 @@ impl<'a> Context<'a> {
 
     /// Raises `OcaRoot.PropertyChanged` (event 1.1) from this object: property
     /// `id` has the current value `value` (change type `CurrentChanged`).
+    ///
+    /// When no subscription matches the change, nothing is encoded or kept.
     pub fn property_changed<T: Encode>(&mut self, id: PropertyId, value: &T) {
+        if let Some(s) = self.subscriptions.as_deref() {
+            if !s.wants_change(self.this, id) {
+                return;
+            }
+        }
         let data = property_changed_data(id, value);
         self.raise(oca_root::EVENT_PROPERTY_CHANGED, data);
     }
@@ -83,7 +90,9 @@ impl<'a> Context<'a> {
 
     /// Events dropped so far through this context because their data could
     /// not be encoded (a value too long for its count, for example). A debug
-    /// aid: such an event is never sent, and raising it never panics.
+    /// aid: such an event is never sent, and raising it never panics. A
+    /// property change no subscription matches is never encoded, so never
+    /// counted here.
     pub fn dropped_events(&self) -> u32 {
         self.dropped
     }
@@ -100,14 +109,27 @@ impl<'a> Context<'a> {
         self.subscriptions.as_deref_mut()
     }
 
+    /// Keeps event `event` with `data` for delivery, unless no
+    /// subscription matches it (it would reach no one); data that did not
+    /// encode is counted as dropped.
     fn raise(&mut self, event: EventId, data: Result<Vec<u8>, EncodeError>) {
-        match data {
-            Ok(data) => self.events.push(RaisedEvent {
+        let data = match data {
+            Ok(data) => data,
+            Err(_) => {
+                self.dropped = self.dropped.saturating_add(1);
+                return;
+            }
+        };
+        let wanted = match self.subscriptions.as_deref() {
+            Some(s) => s.wants(self.this, event, &data),
+            None => true,
+        };
+        if wanted {
+            self.events.push(RaisedEvent {
                 emitter: self.this,
                 event,
                 data,
-            }),
-            Err(_) => self.dropped = self.dropped.saturating_add(1),
+            });
         }
     }
 }

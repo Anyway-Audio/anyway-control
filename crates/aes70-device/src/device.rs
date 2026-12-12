@@ -39,6 +39,14 @@ const MANAGER_NUMBERS: &[u32] = &[
 /// A response message without its parameters: size, handle, status, count.
 const RESPONSE_FIXED: usize = 10;
 
+/// One command's answer: handle, status, output count and outputs.
+type Answer = (u32, OcaStatus, u8, Vec<u8>);
+
+/// The bytes an event held for delivery takes: its data and itself.
+fn event_bytes(event: &RaisedEvent) -> usize {
+    core::mem::size_of::<RaisedEvent>().saturating_add(event.data.len())
+}
+
 /// Role of the root block. Provisional.
 const ROOT_ROLE: &str = "Root";
 /// Role (and name in `GetManagers`) of the device manager. Provisional.
@@ -431,57 +439,107 @@ impl Device {
         Ok(())
     }
 
-    /// Executes `commands` in order; when a response is required, queues one
-    /// response PDU answering all of them. Should that PDU, with what is
+    /// Executes `commands` in order; when a response is required, queues
+    /// one response PDU answering all of them. Should that PDU, with what is
     /// already queued for the session, pass `Limits::max_queued_bytes`, the
     /// remaining commands are not executed and the session is closed. Events
     /// raised are delivered after the responses are queued, and before the
     /// session is closed, so that the end of its locks is announced last.
+    ///
+    /// Should the events raised and not yet delivered pass
+    /// `Limits::max_queued_bytes` (counting their data and their own size),
+    /// they are delivered early: the responses so far are queued as a
+    /// response PDU of their own, then the events, and the rest of the PDU
+    /// runs on, answered in a later response PDU. An early delivery that
+    /// closes the session stops the PDU.
     fn run_commands(&mut self, s: SessionId, response_required: bool, commands: &[Command<'_>]) {
+        let limit = self.limits.max_queued_bytes;
         let mut events = Vec::new();
-        let mut answers = Vec::new();
+        // The bytes held by `events`.
+        let mut pending: usize = 0;
+        let mut answers: Vec<Answer> = Vec::new();
+        let mut flushed = false;
         // The size the response PDU would have, against the room left.
-        let room = self
-            .sessions
-            .get(&s)
-            .map_or(0, |session| session.room(self.limits.max_queued_bytes));
+        let mut room = self.room(s);
         let mut total = MIN_PDU_LEN;
-        let mut overflow = false;
         for c in commands {
+            let raised = events.len();
             let mut out = Vec::new();
             let result = self.execute(s, c, &mut events, &mut out);
-            if !response_required {
-                continue;
+            pending = events
+                .get(raised..)
+                .unwrap_or_default()
+                .iter()
+                .fold(pending, |n, e| n.saturating_add(event_bytes(e)));
+            if response_required {
+                let answer = match result {
+                    Ok(count) => (c.handle, OcaStatus::OK, count, out),
+                    Err(status) => (c.handle, status, 0, Vec::new()),
+                };
+                total = total.saturating_add(RESPONSE_FIXED.saturating_add(answer.3.len()));
+                if total > room {
+                    // The responses would not fit: the events still go out,
+                    // then the session is closed.
+                    drop(answers);
+                    self.deliver(&events);
+                    self.close(s);
+                    return;
+                }
+                answers.push(answer);
             }
-            let answer = match result {
-                Ok(count) => (c.handle, OcaStatus::OK, count, out),
-                Err(status) => (c.handle, status, 0, Vec::new()),
-            };
-            total = total.saturating_add(RESPONSE_FIXED.saturating_add(answer.3.len()));
-            if total > room {
-                overflow = true;
-                break;
+            if pending > limit {
+                let answered = response_required.then_some(answers.as_slice());
+                if !self.settle(s, answered, &mut events) {
+                    return;
+                }
+                answers.clear();
+                flushed = true;
+                pending = 0;
+                room = self.room(s);
+                total = MIN_PDU_LEN;
             }
-            answers.push(answer);
         }
-        let must_close = if overflow {
-            true
-        } else if response_required {
-            !self.queue_responses(s, &answers)
-        } else {
-            false
+        // After an early delivery, a PDU whose last command was answered
+        // then has no response PDU left to queue.
+        let answered =
+            (response_required && !(flushed && answers.is_empty())).then_some(answers.as_slice());
+        self.settle(s, answered, &mut events);
+    }
+
+    /// How many more bytes may be queued for session `s`; 0 when it is
+    /// closed.
+    fn room(&self, s: SessionId) -> usize {
+        self.sessions
+            .get(&s)
+            .map_or(0, |session| session.room(self.limits.max_queued_bytes))
+    }
+
+    /// Queues `answers`, when given, as one response PDU for session `s`,
+    /// then delivers `events` (leaving it empty); a response PDU that does
+    /// not fit closes the session once the events are delivered. Whether
+    /// session `s` is still open.
+    fn settle(
+        &mut self,
+        s: SessionId,
+        answers: Option<&[Answer]>,
+        events: &mut Vec<RaisedEvent>,
+    ) -> bool {
+        let fits = match answers {
+            Some(answers) => self.queue_responses(s, answers),
+            None => true,
         };
-        drop(answers);
-        self.deliver(&events);
-        if must_close {
+        let raised = core::mem::take(events);
+        self.deliver(&raised);
+        if !fits {
             self.close(s);
         }
+        self.sessions.contains_key(&s)
     }
 
     /// Queues one response PDU for session `s`. Should it not encode, every
     /// command is answered `DeviceError` instead; `false` when that does not
     /// encode or fit either, and the session is to be closed.
-    fn queue_responses(&mut self, s: SessionId, answers: &[(u32, OcaStatus, u8, Vec<u8>)]) -> bool {
+    fn queue_responses(&mut self, s: SessionId, answers: &[Answer]) -> bool {
         let limit = self.limits.max_queued_bytes;
         let Some(session) = self.sessions.get_mut(&s) else {
             return true;
@@ -601,7 +659,7 @@ fn is_keep_alive_zero(pdu: &[u8]) -> bool {
 }
 
 /// Every command of `answers` answered `DeviceError`, with no outputs.
-fn failed_answers(answers: &[(u32, OcaStatus, u8, Vec<u8>)]) -> Vec<Response<'static>> {
+fn failed_answers(answers: &[Answer]) -> Vec<Response<'static>> {
     answers
         .iter()
         .map(|(handle, ..)| Response {

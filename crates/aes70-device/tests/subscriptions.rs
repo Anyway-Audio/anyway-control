@@ -3,15 +3,16 @@
 
 #![allow(deprecated)]
 
+use aes70_device::controls::{Gain, StringActuator};
 use aes70_device::generated::*;
 use aes70_device::testing::Peer;
-use aes70_device::{impl_object, Context, Device, DeviceInfo, Limits};
+use aes70_device::{impl_object, Context, Device, DeviceInfo, Handle, Limits};
 use aes70_model::{
-    oca_gain, oca_subscription_manager as sm, EventId, MethodId, OcaDB, OcaEvent, OcaEventID,
-    OcaMethod, OcaMethodID, OcaNotificationDeliveryMode, OcaPropertyID, OcaStatus, PropertyId,
-    TypeDesc,
+    oca_gain, oca_string_actuator, oca_subscription_manager as sm, EventId, MethodId, OcaDB,
+    OcaEvent, OcaEventID, OcaMethod, OcaMethodID, OcaNotificationDeliveryMode, OcaPropertyID,
+    OcaStatus, PropertyId, TypeDesc,
 };
-use aes70_ocp1::{decode_pdu, encode_pdu, Command, Framer, Pdu, PropertyChangedRaw, Value};
+use aes70_ocp1::{decode_pdu, encode_pdu, Command, Framer, Params, Pdu, PropertyChangedRaw, Value};
 
 const SUBSCRIPTION_MANAGER: u32 = aes70_model::object_numbers::SUBSCRIPTION_MANAGER;
 const NORMAL: OcaNotificationDeliveryMode = OcaNotificationDeliveryMode::Normal;
@@ -702,6 +703,182 @@ fn notifications_count_towards_the_queue_limit() {
     assert_eq!(new_style(&notifications(&mut reader, &mut dev)).len(), 1);
 }
 
+/// One command: target, method, parameter count and encoded parameters.
+type Call = (u32, MethodId, u8, Vec<u8>);
+
+fn call<P: Params>(ono: u32, method: MethodId, params: &P) -> Call {
+    let mut buf = Vec::new();
+    params.encode_params(&mut buf).unwrap();
+    (ono, method, P::COUNT, buf)
+}
+
+/// One command PDU holding `calls`, handles 1 up, response required.
+fn command_pdu(calls: &[Call]) -> Vec<u8> {
+    let messages = calls
+        .iter()
+        .zip(1..)
+        .map(|((target, method, count, params), handle)| Command {
+            handle,
+            target: *target,
+            method: *method,
+            param_count: *count,
+            params,
+        })
+        .collect();
+    let mut out = Vec::new();
+    encode_pdu(
+        &Pdu::Commands {
+            response_required: true,
+            messages,
+        },
+        &mut out,
+    )
+    .unwrap();
+    out
+}
+
+/// A device with `max_queued_bytes` = `limit` holding a string actuator
+/// and a gain.
+fn text_and_gain(limit: usize) -> (Device, Handle<StringActuator>, Handle<Gain>) {
+    let limits = Limits {
+        max_queued_bytes: limit,
+        ..Limits::default()
+    };
+    let mut dev = Device::new(info(), limits);
+    let root = dev.root();
+    let text = dev
+        .add(root, "Text", StringActuator::new("Text", ""))
+        .unwrap();
+    let gain = dev
+        .add(root, "Gain", Gain::new("Gain", -80.0..=12.0, 0.0))
+        .unwrap();
+    (dev, text, gain)
+}
+
+/// Eight pairs: a 1000-character setting of `text` (a new letter each
+/// time), then gain `i + 1` dB of `gain`; handle `2 * (i + 1)` sets gain
+/// `i + 1`.
+fn text_gain_pairs(text: u32, gain: u32) -> Vec<Call> {
+    let mut calls = Vec::new();
+    for (i, letter) in ('a'..='h').enumerate() {
+        let setting = letter.to_string().repeat(1000);
+        calls.push(call(text, oca_string_actuator::SET_SETTING, &(setting,)));
+        calls.push(call(gain, oca_gain::SET_GAIN, &(i as f32 + 1.0,)));
+    }
+    calls
+}
+
+/// Final review finding 2: a PDU whose pending events pass max_queued_bytes
+/// has them delivered early, the responses so far first; its later
+/// commands are answered in a later response PDU. Every notification
+/// still follows the response to the command that caused it.
+#[test]
+fn early_flush_keeps_responses_before_their_notifications() {
+    let (mut dev, text, gain) = text_and_gain(4096);
+    // A subscriber to the text with notifications off: its events are kept
+    // (they have a subscriber) but reach no one.
+    let mut quiet = Peer::connect(&mut dev);
+    add2(&mut quiet, &mut dev, text.ono()).unwrap();
+    let () = quiet
+        .call(
+            &mut dev,
+            SUBSCRIPTION_MANAGER,
+            sm::DISABLE_NOTIFICATIONS,
+            &(),
+        )
+        .unwrap();
+    let mut p = Peer::connect(&mut dev);
+    add2(&mut p, &mut dev, gain.ono()).unwrap();
+    p.poll(&mut dev);
+    let calls = text_gain_pairs(text.ono(), gain.ono());
+    dev.receive(p.session(), &command_pdu(&calls), 0);
+    assert!(dev.is_open(p.session()));
+    let mut out = Vec::new();
+    dev.transmit(p.session(), &mut out);
+    let mut framer = Framer::default();
+    framer.push(&out);
+    let (mut answered, mut response_pdus, mut gains) = (Vec::new(), 0, 0);
+    while let Some(pdu) = framer.next_pdu().unwrap() {
+        match decode_pdu(&pdu).unwrap().pdu {
+            Pdu::Responses(rs) => {
+                response_pdus += 1;
+                for r in rs {
+                    assert_eq!(r.oca_status(), Ok(OcaStatus::OK));
+                    answered.push(r.handle);
+                }
+            }
+            Pdu::Notifications2(ns) => {
+                for n in ns {
+                    assert_eq!(n.emitter, gain.ono());
+                    let value: f32 = PropertyChangedRaw::parse(n.data)
+                        .unwrap()
+                        .value_as()
+                        .unwrap();
+                    let handle = 2 * value as u32;
+                    assert!(
+                        answered.contains(&handle),
+                        "gain {value} notified before the response to handle {handle}"
+                    );
+                    gains += 1;
+                }
+            }
+            other => panic!("unexpected {other:?}"),
+        }
+    }
+    assert_eq!(answered, (1..=16).collect::<Vec<u32>>());
+    assert!(
+        response_pdus >= 2,
+        "no early flush: {response_pdus} response PDU"
+    );
+    assert_eq!(gains, 8);
+}
+
+/// Final review finding 2: when an early flush closes the commanding
+/// session (its own notifications pass max_queued_bytes), the rest of the
+/// PDU is not executed.
+#[test]
+fn early_flush_that_closes_the_session_stops_the_pdu() {
+    let (mut dev, text, gain) = text_and_gain(4096);
+    let mut p = Peer::connect(&mut dev);
+    add2(&mut p, &mut dev, text.ono()).unwrap();
+    p.poll(&mut dev);
+    let calls = text_gain_pairs(text.ono(), gain.ono());
+    dev.receive(p.session(), &command_pdu(&calls), 0);
+    assert!(!dev.is_open(p.session()));
+    let last = dev.with(gain, |g, _| g.get());
+    assert!(last < 8.0, "the whole PDU ran: gain {last}");
+}
+
+/// A PDU's own notifications that take the commanding session past
+/// max_queued_bytes after its response is queued close it; every command
+/// has run and other subscribers are notified.
+#[test]
+fn own_notifications_close_the_session_after_its_response() {
+    let (mut dev, text, gain) = text_and_gain(2000);
+    let mut watcher = Peer::connect(&mut dev);
+    add2(&mut watcher, &mut dev, gain.ono()).unwrap();
+    let mut p = Peer::connect(&mut dev);
+    add2(&mut p, &mut dev, text.ono()).unwrap();
+    add1(&mut p, &mut dev, text.ono(), &[7]).unwrap();
+    add2(&mut p, &mut dev, gain.ono()).unwrap();
+    p.poll(&mut dev);
+    watcher.poll(&mut dev);
+    let setting = "x".repeat(1500);
+    let calls = [
+        call(gain.ono(), oca_gain::SET_GAIN, &(1.0f32,)),
+        call(
+            text.ono(),
+            oca_string_actuator::SET_SETTING,
+            &(setting.clone(),),
+        ),
+    ];
+    dev.receive(p.session(), &command_pdu(&calls), 0);
+    assert!(!dev.is_open(p.session()));
+    assert_eq!(dev.with(gain, |g, _| g.get()), 1.0);
+    assert_eq!(dev.with(text, |t, _| t.get().to_string()), setting);
+    assert_eq!(new_style(&notifications(&mut watcher, &mut dev)).len(), 1);
+}
+
 #[test]
 fn subscription_rules_are_provisional() {
     let p = aes70_device::PROVISIONAL;
@@ -716,6 +893,9 @@ fn subscription_rules_are_provisional() {
         "ResultStatuses",
         "end of the PDU",
         "does not define",
+        "not yet delivered take more than max_queued_bytes",
+        "dropped at once",
+        "stops its PDU",
     ] {
         assert!(p.iter().any(|r| r.contains(needle)), "{needle}: {p:#?}");
     }

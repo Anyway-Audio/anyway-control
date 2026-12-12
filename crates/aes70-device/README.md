@@ -218,7 +218,10 @@ nor the wire-format notes settle, one line each:
 - the property-change list methods pair Emitters and Properties by position; lists of different lengths are ParameterError
 - AddPropertyChangeSubscription2List (3.14) adds every pair or none: on success its ResultStatuses (an output by a generator override; the model has an input) holds one OK per pair, on failure the call answers the first failing status and adds nothing
 - a command PDU's responses are queued before the notifications its commands caused
-- events are delivered after the whole PDU has run, so they reach the subscriptions held at the end of the PDU (a subscription added or removed later in the same PDU counts)
+- a command PDU's events not delivered early are delivered at the end of the PDU, to the subscriptions held then: a subscription removed later in the same PDU gets nothing
+- an event that no subscription matches when it is raised is dropped at once: a subscription added later in the same PDU does not get it
+- when the events a command PDU has raised and not yet delivered take more than max_queued_bytes (their data plus a fixed size each), the responses so far are queued as a response PDU of their own, then those events are delivered, and the PDU runs on, its later commands answered in a later response PDU
+- an early delivery that closes the commanding session stops its PDU: its remaining commands are not executed
 - subscribing to an event ID that the emitter's class does not define is accepted (it never delivers)
 - notification PDUs count towards max_queued_bytes as responses do: a session whose queue would pass it is closed and its queue freed
 - closing a session, by disconnect or otherwise, removes its subscriptions

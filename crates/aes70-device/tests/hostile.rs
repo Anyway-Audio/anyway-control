@@ -15,15 +15,15 @@
 //! Deterministic: seed 11 and 20,000 rounds (about 3 s in a debug build);
 //! `AES70_HOSTILE_SEED` and `AES70_HOSTILE_ROUNDS` change them.
 
-use aes70_device::controls::{Gain, LevelSensor, Mute};
+use aes70_device::controls::{BitstringActuator, Gain, LevelSensor, Mute};
 use aes70_device::generated::{OcaDeviceManager, OcaWorker};
 use aes70_device::testing::Peer;
 use aes70_device::{Block, Device, DeviceInfo, Handle, Limits};
 use aes70_model::{
-    oca_block, oca_device_manager, oca_gain, oca_level_sensor, oca_mute, oca_root,
-    oca_subscription_manager as sm, oca_worker, MethodId, OcaClassID, OcaClassIdentification,
-    OcaEvent, OcaEventID, OcaMethod, OcaMethodID, OcaMuteState, OcaNotificationDeliveryMode,
-    OcaPropertyID, OcaStatus,
+    oca_bitstring_actuator, oca_block, oca_device_manager, oca_gain, oca_level_sensor, oca_mute,
+    oca_root, oca_subscription_manager as sm, oca_worker, MethodId, OcaBitstring, OcaClassID,
+    OcaClassIdentification, OcaEvent, OcaEventID, OcaMethod, OcaMethodID, OcaMuteState,
+    OcaNotificationDeliveryMode, OcaPropertyID, OcaStatus,
 };
 use aes70_ocp1::{decode_pdu, encode_pdu, Command, KeepAlive, Params, Pdu};
 use std::alloc::{GlobalAlloc, Layout, System};
@@ -580,4 +580,64 @@ fn mutated_sessions_beside_a_good_one() {
          {closed_by_device} sessions closed by the device; worst peak {worst_peak} B",
         started.elapsed()
     );
+}
+
+/// Final review finding 2: one PDU of tens of thousands of SetBit commands
+/// on a 65535-bit actuator (each event carries the whole bitstring) holds
+/// a bounded amount of memory, with no subscriber and with one.
+#[test]
+fn set_bit_flood_is_bounded() {
+    const COMMANDS: usize = 52_000;
+    let limits = Limits::default();
+    let bound = 4 * (limits.max_pdu_len + limits.max_queued_bytes);
+    for subscribed in [false, true] {
+        let mut dev = Device::new(DeviceInfo::default(), limits.clone());
+        let root = dev.root();
+        let bits = dev
+            .add(
+                root,
+                "Bits",
+                BitstringActuator::new("Bits", OcaBitstring(vec![false; 65535])),
+            )
+            .unwrap();
+        let mut reader = Peer::connect(&mut dev);
+        if subscribed {
+            let () = reader
+                .call(
+                    &mut dev,
+                    SUBSCRIPTION_MANAGER,
+                    sm::ADD_SUBSCRIPTION2,
+                    &(changed(bits.ono()), NORMAL, Vec::<u8>::new()),
+                )
+                .unwrap();
+        }
+        let flooder = Peer::connect(&mut dev);
+        // Bit 0 set and cleared in turn, so that every command changes it.
+        let calls: Vec<Call> = (0..COMMANDS)
+            .map(|i| {
+                call(
+                    bits.ono(),
+                    oca_bitstring_actuator::SET_BIT,
+                    &(0u16, i % 2 == 0),
+                )
+            })
+            .collect();
+        let pdu = commands(&mut 0, false, &calls);
+        assert!(pdu.len() <= limits.max_pdu_len, "{} bytes", pdu.len());
+        let ((), stats) = measure(|| dev.receive(flooder.session(), &pdu, 0));
+        assert!(dev.is_open(flooder.session()));
+        println!(
+            "SetBit flood, subscribed {subscribed}: peak {} B",
+            stats.peak
+        );
+        // Every command ran: the last one cleared bit 0.
+        assert!(!dev.with(bits, |b, _| b.get().0[0]));
+        // The reader's queue passed max_queued_bytes and it was closed.
+        assert_eq!(dev.is_open(reader.session()), !subscribed);
+        assert!(
+            stats.peak as usize <= bound,
+            "subscribed {subscribed}: peak {} B, bound {bound} B",
+            stats.peak
+        );
+    }
 }
