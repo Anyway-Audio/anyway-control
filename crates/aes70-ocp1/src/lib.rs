@@ -4,6 +4,7 @@ extern crate alloc;
 mod basic;
 mod dynamic;
 mod error;
+mod framer;
 #[rustfmt::skip]
 #[allow(clippy::all, deprecated)]
 mod generated;
@@ -16,6 +17,7 @@ mod special;
 
 pub use dynamic::{decode_value, encode_value, skip_value, Value};
 pub use error::{DecodeError, EncodeError};
+pub use framer::{Framer, DEFAULT_MAX_PDU_LEN};
 #[cfg(feature = "test-support")]
 pub use generated::ALL_TYPES;
 pub use message::{
