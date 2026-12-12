@@ -58,7 +58,7 @@ impl Decode for f64 {
     }
 }
 
-fn count16(what: &'static str, len: usize) -> Result<u16, EncodeError> {
+pub(crate) fn count16(what: &'static str, len: usize) -> Result<u16, EncodeError> {
     u16::try_from(len).map_err(|_| EncodeError::TooLong { what, len })
 }
 
@@ -96,7 +96,10 @@ impl Decode for String {
     }
 }
 
-fn decode_items<T: Decode>(r: &mut Reader<'_>, count: usize) -> Result<Vec<T>, DecodeError> {
+pub(crate) fn decode_items<T: Decode>(
+    r: &mut Reader<'_>,
+    count: usize,
+) -> Result<Vec<T>, DecodeError> {
     let mut items = Vec::with_capacity(count.min(r.remaining()));
     for _ in 0..count {
         items.push(T::decode(r)?);

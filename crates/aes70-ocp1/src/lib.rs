@@ -4,9 +4,23 @@ extern crate alloc;
 mod basic;
 mod error;
 mod reader;
+mod special;
 
 pub use error::{DecodeError, EncodeError};
 pub use reader::Reader;
+pub use special::PropertyChangedRaw;
+
+/// Encodings that rest on thin or conflicting sources; do not present them as settled.
+pub const PROVISIONAL: &[&str] = &[
+    "OcaLongBlob",
+    "OcaList32",
+    "OcaArray1D",
+    "OcaList2D",
+    "OcaArray2D",
+    "OcaVariant",
+    "notification exception data",
+    "extra parameters ignored",
+];
 
 use alloc::vec::Vec;
 
