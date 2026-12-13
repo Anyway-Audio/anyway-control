@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! A virtual amplifier served over TCP on all interfaces. The root block
 //! holds two channel blocks, "Ch 1" and "Ch 2"; each holds a gain "Gain"
 //! (-80 to +12 dB, starting at 0 dB), a mute "Mute" and a level sensor

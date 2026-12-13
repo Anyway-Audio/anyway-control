@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! Who a device is, read from its device manager (object 1) without any
 //! networking: the calls to send, and how their answers make an
 //! [`Identity`]. The live mirror and the `oca` tool both read it this way.

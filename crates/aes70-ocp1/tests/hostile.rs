@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! A seeded mutation test: damaged PDUs and values go through every decoder.
 //! It asserts that nothing panics; that for every value the typed decoder
 //! (`from_bytes`) and `decode_value` agree on accepting or rejecting, in both

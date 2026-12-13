@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! Ready-made controls: objects of the common classes that keep their own
 //! state, answer their class's methods and raise `PropertyChanged` on every
 //! change, whether a controller or the device's own code made it.

@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! Generic access: reading, writing and calling on any object through the
 //! class tables, with dynamic values, against a real device (`Link`), an
 //! `Echo` of every class, and a `Script` for what is never transmitted.

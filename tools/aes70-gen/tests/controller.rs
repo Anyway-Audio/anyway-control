@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 use aes70_gen::emit::emit_controller;
 use aes70_gen::ir::{Model, Param, TypeDef, TypeKind};
 use aes70_gen::resolve::load_overrides;

@@ -8,12 +8,16 @@ The name: in Dante's *Paradiso* the Primo Mobile is the ninth sphere, which has
 no light of its own and sets every other sphere in motion. Sibling project:
 [Paradiso](https://github.com/TheChaseFiore/paradiso), AES67 audio over IP.
 
-Dual-licensed under MIT or Apache-2.0.
+Licensed under the [Mozilla Public License 2.0](LICENSE) from `0.1.0-alpha.3` on
+(earlier releases were MIT or Apache-2.0). In short: you may use these crates
+in any product, open or closed; if you change the files of this project, you
+publish those changes under the same licence; and a product that ships them
+tells its users so and where to get the source. See "Licence" below.
 
-`aes70-model`, `aes70-ocp1` and `aes70-device` are on crates.io as alpha releases
-(`0.1.0-alpha.2`); expect them to change as the rest of the library is built. Each
-crate pins the others to the exact same version. See "Changes since 0.1.0-alpha.1"
-for what changed in `aes70-model`.
+`aes70-model`, `aes70-ocp1`, `aes70-device` and `aes70-controller` are on crates.io as alpha releases
+(`0.1.0-alpha.3`); expect them to change as the rest of the library is built. Each
+crate pins the others to the exact same version. See "Changes in 0.1.0-alpha.3"
+and "Changes since 0.1.0-alpha.1" for what changed.
 
 This project is independent. It is not affiliated with or endorsed by the OCA
 Alliance or the Audio Engineering Society.
@@ -22,9 +26,9 @@ Alliance or the Audio Engineering Society.
 
 - `tools/aes70-gen`: a generator that reads the official class model and writes Rust source.
 - `crates/aes70-model`: the generated crate. It is `no_std` (with `alloc`), has no dependencies, and holds the AES70 data types and the class ID tables.
-- `crates/aes70-ocp1`: the OCP.1 wire protocol. It is `no_std` (with `alloc`) and depends only on `aes70-model`. It encodes and decodes every data type, builds and parses PDUs of all message types, and cuts a byte stream into PDUs. Not published yet. A few encodings rest on thin sources and are listed as Provisional in its README.
-- `crates/aes70-device`: the device side. Its core is `no_std` (with `alloc`): one generated trait per class for a device maker to implement, a `Device` holding the object tree and the controllers' sessions (subscriptions, keep-alives, locks), and ready-made blocks, managers and controls (gain, mute, level sensor and more). With feature `tokio` it serves a device over TCP; its `virtual-amp` example is a two-channel amplifier. Not published yet; see its README for what is missing.
-- `crates/aes70-controller`: the controller side. Its core is `no_std` (with `alloc`): a `Connection` that sends commands to one device, matches the answers and holds the subscriptions, with no networking of its own; a generated typed call, proxy and notification reader for every class; generic access by name with dynamic values; and a live mirror of a device's tree and watched values with a feed of changes. With feature `tokio` it talks to a device over TCP, the mirror reconnecting by itself. Not published yet; see its README.
+- `crates/aes70-ocp1`: the OCP.1 wire protocol. It is `no_std` (with `alloc`) and depends only on `aes70-model`. It encodes and decodes every data type, builds and parses PDUs of all message types, and cuts a byte stream into PDUs. A few encodings rest on thin sources and are listed as Provisional in its README.
+- `crates/aes70-device`: the device side. Its core is `no_std` (with `alloc`): one generated trait per class for a device maker to implement, a `Device` holding the object tree and the controllers' sessions (subscriptions, keep-alives, locks), and ready-made blocks, managers and controls (gain, mute, level sensor and more). With feature `tokio` it serves a device over TCP; its `virtual-amp` example is a two-channel amplifier. See its README for what is missing.
+- `crates/aes70-controller`: the controller side. Its core is `no_std` (with `alloc`): a `Connection` that sends commands to one device, matches the answers and holds the subscriptions, with no networking of its own; a generated typed call, proxy and notification reader for every class; generic access by name with dynamic values; and a live mirror of a device's tree and watched values with a feed of changes. With feature `tokio` it talks to a device over TCP, the mirror reconnecting by itself. See its README.
 - `tools/oca`: `oca`, a command-line controller built on it (`info`, `tree`, `get`, `set`, `call`, `watch`); built from this repository (`cargo run -p oca -- ...`), not published. See its README.
 
 Both sides speak OCP.1 over TCP only: no network announcement or discovery
@@ -64,6 +68,17 @@ Without the model file, the checks and tests that need it print `SKIP: reference
 
 This writes the model crate's `src/generated/`, and the `src/generated.rs` of `aes70-ocp1`, `aes70-device` and `aes70-controller`. Add `--check` to compare without writing: it exits 3 and lists the stale files if the committed files differ. The second line of `generated/mod.rs` is the SHA-256 of the model file the code was generated from, so `--check` also reports a different model file as stale.
 
+## Changes in 0.1.0-alpha.3
+
+- The licence is now MPL-2.0 (was MIT or Apache-2.0). Releases up to
+  `0.1.0-alpha.2` keep the licence they were published under.
+- New crate `aes70-controller`.
+- `aes70-model`: `PropertyInfo` has two new public fields, `getter` and
+  `setter`, linking a property to the methods that read and write it.
+- `aes70-device`: identity and label text is limited to 255 bytes
+  (`MAX_TEXT_LEN`); a block announces its member list to subscribers when an
+  object is added at run time; new `testing::Echo` test object.
+
 ## Changes since 0.1.0-alpha.1
 
 `aes70-model` `0.1.0-alpha.2` breaks the API of `0.1.0-alpha.1`:
@@ -98,3 +113,20 @@ The generated code takes the standard's names, ID numbers and method signatures 
 `tools/aes70-gen/overrides.toml` records every correction to the official model, each with its reason. Entries marked Provisional are best readings of the model that still need checking against the text of the standard. Its header lists every override kind and what the generator checks for each.
 
 The class tables link each property to the method that reads it (`getter`) and the one that writes it (`setter`). The rule: the getter is the class's current method `Get` + the property's name, with no inputs and an output of the property's type (outputs of that type named `min…` / `max…` are its limits); the setter is `Set` + the property's name, with exactly one input of the property's type. Types are compared after replacing each typedef by its target (inside generic arguments too), so a typedef and its target link. An old (alias) property name takes the links of its current name. Where a method has another name, an `[[accessor]]` override names it (`getter = ""` or `setter = ""` forces none; `value_output` picks the getter's value output and skips its type check). Properties left without a getter are pinned in `crates/aes70-model/tests/unlinked_properties.txt`; the generator prints the counts.
+
+## Licence
+
+Copyright (c) 2026 Chase Fiore and the Primo Mobile contributors.
+
+This project is licensed under the Mozilla Public License, version 2.0; the
+text is in [LICENSE](LICENSE). The summary at the top of this file is not the
+licence and does not replace it.
+
+Why this licence: the aim is control software for networked audio that any
+manufacturer can build into a product and that stays open and independent of
+any one company's platform. The MPL lets a product keep its own code closed
+while keeping this library, and every improvement made to it, available to
+everyone.
+
+Contributions are accepted under the same licence; see
+[CONTRIBUTING.md](CONTRIBUTING.md).

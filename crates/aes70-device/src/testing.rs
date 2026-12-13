@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! Test helpers: [`Peer`], a scripted controller that reaches the device
 //! through bytes only, as a network peer would, using `aes70-ocp1` to encode
 //! and decode; and [`Echo`], an object of any class that answers every method

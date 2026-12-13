@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! The live mirror's handle over TCP: it refuses what `Mirror::set` refuses,
 //! counts failed attempts to connect, and outlives a wake function that
 //! panics. (The connect timeout is tested in the crate, with a connect

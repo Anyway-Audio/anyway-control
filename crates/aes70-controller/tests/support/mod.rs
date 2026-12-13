@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! Test helpers: a `Link` joining a `Connection` to an `aes70_device::Device`
 //! in memory, and a `Script` device stand-in that sends hand-built PDUs for
 //! what a real device does not do.

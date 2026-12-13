@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! A seeded hostile-session test. A valid controller session on the full
 //! virtual amp (connect, keep-alive, tree walk, subscriptions, sets, lock,
 //! unlock) is recorded as bytes, then damaged in many ways (bit flips,

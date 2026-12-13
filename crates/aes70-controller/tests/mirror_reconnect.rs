@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! The live mirror and its connections: nothing goes on a connection
 //! while the mirror is lost, events of an old connection do nothing once
 //! a new one is started, and a recovery re-reads the managers.

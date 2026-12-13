@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
 """Checks the virtual-amp example of aes70-device with AES70py (MIT) as the controller.
 
 Usage: device-check-aes70py.py PORT [HOST]   (HOST defaults to 127.0.0.1)
