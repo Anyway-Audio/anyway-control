@@ -183,13 +183,19 @@ This writes the model crate's `src/generated/`, and the `src/generated.rs` of `a
 - `aes70-device`: new `DeviceManagerHook`, set with `DeviceManager::set_hook` (and
   removed with `DeviceManager::clear_hook`), lets the device maker accept,
   change or refuse `SetDeviceName`, `SetDeviceRole`,
-  `SetUserInventoryCode`, `SetEnabled` and `SetMessage`, from controllers
-  and local code alike: the controller receives the hook's refusal status,
-  and subscribers get `PropertyChanged` only for an accepted value that
-  differs from the one held. With a hook, those four other items work:
-  `GetDeviceRole` and `GetMessage` answer the value kept (empty before),
-  `GetUserInventoryCode` and `GetEnabled` answer `NotImplemented` until a
-  value is accepted. Without a hook the manager behaves exactly as before.
+  `SetUserInventoryCode`, `SetEnabled`, `SetMessage` and
+  `SetLoggingEnabled`, from controllers and local code alike: the
+  controller receives the hook's refusal status, and subscribers get
+  `PropertyChanged` only for an accepted value that differs from the one
+  held. A lock is checked before the hook. A hook answer of `Err(OK)`, or
+  text over 255 bytes, is answered `DeviceError` and keeps nothing. With a
+  hook, the other items work: `GetDeviceRole` and `GetMessage` answer the
+  value kept (empty before), `GetUserInventoryCode`, `GetEnabled` and
+  `GetLoggingEnabled` answer `NotImplemented` until a value is accepted.
+  `SetResetKey` is deliberately not covered. The hook runs on the device's
+  task and must return quickly and never call back into the device (see
+  "Saving or refusing the device name" in the aes70-device README). A
+  device that never had a hook behaves exactly as before.
   `DeviceManager`'s `Debug` output now lists these items and whether a hook
   is set.
 

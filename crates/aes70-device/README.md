@@ -130,25 +130,50 @@ names that share an ID with a renamed method get no function of their own.
 The device manager (object 1) is built in, and `add_at` will not replace
 it. To decide its settable items yourself, set a `DeviceManagerHook` on
 it: `SetDeviceName`, `SetDeviceRole`, `SetUserInventoryCode`,
-`SetEnabled` and `SetMessage` ask the hook first, from a controller or
-from local code. `Ok(value)` keeps `value` (which may differ from the one
-asked for) and announces it when it changed; `Err(status)` answers the
-controller `status` and changes and announces nothing. Text past 255 bytes
-is refused with `ParameterOutOfRange` before the hook is asked. Each method
-you do not write behaves as without a hook: the name is accepted, the other
-items answer `NotImplemented`. Without a hook nothing changes.
+`SetEnabled`, `SetMessage` and `SetLoggingEnabled` ask the hook first,
+from a controller or from local code. `Ok(value)` keeps `value` (which
+may differ from the one asked for) and announces it when it changed;
+`Err(status)` answers the controller `status` and keeps and announces
+nothing. A hook answering `Err(OK)`, or returning text longer than 255
+bytes, is a mistake: the controller is answered `DeviceError` and nothing
+is kept (long text is not cut).
+
+A lock is checked first: when another session has locked the manager, the
+command answers `Locked` and the hook is not asked. Text past 255 bytes is
+refused with `ParameterOutOfRange` before the hook is asked, for every
+text item once a hook is set, even one whose method you left to its
+default. Apart from that, each method you do not write answers as without
+a hook: the name is accepted, the other items answer `NotImplemented`. A
+device that never had a hook behaves exactly as before; after
+`clear_hook` the values kept so far are still answered.
+
+Not covered: `SetResetKey` answers `NotImplemented`, with or without a
+hook. It is a security item and waits for the standard's text.
+`ClearResetCause` and `ApplyPatch` are actions, not settings, and are not
+covered either.
+
+**What a hook must not do.** It runs while the device handles a command,
+on the one thread or task that owns the device (with the `tokio` feature,
+the server task serving every connection). It must return quickly: no
+blocking I/O (no file writes, no network), no sleeping, no waiting on a
+lock that other code may hold while it calls the device. It must not call
+back into the device: waiting on `DeviceHandle::with` from inside the hook
+deadlocks, because that job is queued for the task that is running the
+hook. Decide from what the hook holds in memory, hand the accepted value
+to a task of your own (over a channel, as below) to save, and return.
 
 ```rust
 use aes70_device::generated::OcaDeviceManager;
 use aes70_device::model::{OcaStatus, OcaString};
 use aes70_device::{Device, DeviceInfo, DeviceManagerHook, Limits, SessionId};
+use std::sync::mpsc;
 
-/// Stands for a settings file.
-struct SaveName {
-    saved: Option<String>,
+/// Checks a new name and hands it to the task that saves the settings.
+struct Rename {
+    to_save: mpsc::Sender<String>,
 }
 
-impl DeviceManagerHook for SaveName {
+impl DeviceManagerHook for Rename {
     fn set_device_name(
         &mut self,
         _from: Option<SessionId>,
@@ -157,20 +182,24 @@ impl DeviceManagerHook for SaveName {
         if name.trim().is_empty() {
             return Err(OcaStatus::ParameterOutOfRange);
         }
-        // Write the settings file here; an error refuses the name:
-        // return Err(OcaStatus::ProcessingFailed).
-        self.saved = Some(name.clone());
+        // Queue the save and return at once; the writer is gone: refuse.
+        self.to_save
+            .send(name.clone())
+            .map_err(|_| OcaStatus::ProcessingFailed)?;
         Ok(name)
     }
 }
 
+let (to_save, saved) = mpsc::channel();
 let mut device = Device::new(DeviceInfo { name: "Amp 1".into(), ..DeviceInfo::default() }, Limits::default());
 let dm = device.device_manager();
-device.with(dm, |m, _| m.set_hook(SaveName { saved: None }));
+device.with(dm, |m, _| m.set_hook(Rename { to_save }));
 // Local code goes through the hook too (with no session).
 assert_eq!(device.with(dm, |m, cx| m.set_device_name(cx, " ".into())), Err(OcaStatus::ParameterOutOfRange));
 assert_eq!(device.with(dm, |m, cx| m.set_device_name(cx, "Stage Left".into())), Ok(()));
 assert_eq!(device.with(dm, |m, cx| m.get_device_name(cx)), Ok("Stage Left".into()));
+// Your own task (thread) receives the names and writes the settings file.
+assert_eq!(saved.try_recv().as_deref(), Ok("Stage Left"));
 ```
 
 ## What is in the crate
@@ -258,13 +287,19 @@ in each string setting.
 - New `DeviceManagerHook`, set with `DeviceManager::set_hook` (and
   removed with `DeviceManager::clear_hook`), lets the device maker accept,
   change or refuse `SetDeviceName`, `SetDeviceRole`,
-  `SetUserInventoryCode`, `SetEnabled` and `SetMessage`, from controllers
-  and local code alike: the controller receives the hook's refusal status,
-  and subscribers get `PropertyChanged` only for an accepted value that
-  differs from the one held. With a hook, those four other items work:
-  `GetDeviceRole` and `GetMessage` answer the value kept (empty before),
-  `GetUserInventoryCode` and `GetEnabled` answer `NotImplemented` until a
-  value is accepted. Without a hook the manager behaves exactly as before.
+  `SetUserInventoryCode`, `SetEnabled`, `SetMessage` and
+  `SetLoggingEnabled`, from controllers and local code alike: the
+  controller receives the hook's refusal status, and subscribers get
+  `PropertyChanged` only for an accepted value that differs from the one
+  held. A lock is checked before the hook. A hook answer of `Err(OK)`, or
+  text over 255 bytes, is answered `DeviceError` and keeps nothing. With a
+  hook, the other items work: `GetDeviceRole` and `GetMessage` answer the
+  value kept (empty before), `GetUserInventoryCode`, `GetEnabled` and
+  `GetLoggingEnabled` answer `NotImplemented` until a value is accepted.
+  `SetResetKey` is deliberately not covered. The hook runs on the device's
+  task and must return quickly and never call back into the device (see
+  "Saving or refusing the device name" in the aes70-device README). A
+  device that never had a hook behaves exactly as before.
   `DeviceManager`'s `Debug` output now lists these items and whether a hook
   is set.
 
@@ -394,7 +429,9 @@ nor the wire-format notes settle, one line each:
 - SetLabel refuses a label longer than 255 bytes with ParameterOutOfRange
 - text the device holds (identity, roles, labels) is at most 255 bytes: local code's longer text is cut at a character boundary; SetLabel and SetDeviceName over the network refuse longer text with ParameterOutOfRange
 - with a DeviceManagerHook set, SetDeviceRole, SetUserInventoryCode and SetMessage refuse text longer than 255 bytes with ParameterOutOfRange before the hook is asked; without one they answer NotImplemented, whatever the length
-- GetUserInventoryCode and GetEnabled answer NotImplemented until a DeviceManagerHook accepts a value
+- GetUserInventoryCode, GetEnabled and GetLoggingEnabled answer NotImplemented until a DeviceManagerHook accepts a value
+- a DeviceManagerHook answer of Err(OK), or text longer than 255 bytes, is answered DeviceError and nothing is kept (the text is not cut)
+- SetResetKey answers NotImplemented, with or without a DeviceManagerHook
 - a case-insensitive string comparison (OcaStringComparisonType) compares the Unicode lowercase forms of both strings
 - a block search's class filter matches objects of the class it names and of every class derived from it (whose class ID it begins)
 - a block search result field that the ResultFlags do not ask for is sent empty or zero

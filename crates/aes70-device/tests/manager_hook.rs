@@ -86,6 +86,94 @@ impl DeviceManagerHook for Saving {
             .push((from, "message", text.clone()));
         Ok(text)
     }
+
+    fn set_logging_enabled(
+        &mut self,
+        from: Option<SessionId>,
+        enabled: bool,
+    ) -> Result<bool, OcaStatus> {
+        self.seen
+            .lock()
+            .unwrap()
+            .push((from, "logging", enabled.to_string()));
+        Ok(enabled)
+    }
+}
+
+/// A hook that answers every item with `status`, counting the calls.
+struct Refusing {
+    status: OcaStatus,
+    calls: Arc<Mutex<usize>>,
+}
+
+impl Refusing {
+    fn no<T>(&mut self) -> Result<T, OcaStatus> {
+        *self.calls.lock().unwrap() += 1;
+        Err(self.status)
+    }
+}
+
+impl DeviceManagerHook for Refusing {
+    fn set_device_name(
+        &mut self,
+        _: Option<SessionId>,
+        _: OcaString,
+    ) -> Result<OcaString, OcaStatus> {
+        self.no()
+    }
+    fn set_device_role(
+        &mut self,
+        _: Option<SessionId>,
+        _: OcaString,
+    ) -> Result<OcaString, OcaStatus> {
+        self.no()
+    }
+    fn set_user_inventory_code(
+        &mut self,
+        _: Option<SessionId>,
+        _: OcaString,
+    ) -> Result<OcaString, OcaStatus> {
+        self.no()
+    }
+    fn set_enabled(&mut self, _: Option<SessionId>, _: bool) -> Result<bool, OcaStatus> {
+        self.no()
+    }
+    fn set_message(&mut self, _: Option<SessionId>, _: OcaString) -> Result<OcaString, OcaStatus> {
+        self.no()
+    }
+    fn set_logging_enabled(&mut self, _: Option<SessionId>, _: bool) -> Result<bool, OcaStatus> {
+        self.no()
+    }
+}
+
+/// A hook that accepts every text item but keeps 300 bytes instead.
+struct TooLong;
+
+impl DeviceManagerHook for TooLong {
+    fn set_device_name(
+        &mut self,
+        _: Option<SessionId>,
+        _: OcaString,
+    ) -> Result<OcaString, OcaStatus> {
+        Ok("x".repeat(300))
+    }
+    fn set_device_role(
+        &mut self,
+        _: Option<SessionId>,
+        _: OcaString,
+    ) -> Result<OcaString, OcaStatus> {
+        Ok("x".repeat(300))
+    }
+    fn set_user_inventory_code(
+        &mut self,
+        _: Option<SessionId>,
+        _: OcaString,
+    ) -> Result<OcaString, OcaStatus> {
+        Ok("x".repeat(300))
+    }
+    fn set_message(&mut self, _: Option<SessionId>, _: OcaString) -> Result<OcaString, OcaStatus> {
+        Ok("x".repeat(300))
+    }
 }
 
 fn info() -> DeviceInfo {
@@ -286,6 +374,198 @@ fn hook_opens_the_other_settable_items() {
     assert_eq!(seen.lock().unwrap().len(), 4);
 }
 
+#[test]
+fn hook_opens_logging_enabled() {
+    let (mut dev, seen, _) = hooked();
+    let mut w = watcher(&mut dev);
+    let mut p = Peer::connect(&mut dev);
+    let r: Result<(bool,), _> = p.call(&mut dev, DM, dm::GET_LOGGING_ENABLED, &());
+    assert_eq!(r, Err(OcaStatus::NotImplemented));
+    let () = p
+        .call(&mut dev, DM, dm::SET_LOGGING_ENABLED, &(true,))
+        .unwrap();
+    assert_eq!(
+        *seen.lock().unwrap(),
+        [(Some(p.session()), "logging", "true".to_string())]
+    );
+    let (on,): (bool,) = p.call(&mut dev, DM, dm::GET_LOGGING_ENABLED, &()).unwrap();
+    assert!(on);
+    let got = changes(&mut w, &mut dev);
+    assert_eq!(got.len(), 1);
+    assert_eq!(got[0].0, dm::PROP_LOGGING_ENABLED);
+    assert!(value::<bool>(&got[0].1));
+}
+
+/// A manager locked by one session refuses another's set before the hook
+/// is asked.
+#[test]
+fn a_locked_manager_refuses_before_the_hook() {
+    let (mut dev, seen, _) = hooked();
+    dev.set_lockable(DM, true);
+    let mut owner = Peer::connect(&mut dev);
+    let () = owner
+        .call(&mut dev, DM, aes70_model::oca_root::SET_LOCK_NO_WRITE, &())
+        .unwrap();
+    let mut other = Peer::connect(&mut dev);
+    let r: Result<(), OcaStatus> =
+        other.call(&mut dev, DM, dm::SET_DEVICE_NAME, &("x".to_string(),));
+    assert_eq!(r, Err(OcaStatus::Locked));
+    let r: Result<(), OcaStatus> = other.call(&mut dev, DM, dm::SET_LOGGING_ENABLED, &(true,));
+    assert_eq!(r, Err(OcaStatus::Locked));
+    assert!(seen.lock().unwrap().is_empty());
+    // The lock's owner still gets through.
+    let () = owner
+        .call(&mut dev, DM, dm::SET_DEVICE_NAME, &("x".to_string(),))
+        .unwrap();
+    assert_eq!(seen.lock().unwrap().len(), 1);
+}
+
+/// The hook's refusal of each item reaches the controller; nothing is kept
+/// or announced. SetResetKey is not the hook's: still NotImplemented.
+#[test]
+fn hook_refuses_every_item() {
+    let mut dev = Device::new(info(), Limits::default());
+    let calls = Arc::new(Mutex::new(0));
+    let hook = Refusing {
+        status: OcaStatus::PermissionDenied,
+        calls: calls.clone(),
+    };
+    let h = dev.device_manager();
+    dev.with(h, |m, _| m.set_hook(hook));
+    let mut w = watcher(&mut dev);
+    let mut p = Peer::connect(&mut dev);
+    let text = ("v".to_string(),);
+    for method in [
+        dm::SET_DEVICE_NAME,
+        dm::SET_DEVICE_ROLE,
+        dm::SET_USER_INVENTORY_CODE,
+        dm::SET_MESSAGE,
+    ] {
+        let r: Result<(), OcaStatus> = p.call(&mut dev, DM, method, &text);
+        assert_eq!(r, Err(OcaStatus::PermissionDenied), "{method:?}");
+    }
+    for method in [dm::SET_ENABLED, dm::SET_LOGGING_ENABLED] {
+        let r: Result<(), OcaStatus> = p.call(&mut dev, DM, method, &(true,));
+        assert_eq!(r, Err(OcaStatus::PermissionDenied), "{method:?}");
+    }
+    assert_eq!(*calls.lock().unwrap(), 6);
+    let r: Result<(), OcaStatus> = p.call(
+        &mut dev,
+        DM,
+        dm::SET_RESET_KEY,
+        &([0u8; 16], aes70_model::OcaNetworkAddress::new()),
+    );
+    assert_eq!(r, Err(OcaStatus::NotImplemented));
+    assert_eq!(*calls.lock().unwrap(), 6);
+    let (name,): (String,) = p.call(&mut dev, DM, dm::GET_DEVICE_NAME, &()).unwrap();
+    let (role,): (String,) = p.call(&mut dev, DM, dm::GET_DEVICE_ROLE, &()).unwrap();
+    assert_eq!((name.as_str(), role.as_str()), ("Amp 1", ""));
+    assert!(changes(&mut w, &mut dev).is_empty());
+}
+
+/// A hook that "refuses" with OK would answer success and keep nothing:
+/// the controller is answered DeviceError instead.
+#[test]
+fn a_refusal_with_ok_is_a_device_error() {
+    let mut dev = Device::new(info(), Limits::default());
+    let calls = Arc::new(Mutex::new(0));
+    let hook = Refusing {
+        status: OcaStatus::OK,
+        calls,
+    };
+    let h = dev.device_manager();
+    dev.with(h, |m, _| m.set_hook(hook));
+    let mut p = Peer::connect(&mut dev);
+    let r: Result<(), OcaStatus> = p.call(&mut dev, DM, dm::SET_DEVICE_NAME, &("v".to_string(),));
+    assert_eq!(r, Err(OcaStatus::DeviceError));
+    let r: Result<(), OcaStatus> = p.call(&mut dev, DM, dm::SET_LOGGING_ENABLED, &(true,));
+    assert_eq!(r, Err(OcaStatus::DeviceError));
+}
+
+/// Text past 255 bytes returned by the hook is not cut: the command is
+/// answered DeviceError and nothing is kept or announced.
+#[test]
+fn too_long_a_value_from_the_hook_is_a_device_error() {
+    let mut dev = Device::new(info(), Limits::default());
+    let h = dev.device_manager();
+    dev.with(h, |m, _| m.set_hook(TooLong));
+    let mut w = watcher(&mut dev);
+    let mut p = Peer::connect(&mut dev);
+    for method in [
+        dm::SET_DEVICE_NAME,
+        dm::SET_DEVICE_ROLE,
+        dm::SET_USER_INVENTORY_CODE,
+        dm::SET_MESSAGE,
+    ] {
+        let r: Result<(), OcaStatus> = p.call(&mut dev, DM, method, &("v".to_string(),));
+        assert_eq!(r, Err(OcaStatus::DeviceError), "{method:?}");
+    }
+    let (name,): (String,) = p.call(&mut dev, DM, dm::GET_DEVICE_NAME, &()).unwrap();
+    assert_eq!(name, "Amp 1");
+    let r: Result<(String,), _> = p.call(&mut dev, DM, dm::GET_USER_INVENTORY_CODE, &());
+    assert_eq!(r, Err(OcaStatus::NotImplemented));
+    assert!(changes(&mut w, &mut dev).is_empty());
+}
+
+/// clear_hook: setters answer as without a hook, kept values stay;
+/// set_hook again replaces the hook.
+#[test]
+fn clear_and_replace_the_hook() {
+    let (mut dev, seen, _) = hooked();
+    let mut p = Peer::connect(&mut dev);
+    let () = p
+        .call(&mut dev, DM, dm::SET_DEVICE_ROLE, &("FOH".to_string(),))
+        .unwrap();
+    let h = dev.device_manager();
+    dev.with(h, |m, _| m.clear_hook());
+    let r: Result<(), OcaStatus> = p.call(&mut dev, DM, dm::SET_DEVICE_ROLE, &("x".to_string(),));
+    assert_eq!(r, Err(OcaStatus::NotImplemented));
+    let (role,): (String,) = p.call(&mut dev, DM, dm::GET_DEVICE_ROLE, &()).unwrap();
+    assert_eq!(role, "FOH");
+    let () = p
+        .call(&mut dev, DM, dm::SET_DEVICE_NAME, &("plain".to_string(),))
+        .unwrap();
+    assert_eq!(seen.lock().unwrap().len(), 1);
+    let calls = Arc::new(Mutex::new(0));
+    let hook = Refusing {
+        status: OcaStatus::Busy,
+        calls: calls.clone(),
+    };
+    dev.with(h, |m, _| m.set_hook(hook));
+    let r: Result<(), OcaStatus> = p.call(&mut dev, DM, dm::SET_DEVICE_NAME, &("y".to_string(),));
+    assert_eq!(r, Err(OcaStatus::Busy));
+    assert_eq!((seen.lock().unwrap().len(), *calls.lock().unwrap()), (1, 1));
+}
+
+/// Local code on a device with no hook: the other setters answer
+/// NotImplemented, whatever the length.
+#[test]
+fn local_code_without_a_hook() {
+    let mut dev = Device::new(info(), Limits::default());
+    let h = dev.device_manager();
+    let long = "x".repeat(300);
+    assert_eq!(
+        dev.with(h, |m, cx| m.set_device_role(cx, long.clone())),
+        Err(OcaStatus::NotImplemented)
+    );
+    assert_eq!(
+        dev.with(h, |m, cx| m.set_message(cx, long.clone())),
+        Err(OcaStatus::NotImplemented)
+    );
+    assert_eq!(
+        dev.with(h, |m, cx| m.set_user_inventory_code(cx, long.clone())),
+        Err(OcaStatus::NotImplemented)
+    );
+    assert_eq!(
+        dev.with(h, |m, cx| m.set_logging_enabled(cx, true)),
+        Err(OcaStatus::NotImplemented)
+    );
+    assert_eq!(
+        dev.with(h, |m, cx| m.set_device_name(cx, long)),
+        Err(OcaStatus::ParameterOutOfRange)
+    );
+}
+
 /// Without a hook the manager behaves as before hooks existed.
 #[test]
 fn without_a_hook_nothing_changes() {
@@ -314,6 +594,10 @@ fn without_a_hook_nothing_changes() {
         assert_eq!(r, Err(OcaStatus::NotImplemented), "{method:?}");
     }
     let r: Result<(), OcaStatus> = p.call(&mut dev, DM, dm::SET_ENABLED, &(true,));
+    assert_eq!(r, Err(OcaStatus::NotImplemented));
+    let r: Result<(), OcaStatus> = p.call(&mut dev, DM, dm::SET_LOGGING_ENABLED, &(true,));
+    assert_eq!(r, Err(OcaStatus::NotImplemented));
+    let r: Result<(bool,), _> = p.call(&mut dev, DM, dm::GET_LOGGING_ENABLED, &());
     assert_eq!(r, Err(OcaStatus::NotImplemented));
     let (role,): (String,) = p.call(&mut dev, DM, dm::GET_DEVICE_ROLE, &()).unwrap();
     let (message,): (String,) = p.call(&mut dev, DM, dm::GET_MESSAGE, &()).unwrap();

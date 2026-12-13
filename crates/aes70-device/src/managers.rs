@@ -26,15 +26,34 @@ const OCA_VERSION: OcaUint16 = 3;
 ///
 /// Each method gets who asked (`None` for local code, through
 /// [`crate::Device::with`]) and the value asked for. `Ok(value)` accepts:
-/// the manager keeps `value`, which may differ from the one asked for (text
-/// past [`MAX_TEXT_LEN`] bytes is cut), answers `OK` and, when it differs
-/// from the value held, raises `PropertyChanged` with it. `Err(status)`
-/// refuses: the controller is answered `status` and nothing changes.
+/// the manager keeps `value`, which may differ from the one asked for,
+/// answers `OK` and, when it differs from the value held, raises
+/// `PropertyChanged` with it. `Err(status)` refuses: the controller is
+/// answered `status` and nothing is kept or announced. Two answers are
+/// mistakes and are answered `DeviceError`, keeping nothing: `Err(OK)`, and
+/// text longer than [`MAX_TEXT_LEN`] bytes (it is not cut).
 ///
-/// With a hook set, text longer than [`MAX_TEXT_LEN`] bytes is refused with
-/// `ParameterOutOfRange` before the hook is asked. The defaults are the
-/// manager's behaviour without a hook: the device name is accepted as asked,
-/// every other item refused with `NotImplemented`. `Send`, as objects are.
+/// A lock is checked before the hook: a manager another session has locked
+/// answers `Locked` and the hook is not asked. With a hook set, text longer
+/// than [`MAX_TEXT_LEN`] bytes is refused with `ParameterOutOfRange` before
+/// the hook is asked, even by a method left to its default. The defaults
+/// otherwise answer as the manager does without a hook: the device name is
+/// accepted as asked, every other item refused with `NotImplemented`.
+/// `SetResetKey` is not the hook's (a security item that waits for the
+/// standard's text): it answers `NotImplemented`.
+///
+/// # What a hook must not do
+///
+/// The hook runs while the device handles a command, on the one thread or
+/// task that owns the device (with the `tokio` feature, the server task
+/// serving every connection). So it must return quickly: it must not block
+/// on I/O (no file writes, no network), sleep or wait on a lock other code
+/// may hold while it calls the device. It must not call back into the device:
+/// waiting on `tcp::DeviceHandle::with` from inside the hook
+/// deadlocks, as that job is queued for the very task running the hook.
+/// Decide from what the hook holds in memory, hand slow work (saving the
+/// value) to a task of your own, for example over a channel, and return.
+/// `Send`, as objects are.
 pub trait DeviceManagerHook: Send + 'static {
     /// `SetDeviceName` (3.5).
     fn set_device_name(
@@ -69,9 +88,9 @@ pub trait DeviceManagerHook: Send + 'static {
         Err(OcaStatus::NotImplemented)
     }
 
-    /// `SetEnabled` (3.12, deprecated in AES70-2024). `GetEnabled`
-    /// answers `NotImplemented` until a value has been accepted, then the
-    /// value kept.
+    /// `SetEnabled` (3.12). `GetEnabled` answers `NotImplemented` until
+    /// a value has been accepted, then the value kept.
+    #[deprecated(note = "deprecated in AES70-2024")]
     fn set_enabled(&mut self, from: Option<SessionId>, enabled: bool) -> Result<bool, OcaStatus> {
         let _ = (from, enabled);
         Err(OcaStatus::NotImplemented)
@@ -85,6 +104,18 @@ pub trait DeviceManagerHook: Send + 'static {
         text: OcaString,
     ) -> Result<OcaString, OcaStatus> {
         let _ = (from, text);
+        Err(OcaStatus::NotImplemented)
+    }
+
+    /// `SetLoggingEnabled` (3.25). `GetLoggingEnabled` answers
+    /// `NotImplemented` until a value has been accepted, then the value
+    /// kept.
+    fn set_logging_enabled(
+        &mut self,
+        from: Option<SessionId>,
+        enabled: bool,
+    ) -> Result<bool, OcaStatus> {
+        let _ = (from, enabled);
         Err(OcaStatus::NotImplemented)
     }
 }
@@ -102,6 +133,9 @@ pub struct DeviceManager {
     /// `NotImplemented`.
     enabled: Option<bool>,
     message: OcaString,
+    /// `None` until a hook accepts one: `GetLoggingEnabled` is then
+    /// `NotImplemented`.
+    logging_enabled: Option<bool>,
     hook: Option<Box<dyn DeviceManagerHook>>,
 }
 
@@ -113,6 +147,7 @@ impl core::fmt::Debug for DeviceManager {
             .field("user_inventory_code", &self.user_inventory_code)
             .field("enabled", &self.enabled)
             .field("message", &self.message)
+            .field("logging_enabled", &self.logging_enabled)
             .field("hook", &self.hook.is_some())
             .finish()
     }
@@ -123,6 +158,24 @@ impl core::fmt::Debug for DeviceManager {
 fn checked(text: OcaString) -> Result<OcaString, OcaStatus> {
     if text.len() > MAX_TEXT_LEN {
         return Err(OcaStatus::ParameterOutOfRange);
+    }
+    Ok(text)
+}
+
+/// The hook's answer, with its mistake `Err(OK)` made `DeviceError`.
+fn decided<T>(answer: Result<T, OcaStatus>) -> Result<T, OcaStatus> {
+    match answer {
+        Err(OcaStatus::OK) => Err(OcaStatus::DeviceError),
+        answer => answer,
+    }
+}
+
+/// The hook's answer for a text item: as [`decided`], and `DeviceError`
+/// for text longer than [`MAX_TEXT_LEN`] bytes, which is not cut.
+fn decided_text(answer: Result<OcaString, OcaStatus>) -> Result<OcaString, OcaStatus> {
+    let text = decided(answer)?;
+    if text.len() > MAX_TEXT_LEN {
+        return Err(OcaStatus::DeviceError);
     }
     Ok(text)
 }
@@ -158,20 +211,24 @@ impl DeviceManager {
             user_inventory_code: None,
             enabled: None,
             message: String::new(),
+            logging_enabled: None,
             hook: None,
         }
     }
 
     /// Sets the hook that decides `SetDeviceName`, `SetDeviceRole`,
-    /// `SetUserInventoryCode`, `SetEnabled` and `SetMessage`, replacing
+    /// `SetUserInventoryCode`, `SetEnabled`, `SetMessage` and
+    /// `SetLoggingEnabled`, replacing
     /// any set before; call it through [`crate::Device::with`] on
     /// [`crate::Device::device_manager`].
     pub fn set_hook(&mut self, hook: impl DeviceManagerHook) {
         self.hook = Some(Box::new(hook));
     }
 
-    /// Takes the hook away: the manager behaves as it does without one.
-    /// The values kept so far stay.
+    /// Takes the hook away: the setters other than the name answer
+    /// `NotImplemented` again and the name is accepted as asked. The values
+    /// kept so far stay, and their getters still answer them, so the
+    /// manager is not as one that never had a hook.
     pub fn clear_hook(&mut self) {
         self.hook = None;
     }
@@ -204,7 +261,7 @@ impl OcaDeviceManager for DeviceManager {
     fn set_device_name(&mut self, cx: &mut Context<'_>, name: OcaString) -> Result<(), OcaStatus> {
         let mut name = checked(name)?;
         if let Some(hook) = &mut self.hook {
-            name = cut_text(hook.set_device_name(cx.session(), name)?);
+            name = decided_text(hook.set_device_name(cx.session(), name))?;
         }
         keep(
             cx,
@@ -221,7 +278,7 @@ impl OcaDeviceManager for DeviceManager {
 
     fn set_device_role(&mut self, cx: &mut Context<'_>, role: OcaString) -> Result<(), OcaStatus> {
         let hook = self.hook()?;
-        let role = cut_text(hook.set_device_role(cx.session(), checked(role)?)?);
+        let role = decided_text(hook.set_device_role(cx.session(), checked(role)?))?;
         keep(
             cx,
             oca_device_manager::PROP_DEVICE_ROLE,
@@ -243,7 +300,7 @@ impl OcaDeviceManager for DeviceManager {
         code: OcaString,
     ) -> Result<(), OcaStatus> {
         let hook = self.hook()?;
-        let code = cut_text(hook.set_user_inventory_code(cx.session(), checked(code)?)?);
+        let code = decided_text(hook.set_user_inventory_code(cx.session(), checked(code)?))?;
         if self.user_inventory_code.as_ref() != Some(&code) {
             cx.property_changed(oca_device_manager::PROP_USER_INVENTORY_CODE, &code);
             self.user_inventory_code = Some(code);
@@ -255,9 +312,10 @@ impl OcaDeviceManager for DeviceManager {
         self.enabled.ok_or(OcaStatus::NotImplemented)
     }
 
+    #[allow(deprecated)]
     fn set_enabled(&mut self, cx: &mut Context<'_>, enabled: bool) -> Result<(), OcaStatus> {
         let hook = self.hook()?;
-        let enabled = hook.set_enabled(cx.session(), enabled)?;
+        let enabled = decided(hook.set_enabled(cx.session(), enabled))?;
         if self.enabled != Some(enabled) {
             cx.property_changed(oca_device_manager::PROP_CONTROL_ENABLED, &enabled);
             self.enabled = Some(enabled);
@@ -275,13 +333,31 @@ impl OcaDeviceManager for DeviceManager {
 
     fn set_message(&mut self, cx: &mut Context<'_>, text: OcaString) -> Result<(), OcaStatus> {
         let hook = self.hook()?;
-        let text = cut_text(hook.set_message(cx.session(), checked(text)?)?);
+        let text = decided_text(hook.set_message(cx.session(), checked(text)?))?;
         keep(
             cx,
             oca_device_manager::PROP_MESSAGE,
             &mut self.message,
             text,
         );
+        Ok(())
+    }
+
+    fn get_logging_enabled(&mut self, _cx: &mut Context<'_>) -> Result<bool, OcaStatus> {
+        self.logging_enabled.ok_or(OcaStatus::NotImplemented)
+    }
+
+    fn set_logging_enabled(
+        &mut self,
+        cx: &mut Context<'_>,
+        enabled: bool,
+    ) -> Result<(), OcaStatus> {
+        let hook = self.hook()?;
+        let enabled = decided(hook.set_logging_enabled(cx.session(), enabled))?;
+        if self.logging_enabled != Some(enabled) {
+            cx.property_changed(oca_device_manager::PROP_LOGGING_ENABLED, &enabled);
+            self.logging_enabled = Some(enabled);
+        }
         Ok(())
     }
 
