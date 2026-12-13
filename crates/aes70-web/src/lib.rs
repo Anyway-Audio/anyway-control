@@ -1,0 +1,33 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+#![doc = include_str!("../README.md")]
+
+#[cfg(feature = "wasm")]
+pub mod bindings;
+pub mod engine;
+pub mod json;
+pub mod session;
+pub mod value;
+
+pub use engine::Engine;
+pub use session::{Answered, Event, Options, Reason, RequestId, Session, State, TransportId};
+
+/// The controller core this crate wraps (`aes70-controller`), with the
+/// model and the wire protocol as `aes70_controller::model` and
+/// `aes70_controller::ocp1`.
+pub use aes70_controller as controller;
+
+/// This crate's rules that neither the standard nor the wire-format notes
+/// settle, one entry per rule; do not present them as settled. The README
+/// lists the same entries.
+pub const PROVISIONAL: &[&str] = &[
+    "a session asks for its first transport when it is made; a transport not opened within connect_timeout_ms, or closed before the mirror is Live, is a failed attempt",
+    "the wait after a failed attempt or a loss starts at first_retry_ms and doubles after each attempt that does not reach Live, up to max_retry_ms; reaching Live starts it again from first_retry_ms; each wait is shortened by a random part of up to a quarter of it",
+    "a keep-alive interval set while a transport is open with another interval drops that transport and asks at once for a new one, with no wait and no failed attempt counted",
+    "a call into the session later than the connection's next deadline by the keep-alive interval or more is a lapse, given once per deadline; with a keep-alive interval of 0 there are none",
+    "every receive runs what is due, as handle_timeout does",
+    "the host's subscriptions are made again on every connection, each answer given; notifications past max_notifications are dropped and counted",
+    "reads and calls need an open transport and are not queued across a loss; those open when it is lost fail with Closed",
+];
