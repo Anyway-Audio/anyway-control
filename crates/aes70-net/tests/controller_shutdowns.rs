@@ -82,8 +82,8 @@ async fn shutdowns_of_closed_connections_are_bounded() {
     }
     // Every shutdown task has had its first poll.
     tokio::time::sleep(Duration::from_millis(50)).await;
+    // Exactly the bound: no more are held, and up to it every stream is
+    // given its shutdown (the only streams in this process are ours).
     let held = alive.load(Ordering::SeqCst);
-    assert!(held <= 256, "{held} streams are being shut down at once");
-    // The bound is a bound, not a refusal: shutdowns are still tried.
-    assert!(held > 0, "no stream is being shut down");
+    assert_eq!(held, 256, "streams being shut down at once");
 }
