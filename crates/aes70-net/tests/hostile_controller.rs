@@ -110,13 +110,36 @@ const KEEP_ALIVE_MS: u32 = 200;
 /// Panics seen by any thread since the hook was installed.
 static PANICS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
-/// Counts every panic, then does what the hook did before.
-fn count_panics() {
-    let before = std::panic::take_hook();
+/// The panic hook as it was before [`count_panics`].
+type Hook = Box<dyn Fn(&std::panic::PanicHookInfo<'_>) + Sync + Send + 'static>;
+
+/// Puts the hook that was there before back when dropped.
+struct CountingPanics(Arc<Hook>);
+
+impl Drop for CountingPanics {
+    fn drop(&mut self) {
+        // `set_hook` panics on a panicking thread; the test has failed
+        // then, and the process ends with it.
+        if std::thread::panicking() {
+            return;
+        }
+        // Drops the counting hook and with it its share of the old one.
+        drop(std::panic::take_hook());
+        let before = Arc::clone(&self.0);
+        std::panic::set_hook(Box::new(move |info| before(info)));
+    }
+}
+
+/// Counts every panic, then does what the hook did before, until the
+/// guard is dropped.
+fn count_panics() -> CountingPanics {
+    let before: Arc<Hook> = Arc::new(std::panic::take_hook());
+    let chained = Arc::clone(&before);
     std::panic::set_hook(Box::new(move |info| {
         PANICS.fetch_add(1, Ordering::SeqCst);
-        before(info);
+        chained(info);
     }));
+    CountingPanics(before)
 }
 
 /// A PDU the device sent, and how many commands the mirror had sent
@@ -523,7 +546,7 @@ fn flood_pdu() -> Vec<u8> {
 
 #[tokio::test(flavor = "current_thread")]
 async fn a_hostile_tcp_device_cannot_grow_or_hang_a_mirror() {
-    count_panics();
+    let _counting = count_panics();
     let (session, live_at) = recorded();
     assert!(session.len() > 20 && live_at > 5 && live_at < session.len());
     let flood = flood_pdu().repeat(2);
