@@ -9,9 +9,10 @@
 mod support;
 
 use aes70_controller::mirror::{Change, MirrorLimits, MirrorState, ValueState};
-use aes70_controller::{Error, Identity};
+use aes70_controller::{Error, Identity, Limits};
 use aes70_model::{
-    oca_gain, OcaModelDescription, OcaObjectIdentification, OcaStatus, OCA_BLOCK, OCA_GAIN,
+    oca_gain, oca_worker, OcaModelDescription, OcaObjectIdentification, OcaStatus, OCA_BLOCK,
+    OCA_GAIN,
 };
 use aes70_ocp1::{to_bytes, Value};
 use support::mirror::{
@@ -38,7 +39,7 @@ fn vanished_object_is_removed() {
         s.mirror.root().unwrap().members.as_deref(),
         Some(&[4097][..])
     );
-    assert_eq!(s.mirror.find("Stays"), Some(4097));
+    assert_eq!(s.mirror.find("Stays"), Ok(4097));
 }
 
 #[test]
@@ -56,7 +57,182 @@ fn refused_role_is_none_and_never_found() {
     assert_eq!(s.mirror.state(), MirrorState::Live);
     assert_eq!(s.mirror.object(4096).unwrap().role, None);
     assert_eq!(s.mirror.object(4097).unwrap().role.as_deref(), Some(""));
-    assert_eq!(s.mirror.find_all(""), [4097]);
+    assert_eq!(s.mirror.find(""), Ok(4097));
+}
+
+/// A refused or timed-out label read leaves the label unknown: it is no
+/// error, and the mirror is not truncated.
+#[test]
+fn refused_label_is_none() {
+    let mut s = Scripted::new(MirrorLimits::default());
+    s.serve(|c| match (c.target, c.method) {
+        (ROOT, GET_MEMBERS) => one(&vec![
+            member(4096, OCA_GAIN.class_id),
+            member(4097, OCA_GAIN.class_id),
+        ]),
+        (4096, GET_ROLE) => one(&String::from("A")),
+        (4096, oca_worker::GET_LABEL) => refuse(OcaStatus::NotImplemented),
+        (4097, GET_ROLE) => one(&String::from("B")),
+        (4097, oca_worker::GET_LABEL) => one(&String::from("Bee")),
+        _ => base(c),
+    });
+    assert_eq!(s.mirror.state(), MirrorState::Live);
+    assert_eq!(s.mirror.object(4096).unwrap().label, None);
+    assert_eq!(s.mirror.object(4096).unwrap().role.as_deref(), Some("A"));
+    assert_eq!(s.mirror.object(4097).unwrap().label.as_deref(), Some("Bee"));
+    // The root's label, refused by `base`.
+    assert_eq!(s.mirror.root().unwrap().label, None);
+    assert!(!s.mirror.truncated());
+    assert_eq!(s.mirror.find("B"), Ok(4097));
+    assert!(s.mirror.find("Bee").is_err());
+}
+
+/// A block is followed for its members; a change of its label comes with
+/// the same subscription and is kept, announced as `Change::Object`.
+#[test]
+fn a_block_label_change_is_kept() {
+    let mut s = Scripted::new(MirrorLimits::default());
+    s.serve(|c| match (c.target, c.method) {
+        (ROOT, oca_worker::GET_LABEL) => one(&String::from("Old")),
+        _ => base(c),
+    });
+    assert_eq!(s.mirror.root().unwrap().label.as_deref(), Some("Old"));
+    s.changes();
+    let pdu = Script::notification2(
+        ROOT,
+        PROPERTY_CHANGED,
+        false,
+        &changed(
+            oca_worker::PROP_LABEL,
+            &to_bytes(&String::from("New")).unwrap(),
+        ),
+    );
+    assert!(!s.notify(&pdu));
+    assert_eq!(s.mirror.root().unwrap().label.as_deref(), Some("New"));
+    assert_eq!(s.changes(), [Change::Object(ROOT)]);
+    assert_eq!(s.mirror.root().unwrap().role.as_deref(), Some("Root"));
+}
+
+/// A recovery reads every label again and reports one that changed.
+#[test]
+fn a_recovery_reports_a_changed_label() {
+    let mut s = Scripted::new(MirrorLimits::default());
+    s.serve(|c| match (c.target, c.method) {
+        (ROOT, oca_worker::GET_LABEL) => one(&String::from("Old")),
+        _ => base(c),
+    });
+    s.changes();
+    s.mirror.connection_lost();
+    s.reconnect();
+    s.start();
+    s.serve(|c| match (c.target, c.method) {
+        (ROOT, oca_worker::GET_LABEL) => one(&String::from("New")),
+        _ => base(c),
+    });
+    assert_eq!(s.mirror.state(), MirrorState::Live);
+    assert_eq!(s.mirror.root().unwrap().label.as_deref(), Some("New"));
+    assert!(s.changes().contains(&Change::Object(ROOT)));
+}
+
+/// The members of the root block: gains 4096 on, `n` of them.
+fn gains(n: u32) -> Vec<OcaObjectIdentification> {
+    (0..n)
+        .map(|i| member(4096 + i, OCA_GAIN.class_id))
+        .collect()
+}
+
+/// `Live` does not wait for labels: they are read after it and each
+/// arrives as a change to its object.
+#[test]
+fn live_comes_before_labels() {
+    let mut s = Scripted::new(MirrorLimits::default());
+    let waiting = s.serve_some(|c| match (c.target, c.method) {
+        (ROOT, GET_MEMBERS) => Some(one(&gains(2))),
+        (_, oca_worker::GET_LABEL) => None,
+        _ => Some(base(c)),
+    });
+    assert_eq!(s.mirror.state(), MirrorState::Live);
+    assert_eq!(waiting.len(), 3, "{waiting:?}");
+    assert!(waiting.iter().all(|c| c.method == oca_worker::GET_LABEL));
+    s.changes();
+    for c in &waiting {
+        let label = to_bytes(&format!("L{}", c.target)).unwrap();
+        s.conn.receive(&Script::answer(c.handle, 0, 1, &label), 0);
+    }
+    s.serve(base);
+    assert_eq!(
+        s.mirror.object(4096).unwrap().label.as_deref(),
+        Some("L4096")
+    );
+    assert_eq!(s.mirror.root().unwrap().label.as_deref(), Some("L100"));
+    let mut changes = s.changes();
+    changes.sort_by_key(|c| format!("{c:?}"));
+    assert_eq!(
+        changes,
+        [
+            Change::Object(ROOT),
+            Change::Object(4096),
+            Change::Object(4097)
+        ]
+    );
+}
+
+/// A device that never answers GetLabel: after the first label read that
+/// times out, no more are asked on that connection. Nothing fails.
+#[test]
+fn a_label_timeout_stops_label_reads() {
+    let conn = Limits {
+        keep_alive_ms: 0,
+        ..Limits::default()
+    };
+    let mut s = Scripted::with_limits(conn, MirrorLimits::default());
+    let respond = |c: &Sent| match (c.target, c.method) {
+        (ROOT, GET_MEMBERS) => Some(one(&gains(20))),
+        (_, oca_worker::GET_LABEL) => None,
+        _ => Some(base(c)),
+    };
+    let first = s.serve_some(respond).len();
+    assert_eq!(s.mirror.state(), MirrorState::Live);
+    assert!((1..21).contains(&first), "{first} asked at once");
+    s.time_out(60_000);
+    let later = s.serve_some(respond);
+    assert!(
+        later.is_empty(),
+        "no label asked after a timeout: {later:?}"
+    );
+    assert_eq!(s.mirror.state(), MirrorState::Live);
+    assert!(!s.mirror.truncated());
+    assert!(s.mirror.objects().all(|o| o.label.is_none()));
+}
+
+/// A refusal by status, `BadONo` included, leaves that label unknown and
+/// the object in place; the other labels are still read. A label past
+/// `max_value_bytes` is not kept.
+#[test]
+fn a_refused_label_does_not_stop_the_others() {
+    let mut s = Scripted::new(MirrorLimits {
+        max_value_bytes: 16,
+        ..MirrorLimits::default()
+    });
+    s.serve(|c| match (c.target, c.method) {
+        (ROOT, GET_MEMBERS) => one(&gains(12)),
+        (4096, oca_worker::GET_LABEL) => refuse(OcaStatus::NotImplemented),
+        (4097, oca_worker::GET_LABEL) => refuse(OcaStatus::BadONo),
+        (4098, oca_worker::GET_LABEL) => one(&"x".repeat(100)),
+        (_, oca_worker::GET_LABEL) => one(&format!("L{}", c.target)),
+        _ => base(c),
+    });
+    assert_eq!(s.mirror.state(), MirrorState::Live);
+    assert_eq!(s.mirror.object(4096).unwrap().label, None);
+    assert_eq!(s.mirror.object(4097).unwrap().label, None);
+    assert_eq!(s.mirror.object(4098).unwrap().label, None);
+    for o in 4099..4108 {
+        assert_eq!(
+            s.mirror.object(o).unwrap().label,
+            Some(format!("L{o}")),
+            "#{o}"
+        );
+    }
 }
 
 #[test]
@@ -126,7 +302,7 @@ fn removed_block_removes_its_subtree() {
     };
     s.serve(|c| answer(c, listed));
     assert_eq!(s.mirror.state(), MirrorState::Live);
-    assert_eq!(s.mirror.find("R4096/R4097"), Some(4097));
+    assert_eq!(s.mirror.find("R4096/R4097"), Ok(4097));
     s.changes();
     listed = false;
     let pdu = Script::notification2(
@@ -318,7 +494,7 @@ fn moved_object_survives_reordered_rereads() {
         s.mirror.object(200).unwrap().members.as_deref(),
         Some(&[][..])
     );
-    assert_eq!(s.mirror.find("R300/R400"), Some(400));
+    assert_eq!(s.mirror.find("R300/R400"), Ok(400));
     // Carried over: the reader is told its owner changed.
     let changes = s.changes();
     assert!(changes.contains(&Change::Object(400)), "{changes:?}");
@@ -368,4 +544,171 @@ fn hostile_input_during_sync_still_reaches_live() {
     );
     assert_eq!(s.mirror.state(), MirrorState::Live);
     assert!(s.mirror.object(4096).unwrap().watched);
+}
+
+/// An exception notification of PropertyChanged carries exception data,
+/// not a change: even data that would read as one changes no value nor
+/// label; the reader is told once, by `Change::Exception`.
+#[test]
+fn an_exception_notification_changes_no_value() {
+    let answer = |c: &Sent| match (c.target, c.method) {
+        (ROOT, GET_MEMBERS) => one(&vec![member(4096, OCA_GAIN.class_id)]),
+        (4096, GET_ROLE) => one(&String::from("g")),
+        (4096, oca_worker::GET_LABEL) => one(&String::from("Gain")),
+        (4096, m) if m == oca_gain::GET_GAIN => support::mirror::gain_reply(0.0),
+        _ => base(c),
+    };
+    let mut s = Scripted::new(MirrorLimits::default());
+    s.serve(answer);
+    s.mirror.watch(&mut s.conn, 4096, 0);
+    s.serve(answer);
+    s.changes();
+    let gain = |s: &Scripted| {
+        s.mirror
+            .object(4096)
+            .unwrap()
+            .property(oca_gain::PROP_GAIN)
+            .unwrap()
+            .state
+            .clone()
+    };
+    assert_eq!(gain(&s), ValueState::Current(Value::F32(0.0)));
+    // Data that parses as a change of the gain to 5 dB, and of the label.
+    let as_gain = changed(oca_gain::PROP_GAIN, &5.0f32.to_be_bytes());
+    let as_label = changed(
+        oca_worker::PROP_LABEL,
+        &to_bytes(&String::from("Wrong")).unwrap(),
+    );
+    for data in [&as_gain, &as_label, &as_gain] {
+        let pdu = Script::notification2(4096, PROPERTY_CHANGED, true, data);
+        assert!(!s.notify(&pdu));
+    }
+    assert_eq!(gain(&s), ValueState::Current(Value::F32(0.0)));
+    assert_eq!(
+        s.mirror.object(4096).unwrap().label.as_deref(),
+        Some("Gain")
+    );
+    assert_eq!(s.changes(), [Change::Exception(4096)], "once while unread");
+    // The same data without the flag is a change.
+    let pdu = Script::notification2(4096, PROPERTY_CHANGED, false, &as_gain);
+    s.notify(&pdu);
+    assert_eq!(gain(&s), ValueState::Current(Value::F32(5.0)));
+}
+
+/// A label read per object after `Live` on a large device, the feed not
+/// drained: one `Object` change per object, waiting apart from the
+/// bounded changes, so labels alone never overflow the feed and a watched
+/// value's change still gets in.
+#[test]
+fn labels_of_a_large_device_do_not_overflow_the_feed() {
+    const N: u32 = 10_000;
+    let list: Vec<OcaObjectIdentification> = (0..N)
+        .map(|i| member(10_000 + i, OCA_GAIN.class_id))
+        .collect();
+    let labels = std::cell::Cell::new(0u32);
+    let answer = |c: &Sent| match (c.target, c.method) {
+        (ROOT, GET_MEMBERS) => one(&list),
+        (_, GET_ROLE) => one(&format!("R{}", c.target)),
+        (_, oca_worker::GET_LABEL) => {
+            labels.set(labels.get() + 1);
+            one(&format!("L{}", c.target))
+        }
+        (_, m) if m == oca_gain::GET_GAIN => support::mirror::gain_reply(0.0),
+        _ => base(c),
+    };
+    let mut s = Scripted::new(MirrorLimits::default());
+    s.mirror.watch(&mut s.conn, 10_000, 0);
+    s.serve(answer);
+    assert_eq!(s.mirror.state(), MirrorState::Live);
+    // Every object's label, the root's too (the watched one's also by its
+    // watch).
+    assert!(labels.get() > N, "{}", labels.get());
+    // A label changed again while its first change waits is not queued
+    // again.
+    let pdu = Script::notification2(
+        10_000,
+        PROPERTY_CHANGED,
+        false,
+        &changed(
+            oca_worker::PROP_LABEL,
+            &to_bytes(&String::from("Again")).unwrap(),
+        ),
+    );
+    s.notify(&pdu);
+    let pdu = Script::notification2(
+        10_000,
+        PROPERTY_CHANGED,
+        false,
+        &changed(oca_gain::PROP_GAIN, &3.0f32.to_be_bytes()),
+    );
+    s.notify(&pdu);
+    let changes = s.changes();
+    assert!(!changes.contains(&Change::Overflow), "no overflow");
+    let objects = changes
+        .iter()
+        .filter(|c| matches!(c, Change::Object(_)))
+        .count();
+    assert_eq!(objects, N as usize + 1);
+    assert!(changes.contains(&Change::Property {
+        ono: 10_000,
+        id: oca_gain::PROP_GAIN
+    }));
+    assert_eq!(
+        s.mirror.object(10_000).unwrap().label.as_deref(),
+        Some("Again")
+    );
+}
+
+/// A block's member list that timed out twice is given up; a later read
+/// of it that times out is still sent again once.
+#[test]
+fn a_list_given_up_is_retried_again_later() {
+    let conn = Limits {
+        keep_alive_ms: 0,
+        ..Limits::default()
+    };
+    let mut s = Scripted::with_limits(conn, MirrorLimits::default());
+    let reads = std::cell::Cell::new(0);
+    let mut respond = |c: &Sent| match (c.target, c.method) {
+        (ROOT, GET_MEMBERS) => Some(one(&vec![member(200, OCA_BLOCK.class_id)])),
+        (200, GET_MEMBERS) => {
+            reads.set(reads.get() + 1);
+            None
+        }
+        (_, GET_ROLE) => Some(one(&format!("R{}", c.target))),
+        _ => Some(base(c)),
+    };
+    s.serve_some(&mut respond);
+    // Every read of it (the sync's, and the one when the block becomes
+    // followed) times out, each sent again once, until none is left.
+    let mut now = 0;
+    for _ in 0..10 {
+        now += 5_000;
+        s.time_out(now);
+        s.serve_some(&mut respond);
+    }
+    assert_eq!(s.mirror.state(), MirrorState::Live);
+    let given_up = reads.get();
+    assert!(given_up >= 2, "{given_up}");
+    assert!(!s.mirror.object(200).unwrap().members_read);
+    // The block says its members changed: read again, and once more after
+    // a timeout.
+    let pdu = Script::notification2(
+        200,
+        PROPERTY_CHANGED,
+        false,
+        &changed(
+            MEMBERS,
+            &to_bytes(&Vec::<OcaObjectIdentification>::new()).unwrap(),
+        ),
+    );
+    s.notify(&pdu);
+    s.serve_some(&mut respond);
+    assert_eq!(reads.get(), given_up + 1);
+    s.time_out(now + 5_000);
+    s.serve_some(&mut respond);
+    assert_eq!(reads.get(), given_up + 2, "a new read is retried once too");
+    s.time_out(now + 10_000);
+    s.serve_some(&mut respond);
+    assert_eq!(reads.get(), given_up + 2, "then given up");
 }

@@ -9,10 +9,11 @@
 mod support;
 
 use aes70_controller::mirror::{Change, MirrorLimits, MirrorState, ValueState};
+use aes70_controller::role_path::RolePathError;
 use aes70_controller::{Identity, Limits};
 use aes70_device::controls::{Gain, Mute};
 use aes70_device::{Block, Device, DeviceInfo};
-use aes70_model::{oca_gain, oca_level_sensor, MethodId, PropertyId};
+use aes70_model::{oca_agent, oca_gain, oca_level_sensor, oca_worker, MethodId, PropertyId};
 use aes70_ocp1::Value;
 use support::mirror::{amp, Rig, GET_ROLE, SUBSCRIPTION_MANAGER};
 
@@ -32,9 +33,9 @@ fn sync_builds_the_tree() {
             version: "1.0".into(),
         }
     );
-    assert_eq!(m.find("Ch 1/Gain"), Some(ch[0].gain.ono()));
-    assert_eq!(m.find("Ch 2/Level"), Some(ch[1].level.ono()));
-    assert_eq!(m.find("Ch 3/Gain"), None);
+    assert_eq!(m.find("Ch 1/Gain"), Ok(ch[0].gain.ono()));
+    assert_eq!(m.find("Ch 2/Level"), Ok(ch[1].level.ono()));
+    assert_eq!(m.find("Ch 3/Gain"), Err(RolePathError::NotFound));
     let root = m.root().unwrap();
     assert_eq!(
         root.members.as_deref(),
@@ -61,7 +62,14 @@ fn sync_builds_the_tree() {
         .position(|c| *c == Change::State(MirrorState::Live))
         .expect("Live");
     assert!(changes[..live].contains(&Change::Identity));
-    assert_eq!(changes.len(), live + 1, "{changes:?}");
+    // After Live only the labels, read last, each a change to its object:
+    // the root, two blocks and six controls (not the managers).
+    let after = &changes[live + 1..];
+    assert_eq!(after.len(), 9, "{changes:?}");
+    assert!(
+        after.iter().all(|c| matches!(c, Change::Object(_))),
+        "{changes:?}"
+    );
 }
 
 #[test]
@@ -82,7 +90,69 @@ fn unwatched_values_are_not_read() {
         .filter(|(t, _)| *t == gain)
         .map(|&(_, m)| m)
         .collect();
-    assert_eq!(to_gain, [GET_ROLE]);
+    assert_eq!(to_gain, [GET_ROLE, oca_worker::GET_LABEL]);
+}
+
+/// Each object's label is read in the same pass as its role; the managers,
+/// whose classes have no label, are not asked. Labels do not take part in
+/// role paths.
+#[test]
+fn labels_are_read_with_roles() {
+    let mut dev = Device::new(support::mirror::amp_info(), aes70_device::Limits::default());
+    let root = dev.root();
+    let block = dev.add(root, "Ch 1", Block::with_label("Vocals")).unwrap();
+    let gain = dev
+        .add(block, "Gain", Gain::new("Lead", -80.0..=12.0, 0.0))
+        .unwrap();
+    let rig = Rig::live(dev, MirrorLimits::default());
+    let m = &rig.mirror;
+    assert_eq!(m.state(), MirrorState::Live);
+    assert_eq!(m.object(gain.ono()).unwrap().label.as_deref(), Some("Lead"));
+    assert_eq!(
+        m.object(block.ono()).unwrap().label.as_deref(),
+        Some("Vocals")
+    );
+    assert_eq!(m.root().unwrap().label.as_deref(), Some(""));
+    assert_eq!(m.object(1).unwrap().label, None);
+    assert_eq!(m.find("Ch 1/Gain"), Ok(gain.ono()));
+    assert_eq!(m.find("Vocals/Lead"), Err(RolePathError::NotFound));
+    assert_eq!(m.role_paths()[&gain.ono()], "Ch 1/Gain");
+    let to_gain: Vec<MethodId> = rig
+        .sent
+        .iter()
+        .filter(|(t, _)| *t == gain.ono())
+        .map(|&(_, m)| m)
+        .collect();
+    assert_eq!(to_gain, [GET_ROLE, oca_worker::GET_LABEL]);
+    let asked_a_manager = rig.sent.iter().any(|&(t, method)| {
+        m.managers().contains(&t)
+            && (method == oca_worker::GET_LABEL || method == oca_agent::GET_LABEL)
+    });
+    assert!(!asked_a_manager);
+    assert!(!m.truncated());
+}
+
+/// A label changed on the device while the object is watched comes in by
+/// its notification: the entry's label follows, with `Change::Object`.
+#[test]
+fn a_watched_label_is_kept_fresh() {
+    let (dev, ch) = amp();
+    let mut rig = Rig::live(dev, MirrorLimits::default());
+    let gain = ch[0].gain.ono();
+    assert_eq!(
+        rig.mirror.object(gain).unwrap().label.as_deref(),
+        Some("Gain")
+    );
+    rig.watch(gain);
+    rig.changes();
+    rig.set(gain, oca_worker::PROP_LABEL, Value::String("Lead".into()))
+        .unwrap();
+    rig.pump();
+    let entry = rig.mirror.object(gain).unwrap();
+    assert_eq!(entry.label.as_deref(), Some("Lead"));
+    assert_eq!(entry.role.as_deref(), Some("Gain"));
+    assert!(rig.changes().contains(&Change::Object(gain)));
+    assert_eq!(rig.mirror.find("Ch 1/Gain"), Ok(gain));
 }
 
 #[test]
@@ -274,13 +344,18 @@ fn object_added_at_runtime_appears() {
         .unwrap()
         .ono();
     rig.pump();
-    assert_eq!(rig.changes(), [Change::ObjectAdded(trim)]);
+    // Its label is read after, and arrives as a change to the object.
+    assert_eq!(
+        rig.changes(),
+        [Change::ObjectAdded(trim), Change::Object(trim)]
+    );
     let entry = rig.mirror.object(trim).unwrap();
     assert_eq!(entry.role.as_deref(), Some("Trim"));
+    assert_eq!(entry.label.as_deref(), Some("Trim"));
     assert!(!entry.followed, "neither a block nor watched");
     assert!(rig.mirror.object(ch[0].block.ono()).unwrap().followed);
     assert_eq!(entry.owner, Some(ch[0].block.ono()));
-    assert_eq!(rig.mirror.find("Ch 1/Trim"), Some(trim));
+    assert_eq!(rig.mirror.find("Ch 1/Trim"), Ok(trim));
     let members = rig
         .mirror
         .object(ch[0].block.ono())
@@ -306,12 +381,15 @@ fn object_added_at_runtime_appears() {
         rig.changes(),
         [
             Change::ObjectAdded(inner.ono()),
-            // The new block's subscription is confirmed: it is followed.
+            // The new block's subscription is confirmed: it is followed;
+            // then its label comes, the first change still unread
+            // standing for both.
             Change::Object(inner.ono()),
-            Change::ObjectAdded(deep)
+            Change::ObjectAdded(deep),
+            Change::Object(deep)
         ]
     );
-    assert_eq!(rig.mirror.find("Ch 2/Inner/Deep"), Some(deep));
+    assert_eq!(rig.mirror.find("Ch 2/Inner/Deep"), Ok(deep));
 }
 
 #[test]
@@ -335,17 +413,45 @@ fn watch_all_covers_objects_added_later() {
 }
 
 #[test]
-fn find_prefers_the_lower_number_and_find_all_lists_every_match() {
+fn find_names_both_objects_of_an_ambiguous_path() {
     let mut dev = Device::new(DeviceInfo::default(), aes70_device::Limits::default());
     let a = dev.add(dev.root(), "Twin", Mute::new("", false)).unwrap();
     let b = dev.add(dev.root(), "Twin", Mute::new("", false)).unwrap();
     let blank = dev.add(dev.root(), "", Mute::new("", false)).unwrap();
     let rig = Rig::live(dev, MirrorLimits::default());
-    assert_eq!(rig.mirror.find("Twin"), Some(a.ono()));
-    assert_eq!(rig.mirror.find_all("Twin"), [a.ono(), b.ono()]);
+    let twins = Err(RolePathError::Ambiguous {
+        segment: 0,
+        candidates: vec![a.ono(), b.ono()],
+    });
+    assert_eq!(rig.mirror.find("Twin"), twins);
+    assert_eq!(rig.mirror.find("twin"), twins);
+    assert_eq!(rig.mirror.find("Twin/x"), twins);
     // An empty segment matches an empty role.
-    assert_eq!(rig.mirror.find(""), Some(blank.ono()));
-    assert_eq!(rig.mirror.find("Twin/x"), None);
+    assert_eq!(rig.mirror.find(""), Ok(blank.ono()));
+    assert_eq!(rig.mirror.find("Blank"), Err(RolePathError::NotFound));
+}
+
+#[test]
+fn find_falls_back_to_any_case_only_when_unique() {
+    let mut dev = Device::new(DeviceInfo::default(), aes70_device::Limits::default());
+    let ch = dev.add(dev.root(), "Ch 1", Block::new()).unwrap();
+    let upper = dev.add(ch, "Gain", Mute::new("", false)).unwrap();
+    let lower = dev.add(ch, "gain", Mute::new("", false)).unwrap();
+    let mute = dev.add(ch, "Mute", Mute::new("", false)).unwrap();
+    let rig = Rig::live(dev, MirrorLimits::default());
+    // Exact beats the case fallback.
+    assert_eq!(rig.mirror.find("Ch 1/Gain"), Ok(upper.ono()));
+    assert_eq!(rig.mirror.find("Ch 1/gain"), Ok(lower.ono()));
+    // A unique match in any case, at every step.
+    assert_eq!(rig.mirror.find("CH 1/MUTE"), Ok(mute.ono()));
+    // Two in any case and none exact: ambiguous.
+    assert_eq!(
+        rig.mirror.find("ch 1/GAIN"),
+        Err(RolePathError::Ambiguous {
+            segment: 1,
+            candidates: vec![upper.ono(), lower.ono()],
+        })
+    );
 }
 
 #[test]
@@ -367,7 +473,7 @@ fn nesting_past_max_depth_truncates_once() {
     // Depths 1 to 3 are held; 4 and below are not.
     assert!(chain[..3].iter().all(|&b| rig.mirror.object(b).is_some()));
     assert!(chain[3..].iter().all(|&b| rig.mirror.object(b).is_none()));
-    assert_eq!(rig.mirror.find("B0/B1/B2"), Some(chain[2]));
+    assert_eq!(rig.mirror.find("B0/B1/B2"), Ok(chain[2]));
     let changes = rig.changes();
     assert_eq!(
         changes.iter().filter(|c| **c == Change::Truncated).count(),
@@ -415,4 +521,50 @@ fn rewatch_reads_only_after_the_new_subscribe() {
         rig.state(gain, oca_gain::PROP_GAIN),
         ValueState::Current(Value::F32(-6.0))
     );
+}
+
+#[test]
+fn role_paths_are_given_only_when_they_find_the_object_again() {
+    let mut dev = Device::new(DeviceInfo::default(), aes70_device::Limits::default());
+    let root = dev.root();
+    // Same-role siblings in the last segment.
+    let sensors = dev.add(root, "Sensors", Block::new()).unwrap();
+    let a = dev
+        .add(sensors, "Level Meter", Mute::new("", false))
+        .unwrap();
+    let b = dev
+        .add(sensors, "Level Meter", Mute::new("", false))
+        .unwrap();
+    let peak = dev.add(sensors, "Peak", Mute::new("", false)).unwrap();
+    // Same-role siblings in a middle segment, each with a unique member.
+    let ch_a = dev.add(root, "Ch", Block::new()).unwrap();
+    let in_a = dev.add(ch_a, "Gain", Mute::new("", false)).unwrap();
+    let ch_b = dev.add(root, "Ch", Block::new()).unwrap();
+    let in_b = dev.add(ch_b, "Gain", Mute::new("", false)).unwrap();
+    // A role holding the separator: its joined path names something else.
+    let slash = dev.add(root, "A/B", Mute::new("", false)).unwrap();
+    let rig = Rig::live(dev, MirrorLimits::default());
+    let m = &rig.mirror;
+    let paths = m.role_paths();
+    let path = |o: u32| paths.get(&o).map(String::as_str);
+    assert_eq!(path(peak.ono()), Some("Sensors/Peak"));
+    assert_eq!(path(sensors.ono()), Some("Sensors"));
+    for o in [
+        a.ono(),
+        b.ono(),
+        ch_a.ono(),
+        in_a.ono(),
+        ch_b.ono(),
+        in_b.ono(),
+    ] {
+        assert_eq!(path(o), None, "#{o}");
+    }
+    assert_eq!(path(slash.ono()), None);
+    // The root block has no role path, nor do the managers.
+    assert_eq!(path(100), None);
+    assert_eq!(path(1), None);
+    // What it gives, find gives back.
+    for (o, p) in &paths {
+        assert_eq!(m.find(p), Ok(*o), "{p}");
+    }
 }

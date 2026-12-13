@@ -6,6 +6,7 @@
 //! per change, from the controller's live mirror over TCP.
 
 use crate::print::{escape, json_text, value_json};
+use crate::target::path_failure;
 use crate::text::format_value;
 use crate::{readable, refusal, seconds, Failure};
 use aes70_controller::mirror::{Change, Mirror, MirrorState, ValueState};
@@ -69,60 +70,19 @@ fn target(object: Option<&str>) -> Target {
     }
 }
 
-/// The objects at `path` in the mirror's tree, as `target::find_object`
-/// matches them: per segment the members whose role is the segment, or,
-/// when none is, whose role is the segment in any case.
-fn find(m: &Mirror, path: &str) -> Vec<u32> {
-    let role = |ono: &u32| m.object(*ono).and_then(|e| e.role.as_deref());
-    let mut found = vec![ROOT_BLOCK_ONO];
-    for segment in path.split('/') {
-        let members: Vec<u32> = found
-            .iter()
-            .filter_map(|b| m.object(*b)?.members.as_ref())
-            .flatten()
-            .copied()
-            .collect();
-        let exact: Vec<u32> = members
-            .iter()
-            .copied()
-            .filter(|o| role(o) == Some(segment))
-            .collect();
-        found = if exact.is_empty() {
-            let lower = segment.to_lowercase();
-            members
-                .into_iter()
-                .filter(|o| role(o).is_some_and(|r| r.to_lowercase() == lower))
-                .collect()
-        } else {
-            exact
-        };
-        found.sort_unstable();
-        found.dedup();
-    }
-    found
-}
-
-/// The roles from the root block down to `ono`; `None` when one is not
-/// known or the object is not in the tree (a manager).
-fn path_of(m: &Mirror, ono: u32) -> Option<Vec<&str>> {
+/// How `ono` is printed, given the mirror's [`Mirror::role_paths`]:
+/// `/` for the root block, its role path when that path, given back to
+/// `oca`, names `ono` again (a path oca would read as an object number
+/// does not), and `#<number>` otherwise: same-role siblings and what is
+/// under them, a role not known, a manager.
+fn printed_path(paths: &BTreeMap<u32, String>, ono: u32) -> String {
     if ono == ROOT_BLOCK_ONO {
-        return Some(Vec::new());
+        return "/".to_string();
     }
-    let mut roles = Vec::new();
-    let mut at = m.object(ono)?;
-    loop {
-        roles.push(at.role.as_deref()?);
-        match at.owner? {
-            ROOT_BLOCK_ONO => break,
-            owner => at = m.object(owner)?,
-        }
-        // Owners cannot loop in the mirror; this bounds it all the same.
-        if roles.len() > m.objects().count() {
-            return None;
-        }
+    match paths.get(&ono) {
+        Some(p) if target(Some(p)) == Target::Path(p.clone()) => p.clone(),
+        _ => format!("#{ono}"),
     }
-    roles.reverse();
-    Some(roles)
 }
 
 /// What was last printed for a property.
@@ -161,6 +121,12 @@ struct Run {
     told_incomplete: bool,
     /// What was last printed per property.
     shown: BTreeMap<(u32, PropertyId), Shown>,
+    /// The mirror's role paths and the tree generation they were built at,
+    /// built again when first needed after the generation moved, so a line
+    /// costs a lookup, not a walk of its blocks.
+    paths: Option<(u64, BTreeMap<u32, String>)>,
+    /// How many times `paths` was built.
+    path_builds: usize,
 }
 
 impl Run {
@@ -176,6 +142,8 @@ impl Run {
             pending: BTreeSet::new(),
             told_incomplete: false,
             shown: BTreeMap::new(),
+            paths: None,
+            path_builds: 0,
         }
     }
 
@@ -210,11 +178,19 @@ impl Run {
         let (label, info) = readable(entry.class)
             .into_iter()
             .find(|(_, p)| p.id == id)?;
-        let path = path_of(m, ono);
+        let generation = m.tree_generation();
+        if self.paths.as_ref().is_some_and(|(g, _)| *g != generation) {
+            self.paths = None;
+        }
+        let (_, paths) = self.paths.get_or_insert_with(|| {
+            self.path_builds += 1;
+            (generation, m.role_paths())
+        });
+        let path = printed_path(paths, ono);
         let text = if self.json {
             let mut line = serde_json::json!({
                 "ono": ono,
-                "path": path.as_ref().map(|p| if p.is_empty() { "/".to_string() } else { p.join("/") }),
+                "path": path,
                 "property": label,
             });
             match &now {
@@ -223,11 +199,7 @@ impl Run {
             }
             json_text(&line, false)
         } else {
-            let path = match path {
-                Some(p) if p.is_empty() => "/".to_string(),
-                Some(p) => p.iter().map(|r| escape(r)).collect::<Vec<_>>().join("/"),
-                None => format!("#{ono}"),
-            };
+            let path = escape(&path);
             match &now {
                 Shown::Value(v) => format!("{path}.{label} = {}", format_value(&info.ty, v)),
                 Shown::Unreadable(why) => format!("{path}.{label} unreadable ({})", escape(why)),
@@ -317,6 +289,14 @@ impl Run {
                         lines.extend(self.all_values(m, true));
                     }
                 }
+                // Only a panic ends the task (it reconnects by itself):
+                // nothing more will come.
+                Change::Ended => {
+                    return Err(Failure {
+                        code: 2,
+                        message: "the mirror's task ended".into(),
+                    });
+                }
                 Change::Truncated if !self.told_incomplete => {
                     self.told_incomplete = true;
                     lines.push(self.note("incomplete"));
@@ -347,27 +327,11 @@ impl Run {
                 self.ono = Some(*ono);
                 Ok(None)
             }
-            Target::Path(path) => match find(m, path)[..] {
-                [] => Err(Failure {
-                    code: 1,
-                    message: format!("no object at \"{path}\""),
-                }),
-                [ono] => {
-                    self.ono = Some(ono);
-                    Ok(Some(ono))
-                }
-                ref several => {
-                    let onos: Vec<String> = several.iter().map(|o| format!("#{o}")).collect();
-                    Err(Failure {
-                        code: 1,
-                        message: format!(
-                            "\"{path}\" names {} objects: {}; give an object number instead",
-                            several.len(),
-                            onos.join(", ")
-                        ),
-                    })
-                }
-            },
+            Target::Path(path) => {
+                let ono = m.find(path).map_err(|e| path_failure(path, &e))?;
+                self.ono = Some(ono);
+                Ok(Some(ono))
+            }
         }
     }
 }

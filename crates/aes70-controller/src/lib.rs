@@ -22,6 +22,7 @@ mod identity;
 mod limits;
 pub mod mirror;
 mod proxy;
+pub mod role_path;
 mod subscribe;
 /// Talking to a device over TCP with tokio.
 #[cfg(feature = "tokio")]
@@ -37,7 +38,7 @@ pub use identity::{Identity, IdentityAnswer, IdentityRead, IdentityReader};
 pub use limits::Limits;
 #[cfg(feature = "test-support")]
 pub use proxy::CallCase;
-pub use proxy::{Caller, Proxy};
+pub use proxy::{Caller, Proxy, TypedEvent};
 pub use subscribe::{property_changed, Style};
 
 /// The object model (`aes70-model`): class descriptions, method,
@@ -58,6 +59,8 @@ pub const PROVISIONAL: &[&str] = &[
     "a whole PDU of any type counts as hearing from the device",
     "a command's timeout runs from when it goes on the wire, not from when it is queued",
     "a keep-alive interval of 0 sends no keep-alive and never closes for silence",
+    "a command, subscribe or write whose PDU would take the bytes not yet transmitted past max_output_bytes is OutputFull and queues nothing; keep-alives are queued regardless, and three keep-alive intervals over the limit close with Limit(\"output bytes\"), never without keep-alives",
+    "a command, subscribe or write whose PDU alone is larger than max_output_bytes is PduTooLarge, for good, and queues nothing; the mirror ends such work as if the device had refused it (a read Unreadable(PduTooLarge), a write WriteFailed, a member or manager list unread and the mirror truncated)",
     "the first subscribe uses AddSubscription2 (3.8) with delivery mode Normal and an empty destination",
     "a subscribe answered NotImplemented or BadMethod switches the connection to the old style for good and is repeated with AddSubscription (3.1)",
     "an old-style subscribe names subscriber method 1.1 of object 0, an empty context, delivery mode Normal and an empty destination",
@@ -78,24 +81,27 @@ pub const PROVISIONAL: &[&str] = &[
     "a failed removal still forgets the pair",
     "closing forgets every subscription",
     "the mirror emits ObjectAdded and ObjectRemoved only once Live or during a recovery; objects found during the first sync are read from objects() when Live comes",
-    "past max_changes the mirror's feed drops new Property changes and queues one Overflow until it is taken; other changes are queued up to twice max_changes, then dropped, except State, Identity and Truncated, which are always queued",
+    "past max_changes the mirror's feed drops new Property changes and queues one Overflow until it is taken; other changes are queued up to twice max_changes, then dropped, except State, Identity, Truncated, Ended and WriteFailed, which are always queued, and Object, which waits apart: one per object while unread, not counted in max_changes, up to max_objects of them, then dropped with an Overflow",
     "when the connection's subscription limit is reached the mirror does not wait: a block it cannot subscribe is still walked, a watch it cannot subscribe leaves the object unwatched (with Change::Object each time once Live), and the mirror is truncated",
     "the mirror reads a watched object's values only once its subscribe has been answered",
     "a subscribe the device refuses leaves the object not followed and, once Live, gives Change::Object; a watched object keeps watched, its values read once, and a later watch tries the subscribe again",
     "the mirror has at most 32 of its own commands started at once",
+    "a label never fails and never delays the tree: the mirror reads each object's label, when its class has one (by name, the nearest Label with a getter: OcaWorker 2.3, OcaAgent 2.1), only once Live, after all other work, at most 4 at once; each label read that changes the entry gives Change::Object; a refusal by status (BadONo included) or an answer past max_value_bytes leaves it None and truncates nothing; after a label read times out no more are asked on that connection and what was known is kept; a label PropertyChanged from any object held updates it",
+    "an exception notification of PropertyChanged (Notification2 with the exception flag) changes nothing the mirror holds, the property it concerns being unknown; it gives Change::Exception, once while one for the object waits unread",
     "a block's members are read again whenever it becomes followed",
     "a subscribe, a block's member list or the manager list of the mirror's that times out is sent again once; a subscribe timing out again counts as a refusal",
     "a block's member list or the manager list the mirror cannot read (refused, not decoding, or timed out twice) truncates the mirror; the block keeps the list it had, with members_read false, and once Live gives Change::Object",
     "a watch of an object already watched and followed reads again its properties left Unreadable by Timeout or Closed, not those the device refused or that did not decode",
-    "the mirror builds an object's property entries when it is first watched and drops them when it is unwatched; max_total_bytes counts, per object, twice its map entry (B-tree nodes can be half empty), its class ID, role and place in a list, and while watched its property entries and stored values",
+    "the mirror builds an object's property entries when it is first watched and drops them when it is unwatched; max_total_bytes counts, per object, twice its map entry (B-tree nodes can be half empty), its class ID, role and label (each as its heap block) and place in a list, and while watched its property entries and the heap its stored values and limits hold (a whole Value per list, struct, grid or map item and two words per heap block), not their wire bytes",
     "an object a block lists while another block holds it stays with the first owner, and moves to the listing block when the owner lets it go",
     "the mirror gives no Change::Object during a sync: the reader reads objects() when Live comes, and a recovery gives one, before its Live, for each object whose followed or members_read ended different from before the loss or whose role or owner changed",
     "the mirror has at most one write per property on the connection and one value waiting; a newer value replaces the waiting one, and a value equal to the one in flight drops it",
-    "at most max_changes properties have a write waiting or in flight; past that set() is Busy",
+    "at most max_changes properties have a write waiting or in flight, a WriteFailed not yet taken from the feed counting as one, past which set() of another property is Busy; while max_changes WriteFailed changes wait, set() of any property is Busy",
     "after a write is answered OK the mirror reads a watched property back once, unless the object is followed and a notification of the property carrying the value written came between sending the write and its answer",
     "a write whose object is removed ends with WriteFailed carrying UnknownObject",
+    "a write the connection refuses as OutputFull ends with WriteFailed carrying OutputFull; the mirror's other commands refused so wait in its queue for its next turn",
     "State(Lost) stands for every Current value becoming Stale and nothing followed; writes in flight or waiting then fail with WriteFailed, carrying Closed(Transport) when the loss came through connection_lost(), the reason given when it came through connection_lost_with()",
-    "a recovery keeps an object's entry when the same number has the same class ID, re-reads every role, and gives Property, Identity and Object changes only for what differs; State(Live) after it means every watched value is Current again",
+    "a recovery keeps an object's entry when the same number has the same class ID, re-reads every role (and, once Live, every label), and gives Property, Identity and Object changes only for what differs; State(Live) after it means every watched value is Current again",
     "the mirror does no work on a connection while it is not started or Lost: watch, unwatch and watch_all only record what is wanted, and the next sync or recovery carries it out",
     "each Connection has a process-unique id; the mirror works only on the connection it was last started on: handle() given another connection does nothing and returns false, set() is NotLive, and watch, unwatch and watch_all only record what is wanted",
     "a recovery removes managers the device no longer lists or lists with another class ID",
@@ -106,4 +112,5 @@ pub const PROVISIONAL: &[&str] = &[
     "a write MirrorHandle::set queued that the mirror then refuses ends with WriteFailed carrying the mirror's error; one still queued when the connection is lost carries Closed with the connection's reason",
     "MirrorHandle::set queues one value per property, a newer value replacing the queued one in its place; the properties queued count against max_changes with the mirror's own writes",
     "an attempt to connect fails when refused, past connect_timeout_ms, or when its connection is lost before the sync reaches Live; MirrorHandle::failed_attempts counts them since the mirror was last Live, and each wakes the wake function",
+    "a write MirrorHandle::set queued, or the mirror held, when the task ends (panic, abort, runtime shutdown, even before its first poll) ends with WriteFailed carrying TaskEnded, then Change::Ended is queued; from then on is_running() is false, set() is TaskEnded at once, watch, unwatch and watch_all do nothing, and changed() resolves at once",
 ];

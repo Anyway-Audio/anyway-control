@@ -7,12 +7,12 @@
 
 use super::sync::Work;
 use super::{Mirror, MirrorState, ValueState};
-use crate::generic::Member;
+use crate::generic::{self, Member};
 use crate::Notification;
 use aes70_model::{
     oca_block, oca_root, OcaManagerDescriptor, OcaPropertyChangeType, PropertyId, OCA_BLOCK,
 };
-use aes70_ocp1::PropertyChangedRaw;
+use aes70_ocp1::{PropertyChangedRaw, Value};
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec::Vec;
 
@@ -106,6 +106,9 @@ impl Mirror {
             }
         }
         let failed = self.members_failed.remove(&b);
+        if new != old {
+            self.tree_changed();
+        }
         if let Some(e) = self.objects.get_mut(&b) {
             new.shrink_to_fit();
             e.members = Some(new);
@@ -134,6 +137,7 @@ impl Mirror {
                 if let Some(m) = self.objects.get_mut(&to).and_then(|e| e.members.as_mut()) {
                     m.push(o);
                 }
+                self.tree_changed();
                 self.entry_changed(o);
                 self.push(Work::Members(to));
             }
@@ -184,7 +188,27 @@ impl Mirror {
         self.depth_below(Some(to)) + height - 1 <= self.limits.max_depth
     }
 
+    /// `value`, given by the device for property `id` of `ono` (`None`:
+    /// past `max_value_bytes`): when it is the object's label, the
+    /// entry's label follows (unknown when too large).
+    pub(super) fn label_value(&mut self, ono: u32, id: PropertyId, value: Option<&Value>) {
+        let is_label = self
+            .objects
+            .get(&ono)
+            .and_then(|e| generic::label_property(e.class))
+            .is_some_and(|p| p.id == id);
+        match (is_label, value) {
+            (true, Some(Value::String(s))) => self.label_known(ono, Some(s.clone())),
+            (true, None) => self.label_known(ono, None),
+            _ => {}
+        }
+    }
+
     /// A notification; only property changes of objects held do anything.
+    /// A change of an object's label is kept in its entry whether or not
+    /// the object is watched (a block's subscription brings it too). An
+    /// exception notification (its data exception data, not a change)
+    /// changes nothing held: it gives `Change::Exception`.
     pub(super) fn notification(&mut self, n: &Notification) {
         if n.event != oca_root::EVENT_PROPERTY_CHANGED || self.state == MirrorState::Lost {
             return;
@@ -192,13 +216,28 @@ impl Mirror {
         let Some(entry) = self.objects.get(&n.emitter) else {
             return;
         };
+        if n.exception {
+            self.feed.push(super::Change::Exception(n.emitter));
+            return;
+        }
         let Ok(raw) = PropertyChangedRaw::parse(&n.data) else {
             return;
         };
         let ono = n.emitter;
         let watched = entry.watched;
+        let label = generic::label_property(entry.class).filter(|p| p.id == raw.property);
         if entry.members.is_some() && is_members_property(raw.property) {
             self.push(Work::Members(ono));
+        }
+        if let Some(info) = label {
+            let current = raw.change_type == OcaPropertyChangeType::CurrentChanged as u8;
+            if current && raw.value.len() > self.limits.max_value_bytes {
+                self.label_value(ono, info.id, None);
+            } else if current {
+                if let Ok(v) = raw.value_with(&info.ty) {
+                    self.label_value(ono, info.id, Some(&v));
+                }
+            }
         }
         let Some(p) = self
             .objects

@@ -15,7 +15,8 @@
 //! blobs are hex; a bitstring is binary digits; a class ID is dotted
 //! (`1.1.3`). An empty blob is `0x`, an empty bitstring `0b` and an empty
 //! class ID `.`, so a list of one is not `[]`. A count the wire cannot
-//! carry (a string past 65535 characters, say) is refused when parsed. Lists are `[a, b]` (2-D: `[[a, b], [c, d]]`), structs
+//! carry (a string past 65535 characters, say) is refused when parsed.
+//! Lists are `[a, b]` (2-D: `[[a, b], [c, d]]`), structs
 //! `{a, b}` in field order, maps `{k: v}`, a variant `<index>:<value>`.
 
 use crate::print::needs_escape;

@@ -512,6 +512,167 @@ fn limits_default() {
     assert_eq!(l.command_timeout_ms, 5000);
     assert_eq!(l.keep_alive_ms, 1000);
     assert_eq!(l.max_subscriptions, 65_536);
+    assert_eq!(l.max_output_bytes, 1 << 20);
+}
+
+/// A call to the gain whose parameters are `n` zero bytes.
+fn big(n: usize) -> Call<()> {
+    Call::raw(GAIN, oca_gain::SET_GAIN, 1, vec![0; n], <()>::decode_params)
+}
+
+/// The bytes of the keep-alive a connection with `limits` queues first.
+fn first_keep_alive_len(limits: &Limits) -> usize {
+    Connection::new(limits.clone(), 0).transmit().len()
+}
+
+#[test]
+fn send_past_the_output_limit_fails_and_queues_nothing() {
+    let limits = Limits {
+        max_output_bytes: 300,
+        ..quiet()
+    };
+    let mut conn = Connection::new(limits, 0);
+    conn.send(big(200), 0).unwrap();
+    // With the first one not yet transmitted, a second passes the limit.
+    assert_eq!(conn.send(big(200), 0).err(), Some(Error::OutputFull));
+    assert_eq!(conn.closed(), None);
+    let mut script = Script::new();
+    assert_eq!(script.read(&mut conn).len(), 1);
+    // Once transmitted there is room again.
+    conn.send(big(200), 1).unwrap();
+    assert_eq!(script.read(&mut conn).len(), 1);
+    assert_eq!(conn.poll_event(), None);
+}
+
+/// A command whose PDU alone is past the limit can never go: it fails
+/// with its own error, not `OutputFull`, which waiting would cure; so does
+/// a subscribe whose command is.
+#[test]
+fn a_command_larger_than_the_output_limit_is_refused_for_good() {
+    let limits = Limits {
+        max_output_bytes: 100,
+        ..quiet()
+    };
+    let mut conn = Connection::new(limits, 0);
+    Script::new().read(&mut conn);
+    assert_eq!(conn.send(big(200), 0).err(), Some(Error::PduTooLarge));
+    conn.send(big(10), 0).unwrap();
+    let mut conn = Connection::new(
+        Limits {
+            max_output_bytes: 20,
+            ..quiet()
+        },
+        0,
+    );
+    Script::new().read(&mut conn);
+    let event = EventId { level: 1, index: 1 };
+    assert_eq!(
+        conn.subscribe(GAIN, event, 0).err(),
+        Some(Error::PduTooLarge)
+    );
+    assert_eq!(conn.subscriptions(), 0);
+    assert_eq!(conn.closed(), None);
+}
+
+#[test]
+fn subscribe_past_the_output_limit_fails_and_queues_nothing() {
+    let event = EventId { level: 1, index: 1 };
+    let mut conn = Connection::new(
+        Limits {
+            max_output_bytes: 300,
+            ..quiet()
+        },
+        0,
+    );
+    conn.send(big(250), 0).unwrap();
+    assert_eq!(
+        conn.subscribe(GAIN, event, 0).err(),
+        Some(Error::OutputFull)
+    );
+    assert_eq!(conn.subscriptions(), 0);
+    assert_eq!(conn.closed(), None);
+    let mut script = Script::new();
+    assert_eq!(script.read(&mut conn).len(), 1);
+    // Transmitted: the subscribe goes now.
+    conn.subscribe(GAIN, event, 1).unwrap();
+    assert_eq!(conn.subscriptions(), 1);
+    assert_eq!(script.read(&mut conn).len(), 1);
+}
+
+#[test]
+fn keep_alives_are_queued_over_the_output_limit_then_it_closes() {
+    // Exactly the first keep-alive fits: each later one takes the bytes
+    // not transmitted over the limit.
+    let base = quiet_ms(1000);
+    let limits = Limits {
+        max_output_bytes: first_keep_alive_len(&base),
+        ..base
+    };
+    let mut conn = Connection::new(limits, 0);
+    let device_alive = Script::keep_alive(KeepAlive::Seconds(1));
+    // The device keeps talking, so silence never closes the connection.
+    conn.receive(&device_alive, 500);
+    conn.handle_timeout(1000);
+    assert_eq!(conn.closed(), None);
+    // Over the limit since 1000: it closes at 1000 + 3 intervals.
+    assert_eq!(conn.next_timeout(), Some(2000));
+    for t in [1500, 2000, 2500, 3000, 3500] {
+        conn.receive(&device_alive, t);
+        conn.handle_timeout(t);
+    }
+    assert_eq!(conn.closed(), None);
+    conn.receive(&device_alive, 3999);
+    conn.handle_timeout(3999);
+    assert_eq!(conn.closed(), None);
+    assert_eq!(conn.next_timeout(), Some(4000));
+    conn.handle_timeout(4000);
+    let reason = CloseReason::Limit("output bytes");
+    assert_eq!(conn.closed(), Some(&reason));
+    assert_eq!(conn.poll_event(), Some(Event::Closed(reason)));
+}
+
+#[test]
+fn transmitting_ends_the_time_over_the_output_limit() {
+    let base = quiet_ms(1000);
+    let limits = Limits {
+        max_output_bytes: first_keep_alive_len(&base),
+        ..base
+    };
+    let mut conn = Connection::new(limits, 0);
+    let device_alive = Script::keep_alive(KeepAlive::Seconds(1));
+    conn.receive(&device_alive, 500);
+    conn.handle_timeout(1000); // over the limit from here
+    conn.receive(&device_alive, 3500);
+    assert!(!conn.transmit().is_empty());
+    // Under it again: no close at 4000. The keep-alive due then fits; the
+    // one at 5000 does not, so it closes three intervals after that.
+    conn.handle_timeout(4000);
+    assert_eq!(conn.closed(), None);
+    for t in (4500..8000).step_by(500) {
+        conn.receive(&device_alive, t);
+        conn.handle_timeout(t);
+    }
+    assert_eq!(conn.closed(), None);
+    assert_eq!(conn.next_timeout(), Some(8000));
+    conn.handle_timeout(8000);
+    assert_eq!(conn.closed(), Some(&CloseReason::Limit("output bytes")));
+}
+
+#[test]
+fn without_keep_alives_the_output_limit_never_closes() {
+    let mut conn = Connection::new(
+        Limits {
+            max_output_bytes: 300,
+            keep_alive_ms: 0,
+            command_timeout_ms: 60_000,
+            ..Limits::default()
+        },
+        0,
+    );
+    conn.send(big(250), 0).unwrap();
+    assert_eq!(conn.send(big(250), 0).err(), Some(Error::OutputFull));
+    assert_eq!(conn.next_timeout(), Some(60_000));
+    assert_eq!(conn.closed(), None);
 }
 
 #[test]

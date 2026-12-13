@@ -18042,11 +18042,31 @@ pub mod events {
         }
         /// Event 3.1 (`CounterUpdate`).
         pub const COUNTER_UPDATE: EventId = EventId { level: 3, index: 1 };
-        /// The data of `n` when it is event 3.1 (`CounterUpdate`), else `None`.
+        /// Event 3.1 (`CounterUpdate`) of `OcaCounterNotifier` with its reader, for code generic over events; only for objects of `OcaCounterNotifier` or a subclass.
+        pub const COUNTER_UPDATE_EVENT: TypedEvent<
+            aes70_model::OcaCounterUpdateEventData,
+        > = TypedEvent::new(
+            &aes70_model::OCA_COUNTER_NOTIFIER,
+            COUNTER_UPDATE,
+            counter_update,
+        );
+        /// The data of `n` when it is event 3.1 (`CounterUpdate`), else `None` (also for an exception notification, whose data is exception data).
         pub fn counter_update(
             n: &Notification,
         ) -> Option<Result<aes70_model::OcaCounterUpdateEventData, DecodeError>> {
             event(n, COUNTER_UPDATE)
+        }
+        #[cfg(feature = "tokio")]
+        impl crate::generated::OcaCounterNotifierProxy<crate::tcp::Client> {
+            /// Subscribes to event 3.1 (`CounterUpdate`) of this object, typed: `tcp::Client::subscribe_event` with `events::oca_counter_notifier::COUNTER_UPDATE_EVENT`. Dropping the subscription unsubscribes.
+            pub async fn subscribe_counter_update(
+                &self,
+            ) -> Result<
+                crate::tcp::TypedSubscription<aes70_model::OcaCounterUpdateEventData>,
+                Error,
+            > {
+                self.caller().subscribe_event(self.ono(), COUNTER_UPDATE_EVENT).await
+            }
         }
     }
     pub mod oca_counter_set_agent {
@@ -18682,11 +18702,27 @@ pub mod events {
         }
         /// Event 3.1 (`GroupException`).
         pub const GROUP_EXCEPTION: EventId = EventId { level: 3, index: 1 };
-        /// The data of `n` when it is event 3.1 (`GroupException`), else `None`.
+        /// Event 3.1 (`GroupException`) of `OcaGroup` with its reader, for code generic over events; only for objects of `OcaGroup` or a subclass.
+        pub const GROUP_EXCEPTION_EVENT: TypedEvent<
+            aes70_model::OcaGroupExceptionEventData,
+        > = TypedEvent::new(&aes70_model::OCA_GROUP, GROUP_EXCEPTION, group_exception);
+        /// The data of `n` when it is event 3.1 (`GroupException`), else `None` (also for an exception notification, whose data is exception data).
         pub fn group_exception(
             n: &Notification,
         ) -> Option<Result<aes70_model::OcaGroupExceptionEventData, DecodeError>> {
             event(n, GROUP_EXCEPTION)
+        }
+        #[cfg(feature = "tokio")]
+        impl crate::generated::OcaGroupProxy<crate::tcp::Client> {
+            /// Subscribes to event 3.1 (`GroupException`) of this object, typed: `tcp::Client::subscribe_event` with `events::oca_group::GROUP_EXCEPTION_EVENT`. Dropping the subscription unsubscribes.
+            pub async fn subscribe_group_exception(
+                &self,
+            ) -> Result<
+                crate::tcp::TypedSubscription<aes70_model::OcaGroupExceptionEventData>,
+                Error,
+            > {
+                self.caller().subscribe_event(self.ono(), GROUP_EXCEPTION_EVENT).await
+            }
         }
     }
     pub mod oca_grouper {
@@ -18723,11 +18759,29 @@ pub mod events {
         }
         /// Event 3.1 (`StatusChange`).
         pub const STATUS_CHANGE: EventId = EventId { level: 3, index: 1 };
-        /// The data of `n` when it is event 3.1 (`StatusChange`), else `None`.
+        /// Event 3.1 (`StatusChange`) of `OcaGrouper` with its reader, for code generic over events; only for objects of `OcaGrouper` or a subclass.
+        pub const STATUS_CHANGE_EVENT: TypedEvent<
+            aes70_model::OcaGrouperStatusChangeEventData,
+        > = TypedEvent::new(&aes70_model::OCA_GROUPER, STATUS_CHANGE, status_change);
+        /// The data of `n` when it is event 3.1 (`StatusChange`), else `None` (also for an exception notification, whose data is exception data).
         pub fn status_change(
             n: &Notification,
         ) -> Option<Result<aes70_model::OcaGrouperStatusChangeEventData, DecodeError>> {
             event(n, STATUS_CHANGE)
+        }
+        #[cfg(feature = "tokio")]
+        impl crate::generated::OcaGrouperProxy<crate::tcp::Client> {
+            /// Subscribes to event 3.1 (`StatusChange`) of this object, typed: `tcp::Client::subscribe_event` with `events::oca_grouper::STATUS_CHANGE_EVENT`. Dropping the subscription unsubscribes.
+            pub async fn subscribe_status_change(
+                &self,
+            ) -> Result<
+                crate::tcp::TypedSubscription<
+                    aes70_model::OcaGrouperStatusChangeEventData,
+                >,
+                Error,
+            > {
+                self.caller().subscribe_event(self.ono(), STATUS_CHANGE_EVENT).await
+            }
         }
     }
     pub mod oca_identification_actuator {
@@ -18743,11 +18797,29 @@ pub mod events {
         use crate::proxy::support::*;
         /// Event 4.1 (`Identify`).
         pub const IDENTIFY: EventId = EventId { level: 4, index: 1 };
-        /// The data of `n` when it is event 4.1 (`Identify`), else `None`.
+        /// Event 4.1 (`Identify`) of `OcaIdentificationSensor` with its reader, for code generic over events; only for objects of `OcaIdentificationSensor` or a subclass.
+        pub const IDENTIFY_EVENT: TypedEvent<aes70_model::OcaEmptyEventData> = TypedEvent::new(
+            &aes70_model::OCA_IDENTIFICATION_SENSOR,
+            IDENTIFY,
+            identify,
+        );
+        /// The data of `n` when it is event 4.1 (`Identify`), else `None` (also for an exception notification, whose data is exception data).
         pub fn identify(
             n: &Notification,
         ) -> Option<Result<aes70_model::OcaEmptyEventData, DecodeError>> {
             event(n, IDENTIFY)
+        }
+        #[cfg(feature = "tokio")]
+        impl crate::generated::OcaIdentificationSensorProxy<crate::tcp::Client> {
+            /// Subscribes to event 4.1 (`Identify`) of this object, typed: `tcp::Client::subscribe_event` with `events::oca_identification_sensor::IDENTIFY_EVENT`. Dropping the subscription unsubscribes.
+            pub async fn subscribe_identify(
+                &self,
+            ) -> Result<
+                crate::tcp::TypedSubscription<aes70_model::OcaEmptyEventData>,
+                Error,
+            > {
+                self.caller().subscribe_event(self.ono(), IDENTIFY_EVENT).await
+            }
         }
     }
     pub mod oca_impedance_sensor {
@@ -18886,11 +18958,33 @@ pub mod events {
         }
         /// Event 3.1 (`OcaLibVolChanged`).
         pub const OCA_LIB_VOL_CHANGED: EventId = EventId { level: 3, index: 1 };
-        /// The data of `n` when it is event 3.1 (`OcaLibVolChanged`), else `None`.
+        /// Event 3.1 (`OcaLibVolChanged`) of `OcaLibrary` with its reader, for code generic over events; only for objects of `OcaLibrary` or a subclass.
+        pub const OCA_LIB_VOL_CHANGED_EVENT: TypedEvent<
+            aes70_model::OcaLibVolChangedEventData,
+        > = TypedEvent::new(
+            &aes70_model::OCA_LIBRARY,
+            OCA_LIB_VOL_CHANGED,
+            oca_lib_vol_changed,
+        );
+        /// The data of `n` when it is event 3.1 (`OcaLibVolChanged`), else `None` (also for an exception notification, whose data is exception data).
         pub fn oca_lib_vol_changed(
             n: &Notification,
         ) -> Option<Result<aes70_model::OcaLibVolChangedEventData, DecodeError>> {
             event(n, OCA_LIB_VOL_CHANGED)
+        }
+        #[cfg(feature = "tokio")]
+        impl crate::generated::OcaLibraryProxy<crate::tcp::Client> {
+            /// Subscribes to event 3.1 (`OcaLibVolChanged`) of this object, typed: `tcp::Client::subscribe_event` with `events::oca_library::OCA_LIB_VOL_CHANGED_EVENT`. Dropping the subscription unsubscribes.
+            pub async fn subscribe_oca_lib_vol_changed(
+                &self,
+            ) -> Result<
+                crate::tcp::TypedSubscription<aes70_model::OcaLibVolChangedEventData>,
+                Error,
+            > {
+                self.caller()
+                    .subscribe_event(self.ono(), OCA_LIB_VOL_CHANGED_EVENT)
+                    .await
+            }
         }
     }
     pub mod oca_library_manager {
@@ -19281,7 +19375,15 @@ pub mod events {
         }
         /// Event 3.1 (`SourceConnectorChanged`).
         pub const SOURCE_CONNECTOR_CHANGED: EventId = EventId { level: 3, index: 1 };
-        /// The data of `n` when it is event 3.1 (`SourceConnectorChanged`), else `None`.
+        /// Event 3.1 (`SourceConnectorChanged`) of `OcaMediaTransportNetwork` with its reader, for code generic over events; only for objects of `OcaMediaTransportNetwork` or a subclass.
+        pub const SOURCE_CONNECTOR_CHANGED_EVENT: TypedEvent<
+            aes70_model::OcaMediaSourceConnectorChangedEventData,
+        > = TypedEvent::new(
+            &aes70_model::OCA_MEDIA_TRANSPORT_NETWORK,
+            SOURCE_CONNECTOR_CHANGED,
+            source_connector_changed,
+        );
+        /// The data of `n` when it is event 3.1 (`SourceConnectorChanged`), else `None` (also for an exception notification, whose data is exception data).
         pub fn source_connector_changed(
             n: &Notification,
         ) -> Option<
@@ -19291,7 +19393,15 @@ pub mod events {
         }
         /// Event 3.2 (`SinkConnectorChanged`).
         pub const SINK_CONNECTOR_CHANGED: EventId = EventId { level: 3, index: 2 };
-        /// The data of `n` when it is event 3.2 (`SinkConnectorChanged`), else `None`.
+        /// Event 3.2 (`SinkConnectorChanged`) of `OcaMediaTransportNetwork` with its reader, for code generic over events; only for objects of `OcaMediaTransportNetwork` or a subclass.
+        pub const SINK_CONNECTOR_CHANGED_EVENT: TypedEvent<
+            aes70_model::OcaMediaSinkConnectorChangedEventData,
+        > = TypedEvent::new(
+            &aes70_model::OCA_MEDIA_TRANSPORT_NETWORK,
+            SINK_CONNECTOR_CHANGED,
+            sink_connector_changed,
+        );
+        /// The data of `n` when it is event 3.2 (`SinkConnectorChanged`), else `None` (also for an exception notification, whose data is exception data).
         pub fn sink_connector_changed(
             n: &Notification,
         ) -> Option<
@@ -19301,13 +19411,63 @@ pub mod events {
         }
         /// Event 3.3 (`ConnectorStatusChanged`).
         pub const CONNECTOR_STATUS_CHANGED: EventId = EventId { level: 3, index: 3 };
-        /// The data of `n` when it is event 3.3 (`ConnectorStatusChanged`), else `None`.
+        /// Event 3.3 (`ConnectorStatusChanged`) of `OcaMediaTransportNetwork` with its reader, for code generic over events; only for objects of `OcaMediaTransportNetwork` or a subclass.
+        pub const CONNECTOR_STATUS_CHANGED_EVENT: TypedEvent<
+            aes70_model::OcaMediaConnectorStatusChangedEventData,
+        > = TypedEvent::new(
+            &aes70_model::OCA_MEDIA_TRANSPORT_NETWORK,
+            CONNECTOR_STATUS_CHANGED,
+            connector_status_changed,
+        );
+        /// The data of `n` when it is event 3.3 (`ConnectorStatusChanged`), else `None` (also for an exception notification, whose data is exception data).
         pub fn connector_status_changed(
             n: &Notification,
         ) -> Option<
             Result<aes70_model::OcaMediaConnectorStatusChangedEventData, DecodeError>,
         > {
             event(n, CONNECTOR_STATUS_CHANGED)
+        }
+        #[cfg(feature = "tokio")]
+        impl crate::generated::OcaMediaTransportNetworkProxy<crate::tcp::Client> {
+            /// Subscribes to event 3.1 (`SourceConnectorChanged`) of this object, typed: `tcp::Client::subscribe_event` with `events::oca_media_transport_network::SOURCE_CONNECTOR_CHANGED_EVENT`. Dropping the subscription unsubscribes.
+            pub async fn subscribe_source_connector_changed(
+                &self,
+            ) -> Result<
+                crate::tcp::TypedSubscription<
+                    aes70_model::OcaMediaSourceConnectorChangedEventData,
+                >,
+                Error,
+            > {
+                self.caller()
+                    .subscribe_event(self.ono(), SOURCE_CONNECTOR_CHANGED_EVENT)
+                    .await
+            }
+            /// Subscribes to event 3.2 (`SinkConnectorChanged`) of this object, typed: `tcp::Client::subscribe_event` with `events::oca_media_transport_network::SINK_CONNECTOR_CHANGED_EVENT`. Dropping the subscription unsubscribes.
+            pub async fn subscribe_sink_connector_changed(
+                &self,
+            ) -> Result<
+                crate::tcp::TypedSubscription<
+                    aes70_model::OcaMediaSinkConnectorChangedEventData,
+                >,
+                Error,
+            > {
+                self.caller()
+                    .subscribe_event(self.ono(), SINK_CONNECTOR_CHANGED_EVENT)
+                    .await
+            }
+            /// Subscribes to event 3.3 (`ConnectorStatusChanged`) of this object, typed: `tcp::Client::subscribe_event` with `events::oca_media_transport_network::CONNECTOR_STATUS_CHANGED_EVENT`. Dropping the subscription unsubscribes.
+            pub async fn subscribe_connector_status_changed(
+                &self,
+            ) -> Result<
+                crate::tcp::TypedSubscription<
+                    aes70_model::OcaMediaConnectorStatusChangedEventData,
+                >,
+                Error,
+            > {
+                self.caller()
+                    .subscribe_event(self.ono(), CONNECTOR_STATUS_CHANGED_EVENT)
+                    .await
+            }
         }
     }
     pub mod oca_media_transport_session_agent {
@@ -19663,11 +19823,29 @@ pub mod events {
         }
         /// Event 3.1 (`Observation`).
         pub const OBSERVATION: EventId = EventId { level: 3, index: 1 };
-        /// The data of `n` when it is event 3.1 (`Observation`), else `None`.
+        /// Event 3.1 (`Observation`) of `OcaNumericObserver` with its reader, for code generic over events; only for objects of `OcaNumericObserver` or a subclass.
+        pub const OBSERVATION_EVENT: TypedEvent<aes70_model::OcaObservationEventData> = TypedEvent::new(
+            &aes70_model::OCA_NUMERIC_OBSERVER,
+            OBSERVATION,
+            observation,
+        );
+        /// The data of `n` when it is event 3.1 (`Observation`), else `None` (also for an exception notification, whose data is exception data).
         pub fn observation(
             n: &Notification,
         ) -> Option<Result<aes70_model::OcaObservationEventData, DecodeError>> {
             event(n, OBSERVATION)
+        }
+        #[cfg(feature = "tokio")]
+        impl crate::generated::OcaNumericObserverProxy<crate::tcp::Client> {
+            /// Subscribes to event 3.1 (`Observation`) of this object, typed: `tcp::Client::subscribe_event` with `events::oca_numeric_observer::OBSERVATION_EVENT`. Dropping the subscription unsubscribes.
+            pub async fn subscribe_observation(
+                &self,
+            ) -> Result<
+                crate::tcp::TypedSubscription<aes70_model::OcaObservationEventData>,
+                Error,
+            > {
+                self.caller().subscribe_event(self.ono(), OBSERVATION_EVENT).await
+            }
         }
     }
     pub mod oca_numeric_observer_list {
@@ -19716,11 +19894,31 @@ pub mod events {
         }
         /// Event 3.1 (`Observation`).
         pub const OBSERVATION: EventId = EventId { level: 3, index: 1 };
-        /// The data of `n` when it is event 3.1 (`Observation`), else `None`.
+        /// Event 3.1 (`Observation`) of `OcaNumericObserverList` with its reader, for code generic over events; only for objects of `OcaNumericObserverList` or a subclass.
+        pub const OBSERVATION_EVENT: TypedEvent<
+            aes70_model::OcaObservationListEventData,
+        > = TypedEvent::new(
+            &aes70_model::OCA_NUMERIC_OBSERVER_LIST,
+            OBSERVATION,
+            observation,
+        );
+        /// The data of `n` when it is event 3.1 (`Observation`), else `None` (also for an exception notification, whose data is exception data).
         pub fn observation(
             n: &Notification,
         ) -> Option<Result<aes70_model::OcaObservationListEventData, DecodeError>> {
             event(n, OBSERVATION)
+        }
+        #[cfg(feature = "tokio")]
+        impl crate::generated::OcaNumericObserverListProxy<crate::tcp::Client> {
+            /// Subscribes to event 3.1 (`Observation`) of this object, typed: `tcp::Client::subscribe_event` with `events::oca_numeric_observer_list::OBSERVATION_EVENT`. Dropping the subscription unsubscribes.
+            pub async fn subscribe_observation(
+                &self,
+            ) -> Result<
+                crate::tcp::TypedSubscription<aes70_model::OcaObservationListEventData>,
+                Error,
+            > {
+                self.caller().subscribe_event(self.ono(), OBSERVATION_EVENT).await
+            }
         }
     }
     pub mod oca_pan_balance {
@@ -19951,7 +20149,7 @@ pub mod events {
         }
         /// Event 1.1 (`PropertyChanged`).
         pub const PROPERTY_CHANGED: EventId = EventId { level: 1, index: 1 };
-        /// The change `n` carries, its value as bytes, when it is event 1.1 (`PropertyChanged`), else `None`.
+        /// The change `n` carries, its value as bytes, when it is event 1.1 (`PropertyChanged`), else `None` (also for an exception notification).
         pub fn property_changed(
             n: &Notification,
         ) -> Option<Result<PropertyChangedRaw<'_>, DecodeError>> {
@@ -20203,7 +20401,15 @@ pub mod events {
         }
         /// Event 3.1 (`NotificationsDisabled`).
         pub const NOTIFICATIONS_DISABLED: EventId = EventId { level: 3, index: 1 };
-        /// The data of `n` when it is event 3.1 (`NotificationsDisabled`), else `None`.
+        /// Event 3.1 (`NotificationsDisabled`) of `OcaSubscriptionManager` with its reader, for code generic over events; only for objects of `OcaSubscriptionManager` or a subclass.
+        pub const NOTIFICATIONS_DISABLED_EVENT: TypedEvent<
+            aes70_model::OcaEmptyEventData,
+        > = TypedEvent::new(
+            &aes70_model::OCA_SUBSCRIPTION_MANAGER,
+            NOTIFICATIONS_DISABLED,
+            notifications_disabled,
+        );
+        /// The data of `n` when it is event 3.1 (`NotificationsDisabled`), else `None` (also for an exception notification, whose data is exception data).
         pub fn notifications_disabled(
             n: &Notification,
         ) -> Option<Result<aes70_model::OcaEmptyEventData, DecodeError>> {
@@ -20211,11 +20417,42 @@ pub mod events {
         }
         /// Event 3.2 (`SynchronizeState`).
         pub const SYNCHRONIZE_STATE: EventId = EventId { level: 3, index: 2 };
-        /// The data of `n` when it is event 3.2 (`SynchronizeState`), else `None`.
+        /// Event 3.2 (`SynchronizeState`) of `OcaSubscriptionManager` with its reader, for code generic over events; only for objects of `OcaSubscriptionManager` or a subclass.
+        pub const SYNCHRONIZE_STATE_EVENT: TypedEvent<
+            aes70_model::OcaObjectListEventData,
+        > = TypedEvent::new(
+            &aes70_model::OCA_SUBSCRIPTION_MANAGER,
+            SYNCHRONIZE_STATE,
+            synchronize_state,
+        );
+        /// The data of `n` when it is event 3.2 (`SynchronizeState`), else `None` (also for an exception notification, whose data is exception data).
         pub fn synchronize_state(
             n: &Notification,
         ) -> Option<Result<aes70_model::OcaObjectListEventData, DecodeError>> {
             event(n, SYNCHRONIZE_STATE)
+        }
+        #[cfg(feature = "tokio")]
+        impl crate::generated::OcaSubscriptionManagerProxy<crate::tcp::Client> {
+            /// Subscribes to event 3.1 (`NotificationsDisabled`) of this object, typed: `tcp::Client::subscribe_event` with `events::oca_subscription_manager::NOTIFICATIONS_DISABLED_EVENT`. Dropping the subscription unsubscribes.
+            pub async fn subscribe_notifications_disabled(
+                &self,
+            ) -> Result<
+                crate::tcp::TypedSubscription<aes70_model::OcaEmptyEventData>,
+                Error,
+            > {
+                self.caller()
+                    .subscribe_event(self.ono(), NOTIFICATIONS_DISABLED_EVENT)
+                    .await
+            }
+            /// Subscribes to event 3.2 (`SynchronizeState`) of this object, typed: `tcp::Client::subscribe_event` with `events::oca_subscription_manager::SYNCHRONIZE_STATE_EVENT`. Dropping the subscription unsubscribes.
+            pub async fn subscribe_synchronize_state(
+                &self,
+            ) -> Result<
+                crate::tcp::TypedSubscription<aes70_model::OcaObjectListEventData>,
+                Error,
+            > {
+                self.caller().subscribe_event(self.ono(), SYNCHRONIZE_STATE_EVENT).await
+            }
         }
     }
     pub mod oca_summing_point {}
@@ -20280,13 +20517,37 @@ pub mod events {
         }
         /// Event 3.1 (`ExecutionTerminated`).
         pub const EXECUTION_TERMINATED: EventId = EventId { level: 3, index: 1 };
-        /// The data of `n` when it is event 3.1 (`ExecutionTerminated`), else `None`.
+        /// Event 3.1 (`ExecutionTerminated`) of `OcaTaskAgent` with its reader, for code generic over events; only for objects of `OcaTaskAgent` or a subclass.
+        pub const EXECUTION_TERMINATED_EVENT: TypedEvent<
+            aes70_model::OcaTaskExecutionTerminatedEventData,
+        > = TypedEvent::new(
+            &aes70_model::OCA_TASK_AGENT,
+            EXECUTION_TERMINATED,
+            execution_terminated,
+        );
+        /// The data of `n` when it is event 3.1 (`ExecutionTerminated`), else `None` (also for an exception notification, whose data is exception data).
         pub fn execution_terminated(
             n: &Notification,
         ) -> Option<
             Result<aes70_model::OcaTaskExecutionTerminatedEventData, DecodeError>,
         > {
             event(n, EXECUTION_TERMINATED)
+        }
+        #[cfg(feature = "tokio")]
+        impl crate::generated::OcaTaskAgentProxy<crate::tcp::Client> {
+            /// Subscribes to event 3.1 (`ExecutionTerminated`) of this object, typed: `tcp::Client::subscribe_event` with `events::oca_task_agent::EXECUTION_TERMINATED_EVENT`. Dropping the subscription unsubscribes.
+            pub async fn subscribe_execution_terminated(
+                &self,
+            ) -> Result<
+                crate::tcp::TypedSubscription<
+                    aes70_model::OcaTaskExecutionTerminatedEventData,
+                >,
+                Error,
+            > {
+                self.caller()
+                    .subscribe_event(self.ono(), EXECUTION_TERMINATED_EVENT)
+                    .await
+            }
         }
     }
     pub mod oca_task_manager {
@@ -20310,11 +20571,33 @@ pub mod events {
         }
         /// Event 3.1 (`TaskStateChanged`).
         pub const TASK_STATE_CHANGED: EventId = EventId { level: 3, index: 1 };
-        /// The data of `n` when it is event 3.1 (`TaskStateChanged`), else `None`.
+        /// Event 3.1 (`TaskStateChanged`) of `OcaTaskManager` with its reader, for code generic over events; only for objects of `OcaTaskManager` or a subclass.
+        pub const TASK_STATE_CHANGED_EVENT: TypedEvent<
+            aes70_model::OcaTaskStatusChangedEventData,
+        > = TypedEvent::new(
+            &aes70_model::OCA_TASK_MANAGER,
+            TASK_STATE_CHANGED,
+            task_state_changed,
+        );
+        /// The data of `n` when it is event 3.1 (`TaskStateChanged`), else `None` (also for an exception notification, whose data is exception data).
         pub fn task_state_changed(
             n: &Notification,
         ) -> Option<Result<aes70_model::OcaTaskStatusChangedEventData, DecodeError>> {
             event(n, TASK_STATE_CHANGED)
+        }
+        #[cfg(feature = "tokio")]
+        impl crate::generated::OcaTaskManagerProxy<crate::tcp::Client> {
+            /// Subscribes to event 3.1 (`TaskStateChanged`) of this object, typed: `tcp::Client::subscribe_event` with `events::oca_task_manager::TASK_STATE_CHANGED_EVENT`. Dropping the subscription unsubscribes.
+            pub async fn subscribe_task_state_changed(
+                &self,
+            ) -> Result<
+                crate::tcp::TypedSubscription<
+                    aes70_model::OcaTaskStatusChangedEventData,
+                >,
+                Error,
+            > {
+                self.caller().subscribe_event(self.ono(), TASK_STATE_CHANGED_EVENT).await
+            }
         }
     }
     pub mod oca_task_scheduler {
@@ -20339,11 +20622,29 @@ pub mod events {
         }
         /// Event 3.1 (`JobDisposed`).
         pub const JOB_DISPOSED: EventId = EventId { level: 3, index: 1 };
-        /// The data of `n` when it is event 3.1 (`JobDisposed`), else `None`.
+        /// Event 3.1 (`JobDisposed`) of `OcaTaskScheduler` with its reader, for code generic over events; only for objects of `OcaTaskScheduler` or a subclass.
+        pub const JOB_DISPOSED_EVENT: TypedEvent<aes70_model::OcaJobDisposedEventData> = TypedEvent::new(
+            &aes70_model::OCA_TASK_SCHEDULER,
+            JOB_DISPOSED,
+            job_disposed,
+        );
+        /// The data of `n` when it is event 3.1 (`JobDisposed`), else `None` (also for an exception notification, whose data is exception data).
         pub fn job_disposed(
             n: &Notification,
         ) -> Option<Result<aes70_model::OcaJobDisposedEventData, DecodeError>> {
             event(n, JOB_DISPOSED)
+        }
+        #[cfg(feature = "tokio")]
+        impl crate::generated::OcaTaskSchedulerProxy<crate::tcp::Client> {
+            /// Subscribes to event 3.1 (`JobDisposed`) of this object, typed: `tcp::Client::subscribe_event` with `events::oca_task_scheduler::JOB_DISPOSED_EVENT`. Dropping the subscription unsubscribes.
+            pub async fn subscribe_job_disposed(
+                &self,
+            ) -> Result<
+                crate::tcp::TypedSubscription<aes70_model::OcaJobDisposedEventData>,
+                Error,
+            > {
+                self.caller().subscribe_event(self.ono(), JOB_DISPOSED_EVENT).await
+            }
         }
     }
     pub mod oca_temperature_actuator {

@@ -176,13 +176,12 @@ fn search_results(
 }
 
 /// Raises `ActionObjects` (3.2) changed from block `cx.this()`, the
-/// value its member list as the tree now holds it: what `Device::add` does
-/// for the block it adds to, so that subscribed controllers see the tree
-/// grow.
-/// Nothing is built when no session wants the change, so adding many
-/// members to an unwatched block stays linear; nor when the block has more
-/// members than one list can carry (65535), which counts as a dropped
-/// event.
+/// value its member list as the tree now holds it: what the device does for
+/// a block `Device::add` added to, once for all the adds since it was last
+/// announced, so that subscribed controllers see the tree grow.
+/// Nothing is built when no session wants the change; nor when the block
+/// has more members than one list can carry (65535), which counts as one
+/// dropped event.
 pub(crate) fn members_changed(cx: &mut Context<'_>) {
     let this = cx.this();
     if cx
@@ -306,3 +305,28 @@ impl OcaBlock for Block {
 }
 
 impl_object!(Block, OcaBlock, aes70_model::OCA_BLOCK);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use alloc::string::ToString;
+    use OcaStringComparisonType as C;
+
+    /// A case-insensitive search lowers a non-ASCII key once, by Unicode
+    /// rules, and each role the same way; the exact forms leave both.
+    #[test]
+    fn non_ascii_keys_are_lowered_once() {
+        let key = |k: &str, how| search_key(k.to_string(), how);
+        assert_eq!(key("GRÜN", C::ExactCaseInsensitive), "grün");
+        assert_eq!(key("ΟΔΟΣ", C::ContainsCaseInsensitive), "οδος");
+        assert_eq!(key("GRÜN", C::Exact), "GRÜN");
+        let k = key("GRÜN", C::ExactCaseInsensitive);
+        assert!(role_matches("Grün", &k, C::ExactCaseInsensitive));
+        assert!(!role_matches("Grun", &k, C::ExactCaseInsensitive));
+        let k = key("ÄB", C::SubstringCaseInsensitive);
+        assert!(role_matches("äbc", &k, C::SubstringCaseInsensitive));
+        let k = key("ΔΟ", C::ContainsCaseInsensitive);
+        assert!(role_matches("Οδος", &k, C::ContainsCaseInsensitive));
+        assert!(!role_matches("grün", "GRÜN", C::Exact));
+    }
+}

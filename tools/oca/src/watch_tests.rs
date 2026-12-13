@@ -31,6 +31,11 @@ impl Rig {
             .add(block, "Gain", Gain::new("Gain", -80.0..=12.0, 0.0))
             .unwrap();
         dev.add(block, "Mute", Mute::new("Mute", false)).unwrap();
+        Rig::on(dev, gain, limits)
+    }
+
+    /// As [`Rig::new`], on `dev`, whose gain is `gain`.
+    fn on(mut dev: Device, gain: Handle<Gain>, limits: MirrorLimits) -> Rig {
         let session = dev.connect(0).unwrap();
         let mut rig = Rig {
             mirror: Mirror::new(limits),
@@ -48,25 +53,27 @@ impl Rig {
 
     /// Moves bytes and events until nothing moves.
     fn pump(&mut self) {
-        loop {
-            let to_dev = self.conn.transmit();
-            if !to_dev.is_empty() {
-                self.dev.receive(self.session, &to_dev, 0);
-            }
-            let mut to_conn = Vec::new();
-            self.dev.transmit(self.session, &mut to_conn);
-            if !to_conn.is_empty() {
-                self.conn.receive(&to_conn, 0);
-            }
-            let mut events = false;
-            while let Some(e) = self.conn.poll_event() {
-                events = true;
-                self.mirror.handle(&mut self.conn, &e, 0);
-            }
-            if to_dev.is_empty() && to_conn.is_empty() && !events {
-                return;
-            }
+        while self.step() {}
+    }
+
+    /// Moves bytes once each way and hands the mirror its events; false
+    /// when nothing moved.
+    fn step(&mut self) -> bool {
+        let to_dev = self.conn.transmit();
+        if !to_dev.is_empty() {
+            self.dev.receive(self.session, &to_dev, 0);
         }
+        let mut to_conn = Vec::new();
+        self.dev.transmit(self.session, &mut to_conn);
+        if !to_conn.is_empty() {
+            self.conn.receive(&to_conn, 0);
+        }
+        let mut events = false;
+        while let Some(e) = self.conn.poll_event() {
+            events = true;
+            self.mirror.handle(&mut self.conn, &e, 0);
+        }
+        !(to_dev.is_empty() && to_conn.is_empty() && !events)
     }
 
     /// The mirror's own changes, taken.
@@ -260,4 +267,193 @@ fn a_value_that_becomes_unreadable_is_printed_so() {
             "unreadable": "the value is larger than the mirror keeps",
         })
     );
+}
+
+/// The object a printed path names, as `oca watch` and `oca get` would
+/// read it back.
+fn read_back(m: &Mirror, printed: &str) -> Result<u32, String> {
+    match target(Some(printed)) {
+        Target::Number(ono) => Ok(ono),
+        Target::Path(p) => m.find(&p).map_err(|e| format!("{p}: {e}")),
+        Target::All => Err("nothing".into()),
+    }
+}
+
+#[test]
+fn same_role_siblings_print_as_object_numbers() {
+    let mut dev = Device::new(DeviceInfo::default(), aes70_device::Limits::default());
+    let root = dev.root();
+    let sensors = dev.add(root, "Sensors", Block::new()).unwrap();
+    let a = dev
+        .add(sensors, "Level Meter", Mute::new("", false))
+        .unwrap();
+    let b = dev
+        .add(sensors, "Level Meter", Mute::new("", false))
+        .unwrap();
+    let gain = dev
+        .add(sensors, "Peak", Gain::new("Gain", -80.0..=12.0, 0.0))
+        .unwrap();
+    let ch_a = dev.add(root, "Ch", Block::new()).unwrap();
+    let in_a = dev.add(ch_a, "Mute", Mute::new("", false)).unwrap();
+    let ch_b = dev.add(root, "Ch", Block::new()).unwrap();
+    let in_b = dev.add(ch_b, "Mute", Mute::new("", false)).unwrap();
+    // A role oca would read as an object number.
+    let numeric = dev.add(root, "4097", Mute::new("", false)).unwrap();
+    let mut rig = Rig::on(dev, gain, MirrorLimits::default());
+    let mut run = all();
+    let start = rig.started(&mut run);
+    let state = |ono: u32| format!("#{ono}.State = Unmuted");
+    for o in [a.ono(), b.ono(), in_a.ono(), in_b.ono(), numeric.ono()] {
+        assert!(start.contains(&state(o)), "#{o}: {start:?}");
+    }
+    assert!(
+        start.contains(&"Sensors/Peak.Gain = 0".to_string()),
+        "{start:?}"
+    );
+    assert!(!start.iter().any(|l| l.starts_with("Sensors/Level Meter.")));
+    assert!(!start.iter().any(|l| l.starts_with("Ch/")));
+    // Every printed path reads back as the object it was printed for.
+    let mut run = Run::new(Target::All, true, false);
+    let start = rig.started(&mut run);
+    assert!(!start.is_empty());
+    for line in &start {
+        let json: serde_json::Value = serde_json::from_str(line).unwrap();
+        let ono = json["ono"].as_u64().unwrap() as u32;
+        let path = json["path"].as_str().expect("a path, always");
+        assert_eq!(read_back(&rig.mirror, path), Ok(ono), "{line}");
+    }
+    let path_of = |ono: u32| {
+        start
+            .iter()
+            .map(|l| serde_json::from_str::<serde_json::Value>(l).unwrap())
+            .find(|j| j["ono"] == ono)
+            .unwrap()["path"]
+            .clone()
+    };
+    assert_eq!(path_of(a.ono()), format!("#{}", a.ono()));
+    assert_eq!(path_of(in_b.ono()), format!("#{}", in_b.ono()));
+    assert_eq!(path_of(gain.ono()), "Sensors/Peak");
+}
+
+/// The printed paths are built once per tree, not per line: a big dump
+/// and a change build them once, a tree change once more. And an object
+/// whose path a new same-role sibling makes ambiguous prints by number
+/// from then on.
+#[test]
+fn printed_paths_are_built_once_per_tree_change() {
+    let mut dev = Device::new(DeviceInfo::default(), aes70_device::Limits::default());
+    let root = dev.root();
+    let gain = dev
+        .add(root, "Peak", Gain::new("Gain", -80.0..=12.0, 0.0))
+        .unwrap();
+    for i in 0..300 {
+        dev.add(root, &format!("M{i}"), Mute::new("", false))
+            .unwrap();
+    }
+    let mut rig = Rig::on(dev, gain, MirrorLimits::default());
+    let mut run = all();
+    let start = rig.started(&mut run);
+    assert!(start.len() > 3000, "{}", start.len());
+    assert_eq!(run.path_builds, 1);
+    rig.set_gain(-2.0);
+    let changed = vec![Change::Property {
+        ono: gain.ono(),
+        id: PROP_GAIN,
+    }];
+    assert_eq!(feed(&mut run, &rig, changed.clone()), ["Peak.Gain = -2"]);
+    assert_eq!(run.path_builds, 1);
+    // A second "Peak" arrives: the gain's path is ambiguous from now on.
+    let twin = rig
+        .dev
+        .add(rig.dev.root(), "Peak", Mute::new("", false))
+        .unwrap();
+    rig.pump();
+    let added = rig.changes();
+    assert!(
+        added.contains(&Change::ObjectAdded(twin.ono())),
+        "{added:?}"
+    );
+    feed(&mut run, &rig, added);
+    rig.set_gain(-3.0);
+    let lines = feed(&mut run, &rig, changed);
+    assert_eq!(lines, [format!("#{}.Gain = -3", gain.ono())]);
+    assert_eq!(run.path_builds, 2);
+}
+
+/// Labels are no part of a role path: 10,000 labels changing on the
+/// device, each an `Object` change (and a value change: labels are
+/// watched too), arriving between changes of a value, build the printed
+/// paths no more than the starting dump did.
+#[test]
+fn labels_arriving_with_value_changes_do_not_rebuild_paths() {
+    use aes70_device::generated::OcaWorker;
+    let limits = aes70_device::Limits {
+        max_subscriptions_per_session: 20_000,
+        ..aes70_device::Limits::default()
+    };
+    let mut dev = Device::new(DeviceInfo::default(), limits);
+    let root = dev.root();
+    let gain = dev
+        .add(root, "Peak", Gain::new("Gain", -80.0..=12.0, 0.0))
+        .unwrap();
+    let mutes: Vec<_> = (0..10_000)
+        .map(|i| {
+            dev.add(root, &format!("M{i}"), Mute::new("", false))
+                .unwrap()
+        })
+        .collect();
+    let mut rig = Rig::on(dev, gain, MirrorLimits::default());
+    let mut run = all();
+    rig.started(&mut run);
+    assert_eq!(run.path_builds, 1);
+    let mut objects = 0;
+    let mut db = 0.0;
+    for (round, chunk) in mutes.chunks(100).enumerate() {
+        for (i, &m) in chunk.iter().enumerate() {
+            let label = format!("L{round}.{i}");
+            assert_eq!(rig.dev.with(m, |m, cx| m.set_label(cx, label)), Ok(()));
+            if i % 10 == 0 {
+                db = if db < -70.0 { 0.0 } else { db - 0.5 };
+                assert_eq!(rig.dev.with(rig.gain, |g, cx| g.set(cx, db)), Ok(()));
+            }
+        }
+        rig.pump();
+        let changes = rig.changes();
+        objects += changes
+            .iter()
+            .filter(|c| matches!(c, Change::Object(_)))
+            .count();
+        let lines = feed(&mut run, &rig, changes);
+        assert!(lines.len() > 100, "round {round}: {lines:?}");
+        assert_eq!(run.path_builds, 1, "round {round}");
+    }
+    assert_eq!(objects, 10_000);
+    // A tree change still builds them again.
+    rig.dev
+        .add(rig.dev.root(), "Late", Mute::new("", false))
+        .unwrap();
+    rig.pump();
+    let added = rig.changes();
+    rig.set_gain(-1.0);
+    feed(&mut run, &rig, added);
+    let changed = vec![Change::Property {
+        ono: gain.ono(),
+        id: PROP_GAIN,
+    }];
+    assert_eq!(feed(&mut run, &rig, changed), ["Peak.Gain = -1"]);
+    assert_eq!(run.path_builds, 2);
+}
+
+/// The mirror's task ending (only by a panic, reconnecting being on)
+/// ends `oca watch` with exit 2 instead of a wait for good.
+#[test]
+fn the_mirror_task_ending_fails() {
+    let mut rig = Rig::new(MirrorLimits::default());
+    let mut run = all();
+    rig.started(&mut run);
+    let Err(failure) = run.batch(&rig.mirror, vec![Change::Ended]) else {
+        panic!("watch goes on after the mirror's task ended");
+    };
+    assert_eq!(failure.code, 2);
+    assert!(failure.message.contains("ended"), "{}", failure.message);
 }

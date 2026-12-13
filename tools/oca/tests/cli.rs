@@ -157,15 +157,16 @@ fn json_tree_parses() {
     let out = oca(&["tree", "--json", &addr]);
     assert_eq!(out.status.code(), Some(0), "{out:?}");
     let tree: serde_json::Value = serde_json::from_str(&stdout(&out)).unwrap();
+    // The amp labels each control as its role, and its blocks not at all.
     let leaf = |ono: u32, role: &str, class: &str, class_id: &[u16]| {
         serde_json::json!({
-            "ono": ono, "role": role, "class": class, "class_id": class_id,
+            "ono": ono, "role": role, "label": role, "class": class, "class_id": class_id,
             "exact": true, "members": [],
         })
     };
     let channel = |ono: u32, role: &str| {
         serde_json::json!({
-            "ono": ono, "role": role, "class": "OcaBlock", "class_id": [1, 1, 3],
+            "ono": ono, "role": role, "label": "", "class": "OcaBlock", "class_id": [1, 1, 3],
             "exact": true,
             "members": [
                 leaf(ono + 1, "Gain", "OcaGain", &[1, 1, 1, 5]),
@@ -177,7 +178,7 @@ fn json_tree_parses() {
     assert_eq!(
         tree,
         serde_json::json!({
-            "ono": 100, "role": "Root", "class": "OcaBlock", "class_id": [1, 1, 3],
+            "ono": 100, "role": "Root", "label": "", "class": "OcaBlock", "class_id": [1, 1, 3],
             "exact": true,
             "members": [channel(4096, "Ch 1"), channel(4100, "Ch 2")],
         })
@@ -213,6 +214,165 @@ fn failing_role_prints_question_mark() {
     let tree = json(&out);
     assert_eq!(tree["members"][0]["role"], "A");
     assert_eq!(tree["members"][1]["role"], serde_json::Value::Null);
+}
+
+/// A label prints after the role, quoted and escaped, when it is not
+/// empty and not the role itself; JSON always carries it, null when the
+/// device did not give it. Role paths stay made of roles.
+#[test]
+fn labels_print_after_roles() {
+    let addr = Script::new()
+        .role(100, "Root")
+        .members(
+            100,
+            &[(4096, GAIN), (4097, GAIN), (4098, GAIN), (4099, GAIN)],
+        )
+        .role(4096, "Gain")
+        .answer(4096, GET_LABEL, &("Lead\nvocal".to_string(),))
+        .role(4097, "B")
+        .answer(4097, GET_LABEL, &("B".to_string(),))
+        .role(4098, "C")
+        .answer(4098, GET_LABEL, &(String::new(),))
+        .role(4099, "D")
+        .serve()
+        .to_string();
+    let out = oca(&["tree", &addr]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert_eq!(
+        stdout(&out),
+        "Root  OcaBlock  #100\n  Gain  \"Lead\\nvocal\"  OcaGain  #4096\n  B  OcaGain  #4097\n  C  OcaGain  #4098\n  D  OcaGain  #4099\n"
+    );
+    assert_eq!(stderr(&out), "");
+    let out = oca(&["tree", "--json", &addr]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let tree = json(&out);
+    assert_eq!(tree["label"], serde_json::Value::Null);
+    assert_eq!(tree["members"][0]["label"], "Lead\nvocal");
+    assert_eq!(tree["members"][0]["role"], "Gain");
+    assert_eq!(tree["members"][1]["label"], "B");
+    assert_eq!(tree["members"][2]["label"], "");
+    assert_eq!(tree["members"][3]["label"], serde_json::Value::Null);
+}
+
+/// A device that never answers GetLabel: the tree is printed within
+/// `--timeout`, without those labels, exit 0, a note on stderr.
+#[test]
+fn unanswered_labels_do_not_fail_the_tree() {
+    let addr = Script::new()
+        .role(100, "Root")
+        .members(100, &[(4096, GAIN), (4097, GAIN)])
+        .role(4096, "A")
+        .role(4097, "B")
+        .answer(4097, GET_LABEL, &("Bee".to_string(),))
+        .silent(100, GET_LABEL)
+        .silent(4096, GET_LABEL)
+        .serve()
+        .to_string();
+    let started = std::time::Instant::now();
+    let out = oca(&["tree", "--timeout", "1", &addr]);
+    assert!(started.elapsed() < std::time::Duration::from_secs(3));
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert_eq!(
+        stdout(&out),
+        "Root  OcaBlock  #100\n  A  OcaGain  #4096\n  B  \"Bee\"  OcaGain  #4097\n"
+    );
+    assert_eq!(
+        stderr(&out),
+        "oca: 2 of 3 labels not read within the time\n"
+    );
+    let out = oca(&["tree", "--json", "--timeout", "1", &addr]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert_eq!(json(&out)["members"][0]["label"], serde_json::Value::Null);
+    assert_eq!(json(&out)["members"][1]["label"], "Bee");
+}
+
+/// A large tree whose labels do not fit the time: the tree is whole, the
+/// labels read in time are shown, the rest left out, exit 0.
+#[test]
+fn labels_past_the_time_are_left_out() {
+    let n = 60;
+    let members: Vec<(u32, &[u16])> = (0..n).map(|i| (4096 + i, GAIN)).collect();
+    let mut script = Script::new().role(100, "Root").members(100, &members);
+    for i in 0..n {
+        script = script.role(4096 + i, &format!("G{i}")).slow(
+            4096 + i,
+            GET_LABEL,
+            std::time::Duration::from_millis(50),
+            &(format!("L{i}"),),
+        );
+    }
+    let addr = script.serve().to_string();
+    let started = std::time::Instant::now();
+    let out = oca(&["tree", "--json", "--timeout", "1", &addr]);
+    assert!(started.elapsed() < std::time::Duration::from_secs(3));
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let tree = json(&out);
+    let members = tree["members"].as_array().unwrap();
+    assert_eq!(members.len(), n as usize);
+    assert!(members.iter().all(|m| m["role"].is_string()));
+    let labelled = members.iter().filter(|m| m["label"].is_string()).count();
+    assert!(labelled > 0 && labelled < n as usize, "{labelled} labelled");
+    assert!(
+        stderr(&out).contains("labels not read within the time"),
+        "{out:?}"
+    );
+}
+
+/// `--no-labels` asks for none.
+#[test]
+fn no_labels_reads_none() {
+    let script = Script::new()
+        .role(100, "Root")
+        .members(100, &[(4096, GAIN)])
+        .role(4096, "Gain")
+        .answer(4096, GET_LABEL, &("Lead".to_string(),));
+    let log = script.log();
+    let addr = script.serve().to_string();
+    let out = oca(&["tree", "--no-labels", &addr]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert_eq!(
+        stdout(&out),
+        "Root  OcaBlock  #100\n  Gain  OcaGain  #4096\n"
+    );
+    assert!(!log.lock().unwrap().iter().any(|&(_, m)| m == GET_LABEL));
+    let out = oca(&["tree", "--json", "--no-labels", &addr]);
+    assert_eq!(json(&out)["members"][0]["label"], serde_json::Value::Null);
+}
+
+/// A `"` or `\\` in a label is escaped, so it cannot fake a class or
+/// number on its line.
+#[test]
+fn quotes_in_labels_are_escaped() {
+    let addr = Script::new()
+        .role(100, "Root")
+        .members(100, &[(4097, GAIN)])
+        .role(4097, "Gain")
+        .answer(4097, GET_LABEL, &("x\"  OcaMute  #4098\\".to_string(),))
+        .serve()
+        .to_string();
+    let out = oca(&["tree", &addr]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert_eq!(
+        stdout(&out),
+        "Root  OcaBlock  #100\n  Gain  \"x\\\"  OcaMute  #4098\\\\\"  OcaGain  #4097\n"
+    );
+}
+
+/// `info` needs only the count: it reads no labels (a label read here
+/// would end the connection).
+#[test]
+fn info_reads_no_labels() {
+    let addr = Script::new()
+        .role(100, "Root")
+        .members(100, &[(4096, GAIN)])
+        .role(4096, "Gain")
+        .hang_up(100, GET_LABEL)
+        .hang_up(4096, GET_LABEL)
+        .serve()
+        .to_string();
+    let out = oca(&["info", &addr]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert!(stdout(&out).ends_with("objects: 2\n"), "{out:?}");
 }
 
 #[test]

@@ -180,36 +180,21 @@ async fn answers_closes_garbage_and_runs_local_code() {
 
 /// Time is driven by the server: a peer that sent a keep-alive and then
 /// says nothing gets the device's keep-alives, then is closed after three
-/// intervals. It runs in a runtime of its own with paused time, watched
-/// in real time: a timer regression that never closes the peer, or that
-/// keeps the server busy so that paused time never moves, fails the test
-/// after 60 s instead of hanging it.
-#[test]
-fn silent_peer_after_keepalive_is_closed() {
-    let (done, finished) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
-        let rt = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .start_paused(true)
-            .build()
-            .unwrap();
-        // Sends the outcome, a panic included, so the watcher sees it.
-        let outcome =
-            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| rt.block_on(silent_peer())));
-        let _ = done.send(outcome);
-    });
-    match finished.recv_timeout(Duration::from_secs(60)) {
-        Ok(Ok(())) => {}
-        Ok(Err(panic)) => std::panic::resume_unwind(panic),
-        Err(_) => panic!("the silent peer was not closed within 60 s of real time"),
-    }
-}
-
-async fn silent_peer() {
+/// intervals.
+///
+/// Real time, not paused: with paused time tokio moves the clock to the
+/// next timer whenever the runtime is idle, which includes the moment the
+/// device's keep-alive or its close is still on its way through the
+/// kernel, so the client's own time-outs could fire first. The interval is
+/// 500 ms so that a loaded machine has half an interval of slack: closing
+/// after four intervals, or never, still fails.
+#[tokio::test]
+async fn silent_peer_after_keepalive_is_closed() {
+    const INTERVAL: Duration = Duration::from_millis(500);
     let (addr, _handle) = start(Limits::default()).await;
     let mut c = Client::connect(addr).await;
     let started = Instant::now();
-    c.send(&keep_alive(KeepAlive::Seconds(1))).await;
+    c.send(&keep_alive(KeepAlive::Millis(500))).await;
     let mut keep_alives = 0;
     // A server that kept sending keep-alives and never closed would loop
     // here for good: fail instead.
@@ -217,7 +202,7 @@ async fn silent_peer() {
         while let Some(pdu) = c.next_pdu().await {
             assert_eq!(
                 decode_pdu(&pdu).unwrap().pdu,
-                Pdu::KeepAlive(KeepAlive::Seconds(1))
+                Pdu::KeepAlive(KeepAlive::Millis(500))
             );
             keep_alives += 1;
         }
@@ -227,7 +212,7 @@ async fn silent_peer() {
     let waited = started.elapsed();
     assert!(keep_alives >= 2, "{keep_alives} keep-alives");
     assert!(
-        waited >= Duration::from_secs(3) && waited < Duration::from_secs(4),
+        waited >= INTERVAL * 3 && waited < INTERVAL * 4,
         "closed after {waited:?}"
     );
 }
@@ -238,6 +223,10 @@ async fn quiet_peer_without_keepalive_stays_open() {
     let (addr, _handle) = start(Limits::default()).await;
     let mut c = Client::connect(addr).await;
     tokio::time::sleep(Duration::from_secs(3600)).await;
+    // Back to real time for the call: paused time would jump to the
+    // client's patience whenever the runtime is idle, even while the answer
+    // is still on its way through the kernel.
+    tokio::time::resume();
     let (name,): (String,) = c.call(1, m(3, 4), &()).await.unwrap();
     assert_eq!(name, "Amp 1");
 }
@@ -308,4 +297,115 @@ async fn peer_that_does_not_read_is_closed() {
         answered < sent_commands,
         "{answered} of {sent_commands} answered: the session was never closed"
     );
+}
+
+/// Adds from local code that overflow a subscriber's queue when their
+/// member list is announced close the session, and the server closes the
+/// socket even though the peer only listens.
+///
+/// Real time, not paused: with paused time tokio moves the clock to the
+/// next timer whenever the runtime is idle, which includes the moment a
+/// socket's bytes or end are still on their way through the kernel, so the
+/// client's 30 s patience would run out at once.
+#[tokio::test]
+async fn member_announcement_past_the_queue_closes_the_socket() {
+    use aes70_device::controls::Mute;
+    use aes70_model::{
+        oca_subscription_manager as sm, OcaEvent, OcaEventID, OcaNotificationDeliveryMode,
+    };
+    let (addr, handle) = start(Limits {
+        max_queued_bytes: 4096,
+        ..Limits::default()
+    })
+    .await;
+    let mut c = Client::connect(addr).await;
+    let event = OcaEvent {
+        emitter_o_no: 100,
+        event_id: OcaEventID {
+            def_level: 1,
+            event_index: 1,
+        },
+    };
+    let () = c
+        .call(
+            aes70_model::object_numbers::SUBSCRIPTION_MANAGER,
+            sm::ADD_SUBSCRIPTION2,
+            &(event, OcaNotificationDeliveryMode::Normal, Vec::<u8>::new()),
+        )
+        .await
+        .unwrap();
+    handle
+        .with(|d| {
+            let root = d.root();
+            for _ in 0..1000 {
+                d.add(root, "m", Mute::new("", false)).unwrap();
+            }
+        })
+        .await
+        .unwrap();
+    assert!(c.closed().await);
+}
+
+/// Adds made through many separate `DeviceHandle::with` calls queued
+/// together are announced together: the server runs every job already
+/// queued (up to its per-turn bound) before it writes, so 1,000 adds from
+/// 1,000 calls give a handful of member notifications, not 1,000.
+///
+/// Real time, not paused (see above).
+#[tokio::test]
+async fn adds_from_queued_with_calls_coalesce_per_output() {
+    use aes70_device::controls::Mute;
+    use aes70_model::{
+        oca_subscription_manager as sm, OcaEvent, OcaEventID, OcaNotificationDeliveryMode,
+    };
+    let (addr, handle) = start(Limits::default()).await;
+    let mut c = Client::connect(addr).await;
+    let event = OcaEvent {
+        emitter_o_no: 100,
+        event_id: OcaEventID {
+            def_level: 1,
+            event_index: 1,
+        },
+    };
+    let () = c
+        .call(
+            aes70_model::object_numbers::SUBSCRIPTION_MANAGER,
+            sm::ADD_SUBSCRIPTION2,
+            &(event, OcaNotificationDeliveryMode::Normal, Vec::<u8>::new()),
+        )
+        .await
+        .unwrap();
+    let adds: Vec<_> = (0..1000)
+        .map(|i| {
+            let handle = handle.clone();
+            tokio::spawn(async move {
+                handle
+                    .with(move |d| {
+                        let root = d.root();
+                        d.add(root, &format!("m{i}"), Mute::new("", false)).unwrap();
+                    })
+                    .await
+                    .unwrap();
+            })
+        })
+        .collect();
+    for add in adds {
+        add.await.unwrap();
+    }
+    // A command after the adds: its response comes after every
+    // notification they caused.
+    let pdu = command_pdu(9000..9001, 100, m(1, 1), &());
+    c.send(&pdu).await;
+    let mut notifications = 0;
+    loop {
+        let pdu = c.next_pdu().await.expect("the device answers");
+        match decode_pdu(&pdu).unwrap().pdu {
+            Pdu::Notifications1(n) => notifications += n.len(),
+            Pdu::Notifications2(n) => notifications += n.len(),
+            Pdu::Responses(r) if r.iter().any(|r| r.handle == 9000) => break,
+            _ => {}
+        }
+    }
+    assert!(notifications >= 1);
+    assert!(notifications <= 16, "{notifications} member notifications");
 }

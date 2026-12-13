@@ -83,8 +83,12 @@ impl Mirror {
                 continue;
             };
             let (block, watched) = (e.members.is_some(), e.watched);
+            let has_label = crate::generic::label_property(e.class).is_some();
             if !managers.contains(&o) {
                 self.push(Work::Role(o));
+            }
+            if has_label {
+                self.push(Work::Label(o));
             }
             if block {
                 self.push(Work::Members(o));
@@ -126,7 +130,7 @@ impl Mirror {
         self.state == MirrorState::Live || self.recovery.is_some()
     }
 
-    /// Object `ono`'s role or owner changed: `Change::Object` once `Live`;
+    /// Object `ono`'s role, label or owner changed: `Change::Object` once `Live`;
     /// during a recovery, at its end for an object held at the loss.
     pub(super) fn entry_changed(&mut self, ono: u32) {
         if let Some(r) = &mut self.recovery {

@@ -68,6 +68,183 @@ Without the model file, the checks and tests that need it print `SKIP: reference
 
 This writes the model crate's `src/generated/`, and the `src/generated.rs` of `aes70-ocp1`, `aes70-device` and `aes70-controller`. Add `--check` to compare without writing: it exits 3 and lists the stale files if the committed files differ. The second line of `generated/mod.rs` is the SHA-256 of the model file the code was generated from, so `--check` also reports a different model file as stale.
 
+## Changes since 0.1.0-alpha.3
+
+- `aes70-controller`: one rule for role paths, in the new module
+  `role_path` (`resolve`, `RolePathError`): per segment the member whose
+  role is the segment exactly, else the one whose role is the segment in any
+  case when only one is; two or more candidates at any step is
+  `RolePathError::Ambiguous { segment, candidates }`. `Mirror::find` now
+  returns `Result<u32, RolePathError>` (was `Option<u32>`, the lowest
+  object number when several matched, exact match only) and
+  `Mirror::find_all` is gone: an ambiguous path's error lists the
+  candidates. `oca` uses the same function, so a path whose first segment
+  names two objects now fails even when only one of them has the rest of
+  the path.
+- `aes70-controller`: new `Mirror::role_paths()`, every object's role path
+  that `Mirror::find` gives back as that object, built in one pass over
+  the tree; new `role_path::index`, the same over any tree. `RolePathError`
+  is `#[non_exhaustive]`. New `Mirror::tree_generation()`, a number
+  that moves only when an object is added or removed, a role changes or a
+  block's member list changes, never for a label or a value: rebuild a
+  `role_paths` index only when it has moved. A `Change::Object` alone is
+  no reason to rebuild (most are labels). `oca watch` does so, so labels
+  arriving no longer rebuild its index.
+- `oca watch` prints an object whose role path would not name it again
+  (same-role siblings, say) as `#<number>`; in JSON `path` is now always a
+  string (it was `null` for an object with no known role path, and a
+  same-role sibling got the shared, ambiguous path).
+- `aes70-controller`: new `Limits::max_output_bytes` (default 1 MiB) bounds
+  the bytes a `Connection` queues for a device that stops reading: a
+  command, subscription or write past it fails with the new
+  `Error::OutputFull` and queues nothing, the connection staying open;
+  over the limit for three keep-alive intervals (keep-alives are still
+  queued) the connection closes with `CloseReason::Limit("output bytes")`.
+  A mirror write refused so ends with `Change::WriteFailed`. Code that
+  builds `Limits` field by field needs the new field.
+- `aes70-device`: adding objects to a block a session watches no longer
+  announces the whole member list on every add. The device marks the block
+  and sends one `ActionObjects` (3.2) change carrying the list as it then
+  is at its next call that can queue output: `transmit`, `receive`
+  (before each PDU), `handle_timeout`, `with`, `disconnect` or a session
+  closing, `set_lockable` ending a lock. So n adds in a row cost one
+  notification of n entries, not n growing lists. A subscriber whose queue
+  the announcement overflows is now closed at that later call (`is_open`
+  right after the adds still reads true), and a `transmit` for one session
+  can close another; check `is_open` after `transmit` (the TCP server
+  does, and closes the socket). A block too long to list (over 65535
+  members) counts one dropped event per announcement, not one per add.
+- `aes70-device`: the TCP server runs every `DeviceHandle::with` call
+  already queued, up to 256 a turn, before it writes (it ran one per turn),
+  and the job queue holds 256 calls (was 16): adds from many `with` calls
+  queued together share one member announcement per output (1,000 adds
+  from 1,000 calls queued at once: 8 notifications, not hundreds). A loop
+  that awaits each `with` before the next still announces per add: make a
+  bulk add in one `with`. No API change.
+- `aes70-controller`: `MirrorLimits::max_total_bytes` now counts a
+  watched value (and its limits) by the memory it holds, not by its wire
+  bytes: every heap block it owns, each item of a list, struct, grid or map
+  as a whole `Value`, plus two words per block; a scalar counts nothing
+  beyond its property entry. A list of many small items counts many times
+  its wire size, so a mirror watching such values truncates sooner than
+  before (values past the budget are `Unreadable(TooLarge)`). The same
+  count is released when the value is replaced or dropped.
+  `max_value_bytes` still compares wire bytes. No API change.
+- `aes70-controller`: a write `MirrorHandle::set` accepted no longer
+  vanishes when the mirror's task ends other than by its handles going (a
+  panic, an abort, its runtime shutting down, even before the task first
+  ran): each write still queued or on the connection ends with
+  `Change::WriteFailed` carrying the new `Error::TaskEnded`, and the
+  feed's last change is the new `Change::Ended`. Once the task has ended,
+  `set` returns `Err(Error::TaskEnded)` at once (it was `NotLive`),
+  `watch`, `unwatch` and `watch_all` do nothing, `changed()` resolves at
+  once (it could wait forever), and the wake function is called once. A
+  loop of `changed().await` and `take_changes()` must stop at `Ended`.
+  New `MirrorHandle::is_running()`. The feed no longer drops
+  `WriteFailed` when full; instead failures not yet taken count against
+  `MirrorLimits::max_changes` with the writes not ended, and while
+  `max_changes` of them wait `set` is `Busy` for every property, so a
+  program that never drains the feed sees `set` turn `Busy`
+  (`Mirror::set` too). Code
+  matching `Error` or `Change` exhaustively already needs a wildcard
+  (both `#[non_exhaustive]`).
+- `aes70-controller`: objects' labels in the mirror. `ObjectEntry` has a
+  new public field `label: Option<String>` (code building an
+  `ObjectEntry` by hand must set it). A label never fails and never
+  delays the tree: the mirror reads labels only once `Live`, after all
+  other work, at most 4 at once, for every object whose class has one (not
+  the managers), and each label read that changes the entry arrives as
+  `Change::Object`. A refusal by status (`BadONo` included; the
+  object stays) or an answer past `max_value_bytes` leaves `None`; after
+  a label read times out no more are asked on that connection and what was
+  known is kept. A label's `PropertyChanged` (a followed object) keeps it
+  fresh. The label and, now, the role are counted in `max_total_bytes` as
+  the heap block each holds (the role was counted by its length); past the
+  budget a label is `None` and the mirror truncated. Role paths (`find`,
+  `role_paths`) are unchanged: labels play no part. New
+  `generic::label_property(class)` and `generic::label_of(ono, class)`:
+  AES70 has no label in OcaRoot (OcaWorker's is 2.3, read by 2.8;
+  OcaAgent's 2.1), so it is found by class.
+- `oca tree` reads each object's label after the tree itself and prints
+  it, quoted and escaped (`"` and `\` too), after the role when it is not
+  empty and not the role (`Gain  "Lead vocal"  OcaGain  #4097`); its JSON
+  has a new `label` key on every object, `null` when unknown. It waits
+  for labels only within the time left of `--timeout` and then prints the
+  tree with the labels it has, exit 0, a note on stderr saying how many
+  are missing; a label never answered, refused or cut off by a closed
+  connection is never an error. New `--no-labels` reads none. `oca info`
+  reads no labels.
+- `aes70-controller`: typed subscriptions for every event, not only
+  property changes. The generator writes `events::<class>::<EVENT>_EVENT`,
+  a new `TypedEvent<T>` (class, event ID and reader; `class()`, `id()`,
+  `decode(&n)`, `reader()`), for each event whose data decodes on its own (15 in the
+  model; OcaRoot's PropertyChanged has none, `watch_property` covers it).
+  New `tcp::Client::subscribe_event(emitter, event)`, generic over it,
+  gives a `TypedSubscription<T>` of the event's data; it fails as
+  `subscribe` does, `Error::OutputFull` included. The emitter must be of
+  the event's class (`TypedEvent::class()`) or a subclass, unchecked; with
+  feature `tokio` each class's proxy over `tcp::Client` has
+  `subscribe_<event>()` per event of its class, which picks the right one.
+  `TypedEvent` is made only by the generated code.
+- `aes70-controller`: exception notifications (Notification2 with the
+  exception flag) are no longer read as event data. A typed subscription
+  (`watch_property`, `subscribe_event`) yields the new
+  `Error::Exception(data)`, carrying the exception data as bytes;
+  `property_changed` returns it; every generated reader gives `None`.
+  Code that took an exception's bytes as a value now gets the error.
+- `aes70-device`: new `DeviceManagerHook`, set with `DeviceManager::set_hook` (and
+  removed with `DeviceManager::clear_hook`), lets the device maker accept,
+  change or refuse `SetDeviceName`, `SetDeviceRole`,
+  `SetUserInventoryCode`, `SetEnabled`, `SetMessage` and
+  `SetLoggingEnabled`, from controllers and local code alike: the
+  controller receives the hook's refusal status, and subscribers get
+  `PropertyChanged` only for an accepted value that differs from the one
+  held. A lock is checked before the hook. A hook answer of `Err(OK)`, or
+  text over 255 bytes, is answered `DeviceError` and keeps nothing. With a
+  hook, the other items work: `GetDeviceRole` and `GetMessage` answer the
+  value kept (empty before), `GetUserInventoryCode`, `GetEnabled` and
+  `GetLoggingEnabled` answer `NotImplemented` until a value is accepted.
+  `SetResetKey` is deliberately not covered. The hook runs on the device's
+  task and must return quickly and never call back into the device (see
+  "Saving or refusing the device name" in the aes70-device README). A
+  device that never had a hook behaves exactly as before.
+  `DeviceManager`'s `Debug` output now lists these items and whether a hook
+  is set.
+- `aes70-controller`: the live mirror no longer reads an exception
+  notification (Notification2 with the exception flag) of PropertyChanged
+  as a property change: its data is exception data, so no stored value,
+  limit or label changes (before, data that happened to parse as a change
+  was stored as the value). The mirror gives the new
+  `Change::Exception(ono)` instead, once while one for the object waits
+  unread. `oca watch` ignores it.
+- `aes70-controller`: the mirror's feed holds one `Change::Object` per
+  object while it waits unread (a later one for the same object is not
+  queued again, as for `Property`), and these wait apart from
+  `max_changes`, up to `max_objects` of them. So the burst of label reads
+  after `Live` on a large device no longer overflows the feed and pushes
+  out watched values' changes. A reader that counted `Object` changes
+  can see fewer (the entry is read from the mirror either way). The
+  mirror's queue of labels to read is now kept per object (in object
+  number order, once each), and an object removed leaves it.
+- `aes70-controller`: a command, subscribe or write whose PDU alone is
+  larger than `Limits::max_output_bytes` now fails with the new
+  `Error::PduTooLarge` (it was `OutputFull`, which waiting never cured:
+  a caller retrying on `OutputFull` looped for ever, and a mirror with a
+  limit smaller than one command retried its sync for ever, never reaching
+  `Live`). The mirror ends such work as if the device had refused it: a
+  read is `Unreadable(PduTooLarge)`, a write ends with `WriteFailed`, a
+  member or manager list is unread and the mirror truncated. A refused
+  unsubscribe over TCP is not retried for it.
+- `oca`: device strings in text and JSON output now also escape the
+  zero-width space, the word joiner and the byte-order mark (U+200B,
+  U+2060, U+FEFF, written `\u{200b}` and so on in text, `\u200b` in
+  JSON), which could make two roles look alike. The zero-width joiners,
+  which scripts and emoji need, are left as they are.
+- `aes70-controller`: when the mirror gives up on a block's member list
+  or the manager list (timed out twice), a later read of it that times out
+  is again sent once more (before, the first retry used up the one retry
+  for the rest of the connection).
+
 ## Changes in 0.1.0-alpha.3
 
 - The licence is now MPL-2.0 (was MIT or Apache-2.0). Releases up to

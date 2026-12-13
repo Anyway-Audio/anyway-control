@@ -7,8 +7,8 @@
 
 mod support;
 
-use aes70_controller::mirror::{Change, MirrorLimits, ValueState};
-use aes70_controller::{generic, Error, Limits};
+use aes70_controller::mirror::{Change, MirrorLimits, MirrorState, ValueState};
+use aes70_controller::{generic, Call, Error, Limits};
 use aes70_model::{
     oca_gain, oca_level_sensor, oca_mute, OcaObjectIdentification, OcaStatus, PropertyId, OCA_GAIN,
 };
@@ -237,6 +237,75 @@ fn waiting_writes_are_bounded() {
     assert_eq!(rig.link.dev.with(ch[1].gain, |x, _| x.get()), -1.0);
 }
 
+/// A write's failure waiting in the feed still counts against
+/// `max_changes` until it is taken: the feed never has to drop one.
+#[test]
+fn failures_not_taken_count_as_writes() {
+    let (dev, ch) = amp();
+    let limits = MirrorLimits {
+        max_changes: 1,
+        ..MirrorLimits::default()
+    };
+    let mut rig = Rig::live(dev, limits);
+    rig.changes();
+    let (g, m) = (ch[0].gain.ono(), ch[1].gain.ono());
+    rig.set(g, oca_gain::PROP_GAIN, gain(99.0)).unwrap();
+    rig.pump();
+    assert_eq!(rig.mirror.writes_in_flight(), 0);
+    assert_eq!(
+        rig.set(m, oca_gain::PROP_GAIN, gain(-1.0)),
+        Err(Error::Busy)
+    );
+    assert_eq!(
+        rig.changes(),
+        [Change::WriteFailed {
+            ono: g,
+            id: oca_gain::PROP_GAIN,
+            error: Error::Status(OcaStatus::ParameterOutOfRange)
+        }]
+    );
+    rig.set(m, oca_gain::PROP_GAIN, gain(-1.0)).unwrap();
+}
+
+/// One property set again and again while the device refuses every write
+/// and the feed is not drained: the failures waiting stay bounded, `set`
+/// turning `Busy` even for the property already written.
+#[test]
+fn refused_writes_of_one_property_do_not_grow_the_feed() {
+    let (dev, ch) = amp();
+    let limits = MirrorLimits {
+        max_changes: 1,
+        ..MirrorLimits::default()
+    };
+    let mut rig = Rig::live(dev, limits);
+    rig.changes();
+    let g = ch[0].gain.ono();
+    let mut busy = 0;
+    for i in 0..40 {
+        // Out of range: refused.
+        // Two values a round: one goes out, one waits, so the
+        // property always has a write not ended.
+        for v in [99.0 + i as f32, 200.0 + i as f32] {
+            match rig.set(g, oca_gain::PROP_GAIN, gain(v)) {
+                Ok(()) => {}
+                Err(Error::Busy) => busy += 1,
+                Err(e) => panic!("{e:?}"),
+            }
+        }
+        rig.round();
+    }
+    rig.pump();
+    let failed = rig
+        .changes()
+        .into_iter()
+        .filter(|c| matches!(c, Change::WriteFailed { .. }))
+        .count();
+    assert!(busy > 0);
+    assert!((1..=3).contains(&failed), "{failed} failures waiting");
+    // Drained, the property takes writes again.
+    rig.set(g, oca_gain::PROP_GAIN, gain(-1.0)).unwrap();
+}
+
 #[test]
 fn unwatched_write_leaves_the_copy_alone() {
     let (dev, ch) = amp();
@@ -270,6 +339,73 @@ fn busy_write_is_retried() {
     rig.pump();
     assert_eq!(rig.mirror.writes_in_flight(), 0);
     assert_eq!(sent_to(&rig, m, oca_mute::SET_STATE), 1);
+}
+
+#[test]
+fn write_past_the_output_limit_fails() {
+    let (dev, _) = amp();
+    let conn = Limits {
+        max_output_bytes: 2048,
+        ..Limits::default()
+    };
+    let mut rig = Rig::with(dev, conn, MirrorLimits::default());
+    rig.start();
+    rig.pump();
+    let m = rig.mirror.find("Ch 1/Mute").unwrap();
+    rig.changes();
+    // Another user's command fills the bytes not yet transmitted.
+    let fill = Call::raw(1, GET_ROLE, 0, vec![0; 2000], |_, _| Ok(()));
+    rig.link.conn.send(fill, 0).unwrap();
+    rig.set(m, oca_mute::PROP_STATE, Value::Enum(1)).unwrap();
+    assert_eq!(rig.mirror.writes_in_flight(), 0);
+    assert_eq!(
+        rig.changes(),
+        [Change::WriteFailed {
+            ono: m,
+            id: oca_mute::PROP_STATE,
+            error: Error::OutputFull
+        }]
+    );
+    assert_eq!(rig.link.conn.closed(), None);
+}
+
+#[test]
+fn sync_waits_out_a_full_output_buffer() {
+    let (dev, ch) = amp();
+    let conn = Limits {
+        // Room for a few commands between transmits, not for the sync's.
+        max_output_bytes: 120,
+        ..Limits::default()
+    };
+    let mut rig = Rig::with(dev, conn, MirrorLimits::default());
+    rig.start();
+    rig.pump();
+    rig.mirror.watch_all(&mut rig.link.conn, rig.link.now);
+    rig.pump();
+    assert_eq!(rig.mirror.state(), MirrorState::Live);
+    assert!(!rig.mirror.truncated());
+    assert_eq!(rig.mirror.identity().model, "Virtual Amp");
+    assert_eq!(rig.mirror.identity().serial, "0001");
+    assert_eq!(
+        rig.state(ch[1].gain.ono(), oca_gain::PROP_GAIN),
+        ValueState::Current(gain(0.0))
+    );
+}
+
+/// An output limit smaller than one command: the sync does not retry
+/// for ever. Each command fails for good (`PduTooLarge`), as if refused:
+/// the mirror reaches `Live`, truncated.
+#[test]
+fn an_output_limit_below_one_command_fails_the_commands() {
+    let conn = Limits {
+        max_output_bytes: 20,
+        ..Limits::default()
+    };
+    let mut s = Scripted::with_limits(conn, MirrorLimits::default());
+    s.serve(base);
+    assert_eq!(s.mirror.state(), MirrorState::Live);
+    assert!(s.mirror.truncated());
+    assert!(!s.mirror.root().unwrap().members_read);
 }
 
 // ---------------------------------------------------------------------

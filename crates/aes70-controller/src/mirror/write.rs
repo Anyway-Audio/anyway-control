@@ -64,15 +64,19 @@ impl Mirror {
     /// notification, or a read-back). Per property at most one write is on
     /// the connection and one value waits; a newer value replaces the one
     /// waiting, and one equal to the value in flight drops it. A write the
-    /// device refuses ends with `Change::WriteFailed`.
+    /// device refuses ends with `Change::WriteFailed`, as does one the
+    /// connection refuses as `Error::OutputFull` (the device is not
+    /// taking bytes).
     ///
     /// Errors, and nothing is sent: `NotLive` unless the mirror is
     /// `Live`; `UnknownObject` for an object it does not hold; `NoSetter`
     /// for a property the object's class lacks or cannot set; `Encode` for
     /// a value that does not fit the property's type; `TooLarge` for one
-    /// past `MirrorLimits::max_value_bytes`; `Busy` when
-    /// `MirrorLimits::max_changes` other properties have writes not yet
-    /// ended.
+    /// past `MirrorLimits::max_value_bytes`; `Busy` while
+    /// `MirrorLimits::max_changes` `WriteFailed` changes wait to be taken
+    /// (the feed never drops a write's failure), whatever the property, or
+    /// when `max_changes` other properties have writes not yet ended, a
+    /// failure waiting counting as one.
     pub fn set(
         &mut self,
         conn: &mut Connection,
@@ -117,13 +121,19 @@ impl Mirror {
         if bytes.len() > self.limits.max_value_bytes {
             return Err(Error::TooLarge);
         }
+        // Failures not yet taken bound every write, the property's own
+        // included: each may add one more.
+        if self.feed.failed() >= self.limits.max_changes {
+            return Err(Error::Busy);
+        }
         let key = (ono, id);
         if !self.writes.slots.contains_key(&key) && !queued.contains_key(&key) {
             let others = queued
                 .keys()
                 .filter(|k| !self.writes.slots.contains_key(k))
                 .count();
-            if self.writes.slots.len() + others >= self.limits.max_changes {
+            let held = self.writes.slots.len() + others + self.feed.failed();
+            if held >= self.limits.max_changes {
                 return Err(Error::Busy);
             }
         }

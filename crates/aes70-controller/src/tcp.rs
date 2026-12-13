@@ -23,6 +23,7 @@
 use crate::generated::events::oca_root::PROPERTY_CHANGED;
 use crate::{
     Answer, Call, Caller, CloseReason, CommandId, Connection, Error, Limits, Notification, Proxy,
+    TypedEvent,
 };
 use aes70_model::EventId;
 use aes70_ocp1::DecodeError;
@@ -142,7 +143,8 @@ impl Client {
 
     /// Typed changes of one property:
     /// `client.watch_property(ono, events::oca_gain::gain_changed)`. It
-    /// subscribes to the object's property-changed event (1.1).
+    /// subscribes to the object's property-changed event (1.1). Fails as
+    /// [`Client::subscribe`] does (`Error::OutputFull` among others).
     pub async fn watch_property<T: Send + 'static>(
         &self,
         ono: u32,
@@ -151,6 +153,32 @@ impl Client {
         Ok(TypedSubscription {
             inner: self.subscribe(ono, PROPERTY_CHANGED).await?,
             decode,
+        })
+    }
+
+    /// Typed notifications of any generated event:
+    /// `client.subscribe_event(ono, events::oca_counter_notifier::COUNTER_UPDATE_EVENT)`
+    /// yields each notification's data as the event's type, and an
+    /// exception notification as `Error::Exception`. It subscribes as
+    /// [`Client::subscribe`] does, with the same errors: among them
+    /// `Error::OutputFull` when the device is not taking the bytes already
+    /// queued, `Error::Busy` past the subscription limits.
+    ///
+    /// `emitter` must be an object of the event's class
+    /// ([`TypedEvent::class`]) or a subclass; it is not checked. An event
+    /// ID names different events in different classes, so on another
+    /// class's object the reader misreads that class's event: usually
+    /// `Error::Decode`, a silent `Ok` for events with no data. The
+    /// generated proxies' `subscribe_<event>` methods
+    /// (`proxy.subscribe_counter_update()`) cannot make that mistake.
+    pub async fn subscribe_event<T: Send + 'static>(
+        &self,
+        emitter: u32,
+        event: TypedEvent<T>,
+    ) -> Result<TypedSubscription<T>, Error> {
+        Ok(TypedSubscription {
+            inner: self.subscribe(emitter, event.id()).await?,
+            decode: event.reader(),
         })
     }
 
@@ -323,8 +351,9 @@ impl Drop for Subscription {
     }
 }
 
-/// Typed changes of one property; skips notifications the decoder answers
-/// `None` for. See [`Client::watch_property`].
+/// Typed changes of one property, or typed notifications of one event;
+/// skips notifications the decoder answers `None` for. See
+/// [`Client::watch_property`] and [`Client::subscribe_event`].
 pub struct TypedSubscription<T> {
     inner: Subscription,
     decode: fn(&Notification) -> Option<Result<T, DecodeError>>,
@@ -341,12 +370,16 @@ impl<T> fmt::Debug for TypedSubscription<T> {
 impl<T> TypedSubscription<T> {
     /// The next value; `Err(Error::Lagged(n))` when `n` notifications were
     /// dropped for want of room (counted before decoding),
-    /// `Err(Error::Decode(_))` when the value does not decode; `None` once
-    /// the connection is closed.
+    /// `Err(Error::Decode(_))` when the value does not decode,
+    /// `Err(Error::Exception(data))` for an exception notification of the
+    /// event (its exception data, never decoded as the value); `None` once
+    /// the connection is closed. The subscription goes on after an error.
     pub async fn next(&mut self) -> Option<Result<T, Error>> {
         loop {
             match self.inner.next().await? {
                 Err(Lagged(n)) => return Some(Err(Error::Lagged(n))),
+                // Its data is exception data, never the event's.
+                Ok(n) if n.exception => return Some(Err(Error::Exception(n.data))),
                 Ok(n) => match (self.decode)(&n) {
                     None => {}
                     Some(value) => return Some(value.map_err(Error::Decode)),
@@ -368,6 +401,78 @@ mod tests {
             data: vec![0; len],
             exception: false,
         }
+    }
+
+    /// A typed subscription and the buffer its task would fill.
+    fn typed<T>(
+        decode: fn(&Notification) -> Option<Result<T, DecodeError>>,
+    ) -> (TypedSubscription<T>, Arc<Buffer>) {
+        let (control, _rx) = mpsc::unbounded_channel();
+        let buffer = Arc::new(Buffer::default());
+        let inner = Subscription {
+            key: (4096, PROPERTY_CHANGED),
+            id: 0,
+            buffer: Arc::clone(&buffer),
+            control,
+        };
+        (TypedSubscription { inner, decode }, buffer)
+    }
+
+    /// Exception data (kind 1, try again false, empty blob) that would
+    /// also read as an empty event's data or a short value.
+    const EXCEPTION: [u8; 4] = [1, 0, 0, 0];
+
+    /// An exception notification of a typed event is its own error,
+    /// carrying the exception data, never decoded as the event's data;
+    /// the subscription goes on.
+    #[tokio::test]
+    async fn typed_event_exception_is_not_event_data() {
+        use crate::generated::events::oca_subscription_manager as sm;
+        let (mut sub, buffer) = typed(sm::NOTIFICATIONS_DISABLED_EVENT.reader());
+        // An empty payload would decode as the event's (empty) data; a
+        // real exception payload would not.
+        for data in [vec![], EXCEPTION.to_vec()] {
+            buffer.push(Notification {
+                emitter: 4096,
+                event: sm::NOTIFICATIONS_DISABLED,
+                data: data.clone(),
+                exception: true,
+            });
+            assert_eq!(sub.next().await, Some(Err(Error::Exception(data))));
+        }
+        buffer.push(Notification {
+            emitter: 4096,
+            event: sm::NOTIFICATIONS_DISABLED,
+            data: vec![],
+            exception: false,
+        });
+        assert!(matches!(sub.next().await, Some(Ok(_))));
+    }
+
+    /// The same for a watched property: an exception notification of
+    /// PropertyChanged is not read as a change.
+    #[tokio::test]
+    async fn watched_property_exception_is_not_a_value() {
+        use crate::generated::events::oca_gain;
+        let (mut sub, buffer) = typed(oca_gain::gain_changed);
+        // A change of gain (4.1) to 0.0 dB, flagged as an exception.
+        let mut data = vec![0, 4, 0, 1];
+        data.extend_from_slice(&0f32.to_be_bytes());
+        data.push(1);
+        buffer.push(Notification {
+            emitter: 4096,
+            event: PROPERTY_CHANGED,
+            data: data.clone(),
+            exception: true,
+        });
+        assert_eq!(sub.next().await, Some(Err(Error::Exception(data.clone()))));
+        buffer.push(Notification {
+            emitter: 4096,
+            event: PROPERTY_CHANGED,
+            data,
+            exception: false,
+        });
+        assert_eq!(sub.next().await, Some(Ok(0.0)));
     }
 
     /// The buffer keeps no more than `SUBSCRIPTION_BUFFER_BYTES` of data:

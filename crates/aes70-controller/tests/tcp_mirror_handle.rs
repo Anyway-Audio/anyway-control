@@ -286,6 +286,31 @@ async fn sets_of_hundreds_of_properties_are_taken() {
     .await;
 }
 
+/// Without reconnect the task ends at the first loss: the handle says so
+/// and refuses a write at once with `TaskEnded`.
+#[tokio::test]
+async fn a_write_after_the_task_ended_is_refused_at_once() {
+    let (dev, ch) = amp();
+    let (addr, _dev) = serve(dev, "127.0.0.1:0").await;
+    let options = MirrorOptions {
+        reconnect: false,
+        ..MirrorOptions::default()
+    };
+    let handle = mirror_tcp(addr.to_string(), options);
+    until(&handle, "live", |m| m.state() == MirrorState::Live).await;
+    assert!(handle.is_running());
+    handle.client().unwrap().close();
+    eventually("the task ends", || !handle.is_running()).await;
+    assert_eq!(handle.last_loss(), Some(CloseReason::Local));
+    let gain = ch[0].gain.ono();
+    handle.take_changes();
+    assert_eq!(
+        handle.set(gain, PROP_GAIN, Value::F32(-1.0)),
+        Err(Error::TaskEnded)
+    );
+    assert!(handle.take_changes().is_empty());
+}
+
 /// The handle tells why the connection was last lost.
 #[tokio::test]
 async fn last_loss_gives_the_reason() {

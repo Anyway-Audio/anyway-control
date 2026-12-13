@@ -65,7 +65,15 @@ pub fn emit_controller(m: &Model, docs: bool) -> Result<String, Vec<String>> {
         if let Some(p) = class_proxy(m, c, &module, &class, own, docs, &mut errors) {
             proxies.push(p);
         }
-        if let Some(ev) = class_events(&mut e, m, c, &module, &mut errors) {
+        // The proxy method names along the chain, which a subscribe
+        // method may not take.
+        let methods: Vec<String> = chain(m, c)
+            .iter()
+            .filter_map(|k| sigs.get(k.name.as_str()))
+            .flatten()
+            .map(|s| s.name.to_string())
+            .collect();
+        if let Some(ev) = class_events(&mut e, m, c, &module, &class, &methods, &mut errors) {
             events.push(ev);
         }
         cases.extend(own.iter().map(|s| call_case(c, &module, &class, s)));
@@ -328,16 +336,23 @@ fn class_proxy(
 /// `aes70_ocp1::sample` cannot draw (an `OcaAnyValue` in it, or an opaque
 /// part before its end) cannot be decoded standalone and gets no reader,
 /// except the root's property-changed event (1.1), whose reader gives the
-/// change with its value as bytes.
+/// change with its value as bytes. Each other event with a reader also
+/// gets `<EVENT>_EVENT`, a `TypedEvent` pairing its class, ID and reader,
+/// and the class's proxy over `tcp::Client` a `subscribe_<event>` method
+/// (feature `tokio`).
 fn class_events(
     e: &mut Emitter,
     m: &Model,
     c: &ClassDef,
     module: &Ident,
+    class: &Ident,
+    methods: &[String],
     errors: &mut Vec<String>,
 ) -> Option<TokenStream> {
     let before = errors.len();
     let mut items = Vec::new();
+    // The proxy's `subscribe_<event>` methods (feature `tokio`).
+    let mut subscribes = Vec::new();
     // Reader name → its member, to catch two members with one reader name.
     let mut taken: BTreeMap<String, String> = BTreeMap::new();
     let mut take = |name: &Ident, what: String, errors: &mut Vec<String>| {
@@ -393,12 +408,12 @@ fn class_events(
         });
         let root_change = c.parent.is_none() && (ev.id.level, ev.id.index) == (1, 1);
         let mut doc = format!(
-            " The data of `n` when it is event {}.{} (`{}`), else `None`.",
+            " The data of `n` when it is event {}.{} (`{}`), else `None` (also for an exception notification, whose data is exception data).",
             ev.id.level, ev.id.index, ev.name
         );
         let reader = if root_change {
             doc = format!(
-                " The change `n` carries, its value as bytes, when it is event {}.{} (`{}`), else `None`.",
+                " The change `n` carries, its value as bytes, when it is event {}.{} (`{}`), else `None` (also for an exception notification).",
                 ev.id.level, ev.id.index, ev.name
             );
             quote! {
@@ -410,6 +425,39 @@ fn class_events(
             let Some(ty) = e.type_tokens(&ev.data, &site) else {
                 continue;
             };
+            let Some(typed) = ident(&format!("{konst}_EVENT"), &site, errors) else {
+                continue;
+            };
+            take(&typed, site.clone(), errors);
+            let typed_doc = format!(
+                " Event {}.{} (`{}`) of `{}` with its reader, for code generic over events; only for objects of `{}` or a subclass.",
+                ev.id.level, ev.id.index, ev.name, c.name, c.name
+            );
+            items.push(quote! {
+                #[doc = #typed_doc]
+                #dep
+                pub const #typed: TypedEvent<#ty> = TypedEvent::new(&aes70_model::#class, #konst, #name);
+            });
+            let sub = format!("subscribe_{name}");
+            if methods.contains(&sub) {
+                errors.push(format!(
+                    "{site}: subscribe method `{sub}` clashes with a proxy method"
+                ));
+            }
+            let Some(sub) = ident(&sub, &site, errors) else {
+                continue;
+            };
+            let sub_doc = format!(
+                " Subscribes to event {}.{} (`{}`) of this object, typed: `tcp::Client::subscribe_event` with `events::{}::{}`. Dropping the subscription unsubscribes.",
+                ev.id.level, ev.id.index, ev.name, module, typed
+            );
+            subscribes.push(quote! {
+                #[doc = #sub_doc]
+                #dep
+                pub async fn #sub(&self) -> Result<crate::tcp::TypedSubscription<#ty>, Error> {
+                    self.caller().subscribe_event(self.ono(), #typed).await
+                }
+            });
             quote! {
                 pub fn #name(n: &Notification) -> Option<Result<#ty, DecodeError>> {
                     event(n, #konst)
@@ -433,10 +481,24 @@ fn class_events(
     } else {
         quote! { use crate::proxy::support::*; }
     };
+    // Methods of the class's own proxy, reached by its subclasses' proxies
+    // through `Deref`, so a proxy only offers its class's events.
+    let subscribe_impl = if subscribes.is_empty() {
+        TokenStream::new()
+    } else {
+        let proxy = ident(&format!("{}Proxy", c.name), &c.name, errors)?;
+        quote! {
+            #[cfg(feature = "tokio")]
+            impl crate::generated::#proxy<crate::tcp::Client> {
+                #(#subscribes)*
+            }
+        }
+    };
     Some(quote! {
         pub mod #module {
             #import
             #(#items)*
+            #subscribe_impl
         }
     })
 }

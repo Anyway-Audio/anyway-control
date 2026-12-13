@@ -103,7 +103,8 @@ struct Task<'r> {
     subscribing: HashMap<CommandId, (Key, oneshot::Sender<Result<Subscription, Error>>)>,
     sinks: HashMap<Key, Vec<(u64, Arc<Buffer>)>>,
     next_sink: u64,
-    /// Unsubscribes the connection refused (`Busy`: its queue was full),
+    /// Unsubscribes the connection refused (`Busy`: its queue was full;
+    /// `OutputFull`: the device is not taking bytes),
     /// retried in order until taken: one per dropped subscription at most.
     unsubscribing: VecDeque<Key>,
     /// For the subscriptions the task makes.
@@ -337,13 +338,14 @@ impl Task<'_> {
     }
 
     /// Hands the refused unsubscribes to the connection, oldest first,
-    /// until it refuses one again (`Busy`: kept for the next try). Once
+    /// until it refuses one again (`Busy` or `OutputFull`: kept for the
+    /// next try). Once
     /// closed there is nothing to unsubscribe from.
     fn retry_unsubscribes_at(&mut self, now: u64) {
         while let Some(&key) = self.unsubscribing.front() {
             match self.conn.unsubscribe(key.0, key.1, now) {
-                Err(Error::Busy) => return,
-                // Ok, or Closed: done with it either way.
+                Err(Error::Busy | Error::OutputFull) => return,
+                // Ok, Closed or PduTooLarge: done with it either way.
                 _ => {
                     self.unsubscribing.pop_front();
                 }

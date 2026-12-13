@@ -125,13 +125,91 @@ ancestor class gets the class name appended
 (`OcaMediaClock.GetLockState` is `get_lock_state_media_clock`). Old method
 names that share an ID with a renamed method get no function of their own.
 
+## Saving or refusing the device name
+
+The device manager (object 1) is built in, and `add_at` will not replace
+it. To decide its settable items yourself, set a `DeviceManagerHook` on
+it: `SetDeviceName`, `SetDeviceRole`, `SetUserInventoryCode`,
+`SetEnabled`, `SetMessage` and `SetLoggingEnabled` ask the hook first,
+from a controller or from local code. `Ok(value)` keeps `value` (which
+may differ from the one asked for) and announces it when it changed;
+`Err(status)` answers the controller `status` and keeps and announces
+nothing. A hook answering `Err(OK)`, or returning text longer than 255
+bytes, is a mistake: the controller is answered `DeviceError` and nothing
+is kept (long text is not cut).
+
+A lock is checked first: when another session has locked the manager, the
+command answers `Locked` and the hook is not asked. Text past 255 bytes is
+refused with `ParameterOutOfRange` before the hook is asked, for every
+text item once a hook is set, even one whose method you left to its
+default. Apart from that, each method you do not write answers as without
+a hook: the name is accepted, the other items answer `NotImplemented`. A
+device that never had a hook behaves exactly as before; after
+`clear_hook` the values kept so far are still answered.
+
+Not covered: `SetResetKey` answers `NotImplemented`, with or without a
+hook. It is a security item and waits for the standard's text.
+`ClearResetCause` and `ApplyPatch` are actions, not settings, and are not
+covered either.
+
+**What a hook must not do.** It runs while the device handles a command,
+on the one thread or task that owns the device (with the `tokio` feature,
+the server task serving every connection). It must return quickly: no
+blocking I/O (no file writes, no network), no sleeping, no waiting on a
+lock that other code may hold while it calls the device. It must not call
+back into the device: waiting on `DeviceHandle::with` from inside the hook
+deadlocks, because that job is queued for the task that is running the
+hook. Decide from what the hook holds in memory, hand the accepted value
+to a task of your own (over a channel, as below) to save, and return.
+
+```rust
+use aes70_device::generated::OcaDeviceManager;
+use aes70_device::model::{OcaStatus, OcaString};
+use aes70_device::{Device, DeviceInfo, DeviceManagerHook, Limits, SessionId};
+use std::sync::mpsc;
+
+/// Checks a new name and hands it to the task that saves the settings.
+struct Rename {
+    to_save: mpsc::Sender<String>,
+}
+
+impl DeviceManagerHook for Rename {
+    fn set_device_name(
+        &mut self,
+        _from: Option<SessionId>,
+        name: OcaString,
+    ) -> Result<OcaString, OcaStatus> {
+        if name.trim().is_empty() {
+            return Err(OcaStatus::ParameterOutOfRange);
+        }
+        // Queue the save and return at once; the writer is gone: refuse.
+        self.to_save
+            .send(name.clone())
+            .map_err(|_| OcaStatus::ProcessingFailed)?;
+        Ok(name)
+    }
+}
+
+let (to_save, saved) = mpsc::channel();
+let mut device = Device::new(DeviceInfo { name: "Amp 1".into(), ..DeviceInfo::default() }, Limits::default());
+let dm = device.device_manager();
+device.with(dm, |m, _| m.set_hook(Rename { to_save }));
+// Local code goes through the hook too (with no session).
+assert_eq!(device.with(dm, |m, cx| m.set_device_name(cx, " ".into())), Err(OcaStatus::ParameterOutOfRange));
+assert_eq!(device.with(dm, |m, cx| m.set_device_name(cx, "Stage Left".into())), Ok(()));
+assert_eq!(device.with(dm, |m, cx| m.get_device_name(cx)), Ok("Stage Left".into()));
+// Your own task (thread) receives the names and writes the settings file.
+assert_eq!(saved.try_recv().as_deref(), Ok("Stage Left"));
+```
+
 ## What is in the crate
 
 - `Device`: the object tree and the controllers' sessions, with no networking
   of its own: bytes and a millisecond clock in, bytes out. It answers the
   `OcaRoot` methods of every object itself, locks included, and holds the root
   block (object 100), a `DeviceManager` (1) filled in from `DeviceInfo` and a
-  `SubscriptionManager` (4). `Block` is a ready-made block that lists its
+  `SubscriptionManager` (4); a `DeviceManagerHook` set on the device manager
+  decides its settable items. `Block` is a ready-made block that lists its
   members and finds them by role and by role path (not by label).
 - Subscriptions in the old style (PDU type 2, with subscriber method and
   context) and the new style (PDU type 5); events are sent to every matching
@@ -153,7 +231,12 @@ names that share an ID with a renamed method get no function of their own.
 - `tcp` (feature `tokio`): `serve_tcp` binds a port for a `Device`;
   `Server::run` serves it, one session per connection, and keeps its time with
   or without traffic; a `DeviceHandle` runs local code on the device from
-  other tasks. Objects are `Send`.
+  other tasks. Objects are `Send`. Adds coalesce per output: the server
+  runs every `with` call already queued (up to 256 a turn) before it
+  writes, so the member list of a watched block is announced once for the
+  adds of all of them; a loop that awaits each `with` before making the
+  next gives an output, and an announcement, per add, so make a bulk add in
+  one `with`.
 - `testing::Peer` (feature `test-support`): a scripted controller for tests.
 
 ## Limits
@@ -192,6 +275,46 @@ in each string setting.
 - No idle limit: a session whose controller never sends a keep-alive never
   times out.
 
+## Changes since 0.1.0-alpha.3
+
+- The TCP server runs every `DeviceHandle::with` call
+  already queued, up to 256 a turn, before it writes (it ran one per turn),
+  and the job queue holds 256 calls (was 16): adds from many `with` calls
+  queued together share one member announcement per output (1,000 adds
+  from 1,000 calls queued at once: 8 notifications, not hundreds). A loop
+  that awaits each `with` before the next still announces per add: make a
+  bulk add in one `with`. No API change.
+- Adding objects to a block a session watches no longer
+  announces the whole member list on every add. The device marks the block
+  and sends one `ActionObjects` (3.2) change carrying the list as it then
+  is at its next call that can queue output: `transmit`, `receive`
+  (before each PDU), `handle_timeout`, `with`, `disconnect` or a session
+  closing, `set_lockable` ending a lock. So n adds in a row cost one
+  notification of n entries, not n growing lists. A subscriber whose queue
+  the announcement overflows is now closed at that later call (`is_open`
+  right after the adds still reads true), and a `transmit` for one session
+  can close another; check `is_open` after `transmit` (the TCP server
+  does, and closes the socket). A block too long to list (over 65535
+  members) counts one dropped event per announcement, not one per add.
+- New `DeviceManagerHook`, set with `DeviceManager::set_hook` (and
+  removed with `DeviceManager::clear_hook`), lets the device maker accept,
+  change or refuse `SetDeviceName`, `SetDeviceRole`,
+  `SetUserInventoryCode`, `SetEnabled`, `SetMessage` and
+  `SetLoggingEnabled`, from controllers and local code alike: the
+  controller receives the hook's refusal status, and subscribers get
+  `PropertyChanged` only for an accepted value that differs from the one
+  held. A lock is checked before the hook. A hook answer of `Err(OK)`, or
+  text over 255 bytes, is answered `DeviceError` and keeps nothing. With a
+  hook, the other items work: `GetDeviceRole` and `GetMessage` answer the
+  value kept (empty before), `GetUserInventoryCode`, `GetEnabled` and
+  `GetLoggingEnabled` answer `NotImplemented` until a value is accepted.
+  `SetResetKey` is deliberately not covered. The hook runs on the device's
+  task and must return quickly and never call back into the device (see
+  "Saving or refusing the device name" in the aes70-device README). A
+  device that never had a hook behaves exactly as before.
+  `DeviceManager`'s `Debug` output now lists these items and whether a hook
+  is set.
+
 ## Rust version
 
 `aes70-device` declares Rust 1.85: `rust-version` covers the whole package,
@@ -221,8 +344,8 @@ nor the wire-format notes settle, one line each:
 - OcaManufacturer holds the manufacturer's name
 - OcaProduct holds the model as name and model ID, the version as revision level and the manufacturer as brand name
 - every other field of OcaManufacturer and OcaProduct is empty or zero
-- GetDeviceRole answers an empty string
-- GetMessage answers an empty string
+- GetDeviceRole answers an empty string until a DeviceManagerHook accepts a role
+- GetMessage answers an empty string until a DeviceManagerHook accepts a message
 - GetResetCause answers PowerOn
 - GetOperationalState answers NormalOperation with no details
 - the subscription manager is always present at object 4
@@ -317,6 +440,10 @@ nor the wire-format notes settle, one line each:
 - WorkerBase::new and AgentBase::new cut a label to its first 255 bytes, at a character boundary
 - SetLabel refuses a label longer than 255 bytes with ParameterOutOfRange
 - text the device holds (identity, roles, labels) is at most 255 bytes: local code's longer text is cut at a character boundary; SetLabel and SetDeviceName over the network refuse longer text with ParameterOutOfRange
+- with a DeviceManagerHook set, SetDeviceRole, SetUserInventoryCode and SetMessage refuse text longer than 255 bytes with ParameterOutOfRange before the hook is asked; without one they answer NotImplemented, whatever the length
+- GetUserInventoryCode, GetEnabled and GetLoggingEnabled answer NotImplemented until a DeviceManagerHook accepts a value
+- a DeviceManagerHook answer of Err(OK), or text longer than 255 bytes, is answered DeviceError and nothing is kept (the text is not cut)
+- SetResetKey answers NotImplemented, with or without a DeviceManagerHook
 - a case-insensitive string comparison (OcaStringComparisonType) compares the Unicode lowercase forms of both strings
 - a block search's class filter matches objects of the class it names and of every class derived from it (whose class ID it begins)
 - a block search result field that the ResultFlags do not ask for is sent empty or zero
@@ -326,5 +453,5 @@ nor the wire-format notes settle, one line each:
 - FindActionObjectsByRolePath compares each role exactly, case-sensitive
 - an empty role path finds nothing
 - a block search that would find more than 65535 results answers BufferOverflow
-- Device::add and add_at raise PropertyChanged for ActionObjects (3.2) on the block added to, the value its whole new member list
-- a block with more than 65535 members raises nothing when one is added; the change counts as a dropped event
+- Device::add and add_at raise PropertyChanged for ActionObjects (3.2) on the block added to, the value its whole new member list, once for all the adds since it was last announced, at the device's next call that can queue output (transmit, receive, handle_timeout, with, disconnect or a session closing, set_lockable ending a lock)
+- a block with more than 65535 members raises nothing when its member list is announced; that counts as one dropped event

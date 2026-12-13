@@ -38,7 +38,7 @@ pub use block::Block;
 pub use context::{Context, RaisedEvent, SessionId};
 pub use device::Device;
 pub use handle::{AddError, Handle};
-pub use managers::{DeviceManager, SubscriptionManager};
+pub use managers::{DeviceManager, DeviceManagerHook, SubscriptionManager};
 pub use object::{ClassDispatch, Object};
 pub use setup::{DeviceInfo, Limits};
 pub use tree::Tree;
@@ -80,8 +80,8 @@ pub const PROVISIONAL: &[&str] = &[
     "OcaManufacturer holds the manufacturer's name",
     "OcaProduct holds the model as name and model ID, the version as revision level and the manufacturer as brand name",
     "every other field of OcaManufacturer and OcaProduct is empty or zero",
-    "GetDeviceRole answers an empty string",
-    "GetMessage answers an empty string",
+    "GetDeviceRole answers an empty string until a DeviceManagerHook accepts a role",
+    "GetMessage answers an empty string until a DeviceManagerHook accepts a message",
     "GetResetCause answers PowerOn",
     "GetOperationalState answers NormalOperation with no details",
     "the subscription manager is always present at object 4",
@@ -176,6 +176,10 @@ pub const PROVISIONAL: &[&str] = &[
     "WorkerBase::new and AgentBase::new cut a label to its first 255 bytes, at a character boundary",
     "SetLabel refuses a label longer than 255 bytes with ParameterOutOfRange",
     "text the device holds (identity, roles, labels) is at most 255 bytes: local code's longer text is cut at a character boundary; SetLabel and SetDeviceName over the network refuse longer text with ParameterOutOfRange",
+    "with a DeviceManagerHook set, SetDeviceRole, SetUserInventoryCode and SetMessage refuse text longer than 255 bytes with ParameterOutOfRange before the hook is asked; without one they answer NotImplemented, whatever the length",
+    "GetUserInventoryCode, GetEnabled and GetLoggingEnabled answer NotImplemented until a DeviceManagerHook accepts a value",
+    "a DeviceManagerHook answer of Err(OK), or text longer than 255 bytes, is answered DeviceError and nothing is kept (the text is not cut)",
+    "SetResetKey answers NotImplemented, with or without a DeviceManagerHook",
     "a case-insensitive string comparison (OcaStringComparisonType) compares the Unicode lowercase forms of both strings",
     "a block search's class filter matches objects of the class it names and of every class derived from it (whose class ID it begins)",
     "a block search result field that the ResultFlags do not ask for is sent empty or zero",
@@ -185,6 +189,6 @@ pub const PROVISIONAL: &[&str] = &[
     "FindActionObjectsByRolePath compares each role exactly, case-sensitive",
     "an empty role path finds nothing",
     "a block search that would find more than 65535 results answers BufferOverflow",
-    "Device::add and add_at raise PropertyChanged for ActionObjects (3.2) on the block added to, the value its whole new member list",
-    "a block with more than 65535 members raises nothing when one is added; the change counts as a dropped event",
+    "Device::add and add_at raise PropertyChanged for ActionObjects (3.2) on the block added to, the value its whole new member list, once for all the adds since it was last announced, at the device's next call that can queue output (transmit, receive, handle_timeout, with, disconnect or a session closing, set_lockable ending a lock)",
+    "a block with more than 65535 members raises nothing when its member list is announced; that counts as one dropped event",
 ];

@@ -115,7 +115,7 @@ fn block_followed_after_a_refusal_reads_its_members_again() {
     s.mirror.watch(&mut s.conn, 200, 0);
     s.serve(answer);
     assert!(s.mirror.object(200).unwrap().followed);
-    assert_eq!(s.mirror.find("R200/R300"), Some(300));
+    assert_eq!(s.mirror.find("R200/R300"), Ok(300));
     let changes = s.changes();
     assert!(changes.contains(&Change::Object(200)), "{changes:?}");
     assert!(changes.contains(&Change::ObjectAdded(300)), "{changes:?}");
@@ -176,7 +176,7 @@ fn member_added_before_the_subscription_is_confirmed_is_found() {
     let mut s = Scripted::new(MirrorLimits::default());
     s.serve(answer);
     assert_eq!(s.mirror.state(), MirrorState::Live);
-    assert_eq!(s.mirror.find("R200/R300"), Some(300));
+    assert_eq!(s.mirror.find("R200/R300"), Ok(300));
     assert_eq!(reads.get(), 2, "read again once, not more");
 }
 

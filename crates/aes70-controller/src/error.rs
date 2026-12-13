@@ -4,6 +4,7 @@
 
 use aes70_model::{EventId, OcaStatus, PropertyId};
 use aes70_ocp1::{DecodeError, EncodeError};
+use alloc::vec::Vec;
 use core::fmt;
 
 /// Why a command did not give its result.
@@ -25,6 +26,14 @@ pub enum Error {
     Busy,
     /// The connection is closed, for this reason.
     Closed(CloseReason),
+    /// The device is not taking the bytes sent: this command would take
+    /// the bytes not yet transmitted past `Limits::max_output_bytes`.
+    /// Nothing was queued and the connection stays open.
+    OutputFull,
+    /// The command's PDU alone is larger than `Limits::max_output_bytes`:
+    /// it can never be sent on this connection, however long the caller
+    /// waits. Nothing was queued and the connection stays open.
+    PduTooLarge,
     /// A subscription's buffer overflowed: this many notifications were
     /// dropped, oldest first (from `tcp::TypedSubscription::next`).
     Lagged(u64),
@@ -40,6 +49,12 @@ pub enum Error {
     /// The live mirror is not `Live` (not started, syncing, or lost): it
     /// takes no writes.
     NotLive,
+    /// The task running the mirror over TCP has ended: it sends nothing
+    /// more. From `tcp::MirrorHandle::set` once it has ended, however it
+    /// ended, and in `Change::WriteFailed` for the writes it still held
+    /// when it panicked or was stopped (a loss without
+    /// `MirrorOptions::reconnect` fails them with `Closed` first).
+    TaskEnded,
     /// A notification of this event, not the one the reader reads
     /// (from [`property_changed`](crate::property_changed), which reads
     /// PropertyChanged, 1.1).
@@ -48,6 +63,14 @@ pub enum Error {
     /// [`property_changed`](crate::property_changed) and its ancestors do
     /// not have.
     UnknownProperty(PropertyId),
+    /// An exception notification (Notification2 with the exception flag
+    /// set) of the subscribed event, from a typed subscription
+    /// (`tcp::TypedSubscription::next`) or
+    /// [`property_changed`](crate::property_changed): its data, exception
+    /// data rather than the event's, as bytes. It reads as
+    /// [`ocp1::ExceptionData`](crate::ocp1::ExceptionData), a provisional
+    /// layout (kind, try again, blob).
+    Exception(Vec<u8>),
 }
 
 impl fmt::Display for Error {
@@ -65,11 +88,18 @@ impl fmt::Display for Error {
             Error::Timeout => f.write_str("no answer within the command timeout"),
             Error::Busy => f.write_str("too many commands waiting to be sent"),
             Error::Closed(r) => write!(f, "the connection is closed: {r}"),
+            Error::OutputFull => {
+                f.write_str("too many bytes wait to be sent: the device is not taking them")
+            }
+            Error::PduTooLarge => {
+                f.write_str("the command is larger than the connection's output limit")
+            }
             Error::Lagged(n) => write!(f, "{n} notifications dropped for want of room"),
             Error::TooLarge => f.write_str("the value is larger than the mirror keeps"),
             Error::NoSetter => f.write_str("the property has no setter"),
             Error::UnknownObject => f.write_str("no such object"),
             Error::NotLive => f.write_str("the mirror is not live"),
+            Error::TaskEnded => f.write_str("the mirror's task has ended"),
             Error::OtherEvent(e) => {
                 write!(
                     f,
@@ -81,6 +111,11 @@ impl fmt::Display for Error {
                 f,
                 "a change of property {}.{}, which the class does not have",
                 p.level, p.index
+            ),
+            Error::Exception(data) => write!(
+                f,
+                "an exception notification ({} bytes of exception data)",
+                data.len()
             ),
         }
     }

@@ -270,6 +270,51 @@ impl Scripted {
         while self.step(&mut respond) {}
     }
 
+    /// A started mirror on a connection with `conn` limits.
+    pub fn with_limits(conn: Limits, limits: MirrorLimits) -> Scripted {
+        let mut s = Scripted {
+            conn: Connection::new(conn, 0),
+            script: Script::new(),
+            mirror: Mirror::new(limits),
+        };
+        s.start();
+        s
+    }
+
+    /// As [`Scripted::serve`], but a command `respond` gives `None` for
+    /// is never answered; each one left so is returned.
+    pub fn serve_some(&mut self, mut respond: impl FnMut(&Sent) -> Option<Reply>) -> Vec<Sent> {
+        let mut unanswered = Vec::new();
+        loop {
+            let sent = self.script.read(&mut self.conn);
+            for s in sent.iter() {
+                match respond(s) {
+                    Some((status, count, params)) => self
+                        .conn
+                        .receive(&Script::answer(s.handle, status, count, &params), 0),
+                    None => unanswered.push(s.clone()),
+                }
+            }
+            let mut events = false;
+            while let Some(e) = self.conn.poll_event() {
+                events = true;
+                self.mirror.handle(&mut self.conn, &e, 0);
+            }
+            if sent.is_empty() && !events {
+                return unanswered;
+            }
+        }
+    }
+
+    /// The connection's clock reaches `now`: what timed out is given to
+    /// the mirror.
+    pub fn time_out(&mut self, now: u64) {
+        self.conn.handle_timeout(now);
+        while let Some(e) = self.conn.poll_event() {
+            self.mirror.handle(&mut self.conn, &e, now);
+        }
+    }
+
     /// One round: answers the commands sent so far with `respond` and
     /// gives the events to the mirror; false when nothing moved.
     pub fn step(&mut self, mut respond: impl FnMut(&Sent) -> Reply) -> bool {

@@ -24,14 +24,24 @@ pub struct Info {
 /// True for a character a terminal could act on or that reorders or
 /// breaks lines: control characters (newline, carriage return, tab, ESC
 /// and the rest of C0, DEL, C1), the line and paragraph separators, and
-/// the bidirectional marks and overrides; also the backslash, so an
-/// escape cannot be forged.
+/// the bidirectional marks and overrides, and the invisible characters
+/// that would let two strings look alike (zero-width space, word joiner,
+/// byte-order mark; not the zero-width joiners, which scripts and emoji
+/// need); also the backslash, so an escape cannot be forged.
 pub fn needs_escape(c: char) -> bool {
     c == '\\'
         || c.is_control()
         || matches!(
             c,
-            '\u{200e}' | '\u{200f}' | '\u{2028}' | '\u{2029}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'
+            '\u{200b}'
+                | '\u{200e}'
+                | '\u{200f}'
+                | '\u{2028}'
+                | '\u{2029}'
+                | '\u{202a}'..='\u{202e}'
+                | '\u{2060}'
+                | '\u{2066}'..='\u{2069}'
+                | '\u{feff}'
         )
 }
 
@@ -119,7 +129,9 @@ pub fn info_json(info: &Info) -> Value {
 /// One line per object, `<role>  <ClassName>  #<ono>`, members under
 /// their block indented two spaces more; `+` after a class name the
 /// model does not have exactly, `?` for a role the device did not give,
-/// `(no role)` for an empty one; roles are escaped ([`escape`]).
+/// `(no role)` for an empty one; after the role, `"<label>"` when the
+/// label is known, not empty and not the role itself; roles and labels
+/// are escaped ([`escape`]), and in a label a `"` too, as `\\"`.
 pub fn tree_text(root: &Node) -> String {
     let mut out = String::new();
     line(&mut out, root, 0);
@@ -133,10 +145,16 @@ fn line(out: &mut String, node: &Node, depth: usize) {
         Some(role) => escape(role),
     };
     let mark = if node.class.exact { "" } else { "+" };
+    let label = match node.label.as_deref() {
+        Some(label) if !label.is_empty() && node.role.as_deref() != Some(label) => {
+            format!("  \"{}\"", escape(label).replace('"', "\\\""))
+        }
+        _ => String::new(),
+    };
     // Writing to a String does not fail.
     let _ = writeln!(
         out,
-        "{:indent$}{role}  {}{mark}  #{}",
+        "{:indent$}{role}{label}  {}{mark}  #{}",
         "",
         node.class.class.name,
         node.ono,
@@ -147,12 +165,13 @@ fn line(out: &mut String, node: &Node, depth: usize) {
     }
 }
 
-/// `{ono, role, class, class_id, exact, members}`, nested; `role` is
-/// null when the device did not give it.
+/// `{ono, role, label, class, class_id, exact, members}`, nested; `role`
+/// and `label` are null when the device did not give them.
 pub fn tree_json(node: &Node) -> Value {
     json!({
         "ono": node.ono,
         "role": node.role,
+        "label": node.label,
         "class": node.class.class.name,
         "class_id": node.class_id,
         "exact": node.class.exact,
@@ -293,10 +312,27 @@ mod tests {
         Node {
             ono,
             role: role.map(String::from),
+            label: None,
             class_id: class_id.to_vec(),
             class: resolve_class(class_id),
             members,
         }
+    }
+
+    /// Invisible characters that would let two roles look alike are
+    /// escaped (zero-width space, word joiner, byte-order mark); the
+    /// joiners that scripts and emoji need are not.
+    #[test]
+    fn zero_width_characters_are_escaped() {
+        assert_eq!(escape("a\u{200b}b"), "a\\u{200b}b");
+        assert_eq!(escape("a\u{2060}b\u{feff}"), "a\\u{2060}b\\u{feff}");
+        assert_eq!(
+            escape("\u{1f469}\u{200d}\u{1f52c}"),
+            "\u{1f469}\u{200d}\u{1f52c}"
+        );
+        assert_eq!(escape("\u{200c}"), "\u{200c}");
+        let text = json_text(&json!({ "role": "x\u{200b}y" }), false);
+        assert!(text.contains("\\u200b"), "{text}");
     }
 
     /// JSON text escapes C1 controls, DEL and the bidirectional controls
@@ -329,7 +365,7 @@ mod tests {
         assert_eq!(
             tree_json(&root)["members"][0],
             json!({
-                "ono": 4097, "role": null, "class": "OcaGain",
+                "ono": 4097, "role": null, "label": null, "class": "OcaGain",
                 "class_id": [1, 1, 1, 5, 0xFFFF, 0x1234, 1], "exact": false, "members": [],
             })
         );

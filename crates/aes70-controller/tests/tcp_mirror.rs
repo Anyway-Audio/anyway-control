@@ -176,7 +176,7 @@ async fn handle_reads_without_async() {
     .unwrap();
     assert_eq!(state, MirrorState::Live);
     assert_eq!(value, Some(ValueState::Current(Value::F32(0.0))));
-    assert_eq!(path, Some(ono));
+    assert_eq!(path, Ok(ono));
     // Changes can be taken from a plain thread too; once taken, none wait.
     let taker = handle.clone();
     std::thread::spawn(move || taker.take_changes())
@@ -399,16 +399,12 @@ fn ticker() -> JoinHandle<()> {
     })
 }
 
-/// `gap` is `want` ms, give or take the few ms the ticker lets pass while
-/// the attempt connects.
-fn about(gap: Duration, want: u64) -> bool {
-    let gap = gap.as_millis();
-    let want = u128::from(want);
-    gap >= want && gap < want + 20
-}
-
-/// The delays are measured from each loss to the next accept: only the
-/// connect, a few ms with [`ticker`], comes between.
+/// The delays are measured from each loss to the next accept. Only their
+/// lower bounds are exact: the connect comes between, and under paused
+/// time the clock runs on while the connect is in the kernel (by 1 ms
+/// steps with [`ticker`], but any number of them), so an upper bound would
+/// race. The exact schedule, and its reset once `Live`, are checked on the
+/// task's own timer in `tcp_mirror::task`'s tests.
 #[tokio::test(start_paused = true)]
 async fn retry_delay_doubles_to_the_cap() {
     let _watchdog = watchdog("retry_delay_doubles_to_the_cap");
@@ -429,38 +425,13 @@ async fn retry_delay_doubles_to_the_cap() {
         gaps.push(next - lost);
     }
     let want = [100, 200, 400, 800, 1000, 1000, 1000];
-    assert!(gaps.iter().zip(want).all(|(&g, w)| about(g, w)), "{gaps:?}");
+    assert!(
+        gaps.iter()
+            .zip(want)
+            .all(|(&g, w)| g >= Duration::from_millis(w)),
+        "{gaps:?}"
+    );
     assert_ne!(handle.read(|m| m.state()), MirrorState::Live);
-}
-
-#[tokio::test(start_paused = true)]
-async fn retry_delay_resets_once_live() {
-    let _watchdog = watchdog("retry_delay_resets_once_live");
-    let _ticker = ticker();
-    // Three attempts that are not Live: the delay goes 100, 200, 400.
-    let (addr, mut accepted, task) = closer("127.0.0.1:0").await;
-    let options = MirrorOptions {
-        limits: untimed(),
-        first_retry_ms: 100,
-        max_retry_ms: 10_000,
-        ..MirrorOptions::default()
-    };
-    let handle = mirror_tcp(addr.to_string(), options);
-    for _ in 0..3 {
-        accepted.recv().await.unwrap();
-    }
-    task.abort();
-    let _ = task.await;
-    // Then a device, reached Live, and lost.
-    let (_, _dev, _, server) = serve(&addr.to_string(), 0.0).await;
-    until_unbounded(&handle, |m| m.state() == MirrorState::Live).await;
-    server.abort();
-    let _ = server.await;
-    let lost = next_loss(&handle).await;
-    // The next attempt comes after the first delay, not 800 ms.
-    let (_, mut accepted, _closer) = closer(&addr.to_string()).await;
-    let next = accepted.recv().await.unwrap();
-    assert!(about(next - lost, 100), "{:?}", next - lost);
 }
 
 #[tokio::test]

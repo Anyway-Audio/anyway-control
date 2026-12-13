@@ -170,7 +170,9 @@ fn recovery_rewatches_and_reports_differences() {
     rig.start();
     rig.pump();
     assert_eq!(rig.mirror.state(), MirrorState::Live);
-    let changes = rig.changes();
+    let mut changes = rig.changes();
+    // Labels are read after Live: only the new object's is a change.
+    assert_eq!(changes.pop(), Some(Change::Object(9000)), "{changes:?}");
     assert_eq!(changes.first(), Some(&SYNCING), "{changes:?}");
     assert_eq!(changes.last(), Some(&LIVE), "{changes:?}");
     let mut between = changes[1..changes.len() - 1].to_vec();
@@ -190,7 +192,7 @@ fn recovery_rewatches_and_reports_differences() {
         rig.state(g, oca_gain::PROP_GAIN),
         ValueState::Current(db(-3.0))
     );
-    assert_eq!(rig.mirror.find("Ch 1/Trim"), Some(9000));
+    assert_eq!(rig.mirror.find("Ch 1/Trim"), Ok(9000));
     assert!(rig.mirror.object(level2).is_none());
     assert!(rig.mirror.object(g).unwrap().followed);
     // Three blocks and the gain: one subscription for the gain.
@@ -348,7 +350,7 @@ fn loss_during_the_first_sync_leaks_nothing() {
     rig.pump();
     assert_eq!(rig.mirror.state(), MirrorState::Live);
     assert_eq!(rig.mirror.objects().count(), 11);
-    assert_eq!(rig.mirror.find("Ch 2/Level"), Some(ch[1].level.ono()));
+    assert_eq!(rig.mirror.find("Ch 2/Level"), Ok(ch[1].level.ono()));
     assert_eq!(
         rig.state(ch[0].gain.ono(), oca_gain::PROP_GAIN),
         ValueState::Current(db(0.0))

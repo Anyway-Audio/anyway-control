@@ -17,9 +17,18 @@
 //! that never await. A poisoned mutex is taken over as it is: only a
 //! panic in a caller's [`MirrorHandle::read`] closure, which sees the mirror
 //! read-only and so cannot leave it half-changed, can poison it from
-//! outside the task, and the task does not stop for it. Should the task
-//! end any other way than by its handles going (a panic, say), the copy is
-//! left `Lost` and [`MirrorHandle::client`] `None`.
+//! outside the task, and the task does not stop for it.
+//!
+//! The task ends when every handle is dropped, at a loss without
+//! `MirrorOptions::reconnect` (or a first attempt that fails), when it
+//! panics, or when it is stopped (its runtime shutting down, say, even
+//! before it first ran). Then [`MirrorHandle::is_running`] is false and
+//! [`MirrorHandle::client`] `None`; the copy is `Lost` if it had been
+//! syncing or `Live` (else it stays as it was, `Connecting` say); each
+//! write it still held ends with `Change::WriteFailed`, carrying
+//! `Error::TaskEnded` (a loss has already failed its writes with
+//! `Closed`); the last change is `Change::Ended`; and
+//! [`MirrorHandle::set`] is `Err(Error::TaskEnded)` from then on.
 
 use crate::mirror::{Change, Mirror, MirrorLimits, Prepared};
 use crate::tcp::Client;
@@ -75,7 +84,7 @@ impl Default for MirrorOptions {
 }
 
 mod task;
-use task::supervise;
+use task::{supervise, Ended};
 
 /// What the wake function is.
 type Wake = Arc<dyn Fn() + Send + Sync>;
@@ -108,6 +117,8 @@ struct Inner {
     told: u64,
     /// Attempts to connect that failed since the mirror was last `Live`.
     failed_attempts: u32,
+    /// The task has ended.
+    ended: bool,
 }
 
 impl Shared {
@@ -213,13 +224,18 @@ impl core::fmt::Debug for MirrorHandle {
 ///
 /// Outside a tokio runtime, as `tokio::spawn` does.
 pub fn mirror_tcp(addr: String, options: MirrorOptions) -> MirrorHandle {
-    start(addr, options, |addr| async move {
+    let (handle, _task) = start(addr, options, |addr| async move {
         TcpStream::connect(addr).await
-    })
+    });
+    handle
 }
 
-/// As [`mirror_tcp`], each attempt made by `connect`.
-fn start<C, F>(addr: String, options: MirrorOptions, connect: C) -> MirrorHandle
+/// As [`mirror_tcp`], each attempt made by `connect`; with the task.
+fn start<C, F>(
+    addr: String,
+    options: MirrorOptions,
+    connect: C,
+) -> (MirrorHandle, tokio::task::JoinHandle<()>)
 where
     C: Fn(String) -> F + Send + 'static,
     F: Future<Output = io::Result<TcpStream>> + Send + 'static,
@@ -235,19 +251,21 @@ where
             last_loss: None,
             told: 0,
             failed_attempts: 0,
+            ended: false,
         }),
         changed: Notify::new(),
         wake: Mutex::new(None),
     });
     let (bell, rings) = mpsc::channel(1);
-    tokio::spawn(supervise(
+    let task = tokio::spawn(supervise(
+        Ended(Arc::clone(&shared)),
         Arc::clone(&shared),
         rings,
         addr,
         options,
         connect,
     ));
-    MirrorHandle { shared, bell }
+    (MirrorHandle { shared, bell }, task)
 }
 
 impl MirrorHandle {
@@ -292,7 +310,13 @@ impl MirrorHandle {
     }
 
     fn wish(&self, f: impl FnOnce(&mut Inner)) {
-        f(&mut self.shared.lock());
+        {
+            let mut inner = self.shared.lock();
+            if inner.ended {
+                return;
+            }
+            f(&mut inner);
+        }
         self.ring();
     }
 
@@ -303,20 +327,29 @@ impl MirrorHandle {
 
     /// Writes `value` to property `id` of object `ono` through the mirror
     /// (see [`Mirror::set`]): checked against the copy, then queued for the
-    /// task. Errors, nothing queued: what [`Mirror::set`] refuses before
-    /// sending, by the same checks on the copy (`NotLive`, `UnknownObject`,
-    /// `NoSetter`, `Encode`, `TooLarge`, and `Busy` past
+    /// task. Errors, nothing queued: `TaskEnded` once the task has ended
+    /// (see [`MirrorHandle::is_running`]), else what [`Mirror::set`]
+    /// refuses before sending, by the same checks on the copy (`NotLive`,
+    /// `UnknownObject`, `NoSetter`, `Encode`, `TooLarge`, and `Busy` past
     /// `MirrorLimits::max_changes` properties, the writes queued here
     /// counted). The queue holds one value per property: a newer value
     /// replaces the one queued, keeping its place, so a fader dragged
     /// faster than the task turns is never `Busy`. A queued write the
-    /// mirror then refuses, or one still queued when the connection is
-    /// lost, ends with `Change::WriteFailed` (carrying `Closed` with the
-    /// connection's reason for a loss).
+    /// mirror then refuses (`OutputFull` when the device is not taking
+    /// bytes), or one still queued when the connection is lost or the task
+    /// ends, ends with `Change::WriteFailed` (carrying `Closed` with the
+    /// connection's reason for a loss, `TaskEnded` when the task ends
+    /// first). So no write `set` accepts vanishes: it is sent, or it ends
+    /// with `WriteFailed` (never dropped from the feed; while
+    /// `max_changes` failures wait to be taken, `set` is `Busy`). A write already on the
+    /// connection at a loss or an end may have been applied all the same.
     pub fn set(&self, ono: u32, id: PropertyId, value: Value) -> Result<(), Error> {
         {
             let mut guard = self.shared.lock();
             let inner = &mut *guard;
+            if inner.ended {
+                return Err(Error::TaskEnded);
+            }
             let prepared = inner.mirror.check_write(ono, id, &value, &inner.writes)?;
             match inner.writes.get_mut(&(ono, id)) {
                 Some(queued) => {
@@ -336,6 +369,17 @@ impl MirrorHandle {
         Ok(())
     }
 
+    /// True until the task has ended: it ends when every handle is
+    /// dropped, at a loss without `MirrorOptions::reconnect` (or when the
+    /// first attempt fails), or when it panics or its runtime stops it.
+    /// Once it has ended, the feed's last change is `Change::Ended`,
+    /// `set` is `Err(Error::TaskEnded)`, `watch`, `unwatch` and
+    /// `watch_all` do nothing, and [`MirrorHandle::changed`] resolves at
+    /// once.
+    pub fn is_running(&self) -> bool {
+        !self.shared.lock().ended
+    }
+
     /// Why the connection was last lost (`None` before the first loss):
     /// the connection's own reason, `Local` after [`MirrorHandle::client`]'s
     /// `close`.
@@ -350,11 +394,14 @@ impl MirrorHandle {
         self.shared.lock().failed_attempts
     }
 
-    /// Sets the function called after each batch of changes and after each
-    /// failed attempt to connect, outside the lock, and never when nothing
-    /// changed (a graphical program asks its event loop to redraw, say), in
-    /// place of any set before. It runs in the task, so it must be quick;
-    /// one that panics is dropped. It may call this handle.
+    /// Sets the function called after each batch of changes, after each
+    /// failed attempt to connect and once when the task ends, outside the
+    /// lock, and never when nothing changed (a graphical program asks its
+    /// event loop to redraw, say), in place of any set before. It runs in
+    /// the task, so it must be quick; one that panics is dropped. It may
+    /// call this handle. The call at the end comes however the task ends,
+    /// also after the last handle is dropped, and on the thread that drops
+    /// the task (the one shutting its runtime down, say).
     pub fn set_waker(&self, wake: impl Fn() + Send + Sync + 'static) {
         *self
             .shared
@@ -372,14 +419,22 @@ impl MirrorHandle {
     }
 
     /// Resolves when changes wait to be taken (at once if some already
-    /// do). Cancellation-safe: dropping it loses nothing.
+    /// do), and at once for good after the task has ended, so it never
+    /// waits forever: a loop of `changed().await` then `take_changes()`
+    /// must stop at `Change::Ended` (or when `is_running()` is false), or
+    /// it spins; so must a loop waiting for a state, such as
+    /// `while h.read(Mirror::state) != Live { h.changed().await }`, which
+    /// after the end never sees `Live`. Cancellation-safe: dropping it loses nothing.
     pub async fn changed(&self) {
         loop {
             let notified = self.shared.changed.notified();
             let mut notified = pin!(notified);
             notified.as_mut().enable();
-            if self.shared.lock().mirror.has_changes() {
-                return;
+            {
+                let inner = self.shared.lock();
+                if inner.ended || inner.mirror.has_changes() {
+                    return;
+                }
             }
             notified.await;
         }

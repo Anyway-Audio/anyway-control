@@ -129,7 +129,7 @@ pub mod events {
         }
         /// Event 1.1 (`PropertyChanged`).
         pub const PROPERTY_CHANGED: EventId = EventId { level: 1, index: 1 };
-        /// The change `n` carries, its value as bytes, when it is event 1.1 (`PropertyChanged`), else `None`.
+        /// The change `n` carries, its value as bytes, when it is event 1.1 (`PropertyChanged`), else `None` (also for an exception notification).
         pub fn property_changed(
             n: &Notification,
         ) -> Option<Result<PropertyChangedRaw<'_>, DecodeError>> {

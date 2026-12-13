@@ -20,6 +20,7 @@ mod state;
 mod sync;
 mod write;
 
+use crate::role_path::{self, RolePathError};
 use crate::{CloseReason, Connection, Error, Event, IdentityReader};
 use aes70_model::{ClassInfo, PropertyId, PropertyInfo};
 use aes70_ocp1::Value;
@@ -48,12 +49,20 @@ pub struct MirrorLimits {
     /// `ValueState::Unreadable(Error::TooLarge)`.
     pub max_value_bytes: usize,
     /// Bytes held in all for the objects (default 64 MiB): each object's
-    /// entry, class ID, role and place in a member list, and for a watched
-    /// object its property entries and the values (with their limits)
-    /// stored in them. Past it an object is not added, a role or value not
-    /// kept, or a watch not taken, and the mirror is truncated.
+    /// entry, class ID, role, label (as the heap block it holds) and place
+    /// in a member list, and for a watched object its property entries and what the values (with their limits)
+    /// stored in them hold in memory: every heap block, each item of a
+    /// list, struct, grid or map as a whole `Value`, which is more than
+    /// its wire bytes (a list of one-byte items holds tens of times its
+    /// wire size). Past it an object is not added, a role or value not
+    /// kept (a label too), or a watch not taken, and the mirror is
+    /// truncated.
     pub max_total_bytes: usize,
-    /// Changes waiting in the feed before it overflows (default 4096).
+    /// Changes waiting in the feed before it overflows (default 4096), and
+    /// writes not yet ended: `set` is `Busy` while this many
+    /// `WriteFailed` changes wait to be taken (the feed never drops those),
+    /// and for a property without a write not ended when properties with
+    /// one plus those failures reach it.
     pub max_changes: usize,
 }
 
@@ -128,6 +137,17 @@ pub struct ObjectEntry {
     /// The object's role; `None` while unread or when `GetRole` was
     /// refused, which an empty role is not.
     pub role: Option<String>,
+    /// The object's label (see [`crate::generic::label_property`]). A
+    /// label never fails and never delays the tree: it is read once
+    /// `Live`, after all other work, and each one read arrives as
+    /// `Change::Object`; after a label read times out, no more are asked
+    /// on that connection (what was known is kept). Kept up to date by the
+    /// label's `PropertyChanged` while the object is `followed` (watched,
+    /// or a block). `None` while unread, when the device refused it,
+    /// past `max_value_bytes` or the byte budget, or for a class without
+    /// a label (the managers), which an empty label is not. Never part of
+    /// a role path.
+    pub label: Option<String>,
     /// The block holding it; `None` for the root block and the managers.
     pub owner: Option<u32>,
     /// The members, in the device's order: `Some` for blocks.
@@ -182,10 +202,11 @@ pub enum Change {
     /// (an object whose class ID changed is removed and added).
     ObjectRemoved(u32),
     /// Something about the entry itself changed: whether it is
-    /// `followed` or `watched` (a watch the subscription limit turned
-    /// back), whether its `members` were read, its owner (it moved between
-    /// blocks), or, in a recovery, its role. Given once `Live` (a device's
-    /// refusal of a subscribe, a watch turned back and a failed members
+    /// `followed` or `watched` (a watch the subscription limit or the
+    /// byte budget turned back), whether its `members` were read, its owner (it moved between
+    /// blocks), its label (read after `Live`, by a notification or a
+    /// watched read), or, in a recovery, its role. Given once
+    /// `Live` (a device's refusal of a subscribe, a watch turned back and a failed members
     /// read always, even when nothing shown changed); none during a sync:
     /// read `objects()` when the first `Live` comes, and a recovery gives,
     /// before its `Live`, one for each object whose `followed` or
@@ -194,6 +215,10 @@ pub enum Change {
     /// changed. A move
     /// is seen this way when the block it moves to lists it first; in the
     /// other order the reader sees `ObjectRemoved` then `ObjectAdded`.
+    /// Read the entry from the mirror: a change for an object whose change
+    /// waits unread is not queued again, and these changes wait apart from
+    /// `max_changes` (up to `max_objects` of them), so a burst of them
+    /// never overflows the feed by itself.
     Object(u32),
     /// A watched property's value or limits changed, or its read ended.
     /// Read the value from the mirror: a change already waiting is not
@@ -202,13 +227,27 @@ pub enum Change {
     /// again.
     Property { ono: u32, id: PropertyId },
     /// A write ended without the device taking it: refused (the device's
-    /// status), its object removed (`UnknownObject`), or the connection
-    /// lost (`Closed`). The copy is as the device last reported.
+    /// status), its object removed (`UnknownObject`), not sent because
+    /// the connection's output was full (`OutputFull`) or its PDU alone
+    /// was past `Limits::max_output_bytes` (`PduTooLarge`), refused at
+    /// hand-over by a mirror over TCP that could no longer take it
+    /// (`NotLive`, `Busy`), or the connection lost (`Closed`) or the TCP
+    /// task ended (`TaskEnded`). The copy is as
+    /// the device last reported. After a loss or an end, a write that was
+    /// already on the connection may have been applied: its outcome is
+    /// unknown, and the device's value shows once a connection reads it.
+    /// Never dropped, even when the feed overflows.
     WriteFailed {
         ono: u32,
         id: PropertyId,
         error: Error,
     },
+    /// The device sent an exception notification (Notification2 with the
+    /// exception flag) of PropertyChanged for this object: its data is
+    /// exception data, not a change, so no value, limit or label held
+    /// changes (the property it concerns cannot be known). Given once
+    /// while one for the object waits unread, in any state but `Lost`.
+    Exception(u32),
     /// The feed passed `MirrorLimits::max_changes` and lost changes:
     /// re-read every object shown.
     Overflow,
@@ -217,6 +256,10 @@ pub enum Change {
     /// missing. Given once; a recovery works `truncated` out afresh and
     /// gives it again only if it was not given before the loss.
     Truncated,
+    /// The task running the mirror over TCP (`tcp::MirrorHandle`, feature
+    /// `tokio`) has ended: the last change, after the writes it held have failed. Nothing more
+    /// comes; stop reading. A [`Mirror`] driven by hand never gives it.
+    Ended,
 }
 
 /// A local copy of one device, kept up to date through one connection.
@@ -252,13 +295,16 @@ pub struct Mirror {
     told_identity: Option<Identity>,
     /// The ID of the connection the mirror was last started on.
     conn: Option<u32>,
+    /// Moves when an object is added or removed, a role changes or a
+    /// block's member list changes; see [`Mirror::tree_generation`].
+    tree_generation: u64,
 }
 
 impl Mirror {
     /// A mirror holding nothing, in state `Connecting`.
     pub fn new(limits: MirrorLimits) -> Mirror {
         Mirror {
-            feed: Feed::new(limits.max_changes),
+            feed: Feed::new(limits.max_changes, limits.max_objects),
             limits,
             state: MirrorState::Connecting,
             identity: IdentityReader::default(),
@@ -276,6 +322,7 @@ impl Mirror {
             recovery: None,
             told_identity: None,
             conn: None,
+            tree_generation: 0,
         }
     }
 
@@ -429,37 +476,75 @@ impl Mirror {
     }
 
     /// The object at `role_path`: roles from the root block down, joined by
-    /// `/` (`"Ch 1/Gain"`), the root's own role left out. An empty
-    /// segment matches an empty role; an object whose role is not known
-    /// is never matched. Where several objects have the path, the lowest
-    /// object number.
-    pub fn find(&self, role_path: &str) -> Option<u32> {
-        self.find_all(role_path).into_iter().min()
+    /// `/` (`"Ch 1/Gain"`), the root's own role left out, matched by the
+    /// rule of [`crate::role_path`]: per segment exactly, else in any case
+    /// when only one member matches so; two candidates at any step is
+    /// [`RolePathError::Ambiguous`] with their object numbers. An empty
+    /// segment matches an empty role; an object whose role is not known is
+    /// never matched. Before the root block is read, `NotFound`.
+    pub fn find(&self, role_path: &str) -> Result<u32, RolePathError> {
+        let root = self.root().ok_or(RolePathError::NotFound)?.ono;
+        role_path::resolve(
+            root,
+            role_path,
+            |ono| {
+                self.objects
+                    .get(&ono)
+                    .and_then(|o| o.members.as_deref())
+                    .unwrap_or_default()
+                    .iter()
+                    .copied()
+            },
+            |ono| ono,
+            |ono| self.objects.get(&ono).and_then(|o| o.role.as_deref()),
+        )
     }
 
-    /// Every object at `role_path` (see [`Mirror::find`]), in ascending
-    /// object number.
-    pub fn find_all(&self, role_path: &str) -> Vec<u32> {
+    /// The role path (roles from the root block down, joined by `/`) of
+    /// every object that [`Mirror::find`] gives that path back as, by
+    /// object number; built in one pass over the tree ([`role_path::index`]),
+    /// so build it once and look objects up in it. Left out, to be named by
+    /// number: the root block, the managers, an object with a role on the
+    /// way not known, a same-role sibling and everything under one, and an
+    /// object whose role, or an owner's, holds `/`. It describes the tree
+    /// as it is now: keep it with the [`Mirror::tree_generation`] it was
+    /// built at, and build it again only when that has moved. A
+    /// `Change::Object` alone says too little: most are labels, which take
+    /// no part in a path, and rebuilding on each would cost the size of the
+    /// tree per label.
+    pub fn role_paths(&self) -> BTreeMap<u32, String> {
         let Some(root) = self.root() else {
-            return Vec::new();
+            return BTreeMap::new();
         };
-        let mut at = alloc::vec![root.ono];
-        for segment in role_path.split('/') {
-            let mut next = Vec::new();
-            for block in at {
-                let members = self.objects.get(&block).and_then(|b| b.members.as_ref());
-                for m in members.into_iter().flatten() {
-                    let role = self.objects.get(m).and_then(|o| o.role.as_deref());
-                    if role == Some(segment) {
-                        next.push(*m);
-                    }
-                }
-            }
-            at = next;
-        }
-        at.sort_unstable();
-        at.dedup();
-        at
+        role_path::index(
+            root.ono,
+            |ono| {
+                self.objects
+                    .get(&ono)
+                    .and_then(|o| o.members.as_deref())
+                    .unwrap_or_default()
+                    .iter()
+                    .copied()
+            },
+            |ono| ono,
+            |ono| self.objects.get(&ono).and_then(|o| o.role.as_deref()),
+        )
+    }
+
+    /// A number that moves whenever something a role path depends on
+    /// does: an object added or removed, a role changed, or a block's member
+    /// list changed (an object moved to another block included). It never
+    /// moves for a label or a value, nor for a member list read again the
+    /// same. Compare it with the one a [`Mirror::role_paths`] index was
+    /// built at to know whether that index is still right. Only its
+    /// changes mean anything (it wraps).
+    pub fn tree_generation(&self) -> u64 {
+        self.tree_generation
+    }
+
+    /// Records that the tree (an object, a role, a member list) changed.
+    fn tree_changed(&mut self) {
+        self.tree_generation = self.tree_generation.wrapping_add(1);
     }
 
     /// The next change, oldest first.

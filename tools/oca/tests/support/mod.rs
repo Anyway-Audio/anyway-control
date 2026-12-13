@@ -17,8 +17,9 @@ use aes70_controller::ocp1::{
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::thread;
+use std::time::Duration;
 
 /// `OcaRoot.GetRole`.
 pub const GET_ROLE: MethodId = MethodId { level: 1, index: 5 };
@@ -58,12 +59,19 @@ enum Reply {
     Status(u8),
     /// Closes the connection instead of answering.
     HangUp,
+    /// Never answered.
+    Silent,
+    /// Answered OK after a pause of this long (which holds up the
+    /// connection's later answers too).
+    Slow(Duration, u8, Vec<u8>),
 }
 
 /// What the device answers.
 #[derive(Clone, Debug, Default)]
 pub struct Script {
     replies: HashMap<(u32, MethodId), Reply>,
+    /// (object, method) of every command received, in order.
+    log: Arc<Mutex<Vec<(u32, MethodId)>>>,
 }
 
 impl Script {
@@ -87,6 +95,34 @@ impl Script {
         self.replies
             .insert((ono, method), Reply::Status(status as u8));
         self
+    }
+
+    /// Never answers `method` of `ono`.
+    pub fn silent(mut self, ono: u32, method: MethodId) -> Script {
+        self.replies.insert((ono, method), Reply::Silent);
+        self
+    }
+
+    /// Answers `method` of `ono` OK with `params`, after `pause`.
+    pub fn slow<P: Params>(
+        mut self,
+        ono: u32,
+        method: MethodId,
+        pause: Duration,
+        params: &P,
+    ) -> Script {
+        let mut bytes = Vec::new();
+        params
+            .encode_params(&mut bytes)
+            .expect("the parameters encode");
+        self.replies
+            .insert((ono, method), Reply::Slow(pause, P::COUNT, bytes));
+        self
+    }
+
+    /// Every (object, method) received so far, kept on after `serve`.
+    pub fn log(&self) -> Arc<Mutex<Vec<(u32, MethodId)>>> {
+        Arc::clone(&self.log)
     }
 
     /// Closes the connection when `method` of `ono` is called.
@@ -154,23 +190,37 @@ fn serve_one(mut stream: TcpStream, script: &Script) {
             let mut out = Vec::new();
             match decoded.pdu {
                 Pdu::Commands { messages, .. } => {
+                    script
+                        .log
+                        .lock()
+                        .unwrap()
+                        .extend(messages.iter().map(|m| (m.target, m.method)));
                     let replies: Vec<(u32, Reply)> = messages
                         .iter()
                         .map(|m| (m.handle, script.reply(m.target, m.method)))
+                        .filter(|(_, r)| !matches!(r, Reply::Silent))
                         .collect();
+                    for (_, r) in &replies {
+                        if let Reply::Slow(pause, ..) = r {
+                            thread::sleep(*pause);
+                        }
+                    }
+                    if replies.is_empty() {
+                        continue;
+                    }
                     if replies.iter().any(|(_, r)| matches!(r, Reply::HangUp)) {
                         return;
                     }
                     let responses = replies
                         .iter()
                         .map(|(handle, reply)| match reply {
-                            Reply::Ok(count, params) => Response {
+                            Reply::Ok(count, params) | Reply::Slow(_, count, params) => Response {
                                 handle: *handle,
                                 status: 0,
                                 param_count: *count,
                                 params,
                             },
-                            Reply::HangUp => unreachable!("returned above"),
+                            Reply::HangUp | Reply::Silent => unreachable!("taken out above"),
                             Reply::Status(status) => Response {
                                 handle: *handle,
                                 status: *status,

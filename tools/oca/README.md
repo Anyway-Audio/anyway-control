@@ -20,9 +20,12 @@ another terminal:
 
 - The device is `host:port` (AES70 devices often listen on 65000).
 - An object is a role path from the root block, roles joined by `/`
-  (`"Ch 1/Gain"`), each matched exactly or else in any case; `/` is the
-  root block; `4097` or `#4097` is an object number. A path matching
-  nothing, or more than one object, fails with exit 1.
+  (`"Ch 1/Gain"`), each matched exactly or else, when only one member
+  matches so, in any case; `/` is the root block; `4097` or `#4097` is an
+  object number. A path matching nothing fails with exit 1, and so does one
+  where any segment matches more than one object (the message names their
+  object numbers). `oca watch` resolves paths by the same rule, the one of
+  `aes70_controller::role_path`.
 - A property or method is named as the model names it, in any case
   (`gain`, `SetGain`). Where a class and an ancestor both have one of
   that name, `OcaRoot.Role` names the ancestor's.
@@ -64,7 +67,10 @@ field the device does not give is empty.
 ### `oca tree <device>`
 
 The object tree from the root block down, one `<role>  <class>  #<number>`
-line per object, members indented two spaces under their block:
+line per object, members indented two spaces under their block; an
+object's label, quoted (a `"` in it as `\"`), follows its role when the
+label is not empty and not the role itself
+(`Gain  "Lead vocal"  OcaGain  #4097`):
 
     Root  OcaBlock  #100
       Ch 1  OcaBlock  #4096
@@ -75,8 +81,15 @@ line per object, members indented two spaces under their block:
 A `+` after the class name marks a class the model does not have exactly
 (a maker's own subclass, shown as its nearest known ancestor); `?` is a
 role the device did not give, `(no role)` an empty one. With `--json`,
-nested objects `{ono, role, class, class_id, exact, members}`. What the
-walk had to leave out (an object it could not read, a tree past its
+nested objects `{ono, role, label, class, class_id, exact, members}`
+(`label` null when the device did not give it or the class has none).
+A label never fails and never delays the tree: the labels are read after
+the tree, one more command per object, only within the time left of
+`--timeout` (less a tenth, at most 0.25 s, to print). Those not read by
+then, or after a label read went unanswered or the connection closed, are
+left out, with a note on stderr (`oca: 2 of 3 labels not read within the
+time`); the exit code stays 0. A refused label is left out with no note.
+`--no-labels` reads none; `info` reads none. What the walk had to leave out (an object it could not read, a tree past its
 limits) is noted on stderr as `oca: ...`.
 
 ### `oca get <device> <object> [property]`
@@ -118,11 +131,22 @@ then a line for each change, as `<role path>.<Property> = <value>`:
     Ch 1/Level.Reading = -26.476189
 
 `<path>.<Property> unreadable (<why>)` for a property that cannot be
-read; an object with no known role path prints as `#<number>`. Notes come
+read. The path is printed only when, given back to `oca`, it names the
+same object; otherwise the object prints as `#<number>`, which `oca`
+accepts back as input: an object with a sibling of the same role (two
+`Sensors/Level Meter` print as `#4109` and `#4110`), or below such a
+sibling, one with a role holding `/` or a role `oca` would read as an
+object number (`4097`), one whose role is not known, and a manager. The
+root block prints as `/`. `oca tree` shows every object's number beside
+its role. How an object prints can change during a watch: when a sibling
+with the same role is added, its later lines print `#<number>`, and its
+path again once the sibling is gone. Notes come
 as they happen: `# lost connection`, `# reconnected`, `# missed
 changes` and `# incomplete` (the device holds more than the mirror's
 limits). With `--json`, one JSON object per line: `{ono, path, property,
-value}` or `{..., unreadable}`, and `{event}` for a note.
+value}` or `{..., unreadable}`, and `{event}` for a note; `path` is
+always a string, chosen as in text (`"#4109"` where the path would not
+name the object).
 
 Options: `--count <n>` stops after `n` changes (the starting values do
 not count); `--timeout <seconds>` stops after that long in all, exit 0 if
@@ -130,6 +154,32 @@ the device was reached by then and 2 if not, and without it the watch goes
 on until interrupted; `--retry` keeps trying when the first attempt to
 connect fails. Once the device has been reached it is reconnected to after
 a loss, whatever `--retry` says.
+
+## Changes since 0.1.0-alpha.3
+
+- One rule for role paths, shared with `aes70-controller`'s mirror: each
+  segment matched exactly, else in any case when only one member matches
+  so. A path where any segment matches two or more objects now fails with
+  exit 1, naming them, even when only one of them has the rest of the path
+  (`"Twin/X"` with two `Twin` used to succeed).
+- `watch` prints an object whose role path would not name it again as
+  `#<number>`, and its JSON `path` is always a string (`"#4109"`; it was
+  `null` for an object with no known role path).
+- `tree` reads each object's label after the tree and prints it after
+  its role, quoted and escaped, when not empty and not the role; its JSON
+  has a new `label` key on every object (`null` when unknown). Labels are
+  read only within the time left of `--timeout`: those not read are left
+  out with a note on stderr, never an error. New `--no-labels` reads
+  none. `info` reads no labels.
+- `oca`: device strings in text and JSON output now also escape the
+  zero-width space, the word joiner and the byte-order mark (U+200B,
+  U+2060, U+FEFF, written `\u{200b}` and so on in text, `\u200b` in
+  JSON), which could make two roles look alike. The zero-width joiners,
+  which scripts and emoji need, are left as they are.
+- `watch` exits 2 ("the mirror's task ended") if the controller's mirror
+  task ends (only a panic does: it reconnects by itself) instead of
+  waiting for good; labels arriving no longer make it rebuild its role
+  path index (it rebuilds only when the mirror's tree generation moves).
 
 ## Exit codes
 

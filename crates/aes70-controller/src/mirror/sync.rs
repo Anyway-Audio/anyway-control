@@ -19,12 +19,17 @@ use alloc::vec::Vec;
 /// in the mirror, leaving the connection's queue to its other users.
 const MAX_STARTED: usize = 32;
 
+/// Label reads started at once, at most: half the connection's default
+/// window, so that labels a device never answers leave room for the rest.
+const MAX_LABELS: usize = 4;
+
 /// One piece of work, a command to send.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Work {
     Identity(IdentityRead),
     Managers,
     Role(u32),
+    Label(u32),
     Members(u32),
     Subscribe(u32),
     Unsubscribe(u32),
@@ -59,6 +64,7 @@ pub(super) enum Started {
     Identity(IdentityRead, Token<IdentityAnswer>),
     Managers(Token<Vec<OcaManagerDescriptor>>),
     Role(u32, Token<String>),
+    Label(u32, Token<String>),
     Members(u32, Token<Vec<Member>>),
     Subscribe(u32),
     Unsubscribe(u32),
@@ -95,11 +101,25 @@ pub(super) struct Jobs {
     /// Commands that timed out and were sent again, by kind and object
     /// (0 for the managers), until one of the kind works.
     pub(super) retried: BTreeSet<(Retry, u32)>,
+    /// Objects whose label is to be read, once each, in object-number
+    /// order: started only while `Live` and no other work waits, never
+    /// part of the sync. An object removed leaves it.
+    labels: BTreeSet<u32>,
+    /// Label reads started and not yet answered.
+    labels_started: usize,
+    /// A label read timed out on this connection: no more are asked.
+    labels_off: bool,
 }
 
 impl Mirror {
     /// Queues `work`, part of the sync while syncing.
     pub(super) fn push(&mut self, work: Work) {
+        if let Work::Label(o) = work {
+            if !self.jobs.labels_off {
+                self.jobs.labels.insert(o);
+            }
+            return;
+        }
         let sync = self.state == MirrorState::Syncing;
         match work {
             Work::Members(b) if !self.jobs.members_queued.insert(b) => return,
@@ -134,6 +154,9 @@ impl Mirror {
         if sync {
             self.jobs.sync_left -= 1;
         }
+        if let Work::Label(_) = work {
+            self.jobs.labels_started = self.jobs.labels_started.saturating_sub(1);
+        }
         if let Work::Subscribe(o) | Work::Unsubscribe(o) = work {
             if let Some(n) = self.jobs.sub_ops.get_mut(&o) {
                 *n -= 1;
@@ -164,11 +187,59 @@ impl Mirror {
             self.end_recovery();
             self.set_state(MirrorState::Live);
         }
+        self.run_labels(conn, now);
+    }
+
+    /// Object `o` is gone: its label is not to be read.
+    pub(super) fn label_forget(&mut self, o: u32) {
+        self.jobs.labels.remove(&o);
+    }
+
+    /// A label read timed out: none more are asked on this connection.
+    pub(super) fn labels_timed_out(&mut self) {
+        self.jobs.labels_off = true;
+        self.jobs.labels.clear();
+    }
+
+    /// Starts label reads, last of all: only while `Live`, with nothing
+    /// else waiting, at most `MAX_LABELS` at once, and none after a label
+    /// read timed out.
+    fn run_labels(&mut self, conn: &mut Connection, now: u64) {
+        while self.state == MirrorState::Live
+            && !self.jobs.labels_off
+            && self.jobs.commands.is_empty()
+            && self.jobs.subscriptions.is_empty()
+            && self.jobs.labels_started < MAX_LABELS
+            && self.jobs.started.len() < MAX_STARTED
+        {
+            let Some(o) = self.jobs.labels.pop_first() else {
+                return;
+            };
+            match self.begin(conn, Work::Label(o), now) {
+                Ok(Some((id, started))) => {
+                    self.jobs.started.insert(id, (started, false));
+                    self.jobs.labels_started += 1;
+                }
+                Ok(None) => {}
+                Err(Error::OutputFull | Error::Busy) => {
+                    self.jobs.labels.insert(o);
+                    return;
+                }
+                Err(Error::Closed(reason)) => {
+                    self.lost(Error::Closed(reason));
+                    return;
+                }
+                // Did not encode: the label stays unknown.
+                Err(_) => {}
+            }
+        }
     }
 
     /// Starts jobs from one queue until it is empty, the mirror has
-    /// `MAX_STARTED` commands out, or the connection is `Busy`: that job then
-    /// stays first for the next call. A subscribe refused because the
+    /// `MAX_STARTED` commands out, or the connection is `Busy` or
+    /// `OutputFull`: that job then stays first for the next call. A write
+    /// refused as `OutputFull` is not kept: it ends with
+    /// `Change::WriteFailed`. A subscribe refused because the
     /// connection's subscription limit is reached is not retried (see
     /// [`Mirror::cannot_subscribe`]).
     fn run_queue(&mut self, conn: &mut Connection, now: u64, subscriptions: bool) {
@@ -187,6 +258,15 @@ impl Mirror {
                     self.jobs.started.insert(id, (started, job.sync));
                 }
                 Ok(None) => self.done(job.work, job.sync),
+                Err(Error::OutputFull) if !matches!(job.work, Work::Write(..)) => {
+                    self.mark(job.work);
+                    if subscriptions {
+                        self.jobs.subscriptions.push_front(job);
+                    } else {
+                        self.jobs.commands.push_front(job);
+                    }
+                    return;
+                }
                 Err(Error::Busy) => match job.work {
                     Work::Subscribe(o)
                         if !conn.can_subscribe(o, oca_root::EVENT_PROPERTY_CHANGED) =>
@@ -290,6 +370,17 @@ impl Mirror {
                 let t = conn.send(generic::role_of(o), now)?;
                 (t.id(), Started::Role(o, t))
             }
+            Work::Label(o) if known(o) => {
+                let Some(call) = self
+                    .objects
+                    .get(&o)
+                    .and_then(|e| generic::label_of(o, e.class))
+                else {
+                    return Ok(None);
+                };
+                let t = conn.send(call, now)?;
+                (t.id(), Started::Label(o, t))
+            }
             Work::Members(b) if known(b) => {
                 let t = conn.send(generic::members(b), now)?;
                 (t.id(), Started::Members(b, t))
@@ -323,14 +414,20 @@ impl Mirror {
                 let serial = self.write_sent(o, id);
                 (t.id(), Started::Write(o, id, serial, t))
             }
-            Work::Role(_) | Work::Members(_) => return Ok(None),
+            Work::Role(_) | Work::Label(_) | Work::Members(_) => return Ok(None),
         }))
     }
 
-    /// `work` could not be sent, for `e` (its parameters did not encode).
+    /// `work` could not be sent, for `e` (its parameters did not encode,
+    /// or its command is larger than the connection's output limit): it
+    /// ends as if the device had refused it.
     fn failed(&mut self, work: Work, e: Error) {
         match work {
             Work::Identity(r) => self.take_identity(r, Err(e)),
+            Work::Managers => self.truncate(),
+            Work::Members(b) => self.members_unread(b),
+            Work::Role(o) => self.set_role(o, None),
+            Work::Label(o) => self.label_known(o, None),
             Work::Read(o, id) => self.store(o, id, ValueState::Unreadable(e), None, None),
             Work::Subscribe(o) => self.subscribe_ended(o, false),
             Work::Write(o, id) => self.write_unsent(o, id, e),
@@ -357,6 +454,7 @@ impl Started {
             Started::Identity(r, _) => Work::Identity(*r),
             Started::Managers(_) => Work::Managers,
             Started::Role(o, _) => Work::Role(*o),
+            Started::Label(o, _) => Work::Label(*o),
             Started::Members(b, _) => Work::Members(*b),
             Started::Subscribe(o) => Work::Subscribe(*o),
             Started::Unsubscribe(o) => Work::Unsubscribe(*o),
