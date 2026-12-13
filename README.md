@@ -110,7 +110,8 @@ the API, no breaking change.
   tie, if that is at least `min_idle_evict_ms`; otherwise it is refused.
   The evicted session is closed as `Device::disconnect` closes one (queue
   dropped, subscriptions removed, locks released and announced). A session
-  with a heartbeat is never evicted. Provisional.
+  with a heartbeat is never evicted (since changed: see "Changes since
+  0.1.0-alpha.5"). Provisional.
 - `aes70-controller`: new trait `Subscriber` (a `Caller` that can also
   subscribe to typed events: `Typed<T>` and `subscribe_event`);
   `aes70_net::controller::Client` implements it. The generated `subscribe_<event>()`

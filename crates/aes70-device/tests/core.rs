@@ -572,6 +572,47 @@ fn a_kept_heartbeat_within_trusted_holds_its_seat() {
     assert!(dev.is_open(a) && dev.is_open(b));
 }
 
+/// The rule looks only at sessions it may take: a trusted session silent
+/// longest is passed over, and an untrusted one fresher than
+/// `min_idle_evict_ms` is not taken yet, so the newcomer is refused.
+#[test]
+fn a_trusted_quiet_session_is_passed_over_and_a_fresh_untrusted_one_kept() {
+    let mut dev = two_seats_trusting(30_000, 600_000);
+    let trusted = dev.connect(0).unwrap().session;
+    let untrusted = dev.connect(0).unwrap().session;
+    dev.receive(trusted, &keep_alive_bytes(KeepAlive::Seconds(600)), 0);
+    dev.receive(
+        untrusted,
+        &keep_alive_bytes(KeepAlive::Seconds(601)),
+        20_000,
+    );
+    // trusted silent 40 s, untrusted 20 s: nobody may be taken.
+    assert_eq!(dev.connect(40_000), None);
+    assert!(dev.is_open(trusted) && dev.is_open(untrusted));
+    assert_eq!(dev.connect(50_000).unwrap().evicted, Some(untrusted));
+}
+
+/// The limit is inclusive: Millis(60_000) is trusted, Millis(60_001) is
+/// not.
+#[test]
+fn a_heartbeat_of_exactly_the_limit_is_trusted() {
+    let mut dev = two_seats(30_000);
+    let at = dev.connect(0).unwrap().session;
+    let over = dev.connect(0).unwrap().session;
+    dev.receive(at, &keep_alive_bytes(KeepAlive::Millis(60_000)), 0);
+    dev.receive(over, &keep_alive_bytes(KeepAlive::Millis(60_001)), 0);
+    let c = dev.connect(30_000).unwrap();
+    assert_eq!(c.evicted, Some(over));
+    // Now only the trusted one and the fresh newcomer: nobody to take.
+    dev.receive(
+        c.session,
+        &keep_alive_bytes(KeepAlive::Millis(60_000)),
+        30_000,
+    );
+    assert_eq!(dev.connect(59_999), None);
+    assert!(dev.is_open(at));
+}
+
 /// The threshold is the device's: raised, a 65535 s heartbeat is trusted
 /// again.
 #[test]

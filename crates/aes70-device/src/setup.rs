@@ -62,11 +62,13 @@ pub struct Limits {
     /// The longest keep-alive interval, in ms, that shields a session
     /// from the idle rule of a full table (default 60_000).
     ///
-    /// A session whose controller announced a longer one (up to 65535 s,
-    /// or 4294967295 ms, are on the wire) counts as one without a
-    /// heartbeat for `min_idle_evict_ms`: once the table is full it can
-    /// be taken by a newcomer when it has been silent longest and long
-    /// enough. Nothing else changes: its heartbeat and its own
+    /// The wire allows intervals up to 65535 s, or 4294967295 ms in the
+    /// millisecond form. A session whose controller announced one longer
+    /// than this counts, for the rule of `min_idle_evict_ms`, as one
+    /// without a heartbeat: once the table is full a newcomer can take its
+    /// place when it has been silent longest and long enough, even if it
+    /// keeps to its interval. An interval of exactly this length is
+    /// trusted. Nothing else changes: its heartbeat and its own
     /// three-interval timeout run as announced, and while seats are free
     /// nobody is evicted.
     pub max_trusted_keep_alive_ms: u64,
