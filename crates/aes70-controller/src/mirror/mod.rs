@@ -112,8 +112,16 @@ pub struct ObjectEntry {
     pub owner: Option<u32>,
     /// The members, in the device's order: `Some` for blocks.
     pub members: Option<Vec<u32>>,
-    /// Whether its values are read and followed.
+    /// Whether its values are read (see `followed` for whether they are
+    /// kept up to date).
     pub watched: bool,
+    /// True only while a subscription the device has confirmed delivers
+    /// this object's changes: for a block its member changes, for a watched
+    /// object its property changes. False when the device refused the
+    /// subscribe (the values of a watched object were then read once and
+    /// do not update; [`Mirror::watch`] tries again) or the connection's
+    /// subscription limit left none.
+    pub followed: bool,
     /// Every property of its class and ancestors, ancestors first.
     pub properties: Vec<PropertyEntry>,
 }
@@ -136,6 +144,13 @@ pub enum Change {
     ObjectAdded(u32),
     /// Removed after the mirror went live.
     ObjectRemoved(u32),
+    /// Something about the entry itself changed: whether it is
+    /// `followed`, or its owner (it moved between blocks). Given once
+    /// `Live`, except a device's refusal of a subscribe, which is always
+    /// given. A move is seen this way when the block it moves to lists it
+    /// first; in the other order the reader sees `ObjectRemoved` then
+    /// `ObjectAdded`.
+    Object(u32),
     /// A watched property's value or limits changed, or its read ended.
     /// Read the value from the mirror: a change already waiting is not
     /// queued again.
@@ -175,6 +190,9 @@ pub struct Mirror {
     watch_all: bool,
     /// Objects the mirror holds a subscription to (event 1.1) for.
     subscribed: BTreeSet<u32>,
+    /// The mirror's commands still on the connection when it closed: their
+    /// answers are the mirror's, and do nothing, until `Event::Closed`.
+    orphans: BTreeSet<crate::CommandId>,
 }
 
 impl Mirror {
@@ -193,6 +211,7 @@ impl Mirror {
             want_watch: BTreeSet::new(),
             watch_all: false,
             subscribed: BTreeSet::new(),
+            orphans: BTreeSet::new(),
         }
     }
 
@@ -220,6 +239,7 @@ impl Mirror {
             }
             Event::Closed(_) => {
                 self.lost();
+                self.orphans.clear();
                 false
             }
         };
@@ -228,7 +248,10 @@ impl Mirror {
     }
 
     /// Reads every property of object `ono` that has a getter and follows
-    /// its changes; for an object not yet known, once it is.
+    /// its changes; for an object not yet known, once it is. For an object
+    /// watched but not `followed` (the device refused its subscribe), the
+    /// subscribe is tried again, and the values read again once it is
+    /// answered.
     pub fn watch(&mut self, conn: &mut Connection, ono: u32, now: u64) {
         if self.objects.contains_key(&ono) {
             self.watch_known(ono);
@@ -347,6 +370,7 @@ impl Mirror {
         if self.state == MirrorState::Lost {
             return;
         }
+        self.orphans = self.jobs.started_ids().collect();
         self.jobs = Jobs::default();
         self.subscribed.clear();
         self.set_state(MirrorState::Lost);

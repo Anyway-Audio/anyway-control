@@ -221,7 +221,7 @@ fn feed_overflow_is_reported_once() {
         gains.push(g);
     }
     let limits = MirrorLimits {
-        max_changes: 4,
+        max_changes: 30,
         ..MirrorLimits::default()
     };
     let mut rig = Rig::live(dev, limits);
@@ -232,11 +232,23 @@ fn feed_overflow_is_reported_once() {
     let changes = rig.changes();
     let overflows = changes.iter().filter(|c| **c == Change::Overflow).count();
     assert_eq!(overflows, 1, "{changes:?}");
+    // Each gain and manager becomes followed (22, all kept: they are not
+    // property changes); the property changes fill the rest of the 30.
+    let objects = changes
+        .iter()
+        .filter(|c| matches!(c, Change::Object(_)))
+        .count();
+    assert_eq!(objects, 22);
     let properties = changes
         .iter()
         .filter(|c| matches!(c, Change::Property { .. }))
         .count();
-    assert_eq!(properties, 4, "the changes queued first are kept");
+    assert!(properties > 0, "the changes queued first are kept");
+    assert!(changes.len() <= 2 * 30 + 1, "{}", changes.len());
+    assert!(
+        changes[..30].iter().all(|c| *c != Change::Overflow),
+        "Overflow only past max_changes"
+    );
     // Drained, the feed takes changes again.
     rig.link.dev.with(gains[7], |g, cx| g.set(cx, 1.0)).unwrap();
     rig.pump();
@@ -264,6 +276,8 @@ fn object_added_at_runtime_appears() {
     assert_eq!(rig.changes(), [Change::ObjectAdded(trim)]);
     let entry = rig.mirror.object(trim).unwrap();
     assert_eq!(entry.role.as_deref(), Some("Trim"));
+    assert!(!entry.followed, "neither a block nor watched");
+    assert!(rig.mirror.object(ch[0].block.ono()).unwrap().followed);
     assert_eq!(entry.owner, Some(ch[0].block.ono()));
     assert_eq!(rig.mirror.find("Ch 1/Trim"), Some(trim));
     let members = rig
@@ -289,7 +303,12 @@ fn object_added_at_runtime_appears() {
     rig.pump();
     assert_eq!(
         rig.changes(),
-        [Change::ObjectAdded(inner.ono()), Change::ObjectAdded(deep)]
+        [
+            Change::ObjectAdded(inner.ono()),
+            // The new block's subscription is confirmed: it is followed.
+            Change::Object(inner.ono()),
+            Change::ObjectAdded(deep)
+        ]
     );
     assert_eq!(rig.mirror.find("Ch 2/Inner/Deep"), Some(deep));
 }

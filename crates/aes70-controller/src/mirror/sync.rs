@@ -78,6 +78,10 @@ pub(super) struct Jobs {
     /// Objects a block listed while another block held them, with that
     /// block: if the holder lets go, the object moves there.
     pub(super) claims: BTreeMap<u32, u32>,
+    /// Blocks whose members were read before their subscription was
+    /// confirmed: read again once it is, so no member added in between is
+    /// missed.
+    pub(super) early_members: BTreeSet<u32>,
 }
 
 impl Mirror {
@@ -168,7 +172,11 @@ impl Mirror {
                         if !conn.can_subscribe(o, oca_root::EVENT_PROPERTY_CHANGED) =>
                     {
                         self.done(job.work, job.sync);
-                        self.cannot_subscribe(o);
+                        // A later subscribe or unsubscribe of `o` still
+                        // queued decides; this one simply never happened.
+                        if self.subscription_settled(o) {
+                            self.cannot_subscribe(o);
+                        }
                     }
                     _ => {
                         self.mark(job.work);
@@ -224,6 +232,7 @@ impl Mirror {
     fn cannot_subscribe(&mut self, o: u32) {
         self.subscribed.remove(&o);
         self.jobs.awaiting.remove(&o);
+        self.jobs.early_members.remove(&o);
         if self.objects.get(&o).is_some_and(|e| e.watched) {
             self.unwatch_known(o);
         }
@@ -254,6 +263,9 @@ impl Mirror {
             }
             Work::Members(b) if known(b) => {
                 let t = conn.send(generic::members(b), now)?;
+                if self.subscribed.contains(&b) && !self.jobs.confirmed.contains(&b) {
+                    self.jobs.early_members.insert(b);
+                }
                 (t.id(), Started::Members(b, t))
             }
             Work::Subscribe(o) => (
@@ -295,6 +307,9 @@ impl Mirror {
     /// command ended by the connection closing makes the mirror `Lost` at
     /// once (the close ends every command before `Event::Closed` comes).
     pub(super) fn answer(&mut self, id: CommandId, result: &Result<Answer, Error>) -> bool {
+        if self.orphans.remove(&id) {
+            return true;
+        }
         let Some((started, sync)) = self.jobs.started.remove(&id) else {
             return false;
         };
@@ -347,18 +362,29 @@ impl Mirror {
     }
 
     /// A subscribe of `o` ended, `ok` or not. Once no later subscribe or
-    /// unsubscribe of `o` is pending, the outcome stands: on success the
-    /// subscription is confirmed; either way the reads of a watched object
-    /// waiting for it start (after a refusal its values are read but not
-    /// followed).
+    /// unsubscribe of `o` is pending, the outcome stands. On success the
+    /// subscription is confirmed, the object is followed, and a block whose
+    /// members were read before is read again. On a device's refusal the
+    /// object is not followed and `Change::Object` says so. Either way the
+    /// reads of a watched object waiting for it start (after a refusal its
+    /// values are read once).
     fn subscribe_ended(&mut self, o: u32, ok: bool) {
         if !self.subscription_settled(o) {
             return;
         }
         if ok && self.subscribed.contains(&o) {
             self.jobs.confirmed.insert(o);
+            self.set_followed(o);
+            if self.jobs.early_members.remove(&o) {
+                self.push(Work::Members(o));
+            }
         } else if !ok {
             self.subscribed.remove(&o);
+            self.jobs.early_members.remove(&o);
+            if let Some(e) = self.objects.get_mut(&o) {
+                e.followed = false;
+                self.feed.push(super::Change::Object(o));
+            }
         }
         if self.jobs.awaiting.remove(&o) {
             self.queue_reads(o);
@@ -373,6 +399,17 @@ impl Mirror {
         } else if self.identity.is_done() {
             self.feed.push(super::Change::Identity);
         }
+    }
+}
+
+#[cfg(test)]
+#[path = "sync_tests.rs"]
+mod tests;
+
+impl Jobs {
+    /// The commands started and not yet answered.
+    pub(super) fn started_ids(&self) -> impl Iterator<Item = CommandId> + '_ {
+        self.started.keys().copied()
     }
 }
 

@@ -98,6 +98,7 @@ impl Mirror {
                 owner,
                 members: block.then(Vec::new),
                 watched: false,
+                followed: false,
                 properties,
             },
         );
@@ -163,6 +164,7 @@ impl Mirror {
             self.request_unsubscribe(x);
             self.jobs.claims.remove(&x);
             self.jobs.awaiting.remove(&x);
+            self.jobs.early_members.remove(&x);
             if self.state == MirrorState::Live {
                 self.feed.push(Change::ObjectRemoved(x));
             }
@@ -218,6 +220,10 @@ impl Mirror {
             return;
         };
         if o.watched {
+            if !o.followed && !self.subscribed.contains(&ono) {
+                self.request_subscribe(ono);
+                self.jobs.awaiting.insert(ono);
+            }
             return;
         }
         o.watched = true;
@@ -268,6 +274,23 @@ impl Mirror {
         self.total_bytes -= freed;
         if !block {
             self.request_unsubscribe(ono);
+        }
+        self.set_followed(ono);
+    }
+
+    /// Sets `followed` from what is known: a confirmed subscription, and
+    /// the object a block or watched; a change once `Live` is announced.
+    pub(super) fn set_followed(&mut self, ono: u32) {
+        let confirmed = self.jobs.confirmed.contains(&ono);
+        let Some(o) = self.objects.get_mut(&ono) else {
+            return;
+        };
+        let followed = confirmed && (o.members.is_some() || o.watched);
+        if o.followed != followed {
+            o.followed = followed;
+            if self.state == MirrorState::Live {
+                self.feed.push(Change::Object(ono));
+            }
         }
     }
 

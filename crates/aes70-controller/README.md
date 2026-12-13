@@ -218,6 +218,7 @@ the model nor the wire-format notes settle, one line each:
 - past max_changes the mirror's feed drops new Property changes and queues one Overflow until it is taken; other changes are queued up to twice max_changes, then dropped, except State, Identity and Truncated, which are always queued
 - when the connection's subscription limit is reached the mirror does not wait: a block it cannot subscribe is still walked, a watch it cannot subscribe leaves the object unwatched, and the mirror is truncated
 - the mirror reads a watched object's values only once its subscribe has been answered
-- a subscribe the device refuses leaves a watched object's values read but not followed
+- a subscribe the device refuses leaves the object not followed and gives Change::Object; a watched object keeps watched, its values read once, and a later watch tries the subscribe again
 - the mirror has at most 32 of its own commands started at once
+- a block whose members were read before its subscription was confirmed has them read again once it is
 - an object a block lists while another block holds it stays with the first owner, and moves to the listing block when the owner lets it go

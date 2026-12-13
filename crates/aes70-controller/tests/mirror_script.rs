@@ -315,7 +315,10 @@ fn moved_object_survives_reordered_rereads() {
         Some(&[][..])
     );
     assert_eq!(s.mirror.find("R300/R400"), Some(400));
-    assert!(!s.changes().contains(&Change::ObjectRemoved(400)));
+    // Carried over: the reader is told its owner changed.
+    let changes = s.changes();
+    assert!(changes.contains(&Change::Object(400)), "{changes:?}");
+    assert!(!changes.contains(&Change::ObjectRemoved(400)));
 }
 
 #[test]

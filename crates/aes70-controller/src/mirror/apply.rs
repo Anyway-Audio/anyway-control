@@ -2,7 +2,7 @@
 //! list (objects added, moved and removed), and watched values.
 
 use super::sync::Work;
-use super::{Mirror, MirrorState, ValueState};
+use super::{Change, Mirror, MirrorState, ValueState};
 use crate::generic::Member;
 use crate::Notification;
 use aes70_model::{
@@ -100,6 +100,9 @@ impl Mirror {
                 }
                 if let Some(m) = self.objects.get_mut(&to).and_then(|e| e.members.as_mut()) {
                     m.push(o);
+                }
+                if self.state == MirrorState::Live {
+                    self.feed.push(Change::Object(o));
                 }
                 self.push(Work::Members(to));
             }

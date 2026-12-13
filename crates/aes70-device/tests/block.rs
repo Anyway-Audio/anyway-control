@@ -396,6 +396,12 @@ fn adding_a_member_announces_the_new_member_list() {
 
 /// A block with more members than a list carries announces nothing when
 /// one more is added; the change counts as a dropped event.
+///
+/// What this proves: nothing is sent and the drop is counted. What it does
+/// not prove: that the guard in `members_changed` skips building the list.
+/// Without the guard the 65536-entry list would be built, fail to encode
+/// (its count passes u16) and be counted as dropped all the same, so this
+/// test passes either way; the guard only saves that work.
 #[test]
 fn member_list_too_long_to_announce_is_dropped() {
     use aes70_model::{
