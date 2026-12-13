@@ -28,7 +28,7 @@ mod tests;
 
 #[derive(clap::Args)]
 pub struct Watch {
-    /// The device, as host:port.
+    /// The device, as host:port or tcp://host:port.
     device: DeviceArg,
     /// The object: a role path from the root block ("Ch 1/Gain"), "/" for
     /// the root block, or an object number (4097 or #4097); every object

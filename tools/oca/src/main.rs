@@ -4,8 +4,9 @@
 
 //! `oca`: a command-line AES70 controller.
 //!
-//! `oca info <host:port>` prints the device's identity and how many
-//! objects its tree holds; `oca tree <host:port>` prints the tree;
+//! `oca info <device>` prints the device's identity and how many
+//! objects its tree holds; `oca tree <device>` prints the tree; a device
+//! is `host:port` or `tcp://host:port`;
 //! `oca get`, `oca set` and `oca call` read, write and call on one object;
 //! `oca watch` prints values and their changes as they come.
 //! Exit codes: 0 ok, 1 the device answered with an error (or no object
