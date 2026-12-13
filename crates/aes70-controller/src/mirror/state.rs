@@ -601,6 +601,27 @@ mod tests {
         assert!(m.truncated);
     }
 
+    /// A value past the budget in place of one already charged: the old
+    /// charge is released, nothing is charged for the new one.
+    #[test]
+    fn a_value_past_the_budget_releases_the_one_it_replaces() {
+        let (m0, _, watched) = switch_watched();
+        drop(m0);
+        let mut m = Mirror::new(super::super::MirrorLimits {
+            max_total_bytes: watched + 2000,
+            ..super::super::MirrorLimits::default()
+        });
+        assert!(m.adopt(7, OCA_SWITCH.class_id.to_vec(), None, Some("S".into())));
+        m.watch_known(7);
+        let id = oca_switch::PROP_POSITION_NAMES;
+        m.store(7, id, ValueState::Current(names(10)), None, None);
+        assert!(m.total_bytes > watched, "the small list is charged");
+        m.store(7, id, ValueState::Current(names(200)), None, None);
+        let p = m.objects[&7].property(id).unwrap();
+        assert_eq!(p.state, ValueState::Unreadable(Error::TooLarge));
+        assert_eq!(m.total_bytes, watched);
+    }
+
     /// A label is charged as the heap block it holds (more than its
     /// length), and the same released when it is replaced, dropped or its
     /// object removed.

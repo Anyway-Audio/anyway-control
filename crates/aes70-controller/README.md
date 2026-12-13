@@ -141,7 +141,12 @@ if let Ok(gain) = mirror.read(|m| m.find("Ch 1/Gain")) {
   queued for the device and not yet taken by `transmit` are bounded by
   `max_output_bytes`: a command, subscribe or write whose PDU would take
   them past it is `Error::OutputFull`, nothing is queued and the
-  connection stays open (a device that stops reading). Keep-alives are
+  connection stays open (a device that stops reading); one whose PDU
+  alone is past it is `Error::PduTooLarge`. Only new commands are
+  refused: those already waiting for a slot still go out as slots free,
+  so the bytes queued can pass the limit by up to `max_queued_bytes`, and
+  over TCP the task holds up to one more chunk it has taken from the
+  connection but the socket has not yet taken. Keep-alives are
   queued regardless; over the limit for three keep-alive intervals the
   connection closes with `CloseReason::Limit("output bytes")`. A command not
   answered within `command_timeout_ms` ends with `Error::Timeout`; an

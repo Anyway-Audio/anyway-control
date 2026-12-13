@@ -28,7 +28,9 @@ pub enum RolePathError {
     /// Segment `segment` (0 for the first) matches more than one member;
     /// their object numbers, ascending.
     Ambiguous {
+        /// The segment's place in the path, 0 for the first.
         segment: usize,
+        /// The object numbers it matches, ascending.
         candidates: Vec<u32>,
     },
 }

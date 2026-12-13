@@ -38,7 +38,10 @@ pub struct Limits {
     /// `Connection::transmit` (default 1 MiB): a command, subscription or
     /// write that would take them past it is `Error::OutputFull` and
     /// queues nothing (`Error::PduTooLarge`, for good, when its PDU alone
-    /// is past it). Keep-alives are still queued; over it for three
+    /// is past it). Only new commands are refused: those already waiting
+    /// for a slot still go out as slots free, so the bytes can pass it by
+    /// up to `max_queued_bytes` (and the TCP task holds up to one more
+    /// chunk the socket has not taken). Keep-alives are still queued; over it for three
     /// keep-alive intervals, the connection closes with
     /// `CloseReason::Limit("output bytes")` (never without keep-alives).
     pub max_output_bytes: usize,

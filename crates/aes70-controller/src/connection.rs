@@ -334,10 +334,12 @@ impl Connection {
 
     /// Does what is due at `now`: closes after three silent intervals,
     /// or after three intervals over `Limits::max_output_bytes`
-    /// (`CloseReason::Limit("output bytes")`), times out commands, and queues a keep-alive after an interval with
-    /// nothing sent. When the silence and a command's deadline fall due at
-    /// the same time, the silence wins: the command ends with
-    /// `Error::Closed(CloseReason::KeepAliveLost)`, not `Error::Timeout`.
+    /// (`CloseReason::Limit("output bytes")`), times out commands, and
+    /// queues a keep-alive after an interval with nothing sent. What falls
+    /// due at the same time is done in that order, the first close winning:
+    /// silence before the output limit, and either before a command's
+    /// deadline (the command then ends with `Error::Closed` of that reason,
+    /// not `Error::Timeout`).
     pub fn handle_timeout(&mut self, now: u64) {
         self.advance(now);
         if self.closed.is_some() {
@@ -444,7 +446,11 @@ impl Connection {
     /// A pair has at most one command on the wire: subscribes and
     /// unsubscribes made meanwhile wait for it, then are applied together,
     /// sending one command for their net effect (none when they cancel out),
-    /// and are answered in the order made.
+    /// and are answered in the order made. Those requests got `Ok(id)`
+    /// when made, so when that later command cannot be sent (`Busy`,
+    /// `OutputFull` or `PduTooLarge`) they end with the error in their
+    /// `Event::Answer`, as the repeat in the old style after
+    /// `NotImplemented` does.
     ///
     /// `Err`: `Busy` past `Limits::max_subscriptions` pairs, when the events
     /// pending and the requests waiting reach `max_pending_events`, or when the
