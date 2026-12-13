@@ -96,6 +96,15 @@ This writes the model crate's `src/generated/`, and the `src/generated.rs` of `a
   over the limit for three keep-alive intervals (keep-alives are still
   queued) the connection closes with `CloseReason::Limit("output bytes")`.
   A mirror write refused so ends with `Change::WriteFailed`.
+- `aes70-device`: adding objects to a block a session watches no longer
+  announces the whole member list on every add. The device marks the block
+  and sends one `ActionObjects` (3.2) change carrying the list as it then
+  is, before it next queues anything for a session (a response, another
+  notification, a keep-alive) or on `Device::transmit`, whichever comes
+  first. So n adds in a row cost one notification of n entries, not n
+  growing lists; adds on either side of an output give one notification
+  each. A block too long to list (over 65535 members) counts one dropped
+  event per announcement, not one per add.
 
 ## Changes in 0.1.0-alpha.3
 

@@ -17,7 +17,7 @@ use aes70_model::{
 };
 use aes70_ocp1::{decode_pdu, Command, Encode, Pdu, Response, MIN_PDU_LEN};
 use alloc::boxed::Box;
-use alloc::collections::BTreeMap;
+use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use core::fmt;
@@ -73,6 +73,11 @@ pub struct Device {
     next_session: u32,
     next_ono: u32,
     dropped_events: u64,
+    /// Blocks whose member list changed while a session wanted to know and
+    /// has not been announced yet: announced, one notification per block
+    /// with the list as it is then, before the device next queues anything
+    /// for a session or hands out its bytes.
+    stale_members: BTreeSet<u32>,
     /// The latest time given by the caller, in ms.
     clock: u64,
 }
@@ -101,6 +106,7 @@ impl Device {
             next_session: 0,
             next_ono: FIRST_FREE_ONO,
             dropped_events: 0,
+            stale_members: BTreeSet::new(),
             clock: 0,
         };
         device.place(ROOT_BLOCK_ONO, ROOT_ROLE, None, Box::new(Block::new()));
@@ -142,6 +148,12 @@ impl Device {
 
     /// Adds `object` as the last member of block `parent`, with role
     /// `role`, at the lowest free object number from [`FIRST_FREE_ONO`] up.
+    ///
+    /// Sessions subscribed to the block are told its new member list, once
+    /// for every add since the device last queued anything for a session:
+    /// before it next does, or on [`Device::transmit`], whichever comes
+    /// first. So many adds in a row cost one notification carrying the
+    /// final list.
     pub fn add<T: Object>(
         &mut self,
         parent: Handle<Block>,
@@ -270,6 +282,12 @@ impl Device {
             match session.framer.next_pdu() {
                 Ok(Some(pdu)) => {
                     session.received(now);
+                    // Member changes made before this PDU are announced
+                    // before its answers.
+                    self.deliver(&[]);
+                    if !self.sessions.contains_key(&s) {
+                        return;
+                    }
                     if self.handle_pdu(s, &pdu).is_err() {
                         self.close(s);
                         return;
@@ -284,8 +302,11 @@ impl Device {
         }
     }
 
-    /// Appends the bytes queued for session `s` to `out` and forgets them.
+    /// Appends the bytes queued for session `s` to `out` and forgets them,
+    /// after queueing the member lists of blocks changed since the last
+    /// output (see [`Device::add`]).
     pub fn transmit(&mut self, s: SessionId, out: &mut Vec<u8>) {
+        self.deliver(&[]);
         if let Some(session) = self.sessions.get_mut(&s) {
             out.append(&mut session.out);
         }
@@ -307,6 +328,7 @@ impl Device {
     /// take a session's queue past `Limits::max_queued_bytes` closes it.
     pub fn handle_timeout(&mut self, now: u64) {
         let now = self.advance(now);
+        self.deliver(&[]);
         let limit = self.limits.max_queued_bytes;
         let mut closing = Vec::new();
         for (&s, session) in &mut self.sessions {
@@ -354,21 +376,36 @@ impl Device {
         self.objects.insert(ono, object);
     }
 
-    /// Tells the sessions subscribed to block `block` its new member list
-    /// (see [`crate::block::members_changed`]).
+    /// Marks block `block`'s member list to be announced, when a session
+    /// wants to know; nothing is kept or built otherwise.
     fn announce_members(&mut self, block: u32) {
+        if self
+            .subscriptions
+            .wants_change(block, aes70_model::oca_block::PROP_ACTION_OBJECTS)
+        {
+            self.stale_members.insert(block);
+        }
+    }
+
+    /// The member list changes of the blocks marked by
+    /// [`Device::announce_members`], in block number order, each the list as
+    /// it is now (see [`crate::block::members_changed`]); the marks are
+    /// cleared.
+    fn member_events(&mut self) -> Vec<RaisedEvent> {
         let mut events = Vec::new();
-        let mut cx = Context::new(
-            block,
-            None,
-            &self.tree,
-            &mut events,
-            Some(&mut self.subscriptions),
-        );
-        crate::block::members_changed(&mut cx);
-        let dropped = cx.dropped_events();
-        self.count_dropped(dropped);
-        self.deliver(&events);
+        for block in core::mem::take(&mut self.stale_members) {
+            let mut cx = Context::new(
+                block,
+                None,
+                &self.tree,
+                &mut events,
+                Some(&mut self.subscriptions),
+            );
+            crate::block::members_changed(&mut cx);
+            let dropped = cx.dropped_events();
+            self.count_dropped(dropped);
+        }
+        events
     }
 
     fn check_parent(&self, parent: Handle<Block>) -> Result<(), AddError> {
@@ -410,18 +447,25 @@ impl Device {
         self.dropped_events = self.dropped_events.saturating_add(u64::from(dropped));
     }
 
-    /// Queues notifications of raised events for their subscribers; a
-    /// session whose queue they would take past `Limits::max_queued_bytes`
-    /// is closed.
+    /// Queues notifications of the pending member list changes, then of
+    /// `events`, for their subscribers; a session whose queue they would
+    /// take past `Limits::max_queued_bytes` is closed.
     fn deliver(&mut self, events: &[RaisedEvent]) {
         for s in self.queue_events(events) {
             self.close(s);
         }
     }
 
-    /// Queues notifications as [`Device::deliver`] does; the sessions to
-    /// close, left open.
+    /// Queues notifications as [`Device::deliver`] does, the pending member
+    /// list changes first; the sessions to close, left open.
     fn queue_events(&mut self, events: &[RaisedEvent]) -> Vec<SessionId> {
+        let mut members = self.member_events();
+        let events = if members.is_empty() {
+            events
+        } else {
+            members.extend_from_slice(events);
+            &members
+        };
         if events.is_empty() {
             return Vec::new();
         }
@@ -695,4 +739,20 @@ fn failed_answers(answers: &[Answer]) -> Vec<Response<'static>> {
             params: &[],
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Adds to a block no session watches mark nothing to announce.
+    #[test]
+    fn unwatched_adds_keep_nothing() {
+        let mut dev = Device::new(DeviceInfo::default(), Limits::default());
+        let root = dev.root();
+        for _ in 0..1000 {
+            dev.add(root, "m", Block::new()).unwrap();
+        }
+        assert!(dev.stale_members.is_empty());
+    }
 }

@@ -176,13 +176,12 @@ fn search_results(
 }
 
 /// Raises `ActionObjects` (3.2) changed from block `cx.this()`, the
-/// value its member list as the tree now holds it: what `Device::add` does
-/// for the block it adds to, so that subscribed controllers see the tree
-/// grow.
-/// Nothing is built when no session wants the change, so adding many
-/// members to an unwatched block stays linear; nor when the block has more
-/// members than one list can carry (65535), which counts as a dropped
-/// event.
+/// value its member list as the tree now holds it: what the device does for
+/// a block `Device::add` added to, once for every add since its last
+/// output, so that subscribed controllers see the tree grow.
+/// Nothing is built when no session wants the change; nor when the block
+/// has more members than one list can carry (65535), which counts as one
+/// dropped event.
 pub(crate) fn members_changed(cx: &mut Context<'_>) {
     let this = cx.this();
     if cx

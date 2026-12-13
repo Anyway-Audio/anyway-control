@@ -192,6 +192,18 @@ in each string setting.
 - No idle limit: a session whose controller never sends a keep-alive never
   times out.
 
+## Changes since 0.1.0-alpha.3
+
+- `aes70-device`: adding objects to a block a session watches no longer
+  announces the whole member list on every add. The device marks the block
+  and sends one `ActionObjects` (3.2) change carrying the list as it then
+  is, before it next queues anything for a session (a response, another
+  notification, a keep-alive) or on `Device::transmit`, whichever comes
+  first. So n adds in a row cost one notification of n entries, not n
+  growing lists; adds on either side of an output give one notification
+  each. A block too long to list (over 65535 members) counts one dropped
+  event per announcement, not one per add.
+
 ## Rust version
 
 `aes70-device` declares Rust 1.85: `rust-version` covers the whole package,
@@ -326,5 +338,5 @@ nor the wire-format notes settle, one line each:
 - FindActionObjectsByRolePath compares each role exactly, case-sensitive
 - an empty role path finds nothing
 - a block search that would find more than 65535 results answers BufferOverflow
-- Device::add and add_at raise PropertyChanged for ActionObjects (3.2) on the block added to, the value its whole new member list
-- a block with more than 65535 members raises nothing when one is added; the change counts as a dropped event
+- Device::add and add_at raise PropertyChanged for ActionObjects (3.2) on the block added to, the value its whole new member list, once for every add since the device last queued anything for a session or transmitted, before it next does
+- a block with more than 65535 members raises nothing when its member list is announced; that counts as one dropped event

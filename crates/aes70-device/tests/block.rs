@@ -441,3 +441,179 @@ fn member_list_too_long_to_announce_is_dropped() {
     assert!(p.take_notifications().is_empty());
     assert_eq!(dev.dropped_events(), before + 1);
 }
+
+/// Subscribes `p` to event 1.1 (PropertyChanged) of object `ono`.
+fn watch(p: &mut Peer, dev: &mut Device, ono: u32) {
+    use aes70_model::{
+        oca_subscription_manager as sm, OcaEvent, OcaEventID, OcaNotificationDeliveryMode,
+    };
+    let event = OcaEvent {
+        emitter_o_no: ono,
+        event_id: OcaEventID {
+            def_level: 1,
+            event_index: 1,
+        },
+    };
+    let () = p
+        .call(
+            dev,
+            aes70_model::object_numbers::SUBSCRIPTION_MANAGER,
+            sm::ADD_SUBSCRIPTION2,
+            &(event, OcaNotificationDeliveryMode::Normal, Vec::<u8>::new()),
+        )
+        .unwrap();
+}
+
+/// What notification PDU `pdu` carries: (emitter, property, the member
+/// list when the property is ActionObjects 3.2).
+fn change(pdu: &[u8]) -> (u32, aes70_model::PropertyId, Option<Vec<u32>>) {
+    use aes70_model::{OcaObjectIdentification, PropertyId};
+    use aes70_ocp1::{decode_pdu, Pdu, PropertyChangedRaw};
+    let Pdu::Notifications2(ns) = decode_pdu(pdu).unwrap().pdu else {
+        panic!("a new-style notification");
+    };
+    assert_eq!(ns.len(), 1);
+    let raw = PropertyChangedRaw::parse(ns[0].data).unwrap();
+    let list = (raw.property == PropertyId { level: 3, index: 2 }).then(|| {
+        let list: Vec<OcaObjectIdentification> = raw.value_as().unwrap();
+        list.iter().map(|m| m.o_no).collect()
+    });
+    (ns[0].emitter, raw.property, list)
+}
+
+/// Many adds to a watched block between two outputs give one notification,
+/// carrying the final list: linear bytes, not one whole list per add.
+#[test]
+fn many_adds_between_outputs_announce_the_members_once() {
+    let mut dev = Device::new(DeviceInfo::default(), Limits::default());
+    let root = dev.root();
+    let ch1 = dev.add(root, "Ch 1", Block::new()).unwrap();
+    let mut p = Peer::connect(&mut dev);
+    watch(&mut p, &mut dev, ch1.ono());
+    assert!(p.take_notifications().is_empty());
+    let mut added = Vec::new();
+    for _ in 0..10_000 {
+        added.push(dev.add(ch1, "m", Mute::new("", false)).unwrap().ono());
+    }
+    p.poll(&mut dev);
+    let notes = p.take_notifications();
+    assert_eq!(notes.len(), 1);
+    let (emitter, _, list) = change(&notes[0]);
+    assert_eq!(emitter, ch1.ono());
+    assert_eq!(list.unwrap(), added);
+    // One identification is at most 32 bytes (ono, class ID, version).
+    assert!(
+        notes[0].len() < 10_000 * 32 + 100,
+        "{} bytes",
+        notes[0].len()
+    );
+    // Nothing more until the next change.
+    p.poll(&mut dev);
+    assert!(p.take_notifications().is_empty());
+}
+
+/// Each output carries the list as it was then: adds, an output, more
+/// adds, an output give two notifications.
+#[test]
+fn adds_on_both_sides_of_an_output_announce_twice() {
+    let mut dev = Device::new(DeviceInfo::default(), Limits::default());
+    let root = dev.root();
+    let ch1 = dev.add(root, "Ch 1", Block::new()).unwrap();
+    let mut p = Peer::connect(&mut dev);
+    watch(&mut p, &mut dev, ch1.ono());
+    let a = dev.add(ch1, "a", Mute::new("", false)).unwrap().ono();
+    let b = dev.add(ch1, "b", Mute::new("", false)).unwrap().ono();
+    p.poll(&mut dev);
+    let c = dev.add(ch1, "c", Mute::new("", false)).unwrap().ono();
+    p.poll(&mut dev);
+    let notes = p.take_notifications();
+    let lists: Vec<Vec<u32>> = notes.iter().map(|n| change(n).2.unwrap()).collect();
+    assert_eq!(lists, [vec![a, b], vec![a, b, c]]);
+}
+
+/// The member change is announced before anything else queued for the
+/// session after it: here a notification from a newly added object.
+#[test]
+fn member_change_comes_before_what_follows_it() {
+    use aes70_model::oca_gain;
+    let mut dev = Device::new(DeviceInfo::default(), Limits::default());
+    let root = dev.root();
+    let ch1 = dev.add(root, "Ch 1", Block::new()).unwrap();
+    let mut p = Peer::connect(&mut dev);
+    watch(&mut p, &mut dev, ch1.ono());
+    let gain = dev
+        .add(ch1, "Gain", Gain::new("Gain", -80.0..=12.0, 0.0))
+        .unwrap();
+    // A command from the session goes after the pending member change.
+    watch(&mut p, &mut dev, gain.ono());
+    let back = p.take_notifications();
+    assert_eq!(back.len(), 1);
+    assert_eq!(change(&back[0]).2.unwrap(), [gain.ono()]);
+    // A member added, then a change from a new object: the member list
+    // first.
+    let trim = dev
+        .add(ch1, "Trim", Gain::new("Trim", -12.0..=12.0, 0.0))
+        .unwrap();
+    dev.with(gain, |g, cx| g.set(cx, -6.0)).unwrap();
+    p.poll(&mut dev);
+    let notes = p.take_notifications();
+    assert_eq!(notes.len(), 2);
+    assert_eq!(change(&notes[0]).2.unwrap(), [gain.ono(), trim.ono()]);
+    let (emitter, property, _) = change(&notes[1]);
+    assert_eq!(emitter, gain.ono());
+    assert_eq!(property, oca_gain::PROP_GAIN);
+}
+
+/// Adds to a block nobody watches leave nothing to announce: a session
+/// that subscribes afterwards is told nothing of them, and nothing counts
+/// as dropped.
+#[test]
+fn unwatched_adds_announce_nothing_later() {
+    let mut dev = Device::new(DeviceInfo::default(), Limits::default());
+    let root = dev.root();
+    let ch1 = dev.add(root, "Ch 1", Block::new()).unwrap();
+    let mut p = Peer::connect(&mut dev);
+    for _ in 0..10_000 {
+        dev.add(ch1, "m", Mute::new("", false)).unwrap();
+    }
+    watch(&mut p, &mut dev, ch1.ono());
+    p.poll(&mut dev);
+    assert!(p.take_notifications().is_empty());
+    assert_eq!(dev.dropped_events(), 0);
+}
+
+/// A command from a session goes on the wire after a member change made
+/// before it: notification first, then the response.
+#[test]
+fn member_change_goes_before_a_later_response() {
+    use aes70_ocp1::{encode_pdu, Command, Framer, Pdu};
+    let mut dev = Device::new(DeviceInfo::default(), Limits::default());
+    let root = dev.root();
+    let ch1 = dev.add(root, "Ch 1", Block::new()).unwrap();
+    let mut p = Peer::connect(&mut dev);
+    watch(&mut p, &mut dev, ch1.ono());
+    dev.add(ch1, "a", Mute::new("", false)).unwrap();
+    let mut buf = Vec::new();
+    let command =
+        Command::with_params(77, ch1.ono(), oca_block::GET_ACTION_OBJECTS, &(), &mut buf).unwrap();
+    let mut pdu = Vec::new();
+    encode_pdu(
+        &Pdu::Commands {
+            response_required: true,
+            messages: vec![command],
+        },
+        &mut pdu,
+    )
+    .unwrap();
+    dev.receive(p.session(), &pdu, 0);
+    let mut out = Vec::new();
+    dev.transmit(p.session(), &mut out);
+    let mut framer = Framer::new(1 << 20);
+    framer.push(&out);
+    let mut kinds = Vec::new();
+    while let Some(pdu) = framer.next_pdu().unwrap() {
+        kinds.push(pdu[7]);
+    }
+    // 5: notifications (new style), 3: responses.
+    assert_eq!(kinds, [5, 3]);
+}
