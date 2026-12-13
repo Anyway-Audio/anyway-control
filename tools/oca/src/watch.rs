@@ -6,6 +6,7 @@
 //! per change, from the controller's live mirror over TCP.
 
 use crate::print::{escape, json_text, value_json};
+use crate::target::path_failure;
 use crate::text::format_value;
 use crate::{readable, refusal, seconds, Failure};
 use aes70_controller::mirror::{Change, Mirror, MirrorState, ValueState};
@@ -67,39 +68,6 @@ fn target(object: Option<&str>) -> Target {
         Ok(ono) => Target::Number(ono),
         Err(_) => Target::Path(object.to_string()),
     }
-}
-
-/// The objects at `path` in the mirror's tree, as `target::find_object`
-/// matches them: per segment the members whose role is the segment, or,
-/// when none is, whose role is the segment in any case.
-fn find(m: &Mirror, path: &str) -> Vec<u32> {
-    let role = |ono: &u32| m.object(*ono).and_then(|e| e.role.as_deref());
-    let mut found = vec![ROOT_BLOCK_ONO];
-    for segment in path.split('/') {
-        let members: Vec<u32> = found
-            .iter()
-            .filter_map(|b| m.object(*b)?.members.as_ref())
-            .flatten()
-            .copied()
-            .collect();
-        let exact: Vec<u32> = members
-            .iter()
-            .copied()
-            .filter(|o| role(o) == Some(segment))
-            .collect();
-        found = if exact.is_empty() {
-            let lower = segment.to_lowercase();
-            members
-                .into_iter()
-                .filter(|o| role(o).is_some_and(|r| r.to_lowercase() == lower))
-                .collect()
-        } else {
-            exact
-        };
-        found.sort_unstable();
-        found.dedup();
-    }
-    found
 }
 
 /// The roles from the root block down to `ono`; `None` when one is not
@@ -347,27 +315,11 @@ impl Run {
                 self.ono = Some(*ono);
                 Ok(None)
             }
-            Target::Path(path) => match find(m, path)[..] {
-                [] => Err(Failure {
-                    code: 1,
-                    message: format!("no object at \"{path}\""),
-                }),
-                [ono] => {
-                    self.ono = Some(ono);
-                    Ok(Some(ono))
-                }
-                ref several => {
-                    let onos: Vec<String> = several.iter().map(|o| format!("#{o}")).collect();
-                    Err(Failure {
-                        code: 1,
-                        message: format!(
-                            "\"{path}\" names {} objects: {}; give an object number instead",
-                            several.len(),
-                            onos.join(", ")
-                        ),
-                    })
-                }
-            },
+            Target::Path(path) => {
+                let ono = m.find(path).map_err(|e| path_failure(path, &e))?;
+                self.ono = Some(ono);
+                Ok(Some(ono))
+            }
         }
     }
 }

@@ -72,7 +72,7 @@ fn old_connection_events_do_nothing_after_a_new_start() {
     assert_eq!(s.mirror.state(), MirrorState::Syncing);
     s.serve(answer);
     assert_eq!(s.mirror.state(), MirrorState::Live);
-    assert_eq!(s.mirror.find("g"), Some(4096));
+    assert_eq!(s.mirror.find("g"), Ok(4096));
     // Nor do writes and watches through it.
     let v = Value::F32(-1.0);
     assert_eq!(

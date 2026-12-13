@@ -68,6 +68,20 @@ Without the model file, the checks and tests that need it print `SKIP: reference
 
 This writes the model crate's `src/generated/`, and the `src/generated.rs` of `aes70-ocp1`, `aes70-device` and `aes70-controller`. Add `--check` to compare without writing: it exits 3 and lists the stale files if the committed files differ. The second line of `generated/mod.rs` is the SHA-256 of the model file the code was generated from, so `--check` also reports a different model file as stale.
 
+## Changes since 0.1.0-alpha.3
+
+- `aes70-controller`: one rule for role paths, in the new module
+  `role_path` (`resolve`, `RolePathError`): per segment the member whose
+  role is the segment exactly, else the one whose role is the segment in any
+  case when only one is; two or more candidates at any step is
+  `RolePathError::Ambiguous { segment, candidates }`. `Mirror::find` now
+  returns `Result<u32, RolePathError>` (was `Option<u32>`, the lowest
+  object number when several matched, exact match only) and
+  `Mirror::find_all` is gone: an ambiguous path's error lists the
+  candidates. `oca` uses the same function, so a path whose first segment
+  names two objects now fails even when only one of them has the rest of
+  the path.
+
 ## Changes in 0.1.0-alpha.3
 
 - The licence is now MPL-2.0 (was MIT or Apache-2.0). Releases up to

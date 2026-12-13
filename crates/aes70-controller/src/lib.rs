@@ -22,6 +22,7 @@ mod identity;
 mod limits;
 pub mod mirror;
 mod proxy;
+pub mod role_path;
 mod subscribe;
 /// Talking to a device over TCP with tokio.
 #[cfg(feature = "tokio")]

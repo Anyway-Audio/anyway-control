@@ -20,6 +20,7 @@ mod state;
 mod sync;
 mod write;
 
+use crate::role_path::{self, RolePathError};
 use crate::{CloseReason, Connection, Error, Event, IdentityReader};
 use aes70_model::{ClassInfo, PropertyId, PropertyInfo};
 use aes70_ocp1::Value;
@@ -429,37 +430,28 @@ impl Mirror {
     }
 
     /// The object at `role_path`: roles from the root block down, joined by
-    /// `/` (`"Ch 1/Gain"`), the root's own role left out. An empty
-    /// segment matches an empty role; an object whose role is not known
-    /// is never matched. Where several objects have the path, the lowest
-    /// object number.
-    pub fn find(&self, role_path: &str) -> Option<u32> {
-        self.find_all(role_path).into_iter().min()
-    }
-
-    /// Every object at `role_path` (see [`Mirror::find`]), in ascending
-    /// object number.
-    pub fn find_all(&self, role_path: &str) -> Vec<u32> {
-        let Some(root) = self.root() else {
-            return Vec::new();
-        };
-        let mut at = alloc::vec![root.ono];
-        for segment in role_path.split('/') {
-            let mut next = Vec::new();
-            for block in at {
-                let members = self.objects.get(&block).and_then(|b| b.members.as_ref());
-                for m in members.into_iter().flatten() {
-                    let role = self.objects.get(m).and_then(|o| o.role.as_deref());
-                    if role == Some(segment) {
-                        next.push(*m);
-                    }
-                }
-            }
-            at = next;
-        }
-        at.sort_unstable();
-        at.dedup();
-        at
+    /// `/` (`"Ch 1/Gain"`), the root's own role left out, matched by the
+    /// rule of [`crate::role_path`]: per segment exactly, else in any case
+    /// when only one member matches so; two candidates at any step is
+    /// [`RolePathError::Ambiguous`] with their object numbers. An empty
+    /// segment matches an empty role; an object whose role is not known is
+    /// never matched. Before the root block is read, `NotFound`.
+    pub fn find(&self, role_path: &str) -> Result<u32, RolePathError> {
+        let root = self.root().ok_or(RolePathError::NotFound)?.ono;
+        role_path::resolve(
+            root,
+            role_path,
+            |ono| {
+                self.objects
+                    .get(&ono)
+                    .and_then(|o| o.members.as_deref())
+                    .unwrap_or_default()
+                    .iter()
+                    .copied()
+            },
+            |ono| ono,
+            |ono| self.objects.get(&ono).and_then(|o| o.role.as_deref()),
+        )
     }
 
     /// The next change, oldest first.

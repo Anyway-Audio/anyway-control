@@ -213,7 +213,7 @@ fn subscription_limit_still_walks_every_block() {
     // Root, four blocks, four mutes, two managers: the whole tree.
     assert_eq!(rig.mirror.objects().count(), 11);
     for b in 0..4 {
-        assert!(rig.mirror.find(&format!("B{b}/Mute")).is_some());
+        assert!(rig.mirror.find(&format!("B{b}/Mute")).is_ok());
     }
     assert_eq!(rig.link.dev.subscriptions_held(rig.link.session), 2);
 }

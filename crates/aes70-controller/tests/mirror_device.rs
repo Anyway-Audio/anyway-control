@@ -9,6 +9,7 @@
 mod support;
 
 use aes70_controller::mirror::{Change, MirrorLimits, MirrorState, ValueState};
+use aes70_controller::role_path::RolePathError;
 use aes70_controller::{Identity, Limits};
 use aes70_device::controls::{Gain, Mute};
 use aes70_device::{Block, Device, DeviceInfo};
@@ -32,9 +33,9 @@ fn sync_builds_the_tree() {
             version: "1.0".into(),
         }
     );
-    assert_eq!(m.find("Ch 1/Gain"), Some(ch[0].gain.ono()));
-    assert_eq!(m.find("Ch 2/Level"), Some(ch[1].level.ono()));
-    assert_eq!(m.find("Ch 3/Gain"), None);
+    assert_eq!(m.find("Ch 1/Gain"), Ok(ch[0].gain.ono()));
+    assert_eq!(m.find("Ch 2/Level"), Ok(ch[1].level.ono()));
+    assert_eq!(m.find("Ch 3/Gain"), Err(RolePathError::NotFound));
     let root = m.root().unwrap();
     assert_eq!(
         root.members.as_deref(),
@@ -280,7 +281,7 @@ fn object_added_at_runtime_appears() {
     assert!(!entry.followed, "neither a block nor watched");
     assert!(rig.mirror.object(ch[0].block.ono()).unwrap().followed);
     assert_eq!(entry.owner, Some(ch[0].block.ono()));
-    assert_eq!(rig.mirror.find("Ch 1/Trim"), Some(trim));
+    assert_eq!(rig.mirror.find("Ch 1/Trim"), Ok(trim));
     let members = rig
         .mirror
         .object(ch[0].block.ono())
@@ -311,7 +312,7 @@ fn object_added_at_runtime_appears() {
             Change::ObjectAdded(deep)
         ]
     );
-    assert_eq!(rig.mirror.find("Ch 2/Inner/Deep"), Some(deep));
+    assert_eq!(rig.mirror.find("Ch 2/Inner/Deep"), Ok(deep));
 }
 
 #[test]
@@ -335,17 +336,45 @@ fn watch_all_covers_objects_added_later() {
 }
 
 #[test]
-fn find_prefers_the_lower_number_and_find_all_lists_every_match() {
+fn find_names_both_objects_of_an_ambiguous_path() {
     let mut dev = Device::new(DeviceInfo::default(), aes70_device::Limits::default());
     let a = dev.add(dev.root(), "Twin", Mute::new("", false)).unwrap();
     let b = dev.add(dev.root(), "Twin", Mute::new("", false)).unwrap();
     let blank = dev.add(dev.root(), "", Mute::new("", false)).unwrap();
     let rig = Rig::live(dev, MirrorLimits::default());
-    assert_eq!(rig.mirror.find("Twin"), Some(a.ono()));
-    assert_eq!(rig.mirror.find_all("Twin"), [a.ono(), b.ono()]);
+    let twins = Err(RolePathError::Ambiguous {
+        segment: 0,
+        candidates: vec![a.ono(), b.ono()],
+    });
+    assert_eq!(rig.mirror.find("Twin"), twins);
+    assert_eq!(rig.mirror.find("twin"), twins);
+    assert_eq!(rig.mirror.find("Twin/x"), twins);
     // An empty segment matches an empty role.
-    assert_eq!(rig.mirror.find(""), Some(blank.ono()));
-    assert_eq!(rig.mirror.find("Twin/x"), None);
+    assert_eq!(rig.mirror.find(""), Ok(blank.ono()));
+    assert_eq!(rig.mirror.find("Blank"), Err(RolePathError::NotFound));
+}
+
+#[test]
+fn find_falls_back_to_any_case_only_when_unique() {
+    let mut dev = Device::new(DeviceInfo::default(), aes70_device::Limits::default());
+    let ch = dev.add(dev.root(), "Ch 1", Block::new()).unwrap();
+    let upper = dev.add(ch, "Gain", Mute::new("", false)).unwrap();
+    let lower = dev.add(ch, "gain", Mute::new("", false)).unwrap();
+    let mute = dev.add(ch, "Mute", Mute::new("", false)).unwrap();
+    let rig = Rig::live(dev, MirrorLimits::default());
+    // Exact beats the case fallback.
+    assert_eq!(rig.mirror.find("Ch 1/Gain"), Ok(upper.ono()));
+    assert_eq!(rig.mirror.find("Ch 1/gain"), Ok(lower.ono()));
+    // A unique match in any case, at every step.
+    assert_eq!(rig.mirror.find("CH 1/MUTE"), Ok(mute.ono()));
+    // Two in any case and none exact: ambiguous.
+    assert_eq!(
+        rig.mirror.find("ch 1/GAIN"),
+        Err(RolePathError::Ambiguous {
+            segment: 1,
+            candidates: vec![upper.ono(), lower.ono()],
+        })
+    );
 }
 
 #[test]
@@ -367,7 +396,7 @@ fn nesting_past_max_depth_truncates_once() {
     // Depths 1 to 3 are held; 4 and below are not.
     assert!(chain[..3].iter().all(|&b| rig.mirror.object(b).is_some()));
     assert!(chain[3..].iter().all(|&b| rig.mirror.object(b).is_none()));
-    assert_eq!(rig.mirror.find("B0/B1/B2"), Some(chain[2]));
+    assert_eq!(rig.mirror.find("B0/B1/B2"), Ok(chain[2]));
     let changes = rig.changes();
     assert_eq!(
         changes.iter().filter(|c| **c == Change::Truncated).count(),

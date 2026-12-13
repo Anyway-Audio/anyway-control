@@ -120,7 +120,7 @@ for change in mirror.take_changes() {
         _ => {}
     }
 }
-if let Some(gain) = mirror.read(|m| m.find("Ch 1/Gain")) {
+if let Ok(gain) = mirror.read(|m| m.find("Ch 1/Gain")) {
     if let Err(e) = mirror.set(gain, oca_gain::PROP_GAIN, Value::F32(-6.0)) {
         eprintln!("not written: {e}");
     }
@@ -241,7 +241,10 @@ mirror's own commands. Then:
 
 - `state()`: `Connecting`, `Syncing`, `Live` or `Lost`.
 - `objects()`, `object(ono)`, `root()`, `managers()`, `identity()`;
-  `find("Ch 1/Gain")` and `find_all` by role path. An `ObjectEntry` has
+  `find("Ch 1/Gain")` by role path (the rule of the `role_path` module:
+  per segment exactly, else in any case when only one member matches so;
+  `Err(RolePathError::Ambiguous)` with the candidates' object numbers when
+  a segment matches two or more, `NotFound` when none). An `ObjectEntry` has
   its class ID and the nearest class the model knows (`exact_class`), its
   `role` (`None` while unread or refused, which an empty role is not),
   owner, members (blocks) with `members_read` (false when the list shown
@@ -368,6 +371,20 @@ measures a mirror of about 100,000 objects against `max_total_bytes`.
 - Checked against `aes70-device` and, read-only with `oca`, the public
   AES70 test devices (`scripts/controller-check.sh --outside`); not against
   the text of the standard or the AES70 compliance tool.
+
+## Changes since 0.1.0-alpha.3
+
+- `aes70-controller`: one rule for role paths, in the new module
+  `role_path` (`resolve`, `RolePathError`): per segment the member whose
+  role is the segment exactly, else the one whose role is the segment in any
+  case when only one is; two or more candidates at any step is
+  `RolePathError::Ambiguous { segment, candidates }`. `Mirror::find` now
+  returns `Result<u32, RolePathError>` (was `Option<u32>`, the lowest
+  object number when several matched, exact match only) and
+  `Mirror::find_all` is gone: an ambiguous path's error lists the
+  candidates. `oca` uses the same function, so a path whose first segment
+  names two objects now fails even when only one of them has the rest of
+  the path.
 
 ## Rust version
 

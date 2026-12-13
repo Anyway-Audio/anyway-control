@@ -38,7 +38,7 @@ fn vanished_object_is_removed() {
         s.mirror.root().unwrap().members.as_deref(),
         Some(&[4097][..])
     );
-    assert_eq!(s.mirror.find("Stays"), Some(4097));
+    assert_eq!(s.mirror.find("Stays"), Ok(4097));
 }
 
 #[test]
@@ -56,7 +56,7 @@ fn refused_role_is_none_and_never_found() {
     assert_eq!(s.mirror.state(), MirrorState::Live);
     assert_eq!(s.mirror.object(4096).unwrap().role, None);
     assert_eq!(s.mirror.object(4097).unwrap().role.as_deref(), Some(""));
-    assert_eq!(s.mirror.find_all(""), [4097]);
+    assert_eq!(s.mirror.find(""), Ok(4097));
 }
 
 #[test]
@@ -126,7 +126,7 @@ fn removed_block_removes_its_subtree() {
     };
     s.serve(|c| answer(c, listed));
     assert_eq!(s.mirror.state(), MirrorState::Live);
-    assert_eq!(s.mirror.find("R4096/R4097"), Some(4097));
+    assert_eq!(s.mirror.find("R4096/R4097"), Ok(4097));
     s.changes();
     listed = false;
     let pdu = Script::notification2(
@@ -318,7 +318,7 @@ fn moved_object_survives_reordered_rereads() {
         s.mirror.object(200).unwrap().members.as_deref(),
         Some(&[][..])
     );
-    assert_eq!(s.mirror.find("R300/R400"), Some(400));
+    assert_eq!(s.mirror.find("R300/R400"), Ok(400));
     // Carried over: the reader is told its owner changed.
     let changes = s.changes();
     assert!(changes.contains(&Change::Object(400)), "{changes:?}");

@@ -20,9 +20,12 @@ another terminal:
 
 - The device is `host:port` (AES70 devices often listen on 65000).
 - An object is a role path from the root block, roles joined by `/`
-  (`"Ch 1/Gain"`), each matched exactly or else in any case; `/` is the
-  root block; `4097` or `#4097` is an object number. A path matching
-  nothing, or more than one object, fails with exit 1.
+  (`"Ch 1/Gain"`), each matched exactly or else, when only one member
+  matches so, in any case; `/` is the root block; `4097` or `#4097` is an
+  object number. A path matching nothing fails with exit 1, and so does one
+  where any segment matches more than one object (the message names their
+  object numbers). `oca watch` resolves paths by the same rule, the one of
+  `aes70_controller::role_path`.
 - A property or method is named as the model names it, in any case
   (`gain`, `SetGain`). Where a class and an ancestor both have one of
   that name, `OcaRoot.Role` names the ancestor's.

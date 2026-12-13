@@ -176,7 +176,7 @@ async fn handle_reads_without_async() {
     .unwrap();
     assert_eq!(state, MirrorState::Live);
     assert_eq!(value, Some(ValueState::Current(Value::F32(0.0))));
-    assert_eq!(path, Some(ono));
+    assert_eq!(path, Ok(ono));
     // Changes can be taken from a plain thread too; once taken, none wait.
     let taker = handle.clone();
     std::thread::spawn(move || taker.take_changes())
