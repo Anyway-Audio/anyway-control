@@ -129,8 +129,10 @@ This writes the model crate's `src/generated/`, and the `src/generated.rs` of `a
   loop of `changed().await` and `take_changes()` must stop at `Ended`.
   New `MirrorHandle::is_running()`. The feed no longer drops
   `WriteFailed` when full; instead failures not yet taken count against
-  `MirrorLimits::max_changes` with the writes not ended, so a program that
-  never drains the feed sees `set` turn `Busy` (`Mirror::set` too). Code
+  `MirrorLimits::max_changes` with the writes not ended, and while
+  `max_changes` of them wait `set` is `Busy` for every property, so a
+  program that never drains the feed sees `set` turn `Busy`
+  (`Mirror::set` too). Code
   matching `Error` or `Change` exhaustively already needs a wildcard
   (both `#[non_exhaustive]`).
 - `aes70-controller`: objects' labels in the mirror. `ObjectEntry` has a

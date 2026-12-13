@@ -72,10 +72,11 @@ impl Mirror {
     /// `Live`; `UnknownObject` for an object it does not hold; `NoSetter`
     /// for a property the object's class lacks or cannot set; `Encode` for
     /// a value that does not fit the property's type; `TooLarge` for one
-    /// past `MirrorLimits::max_value_bytes`; `Busy` when
-    /// `MirrorLimits::max_changes` other properties have writes not yet
-    /// ended, a `WriteFailed` not yet taken from the feed counting as one
-    /// (the feed never drops a write's failure).
+    /// past `MirrorLimits::max_value_bytes`; `Busy` while
+    /// `MirrorLimits::max_changes` `WriteFailed` changes wait to be taken
+    /// (the feed never drops a write's failure), whatever the property, or
+    /// when `max_changes` other properties have writes not yet ended, a
+    /// failure waiting counting as one.
     pub fn set(
         &mut self,
         conn: &mut Connection,
@@ -119,6 +120,11 @@ impl Mirror {
         encode_value(&info.ty, value, &mut bytes).map_err(Error::Encode)?;
         if bytes.len() > self.limits.max_value_bytes {
             return Err(Error::TooLarge);
+        }
+        // Failures not yet taken bound every write, the property's own
+        // included: each may add one more.
+        if self.feed.failed() >= self.limits.max_changes {
+            return Err(Error::Busy);
         }
         let key = (ono, id);
         if !self.writes.slots.contains_key(&key) && !queued.contains_key(&key) {

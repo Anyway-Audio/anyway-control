@@ -377,7 +377,7 @@ Everything a device can make the controller hold is bounded:
 | | `max_depth`: block nesting below the root block | 64 |
 | | `max_value_bytes`: largest value kept | 64 KiB |
 | | `max_total_bytes`: per object its entry, class ID, role and label (each as its heap block) and list place, and while watched its property entries and the memory its values and limits hold (not their wire bytes) | 64 MiB |
-| | `max_changes`: changes waiting before the feed overflows; properties with a write not ended (`MirrorHandle::set`'s queue included) plus `WriteFailed` changes not yet taken | 4096 |
+| | `max_changes`: changes waiting before the feed overflows; properties with a write not ended (`MirrorHandle::set`'s queue included) plus `WriteFailed` changes not yet taken (`set` is `Busy` while this many wait) | 4096 |
 | `MirrorOptions` | `first_retry_ms` / `max_retry_ms`: waits between attempts | 1000 / 30,000 |
 | | `connect_timeout_ms`: one attempt to connect | 10,000 |
 | `tcp` | `SUBSCRIPTION_BUFFER` / `SUBSCRIPTION_BUFFER_BYTES`: per subscription | 256 / 1 MiB |
@@ -449,8 +449,10 @@ measures a mirror of about 100,000 objects against `max_total_bytes`.
   loop of `changed().await` and `take_changes()` must stop at `Ended`.
   New `MirrorHandle::is_running()`. The feed no longer drops
   `WriteFailed` when full; instead failures not yet taken count against
-  `MirrorLimits::max_changes` with the writes not ended, so a program that
-  never drains the feed sees `set` turn `Busy` (`Mirror::set` too). Code
+  `MirrorLimits::max_changes` with the writes not ended, and while
+  `max_changes` of them wait `set` is `Busy` for every property, so a
+  program that never drains the feed sees `set` turn `Busy`
+  (`Mirror::set` too). Code
   matching `Error` or `Change` exhaustively already needs a wildcard
   (both `#[non_exhaustive]`).
 - `aes70-controller`: objects' labels in the mirror. `ObjectEntry` has a
@@ -533,7 +535,7 @@ the model nor the wire-format notes settle, one line each:
 - an object a block lists while another block holds it stays with the first owner, and moves to the listing block when the owner lets it go
 - the mirror gives no Change::Object during a sync: the reader reads objects() when Live comes, and a recovery gives one, before its Live, for each object whose followed or members_read ended different from before the loss or whose role or owner changed
 - the mirror has at most one write per property on the connection and one value waiting; a newer value replaces the waiting one, and a value equal to the one in flight drops it
-- at most max_changes properties have a write waiting or in flight, a WriteFailed not yet taken from the feed counting as one; past that set() is Busy
+- at most max_changes properties have a write waiting or in flight, a WriteFailed not yet taken from the feed counting as one, past which set() of another property is Busy; while max_changes WriteFailed changes wait, set() of any property is Busy
 - after a write is answered OK the mirror reads a watched property back once, unless the object is followed and a notification of the property carrying the value written came between sending the write and its answer
 - a write whose object is removed ends with WriteFailed carrying UnknownObject
 - a write the connection refuses as OutputFull ends with WriteFailed carrying OutputFull; the mirror's other commands refused so wait in its queue for its next turn

@@ -94,7 +94,7 @@ pub const PROVISIONAL: &[&str] = &[
     "an object a block lists while another block holds it stays with the first owner, and moves to the listing block when the owner lets it go",
     "the mirror gives no Change::Object during a sync: the reader reads objects() when Live comes, and a recovery gives one, before its Live, for each object whose followed or members_read ended different from before the loss or whose role or owner changed",
     "the mirror has at most one write per property on the connection and one value waiting; a newer value replaces the waiting one, and a value equal to the one in flight drops it",
-    "at most max_changes properties have a write waiting or in flight, a WriteFailed not yet taken from the feed counting as one; past that set() is Busy",
+    "at most max_changes properties have a write waiting or in flight, a WriteFailed not yet taken from the feed counting as one, past which set() of another property is Busy; while max_changes WriteFailed changes wait, set() of any property is Busy",
     "after a write is answered OK the mirror reads a watched property back once, unless the object is followed and a notification of the property carrying the value written came between sending the write and its answer",
     "a write whose object is removed ends with WriteFailed carrying UnknownObject",
     "a write the connection refuses as OutputFull ends with WriteFailed carrying OutputFull; the mirror's other commands refused so wait in its queue for its next turn",

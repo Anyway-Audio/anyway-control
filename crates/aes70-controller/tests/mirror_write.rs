@@ -267,6 +267,45 @@ fn failures_not_taken_count_as_writes() {
     rig.set(m, oca_gain::PROP_GAIN, gain(-1.0)).unwrap();
 }
 
+/// One property set again and again while the device refuses every write
+/// and the feed is not drained: the failures waiting stay bounded, `set`
+/// turning `Busy` even for the property already written.
+#[test]
+fn refused_writes_of_one_property_do_not_grow_the_feed() {
+    let (dev, ch) = amp();
+    let limits = MirrorLimits {
+        max_changes: 1,
+        ..MirrorLimits::default()
+    };
+    let mut rig = Rig::live(dev, limits);
+    rig.changes();
+    let g = ch[0].gain.ono();
+    let mut busy = 0;
+    for i in 0..40 {
+        // Out of range: refused.
+        // Two values a round: one goes out, one waits, so the
+        // property always has a write not ended.
+        for v in [99.0 + i as f32, 200.0 + i as f32] {
+            match rig.set(g, oca_gain::PROP_GAIN, gain(v)) {
+                Ok(()) => {}
+                Err(Error::Busy) => busy += 1,
+                Err(e) => panic!("{e:?}"),
+            }
+        }
+        rig.round();
+    }
+    rig.pump();
+    let failed = rig
+        .changes()
+        .into_iter()
+        .filter(|c| matches!(c, Change::WriteFailed { .. }))
+        .count();
+    assert!(busy > 0);
+    assert!((1..=3).contains(&failed), "{failed} failures waiting");
+    // Drained, the property takes writes again.
+    rig.set(g, oca_gain::PROP_GAIN, gain(-1.0)).unwrap();
+}
+
 #[test]
 fn unwatched_write_leaves_the_copy_alone() {
     let (dev, ch) = amp();

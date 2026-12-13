@@ -59,9 +59,10 @@ pub struct MirrorLimits {
     /// truncated.
     pub max_total_bytes: usize,
     /// Changes waiting in the feed before it overflows (default 4096), and
-    /// writes not yet ended: properties with a write waiting or in flight
-    /// plus `WriteFailed` changes not yet taken (the feed never drops
-    /// those); past it `set` is `Busy`.
+    /// writes not yet ended: `set` is `Busy` while this many
+    /// `WriteFailed` changes wait to be taken (the feed never drops those),
+    /// and for a property without a write not ended when properties with
+    /// one plus those failures reach it.
     pub max_changes: usize,
 }
 

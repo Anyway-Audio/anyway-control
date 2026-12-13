@@ -340,8 +340,8 @@ impl MirrorHandle {
     /// ends, ends with `Change::WriteFailed` (carrying `Closed` with the
     /// connection's reason for a loss, `TaskEnded` when the task ends
     /// first). So no write `set` accepts vanishes: it is sent, or it ends
-    /// with `WriteFailed` (never dropped from the feed; failures not yet
-    /// taken count against `max_changes`). A write already on the
+    /// with `WriteFailed` (never dropped from the feed; while
+    /// `max_changes` failures wait to be taken, `set` is `Busy`). A write already on the
     /// connection at a loss or an end may have been applied all the same.
     pub fn set(&self, ono: u32, id: PropertyId, value: Value) -> Result<(), Error> {
         {
@@ -422,7 +422,9 @@ impl MirrorHandle {
     /// do), and at once for good after the task has ended, so it never
     /// waits forever: a loop of `changed().await` then `take_changes()`
     /// must stop at `Change::Ended` (or when `is_running()` is false), or
-    /// it spins. Cancellation-safe: dropping it loses nothing.
+    /// it spins; so must a loop waiting for a state, such as
+    /// `while h.read(Mirror::state) != Live { h.changed().await }`, which
+    /// after the end never sees `Live`. Cancellation-safe: dropping it loses nothing.
     pub async fn changed(&self) {
         loop {
             let notified = self.shared.changed.notified();
