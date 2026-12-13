@@ -99,12 +99,15 @@ This writes the model crate's `src/generated/`, and the `src/generated.rs` of `a
 - `aes70-device`: adding objects to a block a session watches no longer
   announces the whole member list on every add. The device marks the block
   and sends one `ActionObjects` (3.2) change carrying the list as it then
-  is, before it next queues anything for a session (a response, another
-  notification, a keep-alive) or on `Device::transmit`, whichever comes
-  first. So n adds in a row cost one notification of n entries, not n
-  growing lists; adds on either side of an output give one notification
-  each. A block too long to list (over 65535 members) counts one dropped
-  event per announcement, not one per add.
+  is at its next call that can queue output: `transmit`, `receive`
+  (before each PDU), `handle_timeout`, `with`, `disconnect` or a session
+  closing, `set_lockable` ending a lock. So n adds in a row cost one
+  notification of n entries, not n growing lists. A subscriber whose queue
+  the announcement overflows is now closed at that later call (`is_open`
+  right after the adds still reads true), and a `transmit` for one session
+  can close another; check `is_open` after `transmit` (the TCP server
+  does, and closes the socket). A block too long to list (over 65535
+  members) counts one dropped event per announcement, not one per add.
 - `aes70-controller`: `MirrorLimits::max_total_bytes` now counts a
   watched value (and its limits) by the memory it holds, not by its wire
   bytes: every heap block it owns, each item of a list, struct, grid or map

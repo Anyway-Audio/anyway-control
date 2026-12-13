@@ -177,8 +177,8 @@ fn search_results(
 
 /// Raises `ActionObjects` (3.2) changed from block `cx.this()`, the
 /// value its member list as the tree now holds it: what the device does for
-/// a block `Device::add` added to, once for every add since its last
-/// output, so that subscribed controllers see the tree grow.
+/// a block `Device::add` added to, once for all the adds since it was last
+/// announced, so that subscribed controllers see the tree grow.
 /// Nothing is built when no session wants the change; nor when the block
 /// has more members than one list can carry (65535), which counts as one
 /// dropped event.

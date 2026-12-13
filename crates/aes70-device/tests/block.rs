@@ -399,7 +399,7 @@ fn adding_a_member_announces_the_new_member_list() {
 }
 
 /// A block with more members than a list carries announces nothing when
-/// one more is added; the change counts as a dropped event.
+/// more are added; each announcement counts as one dropped event.
 ///
 /// What this proves: nothing is sent and the drop is counted. What it does
 /// not prove: that the guard in `members_changed` skips building the list.
@@ -435,7 +435,8 @@ fn member_list_too_long_to_announce_is_dropped() {
         .unwrap();
     let before = dev.dropped_events();
     // 65535 members: the last still fits a list and is announced.
-    // One more does not.
+    // More do not, and two adds between outputs are one dropped event.
+    dev.add(big, "m", Mute::new("", false)).unwrap();
     dev.add(big, "m", Mute::new("", false)).unwrap();
     p.poll(&mut dev);
     assert!(p.take_notifications().is_empty());
@@ -616,4 +617,53 @@ fn member_change_goes_before_a_later_response() {
     }
     // 5: notifications (new style), 3: responses.
     assert_eq!(kinds, [5, 3]);
+}
+
+/// A keep-alive tick announces pending member changes before it queues a
+/// keep-alive; the announcement counts as traffic, so no keep-alive is due.
+#[test]
+fn member_change_goes_before_a_keep_alive() {
+    use aes70_ocp1::{Framer, KeepAlive};
+    let mut dev = Device::new(DeviceInfo::default(), Limits::default());
+    let root = dev.root();
+    let ch1 = dev.add(root, "Ch 1", Block::new()).unwrap();
+    let mut p = Peer::connect(&mut dev);
+    watch(&mut p, &mut dev, ch1.ono());
+    p.keep_alive(&mut dev, KeepAlive::Seconds(1));
+    dev.add(ch1, "a", Mute::new("", false)).unwrap();
+    dev.handle_timeout(1000);
+    let mut out = Vec::new();
+    dev.transmit(p.session(), &mut out);
+    let mut framer = Framer::new(1 << 20);
+    framer.push(&out);
+    let mut kinds = Vec::new();
+    while let Some(pdu) = framer.next_pdu().unwrap() {
+        kinds.push(pdu[7]);
+    }
+    // 5: notifications (new style); no 4 (keep-alive).
+    assert_eq!(kinds, [5]);
+}
+
+/// A session leaving while a member change is pending: the other
+/// subscriber is still told once; when the last one leaves, nothing is
+/// built and nothing counts as dropped.
+#[test]
+fn member_change_pending_when_a_session_leaves() {
+    let mut dev = Device::new(DeviceInfo::default(), Limits::default());
+    let root = dev.root();
+    let ch1 = dev.add(root, "Ch 1", Block::new()).unwrap();
+    let mut p = Peer::connect(&mut dev);
+    let mut q = Peer::connect(&mut dev);
+    watch(&mut p, &mut dev, ch1.ono());
+    watch(&mut q, &mut dev, ch1.ono());
+    p.take_notifications();
+    let a = dev.add(ch1, "a", Mute::new("", false)).unwrap().ono();
+    dev.disconnect(q.session());
+    p.poll(&mut dev);
+    let notes = p.take_notifications();
+    assert_eq!(notes.len(), 1);
+    assert_eq!(change(&notes[0]).2.unwrap(), [a]);
+    dev.add(ch1, "b", Mute::new("", false)).unwrap();
+    dev.disconnect(p.session());
+    assert_eq!(dev.dropped_events(), 0);
 }

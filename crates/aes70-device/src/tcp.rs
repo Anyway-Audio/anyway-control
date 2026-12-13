@@ -132,7 +132,13 @@ impl Connection {
         if self.sent == self.out.len() {
             self.out.clear();
             self.sent = 0;
+            // Taking the batch announces pending member changes first,
+            // which can close this session (or another).
             device.transmit(self.session, &mut self.out);
+            if !device.is_open(self.session) {
+                self.open = false;
+                return;
+            }
         }
         while self.sent < self.out.len() {
             match self.stream.try_write(&self.out[self.sent..]) {
@@ -302,7 +308,8 @@ impl Server {
             for c in &mut connections {
                 c.flush(&mut device);
             }
-            connections.retain(|c| c.open);
+            // A flush can close a session flushed before it in this pass.
+            connections.retain(|c| c.open && device.is_open(c.session));
 
             let deadline = device
                 .next_timeout()

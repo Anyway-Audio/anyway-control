@@ -309,3 +309,45 @@ async fn peer_that_does_not_read_is_closed() {
         "{answered} of {sent_commands} answered: the session was never closed"
     );
 }
+
+/// Adds from local code that overflow a subscriber's queue when their
+/// member list is announced close the session, and the server closes the
+/// socket even though the peer only listens.
+#[tokio::test(start_paused = true)]
+async fn member_announcement_past_the_queue_closes_the_socket() {
+    use aes70_device::controls::Mute;
+    use aes70_model::{
+        oca_subscription_manager as sm, OcaEvent, OcaEventID, OcaNotificationDeliveryMode,
+    };
+    let (addr, handle) = start(Limits {
+        max_queued_bytes: 4096,
+        ..Limits::default()
+    })
+    .await;
+    let mut c = Client::connect(addr).await;
+    let event = OcaEvent {
+        emitter_o_no: 100,
+        event_id: OcaEventID {
+            def_level: 1,
+            event_index: 1,
+        },
+    };
+    let () = c
+        .call(
+            aes70_model::object_numbers::SUBSCRIPTION_MANAGER,
+            sm::ADD_SUBSCRIPTION2,
+            &(event, OcaNotificationDeliveryMode::Normal, Vec::<u8>::new()),
+        )
+        .await
+        .unwrap();
+    handle
+        .with(|d| {
+            let root = d.root();
+            for _ in 0..1000 {
+                d.add(root, "m", Mute::new("", false)).unwrap();
+            }
+        })
+        .await
+        .unwrap();
+    assert!(c.closed().await);
+}

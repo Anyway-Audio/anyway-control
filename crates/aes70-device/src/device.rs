@@ -149,11 +149,14 @@ impl Device {
     /// Adds `object` as the last member of block `parent`, with role
     /// `role`, at the lowest free object number from [`FIRST_FREE_ONO`] up.
     ///
-    /// Sessions subscribed to the block are told its new member list, once
-    /// for every add since the device last queued anything for a session:
-    /// before it next does, or on [`Device::transmit`], whichever comes
-    /// first. So many adds in a row cost one notification carrying the
-    /// final list.
+    /// Sessions subscribed to the block are told its new member list once
+    /// for all the adds since they were last told, at the device's next call
+    /// that can queue output: [`Device::transmit`], [`Device::receive`]
+    /// (before each PDU), [`Device::handle_timeout`], [`Device::with`],
+    /// [`Device::disconnect`] or a session closing, and
+    /// [`Device::set_lockable`] when it ends a lock. So many adds in a row
+    /// cost one notification carrying the final list. A subscriber whose
+    /// queue that notification overflows is closed then, not during the add.
     pub fn add<T: Object>(
         &mut self,
         parent: Handle<Block>,
@@ -303,8 +306,10 @@ impl Device {
     }
 
     /// Appends the bytes queued for session `s` to `out` and forgets them,
-    /// after queueing the member lists of blocks changed since the last
-    /// output (see [`Device::add`]).
+    /// after queueing, for every subscribed session, the member lists of
+    /// blocks changed since they were last announced (see [`Device::add`]).
+    /// That can close any session whose queue it overflows, `s` or another:
+    /// check [`Device::is_open`] after it.
     pub fn transmit(&mut self, s: SessionId, out: &mut Vec<u8>) {
         self.deliver(&[]);
         if let Some(session) = self.sessions.get_mut(&s) {
