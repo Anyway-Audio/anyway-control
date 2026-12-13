@@ -310,6 +310,23 @@ fn watch_unknown_or_ambiguous_path_exits_1() {
     assert_eq!(out.status.code(), Some(1), "{out:?}");
     let stderr = String::from_utf8(out.stderr).unwrap();
     assert!(stderr.contains("#4096, #4097"), "{stderr}");
+    // Ambiguous in a middle segment, though only one "A" has an "X".
+    let addr = Script::new()
+        .role(100, "Root")
+        .members(100, &[(4096, BLOCK), (4097, GAIN)])
+        .role(4096, "A")
+        .role(4097, "A")
+        .members(4096, &[(4098, GAIN)])
+        .role(4098, "X")
+        .serve()
+        .to_string();
+    let out = oca(&["watch", &addr, "A/X", "--timeout", "20"]);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    let stderr = String::from_utf8(out.stderr).unwrap();
+    assert!(
+        stderr.contains("\"A\" in \"A/X\" names 2 objects: #4096, #4097"),
+        "{stderr}"
+    );
 }
 
 #[test]

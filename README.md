@@ -81,8 +81,9 @@ This writes the model crate's `src/generated/`, and the `src/generated.rs` of `a
   candidates. `oca` uses the same function, so a path whose first segment
   names two objects now fails even when only one of them has the rest of
   the path.
-- `aes70-controller`: new `Mirror::role_path(ono)`, the object's role path
-  only when `Mirror::find` gives it back as that object. `RolePathError`
+- `aes70-controller`: new `Mirror::role_paths()`, every object's role path
+  that `Mirror::find` gives back as that object, built in one pass over
+  the tree; new `role_path::index`, the same over any tree. `RolePathError`
   is `#[non_exhaustive]`.
 - `oca watch` prints an object whose role path would not name it again
   (same-role siblings, say) as `#<number>`; in JSON `path` is now always a

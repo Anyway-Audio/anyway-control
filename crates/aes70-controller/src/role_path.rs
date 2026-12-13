@@ -14,6 +14,8 @@
 //! ever picked silently. An empty segment matches an empty role; an object
 //! whose role is not known is never matched.
 
+use alloc::collections::{BTreeMap, BTreeSet};
+use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt;
 
@@ -75,28 +77,27 @@ where
     let mut at = root;
     for (i, segment) in path.split('/').enumerate() {
         let pick = |same: &dyn Fn(&str) -> bool| {
-            let mut found: Vec<(u32, N)> = Vec::new();
-            for m in members(at) {
-                let o = ono(m);
-                if role(m).is_some_and(same) && !found.iter().any(|f| f.0 == o) {
-                    found.push((o, m));
-                }
-            }
+            let mut found: Vec<(u32, N)> = members(at)
+                .into_iter()
+                .filter(|m| role(*m).is_some_and(same))
+                .map(|m| (ono(m), m))
+                .collect();
+            found.sort_by_key(|f| f.0);
+            found.dedup_by_key(|f| f.0);
             found
         };
         let mut found = pick(&|r| r == segment);
         if found.is_empty() {
-            found = pick(&|r| same_in_any_case(r, segment));
+            let lower = segment.to_lowercase();
+            found = pick(&|r| r.to_lowercase() == lower);
         }
         match found[..] {
             [] => return Err(RolePathError::NotFound),
             [(_, m)] => at = m,
             _ => {
-                let mut candidates: Vec<u32> = found.iter().map(|f| f.0).collect();
-                candidates.sort_unstable();
                 return Err(RolePathError::Ambiguous {
                     segment: i,
-                    candidates,
+                    candidates: found.iter().map(|f| f.0).collect(),
                 });
             }
         }
@@ -104,16 +105,64 @@ where
     Ok(at)
 }
 
-/// Whether `a` and `b` are the same in Unicode lower case.
-fn same_in_any_case(a: &str, b: &str) -> bool {
-    a.chars()
-        .flat_map(char::to_lowercase)
-        .eq(b.chars().flat_map(char::to_lowercase))
+/// The role path of every object under `root` that [`resolve`] gives
+/// back as that object, by object number: in one pass, reading each
+/// block's members once, so a caller printing many paths builds this once
+/// instead of resolving each. Left out: the root itself, an object with
+/// a role not known, one with a sibling of the same role (two members
+/// with one role make every path through either ambiguous) and all under
+/// it, and one whose role holds `/` (and all under it). An object listed
+/// in more than one block keeps the first path found (depth first,
+/// members in ascending object number). Each block's members are read
+/// once and each member's role once.
+pub fn index<'a, N, I>(
+    root: N,
+    members: impl Fn(N) -> I,
+    ono: impl Fn(N) -> u32,
+    role: impl Fn(N) -> Option<&'a str>,
+) -> BTreeMap<u32, String>
+where
+    N: Copy,
+    I: IntoIterator<Item = N>,
+{
+    let mut paths = BTreeMap::new();
+    let mut seen = BTreeSet::from([ono(root)]);
+    // Blocks to read, with their path (`None` for the root).
+    let mut todo: Vec<(N, Option<String>)> = alloc::vec![(root, None)];
+    while let Some((block, prefix)) = todo.pop() {
+        let mut list: Vec<(u32, N, Option<&'a str>)> = members(block)
+            .into_iter()
+            .map(|m| (ono(m), m, role(m)))
+            .collect();
+        list.sort_by_key(|e| e.0);
+        list.dedup_by_key(|e| e.0);
+        let mut count: BTreeMap<&str, usize> = BTreeMap::new();
+        for r in list.iter().filter_map(|e| e.2) {
+            *count.entry(r).or_default() += 1;
+        }
+        let mut next = Vec::new();
+        for (o, m, r) in list {
+            let Some(r) = r else { continue };
+            if count[r] != 1 || r.contains('/') || !seen.insert(o) {
+                continue;
+            }
+            let path = match &prefix {
+                None => String::from(r),
+                Some(p) => alloc::format!("{p}/{r}"),
+            };
+            paths.insert(o, path.clone());
+            next.push((m, Some(path)));
+        }
+        // Depth first, members in ascending object number.
+        todo.extend(next.into_iter().rev());
+    }
+    paths
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use alloc::string::String;
     use alloc::vec;
 
     /// A test tree: (object number, role, members), the first entry the
@@ -226,5 +275,116 @@ mod tests {
             alloc::string::ToString::to_string(&e),
             "segment 2 of the role path matches 2 objects: #10, #11"
         );
+    }
+
+    impl Tree {
+        fn index(&self) -> BTreeMap<u32, String> {
+            let get = |o: u32| self.0.iter().find(|e| e.0 == o);
+            index(
+                self.0[0].0,
+                |o| get(o).map(|e| e.2.clone()).unwrap_or_default(),
+                |o| o,
+                |o| get(o).and_then(|e| e.1),
+            )
+        }
+    }
+
+    #[test]
+    fn index_gives_the_paths_find_gives_back() {
+        let t = tree();
+        let paths = t.index();
+        // Unique all the way down.
+        assert_eq!(paths.get(&10).map(String::as_str), Some("Ch 1/Gain"));
+        assert_eq!(paths.get(&11).map(String::as_str), Some("Ch 1/gain"));
+        assert_eq!(paths.get(&60).map(String::as_str), Some("/Inner"));
+        // Same-role siblings, and what lies under them: none.
+        for o in [2, 3, 20] {
+            assert_eq!(paths.get(&o), None, "#{o}");
+        }
+        // Unknown role, and the root itself: none.
+        assert_eq!(paths.get(&7), None);
+        assert_eq!(paths.get(&100), None);
+        for (o, p) in &paths {
+            assert_eq!(t.find(p), Ok(*o), "{p}");
+        }
+        // Every object that find reaches by its own roles is in the index.
+        for (o, r, _) in &t.0[1..] {
+            let up = t.0.iter().find(|e| e.2.contains(o)).unwrap();
+            let path = match up.0 {
+                100 => (*r).map(String::from),
+                b => paths
+                    .get(&b)
+                    .zip(*r)
+                    .map(|(p, r)| alloc::format!("{p}/{r}")),
+            };
+            if let Some(path) = path {
+                if t.find(&path) == Ok(*o) {
+                    assert_eq!(paths.get(o), Some(&path));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn index_leaves_out_a_role_holding_the_separator() {
+        let t = Tree(vec![
+            (100, None, vec![1, 2]),
+            (1, Some("A/B"), vec![]),
+            (2, Some("A"), vec![3]),
+            (3, Some("B"), vec![]),
+        ]);
+        let paths = t.index();
+        assert_eq!(paths.get(&1), None);
+        assert_eq!(paths.get(&3).map(String::as_str), Some("A/B"));
+    }
+
+    /// The index reads each block's members once and each member's role a
+    /// bounded number of times, however large the block or however many
+    /// members share a role.
+    #[test]
+    fn index_work_is_linear_in_the_tree() {
+        use core::cell::Cell;
+        const N: u32 = 5_000;
+        let mut entries = vec![(100, None, (1..=2 * N).collect::<Vec<u32>>())];
+        for o in 1..=N {
+            // N members all called "Level Meter", N with roles of their own.
+            entries.push((o, Some("Level Meter"), vec![]));
+        }
+        let names: Vec<String> = (1..=N).map(|i| alloc::format!("M{i}")).collect();
+        let t = Tree(entries);
+        let reads = Cell::new(0usize);
+        let roles = Cell::new(0usize);
+        let role_of = |o: u32| -> Option<&str> {
+            roles.set(roles.get() + 1);
+            if o <= N {
+                Some("Level Meter")
+            } else {
+                Some(names[(o - N - 1) as usize].as_str())
+            }
+        };
+        let paths = index(
+            100u32,
+            |o| {
+                reads.set(reads.get() + 1);
+                if o == 100 {
+                    t.0[0].2.clone()
+                } else {
+                    Vec::new()
+                }
+            },
+            |o| o,
+            role_of,
+        );
+        assert_eq!(paths.len(), N as usize);
+        let nodes = 2 * N as usize + 1;
+        assert!(reads.get() <= nodes, "members read {} times", reads.get());
+        assert!(roles.get() <= 2 * nodes, "roles read {} times", roles.get());
+    }
+
+    #[test]
+    fn any_case_is_unicode_lower_case_of_the_whole_role() {
+        // A word-final capital sigma lowers to final sigma in a string.
+        let t = Tree(vec![(100, None, vec![1]), (1, Some("οδος"), vec![])]);
+        assert_eq!(t.find("ΟΔΟΣ"), Ok(1));
     }
 }

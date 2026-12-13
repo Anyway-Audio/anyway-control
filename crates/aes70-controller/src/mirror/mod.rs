@@ -454,30 +454,32 @@ impl Mirror {
         )
     }
 
-    /// The role path of `ono` (roles from the root block down, joined by
-    /// `/`), only when [`Mirror::find`] gives that path back as `ono`.
-    /// `None` for the root block, an object not in the tree (a manager) or
-    /// with a role on the way not known, and an object the path does not
-    /// name uniquely: a sibling with the same role, here or on the way up,
-    /// or a role holding `/`. Name such an object by its number.
-    pub fn role_path(&self, ono: u32) -> Option<String> {
-        let root = self.root()?.ono;
-        let mut roles = Vec::new();
-        let mut at = self.objects.get(&ono)?;
-        while at.ono != root {
-            roles.push(at.role.as_deref()?);
-            // Owners cannot loop in the mirror; this bounds it all the same.
-            if roles.len() > self.objects.len() {
-                return None;
-            }
-            at = self.objects.get(&at.owner?)?;
-        }
-        if roles.is_empty() {
-            return None;
-        }
-        roles.reverse();
-        let path = roles.join("/");
-        (self.find(&path) == Ok(ono)).then_some(path)
+    /// The role path (roles from the root block down, joined by `/`) of
+    /// every object that [`Mirror::find`] gives that path back as, by
+    /// object number; built in one pass over the tree ([`role_path::index`]),
+    /// so build it once and look objects up in it. Left out, to be named by
+    /// number: the root block, the managers, an object with a role on the
+    /// way not known, a same-role sibling and everything under one, and an
+    /// object whose role, or an owner's, holds `/`. It describes the tree
+    /// as it is now: build it again after `ObjectAdded`, `ObjectRemoved`
+    /// or `Object` changes.
+    pub fn role_paths(&self) -> BTreeMap<u32, String> {
+        let Some(root) = self.root() else {
+            return BTreeMap::new();
+        };
+        role_path::index(
+            root.ono,
+            |ono| {
+                self.objects
+                    .get(&ono)
+                    .and_then(|o| o.members.as_deref())
+                    .unwrap_or_default()
+                    .iter()
+                    .copied()
+            },
+            |ono| ono,
+            |ono| self.objects.get(&ono).and_then(|o| o.role.as_deref()),
+        )
     }
 
     /// The next change, oldest first.

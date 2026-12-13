@@ -70,17 +70,17 @@ fn target(object: Option<&str>) -> Target {
     }
 }
 
-/// How `ono` is printed: `/` for the root block, its role path when
-/// that path, given back to `oca`, names `ono` again (see
-/// [`Mirror::role_path`]; a path oca would read as an object number does
-/// not), and `#<number>` otherwise: same-role siblings, a role not known,
-/// a manager.
-fn printed_path(m: &Mirror, ono: u32) -> String {
+/// How `ono` is printed, given the mirror's [`Mirror::role_paths`]:
+/// `/` for the root block, its role path when that path, given back to
+/// `oca`, names `ono` again (a path oca would read as an object number
+/// does not), and `#<number>` otherwise: same-role siblings and what is
+/// under them, a role not known, a manager.
+fn printed_path(paths: &BTreeMap<u32, String>, ono: u32) -> String {
     if ono == ROOT_BLOCK_ONO {
         return "/".to_string();
     }
-    match m.role_path(ono) {
-        Some(p) if target(Some(&p)) == Target::Path(p.clone()) => p,
+    match paths.get(&ono) {
+        Some(p) if target(Some(p)) == Target::Path(p.clone()) => p.clone(),
         _ => format!("#{ono}"),
     }
 }
@@ -121,6 +121,11 @@ struct Run {
     told_incomplete: bool,
     /// What was last printed per property.
     shown: BTreeMap<(u32, PropertyId), Shown>,
+    /// The mirror's role paths, built when first needed after a change to
+    /// the tree, so a line costs a lookup, not a walk of its blocks.
+    paths: Option<BTreeMap<u32, String>>,
+    /// How many times `paths` was built.
+    path_builds: usize,
 }
 
 impl Run {
@@ -136,6 +141,8 @@ impl Run {
             pending: BTreeSet::new(),
             told_incomplete: false,
             shown: BTreeMap::new(),
+            paths: None,
+            path_builds: 0,
         }
     }
 
@@ -170,7 +177,11 @@ impl Run {
         let (label, info) = readable(entry.class)
             .into_iter()
             .find(|(_, p)| p.id == id)?;
-        let path = printed_path(m, ono);
+        let paths = self.paths.get_or_insert_with(|| {
+            self.path_builds += 1;
+            m.role_paths()
+        });
+        let path = printed_path(paths, ono);
         let text = if self.json {
             let mut line = serde_json::json!({
                 "ono": ono,
@@ -233,6 +244,10 @@ impl Run {
         let mut lines = Vec::new();
         let mut to_watch = None;
         for change in changes {
+            // Anything but a value may have changed the tree, or roles.
+            if !matches!(change, Change::Property { .. } | Change::Truncated) {
+                self.paths = None;
+            }
             match change {
                 Change::State(MirrorState::Live) => {
                     if !self.ever_live {

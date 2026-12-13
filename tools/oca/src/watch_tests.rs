@@ -332,3 +332,48 @@ fn same_role_siblings_print_as_object_numbers() {
     assert_eq!(path_of(in_b.ono()), format!("#{}", in_b.ono()));
     assert_eq!(path_of(gain.ono()), "Sensors/Peak");
 }
+
+/// The printed paths are built once per tree, not per line: a big dump
+/// and a change build them once, a tree change once more. And an object
+/// whose path a new same-role sibling makes ambiguous prints by number
+/// from then on.
+#[test]
+fn printed_paths_are_built_once_per_tree_change() {
+    let mut dev = Device::new(DeviceInfo::default(), aes70_device::Limits::default());
+    let root = dev.root();
+    let gain = dev
+        .add(root, "Peak", Gain::new("Gain", -80.0..=12.0, 0.0))
+        .unwrap();
+    for i in 0..300 {
+        dev.add(root, &format!("M{i}"), Mute::new("", false))
+            .unwrap();
+    }
+    let mut rig = Rig::on(dev, gain, MirrorLimits::default());
+    let mut run = all();
+    let start = rig.started(&mut run);
+    assert!(start.len() > 3000, "{}", start.len());
+    assert_eq!(run.path_builds, 1);
+    rig.set_gain(-2.0);
+    let changed = vec![Change::Property {
+        ono: gain.ono(),
+        id: PROP_GAIN,
+    }];
+    assert_eq!(feed(&mut run, &rig, changed.clone()), ["Peak.Gain = -2"]);
+    assert_eq!(run.path_builds, 1);
+    // A second "Peak" arrives: the gain's path is ambiguous from now on.
+    let twin = rig
+        .dev
+        .add(rig.dev.root(), "Peak", Mute::new("", false))
+        .unwrap();
+    rig.pump();
+    let added = rig.changes();
+    assert!(
+        added.contains(&Change::ObjectAdded(twin.ono())),
+        "{added:?}"
+    );
+    feed(&mut run, &rig, added);
+    rig.set_gain(-3.0);
+    let lines = feed(&mut run, &rig, changed);
+    assert_eq!(lines, [format!("#{}.Gain = -3", gain.ono())]);
+    assert_eq!(run.path_builds, 2);
+}

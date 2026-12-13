@@ -128,7 +128,9 @@ accepts back as input: an object with a sibling of the same role (two
 sibling, one with a role holding `/` or a role `oca` would read as an
 object number (`4097`), one whose role is not known, and a manager. The
 root block prints as `/`. `oca tree` shows every object's number beside
-its role. Notes come
+its role. How an object prints can change during a watch: when a sibling
+with the same role is added, its later lines print `#<number>`, and its
+path again once the sibling is gone. Notes come
 as they happen: `# lost connection`, `# reconnected`, `# missed
 changes` and `# incomplete` (the device holds more than the mirror's
 limits). With `--json`, one JSON object per line: `{ono, path, property,
@@ -142,6 +144,17 @@ the device was reached by then and 2 if not, and without it the watch goes
 on until interrupted; `--retry` keeps trying when the first attempt to
 connect fails. Once the device has been reached it is reconnected to after
 a loss, whatever `--retry` says.
+
+## Changes since 0.1.0-alpha.3
+
+- One rule for role paths, shared with `aes70-controller`'s mirror: each
+  segment matched exactly, else in any case when only one member matches
+  so. A path where any segment matches two or more objects now fails with
+  exit 1, naming them, even when only one of them has the rest of the path
+  (`"Twin/X"` with two `Twin` used to succeed).
+- `watch` prints an object whose role path would not name it again as
+  `#<number>`, and its JSON `path` is always a string (`"#4109"`; it was
+  `null` for an object with no known role path).
 
 ## Exit codes
 

@@ -447,7 +447,7 @@ fn rewatch_reads_only_after_the_new_subscribe() {
 }
 
 #[test]
-fn role_path_is_given_only_when_it_finds_the_object_again() {
+fn role_paths_are_given_only_when_they_find_the_object_again() {
     let mut dev = Device::new(DeviceInfo::default(), aes70_device::Limits::default());
     let root = dev.root();
     // Same-role siblings in the last segment.
@@ -468,8 +468,10 @@ fn role_path_is_given_only_when_it_finds_the_object_again() {
     let slash = dev.add(root, "A/B", Mute::new("", false)).unwrap();
     let rig = Rig::live(dev, MirrorLimits::default());
     let m = &rig.mirror;
-    assert_eq!(m.role_path(peak.ono()).as_deref(), Some("Sensors/Peak"));
-    assert_eq!(m.role_path(sensors.ono()).as_deref(), Some("Sensors"));
+    let paths = m.role_paths();
+    let path = |o: u32| paths.get(&o).map(String::as_str);
+    assert_eq!(path(peak.ono()), Some("Sensors/Peak"));
+    assert_eq!(path(sensors.ono()), Some("Sensors"));
     for o in [
         a.ono(),
         b.ono(),
@@ -478,16 +480,14 @@ fn role_path_is_given_only_when_it_finds_the_object_again() {
         ch_b.ono(),
         in_b.ono(),
     ] {
-        assert_eq!(m.role_path(o), None, "#{o}");
+        assert_eq!(path(o), None, "#{o}");
     }
-    assert_eq!(m.role_path(slash.ono()), None);
-    // The root block has no role path; an unknown object neither.
-    assert_eq!(m.role_path(100), None);
-    assert_eq!(m.role_path(99_999), None);
+    assert_eq!(path(slash.ono()), None);
+    // The root block has no role path, nor do the managers.
+    assert_eq!(path(100), None);
+    assert_eq!(path(1), None);
     // What it gives, find gives back.
-    for e in m.objects() {
-        if let Some(p) = m.role_path(e.ono) {
-            assert_eq!(m.find(&p), Ok(e.ono), "{p}");
-        }
+    for (o, p) in &paths {
+        assert_eq!(m.find(p), Ok(*o), "{p}");
     }
 }
