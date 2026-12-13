@@ -3,8 +3,11 @@
 
 use aes70_controller::generated::events::{oca_gain, oca_root};
 use aes70_controller::generated::OcaGainProxy;
+use aes70_controller::model::EventId;
 use aes70_controller::model::OcaStatus;
-use aes70_controller::tcp::{connect_tcp, Client, Lagged, SUBSCRIPTION_BUFFER};
+use aes70_controller::tcp::{
+    connect_tcp, Client, Lagged, Subscription, TypedSubscription, SUBSCRIPTION_BUFFER,
+};
 use aes70_controller::{CloseReason, Error, Limits, Notification};
 use aes70_device::controls::Gain;
 use aes70_device::tcp::{serve_tcp, DeviceHandle, Server};
@@ -12,6 +15,9 @@ use aes70_device::{Device, DeviceInfo, Handle, SessionId};
 use std::future::Future;
 use std::net::SocketAddr;
 use std::time::Duration;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::watch;
 use tokio::time::timeout;
 
 /// Long enough never to pass on a healthy run; with paused time it costs
@@ -343,4 +349,97 @@ async fn dropping_every_client_closes_the_socket() {
     drop(clone);
     drop(proxy);
     assert_eq!(settles(0, || open_sessions(&handle)).await, 0);
+}
+
+/// Statically: what the adapter promises about threads.
+#[allow(dead_code)]
+fn thread_safety() {
+    fn send_sync_clone<T: Send + Sync + Clone>() {}
+    fn send<T: Send>() {}
+    send_sync_clone::<Client>();
+    send::<Subscription>();
+    send::<TypedSubscription<f32>>();
+}
+
+/// A relay between a client and `device` on 127.0.0.1 whose client-to-
+/// device direction stops while the gate is shut: what the client sends is
+/// held, so the device neither sees nor answers it.
+async fn relay(device: SocketAddr) -> (SocketAddr, watch::Sender<bool>) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let (gate, open) = watch::channel(true);
+    tokio::spawn(async move {
+        let (client, _) = listener.accept().await.unwrap();
+        let upstream = TcpStream::connect(device).await.unwrap();
+        let (mut from_client, mut to_client) = client.into_split();
+        let (mut from_device, mut to_device) = upstream.into_split();
+        tokio::spawn(async move {
+            let _ = tokio::io::copy(&mut from_device, &mut to_client).await;
+        });
+        let mut open = open;
+        let mut buf = vec![0u8; 4096];
+        loop {
+            let n = match from_client.read(&mut buf).await {
+                Ok(0) | Err(_) => return,
+                Ok(n) => n,
+            };
+            if open.wait_for(|o| *o).await.is_err() {
+                return;
+            }
+            if to_device.write_all(&buf[..n]).await.is_err() {
+                return;
+            }
+        }
+    });
+    (addr, gate)
+}
+
+/// An unsubscribe the connection cannot queue at the moment (its command
+/// queue is full) is retried once there is room: the device ends holding
+/// no subscription, and the pair no longer counts against
+/// `max_subscriptions`.
+#[tokio::test]
+async fn refused_unsubscribe_is_retried() {
+    let (device, handle, gain) = running_amp().await;
+    let (addr, gate) = relay(device).await;
+    let limits = Limits {
+        max_outstanding: 1,
+        max_queued_commands: 1,
+        max_subscriptions: 1,
+        ..Limits::default()
+    };
+    let client = connect_tcp(addr, limits).await.unwrap();
+    let sub = client
+        .subscribe(gain.ono(), oca_root::PROPERTY_CHANGED)
+        .await
+        .unwrap();
+    assert_eq!(held(&handle).await, 1);
+
+    // One call on the wire, unanswered, and one waiting: the queue is full.
+    gate.send_replace(false);
+    let proxy: OcaGainProxy<Client> = client.object(gain.ono());
+    let first = tokio::spawn({
+        let proxy = proxy.clone();
+        async move { proxy.get_gain().await }
+    });
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    let second = tokio::spawn({
+        let proxy = proxy.clone();
+        async move { proxy.get_gain().await }
+    });
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    drop(sub);
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert_eq!(held(&handle).await, 1);
+
+    gate.send_replace(true);
+    assert!(soon("first", first).await.unwrap().is_ok());
+    assert!(soon("second", second).await.unwrap().is_ok());
+    assert_eq!(settles(0, || held(&handle)).await, 0);
+    // With max_subscriptions 1, another pair is taken only once the
+    // connection has let go of the first.
+    let other = client
+        .subscribe(gain.ono(), EventId { level: 1, index: 2 })
+        .await;
+    assert!(other.is_ok(), "{other:?}");
 }

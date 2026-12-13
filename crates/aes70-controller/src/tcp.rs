@@ -8,8 +8,9 @@
 //! connection and the socket, and ends the task.
 //!
 //! Each [`Subscription`](crate::tcp::Subscription) buffers up to [`SUBSCRIPTION_BUFFER`](crate::tcp::SUBSCRIPTION_BUFFER)
-//! notifications. When one more comes in, the oldest is dropped and
-//! counted; the reader's next item is then [`Lagged`](crate::tcp::Lagged) with that count,
+//! (256) notifications and [`SUBSCRIPTION_BUFFER_BYTES`](crate::tcp::SUBSCRIPTION_BUFFER_BYTES)
+//! (1 MiB) of their data. When one more comes in, the oldest are dropped
+//! and counted; the reader's next item is then [`Lagged`](crate::tcp::Lagged) with that count,
 //! before the notifications kept.
 
 use crate::generated::events::oca_root::PROPERTY_CHANGED;
@@ -27,6 +28,7 @@ use core::time::Duration;
 use std::boxed::Box;
 use std::collections::{HashMap, VecDeque};
 use std::io;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::vec;
 use std::vec::Vec;
@@ -40,9 +42,15 @@ const READ_CHUNK: usize = 64 * 1024;
 /// Requests from [`Client`]s waiting for the connection's task.
 const REQUEST_QUEUE: usize = 64;
 
-/// The notifications a [`Subscription`] holds for its reader; past it the
-/// oldest is dropped.
+/// The notifications a [`Subscription`] holds for its reader: 256 at
+/// most, and at most [`SUBSCRIPTION_BUFFER_BYTES`] (1 MiB) of their data,
+/// whichever comes first; past either the oldest is dropped and counted.
 pub const SUBSCRIPTION_BUFFER: usize = 256;
+
+/// The data, in bytes, a [`Subscription`] holds for its reader: 1 MiB (see
+/// [`SUBSCRIPTION_BUFFER`]). A notification larger on its own is still
+/// kept, alone.
+pub const SUBSCRIPTION_BUFFER_BYTES: usize = 1 << 20;
 
 /// An (emitter, event) pair.
 type Key = (u32, EventId);
@@ -80,6 +88,8 @@ pub struct Client {
     requests: mpsc::Sender<Request>,
     control: mpsc::UnboundedSender<Control>,
     closed: watch::Receiver<Option<CloseReason>>,
+    /// Set by the first [`Client::close`] of any clone.
+    close_sent: Arc<AtomicBool>,
 }
 
 impl fmt::Debug for Client {
@@ -107,6 +117,7 @@ pub async fn connect_tcp(addr: impl ToSocketAddrs, limits: Limits) -> io::Result
         subscribing: HashMap::new(),
         sinks: HashMap::new(),
         next_sink: 0,
+        unsubscribing: VecDeque::new(),
         control_tx: control_tx.clone(),
     };
     tokio::spawn(task.run(stream, requests, control, closed_tx));
@@ -114,6 +125,7 @@ pub async fn connect_tcp(addr: impl ToSocketAddrs, limits: Limits) -> io::Result
         requests: requests_tx,
         control: control_tx,
         closed,
+        close_sent: Arc::new(AtomicBool::new(false)),
     })
 }
 
@@ -168,7 +180,10 @@ impl Client {
     /// `Error::Closed`, subscriptions end, the socket is closed. Returns at
     /// once; [`Client::closed`] tells when it is done.
     pub fn close(&self) {
-        let _ = self.control.send(Control::Close);
+        // One close is queued, however often it is called.
+        if !self.close_sent.swap(true, Ordering::Relaxed) {
+            let _ = self.control.send(Control::Close);
+        }
     }
 
     /// Why the connection closed, once the task is gone; a task that ended
@@ -230,6 +245,8 @@ struct Buffer {
 #[derive(Default)]
 struct BufferState {
     queue: VecDeque<Notification>,
+    /// The data the queue holds, in bytes.
+    bytes: usize,
     /// Dropped since the reader last heard of it.
     lagged: u64,
     /// The connection is closed: nothing more is coming.
@@ -244,10 +261,17 @@ impl Buffer {
     fn push(&self, n: Notification) {
         {
             let mut state = self.lock();
-            if state.queue.len() >= SUBSCRIPTION_BUFFER {
-                state.queue.pop_front();
+            while state.queue.len() >= SUBSCRIPTION_BUFFER
+                || (!state.queue.is_empty()
+                    && state.bytes.saturating_add(n.data.len()) > SUBSCRIPTION_BUFFER_BYTES)
+            {
+                let Some(old) = state.queue.pop_front() else {
+                    break;
+                };
+                state.bytes -= old.data.len();
                 state.lagged = state.lagged.saturating_add(1);
             }
+            state.bytes += n.data.len();
             state.queue.push_back(n);
         }
         self.ready.notify_one();
@@ -288,6 +312,7 @@ impl Subscription {
                     return Some(Err(Lagged(core::mem::take(&mut state.lagged))));
                 }
                 if let Some(n) = state.queue.pop_front() {
+                    state.bytes -= n.data.len();
                     return Some(Ok(n));
                 }
                 if state.closed {
@@ -352,6 +377,9 @@ struct Task {
     subscribing: HashMap<CommandId, (Key, oneshot::Sender<Result<Subscription, Error>>)>,
     sinks: HashMap<Key, Vec<(u64, Arc<Buffer>)>>,
     next_sink: u64,
+    /// Unsubscribes the connection refused (`Busy`: its queue was full),
+    /// retried in order until taken: one per dropped subscription at most.
+    unsubscribing: VecDeque<Key>,
     /// For the subscriptions the task makes.
     control_tx: mpsc::UnboundedSender<Control>,
 }
@@ -434,6 +462,7 @@ impl Task {
                 closed.send_replace(Some(reason));
                 return;
             }
+            self.retry_unsubscribes();
             if sent == out.len() {
                 out = self.conn.transmit();
                 sent = 0;
@@ -538,9 +567,33 @@ impl Task {
         if sinks.is_empty() {
             self.sinks.remove(&key);
         }
-        // Busy or Closed: the device may keep the subscription, its
-        // notifications dropped here, until the connection closes.
-        let _ = self.conn.unsubscribe(key.0, key.1, now);
+        // Earlier refused ones go first, so the pair's requests stay in
+        // order.
+        self.unsubscribing.push_back(key);
+        self.retry_unsubscribes_at(now);
+    }
+
+    fn retry_unsubscribes(&mut self) {
+        if !self.unsubscribing.is_empty() {
+            self.retry_unsubscribes_at(self.now());
+        }
+    }
+
+    /// Hands the refused unsubscribes to the connection, oldest first,
+    /// until it refuses one again (`Busy`: kept for the next try). Once
+    /// closed there is nothing to unsubscribe from.
+    fn retry_unsubscribes_at(&mut self, now: u64) {
+        while let Some(&key) = self.unsubscribing.front() {
+            match self.conn.unsubscribe(key.0, key.1, now) {
+                Err(Error::Busy) => return,
+                // Ok, or Closed: done with it either way.
+                _ => {
+                    self.unsubscribing.pop_front();
+                }
+            }
+            // Its answer, when given at once, has no waiter.
+            self.route();
+        }
     }
 
     /// Hands every pending event of the connection to whoever waits for it.
@@ -584,5 +637,56 @@ impl Task {
             buffer,
             control: self.control_tx.clone(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn notification(len: usize) -> Notification {
+        Notification {
+            emitter: 4096,
+            event: PROPERTY_CHANGED,
+            data: vec![0; len],
+            exception: false,
+        }
+    }
+
+    /// The buffer keeps no more than `SUBSCRIPTION_BUFFER_BYTES` of data:
+    /// past it the oldest go, counted, as past the count.
+    #[tokio::test]
+    async fn buffer_is_capped_by_bytes() {
+        let (control, _rx) = mpsc::unbounded_channel();
+        let buffer = Arc::new(Buffer::default());
+        let mut sub = Subscription {
+            key: (4096, PROPERTY_CHANGED),
+            id: 0,
+            buffer: Arc::clone(&buffer),
+            control,
+        };
+        let size = 100 << 10;
+        let kept = SUBSCRIPTION_BUFFER_BYTES / size;
+        assert!(kept < SUBSCRIPTION_BUFFER);
+        let total = kept + 7;
+        for i in 0..total {
+            let mut n = notification(size);
+            n.emitter = i as u32;
+            buffer.push(n);
+        }
+        assert_eq!(sub.next().await, Some(Err(Lagged(7))));
+        for i in 7..total {
+            assert_eq!(sub.next().await.unwrap().unwrap().emitter, i as u32);
+        }
+        // One larger than the cap on its own is still delivered.
+        buffer.push(notification(SUBSCRIPTION_BUFFER_BYTES + 1));
+        buffer.push(notification(1));
+        assert_eq!(sub.next().await, Some(Err(Lagged(1))));
+        assert_eq!(sub.next().await.unwrap().unwrap().data.len(), 1);
+        buffer.push(notification(SUBSCRIPTION_BUFFER_BYTES + 1));
+        assert_eq!(
+            sub.next().await.unwrap().unwrap().data.len(),
+            SUBSCRIPTION_BUFFER_BYTES + 1
+        );
     }
 }

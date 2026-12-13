@@ -4,6 +4,7 @@ use core::fmt;
 
 /// Why a command did not give its result.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub enum Error {
     /// The device answered with this status, not `OK`.
     Status(OcaStatus),
@@ -49,6 +50,7 @@ impl core::error::Error for Error {}
 
 /// Why a connection closed.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub enum CloseReason {
     /// [`Connection::close`](crate::Connection::close) was called.
     Local,

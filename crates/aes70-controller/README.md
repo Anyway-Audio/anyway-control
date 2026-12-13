@@ -151,11 +151,13 @@ while let Some(value) = changes.next().await { /* Ok(dB), or Err(Lagged / Decode
 
 - `Client::subscribe(emitter, event)` gives a `Subscription` once the
   device has answered; each one gets every notification for its pair, and
-  dropping it unsubscribes. `watch_property(ono, reader)` subscribes to the
+  dropping it unsubscribes (an unsubscribe the connection refuses for a
+  full queue is retried until it is taken or the connection closes). `watch_property(ono, reader)` subscribes to the
   object's property-changed event and yields the values the reader takes,
   skipping the notifications it answers `None` for.
-- A subscription buffers up to `SUBSCRIPTION_BUFFER` (256) notifications;
-  past it the oldest is dropped, and the reader's next item is
+- A subscription buffers up to `SUBSCRIPTION_BUFFER` (256) notifications
+  and `SUBSCRIPTION_BUFFER_BYTES` (1 MiB) of their data, whichever comes
+  first; past either the oldest are dropped, and the reader's next item is
   `Err(Lagged(n))` (`Err(Error::Lagged(n))` for a typed one) before the
   rest. After the connection closes, `next` gives what is left, then
   `None`.
