@@ -355,7 +355,9 @@ impl Server {
                         let _ = stream.set_nodelay(true);
                         // Past the session limit the stream is dropped:
                         // closed at once.
-                        if let Some(session) = device.connect(now) {
+                        // An evicted session's stream is dropped by the
+                        // loop's `retain`, as for any closed session.
+                        if let Some(session) = device.connect(now).map(|a| a.session) {
                             connections.push(Connection {
                                 session,
                                 stream,

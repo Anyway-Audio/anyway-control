@@ -29,7 +29,10 @@ pub struct Link {
 impl Link {
     /// A connection with `limits` on a new session of `dev`, both at time 0.
     pub fn new(mut dev: Device, limits: Limits) -> Link {
-        let session = dev.connect(0).expect("the device takes the session");
+        let session = dev
+            .connect(0)
+            .expect("the device takes the session")
+            .session;
         Link {
             conn: Connection::new(limits, 0),
             dev,

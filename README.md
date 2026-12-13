@@ -68,6 +68,22 @@ Without the model file, the checks and tests that need it print `SKIP: reference
 
 This writes the model crate's `src/generated/`, and the `src/generated.rs` of `aes70-ocp1`, `aes70-device` and `aes70-controller`. Add `--check` to compare without writing: it exits 3 and lists the stale files if the committed files differ. The second line of `generated/mod.rs` is the SHA-256 of the model file the code was generated from, so `--check` also reports a different model file as stale.
 
+## Changes in 0.1.0-alpha.5
+
+- `aes70-device`: `Device::connect` returns `Option<Admitted>` (was
+  `Option<SessionId>`): `Admitted::session` is the new session and
+  `Admitted::evicted` the session closed to make room for it, whose
+  transport is to be closed. Breaking: callers add `.session` (or
+  `.map(|a| a.session)`). `Admitted` is `#[non_exhaustive]`.
+- `aes70-device`: new `Limits::min_idle_evict_ms` (default 30_000) and
+  the idle rule for a full session table: with `max_sessions` open, a new
+  session takes the place of the session without a heartbeat (no
+  keep-alive, or one of zero) that has been silent longest, lowest id on a
+  tie, if that is at least `min_idle_evict_ms`; otherwise it is refused.
+  The evicted session is closed as `Device::disconnect` closes one (queue
+  dropped, subscriptions removed, locks released and announced). A session
+  with a heartbeat is never evicted. Provisional.
+
 ## Changes in 0.1.0-alpha.4
 
 - `aes70-controller`, `aes70-device`: the settings structs are

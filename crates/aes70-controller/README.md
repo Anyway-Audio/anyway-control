@@ -42,7 +42,7 @@ use aes70_device::{Device, DeviceInfo};
 
 let mut device = Device::new(DeviceInfo::default(), aes70_device::Limits::default());
 let gain = device.add(device.root(), "Gain", Gain::new("Gain", -80.0..=12.0, -6.0))?;
-let session = device.connect(0).expect("a free session");
+let session = device.connect(0).expect("a free session").session;
 
 let mut conn = Connection::new(Limits::default(), 0);
 let token = conn.send(oca_gain::get_gain(gain.ono()), 0).expect("room to send");
@@ -72,7 +72,7 @@ use aes70_controller::ocp1::Value;
 # use aes70_device::{Device, DeviceInfo};
 # let mut device = Device::new(DeviceInfo::default(), aes70_device::Limits::default());
 # let gain = device.add(device.root(), "Gain", Gain::new("Gain", -80.0..=12.0, -6.0))?;
-# let session = device.connect(0).expect("a free session");
+# let session = device.connect(0).expect("a free session").session;
 # let mut conn = Connection::new(Limits::default(), 0);
 
 let p = generic::property_by_name(&OCA_GAIN, "gain").expect("OcaGain has Gain");

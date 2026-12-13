@@ -255,6 +255,11 @@ the largest PDU plus the queue limit, and that once each damaged session is
 gone, and the device name and labels it may have changed are put back, the
 device holds no more memory than before.
 
+When all `max_sessions` seats are taken, a newcomer takes the place of the
+session without a heartbeat that has been silent longest, if that is at least
+`min_idle_evict_ms` (default 30 s), and is refused otherwise; a session with a
+heartbeat is never taken, its own three-interval timeout ends it.
+
 What a controller sets is kept after its session ends, though: it can leave up
 to 255 bytes in every label and in the device name, and 65535 characters
 in each string setting.
@@ -274,8 +279,23 @@ in each string setting.
   compliance tool.
 - Classes other than the ready-made ones answer `NotImplemented` until you
   implement them.
-- No idle limit: a session whose controller never sends a keep-alive never
-  times out.
+
+## Changes in 0.1.0-alpha.5
+
+- `Device::connect` returns `Option<Admitted>` (was
+  `Option<SessionId>`): `Admitted::session` is the new session and
+  `Admitted::evicted` the session closed to make room for it, whose
+  transport is to be closed. Breaking: callers add `.session` (or
+  `.map(|a| a.session)`). `Admitted` is `#[non_exhaustive]`.
+- New `Limits::min_idle_evict_ms` (default 30_000) and the idle rule for a
+  full session table: with `max_sessions` open, a new session takes the
+  place of the session without a heartbeat (no keep-alive, or one of zero)
+  that has been silent longest, lowest id on a tie, if that is at least
+  `min_idle_evict_ms`; otherwise it is refused. The evicted session is
+  closed as `Device::disconnect` closes one (queue dropped, subscriptions
+  removed, locks released and announced). A session with a heartbeat is
+  never evicted. Before, a full table refused every newcomer, and a session
+  that never sent a keep-alive held its seat for ever. Provisional.
 
 ## Changes in 0.1.0-alpha.4
 
@@ -463,3 +483,4 @@ nor the wire-format notes settle, one line each:
 - a block search that would find more than 65535 results answers BufferOverflow
 - Device::add and add_at raise PropertyChanged for ActionObjects (3.2) on the block added to, the value its whole new member list, once for all the adds since it was last announced, at the device's next call that can queue output (transmit, receive, handle_timeout, with, disconnect or a session closing, set_lockable ending a lock)
 - a block with more than 65535 members raises nothing when its member list is announced; that counts as one dropped event
+- when max_sessions sessions are open, a new one takes the place of the session without a heartbeat that has been silent longest, if that is at least min_idle_evict_ms; otherwise it is refused

@@ -9,11 +9,12 @@ use aes70_device::generated::*;
 use aes70_device::testing::Peer;
 use aes70_device::{impl_object, AddError, Block, Context, Device, DeviceInfo, Limits};
 use aes70_model::{
-    EventId, MethodId, OcaBlockMember, OcaClassID, OcaClassIdentification, OcaDB,
-    OcaManagerDescriptor, OcaManufacturer, OcaObjectIdentification, OcaProduct, OcaStatus,
+    oca_root, oca_subscription_manager, EventId, MethodId, OcaBlockMember, OcaClassID,
+    OcaClassIdentification, OcaDB, OcaEvent, OcaEventID, OcaLockState, OcaManagerDescriptor,
+    OcaManufacturer, OcaNotificationDeliveryMode, OcaObjectIdentification, OcaProduct, OcaStatus,
     OCA_BLOCK,
 };
-use aes70_ocp1::{decode_pdu, encode_pdu, Command, Pdu};
+use aes70_ocp1::{decode_pdu, encode_pdu, Command, KeepAlive, Pdu};
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 
@@ -413,13 +414,169 @@ fn max_sessions() {
     let mut limits = Limits::default();
     limits.max_sessions = 2;
     let mut dev = Device::new(info(), limits);
-    let a = dev.connect(0).unwrap();
+    let a = dev.connect(0).unwrap().session;
     let _b = dev.connect(0).unwrap();
     assert_eq!(dev.connect(0), None);
     dev.disconnect(a);
     assert!(!dev.is_open(a));
-    let c = dev.connect(0).unwrap();
+    let c = dev.connect(0).unwrap().session;
     assert_ne!(c, a);
+}
+
+/// A device of two seats whose idle rule is `min_idle` ms.
+fn two_seats(min_idle: u64) -> Device {
+    let mut limits = Limits::default();
+    limits.max_sessions = 2;
+    limits.min_idle_evict_ms = min_idle;
+    Device::new(info(), limits)
+}
+
+/// One command PDU calling GetRole (1.5) on the root block.
+fn get_role_pdu(handle: u32) -> Vec<u8> {
+    command_pdu(true, &[(handle, 100, oca_root::GET_ROLE)])
+}
+
+/// The bytes of the keep-alive PDU carrying `k`.
+fn keep_alive_bytes(k: KeepAlive) -> Vec<u8> {
+    let mut out = Vec::new();
+    encode_pdu(&Pdu::KeepAlive(k), &mut out).unwrap();
+    out
+}
+
+/// A keep-alive PDU of interval 0 in the seconds form, which `encode_pdu`
+/// refuses to write.
+const KEEP_ALIVE_ZERO: [u8; 12] = [0x3b, 0, 1, 0, 0, 0, 11, 4, 0, 1, 0, 0];
+
+#[test]
+fn full_table_refuses_while_everyone_is_fresh() {
+    let mut dev = two_seats(30_000);
+    let a = dev.connect(0).unwrap();
+    assert_eq!(a.evicted, None);
+    dev.connect(0).unwrap();
+    assert_eq!(dev.connect(29_999), None);
+    assert!(dev.is_open(a.session));
+}
+
+#[test]
+fn full_table_evicts_the_longest_silent_session_without_heartbeat() {
+    let mut dev = two_seats(30_000);
+    let a = dev.connect(0).unwrap().session;
+    let b = dev.connect(0).unwrap().session;
+    dev.receive(b, &get_role_pdu(1), 10_000); // any whole command PDU: b was heard at 10 s
+    let c = dev.connect(30_000).unwrap();
+    assert_eq!(c.evicted, Some(a));
+    assert!(!dev.is_open(a) && dev.is_open(b) && dev.is_open(c.session));
+    assert_eq!(dev.connect(39_999), None); // b silent 29_999 ms, c fresh
+    assert_eq!(dev.connect(40_000).unwrap().evicted, Some(b));
+}
+
+#[test]
+fn a_tie_evicts_the_lowest_session_id() {
+    let mut dev = two_seats(30_000);
+    let a = dev.connect(0).unwrap().session;
+    let b = dev.connect(0).unwrap().session;
+    assert!(a < b);
+    assert_eq!(dev.connect(30_000).unwrap().evicted, Some(a));
+    assert!(dev.is_open(b));
+}
+
+#[test]
+fn a_session_with_a_heartbeat_is_never_evicted() {
+    let mut dev = two_seats(30_000);
+    let a = dev.connect(0).unwrap().session;
+    let b = dev.connect(0).unwrap().session;
+    dev.receive(a, &keep_alive_bytes(KeepAlive::Seconds(600)), 0);
+    let c = dev.connect(60_000).unwrap();
+    assert_eq!(c.evicted, Some(b)); // not a, though just as silent
+    dev.receive(
+        c.session,
+        &keep_alive_bytes(KeepAlive::Seconds(600)),
+        60_000,
+    );
+    assert_eq!(dev.connect(200_000), None); // both have a heartbeat: nobody to evict
+    assert!(dev.is_open(a));
+}
+
+#[test]
+fn a_heartbeat_turned_off_makes_a_session_evictable_again() {
+    let mut dev = two_seats(30_000);
+    let a = dev.connect(0).unwrap().session;
+    let b = dev.connect(0).unwrap().session;
+    dev.receive(a, &keep_alive_bytes(KeepAlive::Seconds(600)), 0);
+    dev.receive(b, &keep_alive_bytes(KeepAlive::Seconds(600)), 0);
+    assert_eq!(dev.connect(500), None); // both have a heartbeat
+    dev.receive(a, &KEEP_ALIVE_ZERO, 1_000);
+    assert!(dev.is_open(a));
+    assert_eq!(dev.connect(30_999), None); // a silent 29_999 ms
+    let c = dev.connect(31_000).unwrap();
+    assert_eq!(c.evicted, Some(a));
+    assert!(dev.is_open(b));
+}
+
+#[test]
+fn room_left_means_nobody_is_evicted() {
+    let mut dev = two_seats(30_000);
+    let a = dev.connect(0).unwrap().session;
+    let b = dev.connect(3_600_000).unwrap();
+    assert_eq!(b.evicted, None);
+    assert!(dev.is_open(a) && dev.is_open(b.session));
+}
+
+#[test]
+fn eviction_frees_what_the_session_held() {
+    let mut limits = Limits::default();
+    limits.max_sessions = 2;
+    let mut dev = Device::new(info(), limits);
+    let g = dev.add(dev.root(), "gain", G(0.0)).unwrap().ono();
+    let mut a = Peer::connect(&mut dev);
+    let mut b = Peer::connect(&mut dev);
+    let () = a
+        .call(&mut dev, g, oca_root::SET_LOCK_NO_READ_WRITE, &())
+        .unwrap();
+    subscribe_changes(&mut a, &mut dev, 100);
+    assert_eq!(dev.subscriptions_held(a.session()), 1);
+    b.now = 10_000;
+    subscribe_changes(&mut b, &mut dev, g);
+    b.take_notifications();
+    let c = dev.connect(30_000).unwrap();
+    assert_eq!(c.evicted, Some(a.session()));
+    assert!(!dev.is_open(a.session()));
+    assert_eq!(dev.subscriptions_held(a.session()), 0);
+    assert_eq!(dev.tree().lock(g).1, None);
+    b.poll(&mut dev);
+    let mut states = Vec::new();
+    for pdu in b.take_notifications() {
+        let Pdu::Notifications2(ns) = decode_pdu(&pdu).unwrap().pdu else {
+            panic!("a new-style notification")
+        };
+        for n in ns {
+            assert_eq!(n.emitter, g);
+            // Property 1.6 (LockState), its value, change type CurrentChanged.
+            if let [0, 1, 0, 6, state, 1] = n.data {
+                states.push(*state);
+            }
+        }
+    }
+    assert_eq!(states, [OcaLockState::NoLock as u8]);
+}
+
+/// Subscribes `p` to event 1.1 (PropertyChanged) of `ono`, new style.
+fn subscribe_changes(p: &mut Peer, dev: &mut Device, ono: u32) {
+    let event = OcaEvent {
+        emitter_o_no: ono,
+        event_id: OcaEventID {
+            def_level: 1,
+            event_index: 1,
+        },
+    };
+    let () = p
+        .call(
+            dev,
+            aes70_model::object_numbers::SUBSCRIPTION_MANAGER,
+            oca_subscription_manager::ADD_SUBSCRIPTION2,
+            &(event, OcaNotificationDeliveryMode::Normal, Vec::<u8>::new()),
+        )
+        .unwrap();
 }
 
 #[test]
@@ -614,6 +771,7 @@ fn core_rules_are_provisional() {
         "answering every command DeviceError",
         "ROOT_BLOCK_ONO",
         "FIRST_FREE_ONO",
+        "min_idle_evict_ms",
     ] {
         assert!(p.iter().any(|r| r.contains(needle)), "{needle}: {p:#?}");
     }

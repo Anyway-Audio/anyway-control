@@ -154,7 +154,7 @@ impl Recorder {
 /// The recorded session, and the gain the write went to.
 fn recorded() -> (Vec<Step>, u32) {
     let (mut dev, ch) = amp();
-    let session = dev.connect(0).unwrap();
+    let session = dev.connect(0).unwrap().session;
     let mut r = Recorder {
         conn: Connection::new(Limits::default(), 0),
         mirror: Mirror::new(MirrorLimits::default()),

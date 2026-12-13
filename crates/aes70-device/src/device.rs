@@ -59,6 +59,16 @@ const DEVICE_MANAGER_ROLE: &str = "DeviceManager";
 /// Role (and name in `GetManagers`) of the subscription manager. Provisional.
 const SUBSCRIPTION_MANAGER_ROLE: &str = "SubscriptionManager";
 
+/// What [`Device::connect`] did.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Admitted {
+    /// The new session.
+    pub session: SessionId,
+    /// The session closed to make room for it; its transport is to be closed.
+    pub evicted: Option<SessionId>,
+}
+
 /// An AES70 device: its objects, and the sessions of the controllers
 /// talking to it. Bytes and time go in, bytes come out; it does no
 /// networking of its own. Time is a monotonic count of milliseconds given by
@@ -252,11 +262,34 @@ impl Device {
         }
     }
 
-    /// Opens a session; `None` when `Limits::max_sessions` are open.
-    pub fn connect(&mut self, now: u64) -> Option<SessionId> {
+    /// Opens a session at `now`.
+    ///
+    /// With fewer than `Limits::max_sessions` open it is always admitted,
+    /// and nobody is evicted. With the table full, the session without a
+    /// heartbeat that has been silent longest (lowest id on a tie) is closed
+    /// to make room, as [`Device::disconnect`] would close it, if it has
+    /// been silent at least `Limits::min_idle_evict_ms`; it is
+    /// [`Admitted::evicted`], and its transport is to be closed. A session
+    /// with a heartbeat is never evicted: its own timeout ends it. `None`
+    /// when the table is full and nobody may be evicted. (Provisional.)
+    pub fn connect(&mut self, now: u64) -> Option<Admitted> {
         let now = self.advance(now);
+        let mut evicted = None;
         if self.sessions.len() >= self.limits.max_sessions {
-            return None;
+            // PROVISIONAL: the idle rule for a full table.
+            let (&oldest, session) = self
+                .sessions
+                .iter()
+                .filter(|(_, session)| !session.has_heartbeat())
+                // min_by_key keeps the first of equals: the lowest id.
+                .min_by_key(|(_, session)| session.last_received())?;
+            if now.saturating_sub(session.last_received()) < self.limits.min_idle_evict_ms {
+                return None;
+            }
+            // Closing it can close others too (a queue its lock release
+            // overflows): they are told by `is_open`, as after any close.
+            self.close(oldest);
+            evicted = Some(oldest);
         }
         // Fewer sessions are open than there are ids, so this ends.
         let mut id = SessionId(self.next_session);
@@ -266,7 +299,10 @@ impl Device {
         self.next_session = id.0.wrapping_add(1);
         self.sessions
             .insert(id, Session::new(self.limits.max_pdu_len, now));
-        Some(id)
+        Some(Admitted {
+            session: id,
+            evicted,
+        })
     }
 
     /// Takes bytes received on session `s`. Each whole PDU is handled in

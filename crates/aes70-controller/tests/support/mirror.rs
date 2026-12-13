@@ -154,7 +154,12 @@ impl Rig {
     /// session closed (the mirror is not started on it).
     pub fn reconnect(&mut self) {
         self.link.dev.disconnect(self.link.session);
-        self.link.session = self.link.dev.connect(self.link.now).expect("a session");
+        self.link.session = self
+            .link
+            .dev
+            .connect(self.link.now)
+            .expect("a session")
+            .session;
         self.link.conn = Connection::new(Limits::default(), self.link.now);
         self.framer = Framer::default();
     }
