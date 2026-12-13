@@ -13,11 +13,10 @@
 //! through a [`DeviceHandle`](crate::device::DeviceHandle). Every listener and every handed-over stream
 //! feeds the one session table of the device.
 //!
-//! A session that has set a keep-alive interval is never evicted by the
-//! idle rule of a full session table, and the controller chooses the
-//! interval: over TCP such a peer can hold a seat for up to three of its own
-//! intervals without sending anything (a known limit; see
-//! `Device::connect`).
+//! A session that has set a keep-alive interval of at most
+//! `Limits::max_trusted_keep_alive_ms` (default 60 s) is never evicted by
+//! the idle rule of a full session table; one that set a longer interval
+//! counts as having none (see `Device::connect`).
 //!
 //! A connection is read and written through `AsyncRead::poll_read` and
 //! `AsyncWrite::poll_write` only (a batch fully written is followed by

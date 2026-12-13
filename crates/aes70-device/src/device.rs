@@ -270,11 +270,12 @@ impl Device {
     /// to make room, as [`Device::disconnect`] would close it, if it has
     /// been silent at least `Limits::min_idle_evict_ms`; it is
     /// [`Admitted::evicted`], and its transport is to be closed. A session
-    /// with a heartbeat is never evicted: its own timeout ends it. The
-    /// controller chooses that interval and nothing here caps it, so a
-    /// session can hold its seat for up to three of its own intervals
-    /// without sending anything (a known limit). `None` when the table is
-    /// full and nobody may be evicted. (Provisional.)
+    /// whose heartbeat is longer than `Limits::max_trusted_keep_alive_ms`
+    /// counts as one without. A session with a heartbeat within that
+    /// length is never evicted: its own timeout ends it, so it can hold its
+    /// seat for up to three of its own intervals (3 minutes by default)
+    /// without sending anything. `None` when the table is full and nobody
+    /// may be evicted. (Provisional.)
     pub fn connect(&mut self, now: u64) -> Option<Admitted> {
         let now = self.advance(now);
         let mut evicted = None;
@@ -283,7 +284,12 @@ impl Device {
             let (&oldest, session) = self
                 .sessions
                 .iter()
-                .filter(|(_, session)| !session.has_heartbeat())
+                // A heartbeat longer than trusted shields nobody.
+                .filter(|(_, session)| {
+                    session
+                        .heartbeat_ms()
+                        .is_none_or(|ms| ms > self.limits.max_trusted_keep_alive_ms)
+                })
                 // min_by_key keeps the first of equals: the lowest id.
                 .min_by_key(|(_, session)| session.last_received())?;
             if now.saturating_sub(session.last_received()) < self.limits.min_idle_evict_ms {

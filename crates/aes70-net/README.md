@@ -337,7 +337,8 @@ assert_eq!(name, "Amp 1");
   silent `Limits::min_idle_evict_ms`, the device evicts it for the
   newcomer: the server shuts down the evicted session's stream in the same
   turn (over TCP its peer sees end-of-file) and serves the newcomer. A session with a
-  heartbeat is never the one evicted.
+  heartbeat of at most `Limits::max_trusted_keep_alive_ms` (default 60 s) is
+  never the one evicted; a longer heartbeat counts as none.
 - An accept error about one incoming connection is skipped; running out of
   file descriptors or memory pauses that listener for 100 ms; a listener
   that is unusable ends `Server::run` with its error.

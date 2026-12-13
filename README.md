@@ -75,7 +75,14 @@ This writes the model crate's `src/generated/`, and the `src/generated.rs` of `a
 
 ## Changes since 0.1.0-alpha.5
 
-Not yet released; every crate is still `0.1.0-alpha.5`. No API change.
+Not yet released; every crate is still `0.1.0-alpha.5`. One addition to
+the API, no breaking change.
+
+- `aes70-device`: new `Limits::max_trusted_keep_alive_ms` (default
+  60_000). In a full session table, a session whose keep-alive interval is
+  longer counts as one without a heartbeat, so the idle rule can evict it
+  for a newcomer; before, any heartbeat (up to 65535 s) shielded it.
+  `Limits` is `#[non_exhaustive]`. Provisional.
 
 - `aes70-net`: at most 256 controller-side shutdowns of closed
   connections' streams run at once in the process; a stream closed past

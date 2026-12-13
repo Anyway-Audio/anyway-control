@@ -425,9 +425,15 @@ fn max_sessions() {
 
 /// A device of two seats whose idle rule is `min_idle` ms.
 fn two_seats(min_idle: u64) -> Device {
+    two_seats_trusting(min_idle, Limits::default().max_trusted_keep_alive_ms)
+}
+
+/// Two seats, a heartbeat up to `trusted` ms shielding its session.
+fn two_seats_trusting(min_idle: u64, trusted: u64) -> Device {
     let mut limits = Limits::default();
     limits.max_sessions = 2;
     limits.min_idle_evict_ms = min_idle;
+    limits.max_trusted_keep_alive_ms = trusted;
     Device::new(info(), limits)
 }
 
@@ -499,7 +505,7 @@ fn a_tie_evicts_the_lowest_session_id() {
 
 #[test]
 fn a_session_with_a_heartbeat_is_never_evicted() {
-    let mut dev = two_seats(30_000);
+    let mut dev = two_seats_trusting(30_000, 600_000); // 600 s trusted
     let a = dev.connect(0).unwrap().session;
     let b = dev.connect(0).unwrap().session;
     dev.receive(a, &keep_alive_bytes(KeepAlive::Seconds(600)), 0);
@@ -516,7 +522,7 @@ fn a_session_with_a_heartbeat_is_never_evicted() {
 
 #[test]
 fn a_heartbeat_turned_off_makes_a_session_evictable_again() {
-    let mut dev = two_seats(30_000);
+    let mut dev = two_seats_trusting(30_000, 600_000); // 600 s trusted
     let a = dev.connect(0).unwrap().session;
     let b = dev.connect(0).unwrap().session;
     dev.receive(a, &keep_alive_bytes(KeepAlive::Seconds(600)), 0);
@@ -528,6 +534,56 @@ fn a_heartbeat_turned_off_makes_a_session_evictable_again() {
     let c = dev.connect(31_000).unwrap();
     assert_eq!(c.evicted, Some(a));
     assert!(dev.is_open(b));
+}
+
+/// A heartbeat longer than `Limits::max_trusted_keep_alive_ms` (default
+/// 60 s) does not shield its session: in a full table it is evictable as
+/// a session without one. Here a session that announced 65535 s and then
+/// fell silent for over 30 s gives way to a newcomer, while a session
+/// that keeps to a 10 s heartbeat does not.
+#[test]
+fn a_heartbeat_longer_than_trusted_does_not_hold_a_seat() {
+    let mut dev = two_seats(30_000);
+    let long = dev.connect(0).unwrap().session;
+    let kept = dev.connect(0).unwrap().session;
+    dev.receive(long, &keep_alive_bytes(KeepAlive::Seconds(65535)), 0);
+    for t in [0, 10_000, 20_000] {
+        dev.receive(kept, &keep_alive_bytes(KeepAlive::Seconds(10)), t);
+    }
+    assert_eq!(dev.connect(29_999), None); // long silent 29_999 ms
+    dev.receive(kept, &keep_alive_bytes(KeepAlive::Seconds(10)), 30_000);
+    let c = dev.connect(30_001).unwrap();
+    assert_eq!(c.evicted, Some(long));
+    assert!(!dev.is_open(long) && dev.is_open(kept) && dev.is_open(c.session));
+}
+
+/// Sessions that keep to a heartbeat within the trusted length are never
+/// evicted, however full the table.
+#[test]
+fn a_kept_heartbeat_within_trusted_holds_its_seat() {
+    let mut dev = two_seats(30_000);
+    let a = dev.connect(0).unwrap().session;
+    let b = dev.connect(0).unwrap().session;
+    for t in (0..=60_000).step_by(10_000) {
+        dev.receive(a, &keep_alive_bytes(KeepAlive::Seconds(10)), t);
+        dev.receive(b, &keep_alive_bytes(KeepAlive::Millis(60_000)), t);
+    }
+    assert_eq!(dev.connect(65_000), None);
+    assert!(dev.is_open(a) && dev.is_open(b));
+}
+
+/// The threshold is the device's: raised, a 65535 s heartbeat is trusted
+/// again.
+#[test]
+fn the_trusted_keep_alive_length_is_a_limit() {
+    let mut limits = Limits::default();
+    limits.max_sessions = 1;
+    limits.max_trusted_keep_alive_ms = 65_535_000;
+    let mut dev = Device::new(info(), limits);
+    let a = dev.connect(0).unwrap().session;
+    dev.receive(a, &keep_alive_bytes(KeepAlive::Seconds(65535)), 0);
+    assert_eq!(dev.connect(3_600_000), None);
+    assert_eq!(Limits::default().max_trusted_keep_alive_ms, 60_000);
 }
 
 #[test]

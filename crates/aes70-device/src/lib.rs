@@ -190,4 +190,5 @@ pub const PROVISIONAL: &[&str] = &[
     "Device::add and add_at raise PropertyChanged for ActionObjects (3.2) on the block added to, the value its whole new member list, once for all the adds since it was last announced, at the device's next call that can queue output (transmit, receive, handle_timeout, with, disconnect or a session closing, set_lockable ending a lock)",
     "a block with more than 65535 members raises nothing when its member list is announced; that counts as one dropped event",
     "when max_sessions sessions are open, a new one takes the place of the session without a heartbeat that has been silent longest, if that is at least min_idle_evict_ms; otherwise it is refused",
+    "a session whose keep-alive interval is longer than Limits::max_trusted_keep_alive_ms (default 60_000 ms) counts as one without a heartbeat for that rule: once the table is full it can be taken; its heartbeat and its own timeout run as announced",
 ];
