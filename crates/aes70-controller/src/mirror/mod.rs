@@ -274,13 +274,39 @@ pub enum Change {
     /// missing. Given once; a recovery works `truncated` out afresh and
     /// gives it again only if it was not given before the loss.
     Truncated,
-    /// The task running the mirror over TCP (`tcp::MirrorHandle`, feature
-    /// `tokio`) has ended: the last change, after the writes it held have failed. Nothing more
-    /// comes; stop reading. A [`Mirror`] driven by hand never gives it.
+    /// The task running the mirror (`tcp::MirrorHandle`, feature `tokio`,
+    /// or another adapter's, through [`Mirror::task_ended`]) has ended: the
+    /// last change, given once, after the writes it held have failed.
+    /// Nothing more comes; stop reading. A [`Mirror`] driven by hand never
+    /// gives it.
     Ended,
 }
 
 /// A local copy of one device, kept up to date through one connection.
+///
+/// # Driving the mirror from your own task
+///
+/// An adapter that runs the mirror in a task of its own, with handles in
+/// other tasks (as `tcp::MirrorHandle` does), drives it so:
+///
+/// 1. [`Mirror::start`] on each new connection; then every event of the
+///    connection to [`Mirror::handle`], and [`Mirror::turn`] whenever
+///    the connection has room again. Every call that takes a connection
+///    does nothing (or is `Err(NotLive)`) unless it is the connection the
+///    mirror was last started on.
+/// 2. A write taken by a handle: [`Mirror::check_write`] at once (the
+///    handle gets its error), the [`Prepared`] it gives queued, then
+///    [`Mirror::set_prepared`] in the task; one the task cannot spend,
+///    [`Mirror::write_refused`].
+/// 3. Wake the readers when [`Mirror::changes_queued`] has moved;
+///    [`Mirror::has_changes`] tells whether some wait.
+/// 4. A connection lost with another to come: [`Mirror::connection_lost_with`].
+///    At the task's end, on every path: [`Mirror::connection_ended`],
+///    then `write_refused` for each write still queued, then
+///    [`Mirror::task_ended`] (once; a second call adds nothing).
+///
+/// None of these panics in any state; a call in the wrong state is a
+/// no-op or an error, as each says.
 pub struct Mirror {
     limits: MirrorLimits,
     state: MirrorState,

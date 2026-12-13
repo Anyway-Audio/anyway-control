@@ -163,9 +163,11 @@ fn lost(shared: &Shared, reason: CloseReason, failed: bool) {
         inner.client = None;
         inner.mirror.connection_lost_with(reason.clone());
         inner.last_loss = Some(reason.clone());
-        for (ono, id, _, _) in inner.take_writes() {
+        for prepared in inner.take_writes() {
             let error = Error::Closed(reason.clone());
-            inner.mirror.write_refused(ono, id, error);
+            inner
+                .mirror
+                .write_refused(prepared.ono(), prepared.id(), error);
         }
         if failed {
             inner.failed_attempts = inner.failed_attempts.saturating_add(1);
@@ -191,8 +193,10 @@ impl Drop for Ended {
             inner.watch_all = false;
             inner.wishes.clear();
             inner.mirror.connection_ended(Error::TaskEnded);
-            for (ono, id, _, _) in inner.take_writes() {
-                inner.mirror.write_refused(ono, id, Error::TaskEnded);
+            for prepared in inner.take_writes() {
+                inner
+                    .mirror
+                    .write_refused(prepared.ono(), prepared.id(), Error::TaskEnded);
             }
             inner.mirror.task_ended();
         }

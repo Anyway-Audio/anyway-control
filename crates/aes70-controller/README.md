@@ -324,20 +324,36 @@ mirror's own commands. Then:
 
 An adapter that runs the mirror in a task of its own (as `tcp_mirror`
 does, with its handle in other tasks) has eight more methods, public with
-no feature: `turn(conn, now)` starts the work waiting that the connection
-has room for; `changes_queued()` counts the changes queued since the
-mirror was made (when it moves, changes came) and `has_changes()` says
-whether some wait to be taken; `connection_ended(error)` is
-`connection_lost` for a connection that will not come back, the writes
-failing with `error`; `task_ended()` queues the last change, `Ended`;
-`write_refused(ono, id, error)` reports a write handed over that never
-reached the mirror as `WriteFailed`. A write taken in one task and sent in
-another is split in two: `check_write(ono, id, &value, &queued)` refuses
-what `set` would refuse, counting the writes `queued` elsewhere (one per
-property) against `MirrorLimits::max_changes`, and gives a
-`mirror::Prepared` (the setter and the encoded value);
-`set_prepared(conn, ono, id, value, prepared, now)` spends it, checking
-again what can have changed since.
+no feature, and the type `mirror::Prepared`:
+
+- `turn(conn, now)` starts the work waiting that the connection has room
+  for; it does nothing unless the mirror is `Syncing` or `Live` on
+  `conn`, the connection it was last started on (a mirror turned only on
+  a foreign connection stalls, with no error).
+- `changes_queued()` counts the changes queued since the mirror was made
+  (it only grows: when it moves, changes came); `has_changes()` says
+  whether some wait to be taken. Both in any state.
+- A write taken in one task and sent in another is split in two:
+  `check_write(ono, id, value, &queued)` refuses what `set` would refuse
+  (`NotLive` unless `Live`), counting the writes `queued` elsewhere (one
+  per property) against `MirrorLimits::max_changes`, and gives a
+  `Prepared` that holds the object, the property and the value it was
+  checked for (`ono()`, `id()`, `value()`) with the setter and the
+  encoded value; `set_prepared(conn, prepared, now)` writes exactly that,
+  checking again what can have changed: `NotLive` unless `Live` on its
+  own connection, `UnknownObject` when the object is gone or now of
+  another class, `Busy`. On an error nothing is sent.
+- `write_refused(ono, id, error)` reports, as `WriteFailed`, a write the
+  adapter held and never gave to `set_prepared` (or that `set_prepared`
+  refused); never for one `set_prepared` accepted.
+- At the task's end, on every path and in this order:
+  `connection_ended(error)` (as `connection_lost`, for a connection that
+  will not come back: `Lost`, the writes failing with `error`; nothing
+  unless `Syncing` or `Live`), then `write_refused` for each write still
+  queued, then `task_ended()`, which queues `Change::Ended` once (a second
+  call adds nothing) and changes nothing else.
+
+No call panics in any state.
 
 ## Over TCP with tokio
 
@@ -460,8 +476,14 @@ measures a mirror of about 100,000 objects against `max_total_bytes`.
 - The mirror's adapter surface is public, with no feature (it was
   crate-private behind `tokio`): `Mirror::turn`, `changes_queued`,
   `has_changes`, `connection_ended`, `task_ended`, `write_refused`,
-  `check_write` and `set_prepared`, and the type `mirror::Prepared`. No
-  change of behaviour.
+  `check_write` and `set_prepared`, and the type `mirror::Prepared`.
+  A `Prepared` carries the object, property and value it was checked for
+  (`ono()`, `id()`, `value()`): `check_write(ono, id, value, &queued)`
+  takes the value by value, and `set_prepared(conn, prepared, now)` takes
+  no object, property or value of its own. `set_prepared` also refuses
+  (`UnknownObject`) an object now of another class than when checked, and
+  `task_ended` queues `Change::Ended` only once; nothing else changes in
+  behaviour.
 
 ## Changes in 0.1.0-alpha.4
 

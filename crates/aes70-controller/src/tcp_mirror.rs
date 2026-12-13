@@ -170,18 +170,19 @@ impl Shared {
     }
 }
 
-/// A write queued by [`MirrorHandle::set`]: its order, value and check.
-struct Queued(u64, Value, Prepared);
+/// A write queued by [`MirrorHandle::set`]: its order and its check
+/// (which holds the value).
+struct Queued(u64, Prepared);
 
 impl Inner {
     /// Takes the queued writes, in the order their properties were first
     /// written.
-    fn take_writes(&mut self) -> Vec<(u32, PropertyId, Value, Prepared)> {
-        let mut writes: Vec<_> = core::mem::take(&mut self.writes).into_iter().collect();
-        writes.sort_unstable_by_key(|(_, q)| q.0);
+    fn take_writes(&mut self) -> Vec<Prepared> {
+        let mut writes: Vec<_> = core::mem::take(&mut self.writes).into_values().collect();
+        writes.sort_unstable_by_key(|q| q.0);
         writes
             .into_iter()
-            .map(|((ono, id), Queued(_, value, prepared))| (ono, id, value, prepared))
+            .map(|Queued(_, prepared)| prepared)
             .collect()
     }
 
@@ -198,11 +199,9 @@ impl Inner {
                 self.mirror.unwatch(conn, ono, now);
             }
         }
-        for (ono, id, value, prepared) in self.take_writes() {
-            if let Err(error) = self
-                .mirror
-                .set_prepared(conn, ono, id, value, prepared, now)
-            {
+        for prepared in self.take_writes() {
+            let (ono, id) = (prepared.ono(), prepared.id());
+            if let Err(error) = self.mirror.set_prepared(conn, prepared, now) {
                 self.mirror.write_refused(ono, id, error);
             }
         }
@@ -363,18 +362,13 @@ impl MirrorHandle {
             if inner.ended {
                 return Err(Error::TaskEnded);
             }
-            let prepared = inner.mirror.check_write(ono, id, &value, &inner.writes)?;
+            let prepared = inner.mirror.check_write(ono, id, value, &inner.writes)?;
             match inner.writes.get_mut(&(ono, id)) {
-                Some(queued) => {
-                    queued.1 = value;
-                    queued.2 = prepared;
-                }
+                Some(queued) => queued.1 = prepared,
                 None => {
                     let order = inner.next_write;
                     inner.next_write += 1;
-                    inner
-                        .writes
-                        .insert((ono, id), Queued(order, value, prepared));
+                    inner.writes.insert((ono, id), Queued(order, prepared));
                 }
             }
         }

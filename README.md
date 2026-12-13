@@ -96,7 +96,10 @@ This writes the model crate's `src/generated/`, and the `src/generated.rs` of `a
   `changes_queued`, `has_changes`, `connection_ended`, `task_ended`,
   `write_refused`, `check_write`, `set_prepared` and
   `mirror::Prepared`, for an adapter that runs the mirror in a task of
-  its own. No change of behaviour.
+  its own. A `Prepared` carries the object, property and value it was
+  checked for, so `set_prepared(conn, prepared, now)` writes exactly that;
+  it is `UnknownObject` for an object now of another class, and
+  `task_ended` gives `Change::Ended` once.
 - New crate `aes70-net` (not published yet): the tokio network
   adapters. Module `device` (feature `device`) is the TCP server of
   `aes70_device::tcp`, moved, with the same `serve_tcp`, `Server::run`,

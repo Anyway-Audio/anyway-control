@@ -7,7 +7,7 @@
 
 use super::{Change, Mirror, MirrorState};
 use crate::{generic, Call, Connection, Error};
-use aes70_model::{MethodId, PropertyId};
+use aes70_model::{ClassInfo, MethodId, PropertyId};
 use aes70_ocp1::{encode_value, Params, Value};
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
@@ -25,12 +25,37 @@ struct Slot {
 }
 
 /// A write checked against the copy; made by [`Mirror::check_write`],
-/// spent by [`Mirror::set_prepared`]. It holds the setter and the value,
-/// encoded. For an adapter that runs the mirror in a task of its own.
+/// spent by [`Mirror::set_prepared`]. It holds what it was checked for
+/// (the object, the property and the value) with the setter and the value
+/// encoded, so it can only be spent as checked. An adapter may hold it
+/// across turns (in a queue of writes for its task); `set_prepared` checks
+/// again what can have changed meanwhile.
 #[derive(Debug)]
 pub struct Prepared {
+    ono: u32,
+    id: PropertyId,
+    value: Value,
+    /// The class of the object when checked.
+    class: &'static ClassInfo,
     method: MethodId,
     bytes: Vec<u8>,
+}
+
+impl Prepared {
+    /// The object written.
+    pub fn ono(&self) -> u32 {
+        self.ono
+    }
+
+    /// The property written.
+    pub fn id(&self) -> PropertyId {
+        self.id
+    }
+
+    /// The value written.
+    pub fn value(&self) -> &Value {
+        &self.value
+    }
 }
 
 /// A value waiting to be written, encoded once, with its setter.
@@ -90,21 +115,29 @@ impl Mirror {
         if !self.is_on(conn) {
             return Err(Error::NotLive);
         }
-        let prepared = self.check_write::<()>(ono, id, &value, &BTreeMap::new())?;
-        self.set_prepared(conn, ono, id, value, prepared, now)
+        let prepared = self.check_write::<()>(ono, id, value, &BTreeMap::new())?;
+        self.set_prepared(conn, prepared, now)
     }
 
-    /// What [`Mirror::set`] refuses that the copy shows, in its order,
-    /// and otherwise the setter and the encoded value. `queued` are writes
-    /// waiting elsewhere to be handed to `set_prepared` (an adapter's
-    /// queue, one per property, as the TCP handle's): they count against
-    /// `MirrorLimits::max_changes` as the mirror's own do. For an adapter
-    /// that runs the mirror in a task of its own.
+    /// The first half of [`Mirror::set`], for an adapter that takes a
+    /// write in one task and sends it in another: what `set` refuses that
+    /// the copy shows, in its order, and otherwise a [`Prepared`] write of
+    /// `value` to property `id` of object `ono`, to be spent by
+    /// [`Mirror::set_prepared`]. Nothing is sent and nothing changes.
+    /// `queued` are writes waiting elsewhere to be handed to
+    /// `set_prepared` (an adapter's queue, one per property, as the TCP
+    /// handle's): they count against `MirrorLimits::max_changes` as the
+    /// mirror's own do.
+    ///
+    /// Errors: `NotLive` unless the mirror is `Live` (it takes no
+    /// connection, so a foreign one is caught by `set_prepared`);
+    /// `UnknownObject`, `NoSetter`, `Encode`, `TooLarge` and `Busy` as
+    /// for `set`. Never panics.
     pub fn check_write<Q>(
         &self,
         ono: u32,
         id: PropertyId,
-        value: &Value,
+        value: Value,
         queued: &BTreeMap<(u32, PropertyId), Q>,
     ) -> Result<Prepared, Error> {
         if self.state != MirrorState::Live {
@@ -120,7 +153,7 @@ impl Mirror {
             .ok_or(Error::NoSetter)?
             .id;
         let mut bytes = Vec::new();
-        encode_value(&info.ty, value, &mut bytes).map_err(Error::Encode)?;
+        encode_value(&info.ty, &value, &mut bytes).map_err(Error::Encode)?;
         if bytes.len() > self.limits.max_value_bytes {
             return Err(Error::TooLarge);
         }
@@ -140,27 +173,47 @@ impl Mirror {
                 return Err(Error::Busy);
             }
         }
-        Ok(Prepared { method, bytes })
+        Ok(Prepared {
+            ono,
+            id,
+            value,
+            class: entry.class,
+            method,
+            bytes,
+        })
     }
 
-    /// Writes a value [`Mirror::check_write`] passed, on `conn`; what can
-    /// have changed since is checked again (`NotLive`, also off its own
-    /// connection; `UnknownObject`; `Busy`). For an adapter that runs the
-    /// mirror in a task of its own.
+    /// The second half of [`Mirror::set`]: writes what `prepared` was
+    /// checked for (its object, property and value) on `conn`, as `set`
+    /// does from there on. What can have changed since the check is checked
+    /// again, and on an error nothing is sent and nothing changes:
+    /// `NotLive` unless the mirror is `Live` and `conn` is the connection
+    /// it was last started on (a foreign connection is never written to);
+    /// `UnknownObject` when the object is gone or is now of another class
+    /// than when checked (a recovery found another object at that number);
+    /// `Busy` when `MirrorLimits::max_changes` other properties have
+    /// writes not yet ended. An adapter that cannot spend a `Prepared` it
+    /// holds reports it with [`Mirror::write_refused`]. Never panics.
     pub fn set_prepared(
         &mut self,
         conn: &mut Connection,
-        ono: u32,
-        id: PropertyId,
-        value: Value,
         prepared: Prepared,
         now: u64,
     ) -> Result<(), Error> {
         if self.state != MirrorState::Live || !self.is_on(conn) {
             return Err(Error::NotLive);
         }
-        if !self.objects.contains_key(&ono) {
-            return Err(Error::UnknownObject);
+        let Prepared {
+            ono,
+            id,
+            value,
+            class,
+            method,
+            bytes,
+        } = prepared;
+        match self.objects.get(&ono) {
+            Some(entry) if entry.class.class_id == class.class_id => {}
+            _ => return Err(Error::UnknownObject),
         }
         let key = (ono, id);
         if !self.writes.slots.contains_key(&key)
@@ -171,8 +224,8 @@ impl Mirror {
         let slot = self.writes.slots.entry(key).or_default();
         let waiting = Waiting {
             value,
-            method: prepared.method,
-            bytes: prepared.bytes,
+            method,
+            bytes,
         };
         match &slot.in_flight {
             Some((_, v)) if *v == waiting.value => slot.waiting = None,
