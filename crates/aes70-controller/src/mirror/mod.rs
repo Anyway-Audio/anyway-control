@@ -215,6 +215,10 @@ pub enum Change {
     /// changed. A move
     /// is seen this way when the block it moves to lists it first; in the
     /// other order the reader sees `ObjectRemoved` then `ObjectAdded`.
+    /// Read the entry from the mirror: a change for an object whose change
+    /// waits unread is not queued again, and these changes wait apart from
+    /// `max_changes` (up to `max_objects` of them), so a burst of them
+    /// never overflows the feed by itself.
     Object(u32),
     /// A watched property's value or limits changed, or its read ended.
     /// Read the value from the mirror: a change already waiting is not
@@ -293,7 +297,7 @@ impl Mirror {
     /// A mirror holding nothing, in state `Connecting`.
     pub fn new(limits: MirrorLimits) -> Mirror {
         Mirror {
-            feed: Feed::new(limits.max_changes),
+            feed: Feed::new(limits.max_changes, limits.max_objects),
             limits,
             state: MirrorState::Connecting,
             identity: IdentityReader::default(),

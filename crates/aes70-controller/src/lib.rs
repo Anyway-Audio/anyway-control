@@ -80,7 +80,7 @@ pub const PROVISIONAL: &[&str] = &[
     "a failed removal still forgets the pair",
     "closing forgets every subscription",
     "the mirror emits ObjectAdded and ObjectRemoved only once Live or during a recovery; objects found during the first sync are read from objects() when Live comes",
-    "past max_changes the mirror's feed drops new Property changes and queues one Overflow until it is taken; other changes are queued up to twice max_changes, then dropped, except State, Identity, Truncated, Ended and WriteFailed, which are always queued",
+    "past max_changes the mirror's feed drops new Property changes and queues one Overflow until it is taken; other changes are queued up to twice max_changes, then dropped, except State, Identity, Truncated, Ended and WriteFailed, which are always queued, and Object, which waits apart: one per object while unread, not counted in max_changes, up to max_objects of them, then dropped with an Overflow",
     "when the connection's subscription limit is reached the mirror does not wait: a block it cannot subscribe is still walked, a watch it cannot subscribe leaves the object unwatched (with Change::Object each time once Live), and the mirror is truncated",
     "the mirror reads a watched object's values only once its subscribe has been answered",
     "a subscribe the device refuses leaves the object not followed and, once Live, gives Change::Object; a watched object keeps watched, its values read once, and a later watch tries the subscribe again",

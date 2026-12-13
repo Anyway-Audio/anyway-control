@@ -294,6 +294,7 @@ impl Mirror {
             self.request_unsubscribe(x);
             self.jobs.claims.remove(&x);
             self.jobs.awaiting.remove(&x);
+            self.label_forget(x);
             self.fail_writes_of(x, &Error::UnknownObject);
             if self.announces_objects() {
                 self.feed.push(Change::ObjectRemoved(x));

@@ -141,8 +141,7 @@ This writes the model crate's `src/generated/`, and the `src/generated.rs` of `a
   delays the tree: the mirror reads labels only once `Live`, after all
   other work, at most 4 at once, for every object whose class has one (not
   the managers), and each label read that changes the entry arrives as
-  `Change::Object` (a large device's first labels can overflow the feed:
-  re-read on `Overflow`). A refusal by status (`BadONo` included; the
+  `Change::Object`. A refusal by status (`BadONo` included; the
   object stays) or an answer past `max_value_bytes` leaves `None`; after
   a label read times out no more are asked on that connection and what was
   known is kept. A label's `PropertyChanged` (a followed object) keeps it
@@ -205,6 +204,15 @@ This writes the model crate's `src/generated/`, and the `src/generated.rs` of `a
   was stored as the value). The mirror gives the new
   `Change::Exception(ono)` instead, once while one for the object waits
   unread. `oca watch` ignores it.
+- `aes70-controller`: the mirror's feed holds one `Change::Object` per
+  object while it waits unread (a later one for the same object is not
+  queued again, as for `Property`), and these wait apart from
+  `max_changes`, up to `max_objects` of them. So the burst of label reads
+  after `Live` on a large device no longer overflows the feed and pushes
+  out watched values' changes. A reader that counted `Object` changes
+  can see fewer (the entry is read from the mirror either way). The
+  mirror's queue of labels to read is now kept per object (in object
+  number order, once each), and an object removed leaves it.
 
 ## Changes in 0.1.0-alpha.3
 

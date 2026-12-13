@@ -382,8 +382,8 @@ fn object_added_at_runtime_appears() {
         [
             Change::ObjectAdded(inner.ono()),
             // The new block's subscription is confirmed: it is followed;
-            // then its label comes.
-            Change::Object(inner.ono()),
+            // then its label comes, the first change still unread
+            // standing for both.
             Change::Object(inner.ono()),
             Change::ObjectAdded(deep),
             Change::Object(deep)

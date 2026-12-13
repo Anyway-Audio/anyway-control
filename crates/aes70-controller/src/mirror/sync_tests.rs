@@ -94,3 +94,23 @@ fn stale_subscribe_at_the_limit_forgets_nothing() {
     assert!(entry.watched && entry.followed);
     assert!(m.subscribed.contains(&4096));
 }
+
+/// An object removed leaves the queue of labels to read: churn on a
+/// device cannot grow it past the objects held.
+#[test]
+fn a_removed_object_leaves_the_label_queue() {
+    let mut m = Mirror::new(MirrorLimits::default());
+    m.state = MirrorState::Syncing;
+    for ono in 4096..4196 {
+        assert!(m.adopt(ono, OCA_GAIN.class_id.into(), None, Some("g".into())));
+    }
+    assert_eq!(m.jobs.labels.len(), 100);
+    for ono in 4096..4196 {
+        m.remove_detached(ono);
+    }
+    assert_eq!(m.jobs.labels.len(), 0);
+    // Queued twice, it is read once.
+    assert!(m.adopt(5000, OCA_GAIN.class_id.into(), None, Some("g".into())));
+    m.push(Work::Label(5000));
+    assert_eq!(m.jobs.labels.len(), 1);
+}

@@ -482,8 +482,7 @@ measures a mirror of about 100,000 objects against `max_total_bytes`.
   delays the tree: the mirror reads labels only once `Live`, after all
   other work, at most 4 at once, for every object whose class has one (not
   the managers), and each label read that changes the entry arrives as
-  `Change::Object` (a large device's first labels can overflow the feed:
-  re-read on `Overflow`). A refusal by status (`BadONo` included; the
+  `Change::Object`. A refusal by status (`BadONo` included; the
   object stays) or an answer past `max_value_bytes` leaves `None`; after
   a label read times out no more are asked on that connection and what was
   known is kept. A label's `PropertyChanged` (a followed object) keeps it
@@ -528,6 +527,15 @@ measures a mirror of about 100,000 objects against `max_total_bytes`.
   was stored as the value). The mirror gives the new
   `Change::Exception(ono)` instead, once while one for the object waits
   unread. `oca watch` ignores it.
+- `aes70-controller`: the mirror's feed holds one `Change::Object` per
+  object while it waits unread (a later one for the same object is not
+  queued again, as for `Property`), and these wait apart from
+  `max_changes`, up to `max_objects` of them. So the burst of label reads
+  after `Live` on a large device no longer overflows the feed and pushes
+  out watched values' changes. A reader that counted `Object` changes
+  can see fewer (the entry is read from the mirror either way). The
+  mirror's queue of labels to read is now kept per object (in object
+  number order, once each), and an object removed leaves it.
 
 ## Rust version
 
@@ -567,7 +575,7 @@ the model nor the wire-format notes settle, one line each:
 - a failed removal still forgets the pair
 - closing forgets every subscription
 - the mirror emits ObjectAdded and ObjectRemoved only once Live or during a recovery; objects found during the first sync are read from objects() when Live comes
-- past max_changes the mirror's feed drops new Property changes and queues one Overflow until it is taken; other changes are queued up to twice max_changes, then dropped, except State, Identity, Truncated, Ended and WriteFailed, which are always queued
+- past max_changes the mirror's feed drops new Property changes and queues one Overflow until it is taken; other changes are queued up to twice max_changes, then dropped, except State, Identity, Truncated, Ended and WriteFailed, which are always queued, and Object, which waits apart: one per object while unread, not counted in max_changes, up to max_objects of them, then dropped with an Overflow
 - when the connection's subscription limit is reached the mirror does not wait: a block it cannot subscribe is still walked, a watch it cannot subscribe leaves the object unwatched (with Change::Object each time once Live), and the mirror is truncated
 - the mirror reads a watched object's values only once its subscribe has been answered
 - a subscribe the device refuses leaves the object not followed and, once Live, gives Change::Object; a watched object keeps watched, its values read once, and a later watch tries the subscribe again

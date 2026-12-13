@@ -101,9 +101,10 @@ pub(super) struct Jobs {
     /// Commands that timed out and were sent again, by kind and object
     /// (0 for the managers), until one of the kind works.
     pub(super) retried: BTreeSet<(Retry, u32)>,
-    /// Objects whose label is to be read: started only while `Live` and
-    /// no other work waits, never part of the sync.
-    labels: VecDeque<u32>,
+    /// Objects whose label is to be read, once each, in object-number
+    /// order: started only while `Live` and no other work waits, never
+    /// part of the sync. An object removed leaves it.
+    labels: BTreeSet<u32>,
     /// Label reads started and not yet answered.
     labels_started: usize,
     /// A label read timed out on this connection: no more are asked.
@@ -115,7 +116,7 @@ impl Mirror {
     pub(super) fn push(&mut self, work: Work) {
         if let Work::Label(o) = work {
             if !self.jobs.labels_off {
-                self.jobs.labels.push_back(o);
+                self.jobs.labels.insert(o);
             }
             return;
         }
@@ -189,6 +190,11 @@ impl Mirror {
         self.run_labels(conn, now);
     }
 
+    /// Object `o` is gone: its label is not to be read.
+    pub(super) fn label_forget(&mut self, o: u32) {
+        self.jobs.labels.remove(&o);
+    }
+
     /// A label read timed out: none more are asked on this connection.
     pub(super) fn labels_timed_out(&mut self) {
         self.jobs.labels_off = true;
@@ -206,7 +212,7 @@ impl Mirror {
             && self.jobs.labels_started < MAX_LABELS
             && self.jobs.started.len() < MAX_STARTED
         {
-            let Some(o) = self.jobs.labels.pop_front() else {
+            let Some(o) = self.jobs.labels.pop_first() else {
                 return;
             };
             match self.begin(conn, Work::Label(o), now) {
@@ -216,7 +222,7 @@ impl Mirror {
                 }
                 Ok(None) => {}
                 Err(Error::OutputFull | Error::Busy) => {
-                    self.jobs.labels.push_front(o);
+                    self.jobs.labels.insert(o);
                     return;
                 }
                 Err(Error::Closed(reason)) => {

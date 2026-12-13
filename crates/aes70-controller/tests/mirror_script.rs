@@ -594,3 +594,67 @@ fn an_exception_notification_changes_no_value() {
     s.notify(&pdu);
     assert_eq!(gain(&s), ValueState::Current(Value::F32(5.0)));
 }
+
+/// A label read per object after `Live` on a large device, the feed not
+/// drained: one `Object` change per object, waiting apart from the
+/// bounded changes, so labels alone never overflow the feed and a watched
+/// value's change still gets in.
+#[test]
+fn labels_of_a_large_device_do_not_overflow_the_feed() {
+    const N: u32 = 10_000;
+    let list: Vec<OcaObjectIdentification> = (0..N)
+        .map(|i| member(10_000 + i, OCA_GAIN.class_id))
+        .collect();
+    let labels = std::cell::Cell::new(0u32);
+    let answer = |c: &Sent| match (c.target, c.method) {
+        (ROOT, GET_MEMBERS) => one(&list),
+        (_, GET_ROLE) => one(&format!("R{}", c.target)),
+        (_, oca_worker::GET_LABEL) => {
+            labels.set(labels.get() + 1);
+            one(&format!("L{}", c.target))
+        }
+        (_, m) if m == oca_gain::GET_GAIN => support::mirror::gain_reply(0.0),
+        _ => base(c),
+    };
+    let mut s = Scripted::new(MirrorLimits::default());
+    s.mirror.watch(&mut s.conn, 10_000, 0);
+    s.serve(answer);
+    assert_eq!(s.mirror.state(), MirrorState::Live);
+    // Every object's label, the root's too (the watched one's also by its
+    // watch).
+    assert!(labels.get() > N, "{}", labels.get());
+    // A label changed again while its first change waits is not queued
+    // again.
+    let pdu = Script::notification2(
+        10_000,
+        PROPERTY_CHANGED,
+        false,
+        &changed(
+            oca_worker::PROP_LABEL,
+            &to_bytes(&String::from("Again")).unwrap(),
+        ),
+    );
+    s.notify(&pdu);
+    let pdu = Script::notification2(
+        10_000,
+        PROPERTY_CHANGED,
+        false,
+        &changed(oca_gain::PROP_GAIN, &3.0f32.to_be_bytes()),
+    );
+    s.notify(&pdu);
+    let changes = s.changes();
+    assert!(!changes.contains(&Change::Overflow), "no overflow");
+    let objects = changes
+        .iter()
+        .filter(|c| matches!(c, Change::Object(_)))
+        .count();
+    assert_eq!(objects, N as usize + 1);
+    assert!(changes.contains(&Change::Property {
+        ono: 10_000,
+        id: oca_gain::PROP_GAIN
+    }));
+    assert_eq!(
+        s.mirror.object(10_000).unwrap().label.as_deref(),
+        Some("Again")
+    );
+}
