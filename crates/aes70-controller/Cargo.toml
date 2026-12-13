@@ -37,3 +37,7 @@ all-features = true
 [[test]]
 name = "tcp"
 required-features = ["tokio"]
+
+[[test]]
+name = "tcp_mirror"
+required-features = ["tokio"]

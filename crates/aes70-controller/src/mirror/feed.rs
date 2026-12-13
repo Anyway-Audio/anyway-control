@@ -18,6 +18,8 @@ pub(super) struct Feed {
     waiting: BTreeSet<(u32, PropertyId)>,
     overflowed: bool,
     max: usize,
+    /// Changes queued since the feed was made, `Overflow` included.
+    queued: u64,
 }
 
 impl Feed {
@@ -27,6 +29,7 @@ impl Feed {
             waiting: BTreeSet::new(),
             overflowed: false,
             max,
+            queued: 0,
         }
     }
 
@@ -53,6 +56,7 @@ impl Feed {
             }
         }
         self.queue.push_back(change);
+        self.queued += 1;
     }
 
     pub(super) fn pop(&mut self) -> Option<Change> {
@@ -72,6 +76,34 @@ impl Feed {
         if !self.overflowed {
             self.overflowed = true;
             self.queue.push_back(Change::Overflow);
+            self.queued += 1;
         }
+    }
+}
+
+/// What the TCP task (`tcp_mirror`) needs of the mirror beyond its
+/// public surface.
+#[cfg(feature = "tokio")]
+impl super::Mirror {
+    /// Starts the work waiting that the connection has room for, as any
+    /// call with `conn` does.
+    pub(crate) fn turn(&mut self, conn: &mut crate::Connection, now: u64) {
+        self.pump(conn, now);
+    }
+
+    /// Changes queued since the mirror was made: when it moves, changes
+    /// came.
+    pub(crate) fn changes_queued(&self) -> u64 {
+        self.feed.queued
+    }
+
+    /// True while changes wait to be taken.
+    pub(crate) fn has_changes(&self) -> bool {
+        !self.feed.queue.is_empty()
+    }
+
+    /// A write handed over for the mirror ended without reaching it.
+    pub(crate) fn write_refused(&mut self, ono: u32, id: PropertyId, error: crate::Error) {
+        self.feed.push(Change::WriteFailed { ono, id, error });
     }
 }

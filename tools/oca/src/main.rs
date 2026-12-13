@@ -2,7 +2,8 @@
 //!
 //! `oca info <host:port>` prints the device's identity and how many
 //! objects its tree holds; `oca tree <host:port>` prints the tree;
-//! `oca get`, `oca set` and `oca call` read, write and call on one object.
+//! `oca get`, `oca set` and `oca call` read, write and call on one object;
+//! `oca watch` prints values and their changes as they come.
 //! Exit codes: 0 ok, 1 the device answered with an error (or no object
 //! matches), 2 could not connect or lost the connection (or no outcome
 //! within `--timeout`), 64 bad usage (a value that does not parse, a
@@ -16,6 +17,7 @@ mod support;
 mod target;
 mod text;
 mod walk;
+mod watch;
 
 use aes70_controller::generic::{self, Reading};
 use aes70_controller::model::{ClassInfo, PropertyInfo, TypeDesc};
@@ -52,6 +54,12 @@ enum Command {
     Set(Set),
     /// Calls a method of an object and prints its outputs, one per line.
     Call(CallMethod),
+    /// Prints the value of each property of an object, or of every
+    /// object, then "<role path>.<Property> = <value>" for each change,
+    /// with "# lost connection", "# reconnected", "# missed changes" and
+    /// "# incomplete" as they happen; reconnects once the device has been
+    /// reached. An object with no known role path prints as #<number>.
+    Watch(watch::Watch),
 }
 
 #[derive(clap::Args)]
@@ -435,6 +443,7 @@ async fn call(args: &CallMethod, client: &Client) -> Result<String, Failure> {
 
 async fn run(command: &Command) -> Result<String, Failure> {
     let target = match command {
+        Command::Watch(args) => return watch::watch(args).await.map(|()| String::new()),
         Command::Info(t) | Command::Tree(t) => t,
         Command::Get(g) => &g.target,
         Command::Set(s) => &s.target,
@@ -448,6 +457,7 @@ async fn run(command: &Command) -> Result<String, Failure> {
             Command::Get(args) => get(args, &client).await,
             Command::Set(args) => set(args, &client).await,
             Command::Call(args) => call(args, &client).await,
+            Command::Watch(_) => Ok(String::new()),
         };
         client.close();
         out
@@ -477,7 +487,11 @@ async fn main() -> ExitCode {
     };
     match run(&cli.command).await {
         Ok(out) => {
-            print!("{out}");
+            // `watch` prints as it goes, and leaves nothing (a closed
+            // stdout included) for here.
+            if !out.is_empty() {
+                print!("{out}");
+            }
             ExitCode::SUCCESS
         }
         Err(f) => {

@@ -12,6 +12,9 @@
 //! (1 MiB) of their data. When one more comes in, the oldest are dropped
 //! and counted; the reader's next item is then [`Lagged`](crate::tcp::Lagged) with that count,
 //! before the notifications kept.
+//!
+//! [`mirror_tcp`](crate::tcp::mirror_tcp) runs the live mirror on such a task, reconnecting,
+//! behind a [`MirrorHandle`](crate::tcp::MirrorHandle) usable from any thread.
 
 use crate::generated::events::oca_root::PROPERTY_CHANGED;
 use crate::{
@@ -35,6 +38,8 @@ use std::vec::Vec;
 use tokio::net::{TcpStream, ToSocketAddrs};
 use tokio::sync::{mpsc, oneshot, watch, Notify};
 use tokio::time::{sleep_until, Instant, Sleep};
+
+pub use crate::tcp_mirror::{mirror_tcp, MirrorHandle, MirrorOptions, WRITE_QUEUE};
 
 /// Bytes read from the socket at a time.
 const READ_CHUNK: usize = 64 * 1024;
@@ -107,6 +112,36 @@ pub async fn connect_tcp(addr: impl ToSocketAddrs, limits: Limits) -> io::Result
     let stream = TcpStream::connect(addr).await?;
     // Without it the connection still works, only slower.
     let _ = stream.set_nodelay(true);
+    let (client, runner) = runner(limits);
+    tokio::spawn(runner.run(stream, None));
+    Ok(client)
+}
+
+/// Shares a connection's task with the [`Client`]s: given every event
+/// first, and a turn whenever the connection may have room for its work.
+pub(crate) trait Rider: Send {
+    /// A turn: at the start, after events are handled and after bytes are
+    /// written.
+    fn turn(&mut self, conn: &mut Connection, now: u64);
+    /// Offered every event before the clients' routing; true when it was
+    /// the rider's own, routed no further.
+    fn event(&mut self, conn: &mut Connection, event: &Event, now: u64) -> bool;
+    /// `Ready(true)` when the rider asks for a turn, `Ready(false)` when it
+    /// is done: the connection is then closed (`CloseReason::Local`).
+    fn poll_wake(&mut self, cx: &mut Context<'_>) -> Poll<bool>;
+}
+
+/// A connection's task, made with its [`Client`] before it runs.
+pub(crate) struct Runner<'r> {
+    task: Task<'r>,
+    requests: mpsc::Receiver<Request>,
+    control: mpsc::UnboundedReceiver<Control>,
+    closed: watch::Sender<Option<CloseReason>>,
+}
+
+/// A client and the task it talks to, with `limits`; the connection's
+/// clock counts milliseconds from here.
+pub(crate) fn runner<'r>(limits: Limits) -> (Client, Runner<'r>) {
     let (requests_tx, requests) = mpsc::channel(REQUEST_QUEUE);
     let (control_tx, control) = mpsc::unbounded_channel();
     let (closed_tx, closed) = watch::channel(None);
@@ -119,14 +154,32 @@ pub async fn connect_tcp(addr: impl ToSocketAddrs, limits: Limits) -> io::Result
         next_sink: 0,
         unsubscribing: VecDeque::new(),
         control_tx: control_tx.clone(),
+        rider: None,
     };
-    tokio::spawn(task.run(stream, requests, control, closed_tx));
-    Ok(Client {
+    let client = Client {
         requests: requests_tx,
         control: control_tx,
         closed,
         close_sent: Arc::new(AtomicBool::new(false)),
-    })
+    };
+    let runner = Runner {
+        task,
+        requests,
+        control,
+        closed: closed_tx,
+    };
+    (client, runner)
+}
+
+impl<'r> Runner<'r> {
+    /// Runs the connection on `stream` until it closes, with `rider`
+    /// given its events first.
+    pub(crate) async fn run(mut self, stream: TcpStream, rider: Option<&'r mut dyn Rider>) {
+        self.task.rider = rider;
+        self.task
+            .run(stream, self.requests, self.control, self.closed)
+            .await;
+    }
 }
 
 impl Client {
@@ -369,7 +422,7 @@ impl<T> TypedSubscription<T> {
 }
 
 /// The connection's task: the connection, and who waits on it.
-struct Task {
+struct Task<'r> {
     conn: Connection,
     /// Time 0 of the connection's clock.
     start: Instant,
@@ -382,6 +435,8 @@ struct Task {
     unsubscribing: VecDeque<Key>,
     /// For the subscriptions the task makes.
     control_tx: mpsc::UnboundedSender<Control>,
+    /// Given every event first (the live mirror, on a mirrored connection).
+    rider: Option<&'r mut dyn Rider>,
 }
 
 /// What woke the task.
@@ -392,17 +447,20 @@ enum Wake {
     Timeout,
     Readable,
     Writable,
+    /// The rider asks for a turn (`true`) or is done.
+    Rider(bool),
 }
 
 /// Every source that is ready, or `Pending` with a waker registered on
 /// each of them.
-fn poll_wakes(
+fn poll_wakes<'r>(
     cx: &mut Context<'_>,
     stream: &TcpStream,
     writing: bool,
     requests: &mut mpsc::Receiver<Request>,
     control: &mut mpsc::UnboundedReceiver<Control>,
     timer: Option<Pin<&mut Sleep>>,
+    rider: Option<&mut (dyn Rider + 'r)>,
 ) -> Poll<Vec<Wake>> {
     let mut wakes = Vec::new();
     // Controls first: an unsubscribe goes out before calls made after it.
@@ -414,6 +472,9 @@ fn poll_wakes(
         Poll::Ready(Some(r)) => wakes.push(Wake::Request(r)),
         Poll::Ready(None) => wakes.push(Wake::RequestsEnded),
         Poll::Pending => {}
+    }
+    if let Some(Poll::Ready(asked)) = rider.map(|r| r.poll_wake(cx)) {
+        wakes.push(Wake::Rider(asked));
     }
     if let Some(timer) = timer {
         if timer.poll(cx).is_ready() {
@@ -434,7 +495,7 @@ fn poll_wakes(
     }
 }
 
-impl Task {
+impl Task<'_> {
     /// Milliseconds since `start`, the connection's clock.
     fn now(&self) -> u64 {
         u64::try_from(self.start.elapsed().as_millis()).unwrap_or(u64::MAX)
@@ -454,6 +515,8 @@ impl Task {
         let mut timer = Box::pin(sleep_until(self.start));
         loop {
             if let Some(reason) = self.conn.closed().cloned() {
+                // Whatever the close left for the rider and the waiters.
+                self.route();
                 for buffer in self.sinks.values().flatten() {
                     buffer.1.close();
                 }
@@ -463,6 +526,7 @@ impl Task {
                 return;
             }
             self.retry_unsubscribes();
+            self.ride();
             if sent == out.len() {
                 out = self.conn.transmit();
                 sent = 0;
@@ -486,6 +550,22 @@ impl Task {
             if self.conn.closed().is_some() {
                 continue;
             }
+            if self.rider.is_some() {
+                // The bytes are out: the rider may have room again, and
+                // the events just routed are its batch.
+                self.ride();
+                if self.conn.closed().is_some() {
+                    continue;
+                }
+                if sent == out.len() {
+                    let more = self.conn.transmit();
+                    if !more.is_empty() {
+                        out = more;
+                        sent = 0;
+                        continue;
+                    }
+                }
+            }
 
             let deadline = self
                 .conn
@@ -503,6 +583,7 @@ impl Task {
                     &mut requests,
                     &mut control,
                     deadline.map(|_| timer.as_mut()),
+                    self.rider.as_deref_mut(),
                 )
             })
             .await;
@@ -531,6 +612,9 @@ impl Task {
                     },
                     // The top of the loop writes.
                     Wake::Writable => {}
+                    // The top of the loop gives the rider its turn.
+                    Wake::Rider(true) => {}
+                    Wake::Rider(false) => self.conn.close(CloseReason::Local),
                 }
                 // Each event goes to its waiter before another command can
                 // be given the ID of one that has ended.
@@ -596,9 +680,27 @@ impl Task {
         }
     }
 
-    /// Hands every pending event of the connection to whoever waits for it.
+    /// The rider's turn, and what it made happen at once.
+    fn ride(&mut self) {
+        if self.rider.is_some() {
+            let now = self.now();
+            if let Some(rider) = self.rider.as_deref_mut() {
+                rider.turn(&mut self.conn, now);
+            }
+            self.route();
+        }
+    }
+
+    /// Hands every pending event of the connection to whoever waits for
+    /// it, the rider first.
     fn route(&mut self) {
         while let Some(event) = self.conn.poll_event() {
+            if let Some(rider) = self.rider.as_deref_mut() {
+                let now = u64::try_from(self.start.elapsed().as_millis()).unwrap_or(u64::MAX);
+                if rider.event(&mut self.conn, &event, now) {
+                    continue;
+                }
+            }
             match event {
                 Event::Answer { id, result } => {
                     if let Some(finish) = self.calls.remove(&id) {

@@ -22,6 +22,8 @@ mod subscribe;
 /// Talking to a device over TCP with tokio.
 #[cfg(feature = "tokio")]
 pub mod tcp;
+#[cfg(feature = "tokio")]
+mod tcp_mirror;
 
 pub use call::Call;
 pub use classes::{resolve_class, Resolved};
@@ -91,4 +93,7 @@ pub const PROVISIONAL: &[&str] = &[
     "a recovery removes managers the device no longer lists or lists with another class ID",
     "during a recovery identity() shows the identity read before until the re-read is complete",
     "a watch of an object whose class ID changed across a recovery is dropped with the old object",
+    "mirror_tcp waits first_retry_ms after a failed attempt or a loss, doubled after each attempt that does not reach Live, up to max_retry_ms; a sync that reaches Live starts it again from first_retry_ms",
+    "MirrorHandle keeps watch, unwatch and watch_all as each object's latest wish, watch_all clearing those before it, until the task hands them to the mirror on a connection",
+    "a write MirrorHandle::set queued that the mirror then refuses ends with WriteFailed carrying the mirror's error; one still queued when the connection is lost carries Closed(Transport)",
 ];

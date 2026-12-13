@@ -171,9 +171,23 @@ while let Some(value) = changes.next().await { /* Ok(dB), or Err(Lagged / Decode
 - The connection's clock counts milliseconds of tokio's `Instant` from the
   connect, so tests with paused time work.
 
+`tcp::mirror_tcp(addr, options)` runs the live mirror (`mirror::Mirror`) the
+same way, in a task that connects, mirrors and, with `options.reconnect`,
+connects again (after `first_retry_ms`, doubling to `max_retry_ms`; reset
+once a sync reaches `Live`), the mirror recovering on the new connection.
+The `MirrorHandle` it returns is cloneable and callable from any thread,
+async or not, and never waits on the network: `read(|m| ...)` runs a quick
+closure on the copy under its lock, `take_changes()` drains the feed,
+`watch`, `unwatch` and `watch_all` are queued for the task (never lost
+between connections), `set` checks what the copy can tell and queues the
+write (`Busy` past `WRITE_QUEUE`, 256), `set_waker` is called after each
+batch of changes (a graphical program asks for a redraw), `changed().await`
+resolves while changes wait, and `client()` gives a `Client` of the
+mirrored connection, whose calls and subscriptions share it with the
+mirror. The task ends when every handle is dropped.
+
 ## What is not there yet
 
-- A mirror of a device's objects.
 - Commands a device sends are ignored, and an old-style notification's
   subscriber context is dropped.
 - Checked only against `aes70-device`.
@@ -234,3 +248,6 @@ the model nor the wire-format notes settle, one line each:
 - a recovery removes managers the device no longer lists or lists with another class ID
 - during a recovery identity() shows the identity read before until the re-read is complete
 - a watch of an object whose class ID changed across a recovery is dropped with the old object
+- mirror_tcp waits first_retry_ms after a failed attempt or a loss, doubled after each attempt that does not reach Live, up to max_retry_ms; a sync that reaches Live starts it again from first_retry_ms
+- MirrorHandle keeps watch, unwatch and watch_all as each object's latest wish, watch_all clearing those before it, until the task hands them to the mirror on a connection
+- a write MirrorHandle::set queued that the mirror then refuses ends with WriteFailed carrying the mirror's error; one still queued when the connection is lost carries Closed(Transport)
