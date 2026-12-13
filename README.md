@@ -126,6 +126,10 @@ This writes the model crate's `src/generated/`, and the `src/generated.rs` of `a
   wrap the stream in TLS) each time.
 - `aes70-device`: new `Device::sessions_open()`, how many sessions are
   open.
+- `oca`: the device argument may be `tcp://host:port` as well as
+  `host:port`; `udp://`, `ws://`, other schemes and an argument not ending
+  in `:<port>` are usage errors (exit 64; a missing port used to be exit
+  2). `oca` runs on `aes70-net`.
 
 ## Changes in 0.1.0-alpha.4
 

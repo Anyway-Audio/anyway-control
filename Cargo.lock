@@ -326,6 +326,7 @@ version = "0.1.0-alpha.4"
 dependencies = [
  "aes70-controller",
  "aes70-device",
+ "aes70-net",
  "clap",
  "serde_json",
  "tokio",

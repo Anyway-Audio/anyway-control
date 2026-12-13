@@ -13,6 +13,7 @@
 //! within `--timeout`), 64 bad usage (a value that does not parse, a
 //! name the class does not have).
 
+mod device_arg;
 mod identity;
 mod print;
 #[cfg(test)]
@@ -25,9 +26,10 @@ mod watch;
 
 use aes70_controller::generic::{self, Reading};
 use aes70_controller::model::{ClassInfo, PropertyInfo, TypeDesc};
-use aes70_controller::tcp::{connect_tcp, Client};
 use aes70_controller::{Caller, Error, Limits};
+use aes70_net::controller::{connect_tcp, Client};
 use clap::{Parser, Subcommand};
+use device_arg::DeviceArg;
 use identity::identity;
 use print::Info;
 use std::process::ExitCode;
@@ -123,8 +125,8 @@ struct CallMethod {
 
 #[derive(clap::Args)]
 struct Target {
-    /// The device, as host:port.
-    device: String,
+    /// The device, as host:port or tcp://host:port.
+    device: DeviceArg,
     /// Print JSON.
     #[arg(long)]
     json: bool,
@@ -223,7 +225,7 @@ fn json_line(json: &serde_json::Value) -> String {
 async fn connect(target: &Target) -> Result<Client, Failure> {
     let mut limits = Limits::default();
     limits.command_timeout_ms = u64::try_from(target.timeout.as_millis()).unwrap_or(u64::MAX);
-    connect_tcp(target.device.as_str(), limits)
+    connect_tcp(target.device.addr(), limits)
         .await
         .map_err(|e| Failure {
             code: 2,
@@ -235,7 +237,7 @@ async fn info(target: &Target, client: &Client) -> Result<String, Failure> {
     // Only the count is printed: no labels.
     let limits = WalkLimits::default();
     let (identity, walked) = tokio::join!(identity(client), walk(client, limits));
-    let walked = walked.map_err(|e| walk_failure(&target.device, e))?;
+    let walked = walked.map_err(|e| walk_failure(target.device.addr(), e))?;
     notes(&walked);
     let info = Info {
         identity,
@@ -257,7 +259,7 @@ async fn tree(args: &Tree, client: &Client, until: Instant) -> Result<String, Fa
     };
     let walked = walk(client, limits)
         .await
-        .map_err(|e| walk_failure(&target.device, e))?;
+        .map_err(|e| walk_failure(target.device.addr(), e))?;
     notes(&walked);
     Ok(if target.json {
         json_line(&print::tree_json(&walked.root))

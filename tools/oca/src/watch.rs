@@ -5,6 +5,7 @@
 //! `oca watch`: the starting value of each watched property, then a line
 //! per change, from the controller's live mirror over TCP.
 
+use crate::device_arg::DeviceArg;
 use crate::print::{escape, json_text, value_json};
 use crate::target::path_failure;
 use crate::text::format_value;
@@ -12,8 +13,8 @@ use crate::{readable, refusal, seconds, Failure};
 use aes70_controller::mirror::{Change, Mirror, MirrorState, ValueState};
 use aes70_controller::model::{PropertyId, ROOT_BLOCK_ONO};
 use aes70_controller::ocp1::Value;
-use aes70_controller::tcp::{mirror_tcp, MirrorHandle, MirrorOptions};
 use aes70_controller::Error;
+use aes70_net::controller::{mirror_tcp, MirrorHandle, MirrorOptions};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 use std::sync::Arc;
@@ -28,7 +29,7 @@ mod tests;
 #[derive(clap::Args)]
 pub struct Watch {
     /// The device, as host:port.
-    device: String,
+    device: DeviceArg,
     /// The object: a role path from the root block ("Ch 1/Gain"), "/" for
     /// the root block, or an object number (4097 or #4097); every object
     /// when left out.
@@ -346,7 +347,7 @@ fn print(line: &str) -> bool {
 /// connected, or a closed stdout.
 pub async fn watch(args: &Watch) -> Result<(), Failure> {
     let deadline = args.timeout.map(|t| Instant::now() + t);
-    let handle = mirror_tcp(args.device.clone(), MirrorOptions::default());
+    let handle = mirror_tcp(args.device.addr().to_string(), MirrorOptions::default());
     // Woken after each batch of changes and each failed attempt.
     let woken = Arc::new(Notify::new());
     let w = Arc::clone(&woken);
