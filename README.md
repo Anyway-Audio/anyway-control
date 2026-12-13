@@ -84,7 +84,11 @@ This writes the model crate's `src/generated/`, and the `src/generated.rs` of `a
 - `aes70-controller`: new `Mirror::role_paths()`, every object's role path
   that `Mirror::find` gives back as that object, built in one pass over
   the tree; new `role_path::index`, the same over any tree. `RolePathError`
-  is `#[non_exhaustive]`.
+  is `#[non_exhaustive]`. New `Mirror::tree_generation()`, a number that moves only when an object is added or
+  removed, a role changes or a block's member list changes, never for a
+  label or a value: rebuild a `role_paths` index only when it has moved.
+  A `Change::Object` alone is no reason to rebuild (most are labels).
+  `oca watch` does so, so labels arriving no longer rebuild its index.
 - `oca watch` prints an object whose role path would not name it again
   (same-role siblings, say) as `#<number>`; in JSON `path` is now always a
   string (it was `null` for an object with no known role path, and a

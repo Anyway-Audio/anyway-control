@@ -274,7 +274,10 @@ mirror's own commands. Then:
   a segment matches two or more, `NotFound` when none); `role_paths()`
   the other way, every object's path that `find` gives back as that
   object, built in one pass (same-role siblings and what lies under them
-  are left out: name those by number). An `ObjectEntry` has
+  are left out: name those by number); keep it with `tree_generation()`,
+  which moves only when an object comes or goes, a role changes or a
+  block's member list changes (never for a label or a value), and build it
+  again only when that number has moved. An `ObjectEntry` has
   its class ID and the nearest class the model knows (`exact_class`), its
   `role` (`None` while unread or refused, which an empty role is not),
   its `label` (never delays the tree: read once `Live`, after all other
@@ -438,7 +441,11 @@ measures a mirror of about 100,000 objects against `max_total_bytes`.
 - `aes70-controller`: new `Mirror::role_paths()`, every object's role path
   that `Mirror::find` gives back as that object, built in one pass over
   the tree; new `role_path::index`, the same over any tree. `RolePathError`
-  is `#[non_exhaustive]`.
+  is `#[non_exhaustive]`. New `Mirror::tree_generation()`, a number that moves only when an object is added or
+  removed, a role changes or a block's member list changes, never for a
+  label or a value: rebuild a `role_paths` index only when it has moved.
+  A `Change::Object` alone is no reason to rebuild (most are labels).
+  `oca watch` does so, so labels arriving no longer rebuild its index.
 - `oca watch` prints an object whose role path would not name it again
   (same-role siblings, say) as `#<number>`; in JSON `path` is now always a
   string (it was `null` for an object with no known role path, and a

@@ -174,6 +174,7 @@ impl Mirror {
             },
         );
         self.total_bytes += bytes;
+        self.tree_changed();
         if read_role {
             self.push(Work::Role(ono));
         }
@@ -212,6 +213,9 @@ impl Mirror {
             self.total_bytes = total + new;
         }
         let changed = o.role != before;
+        if changed {
+            self.tree_changed();
+        }
         if over {
             self.truncate();
         }
@@ -285,6 +289,7 @@ impl Mirror {
                 + properties_bytes(entry.properties.len())
                 + entry.properties.iter().map(|p| p.bytes).sum::<usize>();
             self.total_bytes -= bytes;
+            self.tree_changed();
             todo.extend(entry.members.into_iter().flatten());
             // Only the root block and the managers have no owner.
             if entry.owner.is_none() && self.managers.contains(&x) {
@@ -646,6 +651,45 @@ mod tests {
         m.set_label(7, Some("Lead vocal".into()));
         m.remove_object(7);
         assert_eq!(m.total_bytes, 0);
+    }
+
+    /// The tree generation moves when an object comes or goes, a role
+    /// changes or a block's member list changes; never for a label, a
+    /// value, or a list read again unchanged.
+    #[test]
+    fn the_tree_generation_moves_with_roles_and_members_only() {
+        use crate::generic::Member;
+        use aes70_model::{OCA_BLOCK, ROOT_BLOCK_ONO};
+        let mut m = Mirror::new(super::super::MirrorLimits::default());
+        let mut last = m.tree_generation();
+        let mut moved = |m: &Mirror| {
+            let now = m.tree_generation();
+            let moved = now != last;
+            last = now;
+            moved
+        };
+        assert!(m.adopt(ROOT_BLOCK_ONO, OCA_BLOCK.class_id.to_vec(), None, Some("R".into())));
+        assert!(moved(&m), "an object added");
+        let list = vec![Member {
+            ono: 7,
+            class_id: OCA_SWITCH.class_id.to_vec(),
+        }];
+        m.take_members(ROOT_BLOCK_ONO, list.clone());
+        assert!(moved(&m), "a member added");
+        m.take_members(ROOT_BLOCK_ONO, list);
+        assert!(!moved(&m), "the same list read again");
+        m.set_role(7, Some("S".into()));
+        assert!(moved(&m), "a role known");
+        m.set_role(7, Some("S".into()));
+        assert!(!moved(&m), "the same role");
+        assert!(m.set_label(7, Some("Lead vocal".into())));
+        m.label_known(7, Some("Backing".into()));
+        assert!(!moved(&m), "a label");
+        m.watch_known(7);
+        assert!(!moved(&m), "watching");
+        m.take_members(ROOT_BLOCK_ONO, Vec::new());
+        assert!(moved(&m), "a member gone");
+        assert!(m.object(7).is_none());
     }
 
     /// A role is counted as its heap block, the same way as a label.

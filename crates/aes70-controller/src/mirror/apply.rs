@@ -106,6 +106,9 @@ impl Mirror {
             }
         }
         let failed = self.members_failed.remove(&b);
+        if new != old {
+            self.tree_changed();
+        }
         if let Some(e) = self.objects.get_mut(&b) {
             new.shrink_to_fit();
             e.members = Some(new);
@@ -134,6 +137,7 @@ impl Mirror {
                 if let Some(m) = self.objects.get_mut(&to).and_then(|e| e.members.as_mut()) {
                     m.push(o);
                 }
+                self.tree_changed();
                 self.entry_changed(o);
                 self.push(Work::Members(to));
             }

@@ -121,9 +121,10 @@ struct Run {
     told_incomplete: bool,
     /// What was last printed per property.
     shown: BTreeMap<(u32, PropertyId), Shown>,
-    /// The mirror's role paths, built when first needed after a change to
-    /// the tree, so a line costs a lookup, not a walk of its blocks.
-    paths: Option<BTreeMap<u32, String>>,
+    /// The mirror's role paths and the tree generation they were built at,
+    /// built again when first needed after the generation moved, so a line
+    /// costs a lookup, not a walk of its blocks.
+    paths: Option<(u64, BTreeMap<u32, String>)>,
     /// How many times `paths` was built.
     path_builds: usize,
 }
@@ -177,9 +178,13 @@ impl Run {
         let (label, info) = readable(entry.class)
             .into_iter()
             .find(|(_, p)| p.id == id)?;
-        let paths = self.paths.get_or_insert_with(|| {
+        let generation = m.tree_generation();
+        if self.paths.as_ref().is_some_and(|(g, _)| *g != generation) {
+            self.paths = None;
+        }
+        let (_, paths) = self.paths.get_or_insert_with(|| {
             self.path_builds += 1;
-            m.role_paths()
+            (generation, m.role_paths())
         });
         let path = printed_path(paths, ono);
         let text = if self.json {
@@ -244,13 +249,6 @@ impl Run {
         let mut lines = Vec::new();
         let mut to_watch = None;
         for change in changes {
-            // Anything but a value may have changed the tree, or roles.
-            if !matches!(
-                change,
-                Change::Property { .. } | Change::Truncated | Change::Exception(_)
-            ) {
-                self.paths = None;
-            }
             match change {
                 Change::State(MirrorState::Live) => {
                     if !self.ever_live {

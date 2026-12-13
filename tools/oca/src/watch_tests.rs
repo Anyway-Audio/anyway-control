@@ -53,25 +53,27 @@ impl Rig {
 
     /// Moves bytes and events until nothing moves.
     fn pump(&mut self) {
-        loop {
-            let to_dev = self.conn.transmit();
-            if !to_dev.is_empty() {
-                self.dev.receive(self.session, &to_dev, 0);
-            }
-            let mut to_conn = Vec::new();
-            self.dev.transmit(self.session, &mut to_conn);
-            if !to_conn.is_empty() {
-                self.conn.receive(&to_conn, 0);
-            }
-            let mut events = false;
-            while let Some(e) = self.conn.poll_event() {
-                events = true;
-                self.mirror.handle(&mut self.conn, &e, 0);
-            }
-            if to_dev.is_empty() && to_conn.is_empty() && !events {
-                return;
-            }
+        while self.step() {}
+    }
+
+    /// Moves bytes once each way and hands the mirror its events; false
+    /// when nothing moved.
+    fn step(&mut self) -> bool {
+        let to_dev = self.conn.transmit();
+        if !to_dev.is_empty() {
+            self.dev.receive(self.session, &to_dev, 0);
         }
+        let mut to_conn = Vec::new();
+        self.dev.transmit(self.session, &mut to_conn);
+        if !to_conn.is_empty() {
+            self.conn.receive(&to_conn, 0);
+        }
+        let mut events = false;
+        while let Some(e) = self.conn.poll_event() {
+            events = true;
+            self.mirror.handle(&mut self.conn, &e, 0);
+        }
+        !(to_dev.is_empty() && to_conn.is_empty() && !events)
     }
 
     /// The mirror's own changes, taken.
@@ -375,5 +377,64 @@ fn printed_paths_are_built_once_per_tree_change() {
     rig.set_gain(-3.0);
     let lines = feed(&mut run, &rig, changed);
     assert_eq!(lines, [format!("#{}.Gain = -3", gain.ono())]);
+    assert_eq!(run.path_builds, 2);
+}
+
+/// Labels are no part of a role path: 10,000 labels changing on the
+/// device, each an `Object` change (and a value change: labels are
+/// watched too), arriving between changes of a value, build the printed
+/// paths no more than the starting dump did.
+#[test]
+fn labels_arriving_with_value_changes_do_not_rebuild_paths() {
+    use aes70_device::generated::OcaWorker;
+    let limits = aes70_device::Limits {
+        max_subscriptions_per_session: 20_000,
+        ..aes70_device::Limits::default()
+    };
+    let mut dev = Device::new(DeviceInfo::default(), limits);
+    let root = dev.root();
+    let gain = dev
+        .add(root, "Peak", Gain::new("Gain", -80.0..=12.0, 0.0))
+        .unwrap();
+    let mutes: Vec<_> = (0..10_000)
+        .map(|i| dev.add(root, &format!("M{i}"), Mute::new("", false)).unwrap())
+        .collect();
+    let mut rig = Rig::on(dev, gain, MirrorLimits::default());
+    let mut run = all();
+    rig.started(&mut run);
+    assert_eq!(run.path_builds, 1);
+    let mut objects = 0;
+    let mut db = 0.0;
+    for (round, chunk) in mutes.chunks(100).enumerate() {
+        for (i, &m) in chunk.iter().enumerate() {
+            let label = format!("L{round}.{i}");
+            assert_eq!(rig.dev.with(m, |m, cx| m.set_label(cx, label)), Ok(()));
+            if i % 10 == 0 {
+                db = if db < -70.0 { 0.0 } else { db - 0.5 };
+                assert_eq!(rig.dev.with(rig.gain, |g, cx| g.set(cx, db)), Ok(()));
+            }
+        }
+        rig.pump();
+        let changes = rig.changes();
+        objects += changes
+            .iter()
+            .filter(|c| matches!(c, Change::Object(_)))
+            .count();
+        let lines = feed(&mut run, &rig, changes);
+        assert!(lines.len() > 100, "round {round}: {lines:?}");
+        assert_eq!(run.path_builds, 1, "round {round}");
+    }
+    assert_eq!(objects, 10_000);
+    // A tree change still builds them again.
+    rig.dev.add(rig.dev.root(), "Late", Mute::new("", false)).unwrap();
+    rig.pump();
+    let added = rig.changes();
+    rig.set_gain(-1.0);
+    feed(&mut run, &rig, added);
+    let changed = vec![Change::Property {
+        ono: gain.ono(),
+        id: PROP_GAIN,
+    }];
+    assert_eq!(feed(&mut run, &rig, changed), ["Peak.Gain = -1"]);
     assert_eq!(run.path_builds, 2);
 }

@@ -291,6 +291,9 @@ pub struct Mirror {
     told_identity: Option<Identity>,
     /// The ID of the connection the mirror was last started on.
     conn: Option<u32>,
+    /// Moves when an object is added or removed, a role changes or a
+    /// block's member list changes; see [`Mirror::tree_generation`].
+    tree_generation: u64,
 }
 
 impl Mirror {
@@ -315,6 +318,7 @@ impl Mirror {
             recovery: None,
             told_identity: None,
             conn: None,
+            tree_generation: 0,
         }
     }
 
@@ -499,8 +503,11 @@ impl Mirror {
     /// number: the root block, the managers, an object with a role on the
     /// way not known, a same-role sibling and everything under one, and an
     /// object whose role, or an owner's, holds `/`. It describes the tree
-    /// as it is now: build it again after `ObjectAdded`, `ObjectRemoved`
-    /// or `Object` changes.
+    /// as it is now: keep it with the [`Mirror::tree_generation`] it was
+    /// built at, and build it again only when that has moved. A
+    /// `Change::Object` alone says too little: most are labels, which take
+    /// no part in a path, and rebuilding on each would cost the size of the
+    /// tree per label.
     pub fn role_paths(&self) -> BTreeMap<u32, String> {
         let Some(root) = self.root() else {
             return BTreeMap::new();
@@ -518,6 +525,22 @@ impl Mirror {
             |ono| ono,
             |ono| self.objects.get(&ono).and_then(|o| o.role.as_deref()),
         )
+    }
+
+    /// A number that moves whenever something a role path depends on
+    /// does: an object added or removed, a role changed, or a block's member
+    /// list changed (an object moved to another block included). It never
+    /// moves for a label or a value, nor for a member list read again the
+    /// same. Compare it with the one a [`Mirror::role_paths`] index was
+    /// built at to know whether that index is still right. Only its
+    /// changes mean anything (it wraps).
+    pub fn tree_generation(&self) -> u64 {
+        self.tree_generation
+    }
+
+    /// Records that the tree (an object, a role, a member list) changed.
+    fn tree_changed(&mut self) {
+        self.tree_generation = self.tree_generation.wrapping_add(1);
     }
 
     /// The next change, oldest first.
