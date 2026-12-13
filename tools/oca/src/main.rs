@@ -221,7 +221,12 @@ async fn connect(target: &Target) -> Result<Client, Failure> {
 }
 
 async fn info(target: &Target, client: &Client) -> Result<String, Failure> {
-    let (identity, walked) = tokio::join!(identity(client), walk(client, WalkLimits::default()));
+    // Only the count is printed: no labels.
+    let limits = WalkLimits {
+        labels: false,
+        ..WalkLimits::default()
+    };
+    let (identity, walked) = tokio::join!(identity(client), walk(client, limits));
     let walked = walked.map_err(|e| walk_failure(&target.device, e))?;
     notes(&walked);
     let info = Info {

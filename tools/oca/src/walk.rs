@@ -7,7 +7,7 @@
 use aes70_controller::generated::calls::{oca_block, oca_root};
 use aes70_controller::model::{OcaObjectIdentification, OCA_BLOCK, ROOT_BLOCK_ONO};
 use aes70_controller::tcp::Client;
-use aes70_controller::{resolve_class, Caller, Error, Resolved};
+use aes70_controller::{generic, resolve_class, Call, Caller, Error, Resolved};
 use std::collections::{HashMap, HashSet, VecDeque};
 use tokio::task::JoinSet;
 
@@ -23,6 +23,9 @@ pub struct WalkLimits {
     /// The members of a block this deep (the root block is depth 0) are
     /// not read (default 64).
     pub max_depth: usize,
+    /// Whether each object's label is read, with its role (default
+    /// true; `info`, which only counts, leaves it out).
+    pub labels: bool,
 }
 
 impl Default for WalkLimits {
@@ -30,6 +33,7 @@ impl Default for WalkLimits {
         WalkLimits {
             max_objects: 100_000,
             max_depth: 64,
+            labels: true,
         }
     }
 }
@@ -40,6 +44,9 @@ pub struct Node {
     pub ono: u32,
     /// `None` when the device did not give it.
     pub role: Option<String>,
+    /// `None` when the device did not give it, its class has no label,
+    /// or labels were not read.
+    pub label: Option<String>,
     /// The class ID the device reported.
     pub class_id: Vec<u16>,
     pub class: Resolved,
@@ -71,6 +78,7 @@ pub enum WalkError {
 struct Entry {
     ono: u32,
     role: Option<String>,
+    label: Option<String>,
     class_id: Vec<u16>,
     class: Resolved,
     depth: usize,
@@ -82,6 +90,7 @@ impl Entry {
         Entry {
             ono,
             role: None,
+            label: None,
             class: resolve_class(&class_id),
             class_id,
             depth,
@@ -92,11 +101,13 @@ impl Entry {
 
 enum Job {
     Role(usize),
+    Label(usize, Call<String>),
     Members(usize),
 }
 
 enum Done {
     Role(usize, Result<String, Error>),
+    Label(usize, Result<String, Error>),
     Members(usize, Result<Vec<OcaObjectIdentification>, Error>),
 }
 
@@ -106,8 +117,10 @@ fn count(n: usize, one: &str, many: &str) -> String {
 }
 
 /// Reads the tree under the root block: each block's members (`OcaBlock`
-/// method 3.5), then each object's role (`OcaRoot` method 1.5), with at
-/// most 8 commands outstanding. Answers are applied in the order the
+/// method 3.5), then each object's role (`OcaRoot` method 1.5) and, when
+/// `limits.labels` and its class has one, right behind it its label (by
+/// the class's getter, [`generic::label_of`]), with at most 8 commands
+/// outstanding. Answers are applied in the order the
 /// commands were made, so the tree does not depend on timing. An object
 /// number already in the tree is not added again: it stays where it was
 /// first found (breadth first), so a block listing itself or an ancestor
@@ -116,7 +129,18 @@ pub async fn walk(client: &Client, limits: WalkLimits) -> Result<Walk, WalkError
     let mut entries = vec![Entry::new(ROOT_BLOCK_ONO, OCA_BLOCK.class_id.to_vec(), 0)];
     let mut seen = HashSet::from([ROOT_BLOCK_ONO]);
     let mut notes = Vec::new();
-    let mut queue = VecDeque::from([Job::Role(0), Job::Members(0)]);
+    let mut queue = VecDeque::from([Job::Role(0)]);
+    // The label read of entry `i`, when there is one to make.
+    let label_job = |entries: &[Entry], i: usize| {
+        let entry = &entries[i];
+        limits
+            .labels
+            .then(|| generic::label_of(entry.ono, entry.class.class))
+            .flatten()
+            .map(|call| Job::Label(i, call))
+    };
+    queue.extend(label_job(&entries, 0));
+    queue.push_back(Job::Members(0));
     let mut running = JoinSet::new();
     // Answers by the sequence number of their job, applied in order.
     let mut arrived: HashMap<u64, Done> = HashMap::new();
@@ -133,6 +157,9 @@ pub async fn walk(client: &Client, limits: WalkLimits) -> Result<Walk, WalkError
                 Job::Role(i) => {
                     let call = oca_root::get_role(entries[i].ono);
                     running.spawn(async move { (seq, Done::Role(i, client.call(call).await)) });
+                }
+                Job::Label(i, call) => {
+                    running.spawn(async move { (seq, Done::Label(i, client.call(call).await)) });
                 }
                 Job::Members(i) => {
                     let call = oca_block::get_action_objects(entries[i].ono);
@@ -152,6 +179,10 @@ pub async fn walk(client: &Client, limits: WalkLimits) -> Result<Walk, WalkError
                 Done::Role(_, Err(e @ Error::Closed(_))) => return Err(WalkError::Lost(e)),
                 // Printed as unknown.
                 Done::Role(_, Err(_)) => {}
+                Done::Label(i, Ok(label)) => entries[i].label = Some(label),
+                Done::Label(_, Err(e @ Error::Closed(_))) => return Err(WalkError::Lost(e)),
+                // Best effort: a refusal or timeout leaves it unknown.
+                Done::Label(_, Err(_)) => {}
                 Done::Members(0, Err(e)) => return Err(WalkError::RootMembers(e)),
                 Done::Members(_, Err(e @ Error::Closed(_))) => return Err(WalkError::Lost(e)),
                 Done::Members(i, Err(e)) => {
@@ -173,7 +204,7 @@ pub async fn walk(client: &Client, limits: WalkLimits) -> Result<Walk, WalkError
                         if entries.len() >= limits.max_objects {
                             full = true;
                             notes.push(format!("stopped at {} objects", limits.max_objects));
-                            queue.retain(|job| matches!(job, Job::Role(_)));
+                            queue.retain(|job| matches!(job, Job::Role(_) | Job::Label(..)));
                             break;
                         }
                         let n = entries.len();
@@ -183,6 +214,7 @@ pub async fn walk(client: &Client, limits: WalkLimits) -> Result<Walk, WalkError
                         entries.push(entry);
                         entries[i].members.push(n);
                         queue.push_back(Job::Role(n));
+                        queue.extend(label_job(&entries, n));
                         if block {
                             if depth < limits.max_depth {
                                 queue.push_back(Job::Members(n));
@@ -226,6 +258,7 @@ fn build(slots: &mut [Option<Entry>], i: usize) -> Node {
     Node {
         ono: entry.ono,
         role: entry.role,
+        label: entry.label,
         class_id: entry.class_id,
         class: entry.class,
         members: entry.members.iter().map(|&m| build(slots, m)).collect(),

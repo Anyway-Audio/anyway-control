@@ -119,7 +119,9 @@ pub fn info_json(info: &Info) -> Value {
 /// One line per object, `<role>  <ClassName>  #<ono>`, members under
 /// their block indented two spaces more; `+` after a class name the
 /// model does not have exactly, `?` for a role the device did not give,
-/// `(no role)` for an empty one; roles are escaped ([`escape`]).
+/// `(no role)` for an empty one; after the role, `"<label>"` when the
+/// label is known, not empty and not the role itself; roles and labels
+/// are escaped ([`escape`]).
 pub fn tree_text(root: &Node) -> String {
     let mut out = String::new();
     line(&mut out, root, 0);
@@ -133,10 +135,16 @@ fn line(out: &mut String, node: &Node, depth: usize) {
         Some(role) => escape(role),
     };
     let mark = if node.class.exact { "" } else { "+" };
+    let label = match node.label.as_deref() {
+        Some(label) if !label.is_empty() && node.role.as_deref() != Some(label) => {
+            format!("  \"{}\"", escape(label))
+        }
+        _ => String::new(),
+    };
     // Writing to a String does not fail.
     let _ = writeln!(
         out,
-        "{:indent$}{role}  {}{mark}  #{}",
+        "{:indent$}{role}{label}  {}{mark}  #{}",
         "",
         node.class.class.name,
         node.ono,
@@ -147,12 +155,13 @@ fn line(out: &mut String, node: &Node, depth: usize) {
     }
 }
 
-/// `{ono, role, class, class_id, exact, members}`, nested; `role` is
-/// null when the device did not give it.
+/// `{ono, role, label, class, class_id, exact, members}`, nested; `role`
+/// and `label` are null when the device did not give them.
 pub fn tree_json(node: &Node) -> Value {
     json!({
         "ono": node.ono,
         "role": node.role,
+        "label": node.label,
         "class": node.class.class.name,
         "class_id": node.class_id,
         "exact": node.class.exact,
@@ -293,6 +302,7 @@ mod tests {
         Node {
             ono,
             role: role.map(String::from),
+            label: None,
             class_id: class_id.to_vec(),
             class: resolve_class(class_id),
             members,
@@ -329,7 +339,7 @@ mod tests {
         assert_eq!(
             tree_json(&root)["members"][0],
             json!({
-                "ono": 4097, "role": null, "class": "OcaGain",
+                "ono": 4097, "role": null, "label": null, "class": "OcaGain",
                 "class_id": [1, 1, 1, 5, 0xFFFF, 0x1234, 1], "exact": false, "members": [],
             })
         );

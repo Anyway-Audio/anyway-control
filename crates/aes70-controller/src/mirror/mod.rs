@@ -49,13 +49,14 @@ pub struct MirrorLimits {
     /// `ValueState::Unreadable(Error::TooLarge)`.
     pub max_value_bytes: usize,
     /// Bytes held in all for the objects (default 64 MiB): each object's
-    /// entry, class ID, role and place in a member list, and for a watched
-    /// object its property entries and what the values (with their limits)
+    /// entry, class ID, role, label (as the heap block it holds) and place
+    /// in a member list, and for a watched object its property entries and what the values (with their limits)
     /// stored in them hold in memory: every heap block, each item of a
     /// list, struct, grid or map as a whole `Value`, which is more than
     /// its wire bytes (a list of one-byte items holds tens of times its
     /// wire size). Past it an object is not added, a role or value not
-    /// kept, or a watch not taken, and the mirror is truncated.
+    /// kept (a label too), or a watch not taken, and the mirror is
+    /// truncated.
     pub max_total_bytes: usize,
     /// Changes waiting in the feed before it overflows (default 4096).
     pub max_changes: usize,
@@ -132,6 +133,14 @@ pub struct ObjectEntry {
     /// The object's role; `None` while unread or when `GetRole` was
     /// refused, which an empty role is not.
     pub role: Option<String>,
+    /// The object's label (see [`crate::generic::label_property`]): read
+    /// with the role, in the same pass, and kept up to date by the
+    /// label's `PropertyChanged` notification while the object is
+    /// watched (and for a block, which is always subscribed). `None`
+    /// while unread, when the read was refused or timed out (no error),
+    /// past the byte budget, or for a class without a label (the
+    /// managers), which an empty label is not. Never part of a role path.
+    pub label: Option<String>,
     /// The block holding it; `None` for the root block and the managers.
     pub owner: Option<u32>,
     /// The members, in the device's order: `Some` for blocks.
@@ -188,14 +197,16 @@ pub enum Change {
     /// Something about the entry itself changed: whether it is
     /// `followed` or `watched` (a watch the subscription limit turned
     /// back), whether its `members` were read, its owner (it moved between
-    /// blocks), or, in a recovery, its role. Given once `Live` (a device's
-    /// refusal of a subscribe, a watch turned back and a failed members
+    /// blocks), its label when a notification or a watched read changed
+    /// it, or, in a recovery, its role or label (a label read when the
+    /// object is added is not announced, as its role is not). Given once
+    /// `Live` (a device's refusal of a subscribe, a watch turned back and a failed members
     /// read always, even when nothing shown changed); none during a sync:
     /// read `objects()` when the first `Live` comes, and a recovery gives,
     /// before its `Live`, one for each object whose `followed` or
     /// `members_read` ended different from before the loss (for an object
-    /// it found, `followed` different from false) or whose role or owner
-    /// changed. A move
+    /// it found, `followed` different from false) or whose role, label or
+    /// owner changed. A move
     /// is seen this way when the block it moves to lists it first; in the
     /// other order the reader sees `ObjectRemoved` then `ObjectAdded`.
     Object(u32),

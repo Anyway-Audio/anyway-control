@@ -3,7 +3,7 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 //! What the answers to the mirror's commands do: a member list or the
-//! managers taken, a role or a value stored, a subscription confirmed. A
+//! managers taken, a role, label or value stored, a subscription confirmed. A
 //! command that timed out is sent again once for the manager list, a
 //! block's members and a subscribe.
 
@@ -50,6 +50,14 @@ impl Mirror {
             },
             Started::Role(o, _) if gone => self.remove_object(o),
             Started::Role(o, t) => self.set_role(o, t.finish(result.clone()).ok()),
+            Started::Label(o, _) if gone => self.remove_object(o),
+            // A refusal or timeout leaves the label unknown; no error.
+            Started::Label(o, t) => {
+                let changed = self.set_label(o, t.finish(result.clone()).ok());
+                if changed && self.recovery.is_some() {
+                    self.entry_changed(o);
+                }
+            }
             Started::Members(b, _) if gone => self.remove_object(b),
             Started::Members(b, t) => match t.finish(result.clone()) {
                 Ok(list) => {
@@ -91,7 +99,10 @@ impl Mirror {
                     return self.store(o, id, ValueState::Unreadable(Error::TooLarge), None, None);
                 }
                 match t.finish(result.clone()) {
-                    Ok(r) => self.store(o, id, ValueState::Current(r.value), r.min, r.max),
+                    Ok(r) => {
+                        self.label_value(o, id, &r.value);
+                        self.store(o, id, ValueState::Current(r.value), r.min, r.max);
+                    }
                     Err(e) => self.store(o, id, ValueState::Unreadable(e), None, None),
                 }
             }

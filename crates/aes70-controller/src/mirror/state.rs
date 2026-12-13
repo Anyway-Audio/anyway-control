@@ -106,6 +106,13 @@ fn object_bytes(class_id: &[u16], role: Option<&str>) -> usize {
     FIXED_BYTES + core::mem::size_of_val(class_id) + role.map_or(0, str::len)
 }
 
+/// The bytes a label holds: its heap block, as a string value's is
+/// counted. Charged when it is kept and released, the same number, when it
+/// is replaced or its object removed.
+fn label_bytes(label: &Option<String>) -> usize {
+    label.as_ref().map_or(0, |s| block::<u8>(s.capacity()))
+}
+
 /// The bytes `n` property entries count, their values apart.
 fn properties_bytes(n: usize) -> usize {
     n * size_of::<PropertyEntry>()
@@ -148,6 +155,7 @@ impl Mirror {
         let resolved = resolve_class(&class_id);
         let block = resolved.class.is_a(&OCA_BLOCK);
         let read_role = role.is_none();
+        let has_label = generic::label_property(resolved.class).is_some();
         self.objects.insert(
             ono,
             ObjectEntry {
@@ -156,6 +164,7 @@ impl Mirror {
                 class: resolved.class,
                 exact_class: resolved.exact,
                 role,
+                label: None,
                 owner,
                 members: block.then(Vec::new),
                 members_read: false,
@@ -167,6 +176,10 @@ impl Mirror {
         self.total_bytes += bytes;
         if read_role {
             self.push(Work::Role(ono));
+        }
+        // In the same pass as the role, right behind it.
+        if has_label {
+            self.push(Work::Label(ono));
         }
         if block {
             self.push(Work::Members(ono));
@@ -207,6 +220,43 @@ impl Mirror {
         }
     }
 
+    /// Sets the label of `ono` (`None`: refused or not read), within the
+    /// byte budget: past it the label is `None` and the mirror truncated.
+    /// True when the label changed; the caller announces it.
+    pub(super) fn set_label(&mut self, ono: u32, label: Option<String>) -> bool {
+        let budget = self.limits.max_total_bytes;
+        let Some(o) = self.objects.get_mut(&ono) else {
+            return false;
+        };
+        if o.label == label {
+            return false;
+        }
+        let before = o.label.take();
+        let total = self.total_bytes - label_bytes(&before);
+        let new = label_bytes(&label);
+        let over = total.saturating_add(new) > budget;
+        if over {
+            self.total_bytes = total;
+        } else {
+            o.label = label;
+            self.total_bytes = total + new;
+        }
+        let changed = o.label != before;
+        if over {
+            self.truncate();
+        }
+        changed
+    }
+
+    /// A label the device gave by a notification or a watched read: kept
+    /// and, when it changed, announced (`Change::Object` once `Live`; a
+    /// recovery compares).
+    pub(super) fn label_seen(&mut self, ono: u32, label: String) {
+        if self.set_label(ono, Some(label)) {
+            self.entry_changed(ono);
+        }
+    }
+
     /// Removes object `ono` and, for a block, everything inside it.
     pub(super) fn remove_object(&mut self, ono: u32) {
         let Some(owner) = self.objects.get(&ono).map(|o| o.owner) else {
@@ -231,6 +281,7 @@ impl Mirror {
                 continue;
             };
             let bytes = object_bytes(&entry.class_id, entry.role.as_deref())
+                + label_bytes(&entry.label)
                 + properties_bytes(entry.properties.len())
                 + entry.properties.iter().map(|p| p.bytes).sum::<usize>();
             self.total_bytes -= bytes;
@@ -546,6 +597,50 @@ mod tests {
             .unwrap();
         assert_eq!(p.state, ValueState::Unreadable(Error::TooLarge));
         assert_eq!(m.total_bytes, watched);
+        assert!(m.truncated);
+    }
+
+    /// A label is charged as the heap block it holds (more than its
+    /// length), and the same released when it is replaced, dropped or its
+    /// object removed.
+    #[test]
+    fn a_label_is_charged_its_heap_block() {
+        let mut m = Mirror::new(super::super::MirrorLimits::default());
+        assert!(m.adopt(7, OCA_SWITCH.class_id.to_vec(), None, Some("S".into())));
+        let adopted = m.total_bytes;
+        let label = String::from("Lead vocal");
+        let held = block::<u8>(label.capacity());
+        assert!(held > label.len());
+        assert!(m.set_label(7, Some(label)));
+        assert_eq!(m.objects[&7].label.as_deref(), Some("Lead vocal"));
+        assert_eq!(m.total_bytes, adopted + held);
+        assert!(!m.set_label(7, Some("Lead vocal".into())), "no change");
+        let short = String::from("B");
+        let short_held = block::<u8>(short.capacity());
+        m.set_label(7, Some(short));
+        assert_eq!(m.total_bytes, adopted + short_held);
+        m.set_label(7, None);
+        assert_eq!(m.total_bytes, adopted);
+        m.set_label(7, Some("Lead vocal".into()));
+        m.remove_object(7);
+        assert_eq!(m.total_bytes, 0);
+    }
+
+    /// A label past the byte budget is not kept, and the mirror is
+    /// truncated.
+    #[test]
+    fn a_label_past_the_budget_is_not_kept() {
+        let mut m = Mirror::new(super::super::MirrorLimits::default());
+        assert!(m.adopt(7, OCA_SWITCH.class_id.to_vec(), None, Some("S".into())));
+        let adopted = m.total_bytes;
+        let mut m = Mirror::new(super::super::MirrorLimits {
+            max_total_bytes: adopted + 8,
+            ..super::super::MirrorLimits::default()
+        });
+        assert!(m.adopt(7, OCA_SWITCH.class_id.to_vec(), None, Some("S".into())));
+        m.set_label(7, Some("Lead vocal".into()));
+        assert_eq!(m.objects[&7].label, None);
+        assert_eq!(m.total_bytes, adopted);
         assert!(m.truncated);
     }
 

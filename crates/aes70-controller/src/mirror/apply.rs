@@ -7,12 +7,12 @@
 
 use super::sync::Work;
 use super::{Mirror, MirrorState, ValueState};
-use crate::generic::Member;
+use crate::generic::{self, Member};
 use crate::Notification;
 use aes70_model::{
     oca_block, oca_root, OcaManagerDescriptor, OcaPropertyChangeType, PropertyId, OCA_BLOCK,
 };
-use aes70_ocp1::PropertyChangedRaw;
+use aes70_ocp1::{PropertyChangedRaw, Value};
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec::Vec;
 
@@ -184,7 +184,22 @@ impl Mirror {
         self.depth_below(Some(to)) + height - 1 <= self.limits.max_depth
     }
 
+    /// `value`, given by the device for property `id` of `ono`: when it
+    /// is the object's label, the entry's label follows.
+    pub(super) fn label_value(&mut self, ono: u32, id: PropertyId, value: &Value) {
+        let is_label = self
+            .objects
+            .get(&ono)
+            .and_then(|e| generic::label_property(e.class))
+            .is_some_and(|p| p.id == id);
+        if let (true, Value::String(s)) = (is_label, value) {
+            self.label_seen(ono, s.clone());
+        }
+    }
+
     /// A notification; only property changes of objects held do anything.
+    /// A change of an object's label is kept in its entry whether or not
+    /// the object is watched (a block's subscription brings it too).
     pub(super) fn notification(&mut self, n: &Notification) {
         if n.event != oca_root::EVENT_PROPERTY_CHANGED || self.state == MirrorState::Lost {
             return;
@@ -197,8 +212,17 @@ impl Mirror {
         };
         let ono = n.emitter;
         let watched = entry.watched;
+        let label = generic::label_property(entry.class).filter(|p| p.id == raw.property);
         if entry.members.is_some() && is_members_property(raw.property) {
             self.push(Work::Members(ono));
+        }
+        if let Some(info) = label {
+            let current = raw.change_type == OcaPropertyChangeType::CurrentChanged as u8;
+            if current && raw.value.len() <= self.limits.max_value_bytes {
+                if let Ok(v) = raw.value_with(&info.ty) {
+                    self.label_value(ono, info.id, &v);
+                }
+            }
         }
         let Some(p) = self
             .objects

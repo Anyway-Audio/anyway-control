@@ -25,6 +25,7 @@ pub(super) enum Work {
     Identity(IdentityRead),
     Managers,
     Role(u32),
+    Label(u32),
     Members(u32),
     Subscribe(u32),
     Unsubscribe(u32),
@@ -59,6 +60,7 @@ pub(super) enum Started {
     Identity(IdentityRead, Token<IdentityAnswer>),
     Managers(Token<Vec<OcaManagerDescriptor>>),
     Role(u32, Token<String>),
+    Label(u32, Token<String>),
     Members(u32, Token<Vec<Member>>),
     Subscribe(u32),
     Unsubscribe(u32),
@@ -301,6 +303,17 @@ impl Mirror {
                 let t = conn.send(generic::role_of(o), now)?;
                 (t.id(), Started::Role(o, t))
             }
+            Work::Label(o) if known(o) => {
+                let Some(call) = self
+                    .objects
+                    .get(&o)
+                    .and_then(|e| generic::label_of(o, e.class))
+                else {
+                    return Ok(None);
+                };
+                let t = conn.send(call, now)?;
+                (t.id(), Started::Label(o, t))
+            }
             Work::Members(b) if known(b) => {
                 let t = conn.send(generic::members(b), now)?;
                 (t.id(), Started::Members(b, t))
@@ -334,7 +347,7 @@ impl Mirror {
                 let serial = self.write_sent(o, id);
                 (t.id(), Started::Write(o, id, serial, t))
             }
-            Work::Role(_) | Work::Members(_) => return Ok(None),
+            Work::Role(_) | Work::Label(_) | Work::Members(_) => return Ok(None),
         }))
     }
 
@@ -368,6 +381,7 @@ impl Started {
             Started::Identity(r, _) => Work::Identity(*r),
             Started::Managers(_) => Work::Managers,
             Started::Role(o, _) => Work::Role(*o),
+            Started::Label(o, _) => Work::Label(*o),
             Started::Members(b, _) => Work::Members(*b),
             Started::Subscribe(o) => Work::Subscribe(*o),
             Started::Unsubscribe(o) => Work::Unsubscribe(*o),

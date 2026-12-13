@@ -11,7 +11,8 @@ mod support;
 use aes70_controller::mirror::{Change, MirrorLimits, MirrorState, ValueState};
 use aes70_controller::{Error, Identity};
 use aes70_model::{
-    oca_gain, OcaModelDescription, OcaObjectIdentification, OcaStatus, OCA_BLOCK, OCA_GAIN,
+    oca_gain, oca_worker, OcaModelDescription, OcaObjectIdentification, OcaStatus, OCA_BLOCK,
+    OCA_GAIN,
 };
 use aes70_ocp1::{to_bytes, Value};
 use support::mirror::{
@@ -57,6 +58,80 @@ fn refused_role_is_none_and_never_found() {
     assert_eq!(s.mirror.object(4096).unwrap().role, None);
     assert_eq!(s.mirror.object(4097).unwrap().role.as_deref(), Some(""));
     assert_eq!(s.mirror.find(""), Ok(4097));
+}
+
+/// A refused or timed-out label read leaves the label unknown: it is no
+/// error, and the mirror is not truncated.
+#[test]
+fn refused_label_is_none() {
+    let mut s = Scripted::new(MirrorLimits::default());
+    s.serve(|c| match (c.target, c.method) {
+        (ROOT, GET_MEMBERS) => one(&vec![
+            member(4096, OCA_GAIN.class_id),
+            member(4097, OCA_GAIN.class_id),
+        ]),
+        (4096, GET_ROLE) => one(&String::from("A")),
+        (4096, oca_worker::GET_LABEL) => refuse(OcaStatus::NotImplemented),
+        (4097, GET_ROLE) => one(&String::from("B")),
+        (4097, oca_worker::GET_LABEL) => one(&String::from("Bee")),
+        _ => base(c),
+    });
+    assert_eq!(s.mirror.state(), MirrorState::Live);
+    assert_eq!(s.mirror.object(4096).unwrap().label, None);
+    assert_eq!(s.mirror.object(4096).unwrap().role.as_deref(), Some("A"));
+    assert_eq!(s.mirror.object(4097).unwrap().label.as_deref(), Some("Bee"));
+    // The root's label, refused by `base`.
+    assert_eq!(s.mirror.root().unwrap().label, None);
+    assert!(!s.mirror.truncated());
+    assert_eq!(s.mirror.find("B"), Ok(4097));
+    assert!(s.mirror.find("Bee").is_err());
+}
+
+/// A block is followed for its members; a change of its label comes with
+/// the same subscription and is kept, announced as `Change::Object`.
+#[test]
+fn a_block_label_change_is_kept() {
+    let mut s = Scripted::new(MirrorLimits::default());
+    s.serve(|c| match (c.target, c.method) {
+        (ROOT, oca_worker::GET_LABEL) => one(&String::from("Old")),
+        _ => base(c),
+    });
+    assert_eq!(s.mirror.root().unwrap().label.as_deref(), Some("Old"));
+    s.changes();
+    let pdu = Script::notification2(
+        ROOT,
+        PROPERTY_CHANGED,
+        false,
+        &changed(
+            oca_worker::PROP_LABEL,
+            &to_bytes(&String::from("New")).unwrap(),
+        ),
+    );
+    assert!(!s.notify(&pdu));
+    assert_eq!(s.mirror.root().unwrap().label.as_deref(), Some("New"));
+    assert_eq!(s.changes(), [Change::Object(ROOT)]);
+    assert_eq!(s.mirror.root().unwrap().role.as_deref(), Some("Root"));
+}
+
+/// A recovery reads every label again and reports one that changed.
+#[test]
+fn a_recovery_reports_a_changed_label() {
+    let mut s = Scripted::new(MirrorLimits::default());
+    s.serve(|c| match (c.target, c.method) {
+        (ROOT, oca_worker::GET_LABEL) => one(&String::from("Old")),
+        _ => base(c),
+    });
+    s.changes();
+    s.mirror.connection_lost();
+    s.reconnect();
+    s.start();
+    s.serve(|c| match (c.target, c.method) {
+        (ROOT, oca_worker::GET_LABEL) => one(&String::from("New")),
+        _ => base(c),
+    });
+    assert_eq!(s.mirror.state(), MirrorState::Live);
+    assert_eq!(s.mirror.root().unwrap().label.as_deref(), Some("New"));
+    assert!(s.changes().contains(&Change::Object(ROOT)));
 }
 
 #[test]

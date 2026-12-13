@@ -126,6 +126,24 @@ This writes the model crate's `src/generated/`, and the `src/generated.rs` of `a
   and `watch_all` do nothing, and the wake function is called once. New
   `MirrorHandle::is_running()`. Code matching `Error` exhaustively
   already needs a wildcard (`#[non_exhaustive]`).
+- `aes70-controller`: objects' labels in the mirror. `ObjectEntry` has a
+  new public field `label: Option<String>` (code building an
+  `ObjectEntry` by hand must set it). The mirror reads it right behind the
+  role, in the same pass, for every object whose class has a label (not
+  the managers): one more command per object in a sync or recovery. A
+  refused or timed-out read leaves `None` and is no error; a label's
+  `PropertyChanged` (a watched object, or any block) keeps it fresh and,
+  once `Live`, gives `Change::Object`; a recovery reports a label that
+  changed. It is counted in `max_total_bytes` as the heap block it holds;
+  past the budget it is `None` and the mirror truncated. Role paths
+  (`find`, `role_paths`) are unchanged: labels play no part. New
+  `generic::label_property(class)` and `generic::label_of(ono, class)`:
+  AES70 has no label in OcaRoot (OcaWorker's is 2.3, read by 2.8;
+  OcaAgent's 2.1), so it is found by class.
+- `oca tree` reads each object's label too and prints it, quoted and
+  escaped, after the role when it is not empty and not the role
+  (`Gain  "Lead vocal"  OcaGain  #4097`); its JSON has a new `label` key
+  on every object, `null` when unknown. `oca info` reads no labels.
 
 ## Changes in 0.1.0-alpha.3
 

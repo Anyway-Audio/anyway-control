@@ -67,7 +67,9 @@ field the device does not give is empty.
 ### `oca tree <device>`
 
 The object tree from the root block down, one `<role>  <class>  #<number>`
-line per object, members indented two spaces under their block:
+line per object, members indented two spaces under their block; an
+object's label, quoted, follows its role when the label is not empty and
+not the role itself (`Gain  "Lead vocal"  OcaGain  #4097`):
 
     Root  OcaBlock  #100
       Ch 1  OcaBlock  #4096
@@ -78,8 +80,10 @@ line per object, members indented two spaces under their block:
 A `+` after the class name marks a class the model does not have exactly
 (a maker's own subclass, shown as its nearest known ancestor); `?` is a
 role the device did not give, `(no role)` an empty one. With `--json`,
-nested objects `{ono, role, class, class_id, exact, members}`. What the
-walk had to leave out (an object it could not read, a tree past its
+nested objects `{ono, role, label, class, class_id, exact, members}`
+(`label` null when the device did not give it or the class has none).
+Each label is one more command per object (`info` reads none); a refused
+label is left out, not an error. What the walk had to leave out (an object it could not read, a tree past its
 limits) is noted on stderr as `oca: ...`.
 
 ### `oca get <device> <object> [property]`
@@ -155,6 +159,10 @@ a loss, whatever `--retry` says.
 - `watch` prints an object whose role path would not name it again as
   `#<number>`, and its JSON `path` is always a string (`"#4109"`; it was
   `null` for an object with no known role path).
+- `tree` reads and prints each object's label after its role, quoted,
+  when not empty and not the role; its JSON has a new `label` key on
+  every object (`null` when unknown). One more command per object; `info`
+  reads no labels.
 
 ## Exit codes
 

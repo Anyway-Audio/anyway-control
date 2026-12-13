@@ -13,7 +13,7 @@ use aes70_controller::role_path::RolePathError;
 use aes70_controller::{Identity, Limits};
 use aes70_device::controls::{Gain, Mute};
 use aes70_device::{Block, Device, DeviceInfo};
-use aes70_model::{oca_gain, oca_level_sensor, MethodId, PropertyId};
+use aes70_model::{oca_agent, oca_gain, oca_level_sensor, oca_worker, MethodId, PropertyId};
 use aes70_ocp1::Value;
 use support::mirror::{amp, Rig, GET_ROLE, SUBSCRIPTION_MANAGER};
 
@@ -83,7 +83,69 @@ fn unwatched_values_are_not_read() {
         .filter(|(t, _)| *t == gain)
         .map(|&(_, m)| m)
         .collect();
-    assert_eq!(to_gain, [GET_ROLE]);
+    assert_eq!(to_gain, [GET_ROLE, oca_worker::GET_LABEL]);
+}
+
+/// Each object's label is read in the same pass as its role; the managers,
+/// whose classes have no label, are not asked. Labels do not take part in
+/// role paths.
+#[test]
+fn labels_are_read_with_roles() {
+    let mut dev = Device::new(support::mirror::amp_info(), aes70_device::Limits::default());
+    let root = dev.root();
+    let block = dev.add(root, "Ch 1", Block::with_label("Vocals")).unwrap();
+    let gain = dev
+        .add(block, "Gain", Gain::new("Lead", -80.0..=12.0, 0.0))
+        .unwrap();
+    let rig = Rig::live(dev, MirrorLimits::default());
+    let m = &rig.mirror;
+    assert_eq!(m.state(), MirrorState::Live);
+    assert_eq!(m.object(gain.ono()).unwrap().label.as_deref(), Some("Lead"));
+    assert_eq!(
+        m.object(block.ono()).unwrap().label.as_deref(),
+        Some("Vocals")
+    );
+    assert_eq!(m.root().unwrap().label.as_deref(), Some(""));
+    assert_eq!(m.object(1).unwrap().label, None);
+    assert_eq!(m.find("Ch 1/Gain"), Ok(gain.ono()));
+    assert_eq!(m.find("Vocals/Lead"), Err(RolePathError::NotFound));
+    assert_eq!(m.role_paths()[&gain.ono()], "Ch 1/Gain");
+    let to_gain: Vec<MethodId> = rig
+        .sent
+        .iter()
+        .filter(|(t, _)| *t == gain.ono())
+        .map(|&(_, m)| m)
+        .collect();
+    assert_eq!(to_gain, [GET_ROLE, oca_worker::GET_LABEL]);
+    let asked_a_manager = rig.sent.iter().any(|&(t, method)| {
+        m.managers().contains(&t)
+            && (method == oca_worker::GET_LABEL || method == oca_agent::GET_LABEL)
+    });
+    assert!(!asked_a_manager);
+    assert!(!m.truncated());
+}
+
+/// A label changed on the device while the object is watched comes in by
+/// its notification: the entry's label follows, with `Change::Object`.
+#[test]
+fn a_watched_label_is_kept_fresh() {
+    let (dev, ch) = amp();
+    let mut rig = Rig::live(dev, MirrorLimits::default());
+    let gain = ch[0].gain.ono();
+    assert_eq!(
+        rig.mirror.object(gain).unwrap().label.as_deref(),
+        Some("Gain")
+    );
+    rig.watch(gain);
+    rig.changes();
+    rig.set(gain, oca_worker::PROP_LABEL, Value::String("Lead".into()))
+        .unwrap();
+    rig.pump();
+    let entry = rig.mirror.object(gain).unwrap();
+    assert_eq!(entry.label.as_deref(), Some("Lead"));
+    assert_eq!(entry.role.as_deref(), Some("Gain"));
+    assert!(rig.changes().contains(&Change::Object(gain)));
+    assert_eq!(rig.mirror.find("Ch 1/Gain"), Ok(gain));
 }
 
 #[test]

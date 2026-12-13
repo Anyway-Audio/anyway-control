@@ -330,3 +330,25 @@ pub fn class_of(ono: u32) -> Call<Vec<u16>> {
 pub fn role_of(ono: u32) -> Call<String> {
     Call::new(ono, oca_root::GET_ROLE, &(), one::<String>)
 }
+
+/// The label property of `class`: the nearest `Label` of type string with
+/// a getter in its line. AES70 does not put it in OcaRoot: OcaWorker has it
+/// as 2.3 (GetLabel 2.8), OcaAgent and a few others as 2.1 (GetLabel 2.1),
+/// and the managers have none.
+pub fn label_property(class: &'static ClassInfo) -> Option<&'static PropertyInfo> {
+    lineage(class).find_map(|c| {
+        c.properties.iter().find(|p| {
+            p.name == "Label"
+                && p.alias_of.is_none()
+                && matches!(p.ty, TypeDesc::String)
+                && p.getter.is_some()
+        })
+    })
+}
+
+/// The label of object `ono` of class `class`, by the getter of
+/// [`label_property`]; `None` for a class without one.
+pub fn label_of(ono: u32, class: &'static ClassInfo) -> Option<Call<String>> {
+    let getter = label_property(class)?.getter?;
+    Some(Call::new(ono, getter.method, &(), one::<String>))
+}

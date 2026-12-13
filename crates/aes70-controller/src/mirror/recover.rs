@@ -17,7 +17,8 @@ pub(super) struct Recovery {
     /// The objects held at the loss (and not removed since), with whether
     /// each was followed and whether its members were read.
     followed: BTreeMap<u32, (bool, bool)>,
-    /// Those of them whose role or owner changed during the recovery.
+    /// Those of them whose role, label or owner changed during the
+    /// recovery.
     touched: BTreeSet<u32>,
     /// `Change::Truncated` has been given.
     pub(super) truncated: bool,
@@ -64,7 +65,7 @@ impl Mirror {
 
     /// A recovery's first work, on a new connection: nothing of the old one
     /// is kept. The identity and the managers are read again, every
-    /// object's role (but a manager's), every block's members, with a
+    /// object's role (but a manager's) and label, every block's members, with a
     /// subscription; every watched object is subscribed and read again.
     pub(super) fn begin_recovery(&mut self) {
         self.orphans.clear();
@@ -83,8 +84,12 @@ impl Mirror {
                 continue;
             };
             let (block, watched) = (e.members.is_some(), e.watched);
+            let has_label = crate::generic::label_property(e.class).is_some();
             if !managers.contains(&o) {
                 self.push(Work::Role(o));
+            }
+            if has_label {
+                self.push(Work::Label(o));
             }
             if block {
                 self.push(Work::Members(o));
@@ -101,7 +106,7 @@ impl Mirror {
 
     /// A recovery's sync is done: `Change::Object` for each object held at
     /// the loss whose `followed` or `members_read` differs from then or
-    /// whose role or owner changed, and for each object added since that is
+    /// whose role, label or owner changed, and for each object added since that is
     /// followed.
     pub(super) fn end_recovery(&mut self) {
         let Some(r) = self.recovery.take() else {
@@ -126,7 +131,7 @@ impl Mirror {
         self.state == MirrorState::Live || self.recovery.is_some()
     }
 
-    /// Object `ono`'s role or owner changed: `Change::Object` once `Live`;
+    /// Object `ono`'s role, label or owner changed: `Change::Object` once `Live`;
     /// during a recovery, at its end for an object held at the loss.
     pub(super) fn entry_changed(&mut self, ono: u32) {
         if let Some(r) = &mut self.recovery {
