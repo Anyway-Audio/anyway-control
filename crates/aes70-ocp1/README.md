@@ -5,7 +5,7 @@ look as bytes on a TCP or WebSocket connection. It is `no_std` (with `alloc`)
 and its only dependency is `aes70-model`, the generated data types of the
 standard. It does no networking and holds no connection state.
 
-Not yet published (`publish = false`). It has not been checked against real
+It is an alpha release. It has not been checked against real
 devices, and the interop check against AES70py has not been run yet (see
 "Checks" below).
 
@@ -84,3 +84,8 @@ The layouts were read from two open-source implementations, SwiftOCA (Apache-2.0
 
 - `cargo test -p aes70-ocp1` and the workspace check (`AES70_REQUIRE_MODEL=1 scripts/check.sh`) cover round trips for every type, the pinned test vectors, split and batched PDUs, and hostile input (huge counts, cut strings, bad sizes).
 - `scripts/interop.sh` feeds the bytes printed by `cargo run -p aes70-ocp1 --example vectors` to AES70py (decode then encode must reproduce them). AES70py is not copied or installed by the script: it needs a checkout in `reference/aes70py` and Python 3.12 or newer, and exits with code 3 and a message if no such Python is found. At the AES70py commit read for this work, about six of the sixteen lines are expected to end as LIBRARY-FAULT because of defects in that library (both command PDUs among them), so a clean run confirms less than its exit code suggests. **It has not been run yet.** A mismatch on a settled encoding is a bug here; a mismatch on a Provisional one is recorded, not fixed without a second source.
+
+## Changes in 0.1.0-alpha.5
+
+None to the crate's code or API: the version, and the exact pin on
+`aes70-model`, are `0.1.0-alpha.5`, like every crate of the library.

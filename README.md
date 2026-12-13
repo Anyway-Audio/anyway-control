@@ -14,9 +14,8 @@ in any product, open or closed; if you change the files of this project, you
 publish those changes under the same licence; and a product that ships them
 tells its users so and where to get the source. See "Licence" below.
 
-`aes70-model`, `aes70-ocp1`, `aes70-device` and `aes70-controller` are on crates.io as alpha releases
-up to `0.1.0-alpha.4`; the five crates (these four and `aes70-net`) are `0.1.0-alpha.5` in
-this repository, and `aes70-net` is not published until Chase says so. Expect them to
+The library is five crates, all alpha releases at `0.1.0-alpha.5`: `aes70-model`,
+`aes70-ocp1`, `aes70-device`, `aes70-controller` and `aes70-net`. Expect them to
 change as the rest of the library is built. Each crate pins the others to the exact same
 version. See "Changes in 0.1.0-alpha.5", "Changes in 0.1.0-alpha.4",
 "Changes in 0.1.0-alpha.3" and "Changes since 0.1.0-alpha.1" for what changed.

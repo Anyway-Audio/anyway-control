@@ -8,7 +8,7 @@ WebSocket shim). It holds no protocol rule of its own: sessions,
 keep-alives, limits and every other rule live in the cores; this crate only
 moves bytes and keeps time.
 
-Not yet published (`publish = false`), and early.
+This crate is early: expect its API to change between alpha releases.
 
 ## Features
 
