@@ -67,23 +67,40 @@ fn answer_for(conn: &mut Connection, id: CommandId) -> Result<Answer, Error> {
     }
 }
 
-/// The methods of the commands the link's connection has queued; the
-/// bytes are then handed to the device and the link pumped.
+/// The methods of every command the link's connection sends, in order,
+/// while bytes are moved both ways until neither side has anything to send.
 fn sent(l: &mut Link) -> Vec<MethodId> {
-    let bytes = l.conn.transmit();
-    let mut framer = Framer::default();
-    framer.push(&bytes);
-    let mut methods = Vec::new();
-    while let Some(pdu) = framer.next_pdu().unwrap() {
-        if let Pdu::Commands { messages, .. } = aes70_ocp1::decode_pdu(&pdu).unwrap().pdu {
-            methods.extend(messages.iter().map(|m| m.method));
+    rounds(l).concat()
+}
+
+/// As [`sent`], one list per round of bytes the connection sends.
+fn rounds(l: &mut Link) -> Vec<Vec<MethodId>> {
+    let mut all = Vec::new();
+    loop {
+        let mut methods = Vec::new();
+        let bytes = l.conn.transmit();
+        let mut framer = Framer::default();
+        framer.push(&bytes);
+        while let Some(pdu) = framer.next_pdu().unwrap() {
+            if let Pdu::Commands { messages, .. } = aes70_ocp1::decode_pdu(&pdu).unwrap().pdu {
+                methods.extend(messages.iter().map(|m| m.method));
+            }
+        }
+        if !bytes.is_empty() {
+            l.dev.receive(l.session, &bytes, l.now);
+        }
+        let mut back = Vec::new();
+        l.dev.transmit(l.session, &mut back);
+        if !back.is_empty() {
+            l.conn.receive(&back, l.now);
+        }
+        if !methods.is_empty() {
+            all.push(methods);
+        }
+        if bytes.is_empty() && back.is_empty() {
+            return all;
         }
     }
-    if !bytes.is_empty() {
-        l.dev.receive(l.session, &bytes, l.now);
-    }
-    l.pump();
-    methods
 }
 
 /// Sets the gain on the device side, as its own code would.
@@ -477,25 +494,231 @@ fn closing_fails_waiting_users_and_forgets_subscriptions() {
     );
 }
 
+/// Every event \`conn\` has, which must all be answers, as (id, result).
+fn answers(conn: &mut Connection) -> Vec<(CommandId, Result<Answer, Error>)> {
+    let mut out = Vec::new();
+    while let Some(e) = conn.poll_event() {
+        match e {
+            Event::Answer { id, result } => out.push((id, result)),
+            other => panic!("expected only answers, got {other:?}"),
+        }
+    }
+    out
+}
+
 #[test]
-fn a_change_of_count_while_the_wire_is_busy_is_busy() {
-    let mut c = Connection::new(quiet(), 0);
+fn subscribe_then_unsubscribe_before_pumping() {
+    let (dev, _) = amp();
+    let mut l = Link::new(dev, quiet());
+    let s = l.conn.subscribe(GAIN, CHANGED, 0).unwrap();
+    let u = l.conn.unsubscribe(GAIN, CHANGED, 0).unwrap();
+    // One command at a time: the removal goes out after the subscribe's answer.
+    assert_eq!(rounds(&mut l), [[ADD2], [REMOVE2]]);
+    assert_eq!(answers(&mut l.conn), [(s, ok()), (u, ok())]);
+    assert_eq!(l.conn.subscriptions(), 0);
+    assert_eq!(l.dev.subscriptions_held(l.session), 0);
+}
+
+#[test]
+fn unsubscribe_then_subscribe_before_pumping_on_a_held_pair() {
+    let (dev, h) = amp();
+    let mut l = Link::new(dev, quiet());
+    let first = l.conn.subscribe(GAIN, CHANGED, 0).unwrap();
+    l.pump();
+    assert_eq!(answer_for(&mut l.conn, first), ok());
+
+    let u = l.conn.unsubscribe(GAIN, CHANGED, 0).unwrap();
+    let s = l.conn.subscribe(GAIN, CHANGED, 0).unwrap();
+    assert_eq!(rounds(&mut l), [[REMOVE2], [ADD2]]);
+    assert_eq!(answers(&mut l.conn), [(u, ok()), (s, ok())]);
+    assert_eq!(l.conn.subscriptions(), 1);
+    assert_eq!(l.dev.subscriptions_held(l.session), 1);
+    set(&mut l, h, -6.0);
+    assert!(matches!(l.conn.poll_event(), Some(Event::Notification(_))));
+}
+
+#[test]
+fn a_chain_faster_than_the_device_ends_as_the_last_request_asks() {
+    let (dev, _) = amp();
+    let mut l = Link::new(dev, quiet());
+    let ids = [
+        l.conn.subscribe(GAIN, CHANGED, 0).unwrap(),
+        l.conn.unsubscribe(GAIN, CHANGED, 0).unwrap(),
+        l.conn.subscribe(GAIN, CHANGED, 0).unwrap(),
+        l.conn.unsubscribe(GAIN, CHANGED, 0).unwrap(),
+    ];
+    // The middle two cancel out: one subscribe, then one removal.
+    assert_eq!(rounds(&mut l), [[ADD2], [REMOVE2]]);
+    assert!(sent(&mut l).is_empty());
+    let got = answers(&mut l.conn);
+    assert_eq!(got, ids.map(|id| (id, ok())));
+    assert_eq!(l.conn.subscriptions(), 0);
+    assert_eq!(l.dev.subscriptions_held(l.session), 0);
+
+    // The other way round on a held pair ends held.
+    let first = l.conn.subscribe(GAIN, CHANGED, 0).unwrap();
+    l.pump();
+    assert_eq!(answer_for(&mut l.conn, first), ok());
+    let ids = [
+        l.conn.unsubscribe(GAIN, CHANGED, 0).unwrap(),
+        l.conn.subscribe(GAIN, CHANGED, 0).unwrap(),
+        l.conn.unsubscribe(GAIN, CHANGED, 0).unwrap(),
+        l.conn.subscribe(GAIN, CHANGED, 0).unwrap(),
+    ];
+    assert_eq!(rounds(&mut l), [[REMOVE2], [ADD2]]);
+    assert!(sent(&mut l).is_empty());
+    assert_eq!(answers(&mut l.conn), ids.map(|id| (id, ok())));
+    assert_eq!(l.conn.subscriptions(), 1);
+    assert_eq!(l.dev.subscriptions_held(l.session), 1);
+}
+
+#[test]
+fn a_user_leaving_while_the_subscribe_is_on_the_wire_and_it_fails() {
+    // Object 9999 does not exist: the device answers BadONo.
+    let (dev, _) = amp();
+    let mut l = Link::new(dev, quiet());
+    let a = l.conn.subscribe(9999, CHANGED, 0).unwrap();
+    let b = l.conn.subscribe(9999, CHANGED, 0).unwrap();
+    let u = l.conn.unsubscribe(9999, CHANGED, 0).unwrap();
+    assert_eq!(sent(&mut l), [ADD2]);
+    assert!(sent(&mut l).is_empty());
+    let bad = Err(Error::Status(OcaStatus::BadONo));
+    assert_eq!(
+        answers(&mut l.conn),
+        [(a, bad.clone()), (b, bad), (u, ok())]
+    );
+    assert_eq!(l.conn.subscriptions(), 0);
+    assert_eq!(l.dev.subscriptions_held(l.session), 0);
+}
+
+#[test]
+fn a_user_leaving_while_the_subscribe_is_on_the_wire_and_it_succeeds() {
+    let (dev, _) = amp();
+    let mut l = Link::new(dev, quiet());
+    let a = l.conn.subscribe(GAIN, CHANGED, 0).unwrap();
+    let b = l.conn.subscribe(GAIN, CHANGED, 0).unwrap();
+    let u = l.conn.unsubscribe(GAIN, CHANGED, 0).unwrap();
+    assert_eq!(sent(&mut l), [ADD2]);
+    assert!(sent(&mut l).is_empty(), "one user is left");
+    assert_eq!(answers(&mut l.conn), [(a, ok()), (b, ok()), (u, ok())]);
+    assert_eq!(l.conn.subscriptions(), 1);
+    assert_eq!(l.dev.subscriptions_held(l.session), 1);
+}
+
+#[test]
+fn a_failed_subscribe_with_the_last_user_leaving_queued() {
+    let (dev, _) = amp();
+    let mut l = Link::new(dev, quiet());
+    let s = l.conn.subscribe(9999, CHANGED, 0).unwrap();
+    let u = l.conn.unsubscribe(9999, CHANGED, 0).unwrap();
+    assert_eq!(sent(&mut l), [ADD2]);
+    // Nothing to remove: no removal is sent.
+    assert!(sent(&mut l).is_empty());
+    assert_eq!(
+        answers(&mut l.conn),
+        [(s, Err(Error::Status(OcaStatus::BadONo))), (u, ok())]
+    );
+    assert_eq!(l.conn.subscriptions(), 0);
+    assert_eq!(l.dev.subscriptions_held(l.session), 0);
+}
+
+#[test]
+fn subscribing_again_after_a_removal() {
+    let (dev, h) = amp();
+    let mut l = Link::new(dev, quiet());
+    for _ in 0..2 {
+        let s = l.conn.subscribe(GAIN, CHANGED, 0).unwrap();
+        assert_eq!(sent(&mut l), [ADD2]);
+        assert_eq!(answer_for(&mut l.conn, s), ok());
+        let u = l.conn.unsubscribe(GAIN, CHANGED, 0).unwrap();
+        assert_eq!(sent(&mut l), [REMOVE2]);
+        assert_eq!(answer_for(&mut l.conn, u), ok());
+        assert_eq!(l.dev.subscriptions_held(l.session), 0);
+    }
+    let s = l.conn.subscribe(GAIN, CHANGED, 0).unwrap();
+    assert_eq!(sent(&mut l), [ADD2]);
+    assert_eq!(answer_for(&mut l.conn, s), ok());
+    assert_eq!(l.conn.subscriptions(), 1);
+    assert_eq!(l.dev.subscriptions_held(l.session), 1);
+    set(&mut l, h, -6.0);
+    assert!(matches!(l.conn.poll_event(), Some(Event::Notification(_))));
+}
+
+#[test]
+fn a_retry_that_cannot_be_queued_answers_the_waiting_users() {
+    // One command on the wire and one waiting fill the connection.
+    let mut c = Connection::new(
+        Limits {
+            max_outstanding: 1,
+            max_queued_commands: 1,
+            ..quiet()
+        },
+        0,
+    );
     let mut s = Script::new();
-    // The last user cannot leave while the subscribe is in flight.
     let a = c.subscribe(GAIN, CHANGED, 0).unwrap();
+    let b = c.subscribe(GAIN, CHANGED, 0).unwrap();
+    let u = c.unsubscribe(GAIN, CHANGED, 0).unwrap();
+    let get = aes70_controller::Call::new(
+        GAIN,
+        MethodId { level: 1, index: 1 },
+        &(),
+        <()>::decode_params,
+    );
+    c.send(get, 0).unwrap();
+    let first = s.read(&mut c);
+    assert_eq!(first.len(), 1);
+    c.receive(
+        &Script::answer(first[0].handle, OcaStatus::NotImplemented as u8, 0, &[]),
+        0,
+    );
+    assert_eq!(
+        answers(&mut c),
+        [(a, Err(Error::Busy)), (b, Err(Error::Busy)), (u, ok())]
+    );
+    assert_eq!(c.subscriptions(), 0);
+    // Only the waiting call went out after.
+    let next = s.read(&mut c);
+    assert_eq!(next.len(), 1);
+    assert_eq!(next[0].target, GAIN);
+    c.receive(&Script::answer(next[0].handle, 0, 0, &[]), 0);
+    assert_eq!(answers(&mut c).len(), 1);
+}
+
+#[test]
+fn waiting_requests_count_towards_max_pending_events() {
+    let mut c = Connection::new(
+        Limits {
+            max_pending_events: 2,
+            ..quiet()
+        },
+        0,
+    );
+    let mut s = Script::new();
+    let a = c.subscribe(GAIN, CHANGED, 0).unwrap();
+    let b = c.subscribe(GAIN, CHANGED, 0).unwrap();
+    assert_eq!(c.subscribe(GAIN, CHANGED, 0), Err(Error::Busy));
     assert_eq!(c.unsubscribe(GAIN, CHANGED, 0), Err(Error::Busy));
     let cmds = s.read(&mut c);
     c.receive(&Script::answer(cmds[0].handle, 0, 0, &[]), 0);
-    assert_eq!(answer_for(&mut c, a), ok());
-    // Nobody can join while the removal is in flight.
-    let u = c.unsubscribe(GAIN, CHANGED, 0).unwrap();
-    assert_eq!(c.subscribe(GAIN, CHANGED, 0), Err(Error::Busy));
+    assert_eq!(answers(&mut c), [(a, ok()), (b, ok())]);
+}
+
+#[test]
+fn a_subscription_answer_s_parameters_are_not_charged() {
+    let mut c = Connection::new(
+        Limits {
+            max_pending_event_bytes: 50,
+            ..quiet()
+        },
+        0,
+    );
+    let mut s = Script::new();
+    let a = c.subscribe(GAIN, CHANGED, 0).unwrap();
     let cmds = s.read(&mut c);
-    assert_eq!(cmds.len(), 1);
-    assert_new_style(&cmds[0], REMOVE2, GAIN, CHANGED);
-    c.receive(&Script::answer(cmds[0].handle, 0, 0, &[]), 0);
-    assert_eq!(answer_for(&mut c, u), ok());
-    assert_eq!(c.subscriptions(), 0);
+    c.receive(&Script::answer(cmds[0].handle, 0, 1, &[0; 60]), 0);
+    assert_eq!(c.closed(), None);
+    assert_eq!(answers(&mut c), [(a, ok())]);
 }
 
 #[test]

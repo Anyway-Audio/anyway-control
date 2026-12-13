@@ -1,5 +1,5 @@
 use crate::call::Decoder;
-use crate::subscribe::{self, Finished, Join, Key, Leave, Style, Subscriptions};
+use crate::subscribe::{Key, Outcome, Style, Subscriptions};
 use crate::{Call, CloseReason, Error, Limits};
 use aes70_model::{EventId, OcaStatus};
 use aes70_ocp1::{decode_pdu, encode_pdu, Command, Framer, KeepAlive, Pdu, Response};
@@ -401,75 +401,65 @@ impl Connection {
     /// the final error, which every user waiting on that command gets too,
     /// the pair then having no users.
     ///
-    /// `Err`: `Busy` past `Limits::max_subscriptions` pairs, while the
-    /// pair's removal is on the wire, when `max_pending_events` events are
-    /// pending (for an answer given at once), or when the command cannot be
-    /// queued; `Closed` once closed.
+    /// A pair has at most one command on the wire: subscribes and
+    /// unsubscribes made meanwhile wait for it, then are applied together,
+    /// sending one command for their net effect (none when they cancel out),
+    /// and are answered in the order made.
+    ///
+    /// `Err`: `Busy` past `Limits::max_subscriptions` pairs, when the events
+    /// pending and the requests waiting reach `max_pending_events`, or when the
+    /// command cannot be queued; `Closed` once closed.
     pub fn subscribe(
         &mut self,
         emitter: u32,
         event: EventId,
         now: u64,
     ) -> Result<CommandId, Error> {
-        self.advance(now);
-        self.check_open()?;
-        let key: Key = (emitter, event);
-        match self
-            .subscriptions
-            .join(key, self.limits.max_subscriptions)?
-        {
-            Join::Now => {
-                let id = self.answer_now()?;
-                self.subscriptions.joined(key);
-                Ok(id)
-            }
-            Join::Wait => {
-                let id = self.new_id();
-                self.subscriptions.wait(key, id);
-                Ok(id)
-            }
-            Join::Send(style) => {
-                let wire = self.send(subscribe::add_call(key, style), now)?.id();
-                let id = self.new_id();
-                self.subscriptions.adding(key, style, wire, id);
-                Ok(id)
-            }
-        }
+        self.request((emitter, event), true, now)
     }
 
     /// Unsubscribes one user from `event` of object `emitter`. The last
     /// user sends the removal in the style the subscription was made in and
     /// gets its result (the pair is forgotten even when it fails); any other
-    /// user, or one of a pair nobody holds, completes at once with `Ok` and
-    /// no bytes on the wire. The returned ID gets one `Event::Answer`.
+    /// user, or one of a pair nobody holds, completes with `Ok` and no bytes
+    /// on the wire, at once when nothing is on the wire for the pair. The
+    /// returned ID gets one `Event::Answer`; see [`Connection::subscribe`] for
+    /// requests made while a command is on the wire.
     ///
-    /// `Err`: `Busy` for the last user while the pair's subscribe is on the
-    /// wire, when `max_pending_events` events are pending (for an answer
-    /// given at once), or when the command cannot be queued; `Closed` once
-    /// closed.
+    /// `Err`: `Busy` when the events pending and the requests waiting reach
+    /// `max_pending_events`, or when the command cannot be queued; `Closed`
+    /// once closed.
     pub fn unsubscribe(
         &mut self,
         emitter: u32,
         event: EventId,
         now: u64,
     ) -> Result<CommandId, Error> {
+        self.request((emitter, event), false, now)
+    }
+
+    fn request(&mut self, key: Key, subscribe: bool, now: u64) -> Result<CommandId, Error> {
         self.advance(now);
         self.check_open()?;
-        let key: Key = (emitter, event);
-        match self.subscriptions.leave(key)? {
-            Leave::NotHeld => self.answer_now(),
-            Leave::Drop => {
-                let id = self.answer_now()?;
-                self.subscriptions.left(key);
-                Ok(id)
-            }
-            Leave::Send(style) => {
-                let wire = self.send(subscribe::remove_call(key, style), now)?.id();
-                let id = self.new_id();
-                self.subscriptions.removing(key, wire, id);
-                Ok(id)
-            }
+        self.subscriptions
+            .admit(key, subscribe, self.limits.max_subscriptions)?;
+        if self
+            .events
+            .len()
+            .saturating_add(self.subscriptions.waiting())
+            >= self.limits.max_pending_events
+        {
+            return Err(Error::Busy);
         }
+        let wire = match self.subscriptions.wire_for(key, subscribe) {
+            Some(w) => Some(self.send(w.call(key), now)?.id()),
+            None => None,
+        };
+        let id = self.new_id();
+        if self.subscriptions.request(key, id, subscribe, wire) {
+            self.end(id, Ok(empty_answer()));
+        }
+        Ok(id)
     }
 
     /// The subscription style the device takes; `None` until a subscribe
@@ -496,17 +486,6 @@ impl Connection {
             Some(reason) => Err(Error::Closed(reason.clone())),
             None => Ok(()),
         }
-    }
-
-    /// A new command ID answered `Ok` at once, with no bytes on the wire;
-    /// `Busy` when `max_pending_events` events are pending.
-    fn answer_now(&mut self) -> Result<CommandId, Error> {
-        if self.events.len() >= self.limits.max_pending_events {
-            return Err(Error::Busy);
-        }
-        let id = self.new_id();
-        self.end(id, Ok(empty_answer()));
-        Ok(id)
     }
 
     /// Takes the caller's time; one earlier than the latest given counts as
@@ -608,38 +587,38 @@ impl Connection {
     }
 
     /// Ends live command `id` with `result`. A subscription command ends
-    /// for the users waiting on it instead, with an empty answer on
-    /// success; their answers hold no bytes and are not checked against
-    /// `max_pending_events`, as the caller made them.
+    /// for the requests it serves instead, and may send the next command
+    /// for its pair; their answers hold no bytes, and their number was
+    /// checked against `max_pending_events` when they were made.
     fn end(&mut self, id: CommandId, result: Result<Answer, Error>) {
         self.live.remove(&id);
         match self.subscriptions.finished(id, &result) {
             None => self.push_event(Event::Answer { id, result }),
-            Some(Finished::Done(users)) => {
-                let result = result.map(|_| empty_answer());
-                self.end_users(users, &result);
-            }
-            Some(Finished::Retry(key)) => {
-                let call = subscribe::add_call(key, Style::Old);
-                match self.send(call, self.clock) {
-                    Ok(token) => self.subscriptions.retrying(key, token.id()),
-                    Err(e) => {
-                        let users = self.subscriptions.fail(key);
-                        self.end_users(users, &Err(e));
-                    }
-                }
-            }
+            Some(outcome) => self.carry_out(outcome),
         }
     }
 
-    /// Ends each of `users` with `result`.
-    fn end_users(&mut self, users: Vec<CommandId>, result: &Result<Answer, Error>) {
-        for id in users {
-            self.live.remove(&id);
-            self.push_event(Event::Answer {
-                id,
-                result: result.clone(),
-            });
+    /// Gives the answers of `outcome` and sends its next command; one that
+    /// cannot be sent ends its requests with the error.
+    fn carry_out(&mut self, mut outcome: Outcome) {
+        loop {
+            for (id, result) in core::mem::take(&mut outcome.answers) {
+                self.live.remove(&id);
+                self.push_event(Event::Answer {
+                    id,
+                    result: result.map(|()| empty_answer()),
+                });
+            }
+            let Some((key, wire)) = outcome.next.take() else {
+                return;
+            };
+            match self.send(wire.call(key), self.clock) {
+                Ok(token) => {
+                    self.subscriptions.started(key, token.id());
+                    return;
+                }
+                Err(e) => outcome = self.subscriptions.not_sent(key, e),
+            }
         }
     }
 
@@ -691,12 +670,13 @@ impl Connection {
         if self.closed.is_some() {
             return;
         }
-        if !self.outstanding.contains_key(&r.handle) {
+        let Some(o) = self.outstanding.get(&r.handle) else {
             self.dropped_answers = self.dropped_answers.saturating_add(1);
             return;
-        }
-        let ok = r.status == OcaStatus::OK as u8;
-        if !self.room(if ok { r.params.len() } else { 0 }) {
+        };
+        // A subscription command's parameters are not kept.
+        let keeps = r.status == OcaStatus::OK as u8 && !self.subscriptions.is_wire(o.id);
+        if !self.room(if keeps { r.params.len() } else { 0 }) {
             return;
         }
         let Some(o) = self.outstanding.remove(&r.handle) else {

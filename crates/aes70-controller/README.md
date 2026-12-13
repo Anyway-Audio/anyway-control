@@ -81,6 +81,11 @@ the removal and reports its result; by any other user, or for a pair nobody
 holds, it is answered at once. Either way the returned `CommandId` gets
 exactly one `Event::Answer`, `Ok` with an empty `Answer` on success.
 
+A pair has at most one command on the wire. Subscribes and unsubscribes
+made while it is there wait, and when it ends are applied together: one
+command for their net effect, or none when they cancel out, so the device
+ends as the last request asks; each is answered in the order made.
+
 The first subscribe uses AES70-2024's `AddSubscription2` (3.8). A device
 that refuses it with `NotImplemented` or `BadMethod` is switched to the
 older `AddSubscription` (3.1) for good, and the command is repeated inside
@@ -159,6 +164,13 @@ the model nor the wire-format notes settle, one line each:
 - past max_subscriptions (65,536) pairs a subscribe of a new pair is Busy
 - the style is settled by the first subscribe answered OK or refused NotImplemented or BadMethod; other failures leave it unsettled
 - once the new style has been answered OK, a refusal does not switch styles
-- the last user's unsubscribe while the pair's subscribe is on the wire, or a subscribe while its removal is on the wire, is Busy
+- a pair has at most one subscription command on the wire; requests made meanwhile wait for it, then are applied together as one command for their net effect, or none when the device already holds what they ask for
+- a subscribe made while the pair's subscribe is on the wire, with nothing waiting before it, gets that command's outcome
+- an unsubscribe that waited on a subscribe that failed is OK
+- a removal serving several waiting requests gives its result to the last unsubscribe among them, OK to the others
+- a removal that cannot be queued leaves the device holding the subscription, with no users
+- subscribe and unsubscribe are Busy only for capacity: max_subscriptions, max_pending_events (counting the requests waiting) and the command queue
+- a subscription command's answer parameters are not kept
+- after a subscribe or a removal times out, the controller's table can disagree with the device until the connection closes
 - a failed removal still forgets the pair
 - closing forgets every subscription
