@@ -16,7 +16,10 @@
 //! `command_timeout_ms` 500) and the listener, on accepting, sends one of:
 //! the recording damaged (bit flips, truncation, PDUs duplicated and
 //! reordered, size fields and counts raised) in random chunks, either
-//! anywhere or only after the sync, once the mirror is Live; random
+//! anywhere or only after the sync, once the mirror is Live; the recording
+//! damaged inside its messages only (parameters, counts, status, handles,
+//! notification data and emitters) and re-encoded, so that framing and
+//! every size field are valid and only the decoder can object; random
 //! bytes; an endless stream of valid notifications nobody subscribed to
 //! (64 MiB or until the socket closes); nothing at all. Changes are drained
 //! throughout.
@@ -44,7 +47,7 @@ mod support;
 
 use aes70_controller::mirror::{Mirror, MirrorLimits, MirrorState};
 use aes70_controller::model::oca_root::EVENT_PROPERTY_CHANGED;
-use aes70_controller::ocp1::{decode_pdu, encode_pdu, Framer, Notification2, Pdu};
+use aes70_controller::ocp1::{decode_pdu, encode_pdu, Framer, KeepAlive, Notification2, Pdu};
 use aes70_controller::{CloseReason, Connection, Limits};
 use aes70_net::controller::{mirror_tcp, MirrorHandle, MirrorOptions};
 use std::alloc::{GlobalAlloc, Layout, System};
@@ -324,6 +327,83 @@ fn mutated(session: &[Sent], from: usize, rng: &mut Rng) -> Vec<Sent> {
     steps
 }
 
+/// `bytes` damaged once: a bit flipped, cut short, random bytes added, or
+/// emptied.
+fn damage(bytes: &[u8], rng: &mut Rng) -> Vec<u8> {
+    let mut out = bytes.to_vec();
+    match rng.below(4) {
+        0 if !out.is_empty() => {
+            let at = rng.below(out.len());
+            out[at] ^= 1 << rng.below(8);
+        }
+        1 => out.truncate(rng.below(out.len() + 1)),
+        2 => out.extend((0..1 + rng.below(16)).map(|_| rng.next_u64() as u8)),
+        _ => out.clear(),
+    }
+    out
+}
+
+/// The session with one to four PDUs damaged inside their messages only,
+/// re-encoded, so that every size field is right and the framing is
+/// valid: a response's parameters, parameter count, status or handle; a
+/// notification's data, emitter, event or exception flag; a keep-alive's
+/// interval. PDUs from index `from` on.
+fn revalued(session: &[Sent], from: usize, rng: &mut Rng) -> Vec<Sent> {
+    let mut steps = session.to_vec();
+    for _ in 0..=rng.below(4) {
+        if steps.len() <= from {
+            break;
+        }
+        let i = from + rng.below(steps.len() - from);
+        let original = steps[i].1.clone();
+        let Ok(decoded) = decode_pdu(&original) else {
+            continue;
+        };
+        let owned: Vec<u8>;
+        let pdu = match decoded.pdu {
+            Pdu::Responses(mut rs) if !rs.is_empty() => {
+                let j = rng.below(rs.len());
+                match rng.below(4) {
+                    0 => {
+                        owned = damage(rs[j].params, rng);
+                        rs[j].params = &owned;
+                    }
+                    1 => rs[j].param_count = rng.next_u64() as u8,
+                    2 => rs[j].status = rng.next_u64() as u8,
+                    _ => rs[j].handle = rs[j].handle.wrapping_add(1 + rng.below(4) as u32),
+                }
+                Pdu::Responses(rs)
+            }
+            Pdu::Notifications2(mut ns) if !ns.is_empty() => {
+                let j = rng.below(ns.len());
+                match rng.below(4) {
+                    0 => {
+                        owned = damage(ns[j].data, rng);
+                        ns[j].data = &owned;
+                    }
+                    1 => ns[j].emitter = ns[j].emitter.wrapping_add(1 + rng.below(4) as u32),
+                    2 => ns[j].event.index = rng.next_u64() as u16,
+                    _ => ns[j].exception = !ns[j].exception,
+                }
+                Pdu::Notifications2(ns)
+            }
+            Pdu::Notifications1(mut ns) if !ns.is_empty() => {
+                let j = rng.below(ns.len());
+                owned = damage(ns[j].data, rng);
+                ns[j].data = &owned;
+                Pdu::Notifications1(ns)
+            }
+            Pdu::KeepAlive(_) => Pdu::KeepAlive(KeepAlive::Seconds(rng.next_u64() as u16)),
+            _ => continue,
+        };
+        let mut bytes = Vec::new();
+        if encode_pdu(&pdu, &mut bytes).is_ok() {
+            steps[i].1 = bytes;
+        }
+    }
+    steps
+}
+
 /// `bytes` cut into random chunks, drawn before anything is written.
 fn chunks<'a>(bytes: &'a [u8], rng: &mut Rng) -> Vec<&'a [u8]> {
     let mut out = Vec::new();
@@ -374,6 +454,8 @@ enum Kind {
     Damaged,
     /// The sync as recorded, the changes after it damaged.
     DamagedLate,
+    /// Damaged inside messages, re-encoded: valid framing and sizes.
+    Revalued,
     Random,
     Flood,
     Nothing,
@@ -424,6 +506,7 @@ async fn round(
         Kind::Clean => session.to_vec(),
         Kind::Damaged => mutated(session, 0, rng),
         Kind::DamagedLate => mutated(session, live_at, rng),
+        Kind::Revalued => revalued(session, 0, rng),
         Kind::Random => {
             let len = 1 + rng.below(64 << 10);
             vec![(0, (0..len).map(|_| rng.next_u64() as u8).collect())]
@@ -437,7 +520,7 @@ async fn round(
 
     let device = async {
         match kind {
-            Kind::Clean | Kind::Damaged | Kind::DamagedLate | Kind::Random => {
+            Kind::Clean | Kind::Damaged | Kind::DamagedLate | Kind::Revalued | Kind::Random => {
                 'pdus: for ((wait_for, _), pieces) in plan.iter().zip(&cut) {
                     // Until the mirror has sent the commands this PDU
                     // answers, or has closed.
@@ -582,16 +665,17 @@ async fn a_hostile_tcp_device_cannot_grow_or_hang_a_mirror() {
     let mut rng = Rng::new(seed);
     let started = Instant::now();
     let (mut worst, mut worst_flood, mut worst_left) = (0isize, 0isize, 0isize);
-    let mut kinds = [0usize; 5];
-    let mut spent = [Duration::ZERO; 5];
-    let mut live = [0usize; 5];
+    let mut kinds = [0usize; 6];
+    let mut spent = [Duration::ZERO; 6];
+    let mut live = [0usize; 6];
     let mut losses = std::collections::BTreeMap::new();
     for n in 0..rounds {
-        let pick = rng.below(5);
+        let pick = rng.below(6);
         kinds[pick] += 1;
         let kind = [
             Kind::Damaged,
             Kind::DamagedLate,
+            Kind::Revalued,
             Kind::Random,
             Kind::Flood,
             Kind::Nothing,
@@ -651,7 +735,7 @@ async fn a_hostile_tcp_device_cannot_grow_or_hang_a_mirror() {
         worst_left = worst_left.max(left.abs());
     }
     println!(
-        "seed {seed}: {rounds} rounds (damaged, damaged late, random, flood, nothing: \
+        "seed {seed}: {rounds} rounds (damaged, damaged late, revalued, random, flood, nothing: \
          {kinds:?}, taking {spent:?}) in {:?}; rounds Live when the device went quiet, by \
          kind: {live:?}; worst peak {worst} B above the round's start (bound {bound} B), \
          of a flood {worst_flood} B (bound {flood_bound} B), the least flood written \
