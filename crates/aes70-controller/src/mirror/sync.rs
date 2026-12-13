@@ -19,6 +19,10 @@ use alloc::vec::Vec;
 /// in the mirror, leaving the connection's queue to its other users.
 const MAX_STARTED: usize = 32;
 
+/// Label reads started at once, at most: half the connection's default
+/// window, so that labels a device never answers leave room for the rest.
+const MAX_LABELS: usize = 4;
+
 /// One piece of work, a command to send.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Work {
@@ -97,11 +101,24 @@ pub(super) struct Jobs {
     /// Commands that timed out and were sent again, by kind and object
     /// (0 for the managers), until one of the kind works.
     pub(super) retried: BTreeSet<(Retry, u32)>,
+    /// Objects whose label is to be read: started only while `Live` and
+    /// no other work waits, never part of the sync.
+    labels: VecDeque<u32>,
+    /// Label reads started and not yet answered.
+    labels_started: usize,
+    /// A label read timed out on this connection: no more are asked.
+    labels_off: bool,
 }
 
 impl Mirror {
     /// Queues `work`, part of the sync while syncing.
     pub(super) fn push(&mut self, work: Work) {
+        if let Work::Label(o) = work {
+            if !self.jobs.labels_off {
+                self.jobs.labels.push_back(o);
+            }
+            return;
+        }
         let sync = self.state == MirrorState::Syncing;
         match work {
             Work::Members(b) if !self.jobs.members_queued.insert(b) => return,
@@ -136,6 +153,9 @@ impl Mirror {
         if sync {
             self.jobs.sync_left -= 1;
         }
+        if let Work::Label(_) = work {
+            self.jobs.labels_started = self.jobs.labels_started.saturating_sub(1);
+        }
         if let Work::Subscribe(o) | Work::Unsubscribe(o) = work {
             if let Some(n) = self.jobs.sub_ops.get_mut(&o) {
                 *n -= 1;
@@ -165,6 +185,47 @@ impl Mirror {
         if self.state == MirrorState::Syncing && self.jobs.sync_left == 0 {
             self.end_recovery();
             self.set_state(MirrorState::Live);
+        }
+        self.run_labels(conn, now);
+    }
+
+    /// A label read timed out: none more are asked on this connection.
+    pub(super) fn labels_timed_out(&mut self) {
+        self.jobs.labels_off = true;
+        self.jobs.labels.clear();
+    }
+
+    /// Starts label reads, last of all: only while `Live`, with nothing
+    /// else waiting, at most `MAX_LABELS` at once, and none after a label
+    /// read timed out.
+    fn run_labels(&mut self, conn: &mut Connection, now: u64) {
+        while self.state == MirrorState::Live
+            && !self.jobs.labels_off
+            && self.jobs.commands.is_empty()
+            && self.jobs.subscriptions.is_empty()
+            && self.jobs.labels_started < MAX_LABELS
+            && self.jobs.started.len() < MAX_STARTED
+        {
+            let Some(o) = self.jobs.labels.pop_front() else {
+                return;
+            };
+            match self.begin(conn, Work::Label(o), now) {
+                Ok(Some((id, started))) => {
+                    self.jobs.started.insert(id, (started, false));
+                    self.jobs.labels_started += 1;
+                }
+                Ok(None) => {}
+                Err(Error::OutputFull | Error::Busy) => {
+                    self.jobs.labels.push_front(o);
+                    return;
+                }
+                Err(Error::Closed(reason)) => {
+                    self.lost(Error::Closed(reason));
+                    return;
+                }
+                // Did not encode: the label stays unknown.
+                Err(_) => {}
+            }
         }
     }
 

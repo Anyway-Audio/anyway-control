@@ -101,16 +101,16 @@ fn same_value(old: &ValueState, new: &ValueState) -> bool {
 const FIXED_BYTES: usize = 2 * size_of::<(u32, ObjectEntry)>() + size_of::<u32>();
 
 /// The bytes an object with `class_id` and `role` counts before it holds
-/// properties.
-fn object_bytes(class_id: &[u16], role: Option<&str>) -> usize {
-    FIXED_BYTES + core::mem::size_of_val(class_id) + role.map_or(0, str::len)
+/// properties; the role, like a label, as the heap block it holds.
+fn object_bytes(class_id: &[u16], role: &Option<String>) -> usize {
+    FIXED_BYTES + core::mem::size_of_val(class_id) + text_bytes(role)
 }
 
-/// The bytes a label holds: its heap block, as a string value's is
-/// counted. Charged when it is kept and released, the same number, when it
-/// is replaced or its object removed.
-fn label_bytes(label: &Option<String>) -> usize {
-    label.as_ref().map_or(0, |s| block::<u8>(s.capacity()))
+/// The bytes a role or label holds: its heap block, as a string value's
+/// is counted. Charged when it is kept and released, the same number, when
+/// it is replaced or its object removed.
+fn text_bytes(text: &Option<String>) -> usize {
+    text.as_ref().map_or(0, |s| block::<u8>(s.capacity()))
 }
 
 /// The bytes `n` property entries count, their values apart.
@@ -144,7 +144,7 @@ impl Mirror {
         owner: Option<u32>,
         role: Option<String>,
     ) -> bool {
-        let bytes = object_bytes(&class_id, role.as_deref());
+        let bytes = object_bytes(&class_id, &role);
         if self.objects.len() >= self.limits.max_objects
             || self.depth_below(owner) > self.limits.max_depth
             || self.total_bytes.saturating_add(bytes) > self.limits.max_total_bytes
@@ -177,7 +177,7 @@ impl Mirror {
         if read_role {
             self.push(Work::Role(ono));
         }
-        // In the same pass as the role, right behind it.
+        // Read once `Live`, after everything else.
         if has_label {
             self.push(Work::Label(ono));
         }
@@ -201,8 +201,8 @@ impl Mirror {
             return;
         };
         let before = o.role.take();
-        let old = before.as_ref().map_or(0, String::len);
-        let new = role.as_ref().map_or(0, String::len);
+        let old = text_bytes(&before);
+        let new = text_bytes(&role);
         let total = self.total_bytes - old;
         let over = total.saturating_add(new) > budget;
         if over {
@@ -232,8 +232,8 @@ impl Mirror {
             return false;
         }
         let before = o.label.take();
-        let total = self.total_bytes - label_bytes(&before);
-        let new = label_bytes(&label);
+        let total = self.total_bytes - text_bytes(&before);
+        let new = text_bytes(&label);
         let over = total.saturating_add(new) > budget;
         if over {
             self.total_bytes = total;
@@ -248,11 +248,11 @@ impl Mirror {
         changed
     }
 
-    /// A label the device gave by a notification or a watched read: kept
-    /// and, when it changed, announced (`Change::Object` once `Live`; a
-    /// recovery compares).
-    pub(super) fn label_seen(&mut self, ono: u32, label: String) {
-        if self.set_label(ono, Some(label)) {
+    /// A label the device gave (`None`: refused or too large), by its
+    /// read, a notification or a watched read: kept and, when it changed,
+    /// announced (`Change::Object` once `Live`).
+    pub(super) fn label_known(&mut self, ono: u32, label: Option<String>) {
+        if self.set_label(ono, label) {
             self.entry_changed(ono);
         }
     }
@@ -280,8 +280,8 @@ impl Mirror {
             let Some(entry) = self.objects.remove(&x) else {
                 continue;
             };
-            let bytes = object_bytes(&entry.class_id, entry.role.as_deref())
-                + label_bytes(&entry.label)
+            let bytes = object_bytes(&entry.class_id, &entry.role)
+                + text_bytes(&entry.label)
                 + properties_bytes(entry.properties.len())
                 + entry.properties.iter().map(|p| p.bytes).sum::<usize>();
             self.total_bytes -= bytes;
@@ -622,6 +622,24 @@ mod tests {
         m.set_label(7, None);
         assert_eq!(m.total_bytes, adopted);
         m.set_label(7, Some("Lead vocal".into()));
+        m.remove_object(7);
+        assert_eq!(m.total_bytes, 0);
+    }
+
+    /// A role is counted as its heap block, the same way as a label.
+    #[test]
+    fn a_role_is_charged_as_a_label_is() {
+        let mut m = Mirror::new(super::super::MirrorLimits::default());
+        assert!(m.adopt(7, OCA_SWITCH.class_id.to_vec(), None, None));
+        let bare = m.total_bytes;
+        let role = String::from("Lead vocal");
+        let held = block::<u8>(role.capacity());
+        m.set_role(7, Some(role));
+        assert_eq!(m.total_bytes, bare + held);
+        m.set_label(7, Some("Lead vocal".into()));
+        assert_eq!(m.total_bytes, bare + 2 * held);
+        m.set_role(7, None);
+        assert_eq!(m.total_bytes, bare + held);
         m.remove_object(7);
         assert_eq!(m.total_bytes, 0);
     }

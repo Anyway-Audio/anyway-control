@@ -68,8 +68,9 @@ field the device does not give is empty.
 
 The object tree from the root block down, one `<role>  <class>  #<number>`
 line per object, members indented two spaces under their block; an
-object's label, quoted, follows its role when the label is not empty and
-not the role itself (`Gain  "Lead vocal"  OcaGain  #4097`):
+object's label, quoted (a `"` in it as `\"`), follows its role when the
+label is not empty and not the role itself
+(`Gain  "Lead vocal"  OcaGain  #4097`):
 
     Root  OcaBlock  #100
       Ch 1  OcaBlock  #4096
@@ -82,8 +83,13 @@ A `+` after the class name marks a class the model does not have exactly
 role the device did not give, `(no role)` an empty one. With `--json`,
 nested objects `{ono, role, label, class, class_id, exact, members}`
 (`label` null when the device did not give it or the class has none).
-Each label is one more command per object (`info` reads none); a refused
-label is left out, not an error. What the walk had to leave out (an object it could not read, a tree past its
+A label never fails and never delays the tree: the labels are read after
+the tree, one more command per object, only within the time left of
+`--timeout` (less a tenth, at most 0.25 s, to print). Those not read by
+then, or after a label read went unanswered or the connection closed, are
+left out, with a note on stderr (`oca: 2 of 3 labels not read within the
+time`); the exit code stays 0. A refused label is left out with no note.
+`--no-labels` reads none; `info` reads none. What the walk had to leave out (an object it could not read, a tree past its
 limits) is noted on stderr as `oca: ...`.
 
 ### `oca get <device> <object> [property]`
@@ -159,10 +165,12 @@ a loss, whatever `--retry` says.
 - `watch` prints an object whose role path would not name it again as
   `#<number>`, and its JSON `path` is always a string (`"#4109"`; it was
   `null` for an object with no known role path).
-- `tree` reads and prints each object's label after its role, quoted,
-  when not empty and not the role; its JSON has a new `label` key on
-  every object (`null` when unknown). One more command per object; `info`
-  reads no labels.
+- `tree` reads each object's label after the tree and prints it after
+  its role, quoted and escaped, when not empty and not the role; its JSON
+  has a new `label` key on every object (`null` when unknown). Labels are
+  read only within the time left of `--timeout`: those not read are left
+  out with a note on stderr, never an error. New `--no-labels` reads
+  none. `info` reads no labels.
 
 ## Exit codes
 

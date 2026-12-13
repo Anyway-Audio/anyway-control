@@ -10,6 +10,7 @@ use aes70_controller::tcp::Client;
 use aes70_controller::{generic, resolve_class, Call, Caller, Error, Resolved};
 use std::collections::{HashMap, HashSet, VecDeque};
 use tokio::task::JoinSet;
+use tokio::time::Instant;
 
 /// Commands the walk has outstanding at once, at most.
 const MAX_IN_FLIGHT: usize = 8;
@@ -23,9 +24,9 @@ pub struct WalkLimits {
     /// The members of a block this deep (the root block is depth 0) are
     /// not read (default 64).
     pub max_depth: usize,
-    /// Whether each object's label is read, with its role (default
-    /// true; `info`, which only counts, leaves it out).
-    pub labels: bool,
+    /// Read each object's label, after the tree, until this instant
+    /// (default `None`: no labels). A label never fails the walk.
+    pub labels_until: Option<Instant>,
 }
 
 impl Default for WalkLimits {
@@ -33,7 +34,7 @@ impl Default for WalkLimits {
         WalkLimits {
             max_objects: 100_000,
             max_depth: 64,
-            labels: true,
+            labels_until: None,
         }
     }
 }
@@ -101,13 +102,11 @@ impl Entry {
 
 enum Job {
     Role(usize),
-    Label(usize, Call<String>),
     Members(usize),
 }
 
 enum Done {
     Role(usize, Result<String, Error>),
-    Label(usize, Result<String, Error>),
     Members(usize, Result<Vec<OcaObjectIdentification>, Error>),
 }
 
@@ -117,10 +116,9 @@ fn count(n: usize, one: &str, many: &str) -> String {
 }
 
 /// Reads the tree under the root block: each block's members (`OcaBlock`
-/// method 3.5), then each object's role (`OcaRoot` method 1.5) and, when
-/// `limits.labels` and its class has one, right behind it its label (by
-/// the class's getter, [`generic::label_of`]), with at most 8 commands
-/// outstanding. Answers are applied in the order the
+/// method 3.5), then each object's role (`OcaRoot` method 1.5), with at
+/// most 8 commands outstanding; then, with `limits.labels_until`, the
+/// labels (see [`read_labels`]). Answers are applied in the order the
 /// commands were made, so the tree does not depend on timing. An object
 /// number already in the tree is not added again: it stays where it was
 /// first found (breadth first), so a block listing itself or an ancestor
@@ -129,18 +127,7 @@ pub async fn walk(client: &Client, limits: WalkLimits) -> Result<Walk, WalkError
     let mut entries = vec![Entry::new(ROOT_BLOCK_ONO, OCA_BLOCK.class_id.to_vec(), 0)];
     let mut seen = HashSet::from([ROOT_BLOCK_ONO]);
     let mut notes = Vec::new();
-    let mut queue = VecDeque::from([Job::Role(0)]);
-    // The label read of entry `i`, when there is one to make.
-    let label_job = |entries: &[Entry], i: usize| {
-        let entry = &entries[i];
-        limits
-            .labels
-            .then(|| generic::label_of(entry.ono, entry.class.class))
-            .flatten()
-            .map(|call| Job::Label(i, call))
-    };
-    queue.extend(label_job(&entries, 0));
-    queue.push_back(Job::Members(0));
+    let mut queue = VecDeque::from([Job::Role(0), Job::Members(0)]);
     let mut running = JoinSet::new();
     // Answers by the sequence number of their job, applied in order.
     let mut arrived: HashMap<u64, Done> = HashMap::new();
@@ -157,9 +144,6 @@ pub async fn walk(client: &Client, limits: WalkLimits) -> Result<Walk, WalkError
                 Job::Role(i) => {
                     let call = oca_root::get_role(entries[i].ono);
                     running.spawn(async move { (seq, Done::Role(i, client.call(call).await)) });
-                }
-                Job::Label(i, call) => {
-                    running.spawn(async move { (seq, Done::Label(i, client.call(call).await)) });
                 }
                 Job::Members(i) => {
                     let call = oca_block::get_action_objects(entries[i].ono);
@@ -179,10 +163,6 @@ pub async fn walk(client: &Client, limits: WalkLimits) -> Result<Walk, WalkError
                 Done::Role(_, Err(e @ Error::Closed(_))) => return Err(WalkError::Lost(e)),
                 // Printed as unknown.
                 Done::Role(_, Err(_)) => {}
-                Done::Label(i, Ok(label)) => entries[i].label = Some(label),
-                Done::Label(_, Err(e @ Error::Closed(_))) => return Err(WalkError::Lost(e)),
-                // Best effort: a refusal or timeout leaves it unknown.
-                Done::Label(_, Err(_)) => {}
                 Done::Members(0, Err(e)) => return Err(WalkError::RootMembers(e)),
                 Done::Members(_, Err(e @ Error::Closed(_))) => return Err(WalkError::Lost(e)),
                 Done::Members(i, Err(e)) => {
@@ -204,7 +184,7 @@ pub async fn walk(client: &Client, limits: WalkLimits) -> Result<Walk, WalkError
                         if entries.len() >= limits.max_objects {
                             full = true;
                             notes.push(format!("stopped at {} objects", limits.max_objects));
-                            queue.retain(|job| matches!(job, Job::Role(_) | Job::Label(..)));
+                            queue.retain(|job| matches!(job, Job::Role(_)));
                             break;
                         }
                         let n = entries.len();
@@ -214,7 +194,6 @@ pub async fn walk(client: &Client, limits: WalkLimits) -> Result<Walk, WalkError
                         entries.push(entry);
                         entries[i].members.push(n);
                         queue.push_back(Job::Role(n));
-                        queue.extend(label_job(&entries, n));
                         if block {
                             if depth < limits.max_depth {
                                 queue.push_back(Job::Members(n));
@@ -240,6 +219,9 @@ pub async fn walk(client: &Client, limits: WalkLimits) -> Result<Walk, WalkError
             count(repeats, "repeated listing", "repeated listings")
         ));
     }
+    if let Some(until) = limits.labels_until {
+        notes.extend(read_labels(client, &mut entries, until).await);
+    }
     let count = entries.len();
     let mut slots: Vec<Option<Entry>> = entries.into_iter().map(Some).collect();
     Ok(Walk {
@@ -247,6 +229,57 @@ pub async fn walk(client: &Client, limits: WalkLimits) -> Result<Walk, WalkError
         count,
         notes,
     })
+}
+
+/// Reads the label of every entry whose class has one (by the class's
+/// getter, [`generic::label_of`]), 8 at once, until `until`. A label
+/// never fails and never delays the tree: a refusal leaves it unknown;
+/// past `until`, or after a timeout or a closed connection, the labels
+/// still unread are left out. Gives a note when some are left out.
+async fn read_labels(client: &Client, entries: &mut [Entry], until: Instant) -> Option<String> {
+    let mut todo: VecDeque<(usize, Call<String>)> = entries
+        .iter()
+        .enumerate()
+        .filter_map(|(i, e)| generic::label_of(e.ono, e.class.class).map(|c| (i, c)))
+        .collect();
+    let total = todo.len();
+    let mut answered = 0usize;
+    let mut stopped = None;
+    let mut running = JoinSet::new();
+    loop {
+        while stopped.is_none() && running.len() < MAX_IN_FLIGHT {
+            let Some((i, call)) = todo.pop_front() else {
+                break;
+            };
+            let client = client.clone();
+            running.spawn(async move { (i, client.call(call).await) });
+        }
+        let joined = match tokio::time::timeout_at(until, running.join_next()).await {
+            Err(_) => {
+                stopped.get_or_insert_with(|| "within the time".to_string());
+                break;
+            }
+            Ok(None) => break,
+            Ok(Some(joined)) => joined,
+        };
+        let (i, result) = joined.unwrap_or_else(|e| std::panic::resume_unwind(e.into_panic()));
+        match result {
+            Ok(label) => {
+                entries[i].label = Some(label);
+                answered += 1;
+            }
+            Err(e @ (Error::Timeout | Error::Closed(_))) => {
+                stopped.get_or_insert_with(|| format!("after {e}"));
+            }
+            // Refused: unknown, as asked.
+            Err(_) => answered += 1,
+        }
+    }
+    // Dropping `running` aborts the reads still out.
+    let missing = total - answered;
+    stopped
+        .filter(|_| missing > 0)
+        .map(|why| format!("{missing} of {total} labels not read {why}"))
 }
 
 /// The node of entry `i`, with its members; each entry is taken once

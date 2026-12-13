@@ -9,7 +9,7 @@
 mod support;
 
 use aes70_controller::mirror::{Change, MirrorLimits, MirrorState, ValueState};
-use aes70_controller::{Error, Identity};
+use aes70_controller::{Error, Identity, Limits};
 use aes70_model::{
     oca_gain, oca_worker, OcaModelDescription, OcaObjectIdentification, OcaStatus, OCA_BLOCK,
     OCA_GAIN,
@@ -132,6 +132,107 @@ fn a_recovery_reports_a_changed_label() {
     assert_eq!(s.mirror.state(), MirrorState::Live);
     assert_eq!(s.mirror.root().unwrap().label.as_deref(), Some("New"));
     assert!(s.changes().contains(&Change::Object(ROOT)));
+}
+
+/// The members of the root block: gains 4096 on, `n` of them.
+fn gains(n: u32) -> Vec<OcaObjectIdentification> {
+    (0..n)
+        .map(|i| member(4096 + i, OCA_GAIN.class_id))
+        .collect()
+}
+
+/// `Live` does not wait for labels: they are read after it and each
+/// arrives as a change to its object.
+#[test]
+fn live_comes_before_labels() {
+    let mut s = Scripted::new(MirrorLimits::default());
+    let waiting = s.serve_some(|c| match (c.target, c.method) {
+        (ROOT, GET_MEMBERS) => Some(one(&gains(2))),
+        (_, oca_worker::GET_LABEL) => None,
+        _ => Some(base(c)),
+    });
+    assert_eq!(s.mirror.state(), MirrorState::Live);
+    assert_eq!(waiting.len(), 3, "{waiting:?}");
+    assert!(waiting.iter().all(|c| c.method == oca_worker::GET_LABEL));
+    s.changes();
+    for c in &waiting {
+        let label = to_bytes(&format!("L{}", c.target)).unwrap();
+        s.conn.receive(&Script::answer(c.handle, 0, 1, &label), 0);
+    }
+    s.serve(base);
+    assert_eq!(
+        s.mirror.object(4096).unwrap().label.as_deref(),
+        Some("L4096")
+    );
+    assert_eq!(s.mirror.root().unwrap().label.as_deref(), Some("L100"));
+    let mut changes = s.changes();
+    changes.sort_by_key(|c| format!("{c:?}"));
+    assert_eq!(
+        changes,
+        [
+            Change::Object(ROOT),
+            Change::Object(4096),
+            Change::Object(4097)
+        ]
+    );
+}
+
+/// A device that never answers GetLabel: after the first label read that
+/// times out, no more are asked on that connection. Nothing fails.
+#[test]
+fn a_label_timeout_stops_label_reads() {
+    let conn = Limits {
+        keep_alive_ms: 0,
+        ..Limits::default()
+    };
+    let mut s = Scripted::with_limits(conn, MirrorLimits::default());
+    let respond = |c: &Sent| match (c.target, c.method) {
+        (ROOT, GET_MEMBERS) => Some(one(&gains(20))),
+        (_, oca_worker::GET_LABEL) => None,
+        _ => Some(base(c)),
+    };
+    let first = s.serve_some(respond).len();
+    assert_eq!(s.mirror.state(), MirrorState::Live);
+    assert!((1..21).contains(&first), "{first} asked at once");
+    s.time_out(60_000);
+    let later = s.serve_some(respond);
+    assert!(
+        later.is_empty(),
+        "no label asked after a timeout: {later:?}"
+    );
+    assert_eq!(s.mirror.state(), MirrorState::Live);
+    assert!(!s.mirror.truncated());
+    assert!(s.mirror.objects().all(|o| o.label.is_none()));
+}
+
+/// A refusal by status, `BadONo` included, leaves that label unknown and
+/// the object in place; the other labels are still read. A label past
+/// `max_value_bytes` is not kept.
+#[test]
+fn a_refused_label_does_not_stop_the_others() {
+    let mut s = Scripted::new(MirrorLimits {
+        max_value_bytes: 16,
+        ..MirrorLimits::default()
+    });
+    s.serve(|c| match (c.target, c.method) {
+        (ROOT, GET_MEMBERS) => one(&gains(12)),
+        (4096, oca_worker::GET_LABEL) => refuse(OcaStatus::NotImplemented),
+        (4097, oca_worker::GET_LABEL) => refuse(OcaStatus::BadONo),
+        (4098, oca_worker::GET_LABEL) => one(&"x".repeat(100)),
+        (_, oca_worker::GET_LABEL) => one(&format!("L{}", c.target)),
+        _ => base(c),
+    });
+    assert_eq!(s.mirror.state(), MirrorState::Live);
+    assert_eq!(s.mirror.object(4096).unwrap().label, None);
+    assert_eq!(s.mirror.object(4097).unwrap().label, None);
+    assert_eq!(s.mirror.object(4098).unwrap().label, None);
+    for o in 4099..4108 {
+        assert_eq!(
+            s.mirror.object(o).unwrap().label,
+            Some(format!("L{o}")),
+            "#{o}"
+        );
+    }
 }
 
 #[test]

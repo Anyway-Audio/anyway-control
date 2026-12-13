@@ -170,7 +170,9 @@ fn recovery_rewatches_and_reports_differences() {
     rig.start();
     rig.pump();
     assert_eq!(rig.mirror.state(), MirrorState::Live);
-    let changes = rig.changes();
+    let mut changes = rig.changes();
+    // Labels are read after Live: only the new object's is a change.
+    assert_eq!(changes.pop(), Some(Change::Object(9000)), "{changes:?}");
     assert_eq!(changes.first(), Some(&SYNCING), "{changes:?}");
     assert_eq!(changes.last(), Some(&LIVE), "{changes:?}");
     let mut between = changes[1..changes.len() - 1].to_vec();

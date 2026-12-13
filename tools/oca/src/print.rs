@@ -121,7 +121,7 @@ pub fn info_json(info: &Info) -> Value {
 /// model does not have exactly, `?` for a role the device did not give,
 /// `(no role)` for an empty one; after the role, `"<label>"` when the
 /// label is known, not empty and not the role itself; roles and labels
-/// are escaped ([`escape`]).
+/// are escaped ([`escape`]), and in a label a `"` too, as `\\"`.
 pub fn tree_text(root: &Node) -> String {
     let mut out = String::new();
     line(&mut out, root, 0);
@@ -137,7 +137,7 @@ fn line(out: &mut String, node: &Node, depth: usize) {
     let mark = if node.class.exact { "" } else { "+" };
     let label = match node.label.as_deref() {
         Some(label) if !label.is_empty() && node.role.as_deref() != Some(label) => {
-            format!("  \"{}\"", escape(label))
+            format!("  \"{}\"", escape(label).replace('"', "\\\""))
         }
         _ => String::new(),
     };

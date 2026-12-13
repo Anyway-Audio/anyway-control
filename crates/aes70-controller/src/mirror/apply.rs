@@ -184,16 +184,19 @@ impl Mirror {
         self.depth_below(Some(to)) + height - 1 <= self.limits.max_depth
     }
 
-    /// `value`, given by the device for property `id` of `ono`: when it
-    /// is the object's label, the entry's label follows.
-    pub(super) fn label_value(&mut self, ono: u32, id: PropertyId, value: &Value) {
+    /// `value`, given by the device for property `id` of `ono` (`None`:
+    /// past `max_value_bytes`): when it is the object's label, the
+    /// entry's label follows (unknown when too large).
+    pub(super) fn label_value(&mut self, ono: u32, id: PropertyId, value: Option<&Value>) {
         let is_label = self
             .objects
             .get(&ono)
             .and_then(|e| generic::label_property(e.class))
             .is_some_and(|p| p.id == id);
-        if let (true, Value::String(s)) = (is_label, value) {
-            self.label_seen(ono, s.clone());
+        match (is_label, value) {
+            (true, Some(Value::String(s))) => self.label_known(ono, Some(s.clone())),
+            (true, None) => self.label_known(ono, None),
+            _ => {}
         }
     }
 
@@ -218,9 +221,11 @@ impl Mirror {
         }
         if let Some(info) = label {
             let current = raw.change_type == OcaPropertyChangeType::CurrentChanged as u8;
-            if current && raw.value.len() <= self.limits.max_value_bytes {
+            if current && raw.value.len() > self.limits.max_value_bytes {
+                self.label_value(ono, info.id, None);
+            } else if current {
                 if let Ok(v) = raw.value_with(&info.ty) {
-                    self.label_value(ono, info.id, &v);
+                    self.label_value(ono, info.id, Some(&v));
                 }
             }
         }

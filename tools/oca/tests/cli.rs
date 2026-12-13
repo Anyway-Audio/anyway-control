@@ -254,6 +254,110 @@ fn labels_print_after_roles() {
     assert_eq!(tree["members"][3]["label"], serde_json::Value::Null);
 }
 
+/// A device that never answers GetLabel: the tree is printed within
+/// `--timeout`, without those labels, exit 0, a note on stderr.
+#[test]
+fn unanswered_labels_do_not_fail_the_tree() {
+    let addr = Script::new()
+        .role(100, "Root")
+        .members(100, &[(4096, GAIN), (4097, GAIN)])
+        .role(4096, "A")
+        .role(4097, "B")
+        .answer(4097, GET_LABEL, &("Bee".to_string(),))
+        .silent(100, GET_LABEL)
+        .silent(4096, GET_LABEL)
+        .serve()
+        .to_string();
+    let started = std::time::Instant::now();
+    let out = oca(&["tree", "--timeout", "1", &addr]);
+    assert!(started.elapsed() < std::time::Duration::from_secs(3));
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert_eq!(
+        stdout(&out),
+        "Root  OcaBlock  #100\n  A  OcaGain  #4096\n  B  \"Bee\"  OcaGain  #4097\n"
+    );
+    assert_eq!(
+        stderr(&out),
+        "oca: 2 of 3 labels not read within the time\n"
+    );
+    let out = oca(&["tree", "--json", "--timeout", "1", &addr]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert_eq!(json(&out)["members"][0]["label"], serde_json::Value::Null);
+    assert_eq!(json(&out)["members"][1]["label"], "Bee");
+}
+
+/// A large tree whose labels do not fit the time: the tree is whole, the
+/// labels read in time are shown, the rest left out, exit 0.
+#[test]
+fn labels_past_the_time_are_left_out() {
+    let n = 60;
+    let members: Vec<(u32, &[u16])> = (0..n).map(|i| (4096 + i, GAIN)).collect();
+    let mut script = Script::new().role(100, "Root").members(100, &members);
+    for i in 0..n {
+        script = script.role(4096 + i, &format!("G{i}")).slow(
+            4096 + i,
+            GET_LABEL,
+            std::time::Duration::from_millis(50),
+            &(format!("L{i}"),),
+        );
+    }
+    let addr = script.serve().to_string();
+    let started = std::time::Instant::now();
+    let out = oca(&["tree", "--json", "--timeout", "1", &addr]);
+    assert!(started.elapsed() < std::time::Duration::from_secs(3));
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let tree = json(&out);
+    let members = tree["members"].as_array().unwrap();
+    assert_eq!(members.len(), n as usize);
+    assert!(members.iter().all(|m| m["role"].is_string()));
+    let labelled = members.iter().filter(|m| m["label"].is_string()).count();
+    assert!(labelled > 0 && labelled < n as usize, "{labelled} labelled");
+    assert!(
+        stderr(&out).contains("labels not read within the time"),
+        "{out:?}"
+    );
+}
+
+/// `--no-labels` asks for none.
+#[test]
+fn no_labels_reads_none() {
+    let script = Script::new()
+        .role(100, "Root")
+        .members(100, &[(4096, GAIN)])
+        .role(4096, "Gain")
+        .answer(4096, GET_LABEL, &("Lead".to_string(),));
+    let log = script.log();
+    let addr = script.serve().to_string();
+    let out = oca(&["tree", "--no-labels", &addr]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert_eq!(
+        stdout(&out),
+        "Root  OcaBlock  #100\n  Gain  OcaGain  #4096\n"
+    );
+    assert!(!log.lock().unwrap().iter().any(|&(_, m)| m == GET_LABEL));
+    let out = oca(&["tree", "--json", "--no-labels", &addr]);
+    assert_eq!(json(&out)["members"][0]["label"], serde_json::Value::Null);
+}
+
+/// A `"` or `\\` in a label is escaped, so it cannot fake a class or
+/// number on its line.
+#[test]
+fn quotes_in_labels_are_escaped() {
+    let addr = Script::new()
+        .role(100, "Root")
+        .members(100, &[(4097, GAIN)])
+        .role(4097, "Gain")
+        .answer(4097, GET_LABEL, &("x\"  OcaMute  #4098\\".to_string(),))
+        .serve()
+        .to_string();
+    let out = oca(&["tree", &addr]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert_eq!(
+        stdout(&out),
+        "Root  OcaBlock  #100\n  Gain  \"x\\\"  OcaMute  #4098\\\\\"  OcaGain  #4097\n"
+    );
+}
+
 /// `info` needs only the count: it reads no labels (a label read here
 /// would end the connection).
 #[test]

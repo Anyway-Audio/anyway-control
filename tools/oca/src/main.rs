@@ -34,6 +34,7 @@ use std::process::ExitCode;
 use std::time::Duration;
 use target::find_object;
 use text::{format_value, parse_value};
+use tokio::time::Instant;
 use walk::{walk, Walk, WalkError, WalkLimits};
 
 /// A command-line AES70 (OCA) controller.
@@ -49,8 +50,9 @@ enum Command {
     /// Prints the device's model, manufacturer, serial number, name,
     /// version and how many objects its tree holds.
     Info(Target),
-    /// Prints the device's object tree, from the root block down.
-    Tree(Target),
+    /// Prints the device's object tree, from the root block down, with
+    /// each object's label where it differs from the role.
+    Tree(Tree),
     /// Prints every property of an object that has a getter, or one
     /// property's value.
     Get(Get),
@@ -65,6 +67,17 @@ enum Command {
     /// reached. An object with no known role path prints as #<number>, a
     /// property that cannot be read as "<path>.<Property> unreadable (why)".
     Watch(watch::Watch),
+}
+
+#[derive(clap::Args)]
+struct Tree {
+    #[command(flatten)]
+    target: Target,
+    /// Read no labels. Without it the labels are read after the tree,
+    /// within the time left of --timeout; those not read by then are left
+    /// out.
+    #[arg(long)]
+    no_labels: bool,
 }
 
 #[derive(clap::Args)]
@@ -222,10 +235,7 @@ async fn connect(target: &Target) -> Result<Client, Failure> {
 
 async fn info(target: &Target, client: &Client) -> Result<String, Failure> {
     // Only the count is printed: no labels.
-    let limits = WalkLimits {
-        labels: false,
-        ..WalkLimits::default()
-    };
+    let limits = WalkLimits::default();
     let (identity, walked) = tokio::join!(identity(client), walk(client, limits));
     let walked = walked.map_err(|e| walk_failure(&target.device, e))?;
     notes(&walked);
@@ -240,8 +250,14 @@ async fn info(target: &Target, client: &Client) -> Result<String, Failure> {
     })
 }
 
-async fn tree(target: &Target, client: &Client) -> Result<String, Failure> {
-    let walked = walk(client, WalkLimits::default())
+/// The labels are read until `until` (none with `--no-labels`).
+async fn tree(args: &Tree, client: &Client, until: Instant) -> Result<String, Failure> {
+    let target = &args.target;
+    let limits = WalkLimits {
+        labels_until: (!args.no_labels).then_some(until),
+        ..WalkLimits::default()
+    };
+    let walked = walk(client, limits)
         .await
         .map_err(|e| walk_failure(&target.device, e))?;
     notes(&walked);
@@ -446,16 +462,21 @@ async fn call(args: &CallMethod, client: &Client) -> Result<String, Failure> {
 async fn run(command: &Command) -> Result<String, Failure> {
     let target = match command {
         Command::Watch(args) => return watch::watch(args).await.map(|()| String::new()),
-        Command::Info(t) | Command::Tree(t) => t,
+        Command::Info(t) => t,
+        Command::Tree(t) => &t.target,
         Command::Get(g) => &g.target,
         Command::Set(s) => &s.target,
         Command::Call(c) => &c.target,
     };
+    // Labels stop a little before --timeout, leaving time to print the
+    // tree with those read.
+    let margin = (target.timeout / 10).min(Duration::from_millis(250));
+    let labels_until = Instant::now() + target.timeout.saturating_sub(margin);
     let work = async {
         let client = connect(target).await?;
         let out = match command {
             Command::Info(_) => info(target, &client).await,
-            Command::Tree(_) => tree(target, &client).await,
+            Command::Tree(args) => tree(args, &client, labels_until).await,
             Command::Get(args) => get(args, &client).await,
             Command::Set(args) => set(args, &client).await,
             Command::Call(args) => call(args, &client).await,

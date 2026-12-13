@@ -258,10 +258,12 @@ mirror's own commands. Then:
   are left out: name those by number). An `ObjectEntry` has
   its class ID and the nearest class the model knows (`exact_class`), its
   `role` (`None` while unread or refused, which an empty role is not),
-  its `label` (read with the role; `None` while unread, refused, or for
-  a class without one, such as the managers; kept up to date by the
-  label's change notification while the object is watched, and for every
-  block; never part of a role path),
+  its `label` (never delays the tree: read once `Live`, after all other
+  work, each arriving as `Change::Object`; none more asked on a
+  connection after one times out; `None` while unread, refused, too
+  large, or for a class without one, such as the managers; kept up to date
+  by the label's change notification while the object is `followed`;
+  never part of a role path),
   owner, members (blocks) with `members_read` (false when the list shown
   is not from a successful read on this connection: not yet read, the read
   failed, or the connection is lost), `watched` (its values are read),
@@ -374,7 +376,7 @@ Everything a device can make the controller hold is bounded:
 | `MirrorLimits` | `max_objects`: objects held, managers included | 100,000 |
 | | `max_depth`: block nesting below the root block | 64 |
 | | `max_value_bytes`: largest value kept | 64 KiB |
-| | `max_total_bytes`: per object its entry, class ID, role, label (its heap block) and list place, and while watched its property entries and the memory its values and limits hold (not their wire bytes) | 64 MiB |
+| | `max_total_bytes`: per object its entry, class ID, role and label (each as its heap block) and list place, and while watched its property entries and the memory its values and limits hold (not their wire bytes) | 64 MiB |
 | | `max_changes`: changes waiting before the feed overflows; properties with a write not ended (`MirrorHandle::set`'s queue included) plus `WriteFailed` changes not yet taken | 4096 |
 | `MirrorOptions` | `first_retry_ms` / `max_retry_ms`: waits between attempts | 1000 / 30,000 |
 | | `connect_timeout_ms`: one attempt to connect | 10,000 |
@@ -453,22 +455,31 @@ measures a mirror of about 100,000 objects against `max_total_bytes`.
   (both `#[non_exhaustive]`).
 - `aes70-controller`: objects' labels in the mirror. `ObjectEntry` has a
   new public field `label: Option<String>` (code building an
-  `ObjectEntry` by hand must set it). The mirror reads it right behind the
-  role, in the same pass, for every object whose class has a label (not
-  the managers): one more command per object in a sync or recovery. A
-  refused or timed-out read leaves `None` and is no error; a label's
-  `PropertyChanged` (a watched object, or any block) keeps it fresh and,
-  once `Live`, gives `Change::Object`; a recovery reports a label that
-  changed. It is counted in `max_total_bytes` as the heap block it holds;
-  past the budget it is `None` and the mirror truncated. Role paths
-  (`find`, `role_paths`) are unchanged: labels play no part. New
+  `ObjectEntry` by hand must set it). A label never fails and never
+  delays the tree: the mirror reads labels only once `Live`, after all
+  other work, at most 4 at once, for every object whose class has one (not
+  the managers), and each label read that changes the entry arrives as
+  `Change::Object` (a large device's first labels can overflow the feed:
+  re-read on `Overflow`). A refusal by status (`BadONo` included; the
+  object stays) or an answer past `max_value_bytes` leaves `None`; after
+  a label read times out no more are asked on that connection and what was
+  known is kept. A label's `PropertyChanged` (a followed object) keeps it
+  fresh. The label and, now, the role are counted in `max_total_bytes` as
+  the heap block each holds (the role was counted by its length); past the
+  budget a label is `None` and the mirror truncated. Role paths (`find`,
+  `role_paths`) are unchanged: labels play no part. New
   `generic::label_property(class)` and `generic::label_of(ono, class)`:
   AES70 has no label in OcaRoot (OcaWorker's is 2.3, read by 2.8;
   OcaAgent's 2.1), so it is found by class.
-- `oca tree` reads each object's label too and prints it, quoted and
-  escaped, after the role when it is not empty and not the role
-  (`Gain  "Lead vocal"  OcaGain  #4097`); its JSON has a new `label` key
-  on every object, `null` when unknown. `oca info` reads no labels.
+- `oca tree` reads each object's label after the tree itself and prints
+  it, quoted and escaped (`"` and `\` too), after the role when it is not
+  empty and not the role (`Gain  "Lead vocal"  OcaGain  #4097`); its JSON
+  has a new `label` key on every object, `null` when unknown. It waits
+  for labels only within the time left of `--timeout` and then prints the
+  tree with the labels it has, exit 0, a note on stderr saying how many
+  are missing; a label never answered, refused or cut off by a closed
+  connection is never an error. New `--no-labels` reads none. `oca info`
+  reads no labels.
 
 ## Rust version
 
@@ -513,21 +524,21 @@ the model nor the wire-format notes settle, one line each:
 - the mirror reads a watched object's values only once its subscribe has been answered
 - a subscribe the device refuses leaves the object not followed and, once Live, gives Change::Object; a watched object keeps watched, its values read once, and a later watch tries the subscribe again
 - the mirror has at most 32 of its own commands started at once
-- the mirror reads each object's label, when its class has one (by name, the nearest Label with a getter: OcaWorker 2.3, OcaAgent 2.1), right behind its role in the same pass; a refused or timed-out read leaves it None, truncates nothing and is no error; a label PropertyChanged from any object held (a watched one, or a block through its member subscription) updates it and, once Live, gives Change::Object
+- a label never fails and never delays the tree: the mirror reads each object's label, when its class has one (by name, the nearest Label with a getter: OcaWorker 2.3, OcaAgent 2.1), only once Live, after all other work, at most 4 at once; each label read that changes the entry gives Change::Object; a refusal by status (BadONo included) or an answer past max_value_bytes leaves it None and truncates nothing; after a label read times out no more are asked on that connection and what was known is kept; a label PropertyChanged from any object held updates it
 - a block's members are read again whenever it becomes followed
 - a subscribe, a block's member list or the manager list of the mirror's that times out is sent again once; a subscribe timing out again counts as a refusal
 - a block's member list or the manager list the mirror cannot read (refused, not decoding, or timed out twice) truncates the mirror; the block keeps the list it had, with members_read false, and once Live gives Change::Object
 - a watch of an object already watched and followed reads again its properties left Unreadable by Timeout or Closed, not those the device refused or that did not decode
-- the mirror builds an object's property entries when it is first watched and drops them when it is unwatched; max_total_bytes counts, per object, twice its map entry (B-tree nodes can be half empty), its class ID, role, label (its heap block) and place in a list, and while watched its property entries and the heap its stored values and limits hold (a whole Value per list, struct, grid or map item and two words per heap block), not their wire bytes
+- the mirror builds an object's property entries when it is first watched and drops them when it is unwatched; max_total_bytes counts, per object, twice its map entry (B-tree nodes can be half empty), its class ID, role and label (each as its heap block) and place in a list, and while watched its property entries and the heap its stored values and limits hold (a whole Value per list, struct, grid or map item and two words per heap block), not their wire bytes
 - an object a block lists while another block holds it stays with the first owner, and moves to the listing block when the owner lets it go
-- the mirror gives no Change::Object during a sync: the reader reads objects() when Live comes, and a recovery gives one, before its Live, for each object whose followed or members_read ended different from before the loss or whose role, label or owner changed
+- the mirror gives no Change::Object during a sync: the reader reads objects() when Live comes, and a recovery gives one, before its Live, for each object whose followed or members_read ended different from before the loss or whose role or owner changed
 - the mirror has at most one write per property on the connection and one value waiting; a newer value replaces the waiting one, and a value equal to the one in flight drops it
 - at most max_changes properties have a write waiting or in flight, a WriteFailed not yet taken from the feed counting as one; past that set() is Busy
 - after a write is answered OK the mirror reads a watched property back once, unless the object is followed and a notification of the property carrying the value written came between sending the write and its answer
 - a write whose object is removed ends with WriteFailed carrying UnknownObject
 - a write the connection refuses as OutputFull ends with WriteFailed carrying OutputFull; the mirror's other commands refused so wait in its queue for its next turn
 - State(Lost) stands for every Current value becoming Stale and nothing followed; writes in flight or waiting then fail with WriteFailed, carrying Closed(Transport) when the loss came through connection_lost(), the reason given when it came through connection_lost_with()
-- a recovery keeps an object's entry when the same number has the same class ID, re-reads every role and label, and gives Property, Identity and Object changes only for what differs; State(Live) after it means every watched value is Current again
+- a recovery keeps an object's entry when the same number has the same class ID, re-reads every role (and, once Live, every label), and gives Property, Identity and Object changes only for what differs; State(Live) after it means every watched value is Current again
 - the mirror does no work on a connection while it is not started or Lost: watch, unwatch and watch_all only record what is wanted, and the next sync or recovery carries it out
 - each Connection has a process-unique id; the mirror works only on the connection it was last started on: handle() given another connection does nothing and returns false, set() is NotLive, and watch, unwatch and watch_all only record what is wanted
 - a recovery removes managers the device no longer lists or lists with another class ID

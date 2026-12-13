@@ -135,22 +135,31 @@ This writes the model crate's `src/generated/`, and the `src/generated.rs` of `a
   (both `#[non_exhaustive]`).
 - `aes70-controller`: objects' labels in the mirror. `ObjectEntry` has a
   new public field `label: Option<String>` (code building an
-  `ObjectEntry` by hand must set it). The mirror reads it right behind the
-  role, in the same pass, for every object whose class has a label (not
-  the managers): one more command per object in a sync or recovery. A
-  refused or timed-out read leaves `None` and is no error; a label's
-  `PropertyChanged` (a watched object, or any block) keeps it fresh and,
-  once `Live`, gives `Change::Object`; a recovery reports a label that
-  changed. It is counted in `max_total_bytes` as the heap block it holds;
-  past the budget it is `None` and the mirror truncated. Role paths
-  (`find`, `role_paths`) are unchanged: labels play no part. New
+  `ObjectEntry` by hand must set it). A label never fails and never
+  delays the tree: the mirror reads labels only once `Live`, after all
+  other work, at most 4 at once, for every object whose class has one (not
+  the managers), and each label read that changes the entry arrives as
+  `Change::Object` (a large device's first labels can overflow the feed:
+  re-read on `Overflow`). A refusal by status (`BadONo` included; the
+  object stays) or an answer past `max_value_bytes` leaves `None`; after
+  a label read times out no more are asked on that connection and what was
+  known is kept. A label's `PropertyChanged` (a followed object) keeps it
+  fresh. The label and, now, the role are counted in `max_total_bytes` as
+  the heap block each holds (the role was counted by its length); past the
+  budget a label is `None` and the mirror truncated. Role paths (`find`,
+  `role_paths`) are unchanged: labels play no part. New
   `generic::label_property(class)` and `generic::label_of(ono, class)`:
   AES70 has no label in OcaRoot (OcaWorker's is 2.3, read by 2.8;
   OcaAgent's 2.1), so it is found by class.
-- `oca tree` reads each object's label too and prints it, quoted and
-  escaped, after the role when it is not empty and not the role
-  (`Gain  "Lead vocal"  OcaGain  #4097`); its JSON has a new `label` key
-  on every object, `null` when unknown. `oca info` reads no labels.
+- `oca tree` reads each object's label after the tree itself and prints
+  it, quoted and escaped (`"` and `\` too), after the role when it is not
+  empty and not the role (`Gain  "Lead vocal"  OcaGain  #4097`); its JSON
+  has a new `label` key on every object, `null` when unknown. It waits
+  for labels only within the time left of `--timeout` and then prints the
+  tree with the labels it has, exit 0, a note on stderr saying how many
+  are missing; a label never answered, refused or cut off by a closed
+  connection is never an error. New `--no-labels` reads none. `oca info`
+  reads no labels.
 
 ## Changes in 0.1.0-alpha.3
 

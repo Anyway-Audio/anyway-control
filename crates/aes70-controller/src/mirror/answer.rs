@@ -50,13 +50,21 @@ impl Mirror {
             },
             Started::Role(o, _) if gone => self.remove_object(o),
             Started::Role(o, t) => self.set_role(o, t.finish(result.clone()).ok()),
-            Started::Label(o, _) if gone => self.remove_object(o),
-            // A refusal or timeout leaves the label unknown; no error.
+            // Best effort: a timeout keeps what was known and stops label
+            // reads on this connection; a refusal by status (`BadONo`
+            // included: the object stays) or an answer past
+            // `max_value_bytes` leaves the label unknown.
+            Started::Label(_, _) if timed_out => self.labels_timed_out(),
             Started::Label(o, t) => {
-                let changed = self.set_label(o, t.finish(result.clone()).ok());
-                if changed && self.recovery.is_some() {
-                    self.entry_changed(o);
-                }
+                let too_large = result
+                    .as_ref()
+                    .is_ok_and(|a| a.params.len() > self.limits.max_value_bytes);
+                let label = if too_large {
+                    None
+                } else {
+                    t.finish(result.clone()).ok()
+                };
+                self.label_known(o, label);
             }
             Started::Members(b, _) if gone => self.remove_object(b),
             Started::Members(b, t) => match t.finish(result.clone()) {
@@ -96,11 +104,12 @@ impl Mirror {
                     .as_ref()
                     .is_ok_and(|a| a.params.len() > self.limits.max_value_bytes);
                 if too_large {
+                    self.label_value(o, id, None);
                     return self.store(o, id, ValueState::Unreadable(Error::TooLarge), None, None);
                 }
                 match t.finish(result.clone()) {
                     Ok(r) => {
-                        self.label_value(o, id, &r.value);
+                        self.label_value(o, id, Some(&r.value));
                         self.store(o, id, ValueState::Current(r.value), r.min, r.max);
                     }
                     Err(e) => self.store(o, id, ValueState::Unreadable(e), None, None),

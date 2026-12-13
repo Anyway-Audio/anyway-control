@@ -62,7 +62,14 @@ fn sync_builds_the_tree() {
         .position(|c| *c == Change::State(MirrorState::Live))
         .expect("Live");
     assert!(changes[..live].contains(&Change::Identity));
-    assert_eq!(changes.len(), live + 1, "{changes:?}");
+    // After Live only the labels, read last, each a change to its object:
+    // the root, two blocks and six controls (not the managers).
+    let after = &changes[live + 1..];
+    assert_eq!(after.len(), 9, "{changes:?}");
+    assert!(
+        after.iter().all(|c| matches!(c, Change::Object(_))),
+        "{changes:?}"
+    );
 }
 
 #[test]
@@ -337,9 +344,14 @@ fn object_added_at_runtime_appears() {
         .unwrap()
         .ono();
     rig.pump();
-    assert_eq!(rig.changes(), [Change::ObjectAdded(trim)]);
+    // Its label is read after, and arrives as a change to the object.
+    assert_eq!(
+        rig.changes(),
+        [Change::ObjectAdded(trim), Change::Object(trim)]
+    );
     let entry = rig.mirror.object(trim).unwrap();
     assert_eq!(entry.role.as_deref(), Some("Trim"));
+    assert_eq!(entry.label.as_deref(), Some("Trim"));
     assert!(!entry.followed, "neither a block nor watched");
     assert!(rig.mirror.object(ch[0].block.ono()).unwrap().followed);
     assert_eq!(entry.owner, Some(ch[0].block.ono()));
@@ -369,9 +381,12 @@ fn object_added_at_runtime_appears() {
         rig.changes(),
         [
             Change::ObjectAdded(inner.ono()),
-            // The new block's subscription is confirmed: it is followed.
+            // The new block's subscription is confirmed: it is followed;
+            // then its label comes.
             Change::Object(inner.ono()),
-            Change::ObjectAdded(deep)
+            Change::Object(inner.ono()),
+            Change::ObjectAdded(deep),
+            Change::Object(deep)
         ]
     );
     assert_eq!(rig.mirror.find("Ch 2/Inner/Deep"), Ok(deep));
