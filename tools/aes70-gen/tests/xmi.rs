@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 use aes70_gen::xmi::{read_xmi, real_model_for_test, Direction};
 use std::path::{Path, PathBuf};
 

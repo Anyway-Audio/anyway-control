@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! Emit the device side of every class (written into the `aes70-device`
 //! crate): one trait per class, holding one function per method, for a device
 //! author to implement, and one dispatch function per class, which decodes a

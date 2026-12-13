@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! Talks to a device over OCP.1 on TCP, with tokio (feature `tokio`).
 //!
 //! One task, spawned by [`connect_tcp`](crate::tcp::connect_tcp), owns the socket and the

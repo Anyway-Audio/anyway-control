@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! Emit the OCP.1 codecs of the model types: `Encode` and `Decode` impls
 //! for every generated enum, bitset, struct and opaque type, and the
 //! test-support table `ALL_TYPES` (written into the `aes70-ocp1` crate).

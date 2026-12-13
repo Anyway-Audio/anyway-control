@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! A seeded hostile-device test. A real session of the controller's live
 //! mirror with the virtual amp (sync, `watch_all`, ten changes, a write) is
 //! recorded as the PDUs the device sent, then damaged (bit flips,

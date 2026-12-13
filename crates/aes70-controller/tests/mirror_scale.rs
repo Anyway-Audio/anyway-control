@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! The live mirror against large trees: what it holds stays within
 //! `MirrorLimits::max_total_bytes` (a counting allocator, as in
 //! `hostile.rs`, measures it), and a block re-listed with many members gone

@@ -1,3 +1,7 @@
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 # Regenerate the fixture: python3 -I tools/aes70-gen/tests/fixtures/make_mini.py tools/aes70-gen/tests/fixtures/mini.xmi
 import sys
 out=sys.argv[1]

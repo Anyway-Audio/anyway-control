@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! The live mirror over TCP: [`mirror_tcp`] starts a task that connects,
 //! runs a [`Mirror`] on the connection and, if asked, reconnects; a
 //! [`MirrorHandle`] reads the copy and asks for work from any thread, async

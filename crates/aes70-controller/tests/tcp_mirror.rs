@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! The live mirror over TCP, against an `aes70-device` served by its own tokio
 //! adapter on 127.0.0.1: a handle read from plain threads, its waker,
 //! writes, reconnects with doubling delays, and the task's end.
