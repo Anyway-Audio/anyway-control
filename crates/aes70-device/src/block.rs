@@ -305,3 +305,28 @@ impl OcaBlock for Block {
 }
 
 impl_object!(Block, OcaBlock, aes70_model::OCA_BLOCK);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use alloc::string::ToString;
+    use OcaStringComparisonType as C;
+
+    /// A case-insensitive search lowers a non-ASCII key once, by Unicode
+    /// rules, and each role the same way; the exact forms leave both.
+    #[test]
+    fn non_ascii_keys_are_lowered_once() {
+        let key = |k: &str, how| search_key(k.to_string(), how);
+        assert_eq!(key("GRÜN", C::ExactCaseInsensitive), "grün");
+        assert_eq!(key("ΟΔΟΣ", C::ContainsCaseInsensitive), "οδος");
+        assert_eq!(key("GRÜN", C::Exact), "GRÜN");
+        let k = key("GRÜN", C::ExactCaseInsensitive);
+        assert!(role_matches("Grün", &k, C::ExactCaseInsensitive));
+        assert!(!role_matches("Grun", &k, C::ExactCaseInsensitive));
+        let k = key("ÄB", C::SubstringCaseInsensitive);
+        assert!(role_matches("äbc", &k, C::SubstringCaseInsensitive));
+        let k = key("ΔΟ", C::ContainsCaseInsensitive);
+        assert!(role_matches("Οδος", &k, C::ContainsCaseInsensitive));
+        assert!(!role_matches("grün", "GRÜN", C::Exact));
+    }
+}
