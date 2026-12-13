@@ -23,17 +23,20 @@ Alliance or the Audio Engineering Society.
 - `crates/aes70-model`: the generated crate. It is `no_std` (with `alloc`), has no dependencies, and holds the AES70 data types and the class ID tables.
 - `crates/aes70-ocp1`: the OCP.1 wire protocol. It is `no_std` (with `alloc`) and depends only on `aes70-model`. It encodes and decodes every data type, builds and parses PDUs of all message types, and cuts a byte stream into PDUs. Not published yet. A few encodings rest on thin sources and are listed as Provisional in its README.
 - `crates/aes70-device`: the device side. Its core is `no_std` (with `alloc`): one generated trait per class for a device maker to implement, a `Device` holding the object tree and the controllers' sessions (subscriptions, keep-alives, locks), and ready-made blocks, managers and controls (gain, mute, level sensor and more). With feature `tokio` it serves a device over TCP; its `virtual-amp` example is a two-channel amplifier. Not published yet; see its README for what is missing.
+- `crates/aes70-controller`: the controller side. Its core is `no_std` (with `alloc`): a `Connection` that sends commands to one device, matches the answers and holds the subscriptions, with no networking of its own; a generated typed call, proxy and notification reader for every class; generic access by name with dynamic values; and a live mirror of a device's tree and watched values with a feed of changes. With feature `tokio` it talks to a device over TCP, the mirror reconnecting by itself. Not published yet; see its README.
+- `tools/oca`: `oca`, a command-line controller built on it (`info`, `tree`, `get`, `set`, `call`, `watch`); built from this repository (`cargo run -p oca -- ...`), not published. See its README.
 
-There is no controller side yet, and the device side speaks OCP.1 over TCP only:
-no network announcement (mDNS / DNS-SD), no UDP, no WebSocket, no TLS. Nothing
-here has been checked against the text of the standard, a real device or the
-AES70 compliance tool; the device side has been driven by one controller,
-AES70py (`scripts/device-check.sh`).
+Both sides speak OCP.1 over TCP only: no network announcement or discovery
+(mDNS / DNS-SD), no UDP, no WebSocket, no TLS. Nothing here has been checked
+against the text of the standard, a real device or the AES70 compliance tool.
+The device side has been driven by one outside controller, AES70py
+(`scripts/device-check.sh`); the controller side, through `oca`, has read
+the public AES70 test devices (`scripts/controller-check.sh --outside`).
 
 ## Layout
 
 - `tools/aes70-gen/`: the generator, its tests, and `overrides.toml`.
-- `tools/oca/`: `oca`, a command-line controller (`oca info`, `oca tree`, `oca get`, `oca set`, `oca call`); not published.
+- `tools/oca/`: `oca`, a command-line controller (`oca info`, `oca tree`, `oca get`, `oca set`, `oca call`, `oca watch`); not published.
 - `crates/aes70-model/`: the generated model crate; the files in `src/generated/` are never edited by hand.
 - `crates/aes70-ocp1/`: the wire protocol crate; `src/generated.rs` is written by the generator and never edited by hand.
 - `crates/aes70-device/`: the device-side crate; `src/generated.rs` is written by the generator and never edited by hand.
@@ -41,13 +44,14 @@ AES70py (`scripts/device-check.sh`).
 - `scripts/check.sh`: the full check.
 - `scripts/interop.sh`: checks the wire protocol against AES70py (needs `reference/aes70py` and Python 3.12 or newer; not part of the full check).
 - `scripts/device-check.sh`: starts the `virtual-amp` example and drives it with AES70py as the controller (same needs; not part of the full check).
+- `scripts/controller-check.sh`: starts the `virtual-amp` example and runs every `oca` command against it; `--outside` adds read-only runs against the public AES70 test devices (not part of the full check).
 - `reference/`: the official model file and reference checkouts (not committed).
 
 ## Check
 
     scripts/check.sh
 
-This runs formatting, clippy, the tests, the generator in `--check` mode (skipped when the model file is absent), and a build of `aes70-model`, `aes70-ocp1` and `aes70-device` for `thumbv7em-none-eabihf`.
+This runs formatting, clippy, the tests, the generator in `--check` mode (skipped when the model file is absent), the documentation (with `-D warnings`), and a build of `aes70-model`, `aes70-ocp1`, `aes70-device` and `aes70-controller` for `thumbv7em-none-eabihf`.
 
 Without the model file, the checks and tests that need it print `SKIP: reference model absent` and pass. Set `AES70_REQUIRE_MODEL=1` to make its absence a failure instead, in `scripts/check.sh` and in every test that reads the model:
 

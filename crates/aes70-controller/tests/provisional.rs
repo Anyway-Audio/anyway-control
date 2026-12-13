@@ -1,5 +1,18 @@
 //! The README and `PROVISIONAL` stay in step.
 
+/// The bullets of the README's "Provisional rules" section, in order.
+fn readme_rules() -> Vec<&'static str> {
+    let readme = include_str!("../README.md");
+    let (_, section) = readme
+        .split_once("\n## Provisional rules\n")
+        .expect("the README has a Provisional rules section");
+    let section = section.split("\n## ").next().unwrap_or(section);
+    section
+        .lines()
+        .filter_map(|l| l.strip_prefix("- "))
+        .collect()
+}
+
 /// The README lists every Provisional rule, word for word.
 #[test]
 fn readme_lists_every_provisional_rule() {
@@ -8,6 +21,28 @@ fn readme_lists_every_provisional_rule() {
         assert!(
             readme.contains(&format!("- {rule}\n")),
             "missing from the README: {rule}"
+        );
+    }
+}
+
+/// The README's list is `PROVISIONAL`, in the same order, nothing more.
+#[test]
+fn readme_list_equals_provisional() {
+    assert_eq!(readme_rules(), aes70_controller::PROVISIONAL);
+}
+
+/// One rule per entry: no entry repeats another, none is empty or spans
+/// lines.
+#[test]
+fn provisional_entries_are_single_and_distinct() {
+    let rules = aes70_controller::PROVISIONAL;
+    for (i, rule) in rules.iter().enumerate() {
+        assert!(!rule.trim().is_empty(), "entry {i} is empty");
+        assert!(!rule.contains('\n'), "entry {i} spans lines: {rule}");
+        assert_eq!(rule.trim(), *rule, "entry {i} has spaces around it");
+        assert!(
+            !rules[..i].contains(rule),
+            "entry {i} repeats an earlier one: {rule}"
         );
     }
 }

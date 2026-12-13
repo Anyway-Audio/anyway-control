@@ -131,7 +131,10 @@ pub(super) async fn supervise<C, F>(
             }
             // Refused, or no answer in time.
             Ok(Err(_)) | Err(_) => {
-                shared.lock().failed_attempts += 1;
+                {
+                    let mut inner = shared.lock();
+                    inner.failed_attempts = inner.failed_attempts.saturating_add(1);
+                }
                 shared.tell(true);
             }
         }

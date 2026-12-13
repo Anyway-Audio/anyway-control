@@ -6,20 +6,37 @@ on `aes70-model` (the generated object model) and `aes70-ocp1` (the OCP.1
 wire protocol), which it re-exports as `aes70_controller::model` and
 `aes70_controller::ocp1`.
 
-Not yet published (`publish = false`), and early: read "What is not there
-yet" before relying on it.
+Not yet published (`publish = false`), and early: read "What is not there"
+before relying on it. The `oca` command-line tool in `tools/oca` is built
+on it.
 
-## A connection in memory
+## Four layers
 
-`Connection` is one controller's connection to one device, with no
-networking of its own: bytes and a millisecond clock in, bytes and events
-out. Here it talks to an `aes70-device` `Device` holding one gain, bytes
-handed across by hand:
+1. `Connection`: one connection to one device, with no networking of its
+   own: bytes and a millisecond clock in, bytes and events out. It sends
+   commands, matches their answers, keeps the connection alive and holds
+   the subscriptions.
+2. `generated`: a typed call builder per method, a proxy per class and a
+   notification reader per property and event, for every class of the
+   model.
+3. `generic`: the same by name, through the class tables, with dynamic
+   `Value`s: read, write and call on any object whose class is known only
+   at run time.
+4. `mirror::Mirror`: a live local copy of a device's object tree and of
+   the values someone watches, with a feed of what changed; what a
+   graphical controller is built on.
+
+With feature `tokio`, `tcp` runs a `Connection` (`connect_tcp`) or a
+`Mirror` (`mirror_tcp`) over TCP.
+
+## A typed call, in memory
+
+Here a `Connection` talks to an `aes70-device` `Device` holding one gain,
+bytes handed across by hand:
 
 ```rust
-use aes70_controller::model::oca_gain;
-use aes70_controller::ocp1::Params;
-use aes70_controller::{Call, Connection, Event, Limits};
+use aes70_controller::generated::calls::oca_gain;
+use aes70_controller::{Connection, Event, Limits};
 use aes70_device::controls::Gain;
 use aes70_device::{Device, DeviceInfo};
 
@@ -28,8 +45,7 @@ let gain = device.add(device.root(), "Gain", Gain::new("Gain", -80.0..=12.0, -6.
 let session = device.connect(0).expect("a free session");
 
 let mut conn = Connection::new(Limits::default(), 0);
-let call = Call::new(gain.ono(), oca_gain::GET_GAIN, &(), <(f32, f32, f32)>::decode_params);
-let token = conn.send(call, 0).expect("room to send");
+let token = conn.send(oca_gain::get_gain(gain.ono()), 0).expect("room to send");
 
 device.receive(session, &conn.transmit(), 0);
 let mut answer = Vec::new();
@@ -42,65 +58,130 @@ assert_eq!(token.finish(result), Ok((-6.0, -80.0, 12.0)));
 # Ok::<(), aes70_device::AddError>(())
 ```
 
-## What is in the crate
+## A generic read
+
+The same read by name, the answer a `Reading` of dynamic `Value`s (the
+device and the byte exchange as above):
+
+```rust
+use aes70_controller::generic;
+use aes70_controller::model::OCA_GAIN;
+use aes70_controller::ocp1::Value;
+# use aes70_controller::{Connection, Event, Limits};
+# use aes70_device::controls::Gain;
+# use aes70_device::{Device, DeviceInfo};
+# let mut device = Device::new(DeviceInfo::default(), aes70_device::Limits::default());
+# let gain = device.add(device.root(), "Gain", Gain::new("Gain", -80.0..=12.0, -6.0))?;
+# let session = device.connect(0).expect("a free session");
+# let mut conn = Connection::new(Limits::default(), 0);
+
+let p = generic::property_by_name(&OCA_GAIN, "gain").expect("OcaGain has Gain");
+let call = generic::read(gain.ono(), &OCA_GAIN, p).expect("Gain has a getter");
+let token = conn.send(call, 0).expect("room to send");
+# device.receive(session, &conn.transmit(), 0);
+# let mut answer = Vec::new();
+# device.transmit(session, &mut answer);
+# conn.receive(&answer, 0);
+let Some(Event::Answer { result, .. }) = conn.poll_event() else { panic!("an answer") };
+let reading = token.finish(result).expect("the device answered OK");
+assert_eq!(reading.value, Value::F32(-6.0));
+assert_eq!(reading.min, Some(Value::F32(-80.0)));
+# Ok::<(), aes70_device::AddError>(())
+```
+
+## A mirror with a waker
+
+A graphical program runs the mirror on a tokio runtime and reads it from
+its own thread; the waker asks for a redraw (needs feature `tokio`; the
+address is an example):
+
+```rust,no_run
+# #[cfg(feature = "tokio")]
+# fn main() {
+use aes70_controller::mirror::{Change, MirrorState};
+use aes70_controller::model::oca_gain;
+use aes70_controller::ocp1::Value;
+use aes70_controller::tcp::{mirror_tcp, MirrorOptions};
+
+let runtime = tokio::runtime::Runtime::new().expect("a runtime");
+let _inside = runtime.enter();
+let mirror = mirror_tcp("192.0.2.10:65000".into(), MirrorOptions::default());
+mirror.set_waker(|| { /* ask the user interface for a redraw */ });
+mirror.watch_all();
+
+// On each redraw:
+for change in mirror.take_changes() {
+    match change {
+        Change::State(MirrorState::Live) => { /* draw the whole tree */ }
+        Change::Property { ono, id } => {
+            let value = mirror.read(|m| m.object(ono)?.property(id).map(|p| p.state.clone()));
+            println!("#{ono} {id:?}: {value:?}");
+        }
+        _ => {}
+    }
+}
+if let Some(gain) = mirror.read(|m| m.find("Ch 1/Gain")) {
+    if let Err(e) = mirror.set(gain, oca_gain::PROP_GAIN, Value::F32(-6.0)) {
+        eprintln!("not written: {e}");
+    }
+}
+# }
+# #[cfg(not(feature = "tokio"))]
+# fn main() {}
+```
+
+## The connection
 
 - `Call<R>`: a command (target, method, encoded parameters) and how to
   decode its answer as an `R`.
-- `Connection`: sends each command in a PDU of its own, response required,
-  with handles counting up from 1; at most `Limits::max_outstanding` (8) on
+- `Connection::send` puts each command in a PDU of its own, response
+  required, with handles counting up from 1; at most `max_outstanding` on
   the wire and the rest waiting in order, up to `max_queued_commands` and
   `max_queued_bytes` (past them `send` is `Error::Busy`). A command not
-  answered within `command_timeout_ms` (5 s) ends with `Error::Timeout`;
-  an answer that comes late, twice, or for a handle never sent is counted in
+  answered within `command_timeout_ms` ends with `Error::Timeout`; an
+  answer that comes late, twice, or for a handle never sent is counted in
   `dropped_answers`.
-- `resolve_class(id)`: the class with a class ID a device reports, or,
-  for one the model does not have (a maker's own subclass), its longest
-  known prefix with `exact: false`; `OcaRoot` when nothing matches.
 - `Event`: each command's answer (`Token::finish` makes it typed: a status
   other than `OK` is `Error::Status`, parameters that do not decode
   `Error::Decode`), each notification (old and new style alike), and the
   close.
-- Keep-alives: one when the connection is made and again after an interval
-  (`keep_alive_ms`, 1 s) with nothing sent, in seconds when the interval is
-  whole seconds and in milliseconds otherwise; three intervals with nothing
+- Keep-alives: one when the connection is made and again after
+  `keep_alive_ms` with nothing sent, in seconds when the interval is whole
+  seconds and in milliseconds otherwise; three intervals with nothing
   received close the connection (`CloseReason::KeepAliveLost`).
 - Closing, for any reason, fails every command still outstanding or waiting
   with `Error::Closed`, then gives one `Event::Closed`. Bytes that do not
   frame or decode close with `CloseReason::BadPdu`; more than
   `max_pending_events` events not taken close with
   `CloseReason::Limit("events")`, and more than `max_pending_event_bytes`
-  (4 MiB) of answer parameters and notification data not taken with
+  of answer parameters and notification data not taken with
   `CloseReason::Limit("event bytes")`.
+- `id()`: a number unique to the connection in the process; the mirror
+  uses it to work only on the connection it was started on.
+- `resolve_class(id)`: the class with a class ID a device reports, or,
+  for one the model does not have (a maker's own subclass), its longest
+  known prefix with `exact: false`; `OcaRoot` when nothing matches.
+- `IdentityReader` and `IdentityRead`: the device manager reads that make
+  an `Identity` (name, model, manufacturer, serial, version), falling back
+  to the deprecated `GetModelDescription` (3.6) for a device that refuses
+  `GetProduct` or `GetManufacturer`.
 
-## Subscriptions
+### Subscriptions
 
 `Connection::subscribe(emitter, event, now)` counts users per (emitter,
-event). The first user sends the subscribe command to the subscription
-manager (object 4); a later user is answered at once, with no bytes on the
-wire, or, while the first user's command is still on the wire, with that
-command's outcome. If the subscribe fails, every user waiting on it gets the
-error and the pair has no users again. `unsubscribe` by the last user sends
-the removal and reports its result; by any other user, or for a pair nobody
-holds, it is answered at once. Either way the returned `CommandId` gets
-exactly one `Event::Answer`, `Ok` with an empty `Answer` on success.
+event): the first sends the subscribe to the subscription manager (object
+4), a later one is answered at once (or, while the first one's command is
+on the wire, with its outcome). `unsubscribe` by the last user sends the
+removal. Either way the returned `CommandId` gets exactly one
+`Event::Answer`, `Ok` with an empty `Answer` on success. Requests made
+while a pair's command is on the wire are applied together when it ends.
 
-A pair has at most one command on the wire. Subscribes and unsubscribes
-made while it is there wait, and when it ends are applied together: one
-command for their net effect, or none when they cancel out, so the device
-ends as the last request asks; each is answered in the order made.
-
-The first subscribe uses AES70-2024's `AddSubscription2` (3.8). A device
-that refuses it with `NotImplemented` or `BadMethod` is switched to the
-older `AddSubscription` (3.1) for good, and the command is repeated inside
-the connection: the caller still sees one answer. `style()` tells which
-(`None` until settled); removals use the matching method (3.9 or 3.2).
-
-A notification for a pair nobody is subscribed to is dropped and counted
-(`dropped_notifications`), and the table holds at most
-`Limits::max_subscriptions` (65,536) pairs; past it `subscribe` is
-`Error::Busy`. Closing forgets every subscription. `property_changed(&n,
-class)` reads a property-changed notification's property and new value, as
-the type the model gives that property in `class` or an ancestor.
+The first subscribe uses AES70-2024's `AddSubscription2` (3.8); a device
+that refuses it is switched to the older `AddSubscription` (3.1).
+`style()` tells which (`None` until settled). `property_changed(&n,
+class)` reads a property-changed notification's property and new value,
+as the type the model gives that property in `class` or an ancestor. The
+exact rules are in the Provisional list below.
 
 ## Generated calls, proxies and notification readers
 
@@ -133,67 +214,142 @@ one entry per method, class, property and event:
 - `ALL_PROXIES`: the class of every proxy. With feature `test-support`,
   `ALL_CALLS` lists every method as data.
 
+## Generic access
+
+`aes70_controller::generic` works from the class tables:
+`property_by_name` and `method_by_name` find a property or method in any
+case, an unqualified name in the nearest class, a qualified one
+(`"OcaRoot.Role"`) in the class named; `property_by_id` and
+`properties` list what a class has. `read` gives a `Call<Reading>` (the
+value and, when the getter gives them, its limits), `write` the setter's
+call for a `Value`, `invoke` any method's call with its inputs as
+`Value`s (its outputs as `Vec<Value>`), and `invoke_with_rest` one whose
+last input has no fixed layout. `members`, `class_of` and `role_of` read
+a block's members, an object's class ID and its role. A value that does not
+fit its type is `Error::Encode` when the call is sent, and nothing goes on
+the wire.
+
+## The live mirror
+
+`Mirror` has no networking and no clock either: `start(conn, now)` begins
+a sync (the identity, the managers, then the tree from the root block, each
+block subscribed for its members), and every event of the connection is
+offered to `handle`, which says whether it was the answer to one of the
+mirror's own commands. Then:
+
+- `state()`: `Connecting`, `Syncing`, `Live` or `Lost`.
+- `objects()`, `object(ono)`, `root()`, `managers()`, `identity()`;
+  `find("Ch 1/Gain")` and `find_all` by role path. An `ObjectEntry` has
+  its class ID and the nearest class the model knows (`exact_class`), its
+  `role` (`None` while unread or refused, which an empty role is not),
+  owner, members (blocks), `watched` (its values are read), `followed` (a
+  subscription the device confirmed keeps them up to date) and every
+  property with a `ValueState`: `NotRead`, `Current`, `Stale` (the
+  connection was lost) or `Unreadable`.
+- `watch(ono)`, `unwatch`, `watch_all`: read an object's values and
+  follow their changes.
+- `set(conn, ono, property, value, now)`: a checked write; a write the
+  device refuses ends with `Change::WriteFailed`.
+- `poll_change()`: the feed. `State`, `Identity`, `ObjectAdded`,
+  `ObjectRemoved`, `Object` (followed, owner or role changed), `Property`,
+  `WriteFailed`, `Overflow` (changes were lost: re-read what is shown) and
+  `Truncated` (the device has more than the limits let the mirror hold).
+- `connection_lost()` makes it `Lost` as a close does; `start` on a new
+  connection then recovers: the tree is walked again, entries of objects
+  still there with the same class ID kept, and the reader told only what
+  differs.
+
 ## Over TCP with tokio
 
 With feature `tokio`, `tcp::connect_tcp(addr, limits)` connects to a
 device (`TCP_NODELAY` on) and spawns one task that owns the socket and the
-`Connection`: it reads, writes, sleeps until the connection's next timeout
-and routes its events. The `Client` it returns is cloneable, `Send` and
-`Sync`, and a `Caller`, so the generated proxies' futures can be spawned:
+`Connection`. The `Client` it returns is cloneable, `Send` and `Sync`,
+and a `Caller`, so the generated proxies' futures can be spawned:
 
-```rust,ignore
+```rust,no_run
+# #[cfg(feature = "tokio")]
+# async fn example(gain_ono: u32) -> Result<(), Box<dyn std::error::Error>> {
 use aes70_controller::generated::{events::oca_gain, OcaGainProxy};
 use aes70_controller::tcp::{connect_tcp, Client};
+use aes70_controller::Limits;
 
 let client = connect_tcp("192.0.2.10:65000", Limits::default()).await?;
 let gain: OcaGainProxy<Client> = client.object(gain_ono);
 gain.set_gain(-6.0).await?;
 let mut changes = client.watch_property(gain_ono, oca_gain::gain_changed).await?;
-while let Some(value) = changes.next().await { /* Ok(dB), or Err(Lagged / Decode) */ }
+while let Some(value) = changes.next().await {
+    println!("{:?}", value?);
+}
+# Ok(())
+# }
 ```
 
 - `Client::subscribe(emitter, event)` gives a `Subscription` once the
   device has answered; each one gets every notification for its pair, and
-  dropping it unsubscribes (an unsubscribe the connection refuses for a
-  full queue is retried until it is taken or the connection closes). `watch_property(ono, reader)` subscribes to the
-  object's property-changed event and yields the values the reader takes,
-  skipping the notifications it answers `None` for.
-- A subscription buffers up to `SUBSCRIPTION_BUFFER` (256) notifications
-  and `SUBSCRIPTION_BUFFER_BYTES` (1 MiB) of their data, whichever comes
-  first; past either the oldest are dropped, and the reader's next item is
-  `Err(Lagged(n))` (`Err(Error::Lagged(n))` for a typed one) before the
-  rest. After the connection closes, `next` gives what is left, then
-  `None`.
+  dropping it unsubscribes. `watch_property(ono, reader)` subscribes to
+  the object's property-changed event and yields the values the reader
+  takes.
+- A subscription buffers up to `SUBSCRIPTION_BUFFER` notifications and
+  `SUBSCRIPTION_BUFFER_BYTES` of their data; past either the oldest are
+  dropped, and the reader's next item is `Err(Lagged(n))`
+  (`Err(Error::Lagged(n))` for a typed one). After the connection closes,
+  `next` gives what is left, then `None`.
 - A socket error or end of stream closes with `CloseReason::Transport`;
   `Client::close` with `CloseReason::Local`, as does dropping every
-  `Client`, which also ends the task. `closed()` resolves with the reason,
-  and a call made once closed is `Err(Error::Closed(reason))` at once.
+  `Client`. `closed()` resolves with the reason, and a call made once
+  closed is `Err(Error::Closed(reason))` at once.
 - The connection's clock counts milliseconds of tokio's `Instant` from the
   connect, so tests with paused time work.
 
-`tcp::mirror_tcp(addr, options)` runs the live mirror (`mirror::Mirror`) the
-same way, in a task that connects, mirrors and, with `options.reconnect`,
-connects again (after `first_retry_ms`, doubling to `max_retry_ms`; reset
-once a sync reaches `Live`), the mirror recovering on the new connection.
-The `MirrorHandle` it returns is cloneable and callable from any thread,
-async or not, and never waits on the network: `read(|m| ...)` runs a quick
-closure on the copy under its lock, `take_changes()` drains the feed,
-`watch`, `unwatch` and `watch_all` are queued for the task (never lost
-between connections), `set` checks what the copy can tell and queues the
-write (`Busy` past `WRITE_QUEUE`, 256), `set_waker` is called after each
-batch of changes and after each failed attempt to connect (a graphical
-program asks for a redraw; one that panics is dropped),
+`tcp::mirror_tcp(addr, options)` runs a `Mirror` the same way, in a task
+that connects, mirrors and, with `options.reconnect`, connects again, the
+mirror recovering on the new connection. The `MirrorHandle` it returns is
+cloneable and callable from any thread, async or not, and never waits on
+the network: `read(|m| ...)` runs a quick closure on the copy under its
+lock, `take_changes()` drains the feed, `watch`, `unwatch` and
+`watch_all` are queued for the task, `set` checks what the copy can tell
+and queues the write, `set_waker` is called after each batch of changes
+and after each failed attempt to connect (one that panics is dropped),
 `failed_attempts()` counts the attempts that failed since the mirror was
-last `Live` (each bounded by `connect_timeout_ms`), `changed().await`
-resolves while changes wait, and `client()` gives a `Client` of the
-mirrored connection, whose calls and subscriptions share it with the
-mirror. The task ends when every handle is dropped.
+last `Live`, `changed().await` resolves while changes wait, and
+`client()` gives a `Client` of the mirrored connection. The task ends
+when every handle is dropped.
 
-## What is not there yet
+## Limits
 
-- Commands a device sends are ignored, and an old-style notification's
-  subscriber context is dropped.
-- Checked only against `aes70-device`.
+Everything a device can make the controller hold is bounded:
+
+| Where | Bound | Default |
+|---|---|---|
+| `Limits` | `max_pdu_len`: largest PDU accepted, sync byte included | 1 MiB |
+| | `max_outstanding`: commands on the wire, not yet answered | 8 |
+| | `max_queued_commands` / `max_queued_bytes`: commands waiting to be sent | 1024 / 4 MiB |
+| | `max_pending_events` / `max_pending_event_bytes`: events not yet taken | 4096 / 4 MiB |
+| | `command_timeout_ms`: wait for an answer | 5000 |
+| | `keep_alive_ms`: keep-alive interval (0: none) | 1000 |
+| | `max_subscriptions`: (emitter, event) pairs | 65,536 |
+| `MirrorLimits` | `max_objects`: objects held, managers included | 100,000 |
+| | `max_depth`: block nesting below the root block | 64 |
+| | `max_value_bytes`: largest value kept | 64 KiB |
+| | `max_total_bytes`: values, limits, roles and class IDs in all | 64 MiB |
+| | `max_changes`: changes waiting before the feed overflows | 4096 |
+| `MirrorOptions` | `first_retry_ms` / `max_retry_ms`: waits between attempts | 1000 / 30,000 |
+| | `connect_timeout_ms`: one attempt to connect | 10,000 |
+| `tcp` | `SUBSCRIPTION_BUFFER` / `SUBSCRIPTION_BUFFER_BYTES`: per subscription | 256 / 1 MiB |
+| | `WRITE_QUEUE`: writes `MirrorHandle::set` queues | 256 |
+
+The mirror also has at most 32 of its own commands started at once.
+`tests/hostile.rs` feeds 20,000 damaged device sessions to a connection
+and mirror with these defaults and checks that nothing panics, that memory
+stays bounded, and that all of it is given back.
+
+## What is not there
+
+- No discovery (mDNS / DNS-SD): the device's address is given.
+- OCP.1 over TCP only: no UDP, no WebSocket, no TLS.
+- Checked against `aes70-device` and, read-only with `oca`, the public
+  AES70 test devices (`scripts/controller-check.sh --outside`); not against
+  the text of the standard or the AES70 compliance tool.
 
 ## Rust version
 

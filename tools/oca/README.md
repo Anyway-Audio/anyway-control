@@ -1,0 +1,150 @@
+# oca
+
+A command-line AES70 (OCA) controller, built on `aes70-controller`: it
+reads a device's identity and object tree, gets and sets properties, calls
+methods and watches values change, over OCP.1 on TCP.
+
+It is built from this repository and not published (`publish = false`;
+the name `oca` on crates.io belongs to another project, so do not
+`cargo install oca`):
+
+    cargo build -p oca            # target/debug/oca
+    cargo run -p oca -- info 127.0.0.1:65000
+
+To try it, start the two-channel virtual amplifier of `aes70-device` in
+another terminal:
+
+    cargo run -p aes70-device --features tokio --example virtual-amp
+
+## Naming a device, an object, a property
+
+- The device is `host:port` (AES70 devices often listen on 65000).
+- An object is a role path from the root block, roles joined by `/`
+  (`"Ch 1/Gain"`), each matched exactly or else in any case; `/` is the
+  root block; `4097` or `#4097` is an object number. A path matching
+  nothing, or more than one object, fails with exit 1.
+- A property or method is named as the model names it, in any case
+  (`gain`, `SetGain`). Where a class and an ancestor both have one of
+  that name, `OcaRoot.Role` names the ancestor's.
+
+Values are written and printed by the type the model gives: integers in
+decimal; floats in their shortest form (`-6`, `0.5`), `inf`, `-inf` or
+`nan`; `true` / `false`; an enum item by name (any case on input) or
+number; a bitset as numbers joined by `|`; a blob in hex (`0x` empty); a
+bitstring in binary digits (`0b` empty); a class ID dotted (`1.1.3`);
+lists `[a, b]`, structs `{a, b}` in field order, maps `{k: v}`, a
+variant `<index>:<value>`. A string is given bare as a whole argument
+and is quoted, with JSON escapes, inside other values and on output, so
+nothing a device sends can act on the terminal.
+
+## Commands
+
+Every command takes `--json`. `info`, `tree`, `get`, `set` and `call` take
+`--timeout <seconds>` (default 5): give up after that long, connecting
+included; `watch`'s is below.
+
+### `oca info <device>`
+
+The identity, one `name: value` line each, and how many objects the tree
+holds:
+
+    model: Virtual Amp
+    manufacturer: Primo Mobile
+    serial: 0001
+    device name: Virtual Amp
+    version: 0.1.0-alpha.2
+    objects: 9
+
+With `--json`, one object with keys `model`, `manufacturer`,
+`serial`, `device_name`, `version` and `objects`. Model and version
+come from `GetProduct`, the manufacturer from `GetManufacturer`; for a
+device that refuses those, from the deprecated `GetModelDescription`. A
+field the device does not give is empty.
+
+### `oca tree <device>`
+
+The object tree from the root block down, one `<role>  <class>  #<number>`
+line per object, members indented two spaces under their block:
+
+    Root  OcaBlock  #100
+      Ch 1  OcaBlock  #4096
+        Gain  OcaGain  #4097
+        Mute  OcaMute  #4098
+        Level  OcaLevelSensor  #4099
+
+A `+` after the class name marks a class the model does not have exactly
+(a maker's own subclass, shown as its nearest known ancestor); `?` is a
+role the device did not give, `(no role)` an empty one. With `--json`,
+nested objects `{ono, role, class, class_id, exact, members}`. What the
+walk had to leave out (an object it could not read, a tree past its
+limits) is noted on stderr as `oca: ...`.
+
+### `oca get <device> <object> [property]`
+
+Without a property, every property that has a getter, one line each, the
+limits after a value when the getter gives them, and `! <why>` for one
+the device would not read:
+
+    Role: "Gain"
+    Ports: ! NotImplemented
+    Gain: 0  (min -80, max 12)
+
+With a property, its value alone (`0`). With `--json`: for one property
+`{name, value}` with `min` and `max` when given; for all,
+`{ono, class, properties}`, each property `{name, value, ...}` or
+`{name, error}`.
+
+### `oca set <device> <object> <property> <value>`
+
+Writes the property, then reads it back and prints the value the device
+holds (it may differ from the one sent, clamped say): `oca set ... "Ch
+1/Mute" State Muted` prints `Muted`. When the read-back is refused the
+value sent is printed and a note goes to stderr (`"read_back": false` in
+JSON). With `--json`, as `get` of one property.
+
+### `oca call <device> <object> <method> [inputs...]`
+
+Calls the method with its inputs, in order, and prints its outputs one per
+line (`GetGain` of a gain at -6 dB: `-6`, `-80`, `12`); with `--json`
+an array. A method whose last input has no fixed layout cannot be called
+from the command line.
+
+### `oca watch <device> [object]`
+
+The value of each property of the object (every object when left out),
+then a line for each change, as `<role path>.<Property> = <value>`:
+
+    Ch 1/Level.Reading = -27.713833
+    Ch 1/Level.Reading = -26.476189
+
+`<path>.<Property> unreadable (<why>)` for a property that cannot be
+read; an object with no known role path prints as `#<number>`. Notes come
+as they happen: `# lost connection`, `# reconnected`, `# missed
+changes` and `# incomplete` (the device holds more than the mirror's
+limits). With `--json`, one JSON object per line: `{ono, path, property,
+value}` or `{..., unreadable}`, and `{event}` for a note.
+
+Options: `--count <n>` stops after `n` changes (the starting values do
+not count); `--timeout <seconds>` stops after that long in all, exit 0 if
+the device was reached by then and 2 if not, and without it the watch goes
+on until interrupted; `--retry` keeps trying when the first attempt to
+connect fails. Once the device has been reached it is reconnected to after
+a loss, whatever `--retry` says.
+
+## Exit codes
+
+| Code | Meaning |
+|---|---|
+| 0 | Done. |
+| 1 | The device answered with an error, or no object matches the path. |
+| 2 | Could not connect, lost the connection, or no outcome within `--timeout`. |
+| 64 | Bad usage: a value that does not parse or fit its type, a name the class does not have, a property that cannot be read or set. Nothing was written or called. |
+
+## Checked how
+
+`scripts/controller-check.sh` runs every command against the virtual
+amplifier and prints one `OK` or `FAIL` line each. With `--outside` it
+also runs `info`, `tree`, `get /` and `watch`, read-only, against the
+public AES70 test devices `eu.aes70x.net:65000` and
+`usa.aes70x.net:65000`. Do not send `set` or `call` to devices that are
+not yours.
