@@ -31,7 +31,10 @@
 //! `MirrorLimits::max_total_bytes + Limits::max_queued_bytes + 8 MiB`, and,
 //! in a flood round, under `Limits::max_queued_bytes + 4 MiB` (the flood
 //! is 64 MiB, so a mirror that kept what nobody subscribed to would fail
-//! it though it passes the general bound); and that once the handle is dropped and the task has ended, live bytes
+//! it though it passes the general bound; the flood must also have written
+//! more than that bound plus 16 MiB, what the two socket buffers can hold
+//! unread, so that the mirror has read past the bound); and that once the
+//! handle is dropped and the task has ended, live bytes
 //! are back within 64 KiB of the baseline taken before the first round.
 //!
 //! Deterministic input: seed 7 and 200 rounds; `AES70_HOSTILE_SEED` and
@@ -378,8 +381,8 @@ enum Kind {
 
 /// One round: a mirror, a connection accepted, the hostile device's part,
 /// the changes drained; the task's end awaited. The mirror's state when
-/// the device had sent all it was to send and fell quiet, and why the
-/// connection was lost.
+/// the device had sent all it was to send and fell quiet, why the
+/// connection was lost, and how many bytes a flood wrote (0 otherwise).
 async fn round(
     listener: &TcpListener,
     kind: Kind,
@@ -387,7 +390,7 @@ async fn round(
     live_at: usize,
     flood: &[u8],
     rng: &mut Rng,
-) -> (MirrorState, Option<CloseReason>) {
+) -> (MirrorState, Option<CloseReason>, usize) {
     let addr = listener.local_addr().unwrap();
     let mut options = MirrorOptions::default();
     options.reconnect = false;
@@ -462,7 +465,7 @@ async fn round(
                 }
                 let quiet = handle.read(Mirror::state);
                 let _ = write.shutdown().await;
-                quiet
+                (quiet, 0)
             }
             Kind::Flood => {
                 let mut written = 0;
@@ -473,17 +476,17 @@ async fn round(
                     written += flood.len();
                 }
                 let _ = write.shutdown().await;
-                handle.read(Mirror::state)
+                (handle.read(Mirror::state), written)
             }
             Kind::Nothing => {
                 // The mirror's commands time out; it closes.
                 let _ = tokio::time::timeout(PATIENCE, count.wait_for(Option::is_none)).await;
-                handle.read(Mirror::state)
+                (handle.read(Mirror::state), 0)
             }
         }
     };
     let drain = drained(&handle);
-    let (state, ()) = tokio::join!(device, drain);
+    let ((state, flooded), ()) = tokio::join!(device, drain);
     let loss = handle.last_loss();
     // Every end, with reconnecting off, is reported as a loss; a task that
     // ended without one died of a panic or an abort.
@@ -507,7 +510,7 @@ async fn round(
         .await
         .expect("the mirror's side closes")
         .unwrap();
-    (state, loss)
+    (state, loss, flooded)
 }
 
 /// Takes the changes until the task has ended, or `SILENCE` after it went
@@ -555,7 +558,7 @@ async fn a_hostile_tcp_device_cannot_grow_or_hang_a_mirror() {
     // The undamaged recording, played back over the socket, is the real
     // session; it also makes, before the baseline, what is made once.
     let mut rng = Rng::new(1);
-    let (clean, _) = round(&listener, Kind::Clean, &session, live_at, &flood, &mut rng).await;
+    let (clean, _, _) = round(&listener, Kind::Clean, &session, live_at, &flood, &mut rng).await;
     assert_eq!(clean, MirrorState::Live, "the clean playback reaches Live");
     assert_eq!(
         PANICS.load(Ordering::SeqCst),
@@ -569,6 +572,11 @@ async fn a_hostile_tcp_device_cannot_grow_or_hang_a_mirror() {
         + Limits::default().max_queued_bytes
         + (8 << 20)) as isize;
     let flood_bound = (Limits::default().max_queued_bytes + (4 << 20)) as isize;
+    // The flood bound, plus 16 MiB for the bytes both kernel socket
+    // buffers can hold unread (Linux loopback grows them to 4 MiB and
+    // 6 MiB at most).
+    let flood_reach = flood_bound as usize + (16 << 20);
+    let mut least_flooded = usize::MAX;
     let rounds = env_or("AES70_HOSTILE_ROUNDS", ROUNDS);
     let seed = env_or("AES70_HOSTILE_SEED", SEED);
     let mut rng = Rng::new(seed);
@@ -591,7 +599,8 @@ async fn a_hostile_tcp_device_cannot_grow_or_hang_a_mirror() {
         let start = LIVE.load(Ordering::Relaxed);
         PEAK.store(start, Ordering::Relaxed);
         let began = Instant::now();
-        let (state, loss) = round(&listener, kind, &session, live_at, &flood, &mut rng).await;
+        let (state, loss, flooded) =
+            round(&listener, kind, &session, live_at, &flood, &mut rng).await;
         *losses
             .entry(format!("{kind:?}: {loss:?}"))
             .or_insert(0usize) += 1;
@@ -613,6 +622,15 @@ async fn a_hostile_tcp_device_cannot_grow_or_hang_a_mirror() {
                 "round {n} (Flood) peaked at {peak} B above its start, past {flood_bound} B \
                  although nobody subscribed to what it sent"
             );
+            // The flood must reach well past the bound, or a mirror that
+            // kept it all would pass: what the socket took, less what the
+            // two kernel buffers can hold, was read by the mirror.
+            assert!(
+                flooded > flood_reach,
+                "round {n} (Flood): only {flooded} B of the flood were written, not past \
+                 {flood_reach} B; the flood bound proves nothing"
+            );
+            least_flooded = least_flooded.min(flooded);
             worst_flood = worst_flood.max(peak);
         }
         worst = worst.max(peak);
@@ -636,7 +654,8 @@ async fn a_hostile_tcp_device_cannot_grow_or_hang_a_mirror() {
         "seed {seed}: {rounds} rounds (damaged, damaged late, random, flood, nothing: \
          {kinds:?}, taking {spent:?}) in {:?}; rounds Live when the device went quiet, by \
          kind: {live:?}; worst peak {worst} B above the round's start (bound {bound} B), \
-         of a flood {worst_flood} B (bound {flood_bound} B); at most {worst_left} B away \
+         of a flood {worst_flood} B (bound {flood_bound} B), the least flood written \
+         {least_flooded} B (at least {flood_reach} B); at most {worst_left} B away \
          from the baseline; losses {losses:?}",
         started.elapsed()
     );
