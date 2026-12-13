@@ -503,13 +503,17 @@ pub(crate) fn remove_call(key: Key, style: Style) -> Call<()> {
 /// or one of its ancestors (the emitter's class, which the notification does
 /// not name). Errors: `OtherEvent` when `n` is not event 1.1;
 /// `Decode` when its data does not parse or the value does not decode as
-/// its type; `UnknownProperty` when the class has no such property.
+/// its type; `UnknownProperty` when the class has no such property;
+/// `Exception`, with its data, for an exception notification of 1.1.
 pub fn property_changed(
     n: &Notification,
     class: &'static ClassInfo,
 ) -> Result<(PropertyId, Value), Error> {
     if n.event != PROPERTY_CHANGED {
         return Err(Error::OtherEvent(n.event));
+    }
+    if n.exception {
+        return Err(Error::Exception(n.data.clone()));
     }
     let raw = PropertyChangedRaw::parse(&n.data).map_err(Error::Decode)?;
     let info = class

@@ -6,15 +6,17 @@
 //! tokio adapter on 127.0.0.1.
 
 use aes70_controller::generated::events::{oca_counter_notifier, oca_gain, oca_root};
-use aes70_controller::generated::OcaGainProxy;
+use aes70_controller::generated::{OcaCounterNotifierProxy, OcaGainProxy};
 use aes70_controller::model::EventId;
 use aes70_controller::model::{OcaCounterUpdate, OcaCounterUpdateEventData, OcaStatus};
+use aes70_controller::ocp1::Encode;
 use aes70_controller::tcp::{
     connect_tcp, Client, Lagged, Subscription, TypedSubscription, SUBSCRIPTION_BUFFER,
 };
 use aes70_controller::{Call, Caller, CloseReason, Error, Limits, Notification};
 use aes70_device::controls::Gain;
 use aes70_device::tcp::{serve_tcp, DeviceHandle, Server};
+use aes70_device::testing::Echo;
 use aes70_device::{Device, DeviceInfo, Handle, SessionId};
 use std::future::Future;
 use std::net::SocketAddr;
@@ -197,13 +199,9 @@ async fn typed_property_watch_yields_values() {
     assert_eq!(soon("watch", watch.next()).await, Some(Ok(-6.0)));
 }
 
-/// A non-property event, typed through the generated description: the
-/// counter notifier's CounterUpdate (3.1), raised on the device, reaches
-/// the reader as its event data; dropping it unsubscribes.
-#[tokio::test]
-async fn typed_event_subscription_yields_event_data() {
-    use aes70_controller::generated::events::oca_counter_notifier::COUNTER_UPDATE_EVENT;
-    use aes70_device::testing::Echo;
+/// A device whose root block holds an `Echo` OcaCounterNotifier, which
+/// raises any event the test asks of it, running in its own task.
+async fn counter_device() -> (SocketAddr, DeviceHandle, Handle<Echo>) {
     let mut device = Device::new(DeviceInfo::default(), aes70_device::Limits::default());
     let root = device.root();
     let notifier = device
@@ -216,37 +214,129 @@ async fn typed_event_subscription_yields_event_data() {
     let (server, handle) = serve_tcp(device, "127.0.0.1:0").await.unwrap();
     let addr = server.local_addr();
     tokio::spawn(server.run());
+    (addr, handle, notifier)
+}
+
+/// Raises CounterUpdate (3.1) from `notifier` with `data` as its data.
+async fn raise_update<T: Encode + Send + 'static>(
+    handle: &DeviceHandle,
+    notifier: Handle<Echo>,
+    data: T,
+) {
+    let raised = handle
+        .with(move |d| {
+            d.with(notifier, |_, cx| {
+                cx.event(oca_counter_notifier::COUNTER_UPDATE, &data)
+            })
+        })
+        .await;
+    assert_eq!(raised, Some(()));
+}
+
+/// CounterUpdate data with one update of `value`.
+fn update(value: u64) -> OcaCounterUpdateEventData {
+    OcaCounterUpdateEventData {
+        updates: vec![OcaCounterUpdate {
+            counter_set_id: vec![1, 2],
+            counter_id: 7,
+            value,
+        }],
+    }
+}
+
+/// A non-property event, typed through the generated description: the
+/// counter notifier's CounterUpdate (3.1), raised on the device, reaches
+/// the reader as its event data; dropping it unsubscribes.
+#[tokio::test]
+async fn typed_event_subscription_yields_event_data() {
+    use aes70_controller::generated::events::oca_counter_notifier::COUNTER_UPDATE_EVENT;
+    let (addr, handle, notifier) = counter_device().await;
     let client = connect(addr).await;
     let ono = notifier.ono();
     assert_eq!(
         COUNTER_UPDATE_EVENT.id(),
         oca_counter_notifier::COUNTER_UPDATE
     );
+    assert_eq!(COUNTER_UPDATE_EVENT.class().name, "OcaCounterNotifier");
     let mut updates = client
         .subscribe_event(ono, COUNTER_UPDATE_EVENT)
         .await
         .unwrap();
     assert_eq!(held(&handle).await, 1);
 
-    let data = OcaCounterUpdateEventData {
-        updates: vec![OcaCounterUpdate {
-            counter_set_id: vec![1, 2],
-            counter_id: 7,
-            value: 1_000_000_007,
-        }],
-    };
-    let sent = data.clone();
-    let raised = handle
-        .with(move |d| {
-            d.with(notifier, |_, cx| {
-                cx.event(oca_counter_notifier::COUNTER_UPDATE, &sent)
-            })
-        })
-        .await;
-    assert_eq!(raised, Some(()));
-    assert_eq!(soon("updates", updates.next()).await, Some(Ok(data)));
+    raise_update(&handle, notifier, update(1_000_000_007)).await;
+    assert_eq!(
+        soon("updates", updates.next()).await,
+        Some(Ok(update(1_000_000_007)))
+    );
 
     drop(updates);
+    assert_eq!(settles(0, || held(&handle)).await, 0);
+}
+
+/// The class's proxy subscribes to its own events, typed: the proxy picks
+/// the event, so it cannot be another class's.
+#[tokio::test]
+async fn proxy_subscribes_to_its_class_events() {
+    let (addr, handle, notifier) = counter_device().await;
+    let client = connect(addr).await;
+    let proxy: OcaCounterNotifierProxy<Client> = client.object(notifier.ono());
+    let mut updates = proxy.subscribe_counter_update().await.unwrap();
+    assert_eq!(held(&handle).await, 1);
+    raise_update(&handle, notifier, update(5)).await;
+    assert_eq!(soon("updates", updates.next()).await, Some(Ok(update(5))));
+}
+
+/// Data that does not decode as the event's type is an error for that
+/// notification only: the subscription and the connection go on.
+#[tokio::test]
+async fn undecodable_event_data_is_one_error() {
+    use aes70_controller::generated::events::oca_counter_notifier::COUNTER_UPDATE_EVENT;
+    let (addr, handle, notifier) = counter_device().await;
+    let client = connect(addr).await;
+    let mut updates = client
+        .subscribe_event(notifier.ono(), COUNTER_UPDATE_EVENT)
+        .await
+        .unwrap();
+    raise_update(&handle, notifier, 0u8).await;
+    raise_update(&handle, notifier, update(9)).await;
+    assert!(matches!(
+        soon("bad", updates.next()).await,
+        Some(Err(Error::Decode(_)))
+    ));
+    assert_eq!(soon("good", updates.next()).await, Some(Ok(update(9))));
+    assert!(timeout(Duration::from_millis(50), client.closed())
+        .await
+        .is_err());
+}
+
+/// Two typed subscriptions of one pair: both get every notification, the
+/// device holds one subscription, and it goes only with the last.
+#[tokio::test]
+async fn two_typed_subscriptions_share_the_pair() {
+    use aes70_controller::generated::events::oca_counter_notifier::COUNTER_UPDATE_EVENT;
+    let (addr, handle, notifier) = counter_device().await;
+    let client = connect(addr).await;
+    let ono = notifier.ono();
+    let mut a = client
+        .subscribe_event(ono, COUNTER_UPDATE_EVENT)
+        .await
+        .unwrap();
+    let mut b = client
+        .subscribe_event(ono, COUNTER_UPDATE_EVENT)
+        .await
+        .unwrap();
+    assert_eq!(held(&handle).await, 1);
+    raise_update(&handle, notifier, update(1)).await;
+    assert_eq!(soon("a", a.next()).await, Some(Ok(update(1))));
+    assert_eq!(soon("b", b.next()).await, Some(Ok(update(1))));
+
+    drop(a);
+    raise_update(&handle, notifier, update(2)).await;
+    assert_eq!(soon("b", b.next()).await, Some(Ok(update(2))));
+    assert_eq!(held(&handle).await, 1);
+
+    drop(b);
     assert_eq!(settles(0, || held(&handle)).await, 0);
 }
 

@@ -164,12 +164,22 @@ This writes the model crate's `src/generated/`, and the `src/generated.rs` of `a
   reads no labels.
 - `aes70-controller`: typed subscriptions for every event, not only
   property changes. The generator writes `events::<class>::<EVENT>_EVENT`,
-  a new `TypedEvent<T>` (event ID and reader; `id()`, `decode(&n)`,
-  `reader()`), for each event whose data decodes on its own (15 in the
+  a new `TypedEvent<T>` (class, event ID and reader; `class()`, `id()`,
+  `decode(&n)`, `reader()`), for each event whose data decodes on its own (15 in the
   model; OcaRoot's PropertyChanged has none, `watch_property` covers it).
   New `tcp::Client::subscribe_event(emitter, event)`, generic over it,
   gives a `TypedSubscription<T>` of the event's data; it fails as
-  `subscribe` does, `Error::OutputFull` included. Additions only.
+  `subscribe` does, `Error::OutputFull` included. The emitter must be of
+  the event's class (`TypedEvent::class()`) or a subclass, unchecked; with
+  feature `tokio` each class's proxy over `tcp::Client` has
+  `subscribe_<event>()` per event of its class, which picks the right one.
+  `TypedEvent` is made only by the generated code.
+- `aes70-controller`: exception notifications (Notification2 with the
+  exception flag) are no longer read as event data. A typed subscription
+  (`watch_property`, `subscribe_event`) yields the new
+  `Error::Exception(data)`, carrying the exception data as bytes;
+  `property_changed` returns it; every generated reader gives `None`.
+  Code that took an exception's bytes as a value now gets the error.
 - `aes70-device`: new `DeviceManagerHook`, set with `DeviceManager::set_hook` (and
   removed with `DeviceManager::clear_hook`), lets the device maker accept,
   change or refuse `SetDeviceName`, `SetDeviceRole`,

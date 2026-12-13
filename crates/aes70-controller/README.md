@@ -220,9 +220,19 @@ one entry per method, class, property and event:
   ID and its data, typed; OcaRoot's `property_changed` gives the change with
   its value as bytes (`PropertyChangedRaw`).
 - `events::<class>::<EVENT>_EVENT`: a `TypedEvent<T>` pairing the event's
-  ID and its reader, for every event but OcaRoot's PropertyChanged (whose
-  reader borrows the notification); code generic over events takes one,
-  as `tcp::Client::subscribe_event` does.
+  class, ID and reader, for every event of the model but OcaRoot's
+  PropertyChanged (whose reader borrows the notification;
+  `watch_property` reads it typed); code generic over events takes one,
+  as `tcp::Client::subscribe_event` does. An event ID names an event only
+  within its class and subclasses (3.1 is CounterUpdate on an
+  OcaCounterNotifier, StatusChange on an OcaGrouper) and a notification
+  does not name the emitter's class, so a `TypedEvent` used on an object
+  of another class misreads that class's event; nothing checks it.
+- With feature `tokio`, each class's proxy over `tcp::Client` has
+  `subscribe_<event>()` per event of its class, and its ancestors'
+  through `Deref`: the safe way, since the proxy picks the event.
+- Every reader gives `None` for an exception notification (Notification2
+  with the exception flag), whose data is exception data, not the event's.
 - `ALL_PROXIES`: the class of every proxy. With feature `test-support`,
   `ALL_CALLS` lists every method as data.
 
@@ -329,9 +339,13 @@ while let Some(value) = changes.next().await {
   dropping it unsubscribes. `watch_property(ono, reader)` subscribes to
   the object's property-changed event and yields the values the reader
   takes. `subscribe_event(ono, events::<class>::<EVENT>_EVENT)` does the
-  same for any other event, yielding its data typed. Both fail as
-  `subscribe` does, `Error::OutputFull` included when the device is not
-  taking the bytes already queued.
+  same for any other event, yielding its data typed; the object must be of
+  the event's class or a subclass, which is not checked, so prefer the
+  proxy's `subscribe_<event>()` (`client.object::<OcaCounterNotifierProxy<_>>(ono).subscribe_counter_update()`).
+  Both fail as `subscribe` does, `Error::OutputFull` included when the
+  device is not taking the bytes already queued. An exception
+  notification is `Err(Error::Exception(data))` with its exception data,
+  never decoded as a value; the subscription goes on.
 - A subscription buffers up to `SUBSCRIPTION_BUFFER` notifications and
   `SUBSCRIPTION_BUFFER_BYTES` of their data; past either the oldest are
   dropped, and the reader's next item is `Err(Lagged(n))`
@@ -491,12 +505,22 @@ measures a mirror of about 100,000 objects against `max_total_bytes`.
   reads no labels.
 - `aes70-controller`: typed subscriptions for every event, not only
   property changes. The generator writes `events::<class>::<EVENT>_EVENT`,
-  a new `TypedEvent<T>` (event ID and reader; `id()`, `decode(&n)`,
-  `reader()`), for each event whose data decodes on its own (15 in the
+  a new `TypedEvent<T>` (class, event ID and reader; `class()`, `id()`,
+  `decode(&n)`, `reader()`), for each event whose data decodes on its own (15 in the
   model; OcaRoot's PropertyChanged has none, `watch_property` covers it).
   New `tcp::Client::subscribe_event(emitter, event)`, generic over it,
   gives a `TypedSubscription<T>` of the event's data; it fails as
-  `subscribe` does, `Error::OutputFull` included. Additions only.
+  `subscribe` does, `Error::OutputFull` included. The emitter must be of
+  the event's class (`TypedEvent::class()`) or a subclass, unchecked; with
+  feature `tokio` each class's proxy over `tcp::Client` has
+  `subscribe_<event>()` per event of its class, which picks the right one.
+  `TypedEvent` is made only by the generated code.
+- `aes70-controller`: exception notifications (Notification2 with the
+  exception flag) are no longer read as event data. A typed subscription
+  (`watch_property`, `subscribe_event`) yields the new
+  `Error::Exception(data)`, carrying the exception data as bytes;
+  `property_changed` returns it; every generated reader gives `None`.
+  Code that took an exception's bytes as a value now gets the error.
 
 ## Rust version
 

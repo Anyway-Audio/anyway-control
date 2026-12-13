@@ -156,7 +156,14 @@ fn real_model_readers() {
     let owned = src.matches("event(n, ").count();
     let typed = src.matches(": TypedEvent<").count();
     assert_eq!(typed, owned);
-    assert!(flat(&src).contains("pub const COUNTER_UPDATE_EVENT: TypedEvent< aes70_model::OcaCounterUpdateEventData, > = TypedEvent::new(COUNTER_UPDATE, counter_update);"));
+    // And a subscribe method on its class's proxy, over TCP only.
+    let subscribes = src.matches("pub async fn subscribe_").count();
+    assert_eq!(subscribes, owned);
+    assert!(
+        flat(&src).contains("impl crate::generated::OcaCounterNotifierProxy<crate::tcp::Client> {")
+    );
+    assert!(flat(&src).contains("pub async fn subscribe_counter_update( &self, ) -> Result< crate::tcp::TypedSubscription<aes70_model::OcaCounterUpdateEventData>, Error, > { self.caller().subscribe_event(self.ono(), COUNTER_UPDATE_EVENT).await }"));
+    assert!(flat(&src).contains("pub const COUNTER_UPDATE_EVENT: TypedEvent< aes70_model::OcaCounterUpdateEventData, > = TypedEvent::new( &aes70_model::OCA_COUNTER_NOTIFIER, COUNTER_UPDATE, counter_update, );"));
 }
 
 /// A unique scratch directory, removed on drop.

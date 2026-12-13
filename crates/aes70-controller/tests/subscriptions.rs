@@ -847,3 +847,32 @@ fn property_changed_rejects_what_it_cannot_read() {
         Err(Error::OtherEvent(other))
     );
 }
+
+/// An exception notification's data is exception data: `property_changed`
+/// gives it as `Error::Exception`, and the generated readers give `None`,
+/// even when the bytes would read as a change or as the event's data.
+#[test]
+fn exception_notifications_are_not_read_as_data() {
+    use aes70_controller::generated::events::{oca_gain, oca_root, oca_subscription_manager as sm};
+    let change = [0, 4, 0, 1, 0, 0, 0, 0, 1];
+    let n = |event: EventId, data: &[u8]| Notification {
+        emitter: GAIN,
+        event,
+        data: data.to_vec(),
+        exception: true,
+    };
+    assert_eq!(
+        property_changed(&n(CHANGED, &change), &OCA_GAIN),
+        Err(Error::Exception(change.to_vec()))
+    );
+    assert_eq!(oca_gain::gain_changed(&n(CHANGED, &change)), None);
+    assert!(oca_root::property_changed(&n(CHANGED, &change)).is_none());
+    assert_eq!(
+        sm::notifications_disabled(&n(sm::NOTIFICATIONS_DISABLED, &[])),
+        None
+    );
+    assert_eq!(
+        sm::NOTIFICATIONS_DISABLED_EVENT.decode(&n(sm::NOTIFICATIONS_DISABLED, &[])),
+        None
+    );
+}

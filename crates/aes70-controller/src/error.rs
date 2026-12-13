@@ -4,6 +4,7 @@
 
 use aes70_model::{EventId, OcaStatus, PropertyId};
 use aes70_ocp1::{DecodeError, EncodeError};
+use alloc::vec::Vec;
 use core::fmt;
 
 /// Why a command did not give its result.
@@ -58,6 +59,14 @@ pub enum Error {
     /// [`property_changed`](crate::property_changed) and its ancestors do
     /// not have.
     UnknownProperty(PropertyId),
+    /// An exception notification (Notification2 with the exception flag
+    /// set) of the subscribed event, from a typed subscription
+    /// (`tcp::TypedSubscription::next`) or
+    /// [`property_changed`](crate::property_changed): its data, exception
+    /// data rather than the event's, as bytes. It reads as
+    /// [`ocp1::ExceptionData`](crate::ocp1::ExceptionData), a provisional
+    /// layout (kind, try again, blob).
+    Exception(Vec<u8>),
 }
 
 impl fmt::Display for Error {
@@ -95,6 +104,11 @@ impl fmt::Display for Error {
                 f,
                 "a change of property {}.{}, which the class does not have",
                 p.level, p.index
+            ),
+            Error::Exception(data) => write!(
+                f,
+                "an exception notification ({} bytes of exception data)",
+                data.len()
             ),
         }
     }
