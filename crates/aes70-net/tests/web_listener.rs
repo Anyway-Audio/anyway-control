@@ -167,10 +167,11 @@ async fn one_session_table_for_tcp_and_websocket() {
 
     let held = TcpStream::connect(tcp).await.unwrap();
     until_sessions(&handle, 1).await;
-    // The handshake succeeds; then the device has no seat: closed.
+    // The handshake succeeds; then the device has no seat: closed with
+    // 1013, try again later.
     let mut ws = websocket(web, &format!("http://{web}")).await;
     match soon("close", ws.next()).await {
-        Some(Ok(Message::Close(Some(f)))) => assert_eq!(u16::from(f.code), 1000),
+        Some(Ok(Message::Close(Some(f)))) => assert_eq!(u16::from(f.code), 1013),
         other => panic!("{other:?}"),
     }
     assert_eq!(sessions_open(&handle).await, 1);
@@ -190,45 +191,195 @@ async fn one_session_table_for_tcp_and_websocket() {
     until_sessions(&handle, 0).await;
 }
 
-/// Past 8 connections between accept and session, one more is closed at
-/// once, unanswered; once they go, connections are served again.
-#[tokio::test]
-async fn at_most_8_handshakes_at_once() {
-    let (_handle, _, _, web) = amp(aes70_device::Limits::default()).await;
-    let mut idle = Vec::new();
-    for _ in 0..aes70_net::web::MAX_HANDSHAKES {
-        idle.push(TcpStream::connect(web).await.unwrap());
-    }
-    // Accepted in order: the eight are handshaking when the ninth comes.
-    let mut ninth = TcpStream::connect(web).await.unwrap();
-    let _ = ninth
-        .write_all(b"GET / HTTP/1.1\r\nHost: localhost\r\n\r\n")
-        .await;
+/// A TCP connection to `addr` from the loopback address `from`; `None` when
+/// this system cannot bind it (127.0.0.2 and up need an alias on macOS).
+async fn connect_from(from: [u8; 4], addr: SocketAddr) -> Option<TcpStream> {
+    let socket = tokio::net::TcpSocket::new_v4().unwrap();
+    socket.bind(SocketAddr::from((from, 0))).ok()?;
+    Some(socket.connect(addr).await.unwrap())
+}
+
+/// A GET of the page from `from`: the time to the whole answer, `None`
+/// when closed unanswered or reset.
+async fn timed_get(from: [u8; 4], addr: SocketAddr) -> Option<Duration> {
+    let started = tokio::time::Instant::now();
+    let mut s = connect_from(from, addr).await?;
+    s.write_all(format!("GET / HTTP/1.1\r\nHost: {addr}\r\n\r\n").as_bytes())
+        .await
+        .ok()?;
     let mut out = Vec::new();
-    let _ = soon("ninth", ninth.read_to_end(&mut out)).await;
-    assert!(
-        out.is_empty(),
-        "the ninth was answered: {:?}",
-        String::from_utf8_lossy(&out)
-    );
-    drop(idle);
-    // Once they are gone (the server sees their end), a page is served.
-    let answer = soon("again", async {
-        loop {
-            // Closed unanswered (maybe reset) while the eight still count.
-            let mut s = TcpStream::connect(web).await.unwrap();
-            let _ = s
-                .write_all(b"GET / HTTP/1.1\r\nHost: localhost\r\n\r\n")
-                .await;
-            let mut out = Vec::new();
-            if s.read_to_end(&mut out).await.is_ok() && !out.is_empty() {
-                return String::from_utf8(out).unwrap();
+    s.read_to_end(&mut out).await.ok()?;
+    out.starts_with(b"HTTP/1.1 200 ").then(|| started.elapsed())
+}
+
+/// Opens a silent connection from `from` every 20 ms, keeping them, until
+/// `stop`.
+fn silent_flood(
+    from: [u8; 4],
+    addr: SocketAddr,
+    stop: tokio::sync::watch::Receiver<bool>,
+) -> tokio::task::JoinHandle<usize> {
+    tokio::spawn(async move {
+        let mut held = Vec::new();
+        while !*stop.borrow() {
+            if let Some(s) = connect_from(from, addr).await {
+                held.push(s);
             }
-            tokio::time::sleep(Duration::from_millis(10)).await;
+            tokio::time::sleep(Duration::from_millis(20)).await;
         }
+        held.len()
     })
-    .await;
-    assert!(answer.starts_with("HTTP/1.1 200 "), "{answer}");
+}
+
+/// 20 GETs from `from`, one every 100 ms, while a silent flood comes from
+/// 127.0.0.1: how many were answered within 1 s, and the slowest.
+async fn gets_under_flood(from: [u8; 4]) -> Option<(usize, Duration)> {
+    let (_, _, _, web) = amp(aes70_device::Limits::default()).await;
+    connect_from(from, web).await?;
+    let (stop_tx, stop) = tokio::sync::watch::channel(false);
+    let flood = silent_flood([127, 0, 0, 1], web, stop);
+    // Let the flood fill what it can first.
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let mut answered = 0;
+    let mut slowest = Duration::ZERO;
+    for _ in 0..20 {
+        if let Ok(Some(t)) = timeout(Duration::from_secs(1), timed_get(from, web)).await {
+            answered += 1;
+            slowest = slowest.max(t);
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    stop_tx.send(true).unwrap();
+    let opened = flood.await.unwrap();
+    println!("from {from:?}: {answered} of 20 answered within 1 s (slowest {slowest:?}); {opened} silent connections opened");
+    Some((answered, slowest))
+}
+
+/// The reviewer's attack: a silent connection every 20 ms from one
+/// address. GETs from another address are answered.
+#[tokio::test]
+async fn a_silent_flood_does_not_starve_another_address() {
+    let Some((answered, _)) = gets_under_flood([127, 0, 0, 2]).await else {
+        println!("SKIP: 127.0.0.2 cannot be bound here");
+        return;
+    };
+    assert!(answered >= 19, "{answered} of 20");
+}
+
+/// The same attack, the GETs from the attacker's own address: each new
+/// connection from it evicts its oldest that has sent no whole head, and
+/// a GET sends its head at once, so it is not the one evicted.
+#[tokio::test]
+async fn a_silent_flood_from_the_same_address() {
+    let (answered, _) = gets_under_flood([127, 0, 0, 1]).await.unwrap();
+    assert!(answered >= 19, "{answered} of 20");
+}
+
+/// Past `max_per_source` connections from one address, its oldest that
+/// has sent no whole head is closed for the newcomer.
+#[tokio::test]
+async fn one_address_holds_at_most_4() {
+    let (_, _, _, web) = amp(aes70_device::Limits::default()).await;
+    let mut held = Vec::new();
+    for _ in 0..aes70_net::web::MAX_PER_SOURCE + 1 {
+        held.push(TcpStream::connect(web).await.unwrap());
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let mut buf = [0u8; 1];
+    // The first is closed, unanswered.
+    assert_eq!(
+        soon("evicted", held[0].read(&mut buf)).await.unwrap_or(0),
+        0
+    );
+    // The others are still open.
+    for s in &mut held[1..] {
+        assert!(timeout(Duration::from_millis(200), s.read(&mut buf))
+            .await
+            .is_err());
+    }
+}
+
+/// A big file, leaked to be 'static: 8 MiB, more than the system's socket
+/// buffers hold, so a client that never reads holds its answer open.
+fn big_files() -> &'static [File] {
+    let bytes: &'static [u8] = Box::leak(vec![b'x'; 8 << 20].into_boxed_slice());
+    Box::leak(Box::new([
+        File::new("/index.html", "text/html; charset=utf-8", PAGE),
+        File::new("/big.bin", "application/octet-stream", bytes),
+    ]))
+}
+
+/// A web server on loopback with `options`.
+async fn web_with(options: WebOptions) -> SocketAddr {
+    let device = Device::new(DeviceInfo::default(), aes70_device::Limits::default());
+    let (server, _) = Server::builder(device)
+        .web(loopback(), options)
+        .start()
+        .await
+        .unwrap();
+    let addr = server.bound()[0].addr;
+    tokio::spawn(server.run());
+    addr
+}
+
+/// A GET of the big file from `from`, never read.
+async fn never_reading(from: [u8; 4], addr: SocketAddr) -> Option<TcpStream> {
+    let mut s = connect_from(from, addr).await?;
+    s.write_all(format!("GET /big.bin HTTP/1.1\r\nHost: {addr}\r\n\r\n").as_bytes())
+        .await
+        .unwrap();
+    Some(s)
+}
+
+/// 8 clients that never read a big file (from 8 addresses) do not block a
+/// GET: they hold 8 of the 16 places.
+#[tokio::test]
+async fn never_reading_file_clients_do_not_block_a_get() {
+    let web = web_with(WebOptions::new(big_files())).await;
+    let mut held = Vec::new();
+    for i in 0..8u8 {
+        match never_reading([127, 0, 0, 10 + i], web).await {
+            Some(s) => held.push(s),
+            None => {
+                println!("SKIP: 127.0.0.{} cannot be bound here", 10 + i);
+                return;
+            }
+        }
+    }
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let t = timeout(Duration::from_secs(1), timed_get([127, 0, 0, 2], web))
+        .await
+        .expect("the GET waited past 1 s")
+        .expect("the GET was not answered");
+    println!("8 never-reading file clients: a GET answered in {t:?}");
+}
+
+/// When every place is taken by a connection being answered, a new one is
+/// not accepted and dropped: it waits in the system's backlog and is
+/// served when a place frees (here: an answer's time is up).
+#[tokio::test]
+async fn a_full_pool_waits_instead_of_dropping() {
+    let mut options = WebOptions::new(big_files());
+    options.max_handshakes = 2;
+    options.response_timeout = Duration::from_secs(1);
+    let web = web_with(options).await;
+    let mut held = Vec::new();
+    for i in 0..2u8 {
+        match never_reading([127, 0, 0, 3 + i], web).await {
+            Some(s) => held.push(s),
+            None => {
+                println!("SKIP: 127.0.0.{} cannot be bound here", 3 + i);
+                return;
+            }
+        }
+    }
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let t = soon("waiting GET", timed_get([127, 0, 0, 2], web))
+        .await
+        .expect("the waiting GET was dropped");
+    println!("pool of 2 held by never-reading clients: a GET answered after {t:?}");
+    assert!(t >= Duration::from_millis(500), "{t:?}: it did not wait");
+    assert!(t < Duration::from_secs(3), "{t:?}");
 }
 
 /// `web_or`: the first address when it can be bound, else the fallback.

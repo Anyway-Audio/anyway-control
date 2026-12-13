@@ -35,7 +35,9 @@
 //! **The upgrade.** A `GET` with `Upgrade: websocket` at
 //! [`WebOptions::ws_path`] becomes an OCP.1 session of the device, counted
 //! in its session table with the TCP sessions (`Limits::max_sessions`),
-//! once its handshake is done; the WebSocket is a
+//! once its handshake is done (with the table full and nobody to evict,
+//! it is closed after its 101 with code 1013, try again later: the device
+//! is asked for a seat only then); the WebSocket is a
 //! [`crate::ws::WsStream`] (see `ws` for the framing rules). The
 //! subprotocol `AES70-OCP.1` is echoed when offered; a request offering
 //! no subprotocol is accepted; one offering others but not this one is
@@ -84,24 +86,47 @@
 //! send it.
 //!
 //! **Bounds** (per listener): the head within [`MAX_HEAD_BYTES`] and
-//! [`HEAD_TIMEOUT`]; the answer (a file, an error or the handshake's) within
-//! [`RESPONSE_TIMEOUT`]; at most [`MAX_HANDSHAKES`] connections between
-//! accept and session (reading, answering, handshaking) at once: one more
-//! is closed at once, unanswered. Before its session a connection holds its
-//! head buffer ([`MAX_HEAD_BYTES`], allocated when it is accepted) and,
-//! while handshaking, tungstenite's (a 4 KiB read buffer, the parsed head
-//! and the 101 answer): about 16 KiB, 8 of them 128 KiB, beside the
-//! server's own state. Files are written from the table, never copied.
+//! [`HEAD_TIMEOUT`], counted from the accept; the answer (a file, an error
+//! or the handshake's) within [`RESPONSE_TIMEOUT`]; at most
+//! [`MAX_HANDSHAKES`] connections between accept and session (reading,
+//! answering, handshaking) at once, at most [`MAX_PER_SOURCE`] of them
+//! from one address. A connection whose whole head has come is never
+//! closed early; one still sending its head may be, for a newcomer:
+//!
+//! - past its address's bound, that address's oldest connection without a
+//!   whole head is closed for the newcomer; when all of that address's are
+//!   being answered, the newcomer is closed, unanswered;
+//! - with every place taken, the oldest connection without a whole head
+//!   (any address) is closed for it; when every place is being answered,
+//!   the newcomer waits, and the listener accepts nothing more until a
+//!   place frees: connections queue in the system's backlog, not dropped.
+//!
+//! So a peer that opens silent connections only ever displaces silent
+//! connections, its own first, and a request whose head comes at once is
+//! served. File answers share the places with heads (one pool, not two):
+//! a client that never reads its answer holds its place up to
+//! [`RESPONSE_TIMEOUT`], so it takes [`MAX_HANDSHAKES`] of them, from at
+//! least [`MAX_HANDSHAKES`] / [`MAX_PER_SOURCE`] addresses, to hold the
+//! listener for that long. Before its session a connection holds its head
+//! buffer ([`MAX_HEAD_BYTES`], allocated when it is accepted) and, while
+//! handshaking, tungstenite's (a 4 KiB read buffer, the parsed head and
+//! the 101 answer): about 16 KiB, 16 of them (and one waiting) under 300
+//! KiB, beside the server's own state. Files are written from the table,
+//! never copied.
 
 use crate::ws::{config, WsStream, SUBPROTOCOL};
 use std::fmt::Write as _;
+use std::future::Future;
 use std::io;
-use std::net::{Ipv4Addr, Ipv6Addr};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::pin::Pin;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::task::{Context, Poll};
 use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadBuf};
-use tokio::time::timeout;
+use tokio::net::TcpStream;
+use tokio::time::{timeout, timeout_at, Instant};
 use tokio_tungstenite::tungstenite::handshake::server::{ErrorResponse, Request, Response};
 use tokio_tungstenite::tungstenite::http::HeaderValue;
 
@@ -124,7 +149,7 @@ pub const RESPONSE_TIMEOUT: Duration = Duration::from_secs(30);
 pub const MAX_HANDSHAKES: usize = 16;
 
 /// Connections from one source address between accept and session at
-/// once, at most: 4 (see the module).
+/// once, at most: 4 (see the module for what happens past it).
 pub const MAX_PER_SOURCE: usize = 4;
 
 /// After an answer, how long the listener reads (and drops) what the
@@ -364,13 +389,32 @@ impl<S: AsyncWrite + Unpin> AsyncWrite for Replay<S> {
 
 /// Serves one connection of a web listener: a file or an error, or the
 /// WebSocket upgrade, whose stream is returned for a session.
-pub(crate) async fn serve<S>(mut stream: S, options: &WebOptions) -> Option<WsStream<Replay<S>>>
+#[cfg(test)]
+pub(crate) async fn serve<S>(stream: S, options: &WebOptions) -> Option<WsStream<Replay<S>>>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    let deadline = Instant::now() + options.head_timeout;
+    serve_until(stream, options, deadline, &AtomicBool::new(false)).await
+}
+
+/// [`serve`], the whole head due by `deadline` (the accept's time plus the
+/// head timeout); `headed` is set once it has come.
+async fn serve_until<S>(
+    mut stream: S,
+    options: &WebOptions,
+    deadline: Instant,
+    headed: &AtomicBool,
+) -> Option<WsStream<Replay<S>>>
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
     let mut head = vec![0u8; options.max_head_bytes];
-    let len = match timeout(options.head_timeout, read_head(&mut stream, &mut head)).await {
-        Ok(Ok(len)) => len,
+    let len = match timeout_at(deadline, read_head(&mut stream, &mut head)).await {
+        Ok(Ok(len)) => {
+            headed.store(true, Ordering::Relaxed);
+            len
+        }
         Ok(Err(HeadEnd::TooLarge)) => {
             answer(&mut stream, options, Answer::error(431, false)).await;
             return None;
@@ -415,6 +459,127 @@ where
             match timeout(options.response_timeout, handshake).await {
                 Ok(Ok(ws)) => Some(WsStream::new(ws)),
                 _ => None,
+            }
+        }
+    }
+}
+
+/// A WebSocket upgraded on a web listener's connection.
+pub(crate) type Upgraded = WsStream<Replay<TcpStream>>;
+
+/// One connection of a web listener between accept and session.
+struct Slot {
+    source: IpAddr,
+    /// Its whole request head has come: it is being answered or
+    /// handshaking, and is never the one closed for a newcomer.
+    headed: Arc<AtomicBool>,
+    serving: Pin<Box<dyn Future<Output = Option<Upgraded>> + Send>>,
+}
+
+/// The connections of one web listener between accept and session, bounded
+/// as the module says.
+pub(crate) struct Pool {
+    options: Arc<WebOptions>,
+    /// Oldest first.
+    slots: Vec<Slot>,
+    /// A connection accepted while every place was held by one with a
+    /// whole head: placed as soon as one frees. While it waits the
+    /// listener accepts nothing more (the system's backlog queues).
+    waiting: Option<(TcpStream, IpAddr, Instant)>,
+}
+
+impl Pool {
+    pub(crate) fn new(options: WebOptions) -> Pool {
+        Pool {
+            options: Arc::new(options),
+            slots: Vec::new(),
+            waiting: None,
+        }
+    }
+
+    /// Whether the listener should accept another connection now.
+    pub(crate) fn accepting(&self) -> bool {
+        self.waiting.is_none()
+    }
+
+    /// A connection just accepted from `source`.
+    pub(crate) fn offer(&mut self, stream: TcpStream, source: SocketAddr) {
+        self.place(stream, source.ip(), Instant::now());
+    }
+
+    /// Gives `stream` a place: past its address's bound, that address's
+    /// oldest connection without a whole head is closed for it (or, when it
+    /// has none, the newcomer is); with every place taken, the oldest
+    /// connection without a whole head is closed for it (or, when none,
+    /// the newcomer waits).
+    fn place(&mut self, stream: TcpStream, source: IpAddr, accepted: Instant) {
+        let unheaded = |s: &Slot| !s.headed.load(Ordering::Relaxed);
+        let from_source = self.slots.iter().filter(|s| s.source == source).count();
+        if from_source >= self.options.max_per_source {
+            match self
+                .slots
+                .iter()
+                .position(|s| s.source == source && unheaded(s))
+            {
+                Some(i) => drop(self.slots.remove(i)),
+                // Dropped: closed, unanswered.
+                None => return,
+            }
+        }
+        if self.slots.len() >= self.options.max_handshakes {
+            match self.slots.iter().position(unheaded) {
+                Some(i) => drop(self.slots.remove(i)),
+                None => {
+                    self.waiting = Some((stream, source, accepted));
+                    return;
+                }
+            }
+        }
+        let headed = Arc::new(AtomicBool::new(false));
+        let options = Arc::clone(&self.options);
+        let flag = Arc::clone(&headed);
+        let deadline = accepted + options.head_timeout;
+        self.slots.push(Slot {
+            source,
+            headed,
+            serving: Box::pin(async move { serve_until(stream, &options, deadline, &flag).await }),
+        });
+    }
+
+    /// Polls every connection, giving each upgraded one to `upgraded`, and
+    /// places the waiting one when a place frees. Whether anything ended.
+    pub(crate) fn poll(
+        &mut self,
+        cx: &mut Context<'_>,
+        mut upgraded: impl FnMut(Upgraded),
+    ) -> bool {
+        let mut progressed = false;
+        loop {
+            let mut i = 0;
+            while let Some(slot) = self.slots.get_mut(i) {
+                match slot.serving.as_mut().poll(cx) {
+                    Poll::Pending => i += 1,
+                    Poll::Ready(ws) => {
+                        progressed = true;
+                        drop(self.slots.remove(i));
+                        if let Some(ws) = ws {
+                            upgraded(ws);
+                        }
+                    }
+                }
+            }
+            let room = self.slots.len() < self.options.max_handshakes
+                || self.slots.iter().any(|s| !s.headed.load(Ordering::Relaxed));
+            match self.waiting.take() {
+                Some((stream, source, accepted)) if room => {
+                    progressed = true;
+                    self.place(stream, source, accepted);
+                    // Polled now, so that it registers its wakers.
+                }
+                waiting => {
+                    self.waiting = waiting;
+                    return progressed;
+                }
             }
         }
     }

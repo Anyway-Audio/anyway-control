@@ -423,8 +423,10 @@ and images in files of its own: no inline script, no `<style>` element or
   256 streams at once) and drops the stream of every session the device
   closed, and ends the session of every stream that ends (a read of 0
   bytes) or fails.
-- A full session table: a newcomer is refused (its stream closed at once)
-  while every session is fresh. Once a session without heartbeat has been
+- A full session table: a newcomer is refused (its stream closed at once;
+  a WebSocket after its 101, with close code 1013, try again later: the
+  handshake is done before the device is asked for a seat) while every
+  session is fresh. Once a session without heartbeat has been
   silent `Limits::min_idle_evict_ms`, the device evicts it for the
   newcomer: the server shuts down the evicted session's stream in the same
   turn (over TCP its peer sees end-of-file) and serves the newcomer. A session with a
@@ -438,12 +440,25 @@ and images in files of its own: no inline script, no `<style>` element or
   (`web::MAX_HEAD_BYTES`, 431 past it) and 64 fields, and within 5 s
   (`web::HEAD_TIMEOUT`, 408) of the whole head, however slowly it comes;
   an answer written within 30 s (`web::RESPONSE_TIMEOUT`); one request per
-  connection. At most 8 connections between accept and session at once
-  per listener (`web::MAX_HANDSHAKES`): one more is closed at once,
-  unanswered, so 8 idle connections hold off new pages for up to 5 s.
-  Before its session, a connection holds its 8 KiB head buffer and its
-  handshake's state; `tests/hostile_web.rs` measured 97 KB above the
-  baseline for 1,000 idle connections (8 of them held).
+  connection, the head's time counted from the accept. At most 16
+  connections between accept and session at once per listener
+  (`WebOptions::max_handshakes`, `web::MAX_HANDSHAKES`), at most 4 from one
+  address (`WebOptions::max_per_source`, `web::MAX_PER_SOURCE`). A
+  connection whose whole head has come is never closed early. A newcomer
+  past its address's bound takes the place of that address's oldest
+  connection still sending its head (or is closed, when there is none);
+  with every place taken it takes the place of the oldest connection still
+  sending its head, from any address; when every place is being answered
+  it waits, and the listener accepts nothing more until a place frees (the
+  system's backlog queues). A flood of silent connections (one every 20
+  ms, `tests/web_listener.rs`) leaves GETs answered, 20 of 20 within 1 s,
+  from another address or from the flood's own. Files share the places: a
+  client that never reads its answer holds its place up to 30 s, so 16 of
+  them, from at least 4 addresses, hold off new pages that long; 8 do not
+  (a GET was answered in under 1 ms beside them). Before its session, a
+  connection holds its 8 KiB head buffer and its handshake's state;
+  `tests/hostile_web.rs` measured 54 KB above the baseline for 1,000 idle
+  connections from one address (4 of them held).
 - A WebSocket session is under the TCP session's bounds (the device's
   queue, one batch held by the server) plus what `ws::WsStream` holds: at
   most one message of 64 KiB (`ws::MAX_MESSAGE_BYTES`) coming in, one
@@ -482,14 +497,17 @@ Not yet released; the version is still `0.1.0-alpha.5`.
   messages are one byte stream; text closes with 1003; a message or frame
   over 64 KiB closes with 1009; the device's bytes go out in binary
   messages of at most 64 KiB. These rules are PROVISIONAL (below).
-- New feature `web`, module `web`: `WebOptions` and `File`, the files,
-  Host and Origin policy and limits of a web listener (one request per
-  connection; the head within 8 KiB and 5 s; the WebSocket upgrade with
-  the subprotocol `AES70-OCP.1`, PROVISIONAL).
+- New feature `web`, module `web`: `WebOptions`, `File` and
+  `OriginPolicy`, the files, Host and Origin policy and limits of a web
+  listener (one request per connection; the head within 8 KiB and 5 s; at
+  most 16 connections before their sessions, 4 from one address; the
+  WebSocket upgrade with the subprotocol `AES70-OCP.1`, PROVISIONAL; by
+  default only the engine's own page may open it).
 - `ServerBuilder::web(addr, options)` and `web_or(addr, fallback,
   options)` add a web listener to a server (feature `web`);
   `ListenerKind::WebSocket` names it in `Server::bound`. A WebSocket
-  session shares the device's session table with TCP.
+  session shares the device's session table with TCP; one refused for a
+  full table is closed with 1013 (try again later) after its 101.
 
 - `controller`: at most 256 streams of closed connections are shut down
   at once in the process (the device server already had this bound); a

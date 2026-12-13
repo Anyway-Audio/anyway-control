@@ -139,6 +139,13 @@ impl<S> WsStream<S> {
         self.ws
     }
 
+    /// Refused for want of a session: the close frame sent on shutdown is
+    /// 1013, "try again later" (feature `web`).
+    #[cfg(feature = "web")]
+    pub(crate) fn refuse(&mut self) {
+        self.end_with(CloseCode::from(1013), "no session free, try again later");
+    }
+
     /// Stops reading and keeps `code` for the close frame sent on shutdown.
     fn end_with(&mut self, code: CloseCode, reason: &'static str) {
         self.ended = true;

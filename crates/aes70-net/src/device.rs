@@ -45,8 +45,6 @@ use std::future::{poll_fn, Future};
 use std::io;
 use std::net::{Ipv4Addr, SocketAddr};
 use std::pin::Pin;
-#[cfg(feature = "web")]
-use std::sync::Arc;
 use std::task::{Context, Poll};
 use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
@@ -220,7 +218,7 @@ impl ServerBuilder {
                         (Err(_), Some(fallback)) => TcpListener::bind(fallback).await?,
                         (Err(e), None) => return Err(e),
                     };
-                    (listener, Some(Arc::new(options)))
+                    (listener, Some(options))
                 }
             };
             bound.push(Bound {
@@ -491,14 +489,9 @@ fn retire(closing: &mut Vec<Closing>, stream: Box<dyn ByteStream>) {
 /// What a listener serves beside OCP.1 over TCP: `None` for that, the web
 /// options for a web listener.
 #[cfg(feature = "web")]
-type Web = Option<Arc<WebOptions>>;
+type Web = Option<WebOptions>;
 #[cfg(not(feature = "web"))]
 type Web = Option<core::convert::Infallible>;
-
-/// A web connection between accept and session: its stream once it is a
-/// WebSocket, `None` once it was answered (a file, an error) or failed.
-#[cfg(feature = "web")]
-type Handshake = Pin<Box<dyn Future<Output = Option<Box<dyn ByteStream>>> + Send>>;
 
 /// One TCP listener and its pause after an accept error.
 struct Listener {
@@ -508,7 +501,7 @@ struct Listener {
     /// For a web listener, its options and its connections not yet
     /// sessions.
     #[cfg(feature = "web")]
-    web: Option<(Arc<WebOptions>, Vec<Handshake>)>,
+    web: Option<crate::web::Pool>,
 }
 
 /// Milliseconds since `start`, the device's clock.
@@ -570,17 +563,28 @@ fn admit(
     stream: Box<dyn ByteStream>,
     now: u64,
 ) {
-    let Some(admitted) = device.connect(now) else {
-        retire(closing, stream);
-        return;
-    };
+    match seat(device, connections, closing, now) {
+        Some(session) => connections.push(Connection::new(session, stream)),
+        None => retire(closing, stream),
+    }
+}
+
+/// A session for a newcomer, the connection of a session evicted for it
+/// shut down now; `None` past the session limit with nobody to evict.
+fn seat(
+    device: &mut Device,
+    connections: &mut Vec<Connection>,
+    closing: &mut Vec<Closing>,
+    now: u64,
+) -> Option<SessionId> {
+    let admitted = device.connect(now)?;
     if let Some(evicted) = admitted.evicted {
         if let Some(i) = connections.iter().position(|c| c.session == evicted) {
             let c = connections.remove(i);
             retire(closing, c.stream);
         }
     }
-    connections.push(Connection::new(admitted.session, stream));
+    Some(admitted.session)
 }
 
 impl State {
@@ -615,23 +619,25 @@ impl State {
                 l.paused = false;
                 progressed = true;
             }
+            // A web listener whose places are all held by connections
+            // being answered takes nothing more: the system's backlog
+            // queues them.
+            #[cfg(feature = "web")]
+            if l.web.as_ref().is_some_and(|w| !w.accepting()) {
+                continue;
+            }
             match l.listener.poll_accept(cx) {
-                Poll::Ready(Ok((stream, _))) => {
+                Poll::Ready(Ok((stream, from))) => {
                     progressed = true;
                     // Without it the session still works, only slower.
                     let _ = stream.set_nodelay(true);
                     #[cfg(feature = "web")]
-                    if let Some((options, handshakes)) = &mut l.web {
-                        // Past the bound the stream is dropped: closed.
-                        if handshakes.len() < options.max_handshakes {
-                            let options = Arc::clone(options);
-                            handshakes.push(Box::pin(async move {
-                                let ws = crate::web::serve(stream, &options).await?;
-                                Some(Box::new(ws) as Box<dyn ByteStream>)
-                            }));
-                        }
+                    if let Some(pool) = &mut l.web {
+                        pool.offer(stream, from);
                         continue;
                     }
+                    #[cfg(not(feature = "web"))]
+                    let _ = from;
                     admit(
                         &mut self.device,
                         &mut self.connections,
@@ -659,28 +665,19 @@ impl State {
         // after the accepts, so that a new one registers its wakers now.
         #[cfg(feature = "web")]
         for l in &mut self.listeners {
-            let Some((_, handshakes)) = &mut l.web else {
+            let Some(pool) = &mut l.web else {
                 continue;
             };
-            let mut i = 0;
-            while let Some(h) = handshakes.get_mut(i) {
-                match h.as_mut().poll(cx) {
-                    Poll::Pending => i += 1,
-                    Poll::Ready(stream) => {
-                        progressed = true;
-                        drop(handshakes.swap_remove(i));
-                        if let Some(stream) = stream {
-                            admit(
-                                &mut self.device,
-                                &mut self.connections,
-                                &mut self.closing,
-                                stream,
-                                now,
-                            );
-                        }
-                    }
+            let (device, connections, closing) =
+                (&mut self.device, &mut self.connections, &mut self.closing);
+            progressed |= pool.poll(cx, |mut ws| match seat(device, connections, closing, now) {
+                Some(session) => connections.push(Connection::new(session, Box::new(ws))),
+                // No seat: closed with 1013, try again later.
+                None => {
+                    ws.refuse();
+                    retire(closing, Box::new(ws));
                 }
-            }
+            });
         }
 
         // Every job already queued, up to the bound: the output is taken
@@ -821,7 +818,7 @@ impl Server {
                         pause: Box::pin(sleep_until(start)),
                         paused: false,
                         #[cfg(feature = "web")]
-                        web: web.map(|options| (options, Vec::new())),
+                        web: web.map(crate::web::Pool::new),
                     }
                 })
                 .collect(),

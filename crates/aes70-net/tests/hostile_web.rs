@@ -8,13 +8,16 @@
 //! through the device server, with a counting allocator over the whole
 //! binary (this file holds only this test), in turn:
 //!
-//! 1. 1,000 TCP connections that send nothing: at most 8 are taken (the
-//!    handshake bound), the rest closed at once; the 8 get 408 after 5 s.
+//! 1. 1,000 TCP connections from one address that send nothing: at most
+//!    4 are held at once (the per-source bound; each newcomer takes the
+//!    place of that address's oldest silent one), the rest closed; the
+//!    last 4 get 408 after 5 s.
 //! 2. A request head sent a byte every 100 ms: 408 at 5 s from accept,
 //!    the bound being on the whole head, not on each read.
-//! 3. An upgrade, then a binary message of 64 KiB + 1: closed (1009).
-//! 4. An upgrade, then fragments of 1 KiB with no final one, for ever:
-//!    closed (1009) once they pass 64 KiB.
+//! 3. An upgrade, then the header of a binary message of 64 KiB + 1:
+//!    closed with 1009, every time.
+//! 4. An upgrade, then fragments of 1 KiB with no final one, past 64 KiB:
+//!    closed with 1009, every time.
 //! 5. An upgrade, then 10,000 empty fragments and an empty final one:
 //!    nothing grows, nothing closes, a command after them is answered.
 //! 6. An upgrade, then commands with long answers, never read: the device
@@ -31,7 +34,9 @@ use aes70_device::ocp1::{decode_pdu, encode_pdu, Command, Framer, Params, Pdu};
 use aes70_device::{Block, Device, DeviceInfo, Limits};
 use aes70_net::controller::{connect_stream, Client};
 use aes70_net::device::{DeviceHandle, Server};
-use aes70_net::web::{File, WebOptions, HEAD_TIMEOUT, MAX_HANDSHAKES, MAX_HEAD_BYTES};
+use aes70_net::web::{
+    File, WebOptions, HEAD_TIMEOUT, MAX_HANDSHAKES, MAX_HEAD_BYTES, MAX_PER_SOURCE,
+};
 use aes70_net::ws::tokio_tungstenite::client_async;
 use aes70_net::ws::tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use aes70_net::ws::{WsStream, MAX_MESSAGE_BYTES};
@@ -306,7 +311,8 @@ async fn hostile_web_peers_beside_a_good_one() {
     let b_core = 2 * (limits.max_pdu_len + limits.max_queued_bytes);
     let tcp_bound = (b_core + limits.max_queued_bytes + (1 << 20)) as isize;
     let session_bound = tcp_bound + WS_EXTRA_BYTES;
-    let idle_bound = MAX_HANDSHAKES as isize * PRE_SESSION_BYTES + (64 << 10);
+    // Every place taken, one more waiting, and slack.
+    let idle_bound = (MAX_HANDSHAKES as isize + 1) * PRE_SESSION_BYTES + (64 << 10);
 
     // 1. 1,000 connections that send nothing. std sockets: no allocation
     // of their own in this process beyond the Vec.
@@ -330,16 +336,16 @@ async fn hostile_web_peers_beside_a_good_one() {
             .count()
     };
     let deadline = Instant::now() + PATIENCE;
-    while open(&mut idle) > MAX_HANDSHAKES {
+    while open(&mut idle) > MAX_PER_SOURCE {
         assert!(
             Instant::now() < deadline,
-            "more than 8 idle connections kept"
+            "more than 4 idle connections from one address kept"
         );
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
     let kept = open(&mut idle);
     println!("1,000 idle: {kept} kept after {:?}", started.elapsed());
-    assert!(kept <= MAX_HANDSHAKES);
+    assert!(kept <= MAX_PER_SOURCE);
     check(&good, gain).await;
     // The ones kept get 408 once their 5 s have passed.
     let answers = tokio::task::spawn_blocking(move || {
@@ -397,43 +403,38 @@ async fn hostile_web_peers_beside_a_good_one() {
     peak("a slow head", baseline, idle_bound);
     check(&good, gain).await;
 
-    // 3. 64 KiB + 1 in one message.
+    // 3. The header of one message of 64 KiB + 1, its payload never sent:
+    // every byte sent is read, so the close is never raced by a reset.
     reset_peak();
     let mut s = raw_upgrade(addr).await;
-    let (mut r, mut w) = s.split();
-    let big = frame(0x2, true, &vec![0u8; MAX_MESSAGE_BYTES + 1]);
-    let (end, _) = tokio::join!(read_end(&mut r), w.write_all(&big));
-    // The test's own buffers go before the residue is counted.
-    drop(big);
+    let mut header = vec![0x82, 0x80 | 127];
+    header.extend_from_slice(&(MAX_MESSAGE_BYTES as u64 + 1).to_be_bytes());
+    header.extend_from_slice(&[1, 2, 3, 4]);
+    s.write_all(&header).await.unwrap();
+    let end = read_end(&mut s).await;
     println!("64 KiB + 1: {end:?}");
-    assert!(matches!(end, End::Close(1009) | End::Gone), "{end:?}");
+    assert_eq!(end, End::Close(1009));
     drop(s);
     only_the_good_one(&handle, "64 KiB + 1").await;
     peak("64 KiB + 1", baseline, session_bound);
     check(&good, gain).await;
 
-    // 4. Fragments of 1 KiB, never a final one.
+    // 4. Fragments of 1 KiB with no final one, until they pass 64 KiB (65
+    // of them); then nothing more is sent, so every byte sent is read.
     reset_peak();
     let mut s = raw_upgrade(addr).await;
-    let (mut r, mut w) = s.split();
-    let write = async {
-        let mut sent = 0usize;
-        if w.write_all(&frame(0x2, false, &[1u8; 1024])).await.is_err() {
-            return sent;
-        }
-        let more = frame(0x0, false, &[1u8; 1024]);
-        while w.write_all(&more).await.is_ok() {
-            sent += 1024;
-            assert!(sent < 1 << 30, "1 GiB of fragments and still open");
-        }
-        sent
-    };
-    let (end, sent) = tokio::join!(read_end(&mut r), write);
-    println!("fragments for ever: {end:?}, {sent} B written before the write failed");
-    assert!(matches!(end, End::Close(1009) | End::Gone), "{end:?}");
+    let mut fragments = frame(0x2, false, &[1u8; 1024]);
+    for _ in 0..64 {
+        fragments.extend_from_slice(&frame(0x0, false, &[1u8; 1024]));
+    }
+    s.write_all(&fragments).await.unwrap();
+    drop(fragments);
+    let end = read_end(&mut s).await;
+    println!("fragments past 64 KiB: {end:?}");
+    assert_eq!(end, End::Close(1009));
     drop(s);
-    only_the_good_one(&handle, "fragments for ever").await;
-    peak("fragments for ever", baseline, session_bound);
+    only_the_good_one(&handle, "fragments past 64 KiB").await;
+    peak("fragments past 64 KiB", baseline, session_bound);
     check(&good, gain).await;
 
     // 5. Empty fragments: nothing grows, nothing closes.
