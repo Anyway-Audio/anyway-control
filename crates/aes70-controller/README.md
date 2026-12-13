@@ -550,6 +550,10 @@ measures a mirror of about 100,000 objects against `max_total_bytes`.
   read is `Unreadable(PduTooLarge)`, a write ends with `WriteFailed`, a
   member or manager list is unread and the mirror truncated. A refused
   unsubscribe over TCP is not retried for it.
+- `aes70-controller`: when the mirror gives up on a block's member list
+  or the manager list (timed out twice), a later read of it that times out
+  is again sent once more (before, the first retry used up the one retry
+  for the rest of the connection).
 
 ## Rust version
 

@@ -658,3 +658,57 @@ fn labels_of_a_large_device_do_not_overflow_the_feed() {
         Some("Again")
     );
 }
+
+/// A block's member list that timed out twice is given up; a later read
+/// of it that times out is still sent again once.
+#[test]
+fn a_list_given_up_is_retried_again_later() {
+    let conn = Limits {
+        keep_alive_ms: 0,
+        ..Limits::default()
+    };
+    let mut s = Scripted::with_limits(conn, MirrorLimits::default());
+    let reads = std::cell::Cell::new(0);
+    let mut respond = |c: &Sent| match (c.target, c.method) {
+        (ROOT, GET_MEMBERS) => Some(one(&vec![member(200, OCA_BLOCK.class_id)])),
+        (200, GET_MEMBERS) => {
+            reads.set(reads.get() + 1);
+            None
+        }
+        (_, GET_ROLE) => Some(one(&format!("R{}", c.target))),
+        _ => Some(base(c)),
+    };
+    s.serve_some(&mut respond);
+    // Every read of it (the sync's, and the one when the block becomes
+    // followed) times out, each sent again once, until none is left.
+    let mut now = 0;
+    for _ in 0..10 {
+        now += 5_000;
+        s.time_out(now);
+        s.serve_some(&mut respond);
+    }
+    assert_eq!(s.mirror.state(), MirrorState::Live);
+    let given_up = reads.get();
+    assert!(given_up >= 2, "{given_up}");
+    assert!(!s.mirror.object(200).unwrap().members_read);
+    // The block says its members changed: read again, and once more after
+    // a timeout.
+    let pdu = Script::notification2(
+        200,
+        PROPERTY_CHANGED,
+        false,
+        &changed(
+            MEMBERS,
+            &to_bytes(&Vec::<OcaObjectIdentification>::new()).unwrap(),
+        ),
+    );
+    s.notify(&pdu);
+    s.serve_some(&mut respond);
+    assert_eq!(reads.get(), given_up + 1);
+    s.time_out(now + 5_000);
+    s.serve_some(&mut respond);
+    assert_eq!(reads.get(), given_up + 2, "a new read is retried once too");
+    s.time_out(now + 10_000);
+    s.serve_some(&mut respond);
+    assert_eq!(reads.get(), given_up + 2, "then given up");
+}

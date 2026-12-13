@@ -202,8 +202,8 @@ pub enum Change {
     /// (an object whose class ID changed is removed and added).
     ObjectRemoved(u32),
     /// Something about the entry itself changed: whether it is
-    /// `followed` or `watched` (a watch the subscription limit turned
-    /// back), whether its `members` were read, its owner (it moved between
+    /// `followed` or `watched` (a watch the subscription limit or the
+    /// byte budget turned back), whether its `members` were read, its owner (it moved between
     /// blocks), its label (read after `Live`, by a notification or a
     /// watched read), or, in a recovery, its role. Given once
     /// `Live` (a device's refusal of a subscribe, a watch turned back and a failed members

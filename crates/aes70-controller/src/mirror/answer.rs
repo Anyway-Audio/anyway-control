@@ -46,7 +46,11 @@ impl Mirror {
                 Err(_) if timed_out && self.retry(Retry::Managers, 0) => {
                     self.push(Work::Managers);
                 }
-                Err(_) => self.truncate(),
+                Err(_) => {
+                    // Given up: a later read that times out is sent again.
+                    self.jobs.retried.remove(&(Retry::Managers, 0));
+                    self.truncate();
+                }
             },
             Started::Role(o, _) if gone => self.remove_object(o),
             Started::Role(o, t) => self.set_role(o, t.finish(result.clone()).ok()),
@@ -75,7 +79,10 @@ impl Mirror {
                 Err(_) if timed_out && self.retry(Retry::Members, b) => {
                     self.push(Work::Members(b));
                 }
-                Err(_) => self.members_unread(b),
+                Err(_) => {
+                    self.jobs.retried.remove(&(Retry::Members, b));
+                    self.members_unread(b);
+                }
             },
             // Sent again only while nothing later for `o` is queued and the
             // mirror still wants the subscription.

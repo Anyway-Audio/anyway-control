@@ -227,6 +227,10 @@ This writes the model crate's `src/generated/`, and the `src/generated.rs` of `a
   U+2060, U+FEFF, written `\u{200b}` and so on in text, `\u200b` in
   JSON), which could make two roles look alike. The zero-width joiners,
   which scripts and emoji need, are left as they are.
+- `aes70-controller`: when the mirror gives up on a block's member list
+  or the manager list (timed out twice), a later read of it that times out
+  is again sent once more (before, the first retry used up the one retry
+  for the rest of the connection).
 
 ## Changes in 0.1.0-alpha.3
 
