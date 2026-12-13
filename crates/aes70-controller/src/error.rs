@@ -20,6 +20,9 @@ pub enum Error {
     Busy,
     /// The connection is closed, for this reason.
     Closed(CloseReason),
+    /// A subscription's buffer overflowed: this many notifications were
+    /// dropped, oldest first (from `tcp::TypedSubscription::next`).
+    Lagged(u64),
 }
 
 impl fmt::Display for Error {
@@ -37,6 +40,7 @@ impl fmt::Display for Error {
             Error::Timeout => f.write_str("no answer within the command timeout"),
             Error::Busy => f.write_str("too many commands waiting to be sent"),
             Error::Closed(r) => write!(f, "the connection is closed: {r}"),
+            Error::Lagged(n) => write!(f, "{n} notifications dropped for want of room"),
         }
     }
 }

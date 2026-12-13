@@ -7,11 +7,14 @@ fi
 cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo clippy -p aes70-device --all-targets --features tokio -- -D warnings
+cargo clippy -p aes70-controller --all-targets --features tokio -- -D warnings
 cargo test --workspace
 cargo test -p aes70-device --features tokio
+cargo test -p aes70-controller --features tokio
 RUSTDOCFLAGS="-D warnings" cargo doc --no-deps -p aes70-model -p aes70-ocp1
 RUSTDOCFLAGS="-D warnings" cargo doc --no-deps -p aes70-device --features tokio
 RUSTDOCFLAGS="-D warnings" cargo doc --no-deps -p aes70-controller
+RUSTDOCFLAGS="-D warnings" cargo doc --no-deps -p aes70-controller --features tokio
 if rustup toolchain list 2>/dev/null | grep -q '^1\.81\.0'; then
     cargo +1.81.0 check -p aes70-model -p aes70-ocp1
 else

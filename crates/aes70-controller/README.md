@@ -116,8 +116,8 @@ one entry per method, class, property and event:
   method of its class, sent through a `C: Caller`. Inherited methods are
   reached through `Deref` to the parent class's proxy, down to
   `OcaRootProxy`, which holds the caller and the object number; every proxy
-  implements `Proxy` (`new`, `ono`, `CLASS`). Nothing in the crate
-  implements `Caller` yet.
+  implements `Proxy` (`new`, `ono`, `CLASS`). `tcp::Client` is a
+  `Caller`.
 - `events::<class>::<property>_changed(&n)`: the new value, typed, when
   notification `n` is a property-changed event (1.1) for that property ID,
   else `None`. A notification names the property ID, not the emitter's
@@ -130,10 +130,45 @@ one entry per method, class, property and event:
 - `ALL_PROXIES`: the class of every proxy. With feature `test-support`,
   `ALL_CALLS` lists every method as data.
 
+## Over TCP with tokio
+
+With feature `tokio`, `tcp::connect_tcp(addr, limits)` connects to a
+device (`TCP_NODELAY` on) and spawns one task that owns the socket and the
+`Connection`: it reads, writes, sleeps until the connection's next timeout
+and routes its events. The `Client` it returns is cloneable, `Send` and
+`Sync`, and a `Caller`, so the generated proxies' futures can be spawned:
+
+```rust,ignore
+use aes70_controller::generated::{events::oca_gain, OcaGainProxy};
+use aes70_controller::tcp::{connect_tcp, Client};
+
+let client = connect_tcp("192.0.2.10:65000", Limits::default()).await?;
+let gain: OcaGainProxy<Client> = client.object(gain_ono);
+gain.set_gain(-6.0).await?;
+let mut changes = client.watch_property(gain_ono, oca_gain::gain_changed).await?;
+while let Some(value) = changes.next().await { /* Ok(dB), or Err(Lagged / Decode) */ }
+```
+
+- `Client::subscribe(emitter, event)` gives a `Subscription` once the
+  device has answered; each one gets every notification for its pair, and
+  dropping it unsubscribes. `watch_property(ono, reader)` subscribes to the
+  object's property-changed event and yields the values the reader takes,
+  skipping the notifications it answers `None` for.
+- A subscription buffers up to `SUBSCRIPTION_BUFFER` (256) notifications;
+  past it the oldest is dropped, and the reader's next item is
+  `Err(Lagged(n))` (`Err(Error::Lagged(n))` for a typed one) before the
+  rest. After the connection closes, `next` gives what is left, then
+  `None`.
+- A socket error or end of stream closes with `CloseReason::Transport`;
+  `Client::close` with `CloseReason::Local`, as does dropping every
+  `Client`, which also ends the task. `closed()` resolves with the reason,
+  and a call made once closed is `Err(Error::Closed(reason))` at once.
+- The connection's clock counts milliseconds of tokio's `Instant` from the
+  connect, so tests with paused time work.
+
 ## What is not there yet
 
-- A tokio TCP adapter (and so a `Caller`) and a mirror of a device's
-  objects.
+- A mirror of a device's objects.
 - Commands a device sends are ignored, and an old-style notification's
   subscriber context is dropped.
 - Checked only against `aes70-device`.

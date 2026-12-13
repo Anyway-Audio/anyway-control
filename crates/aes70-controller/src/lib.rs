@@ -1,6 +1,8 @@
 #![doc = include_str!("../README.md")]
 #![no_std]
 extern crate alloc;
+#[cfg(any(test, feature = "std"))]
+extern crate std;
 
 mod call;
 mod connection;
@@ -13,6 +15,9 @@ pub mod generated;
 mod limits;
 mod proxy;
 mod subscribe;
+/// Talking to a device over TCP with tokio.
+#[cfg(feature = "tokio")]
+pub mod tcp;
 
 pub use call::Call;
 pub use connection::{Answer, CommandId, Connection, Event, Notification, Token};
