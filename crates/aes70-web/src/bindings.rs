@@ -9,7 +9,9 @@
 //! string, and bytes as a plain array, not a `Uint8Array`). An error is a
 //! thrown `Error` with the message.
 //!
-//! Every number is taken as a JavaScript number (`f64`) and checked
+//! Every number is taken as a `JsValue` that must be a JavaScript number
+//! (`typeof` "number": not a string, boolean, `null`, array or object),
+//! then checked
 //! ([`crate::engine::whole`]): wasm-bindgen's own `u32` conversion would
 //! wrap -1 to 4294967295 and 2^32 + 1000 to 1000 without a word. Bytes in
 //! (`receive`, `callRaw`) are a `Uint8Array` or an `ArrayBuffer`; anything
@@ -56,6 +58,14 @@ fn platform_seed() -> u64 {
     (u64::from(words[0]) << 32) | u64::from(words[1])
 }
 
+/// A JavaScript number, and nothing else: wasm-bindgen's `f64` would make
+/// `null` 0, `"5"` 5 and `true` 1.
+fn number(value: &JsValue, what: &str) -> Result<f64, JsError> {
+    value
+        .as_f64()
+        .ok_or_else(|| JsError::new(&format!("{what}: expected a number")))
+}
+
 /// The bytes of a `Uint8Array` or an `ArrayBuffer`.
 fn bytes_of(value: &JsValue, what: &str) -> Result<Vec<u8>, JsError> {
     if let Some(view) = value.dyn_ref::<Uint8Array>() {
@@ -92,10 +102,11 @@ pub struct WasmEngine(Engine);
 impl WasmEngine {
     /// `new Engine(now, options?)`: options `{keepAliveMs, commandTimeoutMs,
     /// firstRetryMs, maxRetryMs, connectTimeoutMs, reconnect, seed,
-    /// maxObjects, maxTotalBytes, readLabels, maxEvents}`, all optional;
+    /// maxObjects, maxTotalBytes, readLabels, maxEvents, maxChanges}`, all optional;
     /// without `seed`, the jitter is seeded from `crypto.getRandomValues`.
     #[wasm_bindgen(constructor)]
-    pub fn new(now: f64, options: JsValue) -> Result<WasmEngine, JsError> {
+    pub fn new(now: JsValue, options: JsValue) -> Result<WasmEngine, JsError> {
+        let now = number(&now, "now")?;
         let text = if options.is_undefined() || options.is_null() {
             String::new()
         } else {
@@ -111,18 +122,29 @@ impl WasmEngine {
         self.0.transport()
     }
 
-    pub fn opened(&mut self, transport: f64, now: f64) -> Result<(), JsError> {
+    pub fn opened(&mut self, transport: JsValue, now: JsValue) -> Result<(), JsError> {
+        let transport = number(&transport, "transport")?;
+        let now = number(&now, "now")?;
         self.0.opened(transport, now).map_err(thrown)
     }
 
     /// `bytes`: a `Uint8Array` or an `ArrayBuffer` (a WebSocket's
     /// `binaryType = "arraybuffer"`).
-    pub fn receive(&mut self, transport: f64, bytes: JsValue, now: f64) -> Result<(), JsError> {
+    pub fn receive(
+        &mut self,
+        transport: JsValue,
+        bytes: JsValue,
+        now: JsValue,
+    ) -> Result<(), JsError> {
+        let transport = number(&transport, "transport")?;
+        let now = number(&now, "now")?;
         let bytes = bytes_of(&bytes, "receive")?;
         self.0.receive(transport, &bytes, now).map_err(thrown)
     }
 
-    pub fn closed(&mut self, transport: f64, now: f64) -> Result<(), JsError> {
+    pub fn closed(&mut self, transport: JsValue, now: JsValue) -> Result<(), JsError> {
+        let transport = number(&transport, "transport")?;
+        let now = number(&now, "now")?;
         self.0.closed(transport, now).map_err(thrown)
     }
 
@@ -132,7 +154,8 @@ impl WasmEngine {
     }
 
     #[wasm_bindgen(js_name = handleTimeout)]
-    pub fn handle_timeout(&mut self, now: f64) -> Result<(), JsError> {
+    pub fn handle_timeout(&mut self, now: JsValue) -> Result<(), JsError> {
+        let now = number(&now, "now")?;
         self.0.handle_timeout(now).map_err(thrown)
     }
 
@@ -143,16 +166,20 @@ impl WasmEngine {
     }
 
     #[wasm_bindgen(js_name = retryNow)]
-    pub fn retry_now(&mut self, now: f64) -> Result<(), JsError> {
+    pub fn retry_now(&mut self, now: JsValue) -> Result<(), JsError> {
+        let now = number(&now, "now")?;
         self.0.retry_now(now).map_err(thrown)
     }
 
     #[wasm_bindgen(js_name = setKeepAlive)]
-    pub fn set_keep_alive(&mut self, ms: f64, now: f64) -> Result<(), JsError> {
+    pub fn set_keep_alive(&mut self, ms: JsValue, now: JsValue) -> Result<(), JsError> {
+        let ms = number(&ms, "ms")?;
+        let now = number(&now, "now")?;
         self.0.set_keep_alive(ms, now).map_err(thrown)
     }
 
-    pub fn close(&mut self, now: f64) -> Result<(), JsError> {
+    pub fn close(&mut self, now: JsValue) -> Result<(), JsError> {
+        let now = number(&now, "now")?;
         self.0.close(now).map_err(thrown)
     }
 
@@ -177,28 +204,36 @@ impl WasmEngine {
         json_parse(&self.0.objects())
     }
 
-    pub fn object(&self, ono: f64) -> Result<JsValue, JsError> {
+    pub fn object(&self, ono: JsValue) -> Result<JsValue, JsError> {
+        let ono = number(&ono, "ono")?;
         self.0.object(ono).map(|t| json_parse(&t)).map_err(thrown)
     }
 
-    pub fn class(&self, ono: f64) -> Result<JsValue, JsError> {
+    pub fn class(&self, ono: JsValue) -> Result<JsValue, JsError> {
+        let ono = number(&ono, "ono")?;
         self.0.class(ono).map(|t| json_parse(&t)).map_err(thrown)
     }
 
-    pub fn watch(&mut self, ono: f64, now: f64) -> Result<(), JsError> {
+    pub fn watch(&mut self, ono: JsValue, now: JsValue) -> Result<(), JsError> {
+        let ono = number(&ono, "ono")?;
+        let now = number(&now, "now")?;
         self.0.watch(ono, now).map_err(thrown)
     }
 
-    pub fn unwatch(&mut self, ono: f64, now: f64) -> Result<(), JsError> {
+    pub fn unwatch(&mut self, ono: JsValue, now: JsValue) -> Result<(), JsError> {
+        let ono = number(&ono, "ono")?;
+        let now = number(&now, "now")?;
         self.0.unwatch(ono, now).map_err(thrown)
     }
 
     #[wasm_bindgen(js_name = watchAll)]
-    pub fn watch_all(&mut self, now: f64) -> Result<(), JsError> {
+    pub fn watch_all(&mut self, now: JsValue) -> Result<(), JsError> {
+        let now = number(&now, "now")?;
         self.0.watch_all(now).map_err(thrown)
     }
 
-    pub fn value(&self, ono: f64, property: &str) -> Result<JsValue, JsError> {
+    pub fn value(&self, ono: JsValue, property: &str) -> Result<JsValue, JsError> {
+        let ono = number(&ono, "ono")?;
         self.0
             .value(ono, property)
             .map(|t| json_parse(&t))
@@ -207,28 +242,34 @@ impl WasmEngine {
 
     pub fn set(
         &mut self,
-        ono: f64,
+        ono: JsValue,
         property: &str,
         value: JsValue,
-        now: f64,
+        now: JsValue,
     ) -> Result<(), JsError> {
+        let ono = number(&ono, "ono")?;
+        let now = number(&now, "now")?;
         let text = text_of(&value, property)?;
         self.0.set(ono, property, &text, now).map_err(thrown)
     }
 
     /// The request's number; its answer comes in `takeChanges`.
-    pub fn read(&mut self, ono: f64, property: &str, now: f64) -> Result<u32, JsError> {
+    pub fn read(&mut self, ono: JsValue, property: &str, now: JsValue) -> Result<u32, JsError> {
+        let ono = number(&ono, "ono")?;
+        let now = number(&now, "now")?;
         self.0.read(ono, property, now).map_err(thrown)
     }
 
     /// `args`: an array, one value per input.
     pub fn call(
         &mut self,
-        ono: f64,
+        ono: JsValue,
         method: &str,
         args: JsValue,
-        now: f64,
+        now: JsValue,
     ) -> Result<u32, JsError> {
+        let ono = number(&ono, "ono")?;
+        let now = number(&now, "now")?;
         let text = if args.is_undefined() || args.is_null() {
             String::new()
         } else {
@@ -240,24 +281,33 @@ impl WasmEngine {
     #[wasm_bindgen(js_name = callRaw)]
     pub fn call_raw(
         &mut self,
-        ono: f64,
-        level: f64,
-        index: f64,
-        param_count: f64,
+        ono: JsValue,
+        level: JsValue,
+        index: JsValue,
+        param_count: JsValue,
         params: JsValue,
-        now: f64,
+        now: JsValue,
     ) -> Result<u32, JsError> {
+        let ono = number(&ono, "ono")?;
+        let level = number(&level, "level")?;
+        let index = number(&index, "index")?;
+        let param_count = number(&param_count, "paramCount")?;
+        let now = number(&now, "now")?;
         let params = bytes_of(&params, "callRaw")?;
         self.0
             .call_raw(ono, level, index, param_count, &params, now)
             .map_err(thrown)
     }
 
-    pub fn subscribe(&mut self, ono: f64, event: &str, now: f64) -> Result<(), JsError> {
+    pub fn subscribe(&mut self, ono: JsValue, event: &str, now: JsValue) -> Result<(), JsError> {
+        let ono = number(&ono, "ono")?;
+        let now = number(&now, "now")?;
         self.0.subscribe(ono, event, now).map_err(thrown)
     }
 
-    pub fn unsubscribe(&mut self, ono: f64, event: &str, now: f64) -> Result<(), JsError> {
+    pub fn unsubscribe(&mut self, ono: JsValue, event: &str, now: JsValue) -> Result<(), JsError> {
+        let ono = number(&ono, "ono")?;
+        let now = number(&now, "now")?;
         self.0.unsubscribe(ono, event, now).map_err(thrown)
     }
 

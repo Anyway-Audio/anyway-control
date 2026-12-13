@@ -354,6 +354,14 @@ fn options_are_checked() {
     )
     .unwrap();
     assert!(e.transport().is_some());
+    let o =
+        aes70_web::engine::options_from_json(r#"{"maxChanges": 16, "maxEvents": 9}"#, 0).unwrap();
+    assert_eq!((o.mirror.max_changes, o.max_events), (16, 9));
+    // A size must fit the target's usize: 2^32 does not on wasm32 (the Node
+    // test checks it there); 2^53 is past every JavaScript whole number.
+    let e =
+        aes70_web::engine::options_from_json(r#"{"maxEvents": 9007199254740992}"#, 0).unwrap_err();
+    assert!(e.contains("maxEvents"), "{e}");
 }
 
 #[test]

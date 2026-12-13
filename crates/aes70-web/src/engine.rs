@@ -59,7 +59,7 @@ fn u32_arg(what: &str, n: f64) -> Result<u32, String> {
 }
 
 fn ono_arg(n: f64) -> Result<u32, String> {
-    u32_arg("object number", n)
+    u32_arg("ono", n)
 }
 
 /// What a request was for: how to name its answer's values.
@@ -215,7 +215,7 @@ fn write_object(out: &mut String, e: &ObjectEntry, path: Option<&str>) {
 /// The JSON of `options` (all members optional): `keepAliveMs`,
 /// `commandTimeoutMs`, `firstRetryMs`, `maxRetryMs`, `connectTimeoutMs`,
 /// `reconnect`, `seed`, `maxObjects`, `maxTotalBytes`, `readLabels`,
-/// `maxEvents`. `seed` replaces the `seed` given (the wasm exports give
+/// `maxEvents`, `maxChanges` (the mirror's change feed). `seed` replaces the `seed` given (the wasm exports give
 /// a random one).
 pub fn options_from_json(text: &str, seed: u64) -> Result<Options, String> {
     let mut options = Options::new(seed);
@@ -230,6 +230,12 @@ pub fn options_from_json(text: &str, seed: u64) -> Result<Options, String> {
         let what = format!("options.{name}");
         let num = || match v.as_f64() {
             Some(f) => whole(&what, f, MAX_SAFE),
+            None => Err(format!("{what}: expected a whole number")),
+        };
+        // A size: within the target's usize too (32 bits in wasm32), so
+        // that 2^32 is an error there, not 0.
+        let size = || match v.as_f64() {
+            Some(f) => whole(&what, f, usize::MAX as u64).map(|n| n as usize),
             None => Err(format!("{what}: expected a whole number")),
         };
         let flag = || match v {
@@ -249,10 +255,11 @@ pub fn options_from_json(text: &str, seed: u64) -> Result<Options, String> {
             "connectTimeoutMs" => options.connect_timeout_ms = num()?,
             "reconnect" => options.reconnect = flag()?,
             "seed" => options.seed = num()?,
-            "maxObjects" => options.mirror.max_objects = num()? as usize,
-            "maxTotalBytes" => options.mirror.max_total_bytes = num()? as usize,
+            "maxObjects" => options.mirror.max_objects = size()?,
+            "maxTotalBytes" => options.mirror.max_total_bytes = size()?,
+            "maxChanges" => options.mirror.max_changes = size()?,
             "readLabels" => options.mirror.read_labels = flag()?,
-            "maxEvents" => options.max_events = num()? as usize,
+            "maxEvents" => options.max_events = size()?,
             other => return Err(format!("options: unknown member \"{other}\"")),
         }
     }
@@ -324,7 +331,7 @@ impl Engine {
 
     /// The keep-alive interval, `0..=4294967295` ms.
     pub fn set_keep_alive(&mut self, ms: f64, now: f64) -> Result<(), String> {
-        let ms = u32_arg("keep-alive interval", ms)?;
+        let ms = u32_arg("ms", ms)?;
         self.session.set_keep_alive(ms, time(now)?);
         Ok(())
     }
@@ -634,7 +641,7 @@ impl Engine {
         let ono = ono_arg(ono)?;
         let level = whole("level", level, u16::MAX.into())? as u16;
         let index = whole("index", index, u16::MAX.into())? as u16;
-        let param_count = whole("parameter count", param_count, u8::MAX.into())? as u8;
+        let param_count = whole("paramCount", param_count, u8::MAX.into())? as u8;
         let now = time(now)?;
         let r = self
             .session

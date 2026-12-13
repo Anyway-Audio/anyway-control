@@ -157,6 +157,52 @@ function throws(what, f, part) {
   throws("receive of a string", () => engine.receive(sid, "x", t), "Uint8Array or an ArrayBuffer");
   throws("callRaw of an array", () => engine.callRaw(gain, 4, 1, 0, [1], t), "Uint8Array or an ArrayBuffer");
   throws("seed 1.5", () => new Engine(t, { seed: 1.5 }), "seed");
+  // Not numbers at all: JavaScript would make them 0, 5, 0, 1, 0, NaN.
+  const notNumbers = [null, undefined, "5", "", true, [], {}, new Number(5)];
+  for (const v of notNumbers) {
+    const n = JSON.stringify(v) ?? String(v);
+    throws(`setKeepAlive(${n})`, () => engine.setKeepAlive(v, t), "ms");
+    throws(`setKeepAlive now ${n}`, () => engine.setKeepAlive(1000, v), "now");
+    throws(`opened(${n})`, () => engine.opened(v, t), "transport");
+    throws(`opened now ${n}`, () => engine.opened(sid, v), "now");
+    throws(`receive(${n})`, () => engine.receive(v, none, t), "transport");
+    throws(`receive now ${n}`, () => engine.receive(sid, none, v), "now");
+    throws(`closed(${n})`, () => engine.closed(v, t), "transport");
+    throws(`closed now ${n}`, () => engine.closed(sid, v), "now");
+    throws(`handleTimeout(${n})`, () => engine.handleTimeout(v), "now");
+    throws(`retryNow(${n})`, () => engine.retryNow(v), "now");
+    throws(`close(${n})`, () => engine.close(v), "now");
+    throws(`object(${n})`, () => engine.object(v), "ono");
+    throws(`class(${n})`, () => engine.class(v), "ono");
+    throws(`watch(${n})`, () => engine.watch(v, t), "ono");
+    throws(`watch now ${n}`, () => engine.watch(gain, v), "now");
+    throws(`unwatch(${n})`, () => engine.unwatch(v, t), "ono");
+    throws(`unwatch now ${n}`, () => engine.unwatch(gain, v), "now");
+    throws(`watchAll(${n})`, () => engine.watchAll(v), "now");
+    throws(`value(${n})`, () => engine.value(v, "Gain"), "ono");
+    throws(`set(${n})`, () => engine.set(v, "Gain", 0, t), "ono");
+    throws(`set now ${n}`, () => engine.set(gain, "Gain", 0, v), "now");
+    throws(`read(${n})`, () => engine.read(v, "Gain", t), "ono");
+    throws(`read now ${n}`, () => engine.read(gain, "Gain", v), "now");
+    throws(`call(${n})`, () => engine.call(v, "GetGain", [], t), "ono");
+    throws(`call now ${n}`, () => engine.call(gain, "GetGain", [], v), "now");
+    throws(`callRaw ono ${n}`, () => engine.callRaw(v, 4, 1, 0, none, t), "ono");
+    throws(`callRaw level ${n}`, () => engine.callRaw(gain, v, 1, 0, none, t), "level");
+    throws(`callRaw index ${n}`, () => engine.callRaw(gain, 4, v, 0, none, t), "index");
+    throws(`callRaw count ${n}`, () => engine.callRaw(gain, 4, 1, v, none, t), "paramCount");
+    throws(`callRaw now ${n}`, () => engine.callRaw(gain, 4, 1, 0, none, v), "now");
+    throws(`subscribe(${n})`, () => engine.subscribe(v, "1.1", t), "ono");
+    throws(`subscribe now ${n}`, () => engine.subscribe(gain, "1.1", v), "now");
+    throws(`unsubscribe(${n})`, () => engine.unsubscribe(v, "1.1", t), "ono");
+    throws(`unsubscribe now ${n}`, () => engine.unsubscribe(gain, "1.1", v), "now");
+    throws(`new Engine(${n})`, () => new Engine(v, {}), "now");
+  }
+  // Sizes past the module's usize (32 bits) are refused, not cut to 0.
+  for (const key of ["maxEvents", "maxObjects", "maxTotalBytes", "maxChanges"]) {
+    throws(`${key} 2^32`, () => new Engine(t, { [key]: 2 ** 32 }), key);
+  }
+  const small = new Engine(t, { maxEvents: 2 ** 32 - 1, maxChanges: 16 });
+  small.close(t);
   if (engine.state().state !== "live" || engine.state().keepAliveMs !== 1000) {
     fail(`a bad number changed something: ${JSON.stringify(engine.state())}`);
   }
@@ -194,6 +240,25 @@ function throws(what, f, part) {
     fail(`default seeds: ${JSON.stringify(more.map((e) => e.state()))}`);
   }
   console.log(`ok: eight engines with default seeds retry at ${retries.size} different times`);
+  // Without crypto.getRandomValues (throwing, then no crypto at all), the
+  // seed comes from Math.random: still different.
+  const realCrypto = Object.getOwnPropertyDescriptor(globalThis, "crypto");
+  const fallbacks = [
+    () => Object.defineProperty(globalThis, "crypto", {
+      value: { getRandomValues() { throw new Error("no entropy"); } }, configurable: true,
+    }),
+    () => Object.defineProperty(globalThis, "crypto", { value: undefined, configurable: true }),
+  ];
+  for (const [i, without] of fallbacks.entries()) {
+    without();
+    const es = Array.from({ length: 8 }, () => new Engine(t0, { connectTimeoutMs: 1 }));
+    Object.defineProperty(globalThis, "crypto", realCrypto);
+    for (const e of es) e.handleTimeout(t0 + 1);
+    const at = new Set(es.map((e) => e.state().retryAt));
+    if (at.size < 2) fail(`Math.random fallback ${i}: ${[...at]}`);
+    for (const e of es) e.close(now());
+    console.log(`ok: fallback ${i}: eight engines retry at ${at.size} different times`);
+  }
   for (const e of more) e.close(now());
   if (more.some((e) => e.state().state !== "closed")) fail("close");
   console.log("ok: eight more engines made and closed");
