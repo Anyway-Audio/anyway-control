@@ -383,7 +383,8 @@ nor the wire-format notes settle, one line each:
 - GetDeviceRole answers an empty string until a DeviceManagerHook accepts a role
 - GetMessage answers an empty string until a DeviceManagerHook accepts a message
 - GetResetCause answers PowerOn
-- GetOperationalState answers NormalOperation with no details
+- GetOperationalState answers NormalOperation with no details until the device sets another with DeviceManager::set_operational_state
+- set_operational_state keeps the generic state and the details as the device gives them, without checking the details; PropertyChanged for property 3.17 is raised when either differs from the one held
 - the subscription manager is always present at object 4
 - the subscription manager's role is "SubscriptionManager"
 - the subscription manager's name in GetManagers is "SubscriptionManager"

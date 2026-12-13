@@ -138,6 +138,9 @@ pub struct DeviceManager {
     /// `None` until a hook accepts one: `GetLoggingEnabled` is then
     /// `NotImplemented`.
     logging_enabled: Option<bool>,
+    /// What `GetOperationalState` answers: the device's own say, normal
+    /// operation until it sets another.
+    operational_state: OcaDeviceOperationalState,
     hook: Option<Box<dyn DeviceManagerHook>>,
 }
 
@@ -150,6 +153,7 @@ impl core::fmt::Debug for DeviceManager {
             .field("enabled", &self.enabled)
             .field("message", &self.message)
             .field("logging_enabled", &self.logging_enabled)
+            .field("operational_state", &self.operational_state)
             .field("hook", &self.hook.is_some())
             .finish()
     }
@@ -214,8 +218,33 @@ impl DeviceManager {
             enabled: None,
             message: String::new(),
             logging_enabled: None,
+            operational_state: OcaDeviceOperationalState {
+                generic: OcaDeviceGenericState::NormalOperation,
+                details: Vec::new(),
+            },
             hook: None,
         }
+    }
+
+    /// Sets the device's operational state (property 3.17), which
+    /// `GetOperationalState` answers and any controller can read, for
+    /// example `Fault` with details the device maker defines. Subscribers
+    /// get `PropertyChanged` for it only when `state` differs from the one
+    /// held (the generic state or the details); the device starts with
+    /// `NormalOperation` and no details. Call it through
+    /// [`crate::Device::with`] on [`crate::Device::device_manager`], or
+    /// from an object's own method with its `Context`.
+    pub fn set_operational_state(
+        &mut self,
+        cx: &mut Context<'_>,
+        state: OcaDeviceOperationalState,
+    ) {
+        keep(
+            cx,
+            oca_device_manager::PROP_OPERATIONAL_STATE,
+            &mut self.operational_state,
+            state,
+        );
     }
 
     /// Sets the hook that decides `SetDeviceName`, `SetDeviceRole`,
@@ -409,10 +438,7 @@ impl OcaDeviceManager for DeviceManager {
         &mut self,
         _cx: &mut Context<'_>,
     ) -> Result<OcaDeviceOperationalState, OcaStatus> {
-        Ok(OcaDeviceOperationalState {
-            generic: OcaDeviceGenericState::NormalOperation,
-            details: Vec::new(),
-        })
+        Ok(self.operational_state.clone())
     }
 }
 
