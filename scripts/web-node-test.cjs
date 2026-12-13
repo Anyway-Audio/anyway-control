@@ -27,6 +27,9 @@ let sock = null; // { id, socket }
 let timer = null;
 const changes = [];
 let waiters = [];
+let received = 0;
+// setTimeout fires at once for a delay past 2^31 - 1 ms: clamp it.
+const MAX_DELAY = 2147483647;
 
 // The page's loop, after every call into the engine.
 function drive() {
@@ -40,7 +43,13 @@ function drive() {
     const socket = net.connect(Number(port), "127.0.0.1");
     sock = { id, socket };
     socket.on("connect", () => { engine.opened(id, now()); drive(); });
-    socket.on("data", (b) => { engine.receive(id, b, now()); drive(); });
+    // Every other message as an ArrayBuffer (what a WebSocket with
+    // binaryType "arraybuffer" gives), the rest as a Buffer (a Uint8Array).
+    socket.on("data", (b) => {
+      const bytes = received++ % 2 ? b.buffer.slice(b.byteOffset, b.byteOffset + b.length) : b;
+      engine.receive(id, bytes, now());
+      drive();
+    });
     socket.on("close", () => { engine.closed(id, now()); drive(); });
     socket.on("error", () => {});
   }
@@ -50,7 +59,7 @@ function drive() {
   clearTimeout(timer);
   const due = engine.nextDeadline();
   if (due !== undefined) {
-    timer = setTimeout(() => { engine.handleTimeout(now()); drive(); }, Math.max(0, due - now()));
+    timer = setTimeout(() => { engine.handleTimeout(now()); drive(); }, Math.min(Math.max(0, due - now()), MAX_DELAY));
   }
   waiters = waiters.filter((w) => !w());
 }
@@ -64,6 +73,17 @@ function until(what, check) {
 }
 
 const changeOf = (pred) => changes.find(pred);
+
+// f throws an Error whose message includes `part`.
+function throws(what, f, part) {
+  try {
+    f();
+  } catch (e) {
+    if (part && !String(e.message).includes(part)) fail(`${what}: threw "${e.message}"`);
+    return;
+  }
+  fail(`${what} did not throw`);
+}
 
 (async () => {
   drive();
@@ -97,6 +117,59 @@ const changeOf = (pred) => changes.find(pred);
   if (!threw) fail("a bad value did not throw");
   console.log("ok: a bad value throws");
 
+  // Bad numbers throw, where JavaScript would wrap them into another.
+  const sid = sock.id;
+  const t = now();
+  const none = new Uint8Array(0);
+  for (const n of [-1, 1.9, NaN, Infinity, -Infinity, 2 ** 32 + 1000]) {
+    throws(`setKeepAlive(${n})`, () => engine.setKeepAlive(n, t));
+    throws(`opened(${n})`, () => engine.opened(n, t));
+    throws(`receive(${n})`, () => engine.receive(n, none, t));
+    throws(`closed(${n})`, () => engine.closed(n, t));
+    throws(`object(${n})`, () => engine.object(n));
+    throws(`class(${n})`, () => engine.class(n));
+    throws(`watch(${n})`, () => engine.watch(n, t));
+    throws(`unwatch(${n})`, () => engine.unwatch(n, t));
+    throws(`value(${n})`, () => engine.value(n, "Gain"));
+    throws(`set(${n})`, () => engine.set(n, "Gain", 0, t));
+    throws(`read(${n})`, () => engine.read(n, "Gain", t));
+    throws(`call(${n})`, () => engine.call(n, "GetGain", [], t));
+    throws(`callRaw ono ${n}`, () => engine.callRaw(n, 4, 1, 0, none, t));
+    throws(`callRaw level ${n}`, () => engine.callRaw(gain, n, 1, 0, none, t));
+    throws(`callRaw index ${n}`, () => engine.callRaw(gain, 4, n, 0, none, t));
+    throws(`callRaw count ${n}`, () => engine.callRaw(gain, 4, 1, n, none, t));
+    throws(`subscribe(${n})`, () => engine.subscribe(n, "1.1", t));
+    throws(`unsubscribe(${n})`, () => engine.unsubscribe(n, "1.1", t));
+  }
+  for (const n of [-1, NaN, Infinity]) {
+    throws(`handleTimeout(${n})`, () => engine.handleTimeout(n), "now");
+    throws(`retryNow(${n})`, () => engine.retryNow(n), "now");
+    throws(`watchAll(${n})`, () => engine.watchAll(n), "now");
+    throws(`close(${n})`, () => engine.close(n), "now");
+    throws(`new Engine(${n})`, () => new Engine(n, {}), "now");
+  }
+  throws("setKeepAlive(-1)", () => engine.setKeepAlive(-1, t), "negative");
+  throws("setKeepAlive(1.9)", () => engine.setKeepAlive(1.9, t), "not a whole number");
+  throws("set(2**32+4097)", () => engine.set(2 ** 32 + 4097, "Gain", 0, t), "more than 4294967295");
+  throws("callRaw level 65540", () => engine.callRaw(gain, 65540, 1, 0, none, t), "more than 65535");
+  throws("callRaw count 256", () => engine.callRaw(gain, 4, 1, 256, none, t), "more than 255");
+  throws("receive of an array", () => engine.receive(sid, [1, 2, 3], t), "Uint8Array or an ArrayBuffer");
+  throws("receive of a string", () => engine.receive(sid, "x", t), "Uint8Array or an ArrayBuffer");
+  throws("callRaw of an array", () => engine.callRaw(gain, 4, 1, 0, [1], t), "Uint8Array or an ArrayBuffer");
+  throws("seed 1.5", () => new Engine(t, { seed: 1.5 }), "seed");
+  if (engine.state().state !== "live" || engine.state().keepAliveMs !== 1000) {
+    fail(`a bad number changed something: ${JSON.stringify(engine.state())}`);
+  }
+  console.log("ok: bad numbers and bytes throw, and change nothing");
+  if (received < 4) fail(`only ${received} messages`);
+  console.log(`ok: ${received} messages received, every other one as an ArrayBuffer`);
+
+  // A raw call, its parameters as a Uint8Array and as an ArrayBuffer.
+  const raw1 = engine.callRaw(gain, 4, 1, 0, none, now());
+  const raw2 = engine.callRaw(gain, 4, 1, 0, new ArrayBuffer(0), now()); drive();
+  await until("raw calls answered", () =>
+    [raw1, raw2].every((q) => changeOf((x) => x.type === "answer" && x.request === q && x.ok && x.paramCount === 3)));
+
   // A subscription: the meter moves ten times a second.
   engine.subscribe(level, "PropertyChanged", now()); drive();
   await until("five level notifications", () =>
@@ -111,8 +184,16 @@ const changeOf = (pred) => changes.find(pred);
     changes.slice(before).some((x) => x.type === "notification" && x.ono === level));
   if (!engine.object(gain).watched) fail("the watch was lost");
 
-  // Many engines in one instance.
-  const more = Array.from({ length: 8 }, () => new Engine(now(), {}));
+  // Many engines in one instance, seeded by crypto.getRandomValues: made
+  // and failed at the same moment, they retry at different moments.
+  const t0 = Math.floor(now());
+  const more = Array.from({ length: 8 }, () => new Engine(t0, { connectTimeoutMs: 1 }));
+  for (const e of more) e.handleTimeout(t0 + 1);
+  const retries = new Set(more.map((e) => e.state().retryAt));
+  if (more.some((e) => e.state().state !== "waiting") || retries.size < 2) {
+    fail(`default seeds: ${JSON.stringify(more.map((e) => e.state()))}`);
+  }
+  console.log(`ok: eight engines with default seeds retry at ${retries.size} different times`);
   for (const e of more) e.close(now());
   if (more.some((e) => e.state().state !== "closed")) fail("close");
   console.log("ok: eight more engines made and closed");
