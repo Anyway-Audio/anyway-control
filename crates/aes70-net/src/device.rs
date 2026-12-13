@@ -111,7 +111,7 @@ enum Wanted {
     TcpListener(TcpListener),
     /// A web listener at the first address, else at the second.
     #[cfg(feature = "web")]
-    Web(SocketAddr, Option<SocketAddr>, WebOptions),
+    Web(SocketAddr, Option<SocketAddr>, Box<WebOptions>),
 }
 
 /// What a [`Server`] is to bind; [`ServerBuilder::start`] binds it.
@@ -182,7 +182,7 @@ impl ServerBuilder {
     /// port as [`ListenerKind::WebSocket`].
     #[cfg(feature = "web")]
     pub fn web(mut self, addr: SocketAddr, options: WebOptions) -> Self {
-        self.wanted.push(Wanted::Web(addr, None, options));
+        self.wanted.push(Wanted::Web(addr, None, Box::new(options)));
         self
     }
 
@@ -193,7 +193,8 @@ impl ServerBuilder {
     /// [`ServerBuilder::start`].
     #[cfg(feature = "web")]
     pub fn web_or(mut self, addr: SocketAddr, fallback: SocketAddr, options: WebOptions) -> Self {
-        self.wanted.push(Wanted::Web(addr, Some(fallback), options));
+        self.wanted
+            .push(Wanted::Web(addr, Some(fallback), Box::new(options)));
         self
     }
 
@@ -218,7 +219,7 @@ impl ServerBuilder {
                         (Err(_), Some(fallback)) => TcpListener::bind(fallback).await?,
                         (Err(e), None) => return Err(e),
                     };
-                    (listener, Some(options))
+                    (listener, Some(*options))
                 }
             };
             bound.push(Bound {

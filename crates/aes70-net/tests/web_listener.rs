@@ -281,15 +281,16 @@ async fn a_silent_flood_from_the_same_address() {
     assert!(answered >= 19, "{answered} of 20");
 }
 
-/// Past `max_per_source` connections from one address, its oldest that
-/// has sent no whole head is closed for the newcomer.
+/// Past `max_headless_per_address` connections from one address that have
+/// sent no whole head, its oldest such (past its grace) is closed for the
+/// newcomer.
 #[tokio::test]
-async fn one_address_holds_at_most_4() {
+async fn one_address_holds_at_most_4_silent() {
     let (_, _, _, web) = amp(aes70_device::Limits::default()).await;
     let mut held = Vec::new();
-    for _ in 0..aes70_net::web::MAX_PER_SOURCE + 1 {
+    for _ in 0..aes70_net::web::MAX_HEADLESS_PER_ADDRESS + 1 {
         held.push(TcpStream::connect(web).await.unwrap());
-        tokio::time::sleep(Duration::from_millis(20)).await;
+        tokio::time::sleep(aes70_net::web::HEADLESS_GRACE + Duration::from_millis(20)).await;
     }
     let mut buf = [0u8; 1];
     // The first is closed, unanswered.
@@ -386,6 +387,140 @@ async fn a_full_pool_waits_instead_of_dropping() {
     println!("pool of 2 held by never-reading clients: a GET answered after {t:?}");
     assert!(t >= Duration::from_millis(500), "{t:?}: it did not wait");
     assert!(t < Duration::from_secs(3), "{t:?}");
+}
+
+/// Reads `s` to its end slowly (64 KiB, then 5 ms), as a slow link: the
+/// status line and whether it was all of `want` bytes of body or more.
+async fn slow_read(mut s: TcpStream) -> (String, usize) {
+    let mut out = Vec::new();
+    let mut buf = vec![0u8; 64 << 10];
+    loop {
+        match s.read(&mut buf).await {
+            Ok(0) | Err(_) => break,
+            Ok(n) => out.extend_from_slice(&buf[..n]),
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    let line = out
+        .split(|&b| b == b'\r')
+        .next()
+        .map(|l| String::from_utf8_lossy(l).into_owned())
+        .unwrap_or_default();
+    (line, out.len())
+}
+
+/// The whole answer to `request` from `from`, as text up to its body.
+async fn ask_from(from: [u8; 4], addr: SocketAddr, request: &str) -> Option<String> {
+    let mut s = connect_from(from, addr).await?;
+    s.write_all(request.as_bytes()).await.unwrap();
+    let mut out = Vec::new();
+    let _ = s.read_to_end(&mut out).await;
+    let end = out
+        .windows(4)
+        .position(|w| w == b"\r\n\r\n")
+        .unwrap_or(out.len());
+    Some(String::from_utf8_lossy(&out[..end]).into_owned())
+}
+
+/// A browser's page load from one address: 2 idle preconnects, then 6
+/// GETs at once, two of them for a big file read slowly. Every GET is
+/// answered 200: a newcomer is never closed for its address's connections
+/// being answered.
+#[tokio::test]
+async fn a_page_load_from_one_browser() {
+    let web = web_with(WebOptions::new(big_files())).await;
+    let _preconnects = [
+        TcpStream::connect(web).await.unwrap(),
+        TcpStream::connect(web).await.unwrap(),
+    ];
+    let mut gets = Vec::new();
+    for i in 0..6 {
+        let path = if i < 2 { "/big.bin" } else { "/index.html" };
+        gets.push(tokio::spawn(async move {
+            let mut s = TcpStream::connect(web).await.unwrap();
+            s.write_all(format!("GET {path} HTTP/1.1\r\nHost: {web}\r\n\r\n").as_bytes())
+                .await
+                .unwrap();
+            (path, slow_read(s).await)
+        }));
+    }
+    for g in gets {
+        let (path, (line, len)) = soon("a GET of the page load", g).await.unwrap();
+        println!("page load: {path}: {line:?}, {len} B");
+        assert_eq!(line, "HTTP/1.1 200 OK", "{path}");
+        if path == "/big.bin" {
+            assert!(len > 8 << 20, "{path}: {len} B");
+        }
+    }
+}
+
+/// Past 8 connections of one address being answered, one more whose head
+/// has come is answered 503 with Retry-After at once, a GET or an upgrade;
+/// another address is served meanwhile.
+#[tokio::test]
+async fn the_ninth_answer_of_one_address_is_503() {
+    let web = web_with(WebOptions::new(big_files())).await;
+    let mut held = Vec::new();
+    for _ in 0..aes70_net::web::MAX_ANSWERING_PER_ADDRESS {
+        held.push(never_reading([127, 0, 0, 1], web).await.unwrap());
+    }
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let get = format!("GET / HTTP/1.1\r\nHost: {web}\r\n\r\n");
+    let head = soon("the ninth", ask_from([127, 0, 0, 1], web, &get))
+        .await
+        .unwrap();
+    println!("ninth GET from the same address: {head:?}");
+    assert!(
+        head.starts_with("HTTP/1.1 503 Service Unavailable\r\n"),
+        "{head}"
+    );
+    let lower = head.to_ascii_lowercase();
+    for h in [
+        "retry-after: 1",
+        "connection: close",
+        "x-content-type-options: nosniff",
+        "referrer-policy: no-referrer",
+        "cross-origin-resource-policy: same-origin",
+    ] {
+        assert!(lower.contains(h), "{h}: {head}");
+    }
+    let upgrade = format!(
+        "GET / HTTP/1.1\r\nHost: {web}\r\nOrigin: http://{web}\r\nUpgrade: websocket\r\n\
+         Connection: Upgrade\r\nSec-WebSocket-Version: 13\r\n\
+         Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n"
+    );
+    let head = soon("an upgrade", ask_from([127, 0, 0, 1], web, &upgrade))
+        .await
+        .unwrap();
+    assert!(head.starts_with("HTTP/1.1 503 "), "upgrade: {head}");
+    match timeout(Duration::from_secs(1), timed_get([127, 0, 0, 2], web)).await {
+        Ok(Some(t)) => println!("another address beside 8 downloads: 200 in {t:?}"),
+        Ok(None) => panic!("another address was not answered"),
+        Err(_) => panic!("another address waited past 1 s"),
+    }
+    drop(held);
+}
+
+/// A burst of 200 silent connections from one address at once (all
+/// within their grace): another address's GET is still answered, a
+/// silent connection of the burst's address closed for it.
+#[tokio::test]
+async fn a_silent_burst_does_not_starve_another_address() {
+    let (_, _, _, web) = amp(aes70_device::Limits::default()).await;
+    if connect_from([127, 0, 0, 2], web).await.is_none() {
+        println!("SKIP: 127.0.0.2 cannot be bound here");
+        return;
+    }
+    let mut burst = Vec::new();
+    for _ in 0..200 {
+        burst.push(TcpStream::connect(web).await.unwrap());
+    }
+    let t = timeout(Duration::from_secs(1), timed_get([127, 0, 0, 2], web))
+        .await
+        .expect("waited past 1 s")
+        .expect("not answered");
+    println!("200 silent at once from one address: another's GET in {t:?}");
+    drop(burst);
 }
 
 /// `web_or`: the first address when it can be bound, else the fallback.

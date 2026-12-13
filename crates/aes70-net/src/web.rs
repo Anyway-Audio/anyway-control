@@ -89,38 +89,62 @@
 //! [`HEAD_TIMEOUT`], counted from the accept; the answer (a file, an error
 //! or the handshake's) within [`RESPONSE_TIMEOUT`]; at most
 //! [`MAX_HANDSHAKES`] connections between accept and session (reading,
-//! answering, handshaking) at once, at most [`MAX_PER_SOURCE`] of them
-//! from one address. A connection whose whole head has come is never
-//! closed early; one still sending its head may be, for a newcomer:
+//! answering, handshaking) at once. From one address, two bounds:
 //!
-//! - past its address's bound, that address's oldest connection without a
-//!   whole head is closed for the newcomer; when all of that address's are
-//!   being answered, the newcomer is closed, unanswered;
-//! - with every place taken, the oldest connection without a whole head
-//!   (any address) is closed for it; when every place is being answered,
-//!   the newcomer waits, and the listener accepts nothing more until a
-//!   place frees: connections queue in the system's backlog, not dropped.
+//! - at most [`MAX_HEADLESS_PER_ADDRESS`] connections that have not sent a
+//!   whole head: past it, a newcomer closes that address's oldest such
+//!   connection accepted at least [`HEADLESS_GRACE`] ago (when every one
+//!   is younger, as in a browser's burst, it joins them under the pool's
+//!   bound);
+//! - at most [`MAX_ANSWERING_PER_ADDRESS`] being answered: a connection
+//!   whose head comes when its address already has that many is answered
+//!   at once `503 Service Unavailable` with `Retry-After: 1` (an upgrade
+//!   too, before any 101), never closed silently.
+//!
+//! A connection whose whole head has come is never closed early, and a
+//! newcomer is never closed for its address's connections being answered:
+//! a browser's page load (6 connections at once, and preconnects) is never
+//! cut. With every place taken, the oldest connection without a whole head
+//! of the address that has the most of them is closed for the newcomer;
+//! when every place is being answered, the newcomer waits and the listener
+//! accepts nothing more until a place frees: connections queue in the
+//! system's backlog, not dropped.
 //!
 //! So a peer that opens silent connections only ever displaces silent
 //! connections, its own first, and a request whose head comes at once is
 //! served. File answers share the places with heads (one pool, not two):
 //! a client that never reads its answer holds its place up to
-//! [`RESPONSE_TIMEOUT`], so it takes [`MAX_HANDSHAKES`] of them, from at
-//! least [`MAX_HANDSHAKES`] / [`MAX_PER_SOURCE`] addresses, to hold the
-//! listener for that long. Before its session a connection holds its head
-//! buffer ([`MAX_HEAD_BYTES`], allocated when it is accepted) and, while
-//! handshaking, tungstenite's (a 4 KiB read buffer, the parsed head and
-//! the 101 answer): about 16 KiB, 16 of them (and one waiting) under 300
-//! KiB, beside the server's own state. Files are written from the table,
-//! never copied.
+//! [`RESPONSE_TIMEOUT`]. Two addresses can so hold all 16 places for that
+//! long (8 answers each; with one bound of 4 before, it took four): the
+//! trade made so that a page load from one browser is never cut. Before
+//! its session a connection holds its head buffer ([`MAX_HEAD_BYTES`],
+//! allocated when it is accepted) and, while handshaking, tungstenite's (a
+//! 4 KiB read buffer, the parsed head and the 101 answer): about 16 KiB,
+//! 16 of them (and one waiting) under 300 KiB, beside the server's own
+//! state. Files are written from the table, never copied.
+//!
+//! **Sessions.** A WebSocket session holds a seat of the device's session
+//! table like a TCP one, under the same idle rule: when the table is full,
+//! a session silent for `Limits::min_idle_evict_ms` (30 s) without a
+//! heartbeat is evicted for a newcomer, so an open but idle page loses its
+//! seat as an idle TCP controller does.
+//!
+//! **Not yet tried with a browser.** Everything here is tested with
+//! programs on loopback, none with a real browser. Still to be seen with
+//! one: how it retries a connection closed for a newcomer, answered 503 or
+//! a WebSocket closed with 1013; that a page served by name reaches the
+//! WebSocket under [`OriginPolicy::SameHost`] when it builds the URL from
+//! `location.host`; that a page keeping to the rules of the default
+//! [`CONTENT_SECURITY_POLICY`] loads under it, its WebAssembly included.
 
 use crate::ws::{server_config, WsStream, SUBPROTOCOL};
+use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::future::Future;
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::pin::Pin;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::task::{Context, Poll};
 use std::time::Duration;
@@ -148,9 +172,22 @@ pub const RESPONSE_TIMEOUT: Duration = Duration::from_secs(30);
 /// most: 16 (see the module for what happens past it).
 pub const MAX_HANDSHAKES: usize = 16;
 
-/// Connections from one source address between accept and session at
-/// once, at most: 4 (see the module for what happens past it).
-pub const MAX_PER_SOURCE: usize = 4;
+/// Connections from one address that have not sent a whole head, at
+/// most: 4 (see the module for what happens past it). Connections being
+/// answered are not counted.
+pub const MAX_HEADLESS_PER_ADDRESS: usize = 4;
+
+/// How long a new connection is not closed for the per-address bound of
+/// connections without a whole head: 100 ms, time for its head to come.
+/// A browser opens several connections at once and the listener may
+/// accept them all before any head arrives; without it, the newest would
+/// close the oldest of the same page load.
+pub const HEADLESS_GRACE: Duration = Duration::from_millis(100);
+
+/// Connections from one address being answered (their whole head come),
+/// at most: 8; one more is answered 503 with `Retry-After: 1` (see the
+/// module).
+pub const MAX_ANSWERING_PER_ADDRESS: usize = 8;
 
 /// After an answer, how long the listener reads (and drops) what the
 /// client still sends, waiting for it to close, so that its unread bytes
@@ -230,7 +267,10 @@ impl File {
 pub enum OriginPolicy {
     /// The engine's own page only (the default): the `Origin`'s host and
     /// port equal the request's `Host` (port 80 when not written), compared
-    /// after strict parsing.
+    /// after strict parsing. A page must build its WebSocket URL from
+    /// `location.host` (`"ws://" + location.host + "/"`): a page loaded by
+    /// name that dials the engine by address (or the other way round) sends
+    /// an `Origin` that differs from the `Host` and is refused.
     #[default]
     SameHost,
     /// The engine's own page, and pages of the origins in
@@ -277,8 +317,13 @@ pub struct WebOptions {
     pub response_timeout: Duration,
     /// See [`MAX_HANDSHAKES`] (the default).
     pub max_handshakes: usize,
-    /// See [`MAX_PER_SOURCE`] (the default).
-    pub max_per_source: usize,
+    /// See [`MAX_HEADLESS_PER_ADDRESS`] (the default).
+    pub max_headless_per_address: usize,
+    /// See [`HEADLESS_GRACE`] (the default).
+    pub headless_grace: Duration,
+    /// See [`MAX_ANSWERING_PER_ADDRESS`] (the default). Taken as at most
+    /// [`WebOptions::max_handshakes`].
+    pub max_answering_per_address: usize,
     /// The `Content-Security-Policy` of every file (default
     /// [`CONTENT_SECURITY_POLICY`]). The default allows no inline script,
     /// no inline style (no `<style>` element, no `style=` attribute), no
@@ -302,7 +347,9 @@ impl Default for WebOptions {
             head_timeout: HEAD_TIMEOUT,
             response_timeout: RESPONSE_TIMEOUT,
             max_handshakes: MAX_HANDSHAKES,
-            max_per_source: MAX_PER_SOURCE,
+            max_headless_per_address: MAX_HEADLESS_PER_ADDRESS,
+            headless_grace: HEADLESS_GRACE,
+            max_answering_per_address: MAX_ANSWERING_PER_ADDRESS,
             content_security_policy: CONTENT_SECURITY_POLICY,
         }
     }
@@ -395,16 +442,53 @@ where
     S: AsyncRead + AsyncWrite + Unpin,
 {
     let deadline = Instant::now() + options.head_timeout;
-    serve_until(stream, options, deadline, &AtomicBool::new(false)).await
+    let mark = Mark {
+        headed: Arc::new(AtomicBool::new(false)),
+        answering: Arc::new(AtomicUsize::new(0)),
+        counted: false,
+    };
+    serve_until(stream, options, deadline, mark).await
+}
+
+/// What a connection tells its pool: whether its whole head has come, and
+/// (once it has) its place among its address's connections being
+/// answered, given back when it ends, however it ends.
+struct Mark {
+    headed: Arc<AtomicBool>,
+    /// Its address's connections being answered.
+    answering: Arc<AtomicUsize>,
+    counted: bool,
+}
+
+impl Mark {
+    /// The head has come: counted as being answered, unless its address
+    /// already has `max` (then `false`, and not counted).
+    fn headed(&mut self, max: usize) -> bool {
+        self.headed.store(true, Ordering::Relaxed);
+        if self.answering.fetch_add(1, Ordering::Relaxed) >= max {
+            self.answering.fetch_sub(1, Ordering::Relaxed);
+            return false;
+        }
+        self.counted = true;
+        true
+    }
+}
+
+impl Drop for Mark {
+    fn drop(&mut self) {
+        if self.counted {
+            self.answering.fetch_sub(1, Ordering::Relaxed);
+        }
+    }
 }
 
 /// [`serve`], the whole head due by `deadline` (the accept's time plus the
-/// head timeout); `headed` is set once it has come.
+/// head timeout), telling its pool by `mark`.
 async fn serve_until<S>(
     mut stream: S,
     options: &WebOptions,
     deadline: Instant,
-    headed: &AtomicBool,
+    mut mark: Mark,
 ) -> Option<WsStream<Replay<S>>>
 where
     S: AsyncRead + AsyncWrite + Unpin,
@@ -412,7 +496,18 @@ where
     let mut head = vec![0u8; options.max_head_bytes];
     let len = match timeout_at(deadline, read_head(&mut stream, &mut head)).await {
         Ok(Ok(len)) => {
-            headed.store(true, Ordering::Relaxed);
+            let max = options
+                .max_answering_per_address
+                .min(options.max_handshakes);
+            if !mark.headed(max) {
+                // Its address has as many being answered as it may: told
+                // to come back, never closed silently (a GET or an upgrade).
+                let head_only = head.starts_with(b"HEAD ");
+                let mut a = Answer::error(503, head_only);
+                a.extra = "Retry-After: 1";
+                answer(&mut stream, options, a).await;
+                return None;
+            }
             len
         }
         Ok(Err(HeadEnd::TooLarge)) => {
@@ -473,6 +568,7 @@ pub(crate) type Upgraded = WsStream<Replay<TcpStream>>;
 /// One connection of a web listener between accept and session.
 struct Slot {
     source: IpAddr,
+    accepted: Instant,
     /// Its whole request head has come: it is being answered or
     /// handshaking, and is never the one closed for a newcomer.
     headed: Arc<AtomicBool>,
@@ -489,6 +585,8 @@ pub(crate) struct Pool {
     /// whole head: placed as soon as one frees. While it waits the
     /// listener accepts nothing more (the system's backlog queues).
     waiting: Option<(TcpStream, IpAddr, Instant)>,
+    /// Per address with a connection here: how many are being answered.
+    answering: HashMap<IpAddr, Arc<AtomicUsize>>,
 }
 
 impl Pool {
@@ -497,6 +595,7 @@ impl Pool {
             options: Arc::new(options),
             slots: Vec::new(),
             waiting: None,
+            answering: HashMap::new(),
         }
     }
 
@@ -510,27 +609,39 @@ impl Pool {
         self.place(stream, source.ip(), Instant::now());
     }
 
-    /// Gives `stream` a place: past its address's bound, that address's
-    /// oldest connection without a whole head is closed for it (or, when it
-    /// has none, the newcomer is); with every place taken, the oldest
-    /// connection without a whole head is closed for it (or, when none,
-    /// the newcomer waits).
+    /// Gives `stream` a place: past its address's bound of connections
+    /// without a whole head, that address's oldest such (accepted at least
+    /// the grace ago) is closed for it; with every place taken, the oldest
+    /// connection without a whole head of the address with the most of
+    /// them is closed for it (or, when none, the newcomer waits). A
+    /// newcomer is never closed for connections being answered.
     fn place(&mut self, stream: TcpStream, source: IpAddr, accepted: Instant) {
         let unheaded = |s: &Slot| !s.headed.load(Ordering::Relaxed);
-        let from_source = self.slots.iter().filter(|s| s.source == source).count();
-        if from_source >= self.options.max_per_source {
-            match self
-                .slots
+        let headless = |slots: &[Slot], a: IpAddr| {
+            slots
                 .iter()
-                .position(|s| s.source == source && unheaded(s))
-            {
-                Some(i) => drop(self.slots.remove(i)),
-                // Dropped: closed, unanswered.
-                None => return,
+                .filter(|s| s.source == a && unheaded(s))
+                .count()
+        };
+        if headless(&self.slots, source) >= self.options.max_headless_per_address {
+            let old = Instant::now().checked_sub(self.options.headless_grace);
+            let evictable = |s: &Slot| {
+                s.source == source && unheaded(s) && old.is_some_and(|old| s.accepted <= old)
+            };
+            if let Some(i) = self.slots.iter().position(evictable) {
+                drop(self.slots.remove(i));
             }
+            // Else every one is within its grace: the newcomer joins them,
+            // under the pool's bound.
         }
         if self.slots.len() >= self.options.max_handshakes {
-            match self.slots.iter().position(unheaded) {
+            let worst = self
+                .slots
+                .iter()
+                .filter(|s| unheaded(s))
+                .map(|s| s.source)
+                .max_by_key(|&a| headless(&self.slots, a));
+            match worst.and_then(|a| self.slots.iter().position(|s| s.source == a && unheaded(s))) {
                 Some(i) => drop(self.slots.remove(i)),
                 None => {
                     self.waiting = Some((stream, source, accepted));
@@ -538,15 +649,27 @@ impl Pool {
                 }
             }
         }
+        // Evictions too leave counts behind: at most one per place.
+        self.forget();
         let headed = Arc::new(AtomicBool::new(false));
+        let mark = Mark {
+            headed: Arc::clone(&headed),
+            answering: Arc::clone(self.answering.entry(source).or_default()),
+            counted: false,
+        };
         let options = Arc::clone(&self.options);
-        let flag = Arc::clone(&headed);
         let deadline = accepted + options.head_timeout;
         self.slots.push(Slot {
             source,
+            accepted,
             headed,
-            serving: Box::pin(async move { serve_until(stream, &options, deadline, &flag).await }),
+            serving: Box::pin(async move { serve_until(stream, &options, deadline, mark).await }),
         });
+    }
+
+    /// Forgets the counts of addresses with no connection here.
+    fn forget(&mut self) {
+        self.answering.retain(|_, n| Arc::strong_count(n) > 1);
     }
 
     /// Polls every connection, giving each upgraded one to `upgraded`, and
@@ -570,6 +693,9 @@ impl Pool {
                         }
                     }
                 }
+            }
+            if progressed {
+                self.forget();
             }
             let room = self.slots.len() < self.options.max_handshakes
                 || self.slots.iter().any(|s| !s.headed.load(Ordering::Relaxed));
@@ -669,6 +795,7 @@ fn reason(status: u16) -> &'static str {
         408 => "Request Timeout",
         426 => "Upgrade Required",
         431 => "Request Header Fields Too Large",
+        503 => "Service Unavailable",
         _ => "Error",
     }
 }

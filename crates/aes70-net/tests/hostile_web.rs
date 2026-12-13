@@ -14,10 +14,10 @@
 //! through the device server, with a counting allocator over the whole
 //! binary (this file holds only this test), in turn:
 //!
-//! 1. 1,000 TCP connections from one address that send nothing: at most
-//!    4 are held at once (the per-source bound; each newcomer takes the
-//!    place of that address's oldest silent one), the rest closed; the
-//!    last 4 get 408 after 5 s.
+//! 1. 1,000 TCP connections from one address at once that send nothing:
+//!    at most 16 are held (the pool; past 4 without a head, a newcomer
+//!    closes the address's oldest such once its 100 ms grace is over),
+//!    the rest closed; those held get 408 after 5 s.
 //! 2. A request head sent a byte every 100 ms: 408 at 5 s from accept,
 //!    the bound being on the whole head, not on each read.
 //! 3. An upgrade, then the header of a binary message of 64 KiB + 1:
@@ -40,9 +40,7 @@ use aes70_device::ocp1::{decode_pdu, encode_pdu, Command, Framer, Params, Pdu};
 use aes70_device::{Block, Device, DeviceInfo, Limits};
 use aes70_net::controller::{connect_stream, Client};
 use aes70_net::device::{DeviceHandle, Server};
-use aes70_net::web::{
-    File, WebOptions, HEAD_TIMEOUT, MAX_HANDSHAKES, MAX_HEAD_BYTES, MAX_PER_SOURCE,
-};
+use aes70_net::web::{File, WebOptions, HEAD_TIMEOUT, MAX_HANDSHAKES, MAX_HEAD_BYTES};
 use aes70_net::ws::{WsStream, MAX_MESSAGE_BYTES};
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::io::Read as _;
@@ -342,16 +340,18 @@ async fn hostile_web_peers_beside_a_good_one() {
             .count()
     };
     let deadline = Instant::now() + PATIENCE;
-    while open(&mut idle) > MAX_PER_SOURCE {
+    while open(&mut idle) > MAX_HANDSHAKES {
         assert!(
             Instant::now() < deadline,
-            "more than 4 idle connections from one address kept"
+            "more than 16 idle connections kept"
         );
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
     let kept = open(&mut idle);
     println!("1,000 idle: {kept} kept after {:?}", started.elapsed());
-    assert!(kept <= MAX_PER_SOURCE);
+    // A burst from one address: at most its 4 without a head, and those
+    // still in their grace (100 ms), under the pool's 16.
+    assert!(kept <= MAX_HANDSHAKES);
     check(&good, gain).await;
     // The ones kept get 408 once their 5 s have passed.
     let answers = tokio::task::spawn_blocking(move || {

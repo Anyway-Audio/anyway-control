@@ -980,7 +980,8 @@ fn the_defaults() {
     assert_eq!(o.head_timeout, Duration::from_secs(5));
     assert_eq!(o.response_timeout, Duration::from_secs(30));
     assert_eq!(o.max_handshakes, 16);
-    assert_eq!(o.max_per_source, 4);
+    assert_eq!(o.max_headless_per_address, 4);
+    assert_eq!(o.max_answering_per_address, 8);
     assert_eq!(o.origin_policy, OriginPolicy::SameHost);
     assert!(o.allowed_origins.is_empty());
     assert_eq!(o.index, "/index.html");

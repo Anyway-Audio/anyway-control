@@ -389,6 +389,11 @@ WebSocket:
 | `Listed` | that, and the exact `host:port` origins given with `WebOptions::allow_origin` (other engines, from their peer list) |
 | `LocalNetwork` | any `http://` page whose host passes the `Host` rule, any port: wider than "pages served by engines" (a router's or NAS's page qualifies), for reaching an engine from another engine's page before peer lists exist |
 
+Under `SameHost` a page must build its WebSocket URL from `location.host`
+(`"ws://" + location.host + "/"`): a page loaded by name that dials the
+engine by address (or the other way round) sends an `Origin` other than
+the `Host` and is refused.
+
 Under every policy an upgrade with no `Origin` (a program, not a
 browser) is accepted, `Origin` must be `http://` (an `https` page cannot
 open `ws://` anyway), and `Origin: null` is refused unless
@@ -443,23 +448,38 @@ and images in files of its own: no inline script, no `<style>` element or
   an answer written within 30 s (`web::RESPONSE_TIMEOUT`); one request per
   connection, the head's time counted from the accept. At most 16
   connections between accept and session at once per listener
-  (`WebOptions::max_handshakes`, `web::MAX_HANDSHAKES`), at most 4 from one
-  address (`WebOptions::max_per_source`, `web::MAX_PER_SOURCE`). A
-  connection whose whole head has come is never closed early. A newcomer
-  past its address's bound takes the place of that address's oldest
-  connection still sending its head (or is closed, when there is none);
-  with every place taken it takes the place of the oldest connection still
-  sending its head, from any address; when every place is being answered
-  it waits, and the listener accepts nothing more until a place frees (the
-  system's backlog queues). A flood of silent connections (one every 20
-  ms, `tests/web_listener.rs`) leaves GETs answered, 20 of 20 within 1 s,
-  from another address or from the flood's own. Files share the places: a
-  client that never reads its answer holds its place up to 30 s, so 16 of
-  them, from at least 4 addresses, hold off new pages that long; 8 do not
-  (a GET was answered in under 1 ms beside them). Before its session, a
-  connection holds its 8 KiB head buffer and its handshake's state;
-  `tests/hostile_web.rs` measured 54 KB above the baseline for 1,000 idle
-  connections from one address (4 of them held).
+  (`WebOptions::max_handshakes`, `web::MAX_HANDSHAKES`). From one
+  address: at most 4 that have not sent a whole head
+  (`max_headless_per_address`, `web::MAX_HEADLESS_PER_ADDRESS`; past it a
+  newcomer closes that address's oldest such, once 100 ms old,
+  `headless_grace`, `web::HEADLESS_GRACE`), and at most 8 being answered
+  (`max_answering_per_address`, `web::MAX_ANSWERING_PER_ADDRESS`; one more
+  whose head comes is answered `503` with `Retry-After: 1`, an upgrade
+  too, before any 101). A connection whose whole head has come is never
+  closed early, and a newcomer is never closed for its address's
+  connections being answered, so a browser's page load (6 connections at
+  once and its preconnects; `tests/web_listener.rs`: 2 preconnects and 6
+  GETs, two of them 8 MiB read slowly, all 200) is never cut. With every
+  place taken a newcomer takes the place of the oldest connection still
+  sending its head of the address with the most of them; when every place
+  is being answered it waits, and the listener accepts nothing more until
+  a place frees (the system's backlog queues). A flood of silent
+  connections (one every 20 ms) leaves GETs answered, 20 of 20 within 1 s,
+  from another address or from the flood's own; beside a burst of 200 at
+  once, another address's GET is answered in under 1 ms. Files share the
+  places: a client that never reads its answer holds its place up to 30 s,
+  so two addresses (8 answers each) can hold off new pages that long
+  (before, with one bound of 4, it took four): the trade made so that a
+  page load is never cut. Beside 8 never-reading downloads from one
+  address, its ninth GET is answered 503 and another address's GET 200 in
+  under 1 ms. Before its session, a connection holds its 8 KiB head buffer
+  and its handshake's state; `tests/hostile_web.rs` measured 173 KB above
+  the baseline for 1,000 idle connections at once from one address (16 of
+  them held).
+- A WebSocket session holds a seat of the device's session table under
+  the same idle rule as TCP: with the table full, one silent for 30 s
+  (`Limits::min_idle_evict_ms`) without a heartbeat is evicted for a
+  newcomer.
 - A WebSocket session is under the TCP session's bounds (the device's
   queue, one batch held by the server) plus what `ws::WsStream` holds: at
   most one message of 64 KiB (`ws::MAX_MESSAGE_BYTES`) coming in, one
@@ -488,6 +508,11 @@ reads.
 - No HTTP keep-alive, no ranges, no conditional requests, no directory
   listing, no file system: the web listener serves a fixed table.
 - No discovery (mDNS / DNS-SD).
+- No test with a real browser yet: every web test is a program on
+  loopback. Still to be seen with one: how it retries a connection closed
+  for a newcomer, a 503 and a WebSocket closed with 1013; the
+  `location.host` rule under `SameHost`; a page under the default CSP,
+  its WebAssembly included.
 
 ## Changes since 0.1.0-alpha.5
 
@@ -505,7 +530,8 @@ Not yet released; the version is still `0.1.0-alpha.5`.
 - New feature `web`, module `web`: `WebOptions`, `File` and
   `OriginPolicy`, the files, Host and Origin policy and limits of a web
   listener (one request per connection; the head within 8 KiB and 5 s; at
-  most 16 connections before their sessions, 4 from one address; the
+  most 16 connections before their sessions, from one address 4 without
+  a head and 8 being answered (then 503); the
   WebSocket upgrade with the subprotocol `AES70-OCP.1`, PROVISIONAL; by
   default only the engine's own page may open it).
 - `ServerBuilder::web(addr, options)` and `web_or(addr, fallback,
