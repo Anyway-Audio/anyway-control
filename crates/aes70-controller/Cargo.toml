@@ -13,8 +13,8 @@ categories.workspace = true
 publish = true
 
 [dependencies]
-aes70-model = { path = "../aes70-model", version = "=0.1.0-alpha.4" }
-aes70-ocp1 = { path = "../aes70-ocp1", version = "=0.1.0-alpha.4" }
+aes70-model = { path = "../aes70-model", version = "=0.1.0-alpha.5" }
+aes70-ocp1 = { path = "../aes70-ocp1", version = "=0.1.0-alpha.5" }
 
 [features]
 # Exposes `generated::ALL_CALLS`, every method as data.
@@ -24,7 +24,7 @@ std = []
 
 [dev-dependencies]
 aes70-controller = { path = ".", features = ["test-support"] }
-aes70-device = { path = "../aes70-device", version = "=0.1.0-alpha.4", features = ["test-support"] }
+aes70-device = { path = "../aes70-device", version = "=0.1.0-alpha.5", features = ["test-support"] }
 
 [package.metadata.docs.rs]
 all-features = true

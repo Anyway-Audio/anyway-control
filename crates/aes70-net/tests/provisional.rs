@@ -50,3 +50,29 @@ fn provisional_entries_are_single_and_distinct() {
         );
     }
 }
+
+/// The crate and the cores it is built on are one release.
+#[test]
+fn versions_agree() {
+    let manifest = include_str!("../Cargo.toml");
+    let pin = format!("version = \"={}\"", env!("CARGO_PKG_VERSION"));
+    assert_eq!(
+        manifest.matches(&pin).count(),
+        4,
+        "two dependencies and two dev-dependencies pin {pin}"
+    );
+    assert_eq!(env!("CARGO_PKG_VERSION"), "0.1.0-alpha.5");
+}
+
+/// The README tells an alpha.4 user what to change.
+#[test]
+fn readme_has_the_migration_and_the_changes() {
+    let readme = include_str!("../README.md");
+    for heading in [
+        "\n## Moving from 0.1.0-alpha.4\n",
+        "\n## Changes in 0.1.0-alpha.5\n",
+        "\n## Provisional rules\n",
+    ] {
+        assert!(readme.contains(heading), "{heading}");
+    }
+}

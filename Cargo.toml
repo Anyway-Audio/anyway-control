@@ -11,7 +11,7 @@ edition = "2021"
 # ones.
 rust-version = "1.81"
 license = "MPL-2.0"
-version = "0.1.0-alpha.4"
+version = "0.1.0-alpha.5"
 repository = "https://github.com/TheChaseFiore/primo-mobile"
 keywords = ["aes70", "oca", "audio", "control", "ocp1"]
 categories = ["multimedia::audio", "no-std"]

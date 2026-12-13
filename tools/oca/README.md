@@ -58,7 +58,7 @@ holds:
     manufacturer: Primo Mobile
     serial: 0001
     device name: Virtual Amp
-    version: 0.1.0-alpha.4
+    version: 0.1.0-alpha.5
     objects: 9
 
 With `--json`, one object with keys `model`, `manufacturer`,

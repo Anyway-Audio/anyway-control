@@ -302,6 +302,7 @@ in each string setting.
   never evicted. Before, a full table refused every newcomer, and a session
   that never sent a keep-alive held its seat for ever. Provisional.
 - New `Device::sessions_open()`: how many sessions are open.
+- The crate declares Rust 1.82.
 
 ## Changes in 0.1.0-alpha.4
 

@@ -397,6 +397,7 @@ measures a mirror of about 100,000 objects against `max_total_bytes`.
   (`UnknownObject`) an object now of another class than when checked, and
   `task_ended` queues `Change::Ended` only once; nothing else changes in
   behaviour.
+- The crate declares Rust 1.83 (for its generated code).
 
 ## Changes in 0.1.0-alpha.4
 

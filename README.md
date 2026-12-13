@@ -15,8 +15,10 @@ publish those changes under the same licence; and a product that ships them
 tells its users so and where to get the source. See "Licence" below.
 
 `aes70-model`, `aes70-ocp1`, `aes70-device` and `aes70-controller` are on crates.io as alpha releases
-(`0.1.0-alpha.4`); expect them to change as the rest of the library is built. Each
-crate pins the others to the exact same version. See "Changes in 0.1.0-alpha.4",
+up to `0.1.0-alpha.4`; the five crates (these four and `aes70-net`) are `0.1.0-alpha.5` in
+this repository, and `aes70-net` is not published until Chase says so. Expect them to
+change as the rest of the library is built. Each crate pins the others to the exact same
+version. See "Changes in 0.1.0-alpha.5", "Changes in 0.1.0-alpha.4",
 "Changes in 0.1.0-alpha.3" and "Changes since 0.1.0-alpha.1" for what changed.
 
 This project is independent. It is not affiliated with or endorsed by the OCA
@@ -32,8 +34,9 @@ Alliance or the Audio Engineering Society.
 - `crates/aes70-net`: the network adapters, on tokio. With feature `controller` it connects a controller and runs the live mirror over TCP or any byte stream. With feature `device` it serves a device over TCP from one server with any number of listeners, and over any connected byte stream handed to it (a TLS stream, a pipe); it holds no protocol rule of its own. Not published yet. See its README.
 - `tools/oca`: `oca`, a command-line controller built on it (`info`, `tree`, `get`, `set`, `call`, `watch`); built from this repository (`cargo run -p oca -- ...`), not published. See its README.
 
-Both sides speak OCP.1 over TCP only: no network announcement or discovery
-(mDNS / DNS-SD), no UDP, no WebSocket, no TLS. Nothing here has been checked
+Both sides speak OCP.1 over TCP, or over a byte stream you supply (a TLS
+stream, a pipe): no network announcement or discovery
+(mDNS / DNS-SD), no UDP, no WebSocket, no TLS of its own. Nothing here has been checked
 against the text of the standard, a real device or the AES70 compliance tool.
 The device side has been driven by one outside controller, AES70py
 (`scripts/device-check.sh`); the controller side, through `oca`, has read
@@ -130,6 +133,11 @@ This writes the model crate's `src/generated/`, and the `src/generated.rs` of `a
   `host:port`; `udp://`, `ws://`, other schemes and an argument not ending
   in `:<port>` are usage errors (exit 64; a missing port used to be exit
   2). `oca` runs on `aes70-net`.
+- All five crates (`aes70-model`, `aes70-ocp1`, `aes70-device`,
+  `aes70-controller`, `aes70-net`) are `0.1.0-alpha.5` and pin each other
+  to `=0.1.0-alpha.5`. `aes70-model` and `aes70-ocp1` change in version
+  only. `aes70-net` is ready to publish (`publish = true`); nothing has been
+  published.
 
 ## Changes in 0.1.0-alpha.4
 
