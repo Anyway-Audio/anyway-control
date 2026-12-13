@@ -180,36 +180,21 @@ async fn answers_closes_garbage_and_runs_local_code() {
 
 /// Time is driven by the server: a peer that sent a keep-alive and then
 /// says nothing gets the device's keep-alives, then is closed after three
-/// intervals. It runs in a runtime of its own with paused time, watched
-/// in real time: a timer regression that never closes the peer, or that
-/// keeps the server busy so that paused time never moves, fails the test
-/// after 60 s instead of hanging it.
-#[test]
-fn silent_peer_after_keepalive_is_closed() {
-    let (done, finished) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
-        let rt = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .start_paused(true)
-            .build()
-            .unwrap();
-        // Sends the outcome, a panic included, so the watcher sees it.
-        let outcome =
-            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| rt.block_on(silent_peer())));
-        let _ = done.send(outcome);
-    });
-    match finished.recv_timeout(Duration::from_secs(60)) {
-        Ok(Ok(())) => {}
-        Ok(Err(panic)) => std::panic::resume_unwind(panic),
-        Err(_) => panic!("the silent peer was not closed within 60 s of real time"),
-    }
-}
-
-async fn silent_peer() {
+/// intervals.
+///
+/// Real time, not paused: with paused time tokio moves the clock to the
+/// next timer whenever the runtime is idle, which includes the moment the
+/// device's keep-alive or its close is still on its way through the
+/// kernel, so the client's own time-outs could fire first. The interval is
+/// 500 ms so that a loaded machine has half an interval of slack: closing
+/// after four intervals, or never, still fails.
+#[tokio::test]
+async fn silent_peer_after_keepalive_is_closed() {
+    const INTERVAL: Duration = Duration::from_millis(500);
     let (addr, _handle) = start(Limits::default()).await;
     let mut c = Client::connect(addr).await;
     let started = Instant::now();
-    c.send(&keep_alive(KeepAlive::Seconds(1))).await;
+    c.send(&keep_alive(KeepAlive::Millis(500))).await;
     let mut keep_alives = 0;
     // A server that kept sending keep-alives and never closed would loop
     // here for good: fail instead.
@@ -217,7 +202,7 @@ async fn silent_peer() {
         while let Some(pdu) = c.next_pdu().await {
             assert_eq!(
                 decode_pdu(&pdu).unwrap().pdu,
-                Pdu::KeepAlive(KeepAlive::Seconds(1))
+                Pdu::KeepAlive(KeepAlive::Millis(500))
             );
             keep_alives += 1;
         }
@@ -227,7 +212,7 @@ async fn silent_peer() {
     let waited = started.elapsed();
     assert!(keep_alives >= 2, "{keep_alives} keep-alives");
     assert!(
-        waited >= Duration::from_secs(3) && waited < Duration::from_secs(4),
+        waited >= INTERVAL * 3 && waited < INTERVAL * 4,
         "closed after {waited:?}"
     );
 }

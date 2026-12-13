@@ -423,4 +423,126 @@ mod tests {
             Err(Error::TaskEnded)
         );
     }
+
+    /// Attempts made through [`start`]: each one's time is recorded and
+    /// `attempted` notified; attempt number `handed` (from 1) is handed the
+    /// stream put in `ready` beforehand, every other one fails at once. No attempt waits on a
+    /// socket, so under paused time the gaps between them are the task's
+    /// own waits exactly.
+    #[allow(clippy::type_complexity)]
+    fn recorder(
+        handed: usize,
+    ) -> (
+        Arc<std::sync::Mutex<Vec<Instant>>>,
+        Arc<std::sync::Mutex<Option<TcpStream>>>,
+        Arc<Notify>,
+        impl Fn(String) -> core::future::Ready<io::Result<TcpStream>> + Send + 'static,
+    ) {
+        let times = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let ready = Arc::new(std::sync::Mutex::new(None::<TcpStream>));
+        let attempted = Arc::new(Notify::new());
+        let (t, r, a) = (
+            Arc::clone(&times),
+            Arc::clone(&ready),
+            Arc::clone(&attempted),
+        );
+        let connect = move |_: String| {
+            let mut times = t.lock().unwrap();
+            times.push(Instant::now());
+            let stream = if times.len() == handed {
+                r.lock().unwrap().take()
+            } else {
+                None
+            };
+            a.notify_one();
+            core::future::ready(
+                stream.ok_or_else(|| io::Error::from(io::ErrorKind::ConnectionRefused)),
+            )
+        };
+        (times, ready, attempted, connect)
+    }
+
+    /// Gaps between successive times.
+    fn gaps(times: &[Instant]) -> Vec<u128> {
+        times
+            .windows(2)
+            .map(|w| (w[1] - w[0]).as_millis())
+            .collect()
+    }
+
+    /// Failed attempts are spaced by the retry delay, doubling from the
+    /// first to the cap, exactly. (tests/tcp_mirror.rs checks the same
+    /// over real sockets, where only lower bounds can be exact.)
+    #[tokio::test(start_paused = true)]
+    async fn retry_delay_doubles_to_the_cap() {
+        let (times, _ready, attempted, connect) = recorder(0);
+        let options = MirrorOptions {
+            first_retry_ms: 100,
+            max_retry_ms: 1000,
+            ..MirrorOptions::default()
+        };
+        let (_handle, _task) = start(String::from("x"), options, connect);
+        while times.lock().unwrap().len() < 8 {
+            attempted.notified().await;
+        }
+        let times = times.lock().unwrap().clone();
+        assert_eq!(gaps(&times), [100, 200, 400, 800, 1000, 1000, 1000]);
+    }
+
+    /// Once a connection reached `Live`, the delay after its loss is the
+    /// first one again, not the doubled one.
+    #[tokio::test(start_paused = true)]
+    async fn retry_delay_resets_once_live() {
+        use crate::mirror::Change;
+        let (times, ready, attempted, connect) = recorder(4);
+        // A device, its server stopped by aborting the task.
+        let info = aes70_device::DeviceInfo::default();
+        let dev = aes70_device::Device::new(info, aes70_device::Limits::default());
+        let (server, _dev) = aes70_device::tcp::serve_tcp(dev, "127.0.0.1:0")
+            .await
+            .unwrap();
+        let addr = server.local_addr();
+        let server = tokio::spawn(async move {
+            let _ = server.run().await;
+        });
+        let options = MirrorOptions {
+            limits: crate::Limits {
+                keep_alive_ms: 0,
+                command_timeout_ms: u64::MAX,
+                ..crate::Limits::default()
+            },
+            first_retry_ms: 100,
+            max_retry_ms: 10_000,
+            ..MirrorOptions::default()
+        };
+        // Made before the task starts, so that no attempt waits on it.
+        *ready.lock().unwrap() = Some(TcpStream::connect(addr).await.unwrap());
+        // Three failed attempts: the delay goes 100, 200, then 400 before
+        // the fourth, which is handed the connection.
+        let (handle, _task) = start(String::from("x"), options, connect);
+        // Changes left untaken keep `changed` ready: take them each time.
+        while handle.read(Mirror::state) != MirrorState::Live {
+            handle.take_changes();
+            handle.changed().await;
+        }
+        handle.take_changes();
+        server.abort();
+        let _ = server.await;
+        // The task tells of the loss before it begins its wait.
+        let lost = loop {
+            if handle
+                .take_changes()
+                .contains(&Change::State(MirrorState::Lost))
+            {
+                break Instant::now();
+            }
+            handle.changed().await;
+        };
+        while times.lock().unwrap().len() < 5 {
+            attempted.notified().await;
+        }
+        let times = times.lock().unwrap().clone();
+        assert_eq!(gaps(&times[..4]), [100, 200, 400]);
+        assert_eq!((times[4] - lost).as_millis(), 100);
+    }
 }
