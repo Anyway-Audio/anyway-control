@@ -25,8 +25,8 @@ impl Block {
         Block::with_label("")
     }
 
-    /// An empty block labelled `label` (cut to its first 65535
-    /// characters, as [`WorkerBase::new`] does): enabled, no latency.
+    /// An empty block labelled `label` (cut to its first 255
+    /// bytes, as [`WorkerBase::new`] does): enabled, no latency.
     pub fn with_label(label: impl Into<String>) -> Block {
         Block {
             base: WorkerBase::new(label),
@@ -78,16 +78,29 @@ fn members_recursive(tree: &Tree, ono: u32) -> Vec<(u32, u32)> {
 
 /// Whether `role` matches `key` under `how`: `Substring` is "starts
 /// with", `Contains` "anywhere in"; the case-insensitive forms compare the
-/// lowercase forms of both.
+/// lowercase forms of both. For the case-insensitive forms `key` is already
+/// lowercase (see [`search_key`]), so a search lowers it once.
 fn role_matches(role: &str, key: &str, how: OcaStringComparisonType) -> bool {
     use OcaStringComparisonType as C;
     match how {
         C::Exact => role == key,
         C::Substring => role.starts_with(key),
         C::Contains => role.contains(key),
-        C::ExactCaseInsensitive => role.to_lowercase() == key.to_lowercase(),
-        C::SubstringCaseInsensitive => role.to_lowercase().starts_with(&key.to_lowercase()),
-        C::ContainsCaseInsensitive => role.to_lowercase().contains(&key.to_lowercase()),
+        C::ExactCaseInsensitive => role.to_lowercase() == key,
+        C::SubstringCaseInsensitive => role.to_lowercase().starts_with(key),
+        C::ContainsCaseInsensitive => role.to_lowercase().contains(key),
+    }
+}
+
+/// The key to give [`role_matches`]: lowercased for a case-insensitive
+/// comparison, else as given.
+fn search_key(key: String, how: OcaStringComparisonType) -> String {
+    use OcaStringComparisonType as C;
+    match how {
+        C::ExactCaseInsensitive | C::SubstringCaseInsensitive | C::ContainsCaseInsensitive => {
+            key.to_lowercase()
+        }
+        _ => key,
     }
 }
 
@@ -200,10 +213,11 @@ impl OcaBlock for Block {
         result_flags: OcaActionObjectSearchResultFlags,
     ) -> Result<Vec<OcaActionObjectSearchResult>, OcaStatus> {
         let tree = cx.tree();
+        let key = search_key(search_name, name_comparison_type);
         let found = tree.children(cx.this()).iter().copied().filter(|&ono| {
             role_matches(
                 tree.role(ono).unwrap_or_default(),
-                &search_name,
+                &key,
                 name_comparison_type,
             ) && class_matches(tree, ono, &search_class_id)
         });
@@ -220,13 +234,14 @@ impl OcaBlock for Block {
         result_flags: OcaActionObjectSearchResultFlags,
     ) -> Result<Vec<OcaActionObjectSearchResult>, OcaStatus> {
         let tree = cx.tree();
+        let key = search_key(search_name, name_comparison_type);
         let found = members_recursive(tree, cx.this())
             .into_iter()
             .map(|(ono, _)| ono)
             .filter(|&ono| {
                 role_matches(
                     tree.role(ono).unwrap_or_default(),
-                    &search_name,
+                    &key,
                     name_comparison_type,
                 ) && class_matches(tree, ono, &search_class_id)
             });

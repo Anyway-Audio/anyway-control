@@ -839,7 +839,8 @@ fn over_long_values_refused_or_truncated() {
     let (label,): (String,) = p
         .call(&mut dev, h.ono(), aes70_model::oca_worker::GET_LABEL, &())
         .unwrap();
-    assert_eq!(label.chars().count(), MAX);
+    // A label is held to 255 bytes, not the wire length.
+    assert_eq!(label.len(), 255);
     assert_eq!(dev.with(h, |a, cx| a.set(cx, long.clone())), Err(POOR));
     assert_eq!(dev.with(h, |a, _| a.get().chars().count()), MAX);
     assert!(changes(&mut p, &mut dev).is_empty());

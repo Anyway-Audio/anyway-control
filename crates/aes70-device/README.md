@@ -171,8 +171,8 @@ gone, and the device name and labels it may have changed are put back, the
 device holds no more memory than before.
 
 What a controller sets is kept after its session ends, though: it can leave up
-to 65535 characters in every label, in the device name and in each string
-setting.
+to 255 bytes in every label and in the device name, and 65535 characters
+in each string setting.
 
 ## What is not there yet
 
@@ -314,8 +314,9 @@ nor the wire-format notes settle, one line each:
 - OcaBitstringSensor GetBit (an OcaUint8 in the model) answers 1 for a set bit and 0 for a clear one
 - a ready-made control refuses a string, position name or bitstring longer than its u16 wire length with ParameterOutOfRange
 - a ready-made control's constructor cuts a string, position name or bitstring to the 65535 characters, names or bits a wire length allows
-- WorkerBase::new and AgentBase::new cut a label to its first 65535 characters
-- SetLabel refuses a label longer than 65535 characters with ParameterOutOfRange
+- WorkerBase::new and AgentBase::new cut a label to its first 255 bytes, at a character boundary
+- SetLabel refuses a label longer than 255 bytes with ParameterOutOfRange
+- text the device holds (identity, roles, labels) is at most 255 bytes: local code's longer text is cut at a character boundary; SetLabel and SetDeviceName over the network refuse longer text with ParameterOutOfRange
 - a case-insensitive string comparison (OcaStringComparisonType) compares the Unicode lowercase forms of both strings
 - a block search's class filter matches objects of the class it names and of every class derived from it (whose class ID it begins)
 - a block search result field that the ResultFlags do not ask for is sent empty or zero

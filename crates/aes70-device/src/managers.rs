@@ -1,3 +1,4 @@
+use crate::base::{cut_text, MAX_TEXT_LEN};
 use crate::generated::{OcaDeviceManager, OcaManager, OcaRoot, OcaSubscriptionManager};
 use crate::subscriptions::{Style, Subscription, Subscriptions, MAX_CONTEXT_LEN};
 use crate::{impl_object, Context, DeviceInfo, SessionId};
@@ -22,7 +23,16 @@ pub struct DeviceManager {
 }
 
 impl DeviceManager {
-    pub(crate) fn new(info: DeviceInfo) -> DeviceManager {
+    pub(crate) fn new(mut info: DeviceInfo) -> DeviceManager {
+        for s in [
+            &mut info.model,
+            &mut info.manufacturer,
+            &mut info.serial,
+            &mut info.name,
+            &mut info.version,
+        ] {
+            *s = cut_text(core::mem::take(s));
+        }
         DeviceManager { info }
     }
 }
@@ -44,6 +54,9 @@ impl OcaDeviceManager for DeviceManager {
     }
 
     fn set_device_name(&mut self, cx: &mut Context<'_>, name: OcaString) -> Result<(), OcaStatus> {
+        if name.len() > MAX_TEXT_LEN {
+            return Err(OcaStatus::ParameterOutOfRange);
+        }
         if name != self.info.name {
             cx.property_changed(oca_device_manager::PROP_DEVICE_NAME, &name);
             self.info.name = name;

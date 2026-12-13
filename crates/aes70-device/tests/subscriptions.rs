@@ -703,6 +703,31 @@ fn notifications_count_towards_the_queue_limit() {
     assert_eq!(new_style(&notifications(&mut reader, &mut dev)).len(), 1);
 }
 
+/// An event raised when no subscription matches is dropped at once: a
+/// subscription added later in the same PDU gets no notification.
+#[test]
+fn unwatched_event_is_dropped_when_raised() {
+    let (mut dev, g) = device();
+    let mut p = Peer::connect(&mut dev);
+    p.poll(&mut dev);
+    let calls = [
+        call(g, oca_gain::SET_GAIN, &(5.0f32,)),
+        call(
+            SUBSCRIPTION_MANAGER,
+            sm::ADD_SUBSCRIPTION2,
+            &(changed(g), NORMAL, Vec::<u8>::new()),
+        ),
+    ];
+    let before = dev.dropped_events();
+    dev.receive(p.session(), &command_pdu(&calls), 0);
+    assert!(dev.is_open(p.session()));
+    assert!(notifications(&mut p, &mut dev).is_empty());
+    assert_eq!(dev.dropped_events(), before);
+    // The subscription was added: a later change is delivered.
+    set_gain(&mut p, &mut dev, g, 6.0);
+    assert_eq!(new_style(&notifications(&mut p, &mut dev)).len(), 1);
+}
+
 /// One command: target, method, parameter count and encoded parameters.
 type Call = (u32, MethodId, u8, Vec<u8>);
 

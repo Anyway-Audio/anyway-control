@@ -304,7 +304,7 @@ fn block_with_label() {
     let (label,): (String,) = p
         .call(&mut dev, long.ono(), oca_worker::GET_LABEL, &())
         .unwrap();
-    assert_eq!(label.chars().count(), 65535);
+    assert_eq!(label.len(), 255);
     let (label,): (String,) = p.call(&mut dev, 100, oca_worker::GET_LABEL, &()).unwrap();
     assert_eq!(label, "");
 }

@@ -1,3 +1,4 @@
+use crate::base::cut_text;
 use crate::locks::{lock_changed, lock_method};
 use crate::object::{inputs, inputs_end, outputs};
 use crate::session::{Due, QueueError, Session};
@@ -338,7 +339,7 @@ impl Device {
     /// lockable (Provisional); every other object starts lockable.
     fn place(&mut self, ono: u32, role: &str, parent: Option<u32>, object: Box<dyn Object>) {
         self.tree
-            .insert(ono, object.class(), role.to_string(), parent);
+            .insert(ono, object.class(), cut_text(role.to_string()), parent);
         if ono == ROOT_BLOCK_ONO || MANAGER_NUMBERS.contains(&ono) {
             self.tree.set_lockable(ono, false);
         }

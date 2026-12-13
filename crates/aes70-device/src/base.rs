@@ -13,10 +13,10 @@ use alloc::vec::Vec;
 /// device's tree. Implement `OcaWorker` from a field of this type with
 /// [`impl_worker!`](crate::impl_worker).
 ///
-/// A label goes on the wire with a 16-bit length: [`WorkerBase::new`] cuts
-/// a longer one, and `SetLabel` refuses one. A label longer than 65535
-/// characters written to the field directly makes `GetLabel` answer
-/// `DeviceError`.
+/// A label is at most [`MAX_TEXT_LEN`] bytes: [`WorkerBase::new`] cuts a
+/// longer one (at a character boundary), and `SetLabel` refuses one. A label
+/// longer than 65535 characters written to the field directly makes
+/// `GetLabel` answer `DeviceError`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct WorkerBase {
     pub enabled: bool,
@@ -25,12 +25,12 @@ pub struct WorkerBase {
 }
 
 impl WorkerBase {
-    /// A worker labelled `label` (cut to its first 65535 characters, the
-    /// most the wire format carries), enabled, with no latency.
+    /// A worker labelled `label` (cut to its first [`MAX_TEXT_LEN`] bytes,
+    /// at a character boundary), enabled, with no latency.
     pub fn new(label: impl Into<String>) -> WorkerBase {
         WorkerBase {
             enabled: true,
-            label: truncated(label.into()),
+            label: cut_text(label.into()),
             latency: None,
         }
     }
@@ -46,10 +46,11 @@ pub struct AgentBase {
 }
 
 impl AgentBase {
-    /// An agent labelled `label`, cut to its first 65535 characters.
+    /// An agent labelled `label`, cut to its first [`MAX_TEXT_LEN`] bytes
+    /// (at a character boundary).
     pub fn new(label: impl Into<String>) -> AgentBase {
         AgentBase {
-            label: truncated(label.into()),
+            label: cut_text(label.into()),
         }
     }
 }
@@ -58,7 +59,7 @@ impl AgentBase {
 /// `impl_worker!(Type, field)`, where `field` is a named field (not a
 /// tuple index) of type `WorkerBase`. The type must also implement
 /// `OcaRoot`. Answers 2.1 and 2.2 (enabled), 2.8 and 2.9 (label; a label
-/// past 65535 characters is `ParameterOutOfRange`), 2.10 (owner), 2.11 and
+/// past [`MAX_TEXT_LEN`] bytes is `ParameterOutOfRange`), 2.10 (owner), 2.11 and
 /// 2.12 (latency) and 2.13 (path); the port methods keep their default
 /// (`NotImplemented`). A set that changes a
 /// value raises `PropertyChanged` for its property.
@@ -151,8 +152,8 @@ macro_rules! impl_worker {
 /// Implements `OcaAgent` for a type from its [`AgentBase`] field:
 /// `impl_agent!(Type, field)`, where `field` is a named field (not a
 /// tuple index) of type `AgentBase`. The type must also implement
-/// `OcaRoot`. Answers 2.1 and 2.2 (label; a label past 65535 characters
-/// is `ParameterOutOfRange`), 2.3 (owner)
+/// `OcaRoot`. Answers 2.1 and 2.2 (label; a label past
+/// [`MAX_TEXT_LEN`] bytes is `ParameterOutOfRange`), 2.3 (owner)
 /// and 2.4 (path). A label set that changes it raises `PropertyChanged`
 /// for property 2.1.
 #[macro_export]
@@ -208,6 +209,24 @@ macro_rules! impl_agent {
 /// The most characters, bits or list entries a 16-bit wire length allows.
 pub(crate) const MAX_LEN: usize = u16::MAX as usize;
 
+/// The longest text, in bytes, the device holds in an identity string, a
+/// role or a label. A longer one given by local code is cut at a character
+/// boundary; a label set over the network that is longer is refused with
+/// `ParameterOutOfRange`. (The same as the longest subscriber context.)
+pub const MAX_TEXT_LEN: usize = 255;
+
+/// `s` cut to at most [`MAX_TEXT_LEN`] bytes, at a character boundary.
+pub(crate) fn cut_text(mut s: String) -> String {
+    if s.len() > MAX_TEXT_LEN {
+        let mut end = MAX_TEXT_LEN;
+        while !s.is_char_boundary(end) {
+            end -= 1;
+        }
+        s.truncate(end);
+    }
+    s
+}
+
 /// Whether `s` fits a 16-bit wire length.
 pub(crate) fn fits(s: &str) -> bool {
     s.chars().nth(MAX_LEN).is_none()
@@ -222,15 +241,15 @@ pub(crate) fn truncated(s: String) -> String {
     }
 }
 
-/// Sets a label as `SetLabel` does: `ParameterOutOfRange` past 65535
-/// characters, else [`set_property`] for property `id`.
+/// Sets a label as `SetLabel` does: `ParameterOutOfRange` past
+/// [`MAX_TEXT_LEN`] bytes, else [`set_property`] for property `id`.
 pub fn set_label(
     cx: &mut Context<'_>,
     slot: &mut String,
     label: String,
     id: PropertyId,
 ) -> Result<(), OcaStatus> {
-    if !fits(&label) {
+    if label.len() > MAX_TEXT_LEN {
         return Err(OcaStatus::ParameterOutOfRange);
     }
     set_property(cx, slot, label, id);
