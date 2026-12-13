@@ -9,8 +9,8 @@ use alloc::collections::{BTreeSet, VecDeque};
 /// property change is dropped and one `Overflow` is queued (until it is
 /// taken); other changes are still queued, up to twice `max`, past which
 /// they are dropped too (the `Overflow` already tells the reader to
-/// re-read). `State` changes, a handful in a mirror's life, are always
-/// queued.
+/// re-read). `State`, `Identity` and `Truncated`, a handful in a mirror's
+/// life, are always queued.
 #[derive(Debug)]
 pub(super) struct Feed {
     queue: VecDeque<Change>,
@@ -42,7 +42,7 @@ impl Feed {
                 }
                 self.waiting.insert((ono, id));
             }
-            Change::State(_) => {}
+            Change::State(_) | Change::Identity | Change::Truncated => {}
             _ => {
                 if self.queue.len() >= self.max {
                     self.overflow();

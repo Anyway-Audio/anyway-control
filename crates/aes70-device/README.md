@@ -326,3 +326,5 @@ nor the wire-format notes settle, one line each:
 - FindActionObjectsByRolePath compares each role exactly, case-sensitive
 - an empty role path finds nothing
 - a block search that would find more than 65535 results answers BufferOverflow
+- Device::add and add_at raise PropertyChanged for ActionObjects (3.2) on the block added to, the value its whole new member list
+- a block with more than 65535 members raises nothing when one is added; the change counts as a dropped event

@@ -1,18 +1,14 @@
-//! The mirror's work: a queue of commands to start, the commands started,
-//! and what their answers and the device's notifications do.
+//! The mirror's work: queues of commands to start, the commands started,
+//! and how their answers are dispatched.
 
-use super::{Change, Mirror, MirrorState, ValueState};
+use super::{Mirror, MirrorState, ValueState};
 use crate::generated::calls::oca_device_manager as dm;
 use crate::generic::{self, Member, Reading};
-use crate::{
-    Answer, CommandId, Connection, Error, IdentityAnswer, IdentityRead, Notification, Token,
-};
+use crate::{Answer, CommandId, Connection, Error, IdentityAnswer, IdentityRead, Token};
 use aes70_model::object_numbers::DEVICE_MANAGER;
 use aes70_model::{
-    oca_block, oca_root, OcaManagerDescriptor, OcaPropertyChangeType, OcaStatus, PropertyId,
-    OCA_BLOCK, ROOT_BLOCK_ONO,
+    oca_root, OcaManagerDescriptor, OcaStatus, PropertyId, OCA_BLOCK, ROOT_BLOCK_ONO,
 };
-use aes70_ocp1::PropertyChangedRaw;
 use alloc::collections::{BTreeMap, BTreeSet, VecDeque};
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -33,6 +29,13 @@ pub(super) enum Work {
     Read(u32, PropertyId),
 }
 
+impl Work {
+    /// Subscription work, which has a queue of its own.
+    fn is_subscription(self) -> bool {
+        matches!(self, Work::Subscribe(_) | Work::Unsubscribe(_))
+    }
+}
+
 struct Job {
     work: Work,
     /// Part of the sync: `Live` waits for it.
@@ -46,16 +49,18 @@ enum Started {
     Role(u32, Token<String>),
     Members(u32, Token<Vec<Member>>),
     Subscribe(u32),
-    Unsubscribe,
+    Unsubscribe(u32),
     Read(u32, PropertyId, Token<Reading>),
 }
 
-/// The work queue and the started commands. The queue holds at most a
-/// few jobs per object and property held (re-reads of a block's members
-/// or of a property are queued once).
+/// The work queues and the started commands. The queues hold at most a few
+/// jobs per object and property held (re-reads of a block's members or of
+/// a property are queued once). Subscriptions and other commands are queued
+/// apart, so that one refused as `Busy` never holds up the other kind.
 #[derive(Default)]
 pub(super) struct Jobs {
-    queue: VecDeque<Job>,
+    commands: VecDeque<Job>,
+    subscriptions: VecDeque<Job>,
     started: BTreeMap<CommandId, (Started, bool)>,
     /// Sync jobs queued or started.
     sync_left: usize,
@@ -64,15 +69,15 @@ pub(super) struct Jobs {
     /// Property re-reads queued, not yet started.
     reads_queued: BTreeSet<(u32, PropertyId)>,
     fallback_queued: bool,
-}
-
-/// The property of a block whose getter is `GetActionObjects` (3.5).
-fn is_members_property(id: PropertyId) -> bool {
-    OCA_BLOCK.properties.iter().any(|p| {
-        p.id == id
-            && p.getter
-                .is_some_and(|g| g.method == oca_block::GET_ACTION_OBJECTS)
-    })
+    /// Subscribe and unsubscribe jobs queued or started, per object.
+    sub_ops: BTreeMap<u32, usize>,
+    /// Objects whose subscription the device has confirmed.
+    pub(super) confirmed: BTreeSet<u32>,
+    /// Watched objects whose reads wait for their subscribe's answer.
+    pub(super) awaiting: BTreeSet<u32>,
+    /// Objects a block listed while another block held them, with that
+    /// block: if the holder lets go, the object moves there.
+    pub(super) claims: BTreeMap<u32, u32>,
 }
 
 impl Mirror {
@@ -82,12 +87,20 @@ impl Mirror {
         match work {
             Work::Members(b) if !self.jobs.members_queued.insert(b) => return,
             Work::Read(o, id) if !self.jobs.reads_queued.insert((o, id)) => return,
+            Work::Subscribe(o) | Work::Unsubscribe(o) => {
+                *self.jobs.sub_ops.entry(o).or_default() += 1;
+            }
             _ => {}
         }
         if sync {
             self.jobs.sync_left += 1;
         }
-        self.jobs.queue.push_back(Job { work, sync });
+        let job = Job { work, sync };
+        if work.is_subscription() {
+            self.jobs.subscriptions.push_back(job);
+        } else {
+            self.jobs.commands.push_back(job);
+        }
     }
 
     /// The sync's first work: identity, managers, and the root block.
@@ -99,62 +112,122 @@ impl Mirror {
         self.adopt(ROOT_BLOCK_ONO, OCA_BLOCK.class_id.into(), None, None);
     }
 
-    /// A sync job has ended.
-    fn done(&mut self, sync: bool) {
+    /// A job has ended.
+    fn done(&mut self, work: Work, sync: bool) {
         if sync {
             self.jobs.sync_left -= 1;
         }
+        if let Work::Subscribe(o) | Work::Unsubscribe(o) = work {
+            if let Some(n) = self.jobs.sub_ops.get_mut(&o) {
+                *n -= 1;
+                if *n == 0 {
+                    self.jobs.sub_ops.remove(&o);
+                }
+            }
+        }
     }
 
-    /// Starts queued work while there is room, then goes `Live` when the
-    /// sync is done. Work the connection refuses as `Busy` stays first in
-    /// the queue for the next call.
+    /// True when no subscribe or unsubscribe of `o` is queued or started.
+    fn subscription_settled(&self, o: u32) -> bool {
+        !self.jobs.sub_ops.contains_key(&o)
+    }
+
+    /// Starts queued work while there is room, subscriptions first, then
+    /// goes `Live` when the sync is done.
     pub(super) fn pump(&mut self, conn: &mut Connection, now: u64) {
+        self.run_queue(conn, now, true);
+        self.run_queue(conn, now, false);
+        if self.state == MirrorState::Syncing && self.jobs.sync_left == 0 {
+            self.set_state(MirrorState::Live);
+        }
+    }
+
+    /// Starts jobs from one queue until it is empty, the mirror has
+    /// `MAX_STARTED` commands out, or the connection is `Busy`: that job then
+    /// stays first for the next call. A subscribe refused because the
+    /// connection's subscription limit is reached is not retried (see
+    /// [`Mirror::cannot_subscribe`]).
+    fn run_queue(&mut self, conn: &mut Connection, now: u64, subscriptions: bool) {
         while self.state != MirrorState::Lost && self.jobs.started.len() < MAX_STARTED {
-            let Some(job) = self.jobs.queue.pop_front() else {
-                break;
+            let queue = if subscriptions {
+                &mut self.jobs.subscriptions
+            } else {
+                &mut self.jobs.commands
             };
-            match job.work {
-                Work::Members(b) => {
-                    self.jobs.members_queued.remove(&b);
-                }
-                Work::Read(o, id) => {
-                    self.jobs.reads_queued.remove(&(o, id));
-                }
-                _ => {}
-            }
+            let Some(job) = queue.pop_front() else {
+                return;
+            };
+            self.unmark(job.work);
             match self.begin(conn, job.work, now) {
                 Ok(Some((id, started))) => {
                     self.jobs.started.insert(id, (started, job.sync));
                 }
-                Ok(None) => self.done(job.sync),
-                Err(Error::Busy) => {
-                    // Put back as it was, the dedup marks with it.
-                    match job.work {
-                        Work::Members(b) => {
-                            self.jobs.members_queued.insert(b);
-                        }
-                        Work::Read(o, id) => {
-                            self.jobs.reads_queued.insert((o, id));
-                        }
-                        _ => {}
+                Ok(None) => self.done(job.work, job.sync),
+                Err(Error::Busy) => match job.work {
+                    Work::Subscribe(o)
+                        if !conn.can_subscribe(o, oca_root::EVENT_PROPERTY_CHANGED) =>
+                    {
+                        self.done(job.work, job.sync);
+                        self.cannot_subscribe(o);
                     }
-                    self.jobs.queue.push_front(job);
-                    break;
-                }
+                    _ => {
+                        self.mark(job.work);
+                        if subscriptions {
+                            self.jobs.subscriptions.push_front(job);
+                        } else {
+                            self.jobs.commands.push_front(job);
+                        }
+                        return;
+                    }
+                },
                 Err(Error::Closed(_)) => {
                     self.lost();
                     return;
                 }
                 Err(e) => {
+                    self.done(job.work, job.sync);
                     self.failed(job.work, e);
-                    self.done(job.sync);
                 }
             }
         }
-        if self.state == MirrorState::Syncing && self.jobs.sync_left == 0 {
-            self.set_state(MirrorState::Live);
+    }
+
+    /// The dedup mark of a re-read leaves with it from the queue.
+    fn unmark(&mut self, work: Work) {
+        match work {
+            Work::Members(b) => {
+                self.jobs.members_queued.remove(&b);
+            }
+            Work::Read(o, id) => {
+                self.jobs.reads_queued.remove(&(o, id));
+            }
+            _ => {}
         }
+    }
+
+    /// Puts back the dedup mark of a job put back.
+    fn mark(&mut self, work: Work) {
+        match work {
+            Work::Members(b) => {
+                self.jobs.members_queued.insert(b);
+            }
+            Work::Read(o, id) => {
+                self.jobs.reads_queued.insert((o, id));
+            }
+            _ => {}
+        }
+    }
+
+    /// The connection holds as many subscriptions as it may: `o` goes
+    /// without one. A block is still walked (its members read once); a
+    /// watched object is left unwatched. The mirror is truncated.
+    fn cannot_subscribe(&mut self, o: u32) {
+        self.subscribed.remove(&o);
+        self.jobs.awaiting.remove(&o);
+        if self.objects.get(&o).is_some_and(|e| e.watched) {
+            self.unwatch_known(o);
+        }
+        self.truncate();
     }
 
     /// Sends the command for `work`; `None` when there is nothing to send
@@ -189,7 +262,7 @@ impl Mirror {
             ),
             Work::Unsubscribe(o) => (
                 conn.unsubscribe(o, oca_root::EVENT_PROPERTY_CHANGED, now)?,
-                Started::Unsubscribe,
+                Started::Unsubscribe(o),
             ),
             Work::Read(o, id) => {
                 let Some(entry) = self.objects.get(&o).filter(|e| e.watched) else {
@@ -213,23 +286,25 @@ impl Mirror {
         match work {
             Work::Identity(r) => self.take_identity(r, Err(e)),
             Work::Read(o, id) => self.store(o, id, ValueState::Unreadable(e), None, None),
-            Work::Subscribe(o) => {
-                self.subscribed.remove(&o);
-            }
+            Work::Subscribe(o) => self.subscribe_ended(o, false),
             _ => {}
         }
     }
 
-    /// The answer to command `id`; false when it is not the mirror's.
+    /// The answer to command `id`; false when it is not the mirror's. A
+    /// command ended by the connection closing makes the mirror `Lost` at
+    /// once (the close ends every command before `Event::Closed` comes).
     pub(super) fn answer(&mut self, id: CommandId, result: &Result<Answer, Error>) -> bool {
         let Some((started, sync)) = self.jobs.started.remove(&id) else {
             return false;
         };
-        // On close every command ends so; `Event::Closed` follows.
-        if !matches!(result, Err(Error::Closed(_))) {
-            self.answered(started, result);
+        if matches!(result, Err(Error::Closed(_))) {
+            self.lost();
+            return true;
         }
-        self.done(sync);
+        let work = started.work();
+        self.done(work, sync);
+        self.answered(started, result);
         true
     }
 
@@ -250,12 +325,8 @@ impl Mirror {
                     self.take_members(b, list);
                 }
             }
-            Started::Subscribe(o) => {
-                if result.is_err() {
-                    self.subscribed.remove(&o);
-                }
-            }
-            Started::Unsubscribe => {}
+            Started::Subscribe(o) => self.subscribe_ended(o, result.is_ok()),
+            Started::Unsubscribe(_) => {}
             Started::Read(o, _, _) if gone => self.remove_object(o),
             Started::Read(o, id, t) => {
                 if !self.objects.get(&o).is_some_and(|e| e.watched) {
@@ -275,107 +346,47 @@ impl Mirror {
         }
     }
 
+    /// A subscribe of `o` ended, `ok` or not. Once no later subscribe or
+    /// unsubscribe of `o` is pending, the outcome stands: on success the
+    /// subscription is confirmed; either way the reads of a watched object
+    /// waiting for it start (after a refusal its values are read but not
+    /// followed).
+    fn subscribe_ended(&mut self, o: u32, ok: bool) {
+        if !self.subscription_settled(o) {
+            return;
+        }
+        if ok && self.subscribed.contains(&o) {
+            self.jobs.confirmed.insert(o);
+        } else if !ok {
+            self.subscribed.remove(&o);
+        }
+        if self.jobs.awaiting.remove(&o) {
+            self.queue_reads(o);
+        }
+    }
+
     fn take_identity(&mut self, r: IdentityRead, result: Result<IdentityAnswer, Error>) {
         self.identity.take(r, result);
         if self.identity.needs_fallback() && !self.jobs.fallback_queued {
             self.jobs.fallback_queued = true;
             self.push(Work::Identity(IdentityRead::ModelDescription));
         } else if self.identity.is_done() {
-            self.feed.push(Change::Identity);
+            self.feed.push(super::Change::Identity);
         }
     }
+}
 
-    fn take_managers(&mut self, list: Vec<OcaManagerDescriptor>) {
-        for d in list {
-            if self.objects.contains_key(&d.object_number) {
-                continue;
-            }
-            if !self.adopt(d.object_number, d.class_id.0, None, Some(d.name)) {
-                break;
-            }
-            self.managers.push(d.object_number);
-        }
-    }
-
-    /// Block `b`'s member list as the device gave it. An object the mirror
-    /// holds under another owner (or that is `b` itself) is skipped; one
-    /// held no longer listed is removed.
-    fn take_members(&mut self, b: u32, list: Vec<Member>) {
-        let Some(old) = self.objects.get(&b).and_then(|e| e.members.clone()) else {
-            return;
-        };
-        let mut new = Vec::new();
-        let mut seen = BTreeSet::new();
-        for m in list {
-            if !seen.insert(m.ono) {
-                continue;
-            }
-            match self.objects.get(&m.ono) {
-                Some(o) if o.owner == Some(b) => new.push(m.ono),
-                Some(_) => {}
-                None => {
-                    if self.adopt(m.ono, m.class_id, Some(b), None) {
-                        new.push(m.ono);
-                    }
-                }
-            }
-        }
-        for o in old {
-            if !seen.contains(&o) {
-                self.remove_object(o);
-            }
-        }
-        if let Some(e) = self.objects.get_mut(&b) {
-            e.members = Some(new);
-        }
-    }
-
-    /// A notification; only property changes of objects held do anything.
-    pub(super) fn notification(&mut self, n: &Notification) {
-        if n.event != oca_root::EVENT_PROPERTY_CHANGED || self.state == MirrorState::Lost {
-            return;
-        }
-        let Some(entry) = self.objects.get(&n.emitter) else {
-            return;
-        };
-        let Ok(raw) = PropertyChangedRaw::parse(&n.data) else {
-            return;
-        };
-        let ono = n.emitter;
-        let watched = entry.watched;
-        if entry.members.is_some() && is_members_property(raw.property) {
-            self.push(Work::Members(ono));
-        }
-        let Some(p) = self
-            .objects
-            .get(&ono)
-            .filter(|_| watched)
-            .and_then(|e| e.property(raw.property))
-        else {
-            return;
-        };
-        let (id, info, state) = (p.info.id, p.info, p.state.clone());
-        let (min, max) = (p.min.clone(), p.max.clone());
-        let value = if raw.value.len() > self.limits.max_value_bytes {
-            Err(Error::TooLarge)
-        } else {
-            raw.value_with(&info.ty).map_err(Error::Decode)
-        };
-        let change = raw.change_type;
-        match value {
-            Ok(v) if change == OcaPropertyChangeType::CurrentChanged as u8 => {
-                self.store(ono, id, ValueState::Current(v), min, max);
-            }
-            Ok(v) if change == OcaPropertyChangeType::MinChanged as u8 => {
-                self.store(ono, id, state, Some(v), max);
-            }
-            Ok(v) if change == OcaPropertyChangeType::MaxChanged as u8 => {
-                self.store(ono, id, state, min, Some(v));
-            }
-            // A list item added, changed or deleted: the value carried is
-            // not the whole property; read it again.
-            Ok(_) => self.push(Work::Read(ono, id)),
-            Err(e) => self.store(ono, id, ValueState::Unreadable(e), None, None),
+impl Started {
+    /// The work this command does.
+    fn work(&self) -> Work {
+        match self {
+            Started::Identity(r, _) => Work::Identity(*r),
+            Started::Managers(_) => Work::Managers,
+            Started::Role(o, _) => Work::Role(*o),
+            Started::Members(b, _) => Work::Members(*b),
+            Started::Subscribe(o) => Work::Subscribe(*o),
+            Started::Unsubscribe(o) => Work::Unsubscribe(*o),
+            Started::Read(o, id, _) => Work::Read(*o, *id),
         }
     }
 }

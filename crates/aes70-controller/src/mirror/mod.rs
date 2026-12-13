@@ -8,6 +8,7 @@
 //! the work that answer allows. The device is not trusted: what it can make
 //! the mirror hold is bounded by [`MirrorLimits`].
 
+mod apply;
 mod feed;
 mod state;
 mod sync;
@@ -61,7 +62,9 @@ pub enum MirrorState {
     Connecting,
     /// Reading the identity, the managers and the tree.
     Syncing,
-    /// The tree is read; changes are followed.
+    /// The tree is read; changes are followed. The reads of objects
+    /// watched before `Live` (asked before or during the sync) are part of
+    /// the sync: `Live` comes after their answers.
     Live,
     /// The connection closed.
     Lost,

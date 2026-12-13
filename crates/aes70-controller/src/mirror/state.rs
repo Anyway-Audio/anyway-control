@@ -43,7 +43,7 @@ fn object_bytes(class_id: &[u16], role: Option<&str>) -> usize {
 impl Mirror {
     /// How deep `owner`'s members sit: 0 for the root block and the
     /// managers (no owner), one more per block above.
-    fn depth_below(&self, owner: Option<u32>) -> usize {
+    pub(super) fn depth_below(&self, owner: Option<u32>) -> usize {
         let mut depth = 0;
         let mut at = owner;
         while let Some(o) = at {
@@ -161,6 +161,8 @@ impl Mirror {
                 self.managers.retain(|&m| m != x);
             }
             self.request_unsubscribe(x);
+            self.jobs.claims.remove(&x);
+            self.jobs.awaiting.remove(&x);
             if self.state == MirrorState::Live {
                 self.feed.push(Change::ObjectRemoved(x));
             }
@@ -209,7 +211,8 @@ impl Mirror {
     }
 
     /// Watches known object `ono`: subscribes, and reads every property
-    /// with a getter.
+    /// with a getter once the device has answered the subscribe, so that no
+    /// change made after a read can go unnotified.
     pub(super) fn watch_known(&mut self, ono: u32) {
         let Some(o) = self.objects.get_mut(&ono) else {
             return;
@@ -218,13 +221,26 @@ impl Mirror {
             return;
         }
         o.watched = true;
+        self.request_subscribe(ono);
+        if self.jobs.confirmed.contains(&ono) {
+            self.queue_reads(ono);
+        } else {
+            self.jobs.awaiting.insert(ono);
+        }
+    }
+
+    /// Queues a read of every property of watched object `ono` that has a
+    /// getter.
+    pub(super) fn queue_reads(&mut self, ono: u32) {
+        let Some(o) = self.objects.get(&ono).filter(|o| o.watched) else {
+            return;
+        };
         let ids: Vec<PropertyId> = o
             .properties
             .iter()
             .filter(|p| p.info.getter.is_some())
             .map(|p| p.info.id)
             .collect();
-        self.request_subscribe(ono);
         for id in ids {
             self.push(Work::Read(ono, id));
         }
@@ -240,6 +256,7 @@ impl Mirror {
             return;
         }
         o.watched = false;
+        self.jobs.awaiting.remove(&ono);
         let mut freed = 0;
         for p in &mut o.properties {
             p.state = ValueState::NotRead;
@@ -264,6 +281,7 @@ impl Mirror {
 
     /// Queues the removal of the mirror's subscription to `ono`, if any.
     pub(super) fn request_unsubscribe(&mut self, ono: u32) {
+        self.jobs.confirmed.remove(&ono);
         if self.subscribed.remove(&ono) {
             self.push(Work::Unsubscribe(ono));
         }

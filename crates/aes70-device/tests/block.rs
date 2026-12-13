@@ -393,3 +393,41 @@ fn adding_a_member_announces_the_new_member_list() {
         OcaClassID::from(OCA_GAIN.class_id)
     );
 }
+
+/// A block with more members than a list carries announces nothing when
+/// one more is added; the change counts as a dropped event.
+#[test]
+fn member_list_too_long_to_announce_is_dropped() {
+    use aes70_model::{
+        oca_subscription_manager as sm, OcaEvent, OcaEventID, OcaNotificationDeliveryMode,
+    };
+    let mut dev = Device::new(DeviceInfo::default(), Limits::default());
+    let root = dev.root();
+    let big = dev.add(root, "Big", Block::new()).unwrap();
+    for _ in 0..u16::MAX {
+        dev.add(big, "m", Mute::new("", false)).unwrap();
+    }
+    let mut p = Peer::connect(&mut dev);
+    let event = OcaEvent {
+        emitter_o_no: big.ono(),
+        event_id: OcaEventID {
+            def_level: 1,
+            event_index: 1,
+        },
+    };
+    let () = p
+        .call(
+            &mut dev,
+            aes70_model::object_numbers::SUBSCRIPTION_MANAGER,
+            sm::ADD_SUBSCRIPTION2,
+            &(event, OcaNotificationDeliveryMode::Normal, Vec::<u8>::new()),
+        )
+        .unwrap();
+    let before = dev.dropped_events();
+    // 65535 members: the last still fits a list and is announced.
+    // One more does not.
+    dev.add(big, "m", Mute::new("", false)).unwrap();
+    p.poll(&mut dev);
+    assert!(p.take_notifications().is_empty());
+    assert_eq!(dev.dropped_events(), before + 1);
+}

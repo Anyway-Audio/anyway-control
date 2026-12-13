@@ -462,6 +462,16 @@ impl Connection {
         Ok(id)
     }
 
+    /// Whether a subscribe to `event` of `emitter` fits under
+    /// `Limits::max_subscriptions`: the pair is in the table already, or
+    /// there is room for one more. A `Busy` subscribe when this is true
+    /// comes from a queue that drains.
+    pub fn can_subscribe(&self, emitter: u32, event: EventId) -> bool {
+        self.subscriptions
+            .admit((emitter, event), true, self.limits.max_subscriptions)
+            .is_ok()
+    }
+
     /// The subscription style the device takes; `None` until a subscribe
     /// has been answered `OK`, or refused in the new style.
     pub fn style(&self) -> Option<Style> {

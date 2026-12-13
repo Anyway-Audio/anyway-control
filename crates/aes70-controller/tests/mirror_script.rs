@@ -1,0 +1,364 @@
+//! The live mirror against a `Script` playing a device that misbehaves.
+
+#![allow(deprecated)]
+
+mod support;
+
+use aes70_controller::mirror::{Change, MirrorLimits, MirrorState, ValueState};
+use aes70_controller::{Error, Identity};
+use aes70_model::{
+    oca_gain, OcaModelDescription, OcaObjectIdentification, OcaStatus, OCA_BLOCK, OCA_GAIN,
+};
+use aes70_ocp1::{to_bytes, Value};
+use support::mirror::{
+    base, changed, member, one, refuse, Scripted, GET_MEMBERS, GET_ROLE, MEMBERS, PROPERTY_CHANGED,
+    ROOT,
+};
+use support::{Script, Sent};
+
+#[test]
+fn vanished_object_is_removed() {
+    let mut s = Scripted::new(MirrorLimits::default());
+    s.serve(|c| match (c.target, c.method) {
+        (ROOT, GET_MEMBERS) => one(&vec![
+            member(4096, OCA_GAIN.class_id),
+            member(4097, OCA_GAIN.class_id),
+        ]),
+        (4096, GET_ROLE) => refuse(OcaStatus::BadONo),
+        (4097, GET_ROLE) => one(&String::from("Stays")),
+        _ => base(c),
+    });
+    assert_eq!(s.mirror.state(), MirrorState::Live);
+    assert!(s.mirror.object(4096).is_none());
+    assert_eq!(
+        s.mirror.root().unwrap().members.as_deref(),
+        Some(&[4097][..])
+    );
+    assert_eq!(s.mirror.find("Stays"), Some(4097));
+}
+
+#[test]
+fn refused_role_is_none_and_never_found() {
+    let mut s = Scripted::new(MirrorLimits::default());
+    s.serve(|c| match (c.target, c.method) {
+        (ROOT, GET_MEMBERS) => one(&vec![
+            member(4096, OCA_GAIN.class_id),
+            member(4097, OCA_GAIN.class_id),
+        ]),
+        (4096, GET_ROLE) => refuse(OcaStatus::NotImplemented),
+        (4097, GET_ROLE) => one(&String::new()),
+        _ => base(c),
+    });
+    assert_eq!(s.mirror.state(), MirrorState::Live);
+    assert_eq!(s.mirror.object(4096).unwrap().role, None);
+    assert_eq!(s.mirror.object(4097).unwrap().role.as_deref(), Some(""));
+    assert_eq!(s.mirror.find_all(""), [4097]);
+}
+
+#[test]
+fn self_listing_block_ends_there() {
+    let mut s = Scripted::new(MirrorLimits::default());
+    s.serve(|c| match (c.target, c.method) {
+        (ROOT, GET_MEMBERS) => one(&vec![member(200, OCA_BLOCK.class_id)]),
+        (200, GET_MEMBERS) => one(&vec![
+            member(200, OCA_BLOCK.class_id),
+            member(ROOT, OCA_BLOCK.class_id),
+        ]),
+        (200, GET_ROLE) => one(&String::from("Loop")),
+        _ => base(c),
+    });
+    assert_eq!(s.mirror.state(), MirrorState::Live);
+    assert_eq!(s.mirror.objects().filter(|o| o.ono == 200).count(), 1);
+    assert_eq!(
+        s.mirror.object(200).unwrap().members.as_deref(),
+        Some(&[][..])
+    );
+    assert_eq!(s.mirror.object(200).unwrap().owner, Some(ROOT));
+    assert!(!s.mirror.truncated());
+    assert!(!s.changes().contains(&Change::Truncated));
+}
+
+#[test]
+fn identity_falls_back_to_model_description() {
+    let mut s = Scripted::new(MirrorLimits::default());
+    s.serve(|c| match (c.target, c.method.level, c.method.index) {
+        (1, 3, 21 | 22) => refuse(OcaStatus::NotImplemented),
+        (1, 3, 3) => one(&String::from("0042")),
+        (1, 3, 4) => one(&String::from("Old Amp")),
+        (1, 3, 6) => one(&OcaModelDescription {
+            manufacturer: "Acme".into(),
+            name: "Old Model".into(),
+            version: "2.1".into(),
+        }),
+        _ => base(c),
+    });
+    assert_eq!(s.mirror.state(), MirrorState::Live);
+    assert_eq!(
+        *s.mirror.identity(),
+        Identity {
+            name: "Old Amp".into(),
+            model: "Old Model".into(),
+            manufacturer: "Acme".into(),
+            serial: "0042".into(),
+            version: "2.1".into(),
+        }
+    );
+    assert!(s.changes().contains(&Change::Identity));
+}
+
+#[test]
+fn removed_block_removes_its_subtree() {
+    let mut s = Scripted::new(MirrorLimits::default());
+    let mut listed = true;
+    let answer = |c: &Sent, listed: bool| match (c.target, c.method) {
+        (ROOT, GET_MEMBERS) if listed => one(&vec![
+            member(4096, OCA_BLOCK.class_id),
+            member(5000, OCA_GAIN.class_id),
+        ]),
+        (ROOT, GET_MEMBERS) => one(&vec![member(5000, OCA_GAIN.class_id)]),
+        (4096, GET_MEMBERS) => one(&vec![member(4097, OCA_GAIN.class_id)]),
+        (_, GET_ROLE) => one(&format!("R{}", c.target)),
+        _ => base(c),
+    };
+    s.serve(|c| answer(c, listed));
+    assert_eq!(s.mirror.state(), MirrorState::Live);
+    assert_eq!(s.mirror.find("R4096/R4097"), Some(4097));
+    s.changes();
+    listed = false;
+    let pdu = Script::notification2(
+        ROOT,
+        PROPERTY_CHANGED,
+        false,
+        &changed(
+            MEMBERS,
+            &to_bytes(&vec![member(5000, OCA_GAIN.class_id)]).unwrap(),
+        ),
+    );
+    assert!(!s.notify(&pdu), "a notification is left for others");
+    s.serve(|c| answer(c, listed));
+    let mut changes = s.changes();
+    changes.sort_by_key(|c| format!("{c:?}"));
+    assert_eq!(
+        changes,
+        [Change::ObjectRemoved(4096), Change::ObjectRemoved(4097)]
+    );
+    assert!(s.mirror.object(4096).is_none() && s.mirror.object(4097).is_none());
+    assert_eq!(
+        s.mirror.root().unwrap().members.as_deref(),
+        Some(&[5000][..])
+    );
+}
+
+#[test]
+fn hostile_device_is_bounded() {
+    let limits = MirrorLimits {
+        max_objects: 50,
+        ..MirrorLimits::default()
+    };
+    let mut s = Scripted::new(limits);
+    let huge: Vec<OcaObjectIdentification> = (0..20_000)
+        .map(|i| member(10_000 + i, OCA_GAIN.class_id))
+        .collect();
+    s.serve(|c| match (c.target, c.method) {
+        (ROOT, GET_MEMBERS) => one(&huge),
+        (_, GET_ROLE) => one(&String::from("x")),
+        _ => base(c),
+    });
+    assert_eq!(s.mirror.state(), MirrorState::Live);
+    assert_eq!(s.mirror.objects().count(), 50);
+    assert!(s.mirror.truncated());
+    assert_eq!(
+        s.changes()
+            .iter()
+            .filter(|c| **c == Change::Truncated)
+            .count(),
+        1
+    );
+    // A notification for an object the mirror does not hold (someone
+    // else's subscription) is ignored.
+    support::subscribe_all(&mut s.conn, &[(99_999, PROPERTY_CHANGED)]);
+    let pdu = Script::notification2(
+        99_999,
+        PROPERTY_CHANGED,
+        false,
+        &changed(oca_gain::PROP_GAIN, &1.0f32.to_be_bytes()),
+    );
+    assert!(!s.notify(&pdu));
+    assert_eq!(s.changes(), []);
+    // A change whose value does not decode makes the value unreadable.
+    let g = 10_000;
+    s.mirror.watch(&mut s.conn, g, 0);
+    s.serve(|c| match (c.target, c.method) {
+        (_, GET_ROLE) => one(&String::from("x")),
+        (_, m) if m == oca_gain::GET_GAIN => {
+            let mut p = Vec::new();
+            for v in [0.0f32, -10.0, 10.0] {
+                p.extend_from_slice(&v.to_be_bytes());
+            }
+            (0, 3, p)
+        }
+        _ => base(c),
+    });
+    assert_eq!(
+        s.mirror
+            .object(g)
+            .unwrap()
+            .property(oca_gain::PROP_GAIN)
+            .unwrap()
+            .state,
+        ValueState::Current(Value::F32(0.0))
+    );
+    s.changes();
+    let pdu = Script::notification2(
+        g,
+        PROPERTY_CHANGED,
+        false,
+        &changed(oca_gain::PROP_GAIN, &[1, 2]),
+    );
+    s.notify(&pdu);
+    assert!(matches!(
+        s.mirror
+            .object(g)
+            .unwrap()
+            .property(oca_gain::PROP_GAIN)
+            .unwrap()
+            .state,
+        ValueState::Unreadable(Error::Decode(_))
+    ));
+    assert_eq!(
+        s.changes(),
+        [Change::Property {
+            ono: g,
+            id: oca_gain::PROP_GAIN
+        }]
+    );
+    // Data that does not even parse is ignored.
+    let pdu = Script::notification2(g, PROPERTY_CHANGED, false, &[0]);
+    s.notify(&pdu);
+    assert_eq!(s.changes(), []);
+    assert_eq!(s.mirror.state(), MirrorState::Live);
+}
+
+#[test]
+fn close_during_sync_never_goes_live() {
+    let mut s = Scripted::new(MirrorLimits::default());
+    // The sync's first commands are on the wire, unanswered.
+    assert!(!s.script.read(&mut s.conn).is_empty());
+    s.conn.close(aes70_controller::CloseReason::Local);
+    while let Some(e) = s.conn.poll_event() {
+        s.mirror.handle(&mut s.conn, &e, 0);
+    }
+    assert_eq!(s.mirror.state(), MirrorState::Lost);
+    let changes = s.changes();
+    assert!(
+        !changes.contains(&Change::State(MirrorState::Live)),
+        "{changes:?}"
+    );
+    assert_eq!(
+        changes
+            .iter()
+            .filter(|c| **c == Change::State(MirrorState::Lost))
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn moved_object_survives_reordered_rereads() {
+    let moved = std::cell::Cell::new(false);
+    let answer = |c: &Sent| match (c.target, c.method) {
+        (ROOT, GET_MEMBERS) => one(&vec![
+            member(200, OCA_BLOCK.class_id),
+            member(300, OCA_BLOCK.class_id),
+        ]),
+        (200, GET_MEMBERS) if !moved.get() => one(&vec![member(400, OCA_GAIN.class_id)]),
+        (300, GET_MEMBERS) if moved.get() => one(&vec![member(400, OCA_GAIN.class_id)]),
+        (200 | 300, GET_MEMBERS) => one(&Vec::<OcaObjectIdentification>::new()),
+        (_, GET_ROLE) => one(&format!("R{}", c.target)),
+        _ => base(c),
+    };
+    let mut s = Scripted::new(MirrorLimits::default());
+    s.serve(answer);
+    assert_eq!(s.mirror.object(400).unwrap().owner, Some(200));
+    s.changes();
+    // 400 moves from 200 to 300; 300's re-read lands first.
+    moved.set(true);
+    let empty = to_bytes(&Vec::<OcaObjectIdentification>::new()).unwrap();
+    let full = to_bytes(&vec![member(400, OCA_GAIN.class_id)]).unwrap();
+    s.notify(&Script::notification2(
+        300,
+        PROPERTY_CHANGED,
+        false,
+        &changed(MEMBERS, &full),
+    ));
+    s.serve(answer);
+    assert_eq!(
+        s.mirror.object(400).unwrap().owner,
+        Some(200),
+        "the first owner keeps it"
+    );
+    s.notify(&Script::notification2(
+        200,
+        PROPERTY_CHANGED,
+        false,
+        &changed(MEMBERS, &empty),
+    ));
+    s.serve(answer);
+    let entry = s.mirror.object(400).expect("still held");
+    assert_eq!(entry.owner, Some(300));
+    assert_eq!(
+        s.mirror.object(300).unwrap().members.as_deref(),
+        Some(&[400][..])
+    );
+    assert_eq!(
+        s.mirror.object(200).unwrap().members.as_deref(),
+        Some(&[][..])
+    );
+    assert_eq!(s.mirror.find("R300/R400"), Some(400));
+    assert!(!s.changes().contains(&Change::ObjectRemoved(400)));
+}
+
+#[test]
+fn hostile_input_during_sync_still_reaches_live() {
+    let mut s = Scripted::unstarted(MirrorLimits::default());
+    // Someone else subscribed to an object the mirror never has.
+    support::subscribe_all(&mut s.conn, &[(99_999, PROPERTY_CHANGED)]);
+    s.mirror.watch(&mut s.conn, 4096, 0);
+    s.start();
+    let answer = |c: &Sent| match (c.target, c.method) {
+        (ROOT, GET_MEMBERS) => one(&vec![member(4096, OCA_GAIN.class_id)]),
+        (_, GET_ROLE) => one(&String::from("g")),
+        _ => base(c),
+    };
+    let mut delivered_during_sync = 0;
+    while s.step(answer) {
+        if s.mirror.state() != MirrorState::Syncing {
+            continue;
+        }
+        let unknown = Script::notification2(
+            99_999,
+            PROPERTY_CHANGED,
+            false,
+            &changed(oca_gain::PROP_GAIN, &1.0f32.to_be_bytes()),
+        );
+        let bad = Script::notification2(
+            4096,
+            PROPERTY_CHANGED,
+            false,
+            &changed(oca_gain::PROP_GAIN, &[1, 2]),
+        );
+        let dropped = s.conn.dropped_notifications();
+        assert!(!s.notify(&unknown));
+        assert!(!s.notify(&bad));
+        assert_eq!(s.mirror.state(), MirrorState::Syncing);
+        if s.conn.dropped_notifications() == dropped {
+            delivered_during_sync += 1;
+        }
+    }
+    assert!(
+        delivered_during_sync > 0,
+        "both reached the mirror while syncing"
+    );
+    assert_eq!(s.mirror.state(), MirrorState::Live);
+    assert!(s.mirror.object(4096).unwrap().watched);
+}

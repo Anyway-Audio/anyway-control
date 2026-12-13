@@ -97,6 +97,12 @@ impl<'a> Context<'a> {
         self.dropped
     }
 
+    /// Counts one event dropped without being raised (see
+    /// [`Context::dropped_events`]).
+    pub(crate) fn count_dropped(&mut self) {
+        self.dropped = self.dropped.saturating_add(1);
+    }
+
     /// A context for tests: object `this`, no session, an empty tree, raised
     /// events pushed onto `events`.
     #[doc(hidden)]

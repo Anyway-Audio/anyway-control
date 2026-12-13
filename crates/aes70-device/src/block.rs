@@ -176,13 +176,19 @@ fn search_results(
 /// for the block it adds to, so that subscribed controllers see the tree
 /// grow.
 /// Nothing is built when no session wants the change, so adding many
-/// members to an unwatched block stays linear.
+/// members to an unwatched block stays linear; nor when the block has more
+/// members than one list can carry (65535), which counts as a dropped
+/// event.
 pub(crate) fn members_changed(cx: &mut Context<'_>) {
     let this = cx.this();
     if cx
         .subscriptions()
         .is_some_and(|s| !s.wants_change(this, oca_block::PROP_ACTION_OBJECTS))
     {
+        return;
+    }
+    if cx.tree().children(this).len() > MAX_LEN {
+        cx.count_dropped();
         return;
     }
     let tree = cx.tree();

@@ -4,6 +4,8 @@
 
 #![allow(dead_code)]
 
+pub mod mirror;
+
 use aes70_controller::{Connection, Event, Limits};
 use aes70_device::{Device, SessionId};
 use aes70_model::{EventId, MethodId};
