@@ -112,6 +112,13 @@ This writes the model crate's `src/generated/`, and the `src/generated.rs` of `a
   can close another; check `is_open` after `transmit` (the TCP server
   does, and closes the socket). A block too long to list (over 65535
   members) counts one dropped event per announcement, not one per add.
+- `aes70-device`: the TCP server runs every `DeviceHandle::with` call
+  already queued, up to 256 a turn, before it writes (it ran one per turn),
+  and the job queue holds 256 calls (was 16): adds from many `with` calls
+  queued together share one member announcement per output (1,000 adds
+  from 1,000 calls queued at once: 8 notifications, not hundreds). A loop
+  that awaits each `with` before the next still announces per add: make a
+  bulk add in one `with`. No API change.
 - `aes70-controller`: `MirrorLimits::max_total_bytes` now counts a
   watched value (and its limits) by the memory it holds, not by its wire
   bytes: every heap block it owns, each item of a list, struct, grid or map

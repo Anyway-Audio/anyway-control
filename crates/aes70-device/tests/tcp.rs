@@ -345,3 +345,67 @@ async fn member_announcement_past_the_queue_closes_the_socket() {
         .unwrap();
     assert!(c.closed().await);
 }
+
+/// Adds made through many separate `DeviceHandle::with` calls queued
+/// together are announced together: the server runs every job already
+/// queued (up to its per-turn bound) before it writes, so 1,000 adds from
+/// 1,000 calls give a handful of member notifications, not 1,000.
+///
+/// Real time, not paused (see above).
+#[tokio::test]
+async fn adds_from_queued_with_calls_coalesce_per_output() {
+    use aes70_device::controls::Mute;
+    use aes70_model::{
+        oca_subscription_manager as sm, OcaEvent, OcaEventID, OcaNotificationDeliveryMode,
+    };
+    let (addr, handle) = start(Limits::default()).await;
+    let mut c = Client::connect(addr).await;
+    let event = OcaEvent {
+        emitter_o_no: 100,
+        event_id: OcaEventID {
+            def_level: 1,
+            event_index: 1,
+        },
+    };
+    let () = c
+        .call(
+            aes70_model::object_numbers::SUBSCRIPTION_MANAGER,
+            sm::ADD_SUBSCRIPTION2,
+            &(event, OcaNotificationDeliveryMode::Normal, Vec::<u8>::new()),
+        )
+        .await
+        .unwrap();
+    let adds: Vec<_> = (0..1000)
+        .map(|i| {
+            let handle = handle.clone();
+            tokio::spawn(async move {
+                handle
+                    .with(move |d| {
+                        let root = d.root();
+                        d.add(root, &format!("m{i}"), Mute::new("", false)).unwrap();
+                    })
+                    .await
+                    .unwrap();
+            })
+        })
+        .collect();
+    for add in adds {
+        add.await.unwrap();
+    }
+    // A command after the adds: its response comes after every
+    // notification they caused.
+    let pdu = command_pdu(9000..9001, 100, m(1, 1), &());
+    c.send(&pdu).await;
+    let mut notifications = 0;
+    loop {
+        let pdu = c.next_pdu().await.expect("the device answers");
+        match decode_pdu(&pdu).unwrap().pdu {
+            Pdu::Notifications1(n) => notifications += n.len(),
+            Pdu::Notifications2(n) => notifications += n.len(),
+            Pdu::Responses(r) if r.iter().any(|r| r.handle == 9000) => break,
+            _ => {}
+        }
+    }
+    assert!(notifications >= 1);
+    assert!(notifications <= 16, "{notifications} member notifications");
+}

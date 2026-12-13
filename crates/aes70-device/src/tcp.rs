@@ -32,8 +32,16 @@ use tokio::time::{sleep_until, Instant, Sleep};
 /// Bytes read from a socket at a time.
 const READ_CHUNK: usize = 64 * 1024;
 
-/// Calls from [`DeviceHandle`]s waiting for the server.
-const JOB_QUEUE: usize = 16;
+/// Calls from [`DeviceHandle`]s waiting for the server: as many as one
+/// turn runs, so that calls queued together are run together.
+const JOB_QUEUE: usize = JOBS_PER_TURN;
+
+/// Jobs run in one turn of the server's loop, at most, before it writes
+/// and reads its sockets again: every job already queued runs before the
+/// output is taken (so adds from many `with` calls queued together share
+/// one member announcement), and a flood of jobs still leaves the sockets
+/// a turn every this many.
+const JOBS_PER_TURN: usize = 256;
 
 /// How long the server stops accepting after an accept error that is
 /// neither about one incoming connection nor fatal to the listener (running
@@ -89,7 +97,10 @@ impl DeviceHandle {
     /// Runs `f` on the device in the server's task, between the server's
     /// other work, and returns what it returns; `None` once the server has
     /// stopped. What `f` makes the device queue (notifications, say) is
-    /// sent as any other output.
+    /// sent as any other output. Calls already queued together run
+    /// together (up to 256 a turn) before the output is taken, so their
+    /// adds to a watched block are announced once; calls each awaited before
+    /// the next is made are announced one by one.
     ///
     /// It waits until [`Server::run`] is being polled: called before the
     /// server runs (or from the task that is to run it, before it does), it
@@ -213,10 +224,17 @@ fn poll_wakes(
         }
     }
     if let Some(jobs) = jobs {
-        match jobs.poll_recv(cx) {
-            Poll::Ready(Some(job)) => wakes.push(Wake::Job(job)),
-            Poll::Ready(None) => wakes.push(Wake::JobsEnded),
-            Poll::Pending => {}
+        // Every job already queued, up to the bound: the output is taken
+        // only after them.
+        for _ in 0..JOBS_PER_TURN {
+            match jobs.poll_recv(cx) {
+                Poll::Ready(Some(job)) => wakes.push(Wake::Job(job)),
+                Poll::Ready(None) => {
+                    wakes.push(Wake::JobsEnded);
+                    break;
+                }
+                Poll::Pending => break,
+            }
         }
     }
     if let Some(timer) = timer {

@@ -231,7 +231,12 @@ assert_eq!(saved.try_recv().as_deref(), Ok("Stage Left"));
 - `tcp` (feature `tokio`): `serve_tcp` binds a port for a `Device`;
   `Server::run` serves it, one session per connection, and keeps its time with
   or without traffic; a `DeviceHandle` runs local code on the device from
-  other tasks. Objects are `Send`.
+  other tasks. Objects are `Send`. Adds coalesce per output: the server
+  runs every `with` call already queued (up to 256 a turn) before it
+  writes, so the member list of a watched block is announced once for the
+  adds of all of them; a loop that awaits each `with` before making the
+  next gives an output, and an announcement, per add, so make a bulk add in
+  one `with`.
 - `testing::Peer` (feature `test-support`): a scripted controller for tests.
 
 ## Limits
@@ -272,6 +277,13 @@ in each string setting.
 
 ## Changes since 0.1.0-alpha.3
 
+- The TCP server runs every `DeviceHandle::with` call
+  already queued, up to 256 a turn, before it writes (it ran one per turn),
+  and the job queue holds 256 calls (was 16): adds from many `with` calls
+  queued together share one member announcement per output (1,000 adds
+  from 1,000 calls queued at once: 8 notifications, not hundreds). A loop
+  that awaits each `with` before the next still announces per add: make a
+  bulk add in one `with`. No API change.
 - Adding objects to a block a session watches no longer
   announces the whole member list on every add. The device marks the block
   and sends one `ActionObjects` (3.2) change carrying the list as it then
