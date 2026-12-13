@@ -1,8 +1,12 @@
 // The tests end a context's borrow of the event list with drop(cx).
 #![allow(clippy::drop_non_drop)]
 
-use aes70_device::{generated::*, impl_object, Context, Object, RaisedEvent};
+use aes70_device::testing::{Echo, Peer};
+use aes70_device::{
+    generated::*, impl_object, Context, Device, DeviceInfo, Limits, Object, RaisedEvent,
+};
 use aes70_model::{MethodId, OcaClassID, OcaDB, OcaStatus, PropertyId};
+use aes70_ocp1::{Params, Rng};
 
 struct G(f32);
 impl OcaRoot for G {}
@@ -304,4 +308,113 @@ fn dispatch_rules_are_provisional() {
         "{p:#?}"
     );
     assert!(p.iter().any(|r| r.contains("no bytes")), "{p:#?}");
+}
+
+/// An `Echo` of class OcaGain in a device: SetGain is recorded with its
+/// input as sent; GetGain answers three floats, and `answers` holds them as
+/// the peer received them.
+#[test]
+fn echo_records_calls_and_answers_sampled_values() {
+    let mut dev = Device::new(DeviceInfo::default(), Limits::default());
+    let root = dev.root();
+    let h = dev
+        .add_at(root, 20000, "echo", Echo::new(&aes70_model::OCA_GAIN, 7))
+        .unwrap();
+    let mut p = Peer::connect(&mut dev);
+    let set = MethodId { level: 4, index: 2 };
+    let get = MethodId { level: 4, index: 1 };
+    let () = p.call(&mut dev, 20000, set, &(-6.0f32,)).unwrap();
+    dev.with(h, |e, _| {
+        assert_eq!(e.class().name, "OcaGain");
+        assert_eq!(e.calls, [(set, vec![0xC0, 0xC0, 0, 0])]);
+        assert_eq!(e.answers, [(set, vec![])]);
+    });
+    let got: (f32, f32, f32) = p.call(&mut dev, 20000, get, &()).unwrap();
+    let mut bytes = Vec::new();
+    got.encode_params(&mut bytes).unwrap();
+    dev.with(h, |e, _| {
+        assert_eq!(e.calls, [(set, vec![0xC0, 0xC0, 0, 0]), (get, vec![])]);
+        assert_eq!(e.answers.len(), 2);
+        assert_eq!(e.answers[1], (get, bytes));
+    });
+}
+
+/// Every method of every class, its own and inherited, called on an `Echo`
+/// of the class with sampled inputs: the inputs are recorded as sent (an
+/// opaque last input as its raw bytes), and the answer is the outputs
+/// recorded in `answers`, or NotImplemented exactly for the methods
+/// `Echo::unsampled` lists.
+#[test]
+fn echo_answers_every_method_of_every_class() {
+    let mut rng = Rng::new(3);
+    let (mut answered, mut refused) = (0, 0);
+    let mut unsampled_seen = std::collections::BTreeSet::new();
+    for class in aes70_model::CLASSES {
+        let mut level = Some(*class);
+        while let Some(k) = level {
+            for m in k.methods.iter().filter(|m| m.alias_of.is_none()) {
+                let site = format!("{}.{}", k.name, m.name);
+                let mut params = Vec::new();
+                let mut ok = true;
+                for (i, input) in m.inputs.iter().enumerate() {
+                    let last = i + 1 == m.inputs.len();
+                    match (&input.ty, last) {
+                        // An opaque input gets fixed bytes: it must not be empty.
+                        (aes70_model::TypeDesc::Opaque(_), true) => params.extend([0xAA, 0xBB]),
+                        (ty, _) => match aes70_ocp1::sample(ty, &mut rng) {
+                            Some(b) => params.extend(b),
+                            None => ok = false,
+                        },
+                    }
+                }
+                if !ok {
+                    continue;
+                }
+                let count = u8::try_from(m.inputs.len()).unwrap();
+                let mut echo = Echo::new(class, 11);
+                let mut ev = Vec::new();
+                let mut cx = Context::for_test(1, &mut ev);
+                let mut out = Vec::new();
+                let got = echo.dispatch(&mut cx, m.id, count, &params, &mut out);
+                drop(cx);
+                assert_eq!(echo.calls, [(m.id, params)], "{}: {site}", class.name);
+                if Echo::unsampled().contains(&site.as_str()) {
+                    assert_eq!(
+                        got,
+                        Err(OcaStatus::NotImplemented),
+                        "{}: {site}",
+                        class.name
+                    );
+                    assert!(echo.answers.is_empty(), "{}: {site}", class.name);
+                    unsampled_seen.insert(site);
+                    refused += 1;
+                } else {
+                    let n = u8::try_from(m.outputs.len()).unwrap();
+                    assert_eq!(got, Ok(n), "{}: {site}", class.name);
+                    assert_eq!(echo.answers, [(m.id, out)], "{}: {site}", class.name);
+                    answered += 1;
+                }
+            }
+            level = k.parent;
+        }
+    }
+    assert!(answered > 1000, "{answered}");
+    assert!(refused > 0, "{refused}");
+    // Every listed method was reached by some class.
+    let listed: std::collections::BTreeSet<String> =
+        Echo::unsampled().iter().map(|s| s.to_string()).collect();
+    assert_eq!(unsampled_seen, listed);
+}
+
+/// The methods an `Echo` cannot answer, because `sample` cannot draw one of
+/// their outputs: pinned, so a change to the model or to `sample` shows.
+#[test]
+fn echo_unsampled_methods_are_pinned() {
+    let list = Echo::unsampled();
+    assert_eq!(list.len(), 2, "{list:#?}");
+    // Both answer a list of a struct holding an OcaAnyValue.
+    assert_eq!(
+        list,
+        ["OcaLibrary.GetVolumes", "OcaStreamConnector.GetStreams"]
+    );
 }

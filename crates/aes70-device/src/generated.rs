@@ -18916,261 +18916,44 @@ pub fn class_traits_generated() -> &'static [&'static str] {
         "OcaMediaTransportApplication",
     ]
 }
-/// An object of every class that implements no trait function.
-#[cfg(feature = "test-support")]
-#[doc(hidden)]
-pub struct NothingImplemented;
-#[cfg(feature = "test-support")]
-impl OcaRoot for NothingImplemented {}
-#[cfg(feature = "test-support")]
-impl OcaWorker for NothingImplemented {}
-#[cfg(feature = "test-support")]
-impl OcaActuator for NothingImplemented {}
-#[cfg(feature = "test-support")]
-impl OcaBasicActuator for NothingImplemented {}
-#[cfg(feature = "test-support")]
-impl OcaBooleanActuator for NothingImplemented {}
-#[cfg(feature = "test-support")]
-impl OcaInt8Actuator for NothingImplemented {}
-#[cfg(feature = "test-support")]
-impl OcaInt16Actuator for NothingImplemented {}
-#[cfg(feature = "test-support")]
-impl OcaInt32Actuator for NothingImplemented {}
-#[cfg(feature = "test-support")]
-impl OcaInt64Actuator for NothingImplemented {}
-#[cfg(feature = "test-support")]
-impl OcaUint8Actuator for NothingImplemented {}
-#[cfg(feature = "test-support")]
-impl OcaUint16Actuator for NothingImplemented {}
-#[cfg(feature = "test-support")]
-impl OcaUint32Actuator for NothingImplemented {}
-#[cfg(feature = "test-support")]
-impl OcaUint64Actuator for NothingImplemented {}
-#[cfg(feature = "test-support")]
-impl OcaFloat32Actuator for NothingImplemented {}
-#[cfg(feature = "test-support")]
-impl OcaFloat64Actuator for NothingImplemented {}
-#[cfg(feature = "test-support")]
-impl OcaStringActuator for NothingImplemented {}
-#[cfg(feature = "test-support")]
-impl OcaBitstringActuator for NothingImplemented {}
-#[cfg(feature = "test-support")]
-impl OcaJsonActuator for NothingImplemented {}
-#[cfg(feature = "test-support")]
-impl OcaMute for NothingImplemented {}
-#[cfg(feature = "test-support")]
-impl OcaPolarity for NothingImplemented {}
-#[cfg(feature = "test-support")]
-impl OcaSwitch for NothingImplemented {}
-#[cfg(feature = "test-support")]
-impl OcaGain for NothingImplemented {}
-#[cfg(feature = "test-support")]
-impl OcaPanBalance for NothingImplemented {}
-#[cfg(feature = "test-support")]
-impl OcaDelay for NothingImplemented {}
-#[cfg(feature = "test-support")]
-impl OcaDelayExtended for NothingImplemented {}
-#[cfg(feature = "test-support")]
-impl OcaFrequencyActuator for NothingImplemented {}
-#[cfg(feature = "test-support")]
-impl OcaFilterClassical for NothingImplemented {}
-#[cfg(feature = "test-support")]
-impl OcaFilterParametric for NothingImplemented {}
-#[cfg(feature = "test-support")]
-impl OcaFilterPolynomial for NothingImplemented {}
-#[cfg(feature = "test-support")]
-impl OcaFilterFIR for NothingImplemented {}
-#[cfg(feature = "test-support")]
-impl OcaFilterArbitraryCurve for NothingImplemented {}
-#[cfg(feature = "test-support")]
-impl OcaDynamics for NothingImplemented {}
-#[cfg(feature = "test-support")]
-impl OcaDynamicsDetector for NothingImplemented {}
-#[cfg(feature = "test-support")]
-impl OcaDynamicsCurve for NothingImplemented {}
-#[cfg(feature = "test-support")]
-impl OcaSignalGenerator for NothingImplemented {}
-#[cfg(feature = "test-support")]
-impl OcaSignalInput for NothingImplemented {}
-#[cfg(feature = "test-support")]
-impl OcaSignalOutput for NothingImplemented {}
-#[cfg(feature = "test-support")]
-impl OcaTemperatureActuator for NothingImplemented {}
-#[cfg(feature = "test-support")]
-impl OcaIdentificationActuator for NothingImplemented {}
-#[cfg(feature = "test-support")]
-impl OcaSummingPoint for NothingImplemented {}
-#[cfg(feature = "test-support")]
-impl OcaSamplingRateConverter for NothingImplemented {}
-#[cfg(feature = "test-support")]
-impl OcaSensor for NothingImplemented {}
-#[cfg(feature = "test-support")]
-impl OcaBasicSensor for NothingImplemented {}
-#[cfg(feature = "test-support")]
-impl OcaBooleanSensor for NothingImplemented {}
-#[cfg(feature = "test-support")]
-impl OcaInt8Sensor for NothingImplemented {}
-#[cfg(feature = "test-support")]
-impl OcaInt16Sensor for NothingImplemented {}
-#[cfg(feature = "test-support")]
-impl OcaInt32Sensor for NothingImplemented {}
-#[cfg(feature = "test-support")]
-impl OcaInt64Sensor for NothingImplemented {}
-#[cfg(feature = "test-support")]
-impl OcaUint8Sensor for NothingImplemented {}
-#[cfg(feature = "test-support")]
-impl OcaUint16Sensor for NothingImplemented {}
-#[cfg(feature = "test-support")]
-impl OcaUint32Sensor for NothingImplemented {}
-#[cfg(feature = "test-support")]
-impl OcaUint64Sensor for NothingImplemented {}
-#[cfg(feature = "test-support")]
-impl OcaFloat32Sensor for NothingImplemented {}
-#[cfg(feature = "test-support")]
-impl OcaFloat64Sensor for NothingImplemented {}
-#[cfg(feature = "test-support")]
-impl OcaStringSensor for NothingImplemented {}
-#[cfg(feature = "test-support")]
-impl OcaBitstringSensor for NothingImplemented {}
-#[cfg(feature = "test-support")]
-impl OcaJsonSensor for NothingImplemented {}
-#[cfg(feature = "test-support")]
-impl OcaLevelSensor for NothingImplemented {}
-#[cfg(feature = "test-support")]
-impl OcaAudioLevelSensor for NothingImplemented {}
-#[cfg(feature = "test-support")]
-impl OcaTimeIntervalSensor for NothingImplemented {}
-#[cfg(feature = "test-support")]
-impl OcaFrequencySensor for NothingImplemented {}
-#[cfg(feature = "test-support")]
-impl OcaTemperatureSensor for NothingImplemented {}
-#[cfg(feature = "test-support")]
-impl OcaIdentificationSensor for NothingImplemented {}
-#[cfg(feature = "test-support")]
-impl OcaVoltageSensor for NothingImplemented {}
-#[cfg(feature = "test-support")]
-impl OcaCurrentSensor for NothingImplemented {}
-#[cfg(feature = "test-support")]
-impl OcaImpedanceSensor for NothingImplemented {}
-#[cfg(feature = "test-support")]
-impl OcaGainSensor for NothingImplemented {}
-#[cfg(feature = "test-support")]
-impl OcaPowerSensor for NothingImplemented {}
-#[cfg(feature = "test-support")]
-impl OcaStateSensor for NothingImplemented {}
-#[cfg(feature = "test-support")]
-impl OcaBlock for NothingImplemented {}
-#[cfg(feature = "test-support")]
-impl OcaBlockFactory for NothingImplemented {}
-#[cfg(feature = "test-support")]
-impl OcaMatrix for NothingImplemented {}
-#[cfg(feature = "test-support")]
-impl OcaNetworkSignalChannel for NothingImplemented {}
-#[cfg(feature = "test-support")]
-impl OcaDatasetWorker for NothingImplemented {}
-#[cfg(feature = "test-support")]
-impl OcaMediaRecorderPlayer for NothingImplemented {}
-#[cfg(feature = "test-support")]
-impl OcaAgent for NothingImplemented {}
-#[cfg(feature = "test-support")]
-impl OcaNetwork for NothingImplemented {}
-#[cfg(feature = "test-support")]
-impl OcaGrouper for NothingImplemented {}
-#[cfg(feature = "test-support")]
-impl OcaRamper for NothingImplemented {}
-#[cfg(feature = "test-support")]
-impl OcaNumericObserver for NothingImplemented {}
-#[cfg(feature = "test-support")]
-impl OcaLibrary for NothingImplemented {}
-#[cfg(feature = "test-support")]
-impl OcaMediaClock for NothingImplemented {}
-#[cfg(feature = "test-support")]
-impl OcaPowerSupply for NothingImplemented {}
-#[cfg(feature = "test-support")]
-impl OcaEventHandler for NothingImplemented {}
-#[cfg(feature = "test-support")]
-impl OcaNumericObserverList for NothingImplemented {}
-#[cfg(feature = "test-support")]
-impl OcaStreamNetwork for NothingImplemented {}
-#[cfg(feature = "test-support")]
-impl OcaStreamConnector for NothingImplemented {}
-#[cfg(feature = "test-support")]
-impl OcaTaskAgent for NothingImplemented {}
-#[cfg(feature = "test-support")]
-impl OcaTaskScheduler for NothingImplemented {}
-#[cfg(feature = "test-support")]
-impl OcaMediaClock3 for NothingImplemented {}
-#[cfg(feature = "test-support")]
-impl OcaTimeSource for NothingImplemented {}
-#[cfg(feature = "test-support")]
-impl OcaPhysicalPosition for NothingImplemented {}
-#[cfg(feature = "test-support")]
-impl OcaCounterNotifier for NothingImplemented {}
-#[cfg(feature = "test-support")]
-impl OcaCounterSetAgent for NothingImplemented {}
-#[cfg(feature = "test-support")]
-impl OcaMediaTransportSessionAgent for NothingImplemented {}
-#[cfg(feature = "test-support")]
-impl OcaBlockFactoryAgent for NothingImplemented {}
-#[cfg(feature = "test-support")]
-impl OcaGroup for NothingImplemented {}
-#[cfg(feature = "test-support")]
-impl OcaCommandSetAgent for NothingImplemented {}
-#[cfg(feature = "test-support")]
-impl OcaManager for NothingImplemented {}
-#[cfg(feature = "test-support")]
-impl OcaDeviceManager for NothingImplemented {}
-#[cfg(feature = "test-support")]
-impl OcaSecurityManager for NothingImplemented {}
-#[cfg(feature = "test-support")]
-impl OcaFirmwareManager for NothingImplemented {}
-#[cfg(feature = "test-support")]
-impl OcaSubscriptionManager for NothingImplemented {}
-#[cfg(feature = "test-support")]
-impl OcaPowerManager for NothingImplemented {}
-#[cfg(feature = "test-support")]
-impl OcaNetworkManager for NothingImplemented {}
-#[cfg(feature = "test-support")]
-impl OcaMediaClockManager for NothingImplemented {}
-#[cfg(feature = "test-support")]
-impl OcaLibraryManager for NothingImplemented {}
-#[cfg(feature = "test-support")]
-impl OcaAudioProcessingManager for NothingImplemented {}
-#[cfg(feature = "test-support")]
-impl OcaDeviceTimeManager for NothingImplemented {}
-#[cfg(feature = "test-support")]
-impl OcaTaskManager for NothingImplemented {}
-#[cfg(feature = "test-support")]
-impl OcaCodingManager for NothingImplemented {}
-#[cfg(feature = "test-support")]
-impl OcaDiagnosticManager for NothingImplemented {}
-#[cfg(feature = "test-support")]
-impl OcaLockManager for NothingImplemented {}
-#[cfg(feature = "test-support")]
-impl OcaApplicationNetwork for NothingImplemented {}
-#[cfg(feature = "test-support")]
-impl OcaControlNetwork for NothingImplemented {}
-#[cfg(feature = "test-support")]
-impl OcaMediaTransportNetwork for NothingImplemented {}
-#[cfg(feature = "test-support")]
-impl OcaDataset for NothingImplemented {}
-#[cfg(feature = "test-support")]
-impl OcaLog for NothingImplemented {}
-#[cfg(feature = "test-support")]
-impl OcaProgram for NothingImplemented {}
-#[cfg(feature = "test-support")]
-impl OcaCommandSet for NothingImplemented {}
-#[cfg(feature = "test-support")]
-impl OcaNetworkInterface for NothingImplemented {}
-#[cfg(feature = "test-support")]
-impl OcaNetworkApplication for NothingImplemented {}
-#[cfg(feature = "test-support")]
-impl OcaMediaTransportApplication for NothingImplemented {}
-/// Dispatches to a [`NothingImplemented`] as an object of class
-/// `class`; `None` when the model has no such class. For tests.
-#[cfg(feature = "test-support")]
-#[doc(hidden)]
-pub fn dispatch_default_by_class(
+/// Dispatches to `obj` as an object of class `class`; `None` when
+/// the model has no such class.
+#[cfg(feature = "test-support")]
+pub(crate) fn dispatch_by_class<
+    T: OcaRoot + OcaWorker + OcaActuator + OcaBasicActuator + OcaBooleanActuator
+        + OcaInt8Actuator + OcaInt16Actuator + OcaInt32Actuator + OcaInt64Actuator
+        + OcaUint8Actuator + OcaUint16Actuator + OcaUint32Actuator + OcaUint64Actuator
+        + OcaFloat32Actuator + OcaFloat64Actuator + OcaStringActuator
+        + OcaBitstringActuator + OcaJsonActuator + OcaMute + OcaPolarity + OcaSwitch
+        + OcaGain + OcaPanBalance + OcaDelay + OcaDelayExtended + OcaFrequencyActuator
+        + OcaFilterClassical + OcaFilterParametric + OcaFilterPolynomial + OcaFilterFIR
+        + OcaFilterArbitraryCurve + OcaDynamics + OcaDynamicsDetector + OcaDynamicsCurve
+        + OcaSignalGenerator + OcaSignalInput + OcaSignalOutput + OcaTemperatureActuator
+        + OcaIdentificationActuator + OcaSummingPoint + OcaSamplingRateConverter
+        + OcaSensor + OcaBasicSensor + OcaBooleanSensor + OcaInt8Sensor + OcaInt16Sensor
+        + OcaInt32Sensor + OcaInt64Sensor + OcaUint8Sensor + OcaUint16Sensor
+        + OcaUint32Sensor + OcaUint64Sensor + OcaFloat32Sensor + OcaFloat64Sensor
+        + OcaStringSensor + OcaBitstringSensor + OcaJsonSensor + OcaLevelSensor
+        + OcaAudioLevelSensor + OcaTimeIntervalSensor + OcaFrequencySensor
+        + OcaTemperatureSensor + OcaIdentificationSensor + OcaVoltageSensor
+        + OcaCurrentSensor + OcaImpedanceSensor + OcaGainSensor + OcaPowerSensor
+        + OcaStateSensor + OcaBlock + OcaBlockFactory + OcaMatrix
+        + OcaNetworkSignalChannel + OcaDatasetWorker + OcaMediaRecorderPlayer + OcaAgent
+        + OcaNetwork + OcaGrouper + OcaRamper + OcaNumericObserver + OcaLibrary
+        + OcaMediaClock + OcaPowerSupply + OcaEventHandler + OcaNumericObserverList
+        + OcaStreamNetwork + OcaStreamConnector + OcaTaskAgent + OcaTaskScheduler
+        + OcaMediaClock3 + OcaTimeSource + OcaPhysicalPosition + OcaCounterNotifier
+        + OcaCounterSetAgent + OcaMediaTransportSessionAgent + OcaBlockFactoryAgent
+        + OcaGroup + OcaCommandSetAgent + OcaManager + OcaDeviceManager
+        + OcaSecurityManager + OcaFirmwareManager + OcaSubscriptionManager
+        + OcaPowerManager + OcaNetworkManager + OcaMediaClockManager + OcaLibraryManager
+        + OcaAudioProcessingManager + OcaDeviceTimeManager + OcaTaskManager
+        + OcaCodingManager + OcaDiagnosticManager + OcaLockManager
+        + OcaApplicationNetwork + OcaControlNetwork + OcaMediaTransportNetwork
+        + OcaDataset + OcaLog + OcaProgram + OcaCommandSet + OcaNetworkInterface
+        + OcaNetworkApplication + OcaMediaTransportApplication + ?Sized,
+>(
+    obj: &mut T,
     class: &str,
     cx: &mut Context<'_>,
     method: MethodId,
@@ -19178,7 +18961,6 @@ pub fn dispatch_default_by_class(
     params: &[u8],
     out: &mut Vec<u8>,
 ) -> Option<Result<u8, OcaStatus>> {
-    let obj = &mut NothingImplemented;
     Some(
         match class {
             "OcaRoot" => dispatch_oca_root(obj, cx, method, param_count, params, out),
@@ -19695,4 +19477,9315 @@ pub fn dispatch_default_by_class(
             _ => return None,
         },
     )
+}
+/// An object of every class that implements no trait function.
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub struct NothingImplemented;
+#[cfg(feature = "test-support")]
+impl OcaRoot for NothingImplemented {}
+#[cfg(feature = "test-support")]
+impl OcaRoot for crate::testing::Echo {
+    fn get_class_identification(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaClassIdentification, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 1, index: 1 }, &[], None)?;
+        let value: aes70_model::OcaClassIdentification = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn get_lockable(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaBoolean, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 1, index: 2 }, &[], None)?;
+        let value: aes70_model::OcaBoolean = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn set_lock_no_read_write(&mut self, cx: &mut Context<'_>) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 1, index: 3 }, &[], None)?.done();
+        Ok(())
+    }
+    fn unlock(&mut self, cx: &mut Context<'_>) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 1, index: 4 }, &[], None)?.done();
+        Ok(())
+    }
+    fn get_role(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaString, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 1, index: 5 }, &[], None)?;
+        let value: aes70_model::OcaString = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn set_lock_no_write(&mut self, cx: &mut Context<'_>) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 1, index: 6 }, &[], None)?.done();
+        Ok(())
+    }
+    fn get_lock_state(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaLockState, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 1, index: 7 }, &[], None)?;
+        let value: aes70_model::OcaLockState = a.output()?;
+        a.done();
+        Ok(value)
+    }
+}
+#[cfg(feature = "test-support")]
+impl OcaWorker for NothingImplemented {}
+#[cfg(feature = "test-support")]
+impl OcaWorker for crate::testing::Echo {
+    fn get_enabled(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaBoolean, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 2, index: 1 }, &[], None)?;
+        let value: aes70_model::OcaBoolean = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn set_enabled(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_enabled: aes70_model::OcaBoolean,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 2, index: 2 }, &[&arg_enabled], None)?.done();
+        Ok(())
+    }
+    fn add_port(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_name: aes70_model::OcaString,
+        arg_mode: aes70_model::OcaIODirection,
+    ) -> Result<aes70_model::OcaPortID, OcaStatus> {
+        let mut a = self
+            .answer(MethodId { level: 2, index: 3 }, &[&arg_name, &arg_mode], None)?;
+        let value: aes70_model::OcaPortID = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn delete_port(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_id: aes70_model::OcaPortID,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 2, index: 4 }, &[&arg_id], None)?.done();
+        Ok(())
+    }
+    fn get_ports(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<Vec<aes70_model::OcaPort>, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 2, index: 5 }, &[], None)?;
+        let value: Vec<aes70_model::OcaPort> = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn get_port_name(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_port_id: aes70_model::OcaPortID,
+    ) -> Result<aes70_model::OcaString, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 2, index: 6 }, &[&arg_port_id], None)?;
+        let value: aes70_model::OcaString = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn set_port_name(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_id: aes70_model::OcaPortID,
+        arg_name: aes70_model::OcaString,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 2, index: 7 }, &[&arg_id, &arg_name], None)?
+            .done();
+        Ok(())
+    }
+    fn get_label(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaString, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 2, index: 8 }, &[], None)?;
+        let value: aes70_model::OcaString = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn set_label(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_label: aes70_model::OcaString,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 2, index: 9 }, &[&arg_label], None)?.done();
+        Ok(())
+    }
+    fn get_owner(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaONo, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 2, index: 10 }, &[], None)?;
+        let value: aes70_model::OcaONo = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn get_latency(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaTimeInterval, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 2, index: 11 }, &[], None)?;
+        let value: aes70_model::OcaTimeInterval = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn set_latency(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_latency: aes70_model::OcaTimeInterval,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 2, index: 12 }, &[&arg_latency], None)?.done();
+        Ok(())
+    }
+    fn get_path(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<(aes70_model::OcaRolePath, aes70_model::OcaONoPath), OcaStatus> {
+        let mut a = self.answer(MethodId { level: 2, index: 13 }, &[], None)?;
+        let value: (aes70_model::OcaRolePath, aes70_model::OcaONoPath) = (
+            a.output()?,
+            a.output()?,
+        );
+        a.done();
+        Ok(value)
+    }
+    fn get_port_clock_map(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<
+        aes70_model::OcaMap<aes70_model::OcaPortID, aes70_model::OcaPortClockMapEntry>,
+        OcaStatus,
+    > {
+        let mut a = self.answer(MethodId { level: 2, index: 14 }, &[], None)?;
+        let value: aes70_model::OcaMap<
+            aes70_model::OcaPortID,
+            aes70_model::OcaPortClockMapEntry,
+        > = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn set_port_clock_map(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_map: aes70_model::OcaMap<
+            aes70_model::OcaPortID,
+            aes70_model::OcaPortClockMapEntry,
+        >,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 2, index: 15 }, &[&arg_map], None)?.done();
+        Ok(())
+    }
+    fn get_port_clock_map_entry(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_id: aes70_model::OcaPortID,
+    ) -> Result<aes70_model::OcaPortClockMapEntry, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 2, index: 16 }, &[&arg_id], None)?;
+        let value: aes70_model::OcaPortClockMapEntry = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn set_port_clock_map_entry(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_port_id: aes70_model::OcaPortID,
+        arg_entry: aes70_model::OcaPortClockMapEntry,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 2, index: 17 }, &[&arg_port_id, &arg_entry], None)?
+            .done();
+        Ok(())
+    }
+    fn delete_port_clock_map_entry(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_id: aes70_model::OcaPortID,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 2, index: 18 }, &[&arg_id], None)?.done();
+        Ok(())
+    }
+}
+#[cfg(feature = "test-support")]
+impl OcaActuator for NothingImplemented {}
+#[cfg(feature = "test-support")]
+impl OcaActuator for crate::testing::Echo {}
+#[cfg(feature = "test-support")]
+impl OcaBasicActuator for NothingImplemented {}
+#[cfg(feature = "test-support")]
+impl OcaBasicActuator for crate::testing::Echo {}
+#[cfg(feature = "test-support")]
+impl OcaBooleanActuator for NothingImplemented {}
+#[cfg(feature = "test-support")]
+impl OcaBooleanActuator for crate::testing::Echo {
+    fn get_setting(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaBoolean, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 5, index: 1 }, &[], None)?;
+        let value: aes70_model::OcaBoolean = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn set_setting(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_setting: aes70_model::OcaBoolean,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 5, index: 2 }, &[&arg_setting], None)?.done();
+        Ok(())
+    }
+}
+#[cfg(feature = "test-support")]
+impl OcaInt8Actuator for NothingImplemented {}
+#[cfg(feature = "test-support")]
+impl OcaInt8Actuator for crate::testing::Echo {
+    fn get_setting(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<
+        (aes70_model::OcaInt8, aes70_model::OcaInt8, aes70_model::OcaInt8),
+        OcaStatus,
+    > {
+        let mut a = self.answer(MethodId { level: 5, index: 1 }, &[], None)?;
+        let value: (aes70_model::OcaInt8, aes70_model::OcaInt8, aes70_model::OcaInt8) = (
+            a.output()?,
+            a.output()?,
+            a.output()?,
+        );
+        a.done();
+        Ok(value)
+    }
+    fn set_setting(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_setting: aes70_model::OcaInt8,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 5, index: 2 }, &[&arg_setting], None)?.done();
+        Ok(())
+    }
+}
+#[cfg(feature = "test-support")]
+impl OcaInt16Actuator for NothingImplemented {}
+#[cfg(feature = "test-support")]
+impl OcaInt16Actuator for crate::testing::Echo {
+    fn get_setting(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<
+        (aes70_model::OcaInt16, aes70_model::OcaInt16, aes70_model::OcaInt16),
+        OcaStatus,
+    > {
+        let mut a = self.answer(MethodId { level: 5, index: 1 }, &[], None)?;
+        let value: (
+            aes70_model::OcaInt16,
+            aes70_model::OcaInt16,
+            aes70_model::OcaInt16,
+        ) = (a.output()?, a.output()?, a.output()?);
+        a.done();
+        Ok(value)
+    }
+    fn set_setting(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_setting: aes70_model::OcaInt16,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 5, index: 2 }, &[&arg_setting], None)?.done();
+        Ok(())
+    }
+}
+#[cfg(feature = "test-support")]
+impl OcaInt32Actuator for NothingImplemented {}
+#[cfg(feature = "test-support")]
+impl OcaInt32Actuator for crate::testing::Echo {
+    fn get_setting(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<
+        (aes70_model::OcaInt32, aes70_model::OcaInt32, aes70_model::OcaInt32),
+        OcaStatus,
+    > {
+        let mut a = self.answer(MethodId { level: 5, index: 1 }, &[], None)?;
+        let value: (
+            aes70_model::OcaInt32,
+            aes70_model::OcaInt32,
+            aes70_model::OcaInt32,
+        ) = (a.output()?, a.output()?, a.output()?);
+        a.done();
+        Ok(value)
+    }
+    fn set_setting(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_setting: aes70_model::OcaInt32,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 5, index: 2 }, &[&arg_setting], None)?.done();
+        Ok(())
+    }
+}
+#[cfg(feature = "test-support")]
+impl OcaInt64Actuator for NothingImplemented {}
+#[cfg(feature = "test-support")]
+impl OcaInt64Actuator for crate::testing::Echo {
+    fn get_setting(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<
+        (aes70_model::OcaInt64, aes70_model::OcaInt64, aes70_model::OcaInt64),
+        OcaStatus,
+    > {
+        let mut a = self.answer(MethodId { level: 5, index: 1 }, &[], None)?;
+        let value: (
+            aes70_model::OcaInt64,
+            aes70_model::OcaInt64,
+            aes70_model::OcaInt64,
+        ) = (a.output()?, a.output()?, a.output()?);
+        a.done();
+        Ok(value)
+    }
+    fn set_setting(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_value: aes70_model::OcaInt64,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 5, index: 2 }, &[&arg_value], None)?.done();
+        Ok(())
+    }
+}
+#[cfg(feature = "test-support")]
+impl OcaUint8Actuator for NothingImplemented {}
+#[cfg(feature = "test-support")]
+impl OcaUint8Actuator for crate::testing::Echo {
+    fn get_setting(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<
+        (aes70_model::OcaUint8, aes70_model::OcaUint8, aes70_model::OcaUint8),
+        OcaStatus,
+    > {
+        let mut a = self.answer(MethodId { level: 5, index: 1 }, &[], None)?;
+        let value: (
+            aes70_model::OcaUint8,
+            aes70_model::OcaUint8,
+            aes70_model::OcaUint8,
+        ) = (a.output()?, a.output()?, a.output()?);
+        a.done();
+        Ok(value)
+    }
+    fn set_setting(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_setting: aes70_model::OcaUint8,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 5, index: 2 }, &[&arg_setting], None)?.done();
+        Ok(())
+    }
+}
+#[cfg(feature = "test-support")]
+impl OcaUint16Actuator for NothingImplemented {}
+#[cfg(feature = "test-support")]
+impl OcaUint16Actuator for crate::testing::Echo {
+    fn get_setting(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<
+        (aes70_model::OcaUint16, aes70_model::OcaUint16, aes70_model::OcaUint16),
+        OcaStatus,
+    > {
+        let mut a = self.answer(MethodId { level: 5, index: 1 }, &[], None)?;
+        let value: (
+            aes70_model::OcaUint16,
+            aes70_model::OcaUint16,
+            aes70_model::OcaUint16,
+        ) = (a.output()?, a.output()?, a.output()?);
+        a.done();
+        Ok(value)
+    }
+    fn set_setting(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_setting: aes70_model::OcaUint16,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 5, index: 2 }, &[&arg_setting], None)?.done();
+        Ok(())
+    }
+}
+#[cfg(feature = "test-support")]
+impl OcaUint32Actuator for NothingImplemented {}
+#[cfg(feature = "test-support")]
+impl OcaUint32Actuator for crate::testing::Echo {
+    fn get_setting(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<
+        (aes70_model::OcaUint32, aes70_model::OcaUint32, aes70_model::OcaUint32),
+        OcaStatus,
+    > {
+        let mut a = self.answer(MethodId { level: 5, index: 1 }, &[], None)?;
+        let value: (
+            aes70_model::OcaUint32,
+            aes70_model::OcaUint32,
+            aes70_model::OcaUint32,
+        ) = (a.output()?, a.output()?, a.output()?);
+        a.done();
+        Ok(value)
+    }
+    fn set_setting(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_setting: aes70_model::OcaUint32,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 5, index: 2 }, &[&arg_setting], None)?.done();
+        Ok(())
+    }
+}
+#[cfg(feature = "test-support")]
+impl OcaUint64Actuator for NothingImplemented {}
+#[cfg(feature = "test-support")]
+impl OcaUint64Actuator for crate::testing::Echo {
+    fn get_setting(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<
+        (aes70_model::OcaUint64, aes70_model::OcaUint64, aes70_model::OcaUint64),
+        OcaStatus,
+    > {
+        let mut a = self.answer(MethodId { level: 5, index: 1 }, &[], None)?;
+        let value: (
+            aes70_model::OcaUint64,
+            aes70_model::OcaUint64,
+            aes70_model::OcaUint64,
+        ) = (a.output()?, a.output()?, a.output()?);
+        a.done();
+        Ok(value)
+    }
+    fn set_setting(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_setting: aes70_model::OcaUint64,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 5, index: 2 }, &[&arg_setting], None)?.done();
+        Ok(())
+    }
+}
+#[cfg(feature = "test-support")]
+impl OcaFloat32Actuator for NothingImplemented {}
+#[cfg(feature = "test-support")]
+impl OcaFloat32Actuator for crate::testing::Echo {
+    fn get_setting(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<
+        (aes70_model::OcaFloat32, aes70_model::OcaFloat32, aes70_model::OcaFloat32),
+        OcaStatus,
+    > {
+        let mut a = self.answer(MethodId { level: 5, index: 1 }, &[], None)?;
+        let value: (
+            aes70_model::OcaFloat32,
+            aes70_model::OcaFloat32,
+            aes70_model::OcaFloat32,
+        ) = (a.output()?, a.output()?, a.output()?);
+        a.done();
+        Ok(value)
+    }
+    fn set_setting(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_setting: aes70_model::OcaFloat32,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 5, index: 2 }, &[&arg_setting], None)?.done();
+        Ok(())
+    }
+}
+#[cfg(feature = "test-support")]
+impl OcaFloat64Actuator for NothingImplemented {}
+#[cfg(feature = "test-support")]
+impl OcaFloat64Actuator for crate::testing::Echo {
+    fn get_setting(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<
+        (aes70_model::OcaFloat64, aes70_model::OcaFloat64, aes70_model::OcaFloat64),
+        OcaStatus,
+    > {
+        let mut a = self.answer(MethodId { level: 5, index: 1 }, &[], None)?;
+        let value: (
+            aes70_model::OcaFloat64,
+            aes70_model::OcaFloat64,
+            aes70_model::OcaFloat64,
+        ) = (a.output()?, a.output()?, a.output()?);
+        a.done();
+        Ok(value)
+    }
+    fn set_setting(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_setting: aes70_model::OcaFloat64,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 5, index: 2 }, &[&arg_setting], None)?.done();
+        Ok(())
+    }
+}
+#[cfg(feature = "test-support")]
+impl OcaStringActuator for NothingImplemented {}
+#[cfg(feature = "test-support")]
+impl OcaStringActuator for crate::testing::Echo {
+    fn get_setting(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaString, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 5, index: 1 }, &[], None)?;
+        let value: aes70_model::OcaString = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn set_setting(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_setting: aes70_model::OcaString,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 5, index: 2 }, &[&arg_setting], None)?.done();
+        Ok(())
+    }
+    fn get_max_len(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaUint16, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 5, index: 3 }, &[], None)?;
+        let value: aes70_model::OcaUint16 = a.output()?;
+        a.done();
+        Ok(value)
+    }
+}
+#[cfg(feature = "test-support")]
+impl OcaBitstringActuator for NothingImplemented {}
+#[cfg(feature = "test-support")]
+impl OcaBitstringActuator for crate::testing::Echo {
+    fn get_nr_bits(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaUint16, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 5, index: 1 }, &[], None)?;
+        let value: aes70_model::OcaUint16 = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn get_bit(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_bit_nr: aes70_model::OcaUint16,
+    ) -> Result<aes70_model::OcaBoolean, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 5, index: 2 }, &[&arg_bit_nr], None)?;
+        let value: aes70_model::OcaBoolean = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn set_bit(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_bit_nr: aes70_model::OcaUint16,
+        arg_value: aes70_model::OcaBoolean,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 5, index: 3 }, &[&arg_bit_nr, &arg_value], None)?
+            .done();
+        Ok(())
+    }
+    fn get_setting(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaBitstring, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 5, index: 4 }, &[], None)?;
+        let value: aes70_model::OcaBitstring = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn set_setting(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_setting: aes70_model::OcaBitstring,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 5, index: 5 }, &[&arg_setting], None)?.done();
+        Ok(())
+    }
+}
+#[cfg(feature = "test-support")]
+impl OcaJsonActuator for NothingImplemented {}
+#[cfg(feature = "test-support")]
+impl OcaJsonActuator for crate::testing::Echo {
+    fn get_value(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaJsonValue, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 5, index: 1 }, &[], None)?;
+        let value: aes70_model::OcaJsonValue = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn set_value(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_setting: aes70_model::OcaJsonValue,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 5, index: 2 }, &[&arg_setting], None)?.done();
+        Ok(())
+    }
+    fn get_max_len(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaUint16, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 5, index: 3 }, &[], None)?;
+        let value: aes70_model::OcaUint16 = a.output()?;
+        a.done();
+        Ok(value)
+    }
+}
+#[cfg(feature = "test-support")]
+impl OcaMute for NothingImplemented {}
+#[cfg(feature = "test-support")]
+impl OcaMute for crate::testing::Echo {
+    fn get_state(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaMuteState, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 4, index: 1 }, &[], None)?;
+        let value: aes70_model::OcaMuteState = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn set_state(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_state: aes70_model::OcaMuteState,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 4, index: 2 }, &[&arg_state], None)?.done();
+        Ok(())
+    }
+}
+#[cfg(feature = "test-support")]
+impl OcaPolarity for NothingImplemented {}
+#[cfg(feature = "test-support")]
+impl OcaPolarity for crate::testing::Echo {
+    fn get_state(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaPolarityState, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 4, index: 1 }, &[], None)?;
+        let value: aes70_model::OcaPolarityState = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn set_state(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_state: aes70_model::OcaPolarityState,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 4, index: 2 }, &[&arg_state], None)?.done();
+        Ok(())
+    }
+}
+#[cfg(feature = "test-support")]
+impl OcaSwitch for NothingImplemented {}
+#[cfg(feature = "test-support")]
+impl OcaSwitch for crate::testing::Echo {
+    fn get_position(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<
+        (aes70_model::OcaUint16, aes70_model::OcaUint16, aes70_model::OcaUint16),
+        OcaStatus,
+    > {
+        let mut a = self.answer(MethodId { level: 4, index: 1 }, &[], None)?;
+        let value: (
+            aes70_model::OcaUint16,
+            aes70_model::OcaUint16,
+            aes70_model::OcaUint16,
+        ) = (a.output()?, a.output()?, a.output()?);
+        a.done();
+        Ok(value)
+    }
+    fn set_position(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_position: aes70_model::OcaUint16,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 4, index: 2 }, &[&arg_position], None)?.done();
+        Ok(())
+    }
+    fn get_position_name(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_index: aes70_model::OcaUint16,
+    ) -> Result<aes70_model::OcaString, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 4, index: 3 }, &[&arg_index], None)?;
+        let value: aes70_model::OcaString = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn set_position_name(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_index: aes70_model::OcaUint16,
+        arg_name: aes70_model::OcaString,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 4, index: 4 }, &[&arg_index, &arg_name], None)?
+            .done();
+        Ok(())
+    }
+    fn get_position_names(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<Vec<aes70_model::OcaString>, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 4, index: 5 }, &[], None)?;
+        let value: Vec<aes70_model::OcaString> = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn set_position_names(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_names: Vec<aes70_model::OcaString>,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 4, index: 6 }, &[&arg_names], None)?.done();
+        Ok(())
+    }
+    fn get_position_enable_flag(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_index: aes70_model::OcaUint16,
+    ) -> Result<aes70_model::OcaBoolean, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 4, index: 7 }, &[&arg_index], None)?;
+        let value: aes70_model::OcaBoolean = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn set_position_enable_flag(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_index: aes70_model::OcaUint16,
+        arg_enabled: aes70_model::OcaBoolean,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 4, index: 8 }, &[&arg_index, &arg_enabled], None)?
+            .done();
+        Ok(())
+    }
+    fn get_position_enable_flags(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<Vec<aes70_model::OcaBoolean>, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 4, index: 9 }, &[], None)?;
+        let value: Vec<aes70_model::OcaBoolean> = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn set_position_enable_flags(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_flags: Vec<aes70_model::OcaBoolean>,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 4, index: 10 }, &[&arg_flags], None)?.done();
+        Ok(())
+    }
+}
+#[cfg(feature = "test-support")]
+impl OcaGain for NothingImplemented {}
+#[cfg(feature = "test-support")]
+impl OcaGain for crate::testing::Echo {
+    fn get_gain(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<
+        (aes70_model::OcaDB, aes70_model::OcaDB, aes70_model::OcaDB),
+        OcaStatus,
+    > {
+        let mut a = self.answer(MethodId { level: 4, index: 1 }, &[], None)?;
+        let value: (aes70_model::OcaDB, aes70_model::OcaDB, aes70_model::OcaDB) = (
+            a.output()?,
+            a.output()?,
+            a.output()?,
+        );
+        a.done();
+        Ok(value)
+    }
+    fn set_gain(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_gain: aes70_model::OcaDB,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 4, index: 2 }, &[&arg_gain], None)?.done();
+        Ok(())
+    }
+}
+#[cfg(feature = "test-support")]
+impl OcaPanBalance for NothingImplemented {}
+#[cfg(feature = "test-support")]
+impl OcaPanBalance for crate::testing::Echo {
+    fn get_position(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<
+        (aes70_model::OcaFloat32, aes70_model::OcaFloat32, aes70_model::OcaFloat32),
+        OcaStatus,
+    > {
+        let mut a = self.answer(MethodId { level: 4, index: 1 }, &[], None)?;
+        let value: (
+            aes70_model::OcaFloat32,
+            aes70_model::OcaFloat32,
+            aes70_model::OcaFloat32,
+        ) = (a.output()?, a.output()?, a.output()?);
+        a.done();
+        Ok(value)
+    }
+    fn set_position(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_position: aes70_model::OcaFloat32,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 4, index: 2 }, &[&arg_position], None)?.done();
+        Ok(())
+    }
+    fn get_midpoint_gain(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<
+        (aes70_model::OcaDB, aes70_model::OcaDB, aes70_model::OcaDB),
+        OcaStatus,
+    > {
+        let mut a = self.answer(MethodId { level: 4, index: 3 }, &[], None)?;
+        let value: (aes70_model::OcaDB, aes70_model::OcaDB, aes70_model::OcaDB) = (
+            a.output()?,
+            a.output()?,
+            a.output()?,
+        );
+        a.done();
+        Ok(value)
+    }
+    fn set_midpoint_gain(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_gain: aes70_model::OcaDB,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 4, index: 4 }, &[&arg_gain], None)?.done();
+        Ok(())
+    }
+}
+#[cfg(feature = "test-support")]
+impl OcaDelay for NothingImplemented {}
+#[cfg(feature = "test-support")]
+impl OcaDelay for crate::testing::Echo {
+    fn get_delay_time(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<
+        (
+            aes70_model::OcaTimeInterval,
+            aes70_model::OcaTimeInterval,
+            aes70_model::OcaTimeInterval,
+        ),
+        OcaStatus,
+    > {
+        let mut a = self.answer(MethodId { level: 4, index: 1 }, &[], None)?;
+        let value: (
+            aes70_model::OcaTimeInterval,
+            aes70_model::OcaTimeInterval,
+            aes70_model::OcaTimeInterval,
+        ) = (a.output()?, a.output()?, a.output()?);
+        a.done();
+        Ok(value)
+    }
+    fn set_delay_time(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_delay_time: aes70_model::OcaTimeInterval,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 4, index: 2 }, &[&arg_delay_time], None)?.done();
+        Ok(())
+    }
+}
+#[cfg(feature = "test-support")]
+impl OcaDelayExtended for NothingImplemented {}
+#[cfg(feature = "test-support")]
+impl OcaDelayExtended for crate::testing::Echo {
+    fn get_delay_value(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<
+        (
+            aes70_model::OcaDelayValue,
+            aes70_model::OcaDelayValue,
+            aes70_model::OcaDelayValue,
+        ),
+        OcaStatus,
+    > {
+        let mut a = self.answer(MethodId { level: 5, index: 1 }, &[], None)?;
+        let value: (
+            aes70_model::OcaDelayValue,
+            aes70_model::OcaDelayValue,
+            aes70_model::OcaDelayValue,
+        ) = (a.output()?, a.output()?, a.output()?);
+        a.done();
+        Ok(value)
+    }
+    fn set_delay_value(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_value: aes70_model::OcaDelayValue,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 5, index: 2 }, &[&arg_value], None)?.done();
+        Ok(())
+    }
+    fn get_delay_value_converted(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_uo_m: aes70_model::OcaDelayUnit,
+    ) -> Result<aes70_model::OcaDelayValue, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 5, index: 3 }, &[&arg_uo_m], None)?;
+        let value: aes70_model::OcaDelayValue = a.output()?;
+        a.done();
+        Ok(value)
+    }
+}
+#[cfg(feature = "test-support")]
+impl OcaFrequencyActuator for NothingImplemented {}
+#[cfg(feature = "test-support")]
+impl OcaFrequencyActuator for crate::testing::Echo {
+    fn get_frequency(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<
+        (
+            aes70_model::OcaFrequency,
+            aes70_model::OcaFrequency,
+            aes70_model::OcaFrequency,
+        ),
+        OcaStatus,
+    > {
+        let mut a = self.answer(MethodId { level: 4, index: 1 }, &[], None)?;
+        let value: (
+            aes70_model::OcaFrequency,
+            aes70_model::OcaFrequency,
+            aes70_model::OcaFrequency,
+        ) = (a.output()?, a.output()?, a.output()?);
+        a.done();
+        Ok(value)
+    }
+    fn set_frequency(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_frequency: aes70_model::OcaFrequency,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 4, index: 2 }, &[&arg_frequency], None)?.done();
+        Ok(())
+    }
+}
+#[cfg(feature = "test-support")]
+impl OcaFilterClassical for NothingImplemented {}
+#[cfg(feature = "test-support")]
+impl OcaFilterClassical for crate::testing::Echo {
+    fn get_frequency(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<
+        (
+            aes70_model::OcaFrequency,
+            aes70_model::OcaFrequency,
+            aes70_model::OcaFrequency,
+        ),
+        OcaStatus,
+    > {
+        let mut a = self.answer(MethodId { level: 4, index: 1 }, &[], None)?;
+        let value: (
+            aes70_model::OcaFrequency,
+            aes70_model::OcaFrequency,
+            aes70_model::OcaFrequency,
+        ) = (a.output()?, a.output()?, a.output()?);
+        a.done();
+        Ok(value)
+    }
+    fn set_frequency(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_frequency: aes70_model::OcaFrequency,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 4, index: 2 }, &[&arg_frequency], None)?.done();
+        Ok(())
+    }
+    fn get_passband(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaFilterPassband, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 4, index: 3 }, &[], None)?;
+        let value: aes70_model::OcaFilterPassband = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn set_passband(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_passband: aes70_model::OcaFilterPassband,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 4, index: 4 }, &[&arg_passband], None)?.done();
+        Ok(())
+    }
+    fn get_shape(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaClassicalFilterShape, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 4, index: 5 }, &[], None)?;
+        let value: aes70_model::OcaClassicalFilterShape = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn set_shape(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_shape: aes70_model::OcaClassicalFilterShape,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 4, index: 6 }, &[&arg_shape], None)?.done();
+        Ok(())
+    }
+    fn get_order(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<
+        (aes70_model::OcaUint16, aes70_model::OcaUint16, aes70_model::OcaUint16),
+        OcaStatus,
+    > {
+        let mut a = self.answer(MethodId { level: 4, index: 7 }, &[], None)?;
+        let value: (
+            aes70_model::OcaUint16,
+            aes70_model::OcaUint16,
+            aes70_model::OcaUint16,
+        ) = (a.output()?, a.output()?, a.output()?);
+        a.done();
+        Ok(value)
+    }
+    fn set_order(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_order: aes70_model::OcaUint16,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 4, index: 8 }, &[&arg_order], None)?.done();
+        Ok(())
+    }
+    fn get_parameter(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<
+        (aes70_model::OcaFloat32, aes70_model::OcaFloat32, aes70_model::OcaFloat32),
+        OcaStatus,
+    > {
+        let mut a = self.answer(MethodId { level: 4, index: 9 }, &[], None)?;
+        let value: (
+            aes70_model::OcaFloat32,
+            aes70_model::OcaFloat32,
+            aes70_model::OcaFloat32,
+        ) = (a.output()?, a.output()?, a.output()?);
+        a.done();
+        Ok(value)
+    }
+    fn set_parameter(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_parameter: aes70_model::OcaFloat32,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 4, index: 10 }, &[&arg_parameter], None)?.done();
+        Ok(())
+    }
+    fn set_multiple(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_mask: aes70_model::OcaParameterMask,
+        arg_frequency: aes70_model::OcaFrequency,
+        arg_passband: aes70_model::OcaFilterPassband,
+        arg_shape: aes70_model::OcaClassicalFilterShape,
+        arg_order: aes70_model::OcaUint16,
+        arg_parameter: aes70_model::OcaFloat32,
+    ) -> Result<(), OcaStatus> {
+        self.answer(
+                MethodId { level: 4, index: 11 },
+                &[
+                    &arg_mask,
+                    &arg_frequency,
+                    &arg_passband,
+                    &arg_shape,
+                    &arg_order,
+                    &arg_parameter,
+                ],
+                None,
+            )?
+            .done();
+        Ok(())
+    }
+}
+#[cfg(feature = "test-support")]
+impl OcaFilterParametric for NothingImplemented {}
+#[cfg(feature = "test-support")]
+impl OcaFilterParametric for crate::testing::Echo {
+    fn get_frequency(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<
+        (
+            aes70_model::OcaFrequency,
+            aes70_model::OcaFrequency,
+            aes70_model::OcaFrequency,
+        ),
+        OcaStatus,
+    > {
+        let mut a = self.answer(MethodId { level: 4, index: 1 }, &[], None)?;
+        let value: (
+            aes70_model::OcaFrequency,
+            aes70_model::OcaFrequency,
+            aes70_model::OcaFrequency,
+        ) = (a.output()?, a.output()?, a.output()?);
+        a.done();
+        Ok(value)
+    }
+    fn set_frequency(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_frequency: aes70_model::OcaFrequency,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 4, index: 2 }, &[&arg_frequency], None)?.done();
+        Ok(())
+    }
+    fn get_shape(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaParametricEQShape, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 4, index: 3 }, &[], None)?;
+        let value: aes70_model::OcaParametricEQShape = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn set_shape(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_type_: aes70_model::OcaParametricEQShape,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 4, index: 4 }, &[&arg_type_], None)?.done();
+        Ok(())
+    }
+    fn get_width_parameter(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<
+        (aes70_model::OcaFloat32, aes70_model::OcaFloat32, aes70_model::OcaFloat32),
+        OcaStatus,
+    > {
+        let mut a = self.answer(MethodId { level: 4, index: 5 }, &[], None)?;
+        let value: (
+            aes70_model::OcaFloat32,
+            aes70_model::OcaFloat32,
+            aes70_model::OcaFloat32,
+        ) = (a.output()?, a.output()?, a.output()?);
+        a.done();
+        Ok(value)
+    }
+    fn set_width_parameter(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_width: aes70_model::OcaFloat32,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 4, index: 6 }, &[&arg_width], None)?.done();
+        Ok(())
+    }
+    fn get_inband_gain(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<
+        (aes70_model::OcaDB, aes70_model::OcaDB, aes70_model::OcaDB),
+        OcaStatus,
+    > {
+        let mut a = self.answer(MethodId { level: 4, index: 7 }, &[], None)?;
+        let value: (aes70_model::OcaDB, aes70_model::OcaDB, aes70_model::OcaDB) = (
+            a.output()?,
+            a.output()?,
+            a.output()?,
+        );
+        a.done();
+        Ok(value)
+    }
+    fn set_inband_gain(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_gain: aes70_model::OcaDB,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 4, index: 8 }, &[&arg_gain], None)?.done();
+        Ok(())
+    }
+    fn get_shape_parameter(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<
+        (aes70_model::OcaFloat32, aes70_model::OcaFloat32, aes70_model::OcaFloat32),
+        OcaStatus,
+    > {
+        let mut a = self.answer(MethodId { level: 4, index: 9 }, &[], None)?;
+        let value: (
+            aes70_model::OcaFloat32,
+            aes70_model::OcaFloat32,
+            aes70_model::OcaFloat32,
+        ) = (a.output()?, a.output()?, a.output()?);
+        a.done();
+        Ok(value)
+    }
+    fn set_shape_parameter(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_shape: aes70_model::OcaFloat32,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 4, index: 10 }, &[&arg_shape], None)?.done();
+        Ok(())
+    }
+    fn set_multiple(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_mask: aes70_model::OcaParameterMask,
+        arg_frequency: aes70_model::OcaFrequency,
+        arg_shape: aes70_model::OcaParametricEQShape,
+        arg_width_parameter: aes70_model::OcaFloat32,
+        arg_in_band_gain: aes70_model::OcaDB,
+        arg_shape_parameter: aes70_model::OcaFloat32,
+    ) -> Result<(), OcaStatus> {
+        self.answer(
+                MethodId { level: 4, index: 11 },
+                &[
+                    &arg_mask,
+                    &arg_frequency,
+                    &arg_shape,
+                    &arg_width_parameter,
+                    &arg_in_band_gain,
+                    &arg_shape_parameter,
+                ],
+                None,
+            )?
+            .done();
+        Ok(())
+    }
+}
+#[cfg(feature = "test-support")]
+impl OcaFilterPolynomial for NothingImplemented {}
+#[cfg(feature = "test-support")]
+impl OcaFilterPolynomial for crate::testing::Echo {
+    fn get_coefficients(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<
+        (Vec<aes70_model::OcaFloat32>, Vec<aes70_model::OcaFloat32>),
+        OcaStatus,
+    > {
+        let mut a = self.answer(MethodId { level: 4, index: 1 }, &[], None)?;
+        let value: (Vec<aes70_model::OcaFloat32>, Vec<aes70_model::OcaFloat32>) = (
+            a.output()?,
+            a.output()?,
+        );
+        a.done();
+        Ok(value)
+    }
+    fn set_coefficients(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_a: Vec<aes70_model::OcaFloat32>,
+        arg_b: Vec<aes70_model::OcaFloat32>,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 4, index: 2 }, &[&arg_a, &arg_b], None)?.done();
+        Ok(())
+    }
+    fn get_sample_rate(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<
+        (
+            aes70_model::OcaFrequency,
+            aes70_model::OcaFrequency,
+            aes70_model::OcaFrequency,
+        ),
+        OcaStatus,
+    > {
+        let mut a = self.answer(MethodId { level: 4, index: 3 }, &[], None)?;
+        let value: (
+            aes70_model::OcaFrequency,
+            aes70_model::OcaFrequency,
+            aes70_model::OcaFrequency,
+        ) = (a.output()?, a.output()?, a.output()?);
+        a.done();
+        Ok(value)
+    }
+    fn set_sample_rate(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_rate: aes70_model::OcaFrequency,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 4, index: 4 }, &[&arg_rate], None)?.done();
+        Ok(())
+    }
+    fn get_max_order(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaUint8, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 4, index: 5 }, &[], None)?;
+        let value: aes70_model::OcaUint8 = a.output()?;
+        a.done();
+        Ok(value)
+    }
+}
+#[cfg(feature = "test-support")]
+impl OcaFilterFIR for NothingImplemented {}
+#[cfg(feature = "test-support")]
+impl OcaFilterFIR for crate::testing::Echo {
+    fn get_length(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<
+        (aes70_model::OcaUint32, aes70_model::OcaUint32, aes70_model::OcaUint32),
+        OcaStatus,
+    > {
+        let mut a = self.answer(MethodId { level: 4, index: 1 }, &[], None)?;
+        let value: (
+            aes70_model::OcaUint32,
+            aes70_model::OcaUint32,
+            aes70_model::OcaUint32,
+        ) = (a.output()?, a.output()?, a.output()?);
+        a.done();
+        Ok(value)
+    }
+    fn get_coefficients(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<Vec<aes70_model::OcaFloat32>, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 4, index: 2 }, &[], None)?;
+        let value: Vec<aes70_model::OcaFloat32> = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn set_coefficients(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_coefficients: Vec<aes70_model::OcaFloat32>,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 4, index: 3 }, &[&arg_coefficients], None)?.done();
+        Ok(())
+    }
+    fn get_sample_rate(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<
+        (
+            aes70_model::OcaFrequency,
+            aes70_model::OcaFrequency,
+            aes70_model::OcaFrequency,
+        ),
+        OcaStatus,
+    > {
+        let mut a = self.answer(MethodId { level: 4, index: 4 }, &[], None)?;
+        let value: (
+            aes70_model::OcaFrequency,
+            aes70_model::OcaFrequency,
+            aes70_model::OcaFrequency,
+        ) = (a.output()?, a.output()?, a.output()?);
+        a.done();
+        Ok(value)
+    }
+    fn set_sample_rate(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_rate: aes70_model::OcaFrequency,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 4, index: 5 }, &[&arg_rate], None)?.done();
+        Ok(())
+    }
+}
+#[cfg(feature = "test-support")]
+impl OcaFilterArbitraryCurve for NothingImplemented {}
+#[cfg(feature = "test-support")]
+impl OcaFilterArbitraryCurve for crate::testing::Echo {
+    fn get_transfer_function(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaTransferFunction, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 4, index: 1 }, &[], None)?;
+        let value: aes70_model::OcaTransferFunction = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn set_transfer_function(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_frequency: Vec<aes70_model::OcaFrequency>,
+        arg_amplitude: Vec<aes70_model::OcaDB>,
+        arg_phase: Vec<aes70_model::OcaFloat32>,
+    ) -> Result<(), OcaStatus> {
+        self.answer(
+                MethodId { level: 4, index: 2 },
+                &[&arg_frequency, &arg_amplitude, &arg_phase],
+                None,
+            )?
+            .done();
+        Ok(())
+    }
+    fn get_sample_rate(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<
+        (
+            aes70_model::OcaFrequency,
+            aes70_model::OcaFrequency,
+            aes70_model::OcaFrequency,
+        ),
+        OcaStatus,
+    > {
+        let mut a = self.answer(MethodId { level: 4, index: 3 }, &[], None)?;
+        let value: (
+            aes70_model::OcaFrequency,
+            aes70_model::OcaFrequency,
+            aes70_model::OcaFrequency,
+        ) = (a.output()?, a.output()?, a.output()?);
+        a.done();
+        Ok(value)
+    }
+    fn set_sample_rate(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_rate: aes70_model::OcaFrequency,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 4, index: 4 }, &[&arg_rate], None)?.done();
+        Ok(())
+    }
+    fn get_tf_min_length(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaUint16, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 4, index: 5 }, &[], None)?;
+        let value: aes70_model::OcaUint16 = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn get_tf_max_length(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaUint16, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 4, index: 6 }, &[], None)?;
+        let value: aes70_model::OcaUint16 = a.output()?;
+        a.done();
+        Ok(value)
+    }
+}
+#[cfg(feature = "test-support")]
+impl OcaDynamics for NothingImplemented {}
+#[cfg(feature = "test-support")]
+impl OcaDynamics for crate::testing::Echo {
+    fn get_triggered(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaBoolean, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 4, index: 1 }, &[], None)?;
+        let value: aes70_model::OcaBoolean = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn get_dynamic_gain(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaDB, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 4, index: 2 }, &[], None)?;
+        let value: aes70_model::OcaDB = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn get_function(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaDynamicsFunction, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 4, index: 3 }, &[], None)?;
+        let value: aes70_model::OcaDynamicsFunction = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn set_function(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_func: aes70_model::OcaDynamicsFunction,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 4, index: 4 }, &[&arg_func], None)?.done();
+        Ok(())
+    }
+    fn get_ratio(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<
+        (aes70_model::OcaFloat32, aes70_model::OcaFloat32, aes70_model::OcaFloat32),
+        OcaStatus,
+    > {
+        let mut a = self.answer(MethodId { level: 4, index: 5 }, &[], None)?;
+        let value: (
+            aes70_model::OcaFloat32,
+            aes70_model::OcaFloat32,
+            aes70_model::OcaFloat32,
+        ) = (a.output()?, a.output()?, a.output()?);
+        a.done();
+        Ok(value)
+    }
+    fn set_ratio(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_ratio: aes70_model::OcaFloat32,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 4, index: 6 }, &[&arg_ratio], None)?.done();
+        Ok(())
+    }
+    fn get_threshold(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<
+        (aes70_model::OcaDBr, aes70_model::OcaDBz, aes70_model::OcaDBz),
+        OcaStatus,
+    > {
+        let mut a = self.answer(MethodId { level: 4, index: 7 }, &[], None)?;
+        let value: (aes70_model::OcaDBr, aes70_model::OcaDBz, aes70_model::OcaDBz) = (
+            a.output()?,
+            a.output()?,
+            a.output()?,
+        );
+        a.done();
+        Ok(value)
+    }
+    fn set_threshold(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_threshold: aes70_model::OcaDBr,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 4, index: 8 }, &[&arg_threshold], None)?.done();
+        Ok(())
+    }
+    fn get_threshold_presentation_units(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaPresentationUnit, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 4, index: 9 }, &[], None)?;
+        let value: aes70_model::OcaPresentationUnit = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn set_threshold_presentation_units(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_units: aes70_model::OcaPresentationUnit,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 4, index: 10 }, &[&arg_units], None)?.done();
+        Ok(())
+    }
+    fn get_detector_law(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaLevelDetectionLaw, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 4, index: 11 }, &[], None)?;
+        let value: aes70_model::OcaLevelDetectionLaw = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn set_detector_law(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_law: aes70_model::OcaLevelDetectionLaw,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 4, index: 12 }, &[&arg_law], None)?.done();
+        Ok(())
+    }
+    fn get_attack_time(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<
+        (
+            aes70_model::OcaTimeInterval,
+            aes70_model::OcaTimeInterval,
+            aes70_model::OcaTimeInterval,
+        ),
+        OcaStatus,
+    > {
+        let mut a = self.answer(MethodId { level: 4, index: 13 }, &[], None)?;
+        let value: (
+            aes70_model::OcaTimeInterval,
+            aes70_model::OcaTimeInterval,
+            aes70_model::OcaTimeInterval,
+        ) = (a.output()?, a.output()?, a.output()?);
+        a.done();
+        Ok(value)
+    }
+    fn set_attack_time(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_time: aes70_model::OcaTimeInterval,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 4, index: 14 }, &[&arg_time], None)?.done();
+        Ok(())
+    }
+    fn get_release_time(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<
+        (
+            aes70_model::OcaTimeInterval,
+            aes70_model::OcaTimeInterval,
+            aes70_model::OcaTimeInterval,
+        ),
+        OcaStatus,
+    > {
+        let mut a = self.answer(MethodId { level: 4, index: 15 }, &[], None)?;
+        let value: (
+            aes70_model::OcaTimeInterval,
+            aes70_model::OcaTimeInterval,
+            aes70_model::OcaTimeInterval,
+        ) = (a.output()?, a.output()?, a.output()?);
+        a.done();
+        Ok(value)
+    }
+    fn set_release_time(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_time: aes70_model::OcaTimeInterval,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 4, index: 16 }, &[&arg_time], None)?.done();
+        Ok(())
+    }
+    fn get_hold_time(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<
+        (
+            aes70_model::OcaTimeInterval,
+            aes70_model::OcaTimeInterval,
+            aes70_model::OcaTimeInterval,
+        ),
+        OcaStatus,
+    > {
+        let mut a = self.answer(MethodId { level: 4, index: 17 }, &[], None)?;
+        let value: (
+            aes70_model::OcaTimeInterval,
+            aes70_model::OcaTimeInterval,
+            aes70_model::OcaTimeInterval,
+        ) = (a.output()?, a.output()?, a.output()?);
+        a.done();
+        Ok(value)
+    }
+    fn set_hold_time(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_time: aes70_model::OcaTimeInterval,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 4, index: 18 }, &[&arg_time], None)?.done();
+        Ok(())
+    }
+    fn get_dynamic_gain_floor(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<
+        (aes70_model::OcaDB, aes70_model::OcaDB, aes70_model::OcaDB),
+        OcaStatus,
+    > {
+        let mut a = self.answer(MethodId { level: 4, index: 19 }, &[], None)?;
+        let value: (aes70_model::OcaDB, aes70_model::OcaDB, aes70_model::OcaDB) = (
+            a.output()?,
+            a.output()?,
+            a.output()?,
+        );
+        a.done();
+        Ok(value)
+    }
+    fn set_dynamic_gain_floor(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_limit: aes70_model::OcaDB,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 4, index: 20 }, &[&arg_limit], None)?.done();
+        Ok(())
+    }
+    fn get_dynamic_gain_ceiling(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<
+        (aes70_model::OcaDB, aes70_model::OcaDB, aes70_model::OcaDB),
+        OcaStatus,
+    > {
+        let mut a = self.answer(MethodId { level: 4, index: 21 }, &[], None)?;
+        let value: (aes70_model::OcaDB, aes70_model::OcaDB, aes70_model::OcaDB) = (
+            a.output()?,
+            a.output()?,
+            a.output()?,
+        );
+        a.done();
+        Ok(value)
+    }
+    fn set_dynamic_gain_ceiling(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_limit: aes70_model::OcaDB,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 4, index: 22 }, &[&arg_limit], None)?.done();
+        Ok(())
+    }
+    fn get_knee_parameter(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<
+        (aes70_model::OcaFloat32, aes70_model::OcaFloat32, aes70_model::OcaFloat32),
+        OcaStatus,
+    > {
+        let mut a = self.answer(MethodId { level: 4, index: 23 }, &[], None)?;
+        let value: (
+            aes70_model::OcaFloat32,
+            aes70_model::OcaFloat32,
+            aes70_model::OcaFloat32,
+        ) = (a.output()?, a.output()?, a.output()?);
+        a.done();
+        Ok(value)
+    }
+    fn set_knee_parameter(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_parameter: aes70_model::OcaFloat32,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 4, index: 24 }, &[&arg_parameter], None)?.done();
+        Ok(())
+    }
+    fn get_slope(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<
+        (aes70_model::OcaFloat32, aes70_model::OcaFloat32, aes70_model::OcaFloat32),
+        OcaStatus,
+    > {
+        let mut a = self.answer(MethodId { level: 4, index: 25 }, &[], None)?;
+        let value: (
+            aes70_model::OcaFloat32,
+            aes70_model::OcaFloat32,
+            aes70_model::OcaFloat32,
+        ) = (a.output()?, a.output()?, a.output()?);
+        a.done();
+        Ok(value)
+    }
+    fn set_slope(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_slope: aes70_model::OcaFloat32,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 4, index: 26 }, &[&arg_slope], None)?.done();
+        Ok(())
+    }
+    fn set_multiple(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_mask: aes70_model::OcaParameterMask,
+        arg_function: aes70_model::OcaDynamicsFunction,
+        arg_threshold: aes70_model::OcaDBr,
+        arg_threshold_presentation_units: aes70_model::OcaPresentationUnit,
+        arg_detector_law: aes70_model::OcaLevelDetectionLaw,
+        arg_attack_time: aes70_model::OcaTimeInterval,
+        arg_release_time: aes70_model::OcaTimeInterval,
+        arg_hold_time: aes70_model::OcaTimeInterval,
+        arg_dynamic_gain_ceiling: aes70_model::OcaDB,
+        arg_dynamic_gain_floor: aes70_model::OcaDB,
+        arg_knee_parameter: aes70_model::OcaFloat32,
+        arg_slope: aes70_model::OcaFloat32,
+    ) -> Result<(), OcaStatus> {
+        self.answer(
+                MethodId { level: 4, index: 27 },
+                &[
+                    &arg_mask,
+                    &arg_function,
+                    &arg_threshold,
+                    &arg_threshold_presentation_units,
+                    &arg_detector_law,
+                    &arg_attack_time,
+                    &arg_release_time,
+                    &arg_hold_time,
+                    &arg_dynamic_gain_ceiling,
+                    &arg_dynamic_gain_floor,
+                    &arg_knee_parameter,
+                    &arg_slope,
+                ],
+                None,
+            )?
+            .done();
+        Ok(())
+    }
+}
+#[cfg(feature = "test-support")]
+impl OcaDynamicsDetector for NothingImplemented {}
+#[cfg(feature = "test-support")]
+impl OcaDynamicsDetector for crate::testing::Echo {
+    fn get_law(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaLevelDetectionLaw, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 4, index: 1 }, &[], None)?;
+        let value: aes70_model::OcaLevelDetectionLaw = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn set_law(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_law: aes70_model::OcaLevelDetectionLaw,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 4, index: 2 }, &[&arg_law], None)?.done();
+        Ok(())
+    }
+    fn get_attack_time(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<
+        (
+            aes70_model::OcaTimeInterval,
+            aes70_model::OcaTimeInterval,
+            aes70_model::OcaTimeInterval,
+        ),
+        OcaStatus,
+    > {
+        let mut a = self.answer(MethodId { level: 4, index: 3 }, &[], None)?;
+        let value: (
+            aes70_model::OcaTimeInterval,
+            aes70_model::OcaTimeInterval,
+            aes70_model::OcaTimeInterval,
+        ) = (a.output()?, a.output()?, a.output()?);
+        a.done();
+        Ok(value)
+    }
+    fn set_attack_time(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_time: aes70_model::OcaTimeInterval,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 4, index: 4 }, &[&arg_time], None)?.done();
+        Ok(())
+    }
+    fn get_release_time(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<
+        (
+            aes70_model::OcaTimeInterval,
+            aes70_model::OcaTimeInterval,
+            aes70_model::OcaTimeInterval,
+        ),
+        OcaStatus,
+    > {
+        let mut a = self.answer(MethodId { level: 4, index: 5 }, &[], None)?;
+        let value: (
+            aes70_model::OcaTimeInterval,
+            aes70_model::OcaTimeInterval,
+            aes70_model::OcaTimeInterval,
+        ) = (a.output()?, a.output()?, a.output()?);
+        a.done();
+        Ok(value)
+    }
+    fn set_release_time(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_time: aes70_model::OcaTimeInterval,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 4, index: 6 }, &[&arg_time], None)?.done();
+        Ok(())
+    }
+    fn get_hold_time(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<
+        (
+            aes70_model::OcaTimeInterval,
+            aes70_model::OcaTimeInterval,
+            aes70_model::OcaTimeInterval,
+        ),
+        OcaStatus,
+    > {
+        let mut a = self.answer(MethodId { level: 4, index: 7 }, &[], None)?;
+        let value: (
+            aes70_model::OcaTimeInterval,
+            aes70_model::OcaTimeInterval,
+            aes70_model::OcaTimeInterval,
+        ) = (a.output()?, a.output()?, a.output()?);
+        a.done();
+        Ok(value)
+    }
+    fn set_hold_time(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_time: aes70_model::OcaTimeInterval,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 4, index: 8 }, &[&arg_time], None)?.done();
+        Ok(())
+    }
+    fn set_multiple(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_mask: aes70_model::OcaParameterMask,
+        arg_law: aes70_model::OcaLevelDetectionLaw,
+        arg_attack_time: aes70_model::OcaTimeInterval,
+        arg_release_time: aes70_model::OcaTimeInterval,
+        arg_hold_time: aes70_model::OcaTimeInterval,
+    ) -> Result<(), OcaStatus> {
+        self.answer(
+                MethodId { level: 4, index: 9 },
+                &[
+                    &arg_mask,
+                    &arg_law,
+                    &arg_attack_time,
+                    &arg_release_time,
+                    &arg_hold_time,
+                ],
+                None,
+            )?
+            .done();
+        Ok(())
+    }
+}
+#[cfg(feature = "test-support")]
+impl OcaDynamicsCurve for NothingImplemented {}
+#[cfg(feature = "test-support")]
+impl OcaDynamicsCurve for crate::testing::Echo {
+    fn get_n_segments(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<
+        (aes70_model::OcaUint8, aes70_model::OcaUint8, aes70_model::OcaUint8),
+        OcaStatus,
+    > {
+        let mut a = self.answer(MethodId { level: 4, index: 1 }, &[], None)?;
+        let value: (
+            aes70_model::OcaUint8,
+            aes70_model::OcaUint8,
+            aes70_model::OcaUint8,
+        ) = (a.output()?, a.output()?, a.output()?);
+        a.done();
+        Ok(value)
+    }
+    fn set_n_segments(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_slope: aes70_model::OcaUint8,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 4, index: 2 }, &[&arg_slope], None)?.done();
+        Ok(())
+    }
+    fn get_threshold(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<
+        (aes70_model::OcaDBr, aes70_model::OcaDBz, aes70_model::OcaDBz),
+        OcaStatus,
+    > {
+        let mut a = self.answer(MethodId { level: 4, index: 3 }, &[], None)?;
+        let value: (aes70_model::OcaDBr, aes70_model::OcaDBz, aes70_model::OcaDBz) = (
+            a.output()?,
+            a.output()?,
+            a.output()?,
+        );
+        a.done();
+        Ok(value)
+    }
+    fn set_thresholds(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_threshold: Vec<aes70_model::OcaDBr>,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 4, index: 4 }, &[&arg_threshold], None)?.done();
+        Ok(())
+    }
+    fn get_slopes(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<
+        (
+            Vec<aes70_model::OcaFloat32>,
+            Vec<aes70_model::OcaFloat32>,
+            Vec<aes70_model::OcaFloat32>,
+        ),
+        OcaStatus,
+    > {
+        let mut a = self.answer(MethodId { level: 4, index: 5 }, &[], None)?;
+        let value: (
+            Vec<aes70_model::OcaFloat32>,
+            Vec<aes70_model::OcaFloat32>,
+            Vec<aes70_model::OcaFloat32>,
+        ) = (a.output()?, a.output()?, a.output()?);
+        a.done();
+        Ok(value)
+    }
+    fn set_slopes(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_slope: Vec<aes70_model::OcaFloat32>,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 4, index: 6 }, &[&arg_slope], None)?.done();
+        Ok(())
+    }
+    fn get_knee_parameters(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<
+        (
+            Vec<aes70_model::OcaFloat32>,
+            Vec<aes70_model::OcaFloat32>,
+            Vec<aes70_model::OcaFloat32>,
+        ),
+        OcaStatus,
+    > {
+        let mut a = self.answer(MethodId { level: 4, index: 7 }, &[], None)?;
+        let value: (
+            Vec<aes70_model::OcaFloat32>,
+            Vec<aes70_model::OcaFloat32>,
+            Vec<aes70_model::OcaFloat32>,
+        ) = (a.output()?, a.output()?, a.output()?);
+        a.done();
+        Ok(value)
+    }
+    fn set_knee_parameters(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_parameters: Vec<aes70_model::OcaFloat32>,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 4, index: 8 }, &[&arg_parameters], None)?.done();
+        Ok(())
+    }
+    fn get_dynamic_gain_ceiling(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<
+        (aes70_model::OcaDB, aes70_model::OcaDB, aes70_model::OcaDB),
+        OcaStatus,
+    > {
+        let mut a = self.answer(MethodId { level: 4, index: 9 }, &[], None)?;
+        let value: (aes70_model::OcaDB, aes70_model::OcaDB, aes70_model::OcaDB) = (
+            a.output()?,
+            a.output()?,
+            a.output()?,
+        );
+        a.done();
+        Ok(value)
+    }
+    fn set_dynamic_gain_ceiling(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_gain: aes70_model::OcaDB,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 4, index: 10 }, &[&arg_gain], None)?.done();
+        Ok(())
+    }
+    fn get_dynamic_gain_floor(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<
+        (aes70_model::OcaDB, aes70_model::OcaDB, aes70_model::OcaDB),
+        OcaStatus,
+    > {
+        let mut a = self.answer(MethodId { level: 4, index: 11 }, &[], None)?;
+        let value: (aes70_model::OcaDB, aes70_model::OcaDB, aes70_model::OcaDB) = (
+            a.output()?,
+            a.output()?,
+            a.output()?,
+        );
+        a.done();
+        Ok(value)
+    }
+    fn set_dynamic_gain_floor(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_gain: aes70_model::OcaDB,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 4, index: 12 }, &[&arg_gain], None)?.done();
+        Ok(())
+    }
+    fn set_multiple(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_mask: aes70_model::OcaParameterMask,
+        arg_n_segments: aes70_model::OcaUint8,
+        arg_thresholds: Vec<aes70_model::OcaDBr>,
+        arg_slope: Vec<aes70_model::OcaFloat32>,
+        arg_knee_parameter: Vec<aes70_model::OcaFloat32>,
+        arg_dynamic_gain_floor: aes70_model::OcaDB,
+        arg_dynamic_gain_ceiling: aes70_model::OcaDB,
+    ) -> Result<(), OcaStatus> {
+        self.answer(
+                MethodId { level: 4, index: 13 },
+                &[
+                    &arg_mask,
+                    &arg_n_segments,
+                    &arg_thresholds,
+                    &arg_slope,
+                    &arg_knee_parameter,
+                    &arg_dynamic_gain_floor,
+                    &arg_dynamic_gain_ceiling,
+                ],
+                None,
+            )?
+            .done();
+        Ok(())
+    }
+    fn get_thresholds(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<
+        (Vec<aes70_model::OcaDBr>, aes70_model::OcaDBz, aes70_model::OcaDBz),
+        OcaStatus,
+    > {
+        let mut a = self.answer(MethodId { level: 4, index: 14 }, &[], None)?;
+        let value: (
+            Vec<aes70_model::OcaDBr>,
+            aes70_model::OcaDBz,
+            aes70_model::OcaDBz,
+        ) = (a.output()?, a.output()?, a.output()?);
+        a.done();
+        Ok(value)
+    }
+}
+#[cfg(feature = "test-support")]
+impl OcaSignalGenerator for NothingImplemented {}
+#[cfg(feature = "test-support")]
+impl OcaSignalGenerator for crate::testing::Echo {
+    fn get_frequency1(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<
+        (
+            aes70_model::OcaFrequency,
+            aes70_model::OcaFrequency,
+            aes70_model::OcaFrequency,
+        ),
+        OcaStatus,
+    > {
+        let mut a = self.answer(MethodId { level: 4, index: 1 }, &[], None)?;
+        let value: (
+            aes70_model::OcaFrequency,
+            aes70_model::OcaFrequency,
+            aes70_model::OcaFrequency,
+        ) = (a.output()?, a.output()?, a.output()?);
+        a.done();
+        Ok(value)
+    }
+    fn set_frequency1(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_frequency: aes70_model::OcaFrequency,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 4, index: 2 }, &[&arg_frequency], None)?.done();
+        Ok(())
+    }
+    fn get_frequency2(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<
+        (
+            aes70_model::OcaFrequency,
+            aes70_model::OcaFrequency,
+            aes70_model::OcaFrequency,
+        ),
+        OcaStatus,
+    > {
+        let mut a = self.answer(MethodId { level: 4, index: 3 }, &[], None)?;
+        let value: (
+            aes70_model::OcaFrequency,
+            aes70_model::OcaFrequency,
+            aes70_model::OcaFrequency,
+        ) = (a.output()?, a.output()?, a.output()?);
+        a.done();
+        Ok(value)
+    }
+    fn set_frequency2(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_frequency: aes70_model::OcaFrequency,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 4, index: 4 }, &[&arg_frequency], None)?.done();
+        Ok(())
+    }
+    fn get_level(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<
+        (aes70_model::OcaDBz, aes70_model::OcaDBz, aes70_model::OcaDBz),
+        OcaStatus,
+    > {
+        let mut a = self.answer(MethodId { level: 4, index: 5 }, &[], None)?;
+        let value: (aes70_model::OcaDBz, aes70_model::OcaDBz, aes70_model::OcaDBz) = (
+            a.output()?,
+            a.output()?,
+            a.output()?,
+        );
+        a.done();
+        Ok(value)
+    }
+    fn set_level(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_level: aes70_model::OcaDBz,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 4, index: 6 }, &[&arg_level], None)?.done();
+        Ok(())
+    }
+    fn get_waveform(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaWaveformType, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 4, index: 7 }, &[], None)?;
+        let value: aes70_model::OcaWaveformType = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn set_waveform(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_waveform: aes70_model::OcaWaveformType,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 4, index: 8 }, &[&arg_waveform], None)?.done();
+        Ok(())
+    }
+    fn get_sweep_type(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaSweepType, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 4, index: 9 }, &[], None)?;
+        let value: aes70_model::OcaSweepType = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn set_sweep_type(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_sweep_type: aes70_model::OcaSweepType,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 4, index: 10 }, &[&arg_sweep_type], None)?.done();
+        Ok(())
+    }
+    fn get_sweep_time(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<
+        (
+            aes70_model::OcaTimeInterval,
+            aes70_model::OcaTimeInterval,
+            aes70_model::OcaTimeInterval,
+        ),
+        OcaStatus,
+    > {
+        let mut a = self.answer(MethodId { level: 4, index: 11 }, &[], None)?;
+        let value: (
+            aes70_model::OcaTimeInterval,
+            aes70_model::OcaTimeInterval,
+            aes70_model::OcaTimeInterval,
+        ) = (a.output()?, a.output()?, a.output()?);
+        a.done();
+        Ok(value)
+    }
+    fn set_sweep_time(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_sweep_time: aes70_model::OcaTimeInterval,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 4, index: 12 }, &[&arg_sweep_time], None)?.done();
+        Ok(())
+    }
+    fn get_sweep_repeat(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaBoolean, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 4, index: 13 }, &[], None)?;
+        let value: aes70_model::OcaBoolean = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn set_sweep_repeat(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_sweep_repeat: aes70_model::OcaBoolean,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 4, index: 14 }, &[&arg_sweep_repeat], None)?
+            .done();
+        Ok(())
+    }
+    fn get_generating(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaBoolean, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 4, index: 15 }, &[], None)?;
+        let value: aes70_model::OcaBoolean = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn start(&mut self, cx: &mut Context<'_>) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 4, index: 16 }, &[], None)?.done();
+        Ok(())
+    }
+    fn stop(&mut self, cx: &mut Context<'_>) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 4, index: 17 }, &[], None)?.done();
+        Ok(())
+    }
+    fn set_multiple(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_mask: aes70_model::OcaParameterMask,
+        arg_frequency1: aes70_model::OcaFrequency,
+        arg_frequency2: aes70_model::OcaFrequency,
+        arg_level: aes70_model::OcaDBz,
+        arg_waveform: aes70_model::OcaWaveformType,
+        arg_sweep_type: aes70_model::OcaSweepType,
+        arg_sweep_time: aes70_model::OcaTimeInterval,
+        arg_sweep_repeat: aes70_model::OcaBoolean,
+    ) -> Result<(), OcaStatus> {
+        self.answer(
+                MethodId { level: 4, index: 18 },
+                &[
+                    &arg_mask,
+                    &arg_frequency1,
+                    &arg_frequency2,
+                    &arg_level,
+                    &arg_waveform,
+                    &arg_sweep_type,
+                    &arg_sweep_time,
+                    &arg_sweep_repeat,
+                ],
+                None,
+            )?
+            .done();
+        Ok(())
+    }
+}
+#[cfg(feature = "test-support")]
+impl OcaSignalInput for NothingImplemented {}
+#[cfg(feature = "test-support")]
+impl OcaSignalInput for crate::testing::Echo {}
+#[cfg(feature = "test-support")]
+impl OcaSignalOutput for NothingImplemented {}
+#[cfg(feature = "test-support")]
+impl OcaSignalOutput for crate::testing::Echo {}
+#[cfg(feature = "test-support")]
+impl OcaTemperatureActuator for NothingImplemented {}
+#[cfg(feature = "test-support")]
+impl OcaTemperatureActuator for crate::testing::Echo {
+    fn get_temperature(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<
+        (
+            aes70_model::OcaTemperature,
+            aes70_model::OcaTemperature,
+            aes70_model::OcaTemperature,
+        ),
+        OcaStatus,
+    > {
+        let mut a = self.answer(MethodId { level: 4, index: 1 }, &[], None)?;
+        let value: (
+            aes70_model::OcaTemperature,
+            aes70_model::OcaTemperature,
+            aes70_model::OcaTemperature,
+        ) = (a.output()?, a.output()?, a.output()?);
+        a.done();
+        Ok(value)
+    }
+    fn set_temperature(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_temperature: aes70_model::OcaTemperature,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 4, index: 2 }, &[&arg_temperature], None)?.done();
+        Ok(())
+    }
+}
+#[cfg(feature = "test-support")]
+impl OcaIdentificationActuator for NothingImplemented {}
+#[cfg(feature = "test-support")]
+impl OcaIdentificationActuator for crate::testing::Echo {
+    fn get_active(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaBoolean, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 4, index: 1 }, &[], None)?;
+        let value: aes70_model::OcaBoolean = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn set_active(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_active: aes70_model::OcaBoolean,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 4, index: 2 }, &[&arg_active], None)?.done();
+        Ok(())
+    }
+}
+#[cfg(feature = "test-support")]
+impl OcaSummingPoint for NothingImplemented {}
+#[cfg(feature = "test-support")]
+impl OcaSummingPoint for crate::testing::Echo {}
+#[cfg(feature = "test-support")]
+impl OcaSamplingRateConverter for NothingImplemented {}
+#[cfg(feature = "test-support")]
+impl OcaSamplingRateConverter for crate::testing::Echo {
+    fn get_type(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaSamplingRateConverterType, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 4, index: 1 }, &[], None)?;
+        let value: aes70_model::OcaSamplingRateConverterType = a.output()?;
+        a.done();
+        Ok(value)
+    }
+}
+#[cfg(feature = "test-support")]
+impl OcaSensor for NothingImplemented {}
+#[cfg(feature = "test-support")]
+impl OcaSensor for crate::testing::Echo {
+    fn get_reading_state(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaSensorReadingState, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 1 }, &[], None)?;
+        let value: aes70_model::OcaSensorReadingState = a.output()?;
+        a.done();
+        Ok(value)
+    }
+}
+#[cfg(feature = "test-support")]
+impl OcaBasicSensor for NothingImplemented {}
+#[cfg(feature = "test-support")]
+impl OcaBasicSensor for crate::testing::Echo {}
+#[cfg(feature = "test-support")]
+impl OcaBooleanSensor for NothingImplemented {}
+#[cfg(feature = "test-support")]
+impl OcaBooleanSensor for crate::testing::Echo {
+    fn get_reading(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaBoolean, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 5, index: 1 }, &[], None)?;
+        let value: aes70_model::OcaBoolean = a.output()?;
+        a.done();
+        Ok(value)
+    }
+}
+#[cfg(feature = "test-support")]
+impl OcaInt8Sensor for NothingImplemented {}
+#[cfg(feature = "test-support")]
+impl OcaInt8Sensor for crate::testing::Echo {
+    fn get_reading(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<
+        (aes70_model::OcaInt8, aes70_model::OcaInt8, aes70_model::OcaInt8),
+        OcaStatus,
+    > {
+        let mut a = self.answer(MethodId { level: 5, index: 1 }, &[], None)?;
+        let value: (aes70_model::OcaInt8, aes70_model::OcaInt8, aes70_model::OcaInt8) = (
+            a.output()?,
+            a.output()?,
+            a.output()?,
+        );
+        a.done();
+        Ok(value)
+    }
+}
+#[cfg(feature = "test-support")]
+impl OcaInt16Sensor for NothingImplemented {}
+#[cfg(feature = "test-support")]
+impl OcaInt16Sensor for crate::testing::Echo {
+    fn get_reading(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<
+        (aes70_model::OcaInt16, aes70_model::OcaInt16, aes70_model::OcaInt16),
+        OcaStatus,
+    > {
+        let mut a = self.answer(MethodId { level: 5, index: 1 }, &[], None)?;
+        let value: (
+            aes70_model::OcaInt16,
+            aes70_model::OcaInt16,
+            aes70_model::OcaInt16,
+        ) = (a.output()?, a.output()?, a.output()?);
+        a.done();
+        Ok(value)
+    }
+}
+#[cfg(feature = "test-support")]
+impl OcaInt32Sensor for NothingImplemented {}
+#[cfg(feature = "test-support")]
+impl OcaInt32Sensor for crate::testing::Echo {
+    fn get_reading(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<
+        (aes70_model::OcaInt32, aes70_model::OcaInt32, aes70_model::OcaInt32),
+        OcaStatus,
+    > {
+        let mut a = self.answer(MethodId { level: 5, index: 1 }, &[], None)?;
+        let value: (
+            aes70_model::OcaInt32,
+            aes70_model::OcaInt32,
+            aes70_model::OcaInt32,
+        ) = (a.output()?, a.output()?, a.output()?);
+        a.done();
+        Ok(value)
+    }
+}
+#[cfg(feature = "test-support")]
+impl OcaInt64Sensor for NothingImplemented {}
+#[cfg(feature = "test-support")]
+impl OcaInt64Sensor for crate::testing::Echo {
+    fn get_reading(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<
+        (aes70_model::OcaInt64, aes70_model::OcaInt64, aes70_model::OcaInt64),
+        OcaStatus,
+    > {
+        let mut a = self.answer(MethodId { level: 5, index: 1 }, &[], None)?;
+        let value: (
+            aes70_model::OcaInt64,
+            aes70_model::OcaInt64,
+            aes70_model::OcaInt64,
+        ) = (a.output()?, a.output()?, a.output()?);
+        a.done();
+        Ok(value)
+    }
+}
+#[cfg(feature = "test-support")]
+impl OcaUint8Sensor for NothingImplemented {}
+#[cfg(feature = "test-support")]
+impl OcaUint8Sensor for crate::testing::Echo {
+    fn get_reading(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<
+        (aes70_model::OcaUint8, aes70_model::OcaUint8, aes70_model::OcaUint8),
+        OcaStatus,
+    > {
+        let mut a = self.answer(MethodId { level: 5, index: 1 }, &[], None)?;
+        let value: (
+            aes70_model::OcaUint8,
+            aes70_model::OcaUint8,
+            aes70_model::OcaUint8,
+        ) = (a.output()?, a.output()?, a.output()?);
+        a.done();
+        Ok(value)
+    }
+}
+#[cfg(feature = "test-support")]
+impl OcaUint16Sensor for NothingImplemented {}
+#[cfg(feature = "test-support")]
+impl OcaUint16Sensor for crate::testing::Echo {
+    fn get_reading(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<
+        (aes70_model::OcaUint16, aes70_model::OcaUint16, aes70_model::OcaUint16),
+        OcaStatus,
+    > {
+        let mut a = self.answer(MethodId { level: 5, index: 1 }, &[], None)?;
+        let value: (
+            aes70_model::OcaUint16,
+            aes70_model::OcaUint16,
+            aes70_model::OcaUint16,
+        ) = (a.output()?, a.output()?, a.output()?);
+        a.done();
+        Ok(value)
+    }
+}
+#[cfg(feature = "test-support")]
+impl OcaUint32Sensor for NothingImplemented {}
+#[cfg(feature = "test-support")]
+impl OcaUint32Sensor for crate::testing::Echo {
+    fn get_reading(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<
+        (aes70_model::OcaUint32, aes70_model::OcaUint32, aes70_model::OcaUint32),
+        OcaStatus,
+    > {
+        let mut a = self.answer(MethodId { level: 5, index: 1 }, &[], None)?;
+        let value: (
+            aes70_model::OcaUint32,
+            aes70_model::OcaUint32,
+            aes70_model::OcaUint32,
+        ) = (a.output()?, a.output()?, a.output()?);
+        a.done();
+        Ok(value)
+    }
+}
+#[cfg(feature = "test-support")]
+impl OcaUint64Sensor for NothingImplemented {}
+#[cfg(feature = "test-support")]
+impl OcaUint64Sensor for crate::testing::Echo {
+    fn get_reading(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<
+        (aes70_model::OcaUint64, aes70_model::OcaUint64, aes70_model::OcaUint64),
+        OcaStatus,
+    > {
+        let mut a = self.answer(MethodId { level: 5, index: 1 }, &[], None)?;
+        let value: (
+            aes70_model::OcaUint64,
+            aes70_model::OcaUint64,
+            aes70_model::OcaUint64,
+        ) = (a.output()?, a.output()?, a.output()?);
+        a.done();
+        Ok(value)
+    }
+}
+#[cfg(feature = "test-support")]
+impl OcaFloat32Sensor for NothingImplemented {}
+#[cfg(feature = "test-support")]
+impl OcaFloat32Sensor for crate::testing::Echo {
+    fn get_reading(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<
+        (aes70_model::OcaFloat32, aes70_model::OcaFloat32, aes70_model::OcaFloat32),
+        OcaStatus,
+    > {
+        let mut a = self.answer(MethodId { level: 5, index: 1 }, &[], None)?;
+        let value: (
+            aes70_model::OcaFloat32,
+            aes70_model::OcaFloat32,
+            aes70_model::OcaFloat32,
+        ) = (a.output()?, a.output()?, a.output()?);
+        a.done();
+        Ok(value)
+    }
+}
+#[cfg(feature = "test-support")]
+impl OcaFloat64Sensor for NothingImplemented {}
+#[cfg(feature = "test-support")]
+impl OcaFloat64Sensor for crate::testing::Echo {
+    fn get_reading(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<
+        (aes70_model::OcaFloat64, aes70_model::OcaFloat64, aes70_model::OcaFloat64),
+        OcaStatus,
+    > {
+        let mut a = self.answer(MethodId { level: 5, index: 1 }, &[], None)?;
+        let value: (
+            aes70_model::OcaFloat64,
+            aes70_model::OcaFloat64,
+            aes70_model::OcaFloat64,
+        ) = (a.output()?, a.output()?, a.output()?);
+        a.done();
+        Ok(value)
+    }
+}
+#[cfg(feature = "test-support")]
+impl OcaStringSensor for NothingImplemented {}
+#[cfg(feature = "test-support")]
+impl OcaStringSensor for crate::testing::Echo {
+    fn get_reading(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaString, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 5, index: 1 }, &[], None)?;
+        let value: aes70_model::OcaString = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn get_max_len(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaUint16, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 5, index: 2 }, &[], None)?;
+        let value: aes70_model::OcaUint16 = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn set_max_len(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_max_len: aes70_model::OcaUint16,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 5, index: 3 }, &[&arg_max_len], None)?.done();
+        Ok(())
+    }
+}
+#[cfg(feature = "test-support")]
+impl OcaBitstringSensor for NothingImplemented {}
+#[cfg(feature = "test-support")]
+impl OcaBitstringSensor for crate::testing::Echo {
+    fn get_nr_bits(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaUint16, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 5, index: 1 }, &[], None)?;
+        let value: aes70_model::OcaUint16 = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn get_bit(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_bit_nr: aes70_model::OcaUint16,
+    ) -> Result<aes70_model::OcaUint8, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 5, index: 2 }, &[&arg_bit_nr], None)?;
+        let value: aes70_model::OcaUint8 = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn get_reading(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaBitstring, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 5, index: 3 }, &[], None)?;
+        let value: aes70_model::OcaBitstring = a.output()?;
+        a.done();
+        Ok(value)
+    }
+}
+#[cfg(feature = "test-support")]
+impl OcaJsonSensor for NothingImplemented {}
+#[cfg(feature = "test-support")]
+impl OcaJsonSensor for crate::testing::Echo {
+    fn get_value(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaJsonValue, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 5, index: 1 }, &[], None)?;
+        let value: aes70_model::OcaJsonValue = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn get_max_len(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaUint16, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 5, index: 2 }, &[], None)?;
+        let value: aes70_model::OcaUint16 = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn set_max_len(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_len: aes70_model::OcaUint16,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 5, index: 3 }, &[&arg_len], None)?.done();
+        Ok(())
+    }
+}
+#[cfg(feature = "test-support")]
+impl OcaLevelSensor for NothingImplemented {}
+#[cfg(feature = "test-support")]
+impl OcaLevelSensor for crate::testing::Echo {
+    fn get_reading(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<
+        (aes70_model::OcaDB, aes70_model::OcaDB, aes70_model::OcaDB),
+        OcaStatus,
+    > {
+        let mut a = self.answer(MethodId { level: 4, index: 1 }, &[], None)?;
+        let value: (aes70_model::OcaDB, aes70_model::OcaDB, aes70_model::OcaDB) = (
+            a.output()?,
+            a.output()?,
+            a.output()?,
+        );
+        a.done();
+        Ok(value)
+    }
+}
+#[cfg(feature = "test-support")]
+impl OcaAudioLevelSensor for NothingImplemented {}
+#[cfg(feature = "test-support")]
+impl OcaAudioLevelSensor for crate::testing::Echo {
+    fn get_law(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaLevelMeterLaw, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 5, index: 1 }, &[], None)?;
+        let value: aes70_model::OcaLevelMeterLaw = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn set_law(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_law: aes70_model::OcaLevelMeterLaw,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 5, index: 2 }, &[&arg_law], None)?.done();
+        Ok(())
+    }
+}
+#[cfg(feature = "test-support")]
+impl OcaTimeIntervalSensor for NothingImplemented {}
+#[cfg(feature = "test-support")]
+impl OcaTimeIntervalSensor for crate::testing::Echo {
+    fn get_reading(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<
+        (
+            aes70_model::OcaTimeInterval,
+            aes70_model::OcaTimeInterval,
+            aes70_model::OcaTimeInterval,
+        ),
+        OcaStatus,
+    > {
+        let mut a = self.answer(MethodId { level: 4, index: 1 }, &[], None)?;
+        let value: (
+            aes70_model::OcaTimeInterval,
+            aes70_model::OcaTimeInterval,
+            aes70_model::OcaTimeInterval,
+        ) = (a.output()?, a.output()?, a.output()?);
+        a.done();
+        Ok(value)
+    }
+}
+#[cfg(feature = "test-support")]
+impl OcaFrequencySensor for NothingImplemented {}
+#[cfg(feature = "test-support")]
+impl OcaFrequencySensor for crate::testing::Echo {
+    fn get_reading(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<
+        (
+            aes70_model::OcaFrequency,
+            aes70_model::OcaFrequency,
+            aes70_model::OcaFrequency,
+        ),
+        OcaStatus,
+    > {
+        let mut a = self.answer(MethodId { level: 4, index: 1 }, &[], None)?;
+        let value: (
+            aes70_model::OcaFrequency,
+            aes70_model::OcaFrequency,
+            aes70_model::OcaFrequency,
+        ) = (a.output()?, a.output()?, a.output()?);
+        a.done();
+        Ok(value)
+    }
+}
+#[cfg(feature = "test-support")]
+impl OcaTemperatureSensor for NothingImplemented {}
+#[cfg(feature = "test-support")]
+impl OcaTemperatureSensor for crate::testing::Echo {
+    fn get_reading(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<
+        (
+            aes70_model::OcaTemperature,
+            aes70_model::OcaTemperature,
+            aes70_model::OcaTemperature,
+        ),
+        OcaStatus,
+    > {
+        let mut a = self.answer(MethodId { level: 4, index: 1 }, &[], None)?;
+        let value: (
+            aes70_model::OcaTemperature,
+            aes70_model::OcaTemperature,
+            aes70_model::OcaTemperature,
+        ) = (a.output()?, a.output()?, a.output()?);
+        a.done();
+        Ok(value)
+    }
+}
+#[cfg(feature = "test-support")]
+impl OcaIdentificationSensor for NothingImplemented {}
+#[cfg(feature = "test-support")]
+impl OcaIdentificationSensor for crate::testing::Echo {}
+#[cfg(feature = "test-support")]
+impl OcaVoltageSensor for NothingImplemented {}
+#[cfg(feature = "test-support")]
+impl OcaVoltageSensor for crate::testing::Echo {
+    fn get_reading(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<
+        (aes70_model::OcaVoltage, aes70_model::OcaVoltage, aes70_model::OcaVoltage),
+        OcaStatus,
+    > {
+        let mut a = self.answer(MethodId { level: 4, index: 1 }, &[], None)?;
+        let value: (
+            aes70_model::OcaVoltage,
+            aes70_model::OcaVoltage,
+            aes70_model::OcaVoltage,
+        ) = (a.output()?, a.output()?, a.output()?);
+        a.done();
+        Ok(value)
+    }
+}
+#[cfg(feature = "test-support")]
+impl OcaCurrentSensor for NothingImplemented {}
+#[cfg(feature = "test-support")]
+impl OcaCurrentSensor for crate::testing::Echo {
+    fn get_reading(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<
+        (aes70_model::OcaCurrent, aes70_model::OcaCurrent, aes70_model::OcaCurrent),
+        OcaStatus,
+    > {
+        let mut a = self.answer(MethodId { level: 4, index: 1 }, &[], None)?;
+        let value: (
+            aes70_model::OcaCurrent,
+            aes70_model::OcaCurrent,
+            aes70_model::OcaCurrent,
+        ) = (a.output()?, a.output()?, a.output()?);
+        a.done();
+        Ok(value)
+    }
+}
+#[cfg(feature = "test-support")]
+impl OcaImpedanceSensor for NothingImplemented {}
+#[cfg(feature = "test-support")]
+impl OcaImpedanceSensor for crate::testing::Echo {
+    fn get_reading(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<
+        (
+            aes70_model::OcaImpedance,
+            aes70_model::OcaImpedance,
+            aes70_model::OcaImpedance,
+        ),
+        OcaStatus,
+    > {
+        let mut a = self.answer(MethodId { level: 4, index: 1 }, &[], None)?;
+        let value: (
+            aes70_model::OcaImpedance,
+            aes70_model::OcaImpedance,
+            aes70_model::OcaImpedance,
+        ) = (a.output()?, a.output()?, a.output()?);
+        a.done();
+        Ok(value)
+    }
+}
+#[cfg(feature = "test-support")]
+impl OcaGainSensor for NothingImplemented {}
+#[cfg(feature = "test-support")]
+impl OcaGainSensor for crate::testing::Echo {
+    fn get_reading(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<
+        (aes70_model::OcaDB, aes70_model::OcaDB, aes70_model::OcaDB),
+        OcaStatus,
+    > {
+        let mut a = self.answer(MethodId { level: 4, index: 1 }, &[], None)?;
+        let value: (aes70_model::OcaDB, aes70_model::OcaDB, aes70_model::OcaDB) = (
+            a.output()?,
+            a.output()?,
+            a.output()?,
+        );
+        a.done();
+        Ok(value)
+    }
+}
+#[cfg(feature = "test-support")]
+impl OcaPowerSensor for NothingImplemented {}
+#[cfg(feature = "test-support")]
+impl OcaPowerSensor for crate::testing::Echo {
+    fn get_reading(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<
+        (
+            aes70_model::OcaFloat32,
+            aes70_model::OcaFloat32,
+            aes70_model::OcaFloat32,
+            aes70_model::OcaFloat32,
+        ),
+        OcaStatus,
+    > {
+        let mut a = self.answer(MethodId { level: 4, index: 1 }, &[], None)?;
+        let value: (
+            aes70_model::OcaFloat32,
+            aes70_model::OcaFloat32,
+            aes70_model::OcaFloat32,
+            aes70_model::OcaFloat32,
+        ) = (a.output()?, a.output()?, a.output()?, a.output()?);
+        a.done();
+        Ok(value)
+    }
+}
+#[cfg(feature = "test-support")]
+impl OcaStateSensor for NothingImplemented {}
+#[cfg(feature = "test-support")]
+impl OcaStateSensor for crate::testing::Echo {
+    fn get_state(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<
+        (aes70_model::OcaUint16, aes70_model::OcaUint16, aes70_model::OcaUint16),
+        OcaStatus,
+    > {
+        let mut a = self.answer(MethodId { level: 4, index: 1 }, &[], None)?;
+        let value: (
+            aes70_model::OcaUint16,
+            aes70_model::OcaUint16,
+            aes70_model::OcaUint16,
+        ) = (a.output()?, a.output()?, a.output()?);
+        a.done();
+        Ok(value)
+    }
+    fn get_state_names(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<Vec<aes70_model::OcaString>, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 4, index: 2 }, &[], None)?;
+        let value: Vec<aes70_model::OcaString> = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn set_state_names(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_names: Vec<aes70_model::OcaString>,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 4, index: 3 }, &[&arg_names], None)?.done();
+        Ok(())
+    }
+}
+#[cfg(feature = "test-support")]
+impl OcaBlock for NothingImplemented {}
+#[cfg(feature = "test-support")]
+impl OcaBlock for crate::testing::Echo {
+    fn get_type(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaONo, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 1 }, &[], None)?;
+        let value: aes70_model::OcaONo = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn construct_action_object(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_class_id: aes70_model::OcaClassID,
+        arg_construction_parameters: Vec<aes70_model::OcaConstructionParameter>,
+    ) -> Result<aes70_model::OcaONo, OcaStatus> {
+        let mut a = self
+            .answer(
+                MethodId { level: 3, index: 2 },
+                &[&arg_class_id, &arg_construction_parameters],
+                None,
+            )?;
+        let value: aes70_model::OcaONo = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn construct_block_using_factory(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_factory_o_no: aes70_model::OcaONo,
+    ) -> Result<aes70_model::OcaONo, OcaStatus> {
+        let mut a = self
+            .answer(MethodId { level: 3, index: 3 }, &[&arg_factory_o_no], None)?;
+        let value: aes70_model::OcaONo = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn delete_member(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_object_number: aes70_model::OcaONo,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 4 }, &[&arg_object_number], None)?
+            .done();
+        Ok(())
+    }
+    fn get_action_objects(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<Vec<aes70_model::OcaObjectIdentification>, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 5 }, &[], None)?;
+        let value: Vec<aes70_model::OcaObjectIdentification> = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn get_action_objects_recursive(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<Vec<aes70_model::OcaBlockMember>, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 6 }, &[], None)?;
+        let value: Vec<aes70_model::OcaBlockMember> = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn add_signal_path(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_path: aes70_model::OcaSignalPath,
+    ) -> Result<aes70_model::OcaID16, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 7 }, &[&arg_path], None)?;
+        let value: aes70_model::OcaID16 = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn delete_signal_path(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_index: aes70_model::OcaID16,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 8 }, &[&arg_index], None)?.done();
+        Ok(())
+    }
+    fn get_signal_paths(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<
+        aes70_model::OcaMap<aes70_model::OcaID16, aes70_model::OcaSignalPath>,
+        OcaStatus,
+    > {
+        let mut a = self.answer(MethodId { level: 3, index: 9 }, &[], None)?;
+        let value: aes70_model::OcaMap<
+            aes70_model::OcaID16,
+            aes70_model::OcaSignalPath,
+        > = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn get_signal_paths_recursive(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<
+        aes70_model::OcaMap<aes70_model::OcaID16, aes70_model::OcaSignalPath>,
+        OcaStatus,
+    > {
+        let mut a = self.answer(MethodId { level: 3, index: 10 }, &[], None)?;
+        let value: aes70_model::OcaMap<
+            aes70_model::OcaID16,
+            aes70_model::OcaSignalPath,
+        > = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn get_most_recent_param_set_identifier(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaLibVolIdentifier, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 11 }, &[], None)?;
+        let value: aes70_model::OcaLibVolIdentifier = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn apply_param_set(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaLibVolIdentifier, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 12 }, &[], None)?;
+        let value: aes70_model::OcaLibVolIdentifier = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn get_current_param_set_data(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaLibVolData_ParamSet, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 13 }, &[], None)?;
+        let value: aes70_model::OcaLibVolData_ParamSet = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn store_current_param_set_data(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_identifier: aes70_model::OcaLibVolIdentifier,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 14 }, &[&arg_identifier], None)?.done();
+        Ok(())
+    }
+    fn get_global_type(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaGlobalTypeIdentifier, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 15 }, &[], None)?;
+        let value: aes70_model::OcaGlobalTypeIdentifier = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn get_o_no_map(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<
+        aes70_model::OcaMap<aes70_model::OcaProtoONo, aes70_model::OcaONo>,
+        OcaStatus,
+    > {
+        let mut a = self.answer(MethodId { level: 3, index: 16 }, &[], None)?;
+        let value: aes70_model::OcaMap<aes70_model::OcaProtoONo, aes70_model::OcaONo> = a
+            .output()?;
+        a.done();
+        Ok(value)
+    }
+    fn find_action_objects_by_role(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_search_name: aes70_model::OcaString,
+        arg_name_comparison_type: aes70_model::OcaStringComparisonType,
+        arg_search_class_id: aes70_model::OcaClassID,
+        arg_result_flags: aes70_model::OcaActionObjectSearchResultFlags,
+    ) -> Result<Vec<aes70_model::OcaActionObjectSearchResult>, OcaStatus> {
+        let mut a = self
+            .answer(
+                MethodId { level: 3, index: 17 },
+                &[
+                    &arg_search_name,
+                    &arg_name_comparison_type,
+                    &arg_search_class_id,
+                    &arg_result_flags,
+                ],
+                None,
+            )?;
+        let value: Vec<aes70_model::OcaActionObjectSearchResult> = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn find_action_objects_by_role_recursive(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_search_name: aes70_model::OcaString,
+        arg_name_comparison_type: aes70_model::OcaStringComparisonType,
+        arg_search_class_id: aes70_model::OcaClassID,
+        arg_result_flags: aes70_model::OcaActionObjectSearchResultFlags,
+    ) -> Result<Vec<aes70_model::OcaActionObjectSearchResult>, OcaStatus> {
+        let mut a = self
+            .answer(
+                MethodId { level: 3, index: 18 },
+                &[
+                    &arg_search_name,
+                    &arg_name_comparison_type,
+                    &arg_search_class_id,
+                    &arg_result_flags,
+                ],
+                None,
+            )?;
+        let value: Vec<aes70_model::OcaActionObjectSearchResult> = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn find_action_objects_by_label_recursive(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_search_name: aes70_model::OcaString,
+        arg_name_comparison_type: aes70_model::OcaStringComparisonType,
+        arg_search_class_id: aes70_model::OcaClassID,
+        arg_result_flags: aes70_model::OcaActionObjectSearchResultFlags,
+    ) -> Result<Vec<aes70_model::OcaActionObjectSearchResult>, OcaStatus> {
+        let mut a = self
+            .answer(
+                MethodId { level: 3, index: 19 },
+                &[
+                    &arg_search_name,
+                    &arg_name_comparison_type,
+                    &arg_search_class_id,
+                    &arg_result_flags,
+                ],
+                None,
+            )?;
+        let value: Vec<aes70_model::OcaActionObjectSearchResult> = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn find_action_objects_by_role_path(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_search_path: aes70_model::OcaRolePath,
+        arg_result_flags: aes70_model::OcaActionObjectSearchResultFlags,
+    ) -> Result<Vec<aes70_model::OcaActionObjectSearchResult>, OcaStatus> {
+        let mut a = self
+            .answer(
+                MethodId { level: 3, index: 20 },
+                &[&arg_search_path, &arg_result_flags],
+                None,
+            )?;
+        let value: Vec<aes70_model::OcaActionObjectSearchResult> = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn get_configurability(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaBlockConfigurability, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 21 }, &[], None)?;
+        let value: aes70_model::OcaBlockConfigurability = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn get_most_recent_param_dataset_o_no(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaONo, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 22 }, &[], None)?;
+        let value: aes70_model::OcaONo = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn apply_param_dataset(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_o_no: aes70_model::OcaONo,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 23 }, &[&arg_o_no], None)?.done();
+        Ok(())
+    }
+    fn store_current_parameter_data(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_o_no: aes70_model::OcaONo,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 24 }, &[&arg_o_no], None)?.done();
+        Ok(())
+    }
+    fn fetch_current_parameter_data(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaLongBlob, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 25 }, &[], None)?;
+        let value: aes70_model::OcaLongBlob = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn apply_parameter_data(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaLongBlob, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 26 }, &[], None)?;
+        let value: aes70_model::OcaLongBlob = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn construct_dataset(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_class_id: aes70_model::OcaClassID,
+        arg_name: aes70_model::OcaString,
+        arg_type_: aes70_model::OcaMimeType,
+        arg_max_size: aes70_model::OcaUint64,
+        arg_initial_contents: aes70_model::OcaLongBlob,
+    ) -> Result<aes70_model::OcaONo, OcaStatus> {
+        let mut a = self
+            .answer(
+                MethodId { level: 3, index: 27 },
+                &[
+                    &arg_class_id,
+                    &arg_name,
+                    &arg_type_,
+                    &arg_max_size,
+                    &arg_initial_contents,
+                ],
+                None,
+            )?;
+        let value: aes70_model::OcaONo = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn duplicate_dataset(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_old_o_no: aes70_model::OcaONo,
+        arg_target_block_o_no: aes70_model::OcaONo,
+        arg_new_name: aes70_model::OcaString,
+        arg_new_max_size: aes70_model::OcaUint64,
+    ) -> Result<aes70_model::OcaONo, OcaStatus> {
+        let mut a = self
+            .answer(
+                MethodId { level: 3, index: 28 },
+                &[
+                    &arg_old_o_no,
+                    &arg_target_block_o_no,
+                    &arg_new_name,
+                    &arg_new_max_size,
+                ],
+                None,
+            )?;
+        let value: aes70_model::OcaONo = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn get_dataset_objects(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<Vec<aes70_model::OcaObjectIdentification>, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 29 }, &[], None)?;
+        let value: Vec<aes70_model::OcaObjectIdentification> = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn get_dataset_objects_recursive(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<Vec<aes70_model::OcaBlockMember>, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 30 }, &[], None)?;
+        let value: Vec<aes70_model::OcaBlockMember> = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn find_datasets(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_name: aes70_model::OcaString,
+        arg_name_comparison_type: aes70_model::OcaStringComparisonType,
+        arg_type_: aes70_model::OcaMimeType,
+        arg_type_comparison_type: aes70_model::OcaStringComparisonType,
+    ) -> Result<Vec<aes70_model::OcaDatasetSearchResult>, OcaStatus> {
+        let mut a = self
+            .answer(
+                MethodId { level: 3, index: 31 },
+                &[
+                    &arg_name,
+                    &arg_name_comparison_type,
+                    &arg_type_,
+                    &arg_type_comparison_type,
+                ],
+                None,
+            )?;
+        let value: Vec<aes70_model::OcaDatasetSearchResult> = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn find_datasets_recursive(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_name: aes70_model::OcaString,
+        arg_name_comparison_type: aes70_model::OcaStringComparisonType,
+        arg_type_: aes70_model::OcaMimeType,
+        arg_type_comparison_type: aes70_model::OcaStringComparisonType,
+    ) -> Result<Vec<aes70_model::OcaDatasetSearchResult>, OcaStatus> {
+        let mut a = self
+            .answer(
+                MethodId { level: 3, index: 32 },
+                &[
+                    &arg_name,
+                    &arg_name_comparison_type,
+                    &arg_type_,
+                    &arg_type_comparison_type,
+                ],
+                None,
+            )?;
+        let value: Vec<aes70_model::OcaDatasetSearchResult> = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn get_block_factory_o_no(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaONo, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 33 }, &[], None)?;
+        let value: aes70_model::OcaONo = a.output()?;
+        a.done();
+        Ok(value)
+    }
+}
+#[cfg(feature = "test-support")]
+impl OcaBlockFactory for NothingImplemented {}
+#[cfg(feature = "test-support")]
+impl OcaBlockFactory for crate::testing::Echo {
+    fn define_proto_port(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_name: aes70_model::OcaString,
+        arg_portmode: aes70_model::OcaIODirection,
+    ) -> Result<aes70_model::OcaPortID, OcaStatus> {
+        let mut a = self
+            .answer(MethodId { level: 3, index: 1 }, &[&arg_name, &arg_portmode], None)?;
+        let value: aes70_model::OcaPortID = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn undefine_proto_port(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_proto_port_id: aes70_model::OcaPortID,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 2 }, &[&arg_proto_port_id], None)?
+            .done();
+        Ok(())
+    }
+    fn get_proto_ports(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<Vec<aes70_model::OcaProtoPort>, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 3 }, &[], None)?;
+        let value: Vec<aes70_model::OcaProtoPort> = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn define_proto_control_object(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_class_identification: aes70_model::OcaClassID,
+        rest_count: u8,
+        rest: &[u8],
+    ) -> Result<aes70_model::OcaProtoONo, OcaStatus> {
+        let mut a = self
+            .answer(
+                MethodId { level: 3, index: 4 },
+                &[&arg_class_identification],
+                Some(rest),
+            )?;
+        let value: aes70_model::OcaProtoONo = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn define_proto_control_object_using_factory(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_factory_o_no: aes70_model::OcaONo,
+    ) -> Result<aes70_model::OcaProtoONo, OcaStatus> {
+        let mut a = self
+            .answer(MethodId { level: 3, index: 5 }, &[&arg_factory_o_no], None)?;
+        let value: aes70_model::OcaProtoONo = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn undefine_proto_control_object(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_proto_object_number: aes70_model::OcaProtoONo,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 6 }, &[&arg_proto_object_number], None)?
+            .done();
+        Ok(())
+    }
+    fn get_proto_control_objects(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<Vec<aes70_model::OcaProtoObjectIdentification>, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 7 }, &[], None)?;
+        let value: Vec<aes70_model::OcaProtoObjectIdentification> = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn define_proto_signal_path(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_path: aes70_model::OcaProtoSignalPath,
+    ) -> Result<aes70_model::OcaUint16, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 8 }, &[&arg_path], None)?;
+        let value: aes70_model::OcaUint16 = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn undefine_proto_signal_path(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaUint16, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 9 }, &[], None)?;
+        let value: aes70_model::OcaUint16 = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn get_proto_signal_paths(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<
+        aes70_model::OcaMap<aes70_model::OcaUint16, aes70_model::OcaProtoSignalPath>,
+        OcaStatus,
+    > {
+        let mut a = self.answer(MethodId { level: 3, index: 10 }, &[], None)?;
+        let value: aes70_model::OcaMap<
+            aes70_model::OcaUint16,
+            aes70_model::OcaProtoSignalPath,
+        > = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn get_global_type(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaGlobalTypeIdentifier, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 11 }, &[], None)?;
+        let value: aes70_model::OcaGlobalTypeIdentifier = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn set_global_type(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_global_type: aes70_model::OcaGlobalTypeIdentifier,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 12 }, &[&arg_global_type], None)?.done();
+        Ok(())
+    }
+    fn define_proto_clock_map_entry(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_port_id: aes70_model::OcaPortID,
+        arg_clock_o_no: aes70_model::OcaONo,
+    ) -> Result<(), OcaStatus> {
+        self.answer(
+                MethodId { level: 3, index: 13 },
+                &[&arg_port_id, &arg_clock_o_no],
+                None,
+            )?
+            .done();
+        Ok(())
+    }
+    fn undefine_proto_clock_map_entry(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_port_id: aes70_model::OcaPortID,
+        arg_clock_o_no: aes70_model::OcaONo,
+    ) -> Result<(), OcaStatus> {
+        self.answer(
+                MethodId { level: 3, index: 14 },
+                &[&arg_port_id, &arg_clock_o_no],
+                None,
+            )?
+            .done();
+        Ok(())
+    }
+    fn get_proto_clock_map(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<
+        aes70_model::OcaMap<aes70_model::OcaPortID, aes70_model::OcaONo>,
+        OcaStatus,
+    > {
+        let mut a = self.answer(MethodId { level: 3, index: 15 }, &[], None)?;
+        let value: aes70_model::OcaMap<aes70_model::OcaPortID, aes70_model::OcaONo> = a
+            .output()?;
+        a.done();
+        Ok(value)
+    }
+    fn define_proto_dataset(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_class_identification: aes70_model::OcaClassID,
+        rest_count: u8,
+        rest: &[u8],
+    ) -> Result<aes70_model::OcaProtoONo, OcaStatus> {
+        let mut a = self
+            .answer(
+                MethodId { level: 3, index: 16 },
+                &[&arg_class_identification],
+                Some(rest),
+            )?;
+        let value: aes70_model::OcaProtoONo = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn undefine_proto_dataset(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_proto_object_number: aes70_model::OcaProtoONo,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 17 }, &[&arg_proto_object_number], None)?
+            .done();
+        Ok(())
+    }
+    fn define_proto_dataset_using_factory(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_factory_o_no: aes70_model::OcaONo,
+    ) -> Result<aes70_model::OcaProtoONo, OcaStatus> {
+        let mut a = self
+            .answer(MethodId { level: 3, index: 18 }, &[&arg_factory_o_no], None)?;
+        let value: aes70_model::OcaProtoONo = a.output()?;
+        a.done();
+        Ok(value)
+    }
+}
+#[cfg(feature = "test-support")]
+impl OcaMatrix for NothingImplemented {}
+#[cfg(feature = "test-support")]
+impl OcaMatrix for crate::testing::Echo {
+    fn get_current_xy(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<
+        (aes70_model::OcaMatrixCoordinate, aes70_model::OcaMatrixCoordinate),
+        OcaStatus,
+    > {
+        let mut a = self.answer(MethodId { level: 3, index: 1 }, &[], None)?;
+        let value: (
+            aes70_model::OcaMatrixCoordinate,
+            aes70_model::OcaMatrixCoordinate,
+        ) = (a.output()?, a.output()?);
+        a.done();
+        Ok(value)
+    }
+    fn set_current_xy(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_x: aes70_model::OcaMatrixCoordinate,
+        arg_y: aes70_model::OcaMatrixCoordinate,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 2 }, &[&arg_x, &arg_y], None)?.done();
+        Ok(())
+    }
+    fn get_size(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<
+        (
+            aes70_model::OcaMatrixCoordinate,
+            aes70_model::OcaMatrixCoordinate,
+            aes70_model::OcaMatrixCoordinate,
+            aes70_model::OcaMatrixCoordinate,
+            aes70_model::OcaMatrixCoordinate,
+            aes70_model::OcaMatrixCoordinate,
+        ),
+        OcaStatus,
+    > {
+        let mut a = self.answer(MethodId { level: 3, index: 3 }, &[], None)?;
+        let value: (
+            aes70_model::OcaMatrixCoordinate,
+            aes70_model::OcaMatrixCoordinate,
+            aes70_model::OcaMatrixCoordinate,
+            aes70_model::OcaMatrixCoordinate,
+            aes70_model::OcaMatrixCoordinate,
+            aes70_model::OcaMatrixCoordinate,
+        ) = (
+            a.output()?,
+            a.output()?,
+            a.output()?,
+            a.output()?,
+            a.output()?,
+            a.output()?,
+        );
+        a.done();
+        Ok(value)
+    }
+    fn set_size(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_x_size: aes70_model::OcaMatrixCoordinate,
+        arg_y_size: aes70_model::OcaMatrixCoordinate,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 4 }, &[&arg_x_size, &arg_y_size], None)?
+            .done();
+        Ok(())
+    }
+    fn get_members(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaArray2D<aes70_model::OcaONo>, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 5 }, &[], None)?;
+        let value: aes70_model::OcaArray2D<aes70_model::OcaONo> = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn set_members(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_members: aes70_model::OcaArray2D<aes70_model::OcaONo>,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 6 }, &[&arg_members], None)?.done();
+        Ok(())
+    }
+    fn get_member(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_x: aes70_model::OcaMatrixCoordinate,
+        arg_y: aes70_model::OcaMatrixCoordinate,
+    ) -> Result<aes70_model::OcaONo, OcaStatus> {
+        let mut a = self
+            .answer(MethodId { level: 3, index: 7 }, &[&arg_x, &arg_y], None)?;
+        let value: aes70_model::OcaONo = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn set_member(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_x: aes70_model::OcaMatrixCoordinate,
+        arg_y: aes70_model::OcaMatrixCoordinate,
+        arg_member_o_no: aes70_model::OcaONo,
+    ) -> Result<(), OcaStatus> {
+        self.answer(
+                MethodId { level: 3, index: 8 },
+                &[&arg_x, &arg_y, &arg_member_o_no],
+                None,
+            )?
+            .done();
+        Ok(())
+    }
+    fn get_proxy(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaONo, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 9 }, &[], None)?;
+        let value: aes70_model::OcaONo = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn set_proxy(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_o_no: aes70_model::OcaONo,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 10 }, &[&arg_o_no], None)?.done();
+        Ok(())
+    }
+    fn get_ports_per_row(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaUint8, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 11 }, &[], None)?;
+        let value: aes70_model::OcaUint8 = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn set_ports_per_row(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_ports: aes70_model::OcaUint8,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 12 }, &[&arg_ports], None)?.done();
+        Ok(())
+    }
+    fn get_ports_per_column(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaUint8, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 13 }, &[], None)?;
+        let value: aes70_model::OcaUint8 = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn set_ports_per_column(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_ports: aes70_model::OcaUint8,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 14 }, &[&arg_ports], None)?.done();
+        Ok(())
+    }
+    fn set_current_xy_lock(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_x: aes70_model::OcaMatrixCoordinate,
+        arg_y: aes70_model::OcaMatrixCoordinate,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 15 }, &[&arg_x, &arg_y], None)?.done();
+        Ok(())
+    }
+    fn unlock_current(&mut self, cx: &mut Context<'_>) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 16 }, &[], None)?.done();
+        Ok(())
+    }
+    fn execute_method(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_target_members: aes70_model::OcaList32<aes70_model::OcaMatrixCoordinates>,
+        arg_target_method: aes70_model::OcaMethodID,
+        arg_in_data: Vec<aes70_model::OcaLongBlob>,
+    ) -> Result<Vec<aes70_model::OcaCommandResult>, OcaStatus> {
+        let mut a = self
+            .answer(
+                MethodId { level: 3, index: 17 },
+                &[&arg_target_members, &arg_target_method, &arg_in_data],
+                None,
+            )?;
+        let value: Vec<aes70_model::OcaCommandResult> = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn execute_commands(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_commands: aes70_model::OcaList32<aes70_model::OcaMatrixCommand>,
+    ) -> Result<aes70_model::OcaList32<aes70_model::OcaCommandResult>, OcaStatus> {
+        let mut a = self
+            .answer(MethodId { level: 3, index: 18 }, &[&arg_commands], None)?;
+        let value: aes70_model::OcaList32<aes70_model::OcaCommandResult> = a.output()?;
+        a.done();
+        Ok(value)
+    }
+}
+#[cfg(feature = "test-support")]
+impl OcaNetworkSignalChannel for NothingImplemented {}
+#[cfg(feature = "test-support")]
+impl OcaNetworkSignalChannel for crate::testing::Echo {
+    fn get_id_advertised(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaNetworkSignalChannelID, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 1 }, &[], None)?;
+        let value: aes70_model::OcaNetworkSignalChannelID = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn set_id_advertised(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_id_advertised: aes70_model::OcaNetworkSignalChannelID,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 2 }, &[&arg_id_advertised], None)?
+            .done();
+        Ok(())
+    }
+    fn get_network(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaONo, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 3 }, &[], None)?;
+        let value: aes70_model::OcaONo = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn set_network(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_network: aes70_model::OcaONo,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 4 }, &[&arg_network], None)?.done();
+        Ok(())
+    }
+    fn get_connector_pins(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<
+        aes70_model::OcaMap<
+            aes70_model::OcaONo,
+            aes70_model::OcaStreamConnectorPinIndex,
+        >,
+        OcaStatus,
+    > {
+        let mut a = self.answer(MethodId { level: 3, index: 5 }, &[], None)?;
+        let value: aes70_model::OcaMap<
+            aes70_model::OcaONo,
+            aes70_model::OcaStreamConnectorPinIndex,
+        > = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn add_to_connector(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_connector: aes70_model::OcaONo,
+        arg_index: aes70_model::OcaStreamConnectorPinIndex,
+    ) -> Result<(), OcaStatus> {
+        self.answer(
+                MethodId { level: 3, index: 6 },
+                &[&arg_connector, &arg_index],
+                None,
+            )?
+            .done();
+        Ok(())
+    }
+    fn remove_from_connector(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_connector: aes70_model::OcaONo,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 7 }, &[&arg_connector], None)?.done();
+        Ok(())
+    }
+    fn get_remote_channel_id(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaNetworkSignalChannelID, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 8 }, &[], None)?;
+        let value: aes70_model::OcaNetworkSignalChannelID = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn set_remote_channel_id(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_remote_channel_id: aes70_model::OcaNetworkSignalChannelID,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 9 }, &[&arg_remote_channel_id], None)?
+            .done();
+        Ok(())
+    }
+    fn get_source_or_sink(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaNetworkMediaSourceOrSink, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 10 }, &[], None)?;
+        let value: aes70_model::OcaNetworkMediaSourceOrSink = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn get_status(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaNetworkSignalChannelStatus, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 11 }, &[], None)?;
+        let value: aes70_model::OcaNetworkSignalChannelStatus = a.output()?;
+        a.done();
+        Ok(value)
+    }
+}
+#[cfg(feature = "test-support")]
+impl OcaDatasetWorker for NothingImplemented {}
+#[cfg(feature = "test-support")]
+impl OcaDatasetWorker for crate::testing::Echo {
+    fn get_dataset_o_no(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaONo, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 1 }, &[], None)?;
+        let value: aes70_model::OcaONo = a.output()?;
+        a.done();
+        Ok(value)
+    }
+}
+#[cfg(feature = "test-support")]
+impl OcaMediaRecorderPlayer for NothingImplemented {}
+#[cfg(feature = "test-support")]
+impl OcaMediaRecorderPlayer for crate::testing::Echo {
+    fn open(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_dataset_o_no: aes70_model::OcaONo,
+        arg_access_mode: aes70_model::OcaMediaAccessMode,
+        arg_lock_state: aes70_model::OcaLockState,
+    ) -> Result<(), OcaStatus> {
+        self.answer(
+                MethodId { level: 4, index: 1 },
+                &[&arg_dataset_o_no, &arg_access_mode, &arg_lock_state],
+                None,
+            )?
+            .done();
+        Ok(())
+    }
+    fn close(&mut self, cx: &mut Context<'_>) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 4, index: 2 }, &[], None)?.done();
+        Ok(())
+    }
+    fn record(&mut self, cx: &mut Context<'_>) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 4, index: 3 }, &[], None)?.done();
+        Ok(())
+    }
+    fn play(&mut self, cx: &mut Context<'_>) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 4, index: 4 }, &[], None)?.done();
+        Ok(())
+    }
+    fn stop(&mut self, cx: &mut Context<'_>) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 4, index: 5 }, &[], None)?.done();
+        Ok(())
+    }
+    fn reset(&mut self, cx: &mut Context<'_>) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 4, index: 6 }, &[], None)?.done();
+        Ok(())
+    }
+    fn get_state(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaMediaRecorderPlayerState, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 4, index: 7 }, &[], None)?;
+        let value: aes70_model::OcaMediaRecorderPlayerState = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn get_track_count(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaUint16, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 4, index: 8 }, &[], None)?;
+        let value: aes70_model::OcaUint16 = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn set_track_count(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_track_count: aes70_model::OcaUint16,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 4, index: 9 }, &[&arg_track_count], None)?.done();
+        Ok(())
+    }
+    fn get_track_functions(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<Vec<aes70_model::OcaMediaTrackFunction>, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 4, index: 10 }, &[], None)?;
+        let value: Vec<aes70_model::OcaMediaTrackFunction> = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn set_track_functions(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_functions: Vec<aes70_model::OcaMediaTrackFunction>,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 4, index: 11 }, &[&arg_functions], None)?.done();
+        Ok(())
+    }
+    fn get_play_option(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaMediaPlayOption, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 4, index: 12 }, &[], None)?;
+        let value: aes70_model::OcaMediaPlayOption = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn set_play_option(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_option: aes70_model::OcaMediaPlayOption,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 4, index: 13 }, &[&arg_option], None)?.done();
+        Ok(())
+    }
+    fn get_position(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaMediaVolumePosition, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 4, index: 14 }, &[], None)?;
+        let value: aes70_model::OcaMediaVolumePosition = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn set_position(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_position: aes70_model::OcaMediaVolumePosition,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 4, index: 15 }, &[&arg_position], None)?.done();
+        Ok(())
+    }
+    fn get_window_range(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<
+        (aes70_model::OcaMediaVolumePosition, aes70_model::OcaMediaVolumePosition),
+        OcaStatus,
+    > {
+        let mut a = self.answer(MethodId { level: 4, index: 16 }, &[], None)?;
+        let value: (
+            aes70_model::OcaMediaVolumePosition,
+            aes70_model::OcaMediaVolumePosition,
+        ) = (a.output()?, a.output()?);
+        a.done();
+        Ok(value)
+    }
+    fn set_window_range(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_first_position: aes70_model::OcaMediaVolumePosition,
+        arg_last_position: aes70_model::OcaMediaVolumePosition,
+    ) -> Result<(), OcaStatus> {
+        self.answer(
+                MethodId { level: 4, index: 17 },
+                &[&arg_first_position, &arg_last_position],
+                None,
+            )?
+            .done();
+        Ok(())
+    }
+}
+#[cfg(feature = "test-support")]
+impl OcaAgent for NothingImplemented {}
+#[cfg(feature = "test-support")]
+impl OcaAgent for crate::testing::Echo {
+    fn get_label(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaString, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 2, index: 1 }, &[], None)?;
+        let value: aes70_model::OcaString = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn set_label(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_label: aes70_model::OcaString,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 2, index: 2 }, &[&arg_label], None)?.done();
+        Ok(())
+    }
+    fn get_owner(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaONo, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 2, index: 3 }, &[], None)?;
+        let value: aes70_model::OcaONo = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn get_path(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<(aes70_model::OcaRolePath, aes70_model::OcaONoPath), OcaStatus> {
+        let mut a = self.answer(MethodId { level: 2, index: 4 }, &[], None)?;
+        let value: (aes70_model::OcaRolePath, aes70_model::OcaONoPath) = (
+            a.output()?,
+            a.output()?,
+        );
+        a.done();
+        Ok(value)
+    }
+}
+#[cfg(feature = "test-support")]
+impl OcaNetwork for NothingImplemented {}
+#[cfg(feature = "test-support")]
+impl OcaNetwork for crate::testing::Echo {
+    fn get_link_type(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaNetworkLinkType, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 1 }, &[], None)?;
+        let value: aes70_model::OcaNetworkLinkType = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn get_id_advertised(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaApplicationNetworkServiceID, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 2 }, &[], None)?;
+        let value: aes70_model::OcaApplicationNetworkServiceID = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn set_id_advertised(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_name: aes70_model::OcaApplicationNetworkServiceID,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 3 }, &[&arg_name], None)?.done();
+        Ok(())
+    }
+    fn get_control_protocol(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaNetworkControlProtocol, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 4 }, &[], None)?;
+        let value: aes70_model::OcaNetworkControlProtocol = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn get_media_protocol(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaNetworkMediaProtocol, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 5 }, &[], None)?;
+        let value: aes70_model::OcaNetworkMediaProtocol = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn get_status(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaNetworkStatus, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 6 }, &[], None)?;
+        let value: aes70_model::OcaNetworkStatus = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn get_statistics(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaNetworkStatistics, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 7 }, &[], None)?;
+        let value: aes70_model::OcaNetworkStatistics = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn reset_statistics(&mut self, cx: &mut Context<'_>) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 8 }, &[], None)?.done();
+        Ok(())
+    }
+    fn get_system_interfaces(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<Vec<aes70_model::OcaNetworkSystemInterfaceID>, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 9 }, &[], None)?;
+        let value: Vec<aes70_model::OcaNetworkSystemInterfaceID> = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn set_system_interfaces(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_interfaces: Vec<aes70_model::OcaNetworkSystemInterfaceID>,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 10 }, &[&arg_interfaces], None)?.done();
+        Ok(())
+    }
+    fn get_media_ports(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<Vec<aes70_model::OcaONo>, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 11 }, &[], None)?;
+        let value: Vec<aes70_model::OcaONo> = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn startup(&mut self, cx: &mut Context<'_>) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 12 }, &[], None)?.done();
+        Ok(())
+    }
+    fn shutdown(&mut self, cx: &mut Context<'_>) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 13 }, &[], None)?.done();
+        Ok(())
+    }
+}
+#[cfg(feature = "test-support")]
+impl OcaGrouper for NothingImplemented {}
+#[cfg(feature = "test-support")]
+impl OcaGrouper for crate::testing::Echo {
+    fn add_group(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_name: aes70_model::OcaString,
+    ) -> Result<(aes70_model::OcaUint16, aes70_model::OcaONo), OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 1 }, &[&arg_name], None)?;
+        let value: (aes70_model::OcaUint16, aes70_model::OcaONo) = (
+            a.output()?,
+            a.output()?,
+        );
+        a.done();
+        Ok(value)
+    }
+    fn delete_group(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_index: aes70_model::OcaUint16,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 2 }, &[&arg_index], None)?.done();
+        Ok(())
+    }
+    fn get_group_count(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaUint16, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 3 }, &[], None)?;
+        let value: aes70_model::OcaUint16 = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn get_group_list(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<Vec<aes70_model::OcaGrouperGroup>, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 4 }, &[], None)?;
+        let value: Vec<aes70_model::OcaGrouperGroup> = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn add_citizen(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_citizen: aes70_model::OcaGrouperCitizen,
+    ) -> Result<aes70_model::OcaUint16, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 5 }, &[&arg_citizen], None)?;
+        let value: aes70_model::OcaUint16 = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn delete_citizen(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_index: aes70_model::OcaUint16,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 6 }, &[&arg_index], None)?.done();
+        Ok(())
+    }
+    fn get_citizen_count(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaUint16, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 7 }, &[], None)?;
+        let value: aes70_model::OcaUint16 = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn get_citizen_list(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<Vec<aes70_model::OcaGrouperCitizen>, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 8 }, &[], None)?;
+        let value: Vec<aes70_model::OcaGrouperCitizen> = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn get_enrollment(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_enrollment: aes70_model::OcaGrouperEnrollment,
+    ) -> Result<aes70_model::OcaBoolean, OcaStatus> {
+        let mut a = self
+            .answer(MethodId { level: 3, index: 9 }, &[&arg_enrollment], None)?;
+        let value: aes70_model::OcaBoolean = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn set_enrollment(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_enrollment: aes70_model::OcaGrouperEnrollment,
+        arg_is_member: aes70_model::OcaBoolean,
+    ) -> Result<(), OcaStatus> {
+        self.answer(
+                MethodId { level: 3, index: 10 },
+                &[&arg_enrollment, &arg_is_member],
+                None,
+            )?
+            .done();
+        Ok(())
+    }
+    fn get_group_member_list(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_index: aes70_model::OcaUint16,
+    ) -> Result<Vec<aes70_model::OcaGrouperCitizen>, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 11 }, &[&arg_index], None)?;
+        let value: Vec<aes70_model::OcaGrouperCitizen> = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn get_actuator_or_sensor(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaBoolean, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 12 }, &[], None)?;
+        let value: aes70_model::OcaBoolean = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn set_actuator_or_sensor(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_actuator_or_sensor: aes70_model::OcaBoolean,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 13 }, &[&arg_actuator_or_sensor], None)?
+            .done();
+        Ok(())
+    }
+    fn get_mode(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaGrouperMode, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 14 }, &[], None)?;
+        let value: aes70_model::OcaGrouperMode = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn set_mode(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_mode: aes70_model::OcaGrouperMode,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 15 }, &[&arg_mode], None)?.done();
+        Ok(())
+    }
+}
+#[cfg(feature = "test-support")]
+impl OcaRamper for NothingImplemented {}
+#[cfg(feature = "test-support")]
+impl OcaRamper for crate::testing::Echo {
+    fn control(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_command: aes70_model::OcaRamperCommand,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 1 }, &[&arg_command], None)?.done();
+        Ok(())
+    }
+    fn get_state(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaRamperState, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 2 }, &[], None)?;
+        let value: aes70_model::OcaRamperState = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn get_ramped_property(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaProperty, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 3 }, &[], None)?;
+        let value: aes70_model::OcaProperty = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn set_ramped_property(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_property: aes70_model::OcaProperty,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 4 }, &[&arg_property], None)?.done();
+        Ok(())
+    }
+    fn get_time_mode(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaTimeMode, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 5 }, &[], None)?;
+        let value: aes70_model::OcaTimeMode = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn set_time_mode(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_time_mode: aes70_model::OcaTimeMode,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 6 }, &[&arg_time_mode], None)?.done();
+        Ok(())
+    }
+    fn get_start_time(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaTimeNTP, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 7 }, &[], None)?;
+        let value: aes70_model::OcaTimeNTP = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn set_start_time(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_time_mode: aes70_model::OcaTimeNTP,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 8 }, &[&arg_time_mode], None)?.done();
+        Ok(())
+    }
+    fn get_duration(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<
+        (
+            aes70_model::OcaTimeInterval,
+            aes70_model::OcaTimeInterval,
+            aes70_model::OcaTimeInterval,
+        ),
+        OcaStatus,
+    > {
+        let mut a = self.answer(MethodId { level: 3, index: 9 }, &[], None)?;
+        let value: (
+            aes70_model::OcaTimeInterval,
+            aes70_model::OcaTimeInterval,
+            aes70_model::OcaTimeInterval,
+        ) = (a.output()?, a.output()?, a.output()?);
+        a.done();
+        Ok(value)
+    }
+    fn set_duration(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_duration: aes70_model::OcaTimeInterval,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 10 }, &[&arg_duration], None)?.done();
+        Ok(())
+    }
+    fn get_interpolation_law(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaRamperInterpolationLaw, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 11 }, &[], None)?;
+        let value: aes70_model::OcaRamperInterpolationLaw = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn set_interpolation_law(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_law: aes70_model::OcaRamperInterpolationLaw,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 12 }, &[&arg_law], None)?.done();
+        Ok(())
+    }
+    fn get_goal(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaFloat64, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 13 }, &[], None)?;
+        let value: aes70_model::OcaFloat64 = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn set_goal(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_goal: aes70_model::OcaFloat64,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 14 }, &[&arg_goal], None)?.done();
+        Ok(())
+    }
+    fn get_start_when(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaWhen, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 15 }, &[], None)?;
+        let value: aes70_model::OcaWhen = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn set_start_when(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_when: aes70_model::OcaWhen,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 16 }, &[&arg_when], None)?.done();
+        Ok(())
+    }
+}
+#[cfg(feature = "test-support")]
+impl OcaNumericObserver for NothingImplemented {}
+#[cfg(feature = "test-support")]
+impl OcaNumericObserver for crate::testing::Echo {
+    fn get_last_observation(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaFloat64, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 1 }, &[], None)?;
+        let value: aes70_model::OcaFloat64 = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn get_state(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaObserverState, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 2 }, &[], None)?;
+        let value: aes70_model::OcaObserverState = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn get_observed_property(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaProperty, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 3 }, &[], None)?;
+        let value: aes70_model::OcaProperty = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn set_observed_property(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_property: aes70_model::OcaProperty,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 4 }, &[&arg_property], None)?.done();
+        Ok(())
+    }
+    fn get_threshold(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaFloat64, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 5 }, &[], None)?;
+        let value: aes70_model::OcaFloat64 = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn set_threshold(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_threshold: aes70_model::OcaFloat64,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 6 }, &[&arg_threshold], None)?.done();
+        Ok(())
+    }
+    fn get_operator(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaRelationalOperator, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 7 }, &[], None)?;
+        let value: aes70_model::OcaRelationalOperator = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn set_operator(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_operator: aes70_model::OcaRelationalOperator,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 8 }, &[&arg_operator], None)?.done();
+        Ok(())
+    }
+    fn get_two_way(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaBoolean, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 9 }, &[], None)?;
+        let value: aes70_model::OcaBoolean = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn set_two_way(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_two_way: aes70_model::OcaBoolean,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 10 }, &[&arg_two_way], None)?.done();
+        Ok(())
+    }
+    fn get_hysteresis(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaFloat64, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 11 }, &[], None)?;
+        let value: aes70_model::OcaFloat64 = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn set_hysteresis(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_hysteresis: aes70_model::OcaFloat64,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 12 }, &[&arg_hysteresis], None)?.done();
+        Ok(())
+    }
+    fn get_period(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaTimeInterval, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 13 }, &[], None)?;
+        let value: aes70_model::OcaTimeInterval = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn set_period(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_period: aes70_model::OcaTimeInterval,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 14 }, &[&arg_period], None)?.done();
+        Ok(())
+    }
+}
+#[cfg(feature = "test-support")]
+impl OcaLibrary for NothingImplemented {}
+#[cfg(feature = "test-support")]
+impl OcaLibrary for crate::testing::Echo {
+    fn add_volume(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_volume: aes70_model::OcaLibVol,
+    ) -> Result<aes70_model::OcaLibVolID, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 1 }, &[&arg_volume], None)?;
+        let value: aes70_model::OcaLibVolID = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn replace_volume(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_id: aes70_model::OcaLibVolID,
+        arg_volume: aes70_model::OcaLibVol,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 2 }, &[&arg_id, &arg_volume], None)?
+            .done();
+        Ok(())
+    }
+    fn delete_volume(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_id: aes70_model::OcaLibVolID,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 3 }, &[&arg_id], None)?.done();
+        Ok(())
+    }
+    fn get_volume(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_id: aes70_model::OcaLibVolID,
+    ) -> Result<aes70_model::OcaLibVol, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 4 }, &[&arg_id], None)?;
+        let value: aes70_model::OcaLibVol = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn get_volume_count(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaUint16, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 5 }, &[], None)?;
+        let value: aes70_model::OcaUint16 = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn get_volumes(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<
+        aes70_model::OcaMap<aes70_model::OcaLibVolID, aes70_model::OcaLibVol>,
+        OcaStatus,
+    > {
+        let mut a = self.answer(MethodId { level: 3, index: 6 }, &[], None)?;
+        let value: aes70_model::OcaMap<
+            aes70_model::OcaLibVolID,
+            aes70_model::OcaLibVol,
+        > = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn get_access(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaLibAccess, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 7 }, &[], None)?;
+        let value: aes70_model::OcaLibAccess = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn set_access(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_access: aes70_model::OcaLibAccess,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 8 }, &[&arg_access], None)?.done();
+        Ok(())
+    }
+}
+#[cfg(feature = "test-support")]
+impl OcaMediaClock for NothingImplemented {}
+#[cfg(feature = "test-support")]
+impl OcaMediaClock for crate::testing::Echo {
+    fn get_type(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaMediaClockType, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 1 }, &[], None)?;
+        let value: aes70_model::OcaMediaClockType = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn set_type(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_type_: aes70_model::OcaMediaClockType,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 2 }, &[&arg_type_], None)?.done();
+        Ok(())
+    }
+    fn get_domain_id(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaUint16, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 3 }, &[], None)?;
+        let value: aes70_model::OcaUint16 = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn set_domain_id(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_id: aes70_model::OcaUint16,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 4 }, &[&arg_id], None)?.done();
+        Ok(())
+    }
+    fn get_supported_rates(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<Vec<aes70_model::OcaMediaClockRate>, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 5 }, &[], None)?;
+        let value: Vec<aes70_model::OcaMediaClockRate> = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn get_rate(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaMediaClockRate, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 6 }, &[], None)?;
+        let value: aes70_model::OcaMediaClockRate = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn set_rate(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_rate: aes70_model::OcaMediaClockRate,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 7 }, &[&arg_rate], None)?.done();
+        Ok(())
+    }
+    fn get_lock_state_media_clock(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaMediaClockLockState, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 8 }, &[], None)?;
+        let value: aes70_model::OcaMediaClockLockState = a.output()?;
+        a.done();
+        Ok(value)
+    }
+}
+#[cfg(feature = "test-support")]
+impl OcaPowerSupply for NothingImplemented {}
+#[cfg(feature = "test-support")]
+impl OcaPowerSupply for crate::testing::Echo {
+    fn get_type(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaPowerSupplyType, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 1 }, &[], None)?;
+        let value: aes70_model::OcaPowerSupplyType = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn get_model_info(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaString, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 2 }, &[], None)?;
+        let value: aes70_model::OcaString = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn get_state(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaPowerSupplyState, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 3 }, &[], None)?;
+        let value: aes70_model::OcaPowerSupplyState = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn set_state(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_state: aes70_model::OcaPowerSupplyState,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 4 }, &[&arg_state], None)?.done();
+        Ok(())
+    }
+    fn get_charging(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaBoolean, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 5 }, &[], None)?;
+        let value: aes70_model::OcaBoolean = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn get_load_fraction_available(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaFloat32, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 6 }, &[], None)?;
+        let value: aes70_model::OcaFloat32 = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn get_storage_fraction_available(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaFloat32, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 7 }, &[], None)?;
+        let value: aes70_model::OcaFloat32 = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn get_location(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaPowerSupplyLocation, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 8 }, &[], None)?;
+        let value: aes70_model::OcaPowerSupplyLocation = a.output()?;
+        a.done();
+        Ok(value)
+    }
+}
+#[cfg(feature = "test-support")]
+impl OcaEventHandler for NothingImplemented {}
+#[cfg(feature = "test-support")]
+impl OcaEventHandler for crate::testing::Echo {
+    fn on_event(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_context: aes70_model::OcaBlob,
+        arg_event_data: aes70_model::OcaEmptyEventData,
+    ) -> Result<(), OcaStatus> {
+        self.answer(
+                MethodId { level: 3, index: 1 },
+                &[&arg_context, &arg_event_data],
+                None,
+            )?
+            .done();
+        Ok(())
+    }
+}
+#[cfg(feature = "test-support")]
+impl OcaNumericObserverList for NothingImplemented {}
+#[cfg(feature = "test-support")]
+impl OcaNumericObserverList for crate::testing::Echo {
+    fn get_last_observation(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<Vec<aes70_model::OcaFloat64>, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 1 }, &[], None)?;
+        let value: Vec<aes70_model::OcaFloat64> = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn get_state(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaObserverState, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 2 }, &[], None)?;
+        let value: aes70_model::OcaObserverState = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn get_observed_properties(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<Vec<aes70_model::OcaProperty>, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 3 }, &[], None)?;
+        let value: Vec<aes70_model::OcaProperty> = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn set_observed_properties(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_property: Vec<aes70_model::OcaProperty>,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 4 }, &[&arg_property], None)?.done();
+        Ok(())
+    }
+    fn get_threshold(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaFloat64, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 5 }, &[], None)?;
+        let value: aes70_model::OcaFloat64 = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn set_threshold(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_threshold: aes70_model::OcaFloat64,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 6 }, &[&arg_threshold], None)?.done();
+        Ok(())
+    }
+    fn get_operator(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaRelationalOperator, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 7 }, &[], None)?;
+        let value: aes70_model::OcaRelationalOperator = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn set_operator(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_operator: aes70_model::OcaRelationalOperator,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 8 }, &[&arg_operator], None)?.done();
+        Ok(())
+    }
+    fn get_two_way(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaBoolean, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 9 }, &[], None)?;
+        let value: aes70_model::OcaBoolean = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn set_two_way(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_two_way: aes70_model::OcaBoolean,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 10 }, &[&arg_two_way], None)?.done();
+        Ok(())
+    }
+    fn get_hysteresis(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaFloat64, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 11 }, &[], None)?;
+        let value: aes70_model::OcaFloat64 = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn set_hysteresis(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_hysteresis: aes70_model::OcaFloat64,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 12 }, &[&arg_hysteresis], None)?.done();
+        Ok(())
+    }
+    fn get_period(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaTimeInterval, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 13 }, &[], None)?;
+        let value: aes70_model::OcaTimeInterval = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn set_period(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_period: aes70_model::OcaTimeInterval,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 14 }, &[&arg_period], None)?.done();
+        Ok(())
+    }
+}
+#[cfg(feature = "test-support")]
+impl OcaStreamNetwork for NothingImplemented {}
+#[cfg(feature = "test-support")]
+impl OcaStreamNetwork for crate::testing::Echo {
+    fn get_link_type(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaNetworkLinkType, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 1 }, &[], None)?;
+        let value: aes70_model::OcaNetworkLinkType = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn get_id_advertised(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaNetworkNodeID, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 2 }, &[], None)?;
+        let value: aes70_model::OcaNetworkNodeID = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn set_id_advertised(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_name: aes70_model::OcaNetworkNodeID,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 3 }, &[&arg_name], None)?.done();
+        Ok(())
+    }
+    fn get_control_protocol(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaNetworkControlProtocol, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 4 }, &[], None)?;
+        let value: aes70_model::OcaNetworkControlProtocol = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn get_media_protocol(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaNetworkMediaProtocol, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 5 }, &[], None)?;
+        let value: aes70_model::OcaNetworkMediaProtocol = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn get_status(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaNetworkStatus, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 6 }, &[], None)?;
+        let value: aes70_model::OcaNetworkStatus = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn get_statistics(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaNetworkStatistics, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 7 }, &[], None)?;
+        let value: aes70_model::OcaNetworkStatistics = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn reset_statistics(&mut self, cx: &mut Context<'_>) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 8 }, &[], None)?.done();
+        Ok(())
+    }
+    fn get_system_interfaces(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<Vec<aes70_model::OcaNetworkSystemInterfaceID>, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 9 }, &[], None)?;
+        let value: Vec<aes70_model::OcaNetworkSystemInterfaceID> = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn set_system_interfaces(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_interfaces: Vec<aes70_model::OcaNetworkSystemInterfaceID>,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 10 }, &[&arg_interfaces], None)?.done();
+        Ok(())
+    }
+    fn get_stream_connectors_source(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<Vec<aes70_model::OcaONo>, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 11 }, &[], None)?;
+        let value: Vec<aes70_model::OcaONo> = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn set_stream_connectors_source(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_stream_connectors: Vec<aes70_model::OcaONo>,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 12 }, &[&arg_stream_connectors], None)?
+            .done();
+        Ok(())
+    }
+    fn get_stream_connectors_sink(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<Vec<aes70_model::OcaONo>, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 13 }, &[], None)?;
+        let value: Vec<aes70_model::OcaONo> = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn set_stream_connectors_sink(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_stream_connectors: Vec<aes70_model::OcaONo>,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 14 }, &[&arg_stream_connectors], None)?
+            .done();
+        Ok(())
+    }
+    fn get_signal_channels_source(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<Vec<aes70_model::OcaONo>, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 15 }, &[], None)?;
+        let value: Vec<aes70_model::OcaONo> = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn set_signal_channels_source(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_signal_channels: Vec<aes70_model::OcaONo>,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 16 }, &[&arg_signal_channels], None)?
+            .done();
+        Ok(())
+    }
+    fn get_signal_channels_sink(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<Vec<aes70_model::OcaONo>, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 17 }, &[], None)?;
+        let value: Vec<aes70_model::OcaONo> = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn set_signal_channels_sink(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_signal_channels: Vec<aes70_model::OcaONo>,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 18 }, &[&arg_signal_channels], None)?
+            .done();
+        Ok(())
+    }
+    fn startup(&mut self, cx: &mut Context<'_>) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 19 }, &[], None)?.done();
+        Ok(())
+    }
+    fn shutdown(&mut self, cx: &mut Context<'_>) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 20 }, &[], None)?.done();
+        Ok(())
+    }
+}
+#[cfg(feature = "test-support")]
+impl OcaStreamConnector for NothingImplemented {}
+#[cfg(feature = "test-support")]
+impl OcaStreamConnector for crate::testing::Echo {
+    fn get_owner_network(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaONo, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 1 }, &[], None)?;
+        let value: aes70_model::OcaONo = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn set_owner_network(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_network: aes70_model::OcaONo,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 2 }, &[&arg_network], None)?.done();
+        Ok(())
+    }
+    fn get_id_advertised(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaStreamConnectorID, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 3 }, &[], None)?;
+        let value: aes70_model::OcaStreamConnectorID = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn set_id_advertised(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_id_advertised: aes70_model::OcaStreamConnectorID,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 4 }, &[&arg_id_advertised], None)?
+            .done();
+        Ok(())
+    }
+    fn get_source_or_sink(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaNetworkMediaSourceOrSink, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 5 }, &[], None)?;
+        let value: aes70_model::OcaNetworkMediaSourceOrSink = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn set_source_or_sink(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_source_or_sink: aes70_model::OcaNetworkMediaSourceOrSink,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 6 }, &[&arg_source_or_sink], None)?
+            .done();
+        Ok(())
+    }
+    fn connect_stream(
+        &mut self,
+        cx: &mut Context<'_>,
+        rest_count: u8,
+        rest: &[u8],
+    ) -> Result<aes70_model::OcaStreamIndex, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 7 }, &[], Some(rest))?;
+        let value: aes70_model::OcaStreamIndex = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn disconnect_stream(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_stream_id: aes70_model::OcaStreamIndex,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 8 }, &[&arg_stream_id], None)?.done();
+        Ok(())
+    }
+    fn get_streams(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<
+        aes70_model::OcaMap<aes70_model::OcaStreamIndex, aes70_model::OcaStream>,
+        OcaStatus,
+    > {
+        let mut a = self.answer(MethodId { level: 3, index: 9 }, &[], None)?;
+        let value: aes70_model::OcaMap<
+            aes70_model::OcaStreamIndex,
+            aes70_model::OcaStream,
+        > = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn get_pins(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<
+        aes70_model::OcaMap<
+            aes70_model::OcaStreamConnectorPinIndex,
+            aes70_model::OcaONo,
+        >,
+        OcaStatus,
+    > {
+        let mut a = self.answer(MethodId { level: 3, index: 10 }, &[], None)?;
+        let value: aes70_model::OcaMap<
+            aes70_model::OcaStreamConnectorPinIndex,
+            aes70_model::OcaONo,
+        > = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn get_status(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaStreamConnectorStatus, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 11 }, &[], None)?;
+        let value: aes70_model::OcaStreamConnectorStatus = a.output()?;
+        a.done();
+        Ok(value)
+    }
+}
+#[cfg(feature = "test-support")]
+impl OcaTaskAgent for NothingImplemented {}
+#[cfg(feature = "test-support")]
+impl OcaTaskAgent for crate::testing::Echo {
+    fn action_prepare(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_program: aes70_model::OcaONo,
+        arg_execution_parameters: aes70_model::OcaBlob,
+        arg_run_mode: aes70_model::OcaProgramRunMode,
+    ) -> Result<(), OcaStatus> {
+        self.answer(
+                MethodId { level: 3, index: 1 },
+                &[&arg_program, &arg_execution_parameters, &arg_run_mode],
+                None,
+            )?
+            .done();
+        Ok(())
+    }
+    fn action_run(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_program: aes70_model::OcaONo,
+        arg_execution_parameters: aes70_model::OcaBlob,
+        arg_run_mode: aes70_model::OcaProgramRunMode,
+    ) -> Result<(), OcaStatus> {
+        self.answer(
+                MethodId { level: 3, index: 2 },
+                &[&arg_program, &arg_execution_parameters, &arg_run_mode],
+                None,
+            )?
+            .done();
+        Ok(())
+    }
+    fn action_start(&mut self, cx: &mut Context<'_>) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 3 }, &[], None)?.done();
+        Ok(())
+    }
+    fn action_stop(&mut self, cx: &mut Context<'_>) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 4 }, &[], None)?.done();
+        Ok(())
+    }
+    fn action_reset(&mut self, cx: &mut Context<'_>) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 5 }, &[], None)?.done();
+        Ok(())
+    }
+    fn action_clear(&mut self, cx: &mut Context<'_>) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 6 }, &[], None)?.done();
+        Ok(())
+    }
+    fn get_blocked(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaBoolean, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 7 }, &[], None)?;
+        let value: aes70_model::OcaBoolean = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn set_blocked(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_blocked: aes70_model::OcaBoolean,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 8 }, &[&arg_blocked], None)?.done();
+        Ok(())
+    }
+    fn get_operational_state(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaTaskOperationalState, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 9 }, &[], None)?;
+        let value: aes70_model::OcaTaskOperationalState = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn get_executable_o_no(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaONo, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 10 }, &[], None)?;
+        let value: aes70_model::OcaONo = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn get_execution_parameters(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaBlob, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 11 }, &[], None)?;
+        let value: aes70_model::OcaBlob = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn get_run_mode(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaProgramRunMode, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 12 }, &[], None)?;
+        let value: aes70_model::OcaProgramRunMode = a.output()?;
+        a.done();
+        Ok(value)
+    }
+}
+#[cfg(feature = "test-support")]
+impl OcaTaskScheduler for NothingImplemented {}
+#[cfg(feature = "test-support")]
+impl OcaTaskScheduler for crate::testing::Echo {
+    fn action_start(&mut self, cx: &mut Context<'_>) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 1 }, &[], None)?.done();
+        Ok(())
+    }
+    fn action_stop(&mut self, cx: &mut Context<'_>) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 2 }, &[], None)?.done();
+        Ok(())
+    }
+    fn action_pause(&mut self, cx: &mut Context<'_>) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 3 }, &[], None)?.done();
+        Ok(())
+    }
+    fn action_drain(&mut self, cx: &mut Context<'_>) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 4 }, &[], None)?.done();
+        Ok(())
+    }
+    fn get_state(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaTaskSchedulerState, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 5 }, &[], None)?;
+        let value: aes70_model::OcaTaskSchedulerState = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn get_task_agents(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<Vec<aes70_model::OcaONo>, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 6 }, &[], None)?;
+        let value: Vec<aes70_model::OcaONo> = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn get_job_queue(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<Vec<aes70_model::OcaJobQueueItem>, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 7 }, &[], None)?;
+        let value: Vec<aes70_model::OcaJobQueueItem> = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn get_job(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_id: aes70_model::OcaID32,
+    ) -> Result<aes70_model::OcaJobQueueItem, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 8 }, &[&arg_id], None)?;
+        let value: aes70_model::OcaJobQueueItem = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn set_job(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_id: aes70_model::OcaID32,
+        arg_item: aes70_model::OcaJobQueueItem,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 9 }, &[&arg_id, &arg_item], None)?
+            .done();
+        Ok(())
+    }
+    fn add_job(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_item: aes70_model::OcaJobQueueItem,
+    ) -> Result<aes70_model::OcaID32, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 10 }, &[&arg_item], None)?;
+        let value: aes70_model::OcaID32 = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn delete_job(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_id: aes70_model::OcaID32,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 11 }, &[&arg_id], None)?.done();
+        Ok(())
+    }
+    fn clear_job_queue(&mut self, cx: &mut Context<'_>) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 12 }, &[], None)?.done();
+        Ok(())
+    }
+}
+#[cfg(feature = "test-support")]
+impl OcaMediaClock3 for NothingImplemented {}
+#[cfg(feature = "test-support")]
+impl OcaMediaClock3 for crate::testing::Echo {
+    fn get_availability(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaMediaClockAvailability, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 1 }, &[], None)?;
+        let value: aes70_model::OcaMediaClockAvailability = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn set_availability(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_availability: aes70_model::OcaMediaClockAvailability,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 2 }, &[&arg_availability], None)?.done();
+        Ok(())
+    }
+    fn get_current_rate(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<(aes70_model::OcaMediaClockRate, aes70_model::OcaONo), OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 3 }, &[], None)?;
+        let value: (aes70_model::OcaMediaClockRate, aes70_model::OcaONo) = (
+            a.output()?,
+            a.output()?,
+        );
+        a.done();
+        Ok(value)
+    }
+    fn set_current_rate(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_rate: aes70_model::OcaMediaClockRate,
+        arg_time_source_o_no: aes70_model::OcaONo,
+    ) -> Result<(), OcaStatus> {
+        self.answer(
+                MethodId { level: 3, index: 4 },
+                &[&arg_rate, &arg_time_source_o_no],
+                None,
+            )?
+            .done();
+        Ok(())
+    }
+    fn get_offset(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaTime, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 5 }, &[], None)?;
+        let value: aes70_model::OcaTime = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn set_offset(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_offset: aes70_model::OcaTime,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 6 }, &[&arg_offset], None)?.done();
+        Ok(())
+    }
+    fn get_supported_rates(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<
+        aes70_model::OcaMap<aes70_model::OcaONo, Vec<aes70_model::OcaMediaClockRate>>,
+        OcaStatus,
+    > {
+        let mut a = self.answer(MethodId { level: 3, index: 7 }, &[], None)?;
+        let value: aes70_model::OcaMap<
+            aes70_model::OcaONo,
+            Vec<aes70_model::OcaMediaClockRate>,
+        > = a.output()?;
+        a.done();
+        Ok(value)
+    }
+}
+#[cfg(feature = "test-support")]
+impl OcaTimeSource for NothingImplemented {}
+#[cfg(feature = "test-support")]
+impl OcaTimeSource for crate::testing::Echo {
+    fn get_availability(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaTimeSourceAvailability, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 1 }, &[], None)?;
+        let value: aes70_model::OcaTimeSourceAvailability = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn get_time_delivery_mechanism(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaTimeDeliveryMechanism, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 2 }, &[], None)?;
+        let value: aes70_model::OcaTimeDeliveryMechanism = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn set_time_delivery_mechanism(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_mechanism: aes70_model::OcaTimeDeliveryMechanism,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 3 }, &[&arg_mechanism], None)?.done();
+        Ok(())
+    }
+    fn get_reference_sdp_description(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaSDPString, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 4 }, &[], None)?;
+        let value: aes70_model::OcaSDPString = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn set_reference_sdp_description(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_parameters: aes70_model::OcaSDPString,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 5 }, &[&arg_parameters], None)?.done();
+        Ok(())
+    }
+    fn get_reference_type(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaTimeReferenceType, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 6 }, &[], None)?;
+        let value: aes70_model::OcaTimeReferenceType = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn set_reference_type(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_reference_type: aes70_model::OcaTimeReferenceType,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 7 }, &[&arg_reference_type], None)?
+            .done();
+        Ok(())
+    }
+    fn get_reference_id(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaString, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 8 }, &[], None)?;
+        let value: aes70_model::OcaString = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn set_reference_id(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_id: aes70_model::OcaString,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 9 }, &[&arg_id], None)?.done();
+        Ok(())
+    }
+    fn get_sync_status(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaTimeSourceSyncStatus, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 10 }, &[], None)?;
+        let value: aes70_model::OcaTimeSourceSyncStatus = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn reset(&mut self, cx: &mut Context<'_>) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 11 }, &[], None)?.done();
+        Ok(())
+    }
+    fn get_time_delivery_parameters(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaParameterRecord, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 12 }, &[], None)?;
+        let value: aes70_model::OcaParameterRecord = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn set_time_delivery_parameters(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_record: aes70_model::OcaParameterRecord,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 13 }, &[&arg_record], None)?.done();
+        Ok(())
+    }
+}
+#[cfg(feature = "test-support")]
+impl OcaPhysicalPosition for NothingImplemented {}
+#[cfg(feature = "test-support")]
+impl OcaPhysicalPosition for crate::testing::Echo {
+    fn get_coordinate_system(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaPositionCoordinateSystem, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 1 }, &[], None)?;
+        let value: aes70_model::OcaPositionCoordinateSystem = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn get_position_descriptor_field_flags(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaPositionDescriptorFieldFlags, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 2 }, &[], None)?;
+        let value: aes70_model::OcaPositionDescriptorFieldFlags = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn get_position_descriptor(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<
+        (
+            aes70_model::OcaPositionDescriptor,
+            aes70_model::OcaPositionDescriptor,
+            aes70_model::OcaPositionDescriptor,
+        ),
+        OcaStatus,
+    > {
+        let mut a = self.answer(MethodId { level: 3, index: 3 }, &[], None)?;
+        let value: (
+            aes70_model::OcaPositionDescriptor,
+            aes70_model::OcaPositionDescriptor,
+            aes70_model::OcaPositionDescriptor,
+        ) = (a.output()?, a.output()?, a.output()?);
+        a.done();
+        Ok(value)
+    }
+    fn set_position_descriptor(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_position_descriptor: aes70_model::OcaPositionDescriptor,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 4 }, &[&arg_position_descriptor], None)?
+            .done();
+        Ok(())
+    }
+}
+#[cfg(feature = "test-support")]
+impl OcaCounterNotifier for NothingImplemented {}
+#[cfg(feature = "test-support")]
+impl OcaCounterNotifier for crate::testing::Echo {
+    fn get_last_update(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<Vec<aes70_model::OcaCounterUpdate>, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 1 }, &[], None)?;
+        let value: Vec<aes70_model::OcaCounterUpdate> = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn get_filter_parameters(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaCounterNotifierFilterParameters, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 2 }, &[], None)?;
+        let value: aes70_model::OcaCounterNotifierFilterParameters = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn set_filter_parameters(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_parameters: aes70_model::OcaCounterNotifierFilterParameters,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 3 }, &[&arg_parameters], None)?.done();
+        Ok(())
+    }
+}
+#[cfg(feature = "test-support")]
+impl OcaCounterSetAgent for NothingImplemented {}
+#[cfg(feature = "test-support")]
+impl OcaCounterSetAgent for crate::testing::Echo {
+    fn get_counter_set(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaCounterSet, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 1 }, &[], None)?;
+        let value: aes70_model::OcaCounterSet = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn set_counter_set(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_counter_set: aes70_model::OcaCounterSet,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 2 }, &[&arg_counter_set], None)?.done();
+        Ok(())
+    }
+    fn get_counter(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_id: aes70_model::OcaID16,
+    ) -> Result<aes70_model::OcaCounter, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 3 }, &[&arg_id], None)?;
+        let value: aes70_model::OcaCounter = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn attach_counter_notifier(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_id: aes70_model::OcaID16,
+        arg_o_no: aes70_model::OcaONo,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 4 }, &[&arg_id, &arg_o_no], None)?
+            .done();
+        Ok(())
+    }
+    fn detach_counter_notifier(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_id: aes70_model::OcaID16,
+        arg_o_no: aes70_model::OcaONo,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 5 }, &[&arg_id, &arg_o_no], None)?
+            .done();
+        Ok(())
+    }
+    fn reset_counter_set(&mut self, cx: &mut Context<'_>) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 6 }, &[], None)?.done();
+        Ok(())
+    }
+    fn reset_counter(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_id: aes70_model::OcaID16,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 7 }, &[&arg_id], None)?.done();
+        Ok(())
+    }
+}
+#[cfg(feature = "test-support")]
+impl OcaMediaTransportSessionAgent for NothingImplemented {}
+#[cfg(feature = "test-support")]
+impl OcaMediaTransportSessionAgent for crate::testing::Echo {
+    fn get_session_type(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaString, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 1 }, &[], None)?;
+        let value: aes70_model::OcaString = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn get_sessions(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<Vec<aes70_model::OcaMediaTransportSession>, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 2 }, &[], None)?;
+        let value: Vec<aes70_model::OcaMediaTransportSession> = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn get_session(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_id: aes70_model::OcaMediaTransportSessionID,
+    ) -> Result<aes70_model::OcaMediaTransportSession, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 3 }, &[&arg_id], None)?;
+        let value: aes70_model::OcaMediaTransportSession = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn add_session(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_session: aes70_model::OcaMediaTransportSession,
+    ) -> Result<aes70_model::OcaMediaTransportSession, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 4 }, &[&arg_session], None)?;
+        let value: aes70_model::OcaMediaTransportSession = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn configure_session(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_i_dinternal: aes70_model::OcaMediaTransportSessionID,
+        arg_i_dexternal: aes70_model::OcaBlob,
+        arg_user_label: aes70_model::OcaString,
+        arg_adaptation_data: aes70_model::OcaBlob,
+    ) -> Result<(), OcaStatus> {
+        self.answer(
+                MethodId { level: 3, index: 5 },
+                &[
+                    &arg_i_dinternal,
+                    &arg_i_dexternal,
+                    &arg_user_label,
+                    &arg_adaptation_data,
+                ],
+                None,
+            )?
+            .done();
+        Ok(())
+    }
+    fn delete_session(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_id: aes70_model::OcaMediaTransportSessionID,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 6 }, &[&arg_id], None)?.done();
+        Ok(())
+    }
+    fn reset_session(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_id: aes70_model::OcaMediaTransportSessionID,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 7 }, &[&arg_id], None)?.done();
+        Ok(())
+    }
+    fn set_streaming_enabled(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_id: aes70_model::OcaMediaTransportSessionID,
+        arg_active: aes70_model::OcaBoolean,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 8 }, &[&arg_id, &arg_active], None)?
+            .done();
+        Ok(())
+    }
+    fn start_streaming(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_id: aes70_model::OcaMediaTransportSessionID,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 9 }, &[&arg_id], None)?.done();
+        Ok(())
+    }
+    fn stop_streaming(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_id: aes70_model::OcaMediaTransportSessionID,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 10 }, &[&arg_id], None)?.done();
+        Ok(())
+    }
+    fn get_session_statuses(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<
+        aes70_model::OcaMap<
+            aes70_model::OcaMediaTransportSessionID,
+            aes70_model::OcaMediaTransportSessionStatus,
+        >,
+        OcaStatus,
+    > {
+        let mut a = self.answer(MethodId { level: 3, index: 11 }, &[], None)?;
+        let value: aes70_model::OcaMap<
+            aes70_model::OcaMediaTransportSessionID,
+            aes70_model::OcaMediaTransportSessionStatus,
+        > = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn get_session_status(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_id: aes70_model::OcaMediaTransportSessionID,
+    ) -> Result<aes70_model::OcaMediaTransportSessionStatus, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 12 }, &[&arg_id], None)?;
+        let value: aes70_model::OcaMediaTransportSessionStatus = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn add_connection(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_session_id: aes70_model::OcaMediaTransportSessionID,
+        arg_connection: aes70_model::OcaMediaTransportSessionConnection,
+    ) -> Result<aes70_model::OcaMediaTransportSessionConnection, OcaStatus> {
+        let mut a = self
+            .answer(
+                MethodId { level: 3, index: 13 },
+                &[&arg_session_id, &arg_connection],
+                None,
+            )?;
+        let value: aes70_model::OcaMediaTransportSessionConnection = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn configure_connection(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_session_id: aes70_model::OcaMediaTransportSessionID,
+        arg_connection_id: aes70_model::OcaMediaTransportSessionConnectionID,
+        arg_local_endpoint_id: aes70_model::OcaMediaStreamEndpointID,
+        arg_remote_endpoint_id: aes70_model::OcaBlob,
+    ) -> Result<(), OcaStatus> {
+        self.answer(
+                MethodId { level: 3, index: 14 },
+                &[
+                    &arg_session_id,
+                    &arg_connection_id,
+                    &arg_local_endpoint_id,
+                    &arg_remote_endpoint_id,
+                ],
+                None,
+            )?
+            .done();
+        Ok(())
+    }
+    fn delete_connection(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_session_id: aes70_model::OcaMediaTransportSessionID,
+        arg_connection_id: aes70_model::OcaMediaTransportSessionConnectionID,
+    ) -> Result<(), OcaStatus> {
+        self.answer(
+                MethodId { level: 3, index: 15 },
+                &[&arg_session_id, &arg_connection_id],
+                None,
+            )?
+            .done();
+        Ok(())
+    }
+    fn delete_connections(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_session_id: aes70_model::OcaMediaTransportSessionID,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 16 }, &[&arg_session_id], None)?.done();
+        Ok(())
+    }
+    fn get_adaptation_data(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaAdaptationData, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 17 }, &[], None)?;
+        let value: aes70_model::OcaAdaptationData = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn set_adaptation_data(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_data: aes70_model::OcaAdaptationData,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 18 }, &[&arg_data], None)?.done();
+        Ok(())
+    }
+}
+#[cfg(feature = "test-support")]
+impl OcaBlockFactoryAgent for NothingImplemented {}
+#[cfg(feature = "test-support")]
+impl OcaBlockFactoryAgent for crate::testing::Echo {
+    fn get_global_type(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaGlobalTypeIdentifier, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 1 }, &[], None)?;
+        let value: aes70_model::OcaGlobalTypeIdentifier = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn set_global_type(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_global_type: aes70_model::OcaGlobalTypeIdentifier,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 2 }, &[&arg_global_type], None)?.done();
+        Ok(())
+    }
+    fn add_proto_action_object(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_class_identification: aes70_model::OcaClassID,
+        arg_construction_parameters: Vec<aes70_model::OcaConstructionParameter>,
+    ) -> Result<aes70_model::OcaProtoONo, OcaStatus> {
+        let mut a = self
+            .answer(
+                MethodId { level: 3, index: 3 },
+                &[&arg_class_identification, &arg_construction_parameters],
+                None,
+            )?;
+        let value: aes70_model::OcaProtoONo = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn add_proto_block_using_factory(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_factory_o_no: aes70_model::OcaONo,
+    ) -> Result<aes70_model::OcaProtoONo, OcaStatus> {
+        let mut a = self
+            .answer(MethodId { level: 3, index: 4 }, &[&arg_factory_o_no], None)?;
+        let value: aes70_model::OcaProtoONo = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn get_proto_action_objects(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<Vec<aes70_model::OcaProtoObjectIdentification>, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 5 }, &[], None)?;
+        let value: Vec<aes70_model::OcaProtoObjectIdentification> = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn add_proto_dataset_object(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_class_identification: aes70_model::OcaClassID,
+        arg_construction_parameters: Vec<aes70_model::OcaConstructionParameter>,
+    ) -> Result<aes70_model::OcaProtoONo, OcaStatus> {
+        let mut a = self
+            .answer(
+                MethodId { level: 3, index: 6 },
+                &[&arg_class_identification, &arg_construction_parameters],
+                None,
+            )?;
+        let value: aes70_model::OcaProtoONo = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn get_proto_dataset_objects(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<Vec<aes70_model::OcaProtoObjectIdentification>, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 7 }, &[], None)?;
+        let value: Vec<aes70_model::OcaProtoObjectIdentification> = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn delete_proto_member(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_proto_object_number: aes70_model::OcaProtoONo,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 8 }, &[&arg_proto_object_number], None)?
+            .done();
+        Ok(())
+    }
+    fn get_proto_block_ports(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<Vec<aes70_model::OcaProtoPort>, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 9 }, &[], None)?;
+        let value: Vec<aes70_model::OcaProtoPort> = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn set_proto_block_ports(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_ports: Vec<aes70_model::OcaProtoPort>,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 10 }, &[&arg_ports], None)?.done();
+        Ok(())
+    }
+    fn set_proto_block_port(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_name: aes70_model::OcaString,
+        arg_port_mode: aes70_model::OcaIODirection,
+    ) -> Result<aes70_model::OcaPortID, OcaStatus> {
+        let mut a = self
+            .answer(
+                MethodId { level: 3, index: 11 },
+                &[&arg_name, &arg_port_mode],
+                None,
+            )?;
+        let value: aes70_model::OcaPortID = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn delete_proto_block_port(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_proto_port_id: aes70_model::OcaPortID,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 12 }, &[&arg_proto_port_id], None)?
+            .done();
+        Ok(())
+    }
+    fn get_proto_signal_paths(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<
+        aes70_model::OcaMap<aes70_model::OcaUint16, aes70_model::OcaProtoSignalPath>,
+        OcaStatus,
+    > {
+        let mut a = self.answer(MethodId { level: 3, index: 13 }, &[], None)?;
+        let value: aes70_model::OcaMap<
+            aes70_model::OcaUint16,
+            aes70_model::OcaProtoSignalPath,
+        > = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn set_proto_signal_paths(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_signal_paths: aes70_model::OcaMap<
+            aes70_model::OcaUint16,
+            aes70_model::OcaProtoSignalPath,
+        >,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 14 }, &[&arg_signal_paths], None)?
+            .done();
+        Ok(())
+    }
+    fn set_proto_signal_path(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_path: aes70_model::OcaProtoSignalPath,
+    ) -> Result<aes70_model::OcaUint16, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 15 }, &[&arg_path], None)?;
+        let value: aes70_model::OcaUint16 = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn delete_proto_signal_path(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaUint16, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 16 }, &[], None)?;
+        let value: aes70_model::OcaUint16 = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn get_proto_block_port_clock_map(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<
+        aes70_model::OcaMap<
+            aes70_model::OcaPortID,
+            aes70_model::OcaProtoPortClockMapEntry,
+        >,
+        OcaStatus,
+    > {
+        let mut a = self.answer(MethodId { level: 3, index: 17 }, &[], None)?;
+        let value: aes70_model::OcaMap<
+            aes70_model::OcaPortID,
+            aes70_model::OcaProtoPortClockMapEntry,
+        > = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn set_proto_block_port_clock_map(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_map: aes70_model::OcaMap<
+            aes70_model::OcaPortID,
+            aes70_model::OcaProtoPortClockMapEntry,
+        >,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 18 }, &[&arg_map], None)?.done();
+        Ok(())
+    }
+    fn set_proto_block_port_clock_map_entry(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_port: aes70_model::OcaPortID,
+        arg_map_entry: aes70_model::OcaProtoPortClockMapEntry,
+    ) -> Result<(), OcaStatus> {
+        self.answer(
+                MethodId { level: 3, index: 19 },
+                &[&arg_port, &arg_map_entry],
+                None,
+            )?
+            .done();
+        Ok(())
+    }
+    fn delete_proto_block_port_clock_map_entry(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_port_id: aes70_model::OcaPortID,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 20 }, &[&arg_port_id], None)?.done();
+        Ok(())
+    }
+}
+#[cfg(feature = "test-support")]
+impl OcaGroup for NothingImplemented {}
+#[cfg(feature = "test-support")]
+impl OcaGroup for crate::testing::Echo {
+    fn get_members(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<Vec<aes70_model::OcaONo>, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 1 }, &[], None)?;
+        let value: Vec<aes70_model::OcaONo> = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn set_members(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_members: Vec<aes70_model::OcaONo>,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 2 }, &[&arg_members], None)?.done();
+        Ok(())
+    }
+    fn add_member(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_member: aes70_model::OcaONo,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 3 }, &[&arg_member], None)?.done();
+        Ok(())
+    }
+    fn remove_member(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_member: aes70_model::OcaONo,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 4 }, &[&arg_member], None)?.done();
+        Ok(())
+    }
+    fn get_group_controller_o_no(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaONo, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 5 }, &[], None)?;
+        let value: aes70_model::OcaONo = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn set_group_controller_o_no(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_o_no: aes70_model::OcaONo,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 6 }, &[&arg_o_no], None)?.done();
+        Ok(())
+    }
+    fn get_aggregation_rule(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaString, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 7 }, &[], None)?;
+        let value: aes70_model::OcaString = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn set_aggregation_rule(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_rule: aes70_model::OcaString,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 8 }, &[&arg_rule], None)?.done();
+        Ok(())
+    }
+    fn get_saturation_rule(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaString, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 9 }, &[], None)?;
+        let value: aes70_model::OcaString = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn set_saturation_rule(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_rule: aes70_model::OcaString,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 10 }, &[&arg_rule], None)?.done();
+        Ok(())
+    }
+}
+#[cfg(feature = "test-support")]
+impl OcaCommandSetAgent for NothingImplemented {}
+#[cfg(feature = "test-support")]
+impl OcaCommandSetAgent for crate::testing::Echo {
+    fn execute(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_commands: aes70_model::OcaList32<aes70_model::OcaCommand>,
+    ) -> Result<aes70_model::OcaList32<aes70_model::OcaCommandResult>, OcaStatus> {
+        let mut a = self
+            .answer(MethodId { level: 3, index: 1 }, &[&arg_commands], None)?;
+        let value: aes70_model::OcaList32<aes70_model::OcaCommandResult> = a.output()?;
+        a.done();
+        Ok(value)
+    }
+}
+#[cfg(feature = "test-support")]
+impl OcaManager for NothingImplemented {}
+#[cfg(feature = "test-support")]
+impl OcaManager for crate::testing::Echo {}
+#[cfg(feature = "test-support")]
+impl OcaDeviceManager for NothingImplemented {}
+#[cfg(feature = "test-support")]
+impl OcaDeviceManager for crate::testing::Echo {
+    fn get_oca_version(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaUint16, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 1 }, &[], None)?;
+        let value: aes70_model::OcaUint16 = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn get_model_guid(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaModelGUID, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 2 }, &[], None)?;
+        let value: aes70_model::OcaModelGUID = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn get_serial_number(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaString, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 3 }, &[], None)?;
+        let value: aes70_model::OcaString = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn get_device_name(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaString, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 4 }, &[], None)?;
+        let value: aes70_model::OcaString = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn set_device_name(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_name: aes70_model::OcaString,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 5 }, &[&arg_name], None)?.done();
+        Ok(())
+    }
+    fn get_model_description(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaModelDescription, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 6 }, &[], None)?;
+        let value: aes70_model::OcaModelDescription = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn get_device_role(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaString, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 7 }, &[], None)?;
+        let value: aes70_model::OcaString = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn set_device_role(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_role: aes70_model::OcaString,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 8 }, &[&arg_role], None)?.done();
+        Ok(())
+    }
+    fn get_user_inventory_code(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaString, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 9 }, &[], None)?;
+        let value: aes70_model::OcaString = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn set_user_inventory_code(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_code: aes70_model::OcaString,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 10 }, &[&arg_code], None)?.done();
+        Ok(())
+    }
+    fn get_enabled(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaBoolean, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 11 }, &[], None)?;
+        let value: aes70_model::OcaBoolean = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn set_enabled(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_enabled: aes70_model::OcaBoolean,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 12 }, &[&arg_enabled], None)?.done();
+        Ok(())
+    }
+    fn get_state(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaDeviceState, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 13 }, &[], None)?;
+        let value: aes70_model::OcaDeviceState = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn set_reset_key(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_key: [u8; 16],
+        arg_address: aes70_model::OcaNetworkAddress,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 14 }, &[&arg_key, &arg_address], None)?
+            .done();
+        Ok(())
+    }
+    fn get_reset_cause(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaResetCause, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 15 }, &[], None)?;
+        let value: aes70_model::OcaResetCause = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn clear_reset_cause(&mut self, cx: &mut Context<'_>) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 16 }, &[], None)?.done();
+        Ok(())
+    }
+    fn get_message(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaString, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 17 }, &[], None)?;
+        let value: aes70_model::OcaString = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn set_message(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_text: aes70_model::OcaString,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 18 }, &[&arg_text], None)?.done();
+        Ok(())
+    }
+    fn get_managers(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<Vec<aes70_model::OcaManagerDescriptor>, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 19 }, &[], None)?;
+        let value: Vec<aes70_model::OcaManagerDescriptor> = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn get_device_revision_id(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaString, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 20 }, &[], None)?;
+        let value: aes70_model::OcaString = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn get_manufacturer(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaManufacturer, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 21 }, &[], None)?;
+        let value: aes70_model::OcaManufacturer = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn get_product(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaProduct, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 22 }, &[], None)?;
+        let value: aes70_model::OcaProduct = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn get_operational_state(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaDeviceOperationalState, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 23 }, &[], None)?;
+        let value: aes70_model::OcaDeviceOperationalState = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn get_logging_enabled(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaBoolean, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 24 }, &[], None)?;
+        let value: aes70_model::OcaBoolean = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn set_logging_enabled(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_enabled: aes70_model::OcaBoolean,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 25 }, &[&arg_enabled], None)?.done();
+        Ok(())
+    }
+    fn get_most_recent_patch_dataset_o_no(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaONo, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 26 }, &[], None)?;
+        let value: aes70_model::OcaONo = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn apply_patch(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_o_no: aes70_model::OcaONo,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 27 }, &[&arg_o_no], None)?.done();
+        Ok(())
+    }
+}
+#[cfg(feature = "test-support")]
+impl OcaSecurityManager for NothingImplemented {}
+#[cfg(feature = "test-support")]
+impl OcaSecurityManager for crate::testing::Echo {
+    fn enable_control_security(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 1 }, &[], None)?.done();
+        Ok(())
+    }
+    fn disable_control_security(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 2 }, &[], None)?.done();
+        Ok(())
+    }
+    fn change_pre_shared_key(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_identity: aes70_model::OcaString,
+        arg_new_key: aes70_model::OcaBlob,
+    ) -> Result<(), OcaStatus> {
+        self.answer(
+                MethodId { level: 3, index: 3 },
+                &[&arg_identity, &arg_new_key],
+                None,
+            )?
+            .done();
+        Ok(())
+    }
+    fn add_pre_shared_key(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_identity: aes70_model::OcaString,
+        arg_key: aes70_model::OcaBlob,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 4 }, &[&arg_identity, &arg_key], None)?
+            .done();
+        Ok(())
+    }
+    fn delete_pre_shared_key(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_identity: aes70_model::OcaString,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 5 }, &[&arg_identity], None)?.done();
+        Ok(())
+    }
+}
+#[cfg(feature = "test-support")]
+impl OcaFirmwareManager for NothingImplemented {}
+#[cfg(feature = "test-support")]
+impl OcaFirmwareManager for crate::testing::Echo {
+    fn get_component_versions(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<Vec<aes70_model::OcaVersion>, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 1 }, &[], None)?;
+        let value: Vec<aes70_model::OcaVersion> = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn start_update_process(&mut self, cx: &mut Context<'_>) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 2 }, &[], None)?.done();
+        Ok(())
+    }
+    fn begin_active_image_update(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_component: aes70_model::OcaComponent,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 3 }, &[&arg_component], None)?.done();
+        Ok(())
+    }
+    fn add_image_data(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_id: aes70_model::OcaUint32,
+        arg_image_data: aes70_model::OcaBlob,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 4 }, &[&arg_id, &arg_image_data], None)?
+            .done();
+        Ok(())
+    }
+    fn verify_image(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_verify_data: aes70_model::OcaBlob,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 5 }, &[&arg_verify_data], None)?.done();
+        Ok(())
+    }
+    fn end_active_image_update(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 6 }, &[], None)?.done();
+        Ok(())
+    }
+    fn begin_passive_component_update(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_component: aes70_model::OcaComponent,
+        arg_server_address: aes70_model::OcaNetworkAddress,
+        arg_update_file_name: aes70_model::OcaString,
+    ) -> Result<(), OcaStatus> {
+        self.answer(
+                MethodId { level: 3, index: 7 },
+                &[&arg_component, &arg_server_address, &arg_update_file_name],
+                None,
+            )?
+            .done();
+        Ok(())
+    }
+    fn end_update_process(&mut self, cx: &mut Context<'_>) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 8 }, &[], None)?.done();
+        Ok(())
+    }
+}
+#[cfg(feature = "test-support")]
+impl OcaSubscriptionManager for NothingImplemented {}
+#[cfg(feature = "test-support")]
+impl OcaSubscriptionManager for crate::testing::Echo {
+    fn add_subscription(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_event: aes70_model::OcaEvent,
+        arg_subscriber: aes70_model::OcaMethod,
+        arg_subscriber_context: aes70_model::OcaBlob,
+        arg_notification_delivery_mode: aes70_model::OcaNotificationDeliveryMode,
+        arg_destination_information: aes70_model::OcaNetworkAddress,
+    ) -> Result<(), OcaStatus> {
+        self.answer(
+                MethodId { level: 3, index: 1 },
+                &[
+                    &arg_event,
+                    &arg_subscriber,
+                    &arg_subscriber_context,
+                    &arg_notification_delivery_mode,
+                    &arg_destination_information,
+                ],
+                None,
+            )?
+            .done();
+        Ok(())
+    }
+    fn remove_subscription(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_event: aes70_model::OcaEvent,
+        arg_subscriber: aes70_model::OcaMethod,
+    ) -> Result<(), OcaStatus> {
+        self.answer(
+                MethodId { level: 3, index: 2 },
+                &[&arg_event, &arg_subscriber],
+                None,
+            )?
+            .done();
+        Ok(())
+    }
+    fn disable_notifications(&mut self, cx: &mut Context<'_>) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 3 }, &[], None)?.done();
+        Ok(())
+    }
+    fn re_enable_notifications(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 4 }, &[], None)?.done();
+        Ok(())
+    }
+    fn add_property_change_subscription(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_emitter: aes70_model::OcaONo,
+        arg_property: aes70_model::OcaPropertyID,
+        arg_subscriber: aes70_model::OcaMethod,
+        arg_subscriber_context: aes70_model::OcaBlob,
+        arg_notification_delivery_mode: aes70_model::OcaNotificationDeliveryMode,
+        arg_destination_information: aes70_model::OcaNetworkAddress,
+    ) -> Result<(), OcaStatus> {
+        self.answer(
+                MethodId { level: 3, index: 5 },
+                &[
+                    &arg_emitter,
+                    &arg_property,
+                    &arg_subscriber,
+                    &arg_subscriber_context,
+                    &arg_notification_delivery_mode,
+                    &arg_destination_information,
+                ],
+                None,
+            )?
+            .done();
+        Ok(())
+    }
+    fn remove_property_change_subscription(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_emitter: aes70_model::OcaONo,
+        arg_property: aes70_model::OcaPropertyID,
+        arg_subscriber: aes70_model::OcaMethod,
+    ) -> Result<(), OcaStatus> {
+        self.answer(
+                MethodId { level: 3, index: 6 },
+                &[&arg_emitter, &arg_property, &arg_subscriber],
+                None,
+            )?
+            .done();
+        Ok(())
+    }
+    fn get_maximum_subscriber_context_length(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaUint16, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 7 }, &[], None)?;
+        let value: aes70_model::OcaUint16 = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn add_subscription2(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_event: aes70_model::OcaEvent,
+        arg_notification_delivery_mode: aes70_model::OcaNotificationDeliveryMode,
+        arg_destination_information: aes70_model::OcaNetworkAddress,
+    ) -> Result<(), OcaStatus> {
+        self.answer(
+                MethodId { level: 3, index: 8 },
+                &[
+                    &arg_event,
+                    &arg_notification_delivery_mode,
+                    &arg_destination_information,
+                ],
+                None,
+            )?
+            .done();
+        Ok(())
+    }
+    fn remove_subscription2(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_event: aes70_model::OcaEvent,
+        arg_notification_delivery_mode: aes70_model::OcaNotificationDeliveryMode,
+        arg_destination_information: aes70_model::OcaNetworkAddress,
+    ) -> Result<(), OcaStatus> {
+        self.answer(
+                MethodId { level: 3, index: 9 },
+                &[
+                    &arg_event,
+                    &arg_notification_delivery_mode,
+                    &arg_destination_information,
+                ],
+                None,
+            )?
+            .done();
+        Ok(())
+    }
+    fn add_property_change_subscription2(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_emitter: aes70_model::OcaONo,
+        arg_property: aes70_model::OcaPropertyID,
+        arg_notification_delivery_mode: aes70_model::OcaNotificationDeliveryMode,
+        arg_destination_information: aes70_model::OcaNetworkAddress,
+    ) -> Result<(), OcaStatus> {
+        self.answer(
+                MethodId { level: 3, index: 10 },
+                &[
+                    &arg_emitter,
+                    &arg_property,
+                    &arg_notification_delivery_mode,
+                    &arg_destination_information,
+                ],
+                None,
+            )?
+            .done();
+        Ok(())
+    }
+    fn remove_property_change_subscription2(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_emitter: aes70_model::OcaONo,
+        arg_property: aes70_model::OcaPropertyID,
+        arg_notification_delivery_mode: aes70_model::OcaNotificationDeliveryMode,
+        arg_destination_information: aes70_model::OcaNetworkAddress,
+    ) -> Result<(), OcaStatus> {
+        self.answer(
+                MethodId { level: 3, index: 11 },
+                &[
+                    &arg_emitter,
+                    &arg_property,
+                    &arg_notification_delivery_mode,
+                    &arg_destination_information,
+                ],
+                None,
+            )?
+            .done();
+        Ok(())
+    }
+    fn add_subscription2_list(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_events: Vec<aes70_model::OcaEvent>,
+        arg_notification_delivery_mode: aes70_model::OcaNotificationDeliveryMode,
+        arg_destination_information: aes70_model::OcaNetworkAddress,
+    ) -> Result<Vec<aes70_model::OcaStatus>, OcaStatus> {
+        let mut a = self
+            .answer(
+                MethodId { level: 3, index: 12 },
+                &[
+                    &arg_events,
+                    &arg_notification_delivery_mode,
+                    &arg_destination_information,
+                ],
+                None,
+            )?;
+        let value: Vec<aes70_model::OcaStatus> = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn remove_subscription2_list(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_events: Vec<aes70_model::OcaEvent>,
+        arg_notification_delivery_mode: aes70_model::OcaNotificationDeliveryMode,
+        arg_destination_information: aes70_model::OcaNetworkAddress,
+    ) -> Result<(), OcaStatus> {
+        self.answer(
+                MethodId { level: 3, index: 13 },
+                &[
+                    &arg_events,
+                    &arg_notification_delivery_mode,
+                    &arg_destination_information,
+                ],
+                None,
+            )?
+            .done();
+        Ok(())
+    }
+    fn add_property_change_subscription2_list(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_emitters: Vec<aes70_model::OcaONo>,
+        arg_properties: Vec<aes70_model::OcaPropertyID>,
+        arg_notification_delivery_mode: aes70_model::OcaNotificationDeliveryMode,
+        arg_destination_information: aes70_model::OcaNetworkAddress,
+    ) -> Result<Vec<aes70_model::OcaStatus>, OcaStatus> {
+        let mut a = self
+            .answer(
+                MethodId { level: 3, index: 14 },
+                &[
+                    &arg_emitters,
+                    &arg_properties,
+                    &arg_notification_delivery_mode,
+                    &arg_destination_information,
+                ],
+                None,
+            )?;
+        let value: Vec<aes70_model::OcaStatus> = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn remove_property_change_subscription2_list(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_emitters: Vec<aes70_model::OcaONo>,
+        arg_properties: Vec<aes70_model::OcaPropertyID>,
+        arg_notification_delivery_mode: aes70_model::OcaNotificationDeliveryMode,
+        arg_destination_information: aes70_model::OcaNetworkAddress,
+    ) -> Result<(), OcaStatus> {
+        self.answer(
+                MethodId { level: 3, index: 15 },
+                &[
+                    &arg_emitters,
+                    &arg_properties,
+                    &arg_notification_delivery_mode,
+                    &arg_destination_information,
+                ],
+                None,
+            )?
+            .done();
+        Ok(())
+    }
+}
+#[cfg(feature = "test-support")]
+impl OcaPowerManager for NothingImplemented {}
+#[cfg(feature = "test-support")]
+impl OcaPowerManager for crate::testing::Echo {
+    fn get_state(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaPowerState, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 1 }, &[], None)?;
+        let value: aes70_model::OcaPowerState = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn set_target_state(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_state: aes70_model::OcaPowerState,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 2 }, &[&arg_state], None)?.done();
+        Ok(())
+    }
+    fn get_power_supplies(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<Vec<aes70_model::OcaONo>, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 3 }, &[], None)?;
+        let value: Vec<aes70_model::OcaONo> = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn get_active_power_supplies(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<Vec<aes70_model::OcaONo>, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 4 }, &[], None)?;
+        let value: Vec<aes70_model::OcaONo> = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn exchange_power_supply(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_old_psu: aes70_model::OcaONo,
+        arg_new_psu: aes70_model::OcaONo,
+        arg_power_off_old: aes70_model::OcaBoolean,
+    ) -> Result<(), OcaStatus> {
+        self.answer(
+                MethodId { level: 3, index: 5 },
+                &[&arg_old_psu, &arg_new_psu, &arg_power_off_old],
+                None,
+            )?
+            .done();
+        Ok(())
+    }
+    fn get_auto_state(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaBoolean, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 6 }, &[], None)?;
+        let value: aes70_model::OcaBoolean = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn get_target_state(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaPowerState, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 7 }, &[], None)?;
+        let value: aes70_model::OcaPowerState = a.output()?;
+        a.done();
+        Ok(value)
+    }
+}
+#[cfg(feature = "test-support")]
+impl OcaNetworkManager for NothingImplemented {}
+#[cfg(feature = "test-support")]
+impl OcaNetworkManager for crate::testing::Echo {
+    fn get_networks(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<Vec<aes70_model::OcaONo>, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 1 }, &[], None)?;
+        let value: Vec<aes70_model::OcaONo> = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn get_stream_networks(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<Vec<aes70_model::OcaONo>, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 2 }, &[], None)?;
+        let value: Vec<aes70_model::OcaONo> = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn get_control_networks(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<Vec<aes70_model::OcaONo>, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 3 }, &[], None)?;
+        let value: Vec<aes70_model::OcaONo> = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn get_media_transport_networks(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<Vec<aes70_model::OcaONo>, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 4 }, &[], None)?;
+        let value: Vec<aes70_model::OcaONo> = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn get_network_interfaces(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<Vec<aes70_model::OcaONo>, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 5 }, &[], None)?;
+        let value: Vec<aes70_model::OcaONo> = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn get_network_applications(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<Vec<aes70_model::OcaONo>, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 6 }, &[], None)?;
+        let value: Vec<aes70_model::OcaONo> = a.output()?;
+        a.done();
+        Ok(value)
+    }
+}
+#[cfg(feature = "test-support")]
+impl OcaMediaClockManager for NothingImplemented {}
+#[cfg(feature = "test-support")]
+impl OcaMediaClockManager for crate::testing::Echo {
+    fn get_clocks(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<Vec<aes70_model::OcaONo>, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 1 }, &[], None)?;
+        let value: Vec<aes70_model::OcaONo> = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn get_media_clock_types_supported(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<Vec<aes70_model::OcaMediaClockType>, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 2 }, &[], None)?;
+        let value: Vec<aes70_model::OcaMediaClockType> = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn get_clock3s(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<Vec<aes70_model::OcaONo>, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 3 }, &[], None)?;
+        let value: Vec<aes70_model::OcaONo> = a.output()?;
+        a.done();
+        Ok(value)
+    }
+}
+#[cfg(feature = "test-support")]
+impl OcaLibraryManager for NothingImplemented {}
+#[cfg(feature = "test-support")]
+impl OcaLibraryManager for crate::testing::Echo {
+    fn add_library(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_type_: aes70_model::OcaLibVolType,
+    ) -> Result<aes70_model::OcaLibraryIdentifier, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 1 }, &[&arg_type_], None)?;
+        let value: aes70_model::OcaLibraryIdentifier = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn delete_library(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_id: aes70_model::OcaONo,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 2 }, &[&arg_id], None)?.done();
+        Ok(())
+    }
+    fn get_library_count(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_type_: aes70_model::OcaLibVolType,
+    ) -> Result<aes70_model::OcaUint16, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 3 }, &[&arg_type_], None)?;
+        let value: aes70_model::OcaUint16 = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn get_library_list(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_type_: aes70_model::OcaLibVolType,
+    ) -> Result<Vec<aes70_model::OcaLibraryIdentifier>, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 4 }, &[&arg_type_], None)?;
+        let value: Vec<aes70_model::OcaLibraryIdentifier> = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn get_current_patch(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaLibVolIdentifier, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 5 }, &[], None)?;
+        let value: aes70_model::OcaLibVolIdentifier = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn apply_patch(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_id: aes70_model::OcaLibVolIdentifier,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 6 }, &[&arg_id], None)?.done();
+        Ok(())
+    }
+}
+#[cfg(feature = "test-support")]
+impl OcaAudioProcessingManager for NothingImplemented {}
+#[cfg(feature = "test-support")]
+impl OcaAudioProcessingManager for crate::testing::Echo {}
+#[cfg(feature = "test-support")]
+impl OcaDeviceTimeManager for NothingImplemented {}
+#[cfg(feature = "test-support")]
+impl OcaDeviceTimeManager for crate::testing::Echo {
+    fn get_device_time_ntp(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaTimeNTP, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 1 }, &[], None)?;
+        let value: aes70_model::OcaTimeNTP = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn set_device_time_ntp(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_device_time: aes70_model::OcaTimeNTP,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 2 }, &[&arg_device_time], None)?.done();
+        Ok(())
+    }
+    fn get_time_sources(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<Vec<aes70_model::OcaONo>, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 3 }, &[], None)?;
+        let value: Vec<aes70_model::OcaONo> = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn get_current_device_time_source(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaONo, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 4 }, &[], None)?;
+        let value: aes70_model::OcaONo = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn set_current_device_time_source(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_time_source_o_no: aes70_model::OcaONo,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 5 }, &[&arg_time_source_o_no], None)?
+            .done();
+        Ok(())
+    }
+    fn get_device_time(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaTime, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 6 }, &[], None)?;
+        let value: aes70_model::OcaTime = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn set_device_time(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_device_time: aes70_model::OcaTime,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 7 }, &[&arg_device_time], None)?.done();
+        Ok(())
+    }
+}
+#[cfg(feature = "test-support")]
+impl OcaTaskManager for NothingImplemented {}
+#[cfg(feature = "test-support")]
+impl OcaTaskManager for crate::testing::Echo {
+    fn enable(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_enable: aes70_model::OcaBoolean,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 1 }, &[&arg_enable], None)?.done();
+        Ok(())
+    }
+    fn control_all_tasks(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_command: aes70_model::OcaTaskCommand,
+        arg_application_task_parameter: aes70_model::OcaBlob,
+    ) -> Result<(), OcaStatus> {
+        self.answer(
+                MethodId { level: 3, index: 2 },
+                &[&arg_command, &arg_application_task_parameter],
+                None,
+            )?
+            .done();
+        Ok(())
+    }
+    fn control_task_group(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_group_id: aes70_model::OcaID16,
+        arg_command: aes70_model::OcaTaskCommand,
+        arg_application_task_parameter: aes70_model::OcaBlob,
+    ) -> Result<(), OcaStatus> {
+        self.answer(
+                MethodId { level: 3, index: 3 },
+                &[&arg_group_id, &arg_command, &arg_application_task_parameter],
+                None,
+            )?
+            .done();
+        Ok(())
+    }
+    fn control_task(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_task_id: aes70_model::OcaTaskID,
+        arg_command: aes70_model::OcaTaskCommand,
+        arg_application_task_parameter: aes70_model::OcaBlob,
+    ) -> Result<(), OcaStatus> {
+        self.answer(
+                MethodId { level: 3, index: 4 },
+                &[&arg_task_id, &arg_command, &arg_application_task_parameter],
+                None,
+            )?
+            .done();
+        Ok(())
+    }
+    fn get_state(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaTaskManagerState, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 5 }, &[], None)?;
+        let value: aes70_model::OcaTaskManagerState = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn get_task_statuses(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaTaskStatus, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 6 }, &[], None)?;
+        let value: aes70_model::OcaTaskStatus = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn get_task_status(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_task_id: aes70_model::OcaTaskID,
+    ) -> Result<aes70_model::OcaTaskStatus, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 7 }, &[&arg_task_id], None)?;
+        let value: aes70_model::OcaTaskStatus = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn add_task(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_task: aes70_model::OcaTask,
+    ) -> Result<aes70_model::OcaTask, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 8 }, &[&arg_task], None)?;
+        let value: aes70_model::OcaTask = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn get_tasks(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<
+        aes70_model::OcaMap<aes70_model::OcaTaskID, aes70_model::OcaTask>,
+        OcaStatus,
+    > {
+        let mut a = self.answer(MethodId { level: 3, index: 9 }, &[], None)?;
+        let value: aes70_model::OcaMap<aes70_model::OcaTaskID, aes70_model::OcaTask> = a
+            .output()?;
+        a.done();
+        Ok(value)
+    }
+    fn get_task(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_id: aes70_model::OcaTaskID,
+    ) -> Result<aes70_model::OcaTask, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 10 }, &[&arg_id], None)?;
+        let value: aes70_model::OcaTask = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn set_task(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_id: aes70_model::OcaTaskID,
+        arg_task: aes70_model::OcaTask,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 11 }, &[&arg_id, &arg_task], None)?
+            .done();
+        Ok(())
+    }
+    fn delete_task(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_id: aes70_model::OcaTaskID,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 12 }, &[&arg_id], None)?.done();
+        Ok(())
+    }
+}
+#[cfg(feature = "test-support")]
+impl OcaCodingManager for NothingImplemented {}
+#[cfg(feature = "test-support")]
+impl OcaCodingManager for crate::testing::Echo {
+    fn get_available_encoding_schemes(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<
+        aes70_model::OcaMap<aes70_model::OcaMediaCodingSchemeID, aes70_model::OcaString>,
+        OcaStatus,
+    > {
+        let mut a = self.answer(MethodId { level: 3, index: 1 }, &[], None)?;
+        let value: aes70_model::OcaMap<
+            aes70_model::OcaMediaCodingSchemeID,
+            aes70_model::OcaString,
+        > = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn get_available_decoding_schemes(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<
+        aes70_model::OcaMap<aes70_model::OcaMediaCodingSchemeID, aes70_model::OcaString>,
+        OcaStatus,
+    > {
+        let mut a = self.answer(MethodId { level: 3, index: 2 }, &[], None)?;
+        let value: aes70_model::OcaMap<
+            aes70_model::OcaMediaCodingSchemeID,
+            aes70_model::OcaString,
+        > = a.output()?;
+        a.done();
+        Ok(value)
+    }
+}
+#[cfg(feature = "test-support")]
+impl OcaDiagnosticManager for NothingImplemented {}
+#[cfg(feature = "test-support")]
+impl OcaDiagnosticManager for crate::testing::Echo {}
+#[cfg(feature = "test-support")]
+impl OcaLockManager for NothingImplemented {}
+#[cfg(feature = "test-support")]
+impl OcaLockManager for crate::testing::Echo {
+    fn lock_wait(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_target: aes70_model::OcaONo,
+        arg_type_: aes70_model::OcaLockState,
+        arg_timeout: aes70_model::OcaTimeInterval,
+    ) -> Result<(), OcaStatus> {
+        self.answer(
+                MethodId { level: 3, index: 1 },
+                &[&arg_target, &arg_type_, &arg_timeout],
+                None,
+            )?
+            .done();
+        Ok(())
+    }
+    fn abort_waits(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_o_no: aes70_model::OcaONo,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 2 }, &[&arg_o_no], None)?.done();
+        Ok(())
+    }
+}
+#[cfg(feature = "test-support")]
+impl OcaApplicationNetwork for NothingImplemented {}
+#[cfg(feature = "test-support")]
+impl OcaApplicationNetwork for crate::testing::Echo {
+    fn get_label(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaString, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 2, index: 1 }, &[], None)?;
+        let value: aes70_model::OcaString = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn set_label(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_label: aes70_model::OcaString,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 2, index: 2 }, &[&arg_label], None)?.done();
+        Ok(())
+    }
+    fn get_owner(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaONo, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 2, index: 3 }, &[], None)?;
+        let value: aes70_model::OcaONo = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn get_service_id(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaApplicationNetworkServiceID, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 2, index: 4 }, &[], None)?;
+        let value: aes70_model::OcaApplicationNetworkServiceID = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn set_service_id(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_name: aes70_model::OcaApplicationNetworkServiceID,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 2, index: 5 }, &[&arg_name], None)?.done();
+        Ok(())
+    }
+    fn get_system_interfaces(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<Vec<aes70_model::OcaNetworkSystemInterfaceDescriptor>, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 2, index: 6 }, &[], None)?;
+        let value: Vec<aes70_model::OcaNetworkSystemInterfaceDescriptor> = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn set_system_interfaces(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_descriptors: Vec<aes70_model::OcaNetworkSystemInterfaceDescriptor>,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 2, index: 7 }, &[&arg_descriptors], None)?.done();
+        Ok(())
+    }
+    fn get_state(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaApplicationNetworkState, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 2, index: 8 }, &[], None)?;
+        let value: aes70_model::OcaApplicationNetworkState = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn get_error_code(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaUint16, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 2, index: 9 }, &[], None)?;
+        let value: aes70_model::OcaUint16 = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn control(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_command: aes70_model::OcaApplicationNetworkCommand,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 2, index: 10 }, &[&arg_command], None)?.done();
+        Ok(())
+    }
+    fn get_path(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<(aes70_model::OcaRolePath, aes70_model::OcaONoPath), OcaStatus> {
+        let mut a = self.answer(MethodId { level: 2, index: 11 }, &[], None)?;
+        let value: (aes70_model::OcaRolePath, aes70_model::OcaONoPath) = (
+            a.output()?,
+            a.output()?,
+        );
+        a.done();
+        Ok(value)
+    }
+}
+#[cfg(feature = "test-support")]
+impl OcaControlNetwork for NothingImplemented {}
+#[cfg(feature = "test-support")]
+impl OcaControlNetwork for crate::testing::Echo {
+    fn get_control_protocol(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaNetworkControlProtocol, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 1 }, &[], None)?;
+        let value: aes70_model::OcaNetworkControlProtocol = a.output()?;
+        a.done();
+        Ok(value)
+    }
+}
+#[cfg(feature = "test-support")]
+impl OcaMediaTransportNetwork for NothingImplemented {}
+#[cfg(feature = "test-support")]
+impl OcaMediaTransportNetwork for crate::testing::Echo {
+    fn get_media_protocol(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaNetworkMediaProtocol, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 1 }, &[], None)?;
+        let value: aes70_model::OcaNetworkMediaProtocol = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn get_ports(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<Vec<aes70_model::OcaPort>, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 2 }, &[], None)?;
+        let value: Vec<aes70_model::OcaPort> = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn get_port_name(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_port_id: aes70_model::OcaPortID,
+    ) -> Result<aes70_model::OcaString, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 3 }, &[&arg_port_id], None)?;
+        let value: aes70_model::OcaString = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn set_port_name(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_port_id: aes70_model::OcaPortID,
+        arg_name: aes70_model::OcaString,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 4 }, &[&arg_port_id, &arg_name], None)?
+            .done();
+        Ok(())
+    }
+    fn get_max_source_connectors(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaUint16, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 5 }, &[], None)?;
+        let value: aes70_model::OcaUint16 = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn get_max_sink_connectors(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaUint16, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 6 }, &[], None)?;
+        let value: aes70_model::OcaUint16 = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn get_max_pins_per_connector(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaUint16, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 7 }, &[], None)?;
+        let value: aes70_model::OcaUint16 = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn get_max_ports_per_pin(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaUint16, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 8 }, &[], None)?;
+        let value: aes70_model::OcaUint16 = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn get_source_connectors(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<Vec<aes70_model::OcaMediaSourceConnector>, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 9 }, &[], None)?;
+        let value: Vec<aes70_model::OcaMediaSourceConnector> = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn get_source_connector(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_id: aes70_model::OcaMediaConnectorID,
+    ) -> Result<aes70_model::OcaMediaSourceConnector, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 10 }, &[&arg_id], None)?;
+        let value: aes70_model::OcaMediaSourceConnector = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn get_sink_connectors(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<Vec<aes70_model::OcaMediaSinkConnector>, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 11 }, &[], None)?;
+        let value: Vec<aes70_model::OcaMediaSinkConnector> = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn get_sink_connector(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_id: aes70_model::OcaMediaConnectorID,
+    ) -> Result<aes70_model::OcaMediaSinkConnector, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 12 }, &[&arg_id], None)?;
+        let value: aes70_model::OcaMediaSinkConnector = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn get_connectors_statuses(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<Vec<aes70_model::OcaMediaConnectorStatus>, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 13 }, &[], None)?;
+        let value: Vec<aes70_model::OcaMediaConnectorStatus> = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn get_connector_status(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_connector_id: aes70_model::OcaMediaConnectorID,
+    ) -> Result<aes70_model::OcaMediaConnectorStatus, OcaStatus> {
+        let mut a = self
+            .answer(MethodId { level: 3, index: 14 }, &[&arg_connector_id], None)?;
+        let value: aes70_model::OcaMediaConnectorStatus = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn add_source_connector(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_connector: aes70_model::OcaMediaSourceConnector,
+        arg_initial_status: aes70_model::OcaMediaConnectorState,
+    ) -> Result<(), OcaStatus> {
+        self.answer(
+                MethodId { level: 3, index: 15 },
+                &[&arg_connector, &arg_initial_status],
+                None,
+            )?
+            .done();
+        Ok(())
+    }
+    fn add_sink_connector(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_initial_status: aes70_model::OcaMediaConnectorStatus,
+        arg_connector: aes70_model::OcaMediaSinkConnector,
+    ) -> Result<aes70_model::OcaMediaSinkConnector, OcaStatus> {
+        let mut a = self
+            .answer(
+                MethodId { level: 3, index: 16 },
+                &[&arg_initial_status, &arg_connector],
+                None,
+            )?;
+        let value: aes70_model::OcaMediaSinkConnector = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn control_connector(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_connector_id: aes70_model::OcaMediaConnectorID,
+        arg_command: aes70_model::OcaMediaConnectorCommand,
+    ) -> Result<(), OcaStatus> {
+        self.answer(
+                MethodId { level: 3, index: 17 },
+                &[&arg_connector_id, &arg_command],
+                None,
+            )?
+            .done();
+        Ok(())
+    }
+    fn set_source_connector_pin_map(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_connector_id: aes70_model::OcaMediaConnectorID,
+        arg_channel_pin_map: aes70_model::OcaMap<
+            aes70_model::OcaUint16,
+            aes70_model::OcaPortID,
+        >,
+    ) -> Result<(), OcaStatus> {
+        self.answer(
+                MethodId { level: 3, index: 18 },
+                &[&arg_connector_id, &arg_channel_pin_map],
+                None,
+            )?
+            .done();
+        Ok(())
+    }
+    fn set_sink_connector_pin_map(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_connector_id: aes70_model::OcaMediaConnectorID,
+        arg_channel_pin_map: aes70_model::OcaMultiMap<
+            aes70_model::OcaUint16,
+            aes70_model::OcaPortID,
+        >,
+    ) -> Result<(), OcaStatus> {
+        self.answer(
+                MethodId { level: 3, index: 19 },
+                &[&arg_connector_id, &arg_channel_pin_map],
+                None,
+            )?
+            .done();
+        Ok(())
+    }
+    fn set_connector_connection(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_connector_id: aes70_model::OcaMediaConnectorID,
+        arg_connection: aes70_model::OcaMediaConnection,
+    ) -> Result<(), OcaStatus> {
+        self.answer(
+                MethodId { level: 3, index: 20 },
+                &[&arg_connector_id, &arg_connection],
+                None,
+            )?
+            .done();
+        Ok(())
+    }
+    fn set_connector_coding(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_connector_id: aes70_model::OcaMediaConnectorID,
+        arg_coding: aes70_model::OcaMediaCoding,
+    ) -> Result<(), OcaStatus> {
+        self.answer(
+                MethodId { level: 3, index: 21 },
+                &[&arg_connector_id, &arg_coding],
+                None,
+            )?
+            .done();
+        Ok(())
+    }
+    fn set_connector_alignment_level(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_connector_id: aes70_model::OcaMediaConnectorID,
+        arg_level: aes70_model::OcaDBFS,
+    ) -> Result<(), OcaStatus> {
+        self.answer(
+                MethodId { level: 3, index: 22 },
+                &[&arg_connector_id, &arg_level],
+                None,
+            )?
+            .done();
+        Ok(())
+    }
+    fn set_connector_alignment_gain(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_connector_id: aes70_model::OcaMediaConnectorID,
+        arg_gain: aes70_model::OcaDB,
+    ) -> Result<(), OcaStatus> {
+        self.answer(
+                MethodId { level: 3, index: 23 },
+                &[&arg_connector_id, &arg_gain],
+                None,
+            )?
+            .done();
+        Ok(())
+    }
+    fn delete_connector(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_id: aes70_model::OcaMediaConnectorID,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 24 }, &[&arg_id], None)?.done();
+        Ok(())
+    }
+    fn get_alignment_level(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<
+        (aes70_model::OcaDBFS, aes70_model::OcaDBFS, aes70_model::OcaDBFS),
+        OcaStatus,
+    > {
+        let mut a = self.answer(MethodId { level: 3, index: 25 }, &[], None)?;
+        let value: (aes70_model::OcaDBFS, aes70_model::OcaDBFS, aes70_model::OcaDBFS) = (
+            a.output()?,
+            a.output()?,
+            a.output()?,
+        );
+        a.done();
+        Ok(value)
+    }
+    fn get_alignment_gain(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<
+        (aes70_model::OcaDB, aes70_model::OcaDB, aes70_model::OcaDB),
+        OcaStatus,
+    > {
+        let mut a = self.answer(MethodId { level: 3, index: 26 }, &[], None)?;
+        let value: (aes70_model::OcaDB, aes70_model::OcaDB, aes70_model::OcaDB) = (
+            a.output()?,
+            a.output()?,
+            a.output()?,
+        );
+        a.done();
+        Ok(value)
+    }
+}
+#[cfg(feature = "test-support")]
+impl OcaDataset for NothingImplemented {}
+#[cfg(feature = "test-support")]
+impl OcaDataset for crate::testing::Echo {
+    fn open_read(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_requested_lock_state: aes70_model::OcaLockState,
+    ) -> Result<(aes70_model::OcaUint64, aes70_model::OcaIOSessionHandle), OcaStatus> {
+        let mut a = self
+            .answer(
+                MethodId { level: 2, index: 1 },
+                &[&arg_requested_lock_state],
+                None,
+            )?;
+        let value: (aes70_model::OcaUint64, aes70_model::OcaIOSessionHandle) = (
+            a.output()?,
+            a.output()?,
+        );
+        a.done();
+        Ok(value)
+    }
+    fn open_write(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_requested_lock_state: aes70_model::OcaLockState,
+    ) -> Result<(aes70_model::OcaUint64, aes70_model::OcaIOSessionHandle), OcaStatus> {
+        let mut a = self
+            .answer(
+                MethodId { level: 2, index: 2 },
+                &[&arg_requested_lock_state],
+                None,
+            )?;
+        let value: (aes70_model::OcaUint64, aes70_model::OcaIOSessionHandle) = (
+            a.output()?,
+            a.output()?,
+        );
+        a.done();
+        Ok(value)
+    }
+    fn close(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_handle: aes70_model::OcaIOSessionHandle,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 2, index: 3 }, &[&arg_handle], None)?.done();
+        Ok(())
+    }
+    fn read(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_handle: aes70_model::OcaIOSessionHandle,
+        arg_position: aes70_model::OcaUint64,
+        arg_part_size: aes70_model::OcaUint64,
+    ) -> Result<(aes70_model::OcaBoolean, aes70_model::OcaLongBlob), OcaStatus> {
+        let mut a = self
+            .answer(
+                MethodId { level: 2, index: 4 },
+                &[&arg_handle, &arg_position, &arg_part_size],
+                None,
+            )?;
+        let value: (aes70_model::OcaBoolean, aes70_model::OcaLongBlob) = (
+            a.output()?,
+            a.output()?,
+        );
+        a.done();
+        Ok(value)
+    }
+    fn write(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_handle: aes70_model::OcaIOSessionHandle,
+        arg_position: aes70_model::OcaUint64,
+        arg_part: aes70_model::OcaLongBlob,
+    ) -> Result<(), OcaStatus> {
+        self.answer(
+                MethodId { level: 2, index: 5 },
+                &[&arg_handle, &arg_position, &arg_part],
+                None,
+            )?
+            .done();
+        Ok(())
+    }
+    fn clear(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_handle: aes70_model::OcaIOSessionHandle,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 2, index: 6 }, &[&arg_handle], None)?.done();
+        Ok(())
+    }
+    fn get_owner(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaONo, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 2, index: 7 }, &[], None)?;
+        let value: aes70_model::OcaONo = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn get_name(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaString, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 2, index: 8 }, &[], None)?;
+        let value: aes70_model::OcaString = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn set_name(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_name: aes70_model::OcaString,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 2, index: 9 }, &[&arg_name], None)?.done();
+        Ok(())
+    }
+    fn get_type(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaString, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 2, index: 10 }, &[], None)?;
+        let value: aes70_model::OcaString = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn set_type(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_type_: aes70_model::OcaString,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 2, index: 11 }, &[&arg_type_], None)?.done();
+        Ok(())
+    }
+    fn get_read_only(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaBoolean, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 2, index: 12 }, &[], None)?;
+        let value: aes70_model::OcaBoolean = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn set_read_only(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_read_only: aes70_model::OcaBoolean,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 2, index: 13 }, &[&arg_read_only], None)?.done();
+        Ok(())
+    }
+    fn get_last_modification_time(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaTime, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 2, index: 14 }, &[], None)?;
+        let value: aes70_model::OcaTime = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn get_dataset_sizes(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<(aes70_model::OcaUint64, aes70_model::OcaUint64), OcaStatus> {
+        let mut a = self.answer(MethodId { level: 2, index: 15 }, &[], None)?;
+        let value: (aes70_model::OcaUint64, aes70_model::OcaUint64) = (
+            a.output()?,
+            a.output()?,
+        );
+        a.done();
+        Ok(value)
+    }
+}
+#[cfg(feature = "test-support")]
+impl OcaLog for NothingImplemented {}
+#[cfg(feature = "test-support")]
+impl OcaLog for crate::testing::Echo {
+    fn add_log_record(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_entry: aes70_model::OcaLogRecord,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 1 }, &[&arg_entry], None)?.done();
+        Ok(())
+    }
+    fn get_severity_threshold(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaLogSeverityLevel, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 2 }, &[], None)?;
+        let value: aes70_model::OcaLogSeverityLevel = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn set_severity_threshold(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_severity: aes70_model::OcaLogSeverityLevel,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 3 }, &[&arg_severity], None)?.done();
+        Ok(())
+    }
+    fn open_retrieval_session(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_lock_type: aes70_model::OcaLockState,
+        arg_filter: aes70_model::OcaLogFilter,
+    ) -> Result<aes70_model::OcaIOSessionHandle, OcaStatus> {
+        let mut a = self
+            .answer(
+                MethodId { level: 3, index: 4 },
+                &[&arg_lock_type, &arg_filter],
+                None,
+            )?;
+        let value: aes70_model::OcaIOSessionHandle = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn close_retrieval_session(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_handle: aes70_model::OcaIOSessionHandle,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 5 }, &[&arg_handle], None)?.done();
+        Ok(())
+    }
+    fn retrieve_records(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_handle: aes70_model::OcaIOSessionHandle,
+        arg_rec_start_no: aes70_model::OcaUint64,
+        arg_rec_count: aes70_model::OcaUint16,
+        arg_max_data_length: aes70_model::OcaUint64,
+    ) -> Result<
+        (
+            aes70_model::OcaBoolean,
+            aes70_model::OcaUint64,
+            Vec<aes70_model::OcaLogRecord>,
+        ),
+        OcaStatus,
+    > {
+        let mut a = self
+            .answer(
+                MethodId { level: 3, index: 6 },
+                &[&arg_handle, &arg_rec_start_no, &arg_rec_count, &arg_max_data_length],
+                None,
+            )?;
+        let value: (
+            aes70_model::OcaBoolean,
+            aes70_model::OcaUint64,
+            Vec<aes70_model::OcaLogRecord>,
+        ) = (a.output()?, a.output()?, a.output()?);
+        a.done();
+        Ok(value)
+    }
+    fn get_enabled(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaBoolean, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 7 }, &[], None)?;
+        let value: aes70_model::OcaBoolean = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn set_enabled(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_enabled: aes70_model::OcaBoolean,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 8 }, &[&arg_enabled], None)?.done();
+        Ok(())
+    }
+}
+#[cfg(feature = "test-support")]
+impl OcaProgram for NothingImplemented {}
+#[cfg(feature = "test-support")]
+impl OcaProgram for crate::testing::Echo {
+    fn get_supported_run_modes(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<Vec<aes70_model::OcaProgramRunMode>, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 1 }, &[], None)?;
+        let value: Vec<aes70_model::OcaProgramRunMode> = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn set_supported_run_modes(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_run_modes: Vec<aes70_model::OcaProgramRunMode>,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 2 }, &[&arg_run_modes], None)?.done();
+        Ok(())
+    }
+}
+#[cfg(feature = "test-support")]
+impl OcaCommandSet for NothingImplemented {}
+#[cfg(feature = "test-support")]
+impl OcaCommandSet for crate::testing::Echo {
+    fn get_commands(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<Vec<aes70_model::OcaCommand>, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 4, index: 1 }, &[], None)?;
+        let value: Vec<aes70_model::OcaCommand> = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn set_commands(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_commands: Vec<aes70_model::OcaCommand>,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 4, index: 2 }, &[&arg_commands], None)?.done();
+        Ok(())
+    }
+    fn get_command(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_index: aes70_model::OcaUint16,
+    ) -> Result<aes70_model::OcaCommand, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 4, index: 3 }, &[&arg_index], None)?;
+        let value: aes70_model::OcaCommand = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn set_command(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_index: aes70_model::OcaUint16,
+        arg_command: aes70_model::OcaCommand,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 4, index: 4 }, &[&arg_index, &arg_command], None)?
+            .done();
+        Ok(())
+    }
+    fn insert_command(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_index: aes70_model::OcaUint16,
+        arg_command: aes70_model::OcaCommand,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 4, index: 5 }, &[&arg_index, &arg_command], None)?
+            .done();
+        Ok(())
+    }
+    fn delete_command(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_index: aes70_model::OcaUint16,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 4, index: 6 }, &[&arg_index], None)?.done();
+        Ok(())
+    }
+    fn clear_command_set(&mut self, cx: &mut Context<'_>) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 4, index: 7 }, &[], None)?.done();
+        Ok(())
+    }
+}
+#[cfg(feature = "test-support")]
+impl OcaNetworkInterface for NothingImplemented {}
+#[cfg(feature = "test-support")]
+impl OcaNetworkInterface for crate::testing::Echo {
+    fn get_label(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaString, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 2, index: 1 }, &[], None)?;
+        let value: aes70_model::OcaString = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn set_label(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_label: aes70_model::OcaString,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 2, index: 2 }, &[&arg_label], None)?.done();
+        Ok(())
+    }
+    fn get_owner(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaONo, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 2, index: 3 }, &[], None)?;
+        let value: aes70_model::OcaONo = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn get_path(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<(aes70_model::OcaRolePath, aes70_model::OcaONoPath), OcaStatus> {
+        let mut a = self.answer(MethodId { level: 2, index: 4 }, &[], None)?;
+        let value: (aes70_model::OcaRolePath, aes70_model::OcaONoPath) = (
+            a.output()?,
+            a.output()?,
+        );
+        a.done();
+        Ok(value)
+    }
+    fn get_enabled(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaBoolean, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 2, index: 5 }, &[], None)?;
+        let value: aes70_model::OcaBoolean = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn set_enabled(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_enabled: aes70_model::OcaBoolean,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 2, index: 6 }, &[&arg_enabled], None)?.done();
+        Ok(())
+    }
+    fn get_system_io_interface_name(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaString, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 2, index: 7 }, &[], None)?;
+        let value: aes70_model::OcaString = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn set_system_io_interface_name(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_identifier: aes70_model::OcaString,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 2, index: 8 }, &[&arg_identifier], None)?.done();
+        Ok(())
+    }
+    fn get_group_id(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaUint16, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 2, index: 9 }, &[], None)?;
+        let value: aes70_model::OcaUint16 = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn set_group_id(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_id: aes70_model::OcaUint16,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 2, index: 10 }, &[&arg_id], None)?.done();
+        Ok(())
+    }
+    fn get_precedence(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaUint8, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 2, index: 11 }, &[], None)?;
+        let value: aes70_model::OcaUint8 = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn set_precedence(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_precedence: aes70_model::OcaUint8,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 2, index: 12 }, &[&arg_precedence], None)?.done();
+        Ok(())
+    }
+    fn get_adaptation_identifier(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaString, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 2, index: 13 }, &[], None)?;
+        let value: aes70_model::OcaString = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn get_active_network_settings(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaBlob, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 2, index: 14 }, &[], None)?;
+        let value: aes70_model::OcaBlob = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn get_target_network_settings(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaBlob, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 2, index: 15 }, &[], None)?;
+        let value: aes70_model::OcaBlob = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn set_target_network_settings(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_settings: aes70_model::OcaBlob,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 2, index: 16 }, &[&arg_settings], None)?.done();
+        Ok(())
+    }
+    fn get_network_settings_pending(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaBoolean, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 2, index: 17 }, &[], None)?;
+        let value: aes70_model::OcaBoolean = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn get_status(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaNetworkInterfaceStatus, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 2, index: 18 }, &[], None)?;
+        let value: aes70_model::OcaNetworkInterfaceStatus = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn get_error_code(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaUint16, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 2, index: 19 }, &[], None)?;
+        let value: aes70_model::OcaUint16 = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn get_counter_set(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaCounterSet, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 2, index: 20 }, &[], None)?;
+        let value: aes70_model::OcaCounterSet = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn get_counter(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_counter_id: aes70_model::OcaID16,
+    ) -> Result<aes70_model::OcaCounter, OcaStatus> {
+        let mut a = self
+            .answer(MethodId { level: 2, index: 21 }, &[&arg_counter_id], None)?;
+        let value: aes70_model::OcaCounter = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn attach_counter_notifier(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_counter_id: aes70_model::OcaID16,
+        arg_o_no: aes70_model::OcaONo,
+    ) -> Result<(), OcaStatus> {
+        self.answer(
+                MethodId { level: 2, index: 22 },
+                &[&arg_counter_id, &arg_o_no],
+                None,
+            )?
+            .done();
+        Ok(())
+    }
+    fn detach_counter_notifier(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_counter_id: aes70_model::OcaID16,
+        arg_o_no: aes70_model::OcaONo,
+    ) -> Result<(), OcaStatus> {
+        self.answer(
+                MethodId { level: 2, index: 23 },
+                &[&arg_counter_id, &arg_o_no],
+                None,
+            )?
+            .done();
+        Ok(())
+    }
+    fn reset_counters(&mut self, cx: &mut Context<'_>) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 2, index: 24 }, &[], None)?.done();
+        Ok(())
+    }
+    fn apply_command(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_command: aes70_model::OcaNetworkInterfaceCommand,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 2, index: 25 }, &[&arg_command], None)?.done();
+        Ok(())
+    }
+}
+#[cfg(feature = "test-support")]
+impl OcaNetworkApplication for NothingImplemented {}
+#[cfg(feature = "test-support")]
+impl OcaNetworkApplication for crate::testing::Echo {
+    fn get_label(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaString, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 2, index: 1 }, &[], None)?;
+        let value: aes70_model::OcaString = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn set_label(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_label: aes70_model::OcaString,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 2, index: 2 }, &[&arg_label], None)?.done();
+        Ok(())
+    }
+    fn get_owner(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaONo, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 2, index: 3 }, &[], None)?;
+        let value: aes70_model::OcaONo = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn get_path(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<(aes70_model::OcaRolePath, aes70_model::OcaONoPath), OcaStatus> {
+        let mut a = self.answer(MethodId { level: 2, index: 4 }, &[], None)?;
+        let value: (aes70_model::OcaRolePath, aes70_model::OcaONoPath) = (
+            a.output()?,
+            a.output()?,
+        );
+        a.done();
+        Ok(value)
+    }
+    fn get_network_interface_assignments(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<Vec<aes70_model::OcaNetworkInterfaceAssignment>, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 2, index: 5 }, &[], None)?;
+        let value: Vec<aes70_model::OcaNetworkInterfaceAssignment> = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn set_network_interface_assignments(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_assignments: Vec<aes70_model::OcaNetworkInterfaceAssignment>,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 2, index: 6 }, &[&arg_assignments], None)?.done();
+        Ok(())
+    }
+    fn get_adaptation_identifier(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaString, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 2, index: 7 }, &[], None)?;
+        let value: aes70_model::OcaString = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn get_adaptation_data(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaAdaptationData, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 2, index: 8 }, &[], None)?;
+        let value: aes70_model::OcaAdaptationData = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn set_adaptation_data(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_data: aes70_model::OcaAdaptationData,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 2, index: 9 }, &[&arg_data], None)?.done();
+        Ok(())
+    }
+    fn get_counter_set(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaCounterSet, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 2, index: 10 }, &[], None)?;
+        let value: aes70_model::OcaCounterSet = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn get_counter(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_counter_id: aes70_model::OcaID16,
+    ) -> Result<aes70_model::OcaCounter, OcaStatus> {
+        let mut a = self
+            .answer(MethodId { level: 2, index: 11 }, &[&arg_counter_id], None)?;
+        let value: aes70_model::OcaCounter = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn attach_counter_notifier(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_counter_id: aes70_model::OcaID16,
+        arg_o_no: aes70_model::OcaONo,
+    ) -> Result<(), OcaStatus> {
+        self.answer(
+                MethodId { level: 2, index: 12 },
+                &[&arg_counter_id, &arg_o_no],
+                None,
+            )?
+            .done();
+        Ok(())
+    }
+    fn detach_counter_notifier(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_counter_id: aes70_model::OcaID16,
+        arg_o_no: aes70_model::OcaONo,
+    ) -> Result<(), OcaStatus> {
+        self.answer(
+                MethodId { level: 2, index: 13 },
+                &[&arg_counter_id, &arg_o_no],
+                None,
+            )?
+            .done();
+        Ok(())
+    }
+    fn reset_counters(&mut self, cx: &mut Context<'_>) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 2, index: 14 }, &[], None)?.done();
+        Ok(())
+    }
+}
+#[cfg(feature = "test-support")]
+impl OcaMediaTransportApplication for NothingImplemented {}
+#[cfg(feature = "test-support")]
+impl OcaMediaTransportApplication for crate::testing::Echo {
+    fn add_port(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_name: aes70_model::OcaString,
+        arg_mode: aes70_model::OcaIODirection,
+    ) -> Result<aes70_model::OcaPortID, OcaStatus> {
+        let mut a = self
+            .answer(MethodId { level: 3, index: 1 }, &[&arg_name, &arg_mode], None)?;
+        let value: aes70_model::OcaPortID = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn delete_port(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_id: aes70_model::OcaPortID,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 2 }, &[&arg_id], None)?.done();
+        Ok(())
+    }
+    fn get_ports(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<Vec<aes70_model::OcaPort>, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 3 }, &[], None)?;
+        let value: Vec<aes70_model::OcaPort> = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn get_port_name(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_port_id: aes70_model::OcaPortID,
+    ) -> Result<aes70_model::OcaString, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 4 }, &[&arg_port_id], None)?;
+        let value: aes70_model::OcaString = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn set_port_name(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_port_id: aes70_model::OcaPortID,
+        arg_name: aes70_model::OcaString,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 5 }, &[&arg_port_id, &arg_name], None)?
+            .done();
+        Ok(())
+    }
+    fn get_port_clock_map(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<
+        aes70_model::OcaMap<aes70_model::OcaPortID, aes70_model::OcaPortClockMapEntry>,
+        OcaStatus,
+    > {
+        let mut a = self.answer(MethodId { level: 3, index: 6 }, &[], None)?;
+        let value: aes70_model::OcaMap<
+            aes70_model::OcaPortID,
+            aes70_model::OcaPortClockMapEntry,
+        > = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn set_port_clock_map(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_map: aes70_model::OcaMap<
+            aes70_model::OcaPortID,
+            aes70_model::OcaPortClockMapEntry,
+        >,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 7 }, &[&arg_map], None)?.done();
+        Ok(())
+    }
+    fn set_port_clock_map_entry(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_id: aes70_model::OcaPortID,
+        arg_entry: aes70_model::OcaPortClockMapEntry,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 8 }, &[&arg_id, &arg_entry], None)?
+            .done();
+        Ok(())
+    }
+    fn delete_port_clock_map_entry(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_id: aes70_model::OcaPortID,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 9 }, &[&arg_id], None)?.done();
+        Ok(())
+    }
+    fn get_port_clock_map_entry(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_id: aes70_model::OcaPortID,
+    ) -> Result<aes70_model::OcaPortClockMapEntry, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 10 }, &[&arg_id], None)?;
+        let value: aes70_model::OcaPortClockMapEntry = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn get_max_endpoint_counts(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<(aes70_model::OcaUint16, aes70_model::OcaUint16), OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 11 }, &[], None)?;
+        let value: (aes70_model::OcaUint16, aes70_model::OcaUint16) = (
+            a.output()?,
+            a.output()?,
+        );
+        a.done();
+        Ok(value)
+    }
+    fn get_max_ports_per_channel(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaUint16, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 12 }, &[], None)?;
+        let value: aes70_model::OcaUint16 = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn get_max_channels_per_endpoint(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaUint16, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 13 }, &[], None)?;
+        let value: aes70_model::OcaUint16 = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn set_alignment_level_limits(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_limits: aes70_model::OcaInterval<aes70_model::OcaDBFS>,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 14 }, &[&arg_limits], None)?.done();
+        Ok(())
+    }
+    fn get_media_stream_mode_capabilities(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<Vec<aes70_model::OcaMediaStreamModeCapability>, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 15 }, &[], None)?;
+        let value: Vec<aes70_model::OcaMediaStreamModeCapability> = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn set_media_stream_mode_capabilities(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_capabilities: Vec<aes70_model::OcaMediaStreamModeCapability>,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 16 }, &[&arg_capabilities], None)?
+            .done();
+        Ok(())
+    }
+    fn get_media_stream_mode_capability(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_capability_id: aes70_model::OcaID16,
+    ) -> Result<aes70_model::OcaMediaStreamModeCapability, OcaStatus> {
+        let mut a = self
+            .answer(MethodId { level: 3, index: 17 }, &[&arg_capability_id], None)?;
+        let value: aes70_model::OcaMediaStreamModeCapability = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn get_transport_timing_parameters(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaMediaTransportTimingParameters, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 18 }, &[], None)?;
+        let value: aes70_model::OcaMediaTransportTimingParameters = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn set_transport_timing_parameters(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_parameters: aes70_model::OcaMediaTransportTimingParameters,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 19 }, &[&arg_parameters], None)?.done();
+        Ok(())
+    }
+    fn get_alignment_level_limits(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<aes70_model::OcaInterval<aes70_model::OcaDBFS>, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 20 }, &[], None)?;
+        let value: aes70_model::OcaInterval<aes70_model::OcaDBFS> = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn get_endpoints(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<Vec<aes70_model::OcaMediaStreamEndpoint>, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 21 }, &[], None)?;
+        let value: Vec<aes70_model::OcaMediaStreamEndpoint> = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn get_endpoint(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_id: aes70_model::OcaMediaStreamEndpointID,
+    ) -> Result<aes70_model::OcaMediaStreamEndpoint, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 22 }, &[&arg_id], None)?;
+        let value: aes70_model::OcaMediaStreamEndpoint = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn get_endpoint_statuses(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<
+        aes70_model::OcaMap<
+            aes70_model::OcaMediaStreamEndpointID,
+            aes70_model::OcaMediaStreamEndpointStatus,
+        >,
+        OcaStatus,
+    > {
+        let mut a = self.answer(MethodId { level: 3, index: 23 }, &[], None)?;
+        let value: aes70_model::OcaMap<
+            aes70_model::OcaMediaStreamEndpointID,
+            aes70_model::OcaMediaStreamEndpointStatus,
+        > = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn get_endpoint_status(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_id: aes70_model::OcaMediaStreamEndpointID,
+    ) -> Result<aes70_model::OcaMediaStreamEndpointStatus, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 24 }, &[&arg_id], None)?;
+        let value: aes70_model::OcaMediaStreamEndpointStatus = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn add_endpoint(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_endpoint: aes70_model::OcaMediaStreamEndpoint,
+        arg_initial_status: aes70_model::OcaMediaStreamEndpointState,
+    ) -> Result<aes70_model::OcaMediaStreamEndpoint, OcaStatus> {
+        let mut a = self
+            .answer(
+                MethodId { level: 3, index: 25 },
+                &[&arg_endpoint, &arg_initial_status],
+                None,
+            )?;
+        let value: aes70_model::OcaMediaStreamEndpoint = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn delete_endpoint(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_id: aes70_model::OcaMediaStreamEndpointID,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 26 }, &[&arg_id], None)?.done();
+        Ok(())
+    }
+    fn apply_endpoint_command(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_endpoint_id: aes70_model::OcaMediaStreamEndpointID,
+        arg_command: aes70_model::OcaMediaStreamEndpointCommand,
+    ) -> Result<(), OcaStatus> {
+        self.answer(
+                MethodId { level: 3, index: 27 },
+                &[&arg_endpoint_id, &arg_command],
+                None,
+            )?
+            .done();
+        Ok(())
+    }
+    fn set_endpoint_user_label(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_endpoint_id: aes70_model::OcaMediaStreamEndpointID,
+        arg_label: aes70_model::OcaString,
+    ) -> Result<(), OcaStatus> {
+        self.answer(
+                MethodId { level: 3, index: 28 },
+                &[&arg_endpoint_id, &arg_label],
+                None,
+            )?
+            .done();
+        Ok(())
+    }
+    fn set_endpoint_media_stream_mode(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_endpoint_id: aes70_model::OcaMediaStreamEndpointID,
+        arg_stream_mode: aes70_model::OcaMediaStreamMode,
+    ) -> Result<(), OcaStatus> {
+        self.answer(
+                MethodId { level: 3, index: 29 },
+                &[&arg_endpoint_id, &arg_stream_mode],
+                None,
+            )?
+            .done();
+        Ok(())
+    }
+    fn set_endpoint_channel_map(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_endpoint_id: aes70_model::OcaMediaStreamEndpointID,
+        arg_channel_map: aes70_model::OcaMultiMap<
+            aes70_model::OcaID16,
+            aes70_model::OcaPortID,
+        >,
+    ) -> Result<(), OcaStatus> {
+        self.answer(
+                MethodId { level: 3, index: 30 },
+                &[&arg_endpoint_id, &arg_channel_map],
+                None,
+            )?
+            .done();
+        Ok(())
+    }
+    fn set_endpoint_alignment_level(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_endpoint_id: aes70_model::OcaMediaStreamEndpointID,
+        arg_level: aes70_model::OcaDBFS,
+    ) -> Result<(), OcaStatus> {
+        self.answer(
+                MethodId { level: 3, index: 31 },
+                &[&arg_endpoint_id, &arg_level],
+                None,
+            )?
+            .done();
+        Ok(())
+    }
+    fn get_endpoint_time_source(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_id: aes70_model::OcaMediaStreamEndpointID,
+    ) -> Result<(aes70_model::OcaTimeReferenceType, aes70_model::OcaString), OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 32 }, &[&arg_id], None)?;
+        let value: (aes70_model::OcaTimeReferenceType, aes70_model::OcaString) = (
+            a.output()?,
+            a.output()?,
+        );
+        a.done();
+        Ok(value)
+    }
+    fn set_endpoint_adaptation_data(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_endpoint_id: aes70_model::OcaMediaStreamEndpointID,
+        arg_data: aes70_model::OcaAdaptationData,
+    ) -> Result<(), OcaStatus> {
+        self.answer(
+                MethodId { level: 3, index: 33 },
+                &[&arg_endpoint_id, &arg_data],
+                None,
+            )?
+            .done();
+        Ok(())
+    }
+    fn get_endpoint_counter_sets(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<
+        aes70_model::OcaMap<
+            aes70_model::OcaMediaStreamEndpointID,
+            aes70_model::OcaCounterSet,
+        >,
+        OcaStatus,
+    > {
+        let mut a = self.answer(MethodId { level: 3, index: 34 }, &[], None)?;
+        let value: aes70_model::OcaMap<
+            aes70_model::OcaMediaStreamEndpointID,
+            aes70_model::OcaCounterSet,
+        > = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn get_endpoint_counter_set(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_endpoint_id: aes70_model::OcaMediaStreamEndpointID,
+    ) -> Result<aes70_model::OcaCounterSet, OcaStatus> {
+        let mut a = self
+            .answer(MethodId { level: 3, index: 35 }, &[&arg_endpoint_id], None)?;
+        let value: aes70_model::OcaCounterSet = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn get_endpoint_counter(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_endpoint_id: aes70_model::OcaMediaStreamEndpointID,
+        arg_counter_id: aes70_model::OcaID16,
+    ) -> Result<aes70_model::OcaCounter, OcaStatus> {
+        let mut a = self
+            .answer(
+                MethodId { level: 3, index: 36 },
+                &[&arg_endpoint_id, &arg_counter_id],
+                None,
+            )?;
+        let value: aes70_model::OcaCounter = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn attach_endpoint_counter_notifier(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_endpoint_id: aes70_model::OcaMediaStreamEndpointID,
+        arg_counter_id: aes70_model::OcaID16,
+        arg_notifier_o_no: aes70_model::OcaONo,
+    ) -> Result<(), OcaStatus> {
+        self.answer(
+                MethodId { level: 3, index: 37 },
+                &[&arg_endpoint_id, &arg_counter_id, &arg_notifier_o_no],
+                None,
+            )?
+            .done();
+        Ok(())
+    }
+    fn detach_endpoint_counter_notifier(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_endpoint_id: aes70_model::OcaMediaStreamEndpointID,
+        arg_counter_id: aes70_model::OcaID16,
+        arg_notifier_o_no: aes70_model::OcaONo,
+    ) -> Result<(), OcaStatus> {
+        self.answer(
+                MethodId { level: 3, index: 38 },
+                &[&arg_endpoint_id, &arg_counter_id, &arg_notifier_o_no],
+                None,
+            )?
+            .done();
+        Ok(())
+    }
+    fn reset_endpoint_counter_set(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_endpoint_id: aes70_model::OcaMediaStreamEndpointID,
+        arg_counter_id: aes70_model::OcaID16,
+    ) -> Result<(), OcaStatus> {
+        self.answer(
+                MethodId { level: 3, index: 39 },
+                &[&arg_endpoint_id, &arg_counter_id],
+                None,
+            )?
+            .done();
+        Ok(())
+    }
+    fn get_transport_session_control_agent_o_nos(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<Vec<aes70_model::OcaONo>, OcaStatus> {
+        let mut a = self.answer(MethodId { level: 3, index: 40 }, &[], None)?;
+        let value: Vec<aes70_model::OcaONo> = a.output()?;
+        a.done();
+        Ok(value)
+    }
+    fn set_transport_session_control_agent_o_nos(
+        &mut self,
+        cx: &mut Context<'_>,
+        arg_o_nos: Vec<aes70_model::OcaONo>,
+    ) -> Result<(), OcaStatus> {
+        self.answer(MethodId { level: 3, index: 41 }, &[&arg_o_nos], None)?.done();
+        Ok(())
+    }
+}
+/// Dispatches to a [`NothingImplemented`] as an object of class
+/// `class`; `None` when the model has no such class. For tests.
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub fn dispatch_default_by_class(
+    class: &str,
+    cx: &mut Context<'_>,
+    method: MethodId,
+    param_count: u8,
+    params: &[u8],
+    out: &mut Vec<u8>,
+) -> Option<Result<u8, OcaStatus>> {
+    dispatch_by_class(
+        &mut NothingImplemented,
+        class,
+        cx,
+        method,
+        param_count,
+        params,
+        out,
+    )
+}
+#[cfg(feature = "test-support")]
+impl crate::testing::Echo {
+    /// The methods an `Echo` answers `NotImplemented`, as
+    /// `"Class.Method"` in class-ID and method-ID order: those with
+    /// an output `aes70_ocp1::sample` cannot draw.
+    pub fn unsampled() -> &'static [&'static str] {
+        &["OcaLibrary.GetVolumes", "OcaStreamConnector.GetStreams"]
+    }
 }

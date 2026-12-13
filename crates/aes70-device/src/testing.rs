@@ -1,9 +1,14 @@
-//! A scripted controller for tests. It reaches the device through bytes
-//! only, as a network peer would, using `aes70-ocp1` to encode and decode.
+//! Test helpers: [`Peer`], a scripted controller that reaches the device
+//! through bytes only, as a network peer would, using `aes70-ocp1` to encode
+//! and decode; and [`Echo`], an object of any class that answers every method
+//! with sampled values and records what it was sent.
 
-use crate::{Device, SessionId};
-use aes70_model::{MethodId, OcaStatus};
-use aes70_ocp1::{decode_pdu, encode_pdu, Command, Framer, KeepAlive, Params, Pdu};
+use crate::{Context, Device, Object, SessionId};
+use aes70_model::{ClassInfo, MethodId, MethodInfo, OcaStatus};
+use aes70_ocp1::{
+    decode_pdu, encode_pdu, from_bytes, sample, Command, Decode, Encode, Framer, KeepAlive, Params,
+    Pdu, Rng,
+};
 use alloc::vec::Vec;
 
 /// One controller session on a [`Device`]. Its helpers panic when the
@@ -135,5 +140,130 @@ impl Peer {
     /// forgotten here.
     pub fn take_notifications(&mut self) -> Vec<Vec<u8>> {
         core::mem::take(&mut self.notifications)
+    }
+}
+
+/// An object of class `class` that implements every method of every class
+/// trait. Each call appends (method ID, the inputs re-encoded to bytes, an
+/// opaque last input as its raw bytes) to `calls`, then answers with values
+/// decoded from [`sample`] bytes drawn from `rng`, appending (method ID,
+/// the outputs encoded as the response carries them) to `answers`. A method
+/// with an output that `sample` cannot draw (those [`Echo::unsampled`]
+/// lists) is recorded in `calls` and answers `NotImplemented`, with no entry
+/// in `answers`. Calls go through the dispatch function of `class`, so an
+/// `Echo` can sit in a [`Device`] at any object number.
+#[derive(Debug)]
+pub struct Echo {
+    pub class: &'static ClassInfo,
+    pub rng: Rng,
+    pub calls: Vec<(MethodId, Vec<u8>)>,
+    pub answers: Vec<(MethodId, Vec<u8>)>,
+}
+
+impl Echo {
+    /// An `Echo` of class `class`, drawing its answers from `Rng::new(seed)`.
+    pub fn new(class: &'static ClassInfo, seed: u64) -> Echo {
+        Echo {
+            class,
+            rng: Rng::new(seed),
+            calls: Vec::new(),
+            answers: Vec::new(),
+        }
+    }
+
+    /// The method `id` of `self.class` or an ancestor (not an old name).
+    fn method(&self, id: MethodId) -> Option<&'static MethodInfo> {
+        let mut level = Some(self.class);
+        while let Some(k) = level {
+            if let Some(m) = k
+                .methods
+                .iter()
+                .find(|m| m.id == id && m.alias_of.is_none())
+            {
+                return Some(m);
+            }
+            level = k.parent;
+        }
+        None
+    }
+
+    /// Called by the generated trait functions: records a call of `id` with
+    /// `inputs` (and an opaque `rest`), then samples every output. An
+    /// output `sample` cannot draw is `NotImplemented`; inputs that do not
+    /// encode, or a method the class does not have, `DeviceError`.
+    pub(crate) fn answer(
+        &mut self,
+        id: MethodId,
+        inputs: &[&dyn Encode],
+        rest: Option<&[u8]>,
+    ) -> Result<EchoAnswer<'_>, OcaStatus> {
+        let mut bytes = Vec::new();
+        for i in inputs {
+            i.encode(&mut bytes).map_err(|_| OcaStatus::DeviceError)?;
+        }
+        bytes.extend_from_slice(rest.unwrap_or_default());
+        self.calls.push((id, bytes));
+        let method = self.method(id).ok_or(OcaStatus::DeviceError)?;
+        let mut samples = Vec::new();
+        for p in method.outputs {
+            samples.push(sample(&p.ty, &mut self.rng).ok_or(OcaStatus::NotImplemented)?);
+        }
+        Ok(EchoAnswer {
+            echo: self,
+            id,
+            samples: samples.into_iter(),
+            bytes: Vec::new(),
+        })
+    }
+}
+
+/// The sampled outputs of one call of an [`Echo`], taken in order by the
+/// generated trait functions.
+#[derive(Debug)]
+pub(crate) struct EchoAnswer<'a> {
+    echo: &'a mut Echo,
+    id: MethodId,
+    samples: alloc::vec::IntoIter<Vec<u8>>,
+    bytes: Vec<u8>,
+}
+
+impl EchoAnswer<'_> {
+    /// The next output, decoded from its sample, and kept re-encoded for
+    /// `answers`; `DeviceError` when there is none or it does not round-trip.
+    pub(crate) fn output<T: Decode + Encode>(&mut self) -> Result<T, OcaStatus> {
+        let bytes = self.samples.next().ok_or(OcaStatus::DeviceError)?;
+        let value: T = from_bytes(&bytes).map_err(|_| OcaStatus::DeviceError)?;
+        value
+            .encode(&mut self.bytes)
+            .map_err(|_| OcaStatus::DeviceError)?;
+        Ok(value)
+    }
+
+    /// Records the outputs taken in `answers`.
+    pub(crate) fn done(self) {
+        self.echo.answers.push((self.id, self.bytes));
+    }
+}
+
+impl Object for Echo {
+    fn class(&self) -> &'static ClassInfo {
+        self.class
+    }
+
+    fn dispatch(
+        &mut self,
+        cx: &mut Context<'_>,
+        method: MethodId,
+        param_count: u8,
+        params: &[u8],
+        out: &mut Vec<u8>,
+    ) -> Result<u8, OcaStatus> {
+        let class = self.class.name;
+        crate::generated::dispatch_by_class(self, class, cx, method, param_count, params, out)
+            .unwrap_or(Err(OcaStatus::BadMethod))
+    }
+
+    fn as_any_mut(&mut self) -> &mut dyn core::any::Any {
+        self
     }
 }

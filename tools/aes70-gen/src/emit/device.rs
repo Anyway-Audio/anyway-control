@@ -5,7 +5,7 @@
 
 use super::types::{deprecated, doc_attrs, Emitter};
 use super::{snake, HEADER};
-use crate::ir::{ClassDef, MethodDef, Model, TypeKind};
+use crate::ir::{ClassDef, MethodDef, Model, TypeKind, BUILTIN_GENERICS};
 use crate::typeref::TypeRef;
 use proc_macro2::{Ident, Literal, TokenStream};
 use quote::quote;
@@ -38,7 +38,7 @@ pub fn emit_device(m: &Model, docs: bool) -> Result<String, Vec<String>> {
         .iter()
         .filter_map(|c| class_dispatch(m, c, &sigs[c.name.as_str()], &mut errors))
         .collect();
-    let lists = class_lists(m, &mut errors);
+    let lists = class_lists(m, &sigs, &mut errors);
     errors.append(&mut e.errors);
     if !errors.is_empty() {
         return Err(errors);
@@ -471,15 +471,21 @@ fn method_arm(
     })
 }
 
-/// The lists over every class: their names in class-ID order, and, for
-/// tests, an object implementing no function of any class, dispatched by
-/// class name.
-fn class_lists(m: &Model, errors: &mut Vec<String>) -> TokenStream {
+/// The lists over every class: their names in class-ID order; and, for
+/// tests, a dispatch by class name, an object implementing no function of any
+/// class, and [`Echo`](crate::testing::Echo), which implements every one.
+fn class_lists(
+    m: &Model,
+    sigs: &BTreeMap<&str, Vec<Signature>>,
+    errors: &mut Vec<String>,
+) -> TokenStream {
     let mut order: Vec<&ClassDef> = m.classes.iter().collect();
     order.sort_by(|a, b| a.class_id.cmp(&b.class_id));
     let names: Vec<&str> = order.iter().map(|c| c.name.as_str()).collect();
+    let mut traits = Vec::new();
     let mut impls = Vec::new();
     let mut arms = Vec::new();
+    let mut unsampled = Vec::new();
     for c in &order {
         let (Some(t), Some(d)) = (
             ident(&c.name, &c.name, errors),
@@ -487,18 +493,53 @@ fn class_lists(m: &Model, errors: &mut Vec<String>) -> TokenStream {
         ) else {
             continue;
         };
+        let own = &sigs[c.name.as_str()];
+        let echo_fns = own.iter().map(echo_function);
+        for s in own {
+            if !s
+                .method
+                .outputs
+                .iter()
+                .all(|p| sampleable(m, &p.ty, &[], 0).end)
+            {
+                unsampled.push(format!("{}.{}", c.name, s.method.name));
+            }
+        }
         let name = &c.name;
         impls.push(quote! {
             #[cfg(feature = "test-support")]
             impl #t for NothingImplemented {}
+            #[cfg(feature = "test-support")]
+            impl #t for crate::testing::Echo {
+                #(#echo_fns)*
+            }
         });
         arms.push(quote! { #name => #d(obj, cx, method, param_count, params, out), });
+        traits.push(t);
     }
     quote! {
         /// The name of every class that has a trait and a dispatch function,
         /// in class-ID order.
         pub fn class_traits_generated() -> &'static [&'static str] {
             &[#(#names),*]
+        }
+
+        /// Dispatches to `obj` as an object of class `class`; `None` when
+        /// the model has no such class.
+        #[cfg(feature = "test-support")]
+        pub(crate) fn dispatch_by_class<T: #(#traits)+* + ?Sized>(
+            obj: &mut T,
+            class: &str,
+            cx: &mut Context<'_>,
+            method: MethodId,
+            param_count: u8,
+            params: &[u8],
+            out: &mut Vec<u8>,
+        ) -> Option<Result<u8, OcaStatus>> {
+            Some(match class {
+                #(#arms)*
+                _ => return None,
+            })
         }
 
         /// An object of every class that implements no trait function.
@@ -519,11 +560,200 @@ fn class_lists(m: &Model, errors: &mut Vec<String>) -> TokenStream {
             params: &[u8],
             out: &mut Vec<u8>,
         ) -> Option<Result<u8, OcaStatus>> {
-            let obj = &mut NothingImplemented;
-            Some(match class {
-                #(#arms)*
-                _ => return None,
+            dispatch_by_class(&mut NothingImplemented, class, cx, method, param_count, params, out)
+        }
+
+        #[cfg(feature = "test-support")]
+        impl crate::testing::Echo {
+            /// The methods an `Echo` answers `NotImplemented`, as
+            /// `"Class.Method"` in class-ID and method-ID order: those with
+            /// an output `aes70_ocp1::sample` cannot draw.
+            pub fn unsampled() -> &'static [&'static str] {
+                &[#(#unsampled),*]
+            }
+        }
+    }
+}
+
+/// The function of one method in `Echo`'s impl of its class trait: record
+/// the call, then answer the sampled outputs.
+fn echo_function(s: &Signature) -> TokenStream {
+    let (name, outputs) = (&s.name, &s.outputs);
+    let id = s.method.id;
+    let (level, index) = (
+        Literal::u16_unsuffixed(id.level),
+        Literal::u16_unsuffixed(id.index),
+    );
+    // Bound as `arg_<name>`, so no input shadows a local.
+    let names: Vec<Ident> = s
+        .inputs
+        .iter()
+        .map(|(n, _)| quote::format_ident!("arg_{}", n))
+        .collect();
+    let types = s.inputs.iter().map(|(_, t)| t);
+    let (rest_params, rest) = match s.rest {
+        Some(_) => (
+            quote! { rest_count: u8, rest: &[u8], },
+            quote! { Some(rest) },
+        ),
+        None => (TokenStream::new(), quote! { None }),
+    };
+    let result = match outputs.as_slice() {
+        [one] => quote! { #one },
+        _ => quote! { (#(#outputs),*) },
+    };
+    let answer = quote! {
+        self.answer(MethodId { level: #level, index: #index }, &[#(&#names),*], #rest)?
+    };
+    let body = match outputs.len() {
+        0 => quote! {
+            #answer.done();
+            Ok(())
+        },
+        n => {
+            let takes = (0..n).map(|_| quote! { a.output()? });
+            let value = if n == 1 {
+                quote! { a.output()? }
+            } else {
+                quote! { (#(#takes),*) }
+            };
+            quote! {
+                let mut a = #answer;
+                let value: #result = #value;
+                a.done();
+                Ok(value)
+            }
+        }
+    };
+    quote! {
+        fn #name(&mut self, cx: &mut Context<'_>, #(#names: #types,)* #rest_params)
+            -> Result<#result, OcaStatus>
+        {
+            #body
+        }
+    }
+}
+
+/// Whether `aes70_ocp1::sample` can draw a value of a type: `end` when
+/// nothing follows it, `mid` when something does.
+#[derive(Clone, Copy)]
+struct Sampleable {
+    end: bool,
+    mid: bool,
+}
+
+const ALWAYS: Sampleable = Sampleable {
+    end: true,
+    mid: true,
+};
+const NEVER: Sampleable = Sampleable {
+    end: false,
+    mid: false,
+};
+
+/// Whether `aes70_ocp1::sample` can draw the type `t`,
+/// following the type's description as the model emitter builds it: an
+/// `OcaAnyValue` (a generic argument a `fill` leaves out) anywhere, an
+/// opaque type anywhere but at the end, or an enum with no values cannot be
+/// drawn. `env` binds a generic struct's type parameters. Must agree with
+/// `sample`; the device crate's Echo tests check that it does.
+fn sampleable(m: &Model, t: &TypeRef, env: &[(String, Sampleable)], depth: usize) -> Sampleable {
+    // Types do not nest this deep; the bound only guards against a cycle.
+    if depth > 32 {
+        return NEVER;
+    }
+    let all = |parts: &[Sampleable]| {
+        let mid = parts.iter().all(|p| p.mid);
+        let end = match parts.split_last() {
+            Some((last, init)) => last.end && init.iter().all(|p| p.mid),
+            None => true,
+        };
+        Sampleable { end, mid }
+    };
+    let fields = |def: &crate::ir::TypeDef, env: &[(String, Sampleable)]| -> Sampleable {
+        let TypeKind::Struct { fields, .. } = &def.kind else {
+            return NEVER;
+        };
+        let parts: Vec<Sampleable> = fields
+            .iter()
+            .filter(|f| f.alias_of.is_none())
+            .map(|f| sampleable(m, &f.ty, env, depth + 1))
+            .collect();
+        all(&parts)
+    };
+    let instance = |def: &crate::ir::TypeDef, args: &[TypeRef]| -> Sampleable {
+        let TypeKind::Struct { type_params, .. } = &def.kind else {
+            return NEVER;
+        };
+        // A missing argument is carried as OcaAnyValue.
+        let bound: Vec<(String, Sampleable)> = type_params
+            .iter()
+            .enumerate()
+            .map(|(i, p)| {
+                let b = args
+                    .get(i)
+                    .map_or(NEVER, |a| sampleable(m, a, env, depth + 1));
+                (p.clone(), b)
             })
+            .collect();
+        fields(def, &bound)
+    };
+    let find = |n: &str| m.types.iter().find(|d| d.name == n);
+    match t {
+        TypeRef::Void => ALWAYS,
+        TypeRef::Const(_) => NEVER,
+        TypeRef::Named(n) => {
+            if let Some((_, b)) = env.iter().find(|(p, _)| p == n) {
+                return *b;
+            }
+            // A generic used without arguments (a fill): OcaAnyValue.
+            if BUILTIN_GENERICS.contains(&n.as_str()) {
+                return NEVER;
+            }
+            let Some(def) = find(n) else {
+                return NEVER;
+            };
+            match &def.kind {
+                TypeKind::Primitive | TypeKind::HandWritten | TypeKind::BitSet { .. } => ALWAYS,
+                TypeKind::Alias { target } => sampleable(m, target, &[], depth + 1),
+                TypeKind::Enum {
+                    items, open_from, ..
+                } => {
+                    let v = !items.is_empty() || open_from.is_some();
+                    Sampleable { end: v, mid: v }
+                }
+                TypeKind::Struct { type_params, .. } if type_params.is_empty() => fields(def, &[]),
+                TypeKind::Struct { .. } => instance(def, &[]),
+                TypeKind::Opaque => Sampleable {
+                    end: true,
+                    mid: false,
+                },
+            }
+        }
+        TypeRef::Generic { name, args } => {
+            let arg = |i: usize| {
+                args.get(i)
+                    .map_or(NEVER, |a| sampleable(m, a, env, depth + 1))
+            };
+            match name.as_str() {
+                "OcaBlobFixedLen" => ALWAYS,
+                "OcaList" | "OcaList32" | "OcaArray1D" | "OcaList2D" | "OcaArray2D" => {
+                    let v = arg(0).mid;
+                    Sampleable { end: v, mid: v }
+                }
+                "OcaMap" | "OcaMultiMap" => {
+                    let v = arg(0).mid && arg(1).mid;
+                    Sampleable { end: v, mid: v }
+                }
+                "OcaVariant" => {
+                    let (a, b) = (arg(0), arg(1));
+                    Sampleable {
+                        end: a.end && b.end,
+                        mid: a.mid && b.mid,
+                    }
+                }
+                _ => find(name).map_or(NEVER, |def| instance(def, args)),
+            }
         }
     }
 }
