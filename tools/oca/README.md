@@ -160,12 +160,14 @@ a loss, whatever `--retry` says.
 
 ## Changes since 0.1.0-alpha.5
 
-- A device argument that is a malformed address (`tcp://` with nothing
-  after it, a path, a port that is not a number up to 65535, no port after
-  the colon) is still a usage error (exit 64), now reported as "not a
-  device address" with the forms and the port's range; only an argument
-  with neither scheme nor colon (what a device name looks like) is told
-  that finding devices by name is not supported yet.
+- A device argument that is not an address is still a usage error (exit
+  64), now told what is wrong: "no device given" (empty, or `tcp://` with
+  nothing after it), "no path after host:port" (`a/b`, `tcp://h:1/x`),
+  "no port after the host" (`tcp://h`), or "the port must be a number from
+  0 to 65535" (`h:`, `h:port`, `h:65536`), each with the two forms. Only
+  an argument with neither scheme, colon nor slash (what a device name
+  looks like) is told that finding devices by name is not supported yet;
+  before, every malformed argument was.
 
 ## Changes in 0.1.0-alpha.5
 

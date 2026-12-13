@@ -84,9 +84,9 @@ Not yet released; every crate is still `0.1.0-alpha.5`. No API change.
   with no byte read or written between, is taken as failed, on the device
   side and the controller side, instead of being retried on every poll
   for ever.
-- `oca`: a malformed device address (`tcp://`, a path, a bad port) is
-  reported as "not a device address", no longer as if it were a device
-  name; still exit 64.
+- `oca`: a malformed device argument (empty, `tcp://` alone, a path, no
+  port, a bad port) is told what is wrong, no longer as if it were a
+  device name; still exit 64.
 
 ## Changes in 0.1.0-alpha.5
 

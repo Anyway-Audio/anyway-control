@@ -46,20 +46,31 @@ impl FromStr for DeviceArg {
             }
             None => text,
         };
-        let port_ok = addr.rsplit_once(':').is_some_and(|(_, port)| {
-            !port.is_empty()
-                && port.bytes().all(|b| b.is_ascii_digit())
-                && port.parse::<u16>().is_ok()
-        });
-        if addr.is_empty() || addr.contains('/') || !port_ok {
+        if addr.is_empty() {
+            return Err(format!("no device given: a device is {FORMS}"));
+        }
+        if addr.contains('/') {
+            return Err(format!(
+                "not a device address (no path after host:port): a device is {FORMS}"
+            ));
+        }
+        let Some((_, port)) = addr.rsplit_once(':') else {
             // Without a scheme or a colon it reads as a device's name.
-            if addr.len() == text.len() && !text.contains(':') {
+            if addr.len() == text.len() {
                 return Err(format!(
                     "a device is {FORMS}; finding devices by name is not supported yet"
                 ));
             }
             return Err(format!(
-                "not a device address: a device is {FORMS}, the port a number from 0 to 65535"
+                "not a device address (no port after the host): a device is {FORMS}"
+            ));
+        };
+        if port.is_empty()
+            || !port.bytes().all(|b| b.is_ascii_digit())
+            || port.parse::<u16>().is_err()
+        {
+            return Err(format!(
+                "not a device address (the port must be a number from 0 to 65535): a device is {FORMS}"
             ));
         }
         Ok(DeviceArg {
@@ -108,19 +119,25 @@ mod tests {
             .parse::<DeviceArg>()
             .unwrap_err()
             .contains("by name"));
-        // An address that is only malformed is not taken for a name.
-        for bad in [
-            "tcp://",
-            "tcp://h:1/x",
-            "tcp://h",
-            "h:port",
-            "h:65536",
-            "h:",
+        // An address that is only malformed is not taken for a name, and
+        // the port's range is named only when the port is what is wrong.
+        for (bad, says) in [
+            ("", "no device given"),
+            ("tcp://", "no device given"),
+            ("a/b", "no path"),
+            ("tcp://h:1/x", "no path"),
+            ("tcp://h", "no port"),
+            ("h:", "the port must be a number from 0 to 65535"),
+            ("h:port", "the port must be a number from 0 to 65535"),
+            ("h:65536", "the port must be a number from 0 to 65535"),
         ] {
             let e = bad.parse::<DeviceArg>().unwrap_err();
-            assert!(!e.contains("by name"), "{bad}: {e}");
-            assert!(e.contains(FORMS), "{bad}: {e}");
-            assert!(e.contains("65535"), "{bad}: {e}");
+            assert!(!e.contains("by name"), "{bad:?}: {e}");
+            assert!(e.contains(FORMS), "{bad:?}: {e}");
+            assert!(e.contains(says), "{bad:?}: {e}");
+            if !says.contains("port must") {
+                assert!(!e.contains("65535"), "{bad:?}: {e}");
+            }
         }
     }
 }
