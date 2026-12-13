@@ -2,32 +2,43 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-//! The device argument of every command: `host:port` or `tcp://host:port`.
+//! The device argument of every command: `host:port`, `tcp://host:port` or
+//! `ws://host[:port][/path]`.
 
+use aes70_net::controller::check_ws_url;
 use std::fmt;
 use std::str::FromStr;
 
-/// The device argument: "host:port" or "tcp://host:port".
+/// The device argument: "host:port" or "tcp://host:port" (OCP.1 over TCP),
+/// or "ws://host[:port][/path]" (OCP.1 over WebSocket).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DeviceArg {
     addr: String,
+    ws: bool,
 }
 
 impl DeviceArg {
-    /// "host:port", for the resolver.
+    /// "host:port", for the resolver; for a WebSocket device, its URL as
+    /// written.
     pub fn addr(&self) -> &str {
         &self.addr
+    }
+
+    /// Whether this is a `ws://` URL (OCP.1 over WebSocket).
+    pub fn is_ws(&self) -> bool {
+        self.ws
     }
 }
 
 impl fmt::Display for DeviceArg {
-    /// The address without a scheme: what messages have always shown.
+    /// A TCP address without a scheme, what messages have always shown; a
+    /// WebSocket device as its URL.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.addr)
     }
 }
 
-const FORMS: &str = "host:port or tcp://host:port";
+const FORMS: &str = "host:port, tcp://host:port or ws://host[:port][/path]";
 
 impl FromStr for DeviceArg {
     type Err = String;
@@ -38,9 +49,19 @@ impl FromStr for DeviceArg {
                 let scheme = scheme.to_ascii_lowercase();
                 match scheme.as_str() {
                     "tcp" => rest,
-                    "udp" | "ws" => {
-                        return Err(format!("{scheme}:// is not supported yet; use {FORMS}"))
+                    "ws" => {
+                        check_ws_url(text).map_err(|e| format!("{e}; a device is {FORMS}"))?;
+                        return Ok(DeviceArg {
+                            addr: text.to_string(),
+                            ws: true,
+                        });
                     }
+                    "wss" => {
+                        return Err(format!(
+                        "wss:// is not supported: TLS is not supported by this client; use {FORMS}"
+                    ))
+                    }
+                    "udp" => return Err(format!("{scheme}:// is not supported yet; use {FORMS}")),
                     _ => return Err(format!("unknown scheme {scheme}; use {FORMS}")),
                 }
             }
@@ -75,6 +96,7 @@ impl FromStr for DeviceArg {
         }
         Ok(DeviceArg {
             addr: addr.to_string(),
+            ws: false,
         })
     }
 }
@@ -93,11 +115,28 @@ mod tests {
             let d: DeviceArg = text.parse().unwrap();
             assert_eq!(d.addr(), addr);
             assert_eq!(d.to_string(), addr);
+            assert!(!d.is_ws());
+        }
+        // A WebSocket device is its URL, as written.
+        for url in [
+            "ws://10.0.0.5:65080/",
+            "ws://10.0.0.5",
+            "WS://Amp.local:65080/aes70?x=1",
+            "ws://[::1]:65080",
+        ] {
+            let d: DeviceArg = url.parse().unwrap();
+            assert!(d.is_ws(), "{url}");
+            assert_eq!(d.addr(), url);
+            assert_eq!(d.to_string(), url);
         }
         for bad in [
             "udp://h:1",
-            "ws://h:1",
             "wss://h:1",
+            "ws://",
+            "ws://h:0",
+            "ws://u@h:1/",
+            "ws://h:1/#f",
+            "ws://127.1/",
             "http://h:1",
             "tcp://",
             "tcp://h:1/x",
@@ -119,6 +158,16 @@ mod tests {
             .parse::<DeviceArg>()
             .unwrap_err()
             .contains("by name"));
+        // wss:// says TLS, and every WebSocket error names the forms.
+        let e = "wss://h:1/".parse::<DeviceArg>().unwrap_err();
+        assert!(
+            e.contains("TLS is not supported") && e.contains(FORMS),
+            "{e}"
+        );
+        let e = "ws://h:1/#f".parse::<DeviceArg>().unwrap_err();
+        assert!(e.contains("fragment") && e.contains(FORMS), "{e}");
+        let e = "ws://h:99999/".parse::<DeviceArg>().unwrap_err();
+        assert!(e.contains("port") && e.contains(FORMS), "{e}");
         // An address that is only malformed is not taken for a name, and
         // the port's range is named only when the port is what is wrong.
         for (bad, says) in [

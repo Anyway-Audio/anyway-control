@@ -114,6 +114,13 @@ pub(crate) fn server_config() -> WebSocketConfig {
         .max_frame_size(Some(MAX_MESSAGE_BYTES))
 }
 
+/// The configuration of the client side (`controller::connect_ws`): the
+/// same bounds as the server's.
+#[cfg(feature = "controller")]
+pub(crate) fn client_config() -> WebSocketConfig {
+    server_config()
+}
+
 /// A WebSocket after its handshake, as a byte stream for
 /// [`DeviceHandle::accept_stream`](crate::device::DeviceHandle::accept_stream):
 /// the payloads of binary messages are read as bytes, and bytes written

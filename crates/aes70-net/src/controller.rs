@@ -21,6 +21,9 @@
 //! its own) unless it failed; at most 256 such shutdowns run at once in the
 //! process, and a stream closed past that is dropped without one.
 //!
+//! With feature `websocket` too, `connect_ws` and `mirror_ws` do the same
+//! over a WebSocket to a device's web listener (`ws://host[:port][/path]`).
+//!
 //! [`mirror_tcp`](crate::controller::mirror_tcp) and
 //! [`mirror`](crate::controller::mirror()) run the live mirror on such a
 //! task, over TCP or any stream a connect closure gives, reconnecting.
@@ -50,9 +53,16 @@ use tokio::sync::{mpsc, oneshot, watch, Notify};
 
 mod mirror;
 mod task;
+#[cfg(feature = "websocket")]
+mod websocket;
 mod wire;
 pub use mirror::{mirror, mirror_tcp, MirrorHandle, MirrorOptions};
 use task::runner;
+#[cfg(feature = "websocket")]
+pub use websocket::{
+    check_ws_url, connect_ws, mirror_ws, WsConnectError, WsUrlError, WS_CONNECT_TIMEOUT,
+    WS_MAX_RESPONSE_HEAD_BYTES,
+};
 use wire::Wire;
 
 /// Requests from [`Client`]s waiting for the connection's task.

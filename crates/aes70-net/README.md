@@ -20,12 +20,13 @@ This crate is early: expect its API to change between alpha releases.
 | `controller` | `aes70_net::controller` | `Client`, `connect_tcp`, `connect_stream`: a controller connected over TCP and any byte stream; `mirror_tcp`, `mirror`, `MirrorHandle`, `MirrorOptions`: the live mirror over either, with reconnection |
 | `websocket` (with `device`) | `aes70_net::ws` | `WsStream` (made with `WsStream::from_raw`): a WebSocket, its handshake done, as a byte stream for `DeviceHandle::accept_stream`; `SUBPROTOCOL`, `MAX_MESSAGE_BYTES`, `TEXT_CLOSE_CODE` |
 | `unstable-tungstenite` (with `websocket`) | `aes70_net::ws` | `WsStream::new`, `WsStream::into_inner`, `config` and the re-export `ws::tokio_tungstenite`: tungstenite's own types, exempt from semver (they change when this crate moves to another tokio-tungstenite) |
+| `websocket` with `controller` | `aes70_net::controller` | `connect_ws`, `mirror_ws`, `check_ws_url`, `WsConnectError`, `WsUrlError`, `WS_CONNECT_TIMEOUT`, `WS_MAX_RESPONSE_HEAD_BYTES`: a controller and the live mirror over a WebSocket to a device's web listener (`ws://host[:port][/path]`) |
 | `web` (with `websocket`) | `aes70_net::web` | `WebOptions`, `File`; `ServerBuilder::web` and `web_or`, `ListenerKind::WebSocket`: a web listener serving a page's files and the WebSocket upgrade on one HTTP port, to pages from the local network only |
 
 No feature is on by default. Each feature brings in tokio (`net`,
 `rt`, `sync`, `time`); with no feature the crate is empty but for
 `PROVISIONAL`. `websocket` also brings in `tokio-tungstenite` 0.30.0
-(handshake only: no client, no TLS), 32 packages more than `device`
+(handshake only: no connect helper, no TLS), 32 packages more than `device`
 alone (`cargo tree -e normal`); `web` adds no package beyond those
 (`httparse`, already among them, is named directly).
 
@@ -134,6 +135,48 @@ while let Some(value) = changes.next().await {
   closed is `Err(Error::Closed(reason))` at once.
 - The connection's clock counts milliseconds of tokio's `Instant` from the
   connect.
+
+### Over WebSocket (features `controller` and `websocket`)
+
+`controller::connect_ws(url, limits)` does the same over a WebSocket to a
+device's web listener, for a URL `ws://host[:port][/path]` (port 80 and
+path `/` when absent; the `Client` it returns is the same). The URL is
+read strictly: `wss://` is refused (this client has no TLS), as are user
+information, a fragment, a port with leading zeros, `127.1` and the other
+spellings of an address that a device would refuse as `Host`. It sends
+`Host` as the URL's host (and port, unless 80), the subprotocol
+`AES70-OCP.1` (a device that does not echo it is refused) and no `Origin`:
+a program, not a browser, which the web listener accepts. The listener
+checks `Host` on every request, so **a URL with a public name is refused
+by the device (403)**, even when the name resolves to it: dial a device by
+its private or loopback address, a `.local` name, or a name its owner has
+listed. The connect is cut at `WS_CONNECT_TIMEOUT` (10 s, name lookup and
+handshake included); the response head is read up to 16 KiB; messages are
+at most 64 KiB, as on the device's side. Failures are `WsConnectError`
+(`Url`, `Connect` with the OS error, `Timeout`, `Refused { status }` for a
+403, 503, 404 or a plain web server's 200, `Handshake` for anything else
+that is not a WebSocket server's answer), each with a sentence that says
+what to do, and each converts to `io::Error`. Commands, subscriptions,
+keep-alives and close work as over TCP. `controller::mirror_ws(url,
+options)` is `mirror_tcp` over it, with the same reconnection; it returns
+`Err(WsUrlError)` at once for a URL that cannot be opened. `check_ws_url`
+only reads a URL.
+
+```rust,no_run
+# #[cfg(all(feature = "controller", feature = "websocket"))]
+# async fn example() -> Result<(), Box<dyn std::error::Error>> {
+use aes70_controller::generated::OcaDeviceManagerProxy;
+use aes70_controller::Limits;
+use aes70_net::controller::{connect_ws, Client};
+
+// A device's web listener, by its address (the address is an example).
+let client = connect_ws("ws://192.0.2.10:65080/", Limits::default()).await?;
+let manager: OcaDeviceManagerProxy<Client> = client.object(1);
+println!("{}", manager.get_device_name().await?);
+# Ok(())
+# }
+# fn main() {}
+```
 
 ## The live mirror over the network
 
@@ -530,6 +573,13 @@ reads.
 
 Not yet released; the version is still `0.1.0-alpha.5`.
 
+- With features `controller` and `websocket`: `controller::connect_ws`,
+  `mirror_ws` and `check_ws_url` for `ws://host[:port][/path]` URLs, the
+  errors `WsUrlError` and `WsConnectError`, and the bounds
+  `WS_CONNECT_TIMEOUT` (10 s) and `WS_MAX_RESPONSE_HEAD_BYTES` (16 KiB);
+  see "Over WebSocket" above. The client offers the subprotocol and sends
+  no `Origin`: PROVISIONAL (below).
+
 - New feature `websocket`, module `ws`: `WsStream`, a WebSocket (from
   `tokio-tungstenite` 0.30.0) served as one session through
   `DeviceHandle::accept_stream`, made from a stream whose handshake is
@@ -654,3 +704,4 @@ AES70-3 (its text is not in hand):
 - over WebSocket the payloads of the binary messages, in order, are one byte stream of OCP.1 PDUs: a message may hold several PDUs or part of one, and an empty message adds nothing; ws::WsStream sends the device's bytes as binary messages of at most 64 KiB, cut wherever that falls
 - a text message on an OCP.1 WebSocket closes the connection with close code 1003 (ws::TEXT_CLOSE_CODE)
 - the WebSocket subprotocol of OCP.1 is AES70-OCP.1 (ws::SUBPROTOCOL): the web listener echoes it when the client offers it, accepts a client that offers no subprotocol, and refuses with 400 one that offers others but not it
+- the WebSocket client (controller::connect_ws, mirror_ws) offers the subprotocol AES70-OCP.1 and refuses a server that does not echo it, sends no Origin, and sends Host as the URL's host and port (no port for 80): the device's web listener refuses a Host that is not on the local network with 403
