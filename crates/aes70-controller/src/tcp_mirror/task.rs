@@ -239,13 +239,12 @@ mod tests {
     async fn gains(n: usize) -> (String, Vec<u32>, aes70_device::tcp::DeviceHandle) {
         use aes70_device::controls::Gain;
         use aes70_device::{Device, DeviceInfo, Limits};
-        let info = DeviceInfo {
-            model: "Test".into(),
-            manufacturer: "Test".into(),
-            serial: "1".into(),
-            name: "Test".into(),
-            version: "1".into(),
-        };
+        let mut info = DeviceInfo::default();
+        info.model = "Test".into();
+        info.manufacturer = "Test".into();
+        info.serial = "1".into();
+        info.name = "Test".into();
+        info.version = "1".into();
         let mut dev = Device::new(info, Limits::default());
         let root = dev.root();
         let onos = (0..n)

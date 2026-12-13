@@ -5,7 +5,16 @@
 use aes70_ocp1::DEFAULT_MAX_PDU_LEN;
 
 /// Bounds on what a connection holds, and its timing.
+///
+/// Built from [`Default`], fields set one by one: more may come, so it
+/// cannot be written as a struct literal outside this crate.
+///
+/// ```
+/// let mut limits = aes70_controller::Limits::default();
+/// limits.command_timeout_ms = 2000;
+/// ```
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Limits {
     /// The largest PDU accepted from the device, sync byte included
     /// (default [`DEFAULT_MAX_PDU_LEN`]).

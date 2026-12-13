@@ -30,13 +30,12 @@ fn amp() -> SocketAddr {
             .build()
             .unwrap();
         runtime.block_on(async move {
-            let info = DeviceInfo {
-                model: "Virtual Amp".into(),
-                manufacturer: "Primo Mobile".into(),
-                serial: "0001".into(),
-                name: "Virtual Amp".into(),
-                version: "1.2.3".into(),
-            };
+            let mut info = DeviceInfo::default();
+            info.model = "Virtual Amp".into();
+            info.manufacturer = "Primo Mobile".into();
+            info.serial = "0001".into();
+            info.name = "Virtual Amp".into();
+            info.version = "1.2.3".into();
             let mut device = Device::new(info, Limits::default());
             let root = device.root();
             for role in ["Ch 1", "Ch 2"] {

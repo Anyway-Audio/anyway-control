@@ -243,10 +243,8 @@ fn changed_class_is_a_removal_and_an_addition() {
     rig.pump();
     rig.lose();
     rig.changes();
-    let info = DeviceInfo {
-        name: "Renamed Amp".into(),
-        ..amp_info()
-    };
+    let mut info = amp_info();
+    info.name = "Renamed Amp".into();
     let dev = amp_again(&rig.mirror, info, 0.0, Level2::Gain, true);
     rig.replace_device(dev);
     rig.start();
@@ -361,10 +359,8 @@ fn loss_during_the_first_sync_leaks_nothing() {
 #[test]
 fn truncated_is_worked_out_afresh() {
     // Room for every object but one.
-    let limits = MirrorLimits {
-        max_objects: 10,
-        ..MirrorLimits::default()
-    };
+    let mut limits = MirrorLimits::default();
+    limits.max_objects = 10;
     let (dev, _) = amp();
     let mut rig = Rig::live(dev, limits);
     assert!(rig.mirror.truncated());
@@ -396,10 +392,8 @@ fn identity_stays_until_the_re_read_is_complete() {
     let old = rig.mirror.identity().clone();
     rig.lose();
     rig.changes();
-    let info = DeviceInfo {
-        name: "Renamed Amp".into(),
-        ..amp_info()
-    };
+    let mut info = amp_info();
+    info.name = "Renamed Amp".into();
     let new = Identity {
         name: "Renamed Amp".into(),
         ..old.clone()

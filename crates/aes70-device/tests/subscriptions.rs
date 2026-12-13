@@ -41,11 +41,10 @@ impl OcaGain for TestGain {
 impl_object!(TestGain, OcaGain, aes70_model::OCA_GAIN);
 
 fn info() -> DeviceInfo {
-    DeviceInfo {
-        model: "Virtual Amp".into(),
-        name: "Amp 1".into(),
-        ..DeviceInfo::default()
-    }
+    let mut info = DeviceInfo::default();
+    info.model = "Virtual Amp".into();
+    info.name = "Amp 1".into();
+    info
 }
 
 /// A device holding one `TestGain` (object 4096).
@@ -540,10 +539,8 @@ fn list_forms() {
 /// takes back the pairs already added.
 #[test]
 fn property_list_rolls_back_on_overflow() {
-    let limits = Limits {
-        max_subscriptions_per_session: 3,
-        ..Limits::default()
-    };
+    let mut limits = Limits::default();
+    limits.max_subscriptions_per_session = 3;
     let (mut dev, g) = device_with(limits);
     let mut p = Peer::connect(&mut dev);
     add2(&mut p, &mut dev, g).unwrap();
@@ -626,10 +623,8 @@ fn lightweight_is_not_implemented() {
 
 #[test]
 fn limit_is_buffer_overflow() {
-    let limits = Limits {
-        max_subscriptions_per_session: 2,
-        ..Limits::default()
-    };
+    let mut limits = Limits::default();
+    limits.max_subscriptions_per_session = 2;
     let (mut dev, g) = device_with(limits);
     let mut p = Peer::connect(&mut dev);
     add2(&mut p, &mut dev, g).unwrap();
@@ -684,10 +679,8 @@ fn disconnect_removes_subscriptions() {
 /// session not reading them is closed once they would pass it.
 #[test]
 fn notifications_count_towards_the_queue_limit() {
-    let limits = Limits {
-        max_queued_bytes: 200,
-        ..Limits::default()
-    };
+    let mut limits = Limits::default();
+    limits.max_queued_bytes = 200;
     let mut dev = Device::new(info(), limits);
     let h = dev.add(dev.root(), "gain", TestGain(0.0)).unwrap();
     let g = h.ono();
@@ -769,10 +762,8 @@ fn command_pdu(calls: &[Call]) -> Vec<u8> {
 /// A device with `max_queued_bytes` = `limit` holding a string actuator
 /// and a gain.
 fn text_and_gain(limit: usize) -> (Device, Handle<StringActuator>, Handle<Gain>) {
-    let limits = Limits {
-        max_queued_bytes: limit,
-        ..Limits::default()
-    };
+    let mut limits = Limits::default();
+    limits.max_queued_bytes = limit;
     let mut dev = Device::new(info(), limits);
     let root = dev.root();
     let text = dev

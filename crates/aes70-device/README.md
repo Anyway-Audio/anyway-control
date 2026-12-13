@@ -20,12 +20,12 @@ Local code changes an object through `Device::with`, which hands it a
 use aes70_device::controls::{Gain, Mute};
 use aes70_device::{Block, Device, DeviceInfo, Limits};
 
-let info = DeviceInfo {
-    model: "Virtual Amp".into(),
-    manufacturer: "Primo Mobile".into(),
-    name: "Amp 1".into(),
-    ..DeviceInfo::default()
-};
+// DeviceInfo and Limits are #[non_exhaustive]: start from Default and
+// set fields.
+let mut info = DeviceInfo::default();
+info.model = "Virtual Amp".into();
+info.manufacturer = "Primo Mobile".into();
+info.name = "Amp 1".into();
 let mut device = Device::new(info, Limits::default());
 let mut gains = Vec::new();
 for channel in ["Ch 1", "Ch 2"] {
@@ -191,7 +191,9 @@ impl DeviceManagerHook for Rename {
 }
 
 let (to_save, saved) = mpsc::channel();
-let mut device = Device::new(DeviceInfo { name: "Amp 1".into(), ..DeviceInfo::default() }, Limits::default());
+let mut info = DeviceInfo::default();
+info.name = "Amp 1".into();
+let mut device = Device::new(info, Limits::default());
 let dm = device.device_manager();
 device.with(dm, |m, _| m.set_hook(Rename { to_save }));
 // Local code goes through the hook too (with no session).
@@ -275,8 +277,14 @@ in each string setting.
 - No idle limit: a session whose controller never sends a keep-alive never
   times out.
 
-## Changes since 0.1.0-alpha.3
+## Changes in 0.1.0-alpha.4
 
+- `DeviceInfo` and `Limits` are `#[non_exhaustive]`: their fields stay
+  public, but outside this crate they are built from `Default` with fields
+  set one by one (`let mut info = DeviceInfo::default(); info.name =
+  "Amp 1".into();`), not as struct literals (not even with
+  `..Default::default()`), so a field added later is not a breaking
+  change. Breaking for code that builds them with a literal.
 - The TCP server runs every `DeviceHandle::with` call
   already queued, up to 256 a turn, before it writes (it ran one per turn),
   and the job queue holds 256 calls (was 16): adds from many `with` calls

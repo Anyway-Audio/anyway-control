@@ -92,19 +92,15 @@ fn counter(handle: &MirrorHandle) -> Arc<AtomicUsize> {
 /// copy can tell, a mirror on a link to the same device answers the same.
 #[tokio::test]
 async fn handle_refuses_what_the_mirror_refuses() {
-    let limits = MirrorLimits {
-        max_value_bytes: 16,
-        max_changes: 1,
-        ..MirrorLimits::default()
-    };
+    let mut limits = MirrorLimits::default();
+    limits.max_value_bytes = 16;
+    limits.max_changes = 1;
     let (dev, ch) = amp();
     let mut rig = Rig::new(dev, limits.clone());
     let (dev, _) = amp();
     let (addr, _dev) = serve(dev, "127.0.0.1:0").await;
-    let options = MirrorOptions {
-        mirror: limits,
-        ..MirrorOptions::default()
-    };
+    let mut options = MirrorOptions::default();
+    options.mirror = limits;
     let handle = mirror_tcp(addr.to_string(), options);
     let gain = ch[0].gain.ono();
     let mute = gain + 1;
@@ -167,11 +163,9 @@ async fn handle_refuses_what_the_mirror_refuses() {
 async fn failed_attempts_are_counted_and_woken() {
     let port = free_port();
     let addr = format!("127.0.0.1:{port}");
-    let options = MirrorOptions {
-        first_retry_ms: 10,
-        max_retry_ms: 40,
-        ..MirrorOptions::default()
-    };
+    let mut options = MirrorOptions::default();
+    options.first_retry_ms = 10;
+    options.max_retry_ms = 40;
     let handle = mirror_tcp(addr.clone(), options);
     let wakes = counter(&handle);
     eventually("three failures", || handle.failed_attempts() >= 3).await;
@@ -292,10 +286,8 @@ async fn sets_of_hundreds_of_properties_are_taken() {
 async fn a_write_after_the_task_ended_is_refused_at_once() {
     let (dev, ch) = amp();
     let (addr, _dev) = serve(dev, "127.0.0.1:0").await;
-    let options = MirrorOptions {
-        reconnect: false,
-        ..MirrorOptions::default()
-    };
+    let mut options = MirrorOptions::default();
+    options.reconnect = false;
     let handle = mirror_tcp(addr.to_string(), options);
     until(&handle, "live", |m| m.state() == MirrorState::Live).await;
     assert!(handle.is_running());

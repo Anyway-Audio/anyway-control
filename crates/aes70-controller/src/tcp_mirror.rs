@@ -48,11 +48,24 @@ use tokio::net::TcpStream;
 use tokio::sync::{mpsc, Notify};
 
 /// How the task connects, mirrors and reconnects.
+///
+/// Built from [`Default`], fields set one by one: more may come, so it
+/// cannot be written as a struct literal outside this crate.
+///
+/// ```
+/// use aes70_controller::tcp::MirrorOptions;
+///
+/// let mut options = MirrorOptions::default();
+/// options.reconnect = false;
+/// options.mirror.read_labels = false;
+/// ```
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct MirrorOptions {
     /// The connection's limits.
     pub limits: Limits,
-    /// The mirror's limits.
+    /// The mirror's limits, and whether it reads labels
+    /// ([`MirrorLimits::read_labels`]).
     pub mirror: MirrorLimits,
     /// Whether to connect again after a failed attempt or a loss (default
     /// true). Without it the task ends at the first loss, the copy left

@@ -156,10 +156,8 @@ fn unwatched_tree_fits_the_default_budget() {
 #[test]
 fn byte_budget_stops_an_unwatched_tree() {
     const BUDGET: usize = 4 << 20;
-    let limits = MirrorLimits {
-        max_total_bytes: BUDGET,
-        ..MirrorLimits::default()
-    };
+    let mut limits = MirrorLimits::default();
+    limits.max_total_bytes = BUDGET;
     let max_objects = limits.max_objects;
     let (mut mirror, stats) = two_blocks(limits);
     assert_eq!(mirror.state(), MirrorState::Live);

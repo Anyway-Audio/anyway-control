@@ -36,8 +36,20 @@ use write::Writes;
 
 pub use crate::identity::Identity;
 
-/// Bounds on what a mirror holds.
+/// Bounds on what a mirror holds and reads.
+///
+/// Built from [`Default`], fields set one by one: more may come, so it
+/// cannot be written as a struct literal outside this crate.
+///
+/// ```
+/// use aes70_controller::mirror::MirrorLimits;
+///
+/// let mut limits = MirrorLimits::default();
+/// limits.max_objects = 10_000;
+/// limits.read_labels = false;
+/// ```
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct MirrorLimits {
     /// Objects held, managers included (default 100,000).
     pub max_objects: usize,
@@ -64,6 +76,12 @@ pub struct MirrorLimits {
     /// and for a property without a write not ended when properties with
     /// one plus those failures reach it.
     pub max_changes: usize,
+    /// Whether each object's label is read after `Live` (default true).
+    /// Off, the mirror never sends a label getter of its own and every
+    /// [`ObjectEntry::label`] stays `None`, label notifications
+    /// included; a watched object's label property is still read and
+    /// followed as one of its properties.
+    pub read_labels: bool,
 }
 
 impl Default for MirrorLimits {
@@ -74,6 +92,7 @@ impl Default for MirrorLimits {
             max_value_bytes: 64 << 10,
             max_total_bytes: 64 << 20,
             max_changes: 4096,
+            read_labels: true,
         }
     }
 }

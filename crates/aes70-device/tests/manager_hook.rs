@@ -177,11 +177,10 @@ impl DeviceManagerHook for TooLong {
 }
 
 fn info() -> DeviceInfo {
-    DeviceInfo {
-        model: "Virtual Amp".into(),
-        name: "Amp 1".into(),
-        ..DeviceInfo::default()
-    }
+    let mut info = DeviceInfo::default();
+    info.model = "Virtual Amp".into();
+    info.name = "Amp 1".into();
+    info
 }
 
 /// A device whose manager has a `Saving` hook; what it has seen and saved.

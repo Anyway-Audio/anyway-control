@@ -46,10 +46,9 @@ fn amp() -> (Device, Handle<Gain>) {
 
 /// Limits whose keep-alive does not fall due within a test.
 fn quiet() -> Limits {
-    Limits {
-        keep_alive_ms: 60_000,
-        ..Limits::default()
-    }
+    let mut limits = Limits::default();
+    limits.keep_alive_ms = 60_000;
+    limits
 }
 
 /// The answer a subscribe or unsubscribe gives on success.
@@ -652,10 +651,11 @@ fn subscribing_again_after_a_removal() {
 fn a_retry_that_cannot_be_queued_answers_the_waiting_users() {
     // One command on the wire and one waiting fill the connection.
     let mut c = Connection::new(
-        Limits {
-            max_outstanding: 1,
-            max_queued_commands: 1,
-            ..quiet()
+        {
+            let mut limits = quiet();
+            limits.max_outstanding = 1;
+            limits.max_queued_commands = 1;
+            limits
         },
         0,
     );
@@ -692,9 +692,10 @@ fn a_retry_that_cannot_be_queued_answers_the_waiting_users() {
 #[test]
 fn waiting_requests_count_towards_max_pending_events() {
     let mut c = Connection::new(
-        Limits {
-            max_pending_events: 2,
-            ..quiet()
+        {
+            let mut limits = quiet();
+            limits.max_pending_events = 2;
+            limits
         },
         0,
     );
@@ -711,9 +712,10 @@ fn waiting_requests_count_towards_max_pending_events() {
 #[test]
 fn a_subscription_answer_s_parameters_are_not_charged() {
     let mut c = Connection::new(
-        Limits {
-            max_pending_event_bytes: 50,
-            ..quiet()
+        {
+            let mut limits = quiet();
+            limits.max_pending_event_bytes = 50;
+            limits
         },
         0,
     );
@@ -784,9 +786,10 @@ fn a_notification_nobody_wants_is_dropped_and_counted() {
 #[test]
 fn past_max_subscriptions_is_busy() {
     let mut c = Connection::new(
-        Limits {
-            max_subscriptions: 1,
-            ..quiet()
+        {
+            let mut limits = quiet();
+            limits.max_subscriptions = 1;
+            limits
         },
         0,
     );

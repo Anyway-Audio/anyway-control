@@ -217,9 +217,10 @@ fn any_received_pdu_is_activity() {
 /// Review Focus 1.
 #[test]
 fn slow_reader_is_dropped_others_live() {
-    let mut dev = device_with(Limits {
-        max_queued_bytes: 4096,
-        ..Limits::default()
+    let mut dev = device_with({
+        let mut limits = Limits::default();
+        limits.max_queued_bytes = 4096;
+        limits
     });
     let g = dev.add(dev.root(), "gain", TestGain(0.0)).unwrap();
     let mut a = Peer::connect(&mut dev);
@@ -245,9 +246,10 @@ fn slow_reader_is_dropped_others_live() {
 /// The device's keep-alives count towards `max_queued_bytes` too.
 #[test]
 fn keepalives_to_a_silent_reader_fill_its_queue() {
-    let mut dev = device_with(Limits {
-        max_queued_bytes: 40,
-        ..Limits::default()
+    let mut dev = device_with({
+        let mut limits = Limits::default();
+        limits.max_queued_bytes = 40;
+        limits
     });
     let mut p = Peer::connect(&mut dev);
     p.keep_alive(&mut dev, KeepAlive::Millis(10));

@@ -181,10 +181,8 @@ fn live_comes_before_labels() {
 /// times out, no more are asked on that connection. Nothing fails.
 #[test]
 fn a_label_timeout_stops_label_reads() {
-    let conn = Limits {
-        keep_alive_ms: 0,
-        ..Limits::default()
-    };
+    let mut conn = Limits::default();
+    conn.keep_alive_ms = 0;
     let mut s = Scripted::with_limits(conn, MirrorLimits::default());
     let respond = |c: &Sent| match (c.target, c.method) {
         (ROOT, GET_MEMBERS) => Some(one(&gains(20))),
@@ -210,9 +208,10 @@ fn a_label_timeout_stops_label_reads() {
 /// `max_value_bytes` is not kept.
 #[test]
 fn a_refused_label_does_not_stop_the_others() {
-    let mut s = Scripted::new(MirrorLimits {
-        max_value_bytes: 16,
-        ..MirrorLimits::default()
+    let mut s = Scripted::new({
+        let mut limits = MirrorLimits::default();
+        limits.max_value_bytes = 16;
+        limits
     });
     s.serve(|c| match (c.target, c.method) {
         (ROOT, GET_MEMBERS) => one(&gains(12)),
@@ -331,10 +330,8 @@ fn removed_block_removes_its_subtree() {
 
 #[test]
 fn hostile_device_is_bounded() {
-    let limits = MirrorLimits {
-        max_objects: 50,
-        ..MirrorLimits::default()
-    };
+    let mut limits = MirrorLimits::default();
+    limits.max_objects = 50;
     let mut s = Scripted::new(limits);
     let huge: Vec<OcaObjectIdentification> = (0..20_000)
         .map(|i| member(10_000 + i, OCA_GAIN.class_id))
@@ -663,10 +660,8 @@ fn labels_of_a_large_device_do_not_overflow_the_feed() {
 /// of it that times out is still sent again once.
 #[test]
 fn a_list_given_up_is_retried_again_later() {
-    let conn = Limits {
-        keep_alive_ms: 0,
-        ..Limits::default()
-    };
+    let mut conn = Limits::default();
+    conn.keep_alive_ms = 0;
     let mut s = Scripted::with_limits(conn, MirrorLimits::default());
     let reads = std::cell::Cell::new(0);
     let mut respond = |c: &Sent| match (c.target, c.method) {

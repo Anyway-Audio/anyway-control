@@ -190,8 +190,12 @@ impl Mirror {
 
     /// `value`, given by the device for property `id` of `ono` (`None`:
     /// past `max_value_bytes`): when it is the object's label, the
-    /// entry's label follows (unknown when too large).
+    /// entry's label follows (unknown when too large), unless labels are
+    /// not read.
     pub(super) fn label_value(&mut self, ono: u32, id: PropertyId, value: Option<&Value>) {
+        if !self.limits.read_labels {
+            return;
+        }
         let is_label = self
             .objects
             .get(&ono)

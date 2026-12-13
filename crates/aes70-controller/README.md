@@ -425,8 +425,20 @@ measures a mirror of about 100,000 objects against `max_total_bytes`.
   AES70 test devices (`scripts/controller-check.sh --outside`); not against
   the text of the standard or the AES70 compliance tool.
 
-## Changes since 0.1.0-alpha.3
+## Changes in 0.1.0-alpha.4
 
+- `Limits`, `mirror::MirrorLimits` and `tcp::MirrorOptions` are
+  `#[non_exhaustive]`: their fields stay public, but outside this crate
+  they are built from `Default` with fields set one by one
+  (`let mut options = MirrorOptions::default(); options.reconnect = false;`),
+  not as struct literals (not even with `..Default::default()`), so a
+  field added later is not a breaking change. Breaking for code that
+  builds them with a literal.
+- New `MirrorLimits::read_labels` (default true; over TCP
+  `MirrorOptions::mirror.read_labels`). Off, the mirror sends no label
+  getter of its own and every `ObjectEntry::label` stays `None`, label
+  notifications included; a watched object's label property is still read
+  and followed as one of its properties. On, nothing changes.
 - `aes70-controller`: one rule for role paths, in the new module
   `role_path` (`resolve`, `RolePathError`): per segment the member whose
   role is the segment exactly, else the one whose role is the segment in any

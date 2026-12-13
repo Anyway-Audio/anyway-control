@@ -108,11 +108,10 @@ impl Drop for Watchdog {
 /// Limits with no keep-alives and command timeouts out of reach, so that
 /// paused time never closes a connection for silence.
 fn untimed() -> Limits {
-    Limits {
-        keep_alive_ms: 0,
-        command_timeout_ms: u64::MAX,
-        ..Limits::default()
-    }
+    let mut limits = Limits::default();
+    limits.keep_alive_ms = 0;
+    limits.command_timeout_ms = u64::MAX;
+    limits
 }
 
 /// Starts a mirror of `addr` watching `ono`, and waits until it is live.
@@ -299,15 +298,29 @@ async fn client_shares_the_mirrored_connection() {
     assert_eq!(open_sessions(&dev).await, 1);
 }
 
+/// With `read_labels` off in the mirror's limits, no label is read over
+/// TCP: a command sent after `Live` is answered and every label is still
+/// `None`.
+#[tokio::test]
+async fn labels_off_reads_no_label() {
+    let (addr, _dev, gain, _server) = serve("127.0.0.1:0", -4.0).await;
+    let mut options = MirrorOptions::default();
+    options.mirror.read_labels = false;
+    let handle = mirror_tcp(addr.to_string(), options);
+    until(&handle, "live", |m| m.state() == MirrorState::Live).await;
+    let proxy: OcaGainProxy<Client> = handle.client().expect("connected").object(gain.ono());
+    assert_eq!(soon("get", proxy.get_gain()).await.unwrap().0, -4.0);
+    assert!(handle.read(|m| m.objects().all(|e| e.label.is_none())));
+    assert!(handle.read(|m| m.object(gain.ono()).is_some()));
+}
+
 #[tokio::test(start_paused = true)]
 async fn reconnects_and_resyncs() {
     let _watchdog = watchdog("reconnects_and_resyncs");
     let (addr, _dev, gain, server) = serve("127.0.0.1:0", 0.0).await;
     let ono = gain.ono();
-    let options = MirrorOptions {
-        limits: untimed(),
-        ..MirrorOptions::default()
-    };
+    let mut options = MirrorOptions::default();
+    options.limits = untimed();
     let handle = mirror_tcp(addr.to_string(), options);
     handle.watch(ono);
     until_unbounded(&handle, |m| m.state() == MirrorState::Live).await;
@@ -410,12 +423,10 @@ async fn retry_delay_doubles_to_the_cap() {
     let _watchdog = watchdog("retry_delay_doubles_to_the_cap");
     let _ticker = ticker();
     let (addr, mut accepted, _closer) = closer("127.0.0.1:0").await;
-    let options = MirrorOptions {
-        limits: untimed(),
-        first_retry_ms: 100,
-        max_retry_ms: 1000,
-        ..MirrorOptions::default()
-    };
+    let mut options = MirrorOptions::default();
+    options.limits = untimed();
+    options.first_retry_ms = 100;
+    options.max_retry_ms = 1000;
     let handle = mirror_tcp(addr.to_string(), options);
     accepted.recv().await.unwrap();
     let mut gaps = Vec::new();
@@ -468,10 +479,8 @@ async fn task_ends_during_a_retry_delay() {
         .local_addr()
         .unwrap()
         .port();
-    let options = MirrorOptions {
-        first_retry_ms: 3_600_000,
-        ..MirrorOptions::default()
-    };
+    let mut options = MirrorOptions::default();
+    options.first_retry_ms = 3_600_000;
     let handle = mirror_tcp(format!("127.0.0.1:{port}"), options);
     let token = token_in_waker(&handle);
     // Let the first attempt fail and the delay begin.
@@ -484,11 +493,9 @@ async fn task_ends_during_a_retry_delay() {
 #[tokio::test]
 async fn without_reconnect_the_task_ends_at_the_first_loss() {
     let (addr, _dev, gain, server) = serve("127.0.0.1:0", 0.0).await;
-    let options = MirrorOptions {
-        reconnect: false,
-        first_retry_ms: 10,
-        ..MirrorOptions::default()
-    };
+    let mut options = MirrorOptions::default();
+    options.reconnect = false;
+    options.first_retry_ms = 10;
     let handle = live(addr, gain.ono(), options).await;
     server.abort();
     let _ = server.await;
