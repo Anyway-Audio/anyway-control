@@ -193,9 +193,21 @@ fn int(j: &Json, min: i128, max: i128, path: &str, want: &str) -> Result<i128, S
 /// A float from a number (parsed straight to `F`, so the shortest text of
 /// a float32 reads back as that float32) or the names of the non-finite
 /// values.
-fn float_of<F: std::str::FromStr + From<f32>>(j: &Json, path: &str) -> Result<F, String> {
+///
+/// A number too large for `F` is an error, not an infinity: only the
+/// names give those.
+fn float_of<F>(j: &Json, path: &str, name: &str) -> Result<F, String>
+where
+    F: std::str::FromStr + From<f32> + Into<f64> + Copy,
+{
     match j {
-        Json::Number(t) => t.parse().or_else(|_| wrong(path, "a number", j)),
+        Json::Number(t) => match t.parse::<F>() {
+            Ok(v) if v.into().is_infinite() => {
+                Err(format!("{path}: {t} is out of range for a {name}"))
+            }
+            Ok(v) => Ok(v),
+            Err(_) => wrong(path, "a number", j),
+        },
         Json::String(s) if s == "NaN" => Ok(F::from(f32::NAN)),
         Json::String(s) if s == "Infinity" => Ok(F::from(f32::INFINITY)),
         Json::String(s) if s == "-Infinity" => Ok(F::from(f32::NEG_INFINITY)),
@@ -255,8 +267,8 @@ fn read(j: &Json, desc: &TypeDesc, path: &mut String) -> Result<Value, String> {
         TypeDesc::I64 => {
             Value::I64(int(j, i64::MIN.into(), i64::MAX.into(), path, "int64")? as i64)
         }
-        TypeDesc::F32 => Value::F32(float_of(j, path)?),
-        TypeDesc::F64 => Value::F64(float_of(j, path)?),
+        TypeDesc::F32 => Value::F32(float_of(j, path, "float32")?),
+        TypeDesc::F64 => Value::F64(float_of(j, path, "float64")?),
         TypeDesc::String => match j {
             Json::String(s) => Value::String(s.clone()),
             _ => return wrong(path, "a string", j),
@@ -414,6 +426,18 @@ mod tests {
             assert_eq!(round(&v, &d), v);
         }
         assert_eq!(to_json(&Value::F32(0.1), None), "0.1");
+        // A device's NaN and infinities: JSON has none, so they are these
+        // strings, and the same strings set them.
+        assert_eq!(to_json(&Value::F32(f32::NAN), None), "\"NaN\"");
+        assert_eq!(to_json(&Value::F64(f64::INFINITY), None), "\"Infinity\"");
+        assert_eq!(
+            to_json(&Value::F32(f32::NEG_INFINITY), None),
+            "\"-Infinity\""
+        );
+        assert!(matches!(
+            from_json(&json::parse("\"NaN\"").unwrap(), &TypeDesc::F64),
+            Ok(Value::F64(v)) if v.is_nan()
+        ));
         assert_eq!(
             to_json(&Value::U64(u64::MAX), None),
             "\"18446744073709551615\""
@@ -466,6 +490,19 @@ mod tests {
         assert!(from_json(&json::parse("300").unwrap(), &TypeDesc::U8).is_err());
         assert!(from_json(&json::parse("1.5").unwrap(), &TypeDesc::U8).is_err());
         assert!(from_json(&json::parse("\"x\"").unwrap(), &TypeDesc::F32).is_err());
+        // Out of range is refused, not made an infinity.
+        let e = from_json(&json::parse("1e39").unwrap(), &TypeDesc::F32).unwrap_err();
+        assert!(e.contains("out of range for a float32"), "{e}");
+        assert!(from_json(&json::parse("-1e39").unwrap(), &TypeDesc::F32).is_err());
+        assert!(from_json(&json::parse("1e309").unwrap(), &TypeDesc::F64).is_err());
+        assert_eq!(
+            from_json(&json::parse("3.4e38").unwrap(), &TypeDesc::F32),
+            Ok(Value::F32(3.4e38))
+        );
+        assert_eq!(
+            from_json(&json::parse("1e39").unwrap(), &TypeDesc::F64),
+            Ok(Value::F64(1e39))
+        );
         assert!(from_json(&json::parse("[]").unwrap(), &TypeDesc::AnyValue).is_err());
     }
 }
