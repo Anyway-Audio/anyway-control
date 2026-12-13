@@ -328,7 +328,8 @@ fn class_proxy(
 /// `aes70_ocp1::sample` cannot draw (an `OcaAnyValue` in it, or an opaque
 /// part before its end) cannot be decoded standalone and gets no reader,
 /// except the root's property-changed event (1.1), whose reader gives the
-/// change with its value as bytes.
+/// change with its value as bytes. Each other event with a reader also
+/// gets `<EVENT>_EVENT`, a `TypedEvent` pairing its ID and reader.
 fn class_events(
     e: &mut Emitter,
     m: &Model,
@@ -410,6 +411,19 @@ fn class_events(
             let Some(ty) = e.type_tokens(&ev.data, &site) else {
                 continue;
             };
+            let Some(typed) = ident(&format!("{konst}_EVENT"), &site, errors) else {
+                continue;
+            };
+            take(&typed, site.clone(), errors);
+            let typed_doc = format!(
+                " Event {}.{} (`{}`) with its reader, for code generic over events.",
+                ev.id.level, ev.id.index, ev.name
+            );
+            items.push(quote! {
+                #[doc = #typed_doc]
+                #dep
+                pub const #typed: TypedEvent<#ty> = TypedEvent::new(#konst, #name);
+            });
             quote! {
                 pub fn #name(n: &Notification) -> Option<Result<#ty, DecodeError>> {
                     event(n, #konst)

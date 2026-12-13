@@ -152,6 +152,11 @@ fn real_model_readers() {
     let events = m.classes.iter().flat_map(|c| &c.events).count();
     let event_readers = src.matches("event(n, ").count() + src.matches("raw_change(n)").count();
     assert_eq!(event_readers, events);
+    // Every event with an owned reader has a typed description built on it.
+    let owned = src.matches("event(n, ").count();
+    let typed = src.matches(": TypedEvent<").count();
+    assert_eq!(typed, owned);
+    assert!(flat(&src).contains("pub const COUNTER_UPDATE_EVENT: TypedEvent< aes70_model::OcaCounterUpdateEventData, > = TypedEvent::new(COUNTER_UPDATE, counter_update);"));
 }
 
 /// A unique scratch directory, removed on drop.

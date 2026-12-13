@@ -23,6 +23,7 @@
 use crate::generated::events::oca_root::PROPERTY_CHANGED;
 use crate::{
     Answer, Call, Caller, CloseReason, CommandId, Connection, Error, Limits, Notification, Proxy,
+    TypedEvent,
 };
 use aes70_model::EventId;
 use aes70_ocp1::DecodeError;
@@ -142,7 +143,8 @@ impl Client {
 
     /// Typed changes of one property:
     /// `client.watch_property(ono, events::oca_gain::gain_changed)`. It
-    /// subscribes to the object's property-changed event (1.1).
+    /// subscribes to the object's property-changed event (1.1). Fails as
+    /// [`Client::subscribe`] does (`Error::OutputFull` among others).
     pub async fn watch_property<T: Send + 'static>(
         &self,
         ono: u32,
@@ -151,6 +153,23 @@ impl Client {
         Ok(TypedSubscription {
             inner: self.subscribe(ono, PROPERTY_CHANGED).await?,
             decode,
+        })
+    }
+
+    /// Typed notifications of any generated event:
+    /// `client.subscribe_event(ono, events::oca_counter_notifier::COUNTER_UPDATE_EVENT)`
+    /// yields each notification's data as the event's type. It subscribes
+    /// as [`Client::subscribe`] does, with the same errors: among them
+    /// `Error::OutputFull` when the device is not taking the bytes already
+    /// queued, `Error::Busy` past the subscription limits.
+    pub async fn subscribe_event<T: Send + 'static>(
+        &self,
+        emitter: u32,
+        event: TypedEvent<T>,
+    ) -> Result<TypedSubscription<T>, Error> {
+        Ok(TypedSubscription {
+            inner: self.subscribe(emitter, event.id()).await?,
+            decode: event.reader(),
         })
     }
 
@@ -323,8 +342,9 @@ impl Drop for Subscription {
     }
 }
 
-/// Typed changes of one property; skips notifications the decoder answers
-/// `None` for. See [`Client::watch_property`].
+/// Typed changes of one property, or typed notifications of one event;
+/// skips notifications the decoder answers `None` for. See
+/// [`Client::watch_property`] and [`Client::subscribe_event`].
 pub struct TypedSubscription<T> {
     inner: Subscription,
     decode: fn(&Notification) -> Option<Result<T, DecodeError>>,

@@ -29,7 +29,7 @@ pub trait Proxy<C>: Sized {
 
 /// The names the generated code uses.
 pub(crate) mod support {
-    pub(crate) use super::{changed, event, one, raw_change, Caller, Proxy};
+    pub(crate) use super::{changed, event, one, raw_change, Caller, Proxy, TypedEvent};
     pub(crate) use crate::{Call, Error, Notification};
     pub(crate) use aes70_model::{ClassInfo, EventId, MethodId, PropertyId};
     pub(crate) use aes70_ocp1::{DecodeError, Params, PropertyChangedRaw};
@@ -50,6 +50,59 @@ pub(crate) fn event<T: Decode>(
     id: EventId,
 ) -> Option<Result<T, DecodeError>> {
     (n.event == id).then(|| aes70_ocp1::from_bytes(&n.data))
+}
+
+/// One event of a class and how to read its data: what
+/// `generated::events::<class>::<EVENT>_EVENT` holds for every event
+/// whose data decodes on its own (all but the root's PropertyChanged,
+/// whose reader borrows the notification). Code generic over events takes
+/// one of these, as `tcp::Client::subscribe_event` does.
+pub struct TypedEvent<T> {
+    id: EventId,
+    decode: fn(&crate::Notification) -> Option<Result<T, DecodeError>>,
+}
+
+impl<T> TypedEvent<T> {
+    /// Event `id`, read by `decode` (which gives `None` for any other
+    /// event).
+    pub const fn new(
+        id: EventId,
+        decode: fn(&crate::Notification) -> Option<Result<T, DecodeError>>,
+    ) -> Self {
+        TypedEvent { id, decode }
+    }
+
+    /// The event's ID.
+    pub const fn id(&self) -> EventId {
+        self.id
+    }
+
+    /// The data of `n` when it is this event, else `None`.
+    pub fn decode(&self, n: &crate::Notification) -> Option<Result<T, DecodeError>> {
+        (self.decode)(n)
+    }
+
+    /// The reader, as a function.
+    pub const fn reader(&self) -> fn(&crate::Notification) -> Option<Result<T, DecodeError>> {
+        self.decode
+    }
+}
+
+// By hand: the derives would ask `T` for the same.
+impl<T> Clone for TypedEvent<T> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<T> Copy for TypedEvent<T> {}
+
+impl<T> core::fmt::Debug for TypedEvent<T> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("TypedEvent")
+            .field("id", &self.id)
+            .finish_non_exhaustive()
+    }
 }
 
 /// The event ID of OcaRoot's PropertyChanged.

@@ -219,6 +219,10 @@ one entry per method, class, property and event:
 - `events::<class>::<EVENT>` and `events::<class>::<event>(&n)`: each event's
   ID and its data, typed; OcaRoot's `property_changed` gives the change with
   its value as bytes (`PropertyChangedRaw`).
+- `events::<class>::<EVENT>_EVENT`: a `TypedEvent<T>` pairing the event's
+  ID and its reader, for every event but OcaRoot's PropertyChanged (whose
+  reader borrows the notification); code generic over events takes one,
+  as `tcp::Client::subscribe_event` does.
 - `ALL_PROXIES`: the class of every proxy. With feature `test-support`,
   `ALL_CALLS` lists every method as data.
 
@@ -324,7 +328,10 @@ while let Some(value) = changes.next().await {
   device has answered; each one gets every notification for its pair, and
   dropping it unsubscribes. `watch_property(ono, reader)` subscribes to
   the object's property-changed event and yields the values the reader
-  takes.
+  takes. `subscribe_event(ono, events::<class>::<EVENT>_EVENT)` does the
+  same for any other event, yielding its data typed. Both fail as
+  `subscribe` does, `Error::OutputFull` included when the device is not
+  taking the bytes already queued.
 - A subscription buffers up to `SUBSCRIPTION_BUFFER` notifications and
   `SUBSCRIPTION_BUFFER_BYTES` of their data; past either the oldest are
   dropped, and the reader's next item is `Err(Lagged(n))`
@@ -482,6 +489,14 @@ measures a mirror of about 100,000 objects against `max_total_bytes`.
   are missing; a label never answered, refused or cut off by a closed
   connection is never an error. New `--no-labels` reads none. `oca info`
   reads no labels.
+- `aes70-controller`: typed subscriptions for every event, not only
+  property changes. The generator writes `events::<class>::<EVENT>_EVENT`,
+  a new `TypedEvent<T>` (event ID and reader; `id()`, `decode(&n)`,
+  `reader()`), for each event whose data decodes on its own (15 in the
+  model; OcaRoot's PropertyChanged has none, `watch_property` covers it).
+  New `tcp::Client::subscribe_event(emitter, event)`, generic over it,
+  gives a `TypedSubscription<T>` of the event's data; it fails as
+  `subscribe` does, `Error::OutputFull` included. Additions only.
 
 ## Rust version
 

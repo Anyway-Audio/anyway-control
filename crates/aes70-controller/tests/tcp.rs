@@ -5,10 +5,10 @@
 //! The tokio TCP adapter, against an `aes70-device` served by its own
 //! tokio adapter on 127.0.0.1.
 
-use aes70_controller::generated::events::{oca_gain, oca_root};
+use aes70_controller::generated::events::{oca_counter_notifier, oca_gain, oca_root};
 use aes70_controller::generated::OcaGainProxy;
 use aes70_controller::model::EventId;
-use aes70_controller::model::OcaStatus;
+use aes70_controller::model::{OcaCounterUpdate, OcaCounterUpdateEventData, OcaStatus};
 use aes70_controller::tcp::{
     connect_tcp, Client, Lagged, Subscription, TypedSubscription, SUBSCRIPTION_BUFFER,
 };
@@ -197,6 +197,59 @@ async fn typed_property_watch_yields_values() {
     assert_eq!(soon("watch", watch.next()).await, Some(Ok(-6.0)));
 }
 
+/// A non-property event, typed through the generated description: the
+/// counter notifier's CounterUpdate (3.1), raised on the device, reaches
+/// the reader as its event data; dropping it unsubscribes.
+#[tokio::test]
+async fn typed_event_subscription_yields_event_data() {
+    use aes70_controller::generated::events::oca_counter_notifier::COUNTER_UPDATE_EVENT;
+    use aes70_device::testing::Echo;
+    let mut device = Device::new(DeviceInfo::default(), aes70_device::Limits::default());
+    let root = device.root();
+    let notifier = device
+        .add(
+            root,
+            "Counters",
+            Echo::new(&aes70_controller::model::OCA_COUNTER_NOTIFIER, 1),
+        )
+        .unwrap();
+    let (server, handle) = serve_tcp(device, "127.0.0.1:0").await.unwrap();
+    let addr = server.local_addr();
+    tokio::spawn(server.run());
+    let client = connect(addr).await;
+    let ono = notifier.ono();
+    assert_eq!(
+        COUNTER_UPDATE_EVENT.id(),
+        oca_counter_notifier::COUNTER_UPDATE
+    );
+    let mut updates = client
+        .subscribe_event(ono, COUNTER_UPDATE_EVENT)
+        .await
+        .unwrap();
+    assert_eq!(held(&handle).await, 1);
+
+    let data = OcaCounterUpdateEventData {
+        updates: vec![OcaCounterUpdate {
+            counter_set_id: vec![1, 2],
+            counter_id: 7,
+            value: 1_000_000_007,
+        }],
+    };
+    let sent = data.clone();
+    let raised = handle
+        .with(move |d| {
+            d.with(notifier, |_, cx| {
+                cx.event(oca_counter_notifier::COUNTER_UPDATE, &sent)
+            })
+        })
+        .await;
+    assert_eq!(raised, Some(()));
+    assert_eq!(soon("updates", updates.next()).await, Some(Ok(data)));
+
+    drop(updates);
+    assert_eq!(settles(0, || held(&handle)).await, 0);
+}
+
 /// More than a subscription's buffer holds, unread: the oldest are dropped,
 /// and the reader is told how many before the rest.
 #[tokio::test]
@@ -369,6 +422,16 @@ async fn peer_that_never_reads_makes_calls_fail_not_queue() {
         soon(
             "subscribe",
             client.subscribe(4096, oca_root::PROPERTY_CHANGED)
+        )
+        .await
+        .err(),
+        Some(Error::OutputFull)
+    );
+    // A typed event subscription is refused the same way.
+    assert_eq!(
+        soon(
+            "subscribe_event",
+            client.subscribe_event(4096, oca_counter_notifier::COUNTER_UPDATE_EVENT)
         )
         .await
         .err(),

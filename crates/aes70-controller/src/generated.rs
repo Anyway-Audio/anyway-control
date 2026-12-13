@@ -18042,6 +18042,10 @@ pub mod events {
         }
         /// Event 3.1 (`CounterUpdate`).
         pub const COUNTER_UPDATE: EventId = EventId { level: 3, index: 1 };
+        /// Event 3.1 (`CounterUpdate`) with its reader, for code generic over events.
+        pub const COUNTER_UPDATE_EVENT: TypedEvent<
+            aes70_model::OcaCounterUpdateEventData,
+        > = TypedEvent::new(COUNTER_UPDATE, counter_update);
         /// The data of `n` when it is event 3.1 (`CounterUpdate`), else `None`.
         pub fn counter_update(
             n: &Notification,
@@ -18682,6 +18686,10 @@ pub mod events {
         }
         /// Event 3.1 (`GroupException`).
         pub const GROUP_EXCEPTION: EventId = EventId { level: 3, index: 1 };
+        /// Event 3.1 (`GroupException`) with its reader, for code generic over events.
+        pub const GROUP_EXCEPTION_EVENT: TypedEvent<
+            aes70_model::OcaGroupExceptionEventData,
+        > = TypedEvent::new(GROUP_EXCEPTION, group_exception);
         /// The data of `n` when it is event 3.1 (`GroupException`), else `None`.
         pub fn group_exception(
             n: &Notification,
@@ -18723,6 +18731,10 @@ pub mod events {
         }
         /// Event 3.1 (`StatusChange`).
         pub const STATUS_CHANGE: EventId = EventId { level: 3, index: 1 };
+        /// Event 3.1 (`StatusChange`) with its reader, for code generic over events.
+        pub const STATUS_CHANGE_EVENT: TypedEvent<
+            aes70_model::OcaGrouperStatusChangeEventData,
+        > = TypedEvent::new(STATUS_CHANGE, status_change);
         /// The data of `n` when it is event 3.1 (`StatusChange`), else `None`.
         pub fn status_change(
             n: &Notification,
@@ -18743,6 +18755,11 @@ pub mod events {
         use crate::proxy::support::*;
         /// Event 4.1 (`Identify`).
         pub const IDENTIFY: EventId = EventId { level: 4, index: 1 };
+        /// Event 4.1 (`Identify`) with its reader, for code generic over events.
+        pub const IDENTIFY_EVENT: TypedEvent<aes70_model::OcaEmptyEventData> = TypedEvent::new(
+            IDENTIFY,
+            identify,
+        );
         /// The data of `n` when it is event 4.1 (`Identify`), else `None`.
         pub fn identify(
             n: &Notification,
@@ -18886,6 +18903,10 @@ pub mod events {
         }
         /// Event 3.1 (`OcaLibVolChanged`).
         pub const OCA_LIB_VOL_CHANGED: EventId = EventId { level: 3, index: 1 };
+        /// Event 3.1 (`OcaLibVolChanged`) with its reader, for code generic over events.
+        pub const OCA_LIB_VOL_CHANGED_EVENT: TypedEvent<
+            aes70_model::OcaLibVolChangedEventData,
+        > = TypedEvent::new(OCA_LIB_VOL_CHANGED, oca_lib_vol_changed);
         /// The data of `n` when it is event 3.1 (`OcaLibVolChanged`), else `None`.
         pub fn oca_lib_vol_changed(
             n: &Notification,
@@ -19281,6 +19302,10 @@ pub mod events {
         }
         /// Event 3.1 (`SourceConnectorChanged`).
         pub const SOURCE_CONNECTOR_CHANGED: EventId = EventId { level: 3, index: 1 };
+        /// Event 3.1 (`SourceConnectorChanged`) with its reader, for code generic over events.
+        pub const SOURCE_CONNECTOR_CHANGED_EVENT: TypedEvent<
+            aes70_model::OcaMediaSourceConnectorChangedEventData,
+        > = TypedEvent::new(SOURCE_CONNECTOR_CHANGED, source_connector_changed);
         /// The data of `n` when it is event 3.1 (`SourceConnectorChanged`), else `None`.
         pub fn source_connector_changed(
             n: &Notification,
@@ -19291,6 +19316,10 @@ pub mod events {
         }
         /// Event 3.2 (`SinkConnectorChanged`).
         pub const SINK_CONNECTOR_CHANGED: EventId = EventId { level: 3, index: 2 };
+        /// Event 3.2 (`SinkConnectorChanged`) with its reader, for code generic over events.
+        pub const SINK_CONNECTOR_CHANGED_EVENT: TypedEvent<
+            aes70_model::OcaMediaSinkConnectorChangedEventData,
+        > = TypedEvent::new(SINK_CONNECTOR_CHANGED, sink_connector_changed);
         /// The data of `n` when it is event 3.2 (`SinkConnectorChanged`), else `None`.
         pub fn sink_connector_changed(
             n: &Notification,
@@ -19301,6 +19330,10 @@ pub mod events {
         }
         /// Event 3.3 (`ConnectorStatusChanged`).
         pub const CONNECTOR_STATUS_CHANGED: EventId = EventId { level: 3, index: 3 };
+        /// Event 3.3 (`ConnectorStatusChanged`) with its reader, for code generic over events.
+        pub const CONNECTOR_STATUS_CHANGED_EVENT: TypedEvent<
+            aes70_model::OcaMediaConnectorStatusChangedEventData,
+        > = TypedEvent::new(CONNECTOR_STATUS_CHANGED, connector_status_changed);
         /// The data of `n` when it is event 3.3 (`ConnectorStatusChanged`), else `None`.
         pub fn connector_status_changed(
             n: &Notification,
@@ -19663,6 +19696,11 @@ pub mod events {
         }
         /// Event 3.1 (`Observation`).
         pub const OBSERVATION: EventId = EventId { level: 3, index: 1 };
+        /// Event 3.1 (`Observation`) with its reader, for code generic over events.
+        pub const OBSERVATION_EVENT: TypedEvent<aes70_model::OcaObservationEventData> = TypedEvent::new(
+            OBSERVATION,
+            observation,
+        );
         /// The data of `n` when it is event 3.1 (`Observation`), else `None`.
         pub fn observation(
             n: &Notification,
@@ -19716,6 +19754,10 @@ pub mod events {
         }
         /// Event 3.1 (`Observation`).
         pub const OBSERVATION: EventId = EventId { level: 3, index: 1 };
+        /// Event 3.1 (`Observation`) with its reader, for code generic over events.
+        pub const OBSERVATION_EVENT: TypedEvent<
+            aes70_model::OcaObservationListEventData,
+        > = TypedEvent::new(OBSERVATION, observation);
         /// The data of `n` when it is event 3.1 (`Observation`), else `None`.
         pub fn observation(
             n: &Notification,
@@ -20203,6 +20245,10 @@ pub mod events {
         }
         /// Event 3.1 (`NotificationsDisabled`).
         pub const NOTIFICATIONS_DISABLED: EventId = EventId { level: 3, index: 1 };
+        /// Event 3.1 (`NotificationsDisabled`) with its reader, for code generic over events.
+        pub const NOTIFICATIONS_DISABLED_EVENT: TypedEvent<
+            aes70_model::OcaEmptyEventData,
+        > = TypedEvent::new(NOTIFICATIONS_DISABLED, notifications_disabled);
         /// The data of `n` when it is event 3.1 (`NotificationsDisabled`), else `None`.
         pub fn notifications_disabled(
             n: &Notification,
@@ -20211,6 +20257,10 @@ pub mod events {
         }
         /// Event 3.2 (`SynchronizeState`).
         pub const SYNCHRONIZE_STATE: EventId = EventId { level: 3, index: 2 };
+        /// Event 3.2 (`SynchronizeState`) with its reader, for code generic over events.
+        pub const SYNCHRONIZE_STATE_EVENT: TypedEvent<
+            aes70_model::OcaObjectListEventData,
+        > = TypedEvent::new(SYNCHRONIZE_STATE, synchronize_state);
         /// The data of `n` when it is event 3.2 (`SynchronizeState`), else `None`.
         pub fn synchronize_state(
             n: &Notification,
@@ -20280,6 +20330,10 @@ pub mod events {
         }
         /// Event 3.1 (`ExecutionTerminated`).
         pub const EXECUTION_TERMINATED: EventId = EventId { level: 3, index: 1 };
+        /// Event 3.1 (`ExecutionTerminated`) with its reader, for code generic over events.
+        pub const EXECUTION_TERMINATED_EVENT: TypedEvent<
+            aes70_model::OcaTaskExecutionTerminatedEventData,
+        > = TypedEvent::new(EXECUTION_TERMINATED, execution_terminated);
         /// The data of `n` when it is event 3.1 (`ExecutionTerminated`), else `None`.
         pub fn execution_terminated(
             n: &Notification,
@@ -20310,6 +20364,10 @@ pub mod events {
         }
         /// Event 3.1 (`TaskStateChanged`).
         pub const TASK_STATE_CHANGED: EventId = EventId { level: 3, index: 1 };
+        /// Event 3.1 (`TaskStateChanged`) with its reader, for code generic over events.
+        pub const TASK_STATE_CHANGED_EVENT: TypedEvent<
+            aes70_model::OcaTaskStatusChangedEventData,
+        > = TypedEvent::new(TASK_STATE_CHANGED, task_state_changed);
         /// The data of `n` when it is event 3.1 (`TaskStateChanged`), else `None`.
         pub fn task_state_changed(
             n: &Notification,
@@ -20339,6 +20397,11 @@ pub mod events {
         }
         /// Event 3.1 (`JobDisposed`).
         pub const JOB_DISPOSED: EventId = EventId { level: 3, index: 1 };
+        /// Event 3.1 (`JobDisposed`) with its reader, for code generic over events.
+        pub const JOB_DISPOSED_EVENT: TypedEvent<aes70_model::OcaJobDisposedEventData> = TypedEvent::new(
+            JOB_DISPOSED,
+            job_disposed,
+        );
         /// The data of `n` when it is event 3.1 (`JobDisposed`), else `None`.
         pub fn job_disposed(
             n: &Notification,

@@ -162,6 +162,14 @@ This writes the model crate's `src/generated/`, and the `src/generated.rs` of `a
   are missing; a label never answered, refused or cut off by a closed
   connection is never an error. New `--no-labels` reads none. `oca info`
   reads no labels.
+- `aes70-controller`: typed subscriptions for every event, not only
+  property changes. The generator writes `events::<class>::<EVENT>_EVENT`,
+  a new `TypedEvent<T>` (event ID and reader; `id()`, `decode(&n)`,
+  `reader()`), for each event whose data decodes on its own (15 in the
+  model; OcaRoot's PropertyChanged has none, `watch_property` covers it).
+  New `tcp::Client::subscribe_event(emitter, event)`, generic over it,
+  gives a `TypedSubscription<T>` of the event's data; it fails as
+  `subscribe` does, `Error::OutputFull` included. Additions only.
 
 ## Changes in 0.1.0-alpha.3
 
