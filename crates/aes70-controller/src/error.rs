@@ -1,0 +1,74 @@
+use aes70_model::OcaStatus;
+use aes70_ocp1::{DecodeError, EncodeError};
+use core::fmt;
+
+/// Why a command did not give its result.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Error {
+    /// The device answered with this status, not `OK`.
+    Status(OcaStatus),
+    /// The device answered with a status byte the model does not list.
+    UnknownStatus(u8),
+    /// The answer's parameters do not decode as the call's result.
+    Decode(DecodeError),
+    /// The call's parameters do not encode.
+    Encode(EncodeError),
+    /// No answer came within `Limits::command_timeout_ms`.
+    Timeout,
+    /// Too many commands, or bytes, are waiting to be sent; see
+    /// `Limits::max_queued_commands` and `Limits::max_queued_bytes`.
+    Busy,
+    /// The connection is closed, for this reason.
+    Closed(CloseReason),
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Error::Status(s) => write!(f, "the device answered {s:?}"),
+            Error::UnknownStatus(b) => {
+                write!(
+                    f,
+                    "the device answered status {b}, which the model does not list"
+                )
+            }
+            Error::Decode(e) => write!(f, "the answer does not decode: {e}"),
+            Error::Encode(e) => write!(f, "the parameters do not encode: {e}"),
+            Error::Timeout => f.write_str("no answer within the command timeout"),
+            Error::Busy => f.write_str("too many commands waiting to be sent"),
+            Error::Closed(r) => write!(f, "the connection is closed: {r}"),
+        }
+    }
+}
+
+impl core::error::Error for Error {}
+
+/// Why a connection closed.
+#[derive(Clone, Debug, PartialEq)]
+pub enum CloseReason {
+    /// [`Connection::close`](crate::Connection::close) was called.
+    Local,
+    /// Nothing was received for three keep-alive intervals.
+    KeepAliveLost,
+    /// The device sent bytes that do not frame or a PDU that does not
+    /// decode.
+    BadPdu(DecodeError),
+    /// The device made the connection pass a limit, named here.
+    Limit(&'static str),
+    /// The transport under the connection failed.
+    Transport,
+}
+
+impl fmt::Display for CloseReason {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            CloseReason::Local => f.write_str("closed locally"),
+            CloseReason::KeepAliveLost => {
+                f.write_str("nothing heard from the device for three keep-alive intervals")
+            }
+            CloseReason::BadPdu(e) => write!(f, "the device sent bytes that do not decode: {e}"),
+            CloseReason::Limit(what) => write!(f, "the device passed the limit on {what}"),
+            CloseReason::Transport => f.write_str("the transport failed"),
+        }
+    }
+}

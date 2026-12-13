@@ -1,0 +1,561 @@
+use crate::call::Decoder;
+use crate::{Call, CloseReason, Error, Limits};
+use aes70_model::{EventId, OcaStatus};
+use aes70_ocp1::{decode_pdu, encode_pdu, Command, Framer, KeepAlive, Pdu, Response};
+use alloc::collections::{BTreeMap, BTreeSet, VecDeque};
+use alloc::vec;
+use alloc::vec::Vec;
+use core::fmt;
+
+/// Where the handle sits in a PDU of one command: after the 10-byte PDU
+/// header and the message's 4-byte size.
+const HANDLE_AT: usize = 14;
+
+/// Names one command sent on a connection, from `send` until its answer
+/// event. A connection never has two live commands with the same ID.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct CommandId(u32);
+
+/// What [`Connection::send`] gives back: the command's ID and how to turn
+/// its answer into an `R`.
+pub struct Token<R> {
+    id: CommandId,
+    decode: Decoder<R>,
+}
+
+impl<R> Token<R> {
+    /// The command's ID, as its [`Event::Answer`] carries it.
+    pub fn id(&self) -> CommandId {
+        self.id
+    }
+
+    /// The command's typed result from the `result` of its
+    /// [`Event::Answer`]: an error passes through; parameters that do not
+    /// decode are `Error::Decode`.
+    pub fn finish(self, answer: Result<Answer, Error>) -> Result<R, Error> {
+        let answer = answer?;
+        (self.decode)(answer.param_count, &answer.params).map_err(Error::Decode)
+    }
+}
+
+impl<R> fmt::Debug for Token<R> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Token")
+            .field("id", &self.id)
+            .finish_non_exhaustive()
+    }
+}
+
+/// The parameters of an answer with status `OK`, not yet decoded.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Answer {
+    pub param_count: u8,
+    pub params: Vec<u8>,
+}
+
+/// What a connection has to tell its user; see [`Connection::poll_event`].
+#[derive(Clone, Debug, PartialEq)]
+pub enum Event {
+    /// The end of command `id`: its answer with status `OK`, or why
+    /// there is none (`Status`, `UnknownStatus`, `Timeout`, `Closed`).
+    /// Give it to the command's [`Token::finish`].
+    Answer {
+        id: CommandId,
+        result: Result<Answer, Error>,
+    },
+    /// A notification from the device, of either style.
+    Notification(Notification),
+    /// The connection closed; the last event it gives.
+    Closed(CloseReason),
+}
+
+/// An event the device notified, in either style. An old-style
+/// notification's subscriber context is not kept.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Notification {
+    /// The object that raised the event.
+    pub emitter: u32,
+    pub event: EventId,
+    /// The event's data, not yet decoded.
+    pub data: Vec<u8>,
+    /// Whether it is an exception notification (new style only).
+    pub exception: bool,
+}
+
+/// A command on the wire, waiting for its answer.
+struct Outstanding {
+    id: CommandId,
+    /// Order of sending, to fail commands in that order on close.
+    seq: u64,
+    /// When it times out; `None` when that would pass `u64::MAX`.
+    deadline: Option<u64>,
+}
+
+/// A command waiting for a free slot: its whole PDU, handle not yet set.
+struct Waiting {
+    id: CommandId,
+    pdu: Vec<u8>,
+}
+
+/// One controller connection to one device, with no networking of its own:
+/// bytes and a millisecond clock in, bytes and events out.
+///
+/// Each command goes in a PDU of its own, response required. Handles count
+/// up from 1, skipping any still outstanding; at most
+/// `Limits::max_outstanding` commands are on the wire, and the rest wait in
+/// order. A command times out `Limits::command_timeout_ms` after it goes on
+/// the wire. The connection sends a keep-alive when it is made and again
+/// after an interval with nothing sent, and closes after three intervals
+/// with nothing received. Time is a monotonic count of milliseconds given by
+/// the caller; a time earlier than one given before counts as the latest
+/// one given (no time passed).
+pub struct Connection {
+    limits: Limits,
+    /// What `keep_alive_ms` is sent as; `None` when it is 0.
+    keep_alive: Option<KeepAlive>,
+    framer: Framer,
+    out: Vec<u8>,
+    /// The latest time given by the caller, in ms.
+    clock: u64,
+    last_sent: u64,
+    last_received: u64,
+    next_handle: u32,
+    next_id: u32,
+    next_seq: u64,
+    /// By handle.
+    outstanding: BTreeMap<u32, Outstanding>,
+    waiting: VecDeque<Waiting>,
+    waiting_bytes: usize,
+    /// IDs of every command outstanding or waiting.
+    live: BTreeSet<CommandId>,
+    events: VecDeque<Event>,
+    closed: Option<CloseReason>,
+    dropped_answers: u64,
+}
+
+impl fmt::Debug for Connection {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Connection")
+            .field("limits", &self.limits)
+            .field("outstanding", &self.outstanding.len())
+            .field("waiting", &self.waiting.len())
+            .field("events", &self.events.len())
+            .field("closed", &self.closed)
+            .finish_non_exhaustive()
+    }
+}
+
+/// The keep-alive form of `ms`: seconds when it is a whole number of them
+/// that fits, else milliseconds; `None` for 0.
+fn keep_alive_form(ms: u32) -> Option<KeepAlive> {
+    if ms == 0 {
+        return None;
+    }
+    if ms % 1000 == 0 {
+        if let Ok(s) = u16::try_from(ms / 1000) {
+            return Some(KeepAlive::Seconds(s));
+        }
+    }
+    Some(KeepAlive::Millis(ms))
+}
+
+impl Connection {
+    /// A connection opened at `now`; its first keep-alive is queued.
+    pub fn new(limits: Limits, now: u64) -> Connection {
+        let mut c = Connection {
+            keep_alive: keep_alive_form(limits.keep_alive_ms),
+            framer: Framer::new(limits.max_pdu_len),
+            limits,
+            out: Vec::new(),
+            clock: now,
+            last_sent: now,
+            last_received: now,
+            next_handle: 1,
+            next_id: 0,
+            next_seq: 0,
+            outstanding: BTreeMap::new(),
+            waiting: VecDeque::new(),
+            waiting_bytes: 0,
+            live: BTreeSet::new(),
+            events: VecDeque::new(),
+            closed: None,
+            dropped_answers: 0,
+        };
+        c.queue_keep_alive();
+        c
+    }
+
+    /// Sends `call`, or queues it until a slot is free. `Err`: its
+    /// parameters do not encode (`Encode`), too much is waiting (`Busy`),
+    /// or the connection is closed (`Closed`).
+    pub fn send<R>(&mut self, call: Call<R>, now: u64) -> Result<Token<R>, Error> {
+        self.advance(now);
+        if let Some(reason) = &self.closed {
+            return Err(Error::Closed(reason.clone()));
+        }
+        let (target, method, param_count) = (call.target, call.method, call.param_count);
+        let (params, decode) = call.into_parts();
+        let params = params.map_err(Error::Encode)?;
+        let mut pdu = Vec::new();
+        encode_pdu(
+            &Pdu::Commands {
+                response_required: true,
+                messages: vec![Command {
+                    handle: 0,
+                    target,
+                    method,
+                    param_count,
+                    params: &params,
+                }],
+            },
+            &mut pdu,
+        )
+        .map_err(Error::Encode)?;
+        let must_wait =
+            !self.waiting.is_empty() || self.outstanding.len() >= self.limits.max_outstanding;
+        if must_wait
+            && (self.waiting.len() >= self.limits.max_queued_commands
+                || self.waiting_bytes.saturating_add(pdu.len()) > self.limits.max_queued_bytes)
+        {
+            return Err(Error::Busy);
+        }
+        let id = self.new_id();
+        if must_wait {
+            self.waiting_bytes += pdu.len();
+            self.waiting.push_back(Waiting { id, pdu });
+        } else {
+            self.put_on_wire(id, pdu);
+        }
+        Ok(Token { id, decode })
+    }
+
+    /// Takes bytes received from the device. Each whole PDU is handled in
+    /// turn and counts as hearing from the device; bytes that do not frame,
+    /// or a PDU that does not decode, close the connection.
+    pub fn receive(&mut self, bytes: &[u8], now: u64) {
+        self.advance(now);
+        if self.closed.is_some() {
+            return;
+        }
+        self.framer.push(bytes);
+        while self.closed.is_none() {
+            match self.framer.next_pdu() {
+                Ok(Some(pdu)) => {
+                    self.last_received = self.clock;
+                    self.handle_pdu(&pdu);
+                }
+                Ok(None) => break,
+                Err(e) => self.close(CloseReason::BadPdu(e)),
+            }
+        }
+        self.fill();
+    }
+
+    /// The bytes queued for the device, which are then forgotten; empty
+    /// when there are none, and always once closed.
+    pub fn transmit(&mut self) -> Vec<u8> {
+        core::mem::take(&mut self.out)
+    }
+
+    /// The earliest time at which [`Connection::handle_timeout`] has
+    /// something to do; `None` when closed or when nothing is due ever.
+    pub fn next_timeout(&self) -> Option<u64> {
+        if self.closed.is_some() {
+            return None;
+        }
+        let (send, lost) = self.keep_alive_deadlines();
+        self.outstanding
+            .values()
+            .filter_map(|o| o.deadline)
+            .chain(send)
+            .chain(lost)
+            .min()
+    }
+
+    /// Does what is due at `now`: closes after three silent intervals,
+    /// times out commands, and queues a keep-alive after an interval with
+    /// nothing sent.
+    pub fn handle_timeout(&mut self, now: u64) {
+        self.advance(now);
+        if self.closed.is_some() {
+            return;
+        }
+        let now = self.clock;
+        let (_, lost) = self.keep_alive_deadlines();
+        if lost.is_some_and(|t| now >= t) {
+            self.close(CloseReason::KeepAliveLost);
+            return;
+        }
+        let mut expired: Vec<(u64, u32)> = self
+            .outstanding
+            .iter()
+            .filter(|(_, o)| o.deadline.is_some_and(|t| now >= t))
+            .map(|(&h, o)| (o.seq, h))
+            .collect();
+        expired.sort_unstable();
+        for (_, handle) in expired {
+            if !self.room() {
+                return;
+            }
+            if let Some(o) = self.outstanding.remove(&handle) {
+                self.end(o.id, Err(Error::Timeout));
+            }
+        }
+        self.fill();
+        let (send, _) = self.keep_alive_deadlines();
+        if send.is_some_and(|t| now >= t) {
+            self.queue_keep_alive();
+        }
+    }
+
+    /// The next event, oldest first.
+    pub fn poll_event(&mut self) -> Option<Event> {
+        self.events.pop_front()
+    }
+
+    /// Closes the connection for `reason`: every command outstanding or
+    /// waiting gets an `Event::Answer` with `Err(Error::Closed(reason))`,
+    /// in the order sent, then one `Event::Closed` follows. Bytes not yet
+    /// transmitted are dropped. No effect once closed.
+    pub fn close(&mut self, reason: CloseReason) {
+        if self.closed.is_some() {
+            return;
+        }
+        self.closed = Some(reason.clone());
+        let mut outstanding: Vec<Outstanding> = core::mem::take(&mut self.outstanding)
+            .into_values()
+            .collect();
+        outstanding.sort_unstable_by_key(|o| o.seq);
+        let ids = outstanding
+            .into_iter()
+            .map(|o| o.id)
+            .chain(core::mem::take(&mut self.waiting).into_iter().map(|w| w.id));
+        for id in ids {
+            self.events.push_back(Event::Answer {
+                id,
+                result: Err(Error::Closed(reason.clone())),
+            });
+        }
+        self.events.push_back(Event::Closed(reason));
+        self.live.clear();
+        self.waiting_bytes = 0;
+        self.out = Vec::new();
+        self.framer = Framer::new(self.limits.max_pdu_len);
+    }
+
+    /// Why the connection closed; `None` while open.
+    pub fn closed(&self) -> Option<&CloseReason> {
+        self.closed.as_ref()
+    }
+
+    /// Answers dropped so far: late ones (after a timeout), second ones for
+    /// a handle, and ones for a handle never sent.
+    pub fn dropped_answers(&self) -> u64 {
+        self.dropped_answers
+    }
+
+    /// Takes the caller's time; one earlier than the latest given counts as
+    /// the latest (no time passed).
+    fn advance(&mut self, now: u64) {
+        self.clock = self.clock.max(now);
+    }
+
+    /// When the next keep-alive is due (an interval after the last thing
+    /// sent) and when silence closes the connection (three intervals after
+    /// the last PDU received); `None` without keep-alives or past
+    /// `u64::MAX`.
+    fn keep_alive_deadlines(&self) -> (Option<u64>, Option<u64>) {
+        if self.keep_alive.is_none() {
+            return (None, None);
+        }
+        let interval = u64::from(self.limits.keep_alive_ms);
+        (
+            self.last_sent.checked_add(interval),
+            self.last_received.checked_add(interval * 3),
+        )
+    }
+
+    fn queue_keep_alive(&mut self) {
+        if let Some(k) = self.keep_alive {
+            // Never fails: the interval is not zero.
+            if encode_pdu(&Pdu::KeepAlive(k), &mut self.out).is_ok() {
+                self.last_sent = self.clock;
+            }
+        }
+    }
+
+    /// An ID no live command has.
+    fn new_id(&mut self) -> CommandId {
+        loop {
+            let id = CommandId(self.next_id);
+            self.next_id = self.next_id.wrapping_add(1);
+            if self.live.insert(id) {
+                return id;
+            }
+        }
+    }
+
+    /// A handle from 1 up that no outstanding command has.
+    fn new_handle(&mut self) -> u32 {
+        loop {
+            let h = self.next_handle;
+            self.next_handle = h.checked_add(1).unwrap_or(1);
+            if h != 0 && !self.outstanding.contains_key(&h) {
+                return h;
+            }
+        }
+    }
+
+    /// Sets the handle in `pdu` (a one-command PDU) and queues it.
+    fn put_on_wire(&mut self, id: CommandId, mut pdu: Vec<u8>) {
+        let handle = self.new_handle();
+        pdu[HANDLE_AT..HANDLE_AT + 4].copy_from_slice(&handle.to_be_bytes());
+        self.out.extend_from_slice(&pdu);
+        self.last_sent = self.clock;
+        let seq = self.next_seq;
+        self.next_seq += 1;
+        let deadline = self.clock.checked_add(self.limits.command_timeout_ms);
+        self.outstanding
+            .insert(handle, Outstanding { id, seq, deadline });
+    }
+
+    /// Sends waiting commands while slots are free.
+    fn fill(&mut self) {
+        while self.closed.is_none() && self.outstanding.len() < self.limits.max_outstanding {
+            let Some(w) = self.waiting.pop_front() else {
+                return;
+            };
+            self.waiting_bytes -= w.pdu.len();
+            self.put_on_wire(w.id, w.pdu);
+        }
+    }
+
+    /// Whether one more event fits; closes the connection when not.
+    fn room(&mut self) -> bool {
+        if self.events.len() >= self.limits.max_pending_events {
+            self.close(CloseReason::Limit("events"));
+            return false;
+        }
+        true
+    }
+
+    /// Ends live command `id` with `result`.
+    fn end(&mut self, id: CommandId, result: Result<Answer, Error>) {
+        self.live.remove(&id);
+        self.events.push_back(Event::Answer { id, result });
+    }
+
+    fn notify(&mut self, n: Notification) {
+        if self.room() {
+            self.events.push_back(Event::Notification(n));
+        }
+    }
+
+    fn handle_pdu(&mut self, pdu: &[u8]) {
+        let decoded = match decode_pdu(pdu) {
+            Ok(d) => d,
+            Err(e) => return self.close(CloseReason::BadPdu(e)),
+        };
+        match decoded.pdu {
+            Pdu::Responses(responses) => {
+                for r in responses {
+                    self.answer(&r);
+                }
+            }
+            Pdu::Notifications1(ns) => {
+                for n in ns {
+                    self.notify(Notification {
+                        emitter: n.emitter,
+                        event: n.event,
+                        data: n.data.to_vec(),
+                        exception: false,
+                    });
+                }
+            }
+            Pdu::Notifications2(ns) => {
+                for n in ns {
+                    self.notify(Notification {
+                        emitter: n.emitter,
+                        event: n.event,
+                        data: n.data.to_vec(),
+                        exception: n.exception,
+                    });
+                }
+            }
+            // Provisional: commands from a device are ignored.
+            Pdu::Commands { .. } | Pdu::KeepAlive(_) => {}
+        }
+    }
+
+    fn answer(&mut self, r: &Response<'_>) {
+        if self.closed.is_some() {
+            return;
+        }
+        if !self.outstanding.contains_key(&r.handle) {
+            self.dropped_answers = self.dropped_answers.saturating_add(1);
+            return;
+        }
+        if !self.room() {
+            return;
+        }
+        let Some(o) = self.outstanding.remove(&r.handle) else {
+            return;
+        };
+        let result = match OcaStatus::try_from(r.status) {
+            Ok(OcaStatus::OK) => Ok(Answer {
+                param_count: r.param_count,
+                params: r.params.to_vec(),
+            }),
+            Ok(status) => Err(Error::Status(status)),
+            Err(_) => Err(Error::UnknownStatus(r.status)),
+        };
+        self.end(o.id, result);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use aes70_model::MethodId;
+    use aes70_ocp1::Params;
+
+    /// The handles of the commands `c` has queued.
+    fn handles(c: &mut Connection) -> Vec<u32> {
+        let bytes = c.transmit();
+        let mut framer = Framer::default();
+        framer.push(&bytes);
+        let mut out = Vec::new();
+        while let Some(pdu) = framer.next_pdu().unwrap() {
+            if let Pdu::Commands { messages, .. } = decode_pdu(&pdu).unwrap().pdu {
+                out.extend(messages.iter().map(|m| m.handle));
+            }
+        }
+        out
+    }
+
+    fn call() -> Call<()> {
+        Call::new(
+            4096,
+            MethodId { level: 1, index: 1 },
+            &(),
+            <()>::decode_params,
+        )
+    }
+
+    #[test]
+    fn handles_skip_outstanding_ones_and_zero() {
+        let mut c = Connection::new(Limits::default(), 0);
+        c.send(call(), 0).unwrap();
+        assert_eq!(handles(&mut c), [1]);
+        // The count comes round to 1 while 1 is still outstanding.
+        c.next_handle = 1;
+        c.send(call(), 0).unwrap();
+        assert_eq!(handles(&mut c), [2]);
+        // Past u32::MAX the count starts again at 1, never 0; 1 and 2 are
+        // outstanding.
+        c.next_handle = u32::MAX;
+        c.send(call(), 0).unwrap();
+        c.send(call(), 0).unwrap();
+        assert_eq!(handles(&mut c), [u32::MAX, 3]);
+    }
+}

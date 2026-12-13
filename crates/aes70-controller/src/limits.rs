@@ -1,0 +1,40 @@
+use aes70_ocp1::DEFAULT_MAX_PDU_LEN;
+
+/// Bounds on what a connection holds, and its timing.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Limits {
+    /// The largest PDU accepted from the device, sync byte included
+    /// (default [`DEFAULT_MAX_PDU_LEN`]).
+    pub max_pdu_len: usize,
+    /// Commands sent and not yet answered (default 8); the rest wait, in
+    /// order.
+    pub max_outstanding: usize,
+    /// Commands waiting to be sent (default 1024); past it `send` is
+    /// `Error::Busy`.
+    pub max_queued_commands: usize,
+    /// Encoded bytes of the commands waiting to be sent (default 4 MiB);
+    /// past it `send` is `Error::Busy`.
+    pub max_queued_bytes: usize,
+    /// Events not yet taken by `poll_event` (default 4096); past it the
+    /// connection closes with `CloseReason::Limit("events")`.
+    pub max_pending_events: usize,
+    /// How long a sent command waits for its answer, in ms (default 5000).
+    pub command_timeout_ms: u64,
+    /// The keep-alive interval, in ms (default 1000); 0 sends none and
+    /// never closes for silence.
+    pub keep_alive_ms: u32,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Limits {
+            max_pdu_len: DEFAULT_MAX_PDU_LEN,
+            max_outstanding: 8,
+            max_queued_commands: 1024,
+            max_queued_bytes: 4 << 20,
+            max_pending_events: 4096,
+            command_timeout_ms: 5000,
+            keep_alive_ms: 1000,
+        }
+    }
+}

@@ -11,6 +11,7 @@ cargo test --workspace
 cargo test -p aes70-device --features tokio
 RUSTDOCFLAGS="-D warnings" cargo doc --no-deps -p aes70-model -p aes70-ocp1
 RUSTDOCFLAGS="-D warnings" cargo doc --no-deps -p aes70-device --features tokio
+RUSTDOCFLAGS="-D warnings" cargo doc --no-deps -p aes70-controller
 if rustup toolchain list 2>/dev/null | grep -q '^1\.81\.0'; then
     cargo +1.81.0 check -p aes70-model -p aes70-ocp1
 else
@@ -27,3 +28,4 @@ fi
 cargo build -p aes70-model --target thumbv7em-none-eabihf
 cargo build -p aes70-ocp1 --target thumbv7em-none-eabihf
 cargo build -p aes70-device --target thumbv7em-none-eabihf
+cargo build -p aes70-controller --target thumbv7em-none-eabihf

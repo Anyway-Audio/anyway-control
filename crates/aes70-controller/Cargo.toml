@@ -1,0 +1,23 @@
+[package]
+name = "aes70-controller"
+description = "AES70 controller side: a networking-free connection core that sends commands to one device, matches its answers and takes its notifications. no_std."
+edition.workspace = true
+# Higher than the workspace's, as aes70-device's is: the field covers the
+# whole package, and a tokio feature (to come) needs 1.85.
+rust-version = "1.85"
+license.workspace = true
+version.workspace = true
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
+publish = false
+
+[dependencies]
+aes70-model = { path = "../aes70-model", version = "0.1.0-alpha.2" }
+aes70-ocp1 = { path = "../aes70-ocp1", version = "0.1.0-alpha.2" }
+
+[dev-dependencies]
+aes70-device = { path = "../aes70-device", version = "0.1.0-alpha.2", features = ["test-support"] }
+
+[package.metadata.docs.rs]
+all-features = true

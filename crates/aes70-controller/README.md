@@ -1,0 +1,94 @@
+# aes70-controller
+
+The controller side of AES70 (OCA), in Rust: what a control application
+uses to talk to an AES70 device. It is `no_std` (with `alloc`) and builds
+on `aes70-model` (the generated object model) and `aes70-ocp1` (the OCP.1
+wire protocol), which it re-exports as `aes70_controller::model` and
+`aes70_controller::ocp1`.
+
+Not yet published (`publish = false`), and early: read "What is not there
+yet" before relying on it.
+
+## A connection in memory
+
+`Connection` is one controller's connection to one device, with no
+networking of its own: bytes and a millisecond clock in, bytes and events
+out. Here it talks to an `aes70-device` `Device` holding one gain, bytes
+handed across by hand:
+
+```rust
+use aes70_controller::model::oca_gain;
+use aes70_controller::ocp1::Params;
+use aes70_controller::{Call, Connection, Event, Limits};
+use aes70_device::controls::Gain;
+use aes70_device::{Device, DeviceInfo};
+
+let mut device = Device::new(DeviceInfo::default(), aes70_device::Limits::default());
+let gain = device.add(device.root(), "Gain", Gain::new("Gain", -80.0..=12.0, -6.0))?;
+let session = device.connect(0).expect("a free session");
+
+let mut conn = Connection::new(Limits::default(), 0);
+let call = Call::new(gain.ono(), oca_gain::GET_GAIN, &(), <(f32, f32, f32)>::decode_params);
+let token = conn.send(call, 0).expect("room to send");
+
+device.receive(session, &conn.transmit(), 0);
+let mut answer = Vec::new();
+device.transmit(session, &mut answer);
+conn.receive(&answer, 0);
+
+let Some(Event::Answer { id, result }) = conn.poll_event() else { panic!("an answer") };
+assert_eq!(id, token.id());
+assert_eq!(token.finish(result), Ok((-6.0, -80.0, 12.0)));
+# Ok::<(), aes70_device::AddError>(())
+```
+
+## What is in the crate
+
+- `Call<R>`: a command (target, method, encoded parameters) and how to
+  decode its answer as an `R`.
+- `Connection`: sends each command in a PDU of its own, response required,
+  with handles counting up from 1; at most `Limits::max_outstanding` (8) on
+  the wire and the rest waiting in order, up to `max_queued_commands` and
+  `max_queued_bytes` (past them `send` is `Error::Busy`). A command not
+  answered within `command_timeout_ms` (5 s) ends with `Error::Timeout`;
+  an answer that comes late, twice, or for a handle never sent is counted in
+  `dropped_answers`.
+- `Event`: each command's answer (`Token::finish` makes it typed: a status
+  other than `OK` is `Error::Status`, parameters that do not decode
+  `Error::Decode`), each notification (old and new style alike), and the
+  close.
+- Keep-alives: one when the connection is made and again after an interval
+  (`keep_alive_ms`, 1 s) with nothing sent, in seconds when the interval is
+  whole seconds and in milliseconds otherwise; three intervals with nothing
+  received close the connection (`CloseReason::KeepAliveLost`).
+- Closing, for any reason, fails every command still outstanding or waiting
+  with `Error::Closed`, then gives one `Event::Closed`. Bytes that do not
+  frame or decode close with `CloseReason::BadPdu`; more than
+  `max_pending_events` events not taken close with
+  `CloseReason::Limit("events")`.
+
+## What is not there yet
+
+- Typed proxies for the model's classes, subscriptions, a tokio TCP adapter
+  and a mirror of a device's objects.
+- Commands a device sends are ignored, and an old-style notification's
+  subscriber context is dropped.
+- Checked only against `aes70-device`.
+
+## Rust version
+
+`aes70-controller` declares Rust 1.85, as `aes70-device` does.
+
+## Provisional rules
+
+`aes70_controller::PROVISIONAL` lists the controller-side rules that neither
+the model nor the wire-format notes settle, one line each:
+
+- one command per PDU
+- commands from a device are ignored
+- an old-style notification's context is ignored
+- the controller's keep-alive interval is 1 s
+- three silent intervals mean the device is gone
+- a whole PDU of any type counts as hearing from the device
+- a command's timeout runs from when it goes on the wire, not from when it is queued
+- a keep-alive interval of 0 sends no keep-alive and never closes for silence
