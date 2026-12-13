@@ -34,9 +34,11 @@
 //! `MirrorLimits::max_total_bytes + Limits::max_queued_bytes + 8 MiB`, and,
 //! in a flood round, under `Limits::max_queued_bytes + 4 MiB` (the flood
 //! is 64 MiB, so a mirror that kept what nobody subscribed to would fail
-//! it though it passes the general bound; the flood must also have written
-//! more than that bound plus 16 MiB, what the two socket buffers can hold
-//! unread, so that the mirror has read past the bound); and that once the
+//! it though it passes the general bound; the whole 64 MiB must also have
+//! been written and the connection lost at the end of the stream, so that
+//! the mirror has read all of it); with the default seed and rounds, every
+//! kind of damage the re-encoded rounds can do was done at least once; and
+//! that once the
 //! handle is dropped and the task has ended, live bytes
 //! are back within 64 KiB of the baseline taken before the first round.
 //!
@@ -327,12 +329,38 @@ fn mutated(session: &[Sent], from: usize, rng: &mut Rng) -> Vec<Sent> {
     steps
 }
 
-/// `bytes` damaged once: a bit flipped, cut short, random bytes added, or
-/// emptied.
-fn damage(bytes: &[u8], rng: &mut Rng) -> Vec<u8> {
+/// The damage `revalued` can do, by name, in the order of its code: a hit
+/// is counted once the damaged PDU has been re-encoded.
+const REVALUED_BRANCHES: [&str; 15] = [
+    "response params: bit flipped",
+    "response params: cut short",
+    "response params: bytes added",
+    "response params: emptied",
+    "response param count",
+    "response status",
+    "response handle",
+    "notification data: bit flipped",
+    "notification data: cut short",
+    "notification data: bytes added",
+    "notification data: emptied",
+    "notification emitter",
+    "notification event",
+    "notification exception flag",
+    "keep-alive of any interval sent",
+];
+const REVALUED_KEEP_ALIVE: usize = 14;
+/// Hits per entry of [`REVALUED_BRANCHES`].
+static REVALUED_HITS: [std::sync::atomic::AtomicUsize; REVALUED_BRANCHES.len()] =
+    [const { std::sync::atomic::AtomicUsize::new(0) }; REVALUED_BRANCHES.len()];
+
+/// `bytes` damaged in way `how` (0 bit flipped, 1 cut short, 2 random
+/// bytes added, 3 emptied); empty bytes cannot have a bit flipped and are
+/// given one instead.
+fn damage(bytes: &[u8], how: usize, rng: &mut Rng) -> Vec<u8> {
     let mut out = bytes.to_vec();
-    match rng.below(4) {
-        0 if !out.is_empty() => {
+    match how {
+        0 if out.is_empty() => out.push(rng.next_u64() as u8),
+        0 => {
             let at = rng.below(out.len());
             out[at] ^= 1 << rng.below(8);
         }
@@ -343,62 +371,89 @@ fn damage(bytes: &[u8], rng: &mut Rng) -> Vec<u8> {
     out
 }
 
-/// The session with one to four PDUs damaged inside their messages only,
-/// re-encoded, so that every size field is right and the framing is
-/// valid: a response's parameters, parameter count, status or handle; a
-/// notification's data, emitter, event or exception flag; a keep-alive's
-/// interval. PDUs from index `from` on.
+/// The session with one to four damages inside valid framing: a PDU
+/// re-encoded with a response's parameters, parameter count, status or
+/// handle changed, or a notification's data, emitter, event or exception
+/// flag; or a keep-alive of any interval sent in between. Every size field
+/// is right; only the decoders can object. Each damage is first one of
+/// the three sorts (response, notification, keep-alive), then one of its
+/// kinds, all equally likely, so that the few notifications of the
+/// recording are damaged as often as its many responses. PDUs from index
+/// `from` on. Each damage done is counted in [`REVALUED_HITS`]. (The
+/// mirror subscribes in the new style only, so the device sends no
+/// old-style notification to damage.)
 fn revalued(session: &[Sent], from: usize, rng: &mut Rng) -> Vec<Sent> {
     let mut steps = session.to_vec();
     for _ in 0..=rng.below(4) {
         if steps.len() <= from {
             break;
         }
-        let i = from + rng.below(steps.len() - from);
+        let sort = rng.below(3);
+        if sort == 2 {
+            let at = from + rng.below(steps.len() - from + 1);
+            let waits = steps.get(at).map_or(steps[steps.len() - 1].0, |s| s.0);
+            let interval = if rng.below(2) == 0 {
+                KeepAlive::Seconds(rng.next_u64() as u16)
+            } else {
+                KeepAlive::Millis(rng.next_u64() as u32)
+            };
+            let mut bytes = Vec::new();
+            encode_pdu(&Pdu::KeepAlive(interval), &mut bytes).unwrap();
+            steps.insert(at, (waits, bytes));
+            REVALUED_HITS[REVALUED_KEEP_ALIVE].fetch_add(1, Ordering::Relaxed);
+            continue;
+        }
+        let of_sort: Vec<usize> = (from..steps.len())
+            .filter(|&i| {
+                matches!(
+                    (sort, decode_pdu(&steps[i].1).map(|d| d.pdu)),
+                    (0, Ok(Pdu::Responses(_))) | (1, Ok(Pdu::Notifications2(_)))
+                )
+            })
+            .collect();
+        if of_sort.is_empty() {
+            continue;
+        }
+        let i = of_sort[rng.below(of_sort.len())];
         let original = steps[i].1.clone();
         let Ok(decoded) = decode_pdu(&original) else {
             continue;
         };
         let owned: Vec<u8>;
+        let branch = rng.below(7);
         let pdu = match decoded.pdu {
             Pdu::Responses(mut rs) if !rs.is_empty() => {
                 let j = rng.below(rs.len());
-                match rng.below(4) {
-                    0 => {
-                        owned = damage(rs[j].params, rng);
+                match branch {
+                    0..=3 => {
+                        owned = damage(rs[j].params, branch, rng);
                         rs[j].params = &owned;
                     }
-                    1 => rs[j].param_count = rng.next_u64() as u8,
-                    2 => rs[j].status = rng.next_u64() as u8,
+                    4 => rs[j].param_count = rng.next_u64() as u8,
+                    5 => rs[j].status = rng.next_u64() as u8,
                     _ => rs[j].handle = rs[j].handle.wrapping_add(1 + rng.below(4) as u32),
                 }
                 Pdu::Responses(rs)
             }
             Pdu::Notifications2(mut ns) if !ns.is_empty() => {
                 let j = rng.below(ns.len());
-                match rng.below(4) {
-                    0 => {
-                        owned = damage(ns[j].data, rng);
+                match branch {
+                    0..=3 => {
+                        owned = damage(ns[j].data, branch, rng);
                         ns[j].data = &owned;
                     }
-                    1 => ns[j].emitter = ns[j].emitter.wrapping_add(1 + rng.below(4) as u32),
-                    2 => ns[j].event.index = rng.next_u64() as u16,
+                    4 => ns[j].emitter = ns[j].emitter.wrapping_add(1 + rng.below(4) as u32),
+                    5 => ns[j].event.index = rng.next_u64() as u16,
                     _ => ns[j].exception = !ns[j].exception,
                 }
                 Pdu::Notifications2(ns)
             }
-            Pdu::Notifications1(mut ns) if !ns.is_empty() => {
-                let j = rng.below(ns.len());
-                owned = damage(ns[j].data, rng);
-                ns[j].data = &owned;
-                Pdu::Notifications1(ns)
-            }
-            Pdu::KeepAlive(_) => Pdu::KeepAlive(KeepAlive::Seconds(rng.next_u64() as u16)),
             _ => continue,
         };
         let mut bytes = Vec::new();
         if encode_pdu(&pdu, &mut bytes).is_ok() {
             steps[i].1 = bytes;
+            REVALUED_HITS[sort * 7 + branch].fetch_add(1, Ordering::Relaxed);
         }
     }
     steps
@@ -655,10 +710,6 @@ async fn a_hostile_tcp_device_cannot_grow_or_hang_a_mirror() {
         + Limits::default().max_queued_bytes
         + (8 << 20)) as isize;
     let flood_bound = (Limits::default().max_queued_bytes + (4 << 20)) as isize;
-    // The flood bound, plus 16 MiB for the bytes both kernel socket
-    // buffers can hold unread (Linux loopback grows them to 4 MiB and
-    // 6 MiB at most).
-    let flood_reach = flood_bound as usize + (16 << 20);
     let mut least_flooded = usize::MAX;
     let rounds = env_or("AES70_HOSTILE_ROUNDS", ROUNDS);
     let seed = env_or("AES70_HOSTILE_SEED", SEED);
@@ -707,12 +758,15 @@ async fn a_hostile_tcp_device_cannot_grow_or_hang_a_mirror() {
                  although nobody subscribed to what it sent"
             );
             // The flood must reach well past the bound, or a mirror that
-            // kept it all would pass: what the socket took, less what the
-            // two kernel buffers can hold, was read by the mirror.
+            // kept it all would pass: all 64 MiB were written, and the
+            // connection then ended at the end of the stream (the device's
+            // shutdown after the last byte), not by a close of the
+            // mirror's: so the mirror read every byte, whatever the
+            // socket buffers hold.
             assert!(
-                flooded > flood_reach,
-                "round {n} (Flood): only {flooded} B of the flood were written, not past \
-                 {flood_reach} B; the flood bound proves nothing"
+                flooded >= FLOOD_BYTES && loss == Some(CloseReason::Transport),
+                "round {n} (Flood): {flooded} B written, ended {loss:?}: the mirror did not \
+                 read the whole flood, so the flood bound proves nothing"
             );
             least_flooded = least_flooded.min(flooded);
             worst_flood = worst_flood.max(peak);
@@ -734,12 +788,23 @@ async fn a_hostile_tcp_device_cannot_grow_or_hang_a_mirror() {
         );
         worst_left = worst_left.max(left.abs());
     }
+    let hits: Vec<(&str, usize)> = REVALUED_BRANCHES
+        .iter()
+        .zip(&REVALUED_HITS)
+        .map(|(name, n)| (*name, n.load(Ordering::Relaxed)))
+        .collect();
+    println!("revalued damage done: {hits:?}");
+    if seed == SEED && rounds == ROUNDS {
+        for (name, n) in &hits {
+            assert!(*n > 0, "seed {SEED}: revalued never did \"{name}\"");
+        }
+    }
     println!(
         "seed {seed}: {rounds} rounds (damaged, damaged late, revalued, random, flood, nothing: \
          {kinds:?}, taking {spent:?}) in {:?}; rounds Live when the device went quiet, by \
          kind: {live:?}; worst peak {worst} B above the round's start (bound {bound} B), \
          of a flood {worst_flood} B (bound {flood_bound} B), the least flood written \
-         {least_flooded} B (at least {flood_reach} B); at most {worst_left} B away \
+         {least_flooded} B, read to its end; at most {worst_left} B away \
          from the baseline; losses {losses:?}",
         started.elapsed()
     );
