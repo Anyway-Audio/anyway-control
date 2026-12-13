@@ -397,7 +397,10 @@ fn labels_arriving_with_value_changes_do_not_rebuild_paths() {
         .add(root, "Peak", Gain::new("Gain", -80.0..=12.0, 0.0))
         .unwrap();
     let mutes: Vec<_> = (0..10_000)
-        .map(|i| dev.add(root, &format!("M{i}"), Mute::new("", false)).unwrap())
+        .map(|i| {
+            dev.add(root, &format!("M{i}"), Mute::new("", false))
+                .unwrap()
+        })
         .collect();
     let mut rig = Rig::on(dev, gain, MirrorLimits::default());
     let mut run = all();
@@ -426,7 +429,9 @@ fn labels_arriving_with_value_changes_do_not_rebuild_paths() {
     }
     assert_eq!(objects, 10_000);
     // A tree change still builds them again.
-    rig.dev.add(rig.dev.root(), "Late", Mute::new("", false)).unwrap();
+    rig.dev
+        .add(rig.dev.root(), "Late", Mute::new("", false))
+        .unwrap();
     rig.pump();
     let added = rig.changes();
     rig.set_gain(-1.0);

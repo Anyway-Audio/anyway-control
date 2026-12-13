@@ -670,7 +670,12 @@ mod tests {
             last = now;
             moved
         };
-        assert!(m.adopt(ROOT_BLOCK_ONO, OCA_BLOCK.class_id.to_vec(), None, Some("R".into())));
+        assert!(m.adopt(
+            ROOT_BLOCK_ONO,
+            OCA_BLOCK.class_id.to_vec(),
+            None,
+            Some("R".into())
+        ));
         assert!(moved(&m), "an object added");
         let list = vec![Member {
             ono: 7,
