@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+#
+# Builds aes70-web's WebAssembly module (feature wasm, profile
+# wasm-release), runs wasm-bindgen on it, and prints the module's size raw
+# and gzipped (-9), before and after wasm-bindgen (and after wasm-opt -Oz
+# when wasm-opt is installed).
+#
+#   scripts/web-size.sh [--target nodejs|web]   (default: web)
+#
+# Needs the target wasm32-unknown-unknown and the wasm-bindgen CLI of the
+# exact version in Cargo.lock: $WASM_BINDGEN, else
+# $HOME/.cache/primo-wasm-tools/bin/wasm-bindgen, else the one on PATH.
+# Install it with
+#   cargo install --locked --root "$HOME/.cache/primo-wasm-tools" wasm-bindgen-cli --version <version>
+# Leaves the package in $CARGO_TARGET_DIR/aes70-web-pkg/<target>. Exits 0
+# with a SKIP line when the target or the CLI is missing.
+set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+. scripts/web-common.sh
+target=web
+if [ "${1:-}" = "--target" ]; then
+    target="${2:?--target needs nodejs or web}"
+fi
+web_build "$target" || exit 0
+src="$WEB_RUSTC_WASM"
+bg="$WEB_PKG/aes70_web_bg.wasm"
+size() { stat -c %s "$1" 2>/dev/null || stat -f %z "$1"; }
+gz() { gzip -9c "$1" | wc -c | tr -d ' '; }
+printf '%-28s %10s %10s\n' module raw gzip-9
+printf '%-28s %10d %10d\n' "rustc (wasm-release)" "$(size "$src")" "$(gz "$src")"
+printf '%-28s %10d %10d\n' "wasm-bindgen $WEB_BINDGEN_VERSION" "$(size "$bg")" "$(gz "$bg")"
+if command -v wasm-opt >/dev/null 2>&1; then
+    opt="$WEB_PKG/aes70_web_bg.opt.wasm"
+    wasm-opt -Oz --enable-bulk-memory --enable-nontrapping-float-to-int -o "$opt" "$bg"
+    printf '%-28s %10d %10d\n' "wasm-opt -Oz" "$(size "$opt")" "$(gz "$opt")"
+else
+    echo "(wasm-opt not installed: no -Oz figure)"
+fi

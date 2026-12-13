@@ -10,12 +10,14 @@ fi
 cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo clippy -p aes70-net --all-targets --all-features -- -D warnings
+cargo clippy -p aes70-web --all-targets --features wasm -- -D warnings
 cargo test --workspace
 # With the doc tests: the crate README's examples.
 cargo test -p aes70-net --all-features
 RUSTDOCFLAGS="-D warnings" cargo doc --no-deps -p aes70-model -p aes70-ocp1
 RUSTDOCFLAGS="-D warnings" cargo doc --no-deps -p aes70-device -p aes70-controller
 RUSTDOCFLAGS="-D warnings" cargo doc --no-deps -p aes70-net --all-features
+RUSTDOCFLAGS="-D warnings" cargo doc --no-deps -p aes70-web --all-features
 # Each feature of aes70-net builds alone.
 cargo check -p aes70-net --no-default-features --features device
 cargo check -p aes70-net --no-default-features --features controller
@@ -31,8 +33,9 @@ else
 fi
 if rustup toolchain list 2>/dev/null | grep -q '^1\.83\.0'; then
     cargo +1.83.0 check -p aes70-controller
+    cargo +1.83.0 check -p aes70-web --features wasm
 else
-    echo "SKIP: Rust 1.83.0 not installed; aes70-controller not checked on its rust-version"
+    echo "SKIP: Rust 1.83.0 not installed; aes70-controller and aes70-web not checked on their rust-version"
 fi
 if [ -f reference/AES70-2-2024-AnnexA.xmi ]; then
     cargo run -q -p aes70-gen -- --xmi reference/AES70-2-2024-AnnexA.xmi --out crates/aes70-model/src/generated --ocp1-out crates/aes70-ocp1/src --device-out crates/aes70-device/src --controller-out crates/aes70-controller/src --check
@@ -55,6 +58,9 @@ if rustup target list --installed 2>/dev/null | grep -qx 'wasm32-unknown-unknown
     cargo build -p aes70-device --features std --target wasm32-unknown-unknown
     cargo build -p aes70-controller --target wasm32-unknown-unknown
     cargo build -p aes70-controller --features std --target wasm32-unknown-unknown
+    # And the browser crate, with and without its exports.
+    cargo build -p aes70-web --target wasm32-unknown-unknown
+    cargo build -p aes70-web --features wasm --target wasm32-unknown-unknown
 else
-    echo "SKIP: target wasm32-unknown-unknown not installed (rustup target add wasm32-unknown-unknown); the cores not built for WebAssembly"
+    echo "SKIP: target wasm32-unknown-unknown not installed (rustup target add wasm32-unknown-unknown); the cores and aes70-web not built for WebAssembly"
 fi

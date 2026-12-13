@@ -17,3 +17,12 @@ keywords = ["aes70", "oca", "audio", "control", "ocp1"]
 categories = ["multimedia::audio", "no-std"]
 # Each crate opts in to crates.io when it is ready.
 publish = false
+
+# The WebAssembly module of aes70-web (scripts/web-size.sh,
+# scripts/web-node-test.sh): small over fast.
+[profile.wasm-release]
+inherits = "release"
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
