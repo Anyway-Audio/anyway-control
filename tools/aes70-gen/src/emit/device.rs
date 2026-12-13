@@ -3,19 +3,13 @@
 //! author to implement, and one dispatch function per class, which decodes a
 //! command's parameters, calls the trait function and encodes its outputs.
 
+use super::methods::{chain, ident, name_functions, sampleable, signatures, Signature};
 use super::types::{deprecated, doc_attrs, Emitter};
 use super::{snake, HEADER};
-use crate::ir::{ClassDef, MethodDef, Model, TypeKind};
-use crate::typeref::TypeRef;
+use crate::ir::{ClassDef, Model};
 use proc_macro2::{Ident, Literal, TokenStream};
 use quote::quote;
-use std::collections::{BTreeMap, BTreeSet};
-
-/// Parameter names every trait function keeps for itself: the call context,
-/// and the count and bytes of a trailing opaque input. A model parameter
-/// whose Rust name is one of these, or repeats an earlier one, gets `_`
-/// appended until it is unique.
-const RESERVED: [&str; 3] = ["cx", "rest_count", "rest"];
+use std::collections::BTreeMap;
 
 /// Emit the class traits of every class of `m` as one formatted Rust file.
 /// `docs` adds the class descriptions as doc comments. Every problem found
@@ -38,7 +32,7 @@ pub fn emit_device(m: &Model, docs: bool) -> Result<String, Vec<String>> {
         .iter()
         .filter_map(|c| class_dispatch(m, c, &sigs[c.name.as_str()], &mut errors))
         .collect();
-    let lists = class_lists(m, &mut errors);
+    let lists = class_lists(m, &sigs, &mut errors);
     errors.append(&mut e.errors);
     if !errors.is_empty() {
         return Err(errors);
@@ -54,157 +48,6 @@ pub fn emit_device(m: &Model, docs: bool) -> Result<String, Vec<String>> {
     };
     let file: syn::File = syn::parse2(file).map_err(|err| vec![format!("emitted code: {err}")])?;
     Ok(format!("{HEADER}\n{}", prettyplease::unparse(&file)))
-}
-
-/// The trait function of one method: its name, and its parameters and
-/// result as Rust types.
-struct Signature<'m> {
-    method: &'m MethodDef,
-    name: Ident,
-    /// The inputs passed as typed values, in model order: Rust name and type.
-    inputs: Vec<(Ident, TokenStream)>,
-    /// The model name of the last input when it is opaque: it is passed as
-    /// `rest_count` and `rest` instead.
-    rest: Option<&'m str>,
-    /// The outputs' Rust types, in model order.
-    outputs: Vec<TokenStream>,
-    /// Set when an ancestor's function already has the plain name: that
-    /// name and the ancestor's method (`OcaRoot.GetLockState`, method 1.7).
-    renamed: Option<(String, String)>,
-}
-
-/// The signatures of a class's own methods, without old names (`alias_of`).
-fn signatures<'m>(
-    e: &mut Emitter,
-    m: &'m Model,
-    c: &'m ClassDef,
-    errors: &mut Vec<String>,
-) -> Vec<Signature<'m>> {
-    let mut out = Vec::new();
-    for md in c.methods.iter().filter(|md| md.alias_of.is_none()) {
-        let site = format!("{}.{}", c.name, md.name);
-        let before = (errors.len(), e.errors.len());
-        let name = ident(&snake(&md.name), &site, errors);
-        let (typed, rest) = match md.inputs.split_last() {
-            Some((last, init)) if is_opaque(m, &last.ty) => (init, Some(last.name.as_str())),
-            _ => (md.inputs.as_slice(), None),
-        };
-        let mut taken: BTreeSet<String> = RESERVED.iter().map(|s| s.to_string()).collect();
-        let mut inputs = Vec::new();
-        for p in typed {
-            let psite = format!("{site}({})", p.name);
-            let mut n = snake(&p.name);
-            while taken.contains(&n) {
-                n.push('_');
-            }
-            taken.insert(n.clone());
-            let (i, t) = (ident(&n, &psite, errors), e.type_tokens(&p.ty, &psite));
-            if let (Some(i), Some(t)) = (i, t) {
-                inputs.push((i, t));
-            }
-        }
-        let outputs: Vec<TokenStream> = md
-            .outputs
-            .iter()
-            .filter_map(|p| e.type_tokens(&p.ty, &format!("{site}({})", p.name)))
-            .collect();
-        if (errors.len(), e.errors.len()) != before {
-            continue;
-        }
-        if let Some(name) = name {
-            out.push(Signature {
-                method: md,
-                name,
-                inputs,
-                rest,
-                outputs,
-                renamed: None,
-            });
-        }
-    }
-    out
-}
-
-/// True when `t` names an opaque type, directly or through typedefs.
-fn is_opaque(m: &Model, t: &TypeRef) -> bool {
-    let mut t = t;
-    // Typedef chains are short; the bound only guards against a cycle.
-    for _ in 0..16 {
-        let TypeRef::Named(n) = t else {
-            return false;
-        };
-        match m.types.iter().find(|d| &d.name == n).map(|d| &d.kind) {
-            Some(TypeKind::Opaque) => return true,
-            Some(TypeKind::Alias { target }) => t = target,
-            _ => return false,
-        }
-    }
-    false
-}
-
-/// The class and its ancestors, from the class up. A parent missing from the
-/// model (reported elsewhere) or a cycle ends the chain.
-fn chain<'m>(m: &'m Model, c: &'m ClassDef) -> Vec<&'m ClassDef> {
-    let mut chain = vec![c];
-    while let Some(p) = chain.last().and_then(|k| k.parent.as_ref()) {
-        match m.classes.iter().find(|o| &o.name == p) {
-            Some(p) if !chain.iter().any(|k| k.name == p.name) => chain.push(p),
-            _ => break,
-        }
-    }
-    chain
-}
-
-/// A class's trait inherits its ancestors' functions, so a function name may
-/// not repeat along a class chain: the call would be ambiguous. A method
-/// whose plain name an ancestor's function already has (a different method
-/// of the same name, as `OcaMediaClock.GetLockState` beside
-/// `OcaRoot.GetLockState`) gets the class name appended, without `Oca`
-/// (`get_lock_state_media_clock`). Any repeat left is an error. Classes are
-/// named from the root down, so every ancestor's names are final first.
-fn name_functions(m: &Model, sigs: &mut BTreeMap<&str, Vec<Signature>>, errors: &mut Vec<String>) {
-    let mut order: Vec<(&ClassDef, Vec<&ClassDef>)> =
-        m.classes.iter().map(|c| (c, chain(m, c))).collect();
-    order.sort_by_key(|(_, chain)| chain.len());
-    for (c, chain) in order {
-        // Function name → its method, with the method ID: the ancestors'.
-        let mut inherited: BTreeMap<String, String> = BTreeMap::new();
-        for k in &chain[1..] {
-            for s in &sigs[k.name.as_str()] {
-                let id = s.method.id;
-                let what = format!(
-                    "`{}.{}` (method {}.{})",
-                    k.name, s.method.name, id.level, id.index
-                );
-                inherited.entry(s.name.to_string()).or_insert(what);
-            }
-        }
-        // The ancestors' and this class's own.
-        let mut taken = inherited.clone();
-        let suffix = snake(c.name.strip_prefix("Oca").unwrap_or(&c.name));
-        let Some(own) = sigs.get_mut(c.name.as_str()) else {
-            continue;
-        };
-        for s in own.iter_mut() {
-            let here = format!("{}.{}", c.name, s.method.name);
-            let plain = s.name.to_string();
-            if let Some(first) = inherited.get(&plain) {
-                let Some(name) = ident(&format!("{plain}_{suffix}"), &here, errors) else {
-                    continue;
-                };
-                s.renamed = Some((plain, first.clone()));
-                s.name = name;
-            }
-            let id = s.method.id;
-            let what = format!("`{here}` (method {}.{})", id.level, id.index);
-            if let Some(first) = taken.insert(s.name.to_string(), what) {
-                errors.push(format!(
-                    "{here}: trait function `{}` repeats {first}",
-                    s.name
-                ));
-            }
-        }
-    }
 }
 
 fn class_trait(
@@ -471,15 +314,21 @@ fn method_arm(
     })
 }
 
-/// The lists over every class: their names in class-ID order, and, for
-/// tests, an object implementing no function of any class, dispatched by
-/// class name.
-fn class_lists(m: &Model, errors: &mut Vec<String>) -> TokenStream {
+/// The lists over every class: their names in class-ID order; and, for
+/// tests, a dispatch by class name, an object implementing no function of any
+/// class, and [`Echo`](crate::testing::Echo), which implements every one.
+fn class_lists(
+    m: &Model,
+    sigs: &BTreeMap<&str, Vec<Signature>>,
+    errors: &mut Vec<String>,
+) -> TokenStream {
     let mut order: Vec<&ClassDef> = m.classes.iter().collect();
     order.sort_by(|a, b| a.class_id.cmp(&b.class_id));
     let names: Vec<&str> = order.iter().map(|c| c.name.as_str()).collect();
+    let mut traits = Vec::new();
     let mut impls = Vec::new();
     let mut arms = Vec::new();
+    let mut unsampled = Vec::new();
     for c in &order {
         let (Some(t), Some(d)) = (
             ident(&c.name, &c.name, errors),
@@ -487,18 +336,53 @@ fn class_lists(m: &Model, errors: &mut Vec<String>) -> TokenStream {
         ) else {
             continue;
         };
+        let own = &sigs[c.name.as_str()];
+        let echo_fns = own.iter().map(echo_function);
+        for s in own {
+            if !s
+                .method
+                .outputs
+                .iter()
+                .all(|p| sampleable(m, &p.ty, &[], 0).end)
+            {
+                unsampled.push(format!("{}.{}", c.name, s.method.name));
+            }
+        }
         let name = &c.name;
         impls.push(quote! {
             #[cfg(feature = "test-support")]
             impl #t for NothingImplemented {}
+            #[cfg(feature = "test-support")]
+            impl #t for crate::testing::Echo {
+                #(#echo_fns)*
+            }
         });
         arms.push(quote! { #name => #d(obj, cx, method, param_count, params, out), });
+        traits.push(t);
     }
     quote! {
         /// The name of every class that has a trait and a dispatch function,
         /// in class-ID order.
         pub fn class_traits_generated() -> &'static [&'static str] {
             &[#(#names),*]
+        }
+
+        /// Dispatches to `obj` as an object of class `class`; `None` when
+        /// the model has no such class.
+        #[cfg(feature = "test-support")]
+        pub(crate) fn dispatch_by_class<T: #(#traits)+* + ?Sized>(
+            obj: &mut T,
+            class: &str,
+            cx: &mut Context<'_>,
+            method: MethodId,
+            param_count: u8,
+            params: &[u8],
+            out: &mut Vec<u8>,
+        ) -> Option<Result<u8, OcaStatus>> {
+            Some(match class {
+                #(#arms)*
+                _ => return None,
+            })
         }
 
         /// An object of every class that implements no trait function.
@@ -519,22 +403,76 @@ fn class_lists(m: &Model, errors: &mut Vec<String>) -> TokenStream {
             params: &[u8],
             out: &mut Vec<u8>,
         ) -> Option<Result<u8, OcaStatus>> {
-            let obj = &mut NothingImplemented;
-            Some(match class {
-                #(#arms)*
-                _ => return None,
-            })
+            dispatch_by_class(&mut NothingImplemented, class, cx, method, param_count, params, out)
+        }
+
+        #[cfg(feature = "test-support")]
+        impl crate::testing::Echo {
+            /// The methods an `Echo` answers `NotImplemented`, as
+            /// `"Class.Method"` in class-ID and method-ID order: those with
+            /// an output `aes70_ocp1::sample` cannot draw.
+            pub fn unsampled() -> &'static [&'static str] {
+                &[#(#unsampled),*]
+            }
         }
     }
 }
 
-/// `name` as an identifier, or an error naming `site`.
-fn ident(name: &str, site: &str, errors: &mut Vec<String>) -> Option<Ident> {
-    match syn::parse_str::<Ident>(name) {
-        Ok(i) => Some(i),
-        Err(_) => {
-            errors.push(format!("{site}: {name:?} is not a valid Rust identifier"));
-            None
+/// The function of one method in `Echo`'s impl of its class trait: record
+/// the call, then answer the sampled outputs.
+fn echo_function(s: &Signature) -> TokenStream {
+    let (name, outputs) = (&s.name, &s.outputs);
+    let id = s.method.id;
+    let (level, index) = (
+        Literal::u16_unsuffixed(id.level),
+        Literal::u16_unsuffixed(id.index),
+    );
+    // Bound as `arg_<name>`, so no input shadows a local.
+    let names: Vec<Ident> = s
+        .inputs
+        .iter()
+        .map(|(n, _)| quote::format_ident!("arg_{}", n))
+        .collect();
+    let types = s.inputs.iter().map(|(_, t)| t);
+    let (rest_params, rest) = match s.rest {
+        Some(_) => (
+            quote! { rest_count: u8, rest: &[u8], },
+            quote! { Some(rest) },
+        ),
+        None => (TokenStream::new(), quote! { None }),
+    };
+    let result = match outputs.as_slice() {
+        [one] => quote! { #one },
+        _ => quote! { (#(#outputs),*) },
+    };
+    let answer = quote! {
+        self.answer(MethodId { level: #level, index: #index }, &[#(&#names),*], #rest)?
+    };
+    let body = match outputs.len() {
+        0 => quote! {
+            #answer.done();
+            Ok(())
+        },
+        n => {
+            let takes = (0..n).map(|_| quote! { a.output()? });
+            let value = if n == 1 {
+                quote! { a.output()? }
+            } else {
+                quote! { (#(#takes),*) }
+            };
+            quote! {
+                let mut a = #answer;
+                let value: #result = #value;
+                a.done();
+                Ok(value)
+            }
+        }
+    };
+    quote! {
+        fn #name(&mut self, cx: &mut Context<'_>, #(#names: #types,)* #rest_params)
+            -> Result<#result, OcaStatus>
+        {
+            #body
         }
     }
 }

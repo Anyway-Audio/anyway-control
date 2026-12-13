@@ -1,0 +1,390 @@
+//! The live mirror over TCP: [`mirror_tcp`] starts a task that connects,
+//! runs a [`Mirror`] on the connection and, if asked, reconnects; a
+//! [`MirrorHandle`] reads the copy and asks for work from any thread, async
+//! or not.
+//!
+//! The task runs the connection as [`connect_tcp`](crate::tcp::connect_tcp)'s task
+//! does, with the mirror riding on it: each event goes to the mirror first
+//! and, when it is not the answer to one of the mirror's own commands, on
+//! to [`Client`] callers and subscriptions, so
+//! [`MirrorHandle::client`] shares the mirrored connection.
+//!
+//! The copy sits behind a `std::sync::Mutex`, held only for short sections
+//! that never await. A poisoned mutex is taken over as it is: only a
+//! panic in a caller's [`MirrorHandle::read`] closure, which sees the mirror
+//! read-only and so cannot leave it half-changed, can poison it from
+//! outside the task, and the task does not stop for it. Should the task
+//! end any other way than by its handles going (a panic, say), the copy is
+//! left `Lost` and [`MirrorHandle::client`] `None`.
+
+use crate::mirror::{Change, Mirror, MirrorLimits, Prepared};
+use crate::tcp::Client;
+use crate::CloseReason;
+use crate::{Connection, Error, Limits};
+use aes70_model::PropertyId;
+use aes70_ocp1::Value;
+use core::future::Future;
+use core::pin::pin;
+use std::collections::BTreeMap;
+use std::io;
+use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::string::String;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::vec::Vec;
+use tokio::net::TcpStream;
+use tokio::sync::{mpsc, Notify};
+
+/// How the task connects, mirrors and reconnects.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MirrorOptions {
+    /// The connection's limits.
+    pub limits: Limits,
+    /// The mirror's limits.
+    pub mirror: MirrorLimits,
+    /// Whether to connect again after a failed attempt or a loss (default
+    /// true). Without it the task ends at the first loss, the copy left
+    /// `Lost` (or, when the first attempt fails, `Connecting`).
+    pub reconnect: bool,
+    /// The wait after the first failed attempt or loss, in ms (default
+    /// 1000; 0 counts as 1). It doubles after each attempt that does not
+    /// reach `Live`, up to `max_retry_ms`, and starts again from here once a
+    /// sync reaches `Live`.
+    pub first_retry_ms: u64,
+    /// The longest wait between attempts, in ms (default 30,000).
+    pub max_retry_ms: u64,
+    /// How long one attempt to connect may take, in ms (default 10,000;
+    /// 0 counts as 1); past it the attempt has failed.
+    pub connect_timeout_ms: u64,
+}
+
+impl Default for MirrorOptions {
+    fn default() -> Self {
+        MirrorOptions {
+            limits: Limits::default(),
+            mirror: MirrorLimits::default(),
+            reconnect: true,
+            first_retry_ms: 1000,
+            max_retry_ms: 30_000,
+            connect_timeout_ms: 10_000,
+        }
+    }
+}
+
+mod task;
+use task::supervise;
+
+/// What the wake function is.
+type Wake = Arc<dyn Fn() + Send + Sync>;
+
+/// What the handles and the task share.
+struct Shared {
+    inner: Mutex<Inner>,
+    /// Woken after each batch of changes.
+    changed: Notify,
+    wake: Mutex<Option<Wake>>,
+}
+
+/// What the mutex guards.
+struct Inner {
+    mirror: Mirror,
+    /// The connection's client, while connected.
+    client: Option<Client>,
+    /// Asked for and not yet given to the mirror: `watch_all`, then each
+    /// object's latest watch (true) or unwatch.
+    watch_all: bool,
+    wishes: BTreeMap<u32, bool>,
+    /// Writes not yet given to the mirror, checked: per property the
+    /// latest value, with the order of the property's first write.
+    writes: BTreeMap<(u32, PropertyId), Queued>,
+    /// The order the next new property in `writes` gets.
+    next_write: u64,
+    /// Why the connection was last lost.
+    last_loss: Option<CloseReason>,
+    /// `Mirror::changes_queued` when last told.
+    told: u64,
+    /// Attempts to connect that failed since the mirror was last `Live`.
+    failed_attempts: u32,
+}
+
+impl Shared {
+    fn lock(&self) -> MutexGuard<'_, Inner> {
+        self.inner.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Tells the waiters and the wake function, outside the lock, when
+    /// changes came since they were last told, or when `anyway` (an
+    /// attempt failed).
+    fn tell(&self, anyway: bool) {
+        let fresh = {
+            let mut inner = self.lock();
+            let queued = inner.mirror.changes_queued();
+            core::mem::replace(&mut inner.told, queued) != queued
+        };
+        if fresh || anyway {
+            self.changed.notify_waiters();
+            self.wake();
+        }
+    }
+
+    /// Calls the wake function. One that panics is dropped, and the task
+    /// goes on.
+    fn wake(&self) {
+        let slot = || self.wake.lock().unwrap_or_else(PoisonError::into_inner);
+        let Some(wake) = slot().clone() else {
+            return;
+        };
+        if catch_unwind(AssertUnwindSafe(|| wake())).is_err() {
+            let mut slot = slot();
+            if slot.as_ref().is_some_and(|w| Arc::ptr_eq(w, &wake)) {
+                *slot = None;
+            }
+        }
+    }
+}
+
+/// A write queued by [`MirrorHandle::set`]: its order, value and check.
+struct Queued(u64, Value, Prepared);
+
+impl Inner {
+    /// Takes the queued writes, in the order their properties were first
+    /// written.
+    fn take_writes(&mut self) -> Vec<(u32, PropertyId, Value, Prepared)> {
+        let mut writes: Vec<_> = core::mem::take(&mut self.writes).into_iter().collect();
+        writes.sort_unstable_by_key(|(_, q)| q.0);
+        writes
+            .into_iter()
+            .map(|((ono, id), Queued(_, value, prepared))| (ono, id, value, prepared))
+            .collect()
+    }
+
+    /// Gives the mirror what the handles asked for while it could not
+    /// take it.
+    fn hand_over(&mut self, conn: &mut Connection, now: u64) {
+        if core::mem::take(&mut self.watch_all) {
+            self.mirror.watch_all(conn, now);
+        }
+        for (ono, watch) in core::mem::take(&mut self.wishes) {
+            if watch {
+                self.mirror.watch(conn, ono, now);
+            } else {
+                self.mirror.unwatch(conn, ono, now);
+            }
+        }
+        for (ono, id, value, prepared) in self.take_writes() {
+            if let Err(error) = self
+                .mirror
+                .set_prepared(conn, ono, id, value, prepared, now)
+            {
+                self.mirror.write_refused(ono, id, error);
+            }
+        }
+    }
+}
+
+/// A live mirror run over TCP by a task of its own; clones share it, and
+/// the task ends once every clone is dropped. Every method may be called
+/// from any thread, in async code or not; none waits on the network.
+#[derive(Clone)]
+pub struct MirrorHandle {
+    shared: Arc<Shared>,
+    /// Rings for the task; once every handle is gone, it ends.
+    bell: mpsc::Sender<()>,
+}
+
+impl core::fmt::Debug for MirrorHandle {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("MirrorHandle")
+            .field("state", &self.read(Mirror::state))
+            .finish_non_exhaustive()
+    }
+}
+
+/// Starts a task, on the current tokio runtime, that connects to the
+/// device at `addr` (resolved again on every attempt), runs a mirror on
+/// the connection and, with `options.reconnect`, connects again after a
+/// failed attempt or a loss, the mirror recovering on the new connection
+/// (see [`Mirror::start`]). It goes on for as long as a handle lives.
+///
+/// # Panics
+///
+/// Outside a tokio runtime, as `tokio::spawn` does.
+pub fn mirror_tcp(addr: String, options: MirrorOptions) -> MirrorHandle {
+    start(addr, options, |addr| async move {
+        TcpStream::connect(addr).await
+    })
+}
+
+/// As [`mirror_tcp`], each attempt made by `connect`.
+fn start<C, F>(addr: String, options: MirrorOptions, connect: C) -> MirrorHandle
+where
+    C: Fn(String) -> F + Send + 'static,
+    F: Future<Output = io::Result<TcpStream>> + Send + 'static,
+{
+    let shared = Arc::new(Shared {
+        inner: Mutex::new(Inner {
+            mirror: Mirror::new(options.mirror.clone()),
+            client: None,
+            watch_all: false,
+            wishes: BTreeMap::new(),
+            writes: BTreeMap::new(),
+            next_write: 0,
+            last_loss: None,
+            told: 0,
+            failed_attempts: 0,
+        }),
+        changed: Notify::new(),
+        wake: Mutex::new(None),
+    });
+    let (bell, rings) = mpsc::channel(1);
+    tokio::spawn(supervise(
+        Arc::clone(&shared),
+        rings,
+        addr,
+        options,
+        connect,
+    ));
+    MirrorHandle { shared, bell }
+}
+
+impl MirrorHandle {
+    /// Runs `f` on the mirror, under its lock: the task waits meanwhile,
+    /// so `f` must be quick (copy out what is needed) and must not call
+    /// this handle.
+    pub fn read<T>(&self, f: impl FnOnce(&Mirror) -> T) -> T {
+        f(&self.shared.lock().mirror)
+    }
+
+    /// Every change waiting, oldest first (see [`Mirror::poll_change`]).
+    pub fn take_changes(&self) -> Vec<Change> {
+        let mut inner = self.shared.lock();
+        core::iter::from_fn(|| inner.mirror.poll_change()).collect()
+    }
+
+    /// Watches object `ono` (see [`Mirror::watch`]). Queued for the task,
+    /// never lost: asked between connections, it is carried out on the
+    /// next.
+    pub fn watch(&self, ono: u32) {
+        self.wish(|inner| {
+            inner.wishes.insert(ono, true);
+        });
+    }
+
+    /// Stops watching object `ono` (see [`Mirror::unwatch`]); queued as
+    /// [`MirrorHandle::watch` is.
+    pub fn unwatch(&self, ono: u32) {
+        self.wish(|inner| {
+            inner.wishes.insert(ono, false);
+        });
+    }
+
+    /// Watches every object (see [`Mirror::watch_all`]); queued as
+    /// [`MirrorHandle::watch` is.
+    pub fn watch_all(&self) {
+        self.wish(|inner| {
+            // It covers every object asked for before it.
+            inner.wishes.clear();
+            inner.watch_all = true;
+        });
+    }
+
+    fn wish(&self, f: impl FnOnce(&mut Inner)) {
+        f(&mut self.shared.lock());
+        self.ring();
+    }
+
+    /// Asks the task for a turn; one ring waiting is enough.
+    fn ring(&self) {
+        let _ = self.bell.try_send(());
+    }
+
+    /// Writes `value` to property `id` of object `ono` through the mirror
+    /// (see [`Mirror::set`]): checked against the copy, then queued for the
+    /// task. Errors, nothing queued: what [`Mirror::set`] refuses before
+    /// sending, by the same checks on the copy (`NotLive`, `UnknownObject`,
+    /// `NoSetter`, `Encode`, `TooLarge`, and `Busy` past
+    /// `MirrorLimits::max_changes` properties, the writes queued here
+    /// counted). The queue holds one value per property: a newer value
+    /// replaces the one queued, keeping its place, so a fader dragged
+    /// faster than the task turns is never `Busy`. A queued write the
+    /// mirror then refuses, or one still queued when the connection is
+    /// lost, ends with `Change::WriteFailed` (carrying `Closed` with the
+    /// connection's reason for a loss).
+    pub fn set(&self, ono: u32, id: PropertyId, value: Value) -> Result<(), Error> {
+        {
+            let mut guard = self.shared.lock();
+            let inner = &mut *guard;
+            let prepared = inner.mirror.check_write(ono, id, &value, &inner.writes)?;
+            match inner.writes.get_mut(&(ono, id)) {
+                Some(queued) => {
+                    queued.1 = value;
+                    queued.2 = prepared;
+                }
+                None => {
+                    let order = inner.next_write;
+                    inner.next_write += 1;
+                    inner
+                        .writes
+                        .insert((ono, id), Queued(order, value, prepared));
+                }
+            }
+        }
+        self.ring();
+        Ok(())
+    }
+
+    /// Why the connection was last lost (`None` before the first loss):
+    /// the connection's own reason, `Local` after [`MirrorHandle::client`]'s
+    /// `close`.
+    pub fn last_loss(&self) -> Option<CloseReason> {
+        self.shared.lock().last_loss.clone()
+    }
+
+    /// Attempts to connect that failed since the mirror was last `Live`
+    /// (0 once it is): a refused or timed-out connect, or a connection lost
+    /// before its sync reached `Live`.
+    pub fn failed_attempts(&self) -> u32 {
+        self.shared.lock().failed_attempts
+    }
+
+    /// Sets the function called after each batch of changes and after each
+    /// failed attempt to connect, outside the lock, and never when nothing
+    /// changed (a graphical program asks its event loop to redraw, say), in
+    /// place of any set before. It runs in the task, so it must be quick;
+    /// one that panics is dropped. It may call this handle.
+    pub fn set_waker(&self, wake: impl Fn() + Send + Sync + 'static) {
+        *self
+            .shared
+            .wake
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(Arc::new(wake));
+    }
+
+    /// A client of the mirrored connection, for typed calls and
+    /// subscriptions beside the mirror; `None` while not connected. A client
+    /// from before a loss fails its calls with `Error::Closed`. Its
+    /// `close` closes the mirrored connection, which counts as a loss.
+    pub fn client(&self) -> Option<Client> {
+        self.shared.lock().client.clone()
+    }
+
+    /// Resolves when changes wait to be taken (at once if some already
+    /// do). Cancellation-safe: dropping it loses nothing.
+    pub async fn changed(&self) {
+        loop {
+            let notified = self.shared.changed.notified();
+            let mut notified = pin!(notified);
+            notified.as_mut().enable();
+            if self.shared.lock().mirror.has_changes() {
+                return;
+            }
+            notified.await;
+        }
+    }
+}
+
+/// Statically: a handle can go to any thread.
+#[allow(dead_code)]
+fn thread_safety() {
+    fn send_sync_clone<T: Send + Sync + Clone>() {}
+    send_sync_clone::<MirrorHandle>();
+}

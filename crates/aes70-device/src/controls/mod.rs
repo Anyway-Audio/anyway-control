@@ -47,8 +47,9 @@
 //! A string (counted in characters), a list of switch position names and a
 //! bitstring (counted in bits) go on the wire with a 16-bit length, so none
 //! may pass 65535. Setters refuse a longer value with `ParameterOutOfRange`;
-//! constructors truncate one (labels included) to 65535. So every stored
-//! value encodes, and no event is dropped for being unencodable.
+//! constructors truncate one to 65535. (A label is held to 255 bytes instead:
+//! see `MAX_TEXT_LEN`.) So every stored value encodes, and no event is
+//! dropped for being unencodable.
 
 /// `OcaSensor` for a ready-made sensor: the reading state is always `Valid`.
 macro_rules! valid_sensor {

@@ -2,8 +2,8 @@ use crate::base::MAX_LEN;
 use crate::generated::{OcaBlock, OcaRoot};
 use crate::{impl_object, impl_worker, Context, Tree, WorkerBase};
 use aes70_model::{
-    OcaActionObjectSearchResult, OcaActionObjectSearchResultFlags, OcaBlockMember, OcaClassID,
-    OcaClassIdentification, OcaObjectIdentification, OcaRolePath, OcaStatus, OcaString,
+    oca_block, OcaActionObjectSearchResult, OcaActionObjectSearchResultFlags, OcaBlockMember,
+    OcaClassID, OcaClassIdentification, OcaObjectIdentification, OcaRolePath, OcaStatus, OcaString,
     OcaStringComparisonType,
 };
 use alloc::string::String;
@@ -25,8 +25,8 @@ impl Block {
         Block::with_label("")
     }
 
-    /// An empty block labelled `label` (cut to its first 65535
-    /// characters, as [`WorkerBase::new`] does): enabled, no latency.
+    /// An empty block labelled `label` (cut to its first 255
+    /// bytes, as [`WorkerBase::new`] does): enabled, no latency.
     pub fn with_label(label: impl Into<String>) -> Block {
         Block {
             base: WorkerBase::new(label),
@@ -78,16 +78,29 @@ fn members_recursive(tree: &Tree, ono: u32) -> Vec<(u32, u32)> {
 
 /// Whether `role` matches `key` under `how`: `Substring` is "starts
 /// with", `Contains` "anywhere in"; the case-insensitive forms compare the
-/// lowercase forms of both.
+/// lowercase forms of both. For the case-insensitive forms `key` is already
+/// lowercase (see [`search_key`]), so a search lowers it once.
 fn role_matches(role: &str, key: &str, how: OcaStringComparisonType) -> bool {
     use OcaStringComparisonType as C;
     match how {
         C::Exact => role == key,
         C::Substring => role.starts_with(key),
         C::Contains => role.contains(key),
-        C::ExactCaseInsensitive => role.to_lowercase() == key.to_lowercase(),
-        C::SubstringCaseInsensitive => role.to_lowercase().starts_with(&key.to_lowercase()),
-        C::ContainsCaseInsensitive => role.to_lowercase().contains(&key.to_lowercase()),
+        C::ExactCaseInsensitive => role.to_lowercase() == key,
+        C::SubstringCaseInsensitive => role.to_lowercase().starts_with(key),
+        C::ContainsCaseInsensitive => role.to_lowercase().contains(key),
+    }
+}
+
+/// The key to give [`role_matches`]: lowercased for a case-insensitive
+/// comparison, else as given.
+fn search_key(key: String, how: OcaStringComparisonType) -> String {
+    use OcaStringComparisonType as C;
+    match how {
+        C::ExactCaseInsensitive | C::SubstringCaseInsensitive | C::ContainsCaseInsensitive => {
+            key.to_lowercase()
+        }
+        _ => key,
     }
 }
 
@@ -158,6 +171,35 @@ fn search_results(
     Ok(results)
 }
 
+/// Raises `ActionObjects` (3.2) changed from block `cx.this()`, the
+/// value its member list as the tree now holds it: what `Device::add` does
+/// for the block it adds to, so that subscribed controllers see the tree
+/// grow.
+/// Nothing is built when no session wants the change, so adding many
+/// members to an unwatched block stays linear; nor when the block has more
+/// members than one list can carry (65535), which counts as a dropped
+/// event.
+pub(crate) fn members_changed(cx: &mut Context<'_>) {
+    let this = cx.this();
+    if cx
+        .subscriptions()
+        .is_some_and(|s| !s.wants_change(this, oca_block::PROP_ACTION_OBJECTS))
+    {
+        return;
+    }
+    if cx.tree().children(this).len() > MAX_LEN {
+        cx.count_dropped();
+        return;
+    }
+    let tree = cx.tree();
+    let list: Vec<OcaObjectIdentification> = tree
+        .children(cx.this())
+        .iter()
+        .filter_map(|&ono| identification(tree, ono))
+        .collect();
+    cx.property_changed(oca_block::PROP_ACTION_OBJECTS, &list);
+}
+
 impl OcaRoot for Block {}
 impl_worker!(Block, base);
 
@@ -200,10 +242,11 @@ impl OcaBlock for Block {
         result_flags: OcaActionObjectSearchResultFlags,
     ) -> Result<Vec<OcaActionObjectSearchResult>, OcaStatus> {
         let tree = cx.tree();
+        let key = search_key(search_name, name_comparison_type);
         let found = tree.children(cx.this()).iter().copied().filter(|&ono| {
             role_matches(
                 tree.role(ono).unwrap_or_default(),
-                &search_name,
+                &key,
                 name_comparison_type,
             ) && class_matches(tree, ono, &search_class_id)
         });
@@ -220,13 +263,14 @@ impl OcaBlock for Block {
         result_flags: OcaActionObjectSearchResultFlags,
     ) -> Result<Vec<OcaActionObjectSearchResult>, OcaStatus> {
         let tree = cx.tree();
+        let key = search_key(search_name, name_comparison_type);
         let found = members_recursive(tree, cx.this())
             .into_iter()
             .map(|(ono, _)| ono)
             .filter(|&ono| {
                 role_matches(
                     tree.role(ono).unwrap_or_default(),
-                    &search_name,
+                    &key,
                     name_comparison_type,
                 ) && class_matches(tree, ono, &search_class_id)
             });

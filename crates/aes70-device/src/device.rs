@@ -1,3 +1,4 @@
+use crate::base::cut_text;
 use crate::locks::{lock_changed, lock_method};
 use crate::object::{inputs, inputs_end, outputs};
 use crate::session::{Due, QueueError, Session};
@@ -150,6 +151,7 @@ impl Device {
         }
         self.place(ono, role, Some(parent.ono()), Box::new(object));
         self.next_ono = ono.saturating_add(1);
+        self.announce_members(parent.ono());
         Ok(Handle::new(ono))
     }
 
@@ -176,6 +178,9 @@ impl Device {
             return Err(AddError::ReservedObjectNumber);
         };
         self.place(ono, role, parent, Box::new(object));
+        if let Some(block) = parent {
+            self.announce_members(block);
+        }
         Ok(Handle::new(ono))
     }
 
@@ -338,11 +343,28 @@ impl Device {
     /// lockable (Provisional); every other object starts lockable.
     fn place(&mut self, ono: u32, role: &str, parent: Option<u32>, object: Box<dyn Object>) {
         self.tree
-            .insert(ono, object.class(), role.to_string(), parent);
+            .insert(ono, object.class(), cut_text(role.to_string()), parent);
         if ono == ROOT_BLOCK_ONO || MANAGER_NUMBERS.contains(&ono) {
             self.tree.set_lockable(ono, false);
         }
         self.objects.insert(ono, object);
+    }
+
+    /// Tells the sessions subscribed to block `block` its new member list
+    /// (see [`crate::block::members_changed`]).
+    fn announce_members(&mut self, block: u32) {
+        let mut events = Vec::new();
+        let mut cx = Context::new(
+            block,
+            None,
+            &self.tree,
+            &mut events,
+            Some(&mut self.subscriptions),
+        );
+        crate::block::members_changed(&mut cx);
+        let dropped = cx.dropped_events();
+        self.count_dropped(dropped);
+        self.deliver(&events);
     }
 
     fn check_parent(&self, parent: Handle<Block>) -> Result<(), AddError> {

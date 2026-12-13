@@ -28,6 +28,7 @@ pub mod tcp;
 pub mod testing;
 mod tree;
 
+pub use base::MAX_TEXT_LEN;
 pub use base::{AgentBase, WorkerBase};
 pub use block::Block;
 pub use context::{Context, RaisedEvent, SessionId};
@@ -168,8 +169,9 @@ pub const PROVISIONAL: &[&str] = &[
     "OcaBitstringSensor GetBit (an OcaUint8 in the model) answers 1 for a set bit and 0 for a clear one",
     "a ready-made control refuses a string, position name or bitstring longer than its u16 wire length with ParameterOutOfRange",
     "a ready-made control's constructor cuts a string, position name or bitstring to the 65535 characters, names or bits a wire length allows",
-    "WorkerBase::new and AgentBase::new cut a label to its first 65535 characters",
-    "SetLabel refuses a label longer than 65535 characters with ParameterOutOfRange",
+    "WorkerBase::new and AgentBase::new cut a label to its first 255 bytes, at a character boundary",
+    "SetLabel refuses a label longer than 255 bytes with ParameterOutOfRange",
+    "text the device holds (identity, roles, labels) is at most 255 bytes: local code's longer text is cut at a character boundary; SetLabel and SetDeviceName over the network refuse longer text with ParameterOutOfRange",
     "a case-insensitive string comparison (OcaStringComparisonType) compares the Unicode lowercase forms of both strings",
     "a block search's class filter matches objects of the class it names and of every class derived from it (whose class ID it begins)",
     "a block search result field that the ResultFlags do not ask for is sent empty or zero",
@@ -179,4 +181,6 @@ pub const PROVISIONAL: &[&str] = &[
     "FindActionObjectsByRolePath compares each role exactly, case-sensitive",
     "an empty role path finds nothing",
     "a block search that would find more than 65535 results answers BufferOverflow",
+    "Device::add and add_at raise PropertyChanged for ActionObjects (3.2) on the block added to, the value its whole new member list",
+    "a block with more than 65535 members raises nothing when one is added; the change counts as a dropped event",
 ];

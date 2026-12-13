@@ -240,14 +240,16 @@ fn worker_base_starts_enabled_without_latency() {
     assert_eq!(base.latency, None);
 }
 
-/// A label goes on the wire with a 16-bit length: the constructors cut a
-/// longer one to 65535 characters, and SetLabel (here called by local code,
-/// the only way to pass a longer one) refuses it.
+/// A label is at most 255 bytes: the constructors cut a longer one at a
+/// character boundary, and SetLabel (here called by local code) refuses it.
 #[test]
 fn labels_fit_the_wire() {
     let long = "é".repeat(70_000);
-    assert_eq!(WorkerBase::new(long.clone()).label.chars().count(), 65_535);
-    assert_eq!(AgentBase::new(long.clone()).label.chars().count(), 65_535);
+    // 255 is odd: the cut stops before the half of an é it would split.
+    assert_eq!(WorkerBase::new(long.clone()).label.len(), 254);
+    assert_eq!(AgentBase::new(long.clone()).label.len(), 254);
+    assert_eq!(WorkerBase::new("x".repeat(300)).label.len(), 255);
+    assert_eq!(aes70_device::MAX_TEXT_LEN, 255);
     assert_eq!(AgentBase::new("Front").label, "Front");
 
     let mut dev = device();
@@ -264,8 +266,8 @@ fn labels_fit_the_wire() {
     let mut p = Peer::connect(&mut dev);
     subscribe(&mut p, &mut dev, g.ono());
     subscribe(&mut p, &mut dev, pos.ono());
-    let too_long: String = long.chars().take(65_536).collect();
-    let longest: String = long.chars().take(65_535).collect();
+    let too_long = "x".repeat(256);
+    let longest = "x".repeat(255);
     let r = dev.with(g, |t, cx| OcaWorker::set_label(t, cx, too_long.clone()));
     assert_eq!(r, Err(OcaStatus::ParameterOutOfRange));
     let r = dev.with(pos, |t, cx| OcaAgent::set_label(t, cx, too_long.clone()));
@@ -280,6 +282,42 @@ fn labels_fit_the_wire() {
     assert_eq!(changes(&mut p, &mut dev).len(), 2);
 }
 
+/// A label set over the network longer than 255 bytes is refused: the label
+/// is unchanged and no notification goes out.
+#[test]
+fn set_label_longer_than_limit_is_out_of_range() {
+    let mut dev = device();
+    let g = dev.add(dev.root(), "Gain", gain()).unwrap();
+    let mut p = Peer::connect(&mut dev);
+    subscribe(&mut p, &mut dev, g.ono());
+    let r: Result<(), OcaStatus> = p.call(
+        &mut dev,
+        g.ono(),
+        oca_worker::SET_LABEL,
+        &("x".repeat(256),),
+    );
+    assert_eq!(r, Err(OcaStatus::ParameterOutOfRange));
+    let (label,): (String,) = p
+        .call(&mut dev, g.ono(), oca_worker::GET_LABEL, &())
+        .unwrap();
+    assert_eq!(label, "Gain");
+    assert!(changes(&mut p, &mut dev).is_empty());
+    let longest = "y".repeat(255);
+    let () = p
+        .call(
+            &mut dev,
+            g.ono(),
+            oca_worker::SET_LABEL,
+            &(longest.clone(),),
+        )
+        .unwrap();
+    let (label,): (String,) = p
+        .call(&mut dev, g.ono(), oca_worker::GET_LABEL, &())
+        .unwrap();
+    assert_eq!(label, longest);
+    assert_eq!(changes(&mut p, &mut dev).len(), 1);
+}
+
 #[test]
 fn worker_rules_are_provisional() {
     let p = aes70_device::PROVISIONAL;
@@ -289,8 +327,9 @@ fn worker_rules_are_provisional() {
         "from the root block's member down",
         "no latency answers NotImplemented",
         "negative or non-finite latency is ParameterOutOfRange",
-        "SetLabel refuses a label longer than 65535 characters",
-        "cut a label to its first 65535 characters",
+        "SetLabel refuses a label longer than 255 bytes",
+        "cut a label to its first 255 bytes",
+        "text the device holds (identity, roles, labels) is at most 255 bytes",
     ] {
         assert!(p.iter().any(|r| r.contains(needle)), "{needle}: {p:#?}");
     }

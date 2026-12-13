@@ -157,6 +157,42 @@ pub struct PropertyDef {
     /// On the deprecated member of a pair sharing one ID (an old name kept
     /// beside its renamed successor): the current member's name.
     pub alias_of: Option<String>,
+    /// The method of the class that reads the property; an alias takes the
+    /// links of the property it aliases.
+    pub getter: Option<Getter>,
+    /// The method of the class that writes the property.
+    pub setter: Option<Setter>,
+}
+
+/// Which method reads a property. Indices count the method's outputs from 0:
+/// `value` is the property's value, `min` and `max` its limits.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Getter {
+    pub method: ElementId,
+    pub value: u8,
+    pub min: Option<u8>,
+    pub max: Option<u8>,
+}
+
+/// Which method writes a property; it takes exactly one input, the value.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Setter {
+    pub method: ElementId,
+}
+
+impl Model {
+    /// How many properties the model has, how many have a getter, and how
+    /// many have a setter.
+    pub fn accessor_counts(&self) -> (usize, usize, usize) {
+        let props = self.classes.iter().flat_map(|c| &c.properties);
+        let (mut all, mut get, mut set) = (0, 0, 0);
+        for p in props {
+            all += 1;
+            get += usize::from(p.getter.is_some());
+            set += usize::from(p.setter.is_some());
+        }
+        (all, get, set)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]

@@ -1,7 +1,12 @@
-use aes70_gen::ir::{ClassDef, ElementId, Field, IntRepr, MethodDef, Model, TypeDef, TypeKind};
+use aes70_gen::ir::{
+    ClassDef, ElementId, Field, Getter, IntRepr, MethodDef, Model, PropertyDef, Setter, TypeDef,
+    TypeKind,
+};
 use aes70_gen::resolve::{load_overrides, parse_overrides, resolve, Overrides};
 use aes70_gen::typeref::{parse_type, TypeRef};
-use aes70_gen::xmi::{read_xmi, real_model_for_test, RawAttribute, RawModel, RawOperation};
+use aes70_gen::xmi::{
+    read_xmi, real_model_for_test, RawAttribute, RawModel, RawOperation, RawParam,
+};
 use std::path::{Path, PathBuf};
 
 fn named(s: &str) -> TypeRef {
@@ -1247,4 +1252,289 @@ fn real_model_add_property_change_subscription2_list_reports_statuses() {
             "{name}"
         );
     }
+}
+
+fn prop<'a>(c: &'a ClassDef, name: &str) -> &'a PropertyDef {
+    c.properties.iter().find(|p| p.name == name).unwrap()
+}
+
+fn op<'a>(raw: &'a mut RawModel, class: &str, name: &str) -> &'a mut RawOperation {
+    element(raw, class)
+        .operations
+        .iter_mut()
+        .find(|o| o.name == name)
+        .unwrap()
+}
+
+fn param<'a>(raw: &'a mut RawModel, class: &str, method: &str, name: &str) -> &'a mut RawParam {
+    op(raw, class, method)
+        .params
+        .iter_mut()
+        .find(|p| p.name == name)
+        .unwrap()
+}
+
+#[test]
+fn accessors_link_by_name_and_type() {
+    let m = resolve(&mini(), &Overrides::default()).unwrap();
+    let mute = class(&m, "OcaMute");
+    let state = prop(mute, "State");
+    assert_eq!(
+        state.getter,
+        Some(Getter {
+            method: method(mute, "GetState").id,
+            value: 0,
+            min: None,
+            max: None
+        })
+    );
+    assert_eq!(
+        state.setter,
+        Some(Setter {
+            method: method(mute, "SetState").id
+        })
+    );
+    let root = class(&m, "OcaRoot");
+    let role = prop(root, "Role");
+    assert_eq!(
+        role.getter.map(|g| g.method),
+        Some(method(root, "GetRole").id)
+    );
+    assert_eq!(role.setter, None);
+}
+
+#[test]
+fn getter_reports_limit_outputs_of_the_same_type() {
+    let mut raw = mini();
+    let get = op(&mut raw, "OcaMute", "GetState");
+    let value = get
+        .params
+        .iter()
+        .find(|p| p.name == "State")
+        .unwrap()
+        .clone();
+    let mut other = value.clone();
+    other.name = "MinOther".to_string();
+    other.type_str = Some("OcaUint8".to_string());
+    get.params.push(other);
+    for name in ["minState", "MAXState"] {
+        let mut p = value.clone();
+        p.name = name.to_string();
+        get.params.push(p);
+    }
+    let m = resolve(&raw, &Overrides::default()).unwrap();
+    let mute = class(&m, "OcaMute");
+    assert_eq!(
+        prop(mute, "State").getter,
+        Some(Getter {
+            method: method(mute, "GetState").id,
+            value: 0,
+            min: Some(2),
+            max: Some(3)
+        })
+    );
+}
+
+#[test]
+fn accessors_need_the_property_type_and_shape() {
+    // Getter output and setter input of another type.
+    let mut raw = mini();
+    param(&mut raw, "OcaMute", "GetState", "State").type_str = Some("OcaUint8".to_string());
+    param(&mut raw, "OcaMute", "SetState", "State").type_str = Some("OcaUint8".to_string());
+    let m = resolve(&raw, &Overrides::default()).unwrap();
+    let state = prop(class(&m, "OcaMute"), "State");
+    assert_eq!((state.getter, state.setter), (None, None));
+    // A getter with an input, a setter with two.
+    let mut raw = mini();
+    let mut input = param(&mut raw, "OcaMute", "SetState", "State").clone();
+    input.name = "Extra".to_string();
+    op(&mut raw, "OcaMute", "GetState")
+        .params
+        .push(input.clone());
+    op(&mut raw, "OcaMute", "SetState").params.push(input);
+    let m = resolve(&raw, &Overrides::default()).unwrap();
+    let state = prop(class(&m, "OcaMute"), "State");
+    assert_eq!((state.getter, state.setter), (None, None));
+}
+
+#[test]
+fn accessors_skip_old_method_names_and_follow_property_aliases() {
+    // GetState becomes the deprecated old name of ReadState: not a getter.
+    let mut raw = mini();
+    let current = op(&mut raw, "OcaMute", "GetState");
+    let style = current.style.clone().unwrap();
+    let mut old = current.clone();
+    current.name = "ReadState".to_string();
+    old.style = Some(format!("{style} d:3"));
+    element(&mut raw, "OcaMute").operations.push(old);
+    let m = resolve(&raw, &Overrides::default()).unwrap();
+    let mute = class(&m, "OcaMute");
+    assert_eq!(
+        method(mute, "GetState").alias_of.as_deref(),
+        Some("ReadState")
+    );
+    assert_eq!(prop(mute, "State").getter, None);
+    // A deprecated old property name takes the links of its current one.
+    let mut raw = mini();
+    let mut old = field(&mut raw, "OcaMute", "State").clone();
+    old.name = "OldState".to_string();
+    old.style = Some(format!("{} d:3", old.style.clone().unwrap()));
+    element(&mut raw, "OcaMute").attributes.push(old);
+    let m = resolve(&raw, &Overrides::default()).unwrap();
+    let mute = class(&m, "OcaMute");
+    let (state, old) = (prop(mute, "State"), prop(mute, "OldState"));
+    assert_eq!(old.alias_of.as_deref(), Some("State"));
+    assert!(state.getter.is_some() && state.setter.is_some());
+    assert_eq!((old.getter, old.setter), (state.getter, state.setter));
+}
+
+const ACCESSOR: &str = "[[accessor]]\nclass = \"OcaMute\"\nproperty = \"State\"\n";
+
+#[test]
+fn accessor_override_names_the_methods() {
+    // A getter under another name.
+    let mut raw = mini();
+    op(&mut raw, "OcaMute", "GetState").name = "FetchState".to_string();
+    let m = resolve(&raw, &Overrides::default()).unwrap();
+    assert_eq!(prop(class(&m, "OcaMute"), "State").getter, None);
+    let ov = overrides(&format!("{ACCESSOR}getter = \"FetchState\"\n{R}\n"));
+    let m = resolve(&raw, &ov).unwrap();
+    let mute = class(&m, "OcaMute");
+    assert_eq!(
+        prop(mute, "State").getter.map(|g| g.method),
+        Some(method(mute, "FetchState").id)
+    );
+    // getter = "" forces none; the setter keeps its rule link.
+    let ov = overrides(&format!("{ACCESSOR}getter = \"\"\n{R}\n"));
+    let m = resolve(&mini(), &ov).unwrap();
+    let mute = class(&m, "OcaMute");
+    assert_eq!(prop(mute, "State").getter, None);
+    assert_eq!(
+        prop(mute, "State").setter.map(|s| s.method),
+        Some(method(mute, "SetState").id)
+    );
+    // setter = "" forces none.
+    let ov = overrides(&format!("{ACCESSOR}setter = \"\"\n{R}\n"));
+    let m = resolve(&mini(), &ov).unwrap();
+    let state = prop(class(&m, "OcaMute"), "State");
+    assert!(state.getter.is_some());
+    assert_eq!(state.setter, None);
+    // value_output picks the output and skips the type check.
+    let mut raw = mini();
+    param(&mut raw, "OcaMute", "GetState", "State").type_str = Some("OcaUint8".to_string());
+    let ov = overrides(&format!("{ACCESSOR}value_output = 0\n{R}\n"));
+    let m = resolve(&raw, &ov).unwrap();
+    let mute = class(&m, "OcaMute");
+    assert_eq!(
+        prop(mute, "State").getter,
+        Some(Getter {
+            method: method(mute, "GetState").id,
+            value: 0,
+            min: None,
+            max: None
+        })
+    );
+}
+
+#[test]
+fn accessor_override_errors() {
+    // Matches no property.
+    let ov = overrides(&format!(
+        "[[accessor]]\nclass = \"OcaMute\"\nproperty = \"Nope\"\ngetter = \"GetState\"\n{R}\n"
+    ));
+    let errs = errors(&mini(), &ov);
+    assert!(
+        has_error(&errs, &["unused override", "accessor OcaMute.Nope"]),
+        "{errs:?}"
+    );
+    // Names a method the class lacks.
+    let ov = overrides(&format!("{ACCESSOR}getter = \"Nope\"\n{R}\n"));
+    let errs = errors(&mini(), &ov);
+    assert!(
+        has_error(&errs, &["accessor OcaMute.State", "Nope"]),
+        "{errs:?}"
+    );
+    // The type check applies to an overridden name.
+    let mut raw = mini();
+    op(&mut raw, "OcaMute", "GetState").name = "FetchState".to_string();
+    param(&mut raw, "OcaMute", "FetchState", "State").type_str = Some("OcaUint8".to_string());
+    let ov = overrides(&format!("{ACCESSOR}getter = \"FetchState\"\n{R}\n"));
+    let errs = errors(&raw, &ov);
+    assert!(
+        has_error(&errs, &["accessor OcaMute.State", "FetchState"]),
+        "{errs:?}"
+    );
+    // A setter that does not take the value.
+    let ov = overrides(&format!("{ACCESSOR}setter = \"GetState\"\n{R}\n"));
+    let errs = errors(&mini(), &ov);
+    assert!(
+        has_error(&errs, &["accessor OcaMute.State", "GetState"]),
+        "{errs:?}"
+    );
+    // value_output past the outputs.
+    let ov = overrides(&format!("{ACCESSOR}value_output = 5\n{R}\n"));
+    let errs = errors(&mini(), &ov);
+    assert!(
+        has_error(&errs, &["accessor OcaMute.State", "value_output"]),
+        "{errs:?}"
+    );
+    // The rule already gives these links: the model may have been corrected.
+    let ov = overrides(&format!("{ACCESSOR}getter = \"GetState\"\n{R}\n"));
+    let errs = errors(&mini(), &ov);
+    assert!(
+        has_error(&errs, &["accessor OcaMute.State", "already"]),
+        "{errs:?}"
+    );
+    // An entry that says nothing, and value_output with getter = "".
+    let empty = parse_overrides(&format!("{ACCESSOR}{R}\n")).unwrap_err();
+    assert!(empty.contains("accessor OcaMute.State"), "{empty}");
+    let both =
+        parse_overrides(&format!("{ACCESSOR}getter = \"\"\nvalue_output = 0\n{R}\n")).unwrap_err();
+    assert!(both.contains("value_output"), "{both}");
+}
+
+#[test]
+fn accessors_compare_types_through_typedefs() {
+    // OcaDB is a typedef of OcaFloat32; OcaDBList of OcaList<OcaDB>.
+    let mut raw = mini();
+    field(&mut raw, "OcaMute", "State").type_str = Some("OcaDB".to_string());
+    param(&mut raw, "OcaMute", "GetState", "State").type_str = Some("OcaFloat32".to_string());
+    param(&mut raw, "OcaMute", "SetState", "State").type_str = Some("OcaDB".to_string());
+    let m = resolve(&raw, &Overrides::default()).unwrap();
+    let mute = class(&m, "OcaMute");
+    let state = prop(mute, "State");
+    assert_eq!(
+        state.getter.map(|g| g.method),
+        Some(method(mute, "GetState").id)
+    );
+    assert_eq!(
+        state.setter.map(|s| s.method),
+        Some(method(mute, "SetState").id)
+    );
+    // Inside generic arguments too.
+    let mut raw = mini();
+    field(&mut raw, "OcaMute", "State").type_str = Some("OcaDBList".to_string());
+    param(&mut raw, "OcaMute", "GetState", "State").type_str =
+        Some("OcaList<OcaFloat32>".to_string());
+    param(&mut raw, "OcaMute", "SetState", "State").type_str = Some("OcaList<OcaDB>".to_string());
+    let m = resolve(&raw, &Overrides::default()).unwrap();
+    let mute = class(&m, "OcaMute");
+    let state = prop(mute, "State");
+    assert_eq!(
+        state.getter.map(|g| g.method),
+        Some(method(mute, "GetState").id)
+    );
+    assert_eq!(
+        state.setter.map(|s| s.method),
+        Some(method(mute, "SetState").id)
+    );
+    // A real wire mismatch (f32 against u16) does not link.
+    let mut raw = mini();
+    field(&mut raw, "OcaMute", "State").type_str = Some("OcaDB".to_string());
+    param(&mut raw, "OcaMute", "GetState", "State").type_str = Some("OcaUint16".to_string());
+    param(&mut raw, "OcaMute", "SetState", "State").type_str =
+        Some("OcaList<OcaFloat32>".to_string());
+    let m = resolve(&raw, &Overrides::default()).unwrap();
+    let state = prop(class(&m, "OcaMute"), "State");
+    assert_eq!((state.getter, state.setter), (None, None));
 }

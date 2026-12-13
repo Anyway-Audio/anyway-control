@@ -536,6 +536,8 @@ fn bare_generic_struct_at_a_fill_site_carries_any_value() {
         ty: named("OcaRange"),
         deprecated: false,
         alias_of: None,
+        getter: None,
+        setter: None,
     });
     let errs = emit_desc(&m).unwrap_err();
     assert!(

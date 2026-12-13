@@ -2,12 +2,15 @@
 
 mod classes;
 mod codec;
+mod controller;
 mod desc;
 mod device;
+mod methods;
 mod types;
 
 pub use classes::emit_classes;
 pub use codec::emit_codecs;
+pub use controller::emit_controller;
 pub use desc::emit_desc;
 pub use device::emit_device;
 pub use types::emit_types;

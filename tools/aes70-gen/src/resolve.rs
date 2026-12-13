@@ -4,8 +4,8 @@
 //! not fit is reported, every problem at once.
 
 use crate::ir::{
-    ClassDef, ElementId, EnumItem, EventDef, Field, IntRepr, Marks, MethodDef, Model, ObjectNumber,
-    Param, PropertyDef, TypeDef, TypeKind, BUILTIN_GENERICS,
+    ClassDef, ElementId, EnumItem, EventDef, Field, Getter, IntRepr, Marks, MethodDef, Model,
+    ObjectNumber, Param, PropertyDef, Setter, TypeDef, TypeKind, BUILTIN_GENERICS,
 };
 use crate::typeref::{parse_type, TypeRef};
 use crate::xmi::{Direction, RawAttribute, RawElement, RawModel, RawOperation};
@@ -72,6 +72,8 @@ pub struct Overrides {
     pub object_numbers: Vec<ObjectNumbers>,
     #[serde(default)]
     pub param_direction: Vec<ParamDirection>,
+    #[serde(default)]
+    pub accessor: Vec<Accessor>,
 }
 
 /// Replace a type string (compared after trimming) wherever it occurs.
@@ -262,6 +264,25 @@ pub struct ParamDirection {
     pub reason: String,
 }
 
+/// The methods that read and write a property, where the naming rule (`Get`
+/// or `Set` + the property's name) does not find them. `property` is a
+/// current property (an alias takes the links of its current name). `getter`
+/// and `setter` name a current method of the class; `""` forces none. The
+/// getter takes no inputs; `value_output` picks its value output (from 0) and
+/// skips the type check, which otherwise wants an output of the property's
+/// type. The setter takes exactly one input, of the property's type. An entry
+/// whose links the rule gives already is an error.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Accessor {
+    pub class: String,
+    pub property: String,
+    pub getter: Option<String>,
+    pub setter: Option<String>,
+    pub value_output: Option<u8>,
+    pub reason: String,
+}
+
 /// A parameter direction as overrides write it.
 fn parse_direction(s: &str) -> Option<Direction> {
     match s.trim() {
@@ -301,6 +322,7 @@ enum OverrideKind {
     OpenEnum,
     ObjectNumbers,
     ParamDirection,
+    Accessor,
 }
 
 impl Overrides {
@@ -390,6 +412,10 @@ impl Overrides {
             let label = format!("param_direction {}.{}({})", o.class, o.method, o.param);
             out.push((OverrideKind::ParamDirection, i, label, &o.reason));
         }
+        for (i, o) in self.accessor.iter().enumerate() {
+            let label = format!("accessor {}.{}", o.class, o.property);
+            out.push((OverrideKind::Accessor, i, label, &o.reason));
+        }
         out
     }
 }
@@ -421,6 +447,19 @@ pub fn parse_overrides(text: &str) -> Result<Overrides, String> {
         };
         if was == value {
             return Err(format!("{label}: `was` and `value` are the same"));
+        }
+    }
+    for o in &ov.accessor {
+        let label = format!("accessor {}.{}", o.class, o.property);
+        if o.getter.is_none() && o.setter.is_none() && o.value_output.is_none() {
+            return Err(format!(
+                "{label}: give a getter, a setter or a value_output"
+            ));
+        }
+        if o.getter.as_deref() == Some("") && o.value_output.is_some() {
+            return Err(format!(
+                "{label}: value_output needs a getter, but getter = \"\" forces none"
+            ));
         }
     }
     for o in &ov.opaque {
@@ -535,6 +574,10 @@ pub fn resolve(raw: &RawModel, ov: &Overrides) -> Result<Model, Vec<String>> {
         object_numbers,
     };
     r.check_model(&model);
+    let typedefs = Typedefs::of(&model.types);
+    for c in &mut model.classes {
+        r.accessors(&c.name, &mut c.properties, &c.methods, &typedefs);
+    }
     model.fills = r.fills.iter().cloned().collect();
     r.check_unused();
     if r.errors.is_empty() {
@@ -1305,7 +1348,116 @@ impl<'o> Resolver<'o> {
             ty,
             deprecated: member_deprecated(a.stereotype.as_deref(), &marks),
             alias_of: None,
+            getter: None,
+            setter: None,
         })
+    }
+
+    /// Link each property of a class to its getter and setter: by the naming
+    /// rule ([`rule_getter`], [`rule_setter`]) or an `accessor` override. An
+    /// alias takes the links of the property it aliases.
+    fn accessors(
+        &mut self,
+        class: &str,
+        properties: &mut [PropertyDef],
+        methods: &[MethodDef],
+        typedefs: &Typedefs,
+    ) {
+        let current = |name: &str| {
+            methods
+                .iter()
+                .find(|m| m.alias_of.is_none() && m.name == name)
+        };
+        let ov = self.ov;
+        let list = &ov.accessor;
+        for p in properties.iter_mut().filter(|p| p.alias_of.is_none()) {
+            let get_name = format!("Get{}", p.name);
+            let rule = (
+                current(&get_name).and_then(|m| rule_getter(typedefs, p, m, None)),
+                current(&format!("Set{}", p.name)).and_then(|m| rule_setter(typedefs, p, m)),
+            );
+            let (mut getter, mut setter) = rule;
+            let found = self.find(OverrideKind::Accessor, list, |o| {
+                o.class == class && o.property == p.name
+            });
+            if let Some(i) = found {
+                let o = &list[i];
+                let label = format!("accessor {class}.{}", p.name);
+                if o.getter.is_some() || o.value_output.is_some() {
+                    getter = match o.getter.as_deref() {
+                        Some("") => None,
+                        name => {
+                            let name = name.unwrap_or(&get_name);
+                            match current(name) {
+                                None => {
+                                    self.errors.push(format!(
+                                        "{label}: class {class} has no current method {name}"
+                                    ));
+                                    None
+                                }
+                                Some(m) => {
+                                    let g = rule_getter(typedefs, p, m, o.value_output);
+                                    if g.is_none() {
+                                        self.errors.push(match o.value_output {
+                                            Some(n) => format!(
+                                                "{label}: {name} cannot read it: it must take no inputs and have an output at value_output = {n}"
+                                            ),
+                                            None => format!(
+                                                "{label}: {name} cannot read it: it must take no inputs and have an output of type {:?}",
+                                                p.ty
+                                            ),
+                                        });
+                                    }
+                                    g
+                                }
+                            }
+                        }
+                    };
+                }
+                if let Some(name) = o.setter.as_deref() {
+                    setter = if name.is_empty() {
+                        None
+                    } else {
+                        match current(name) {
+                            None => {
+                                self.errors.push(format!(
+                                    "{label}: class {class} has no current method {name}"
+                                ));
+                                None
+                            }
+                            Some(m) => {
+                                let s = rule_setter(typedefs, p, m);
+                                if s.is_none() {
+                                    self.errors.push(format!(
+                                        "{label}: {name} cannot write it: it must take exactly one input, of type {:?}",
+                                        p.ty
+                                    ));
+                                }
+                                s
+                            }
+                        }
+                    };
+                }
+                if (getter, setter) == rule {
+                    self.errors.push(format!(
+                        "{label}: the naming rule gives these links already; the model may have been corrected, so review the override"
+                    ));
+                }
+            }
+            p.getter = getter;
+            p.setter = setter;
+        }
+        let links: HashMap<String, (Option<Getter>, Option<Setter>)> = properties
+            .iter()
+            .filter(|p| p.alias_of.is_none())
+            .map(|p| (p.name.clone(), (p.getter, p.setter)))
+            .collect();
+        for p in properties.iter_mut() {
+            if let Some((g, s)) = p.alias_of.as_ref().and_then(|a| links.get(a)) {
+                p.getter = *g;
+                p.setter = *s;
+            }
+        }
     }
 
     fn operation(
@@ -1619,6 +1771,98 @@ impl<'o> Resolver<'o> {
                     .push(format!("unused override: {label} matches nothing"));
             }
         }
+    }
+}
+
+/// The model's typedefs, to compare types by what they are on the wire: each
+/// typedef is replaced by its target, inside generic arguments too (as the
+/// type descriptions resolve them).
+pub(crate) struct Typedefs<'m>(HashMap<&'m str, &'m TypeRef>);
+
+impl<'m> Typedefs<'m> {
+    fn of(types: &'m [TypeDef]) -> Self {
+        Typedefs(
+            types
+                .iter()
+                .filter_map(|t| match &t.kind {
+                    TypeKind::Alias { target } => Some((t.name.as_str(), target)),
+                    _ => None,
+                })
+                .collect(),
+        )
+    }
+
+    /// `t` with every typedef replaced by its target. A typedef chain longer
+    /// than any real model's (a cycle) is left as it stands.
+    fn wire(&self, t: &TypeRef) -> TypeRef {
+        self.resolve(t, 0)
+    }
+
+    fn resolve(&self, t: &TypeRef, depth: usize) -> TypeRef {
+        const MAX_DEPTH: usize = 64;
+        if depth > MAX_DEPTH {
+            return t.clone();
+        }
+        match t {
+            TypeRef::Named(n) => match self.0.get(n.as_str()) {
+                Some(target) => self.resolve(target, depth + 1),
+                None => t.clone(),
+            },
+            TypeRef::Generic { name, args } => TypeRef::Generic {
+                name: name.clone(),
+                args: args.iter().map(|a| self.resolve(a, depth + 1)).collect(),
+            },
+            TypeRef::Void | TypeRef::Const(_) => t.clone(),
+        }
+    }
+
+    /// True when `a` and `b` are the same type on the wire.
+    fn same(&self, a: &TypeRef, b: &TypeRef) -> bool {
+        a == b || self.wire(a) == self.wire(b)
+    }
+}
+
+/// `m` as the getter of `p`: no inputs, and the value at output `value`
+/// or, when that is not given, at the first output of `p`'s type. `min` and
+/// `max` are other outputs of `p`'s type whose names start with `min` or
+/// `max` (in any case). Types are compared through typedefs ([`Typedefs`]).
+fn rule_getter(
+    typedefs: &Typedefs,
+    p: &PropertyDef,
+    m: &MethodDef,
+    value: Option<u8>,
+) -> Option<Getter> {
+    if !m.inputs.is_empty() {
+        return None;
+    }
+    let value = match value {
+        Some(v) => (usize::from(v) < m.outputs.len()).then_some(usize::from(v))?,
+        None => m.outputs.iter().position(|o| typedefs.same(&o.ty, &p.ty))?,
+    };
+    let limit = |prefix: &str| {
+        let i = m.outputs.iter().enumerate().position(|(i, o)| {
+            i != value
+                && typedefs.same(&o.ty, &p.ty)
+                && o.name
+                    .get(..prefix.len())
+                    .is_some_and(|s| s.eq_ignore_ascii_case(prefix))
+        })?;
+        u8::try_from(i).ok()
+    };
+    Some(Getter {
+        method: m.id,
+        value: u8::try_from(value).ok()?,
+        min: limit("min"),
+        max: limit("max"),
+    })
+}
+
+/// `m` as the setter of `p`: exactly one input, of `p`'s type (compared
+/// through typedefs).
+fn rule_setter(typedefs: &Typedefs, p: &PropertyDef, m: &MethodDef) -> Option<Setter> {
+    match m.inputs.as_slice() {
+        [only] if typedefs.same(&only.ty, &p.ty) => Some(Setter { method: m.id }),
+        _ => None,
     }
 }
 

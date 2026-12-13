@@ -1,0 +1,733 @@
+//! The built `oca` binary against a two-channel amplifier served in this
+//! test process on 127.0.0.1.
+
+mod support;
+
+#[allow(deprecated)]
+use aes70_controller::model::OcaModelDescription;
+use aes70_controller::model::{OcaClassID, OcaClassIdentification, OcaStatus};
+use aes70_device::controls::{Gain, LevelSensor, Mute};
+use aes70_device::tcp::serve_tcp;
+use aes70_device::{Block, Device, DeviceInfo, Limits};
+use std::net::{SocketAddr, TcpListener};
+use std::process::{Command, Output};
+use std::sync::mpsc;
+use std::thread;
+use support::*;
+
+/// A device built as the `virtual-amp` example builds it, served on an
+/// ephemeral port of 127.0.0.1 by a thread of its own for the rest of the
+/// test process.
+fn amp() -> SocketAddr {
+    let (tx, rx) = mpsc::channel();
+    thread::spawn(move || {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async move {
+            let info = DeviceInfo {
+                model: "Virtual Amp".into(),
+                manufacturer: "Primo Mobile".into(),
+                serial: "0001".into(),
+                name: "Virtual Amp".into(),
+                version: "1.2.3".into(),
+            };
+            let mut device = Device::new(info, Limits::default());
+            let root = device.root();
+            for role in ["Ch 1", "Ch 2"] {
+                let block = device.add(root, role, Block::new()).unwrap();
+                device
+                    .add(block, "Gain", Gain::new("Gain", -80.0..=12.0, 0.0))
+                    .unwrap();
+                device.add(block, "Mute", Mute::new("Mute", false)).unwrap();
+                device
+                    .add(block, "Level", LevelSensor::new("Level", -120.0..=20.0))
+                    .unwrap();
+            }
+            let (server, _handle) = serve_tcp(device, "127.0.0.1:0").await.unwrap();
+            tx.send(server.local_addr()).unwrap();
+            server.run().await.unwrap();
+        });
+    });
+    rx.recv().unwrap()
+}
+
+fn oca(args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_oca"))
+        .args(args)
+        .output()
+        .unwrap()
+}
+
+fn stdout(out: &Output) -> String {
+    String::from_utf8(out.stdout.clone()).unwrap()
+}
+
+#[test]
+fn tree_of_two_channel_amp() {
+    let addr = amp().to_string();
+    let out = oca(&["tree", &addr]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert_eq!(
+        stdout(&out),
+        "Root  OcaBlock  #100\n\
+         \x20 Ch 1  OcaBlock  #4096\n\
+         \x20   Gain  OcaGain  #4097\n\
+         \x20   Mute  OcaMute  #4098\n\
+         \x20   Level  OcaLevelSensor  #4099\n\
+         \x20 Ch 2  OcaBlock  #4100\n\
+         \x20   Gain  OcaGain  #4101\n\
+         \x20   Mute  OcaMute  #4102\n\
+         \x20   Level  OcaLevelSensor  #4103\n"
+    );
+    assert!(out.stderr.is_empty(), "{out:?}");
+}
+
+#[test]
+fn info_prints_identity() {
+    let addr = amp().to_string();
+    let out = oca(&["info", &addr]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert_eq!(
+        stdout(&out),
+        "model: Virtual Amp\n\
+         manufacturer: Primo Mobile\n\
+         serial: 0001\n\
+         device name: Virtual Amp\n\
+         version: 1.2.3\n\
+         objects: 9\n"
+    );
+    let out = oca(&["info", "--json", &addr]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let info: serde_json::Value = serde_json::from_str(&stdout(&out)).unwrap();
+    assert_eq!(
+        info,
+        serde_json::json!({
+            "model": "Virtual Amp",
+            "manufacturer": "Primo Mobile",
+            "serial": "0001",
+            "device_name": "Virtual Amp",
+            "version": "1.2.3",
+            "objects": 9,
+        })
+    );
+}
+
+#[test]
+fn unreachable_host_exits_2() {
+    // A port nothing listens on: bound, then let go.
+    let port = TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let addr = format!("127.0.0.1:{port}");
+    for command in ["info", "tree"] {
+        let out = oca(&[command, "--timeout", "2", &addr]);
+        assert_eq!(out.status.code(), Some(2), "{out:?}");
+        assert!(out.stdout.is_empty(), "{out:?}");
+        let stderr = String::from_utf8(out.stderr).unwrap();
+        assert!(stderr.contains(&addr), "{stderr}");
+    }
+}
+
+#[test]
+fn bad_usage_exits_64() {
+    for args in [
+        &[][..],
+        &["frobnicate", "127.0.0.1:1"][..],
+        &["tree"][..],
+        &["tree", "--timeout", "soon", "127.0.0.1:1"][..],
+        &["tree", "--timeout", "0", "127.0.0.1:1"][..],
+    ] {
+        let out = oca(args);
+        assert_eq!(out.status.code(), Some(64), "{args:?}: {out:?}");
+        assert!(out.stdout.is_empty(), "{args:?}: {out:?}");
+    }
+}
+
+#[test]
+fn json_tree_parses() {
+    let addr = amp().to_string();
+    let out = oca(&["tree", "--json", &addr]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let tree: serde_json::Value = serde_json::from_str(&stdout(&out)).unwrap();
+    let leaf = |ono: u32, role: &str, class: &str, class_id: &[u16]| {
+        serde_json::json!({
+            "ono": ono, "role": role, "class": class, "class_id": class_id,
+            "exact": true, "members": [],
+        })
+    };
+    let channel = |ono: u32, role: &str| {
+        serde_json::json!({
+            "ono": ono, "role": role, "class": "OcaBlock", "class_id": [1, 1, 3],
+            "exact": true,
+            "members": [
+                leaf(ono + 1, "Gain", "OcaGain", &[1, 1, 1, 5]),
+                leaf(ono + 2, "Mute", "OcaMute", &[1, 1, 1, 2]),
+                leaf(ono + 3, "Level", "OcaLevelSensor", &[1, 1, 2, 2]),
+            ],
+        })
+    };
+    assert_eq!(
+        tree,
+        serde_json::json!({
+            "ono": 100, "role": "Root", "class": "OcaBlock", "class_id": [1, 1, 3],
+            "exact": true,
+            "members": [channel(4096, "Ch 1"), channel(4100, "Ch 2")],
+        })
+    );
+}
+
+fn stderr(out: &Output) -> String {
+    String::from_utf8(out.stderr.clone()).unwrap()
+}
+
+fn json(out: &Output) -> serde_json::Value {
+    serde_json::from_str(&stdout(out)).unwrap()
+}
+
+#[test]
+fn failing_role_prints_question_mark() {
+    let addr = Script::new()
+        .role(100, "Root")
+        .members(100, &[(4096, GAIN), (4097, GAIN)])
+        .role(4096, "A")
+        .refuse(4097, GET_ROLE, OcaStatus::DeviceError)
+        .serve()
+        .to_string();
+    let out = oca(&["tree", &addr]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert_eq!(
+        stdout(&out),
+        "Root  OcaBlock  #100\n  A  OcaGain  #4096\n  ?  OcaGain  #4097\n"
+    );
+    assert_eq!(stderr(&out), "");
+    let out = oca(&["tree", "--json", &addr]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let tree = json(&out);
+    assert_eq!(tree["members"][0]["role"], "A");
+    assert_eq!(tree["members"][1]["role"], serde_json::Value::Null);
+}
+
+#[test]
+fn control_characters_are_escaped() {
+    let evil = "Evil\n  Fake  OcaGain  #1\x1b[31m\t\r\\\u{202e}\u{9b}";
+    let addr = Script::new()
+        .role(100, "Root")
+        .members(100, &[(4096, GAIN)])
+        .role(4096, evil)
+        .answer(1, GET_DEVICE_NAME, &("Amp\x1b]0;x\x07".to_string(),))
+        .serve()
+        .to_string();
+    let out = oca(&["tree", &addr]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert_eq!(
+        stdout(&out),
+        "Root  OcaBlock  #100\n  Evil\\n  Fake  OcaGain  #1\\u{1b}[31m\\t\\r\\\\\\u{202e}\\u{9b}  OcaGain  #4096\n"
+    );
+    // JSON carries the string as it came, escaped.
+    let out = oca(&["tree", "--json", &addr]);
+    assert_eq!(json(&out)["members"][0]["role"], evil);
+    assert!(!stdout(&out).contains(['\u{9b}', '\u{202e}']), "{out:?}");
+    let out = oca(&["info", &addr]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert!(
+        stdout(&out).contains("\ndevice name: Amp\\u{1b}]0;x\\u{7}\n"),
+        "{out:?}"
+    );
+    let out = oca(&["info", "--json", &addr]);
+    assert_eq!(json(&out)["device_name"], "Amp\x1b]0;x\x07");
+}
+
+#[test]
+fn empty_role_prints_no_role() {
+    let addr = Script::new()
+        .role(100, "")
+        .members(100, &[(4096, GAIN)])
+        .role(4096, "Gain")
+        .serve()
+        .to_string();
+    let out = oca(&["tree", &addr]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert_eq!(
+        stdout(&out),
+        "(no role)  OcaBlock  #100\n  Gain  OcaGain  #4096\n"
+    );
+    let out = oca(&["tree", "--json", &addr]);
+    assert_eq!(json(&out)["role"], "");
+}
+
+#[test]
+fn identity_errors_print_empty_values() {
+    // Every identity getter, 3.6 included, is NotImplemented.
+    let addr = Script::new()
+        .role(100, "Root")
+        .members(100, &[])
+        .refuse(1, GET_SERIAL_NUMBER, OcaStatus::DeviceError)
+        .serve()
+        .to_string();
+    let out = oca(&["info", &addr]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert_eq!(
+        stdout(&out),
+        "model: \nmanufacturer: \nserial: \ndevice name: \nversion: \nobjects: 1\n"
+    );
+    assert_eq!(stderr(&out), "");
+}
+
+#[test]
+#[allow(deprecated)] // OcaModelDescription, what such a device answers
+fn identity_falls_back_to_model_description() {
+    let addr = Script::new()
+        .role(100, "Root")
+        .members(100, &[])
+        .refuse(1, GET_PRODUCT, OcaStatus::NotImplemented)
+        .refuse(1, GET_MANUFACTURER, OcaStatus::BadMethod)
+        .answer(
+            1,
+            GET_MODEL_DESCRIPTION,
+            &(OcaModelDescription {
+                manufacturer: "Maker".into(),
+                name: "Model X".into(),
+                version: "2.0".into(),
+            },),
+        )
+        .answer(1, GET_SERIAL_NUMBER, &("S1".to_string(),))
+        .answer(1, GET_DEVICE_NAME, &("Dev".to_string(),))
+        .serve()
+        .to_string();
+    let out = oca(&["info", &addr]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert_eq!(
+        stdout(&out),
+        "model: Model X\nmanufacturer: Maker\nserial: S1\ndevice name: Dev\nversion: 2.0\nobjects: 1\n"
+    );
+}
+
+#[test]
+fn failing_root_members_exit_1() {
+    let addr = Script::new()
+        .role(100, "Root")
+        .refuse(100, GET_MEMBERS, OcaStatus::DeviceError)
+        .serve()
+        .to_string();
+    for command in ["tree", "info"] {
+        let out = oca(&[command, &addr]);
+        assert_eq!(out.status.code(), Some(1), "{out:?}");
+        assert!(out.stdout.is_empty(), "{out:?}");
+        assert_eq!(
+            stderr(&out),
+            format!(
+                "oca: {addr}: cannot read the members of the root block: the device answered DeviceError\n"
+            )
+        );
+    }
+}
+
+#[test]
+fn failing_deeper_members_is_a_note() {
+    let addr = Script::new()
+        .role(100, "Root")
+        .members(100, &[(4096, BLOCK), (4097, GAIN)])
+        .role(4096, "Ch")
+        .refuse(4096, GET_MEMBERS, OcaStatus::DeviceError)
+        .role(4097, "G")
+        .serve()
+        .to_string();
+    let out = oca(&["tree", &addr]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert_eq!(
+        stdout(&out),
+        "Root  OcaBlock  #100\n  Ch  OcaBlock  #4096\n  G  OcaGain  #4097\n"
+    );
+    assert_eq!(
+        stderr(&out),
+        "oca: cannot read the members of #4096: the device answered DeviceError\n"
+    );
+}
+
+#[test]
+fn block_listing_itself_ends_there() {
+    let addr = Script::new()
+        .role(100, "Root")
+        .members(100, &[(4096, BLOCK)])
+        .role(4096, "Loop")
+        .members(4096, &[(4096, BLOCK), (100, BLOCK), (4097, GAIN)])
+        .role(4097, "G")
+        .serve()
+        .to_string();
+    let out = oca(&["tree", &addr]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert_eq!(
+        stdout(&out),
+        "Root  OcaBlock  #100\n  Loop  OcaBlock  #4096\n    G  OcaGain  #4097\n"
+    );
+    assert_eq!(
+        stderr(&out),
+        "oca: skipped 2 repeated listings of objects already in the tree\n"
+    );
+    let out = oca(&["info", &addr]);
+    assert!(stdout(&out).ends_with("objects: 3\n"), "{out:?}");
+}
+
+#[test]
+fn object_under_two_blocks_prints_once() {
+    let addr = Script::new()
+        .role(100, "Root")
+        .members(100, &[(4096, BLOCK), (4097, BLOCK)])
+        .role(4096, "A")
+        .role(4097, "B")
+        .members(4096, &[(4098, GAIN)])
+        .members(4097, &[(4098, GAIN), (4099, GAIN)])
+        .role(4098, "Shared")
+        .role(4099, "Own")
+        .serve()
+        .to_string();
+    let out = oca(&["tree", &addr]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert_eq!(
+        stdout(&out),
+        "Root  OcaBlock  #100\n  A  OcaBlock  #4096\n    Shared  OcaGain  #4098\n  B  OcaBlock  #4097\n    Own  OcaGain  #4099\n"
+    );
+    assert_eq!(
+        stderr(&out),
+        "oca: skipped 1 repeated listing of objects already in the tree\n"
+    );
+}
+
+/// The amplifier's channel 1 gain.
+const GAIN_1: &str = "#4097";
+
+#[test]
+fn get_one_property() {
+    let addr = amp().to_string();
+    let out = oca(&["get", &addr, "Ch 1/Gain", "Gain"]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert_eq!(stdout(&out), "0\n");
+    assert_eq!(stderr(&out), "");
+    // Segments and names match in any case; an object number needs no walk.
+    for target in ["ch 1/GAIN", GAIN_1, "4097"] {
+        let out = oca(&["get", &addr, target, "gain"]);
+        assert_eq!(stdout(&out), "0\n", "{target}: {out:?}");
+    }
+    let out = oca(&["get", &addr, "/", "Role"]);
+    assert_eq!(stdout(&out), "\"Root\"\n", "{out:?}");
+    let out = oca(&["get", "--json", &addr, "Ch 1/Gain", "Gain"]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert_eq!(
+        json(&out),
+        serde_json::json!({"name": "Gain", "value": 0.0, "min": -80.0, "max": 12.0})
+    );
+}
+
+#[test]
+fn get_all_properties_shows_limits() {
+    let addr = amp().to_string();
+    let out = oca(&["get", &addr, "Ch 1/Gain"]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let text = stdout(&out);
+    assert!(text.contains("\nGain: 0  (min -80, max 12)\n"), "{text}");
+    assert!(text.contains("\nRole: \"Gain\"\n"), "{text}");
+    assert!(text.contains("\nOwner: 4096\n"), "{text}");
+    let out = oca(&["get", "--json", &addr, "Ch 1/Gain"]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let all = json(&out);
+    assert_eq!(all["ono"], 4097);
+    assert_eq!(all["class"], "OcaGain");
+    let props = all["properties"].as_array().unwrap();
+    assert!(
+        props.contains(
+            &serde_json::json!({"name": "Gain", "value": 0.0, "min": -80.0, "max": 12.0})
+        ),
+        "{all}"
+    );
+    assert!(
+        props.contains(&serde_json::json!({"name": "Role", "value": "Gain"})),
+        "{all}"
+    );
+}
+
+#[test]
+fn get_all_marks_refused_properties() {
+    let addr = Script::new()
+        .answer(
+            4096,
+            CLASS_IDENTIFICATION,
+            &(OcaClassIdentification {
+                class_id: OcaClassID(GAIN.to_vec()),
+                class_version: 2,
+            },),
+        )
+        .role(4096, "Evil\n\u{202e}")
+        .answer(4096, GET_GAIN, &(-3.0f32, -10.0f32, 10.0f32))
+        .refuse(4096, GET_LABEL, OcaStatus::DeviceError)
+        .serve()
+        .to_string();
+    let out = oca(&["get", &addr, "4096"]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let text = stdout(&out);
+    assert!(text.contains("\nGain: -3  (min -10, max 10)\n"), "{text}");
+    assert!(text.contains("\nLabel: ! DeviceError\n"), "{text}");
+    assert!(text.contains("\nEnabled: ! NotImplemented\n"), "{text}");
+    assert!(text.contains("\nRole: \"Evil\\n\\u202e\"\n"), "{text}");
+    let out = oca(&["get", "--json", &addr, "4096"]);
+    let props = json(&out)["properties"].clone();
+    assert!(
+        props
+            .as_array()
+            .unwrap()
+            .contains(&serde_json::json!({"name": "Label", "error": "DeviceError"})),
+        "{props}"
+    );
+    // One property the device refuses is exit 1.
+    let out = oca(&["get", &addr, "4096", "Label"]);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert!(stderr(&out).contains("DeviceError"), "{out:?}");
+}
+
+#[test]
+fn set_then_reads_back() {
+    let addr = amp().to_string();
+    let out = oca(&["set", &addr, "Ch 1/Gain", "Gain", "-6"]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert_eq!(stdout(&out), "-6\n");
+    assert_eq!(stderr(&out), "");
+    let out = oca(&["get", &addr, "Ch 1/Gain", "Gain"]);
+    assert_eq!(stdout(&out), "-6\n");
+    // Channel 2 is untouched.
+    let out = oca(&["get", &addr, "Ch 2/Gain", "Gain"]);
+    assert_eq!(stdout(&out), "0\n");
+    let out = oca(&["set", "--json", &addr, "Ch 1/Mute", "State", "Muted"]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert_eq!(
+        json(&out),
+        serde_json::json!({"name": "State", "value": "Muted"})
+    );
+    let out = oca(&["get", &addr, "Ch 1/Mute", "State"]);
+    assert_eq!(stdout(&out), "Muted\n");
+}
+
+#[test]
+fn set_out_of_range_exits_1() {
+    let addr = amp().to_string();
+    let out = oca(&["set", &addr, "Ch 1/Gain", "Gain", "20"]);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert!(out.stdout.is_empty(), "{out:?}");
+    assert!(stderr(&out).contains("ParameterOutOfRange"), "{out:?}");
+    let out = oca(&["get", &addr, "Ch 1/Gain", "Gain"]);
+    assert_eq!(stdout(&out), "0\n");
+}
+
+#[test]
+fn set_read_only_property_is_usage_error() {
+    let addr = amp().to_string();
+    let out = oca(&["set", &addr, "Ch 1/Gain", "Role", "x"]);
+    assert_eq!(out.status.code(), Some(64), "{out:?}");
+    assert!(out.stdout.is_empty(), "{out:?}");
+    assert!(stderr(&out).contains("Role cannot be set"), "{out:?}");
+}
+
+#[test]
+fn bad_value_or_name_is_usage_error() {
+    let addr = amp().to_string();
+    for (args, expected) in [
+        (&["set", &addr, "Ch 1/Gain", "Gain", "loud"][..], "a number"),
+        (
+            &["set", &addr, "Ch 1/Mute", "State", "Maybe"][..],
+            "Muted, Unmuted or a number",
+        ),
+        (
+            &["get", &addr, "Ch 1/Gain", "Volume"][..],
+            "OcaGain has no property Volume",
+        ),
+        (
+            &["call", &addr, GAIN_1, "Explode"][..],
+            "OcaGain has no method Explode",
+        ),
+        (
+            &["call", &addr, GAIN_1, "SetGain"][..],
+            "SetGain takes 1 input, not 0",
+        ),
+        (&["call", &addr, GAIN_1, "SetGain", "x"][..], "a number"),
+    ] {
+        let out = oca(args);
+        assert_eq!(out.status.code(), Some(64), "{args:?}: {out:?}");
+        assert!(out.stdout.is_empty(), "{args:?}: {out:?}");
+        assert!(stderr(&out).contains(expected), "{args:?}: {out:?}");
+    }
+    let out = oca(&["get", &addr, "Ch 1/Gain", "Gain"]);
+    assert_eq!(stdout(&out), "0\n");
+}
+
+#[test]
+fn call_method_with_argument() {
+    let addr = amp().to_string();
+    let out = oca(&["call", &addr, GAIN_1, "SetGain", "3"]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert_eq!(stdout(&out), "");
+    let out = oca(&["call", &addr, GAIN_1, "GetGain"]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert_eq!(stdout(&out), "3\n-80\n12\n");
+    let out = oca(&["call", "--json", &addr, GAIN_1, "GetGain"]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert_eq!(json(&out), serde_json::json!([3.0, -80.0, 12.0]));
+    let out = oca(&["call", &addr, GAIN_1, "SetGain", "-100"]);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert!(stderr(&out).contains("ParameterOutOfRange"), "{out:?}");
+}
+
+#[test]
+fn unknown_path_exits_1() {
+    let addr = amp().to_string();
+    for path in ["Ch 3/Gain", "Ch 1/Gain/More", "Gain"] {
+        let out = oca(&["get", &addr, path, "Gain"]);
+        assert_eq!(out.status.code(), Some(1), "{path}: {out:?}");
+        assert!(out.stdout.is_empty(), "{out:?}");
+        assert!(
+            stderr(&out).contains(&format!("no object at \"{path}\"")),
+            "{out:?}"
+        );
+    }
+}
+
+#[test]
+fn ambiguous_path_names_both_objects() {
+    let addr = Script::new()
+        .role(100, "Root")
+        .members(100, &[(4096, GAIN), (4097, GAIN), (4098, BLOCK)])
+        .role(4096, "G")
+        .role(4097, "G")
+        .role(4098, "")
+        .members(4098, &[(4099, GAIN)])
+        .role(4099, "Inner")
+        .answer(4099, GET_GAIN, &(1.5f32, -10.0f32, 10.0f32))
+        .serve()
+        .to_string();
+    let out = oca(&["get", &addr, "G", "Gain"]);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    let err = stderr(&out);
+    assert!(err.contains("#4096") && err.contains("#4097"), "{err}");
+    // An empty role is an empty segment.
+    let out = oca(&["get", &addr, "/Inner", "Gain"]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert_eq!(stdout(&out), "1.5\n");
+}
+
+/// A scripted device whose object 4096 is of class `class_id`.
+fn object_of(class_id: &[u16]) -> Script {
+    Script::new().answer(
+        4096,
+        CLASS_IDENTIFICATION,
+        &(OcaClassIdentification {
+            class_id: OcaClassID(class_id.to_vec()),
+            class_version: 2,
+        },),
+    )
+}
+
+#[test]
+fn value_that_cannot_be_sent_is_usage_error() {
+    // OcaTimeSource's TimeDeliveryMechanism is a 1-byte enum open from 128;
+    // the device hangs up if the setter reaches it.
+    let addr = object_of(&[1, 2, 16])
+        .hang_up(4096, SET_TIME_DELIVERY)
+        .serve()
+        .to_string();
+    let out = oca(&["set", &addr, "4096", "TimeDeliveryMechanism", "300"]);
+    assert_eq!(out.status.code(), Some(64), "{out:?}");
+    assert!(stderr(&out).contains("from 128 to 255"), "{out:?}");
+    // An over-long label, on the amplifier.
+    let addr = amp().to_string();
+    let long = "x".repeat(65_536);
+    let out = oca(&["set", &addr, "Ch 1/Gain", "Label", &long]);
+    assert_eq!(out.status.code(), Some(64), "{out:?}");
+    assert!(out.stdout.is_empty(), "{out:?}");
+    assert!(stderr(&out).contains("at most 65535 characters"), "{out:?}");
+    let out = oca(&["get", &addr, "Ch 1/Gain", "Label"]);
+    assert_eq!(stdout(&out), "\"Gain\"\n");
+}
+
+#[test]
+fn float_out_of_range_is_usage_error() {
+    let addr = amp().to_string();
+    for value in ["1e39", "infinity"] {
+        let out = oca(&["set", &addr, "Ch 1/Gain", "Gain", value]);
+        assert_eq!(out.status.code(), Some(64), "{value}: {out:?}");
+        assert!(stderr(&out).contains("or inf, -inf or nan"), "{out:?}");
+    }
+    // The words are taken, in any case, and sent: this device refuses them.
+    let out = oca(&["set", &addr, "Ch 1/Gain", "Gain", "-INF"]);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert!(stderr(&out).contains("ParameterOutOfRange"), "{out:?}");
+}
+
+#[test]
+fn set_read_back_refused_prints_what_was_sent() {
+    let addr = object_of(GAIN)
+        .answer(4096, SET_GAIN, &())
+        .refuse(4096, GET_GAIN, OcaStatus::DeviceError)
+        .serve()
+        .to_string();
+    let out = oca(&["set", &addr, "4096", "Gain", "1.5"]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert_eq!(stdout(&out), "1.5\n");
+    let err = stderr(&out);
+    assert!(
+        err.contains("could not be read back") && err.contains("DeviceError"),
+        "{err}"
+    );
+    assert!(err.contains("printing the value sent"), "{err}");
+    let out = oca(&["set", "--json", &addr, "4096", "Gain", "1.5"]);
+    assert_eq!(
+        json(&out),
+        serde_json::json!({"name": "Gain", "value": 1.5, "read_back": false})
+    );
+}
+
+#[test]
+fn set_read_back_lost_exits_2() {
+    let addr = object_of(GAIN)
+        .answer(4096, SET_GAIN, &())
+        .hang_up(4096, GET_GAIN)
+        .serve()
+        .to_string();
+    let out = oca(&["set", &addr, "4096", "Gain", "1.5"]);
+    assert_eq!(out.status.code(), Some(2), "{out:?}");
+    assert!(out.stdout.is_empty(), "{out:?}");
+    assert!(stderr(&out).contains("accepted the write"), "{out:?}");
+}
+
+#[test]
+fn set_json_has_limits() {
+    let addr = amp().to_string();
+    let out = oca(&["set", "--json", &addr, "Ch 1/Gain", "Gain", "-3"]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert_eq!(
+        json(&out),
+        serde_json::json!({"name": "Gain", "value": -3.0, "min": -80.0, "max": 12.0})
+    );
+}
+
+#[test]
+fn call_with_opaque_input_is_refused() {
+    // OcaBlockFactory's DefineProtoControlObject ends in an input of no
+    // fixed layout; the device hangs up if the call reaches it.
+    let addr = object_of(&[1, 1, 4])
+        .hang_up(4096, DEFINE_PROTO_CONTROL_OBJECT)
+        .serve()
+        .to_string();
+    for args in [
+        &["4096", "DefineProtoControlObject"][..],
+        &["4096", "DefineProtoControlObject", "1", "2"][..],
+    ] {
+        let out = oca(&[&["call", &addr][..], args].concat());
+        assert_eq!(out.status.code(), Some(64), "{out:?}");
+        assert!(out.stdout.is_empty(), "{out:?}");
+        assert!(
+            stderr(&out).contains("DefineProtoControlObject takes an input of no fixed layout; it cannot be called from the command line"),
+            "{out:?}"
+        );
+    }
+}

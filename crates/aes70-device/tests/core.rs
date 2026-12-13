@@ -6,7 +6,8 @@ use aes70_device::testing::Peer;
 use aes70_device::{impl_object, AddError, Block, Context, Device, DeviceInfo, Limits};
 use aes70_model::{
     EventId, MethodId, OcaBlockMember, OcaClassID, OcaClassIdentification, OcaDB,
-    OcaManagerDescriptor, OcaObjectIdentification, OcaStatus, OCA_BLOCK,
+    OcaManagerDescriptor, OcaManufacturer, OcaObjectIdentification, OcaProduct, OcaStatus,
+    OCA_BLOCK,
 };
 use aes70_ocp1::{decode_pdu, encode_pdu, Command, Pdu};
 use std::alloc::{GlobalAlloc, Layout, System};
@@ -528,6 +529,55 @@ fn automatic_numbers_skip_used_ones() {
     let mut p = Peer::connect(&mut dev);
     let (g, _, _): (f32, f32, f32) = p.call(&mut dev, 4097, m(4, 1), &()).unwrap();
     assert_eq!(g, 1.0);
+}
+
+/// Identity strings given by local code are cut to 255 bytes (at a
+/// character boundary) and every device-manager getter still answers.
+#[test]
+fn long_identity_is_cut() {
+    use aes70_model::oca_device_manager as dm;
+    let long = "x".repeat(70_000);
+    let accents = "é".repeat(70_000);
+    let mut dev = Device::new(
+        DeviceInfo {
+            model: long.clone(),
+            manufacturer: accents.clone(),
+            serial: long.clone(),
+            name: long.clone(),
+            version: long.clone(),
+        },
+        Limits::default(),
+    );
+    let mut p = Peer::connect(&mut dev);
+    let dm_ono = aes70_model::object_numbers::DEVICE_MANAGER;
+    let (serial,): (String,) = p
+        .call(&mut dev, dm_ono, dm::GET_SERIAL_NUMBER, &())
+        .unwrap();
+    assert_eq!(serial.len(), 255);
+    let (name,): (String,) = p.call(&mut dev, dm_ono, dm::GET_DEVICE_NAME, &()).unwrap();
+    assert_eq!(name.len(), 255);
+    let (m,): (OcaManufacturer,) = p.call(&mut dev, dm_ono, dm::GET_MANUFACTURER, &()).unwrap();
+    assert_eq!(m.name.len(), 254);
+    assert!(m.name.chars().all(|c| c == 'é'));
+    let (pr,): (OcaProduct,) = p.call(&mut dev, dm_ono, dm::GET_PRODUCT, &()).unwrap();
+    assert_eq!(pr.name.len(), 255);
+    assert_eq!(pr.model_id.len(), 255);
+    assert_eq!(pr.revision_level.len(), 255);
+    assert_eq!(pr.brand_name.len(), 254);
+    // A device name set over the network past the limit is refused.
+    let r: Result<(), OcaStatus> =
+        p.call(&mut dev, dm_ono, dm::SET_DEVICE_NAME, &("n".repeat(256),));
+    assert_eq!(r, Err(OcaStatus::ParameterOutOfRange));
+    let (name2,): (String,) = p.call(&mut dev, dm_ono, dm::GET_DEVICE_NAME, &()).unwrap();
+    assert_eq!(name2, name);
+}
+
+/// A role given by local code is cut to 255 bytes at a character boundary.
+#[test]
+fn long_role_is_cut() {
+    let mut dev = Device::new(DeviceInfo::default(), Limits::default());
+    let h = dev.add(dev.root(), &"é".repeat(300), Block::new()).unwrap();
+    assert_eq!(dev.tree().role(h.ono()).unwrap().len(), 254);
 }
 
 #[test]

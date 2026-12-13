@@ -304,7 +304,7 @@ fn block_with_label() {
     let (label,): (String,) = p
         .call(&mut dev, long.ono(), oca_worker::GET_LABEL, &())
         .unwrap();
-    assert_eq!(label.chars().count(), 65535);
+    assert_eq!(label.len(), 255);
     let (label,): (String,) = p.call(&mut dev, 100, oca_worker::GET_LABEL, &()).unwrap();
     assert_eq!(label, "");
 }
@@ -336,4 +336,104 @@ fn block_search_rules_are_provisional() {
     ] {
         assert!(p.iter().any(|r| r.contains(needle)), "{needle}: {p:#?}");
     }
+}
+
+/// Adding a member to a block raises the block's `ActionObjects` (3.2)
+/// changed, the value its new member list, for the sessions subscribed to
+/// the block's event 1.1.
+#[test]
+fn adding_a_member_announces_the_new_member_list() {
+    use aes70_model::{
+        oca_subscription_manager as sm, OcaEvent, OcaEventID, OcaNotificationDeliveryMode,
+        OcaObjectIdentification, PropertyId,
+    };
+    use aes70_ocp1::{decode_pdu, Pdu, PropertyChangedRaw};
+    let mut dev = Device::new(DeviceInfo::default(), Limits::default());
+    let root = dev.root();
+    let ch1 = dev.add(root, "Ch 1", Block::new()).unwrap();
+    let gain = dev
+        .add(ch1, "Gain", Gain::new("Gain", -80.0..=12.0, 0.0))
+        .unwrap();
+    let mut p = Peer::connect(&mut dev);
+    let event = OcaEvent {
+        emitter_o_no: ch1.ono(),
+        event_id: OcaEventID {
+            def_level: 1,
+            event_index: 1,
+        },
+    };
+    let () = p
+        .call(
+            &mut dev,
+            aes70_model::object_numbers::SUBSCRIPTION_MANAGER,
+            sm::ADD_SUBSCRIPTION2,
+            &(event, OcaNotificationDeliveryMode::Normal, Vec::<u8>::new()),
+        )
+        .unwrap();
+    let trim = dev
+        .add(ch1, "Trim", Gain::new("Trim", -12.0..=12.0, 0.0))
+        .unwrap();
+    // An object added to another block is not announced on this one.
+    dev.add(root, "Other", Mute::new("Other", false)).unwrap();
+    p.poll(&mut dev);
+    let notes = p.take_notifications();
+    assert_eq!(notes.len(), 1);
+    let Pdu::Notifications2(ns) = decode_pdu(&notes[0]).unwrap().pdu else {
+        panic!("a new-style notification");
+    };
+    assert_eq!(ns[0].emitter, ch1.ono());
+    let raw = PropertyChangedRaw::parse(ns[0].data).unwrap();
+    assert_eq!(raw.property, PropertyId { level: 3, index: 2 });
+    assert_eq!(raw.change_type, 1, "CurrentChanged");
+    let list: Vec<OcaObjectIdentification> = raw.value_as().unwrap();
+    let onos: Vec<u32> = list.iter().map(|m| m.o_no).collect();
+    assert_eq!(onos, [gain.ono(), trim.ono()]);
+    assert_eq!(
+        list[1].class_identification.class_id,
+        OcaClassID::from(OCA_GAIN.class_id)
+    );
+}
+
+/// A block with more members than a list carries announces nothing when
+/// one more is added; the change counts as a dropped event.
+///
+/// What this proves: nothing is sent and the drop is counted. What it does
+/// not prove: that the guard in `members_changed` skips building the list.
+/// Without the guard the 65536-entry list would be built, fail to encode
+/// (its count passes u16) and be counted as dropped all the same, so this
+/// test passes either way; the guard only saves that work.
+#[test]
+fn member_list_too_long_to_announce_is_dropped() {
+    use aes70_model::{
+        oca_subscription_manager as sm, OcaEvent, OcaEventID, OcaNotificationDeliveryMode,
+    };
+    let mut dev = Device::new(DeviceInfo::default(), Limits::default());
+    let root = dev.root();
+    let big = dev.add(root, "Big", Block::new()).unwrap();
+    for _ in 0..u16::MAX {
+        dev.add(big, "m", Mute::new("", false)).unwrap();
+    }
+    let mut p = Peer::connect(&mut dev);
+    let event = OcaEvent {
+        emitter_o_no: big.ono(),
+        event_id: OcaEventID {
+            def_level: 1,
+            event_index: 1,
+        },
+    };
+    let () = p
+        .call(
+            &mut dev,
+            aes70_model::object_numbers::SUBSCRIPTION_MANAGER,
+            sm::ADD_SUBSCRIPTION2,
+            &(event, OcaNotificationDeliveryMode::Normal, Vec::<u8>::new()),
+        )
+        .unwrap();
+    let before = dev.dropped_events();
+    // 65535 members: the last still fits a list and is announced.
+    // One more does not.
+    dev.add(big, "m", Mute::new("", false)).unwrap();
+    p.poll(&mut dev);
+    assert!(p.take_notifications().is_empty());
+    assert_eq!(dev.dropped_events(), before + 1);
 }

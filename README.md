@@ -24,29 +24,35 @@ Alliance or the Audio Engineering Society.
 - `crates/aes70-model`: the generated crate. It is `no_std` (with `alloc`), has no dependencies, and holds the AES70 data types and the class ID tables.
 - `crates/aes70-ocp1`: the OCP.1 wire protocol. It is `no_std` (with `alloc`) and depends only on `aes70-model`. It encodes and decodes every data type, builds and parses PDUs of all message types, and cuts a byte stream into PDUs. Not published yet. A few encodings rest on thin sources and are listed as Provisional in its README.
 - `crates/aes70-device`: the device side. Its core is `no_std` (with `alloc`): one generated trait per class for a device maker to implement, a `Device` holding the object tree and the controllers' sessions (subscriptions, keep-alives, locks), and ready-made blocks, managers and controls (gain, mute, level sensor and more). With feature `tokio` it serves a device over TCP; its `virtual-amp` example is a two-channel amplifier. Not published yet; see its README for what is missing.
+- `crates/aes70-controller`: the controller side. Its core is `no_std` (with `alloc`): a `Connection` that sends commands to one device, matches the answers and holds the subscriptions, with no networking of its own; a generated typed call, proxy and notification reader for every class; generic access by name with dynamic values; and a live mirror of a device's tree and watched values with a feed of changes. With feature `tokio` it talks to a device over TCP, the mirror reconnecting by itself. Not published yet; see its README.
+- `tools/oca`: `oca`, a command-line controller built on it (`info`, `tree`, `get`, `set`, `call`, `watch`); built from this repository (`cargo run -p oca -- ...`), not published. See its README.
 
-There is no controller side yet, and the device side speaks OCP.1 over TCP only:
-no network announcement (mDNS / DNS-SD), no UDP, no WebSocket, no TLS. Nothing
-here has been checked against the text of the standard, a real device or the
-AES70 compliance tool; the device side has been driven by one controller,
-AES70py (`scripts/device-check.sh`).
+Both sides speak OCP.1 over TCP only: no network announcement or discovery
+(mDNS / DNS-SD), no UDP, no WebSocket, no TLS. Nothing here has been checked
+against the text of the standard, a real device or the AES70 compliance tool.
+The device side has been driven by one outside controller, AES70py
+(`scripts/device-check.sh`); the controller side, through `oca`, has read
+the public AES70 test devices (`scripts/controller-check.sh --outside`).
 
 ## Layout
 
 - `tools/aes70-gen/`: the generator, its tests, and `overrides.toml`.
+- `tools/oca/`: `oca`, a command-line controller (`oca info`, `oca tree`, `oca get`, `oca set`, `oca call`, `oca watch`); not published.
 - `crates/aes70-model/`: the generated model crate; the files in `src/generated/` are never edited by hand.
 - `crates/aes70-ocp1/`: the wire protocol crate; `src/generated.rs` is written by the generator and never edited by hand.
 - `crates/aes70-device/`: the device-side crate; `src/generated.rs` is written by the generator and never edited by hand.
+- `crates/aes70-controller/`: the controller-side crate; `src/generated.rs` is written by the generator and never edited by hand.
 - `scripts/check.sh`: the full check.
 - `scripts/interop.sh`: checks the wire protocol against AES70py (needs `reference/aes70py` and Python 3.12 or newer; not part of the full check).
 - `scripts/device-check.sh`: starts the `virtual-amp` example and drives it with AES70py as the controller (same needs; not part of the full check).
+- `scripts/controller-check.sh`: starts the `virtual-amp` example and runs every `oca` command against it; `--outside` adds read-only runs against the public AES70 test devices (not part of the full check).
 - `reference/`: the official model file and reference checkouts (not committed).
 
 ## Check
 
     scripts/check.sh
 
-This runs formatting, clippy, the tests, the generator in `--check` mode (skipped when the model file is absent), and a build of `aes70-model`, `aes70-ocp1` and `aes70-device` for `thumbv7em-none-eabihf`.
+This runs formatting, clippy, the tests, the generator in `--check` mode (skipped when the model file is absent), the documentation (with `-D warnings`), and a build of `aes70-model`, `aes70-ocp1`, `aes70-device` and `aes70-controller` for `thumbv7em-none-eabihf`.
 
 Without the model file, the checks and tests that need it print `SKIP: reference model absent` and pass. Set `AES70_REQUIRE_MODEL=1` to make its absence a failure instead, in `scripts/check.sh` and in every test that reads the model:
 
@@ -54,9 +60,9 @@ Without the model file, the checks and tests that need it print `SKIP: reference
 
 ## Regenerate
 
-    cargo run -p aes70-gen -- --xmi reference/AES70-2-2024-AnnexA.xmi --out crates/aes70-model/src/generated --ocp1-out crates/aes70-ocp1/src --device-out crates/aes70-device/src
+    cargo run -p aes70-gen -- --xmi reference/AES70-2-2024-AnnexA.xmi --out crates/aes70-model/src/generated --ocp1-out crates/aes70-ocp1/src --device-out crates/aes70-device/src --controller-out crates/aes70-controller/src
 
-This writes the model crate's `src/generated/`, `aes70-ocp1`'s `src/generated.rs` and `aes70-device`'s `src/generated.rs`. Add `--check` to compare without writing: it exits 3 and lists the stale files if the committed files differ. The second line of `generated/mod.rs` is the SHA-256 of the model file the code was generated from, so `--check` also reports a different model file as stale.
+This writes the model crate's `src/generated/`, and the `src/generated.rs` of `aes70-ocp1`, `aes70-device` and `aes70-controller`. Add `--check` to compare without writing: it exits 3 and lists the stale files if the committed files differ. The second line of `generated/mod.rs` is the SHA-256 of the model file the code was generated from, so `--check` also reports a different model file as stale.
 
 ## Changes since 0.1.0-alpha.1
 
@@ -72,6 +78,8 @@ This writes the model crate's `src/generated/`, `aes70-ocp1`'s `src/generated.rs
   `Vec<u8>`.
 - `PropertyInfo`, `ParamInfo` and `EventInfo` have new public fields: the type
   description (`TypeDesc`) of the property, parameter or event data.
+- `PropertyInfo` has new public fields `getter` (`Option<Getter>`) and `setter`
+  (`Option<Setter>`): the methods that read and write the property.
 - `OcaComponent` is open: every value but `BootLoader` (0) is device-specific
   and is held as `Proprietary(ProprietaryValue<u16>)`. The enum lost its
   `#[repr(u16)]`, so `as u16` casts no longer compile; use `value()`. Its
@@ -87,4 +95,6 @@ The model is AES70-2-2024 Annex A, the standard's class structure as an XMI file
 
 The generated code takes the standard's names, ID numbers and method signatures from that model. It does not copy the model's descriptive text.
 
-`tools/aes70-gen/overrides.toml` records every correction to the official model, each with its reason. Entries marked Provisional are best readings of the model that still need checking against the text of the standard.
+`tools/aes70-gen/overrides.toml` records every correction to the official model, each with its reason. Entries marked Provisional are best readings of the model that still need checking against the text of the standard. Its header lists every override kind and what the generator checks for each.
+
+The class tables link each property to the method that reads it (`getter`) and the one that writes it (`setter`). The rule: the getter is the class's current method `Get` + the property's name, with no inputs and an output of the property's type (outputs of that type named `min…` / `max…` are its limits); the setter is `Set` + the property's name, with exactly one input of the property's type. Types are compared after replacing each typedef by its target (inside generic arguments too), so a typedef and its target link. An old (alias) property name takes the links of its current name. Where a method has another name, an `[[accessor]]` override names it (`getter = ""` or `setter = ""` forces none; `value_output` picks the getter's value output and skips its type check). Properties left without a getter are pinned in `crates/aes70-model/tests/unlinked_properties.txt`; the generator prints the counts.

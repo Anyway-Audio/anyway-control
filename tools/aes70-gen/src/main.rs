@@ -23,6 +23,11 @@ struct Cli {
     /// class there (generated.rs).
     #[arg(long)]
     device_out: Option<PathBuf>,
+    /// Directory of the aes70-controller sources: also write the call
+    /// builders, proxies and notification readers of every class there
+    /// (generated.rs).
+    #[arg(long)]
+    controller_out: Option<PathBuf>,
     /// Include the model's descriptive text in the generated code.
     #[arg(long)]
     docs: bool,
@@ -39,21 +44,23 @@ fn main() {
         out: cli.out,
         ocp1_out: cli.ocp1_out,
         device_out: cli.device_out,
+        controller_out: cli.controller_out,
         docs: cli.docs,
         check: cli.check,
     };
     let code = match generate(&options) {
-        Ok(Outcome::Written(files)) => {
+        Ok((Outcome::Written(files), summary)) => {
             for f in files {
                 println!("wrote {}", f.display());
             }
+            println!("{summary}");
             0
         }
-        Ok(Outcome::UpToDate) => {
+        Ok((Outcome::UpToDate, _)) => {
             println!("up to date");
             0
         }
-        Ok(Outcome::Stale(files)) => {
+        Ok((Outcome::Stale(files), _)) => {
             for f in files {
                 eprintln!("stale: {}", f.display());
             }
