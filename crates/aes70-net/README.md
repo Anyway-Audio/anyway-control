@@ -18,10 +18,13 @@ This crate is early: expect its API to change between alpha releases.
 |---|---|---|
 | `device` | `aes70_net::device` | `Server`, `ServerBuilder`, `DeviceHandle`, `serve_tcp`: a device served over TCP and any byte stream |
 | `controller` | `aes70_net::controller` | `Client`, `connect_tcp`, `connect_stream`: a controller connected over TCP and any byte stream; `mirror_tcp`, `mirror`, `MirrorHandle`, `MirrorOptions`: the live mirror over either, with reconnection |
+| `websocket` (with `device`) | `aes70_net::ws` | `WsStream`: a WebSocket, its handshake done, as a byte stream for `DeviceHandle::accept_stream`; `config`, `SUBPROTOCOL`, `MAX_MESSAGE_BYTES`, `TEXT_CLOSE_CODE` |
 
 No feature is on by default. Each feature brings in tokio (`net`,
 `rt`, `sync`, `time`); with no feature the crate is empty but for
-`PROVISIONAL`.
+`PROVISIONAL`. `websocket` also brings in `tokio-tungstenite` 0.30.0
+(handshake only: no client, no TLS), 32 packages more than `device`
+alone (`cargo tree -e normal`).
 
 ## Serving a device
 
@@ -353,12 +356,20 @@ to its baseline.
 - No TLS itself: hand a TLS stream to `accept_stream` or
   `connect_stream`.
 - No UDP.
-- No WebSocket (a shim can be handed to `accept_stream`).
+- No WebSocket client (the controller side), and no `wss://`: hand a
+  TLS WebSocket of your own to `accept_stream` as a `WsStream`.
 - No discovery (mDNS / DNS-SD).
 
 ## Changes since 0.1.0-alpha.5
 
 Not yet released; the version is still `0.1.0-alpha.5`.
+
+- New feature `websocket`, module `ws`: `WsStream`, a WebSocket (from
+  `tokio-tungstenite` 0.30.0, re-exported as `ws::tokio_tungstenite`)
+  served as one session through `DeviceHandle::accept_stream`. Binary
+  messages are one byte stream; text closes with 1003; a message or frame
+  over 64 KiB closes with 1009; the device's bytes go out in binary
+  messages of at most 64 KiB. These rules are PROVISIONAL (below).
 
 - `controller`: at most 256 streams of closed connections are shut down
   at once in the process (the device server already had this bound); a
@@ -447,7 +458,9 @@ tokio.
 
 `aes70_net::PROVISIONAL` lists the adapters' rules that neither the
 standard nor the wire-format notes settle, one line each. They are the
-mirror supervisor's, then the streams' (shutdowns and `Interrupted`):
+mirror supervisor's, then the streams' (shutdowns and `Interrupted`),
+then OCP.1 over WebSocket's, taken from other implementations' reading of
+AES70-3 (its text is not in hand):
 
 - mirror and mirror_tcp wait first_retry_ms after a failed attempt or a loss, doubled after each attempt that does not reach Live, up to max_retry_ms; a sync that reaches Live starts it again from first_retry_ms
 - MirrorHandle keeps watch, unwatch and watch_all as each object's latest wish, watch_all clearing those before it, until the task hands them to the mirror on a connection
@@ -457,3 +470,5 @@ mirror supervisor's, then the streams' (shutdowns and `Interrupted`):
 - a write MirrorHandle::set queued, or the mirror held, when the task ends (panic, abort, runtime shutdown, even before its first poll) ends with WriteFailed carrying TaskEnded, then Change::Ended is queued; from then on is_running() is false, set() is TaskEnded at once, watch, unwatch and watch_all do nothing, and changed() resolves at once
 - a controller connection's stream is shut down in a task of its own, given up to 5 s, unless it failed; at most 256 such shutdowns run at once in the whole process, across every tokio runtime in it, and a stream closed past that is dropped without a shutdown; a shutdown task on a runtime that is not being driven holds its place until that runtime runs it to its end or is dropped
 - a stream that gives Interrupted 1024 times in a row, with no byte read or written between, is taken as failed (the device ends its session; the controller closes with CloseReason::Transport) and dropped without a shutdown; a controller-side shutdown stops retrying Interrupted after 1024
+- over WebSocket the payloads of the binary messages, in order, are one byte stream of OCP.1 PDUs: a message may hold several PDUs or part of one, and an empty message adds nothing; ws::WsStream sends the device's bytes as binary messages of at most 64 KiB, cut wherever that falls
+- a text message on an OCP.1 WebSocket closes the connection with close code 1003 (ws::TEXT_CLOSE_CODE)

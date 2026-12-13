@@ -1,0 +1,267 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+//! OCP.1 over WebSocket (feature `websocket`): [`WsStream`], a WebSocket
+//! seen as the byte stream the device server serves, so that
+//! [`DeviceHandle::accept_stream`](crate::device::DeviceHandle::accept_stream)
+//! takes it as it takes a TCP connection. The WebSocket protocol itself
+//! (framing, masking, ping and close) is `tokio-tungstenite`'s, re-exported
+//! here as [`tokio_tungstenite`] so that your handshake and this crate use
+//! the same version.
+//!
+//! The rules below come from other implementations' reading of AES70-3,
+//! whose text is not in hand: each is PROVISIONAL and listed in
+//! [`crate::PROVISIONAL`].
+//!
+//! - PROVISIONAL: the payloads of the binary messages, in order, are ONE
+//!   byte stream of OCP.1 PDUs: a message may hold several PDUs or part of
+//!   one, and an empty message adds nothing. [`WsStream`] reads them so and
+//!   writes the device's bytes as binary messages of at most
+//!   [`MAX_MESSAGE_BYTES`], cut wherever that falls.
+//! - PROVISIONAL: the subprotocol is [`SUBPROTOCOL`], `AES70-OCP.1`: when
+//!   the client offers it the server echoes it; a client offering no
+//!   subprotocol is accepted (the web listener, feature `web`, refuses one
+//!   that offers others but not this one).
+//! - PROVISIONAL: a text message closes the connection with close code
+//!   [`TEXT_CLOSE_CODE`] (1003, "unsupported data", RFC 6455 7.4.1; one
+//!   other implementation is reported to use 1011).
+//!
+//! The rest is RFC 6455 and this adapter's own bounds: a message (or a
+//! frame) larger than [`MAX_MESSAGE_BYTES`] closes the connection with 1009
+//! ("message too big"), a protocol error with 1002, bad UTF-8 in a close
+//! reason with 1007; a ping is answered with a pong by tungstenite and
+//! adds no byte; a close from the peer is the end of the stream (the reply
+//! is sent when the server shuts the stream down); when the server ends
+//! the session it shuts the stream down, which sends a close with code
+//! 1000 (or the code above), then shuts the underlying stream down.
+//!
+//! Memory: with [`config`], one connection holds at most tungstenite's
+//! read buffer ([`READ_BUFFER_BYTES`], growing to one frame of at most
+//! [`MAX_MESSAGE_BYTES`] plus its 14-byte header), one fragmented message
+//! being assembled (at most [`MAX_MESSAGE_BYTES`]), one message received
+//! and not yet read by the server (at most as much again) and one outgoing
+//! message not yet written to the socket (at most [`MAX_MESSAGE_BYTES`]
+//! plus a 10-byte header, and two control frames of at most 129 bytes):
+//! under 4 x 64 KiB + 4 KiB + 1 KiB (261 KiB) at the very most, beside
+//! what the server holds for every session.
+
+use futures_core::Stream;
+use futures_sink::Sink;
+use std::io;
+use std::pin::Pin;
+use std::task::{Context, Poll};
+use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
+use tokio_tungstenite::tungstenite::error::{Error as WsError, ProtocolError};
+use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
+use tokio_tungstenite::tungstenite::protocol::frame::{CloseFrame, Utf8Bytes};
+use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
+use tokio_tungstenite::tungstenite::{Bytes, Message};
+use tokio_tungstenite::WebSocketStream;
+
+pub use tokio_tungstenite;
+
+/// The WebSocket subprotocol of OCP.1 (PROVISIONAL: see the module).
+pub const SUBPROTOCOL: &str = "AES70-OCP.1";
+
+/// The largest WebSocket message, in and out: 64 KiB. A larger one coming
+/// in (or a larger frame) closes the connection with 1009; the device's
+/// bytes go out in messages of at most this.
+pub const MAX_MESSAGE_BYTES: usize = 64 * 1024;
+
+/// The close code sent when a text message arrives: 1003, "unsupported
+/// data" (PROVISIONAL: see the module).
+pub const TEXT_CLOSE_CODE: u16 = 1003;
+
+/// Bytes tungstenite reads from the socket at a time, per connection.
+pub const READ_BUFFER_BYTES: usize = 4 * 1024;
+
+/// Messages and control frames one `poll_read` takes before it lets the
+/// server's other connections have a turn (it wakes itself to go on).
+const MESSAGES_PER_READ: usize = 64;
+
+/// The WebSocket configuration of the server side: messages and frames of
+/// at most [`MAX_MESSAGE_BYTES`], a [`READ_BUFFER_BYTES`] read buffer, each
+/// message written to the socket at once (no write buffering), and a write
+/// buffer bounded by one message, its header and two control frames (a
+/// write past it fails the stream). Pass it to tungstenite's
+/// `accept_hdr_async_with_config` (or `from_raw_socket`) when you do the
+/// handshake yourself.
+pub fn config() -> WebSocketConfig {
+    WebSocketConfig::default()
+        .read_buffer_size(READ_BUFFER_BYTES)
+        .write_buffer_size(0)
+        .max_write_buffer_size(MAX_MESSAGE_BYTES + 14 + 2 * 129)
+        .max_message_size(Some(MAX_MESSAGE_BYTES))
+        .max_frame_size(Some(MAX_MESSAGE_BYTES))
+}
+
+/// A WebSocket after its handshake, as a byte stream for
+/// [`DeviceHandle::accept_stream`](crate::device::DeviceHandle::accept_stream):
+/// the payloads of binary messages are read as bytes, and bytes written
+/// go out as binary messages of at most [`MAX_MESSAGE_BYTES`] (see the
+/// module for every rule).
+///
+/// Build the `WebSocketStream` with [`config`] (the server's bounds); one
+/// built with tungstenite's defaults accepts messages of up to 64 MiB.
+#[derive(Debug)]
+pub struct WsStream<S> {
+    ws: WebSocketStream<S>,
+    /// The rest of the last binary message read, not yet given out.
+    pending: Bytes,
+    /// No more bytes will be read: the peer closed, or we are closing.
+    ended: bool,
+    /// The close frame to send on shutdown, when not the normal one.
+    close: Option<CloseFrame>,
+    /// The close frame has been handed to tungstenite.
+    close_sent: bool,
+    /// tungstenite has written the close; the underlying stream is being
+    /// shut down.
+    close_flushed: bool,
+}
+
+impl<S> WsStream<S> {
+    /// The byte stream over `ws`, a WebSocket whose handshake is done
+    /// (server side).
+    pub fn new(ws: WebSocketStream<S>) -> WsStream<S> {
+        WsStream {
+            ws,
+            pending: Bytes::new(),
+            ended: false,
+            close: None,
+            close_sent: false,
+            close_flushed: false,
+        }
+    }
+
+    /// The WebSocket back (bytes of a message read in part are lost).
+    pub fn into_inner(self) -> WebSocketStream<S> {
+        self.ws
+    }
+
+    /// Stops reading and keeps `code` for the close frame sent on shutdown.
+    fn end_with(&mut self, code: CloseCode, reason: &'static str) {
+        self.ended = true;
+        if self.close.is_none() {
+            self.close = Some(CloseFrame {
+                code,
+                reason: Utf8Bytes::from_static(reason),
+            });
+        }
+    }
+}
+
+/// A tungstenite error as an I/O error.
+fn io_error(e: WsError) -> io::Error {
+    match e {
+        WsError::Io(e) => e,
+        WsError::ConnectionClosed | WsError::AlreadyClosed => {
+            io::Error::new(io::ErrorKind::BrokenPipe, e)
+        }
+        e => io::Error::other(e),
+    }
+}
+
+impl<S: AsyncRead + AsyncWrite + Unpin> AsyncRead for WsStream<S> {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &mut ReadBuf<'_>,
+    ) -> Poll<io::Result<()>> {
+        let this = &mut *self;
+        for _ in 0..MESSAGES_PER_READ {
+            if !this.pending.is_empty() {
+                let n = this.pending.len().min(buf.remaining());
+                buf.put_slice(&this.pending.split_to(n));
+                return Poll::Ready(Ok(()));
+            }
+            if this.ended {
+                return Poll::Ready(Ok(()));
+            }
+            let message = match Pin::new(&mut this.ws).poll_next(cx) {
+                Poll::Pending => return Poll::Pending,
+                Poll::Ready(None) => {
+                    this.ended = true;
+                    continue;
+                }
+                Poll::Ready(Some(m)) => m,
+            };
+            match message {
+                Ok(Message::Binary(bytes)) => this.pending = bytes,
+                // tungstenite queues the pong itself.
+                Ok(Message::Ping(_) | Message::Pong(_) | Message::Frame(_)) => {}
+                // tungstenite queues the reply; it is sent on shutdown.
+                Ok(Message::Close(_)) => this.ended = true,
+                Ok(Message::Text(_)) => {
+                    this.end_with(CloseCode::from(TEXT_CLOSE_CODE), "text message")
+                }
+                Err(WsError::Capacity(_)) => this.end_with(CloseCode::Size, "message too big"),
+                Err(WsError::Protocol(ProtocolError::ResetWithoutClosingHandshake)) => {
+                    this.ended = true
+                }
+                Err(WsError::Protocol(_)) => this.end_with(CloseCode::Protocol, "protocol error"),
+                Err(WsError::Utf8(_)) => this.end_with(CloseCode::Invalid, "bad UTF-8"),
+                Err(e) => return Poll::Ready(Err(io_error(e))),
+            }
+        }
+        // A burst of pings or empty messages: the rest on a later turn.
+        cx.waker().wake_by_ref();
+        Poll::Pending
+    }
+}
+
+impl<S: AsyncRead + AsyncWrite + Unpin> AsyncWrite for WsStream<S> {
+    fn poll_write(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &[u8],
+    ) -> Poll<io::Result<usize>> {
+        if buf.is_empty() {
+            return Poll::Ready(Ok(0));
+        }
+        let this = &mut *self;
+        match Pin::new(&mut this.ws).poll_ready(cx) {
+            Poll::Pending => return Poll::Pending,
+            Poll::Ready(Err(e)) => return Poll::Ready(Err(io_error(e))),
+            Poll::Ready(Ok(())) => {}
+        }
+        let n = buf.len().min(MAX_MESSAGE_BYTES);
+        let message = Message::Binary(Bytes::copy_from_slice(&buf[..n]));
+        match Pin::new(&mut this.ws).start_send(message) {
+            Ok(()) => Poll::Ready(Ok(n)),
+            Err(e) => Poll::Ready(Err(io_error(e))),
+        }
+    }
+
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.ws).poll_flush(cx).map_err(io_error)
+    }
+
+    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        let this = &mut *self;
+        if !this.close_sent {
+            match Pin::new(&mut this.ws).poll_ready(cx) {
+                Poll::Pending => return Poll::Pending,
+                Poll::Ready(Err(e)) => return Poll::Ready(Err(io_error(e))),
+                Poll::Ready(Ok(())) => {}
+            }
+            let frame = this.close.take().unwrap_or(CloseFrame {
+                code: CloseCode::Normal,
+                reason: Utf8Bytes::from_static(""),
+            });
+            this.close_sent = true;
+            // Closed by the peer already: tungstenite sends its reply
+            // instead, and refuses ours, which is right.
+            let _ = Pin::new(&mut this.ws).start_send(Message::Close(Some(frame)));
+        }
+        if !this.close_flushed {
+            match Pin::new(&mut this.ws).poll_close(cx) {
+                Poll::Pending => return Poll::Pending,
+                // The close could not be written: the stream underneath is
+                // shut down all the same.
+                Poll::Ready(_) => this.close_flushed = true,
+            }
+        }
+        Pin::new(this.ws.get_mut()).poll_shutdown(cx)
+    }
+}

@@ -21,6 +21,7 @@ RUSTDOCFLAGS="-D warnings" cargo doc --no-deps -p aes70-web --all-features
 # Each feature of aes70-net builds alone.
 cargo check -p aes70-net --no-default-features --features device
 cargo check -p aes70-net --no-default-features --features controller
+cargo check -p aes70-net --no-default-features --features websocket
 if rustup toolchain list 2>/dev/null | grep -q '^1\.81\.0'; then
     cargo +1.81.0 check -p aes70-model -p aes70-ocp1
 else
@@ -36,6 +37,11 @@ if rustup toolchain list 2>/dev/null | grep -q '^1\.83\.0'; then
     cargo +1.83.0 check -p aes70-web --features wasm
 else
     echo "SKIP: Rust 1.83.0 not installed; aes70-controller and aes70-web not checked on their rust-version"
+fi
+if rustup toolchain list 2>/dev/null | grep -q '^1\.85'; then
+    cargo +1.85 check -p aes70-net --all-features
+else
+    echo "SKIP: Rust 1.85 not installed; aes70-net not checked on its rust-version"
 fi
 if [ -f reference/AES70-2-2024-AnnexA.xmi ]; then
     cargo run -q -p aes70-gen -- --xmi reference/AES70-2-2024-AnnexA.xmi --out crates/aes70-model/src/generated --ocp1-out crates/aes70-ocp1/src --device-out crates/aes70-device/src --controller-out crates/aes70-controller/src --check
