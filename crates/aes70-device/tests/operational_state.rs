@@ -258,3 +258,27 @@ fn a_property_subscription_to_the_operational_state_is_told() {
     assert_eq!(value, fault());
     assert!(new_style(&mut on_other, &mut dev).is_empty());
 }
+
+/// Details longer than an `OcaBlob` can carry (65,535 bytes) cannot be
+/// sent: `GetOperationalState` answers `DeviceError`, and the change is
+/// not raised. The state is still held, so a later state that fits is a
+/// change and is raised.
+#[test]
+fn details_too_long_to_send_are_answered_with_device_error() {
+    let mut dev = device();
+    let mut w = watcher(&mut dev);
+    let mut p = Peer::connect(&mut dev);
+    let mut long = fault();
+    long.details = vec![1; 65_536];
+    set(&mut dev, long);
+    let r: Result<(OcaDeviceOperationalState,), _> =
+        p.call(&mut dev, DM, dm::GET_OPERATIONAL_STATE, &());
+    assert_eq!(r.unwrap_err(), aes70_model::OcaStatus::DeviceError);
+    assert!(new_style(&mut w, &mut dev).is_empty());
+
+    let mut longest = fault();
+    longest.details = vec![1; 65_535];
+    set(&mut dev, longest.clone());
+    assert_eq!(get(&mut p, &mut dev), longest);
+    assert_eq!(new_style(&mut w, &mut dev).len(), 1);
+}

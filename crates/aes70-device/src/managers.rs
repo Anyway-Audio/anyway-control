@@ -231,7 +231,11 @@ impl DeviceManager {
     /// example `Fault` with details the device maker defines. Subscribers
     /// get `PropertyChanged` for it only when `state` differs from the one
     /// held (the generic state or the details); the device starts with
-    /// `NormalOperation` and no details. Call it through
+    /// `NormalOperation` and no details. The details are an `OcaBlob`,
+    /// which carries at most 65,535 bytes: longer details are held but
+    /// cannot be sent, so `GetOperationalState` answers `DeviceError` and
+    /// the change is not raised (it counts in `Context::dropped_events`
+    /// when a subscriber wanted it) until a state that fits is set. Call it through
     /// [`crate::Device::with`] on [`crate::Device::device_manager`], or
     /// from an object's own method with its `Context`.
     pub fn set_operational_state(
