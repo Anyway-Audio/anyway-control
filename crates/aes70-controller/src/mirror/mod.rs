@@ -227,8 +227,12 @@ pub enum Change {
     /// again.
     Property { ono: u32, id: PropertyId },
     /// A write ended without the device taking it: refused (the device's
-    /// status), its object removed (`UnknownObject`), or the connection
-    /// lost (`Closed`) or the TCP task ended (`TaskEnded`). The copy is as
+    /// status), its object removed (`UnknownObject`), not sent because
+    /// the connection's output was full (`OutputFull`) or its PDU alone
+    /// was past `Limits::max_output_bytes` (`PduTooLarge`), refused at
+    /// hand-over by a mirror over TCP that could no longer take it
+    /// (`NotLive`, `Busy`), or the connection lost (`Closed`) or the TCP
+    /// task ended (`TaskEnded`). The copy is as
     /// the device last reported. After a loss or an end, a write that was
     /// already on the connection may have been applied: its outcome is
     /// unknown, and the device's value shows once a connection reads it.

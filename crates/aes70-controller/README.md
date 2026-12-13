@@ -138,7 +138,7 @@ if let Ok(gain) = mirror.read(|m| m.find("Ch 1/Gain")) {
   required, with handles counting up from 1; at most `max_outstanding` on
   the wire and the rest waiting in order, up to `max_queued_commands` and
   `max_queued_bytes` (past them `send` is `Error::Busy`). The bytes
-  queued for the device and not yet taken by `transmit` are bounded by
+  queued for the device and not yet taken by `transmit` are held near
   `max_output_bytes`: a command, subscribe or write whose PDU would take
   them past it is `Error::OutputFull`, nothing is queued and the
   connection stays open (a device that stops reading); one whose PDU
@@ -441,17 +441,18 @@ measures a mirror of about 100,000 objects against `max_total_bytes`.
 - `aes70-controller`: new `Mirror::role_paths()`, every object's role path
   that `Mirror::find` gives back as that object, built in one pass over
   the tree; new `role_path::index`, the same over any tree. `RolePathError`
-  is `#[non_exhaustive]`. New `Mirror::tree_generation()`, a number that moves only when an object is added or
-  removed, a role changes or a block's member list changes, never for a
-  label or a value: rebuild a `role_paths` index only when it has moved.
-  A `Change::Object` alone is no reason to rebuild (most are labels).
-  `oca watch` does so, so labels arriving no longer rebuild its index.
+  is `#[non_exhaustive]`. New `Mirror::tree_generation()`, a number
+  that moves only when an object is added or removed, a role changes or a
+  block's member list changes, never for a label or a value: rebuild a
+  `role_paths` index only when it has moved. A `Change::Object` alone is
+  no reason to rebuild (most are labels). `oca watch` does so, so labels
+  arriving no longer rebuild its index.
 - `oca watch` prints an object whose role path would not name it again
   (same-role siblings, say) as `#<number>`; in JSON `path` is now always a
   string (it was `null` for an object with no known role path, and a
   same-role sibling got the shared, ambiguous path).
 - `aes70-controller`: the bytes a `Connection` queues for the device are
-  bounded by the new `Limits::max_output_bytes` (default 1 MiB). A
+  held near the new `Limits::max_output_bytes` (default 1 MiB). A
   `send`, `subscribe`, `unsubscribe` or mirror write whose PDU would take
   the bytes not yet transmitted past it fails with the new
   `Error::OutputFull` and queues nothing; the connection stays open.

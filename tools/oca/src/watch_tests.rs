@@ -438,3 +438,17 @@ fn labels_arriving_with_value_changes_do_not_rebuild_paths() {
     assert_eq!(feed(&mut run, &rig, changed), ["Peak.Gain = -1"]);
     assert_eq!(run.path_builds, 2);
 }
+
+/// The mirror's task ending (only by a panic, reconnecting being on)
+/// ends `oca watch` with exit 2 instead of a wait for good.
+#[test]
+fn the_mirror_task_ending_fails() {
+    let mut rig = Rig::new(MirrorLimits::default());
+    let mut run = all();
+    rig.started(&mut run);
+    let Err(failure) = run.batch(&rig.mirror, vec![Change::Ended]) else {
+        panic!("watch goes on after the mirror's task ended");
+    };
+    assert_eq!(failure.code, 2);
+    assert!(failure.message.contains("ended"), "{}", failure.message);
+}

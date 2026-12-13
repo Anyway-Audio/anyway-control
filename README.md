@@ -84,11 +84,12 @@ This writes the model crate's `src/generated/`, and the `src/generated.rs` of `a
 - `aes70-controller`: new `Mirror::role_paths()`, every object's role path
   that `Mirror::find` gives back as that object, built in one pass over
   the tree; new `role_path::index`, the same over any tree. `RolePathError`
-  is `#[non_exhaustive]`. New `Mirror::tree_generation()`, a number that moves only when an object is added or
-  removed, a role changes or a block's member list changes, never for a
-  label or a value: rebuild a `role_paths` index only when it has moved.
-  A `Change::Object` alone is no reason to rebuild (most are labels).
-  `oca watch` does so, so labels arriving no longer rebuild its index.
+  is `#[non_exhaustive]`. New `Mirror::tree_generation()`, a number
+  that moves only when an object is added or removed, a role changes or a
+  block's member list changes, never for a label or a value: rebuild a
+  `role_paths` index only when it has moved. A `Change::Object` alone is
+  no reason to rebuild (most are labels). `oca watch` does so, so labels
+  arriving no longer rebuild its index.
 - `oca watch` prints an object whose role path would not name it again
   (same-role siblings, say) as `#<number>`; in JSON `path` is now always a
   string (it was `null` for an object with no known role path, and a
@@ -99,7 +100,8 @@ This writes the model crate's `src/generated/`, and the `src/generated.rs` of `a
   `Error::OutputFull` and queues nothing, the connection staying open;
   over the limit for three keep-alive intervals (keep-alives are still
   queued) the connection closes with `CloseReason::Limit("output bytes")`.
-  A mirror write refused so ends with `Change::WriteFailed`.
+  A mirror write refused so ends with `Change::WriteFailed`. Code that
+  builds `Limits` field by field needs the new field.
 - `aes70-device`: adding objects to a block a session watches no longer
   announces the whole member list on every add. The device marks the block
   and sends one `ActionObjects` (3.2) change carrying the list as it then

@@ -5,7 +5,7 @@
 //! The object store: adding objects within the limits, removing them with
 //! their subtrees, storing values within the byte budget, and watching.
 
-use super::sync::Work;
+use super::sync::{Retry, Work};
 use super::{Change, Mirror, MirrorState, ObjectEntry, PropertyEntry, ValueState};
 use crate::{generic, resolve_class, Error};
 use aes70_model::{PropertyId, OCA_BLOCK};
@@ -299,6 +299,8 @@ impl Mirror {
             self.request_unsubscribe(x);
             self.jobs.claims.remove(&x);
             self.jobs.awaiting.remove(&x);
+            self.jobs.retried.remove(&(Retry::Members, x));
+            self.jobs.retried.remove(&(Retry::Subscribe, x));
             self.label_forget(x);
             self.fail_writes_of(x, &Error::UnknownObject);
             if self.announces_objects() {
@@ -690,6 +692,18 @@ mod tests {
         m.take_members(ROOT_BLOCK_ONO, Vec::new());
         assert!(moved(&m), "a member gone");
         assert!(m.object(7).is_none());
+    }
+
+    /// A block removed forgets the retries kept for it, so a device that
+    /// churns block numbers leaves no key behind.
+    #[test]
+    fn a_removed_block_forgets_its_retries() {
+        let mut m = Mirror::new(super::super::MirrorLimits::default());
+        assert!(m.adopt(4096, OCA_BLOCK.class_id.to_vec(), None, Some("B".into())));
+        m.jobs.retried.insert((Retry::Members, 4096));
+        m.jobs.retried.insert((Retry::Subscribe, 4096));
+        m.remove_object(4096);
+        assert!(m.jobs.retried.is_empty(), "{:?}", m.jobs.retried);
     }
 
     /// A role is counted as its heap block, the same way as a label.

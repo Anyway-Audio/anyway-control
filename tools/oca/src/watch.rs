@@ -289,6 +289,14 @@ impl Run {
                         lines.extend(self.all_values(m, true));
                     }
                 }
+                // Only a panic ends the task (it reconnects by itself):
+                // nothing more will come.
+                Change::Ended => {
+                    return Err(Failure {
+                        code: 2,
+                        message: "the mirror's task ended".into(),
+                    });
+                }
                 Change::Truncated if !self.told_incomplete => {
                     self.told_incomplete = true;
                     lines.push(self.note("incomplete"));

@@ -176,6 +176,10 @@ a loss, whatever `--retry` says.
   U+2060, U+FEFF, written `\u{200b}` and so on in text, `\u200b` in
   JSON), which could make two roles look alike. The zero-width joiners,
   which scripts and emoji need, are left as they are.
+- `watch` exits 2 ("the mirror's task ended") if the controller's mirror
+  task ends (only a panic does: it reconnects by itself) instead of
+  waiting for good; labels arriving no longer make it rebuild its role
+  path index (it rebuilds only when the mirror's tree generation moves).
 
 ## Exit codes
 
