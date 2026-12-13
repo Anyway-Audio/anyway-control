@@ -55,7 +55,7 @@ holds:
     manufacturer: Primo Mobile
     serial: 0001
     device name: Virtual Amp
-    version: 0.1.0-alpha.3
+    version: 0.1.0-alpha.4
     objects: 9
 
 With `--json`, one object with keys `model`, `manufacturer`,
@@ -155,8 +155,12 @@ on until interrupted; `--retry` keeps trying when the first attempt to
 connect fails. Once the device has been reached it is reconnected to after
 a loss, whatever `--retry` says.
 
-## Changes since 0.1.0-alpha.3
+## Changes in 0.1.0-alpha.4
 
+- Built against the `0.1.0-alpha.4` crates, whose settings structs are
+  `#[non_exhaustive]`. No change to the commands: `tree --no-labels`
+  still reads no labels (`tree` walks the tree itself; it does not run the
+  mirror).
 - One rule for role paths, shared with `aes70-controller`'s mirror: each
   segment matched exactly, else in any case when only one member matches
   so. A path where any segment matches two or more objects now fails with

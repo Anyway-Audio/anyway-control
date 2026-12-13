@@ -6,7 +6,17 @@ use aes70_ocp1::DEFAULT_MAX_PDU_LEN;
 use alloc::string::String;
 
 /// What the device manager reports about the device.
+///
+/// Built from [`Default`], fields set one by one: more may come, so it
+/// cannot be written as a struct literal outside this crate.
+///
+/// ```
+/// let mut info = aes70_device::DeviceInfo::default();
+/// info.model = "Virtual Amp".into();
+/// info.name = "Amp 1".into();
+/// ```
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct DeviceInfo {
     /// The product's model name.
     pub model: String,
@@ -19,7 +29,16 @@ pub struct DeviceInfo {
 }
 
 /// Bounds on what peers can make the device hold.
+///
+/// Built from [`Default`], fields set one by one: more may come, so it
+/// cannot be written as a struct literal outside this crate.
+///
+/// ```
+/// let mut limits = aes70_device::Limits::default();
+/// limits.max_sessions = 4;
+/// ```
 #[derive(Clone, Debug)]
+#[non_exhaustive]
 pub struct Limits {
     /// Sessions open at once (default 16).
     pub max_sessions: usize,

@@ -15,9 +15,9 @@ publish those changes under the same licence; and a product that ships them
 tells its users so and where to get the source. See "Licence" below.
 
 `aes70-model`, `aes70-ocp1`, `aes70-device` and `aes70-controller` are on crates.io as alpha releases
-(`0.1.0-alpha.3`); expect them to change as the rest of the library is built. Each
-crate pins the others to the exact same version. See "Changes in 0.1.0-alpha.3"
-and "Changes since 0.1.0-alpha.1" for what changed.
+(`0.1.0-alpha.4`); expect them to change as the rest of the library is built. Each
+crate pins the others to the exact same version. See "Changes in 0.1.0-alpha.4",
+"Changes in 0.1.0-alpha.3" and "Changes since 0.1.0-alpha.1" for what changed.
 
 This project is independent. It is not affiliated with or endorsed by the OCA
 Alliance or the Audio Engineering Society.
@@ -68,8 +68,26 @@ Without the model file, the checks and tests that need it print `SKIP: reference
 
 This writes the model crate's `src/generated/`, and the `src/generated.rs` of `aes70-ocp1`, `aes70-device` and `aes70-controller`. Add `--check` to compare without writing: it exits 3 and lists the stale files if the committed files differ. The second line of `generated/mod.rs` is the SHA-256 of the model file the code was generated from, so `--check` also reports a different model file as stale.
 
-## Changes since 0.1.0-alpha.3
+## Changes in 0.1.0-alpha.4
 
+- `aes70-controller`, `aes70-device`: the settings structs are
+  `#[non_exhaustive]`, so a field added later is not a breaking change:
+  `aes70_controller::Limits`, `aes70_controller::mirror::MirrorLimits`,
+  `aes70_controller::tcp::MirrorOptions`, `aes70_device::DeviceInfo` and
+  `aes70_device::Limits`. Their fields stay public, but outside their
+  crate they can no longer be written as struct literals (not even with
+  `..Default::default()`): start from `Default` and set fields
+  (`let mut limits = Limits::default(); limits.max_outstanding = 4;`).
+  Breaking for code that builds them with a literal; reading fields and
+  `Default` are unchanged. `aes70-ocp1` has no such struct; wire and model
+  types (PDUs, generated types) are untouched.
+- `aes70-controller`: new `MirrorLimits::read_labels` (default true;
+  over TCP `MirrorOptions::mirror.read_labels`). Off, the mirror sends no
+  label getter of its own and every `ObjectEntry::label` stays `None`,
+  label notifications included; a watched object's label property is still
+  read and followed as one of its properties. On, nothing changes.
+- All four crates are `0.1.0-alpha.4` and pin each other to
+  `=0.1.0-alpha.4`.
 - `aes70-controller`: one rule for role paths, in the new module
   `role_path` (`resolve`, `RolePathError`): per segment the member whose
   role is the segment exactly, else the one whose role is the segment in any

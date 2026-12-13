@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "aes70-controller"
-version = "0.1.0-alpha.3"
+version = "0.1.0-alpha.4"
 dependencies = [
  "aes70-controller",
  "aes70-device",
@@ -15,7 +15,7 @@ dependencies = [
 
 [[package]]
 name = "aes70-device"
-version = "0.1.0-alpha.3"
+version = "0.1.0-alpha.4"
 dependencies = [
  "aes70-device",
  "aes70-model",
@@ -25,7 +25,7 @@ dependencies = [
 
 [[package]]
 name = "aes70-gen"
-version = "0.1.0-alpha.3"
+version = "0.1.0-alpha.4"
 dependencies = [
  "clap",
  "encoding_rs",
@@ -41,11 +41,11 @@ dependencies = [
 
 [[package]]
 name = "aes70-model"
-version = "0.1.0-alpha.3"
+version = "0.1.0-alpha.4"
 
 [[package]]
 name = "aes70-ocp1"
-version = "0.1.0-alpha.3"
+version = "0.1.0-alpha.4"
 dependencies = [
  "aes70-model",
  "aes70-ocp1",
@@ -313,7 +313,7 @@ checksum = "743fb55ba31b18fb1ecef6bdc9aa2743314978ac084044301a7eee33fb99a20d"
 
 [[package]]
 name = "oca"
-version = "0.1.0-alpha.3"
+version = "0.1.0-alpha.4"
 dependencies = [
  "aes70-controller",
  "aes70-device",

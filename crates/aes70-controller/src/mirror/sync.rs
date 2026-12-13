@@ -115,7 +115,7 @@ impl Mirror {
     /// Queues `work`, part of the sync while syncing.
     pub(super) fn push(&mut self, work: Work) {
         if let Work::Label(o) = work {
-            if !self.jobs.labels_off {
+            if self.limits.read_labels && !self.jobs.labels_off {
                 self.jobs.labels.insert(o);
             }
             return;

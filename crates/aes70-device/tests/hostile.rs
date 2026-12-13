@@ -121,13 +121,12 @@ struct Channel {
 /// The full virtual amp: per channel a block holding "Gain", "Mute" and
 /// "Level".
 fn amp() -> (Device, Vec<Channel>) {
-    let info = DeviceInfo {
-        model: "Virtual Amp".into(),
-        manufacturer: "Primo Mobile".into(),
-        serial: "0001".into(),
-        name: DEVICE_NAME.into(),
-        version: "0.1".into(),
-    };
+    let mut info = DeviceInfo::default();
+    info.model = "Virtual Amp".into();
+    info.manufacturer = "Primo Mobile".into();
+    info.serial = "0001".into();
+    info.name = DEVICE_NAME.into();
+    info.version = "0.1".into();
     let mut dev = Device::new(info, Limits::default());
     let root = dev.root();
     let mut channels = Vec::new();

@@ -85,10 +85,8 @@ fn unknown_subclass_uses_ancestor() {
 #[test]
 fn value_past_max_value_bytes_is_too_large() {
     let (dev, ch) = amp();
-    let limits = MirrorLimits {
-        max_value_bytes: 2,
-        ..MirrorLimits::default()
-    };
+    let mut limits = MirrorLimits::default();
+    limits.max_value_bytes = 2;
     let mut rig = Rig::live(dev, limits);
     let gain = ch[0].gain.ono();
     rig.watch(gain);
@@ -119,10 +117,8 @@ fn total_bytes_budget_truncates() {
         )
         .unwrap();
     }
-    let limits = MirrorLimits {
-        max_total_bytes: 300,
-        ..MirrorLimits::default()
-    };
+    let mut limits = MirrorLimits::default();
+    limits.max_total_bytes = 300;
     let mut rig = Rig::live(dev, limits);
     assert_eq!(rig.mirror.state(), MirrorState::Live);
     assert!(rig.mirror.truncated());
@@ -151,11 +147,9 @@ fn thousands_of_objects_reach_live_through_busy() {
         }
     }
     // A connection with little room: the mirror meets Busy often.
-    let conn = Limits {
-        max_outstanding: 2,
-        max_queued_commands: 3,
-        ..Limits::default()
-    };
+    let mut conn = Limits::default();
+    conn.max_outstanding = 2;
+    conn.max_queued_commands = 3;
     let mut rig = Rig::with(dev, conn, MirrorLimits::default());
     rig.start();
     rig.pump();
@@ -200,10 +194,8 @@ fn truncations(changes: &[Change]) -> usize {
 
 #[test]
 fn subscription_limit_still_walks_every_block() {
-    let conn = Limits {
-        max_subscriptions: 2,
-        ..Limits::default()
-    };
+    let mut conn = Limits::default();
+    conn.max_subscriptions = 2;
     let mut rig = Rig::with(four_blocks(), conn, MirrorLimits::default());
     rig.start();
     rig.pump();
@@ -221,10 +213,8 @@ fn subscription_limit_still_walks_every_block() {
 #[test]
 fn subscription_limit_leaves_watches_unwatched() {
     // Root and four blocks take five; one watch fits.
-    let conn = Limits {
-        max_subscriptions: 6,
-        ..Limits::default()
-    };
+    let mut conn = Limits::default();
+    conn.max_subscriptions = 6;
     let mut rig = Rig::with(four_blocks(), conn, MirrorLimits::default());
     rig.start();
     rig.pump();

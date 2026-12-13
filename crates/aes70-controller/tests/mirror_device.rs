@@ -132,6 +132,42 @@ fn labels_are_read_with_roles() {
     assert!(!m.truncated());
 }
 
+/// With `read_labels` off no label is asked of any object and every
+/// label stays `None`: `Live` is the last change. A watched object's
+/// label property is still read and followed as a property; the entry's
+/// label does not follow it.
+#[test]
+fn labels_off_sends_no_label_command() {
+    assert!(MirrorLimits::default().read_labels);
+    let (dev, ch) = amp();
+    let mut limits = MirrorLimits::default();
+    limits.read_labels = false;
+    let mut rig = Rig::live(dev, limits);
+    assert_eq!(rig.mirror.state(), MirrorState::Live);
+    let asked = rig
+        .sent
+        .iter()
+        .any(|&(_, method)| method == oca_worker::GET_LABEL || method == oca_agent::GET_LABEL);
+    assert!(!asked, "{:?}", rig.sent);
+    assert!(rig.mirror.objects().all(|e| e.label.is_none()));
+    let changes = rig.changes();
+    assert_eq!(
+        changes.last(),
+        Some(&Change::State(MirrorState::Live)),
+        "{changes:?}"
+    );
+    let gain = ch[0].gain.ono();
+    rig.watch(gain);
+    rig.set(gain, oca_worker::PROP_LABEL, Value::String("Lead".into()))
+        .unwrap();
+    rig.pump();
+    assert_eq!(
+        rig.state(gain, oca_worker::PROP_LABEL),
+        ValueState::Current(Value::String("Lead".into()))
+    );
+    assert_eq!(rig.mirror.object(gain).unwrap().label, None);
+}
+
 /// A label changed on the device while the object is watched comes in by
 /// its notification: the entry's label follows, with `Change::Object`.
 #[test]
@@ -291,10 +327,8 @@ fn feed_overflow_is_reported_once() {
             .unwrap();
         gains.push(g);
     }
-    let limits = MirrorLimits {
-        max_changes: 30,
-        ..MirrorLimits::default()
-    };
+    let mut limits = MirrorLimits::default();
+    limits.max_changes = 30;
     let mut rig = Rig::live(dev, limits);
     rig.changes();
     rig.mirror.watch_all(&mut rig.link.conn, rig.link.now);
@@ -463,10 +497,8 @@ fn nesting_past_max_depth_truncates_once() {
         at = dev.add(at, &format!("B{i}"), Block::new()).unwrap();
         chain.push(at.ono());
     }
-    let limits = MirrorLimits {
-        max_depth: 3,
-        ..MirrorLimits::default()
-    };
+    let mut limits = MirrorLimits::default();
+    limits.max_depth = 3;
     let mut rig = Rig::live(dev, limits);
     assert_eq!(rig.mirror.state(), MirrorState::Live);
     assert!(rig.mirror.truncated());
@@ -487,10 +519,8 @@ fn nesting_past_max_depth_truncates_once() {
 fn rewatch_reads_only_after_the_new_subscribe() {
     let (dev, ch) = amp();
     // Room for every read at once, so none waits behind the subscribe.
-    let conn = Limits {
-        max_outstanding: 64,
-        ..Limits::default()
-    };
+    let mut conn = Limits::default();
+    conn.max_outstanding = 64;
     let mut rig = Rig::with(dev, conn, MirrorLimits::default());
     rig.start();
     rig.pump();

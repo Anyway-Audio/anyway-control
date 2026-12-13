@@ -26,11 +26,9 @@ const LABEL: PropertyId = oca_worker::PROP_LABEL;
 /// A started mirror on a connection without keep-alives whose commands
 /// time out after 100 ms.
 fn quiet() -> Scripted {
-    let limits = Limits {
-        keep_alive_ms: 0,
-        command_timeout_ms: 100,
-        ..Limits::default()
-    };
+    let mut limits = Limits::default();
+    limits.keep_alive_ms = 0;
+    limits.command_timeout_ms = 100;
     let mut s = Scripted {
         conn: Connection::new(limits, 0),
         script: Script::new(),

@@ -46,10 +46,9 @@ fn set_gain(db: f32) -> Call<()> {
 
 /// Limits whose keep-alive does not fall due within a test.
 fn quiet() -> Limits {
-    Limits {
-        keep_alive_ms: 60_000,
-        ..Limits::default()
-    }
+    let mut limits = Limits::default();
+    limits.keep_alive_ms = 60_000;
+    limits
 }
 
 /// The next event, which must be the answer to `id`.
@@ -182,10 +181,11 @@ fn ninth_command_waits_for_a_slot() {
 fn queue_past_limit_is_busy() {
     // One on the wire, two waiting, then no room.
     let mut conn = Connection::new(
-        Limits {
-            max_outstanding: 1,
-            max_queued_commands: 2,
-            ..quiet()
+        {
+            let mut limits = quiet();
+            limits.max_outstanding = 1;
+            limits.max_queued_commands = 2;
+            limits
         },
         0,
     );
@@ -201,10 +201,11 @@ fn queue_past_limit_is_busy() {
 
     // The bytes waiting are bounded too.
     let mut conn = Connection::new(
-        Limits {
-            max_outstanding: 1,
-            max_queued_bytes: 100,
-            ..quiet()
+        {
+            let mut limits = quiet();
+            limits.max_outstanding = 1;
+            limits.max_queued_bytes = 100;
+            limits
         },
         0,
     );
@@ -247,9 +248,10 @@ fn short_answer_fails_one_command_only() {
 #[test]
 fn garbage_pdu_closes() {
     let mut conn = Connection::new(
-        Limits {
-            max_outstanding: 1,
-            ..quiet()
+        {
+            let mut limits = quiet();
+            limits.max_outstanding = 1;
+            limits
         },
         0,
     );
@@ -353,11 +355,10 @@ fn keep_alive_resent_only_when_idle_and_any_pdu_is_life() {
 
 /// Default limits but a keep-alive of `ms` and a long command timeout.
 fn quiet_ms(ms: u32) -> Limits {
-    Limits {
-        keep_alive_ms: ms,
-        command_timeout_ms: 60_000,
-        ..Limits::default()
-    }
+    let mut limits = Limits::default();
+    limits.keep_alive_ms = ms;
+    limits.command_timeout_ms = 60_000;
+    limits
 }
 
 #[test]
@@ -461,9 +462,10 @@ fn commands_from_the_device_are_ignored() {
 #[test]
 fn event_flood_closes_with_limit() {
     let mut conn = Connection::new(
-        Limits {
-            max_pending_events: 4,
-            ..quiet()
+        {
+            let mut limits = quiet();
+            limits.max_pending_events = 4;
+            limits
         },
         0,
     );
@@ -527,10 +529,8 @@ fn first_keep_alive_len(limits: &Limits) -> usize {
 
 #[test]
 fn send_past_the_output_limit_fails_and_queues_nothing() {
-    let limits = Limits {
-        max_output_bytes: 300,
-        ..quiet()
-    };
+    let mut limits = quiet();
+    limits.max_output_bytes = 300;
     let mut conn = Connection::new(limits, 0);
     conn.send(big(200), 0).unwrap();
     // With the first one not yet transmitted, a second passes the limit.
@@ -549,18 +549,17 @@ fn send_past_the_output_limit_fails_and_queues_nothing() {
 /// a subscribe whose command is.
 #[test]
 fn a_command_larger_than_the_output_limit_is_refused_for_good() {
-    let limits = Limits {
-        max_output_bytes: 100,
-        ..quiet()
-    };
+    let mut limits = quiet();
+    limits.max_output_bytes = 100;
     let mut conn = Connection::new(limits, 0);
     Script::new().read(&mut conn);
     assert_eq!(conn.send(big(200), 0).err(), Some(Error::PduTooLarge));
     conn.send(big(10), 0).unwrap();
     let mut conn = Connection::new(
-        Limits {
-            max_output_bytes: 20,
-            ..quiet()
+        {
+            let mut limits = quiet();
+            limits.max_output_bytes = 20;
+            limits
         },
         0,
     );
@@ -578,9 +577,10 @@ fn a_command_larger_than_the_output_limit_is_refused_for_good() {
 fn subscribe_past_the_output_limit_fails_and_queues_nothing() {
     let event = EventId { level: 1, index: 1 };
     let mut conn = Connection::new(
-        Limits {
-            max_output_bytes: 300,
-            ..quiet()
+        {
+            let mut limits = quiet();
+            limits.max_output_bytes = 300;
+            limits
         },
         0,
     );
@@ -604,10 +604,8 @@ fn keep_alives_are_queued_over_the_output_limit_then_it_closes() {
     // Exactly the first keep-alive fits: each later one takes the bytes
     // not transmitted over the limit.
     let base = quiet_ms(1000);
-    let limits = Limits {
-        max_output_bytes: first_keep_alive_len(&base),
-        ..base
-    };
+    let mut limits = base.clone();
+    limits.max_output_bytes = first_keep_alive_len(&base);
     let mut conn = Connection::new(limits, 0);
     let device_alive = Script::keep_alive(KeepAlive::Seconds(1));
     // The device keeps talking, so silence never closes the connection.
@@ -634,10 +632,8 @@ fn keep_alives_are_queued_over_the_output_limit_then_it_closes() {
 #[test]
 fn transmitting_ends_the_time_over_the_output_limit() {
     let base = quiet_ms(1000);
-    let limits = Limits {
-        max_output_bytes: first_keep_alive_len(&base),
-        ..base
-    };
+    let mut limits = base.clone();
+    limits.max_output_bytes = first_keep_alive_len(&base);
     let mut conn = Connection::new(limits, 0);
     let device_alive = Script::keep_alive(KeepAlive::Seconds(1));
     conn.receive(&device_alive, 500);
@@ -661,11 +657,12 @@ fn transmitting_ends_the_time_over_the_output_limit() {
 #[test]
 fn without_keep_alives_the_output_limit_never_closes() {
     let mut conn = Connection::new(
-        Limits {
-            max_output_bytes: 300,
-            keep_alive_ms: 0,
-            command_timeout_ms: 60_000,
-            ..Limits::default()
+        {
+            let mut limits = Limits::default();
+            limits.max_output_bytes = 300;
+            limits.keep_alive_ms = 0;
+            limits.command_timeout_ms = 60_000;
+            limits
         },
         0,
     );
@@ -679,9 +676,10 @@ fn without_keep_alives_the_output_limit_never_closes() {
 fn event_bytes_flood_closes_with_limit() {
     // 1000 bytes allowed: ten notifications of 100 fit, the eleventh does not.
     let mut conn = Connection::new(
-        Limits {
-            max_pending_event_bytes: 1000,
-            ..quiet()
+        {
+            let mut limits = quiet();
+            limits.max_pending_event_bytes = 1000;
+            limits
         },
         0,
     );
@@ -716,9 +714,10 @@ fn answer_past_event_bytes_ends_closed() {
     // A pending notification holds 60 of 100 bytes; an answer of 50 more
     // cannot be queued, so its command ends with Closed, not silently.
     let mut conn = Connection::new(
-        Limits {
-            max_pending_event_bytes: 100,
-            ..quiet()
+        {
+            let mut limits = quiet();
+            limits.max_pending_event_bytes = 100;
+            limits
         },
         0,
     );
@@ -739,9 +738,10 @@ fn answer_past_event_bytes_ends_closed() {
 #[test]
 fn taking_events_frees_their_bytes() {
     let mut conn = Connection::new(
-        Limits {
-            max_pending_event_bytes: 100,
-            ..quiet()
+        {
+            let mut limits = quiet();
+            limits.max_pending_event_bytes = 100;
+            limits
         },
         0,
     );
@@ -757,9 +757,10 @@ fn taking_events_frees_their_bytes() {
 #[test]
 fn waiting_command_goes_out_after_a_timeout() {
     let mut conn = Connection::new(
-        Limits {
-            max_outstanding: 1,
-            ..quiet()
+        {
+            let mut limits = quiet();
+            limits.max_outstanding = 1;
+            limits
         },
         0,
     );
@@ -831,9 +832,10 @@ fn garbage_answer_fails_one_command_only() {
 #[test]
 fn silence_wins_over_a_deadline_at_the_same_tick() {
     let mut conn = Connection::new(
-        Limits {
-            command_timeout_ms: 3000,
-            ..Limits::default()
+        {
+            let mut limits = Limits::default();
+            limits.command_timeout_ms = 3000;
+            limits
         },
         0,
     );

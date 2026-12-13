@@ -221,10 +221,8 @@ fn json_line(json: &serde_json::Value) -> String {
 }
 
 async fn connect(target: &Target) -> Result<Client, Failure> {
-    let limits = Limits {
-        command_timeout_ms: u64::try_from(target.timeout.as_millis()).unwrap_or(u64::MAX),
-        ..Limits::default()
-    };
+    let mut limits = Limits::default();
+    limits.command_timeout_ms = u64::try_from(target.timeout.as_millis()).unwrap_or(u64::MAX);
     connect_tcp(target.device.as_str(), limits)
         .await
         .map_err(|e| Failure {

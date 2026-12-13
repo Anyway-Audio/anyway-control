@@ -207,10 +207,8 @@ fn bad_requests_are_refused_at_once() {
 fn waiting_writes_are_bounded() {
     let (dev, ch) = amp();
     // A gain's value is 4 bytes.
-    let limits = MirrorLimits {
-        max_value_bytes: 3,
-        ..MirrorLimits::default()
-    };
+    let mut limits = MirrorLimits::default();
+    limits.max_value_bytes = 3;
     let mut rig = Rig::live(dev, limits);
     let g = ch[0].gain.ono();
     assert_eq!(
@@ -218,10 +216,8 @@ fn waiting_writes_are_bounded() {
         Err(Error::TooLarge)
     );
     let (dev, ch) = amp();
-    let limits = MirrorLimits {
-        max_changes: 1,
-        ..MirrorLimits::default()
-    };
+    let mut limits = MirrorLimits::default();
+    limits.max_changes = 1;
     let mut rig = Rig::live(dev, limits);
     let (g, m) = (ch[0].gain.ono(), ch[1].gain.ono());
     rig.set(g, oca_gain::PROP_GAIN, gain(-1.0)).unwrap();
@@ -242,10 +238,8 @@ fn waiting_writes_are_bounded() {
 #[test]
 fn failures_not_taken_count_as_writes() {
     let (dev, ch) = amp();
-    let limits = MirrorLimits {
-        max_changes: 1,
-        ..MirrorLimits::default()
-    };
+    let mut limits = MirrorLimits::default();
+    limits.max_changes = 1;
     let mut rig = Rig::live(dev, limits);
     rig.changes();
     let (g, m) = (ch[0].gain.ono(), ch[1].gain.ono());
@@ -273,10 +267,8 @@ fn failures_not_taken_count_as_writes() {
 #[test]
 fn refused_writes_of_one_property_do_not_grow_the_feed() {
     let (dev, ch) = amp();
-    let limits = MirrorLimits {
-        max_changes: 1,
-        ..MirrorLimits::default()
-    };
+    let mut limits = MirrorLimits::default();
+    limits.max_changes = 1;
     let mut rig = Rig::live(dev, limits);
     rig.changes();
     let g = ch[0].gain.ono();
@@ -325,10 +317,8 @@ fn unwatched_write_leaves_the_copy_alone() {
 #[test]
 fn busy_write_is_retried() {
     let (dev, _) = amp();
-    let conn = Limits {
-        max_queued_commands: 1,
-        ..Limits::default()
-    };
+    let mut conn = Limits::default();
+    conn.max_queued_commands = 1;
     let mut rig = Rig::with(dev, conn, MirrorLimits::default());
     rig.start();
     rig.pump();
@@ -344,10 +334,8 @@ fn busy_write_is_retried() {
 #[test]
 fn write_past_the_output_limit_fails() {
     let (dev, _) = amp();
-    let conn = Limits {
-        max_output_bytes: 2048,
-        ..Limits::default()
-    };
+    let mut conn = Limits::default();
+    conn.max_output_bytes = 2048;
     let mut rig = Rig::with(dev, conn, MirrorLimits::default());
     rig.start();
     rig.pump();
@@ -372,11 +360,9 @@ fn write_past_the_output_limit_fails() {
 #[test]
 fn sync_waits_out_a_full_output_buffer() {
     let (dev, ch) = amp();
-    let conn = Limits {
-        // Room for a few commands between transmits, not for the sync's.
-        max_output_bytes: 120,
-        ..Limits::default()
-    };
+    let mut conn = Limits::default();
+    // Room for a few commands between transmits, not for the sync's.
+    conn.max_output_bytes = 120;
     let mut rig = Rig::with(dev, conn, MirrorLimits::default());
     rig.start();
     rig.pump();
@@ -397,10 +383,8 @@ fn sync_waits_out_a_full_output_buffer() {
 /// the mirror reaches `Live`, truncated.
 #[test]
 fn an_output_limit_below_one_command_fails_the_commands() {
-    let conn = Limits {
-        max_output_bytes: 20,
-        ..Limits::default()
-    };
+    let mut conn = Limits::default();
+    conn.max_output_bytes = 20;
     let mut s = Scripted::with_limits(conn, MirrorLimits::default());
     s.serve(base);
     assert_eq!(s.mirror.state(), MirrorState::Live);

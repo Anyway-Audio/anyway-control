@@ -24,13 +24,12 @@ fn m(level: u16, index: u16) -> MethodId {
 }
 
 fn device(limits: Limits) -> Device {
-    let info = DeviceInfo {
-        model: "Virtual Amp".into(),
-        manufacturer: "Primo Mobile".into(),
-        serial: "0001".into(),
-        name: "Amp 1".into(),
-        version: "0.1".into(),
-    };
+    let mut info = DeviceInfo::default();
+    info.model = "Virtual Amp".into();
+    info.manufacturer = "Primo Mobile".into();
+    info.serial = "0001".into();
+    info.name = "Amp 1".into();
+    info.version = "0.1".into();
     Device::new(info, limits)
 }
 
@@ -235,9 +234,10 @@ async fn quiet_peer_without_keepalive_stays_open() {
 /// keeps accepting, and a session freed by a peer that leaves is reused.
 #[tokio::test]
 async fn session_limit_closes_new_connections() {
-    let (addr, _handle) = start(Limits {
-        max_sessions: 1,
-        ..Limits::default()
+    let (addr, _handle) = start({
+        let mut limits = Limits::default();
+        limits.max_sessions = 1;
+        limits
     })
     .await;
     let mut a = Client::connect(addr).await;
@@ -264,10 +264,11 @@ async fn session_limit_closes_new_connections() {
 /// that drained the device into a buffer of its own would never close it.
 #[tokio::test]
 async fn peer_that_does_not_read_is_closed() {
-    let (addr, _handle) = start(Limits {
+    let (addr, _handle) = start({
+        let mut limits = Limits::default();
         // More than the answers to one 64 KiB read of commands.
-        max_queued_bytes: 256 << 10,
-        ..Limits::default()
+        limits.max_queued_bytes = 256 << 10;
+        limits
     })
     .await;
     let mut c = Client::connect(addr).await;
@@ -313,9 +314,10 @@ async fn member_announcement_past_the_queue_closes_the_socket() {
     use aes70_model::{
         oca_subscription_manager as sm, OcaEvent, OcaEventID, OcaNotificationDeliveryMode,
     };
-    let (addr, handle) = start(Limits {
-        max_queued_bytes: 4096,
-        ..Limits::default()
+    let (addr, handle) = start({
+        let mut limits = Limits::default();
+        limits.max_queued_bytes = 4096;
+        limits
     })
     .await;
     let mut c = Client::connect(addr).await;

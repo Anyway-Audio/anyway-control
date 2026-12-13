@@ -483,13 +483,11 @@ async fn peer_that_never_reads_makes_calls_fail_not_queue() {
         // Held open, never read.
         let _ = held_tx.send(stream);
     });
-    let limits = Limits {
-        max_output_bytes: 64 << 10,
-        max_outstanding: 100_000,
-        command_timeout_ms: 600_000,
-        keep_alive_ms: 0,
-        ..Limits::default()
-    };
+    let mut limits = Limits::default();
+    limits.max_output_bytes = 64 << 10;
+    limits.max_outstanding = 100_000;
+    limits.command_timeout_ms = 600_000;
+    limits.keep_alive_ms = 0;
     let client = connect_tcp(addr, limits).await.unwrap();
     let _peer = soon("accept", held).await.unwrap();
     let call = |method, len: usize| {
@@ -638,12 +636,10 @@ async fn relay(device: SocketAddr) -> (SocketAddr, watch::Sender<bool>) {
 async fn refused_unsubscribe_is_retried() {
     let (device, handle, gain) = running_amp().await;
     let (addr, gate) = relay(device).await;
-    let limits = Limits {
-        max_outstanding: 1,
-        max_queued_commands: 1,
-        max_subscriptions: 1,
-        ..Limits::default()
-    };
+    let mut limits = Limits::default();
+    limits.max_outstanding = 1;
+    limits.max_queued_commands = 1;
+    limits.max_subscriptions = 1;
     let client = connect_tcp(addr, limits).await.unwrap();
     let sub = client
         .subscribe(gain.ono(), oca_root::PROPERTY_CHANGED)

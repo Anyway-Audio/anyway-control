@@ -88,9 +88,10 @@ fn writes_gain() {
 #[test]
 fn write_wrong_type_is_encode_error() {
     let mut conn = Connection::new(
-        Limits {
-            keep_alive_ms: 60_000,
-            ..Limits::default()
+        {
+            let mut limits = Limits::default();
+            limits.keep_alive_ms = 60_000;
+            limits
         },
         0,
     );

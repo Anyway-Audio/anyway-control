@@ -379,13 +379,11 @@ fn managers_and_root_block_start_not_lockable() {
 /// the last one it sees is NoLock.
 #[test]
 fn lock_then_overflow_in_one_pdu_ends_unlocked() {
-    let mut dev = Device::new(
-        DeviceInfo::default(),
-        Limits {
-            max_queued_bytes: 100,
-            ..Limits::default()
-        },
-    );
+    let mut dev = Device::new(DeviceInfo::default(), {
+        let mut limits = Limits::default();
+        limits.max_queued_bytes = 100;
+        limits
+    });
     let g = dev.add(dev.root(), "gain", TestGain(0.0)).unwrap().ono();
     let mut a = Peer::connect(&mut dev);
     let mut b = Peer::connect(&mut dev);
@@ -429,13 +427,11 @@ fn lock_then_overflow_in_one_pdu_ends_unlocked() {
 /// session hears of both.
 #[test]
 fn lock_release_that_overflows_closes_and_releases_in_turn() {
-    let mut dev = Device::new(
-        DeviceInfo::default(),
-        Limits {
-            max_queued_bytes: 100,
-            ..Limits::default()
-        },
-    );
+    let mut dev = Device::new(DeviceInfo::default(), {
+        let mut limits = Limits::default();
+        limits.max_queued_bytes = 100;
+        limits
+    });
     let g1 = dev.add(dev.root(), "g1", TestGain(0.0)).unwrap();
     let g2 = dev.add(dev.root(), "g2", TestGain(0.0)).unwrap().ono();
     let mut a = Peer::connect(&mut dev);

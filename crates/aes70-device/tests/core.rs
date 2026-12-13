@@ -84,13 +84,13 @@ fn m(level: u16, index: u16) -> MethodId {
 }
 
 fn info() -> DeviceInfo {
-    DeviceInfo {
-        model: "Virtual Amp".into(),
-        manufacturer: "Primo Mobile".into(),
-        serial: "0001".into(),
-        name: "Amp 1".into(),
-        version: "0.1".into(),
-    }
+    let mut info = DeviceInfo::default();
+    info.model = "Virtual Amp".into();
+    info.manufacturer = "Primo Mobile".into();
+    info.serial = "0001".into();
+    info.name = "Amp 1".into();
+    info.version = "0.1".into();
+    info
 }
 
 fn device() -> Device {
@@ -320,10 +320,8 @@ fn several_commands_one_pdu() {
 #[test]
 fn answers_past_queue_limit_close_the_session() {
     const LIMIT: usize = 4096;
-    let limits = Limits {
-        max_queued_bytes: LIMIT,
-        ..Limits::default()
-    };
+    let mut limits = Limits::default();
+    limits.max_queued_bytes = LIMIT;
     let mut dev = Device::new(info(), limits);
     for i in 0..40 {
         dev.add(dev.root(), &format!("Ch {i}"), Block::new())
@@ -353,10 +351,8 @@ fn answers_past_queue_limit_close_the_session() {
 /// the session counts towards it.
 #[test]
 fn queued_bytes_count_towards_the_limit() {
-    let limits = Limits {
-        max_queued_bytes: 100,
-        ..Limits::default()
-    };
+    let mut limits = Limits::default();
+    limits.max_queued_bytes = 100;
     let mut dev = Device::new(info(), limits);
     let p = Peer::connect(&mut dev);
     // 100 / 1.1 is answered with a 30-byte response PDU.
@@ -414,10 +410,8 @@ fn undecodable_pdu_closes_the_session() {
 
 #[test]
 fn max_sessions() {
-    let limits = Limits {
-        max_sessions: 2,
-        ..Limits::default()
-    };
+    let mut limits = Limits::default();
+    limits.max_sessions = 2;
     let mut dev = Device::new(info(), limits);
     let a = dev.connect(0).unwrap();
     let _b = dev.connect(0).unwrap();
@@ -543,12 +537,14 @@ fn long_identity_is_cut() {
     let long = "x".repeat(70_000);
     let accents = "é".repeat(70_000);
     let mut dev = Device::new(
-        DeviceInfo {
-            model: long.clone(),
-            manufacturer: accents.clone(),
-            serial: long.clone(),
-            name: long.clone(),
-            version: long.clone(),
+        {
+            let mut info = DeviceInfo::default();
+            info.model = long.clone();
+            info.manufacturer = accents.clone();
+            info.serial = long.clone();
+            info.name = long.clone();
+            info.version = long.clone();
+            info
         },
         Limits::default(),
     );

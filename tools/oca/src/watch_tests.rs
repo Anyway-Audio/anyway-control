@@ -221,10 +221,8 @@ fn loss_before_the_first_live_fails_without_retry() {
 #[test]
 fn a_value_that_becomes_unreadable_is_printed_so() {
     // A label longer than the mirror keeps becomes Unreadable(TooLarge).
-    let limits = MirrorLimits {
-        max_value_bytes: 32,
-        ..MirrorLimits::default()
-    };
+    let mut limits = MirrorLimits::default();
+    limits.max_value_bytes = 32;
     let mut rig = Rig::new(limits);
     let mut run = all();
     let start = rig.started(&mut run);
@@ -387,10 +385,8 @@ fn printed_paths_are_built_once_per_tree_change() {
 #[test]
 fn labels_arriving_with_value_changes_do_not_rebuild_paths() {
     use aes70_device::generated::OcaWorker;
-    let limits = aes70_device::Limits {
-        max_subscriptions_per_session: 20_000,
-        ..aes70_device::Limits::default()
-    };
+    let mut limits = aes70_device::Limits::default();
+    limits.max_subscriptions_per_session = 20_000;
     let mut dev = Device::new(DeviceInfo::default(), limits);
     let root = dev.root();
     let gain = dev

@@ -36,13 +36,13 @@ pub struct Channel {
 
 /// Who the virtual amp is.
 pub fn amp_info() -> DeviceInfo {
-    DeviceInfo {
-        model: "Virtual Amp".into(),
-        manufacturer: "Primo Mobile".into(),
-        serial: "0001".into(),
-        name: "Virtual Amp".into(),
-        version: "1.0".into(),
-    }
+    let mut info = DeviceInfo::default();
+    info.model = "Virtual Amp".into();
+    info.manufacturer = "Primo Mobile".into();
+    info.serial = "0001".into();
+    info.name = "Virtual Amp".into();
+    info.version = "1.0".into();
+    info
 }
 
 /// The virtual amp: "Ch 1" and "Ch 2", each a gain, a mute and a level.

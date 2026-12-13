@@ -137,10 +137,8 @@ fn refusals_during_the_sync_cannot_overflow_the_feed() {
             _ => base(c),
         }
     };
-    let limits = MirrorLimits {
-        max_changes: 10,
-        ..MirrorLimits::default()
-    };
+    let mut limits = MirrorLimits::default();
+    limits.max_changes = 10;
     let mut s = Scripted::new(limits);
     s.serve(answer);
     assert_eq!(s.mirror.state(), MirrorState::Live);
