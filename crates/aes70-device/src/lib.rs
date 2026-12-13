@@ -38,7 +38,7 @@ pub use block::Block;
 pub use context::{Context, RaisedEvent, SessionId};
 pub use device::Device;
 pub use handle::{AddError, Handle};
-pub use managers::{DeviceManager, SubscriptionManager};
+pub use managers::{DeviceManager, DeviceManagerHook, SubscriptionManager};
 pub use object::{ClassDispatch, Object};
 pub use setup::{DeviceInfo, Limits};
 pub use tree::Tree;
@@ -80,8 +80,8 @@ pub const PROVISIONAL: &[&str] = &[
     "OcaManufacturer holds the manufacturer's name",
     "OcaProduct holds the model as name and model ID, the version as revision level and the manufacturer as brand name",
     "every other field of OcaManufacturer and OcaProduct is empty or zero",
-    "GetDeviceRole answers an empty string",
-    "GetMessage answers an empty string",
+    "GetDeviceRole answers an empty string until a DeviceManagerHook accepts a role",
+    "GetMessage answers an empty string until a DeviceManagerHook accepts a message",
     "GetResetCause answers PowerOn",
     "GetOperationalState answers NormalOperation with no details",
     "the subscription manager is always present at object 4",
@@ -176,6 +176,8 @@ pub const PROVISIONAL: &[&str] = &[
     "WorkerBase::new and AgentBase::new cut a label to its first 255 bytes, at a character boundary",
     "SetLabel refuses a label longer than 255 bytes with ParameterOutOfRange",
     "text the device holds (identity, roles, labels) is at most 255 bytes: local code's longer text is cut at a character boundary; SetLabel and SetDeviceName over the network refuse longer text with ParameterOutOfRange",
+    "with a DeviceManagerHook set, SetDeviceRole, SetUserInventoryCode and SetMessage refuse text longer than 255 bytes with ParameterOutOfRange before the hook is asked; without one they answer NotImplemented, whatever the length",
+    "GetUserInventoryCode and GetEnabled answer NotImplemented until a DeviceManagerHook accepts a value",
     "a case-insensitive string comparison (OcaStringComparisonType) compares the Unicode lowercase forms of both strings",
     "a block search's class filter matches objects of the class it names and of every class derived from it (whose class ID it begins)",
     "a block search result field that the ResultFlags do not ask for is sent empty or zero",

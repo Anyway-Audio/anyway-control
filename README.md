@@ -170,6 +170,18 @@ This writes the model crate's `src/generated/`, and the `src/generated.rs` of `a
   New `tcp::Client::subscribe_event(emitter, event)`, generic over it,
   gives a `TypedSubscription<T>` of the event's data; it fails as
   `subscribe` does, `Error::OutputFull` included. Additions only.
+- `aes70-device`: new `DeviceManagerHook`, set with `DeviceManager::set_hook` (and
+  removed with `DeviceManager::clear_hook`), lets the device maker accept,
+  change or refuse `SetDeviceName`, `SetDeviceRole`,
+  `SetUserInventoryCode`, `SetEnabled` and `SetMessage`, from controllers
+  and local code alike: the controller receives the hook's refusal status,
+  and subscribers get `PropertyChanged` only for an accepted value that
+  differs from the one held. With a hook, those four other items work:
+  `GetDeviceRole` and `GetMessage` answer the value kept (empty before),
+  `GetUserInventoryCode` and `GetEnabled` answer `NotImplemented` until a
+  value is accepted. Without a hook the manager behaves exactly as before.
+  `DeviceManager`'s `Debug` output now lists these items and whether a hook
+  is set.
 
 ## Changes in 0.1.0-alpha.3
 

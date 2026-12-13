@@ -125,13 +125,62 @@ ancestor class gets the class name appended
 (`OcaMediaClock.GetLockState` is `get_lock_state_media_clock`). Old method
 names that share an ID with a renamed method get no function of their own.
 
+## Saving or refusing the device name
+
+The device manager (object 1) is built in, and `add_at` will not replace
+it. To decide its settable items yourself, set a `DeviceManagerHook` on
+it: `SetDeviceName`, `SetDeviceRole`, `SetUserInventoryCode`,
+`SetEnabled` and `SetMessage` ask the hook first, from a controller or
+from local code. `Ok(value)` keeps `value` (which may differ from the one
+asked for) and announces it when it changed; `Err(status)` answers the
+controller `status` and changes and announces nothing. Text past 255 bytes
+is refused with `ParameterOutOfRange` before the hook is asked. Each method
+you do not write behaves as without a hook: the name is accepted, the other
+items answer `NotImplemented`. Without a hook nothing changes.
+
+```rust
+use aes70_device::generated::OcaDeviceManager;
+use aes70_device::model::{OcaStatus, OcaString};
+use aes70_device::{Device, DeviceInfo, DeviceManagerHook, Limits, SessionId};
+
+/// Stands for a settings file.
+struct SaveName {
+    saved: Option<String>,
+}
+
+impl DeviceManagerHook for SaveName {
+    fn set_device_name(
+        &mut self,
+        _from: Option<SessionId>,
+        name: OcaString,
+    ) -> Result<OcaString, OcaStatus> {
+        if name.trim().is_empty() {
+            return Err(OcaStatus::ParameterOutOfRange);
+        }
+        // Write the settings file here; an error refuses the name:
+        // return Err(OcaStatus::ProcessingFailed).
+        self.saved = Some(name.clone());
+        Ok(name)
+    }
+}
+
+let mut device = Device::new(DeviceInfo { name: "Amp 1".into(), ..DeviceInfo::default() }, Limits::default());
+let dm = device.device_manager();
+device.with(dm, |m, _| m.set_hook(SaveName { saved: None }));
+// Local code goes through the hook too (with no session).
+assert_eq!(device.with(dm, |m, cx| m.set_device_name(cx, " ".into())), Err(OcaStatus::ParameterOutOfRange));
+assert_eq!(device.with(dm, |m, cx| m.set_device_name(cx, "Stage Left".into())), Ok(()));
+assert_eq!(device.with(dm, |m, cx| m.get_device_name(cx)), Ok("Stage Left".into()));
+```
+
 ## What is in the crate
 
 - `Device`: the object tree and the controllers' sessions, with no networking
   of its own: bytes and a millisecond clock in, bytes out. It answers the
   `OcaRoot` methods of every object itself, locks included, and holds the root
   block (object 100), a `DeviceManager` (1) filled in from `DeviceInfo` and a
-  `SubscriptionManager` (4). `Block` is a ready-made block that lists its
+  `SubscriptionManager` (4); a `DeviceManagerHook` set on the device manager
+  decides its settable items. `Block` is a ready-made block that lists its
   members and finds them by role and by role path (not by label).
 - Subscriptions in the old style (PDU type 2, with subscriber method and
   context) and the new style (PDU type 5); events are sent to every matching
@@ -206,6 +255,18 @@ in each string setting.
   can close another; check `is_open` after `transmit` (the TCP server
   does, and closes the socket). A block too long to list (over 65535
   members) counts one dropped event per announcement, not one per add.
+- New `DeviceManagerHook`, set with `DeviceManager::set_hook` (and
+  removed with `DeviceManager::clear_hook`), lets the device maker accept,
+  change or refuse `SetDeviceName`, `SetDeviceRole`,
+  `SetUserInventoryCode`, `SetEnabled` and `SetMessage`, from controllers
+  and local code alike: the controller receives the hook's refusal status,
+  and subscribers get `PropertyChanged` only for an accepted value that
+  differs from the one held. With a hook, those four other items work:
+  `GetDeviceRole` and `GetMessage` answer the value kept (empty before),
+  `GetUserInventoryCode` and `GetEnabled` answer `NotImplemented` until a
+  value is accepted. Without a hook the manager behaves exactly as before.
+  `DeviceManager`'s `Debug` output now lists these items and whether a hook
+  is set.
 
 ## Rust version
 
@@ -236,8 +297,8 @@ nor the wire-format notes settle, one line each:
 - OcaManufacturer holds the manufacturer's name
 - OcaProduct holds the model as name and model ID, the version as revision level and the manufacturer as brand name
 - every other field of OcaManufacturer and OcaProduct is empty or zero
-- GetDeviceRole answers an empty string
-- GetMessage answers an empty string
+- GetDeviceRole answers an empty string until a DeviceManagerHook accepts a role
+- GetMessage answers an empty string until a DeviceManagerHook accepts a message
 - GetResetCause answers PowerOn
 - GetOperationalState answers NormalOperation with no details
 - the subscription manager is always present at object 4
@@ -332,6 +393,8 @@ nor the wire-format notes settle, one line each:
 - WorkerBase::new and AgentBase::new cut a label to its first 255 bytes, at a character boundary
 - SetLabel refuses a label longer than 255 bytes with ParameterOutOfRange
 - text the device holds (identity, roles, labels) is at most 255 bytes: local code's longer text is cut at a character boundary; SetLabel and SetDeviceName over the network refuse longer text with ParameterOutOfRange
+- with a DeviceManagerHook set, SetDeviceRole, SetUserInventoryCode and SetMessage refuse text longer than 255 bytes with ParameterOutOfRange before the hook is asked; without one they answer NotImplemented, whatever the length
+- GetUserInventoryCode and GetEnabled answer NotImplemented until a DeviceManagerHook accepts a value
 - a case-insensitive string comparison (OcaStringComparisonType) compares the Unicode lowercase forms of both strings
 - a block search's class filter matches objects of the class it names and of every class derived from it (whose class ID it begins)
 - a block search result field that the ResultFlags do not ask for is sent empty or zero
