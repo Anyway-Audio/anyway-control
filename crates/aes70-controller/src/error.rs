@@ -30,6 +30,10 @@ pub enum Error {
     /// the bytes not yet transmitted past `Limits::max_output_bytes`.
     /// Nothing was queued and the connection stays open.
     OutputFull,
+    /// The command's PDU alone is larger than `Limits::max_output_bytes`:
+    /// it can never be sent on this connection, however long the caller
+    /// waits. Nothing was queued and the connection stays open.
+    PduTooLarge,
     /// A subscription's buffer overflowed: this many notifications were
     /// dropped, oldest first (from `tcp::TypedSubscription::next`).
     Lagged(u64),
@@ -86,6 +90,9 @@ impl fmt::Display for Error {
             Error::Closed(r) => write!(f, "the connection is closed: {r}"),
             Error::OutputFull => {
                 f.write_str("too many bytes wait to be sent: the device is not taking them")
+            }
+            Error::PduTooLarge => {
+                f.write_str("the command is larger than the connection's output limit")
             }
             Error::Lagged(n) => write!(f, "{n} notifications dropped for want of room"),
             Error::TooLarge => f.write_str("the value is larger than the mirror keeps"),

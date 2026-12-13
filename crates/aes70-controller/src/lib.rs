@@ -60,6 +60,7 @@ pub const PROVISIONAL: &[&str] = &[
     "a command's timeout runs from when it goes on the wire, not from when it is queued",
     "a keep-alive interval of 0 sends no keep-alive and never closes for silence",
     "a command, subscribe or write whose PDU would take the bytes not yet transmitted past max_output_bytes is OutputFull and queues nothing; keep-alives are queued regardless, and three keep-alive intervals over the limit close with Limit(\"output bytes\"), never without keep-alives",
+    "a command, subscribe or write whose PDU alone is larger than max_output_bytes is PduTooLarge, for good, and queues nothing; the mirror ends such work as if the device had refused it (a read Unreadable(PduTooLarge), a write WriteFailed, a member or manager list unread and the mirror truncated)",
     "the first subscribe uses AddSubscription2 (3.8) with delivery mode Normal and an empty destination",
     "a subscribe answered NotImplemented or BadMethod switches the connection to the old style for good and is repeated with AddSubscription (3.1)",
     "an old-style subscribe names subscriber method 1.1 of object 0, an empty context, delivery mode Normal and an empty destination",

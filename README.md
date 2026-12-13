@@ -213,6 +213,15 @@ This writes the model crate's `src/generated/`, and the `src/generated.rs` of `a
   can see fewer (the entry is read from the mirror either way). The
   mirror's queue of labels to read is now kept per object (in object
   number order, once each), and an object removed leaves it.
+- `aes70-controller`: a command, subscribe or write whose PDU alone is
+  larger than `Limits::max_output_bytes` now fails with the new
+  `Error::PduTooLarge` (it was `OutputFull`, which waiting never cured:
+  a caller retrying on `OutputFull` looped for ever, and a mirror with a
+  limit smaller than one command retried its sync for ever, never reaching
+  `Live`). The mirror ends such work as if the device had refused it: a
+  read is `Unreadable(PduTooLarge)`, a write ends with `WriteFailed`, a
+  member or manager list is unread and the mirror truncated. A refused
+  unsubscribe over TCP is not retried for it.
 
 ## Changes in 0.1.0-alpha.3
 

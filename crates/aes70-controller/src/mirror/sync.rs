@@ -418,10 +418,16 @@ impl Mirror {
         }))
     }
 
-    /// `work` could not be sent, for `e` (its parameters did not encode).
+    /// `work` could not be sent, for `e` (its parameters did not encode,
+    /// or its command is larger than the connection's output limit): it
+    /// ends as if the device had refused it.
     fn failed(&mut self, work: Work, e: Error) {
         match work {
             Work::Identity(r) => self.take_identity(r, Err(e)),
+            Work::Managers => self.truncate(),
+            Work::Members(b) => self.members_unread(b),
+            Work::Role(o) => self.set_role(o, None),
+            Work::Label(o) => self.label_known(o, None),
             Work::Read(o, id) => self.store(o, id, ValueState::Unreadable(e), None, None),
             Work::Subscribe(o) => self.subscribe_ended(o, false),
             Work::Write(o, id) => self.write_unsent(o, id, e),

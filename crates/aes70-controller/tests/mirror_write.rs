@@ -392,6 +392,22 @@ fn sync_waits_out_a_full_output_buffer() {
     );
 }
 
+/// An output limit smaller than one command: the sync does not retry
+/// for ever. Each command fails for good (`PduTooLarge`), as if refused:
+/// the mirror reaches `Live`, truncated.
+#[test]
+fn an_output_limit_below_one_command_fails_the_commands() {
+    let conn = Limits {
+        max_output_bytes: 20,
+        ..Limits::default()
+    };
+    let mut s = Scripted::with_limits(conn, MirrorLimits::default());
+    s.serve(base);
+    assert_eq!(s.mirror.state(), MirrorState::Live);
+    assert!(s.mirror.truncated());
+    assert!(!s.mirror.root().unwrap().members_read);
+}
+
 // ---------------------------------------------------------------------
 // Read-back and removal, against a script.
 

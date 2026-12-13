@@ -235,9 +235,10 @@ impl Connection {
     }
 
     /// Sends `call`, or queues it until a slot is free. `Err`, nothing
-    /// queued: its parameters do not encode (`Encode`), its PDU would take
-    /// the bytes not yet transmitted past `Limits::max_output_bytes`
-    /// (`OutputFull`), too much is waiting (`Busy`), or the connection is
+    /// queued: its parameters do not encode (`Encode`), its PDU alone is
+    /// larger than `Limits::max_output_bytes` (`PduTooLarge`, for good),
+    /// its PDU would take the bytes not yet transmitted past it
+    /// (`OutputFull`, until they are transmitted), too much is waiting (`Busy`), or the connection is
     /// closed (`Closed`).
     pub fn send<R>(&mut self, call: Call<R>, now: u64) -> Result<Token<R>, Error> {
         self.advance(now);
@@ -262,6 +263,9 @@ impl Connection {
             &mut pdu,
         )
         .map_err(Error::Encode)?;
+        if pdu.len() > self.limits.max_output_bytes {
+            return Err(Error::PduTooLarge);
+        }
         if self.out.len().saturating_add(pdu.len()) > self.limits.max_output_bytes {
             return Err(Error::OutputFull);
         }

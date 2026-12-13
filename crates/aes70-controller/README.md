@@ -536,6 +536,15 @@ measures a mirror of about 100,000 objects against `max_total_bytes`.
   can see fewer (the entry is read from the mirror either way). The
   mirror's queue of labels to read is now kept per object (in object
   number order, once each), and an object removed leaves it.
+- `aes70-controller`: a command, subscribe or write whose PDU alone is
+  larger than `Limits::max_output_bytes` now fails with the new
+  `Error::PduTooLarge` (it was `OutputFull`, which waiting never cured:
+  a caller retrying on `OutputFull` looped for ever, and a mirror with a
+  limit smaller than one command retried its sync for ever, never reaching
+  `Live`). The mirror ends such work as if the device had refused it: a
+  read is `Unreadable(PduTooLarge)`, a write ends with `WriteFailed`, a
+  member or manager list is unread and the mirror truncated. A refused
+  unsubscribe over TCP is not retried for it.
 
 ## Rust version
 
@@ -555,6 +564,7 @@ the model nor the wire-format notes settle, one line each:
 - a command's timeout runs from when it goes on the wire, not from when it is queued
 - a keep-alive interval of 0 sends no keep-alive and never closes for silence
 - a command, subscribe or write whose PDU would take the bytes not yet transmitted past max_output_bytes is OutputFull and queues nothing; keep-alives are queued regardless, and three keep-alive intervals over the limit close with Limit("output bytes"), never without keep-alives
+- a command, subscribe or write whose PDU alone is larger than max_output_bytes is PduTooLarge, for good, and queues nothing; the mirror ends such work as if the device had refused it (a read Unreadable(PduTooLarge), a write WriteFailed, a member or manager list unread and the mirror truncated)
 - the first subscribe uses AddSubscription2 (3.8) with delivery mode Normal and an empty destination
 - a subscribe answered NotImplemented or BadMethod switches the connection to the old style for good and is repeated with AddSubscription (3.1)
 - an old-style subscribe names subscriber method 1.1 of object 0, an empty context, delivery mode Normal and an empty destination

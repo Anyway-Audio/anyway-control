@@ -544,6 +544,36 @@ fn send_past_the_output_limit_fails_and_queues_nothing() {
     assert_eq!(conn.poll_event(), None);
 }
 
+/// A command whose PDU alone is past the limit can never go: it fails
+/// with its own error, not `OutputFull`, which waiting would cure; so does
+/// a subscribe whose command is.
+#[test]
+fn a_command_larger_than_the_output_limit_is_refused_for_good() {
+    let limits = Limits {
+        max_output_bytes: 100,
+        ..quiet()
+    };
+    let mut conn = Connection::new(limits, 0);
+    Script::new().read(&mut conn);
+    assert_eq!(conn.send(big(200), 0).err(), Some(Error::PduTooLarge));
+    conn.send(big(10), 0).unwrap();
+    let mut conn = Connection::new(
+        Limits {
+            max_output_bytes: 20,
+            ..quiet()
+        },
+        0,
+    );
+    Script::new().read(&mut conn);
+    let event = EventId { level: 1, index: 1 };
+    assert_eq!(
+        conn.subscribe(GAIN, event, 0).err(),
+        Some(Error::PduTooLarge)
+    );
+    assert_eq!(conn.subscriptions(), 0);
+    assert_eq!(conn.closed(), None);
+}
+
 #[test]
 fn subscribe_past_the_output_limit_fails_and_queues_nothing() {
     let event = EventId { level: 1, index: 1 };

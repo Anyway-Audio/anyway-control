@@ -345,7 +345,7 @@ impl Task<'_> {
         while let Some(&key) = self.unsubscribing.front() {
             match self.conn.unsubscribe(key.0, key.1, now) {
                 Err(Error::Busy | Error::OutputFull) => return,
-                // Ok, or Closed: done with it either way.
+                // Ok, Closed or PduTooLarge: done with it either way.
                 _ => {
                     self.unsubscribing.pop_front();
                 }
