@@ -20,6 +20,13 @@ struct Slot {
     notified: bool,
 }
 
+/// A write checked against the copy: its setter and its value, encoded.
+#[derive(Debug)]
+pub(crate) struct Prepared {
+    method: MethodId,
+    bytes: Vec<u8>,
+}
+
 /// A value waiting to be written, encoded once, with its setter.
 #[derive(Debug)]
 struct Waiting {
@@ -70,10 +77,26 @@ impl Mirror {
         value: Value,
         now: u64,
     ) -> Result<(), Error> {
-        if self.state != MirrorState::Live {
+        if !self.is_on(conn) {
             return Err(Error::NotLive);
         }
-        if !self.is_on(conn) {
+        let prepared = self.check_write(ono, id, &value, &[])?;
+        self.set_prepared(conn, ono, id, value, prepared, now)
+    }
+
+    /// What [`Mirror::set`] refuses that the copy shows, in its order,
+    /// and otherwise the setter and the encoded value. `queued` are writes
+    /// waiting elsewhere to be handed to `set_prepared` (the TCP handle's
+    /// queue): they count against `MirrorLimits::max_changes` as the
+    /// mirror's own do.
+    pub(crate) fn check_write(
+        &self,
+        ono: u32,
+        id: PropertyId,
+        value: &Value,
+        queued: &[(u32, PropertyId)],
+    ) -> Result<Prepared, Error> {
+        if self.state != MirrorState::Live {
             return Err(Error::NotLive);
         }
         let entry = self.objects.get(&ono).ok_or(Error::UnknownObject)?;
@@ -82,9 +105,42 @@ impl Mirror {
             .ok_or(Error::NoSetter)?
             .id;
         let mut bytes = Vec::new();
-        encode_value(&p.info.ty, &value, &mut bytes).map_err(Error::Encode)?;
+        encode_value(&p.info.ty, value, &mut bytes).map_err(Error::Encode)?;
         if bytes.len() > self.limits.max_value_bytes {
             return Err(Error::TooLarge);
+        }
+        let key = (ono, id);
+        if !self.writes.slots.contains_key(&key) && !queued.contains(&key) {
+            let mut others: Vec<&(u32, PropertyId)> = queued
+                .iter()
+                .filter(|k| !self.writes.slots.contains_key(k))
+                .collect();
+            others.sort_unstable();
+            others.dedup();
+            if self.writes.slots.len() + others.len() >= self.limits.max_changes {
+                return Err(Error::Busy);
+            }
+        }
+        Ok(Prepared { method, bytes })
+    }
+
+    /// Writes a value [`Mirror::check_write`] passed, on `conn`; what can
+    /// have changed since is checked again (`NotLive`, also off its own
+    /// connection; `UnknownObject`; `Busy`).
+    pub(crate) fn set_prepared(
+        &mut self,
+        conn: &mut Connection,
+        ono: u32,
+        id: PropertyId,
+        value: Value,
+        prepared: Prepared,
+        now: u64,
+    ) -> Result<(), Error> {
+        if self.state != MirrorState::Live || !self.is_on(conn) {
+            return Err(Error::NotLive);
+        }
+        if !self.objects.contains_key(&ono) {
+            return Err(Error::UnknownObject);
         }
         let key = (ono, id);
         if !self.writes.slots.contains_key(&key)
@@ -95,8 +151,8 @@ impl Mirror {
         let slot = self.writes.slots.entry(key).or_default();
         let waiting = Waiting {
             value,
-            method,
-            bytes,
+            method: prepared.method,
+            bytes: prepared.bytes,
         };
         match &slot.in_flight {
             Some((_, v)) if *v == waiting.value => slot.waiting = None,

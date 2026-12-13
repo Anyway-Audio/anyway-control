@@ -181,7 +181,10 @@ closure on the copy under its lock, `take_changes()` drains the feed,
 `watch`, `unwatch` and `watch_all` are queued for the task (never lost
 between connections), `set` checks what the copy can tell and queues the
 write (`Busy` past `WRITE_QUEUE`, 256), `set_waker` is called after each
-batch of changes (a graphical program asks for a redraw), `changed().await`
+batch of changes and after each failed attempt to connect (a graphical
+program asks for a redraw; one that panics is dropped),
+`failed_attempts()` counts the attempts that failed since the mirror was
+last `Live` (each bounded by `connect_timeout_ms`), `changed().await`
 resolves while changes wait, and `client()` gives a `Client` of the
 mirrored connection, whose calls and subscriptions share it with the
 mirror. The task ends when every handle is dropped.
@@ -250,4 +253,5 @@ the model nor the wire-format notes settle, one line each:
 - a watch of an object whose class ID changed across a recovery is dropped with the old object
 - mirror_tcp waits first_retry_ms after a failed attempt or a loss, doubled after each attempt that does not reach Live, up to max_retry_ms; a sync that reaches Live starts it again from first_retry_ms
 - MirrorHandle keeps watch, unwatch and watch_all as each object's latest wish, watch_all clearing those before it, until the task hands them to the mirror on a connection
-- a write MirrorHandle::set queued that the mirror then refuses ends with WriteFailed carrying the mirror's error; one still queued when the connection is lost carries Closed(Transport)
+- a write MirrorHandle::set queued that the mirror then refuses ends with WriteFailed carrying the mirror's error; one still queued when the connection is lost carries Closed with the connection's reason
+- an attempt to connect fails when refused, past connect_timeout_ms, or when its connection is lost before the sync reaches Live; MirrorHandle::failed_attempts counts them since the mirror was last Live, and each wakes the wake function

@@ -58,7 +58,8 @@ enum Command {
     /// object, then "<role path>.<Property> = <value>" for each change,
     /// with "# lost connection", "# reconnected", "# missed changes" and
     /// "# incomplete" as they happen; reconnects once the device has been
-    /// reached. An object with no known role path prints as #<number>.
+    /// reached. An object with no known role path prints as #<number>, a
+    /// property that cannot be read as "<path>.<Property> unreadable (why)".
     Watch(watch::Watch),
 }
 
@@ -125,6 +126,7 @@ fn seconds(s: &str) -> Result<Duration, String> {
 }
 
 /// Why a command failed: its exit code and message.
+#[derive(Debug)]
 struct Failure {
     code: u8,
     message: String,

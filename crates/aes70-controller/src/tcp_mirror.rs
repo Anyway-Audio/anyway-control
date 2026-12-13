@@ -13,18 +13,20 @@
 //! that never await. A poisoned mutex is taken over as it is: only a
 //! panic in a caller's [`MirrorHandle::read`] closure, which sees the mirror
 //! read-only and so cannot leave it half-changed, can poison it from
-//! outside the task, and the task does not stop for it.
+//! outside the task, and the task does not stop for it. Should the task
+//! end any other way than by its handles going (a panic, say), the copy is
+//! left `Lost` and [`MirrorHandle::client`] `None`.
 
-use crate::mirror::{Change, Mirror, MirrorLimits, MirrorState};
-use crate::tcp::{runner, Client, Rider};
-use crate::{generic, CloseReason, Connection, Error, Event, Limits};
+use crate::mirror::{Change, Mirror, MirrorLimits, Prepared};
+use crate::tcp::Client;
+use crate::{Connection, Error, Limits};
 use aes70_model::PropertyId;
-use aes70_ocp1::{encode_value, Value};
-use core::future::{poll_fn, Future};
+use aes70_ocp1::Value;
+use core::future::Future;
 use core::pin::pin;
-use core::task::{Context, Poll};
-use core::time::Duration;
 use std::collections::{BTreeMap, VecDeque};
+use std::io;
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::string::String;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::vec::Vec;
@@ -53,6 +55,9 @@ pub struct MirrorOptions {
     pub first_retry_ms: u64,
     /// The longest wait between attempts, in ms (default 30,000).
     pub max_retry_ms: u64,
+    /// How long one attempt to connect may take, in ms (default 10,000;
+    /// 0 counts as 1); past it the attempt has failed.
+    pub connect_timeout_ms: u64,
 }
 
 impl Default for MirrorOptions {
@@ -63,9 +68,13 @@ impl Default for MirrorOptions {
             reconnect: true,
             first_retry_ms: 1000,
             max_retry_ms: 30_000,
+            connect_timeout_ms: 10_000,
         }
     }
 }
+
+mod task;
+use task::supervise;
 
 /// What the wake function is.
 type Wake = Arc<dyn Fn() + Send + Sync>;
@@ -76,7 +85,6 @@ struct Shared {
     /// Woken after each batch of changes.
     changed: Notify,
     wake: Mutex<Option<Wake>>,
-    max_value_bytes: usize,
 }
 
 /// What the mutex guards.
@@ -88,10 +96,12 @@ struct Inner {
     /// object's latest watch (true) or unwatch.
     watch_all: bool,
     wishes: BTreeMap<u32, bool>,
-    /// Writes not yet given to the mirror, in order.
-    writes: VecDeque<(u32, PropertyId, Value)>,
+    /// Writes not yet given to the mirror, in order, checked.
+    writes: VecDeque<(u32, PropertyId, Value, Prepared)>,
     /// `Mirror::changes_queued` when last told.
     told: u64,
+    /// Attempts to connect that failed since the mirror was last `Live`.
+    failed_attempts: u32,
 }
 
 impl Shared {
@@ -100,22 +110,31 @@ impl Shared {
     }
 
     /// Tells the waiters and the wake function, outside the lock, when
-    /// changes came since they were last told.
-    fn tell(&self) {
+    /// changes came since they were last told, or when `anyway` (an
+    /// attempt failed).
+    fn tell(&self, anyway: bool) {
         let fresh = {
             let mut inner = self.lock();
             let queued = inner.mirror.changes_queued();
             core::mem::replace(&mut inner.told, queued) != queued
         };
-        if fresh {
+        if fresh || anyway {
             self.changed.notify_waiters();
-            let wake = self
-                .wake
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .clone();
-            if let Some(wake) = wake {
-                wake();
+            self.wake();
+        }
+    }
+
+    /// Calls the wake function. One that panics is dropped, and the task
+    /// goes on.
+    fn wake(&self) {
+        let slot = || self.wake.lock().unwrap_or_else(PoisonError::into_inner);
+        let Some(wake) = slot().clone() else {
+            return;
+        };
+        if catch_unwind(AssertUnwindSafe(|| wake())).is_err() {
+            let mut slot = slot();
+            if slot.as_ref().is_some_and(|w| Arc::ptr_eq(w, &wake)) {
+                *slot = None;
             }
         }
     }
@@ -135,8 +154,11 @@ impl Inner {
                 self.mirror.unwatch(conn, ono, now);
             }
         }
-        while let Some((ono, id, value)) = self.writes.pop_front() {
-            if let Err(error) = self.mirror.set(conn, ono, id, value, now) {
+        while let Some((ono, id, value, prepared)) = self.writes.pop_front() {
+            if let Err(error) = self
+                .mirror
+                .set_prepared(conn, ono, id, value, prepared, now)
+            {
                 self.mirror.write_refused(ono, id, error);
             }
         }
@@ -171,6 +193,17 @@ impl core::fmt::Debug for MirrorHandle {
 ///
 /// Outside a tokio runtime, as `tokio::spawn` does.
 pub fn mirror_tcp(addr: String, options: MirrorOptions) -> MirrorHandle {
+    start(addr, options, |addr| async move {
+        TcpStream::connect(addr).await
+    })
+}
+
+/// As [`mirror_tcp`], each attempt made by `connect`.
+fn start<C, F>(addr: String, options: MirrorOptions, connect: C) -> MirrorHandle
+where
+    C: Fn(String) -> F + Send + 'static,
+    F: Future<Output = io::Result<TcpStream>> + Send + 'static,
+{
     let shared = Arc::new(Shared {
         inner: Mutex::new(Inner {
             mirror: Mirror::new(options.mirror.clone()),
@@ -179,13 +212,19 @@ pub fn mirror_tcp(addr: String, options: MirrorOptions) -> MirrorHandle {
             wishes: BTreeMap::new(),
             writes: VecDeque::new(),
             told: 0,
+            failed_attempts: 0,
         }),
         changed: Notify::new(),
         wake: Mutex::new(None),
-        max_value_bytes: options.mirror.max_value_bytes,
     });
     let (bell, rings) = mpsc::channel(1);
-    tokio::spawn(supervise(Arc::clone(&shared), rings, addr, options));
+    tokio::spawn(supervise(
+        Arc::clone(&shared),
+        rings,
+        addr,
+        options,
+        connect,
+    ));
     MirrorHandle { shared, bell }
 }
 
@@ -242,41 +281,40 @@ impl MirrorHandle {
 
     /// Writes `value` to property `id` of object `ono` through the mirror
     /// (see [`Mirror::set`]): checked against the copy, then queued for the
-    /// task. Errors, nothing queued: what [`Mirror::set`] would refuse that the
-    /// copy shows (`NotLive`, `UnknownObject`, `NoSetter`, `Encode`,
-    /// `TooLarge`), and `Busy` when [`WRITE_QUEUE`] writes wait for the task. A
-    /// queued write the mirror then refuses, or one still queued when the
-    /// connection is lost, ends with `Change::WriteFailed` (carrying
-    /// `Closed(Transport)` for a loss).
+    /// task. Errors, nothing queued: what [`Mirror::set`] refuses before
+    /// sending, by the same checks on the copy (`NotLive`, `UnknownObject`,
+    /// `NoSetter`, `Encode`, `TooLarge`, and `Busy` past
+    /// `MirrorLimits::max_changes`, the writes queued here counted), and
+    /// `Busy` when [`WRITE_QUEUE`] writes wait for the task. A queued write
+    /// the mirror then refuses, or one still queued when the connection is
+    /// lost, ends with `Change::WriteFailed` (carrying `Closed` with the
+    /// connection's reason for a loss).
     pub fn set(&self, ono: u32, id: PropertyId, value: Value) -> Result<(), Error> {
         {
             let mut inner = self.shared.lock();
-            let mirror = &inner.mirror;
-            if mirror.state() != MirrorState::Live {
-                return Err(Error::NotLive);
-            }
-            let entry = mirror.object(ono).ok_or(Error::UnknownObject)?;
-            let p = entry.property(id).ok_or(Error::NoSetter)?;
-            generic::setter(entry.class, p.info).ok_or(Error::NoSetter)?;
-            let mut bytes = Vec::new();
-            encode_value(&p.info.ty, &value, &mut bytes).map_err(Error::Encode)?;
-            if bytes.len() > self.shared.max_value_bytes {
-                return Err(Error::TooLarge);
-            }
+            let queued: Vec<(u32, PropertyId)> = inner.writes.iter().map(|w| (w.0, w.1)).collect();
+            let prepared = inner.mirror.check_write(ono, id, &value, &queued)?;
             if inner.writes.len() >= WRITE_QUEUE {
                 return Err(Error::Busy);
             }
-            inner.writes.push_back((ono, id, value));
+            inner.writes.push_back((ono, id, value, prepared));
         }
         self.ring();
         Ok(())
     }
 
-    /// Sets the function called after each batch of changes, outside the
-    /// lock and never when nothing changed (a graphical program asks its
-    /// event loop to redraw, say), in place of any set before. It runs in
-    /// the task: it must be quick and must not panic. It may call this
-    /// handle.
+    /// Attempts to connect that failed since the mirror was last `Live`
+    /// (0 once it is): a refused or timed-out connect, or a connection lost
+    /// before its sync reached `Live`.
+    pub fn failed_attempts(&self) -> u32 {
+        self.shared.lock().failed_attempts
+    }
+
+    /// Sets the function called after each batch of changes and after each
+    /// failed attempt to connect, outside the lock, and never when nothing
+    /// changed (a graphical program asks its event loop to redraw, say), in
+    /// place of any set before. It runs in the task, so it must be quick;
+    /// one that panics is dropped. It may call this handle.
     pub fn set_waker(&self, wake: impl Fn() + Send + Sync + 'static) {
         *self
             .shared
@@ -306,136 +344,6 @@ impl MirrorHandle {
             notified.await;
         }
     }
-}
-
-/// The mirror on one connection.
-struct MirrorRider<'a> {
-    shared: &'a Shared,
-    rings: &'a mut mpsc::Receiver<()>,
-    started: bool,
-    reached_live: bool,
-    /// Every handle is gone.
-    gone: bool,
-}
-
-impl MirrorRider<'_> {
-    fn note(&mut self, inner: &Inner) {
-        self.reached_live |= inner.mirror.state() == MirrorState::Live;
-    }
-}
-
-impl Rider for MirrorRider<'_> {
-    fn turn(&mut self, conn: &mut Connection, now: u64) {
-        {
-            let mut inner = self.shared.lock();
-            if !core::mem::replace(&mut self.started, true) {
-                inner.mirror.start(conn, now);
-            }
-            inner.hand_over(conn, now);
-            inner.mirror.turn(conn, now);
-            self.note(&inner);
-        }
-        self.shared.tell();
-    }
-
-    fn event(&mut self, conn: &mut Connection, event: &Event, now: u64) -> bool {
-        let mut inner = self.shared.lock();
-        let mine = inner.mirror.handle(conn, event, now);
-        self.note(&inner);
-        mine
-    }
-
-    fn poll_wake(&mut self, cx: &mut Context<'_>) -> Poll<bool> {
-        match self.rings.poll_recv(cx) {
-            Poll::Ready(Some(())) => Poll::Ready(true),
-            Poll::Ready(None) => {
-                self.gone = true;
-                Poll::Ready(false)
-            }
-            Poll::Pending => Poll::Pending,
-        }
-    }
-}
-
-/// `fut`'s output, or `None` once every handle is gone (rings meanwhile
-/// are dropped: the next connection hands everything over anyway).
-async fn unless_gone<F: Future>(rings: &mut mpsc::Receiver<()>, fut: F) -> Option<F::Output> {
-    let mut fut = pin!(fut);
-    poll_fn(|cx| {
-        if let Poll::Ready(out) = fut.as_mut().poll(cx) {
-            return Poll::Ready(Some(out));
-        }
-        loop {
-            match rings.poll_recv(cx) {
-                Poll::Ready(Some(())) => {}
-                Poll::Ready(None) => return Poll::Ready(None),
-                Poll::Pending => return Poll::Pending,
-            }
-        }
-    })
-    .await
-}
-
-/// The task: connects, rides the connection, waits, again.
-async fn supervise(
-    shared: Arc<Shared>,
-    mut rings: mpsc::Receiver<()>,
-    addr: String,
-    options: MirrorOptions,
-) {
-    let first = options.first_retry_ms.max(1);
-    let mut delay = first;
-    loop {
-        let Some(attempt) = unless_gone(&mut rings, TcpStream::connect(addr.as_str())).await else {
-            return;
-        };
-        if let Ok(stream) = attempt {
-            // Without it the connection still works, only slower.
-            let _ = stream.set_nodelay(true);
-            let (client, runner) = runner(options.limits.clone());
-            shared.lock().client = Some(client);
-            let mut rider = MirrorRider {
-                shared: &shared,
-                rings: &mut rings,
-                started: false,
-                reached_live: false,
-                gone: false,
-            };
-            runner.run(stream, Some(&mut rider as &mut dyn Rider)).await;
-            let (reached_live, gone) = (rider.reached_live, rider.gone);
-            lost(&shared);
-            if gone {
-                return;
-            }
-            if reached_live {
-                delay = first;
-            }
-        }
-        if !options.reconnect {
-            return;
-        }
-        let wait = tokio::time::sleep(Duration::from_millis(delay));
-        if unless_gone(&mut rings, wait).await.is_none() {
-            return;
-        }
-        delay = delay.saturating_mul(2).min(options.max_retry_ms.max(first));
-    }
-}
-
-/// The connection is gone: the copy is `Lost` (if it was not already) and
-/// the writes still queued fail.
-fn lost(shared: &Shared) {
-    {
-        let mut inner = shared.lock();
-        inner.client = None;
-        inner.mirror.connection_lost();
-        let writes = core::mem::take(&mut inner.writes);
-        for (ono, id, _) in writes {
-            let error = Error::Closed(CloseReason::Transport);
-            inner.mirror.write_refused(ono, id, error);
-        }
-    }
-    shared.tell();
 }
 
 /// Statically: a handle can go to any thread.

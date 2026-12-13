@@ -324,3 +324,38 @@ fn watch_escapes_device_strings() {
     assert!(text.contains("Evil\\n\\u{1b}[31m.Gain = -3\n"), "{text}");
     assert!(text.contains(".Role = \"Evil\\n\\u001b[31m\"\n"), "{text}");
 }
+
+#[test]
+fn watch_prints_unreadable_values() {
+    let addr = Script::new()
+        .role(100, "Root")
+        .members(100, &[(4096, GAIN)])
+        .role(4096, "G")
+        .answer(4096, GET_GAIN, &(-3.0f32, -10.0f32, 10.0f32))
+        .refuse(
+            4096,
+            GET_LABEL,
+            aes70_controller::model::OcaStatus::DeviceError,
+        )
+        .serve()
+        .to_string();
+    let out = oca(&["watch", &addr, "G", "--timeout", "1"]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert!(
+        text.contains("\nG.Label unreadable (DeviceError)\n"),
+        "{text}"
+    );
+    assert!(text.contains("\nG.Gain = -3\n"), "{text}");
+    let out = oca(&["watch", "--json", &addr, "G", "--timeout", "1"]);
+    let text = String::from_utf8(out.stdout).unwrap();
+    let label = text
+        .lines()
+        .map(|l| serde_json::from_str::<serde_json::Value>(l).unwrap())
+        .find(|j| j["property"] == "Label")
+        .expect("a Label line");
+    assert_eq!(
+        label,
+        serde_json::json!({"ono": 4096, "path": "G", "property": "Label", "unreadable": "DeviceError"})
+    );
+}

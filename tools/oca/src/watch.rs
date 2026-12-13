@@ -3,16 +3,22 @@
 
 use crate::print::{escape, value_json};
 use crate::text::format_value;
-use crate::{readable, seconds, Failure};
+use crate::{readable, refusal, seconds, Failure};
 use aes70_controller::mirror::{Change, Mirror, MirrorState, ValueState};
 use aes70_controller::model::{PropertyId, ROOT_BLOCK_ONO};
 use aes70_controller::ocp1::Value;
 use aes70_controller::tcp::{mirror_tcp, MirrorHandle, MirrorOptions};
+use aes70_controller::Error;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
+use std::sync::Arc;
 use std::time::Duration;
-use tokio::net::TcpStream;
+use tokio::sync::Notify;
 use tokio::time::{timeout_at, Instant};
+
+#[cfg(test)]
+#[path = "watch_tests.rs"]
+mod tests;
 
 #[derive(clap::Args)]
 pub struct Watch {
@@ -32,8 +38,8 @@ pub struct Watch {
     /// Stop after this many changes.
     #[arg(long)]
     count: Option<u64>,
-    /// Keep trying when the first connection cannot be made (it is kept
-    /// up once made, whatever this says).
+    /// Keep trying when the first attempt to connect fails (once the
+    /// device has been reached it is reconnected to, whatever this says).
     #[arg(long)]
     retry: bool,
 }
@@ -115,6 +121,19 @@ fn path_of(m: &Mirror, ono: u32) -> Option<Vec<&str>> {
     Some(roles)
 }
 
+/// What was last printed for a property.
+#[derive(Clone, Debug, PartialEq)]
+enum Shown {
+    Value(Value),
+    /// Why it cannot be read.
+    Unreadable(String),
+}
+
+/// Why a read failed, as `get` prints it.
+fn why(e: &Error) -> String {
+    refusal(e).unwrap_or_else(|| e.to_string())
+}
+
 /// One line to print; `change` lines count against `--count`.
 struct Line {
     text: String,
@@ -136,11 +155,26 @@ struct Run {
     /// Properties that changed while not live, to print once live again.
     pending: BTreeSet<(u32, PropertyId)>,
     told_incomplete: bool,
-    /// The value last printed per property.
-    shown: BTreeMap<(u32, PropertyId), Value>,
+    /// What was last printed per property.
+    shown: BTreeMap<(u32, PropertyId), Shown>,
 }
 
 impl Run {
+    fn new(target: Target, json: bool, retry: bool) -> Run {
+        Run {
+            target,
+            json,
+            retry,
+            ono: None,
+            ever_live: false,
+            phase: MirrorState::Connecting,
+            started: false,
+            pending: BTreeSet::new(),
+            told_incomplete: false,
+            shown: BTreeMap::new(),
+        }
+    }
+
     fn relevant(&self, ono: u32) -> bool {
         self.target == Target::All || self.ono == Some(ono)
     }
@@ -157,14 +191,16 @@ impl Run {
         }
     }
 
-    /// The line for a property whose current value differs from the one
-    /// last printed.
+    /// The line for a property whose current value, or why it cannot be
+    /// read, differs from what was last printed.
     fn value(&mut self, m: &Mirror, ono: u32, id: PropertyId, change: bool) -> Option<Line> {
         let entry = m.object(ono)?;
-        let ValueState::Current(value) = &entry.property(id)?.state else {
-            return None;
+        let now = match &entry.property(id)?.state {
+            ValueState::Current(value) => Shown::Value(value.clone()),
+            ValueState::Unreadable(e) => Shown::Unreadable(why(e)),
+            ValueState::NotRead | ValueState::Stale(_) => return None,
         };
-        if self.shown.get(&(ono, id)) == Some(value) {
+        if self.shown.get(&(ono, id)) == Some(&now) {
             return None;
         }
         let (label, info) = readable(entry.class)
@@ -172,22 +208,28 @@ impl Run {
             .find(|(_, p)| p.id == id)?;
         let path = path_of(m, ono);
         let text = if self.json {
-            serde_json::json!({
+            let mut line = serde_json::json!({
                 "ono": ono,
                 "path": path.as_ref().map(|p| if p.is_empty() { "/".to_string() } else { p.join("/") }),
                 "property": label,
-                "value": value_json(&info.ty, value),
-            })
-            .to_string()
+            });
+            match &now {
+                Shown::Value(v) => line["value"] = value_json(&info.ty, v),
+                Shown::Unreadable(why) => line["unreadable"] = why.as_str().into(),
+            }
+            line.to_string()
         } else {
             let path = match path {
                 Some(p) if p.is_empty() => "/".to_string(),
                 Some(p) => p.iter().map(|r| escape(r)).collect::<Vec<_>>().join("/"),
                 None => format!("#{ono}"),
             };
-            format!("{path}.{label} = {}", format_value(&info.ty, value))
+            match &now {
+                Shown::Value(v) => format!("{path}.{label} = {}", format_value(&info.ty, v)),
+                Shown::Unreadable(why) => format!("{path}.{label} unreadable ({})", escape(why)),
+            }
         };
-        self.shown.insert((ono, id), value.clone());
+        self.shown.insert((ono, id), now);
         Some(Line { text, change })
     }
 
@@ -336,46 +378,18 @@ fn print(line: &str) -> bool {
 /// connected, or a closed stdout.
 pub async fn watch(args: &Watch) -> Result<(), Failure> {
     let deadline = args.timeout.map(|t| Instant::now() + t);
-    let unreached = || Failure {
-        code: 2,
-        message: format!(
-            "{}: not reached within {} s",
-            args.device,
-            args.timeout.unwrap_or_default().as_secs_f64()
-        ),
-    };
-    if !args.retry {
-        // A first connection of its own, so that a device that cannot be
-        // reached fails at once rather than being retried for ever.
-        let probe = TcpStream::connect(args.device.as_str());
-        let probed = match deadline {
-            Some(d) => timeout_at(d, probe).await.map_err(|_| unreached())?,
-            None => probe.await,
-        };
-        probed.map_err(|e| Failure {
-            code: 2,
-            message: format!("cannot connect to {}: {e}", args.device),
-        })?;
-    }
     let handle = mirror_tcp(args.device.clone(), MirrorOptions::default());
+    // Woken after each batch of changes and each failed attempt.
+    let woken = Arc::new(Notify::new());
+    let w = Arc::clone(&woken);
+    handle.set_waker(move || w.notify_one());
     let target = target(args.object.as_deref());
     match target {
         Target::All => handle.watch_all(),
         Target::Number(ono) => handle.watch(ono),
         Target::Path(_) => {}
     }
-    let mut run = Run {
-        target,
-        json: args.json,
-        retry: args.retry,
-        ono: None,
-        ever_live: false,
-        phase: MirrorState::Connecting,
-        started: false,
-        pending: BTreeSet::new(),
-        told_incomplete: false,
-        shown: BTreeMap::new(),
-    };
+    let mut run = Run::new(target, args.json, args.retry);
     let mut changes_printed = 0;
     loop {
         if run.started && args.count.is_some_and(|n| changes_printed >= n) {
@@ -383,17 +397,30 @@ pub async fn watch(args: &Watch) -> Result<(), Failure> {
         }
         match deadline {
             Some(d) => {
-                if timeout_at(d, handle.changed()).await.is_err() {
+                if timeout_at(d, woken.notified()).await.is_err() {
                     return if run.ever_live {
                         Ok(())
                     } else {
-                        Err(unreached())
+                        Err(Failure {
+                            code: 2,
+                            message: format!(
+                                "{}: not reached within {} s",
+                                args.device,
+                                args.timeout.unwrap_or_default().as_secs_f64()
+                            ),
+                        })
                     };
                 }
             }
-            None => handle.changed().await,
+            None => woken.notified().await,
         }
         let (lines, to_watch) = batch(&handle, &mut run)?;
+        if !run.ever_live && !args.retry && handle.failed_attempts() > 0 {
+            return Err(Failure {
+                code: 2,
+                message: format!("cannot connect to {}", args.device),
+            });
+        }
         if let Some(ono) = to_watch {
             handle.watch(ono);
         }

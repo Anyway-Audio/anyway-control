@@ -384,12 +384,31 @@ async fn next_loss(handle: &MirrorHandle) -> Instant {
     }
 }
 
-/// With paused time the clock jumps whenever the runtime waits on a
-/// socket (a command's timeout is a timer), so the delays are measured
-/// from each loss to the next accept, which no socket wait comes between.
+/// Keeps a timer 1 ms ahead: with paused time the clock jumps to the next
+/// timer whenever the runtime waits on a socket, and the attempt's connect
+/// timeout is one; with this the jumps are 1 ms.
+fn ticker() -> JoinHandle<()> {
+    tokio::spawn(async {
+        loop {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    })
+}
+
+/// `gap` is `want` ms, give or take the few ms the ticker lets pass while
+/// the attempt connects.
+fn about(gap: Duration, want: u64) -> bool {
+    let gap = gap.as_millis();
+    let want = u128::from(want);
+    gap >= want && gap < want + 20
+}
+
+/// The delays are measured from each loss to the next accept: only the
+/// connect, a few ms with [`ticker`], comes between.
 #[tokio::test(start_paused = true)]
 async fn retry_delay_doubles_to_the_cap() {
     let _watchdog = watchdog("retry_delay_doubles_to_the_cap");
+    let _ticker = ticker();
     let (addr, mut accepted, _closer) = closer("127.0.0.1:0").await;
     let options = MirrorOptions {
         limits: untimed(),
@@ -403,15 +422,17 @@ async fn retry_delay_doubles_to_the_cap() {
     for _ in 0..7 {
         let lost = next_loss(&handle).await;
         let next = accepted.recv().await.unwrap();
-        gaps.push((next - lost).as_millis());
+        gaps.push(next - lost);
     }
-    assert_eq!(gaps, [100, 200, 400, 800, 1000, 1000, 1000]);
+    let want = [100, 200, 400, 800, 1000, 1000, 1000];
+    assert!(gaps.iter().zip(want).all(|(&g, w)| about(g, w)), "{gaps:?}");
     assert_ne!(handle.read(|m| m.state()), MirrorState::Live);
 }
 
 #[tokio::test(start_paused = true)]
 async fn retry_delay_resets_once_live() {
     let _watchdog = watchdog("retry_delay_resets_once_live");
+    let _ticker = ticker();
     // Three attempts that are not Live: the delay goes 100, 200, 400.
     let (addr, mut accepted, task) = closer("127.0.0.1:0").await;
     let options = MirrorOptions {
@@ -435,7 +456,7 @@ async fn retry_delay_resets_once_live() {
     // The next attempt comes after the first delay, not 800 ms.
     let (_, mut accepted, _closer) = closer(&addr.to_string()).await;
     let next = accepted.recv().await.unwrap();
-    assert_eq!(next - lost, Duration::from_millis(100));
+    assert!(about(next - lost, 100), "{:?}", next - lost);
 }
 
 #[tokio::test]
