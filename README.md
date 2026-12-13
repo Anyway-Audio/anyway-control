@@ -119,13 +119,20 @@ This writes the model crate's `src/generated/`, and the `src/generated.rs` of `a
   `max_value_bytes` still compares wire bytes. No API change.
 - `aes70-controller`: a write `MirrorHandle::set` accepted no longer
   vanishes when the mirror's task ends other than by its handles going (a
-  panic, an abort, its runtime shutting down): each write still queued or
-  on the connection ends with `Change::WriteFailed` carrying the new
-  `Error::TaskEnded`. Once the task has ended, `set` returns
-  `Err(Error::TaskEnded)` at once (it was `NotLive`), `watch`, `unwatch`
-  and `watch_all` do nothing, and the wake function is called once. New
-  `MirrorHandle::is_running()`. Code matching `Error` exhaustively
-  already needs a wildcard (`#[non_exhaustive]`).
+  panic, an abort, its runtime shutting down, even before the task first
+  ran): each write still queued or on the connection ends with
+  `Change::WriteFailed` carrying the new `Error::TaskEnded`, and the
+  feed's last change is the new `Change::Ended`. Once the task has ended,
+  `set` returns `Err(Error::TaskEnded)` at once (it was `NotLive`),
+  `watch`, `unwatch` and `watch_all` do nothing, `changed()` resolves at
+  once (it could wait forever), and the wake function is called once. A
+  loop of `changed().await` and `take_changes()` must stop at `Ended`.
+  New `MirrorHandle::is_running()`. The feed no longer drops
+  `WriteFailed` when full; instead failures not yet taken count against
+  `MirrorLimits::max_changes` with the writes not ended, so a program that
+  never drains the feed sees `set` turn `Busy` (`Mirror::set` too). Code
+  matching `Error` or `Change` exhaustively already needs a wildcard
+  (both `#[non_exhaustive]`).
 - `aes70-controller`: objects' labels in the mirror. `ObjectEntry` has a
   new public field `label: Option<String>` (code building an
   `ObjectEntry` by hand must set it). The mirror reads it right behind the

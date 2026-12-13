@@ -44,10 +44,11 @@ pub enum Error {
     /// The live mirror is not `Live` (not started, syncing, or lost): it
     /// takes no writes.
     NotLive,
-    /// The task running the mirror over TCP has ended (it panicked, was
-    /// stopped, or met a loss without `MirrorOptions::reconnect`): it
-    /// sends nothing more (from `tcp::MirrorHandle::set`, and for the
-    /// writes it held when it ended).
+    /// The task running the mirror over TCP has ended: it sends nothing
+    /// more. From `tcp::MirrorHandle::set` once it has ended, however it
+    /// ended, and in `Change::WriteFailed` for the writes it still held
+    /// when it panicked or was stopped (a loss without
+    /// `MirrorOptions::reconnect` fails them with `Closed` first).
     TaskEnded,
     /// A notification of this event, not the one the reader reads
     /// (from [`property_changed`](crate::property_changed), which reads

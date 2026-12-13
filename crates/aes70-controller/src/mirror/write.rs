@@ -74,7 +74,8 @@ impl Mirror {
     /// a value that does not fit the property's type; `TooLarge` for one
     /// past `MirrorLimits::max_value_bytes`; `Busy` when
     /// `MirrorLimits::max_changes` other properties have writes not yet
-    /// ended.
+    /// ended, a `WriteFailed` not yet taken from the feed counting as one
+    /// (the feed never drops a write's failure).
     pub fn set(
         &mut self,
         conn: &mut Connection,
@@ -125,7 +126,8 @@ impl Mirror {
                 .keys()
                 .filter(|k| !self.writes.slots.contains_key(k))
                 .count();
-            if self.writes.slots.len() + others >= self.limits.max_changes {
+            let held = self.writes.slots.len() + others + self.feed.failed();
+            if held >= self.limits.max_changes {
                 return Err(Error::Busy);
             }
         }

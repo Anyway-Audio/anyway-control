@@ -237,6 +237,36 @@ fn waiting_writes_are_bounded() {
     assert_eq!(rig.link.dev.with(ch[1].gain, |x, _| x.get()), -1.0);
 }
 
+/// A write's failure waiting in the feed still counts against
+/// `max_changes` until it is taken: the feed never has to drop one.
+#[test]
+fn failures_not_taken_count_as_writes() {
+    let (dev, ch) = amp();
+    let limits = MirrorLimits {
+        max_changes: 1,
+        ..MirrorLimits::default()
+    };
+    let mut rig = Rig::live(dev, limits);
+    rig.changes();
+    let (g, m) = (ch[0].gain.ono(), ch[1].gain.ono());
+    rig.set(g, oca_gain::PROP_GAIN, gain(99.0)).unwrap();
+    rig.pump();
+    assert_eq!(rig.mirror.writes_in_flight(), 0);
+    assert_eq!(
+        rig.set(m, oca_gain::PROP_GAIN, gain(-1.0)),
+        Err(Error::Busy)
+    );
+    assert_eq!(
+        rig.changes(),
+        [Change::WriteFailed {
+            ono: g,
+            id: oca_gain::PROP_GAIN,
+            error: Error::Status(OcaStatus::ParameterOutOfRange)
+        }]
+    );
+    rig.set(m, oca_gain::PROP_GAIN, gain(-1.0)).unwrap();
+}
+
 #[test]
 fn unwatched_write_leaves_the_copy_alone() {
     let (dev, ch) = amp();

@@ -58,7 +58,10 @@ pub struct MirrorLimits {
     /// kept (a label too), or a watch not taken, and the mirror is
     /// truncated.
     pub max_total_bytes: usize,
-    /// Changes waiting in the feed before it overflows (default 4096).
+    /// Changes waiting in the feed before it overflows (default 4096), and
+    /// writes not yet ended: properties with a write waiting or in flight
+    /// plus `WriteFailed` changes not yet taken (the feed never drops
+    /// those); past it `set` is `Busy`.
     pub max_changes: usize,
 }
 
@@ -218,7 +221,11 @@ pub enum Change {
     Property { ono: u32, id: PropertyId },
     /// A write ended without the device taking it: refused (the device's
     /// status), its object removed (`UnknownObject`), or the connection
-    /// lost (`Closed`). The copy is as the device last reported.
+    /// lost (`Closed`) or the TCP task ended (`TaskEnded`). The copy is as
+    /// the device last reported. After a loss or an end, a write that was
+    /// already on the connection may have been applied: its outcome is
+    /// unknown, and the device's value shows once a connection reads it.
+    /// Never dropped, even when the feed overflows.
     WriteFailed {
         ono: u32,
         id: PropertyId,
@@ -232,6 +239,10 @@ pub enum Change {
     /// missing. Given once; a recovery works `truncated` out afresh and
     /// gives it again only if it was not given before the loss.
     Truncated,
+    /// The task running the mirror over TCP (`tcp::MirrorHandle`, feature
+    /// `tokio`) has ended: the last change, after the writes it held have failed. Nothing more
+    /// comes; stop reading. A [`Mirror`] driven by hand never gives it.
+    Ended,
 }
 
 /// A local copy of one device, kept up to date through one connection.

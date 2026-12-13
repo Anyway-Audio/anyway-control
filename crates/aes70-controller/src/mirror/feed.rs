@@ -3,7 +3,8 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 //! The change feed: changes in order, a property's change queued once
-//! while it waits, and one `Overflow` when the feed is full.
+//! while it waits, and one `Overflow` when the feed is full; a write's
+//! failure is never dropped.
 
 use super::Change;
 use aes70_model::PropertyId;
@@ -13,8 +14,10 @@ use alloc::collections::{BTreeSet, VecDeque};
 /// property change is dropped and one `Overflow` is queued (until it is
 /// taken); other changes are still queued, up to twice `max`, past which
 /// they are dropped too (the `Overflow` already tells the reader to
-/// re-read). `State`, `Identity` and `Truncated`, a handful in a mirror's
-/// life, are always queued.
+/// re-read). `State`, `Identity`, `Truncated` and `Ended`, a handful in
+/// a mirror's life, are always queued, and so is `WriteFailed`, which the
+/// copy cannot show: those waiting count against `max_changes` with the
+/// writes not yet ended, so there are never more than `max_changes`.
 #[derive(Debug)]
 pub(super) struct Feed {
     queue: VecDeque<Change>,
@@ -24,6 +27,8 @@ pub(super) struct Feed {
     max: usize,
     /// Changes queued since the feed was made, `Overflow` included.
     queued: u64,
+    /// `WriteFailed` changes waiting.
+    failed: usize,
 }
 
 impl Feed {
@@ -34,6 +39,7 @@ impl Feed {
             overflowed: false,
             max,
             queued: 0,
+            failed: 0,
         }
     }
 
@@ -49,7 +55,8 @@ impl Feed {
                 }
                 self.waiting.insert((ono, id));
             }
-            Change::State(_) | Change::Identity | Change::Truncated => {}
+            Change::State(_) | Change::Identity | Change::Truncated | Change::Ended => {}
+            Change::WriteFailed { .. } => self.failed += 1,
             _ => {
                 if self.queue.len() >= self.max {
                     self.overflow();
@@ -70,9 +77,15 @@ impl Feed {
                 self.waiting.remove(&(*ono, *id));
             }
             Change::Overflow => self.overflowed = false,
+            Change::WriteFailed { .. } => self.failed -= 1,
             _ => {}
         }
         Some(change)
+    }
+
+    /// `WriteFailed` changes waiting to be taken.
+    pub(super) fn failed(&self) -> usize {
+        self.failed
     }
 
     /// Queues `Overflow` unless one is waiting.
@@ -113,8 +126,41 @@ impl super::Mirror {
         self.lost(error);
     }
 
+    /// The TCP mirror's task ended: the last change, `Ended`.
+    pub(crate) fn task_ended(&mut self) {
+        self.feed.push(Change::Ended);
+    }
+
     /// A write handed over for the mirror ended without reaching it.
     pub(crate) fn write_refused(&mut self, ono: u32, id: PropertyId, error: crate::Error) {
         self.feed.push(Change::WriteFailed { ono, id, error });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Error;
+    use alloc::vec::Vec;
+
+    /// Past twice `max` other changes are dropped, but not a write's
+    /// failure nor the end of the task.
+    #[test]
+    fn a_full_feed_still_queues_write_failures_and_the_end() {
+        let mut feed = Feed::new(2);
+        for ono in 0..10 {
+            feed.push(Change::ObjectAdded(ono));
+        }
+        let id = PropertyId { level: 4, index: 1 };
+        let failed = Change::WriteFailed {
+            ono: 1,
+            id,
+            error: Error::TaskEnded,
+        };
+        feed.push(failed.clone());
+        feed.push(Change::Ended);
+        let all: Vec<Change> = core::iter::from_fn(|| feed.pop()).collect();
+        assert!(all.contains(&Change::Overflow), "{all:?}");
+        assert!(all.ends_with(&[failed, Change::Ended]), "{all:?}");
     }
 }

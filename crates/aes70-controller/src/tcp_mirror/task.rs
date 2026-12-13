@@ -92,6 +92,8 @@ async fn unless_gone<F: Future>(rings: &mut mpsc::Receiver<()>, fut: F) -> Optio
 
 /// The task: connects, rides the connection, waits, again.
 pub(super) async fn supervise<C, F>(
+    // Moved in, so it is dropped with the future even if never polled.
+    _ended: Ended,
     shared: Arc<Shared>,
     mut rings: mpsc::Receiver<()>,
     addr: String,
@@ -101,7 +103,6 @@ pub(super) async fn supervise<C, F>(
     C: Fn(String) -> F,
     F: Future<Output = io::Result<TcpStream>>,
 {
-    let _ended = Ended(Arc::clone(&shared));
     let first = options.first_retry_ms.max(1);
     let connect_timeout = Duration::from_millis(options.connect_timeout_ms.max(1));
     let mut delay = first;
@@ -179,7 +180,7 @@ fn lost(shared: &Shared, reason: CloseReason, failed: bool) {
 /// `WriteFailed` carrying `TaskEnded`. (After a loss the copy is already
 /// `Lost`, its writes failed.) Then the waiters and the wake function are
 /// told.
-struct Ended(Arc<Shared>);
+pub(super) struct Ended(pub(super) Arc<Shared>);
 
 impl Drop for Ended {
     fn drop(&mut self) {
@@ -193,6 +194,7 @@ impl Drop for Ended {
             for (ono, id, _, _) in inner.take_writes() {
                 inner.mirror.write_refused(ono, id, Error::TaskEnded);
             }
+            inner.mirror.task_ended();
         }
         self.0.tell(true);
     }
@@ -284,7 +286,9 @@ mod tests {
         assert!(handle.is_running());
         handle.take_changes();
         // No await between the sets and the abort: on this one-thread
-        // runtime the task cannot take them.
+        // runtime the task cannot take them, so they fail from the handles'
+        // queue (on a multi-thread runtime a worker could hand them to the
+        // mirror first, and they would fail from its slots instead).
         for &ono in &onos {
             assert_eq!(handle.set(ono, PROP_GAIN, Value::F32(-3.0)), Ok(()));
         }
@@ -309,6 +313,94 @@ mod tests {
         let late = handle.set(onos[0], PROP_GAIN, Value::F32(-4.0));
         assert_eq!(late, Err(Error::TaskEnded));
         assert!(handle.take_changes().is_empty());
+    }
+
+    /// A task stopped before it ever ran has ended too.
+    #[tokio::test]
+    async fn a_task_stopped_before_its_first_poll_has_ended() {
+        let (handle, task) = start(String::from("x"), MirrorOptions::default(), |_| {
+            core::future::pending::<io::Result<TcpStream>>()
+        });
+        // No await before the abort: the task has not been polled.
+        task.abort();
+        assert!(task.await.unwrap_err().is_cancelled());
+        assert!(!handle.is_running());
+        assert_eq!(handle.take_changes(), [crate::mirror::Change::Ended]);
+    }
+
+    /// A reader waiting in `changed()` when the task ends wakes and takes
+    /// `Change::Ended`; after that `changed()` resolves at once.
+    #[tokio::test]
+    async fn a_reader_waiting_in_changed_sees_the_end() {
+        use crate::mirror::Change;
+        let options = MirrorOptions {
+            reconnect: false,
+            ..MirrorOptions::default()
+        };
+        let (handle, _task) = start(String::from("x"), options, |_| async {
+            Err::<TcpStream, _>(io::Error::other("refused"))
+        });
+        let mut seen = Vec::new();
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while !seen.contains(&Change::Ended) {
+                handle.changed().await;
+                seen.extend(handle.take_changes());
+            }
+        })
+        .await
+        .expect("the end is seen");
+        assert_eq!(seen, [Change::Ended]);
+        assert!(!handle.is_running());
+        tokio::time::timeout(Duration::from_secs(5), handle.changed())
+            .await
+            .expect("changed() resolves at once once the task has ended");
+        assert!(handle.take_changes().is_empty());
+    }
+
+    /// Dropping the runtime under a live mirror with writes queued fails
+    /// each write, then gives `Ended`.
+    #[test]
+    fn writes_queued_when_the_runtime_stops_fail() {
+        use crate::mirror::Change;
+        use aes70_model::oca_gain::PROP_GAIN;
+        use aes70_ocp1::Value;
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let (handle, onos) = rt.block_on(async {
+            let (addr, onos, dev) = gains(2).await;
+            core::mem::forget(dev);
+            let (handle, _task) = start(addr, MirrorOptions::default(), |addr| async move {
+                TcpStream::connect(addr).await
+            });
+            tokio::time::timeout(Duration::from_secs(30), async {
+                while handle.read(Mirror::state) != MirrorState::Live {
+                    handle.changed().await;
+                    handle.take_changes();
+                }
+            })
+            .await
+            .expect("live in time");
+            handle.take_changes();
+            for &ono in &onos {
+                assert_eq!(handle.set(ono, PROP_GAIN, Value::F32(-3.0)), Ok(()));
+            }
+            (handle, onos)
+        });
+        drop(rt);
+        assert!(!handle.is_running());
+        let mut want: Vec<Change> = onos
+            .iter()
+            .map(|&ono| Change::WriteFailed {
+                ono,
+                id: PROP_GAIN,
+                error: Error::TaskEnded,
+            })
+            .collect();
+        want.insert(0, Change::State(MirrorState::Lost));
+        want.push(Change::Ended);
+        assert_eq!(handle.take_changes(), want);
     }
 
     /// A task that panics has ended: a write is refused at once.

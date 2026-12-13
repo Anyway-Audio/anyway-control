@@ -17,11 +17,17 @@
 //! that never await. A poisoned mutex is taken over as it is: only a
 //! panic in a caller's [`MirrorHandle::read`] closure, which sees the mirror
 //! read-only and so cannot leave it half-changed, can poison it from
-//! outside the task, and the task does not stop for it. Should the task
-//! end any other way than by its handles going (a panic, an abort, a loss
-//! without reconnect), the copy is left `Lost`, [`MirrorHandle::client`]
-//! `None` and [`MirrorHandle::is_running`] false; every write it still
-//! held ends with `Change::WriteFailed` carrying `Error::TaskEnded`, and
+//! outside the task, and the task does not stop for it.
+//!
+//! The task ends when every handle is dropped, at a loss without
+//! `MirrorOptions::reconnect` (or a first attempt that fails), when it
+//! panics, or when it is stopped (its runtime shutting down, say, even
+//! before it first ran). Then [`MirrorHandle::is_running`] is false and
+//! [`MirrorHandle::client`] `None`; the copy is `Lost` if it had been
+//! syncing or `Live` (else it stays as it was, `Connecting` say); each
+//! write it still held ends with `Change::WriteFailed`, carrying
+//! `Error::TaskEnded` (a loss has already failed its writes with
+//! `Closed`); the last change is `Change::Ended`; and
 //! [`MirrorHandle::set`] is `Err(Error::TaskEnded)` from then on.
 
 use crate::mirror::{Change, Mirror, MirrorLimits, Prepared};
@@ -78,7 +84,7 @@ impl Default for MirrorOptions {
 }
 
 mod task;
-use task::supervise;
+use task::{supervise, Ended};
 
 /// What the wake function is.
 type Wake = Arc<dyn Fn() + Send + Sync>;
@@ -252,6 +258,7 @@ where
     });
     let (bell, rings) = mpsc::channel(1);
     let task = tokio::spawn(supervise(
+        Ended(Arc::clone(&shared)),
         Arc::clone(&shared),
         rings,
         addr,
@@ -303,7 +310,13 @@ impl MirrorHandle {
     }
 
     fn wish(&self, f: impl FnOnce(&mut Inner)) {
-        f(&mut self.shared.lock());
+        {
+            let mut inner = self.shared.lock();
+            if inner.ended {
+                return;
+            }
+            f(&mut inner);
+        }
         self.ring();
     }
 
@@ -327,7 +340,9 @@ impl MirrorHandle {
     /// ends, ends with `Change::WriteFailed` (carrying `Closed` with the
     /// connection's reason for a loss, `TaskEnded` when the task ends
     /// first). So no write `set` accepts vanishes: it is sent, or it ends
-    /// with `WriteFailed`.
+    /// with `WriteFailed` (never dropped from the feed; failures not yet
+    /// taken count against `max_changes`). A write already on the
+    /// connection at a loss or an end may have been applied all the same.
     pub fn set(&self, ono: u32, id: PropertyId, value: Value) -> Result<(), Error> {
         {
             let mut guard = self.shared.lock();
@@ -357,8 +372,10 @@ impl MirrorHandle {
     /// True until the task has ended: it ends when every handle is
     /// dropped, at a loss without `MirrorOptions::reconnect` (or when the
     /// first attempt fails), or when it panics or its runtime stops it.
-    /// Once it has ended, `set` is `Err(Error::TaskEnded)` and `watch`,
-    /// `unwatch` and `watch_all` do nothing.
+    /// Once it has ended, the feed's last change is `Change::Ended`,
+    /// `set` is `Err(Error::TaskEnded)`, `watch`, `unwatch` and
+    /// `watch_all` do nothing, and [`MirrorHandle::changed`] resolves at
+    /// once.
     pub fn is_running(&self) -> bool {
         !self.shared.lock().ended
     }
@@ -379,10 +396,12 @@ impl MirrorHandle {
 
     /// Sets the function called after each batch of changes, after each
     /// failed attempt to connect and once when the task ends, outside the
-    /// lock, and never when nothing
-    /// changed (a graphical program asks its event loop to redraw, say), in
-    /// place of any set before. It runs in the task, so it must be quick;
-    /// one that panics is dropped. It may call this handle.
+    /// lock, and never when nothing changed (a graphical program asks its
+    /// event loop to redraw, say), in place of any set before. It runs in
+    /// the task, so it must be quick; one that panics is dropped. It may
+    /// call this handle. The call at the end comes however the task ends,
+    /// also after the last handle is dropped, and on the thread that drops
+    /// the task (the one shutting its runtime down, say).
     pub fn set_waker(&self, wake: impl Fn() + Send + Sync + 'static) {
         *self
             .shared
@@ -400,14 +419,20 @@ impl MirrorHandle {
     }
 
     /// Resolves when changes wait to be taken (at once if some already
-    /// do). Cancellation-safe: dropping it loses nothing.
+    /// do), and at once for good after the task has ended, so it never
+    /// waits forever: a loop of `changed().await` then `take_changes()`
+    /// must stop at `Change::Ended` (or when `is_running()` is false), or
+    /// it spins. Cancellation-safe: dropping it loses nothing.
     pub async fn changed(&self) {
         loop {
             let notified = self.shared.changed.notified();
             let mut notified = pin!(notified);
             notified.as_mut().enable();
-            if self.shared.lock().mirror.has_changes() {
-                return;
+            {
+                let inner = self.shared.lock();
+                if inner.ended || inner.mirror.has_changes() {
+                    return;
+                }
             }
             notified.await;
         }

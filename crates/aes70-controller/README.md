@@ -350,9 +350,12 @@ last `Live`, `last_loss()` says why the connection was last lost,
 `changed().await` resolves while changes wait, and
 `client()` gives a `Client` of the mirrored connection. The task ends
 when every handle is dropped, at a loss without `reconnect`, or when it
-panics or is stopped; `is_running()` then reads false, every write it
-still held ends with `Change::WriteFailed` carrying `Error::TaskEnded`,
-and `set` is `Err(Error::TaskEnded)` at once.
+panics or is stopped (its runtime shutting down, even before it first
+ran); `is_running()` then reads false, every write it still held ends
+with `Change::WriteFailed` carrying `Error::TaskEnded` (a loss has failed
+them with `Closed` already), the last change is `Change::Ended`, `set` is
+`Err(Error::TaskEnded)` at once, and `changed()` resolves at once: a
+reading loop stops at `Ended`.
 
 ## Limits
 
@@ -372,7 +375,7 @@ Everything a device can make the controller hold is bounded:
 | | `max_depth`: block nesting below the root block | 64 |
 | | `max_value_bytes`: largest value kept | 64 KiB |
 | | `max_total_bytes`: per object its entry, class ID, role, label (its heap block) and list place, and while watched its property entries and the memory its values and limits hold (not their wire bytes) | 64 MiB |
-| | `max_changes`: changes waiting before the feed overflows; properties with a write not ended (`MirrorHandle::set`'s queue included) | 4096 |
+| | `max_changes`: changes waiting before the feed overflows; properties with a write not ended (`MirrorHandle::set`'s queue included) plus `WriteFailed` changes not yet taken | 4096 |
 | `MirrorOptions` | `first_retry_ms` / `max_retry_ms`: waits between attempts | 1000 / 30,000 |
 | | `connect_timeout_ms`: one attempt to connect | 10,000 |
 | `tcp` | `SUBSCRIPTION_BUFFER` / `SUBSCRIPTION_BUFFER_BYTES`: per subscription | 256 / 1 MiB |
@@ -434,13 +437,20 @@ measures a mirror of about 100,000 objects against `max_total_bytes`.
   `max_value_bytes` still compares wire bytes. No API change.
 - `aes70-controller`: a write `MirrorHandle::set` accepted no longer
   vanishes when the mirror's task ends other than by its handles going (a
-  panic, an abort, its runtime shutting down): each write still queued or
-  on the connection ends with `Change::WriteFailed` carrying the new
-  `Error::TaskEnded`. Once the task has ended, `set` returns
-  `Err(Error::TaskEnded)` at once (it was `NotLive`), `watch`, `unwatch`
-  and `watch_all` do nothing, and the wake function is called once. New
-  `MirrorHandle::is_running()`. Code matching `Error` exhaustively
-  already needs a wildcard (`#[non_exhaustive]`).
+  panic, an abort, its runtime shutting down, even before the task first
+  ran): each write still queued or on the connection ends with
+  `Change::WriteFailed` carrying the new `Error::TaskEnded`, and the
+  feed's last change is the new `Change::Ended`. Once the task has ended,
+  `set` returns `Err(Error::TaskEnded)` at once (it was `NotLive`),
+  `watch`, `unwatch` and `watch_all` do nothing, `changed()` resolves at
+  once (it could wait forever), and the wake function is called once. A
+  loop of `changed().await` and `take_changes()` must stop at `Ended`.
+  New `MirrorHandle::is_running()`. The feed no longer drops
+  `WriteFailed` when full; instead failures not yet taken count against
+  `MirrorLimits::max_changes` with the writes not ended, so a program that
+  never drains the feed sees `set` turn `Busy` (`Mirror::set` too). Code
+  matching `Error` or `Change` exhaustively already needs a wildcard
+  (both `#[non_exhaustive]`).
 - `aes70-controller`: objects' labels in the mirror. `ObjectEntry` has a
   new public field `label: Option<String>` (code building an
   `ObjectEntry` by hand must set it). The mirror reads it right behind the
@@ -498,7 +508,7 @@ the model nor the wire-format notes settle, one line each:
 - a failed removal still forgets the pair
 - closing forgets every subscription
 - the mirror emits ObjectAdded and ObjectRemoved only once Live or during a recovery; objects found during the first sync are read from objects() when Live comes
-- past max_changes the mirror's feed drops new Property changes and queues one Overflow until it is taken; other changes are queued up to twice max_changes, then dropped, except State, Identity and Truncated, which are always queued
+- past max_changes the mirror's feed drops new Property changes and queues one Overflow until it is taken; other changes are queued up to twice max_changes, then dropped, except State, Identity, Truncated, Ended and WriteFailed, which are always queued
 - when the connection's subscription limit is reached the mirror does not wait: a block it cannot subscribe is still walked, a watch it cannot subscribe leaves the object unwatched (with Change::Object each time once Live), and the mirror is truncated
 - the mirror reads a watched object's values only once its subscribe has been answered
 - a subscribe the device refuses leaves the object not followed and, once Live, gives Change::Object; a watched object keeps watched, its values read once, and a later watch tries the subscribe again
@@ -512,7 +522,7 @@ the model nor the wire-format notes settle, one line each:
 - an object a block lists while another block holds it stays with the first owner, and moves to the listing block when the owner lets it go
 - the mirror gives no Change::Object during a sync: the reader reads objects() when Live comes, and a recovery gives one, before its Live, for each object whose followed or members_read ended different from before the loss or whose role, label or owner changed
 - the mirror has at most one write per property on the connection and one value waiting; a newer value replaces the waiting one, and a value equal to the one in flight drops it
-- at most max_changes properties have a write waiting or in flight; past that set() is Busy
+- at most max_changes properties have a write waiting or in flight, a WriteFailed not yet taken from the feed counting as one; past that set() is Busy
 - after a write is answered OK the mirror reads a watched property back once, unless the object is followed and a notification of the property carrying the value written came between sending the write and its answer
 - a write whose object is removed ends with WriteFailed carrying UnknownObject
 - a write the connection refuses as OutputFull ends with WriteFailed carrying OutputFull; the mirror's other commands refused so wait in its queue for its next turn
@@ -528,4 +538,4 @@ the model nor the wire-format notes settle, one line each:
 - a write MirrorHandle::set queued that the mirror then refuses ends with WriteFailed carrying the mirror's error; one still queued when the connection is lost carries Closed with the connection's reason
 - MirrorHandle::set queues one value per property, a newer value replacing the queued one in its place; the properties queued count against max_changes with the mirror's own writes
 - an attempt to connect fails when refused, past connect_timeout_ms, or when its connection is lost before the sync reaches Live; MirrorHandle::failed_attempts counts them since the mirror was last Live, and each wakes the wake function
-- a write MirrorHandle::set queued, or the mirror held, when the task ends (panic, abort, runtime shutdown) ends with WriteFailed carrying TaskEnded; from then on is_running() is false and set() is TaskEnded at once, watch, unwatch and watch_all doing nothing
+- a write MirrorHandle::set queued, or the mirror held, when the task ends (panic, abort, runtime shutdown, even before its first poll) ends with WriteFailed carrying TaskEnded, then Change::Ended is queued; from then on is_running() is false, set() is TaskEnded at once, watch, unwatch and watch_all do nothing, and changed() resolves at once
