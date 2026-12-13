@@ -109,7 +109,10 @@ This writes the model crate's `src/generated/`, and the `src/generated.rs` of `a
   listeners sharing one session table, `Server::bound()` (`Bound`,
   `ListenerKind`), and `DeviceHandle::accept_stream`, which serves any
   connected `AsyncRead + AsyncWrite` stream (TLS, a pipe) as one
-  session. A session the device evicts has its connection closed.
+  session. A session the device evicts has its connection closed, and a
+  stream whose session ends is shut down before it is dropped.
+- `aes70-device`: new `Device::sessions_open()`, how many sessions are
+  open.
 
 ## Changes in 0.1.0-alpha.4
 

@@ -15,10 +15,10 @@ Not yet published (`publish = false`), and early.
 | Feature | Module | What it brings |
 |---|---|---|
 | `device` | `aes70_net::device` | `Server`, `ServerBuilder`, `DeviceHandle`, `serve_tcp`: a device served over TCP and any byte stream |
-| `controller` | (to come) | the controller side; nothing yet |
 
-No feature is on by default. tokio is always a dependency (`net`, `rt`,
-`sync`, `time`).
+No feature is on by default. Feature `device` brings in tokio (`net`,
+`rt`, `sync`, `time`); with no feature the crate is empty but for
+`PROVISIONAL`.
 
 ## Serving a device
 
@@ -40,8 +40,8 @@ let device = Device::new(info, Limits::default());
 let (server, handle) = serve_tcp(device, "127.0.0.1:0").await?;
 println!("serving on {}", server.local_addr());
 tokio::spawn(server.run());
-let sessions = handle.with(|device| format!("{device:?}")).await;
-assert!(sessions.is_some());
+let open = handle.with(|device| device.sessions_open()).await;
+assert_eq!(open, Some(0));
 # Ok(())
 # })
 # }
@@ -63,14 +63,12 @@ use aes70_net::device::{ListenerKind, Server};
 use std::net::SocketAddr;
 
 # tokio::runtime::Builder::new_current_thread().enable_all().build()?.block_on(async {
-let device = Device::new(DeviceInfo::default(), Limits::default());
 let v4: SocketAddr = "127.0.0.1:0".parse().unwrap();
 let v6: SocketAddr = "[::1]:0".parse().unwrap();
-let (server, _handle) = match Server::builder(device).tcp(v4).tcp(v6).start().await {
-    Ok(started) => started,
-    // No IPv6 loopback here: the IPv4 listener was let go too.
-    Err(_) => return Ok(()),
-};
+# // No IPv6 loopback on this machine: nothing to show.
+# if std::net::TcpListener::bind(v6).is_err() { return Ok(()); }
+let device = Device::new(DeviceInfo::default(), Limits::default());
+let (server, _handle) = Server::builder(device).tcp(v4).tcp(v6).start().await?;
 assert_eq!(server.bound().len(), 2);
 assert!(server.bound().iter().all(|b| b.kind == ListenerKind::Tcp));
 tokio::spawn(server.run());
@@ -90,6 +88,15 @@ wrapped stream over. It is read and written through `poll_read` /
 `poll_write` / `poll_flush` only, so a stream that moves one byte at a time
 works. It returns false once the server has stopped. A server with no
 listener at all serves only what it is handed.
+
+A read that gives 0 bytes is the end of the stream and ends the session: a
+stream with no data for now (a WebSocket shim after a ping frame, say) must
+return `Pending`, not an empty `Ready`. When the session ends otherwise
+(the device closed it, or evicted it), the server calls `poll_shutdown`,
+so a TLS stream can send its close, and drops the stream once that is done
+or after 5 s; a stream that failed is dropped at once. A stream that is
+always ready does not hold the server's task: the task takes one unit of
+tokio's work budget per turn and yields when it is spent.
 
 ```rust
 # #[cfg(feature = "device")]
@@ -149,14 +156,15 @@ assert_eq!(name, "Amp 1");
   bounds them and the device closes the session.
 - The device decides who is closed: bytes that do not frame, a PDU that
   does not decode, a queue past its limit, three silent keep-alive
-  intervals. The server closes the stream of every session the device
+  intervals. The server shuts down (`poll_shutdown`, up to 5 s, at most
+  256 streams at once) and drops the stream of every session the device
   closed, and ends the session of every stream that ends (a read of 0
   bytes) or fails.
 - A full session table: a newcomer is refused (its stream closed at once)
   while every session is fresh. Once a session without heartbeat has been
   silent `Limits::min_idle_evict_ms`, the device evicts it for the
-  newcomer: the server closes the evicted session's stream in the same turn
-  (its peer sees end-of-file) and serves the newcomer. A session with a
+  newcomer: the server shuts down the evicted session's stream in the same
+  turn (over TCP its peer sees end-of-file) and serves the newcomer. A session with a
   heartbeat is never the one evicted.
 - An accept error about one incoming connection is skipped; running out of
   file descriptors or memory pauses that listener for 100 ms; a listener
@@ -187,7 +195,8 @@ to its baseline.
   listener as `Bound { kind, addr }` with `ListenerKind::Tcp` (both
   `#[non_exhaustive]`); `DeviceHandle::accept_stream`, any connected byte
   stream served as one session. A session evicted by the device's idle rule
-  has its connection closed.
+  has its connection closed. A stream whose session ends is shut down
+  (`poll_shutdown`, up to 5 s) before it is dropped.
 
 ## Rust version
 

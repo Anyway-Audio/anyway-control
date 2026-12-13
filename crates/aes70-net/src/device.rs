@@ -154,7 +154,8 @@ impl ServerBuilder {
     }
 
     /// Binds everything asked for, in the order given. The first failure
-    /// is returned and nothing stays bound. A server with no listener is
+    /// is returned and nothing stays bound; the device goes with the
+    /// builder, so a retry (on another port, say) needs a new one. A server with no listener is
     /// allowed: it serves only what [`DeviceHandle::accept_stream`] gives
     /// it. Nothing is accepted until [`Server::run`] runs.
     pub async fn start(self) -> io::Result<(Server, DeviceHandle)> {
@@ -248,6 +249,8 @@ struct Connection {
     /// The batch is written and `poll_flush` has not yet finished.
     flushing: bool,
     open: bool,
+    /// The stream failed: it is dropped without being shut down.
+    failed: bool,
 }
 
 impl Connection {
@@ -259,6 +262,7 @@ impl Connection {
             sent: 0,
             flushing: false,
             open: true,
+            failed: false,
         }
     }
 
@@ -277,7 +281,7 @@ impl Connection {
             }
             if self.sent < self.out.len() {
                 match Pin::new(&mut self.stream).poll_write(cx, &self.out[self.sent..]) {
-                    Poll::Ready(Ok(0)) => return self.close(device),
+                    Poll::Ready(Ok(0)) => return self.fail(device),
                     // A stream that says it wrote more than it was given is
                     // taken as having written all of it.
                     Poll::Ready(Ok(n)) => {
@@ -286,8 +290,10 @@ impl Connection {
                             self.flushing = true;
                         }
                     }
-                    Poll::Ready(Err(e)) if e.kind() == io::ErrorKind::Interrupted => {}
-                    Poll::Ready(Err(_)) => return self.close(device),
+                    Poll::Ready(Err(e)) if e.kind() == io::ErrorKind::Interrupted => {
+                        return interrupted(cx)
+                    }
+                    Poll::Ready(Err(_)) => return self.fail(device),
                     Poll::Pending => return false,
                 }
                 continue;
@@ -295,8 +301,10 @@ impl Connection {
             if self.flushing {
                 match Pin::new(&mut self.stream).poll_flush(cx) {
                     Poll::Ready(Ok(())) => self.flushing = false,
-                    Poll::Ready(Err(e)) if e.kind() == io::ErrorKind::Interrupted => {}
-                    Poll::Ready(Err(_)) => return self.close(device),
+                    Poll::Ready(Err(e)) if e.kind() == io::ErrorKind::Interrupted => {
+                        return interrupted(cx)
+                    }
+                    Poll::Ready(Err(_)) => return self.fail(device),
                     Poll::Pending => return false,
                 }
                 continue;
@@ -333,29 +341,63 @@ impl Connection {
             Poll::Ready(Ok(())) => {
                 let bytes = read.filled();
                 if bytes.is_empty() {
-                    self.close(device);
+                    // The peer ended its side: ours is shut down in turn.
+                    device.disconnect(self.session);
+                    self.open = false;
                 } else {
                     device.receive(self.session, bytes, now);
                 }
                 true
             }
-            // Read again on the next turn.
-            Poll::Ready(Err(e)) if e.kind() == io::ErrorKind::Interrupted => true,
-            Poll::Ready(Err(_)) => {
-                self.close(device);
-                true
-            }
+            Poll::Ready(Err(e)) if e.kind() == io::ErrorKind::Interrupted => interrupted(cx),
+            Poll::Ready(Err(_)) => self.fail(device),
             Poll::Pending => false,
         }
     }
 
-    /// The peer is gone: ends the session. The stream closes when the
-    /// connection is dropped. Returns true.
-    fn close(&mut self, device: &mut Device) -> bool {
+    /// The stream failed: ends the session; the stream is dropped without
+    /// being shut down. Returns true.
+    fn fail(&mut self, device: &mut Device) -> bool {
         device.disconnect(self.session);
         self.open = false;
+        self.failed = true;
         true
     }
+}
+
+/// An `Interrupted` error from a stream: tried again on a later turn, as
+/// if the stream were not ready, with the task woken so that it comes.
+/// Not retried at once, so that a stream interrupted for ever cannot hold
+/// the task inside one poll. Returns false (nothing happened).
+fn interrupted(cx: &mut Context<'_>) -> bool {
+    cx.waker().wake_by_ref();
+    false
+}
+
+/// A stream whose session has ended, being shut down (so that a TLS
+/// stream, say, can send its close) before it is dropped.
+struct Closing {
+    stream: Box<dyn ByteStream>,
+    /// Dropped at this time if its shutdown has not finished.
+    until: Instant,
+}
+
+/// How long a stream may take to shut down before it is dropped anyway.
+const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Streams shutting down at once, at most: past it the oldest is dropped
+/// without waiting.
+const MAX_CLOSING: usize = 256;
+
+/// Puts a stream whose session has ended on the closing list.
+fn retire(closing: &mut Vec<Closing>, stream: Box<dyn ByteStream>) {
+    if closing.len() >= MAX_CLOSING {
+        closing.remove(0);
+    }
+    closing.push(Closing {
+        stream,
+        until: Instant::now() + SHUTDOWN_TIMEOUT,
+    });
 }
 
 /// One TCP listener and its pause after an accept error.
@@ -402,6 +444,11 @@ struct State {
     listeners: Vec<Listener>,
     jobs: Option<mpsc::Receiver<Job>>,
     connections: Vec<Connection>,
+    /// Streams of ended sessions, oldest first, being shut down.
+    closing: Vec<Closing>,
+    /// Wakes the task when the oldest closing stream's time is up.
+    closing_timer: Pin<Box<Sleep>>,
+    closing_timer_at: Option<Instant>,
     buf: Vec<u8>,
     start: Instant,
     timer: Pin<Box<Sleep>>,
@@ -410,19 +457,24 @@ struct State {
 }
 
 /// Gives a stream a session, as for every accepted connection: past the
-/// session limit (nobody to evict) it is dropped, closed at once; a session
-/// evicted for it has its connection dropped now.
+/// session limit (nobody to evict) it is shut down and dropped at once; a
+/// session evicted for it has its connection's stream shut down now.
 fn admit(
     device: &mut Device,
     connections: &mut Vec<Connection>,
+    closing: &mut Vec<Closing>,
     stream: Box<dyn ByteStream>,
     now: u64,
 ) {
     let Some(admitted) = device.connect(now) else {
+        retire(closing, stream);
         return;
     };
     if let Some(evicted) = admitted.evicted {
-        connections.retain(|c| c.session != evicted);
+        if let Some(i) = connections.iter().position(|c| c.session == evicted) {
+            let c = connections.remove(i);
+            retire(closing, c.stream);
+        }
     }
     connections.push(Connection::new(admitted.session, stream));
 }
@@ -438,9 +490,17 @@ impl State {
             progressed |= c.poll_flush(cx, &mut self.device);
         }
         // A flush can close a session flushed before it in this pass.
-        let device = &self.device;
-        self.connections
-            .retain(|c| c.open && device.is_open(c.session));
+        let mut i = 0;
+        while let Some(c) = self.connections.get(i) {
+            if c.open && self.device.is_open(c.session) {
+                i += 1;
+                continue;
+            }
+            let c = self.connections.remove(i);
+            if !c.failed {
+                retire(&mut self.closing, c.stream);
+            }
+        }
 
         let now = millis_since(self.start);
         for l in &mut self.listeners {
@@ -459,6 +519,7 @@ impl State {
                     admit(
                         &mut self.device,
                         &mut self.connections,
+                        &mut self.closing,
                         Box::new(stream),
                         now,
                     );
@@ -494,7 +555,13 @@ impl State {
                     // The caller may have stopped waiting; the stream is
                     // served anyway.
                     let _ = taken.send(());
-                    admit(&mut self.device, &mut self.connections, stream, now);
+                    admit(
+                        &mut self.device,
+                        &mut self.connections,
+                        &mut self.closing,
+                        stream,
+                        now,
+                    );
                 }
                 // Every handle is gone; the device is served on.
                 Poll::Ready(None) => {
@@ -516,7 +583,24 @@ impl State {
             }
             if self.timer.as_mut().poll(cx).is_ready() {
                 progressed = true;
-                self.device.handle_timeout(now);
+                // The time now, not the turn's start: the deadline has
+                // passed by this clock.
+                self.device.handle_timeout(millis_since(self.start));
+            }
+        }
+
+        // Streams shutting down: dropped once their shutdown ends (well or
+        // not) or their time is up.
+        let at = Instant::now();
+        self.closing
+            .retain_mut(|c| c.until > at && Pin::new(&mut c.stream).poll_shutdown(cx).is_pending());
+        if let Some(first) = self.closing.first() {
+            if self.closing_timer_at != Some(first.until) {
+                self.closing_timer.as_mut().reset(first.until);
+                self.closing_timer_at = Some(first.until);
+            }
+            if self.closing_timer.as_mut().poll(cx).is_ready() {
+                progressed = true;
             }
         }
 
@@ -568,7 +652,8 @@ impl Server {
     /// no session for (past `Limits::max_sessions`, nobody to evict) is
     /// closed at once, and a session evicted to make room has its
     /// connection closed. The connection is closed when the device closes
-    /// the session, and the session when the peer ends the stream (a read
+    /// the session (its stream shut down with `poll_shutdown`, given up to
+    /// 5 s, then dropped; a stream that failed is dropped at once), and the session when the peer ends the stream (a read
     /// of 0 bytes) or the stream fails. Keep-alives and session time-outs
     /// are handled when due, with or without traffic; the device's clock
     /// counts milliseconds from the start of `run`.
@@ -592,6 +677,9 @@ impl Server {
                 .collect(),
             jobs: Some(jobs),
             connections: Vec::new(),
+            closing: Vec::new(),
+            closing_timer: Box::pin(sleep_until(start)),
+            closing_timer_at: None,
             buf: vec![0u8; READ_CHUNK],
             start,
             timer: Box::pin(sleep_until(start)),
@@ -599,6 +687,12 @@ impl Server {
         };
         loop {
             poll_fn(|cx| state.poll_turn(cx)).await?;
+            // A turn that did something returns at once; a stream that is
+            // always ready (one that takes no part in tokio's work budget,
+            // as a user's stream need not) would keep the task in the loop
+            // for good. One unit of budget per turn makes the task yield to
+            // the runtime once the budget is spent.
+            tokio::task::coop::consume_budget().await;
         }
     }
 }

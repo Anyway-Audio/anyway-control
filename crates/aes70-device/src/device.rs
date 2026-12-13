@@ -394,6 +394,11 @@ impl Device {
         self.subscriptions.held(s)
     }
 
+    /// How many sessions are open.
+    pub fn sessions_open(&self) -> usize {
+        self.sessions.len()
+    }
+
     /// Whether session `s` is open.
     pub fn is_open(&self, s: SessionId) -> bool {
         self.sessions.contains_key(&s)

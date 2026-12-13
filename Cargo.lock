@@ -47,7 +47,6 @@ version = "0.1.0-alpha.4"
 name = "aes70-net"
 version = "0.1.0-alpha.4"
 dependencies = [
- "aes70-controller",
  "aes70-device",
  "tokio",
 ]

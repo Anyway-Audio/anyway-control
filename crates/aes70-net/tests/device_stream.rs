@@ -13,8 +13,12 @@ use aes70_device::{Device, DeviceInfo, Limits};
 use aes70_net::device::{serve_tcp, Bound, ListenerKind, Server};
 use std::future::Future;
 use std::net::SocketAddr;
+use std::pin::Pin;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::task::{Context, Poll};
 use std::time::Duration;
-use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadBuf};
 use tokio::net::TcpStream;
 
 /// Long enough never to pass on a healthy run.
@@ -269,9 +273,27 @@ async fn a_listener_that_cannot_bind_fails_start_and_leaves_nothing_bound() {
     drop(held);
 }
 
-/// With the table full, a newcomer is refused while the session is fresh;
-/// once it has been silent `min_idle_evict_ms` it is evicted: its socket
-/// sees end-of-file and the newcomer is answered.
+/// With the table full, a newcomer is refused while the session is fresh
+/// (a window far longer than the test). No timing is relied on.
+#[tokio::test]
+async fn a_full_table_refuses_a_newcomer_while_the_session_is_fresh() {
+    let (server, _handle) = serve_tcp(device(one_session(3_600_000)), "127.0.0.1:0")
+        .await
+        .unwrap();
+    let addr = server.local_addr();
+    tokio::spawn(server.run());
+    let mut a = Client::connect(addr).await;
+    let (name,): (String,) = soon(a.call(1, m(3, 4), &())).await.unwrap();
+    assert_eq!(name, "Amp 1");
+    let mut b = Client::connect(addr).await;
+    assert!(soon(b.closed()).await);
+    let (name,): (String,) = soon(a.call(1, m(3, 4), &())).await.unwrap();
+    assert_eq!(name, "Amp 1");
+}
+
+/// Once the session has been silent `min_idle_evict_ms` it is evicted for
+/// a newcomer: its socket sees end-of-file and the newcomer is answered.
+/// Only more time passing than the window is relied on.
 #[tokio::test]
 async fn eviction_closes_the_evicted_socket_and_serves_the_newcomer() {
     let (server, _handle) = serve_tcp(device(one_session(50)), "127.0.0.1:0")
@@ -282,14 +304,210 @@ async fn eviction_closes_the_evicted_socket_and_serves_the_newcomer() {
     let mut a = Client::connect(addr).await;
     let (name,): (String,) = soon(a.call(1, m(3, 4), &())).await.unwrap();
     assert_eq!(name, "Amp 1");
-    let mut b = Client::connect(addr).await;
-    assert!(soon(b.closed()).await);
 
     tokio::time::sleep(Duration::from_millis(150)).await;
     let mut c = Client::connect(addr).await;
     let (name,): (String,) = soon(c.call(1, m(3, 4), &())).await.unwrap();
     assert_eq!(name, "Amp 1");
     assert_eq!(soon(a.next_pdu()).await, None, "A's socket was not closed");
+}
+
+/// Runs `body` on a current-thread runtime in a thread of its own and
+/// fails unless it ends within [`PATIENCE`] of real time: a server task
+/// that never yields stops that runtime's timers too, so the bound cannot
+/// be one of tokio's.
+fn within_real_time<F>(body: impl FnOnce() -> F + Send + 'static)
+where
+    F: Future<Output = ()>,
+{
+    let (done, finished) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(body());
+        let _ = done.send(());
+    });
+    match finished.recv_timeout(PATIENCE) {
+        Ok(()) => {}
+        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+            panic!("not done within 30 s of real time: the runtime was starved")
+        }
+        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => panic!("the body panicked"),
+    }
+}
+
+/// A reader that is always ready and never ends: `pattern` over and over,
+/// with no tokio resource behind it (so no work budget is taken).
+struct Endless {
+    pattern: Vec<u8>,
+    at: usize,
+}
+
+impl AsyncRead for Endless {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        _cx: &mut Context<'_>,
+        buf: &mut ReadBuf<'_>,
+    ) -> Poll<std::io::Result<()>> {
+        while buf.remaining() > 0 {
+            let at = self.at;
+            let n = buf.remaining().min(self.pattern.len() - at);
+            buf.put_slice(&self.pattern[at..at + n]);
+            self.at = (at + n) % self.pattern.len();
+        }
+        Poll::Ready(Ok(()))
+    }
+}
+
+/// A handed-over stream that is always ready (endless valid keep-alives,
+/// a writer that takes everything) does not starve the runtime: a TCP
+/// client beside it and a `with` call are still served.
+#[test]
+fn an_always_ready_stream_does_not_starve_the_runtime() {
+    within_real_time(|| async {
+        let (server, handle) = serve_tcp(device(Limits::default()), "127.0.0.1:0")
+            .await
+            .unwrap();
+        let addr = server.local_addr();
+        tokio::spawn(server.run());
+        let endless = Endless {
+            pattern: keep_alive(KeepAlive::Seconds(5)),
+            at: 0,
+        };
+        assert!(
+            handle
+                .accept_stream(tokio::io::join(endless, tokio::io::sink()))
+                .await
+        );
+        let mut c = Client::connect(addr).await;
+        let (name,): (String,) = c.call(1, m(3, 4), &()).await.unwrap();
+        assert_eq!(name, "Amp 1");
+        assert_eq!(handle.with(|_| 7).await, Some(7));
+    });
+}
+
+/// A stream that hands over one command and then fails every read and
+/// every write with `Interrupted`, for good.
+struct Interrupting {
+    first: Option<Vec<u8>>,
+}
+
+fn interrupted() -> std::io::Error {
+    std::io::ErrorKind::Interrupted.into()
+}
+
+impl AsyncRead for Interrupting {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        _cx: &mut Context<'_>,
+        buf: &mut ReadBuf<'_>,
+    ) -> Poll<std::io::Result<()>> {
+        match self.first.take() {
+            Some(bytes) => {
+                buf.put_slice(&bytes);
+                Poll::Ready(Ok(()))
+            }
+            None => Poll::Ready(Err(interrupted())),
+        }
+    }
+}
+
+impl AsyncWrite for Interrupting {
+    fn poll_write(
+        self: Pin<&mut Self>,
+        _cx: &mut Context<'_>,
+        _buf: &[u8],
+    ) -> Poll<std::io::Result<usize>> {
+        Poll::Ready(Err(interrupted()))
+    }
+    fn poll_flush(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+        Poll::Ready(Err(interrupted()))
+    }
+    fn poll_shutdown(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+        Poll::Ready(Err(interrupted()))
+    }
+}
+
+/// A stream that is `Interrupted` for ever, reading and writing, does
+/// not hang the server: a TCP client beside it is still answered.
+#[test]
+fn a_stream_interrupted_for_ever_does_not_hang_the_server() {
+    within_real_time(|| async {
+        let (server, handle) = serve_tcp(device(Limits::default()), "127.0.0.1:0")
+            .await
+            .unwrap();
+        let addr = server.local_addr();
+        tokio::spawn(server.run());
+        let stream = Interrupting {
+            first: Some(command_pdu(1..2, 1, m(3, 4), &())),
+        };
+        assert!(handle.accept_stream(stream).await);
+        let mut c = Client::connect(addr).await;
+        let (name,): (String,) = c.call(1, m(3, 4), &()).await.unwrap();
+        assert_eq!(name, "Amp 1");
+        assert_eq!(handle.with(|_| 7).await, Some(7));
+    });
+}
+
+/// A duplex end that records whether `poll_shutdown` was called.
+struct Recording {
+    inner: tokio::io::DuplexStream,
+    shut_down: Arc<AtomicBool>,
+}
+
+impl AsyncRead for Recording {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &mut ReadBuf<'_>,
+    ) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.inner).poll_read(cx, buf)
+    }
+}
+
+impl AsyncWrite for Recording {
+    fn poll_write(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &[u8],
+    ) -> Poll<std::io::Result<usize>> {
+        Pin::new(&mut self.inner).poll_write(cx, buf)
+    }
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.inner).poll_flush(cx)
+    }
+    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+        self.shut_down.store(true, Ordering::SeqCst);
+        Pin::new(&mut self.inner).poll_shutdown(cx)
+    }
+}
+
+/// When the device closes a session, the server shuts its stream down
+/// (so a TLS stream can send its close) before dropping it.
+#[tokio::test]
+async fn a_closed_session_s_stream_is_shut_down() {
+    let (server, handle) = Server::builder(device(Limits::default()))
+        .start()
+        .await
+        .unwrap();
+    tokio::spawn(server.run());
+    let (ours, theirs) = tokio::io::duplex(4096);
+    let shut_down = Arc::new(AtomicBool::new(false));
+    let stream = Recording {
+        inner: theirs,
+        shut_down: shut_down.clone(),
+    };
+    assert!(handle.accept_stream(stream).await);
+    let mut c = Client::over(ours);
+    // Bytes that do not frame: the device closes the session.
+    c.send(&[0x3B, 0, 1, 0xFF, 0xFF, 0xFF, 0xFF, 1, 2, 3]).await;
+    assert!(soon(c.closed()).await);
+    assert!(
+        shut_down.load(Ordering::SeqCst),
+        "poll_shutdown was never called"
+    );
 }
 
 /// A session with a heartbeat is never the one evicted.

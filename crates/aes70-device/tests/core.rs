@@ -448,6 +448,23 @@ fn keep_alive_bytes(k: KeepAlive) -> Vec<u8> {
 const KEEP_ALIVE_ZERO: [u8; 12] = [0x3b, 0, 1, 0, 0, 0, 11, 4, 0, 1, 0, 0];
 
 #[test]
+fn sessions_open_counts_the_open_sessions() {
+    let mut dev = two_seats(30_000);
+    assert_eq!(dev.sessions_open(), 0);
+    let a = dev.connect(0).unwrap().session;
+    let b = dev.connect(0).unwrap().session;
+    assert_eq!(dev.sessions_open(), 2);
+    assert_eq!(dev.connect(0), None);
+    assert_eq!(dev.sessions_open(), 2);
+    let c = dev.connect(30_000).unwrap();
+    assert_eq!(c.evicted, Some(a));
+    assert_eq!(dev.sessions_open(), 2);
+    dev.disconnect(b);
+    dev.disconnect(c.session);
+    assert_eq!(dev.sessions_open(), 0);
+}
+
+#[test]
 fn full_table_refuses_while_everyone_is_fresh() {
     let mut dev = two_seats(30_000);
     let a = dev.connect(0).unwrap();

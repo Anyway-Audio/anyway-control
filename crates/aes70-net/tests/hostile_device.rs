@@ -493,21 +493,12 @@ impl Good {
     }
 }
 
-/// How many sessions the device has open, from its `Debug` output (the
-/// public API has no count).
+/// How many sessions the device has open.
 async fn sessions_open(handle: &DeviceHandle) -> usize {
-    let text = handle
-        .with(|d| format!("{d:?}"))
+    handle
+        .with(|d| d.sessions_open())
         .await
-        .expect("the server runs");
-    // The last field: `limits` before it has `max_sessions`.
-    let (_, rest) = text
-        .rsplit_once(" sessions: ")
-        .expect("Device's Debug lists sessions");
-    rest.split(|c: char| !c.is_ascii_digit())
-        .next()
-        .and_then(|n| n.parse().ok())
-        .expect("a count of sessions")
+        .expect("the server runs")
 }
 
 /// One hostile connection, of a kind chosen by `rng`.

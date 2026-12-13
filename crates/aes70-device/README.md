@@ -296,6 +296,7 @@ in each string setting.
   removed, locks released and announced). A session with a heartbeat is
   never evicted. Before, a full table refused every newcomer, and a session
   that never sent a keep-alive held its seat for ever. Provisional.
+- New `Device::sessions_open()`: how many sessions are open.
 
 ## Changes in 0.1.0-alpha.4
 
