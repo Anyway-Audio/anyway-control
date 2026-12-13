@@ -10,9 +10,10 @@ no light of its own and sets every other sphere in motion. Sibling project:
 
 Dual-licensed under MIT or Apache-2.0.
 
-`aes70-model` is on crates.io as an alpha release (`aes70-model = "0.1.0-alpha.1"`);
-expect it to change as the rest of the library is built. The source here is
-`0.1.0-alpha.2`, not yet released; see "Changes since 0.1.0-alpha.1".
+`aes70-model`, `aes70-ocp1` and `aes70-device` are on crates.io as alpha releases
+(`0.1.0-alpha.2`); expect them to change as the rest of the library is built. Each
+crate pins the others to the exact same version. See "Changes since 0.1.0-alpha.1"
+for what changed in `aes70-model`.
 
 This project is independent. It is not affiliated with or endorsed by the OCA
 Alliance or the Audio Engineering Society.
@@ -59,8 +60,7 @@ This writes the model crate's `src/generated/`, `aes70-ocp1`'s `src/generated.rs
 
 ## Changes since 0.1.0-alpha.1
 
-`aes70-model` in this repository (`0.1.0-alpha.2`, unreleased) breaks the API
-of the `0.1.0-alpha.1` on crates.io:
+`aes70-model` `0.1.0-alpha.2` breaks the API of `0.1.0-alpha.1`:
 
 - `ElementId` is gone. Class tables use `MethodId`, `PropertyId` and `EventId`
   (level and index), and `ClassInfo::method`, `property` and `event` take them.
