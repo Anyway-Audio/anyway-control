@@ -177,7 +177,9 @@ removal. Either way the returned `CommandId` gets exactly one
 while a pair's command is on the wire are applied together when it ends.
 
 The first subscribe uses AES70-2024's `AddSubscription2` (3.8); a device
-that refuses it is switched to the older `AddSubscription` (3.1).
+that refuses it with `NotImplemented` or `BadMethod` is switched to the
+older `AddSubscription` (3.1), and any other refusal is the subscribe's
+answer.
 `style()` tells which (`None` until settled). `property_changed(&n,
 class)` reads a property-changed notification's property and new value,
 as the type the model gives that property in `class` or an ancestor. The
@@ -254,6 +256,9 @@ mirror's own commands. Then:
   `ObjectRemoved`, `Object` (followed, owner or role changed), `Property`,
   `WriteFailed`, `Overflow` (changes were lost: re-read what is shown) and
   `Truncated` (the device has more than the limits let the mirror hold).
+- `truncated()`: whether the device has had more than the limits let the
+  mirror hold; `writes_in_flight()`: the writes on the connection not yet
+  answered.
 - `connection_lost()` makes it `Lost` as a close does; `start` on a new
   connection then recovers: the tree is walked again, entries of objects
   still there with the same class ID kept, and the reader told only what

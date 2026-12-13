@@ -231,13 +231,30 @@ fn amount(rng: &mut Rng) -> u64 {
 /// The session, damaged by one to four mutations. PDU offsets: size at 3
 /// (4 bytes), message count at 8 (2), the first message's size at 10 (4),
 /// a response's parameter count at 19 (1).
-fn mutated(steps: &[Step], rng: &mut Rng) -> Vec<Step> {
+///
+/// In one round of four the first mutation is aimed at a PDU after the
+/// write (its answer, the notification and the read-back), so the write
+/// path is damaged often. Returns the steps and whether it was aimed.
+fn mutated(steps: &[Step], rng: &mut Rng) -> (Vec<Step>, bool) {
     let mut steps = steps.to_vec();
     let pdus: Vec<usize> = (0..steps.len())
         .filter(|&i| matches!(steps[i], Step::Pdu(_)))
         .collect();
-    for _ in 0..=rng.below(4) {
-        let i = pdus[rng.below(pdus.len())];
+    let write_at = steps
+        .iter()
+        .position(|s| matches!(s, Step::Set(..)))
+        .expect("the recording has a write");
+    let after_write: Vec<usize> = pdus.iter().copied().filter(|&i| i > write_at).collect();
+    let aimed = !after_write.is_empty() && rng.below(4) == 0;
+    for n in 0..=rng.below(4) {
+        let i = if aimed && n == 0 {
+            after_write[rng.below(after_write.len())]
+        } else {
+            pdus[rng.below(pdus.len())]
+        };
+        // Steps inserted or swapped before here leave indices pointing
+        // elsewhere, which is damage too; only a step that is not a PDU is
+        // left alone below.
         let kind = rng.below(9);
         match kind {
             // A PDU sent again, somewhere else.
@@ -245,7 +262,7 @@ fn mutated(steps: &[Step], rng: &mut Rng) -> Vec<Step> {
                 let copy = steps[i].clone();
                 let at = rng.below(steps.len() + 1);
                 steps.insert(at, copy);
-                return steps;
+                return (steps, aimed);
             }
             // Two PDUs swapped.
             1 => {
@@ -256,13 +273,17 @@ fn mutated(steps: &[Step], rng: &mut Rng) -> Vec<Step> {
             // The session cut short.
             2 => {
                 steps.truncate(i);
-                return steps;
+                return (steps, aimed);
             }
             _ => {}
         }
-        let Step::Pdu(pdu) = &mut steps[i] else {
+        let Some(Step::Pdu(pdu)) = steps.get_mut(i) else {
             continue;
         };
+        // A PDU an earlier mutation cut to nothing has nothing to damage.
+        if pdu.is_empty() {
+            continue;
+        }
         match kind {
             3 => {
                 let at = rng.below(pdu.len());
@@ -289,15 +310,23 @@ fn mutated(steps: &[Step], rng: &mut Rng) -> Vec<Step> {
             }
         }
     }
-    steps
+    (steps, aimed)
+}
+
+/// How a replay ended.
+struct Outcome {
+    state: MirrorState,
+    /// The mirror took the write (`set` answered `Ok`).
+    write_sent: bool,
 }
 
 /// Plays `steps` to a fresh connection and mirror, in random chunks and
-/// with time passing; returns the mirror's state at the end.
-fn replay(steps: &[Step], rng: &mut Rng) -> MirrorState {
+/// with time passing.
+fn replay(steps: &[Step], rng: &mut Rng) -> Outcome {
     let mut conn = Connection::new(Limits::default(), 0);
     let mut mirror = Mirror::new(MirrorLimits::default());
     let mut now = 0u64;
+    let mut write_sent = false;
     // One round in four has long silences: timeouts and keep-alives.
     let silences = rng.below(4) == 0;
     mirror.start(&mut conn, now);
@@ -311,7 +340,7 @@ fn replay(steps: &[Step], rng: &mut Rng) -> MirrorState {
         match step {
             Step::WatchAll => mirror.watch_all(&mut conn, now),
             Step::Set(ono, id, value) => {
-                let _ = mirror.set(&mut conn, *ono, *id, value.clone(), now);
+                write_sent |= mirror.set(&mut conn, *ono, *id, value.clone(), now).is_ok();
             }
             Step::Pdu(pdu) => {
                 let _ = conn.transmit();
@@ -333,7 +362,10 @@ fn replay(steps: &[Step], rng: &mut Rng) -> MirrorState {
         }
     }
     let _ = conn.transmit();
-    mirror.state()
+    Outcome {
+        state: mirror.state(),
+        write_sent,
+    }
 }
 
 /// A number from environment variable `name`, else `default`.
@@ -398,34 +430,57 @@ fn mutated_sessions_are_bounded() {
     let bound = (MirrorLimits::default().max_total_bytes
         + Limits::default().max_queued_bytes
         + (8 << 20)) as isize;
+    // The tighter bound: a reservation sized from a count the device sent
+    // (65,535 elements of 32 to 64 bytes is 2 to 4 MiB) passes it.
+    let tight = (Limits::default().max_pdu_len + (1 << 20)) as isize;
     let started = Instant::now();
     let (mut worst_peak, mut live_at_end, mut lost_at_end) = (0, 0, 0);
+    let (mut writes_sent, mut aimed_writes) = (0, 0);
     for round in 0..rounds {
-        let damaged = mutated(&steps, &mut rng);
+        let mut damaged = None;
         let outcome = catch_unwind(AssertUnwindSafe(|| {
-            let (state, stats) = measure(|| replay(&damaged, &mut rng));
-            live_at_end += usize::from(state == MirrorState::Live);
-            lost_at_end += usize::from(state == MirrorState::Lost);
+            let (steps, aimed) = mutated(&steps, &mut rng);
+            let steps = damaged.insert(steps);
+            let (outcome, stats) = measure(|| replay(steps, &mut rng));
+            live_at_end += usize::from(outcome.state == MirrorState::Live);
+            lost_at_end += usize::from(outcome.state == MirrorState::Lost);
+            writes_sent += usize::from(outcome.write_sent);
+            aimed_writes += usize::from(outcome.write_sent && aimed);
             assert_eq!(stats.live, 0, "{} bytes still held", stats.live);
             assert!(
                 stats.peak < bound,
                 "peaked at {} B, past {bound} B",
                 stats.peak
             );
+            assert!(
+                stats.peak < tight,
+                "peaked at {} B, past max_pdu_len + 1 MiB ({tight} B)",
+                stats.peak
+            );
             worst_peak = worst_peak.max(stats.peak);
         }));
         if let Err(e) = outcome {
-            eprintln!(
-                "seed {seed}, round {round} failed; the PDUs:\n{}",
-                to_hex(&damaged)
-            );
+            let shown = damaged
+                .as_deref()
+                .map_or_else(|| "  (the mutation itself panicked)\n".to_string(), to_hex);
+            eprintln!("seed {seed}, round {round} failed; the PDUs:\n{shown}");
             std::panic::resume_unwind(e);
         }
     }
     println!(
         "seed {seed}: {rounds} rounds in {:?}; {live_at_end} ended Live, {lost_at_end} Lost; \
+         {writes_sent} sent the write, {aimed_writes} of them with its answers aimed at; \
          worst peak {worst_peak} B",
         started.elapsed()
+    );
+    // Floors, so that a change ending every round early fails: a tenth of
+    // the rounds reach Live, a fifth send the write, and one in twenty
+    // sends it with the PDUs after it damaged.
+    assert!(live_at_end * 10 >= rounds, "only {live_at_end} rounds Live");
+    assert!(writes_sent * 5 >= rounds, "only {writes_sent} rounds wrote");
+    assert!(
+        aimed_writes * 20 >= rounds,
+        "only {aimed_writes} rounds damaged the write's answers"
     );
 }
 

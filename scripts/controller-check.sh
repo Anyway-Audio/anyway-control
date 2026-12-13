@@ -10,7 +10,9 @@
 # With --outside it then runs, read-only, info, tree, get / and watch
 # (one change, at most 20 s) against the public AES70 test devices
 # eu.aes70x.net:65000 and usa.aes70x.net:65000, printing OK, FAIL or
-# UNREACHABLE (the device could not be connected to). Nothing but those four
+# UNREACHABLE (info could not connect, or got no answer within its 30 s:
+# one line for the host, its other commands skipped; an info that loses the
+# connection is one FAIL, the rest skipped too). Nothing but those four
 # commands is ever sent to them: no set and no call. Their lines do not
 # change the exit status.
 #
@@ -146,8 +148,7 @@ if [ "$outside" -eq 1 ]; then
         for what in info tree get watch; do
             label="$host $what"
             if [ "$unreachable" -eq 1 ]; then
-                echo "UNREACHABLE $label"
-                continue
+                break
             fi
             case "$what" in
             info) run_oca info "$host" --timeout 30 ;;
@@ -157,12 +158,18 @@ if [ "$outside" -eq 1 ]; then
             esac
             if [ "$code" -eq 0 ]; then
                 echo "OK   $label ($(wc -l <"$work/out" | tr -d ' ') lines; first: $(head -n 1 "$work/out"))"
-            elif [ "$what" = info ] && [ "$code" -eq 2 ] && grep -q 'cannot connect' "$work/err"; then
+            elif [ "$what" = info ] && [ "$code" -eq 2 ] &&
+                grep -qE 'cannot connect|no outcome within' "$work/err"; then
                 unreachable=1
-                echo "UNREACHABLE $label ($(head -n 1 "$work/err"))"
+                echo "UNREACHABLE $host ($(head -n 1 "$work/err"); its other commands skipped)"
             else
                 echo "FAIL $label (exit $code)"
                 show
+                # Lost after connecting: the rest would only wait as long.
+                if [ "$what" = info ] && [ "$code" -eq 2 ]; then
+                    echo "        (its other commands skipped)"
+                    unreachable=1
+                fi
             fi
         done
     done
