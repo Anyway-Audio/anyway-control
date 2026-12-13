@@ -3,8 +3,8 @@
 
 use super::{Change, Mirror, MirrorState};
 use crate::{generic, Call, Connection, Error};
-use aes70_model::PropertyId;
-use aes70_ocp1::{encode_value, Value};
+use aes70_model::{MethodId, PropertyId};
+use aes70_ocp1::{encode_value, Params, Value};
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
@@ -14,10 +14,18 @@ struct Slot {
     /// The serial of the command on the connection, and its value.
     in_flight: Option<(u64, Value)>,
     /// The value to send once nothing is in flight.
-    waiting: Option<Value>,
-    /// A notification of the property came after the command in flight
-    /// was sent.
+    waiting: Option<Waiting>,
+    /// A notification of the property carrying the value in flight came
+    /// after the command was sent.
     notified: bool,
+}
+
+/// A value waiting to be written, encoded once, with its setter.
+#[derive(Debug)]
+struct Waiting {
+    value: Value,
+    method: MethodId,
+    bytes: Vec<u8>,
 }
 
 /// The writes not yet ended: one slot per (object, property) with a
@@ -65,11 +73,14 @@ impl Mirror {
         if self.state != MirrorState::Live {
             return Err(Error::NotLive);
         }
+        if !self.is_on(conn) {
+            return Err(Error::NotLive);
+        }
         let entry = self.objects.get(&ono).ok_or(Error::UnknownObject)?;
         let p = entry.property(id).ok_or(Error::NoSetter)?;
-        if generic::write(ono, entry.class, p.info, &value).is_none() {
-            return Err(Error::NoSetter);
-        }
+        let method = generic::setter(entry.class, p.info)
+            .ok_or(Error::NoSetter)?
+            .id;
         let mut bytes = Vec::new();
         encode_value(&p.info.ty, &value, &mut bytes).map_err(Error::Encode)?;
         if bytes.len() > self.limits.max_value_bytes {
@@ -82,11 +93,16 @@ impl Mirror {
             return Err(Error::Busy);
         }
         let slot = self.writes.slots.entry(key).or_default();
+        let waiting = Waiting {
+            value,
+            method,
+            bytes,
+        };
         match &slot.in_flight {
-            Some((_, v)) if *v == value => slot.waiting = None,
-            Some(_) => slot.waiting = Some(value),
+            Some((_, v)) if *v == waiting.value => slot.waiting = None,
+            Some(_) => slot.waiting = Some(waiting),
             None => {
-                let queued = slot.waiting.replace(value).is_some();
+                let queued = slot.waiting.replace(waiting).is_some();
                 if !queued {
                     self.push(super::sync::Work::Write(ono, id));
                 }
@@ -113,9 +129,12 @@ impl Mirror {
             .slots
             .get(&(ono, id))
             .filter(|s| s.in_flight.is_none())?;
-        let value = slot.waiting.as_ref()?;
-        let entry = self.objects.get(&ono)?;
-        generic::write(ono, entry.class, entry.property(id)?.info, value)
+        let w = slot.waiting.as_ref()?;
+        if !self.objects.contains_key(&ono) {
+            return None;
+        }
+        let params = w.bytes.clone();
+        Some(Call::raw(ono, w.method, 1, params, <()>::decode_params))
     }
 
     /// The waiting value of (`ono`, `id`) went on the connection; its
@@ -124,7 +143,7 @@ impl Mirror {
         let serial = self.writes.next;
         self.writes.next += 1;
         if let Some(slot) = self.writes.slots.get_mut(&(ono, id)) {
-            slot.in_flight = slot.waiting.take().map(|v| (serial, v));
+            slot.in_flight = slot.waiting.take().map(|w| (serial, w.value));
             slot.notified = false;
         }
         serial
@@ -143,10 +162,11 @@ impl Mirror {
         }
     }
 
-    /// A notification of (`ono`, `id`)'s value came.
-    pub(super) fn write_notified(&mut self, ono: u32, id: PropertyId) {
+    /// A notification of (`ono`, `id`)'s value `value` came: it confirms
+    /// the write in flight only when it carries the value written.
+    pub(super) fn write_notified(&mut self, ono: u32, id: PropertyId, value: &Value) {
         if let Some(slot) = self.writes.slots.get_mut(&(ono, id)) {
-            slot.notified |= slot.in_flight.is_some();
+            slot.notified |= slot.in_flight.as_ref().is_some_and(|(_, v)| v == value);
         }
     }
 

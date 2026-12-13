@@ -56,6 +56,7 @@ fn stale_subscribe_at_the_limit_forgets_nothing() {
     let mut conn = Connection::new(limits, 0);
     let mut m = Mirror::new(MirrorLimits::default());
     m.state = MirrorState::Live;
+    m.conn = Some(conn.id());
     assert!(m.adopt(4096, OCA_GAIN.class_id.into(), None, Some("g".into())));
     // Another user holds the only pair, its subscribe on the wire.
     conn.subscribe(7000, EV, 0).unwrap();

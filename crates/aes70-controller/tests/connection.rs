@@ -683,3 +683,11 @@ fn silence_wins_over_a_deadline_at_the_same_tick() {
         Some(Event::Closed(CloseReason::KeepAliveLost))
     );
 }
+
+#[test]
+fn every_connection_has_its_own_id() {
+    let a = Connection::new(Limits::default(), 0);
+    let b = Connection::new(Limits::default(), 0);
+    assert_ne!(a.id(), b.id());
+    assert_eq!(a.id(), a.id());
+}

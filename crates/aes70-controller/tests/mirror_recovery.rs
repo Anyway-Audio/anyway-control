@@ -3,7 +3,7 @@
 mod support;
 
 use aes70_controller::mirror::{Change, Mirror, MirrorLimits, MirrorState, ValueState};
-use aes70_controller::{CloseReason, Error};
+use aes70_controller::{CloseReason, Error, Identity};
 use aes70_device::controls::{Gain, LevelSensor, Mute};
 use aes70_device::{Block, Device, DeviceInfo};
 use aes70_model::{oca_gain, oca_mute, OcaStatus, OCA_GAIN};
@@ -25,6 +25,7 @@ fn db(v: f32) -> Value {
 /// What became of Ch 2's level while the mirror was away.
 #[derive(Clone, Copy, PartialEq)]
 enum Level2 {
+    Kept,
     Gone,
     /// A gain at its number.
     Gain,
@@ -380,4 +381,67 @@ fn truncated_is_worked_out_afresh() {
     rig.pump();
     assert_eq!(rig.mirror.state(), MirrorState::Live);
     assert!(!rig.mirror.truncated());
+}
+
+#[test]
+fn identity_stays_until_the_re_read_is_complete() {
+    let (dev, _) = amp();
+    let mut rig = Rig::live(dev, MirrorLimits::default());
+    let old = rig.mirror.identity().clone();
+    rig.lose();
+    rig.changes();
+    let info = DeviceInfo {
+        name: "Renamed Amp".into(),
+        ..amp_info()
+    };
+    let new = Identity {
+        name: "Renamed Amp".into(),
+        ..old.clone()
+    };
+    let dev = amp_again(&rig.mirror, info, 0.0, Level2::Kept, false);
+    rig.replace_device(dev);
+    rig.start();
+    // Event by event, the reader sees the old identity or the new one,
+    // never one half read.
+    let link = &mut rig.link;
+    loop {
+        let to_dev = link.conn.transmit();
+        link.dev.receive(link.session, &to_dev, link.now);
+        let mut to_conn = Vec::new();
+        link.dev.transmit(link.session, &mut to_conn);
+        link.conn.receive(&to_conn, link.now);
+        let mut moved = !to_dev.is_empty() || !to_conn.is_empty();
+        while let Some(e) = link.conn.poll_event() {
+            moved = true;
+            rig.mirror.handle(&mut link.conn, &e, link.now);
+            let id = rig.mirror.identity();
+            assert!(*id == old || *id == new, "{id:?}");
+        }
+        if !moved {
+            break;
+        }
+    }
+    assert_eq!(rig.mirror.state(), MirrorState::Live);
+    assert_eq!(*rig.mirror.identity(), new);
+    let changes = rig.changes();
+    let identities = changes.iter().filter(|c| **c == Change::Identity).count();
+    assert_eq!(identities, 1, "{changes:?}");
+}
+
+#[test]
+fn watch_of_an_object_whose_class_changed_is_dropped() {
+    let (dev, ch) = amp();
+    let mut rig = Rig::live(dev, MirrorLimits::default());
+    let level2 = ch[1].level.ono();
+    rig.watch(level2);
+    rig.lose();
+    let dev = amp_again(&rig.mirror, amp_info(), 0.0, Level2::Gain, false);
+    rig.replace_device(dev);
+    rig.start();
+    rig.pump();
+    let e = rig.mirror.object(level2).unwrap();
+    assert_eq!(e.class.name, "OcaGain");
+    assert!(!e.watched && !e.followed);
+    // The three blocks only.
+    assert_eq!(rig.link.dev.subscriptions_held(rig.link.session), 3);
 }

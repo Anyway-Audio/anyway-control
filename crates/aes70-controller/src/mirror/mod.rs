@@ -219,6 +219,8 @@ pub struct Mirror {
     recovery: Option<Recovery>,
     /// The identity last given with `Change::Identity`.
     told_identity: Option<Identity>,
+    /// The ID of the connection the mirror was last started on.
+    conn: Option<u32>,
 }
 
 impl Mirror {
@@ -241,6 +243,7 @@ impl Mirror {
             writes: Writes::default(),
             recovery: None,
             told_identity: None,
+            conn: None,
         }
     }
 
@@ -258,6 +261,9 @@ impl Mirror {
     ///
     /// No effect on a mirror syncing or `Live`.
     pub fn start(&mut self, conn: &mut Connection, now: u64) {
+        if matches!(self.state, MirrorState::Connecting | MirrorState::Lost) {
+            self.conn = Some(conn.id());
+        }
         match self.state {
             MirrorState::Connecting => {
                 self.set_state(MirrorState::Syncing);
@@ -272,10 +278,16 @@ impl Mirror {
         self.pump(conn, now);
     }
 
-    /// Every event of that connection is offered here. True when it was the
-    /// answer to one of the mirror's own commands (the caller need not route
-    /// it further); notifications are always left for other users too.
+    /// Every event of the mirror's connection is offered here, with `conn`
+    /// the connection that produced it. True when it was the answer to one
+    /// of the mirror's own commands (the caller need not route it further);
+    /// notifications are always left for other users too. An event of any
+    /// other connection (an old one, after `start` on a new one) does
+    /// nothing and is not the mirror's.
     pub fn handle(&mut self, conn: &mut Connection, event: &Event, now: u64) -> bool {
+        if !self.is_on(conn) {
+            return false;
+        }
         let mine = match event {
             Event::Answer { id, result } => self.answer(*id, result),
             Event::Notification(n) => {
@@ -297,6 +309,12 @@ impl Mirror {
     /// watched but not `followed` (the device refused its subscribe), the
     /// subscribe is tried again, and the values read again once it is
     /// answered.
+    ///
+    /// `watch`, `unwatch` and `watch_all` do no work on a connection
+    /// while the mirror is not started, while it is `Lost`, or when `conn`
+    /// is not the connection it was started on: they record what is wanted,
+    /// and the next sync or recovery, or the next call with its connection,
+    /// carries it out.
     pub fn watch(&mut self, conn: &mut Connection, ono: u32, now: u64) {
         if self.objects.contains_key(&ono) {
             self.watch_known(ono);
@@ -339,9 +357,17 @@ impl Mirror {
         self.state
     }
 
-    /// The identity, as far as it has been read.
+    /// The identity, as far as it has been read; during a recovery, the
+    /// one read before until the re-read is complete.
     pub fn identity(&self) -> &Identity {
-        self.identity.identity()
+        self.told_identity
+            .as_ref()
+            .unwrap_or_else(|| self.identity.identity())
+    }
+
+    /// Whether `conn` is the connection the mirror was last started on.
+    fn is_on(&self, conn: &Connection) -> bool {
+        self.conn == Some(conn.id())
     }
 
     /// The root block (object 100).

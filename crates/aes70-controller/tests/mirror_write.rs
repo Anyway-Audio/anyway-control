@@ -402,3 +402,52 @@ fn removed_object_fails_its_write() {
     assert!(s.notify(&Script::answer(sent[0].handle, 0, 0, &[])));
     assert_eq!(s.changes(), []);
 }
+
+#[test]
+fn notification_of_another_value_does_not_confirm_a_write() {
+    let value = Cell::new(0.0);
+    let mut s = watched_gain(&value, false);
+    let reads = gain_reads(&s);
+    s.set(4096, oca_gain::PROP_GAIN, gain(-6.0)).unwrap();
+    let sent = s.script.read(&mut s.conn);
+    assert_eq!(sent.len(), 1);
+    // The device takes -6 but notifies only the value it had before.
+    value.set(-6.0);
+    let note = changed(oca_gain::PROP_GAIN, &0.0f32.to_be_bytes());
+    s.notify(&Script::notification2(4096, PROPERTY_CHANGED, false, &note));
+    s.notify(&Script::answer(sent[0].handle, 0, 0, &[]));
+    s.serve(|c| gain_script(c, &value, false, true));
+    assert_eq!(gain_reads(&s), reads + 1, "read back");
+    let state = &s
+        .mirror
+        .object(4096)
+        .unwrap()
+        .property(oca_gain::PROP_GAIN)
+        .unwrap()
+        .state;
+    assert_eq!(*state, ValueState::Current(gain(-6.0)));
+}
+
+#[test]
+fn unwatch_during_a_write_still_sends_the_waiting_value() {
+    let value = Cell::new(0.0);
+    let mut s = watched_gain(&value, false);
+    let reads = gain_reads(&s);
+    s.set(4096, oca_gain::PROP_GAIN, gain(-6.0)).unwrap();
+    let sent = s.script.read(&mut s.conn);
+    assert_eq!(sent.len(), 1);
+    s.set(4096, oca_gain::PROP_GAIN, gain(-4.0)).unwrap();
+    s.mirror.unwatch(&mut s.conn, 4096, 0);
+    value.set(-6.0);
+    s.notify(&Script::answer(sent[0].handle, 0, 0, &[]));
+    s.serve(|c| gain_script(c, &value, false, true));
+    assert_eq!(value.get(), -4.0, "the waiting value was sent");
+    assert_eq!(s.mirror.writes_in_flight(), 0);
+    assert_eq!(gain_reads(&s), reads, "no read-back");
+    let e = s.mirror.object(4096).unwrap();
+    assert!(!e.watched);
+    assert_eq!(
+        e.property(oca_gain::PROP_GAIN).unwrap().state,
+        ValueState::NotRead
+    );
+}

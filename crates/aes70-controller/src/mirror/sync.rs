@@ -138,7 +138,13 @@ impl Mirror {
 
     /// Starts queued work while there is room, subscriptions first, then
     /// goes `Live` when the sync is done.
+    /// Nothing is done unless syncing or `Live` on the mirror's own
+    /// connection.
     pub(super) fn pump(&mut self, conn: &mut Connection, now: u64) {
+        let working = matches!(self.state, MirrorState::Syncing | MirrorState::Live);
+        if !working || !self.is_on(conn) {
+            return;
+        }
         self.run_queue(conn, now, true);
         self.run_queue(conn, now, false);
         if self.state == MirrorState::Syncing && self.jobs.sync_left == 0 {

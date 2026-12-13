@@ -22,7 +22,19 @@ fn is_members_property(id: PropertyId) -> bool {
 }
 
 impl Mirror {
+    /// The device manager's list of managers. In a recovery, a manager held
+    /// that is no longer listed, or listed with another class ID, is removed
+    /// (and the new one added).
     pub(super) fn take_managers(&mut self, list: Vec<OcaManagerDescriptor>) {
+        if self.recovery.is_some() {
+            for m in self.managers.clone() {
+                let held = self.objects.get(&m).map(|e| &e.class_id);
+                let listed = list.iter().find(|d| d.object_number == m);
+                if !listed.is_some_and(|d| held == Some(&d.class_id.0)) {
+                    self.remove_object(m);
+                }
+            }
+        }
         for d in list {
             if self.objects.contains_key(&d.object_number) {
                 continue;
@@ -175,7 +187,7 @@ impl Mirror {
         let change = raw.change_type;
         match value {
             Ok(v) if change == OcaPropertyChangeType::CurrentChanged as u8 => {
-                self.write_notified(ono, id);
+                self.write_notified(ono, id, &v);
                 self.store(ono, id, ValueState::Current(v), min, max);
             }
             Ok(v) if change == OcaPropertyChangeType::MinChanged as u8 => {

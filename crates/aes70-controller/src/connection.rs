@@ -7,6 +7,10 @@ use alloc::collections::{BTreeMap, BTreeSet, VecDeque};
 use alloc::vec;
 use alloc::vec::Vec;
 use core::fmt;
+use core::sync::atomic::{AtomicU32, Ordering};
+
+/// The ID of the next connection made in this process.
+static NEXT_CONNECTION: AtomicU32 = AtomicU32::new(1);
 
 /// Where the handle sits in a PDU of one command: after the 10-byte PDU
 /// header and the message's 4-byte size.
@@ -111,6 +115,8 @@ struct Waiting {
 /// the caller; a time earlier than one given before counts as the latest
 /// one given (no time passed).
 pub struct Connection {
+    /// Unique among the connections of this process (see [`Connection::id`]).
+    id: u32,
     limits: Limits,
     /// What `keep_alive_ms` is sent as; `None` when it is 0.
     keep_alive: Option<KeepAlive>,
@@ -187,6 +193,7 @@ impl Connection {
     /// A connection opened at `now`; its first keep-alive is queued.
     pub fn new(limits: Limits, now: u64) -> Connection {
         let mut c = Connection {
+            id: NEXT_CONNECTION.fetch_add(1, Ordering::Relaxed),
             keep_alive: keep_alive_form(limits.keep_alive_ms),
             framer: Framer::new(limits.max_pdu_len),
             limits,
@@ -209,6 +216,14 @@ impl Connection {
         };
         c.queue_keep_alive();
         c
+    }
+
+    /// This connection's ID, taken from a process-wide counter when it was
+    /// made: no two connections of the process share one (until 2^32 have
+    /// been made). The live mirror uses it to tell its connection from an
+    /// old one.
+    pub fn id(&self) -> u32 {
+        self.id
     }
 
     /// Sends `call`, or queues it until a slot is free. `Err`: its

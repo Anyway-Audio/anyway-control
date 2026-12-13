@@ -184,6 +184,16 @@ pub fn read(
     ))
 }
 
+/// The setter of `p`, a property of `class` or an ancestor, in the class
+/// that defines it; `None`: `p` has no setter, or is not a property of
+/// `class`'s line.
+pub(crate) fn setter(
+    class: &'static ClassInfo,
+    p: &'static PropertyInfo,
+) -> Option<&'static MethodInfo> {
+    current_method(owner_of(class, p)?, p.setter?.method)
+}
+
 /// A call writing `v` to `p`, a property of `class` or an ancestor, on
 /// object `ono` with the setter of the class that defines it. `None`: `p`
 /// has no setter, or is not a property of `class`'s line. A `v` that does
@@ -194,8 +204,7 @@ pub fn write(
     p: &'static PropertyInfo,
     v: &Value,
 ) -> Option<Call<()>> {
-    let setter = p.setter?;
-    let method = current_method(owner_of(class, p)?, setter.method)?;
+    let method = setter(class, p)?;
     let mut bytes = Vec::new();
     let params = encode_value(&p.ty, v, &mut bytes).map(|()| bytes);
     Some(Call::encoded(
