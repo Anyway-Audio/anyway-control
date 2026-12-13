@@ -85,10 +85,13 @@ impl Session {
         self.last_received = now;
     }
 
-    /// Whether the controller has a heartbeat running: it sent a keep-alive
-    /// and has not turned it off with one of zero.
-    pub(crate) fn has_heartbeat(&self) -> bool {
-        self.heartbeat.is_some()
+    /// The heartbeat's interval in ms; `None` without a heartbeat (no
+    /// keep-alive received, or the heartbeat turned off with one of zero).
+    pub(crate) fn heartbeat_ms(&self) -> Option<u64> {
+        Some(match self.heartbeat? {
+            KeepAlive::Seconds(s) => u64::from(s).saturating_mul(1000),
+            KeepAlive::Millis(ms) => u64::from(ms),
+        })
     }
 
     /// When a whole PDU was last received (or the session opened), in ms.
@@ -128,10 +131,7 @@ impl Session {
     /// last PDU received); `None` without a heartbeat, and either deadline
     /// `None` when it would pass `u64::MAX`.
     fn deadlines(&self) -> Option<(Option<u64>, Option<u64>)> {
-        let interval = match self.heartbeat? {
-            KeepAlive::Seconds(s) => u64::from(s).saturating_mul(1000),
-            KeepAlive::Millis(ms) => u64::from(ms),
-        };
+        let interval = self.heartbeat_ms()?;
         // At most 3 * u32::MAX, so this never saturates.
         let silence = interval.saturating_mul(3);
         Some((

@@ -241,7 +241,11 @@ impl core::fmt::Debug for MirrorHandle {
 ///
 /// `connect` is where the address is resolved, so a closure may give
 /// another address each time; it is also where a TLS handshake (or any
-/// other wrapping) goes. An attempt fails when the future it returns is
+/// other wrapping) goes. The closure itself is called in the mirror's
+/// task and must not block: only the future it returns is cut at
+/// `connect_timeout_ms`, so blocking work (a blocking DNS lookup, say)
+/// belongs in that future, through `tokio::task::spawn_blocking` or an
+/// asynchronous resolver. An attempt fails when the future it returns is
 /// `Err`, takes longer than `options.connect_timeout_ms` (it is then
 /// dropped), or when the connection is lost before the sync reaches
 /// `Live`: [`MirrorHandle::failed_attempts`] counts them. The stream is

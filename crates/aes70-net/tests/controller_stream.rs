@@ -250,11 +250,25 @@ fn an_always_ready_stream_does_not_starve_the_runtime() {
 }
 
 /// A stream that fails every read, write, flush and shutdown with
-/// `Interrupted`, for good.
-struct Interrupting;
+/// `Interrupted`, for good; it counts those polls and says when it is
+/// dropped.
+#[derive(Default)]
+struct Interrupting {
+    polls: Arc<std::sync::atomic::AtomicUsize>,
+    dropped: Arc<AtomicBool>,
+}
 
-fn interrupted() -> std::io::Error {
-    std::io::ErrorKind::Interrupted.into()
+impl Interrupting {
+    fn interrupted(&self) -> std::io::Error {
+        self.polls.fetch_add(1, Ordering::SeqCst);
+        std::io::ErrorKind::Interrupted.into()
+    }
+}
+
+impl Drop for Interrupting {
+    fn drop(&mut self) {
+        self.dropped.store(true, Ordering::SeqCst);
+    }
 }
 
 impl AsyncRead for Interrupting {
@@ -263,7 +277,7 @@ impl AsyncRead for Interrupting {
         _cx: &mut Context<'_>,
         _buf: &mut ReadBuf<'_>,
     ) -> Poll<std::io::Result<()>> {
-        Poll::Ready(Err(interrupted()))
+        Poll::Ready(Err(self.interrupted()))
     }
 }
 
@@ -273,35 +287,51 @@ impl AsyncWrite for Interrupting {
         _cx: &mut Context<'_>,
         _buf: &[u8],
     ) -> Poll<std::io::Result<usize>> {
-        Poll::Ready(Err(interrupted()))
+        Poll::Ready(Err(self.interrupted()))
     }
     fn poll_flush(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
-        Poll::Ready(Err(interrupted()))
+        Poll::Ready(Err(self.interrupted()))
     }
     fn poll_shutdown(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
-        Poll::Ready(Err(interrupted()))
+        Poll::Ready(Err(self.interrupted()))
     }
 }
 
 /// A stream that is `Interrupted` for ever, reading, writing and shutting
-/// down, does not hang the runtime: `Interrupted` is retried on later
-/// polls, not in a loop; a client beside it is still answered, a call on
-/// it ends by the command timeout, and it closes.
+/// down, does not hang the runtime and is not retried for ever:
+/// `Interrupted` is retried on later polls, not in a loop, and after 1024
+/// in a row with nothing read or written the stream has failed
+/// (`CloseReason::Transport`) and is dropped without a shutdown. A client
+/// beside it is answered throughout.
 #[test]
 fn a_stream_interrupted_for_ever_does_not_hang_the_runtime() {
     within_real_time(|| async {
-        let mut limits = Limits::default();
-        limits.command_timeout_ms = 200;
-        let stuck = connect_stream(Interrupting, limits);
+        let stream = Interrupting::default();
+        let (polls, dropped) = (stream.polls.clone(), stream.dropped.clone());
+        let stuck = connect_stream(stream, Limits::default());
         let (handle, gain) = amp().await;
         let client = over_pipe(&handle, 4096).await;
         let proxy: OcaGainProxy<Client> = client.object(gain.ono());
         assert_eq!(proxy.get_gain().await.unwrap().0, 0.0);
+        assert_eq!(
+            timeout(Duration::from_secs(2), stuck.closed())
+                .await
+                .unwrap_or_else(|_| panic!(
+                    "still open after {} interrupted polls",
+                    polls.load(Ordering::SeqCst)
+                )),
+            CloseReason::Transport
+        );
         let stuck_proxy: OcaGainProxy<Client> = stuck.object(gain.ono());
-        assert_eq!(stuck_proxy.get_gain().await, Err(Error::Timeout));
-        stuck.close();
-        assert_eq!(stuck.closed().await, CloseReason::Local);
-        // The runtime is still free with the shutdown being retried.
+        assert!(stuck_proxy.get_gain().await.is_err());
+        soon("dropped", async {
+            while !dropped.load(Ordering::SeqCst) {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await;
+        let polls = polls.load(Ordering::SeqCst);
+        assert!(polls <= 1024 + 2, "{polls} interrupted polls");
         assert_eq!(proxy.get_gain().await.unwrap().0, 0.0);
     });
 }

@@ -17,8 +17,9 @@ tells its users so and where to get the source. See "Licence" below.
 The library is five crates, all alpha releases at `0.1.0-alpha.5`: `aes70-model`,
 `aes70-ocp1`, `aes70-device`, `aes70-controller` and `aes70-net`. Expect them to
 change as the rest of the library is built. Each crate pins the others to the exact same
-version. See "Changes in 0.1.0-alpha.5", "Changes in 0.1.0-alpha.4",
-"Changes in 0.1.0-alpha.3" and "Changes since 0.1.0-alpha.1" for what changed.
+version. See "Changes since 0.1.0-alpha.5" (not yet released), "Changes in
+0.1.0-alpha.5", "Changes in 0.1.0-alpha.4", "Changes in 0.1.0-alpha.3" and
+"Changes since 0.1.0-alpha.1" for what changed.
 
 This project is independent. It is not affiliated with or endorsed by the OCA
 Alliance or the Audio Engineering Society.
@@ -72,6 +73,28 @@ Without the model file, the checks and tests that need it print `SKIP: reference
 
 This writes the model crate's `src/generated/`, and the `src/generated.rs` of `aes70-ocp1`, `aes70-device` and `aes70-controller`. Add `--check` to compare without writing: it exits 3 and lists the stale files if the committed files differ. The second line of `generated/mod.rs` is the SHA-256 of the model file the code was generated from, so `--check` also reports a different model file as stale.
 
+## Changes since 0.1.0-alpha.5
+
+Not yet released; every crate is still `0.1.0-alpha.5`. One addition to
+the API, no breaking change.
+
+- `aes70-device`: new `Limits::max_trusted_keep_alive_ms` (default
+  60_000). In a full session table, a session whose keep-alive interval is
+  longer counts as one without a heartbeat, so the idle rule can evict it
+  for a newcomer; before, any heartbeat (up to 65535 s) shielded it.
+  `Limits` is `#[non_exhaustive]`. Provisional.
+
+- `aes70-net`: at most 256 controller-side shutdowns of closed
+  connections' streams run at once in the process; a stream closed past
+  that is dropped without one (before, the shutdown tasks had no bound).
+- `aes70-net`: a stream that answers `Interrupted` 1024 times in a row,
+  with no byte read or written between, is taken as failed, on the device
+  side and the controller side, instead of being retried on every poll
+  for ever.
+- `oca`: a malformed device argument (empty, `tcp://` alone, a path, no
+  port, a bad port) is told what is wrong, no longer as if it were a
+  device name; still exit 64.
+
 ## Changes in 0.1.0-alpha.5
 
 - **Breaking: `aes70-device` and `aes70-controller` lose the `tokio` feature and their `tcp` module.** `aes70_device::tcp::{serve_tcp, Server, DeviceHandle}` are `aes70_net::device::...` and `aes70_controller::tcp::{connect_tcp, Client, Subscription, TypedSubscription, Lagged, mirror_tcp, MirrorHandle, MirrorOptions}` and the two buffer constants are `aes70_net::controller::...`, with the same signatures; the `virtual-amp` example is `cargo run -p aes70-net --features device --example virtual-amp`. The cores declare Rust 1.82 (`aes70-device`) and 1.83 (`aes70-controller`) and have no tokio; `aes70-net` needs 1.85. See "Moving from 0.1.0-alpha.4" in the `aes70-net` README.
@@ -87,7 +110,8 @@ This writes the model crate's `src/generated/`, and the `src/generated.rs` of `a
   tie, if that is at least `min_idle_evict_ms`; otherwise it is refused.
   The evicted session is closed as `Device::disconnect` closes one (queue
   dropped, subscriptions removed, locks released and announced). A session
-  with a heartbeat is never evicted. Provisional.
+  with a heartbeat is never evicted (since changed: see "Changes since
+  0.1.0-alpha.5"). Provisional.
 - `aes70-controller`: new trait `Subscriber` (a `Caller` that can also
   subscribe to typed events: `Typed<T>` and `subscribe_event`);
   `aes70_net::controller::Client` implements it. The generated `subscribe_<event>()`
