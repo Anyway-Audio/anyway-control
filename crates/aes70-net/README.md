@@ -18,10 +18,16 @@ This crate is early: expect its API to change between alpha releases.
 |---|---|---|
 | `device` | `aes70_net::device` | `Server`, `ServerBuilder`, `DeviceHandle`, `serve_tcp`: a device served over TCP and any byte stream |
 | `controller` | `aes70_net::controller` | `Client`, `connect_tcp`, `connect_stream`: a controller connected over TCP and any byte stream; `mirror_tcp`, `mirror`, `MirrorHandle`, `MirrorOptions`: the live mirror over either, with reconnection |
+| `websocket` (with `device`) | `aes70_net::ws` | `WsStream` (made with `WsStream::from_raw`): a WebSocket, its handshake done, as a byte stream for `DeviceHandle::accept_stream`; `SUBPROTOCOL`, `MAX_MESSAGE_BYTES`, `TEXT_CLOSE_CODE` |
+| `unstable-tungstenite` (with `websocket`) | `aes70_net::ws` | `WsStream::new`, `WsStream::into_inner`, `config` and the re-export `ws::tokio_tungstenite`: tungstenite's own types, exempt from semver (they change when this crate moves to another tokio-tungstenite) |
+| `web` (with `websocket`) | `aes70_net::web` | `WebOptions`, `File`; `ServerBuilder::web` and `web_or`, `ListenerKind::WebSocket`: a web listener serving a page's files and the WebSocket upgrade on one HTTP port, to pages from the local network only |
 
 No feature is on by default. Each feature brings in tokio (`net`,
 `rt`, `sync`, `time`); with no feature the crate is empty but for
-`PROVISIONAL`.
+`PROVISIONAL`. `websocket` also brings in `tokio-tungstenite` 0.30.0
+(handshake only: no client, no TLS), 32 packages more than `device`
+alone (`cargo tree -e normal`); `web` adds no package beyond those
+(`httparse`, already among them, is named directly).
 
 ## Serving a device
 
@@ -319,6 +325,97 @@ assert_eq!(name, "Amp 1");
 # fn main() {}
 ```
 
+## A page and OCP.1 over WebSocket (feature `web`)
+
+`ServerBuilder::web(addr, options)` adds a web listener: one HTTP port
+serving the files of `WebOptions::files` (a table in memory, filled with
+`include_bytes!`; there is no file system behind it) and, on
+`WebOptions::ws_path` (`/` by default), the WebSocket upgrade to OCP.1
+with the subprotocol `AES70-OCP.1`. Each WebSocket is a session of the
+device like a TCP connection, in the same session table.
+`ServerBuilder::web_or(addr, fallback, options)` binds `fallback` when
+`addr` cannot be bound (port 80 without the right to it); `Server::bound`
+lists the listener as `ListenerKind::WebSocket` with the port it got.
+
+```rust
+# #[cfg(feature = "web")]
+# fn main() -> std::io::Result<()> {
+use aes70_device::{Device, DeviceInfo, Limits};
+use aes70_net::device::{ListenerKind, Server};
+use aes70_net::web::{File, WebOptions};
+
+static FILES: &[File] = &[
+    File::new("/index.html", "text/html; charset=utf-8", b"<!doctype html><title>Amp</title>"),
+    // A gzipped file is sent as it is, with Content-Encoding: gzip:
+    // File::gzip("/app.wasm", "application/wasm", include_bytes!("app.wasm.gz")),
+];
+
+# tokio::runtime::Builder::new_current_thread().enable_all().build()?.block_on(async {
+let device = Device::new(DeviceInfo::default(), Limits::default());
+// An engine would bind 0.0.0.0:80, falling back to a high port.
+let (server, _handle) = Server::builder(device)
+    .tcp("127.0.0.1:0".parse().unwrap())
+    .web_or(
+        "127.0.0.1:80".parse().unwrap(),
+        "127.0.0.1:0".parse().unwrap(),
+        WebOptions::new(FILES).allow_host("studio.example"),
+    )
+    .start()
+    .await?;
+let web = server.bound()[1];
+assert_eq!(web.kind, ListenerKind::WebSocket);
+println!("open http://{}/", web.addr);
+tokio::spawn(server.run());
+# Ok(())
+# })
+# }
+# #[cfg(not(feature = "web"))]
+# fn main() {}
+```
+
+Who may connect (the owner's ruling: control only from pages served by
+engines on the local network). Every request's `Host` must be an IPv4
+literal in 10/8, 172.16/12, 192.168/16, 169.254/16 or 127/8, a bracketed
+IPv6 literal in fc00::/7, fe80::/10 or `::1`, a name ending in `.local`,
+`localhost`, or a host listed with `WebOptions::allow_host` (exact names
+or literals only; 100.64/10, carrier NAT and some mesh VPNs, is refused
+unless listed); anything else is 403. This stops DNS rebinding. On the
+upgrade, `WebOptions::origin_policy` decides which pages may open the
+WebSocket:
+
+| `OriginPolicy` | Accepts an `Origin` of |
+|---|---|
+| `SameHost` (default) | the engine's own page: the same host and port as the request's `Host` |
+| `Listed` | that, and the exact `host:port` origins given with `WebOptions::allow_origin` (other engines, from their peer list) |
+| `LocalNetwork` | any `http://` page whose host passes the `Host` rule, any port: wider than "pages served by engines" (a router's or NAS's page qualifies), for reaching an engine from another engine's page before peer lists exist |
+
+Under `SameHost` a page must build its WebSocket URL from `location.host`
+(`"ws://" + location.host + "/"`): a page loaded by name that dials the
+engine by address (or the other way round) sends an `Origin` other than
+the `Host` and is refused.
+
+Under every policy an upgrade with no `Origin` (a program, not a
+browser) is accepted, `Origin` must be `http://` (an `https` page cannot
+open `ws://` anyway), and `Origin: null` is refused unless
+`WebOptions::allow_null_origin`. Hosts are read strictly after
+lower-casing: no trailing dot, no user information, no IPv6 zone, an IPv4
+literal only as four plain decimal parts (`2130706433` and `0x7f.1` are
+refused).
+
+Files: `GET` and `HEAD` only (405 otherwise, with `Allow`), the path
+matched exactly (404), `/` served as `WebOptions::index`
+(`/index.html`); gzip when the request takes it, 406 when only a gzipped
+form exists and it does not. Every answer has `Content-Length`,
+`Cache-Control: no-cache`, `X-Content-Type-Options: nosniff` and
+`Referrer-Policy: no-referrer`, `Cross-Origin-Resource-Policy:
+same-origin` and `Connection: close`; files have the `Content-Security-Policy`
+`web::CONTENT_SECURITY_POLICY` (the page's own scripts, styles and
+WebAssembly, `connect-src 'self' ws:` so the page reaches other engines,
+nothing else, no framing). A page must therefore keep its scripts, styles
+and images in files of its own: no inline script, no `<style>` element or
+`style=` attribute, no `data:` image; serve `.wasm` as `application/wasm`
+(`File::wasm`, `File::wasm_gzip`).
+
 ## Limits
 
 - Per connection the server holds at most one batch taken from the device
@@ -332,8 +429,10 @@ assert_eq!(name, "Amp 1");
   256 streams at once) and drops the stream of every session the device
   closed, and ends the session of every stream that ends (a read of 0
   bytes) or fails.
-- A full session table: a newcomer is refused (its stream closed at once)
-  while every session is fresh. Once a session without heartbeat has been
+- A full session table: a newcomer is refused (its stream closed at once;
+  a WebSocket after its 101, with close code 1013, try again later: the
+  handshake is done before the device is asked for a seat) while every
+  session is fresh. Once a session without heartbeat has been
   silent `Limits::min_idle_evict_ms`, the device evicts it for the
   newcomer: the server shuts down the evicted session's stream in the same
   turn (over TCP its peer sees end-of-file) and serves the newcomer. A session with a
@@ -343,22 +442,115 @@ assert_eq!(name, "Amp 1");
   file descriptors or memory pauses that listener for 100 ms; a listener
   that is unusable ends `Server::run` with its error.
 
+- The web listener (feature `web`): a request head within 8 KiB
+  (`web::MAX_HEAD_BYTES`, 431 past it) and 64 fields, and within 5 s
+  (`web::HEAD_TIMEOUT`, 408) of the whole head, however slowly it comes;
+  an answer written within 30 s (`web::RESPONSE_TIMEOUT`); one request per
+  connection, the head's time counted from the accept. At most 16
+  connections between accept and session at once per listener
+  (`WebOptions::max_handshakes`, `web::MAX_HANDSHAKES`). From one
+  address: at most 4 that have not sent a whole head
+  (`max_headless_per_address`, `web::MAX_HEADLESS_PER_ADDRESS`; past it a
+  newcomer closes that address's oldest such, once 100 ms old,
+  `headless_grace`, `web::HEADLESS_GRACE`), and at most 8 being answered
+  (`max_answering_per_address`, `web::MAX_ANSWERING_PER_ADDRESS`; one more
+  whose head comes is answered `503` with `Retry-After: 1`, an upgrade
+  too, before any 101). Idle sockets older than the 100 ms grace from an
+  address past its bound of 4 are closed unanswered (a browser's
+  preconnects: 4 sockets, 4 more 150 ms later, heads only at 400 ms, lose
+  the first 4); browsers are believed to retry on a fresh connection,
+  unverified. A refusal (400, 403, 404, 405, 406, 408, 426, 431, 503) is
+  written within 250 ms (`web::REFUSAL_TIMEOUT`), then shut down and
+  dropped at once with no linger, its place given back; while it is
+  written it counts against its address's bound of connections without a
+  head, so a flood of refused requests from one address displaces only
+  itself (`tests/web_listener.rs`: 8 never-reading downloads and a refused
+  GET every 20 ms from one address for 10 s, another address's GETs 20 of
+  20 within 1 s, connect and answer). A connection whose whole head has come is never
+  closed early, and a newcomer is never closed for its address's
+  connections being answered, so a browser's page load (6 connections at
+  once and its preconnects; `tests/web_listener.rs`: 2 preconnects and 6
+  GETs, two of them 8 MiB read slowly, all 200) is never cut. With every
+  place taken a newcomer takes the place of the oldest connection still
+  sending its head of the address with the most of them; when every place
+  is being answered it waits, and the listener accepts nothing more until
+  a place frees (the system's backlog queues). A flood of silent
+  connections (one every 20 ms) leaves GETs answered, 20 of 20 within 1 s,
+  from another address or from the flood's own; beside a burst of 200 at
+  once, another address's GET is answered in under 1 ms. Files share the
+  places: a client that never reads its answer holds its place up to 30 s,
+  so two addresses (8 answers each) can hold off new pages that long
+  (before, with one bound of 4, it took four): the trade made so that a
+  page load is never cut. Beside 8 never-reading downloads from one
+  address, its ninth GET is answered 503 and another address's GET 200 in
+  under 1 ms. Before its session, a connection holds its 8 KiB head buffer
+  and its handshake's state; `tests/hostile_web.rs` measured 173 KB above
+  the baseline for 1,000 idle connections at once from one address (16 of
+  them held).
+- A WebSocket session holds a seat of the device's session table under
+  the same idle rule as TCP: with the table full, one silent for 30 s
+  (`Limits::min_idle_evict_ms`) without a heartbeat is evicted for a
+  newcomer.
+- A WebSocket session is under the TCP session's bounds (the device's
+  queue, one batch held by the server) plus what `ws::WsStream` holds: at
+  most one message of 64 KiB (`ws::MAX_MESSAGE_BYTES`) coming in, one
+  being assembled from fragments, one going out (and two control frames)
+  and a 4 KiB read buffer, under 261 KiB. A message or frame over 64 KiB
+  closes the WebSocket with 1009. A peer that does not read leaves its
+  bytes queued in the device until `Limits::max_queued_bytes` closes the
+  session, as over TCP.
+
 `tests/hostile_device.rs` sends damaged, oversized and endless input over
 TCP beside a well-behaved client and checks that nothing panics, the
 well-behaved client is still answered, and memory stays bounded and returns
-to its baseline.
+to its baseline. `tests/hostile_web.rs` does the same for the web
+listener: 1,000 idle connections, a head a byte at a time, 64 KiB + 1 in
+one message, fragments for ever, empty fragments, a peer that never
+reads.
 
 ## What is not there
 
 - No TLS itself: hand a TLS stream to `accept_stream` or
   `connect_stream`.
 - No UDP.
-- No WebSocket (a shim can be handed to `accept_stream`).
+- No WebSocket client (the controller side), and no `wss://`: hand a
+  TLS WebSocket of your own to `accept_stream` as a `WsStream`
+  (`WsStream::from_raw` over the TLS stream, its handshake done).
+- No HTTP keep-alive, no ranges, no conditional requests, no directory
+  listing, no file system: the web listener serves a fixed table.
 - No discovery (mDNS / DNS-SD).
+- No test with a real browser yet: every web test is a program on
+  loopback. Still to be seen with one: how it retries a connection closed
+  for a newcomer (an idle preconnect past its address's bound), a 503 and
+  a WebSocket closed with 1013; the
+  `location.host` rule under `SameHost`; a page under the default CSP,
+  its WebAssembly included.
 
 ## Changes since 0.1.0-alpha.5
 
 Not yet released; the version is still `0.1.0-alpha.5`.
+
+- New feature `websocket`, module `ws`: `WsStream`, a WebSocket (from
+  `tokio-tungstenite` 0.30.0) served as one session through
+  `DeviceHandle::accept_stream`, made from a stream whose handshake is
+  done with `WsStream::from_raw`; feature `unstable-tungstenite` (exempt
+  from semver) adds `WsStream::new` and `into_inner`, `ws::config` and the
+  re-export `ws::tokio_tungstenite`. Binary
+  messages are one byte stream; text closes with 1003; a message or frame
+  over 64 KiB closes with 1009; the device's bytes go out in binary
+  messages of at most 64 KiB. These rules are PROVISIONAL (below).
+- New feature `web`, module `web`: `WebOptions`, `File` and
+  `OriginPolicy`, the files, Host and Origin policy and limits of a web
+  listener (one request per connection; the head within 8 KiB and 5 s; at
+  most 16 connections before their sessions, from one address 4 without
+  a head and 8 being answered (then 503); the
+  WebSocket upgrade with the subprotocol `AES70-OCP.1`, PROVISIONAL; by
+  default only the engine's own page may open it).
+- `ServerBuilder::web(addr, options)` and `web_or(addr, fallback,
+  options)` add a web listener to a server (feature `web`);
+  `ListenerKind::WebSocket` names it in `Server::bound`. A WebSocket
+  session shares the device's session table with TCP; one refused for a
+  full table is closed with 1013 (try again later) after its 101.
 
 - `controller`: at most 256 streams of closed connections are shut down
   at once in the process (the device server already had this bound); a
@@ -447,7 +639,9 @@ tokio.
 
 `aes70_net::PROVISIONAL` lists the adapters' rules that neither the
 standard nor the wire-format notes settle, one line each. They are the
-mirror supervisor's, then the streams' (shutdowns and `Interrupted`):
+mirror supervisor's, then the streams' (shutdowns and `Interrupted`),
+then OCP.1 over WebSocket's, taken from other implementations' reading of
+AES70-3 (its text is not in hand):
 
 - mirror and mirror_tcp wait first_retry_ms after a failed attempt or a loss, doubled after each attempt that does not reach Live, up to max_retry_ms; a sync that reaches Live starts it again from first_retry_ms
 - MirrorHandle keeps watch, unwatch and watch_all as each object's latest wish, watch_all clearing those before it, until the task hands them to the mirror on a connection
@@ -457,3 +651,6 @@ mirror supervisor's, then the streams' (shutdowns and `Interrupted`):
 - a write MirrorHandle::set queued, or the mirror held, when the task ends (panic, abort, runtime shutdown, even before its first poll) ends with WriteFailed carrying TaskEnded, then Change::Ended is queued; from then on is_running() is false, set() is TaskEnded at once, watch, unwatch and watch_all do nothing, and changed() resolves at once
 - a controller connection's stream is shut down in a task of its own, given up to 5 s, unless it failed; at most 256 such shutdowns run at once in the whole process, across every tokio runtime in it, and a stream closed past that is dropped without a shutdown; a shutdown task on a runtime that is not being driven holds its place until that runtime runs it to its end or is dropped
 - a stream that gives Interrupted 1024 times in a row, with no byte read or written between, is taken as failed (the device ends its session; the controller closes with CloseReason::Transport) and dropped without a shutdown; a controller-side shutdown stops retrying Interrupted after 1024
+- over WebSocket the payloads of the binary messages, in order, are one byte stream of OCP.1 PDUs: a message may hold several PDUs or part of one, and an empty message adds nothing; ws::WsStream sends the device's bytes as binary messages of at most 64 KiB, cut wherever that falls
+- a text message on an OCP.1 WebSocket closes the connection with close code 1003 (ws::TEXT_CLOSE_CODE)
+- the WebSocket subprotocol of OCP.1 is AES70-OCP.1 (ws::SUBPROTOCOL): the web listener echoes it when the client offers it, accepts a client that offers no subprotocol, and refuses with 400 one that offers others but not it

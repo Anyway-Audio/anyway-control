@@ -1,0 +1,1329 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+//! A small web listener for the device server (feature `web`): one HTTP
+//! port serves a page's files and the WebSocket upgrade to OCP.1, so that
+//! a browser page the device serves can control it (and other devices).
+//! `ServerBuilder::web` (in `device`) adds one, with
+//! the [`WebOptions`] here.
+//!
+//! **What it serves.** `GET` and `HEAD` of the files in
+//! [`WebOptions::files`], a table in memory (`&'static [File]`, filled
+//! with `include_bytes!`): there is no file system behind it, so there is
+//! nothing to walk. The path of the request (the part before any `?`) must
+//! equal a file's path exactly, byte for byte (no percent-decoding, no
+//! `..`, no directory index but `/`, which is [`WebOptions::index`]). A
+//! file may be stored gzipped ([`File::gzip`]), and a path may have both
+//! forms: the gzipped one is sent, with `Content-Encoding: gzip`, when the
+//! request's `Accept-Encoding` takes gzip, the plain one otherwise; when
+//! only the gzipped one exists and the request does not take gzip, the
+//! answer is 406. Every answer has `Content-Length`,
+//! `Cache-Control: no-cache`, `X-Content-Type-Options: nosniff`,
+//! `Referrer-Policy: no-referrer`, `Cross-Origin-Resource-Policy:
+//! same-origin` and `Connection: close`: one request per connection, no
+//! keep-alive, so a
+//! connection's cost is bounded and short. A file also has the
+//! [`WebOptions::content_security_policy`] ([`CONTENT_SECURITY_POLICY`]
+//! by default). Errors: 400 (a request that does not parse, a missing or
+//! repeated `Host` on HTTP/1.1, a bad upgrade), 403 (a `Host` or `Origin`
+//! refused), 404, 405 (with `Allow: GET, HEAD`), 406, 408 (no whole head
+//! within [`HEAD_TIMEOUT`]), 426 (a WebSocket version other than 13, with
+//! `Sec-WebSocket-Version: 13`), 431 (a head over [`MAX_HEAD_BYTES`] or
+//! with more than [`MAX_HEADERS`] fields).
+//!
+//! **The upgrade.** A `GET` with `Upgrade: websocket` at
+//! [`WebOptions::ws_path`] becomes an OCP.1 session of the device, counted
+//! in its session table with the TCP sessions (`Limits::max_sessions`),
+//! once its handshake is done (with the table full and nobody to evict,
+//! it is closed after its 101 with code 1013, try again later: the device
+//! is asked for a seat only then); the WebSocket is a
+//! [`crate::ws::WsStream`] (see `ws` for the framing rules). The
+//! subprotocol `AES70-OCP.1` is echoed when offered; a request offering
+//! no subprotocol is accepted; one offering others but not this one is
+//! refused with 400 (PROVISIONAL, as the rules in `ws`). The upgrade must
+//! have one `Upgrade` field that is exactly `websocket`, one `Connection`
+//! field with the `Upgrade` token, one `Sec-WebSocket-Version: 13` and one
+//! canonical `Sec-WebSocket-Key`, else 400 (426 for the version): the
+//! checks tungstenite's handshake makes, made first so that each refusal
+//! has an answer. The head is handed to tungstenite's handshake, which
+//! answers 101; a client that
+//! sends frames before that answer (RFC 6455 4.1 says it must wait) is
+//! refused by it, the connection closed without a session.
+//!
+//! **Who may connect** (the owner's ruling: an engine accepts control only
+//! from pages served by engines on the local network, its own page or
+//! another engine's). On every request, under every policy, the `Host`
+//! must name this network: an IPv4 literal in 10/8, 172.16/12, 192.168/16
+//! (RFC 1918), 169.254/16 (link-local) or 127/8 (loopback); a bracketed
+//! IPv6 literal in fc00::/7 (unique local), fe80::/10 (link-local) or
+//! `::1`; a name ending in `.local`; `localhost`; or a name (or literal)
+//! listed in [`WebOptions::allowed_hosts`] (exact names or literals only:
+//! no wildcard, no range). 100.64/10 (shared address space: carrier NAT,
+//! some mesh VPNs) is not among them and is refused unless listed. That
+//! stops DNS rebinding: a hostile site's name pointed at a device's
+//! address arrives with the hostile name as `Host`. On the upgrade, the
+//! `Origin` must be absent (a program, not a browser) or an `http://`
+//! origin that [`WebOptions::origin_policy`] accepts: by default
+//! ([`OriginPolicy::SameHost`]) only the engine's own page, whose origin
+//! is the request's own host and port; [`OriginPolicy::Listed`] adds exact
+//! origins of other engines; [`OriginPolicy::LocalNetwork`] takes any page
+//! whose host passes the `Host` rule (wider: see there). `Origin: null` (a
+//! sandboxed frame, a file opened from disk) is refused unless
+//! [`WebOptions::allow_null_origin`]. An `https` origin is refused: a page
+//! from `https` cannot open a `ws://` socket anyway (mixed content), and
+//! this listener has no TLS.
+//!
+//! Hosts are read strictly, after lower-casing (host names are
+//! case-insensitive); anything that is not plainly one of the forms above
+//! is refused: no trailing dot, no user information (`@`), a port of 1 to
+//! 65535 written without leading zeros, an IPv4 literal only as four
+//! decimal parts without leading zeros (so `2130706433`, `0x7f.1`,
+//! `0177.0.0.1` and `127.1` are refused), no IPv6 zone (`%`), no
+//! IPv4-mapped IPv6 literal, and a name whose last label is a number
+//! (decimal or `0x`) is refused, since a browser would read it as an
+//! address. The scheme must be written `http`, in lower case, as browsers
+//! send it.
+//!
+//! **Bounds** (per listener): the head within [`MAX_HEAD_BYTES`] and
+//! [`HEAD_TIMEOUT`], counted from the accept; the answer (a file, an error
+//! or the handshake's) within [`RESPONSE_TIMEOUT`]; at most
+//! [`MAX_HANDSHAKES`] connections between accept and session (reading,
+//! answering, handshaking) at once. From one address, two bounds:
+//!
+//! - at most [`MAX_HEADLESS_PER_ADDRESS`] connections that have not sent a
+//!   whole head: past it, a newcomer closes that address's oldest such
+//!   connection accepted at least [`HEADLESS_GRACE`] ago (when every one
+//!   is younger, as in a browser's burst, it joins them under the pool's
+//!   bound). So idle sockets older than the grace from an address past
+//!   this bound are closed unanswered: a browser's preconnects (4 sockets,
+//!   4 more 150 ms later, heads only at 400 ms) lose the first 4. Browsers
+//!   are believed to retry a request on a fresh connection then;
+//!   unverified (see below);
+//! - at most [`MAX_ANSWERING_PER_ADDRESS`] being answered: a connection
+//!   whose head comes when its address already has that many is answered
+//!   at once `503 Service Unavailable` with `Retry-After: 1` (an upgrade
+//!   too, before any 101), never closed silently.
+//!
+//! A refusal (400, 403, 404, 405, 406, 408, 426, 431, 503) is small: it is
+//! written within [`REFUSAL_TIMEOUT`] (250 ms), shut down and dropped at
+//! once, with no [`LINGER`] (what the client already sent is read and
+//! dropped, nothing waited for), and its place given back. While it is
+//! written it counts again as a connection without a head of its address,
+//! so that its address's newcomers displace it first: a flood of refused
+//! requests from one address displaces only itself.
+//!
+//! A connection whose whole head has come is never closed early, and a
+//! newcomer is never closed for its address's connections being answered:
+//! a browser's page load (6 connections at once, and preconnects) is never
+//! cut. With every place taken, the oldest connection without a whole head
+//! of the address that has the most of them is closed for the newcomer;
+//! when every place is being answered, the newcomer waits and the listener
+//! accepts nothing more until a place frees: connections queue in the
+//! system's backlog, not dropped.
+//!
+//! So a peer that opens silent connections only ever displaces silent
+//! connections, its own first, and a request whose head comes at once is
+//! served. File answers share the places with heads (one pool, not two):
+//! a client that never reads its answer holds its place up to
+//! [`RESPONSE_TIMEOUT`]. Two addresses can so hold all 16 places for that
+//! long (8 answers each; with one bound of 4 before, it took four): the
+//! trade made so that a page load from one browser is never cut. Before
+//! its session a connection holds its head buffer ([`MAX_HEAD_BYTES`],
+//! allocated when it is accepted) and, while handshaking, tungstenite's (a
+//! 4 KiB read buffer, the parsed head and the 101 answer): about 16 KiB,
+//! 16 of them (and one waiting) under 300 KiB, beside the server's own
+//! state. Files are written from the table, never copied.
+//!
+//! **Sessions.** A WebSocket session holds a seat of the device's session
+//! table like a TCP one, under the same idle rule: when the table is full,
+//! a session silent for `Limits::min_idle_evict_ms` (30 s) without a
+//! heartbeat is evicted for a newcomer, so an open but idle page loses its
+//! seat as an idle TCP controller does.
+//!
+//! **Not yet tried with a browser.** Everything here is tested with
+//! programs on loopback, none with a real browser. Still to be seen with
+//! one: how it retries a connection closed for a newcomer (an idle
+//! preconnect past its address's bound), answered 503 or a WebSocket
+//! closed with 1013; that a page served by name reaches the
+//! WebSocket under [`OriginPolicy::SameHost`] when it builds the URL from
+//! `location.host`; that a page keeping to the rules of the default
+//! [`CONTENT_SECURITY_POLICY`] loads under it, its WebAssembly included.
+
+use crate::ws::{server_config, WsStream, SUBPROTOCOL};
+use std::collections::HashMap;
+use std::fmt::Write as _;
+use std::future::Future;
+use std::io;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::pin::Pin;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::Arc;
+use std::task::{Context, Poll};
+use std::time::Duration;
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadBuf};
+use tokio::net::TcpStream;
+use tokio::time::{timeout, timeout_at, Instant};
+use tokio_tungstenite::tungstenite::handshake::server::{ErrorResponse, Request, Response};
+use tokio_tungstenite::tungstenite::http::HeaderValue;
+
+/// The largest request head read, in bytes: 8 KiB (a longer one is 431).
+pub const MAX_HEAD_BYTES: usize = 8 * 1024;
+
+/// Header fields in a request head, at most (more is 431).
+pub const MAX_HEADERS: usize = 64;
+
+/// How long a connection has to send its whole request head: 5 s (then
+/// 408).
+pub const HEAD_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// How long writing an answer may take (a file, an error, the handshake's
+/// answer): 30 s, then the connection is dropped.
+pub const RESPONSE_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// Connections of one web listener between accept and session at once, at
+/// most: 16 (see the module for what happens past it).
+pub const MAX_HANDSHAKES: usize = 16;
+
+/// Connections from one address that have not sent a whole head, at
+/// most: 4 (see the module for what happens past it). Connections being
+/// answered are not counted.
+pub const MAX_HEADLESS_PER_ADDRESS: usize = 4;
+
+/// How long a new connection is not closed for the per-address bound of
+/// connections without a whole head: 100 ms, time for its head to come.
+/// A browser opens several connections at once and the listener may
+/// accept them all before any head arrives; without it, the newest would
+/// close the oldest of the same page load.
+pub const HEADLESS_GRACE: Duration = Duration::from_millis(100);
+
+/// Connections from one address being answered (their whole head come),
+/// at most: 8; one more is answered 503 with `Retry-After: 1` (see the
+/// module).
+pub const MAX_ANSWERING_PER_ADDRESS: usize = 8;
+
+/// After a file's answer (not a refusal: see [`REFUSAL_TIMEOUT`]), how
+/// long the listener reads (and drops) what the client still sends, waiting for it to close, so that its unread bytes
+/// do not make the system reset the connection before the answer arrives.
+pub const LINGER: Duration = Duration::from_secs(1);
+
+/// How long writing a refusal (any 4xx or 5xx answer) may take: 250 ms.
+/// It is small, and goes out at once to a client that reads; then the
+/// connection is shut down and dropped, with no [`LINGER`], and its place
+/// given back, so that a client sending requests that are refused holds
+/// places only for that long.
+pub const REFUSAL_TIMEOUT: Duration = Duration::from_millis(250);
+
+/// The `Content-Security-Policy` of every file, by default: the page's own
+/// scripts, styles, images and WebAssembly, `fetch` of its own files, and
+/// WebSocket connections to any host (`ws:`), so that the page reaches
+/// other devices as well; nothing from anywhere else, no plugins, and no
+/// framing by another page.
+pub const CONTENT_SECURITY_POLICY: &str = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self' ws:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+
+/// Bytes the linger reads at most before it gives up waiting.
+const LINGER_BYTES: usize = 64 * 1024;
+
+/// One file the web listener serves.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct File {
+    /// Its path, starting with `/`, as requested (`/index.html`).
+    pub path: &'static str,
+    /// Its `Content-Type` (`text/html; charset=utf-8`).
+    pub content_type: &'static str,
+    /// `bytes` are gzipped: sent with `Content-Encoding: gzip`.
+    pub gzip: bool,
+    /// Its content.
+    pub bytes: &'static [u8],
+}
+
+impl File {
+    /// A file served as it is.
+    pub const fn new(path: &'static str, content_type: &'static str, bytes: &'static [u8]) -> File {
+        File {
+            path,
+            content_type,
+            gzip: false,
+            bytes,
+        }
+    }
+
+    /// A file stored gzipped: `bytes` are the gzip of the content whose type
+    /// is `content_type`.
+    pub const fn gzip(
+        path: &'static str,
+        content_type: &'static str,
+        bytes: &'static [u8],
+    ) -> File {
+        File {
+            path,
+            content_type,
+            gzip: true,
+            bytes,
+        }
+    }
+
+    /// A WebAssembly module, served as `application/wasm` (the type
+    /// `WebAssembly.instantiateStreaming` requires).
+    pub const fn wasm(path: &'static str, bytes: &'static [u8]) -> File {
+        File::new(path, "application/wasm", bytes)
+    }
+
+    /// A gzipped WebAssembly module, served as `application/wasm` with
+    /// `Content-Encoding: gzip`.
+    pub const fn wasm_gzip(path: &'static str, bytes: &'static [u8]) -> File {
+        File::gzip(path, "application/wasm", bytes)
+    }
+}
+
+/// Which pages may open the WebSocket: the upgrade's `Origin` (when it has
+/// one) against the request's own `Host`. Under every policy an upgrade
+/// with no `Origin` (a program, not a browser) is accepted, `Origin: null`
+/// is refused unless [`WebOptions::allow_null_origin`], the `Origin` must
+/// be `http://`, and the `Host` is checked as on every request.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[non_exhaustive]
+pub enum OriginPolicy {
+    /// The engine's own page only (the default): the `Origin`'s host and
+    /// port equal the request's `Host` (port 80 when not written), compared
+    /// after strict parsing. A page must build its WebSocket URL from
+    /// `location.host` (`"ws://" + location.host + "/"`): a page loaded by
+    /// name that dials the engine by address (or the other way round) sends
+    /// an `Origin` that differs from the `Host` and is refused.
+    #[default]
+    SameHost,
+    /// The engine's own page, and pages of the origins in
+    /// [`WebOptions::allowed_origins`], each an exact `host:port` (for
+    /// other engines, from their peer list).
+    Listed,
+    /// Any page whose host is on the local network by the `Host` rule
+    /// (private, link-local and loopback literals, `.local` names,
+    /// `localhost`, [`WebOptions::allowed_hosts`]), any port. Wider than
+    /// "pages served by engines": a router's or a NAS's page, or a local
+    /// development server, may then control the engine. For reaching an
+    /// engine from another engine's page before peer lists exist.
+    LocalNetwork,
+}
+
+/// What a web listener serves, and to whom.
+#[derive(Clone, Debug)]
+#[non_exhaustive]
+pub struct WebOptions {
+    /// The files (default none: every file is 404).
+    pub files: &'static [File],
+    /// The path served for `/` (default `/index.html`).
+    pub index: &'static str,
+    /// The path of the WebSocket upgrade (default `/`).
+    pub ws_path: &'static str,
+    /// Host names (or literals) accepted beside this network's, in lower
+    /// case as [`WebOptions::allow_host`] stores them (default none).
+    pub allowed_hosts: Vec<String>,
+    /// Which pages may open the WebSocket (default
+    /// [`OriginPolicy::SameHost`]).
+    pub origin_policy: OriginPolicy,
+    /// The origins [`OriginPolicy::Listed`] accepts beside the engine's
+    /// own, each an exact `host:port` in lower case as
+    /// [`WebOptions::allow_origin`] stores it (default none).
+    pub allowed_origins: Vec<String>,
+    /// Accept an upgrade with `Origin: null` (default false; a sandboxed
+    /// frame on any site sends it), under every policy.
+    pub allow_null_origin: bool,
+    /// See [`MAX_HEAD_BYTES`] (the default).
+    pub max_head_bytes: usize,
+    /// See [`HEAD_TIMEOUT`] (the default).
+    pub head_timeout: Duration,
+    /// See [`RESPONSE_TIMEOUT`] (the default).
+    pub response_timeout: Duration,
+    /// See [`MAX_HANDSHAKES`] (the default).
+    pub max_handshakes: usize,
+    /// See [`MAX_HEADLESS_PER_ADDRESS`] (the default).
+    pub max_headless_per_address: usize,
+    /// See [`HEADLESS_GRACE`] (the default).
+    pub headless_grace: Duration,
+    /// See [`MAX_ANSWERING_PER_ADDRESS`] (the default). Taken as at most
+    /// [`WebOptions::max_handshakes`].
+    pub max_answering_per_address: usize,
+    /// The `Content-Security-Policy` of every file (default
+    /// [`CONTENT_SECURITY_POLICY`]). The default allows no inline script,
+    /// no inline style (no `<style>` element, no `style=` attribute), no
+    /// `data:` or remote image, nothing from another site: a page must keep
+    /// its scripts, styles and images in files of its own. A `.wasm` file
+    /// must be served as `application/wasm` ([`File::wasm`]).
+    pub content_security_policy: &'static str,
+}
+
+impl Default for WebOptions {
+    fn default() -> WebOptions {
+        WebOptions {
+            files: &[],
+            index: "/index.html",
+            ws_path: "/",
+            allowed_hosts: Vec::new(),
+            origin_policy: OriginPolicy::SameHost,
+            allowed_origins: Vec::new(),
+            allow_null_origin: false,
+            max_head_bytes: MAX_HEAD_BYTES,
+            head_timeout: HEAD_TIMEOUT,
+            response_timeout: RESPONSE_TIMEOUT,
+            max_handshakes: MAX_HANDSHAKES,
+            max_headless_per_address: MAX_HEADLESS_PER_ADDRESS,
+            headless_grace: HEADLESS_GRACE,
+            max_answering_per_address: MAX_ANSWERING_PER_ADDRESS,
+            content_security_policy: CONTENT_SECURITY_POLICY,
+        }
+    }
+}
+
+impl WebOptions {
+    /// The defaults, serving `files`.
+    pub fn new(files: &'static [File]) -> WebOptions {
+        WebOptions {
+            files,
+            ..WebOptions::default()
+        }
+    }
+
+    /// Accepts `host` as `Host` (and, under [`OriginPolicy::LocalNetwork`],
+    /// in `Origin`), beside this network's: one exact name such as
+    /// `studio.example`, or one literal such as `192.0.2.7` or
+    /// `[2001:db8::7]`, without a port; no wildcard, no range, no
+    /// sub-domains. Stored in lower case and compared without regard to
+    /// case. Use it for a host outside the ranges the module lists, such
+    /// as an address in 100.64/10 (carrier NAT, some mesh VPNs), which is
+    /// refused otherwise.
+    pub fn allow_host(mut self, host: &str) -> WebOptions {
+        self.allowed_hosts.push(host.to_ascii_lowercase());
+        self
+    }
+
+    /// Accepts pages of `origin` under [`OriginPolicy::Listed`]: an exact
+    /// `host:port` (`192.0.2.7:65080`, `engine-2.local:80`), the port
+    /// written even when it is 80; stored in lower case.
+    pub fn allow_origin(mut self, origin: &str) -> WebOptions {
+        self.allowed_origins.push(origin.to_ascii_lowercase());
+        self
+    }
+}
+
+/// A stream that gives `head` first, then what `inner` reads: the request
+/// head already read, handed to tungstenite's handshake.
+pub(crate) struct Replay<S> {
+    head: Vec<u8>,
+    pos: usize,
+    inner: S,
+}
+
+impl<S: AsyncRead + Unpin> AsyncRead for Replay<S> {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &mut ReadBuf<'_>,
+    ) -> Poll<io::Result<()>> {
+        let this = &mut *self;
+        if this.pos < this.head.len() {
+            let n = (this.head.len() - this.pos).min(buf.remaining());
+            buf.put_slice(&this.head[this.pos..this.pos + n]);
+            this.pos += n;
+            if this.pos == this.head.len() {
+                // Given out: its memory goes now, not with the session.
+                this.head = Vec::new();
+                this.pos = 0;
+            }
+            return Poll::Ready(Ok(()));
+        }
+        Pin::new(&mut this.inner).poll_read(cx, buf)
+    }
+}
+
+impl<S: AsyncWrite + Unpin> AsyncWrite for Replay<S> {
+    fn poll_write(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &[u8],
+    ) -> Poll<io::Result<usize>> {
+        Pin::new(&mut self.inner).poll_write(cx, buf)
+    }
+
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.inner).poll_flush(cx)
+    }
+
+    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.inner).poll_shutdown(cx)
+    }
+}
+
+/// Serves one connection of a web listener: a file or an error, or the
+/// WebSocket upgrade, whose stream is returned for a session.
+#[cfg(test)]
+pub(crate) async fn serve<S>(stream: S, options: &WebOptions) -> Option<WsStream<Replay<S>>>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    let deadline = Instant::now() + options.head_timeout;
+    let mark = Mark {
+        headed: Arc::new(AtomicBool::new(false)),
+        answering: Arc::new(AtomicUsize::new(0)),
+        counted: false,
+    };
+    serve_until(stream, options, deadline, mark).await
+}
+
+/// What a connection tells its pool: whether its whole head has come, and
+/// (once it has) its place among its address's connections being
+/// answered, given back when it ends, however it ends.
+struct Mark {
+    headed: Arc<AtomicBool>,
+    /// Its address's connections being answered.
+    answering: Arc<AtomicUsize>,
+    counted: bool,
+}
+
+impl Mark {
+    /// It is being refused: counted again as without a head (so that its
+    /// address's newcomers displace it first), no more as being answered.
+    fn refusing(&mut self) {
+        self.headed.store(false, Ordering::Relaxed);
+        if self.counted {
+            self.answering.fetch_sub(1, Ordering::Relaxed);
+            self.counted = false;
+        }
+    }
+
+    /// The head has come: counted as being answered, unless its address
+    /// already has `max` (then `false`, and not counted).
+    fn headed(&mut self, max: usize) -> bool {
+        self.headed.store(true, Ordering::Relaxed);
+        if self.answering.fetch_add(1, Ordering::Relaxed) >= max {
+            self.answering.fetch_sub(1, Ordering::Relaxed);
+            return false;
+        }
+        self.counted = true;
+        true
+    }
+}
+
+impl Drop for Mark {
+    fn drop(&mut self) {
+        if self.counted {
+            self.answering.fetch_sub(1, Ordering::Relaxed);
+        }
+    }
+}
+
+/// [`serve`], the whole head due by `deadline` (the accept's time plus the
+/// head timeout), telling its pool by `mark`.
+async fn serve_until<S>(
+    mut stream: S,
+    options: &WebOptions,
+    deadline: Instant,
+    mut mark: Mark,
+) -> Option<WsStream<Replay<S>>>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    let mut head = vec![0u8; options.max_head_bytes];
+    let len = match timeout_at(deadline, read_head(&mut stream, &mut head)).await {
+        Ok(Ok(len)) => {
+            let max = options
+                .max_answering_per_address
+                .min(options.max_handshakes);
+            if !mark.headed(max) {
+                // Its address has as many being answered as it may: told
+                // to come back, never closed silently (a GET or an upgrade).
+                let head_only = head.starts_with(b"HEAD ");
+                let mut a = Answer::error(503, head_only);
+                a.extra = "Retry-After: 1";
+                mark.refusing();
+                answer(&mut stream, options, a).await;
+                return None;
+            }
+            len
+        }
+        Ok(Err(HeadEnd::TooLarge)) => {
+            mark.refusing();
+            answer(&mut stream, options, Answer::error(431, false)).await;
+            return None;
+        }
+        // The client closed or failed before a whole head: nobody to answer.
+        Ok(Err(HeadEnd::Closed)) => return None,
+        Err(_) => {
+            mark.refusing();
+            answer(&mut stream, options, Answer::error(408, false)).await;
+            return None;
+        }
+    };
+    head.truncate(len);
+    let route = route(&head, options);
+    match route {
+        Route::Answer(a) => {
+            if a.status >= 400 {
+                mark.refusing();
+            }
+            answer(&mut stream, options, a).await;
+            None
+        }
+        Route::Upgrade { protocol } => {
+            let replay = Replay {
+                head,
+                pos: 0,
+                inner: stream,
+            };
+            let callback = move |_: &Request, mut response: Response| {
+                let h = response.headers_mut();
+                if protocol {
+                    h.insert(
+                        "sec-websocket-protocol",
+                        HeaderValue::from_static(SUBPROTOCOL),
+                    );
+                }
+                h.insert("referrer-policy", HeaderValue::from_static("no-referrer"));
+                h.insert(
+                    "cross-origin-resource-policy",
+                    HeaderValue::from_static("same-origin"),
+                );
+                Ok::<Response, ErrorResponse>(response)
+            };
+            let handshake = tokio_tungstenite::accept_hdr_async_with_config(
+                replay,
+                callback,
+                Some(server_config()),
+            );
+            match timeout(options.response_timeout, handshake).await {
+                Ok(Ok(ws)) => Some(WsStream::wrap(ws)),
+                _ => None,
+            }
+        }
+    }
+}
+
+/// A WebSocket upgraded on a web listener's connection.
+pub(crate) type Upgraded = WsStream<Replay<TcpStream>>;
+
+/// One connection of a web listener between accept and session.
+struct Slot {
+    source: IpAddr,
+    accepted: Instant,
+    /// Its whole request head has come: it is being answered or
+    /// handshaking, and is never the one closed for a newcomer.
+    headed: Arc<AtomicBool>,
+    serving: Pin<Box<dyn Future<Output = Option<Upgraded>> + Send>>,
+}
+
+/// The connections of one web listener between accept and session, bounded
+/// as the module says.
+pub(crate) struct Pool {
+    options: Arc<WebOptions>,
+    /// Oldest first.
+    slots: Vec<Slot>,
+    /// A connection accepted while every place was held by one with a
+    /// whole head: placed as soon as one frees. While it waits the
+    /// listener accepts nothing more (the system's backlog queues).
+    waiting: Option<(TcpStream, IpAddr, Instant)>,
+    /// Per address with a connection here: how many are being answered.
+    answering: HashMap<IpAddr, Arc<AtomicUsize>>,
+}
+
+impl Pool {
+    pub(crate) fn new(options: WebOptions) -> Pool {
+        Pool {
+            options: Arc::new(options),
+            slots: Vec::new(),
+            waiting: None,
+            answering: HashMap::new(),
+        }
+    }
+
+    /// Whether the listener should accept another connection now.
+    pub(crate) fn accepting(&self) -> bool {
+        self.waiting.is_none()
+    }
+
+    /// A connection just accepted from `source`.
+    pub(crate) fn offer(&mut self, stream: TcpStream, source: SocketAddr) {
+        self.place(stream, source.ip(), Instant::now());
+    }
+
+    /// Gives `stream` a place: past its address's bound of connections
+    /// without a whole head, that address's oldest such (accepted at least
+    /// the grace ago) is closed for it; with every place taken, the oldest
+    /// connection without a whole head of the address with the most of
+    /// them is closed for it (or, when none, the newcomer waits). A
+    /// newcomer is never closed for connections being answered.
+    fn place(&mut self, stream: TcpStream, source: IpAddr, accepted: Instant) {
+        let unheaded = |s: &Slot| !s.headed.load(Ordering::Relaxed);
+        let headless = |slots: &[Slot], a: IpAddr| {
+            slots
+                .iter()
+                .filter(|s| s.source == a && unheaded(s))
+                .count()
+        };
+        if headless(&self.slots, source) >= self.options.max_headless_per_address {
+            let old = Instant::now().checked_sub(self.options.headless_grace);
+            let evictable = |s: &Slot| {
+                s.source == source && unheaded(s) && old.is_some_and(|old| s.accepted <= old)
+            };
+            if let Some(i) = self.slots.iter().position(evictable) {
+                drop(self.slots.remove(i));
+            }
+            // Else every one is within its grace: the newcomer joins them,
+            // under the pool's bound.
+        }
+        if self.slots.len() >= self.options.max_handshakes {
+            let worst = self
+                .slots
+                .iter()
+                .filter(|s| unheaded(s))
+                .map(|s| s.source)
+                .max_by_key(|&a| headless(&self.slots, a));
+            match worst.and_then(|a| self.slots.iter().position(|s| s.source == a && unheaded(s))) {
+                Some(i) => drop(self.slots.remove(i)),
+                None => {
+                    self.waiting = Some((stream, source, accepted));
+                    return;
+                }
+            }
+        }
+        // Evictions too leave counts behind: at most one per place.
+        self.forget();
+        let headed = Arc::new(AtomicBool::new(false));
+        let mark = Mark {
+            headed: Arc::clone(&headed),
+            answering: Arc::clone(self.answering.entry(source).or_default()),
+            counted: false,
+        };
+        let options = Arc::clone(&self.options);
+        let deadline = accepted + options.head_timeout;
+        self.slots.push(Slot {
+            source,
+            accepted,
+            headed,
+            serving: Box::pin(async move { serve_until(stream, &options, deadline, mark).await }),
+        });
+    }
+
+    /// Forgets the counts of addresses with no connection here.
+    fn forget(&mut self) {
+        self.answering.retain(|_, n| Arc::strong_count(n) > 1);
+    }
+
+    /// Polls every connection, giving each upgraded one to `upgraded`, and
+    /// places the waiting one when a place frees. Whether anything ended.
+    pub(crate) fn poll(
+        &mut self,
+        cx: &mut Context<'_>,
+        mut upgraded: impl FnMut(Upgraded),
+    ) -> bool {
+        let mut progressed = false;
+        loop {
+            let mut i = 0;
+            while let Some(slot) = self.slots.get_mut(i) {
+                match slot.serving.as_mut().poll(cx) {
+                    Poll::Pending => i += 1,
+                    Poll::Ready(ws) => {
+                        progressed = true;
+                        drop(self.slots.remove(i));
+                        if let Some(ws) = ws {
+                            upgraded(ws);
+                        }
+                    }
+                }
+            }
+            if progressed {
+                self.forget();
+            }
+            let room = self.slots.len() < self.options.max_handshakes
+                || self.slots.iter().any(|s| !s.headed.load(Ordering::Relaxed));
+            match self.waiting.take() {
+                Some((stream, source, accepted)) if room => {
+                    progressed = true;
+                    self.place(stream, source, accepted);
+                    // Polled now, so that it registers its wakers.
+                }
+                waiting => {
+                    self.waiting = waiting;
+                    return progressed;
+                }
+            }
+        }
+    }
+}
+
+/// Why no whole head was read.
+#[derive(Debug, PartialEq, Eq)]
+enum HeadEnd {
+    /// The client ended its side, or the stream failed.
+    Closed,
+    /// `buf` is full and holds no whole head.
+    TooLarge,
+}
+
+/// Reads into `buf` until it holds a whole request head (up to an empty
+/// line): its length with what came after it, all of `buf` it filled.
+async fn read_head<S: AsyncRead + Unpin>(stream: &mut S, buf: &mut [u8]) -> Result<usize, HeadEnd> {
+    let mut filled = 0;
+    loop {
+        if filled == buf.len() {
+            return Err(HeadEnd::TooLarge);
+        }
+        let n = match stream.read(&mut buf[filled..]).await {
+            Ok(0) | Err(_) => return Err(HeadEnd::Closed),
+            Ok(n) => n,
+        };
+        // The end of the head may straddle reads: look back 3 bytes.
+        let from = filled.saturating_sub(3);
+        filled += n;
+        let seen = &buf[from..filled];
+        if seen.windows(2).any(|w| w == b"\n\n") || seen.windows(3).any(|w| w == b"\n\r\n") {
+            return Ok(filled);
+        }
+    }
+}
+
+/// What to do with a request.
+#[derive(Debug, PartialEq, Eq)]
+enum Route {
+    /// Answer it (a file or an error) and close.
+    Answer(Answer),
+    /// Hand it to the WebSocket handshake; echo the subprotocol when
+    /// `protocol`.
+    Upgrade { protocol: bool },
+}
+
+/// An answer: a status, maybe a file, maybe one more header.
+#[derive(Debug, PartialEq, Eq)]
+struct Answer {
+    status: u16,
+    /// A `HEAD`: no body.
+    head_only: bool,
+    file: Option<&'static File>,
+    /// `Vary: Accept-Encoding`: the path has a gzipped form.
+    vary: bool,
+    /// One more header line, without its CRLF, or empty.
+    extra: &'static str,
+}
+
+impl Answer {
+    fn error(status: u16, head_only: bool) -> Answer {
+        Answer {
+            status,
+            head_only,
+            file: None,
+            vary: false,
+            extra: match status {
+                405 => "Allow: GET, HEAD",
+                426 => "Sec-WebSocket-Version: 13",
+                _ => "",
+            },
+        }
+    }
+}
+
+fn reason(status: u16) -> &'static str {
+    match status {
+        200 => "OK",
+        400 => "Bad Request",
+        403 => "Forbidden",
+        404 => "Not Found",
+        405 => "Method Not Allowed",
+        406 => "Not Acceptable",
+        408 => "Request Timeout",
+        426 => "Upgrade Required",
+        431 => "Request Header Fields Too Large",
+        503 => "Service Unavailable",
+        _ => "Error",
+    }
+}
+
+/// Writes `a`, shuts the stream down, then, for a file, waits a little for
+/// the client to close (see [`LINGER`]); a refusal (4xx, 5xx) is written
+/// within [`REFUSAL_TIMEOUT`] and has no linger: what the client has
+/// already sent is read and dropped (so that the system does not reset the
+/// connection for unread bytes), nothing is waited for.
+async fn answer<S: AsyncRead + AsyncWrite + Unpin>(
+    stream: &mut S,
+    options: &WebOptions,
+    a: Answer,
+) {
+    let mut head = String::with_capacity(512);
+    let body: &[u8];
+    let error_body;
+    // Writing to a String does not fail.
+    let _ = write!(head, "HTTP/1.1 {} {}\r\n", a.status, reason(a.status));
+    match a.file {
+        Some(file) => {
+            body = file.bytes;
+            let _ = write!(head, "Content-Type: {}\r\n", file.content_type);
+            if file.gzip {
+                head.push_str("Content-Encoding: gzip\r\n");
+            }
+            if a.vary {
+                head.push_str("Vary: Accept-Encoding\r\n");
+            }
+            let _ = write!(
+                head,
+                "Content-Security-Policy: {}\r\n",
+                options.content_security_policy
+            );
+        }
+        None => {
+            error_body = format!("{} {}\n", a.status, reason(a.status));
+            body = error_body.as_bytes();
+            head.push_str("Content-Type: text/plain; charset=utf-8\r\n");
+        }
+    }
+    let _ = write!(head, "Content-Length: {}\r\n", body.len());
+    if !a.extra.is_empty() {
+        let _ = write!(head, "{}\r\n", a.extra);
+    }
+    head.push_str(
+        "Cache-Control: no-cache\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\nCross-Origin-Resource-Policy: same-origin\r\nConnection: close\r\n\r\n",
+    );
+    let write = async {
+        stream.write_all(head.as_bytes()).await?;
+        if !a.head_only {
+            stream.write_all(body).await?;
+        }
+        stream.flush().await?;
+        stream.shutdown().await
+    };
+    let refusal = a.status >= 400;
+    let limit = if refusal {
+        REFUSAL_TIMEOUT
+    } else {
+        options.response_timeout
+    };
+    if !matches!(timeout(limit, write).await, Ok(Ok(()))) {
+        return;
+    }
+    if refusal {
+        let mut sink = [0u8; 512];
+        let mut read = 0;
+        std::future::poll_fn(|cx| {
+            while read < LINGER_BYTES {
+                let mut buf = ReadBuf::new(&mut sink);
+                match Pin::new(&mut *stream).poll_read(cx, &mut buf) {
+                    Poll::Ready(Ok(())) if !buf.filled().is_empty() => read += buf.filled().len(),
+                    _ => break,
+                }
+            }
+            Poll::Ready(())
+        })
+        .await;
+        return;
+    }
+    let linger = async {
+        let mut sink = [0u8; 512];
+        let mut read = 0;
+        while read < LINGER_BYTES {
+            match stream.read(&mut sink).await {
+                Ok(0) | Err(_) => return,
+                Ok(n) => read += n,
+            }
+        }
+    };
+    let _ = timeout(LINGER, linger).await;
+}
+
+/// The values of every header field named `name`, as text (a value that is
+/// not UTF-8 is `None`).
+fn values<'h>(
+    headers: &'h [httparse::Header<'h>],
+    name: &'static str,
+) -> impl Iterator<Item = Option<&'h str>> + 'h {
+    headers
+        .iter()
+        .filter(move |h| h.name.eq_ignore_ascii_case(name))
+        .map(|h| {
+            std::str::from_utf8(h.value)
+                .ok()
+                .map(|v| v.trim_matches([' ', '\t']))
+        })
+}
+
+/// The one value of header `name`: `Ok(None)` when absent, `Err(())` when
+/// repeated or not text.
+fn single<'h>(
+    headers: &'h [httparse::Header<'h>],
+    name: &'static str,
+) -> Result<Option<&'h str>, ()> {
+    let mut all = values(headers, name);
+    let first = all.next();
+    if all.next().is_some() {
+        return Err(());
+    }
+    match first {
+        None => Ok(None),
+        Some(None) => Err(()),
+        Some(Some(v)) => Ok(Some(v)),
+    }
+}
+
+/// The comma-separated tokens of every header `name`, trimmed; a value that
+/// is not text gives one empty token.
+fn tokens<'h>(
+    headers: &'h [httparse::Header<'h>],
+    name: &'static str,
+) -> impl Iterator<Item = &'h str> + 'h {
+    values(headers, name).flat_map(|v| {
+        v.unwrap_or("")
+            .split(',')
+            .map(|t| t.trim_matches([' ', '\t']))
+    })
+}
+
+/// Whether the `Accept-Encoding` fields take gzip.
+fn accepts_gzip(headers: &[httparse::Header<'_>]) -> bool {
+    let mut gzip = None;
+    let mut any = None;
+    for t in tokens(headers, "accept-encoding") {
+        let mut parts = t.split(';');
+        let coding = parts.next().unwrap_or("").trim();
+        let mut q = true;
+        for p in parts {
+            let p = p.trim();
+            if let Some(v) = p.strip_prefix("q=").or_else(|| p.strip_prefix("Q=")) {
+                // q=0, 0.0, 0.00, 0.000: not acceptable.
+                q = !(v.starts_with('0') && v.bytes().skip(1).all(|b| b == b'.' || b == b'0'));
+            }
+        }
+        if coding.eq_ignore_ascii_case("gzip") || coding.eq_ignore_ascii_case("x-gzip") {
+            gzip = Some(q);
+        } else if coding == "*" {
+            any = Some(q);
+        }
+    }
+    gzip.or(any).unwrap_or(false)
+}
+
+/// Whether `key` is a `Sec-WebSocket-Key`: 16 bytes in canonical base64
+/// (the last character before `==` carries only 2 bits: A, Q, g or w).
+fn key_ok(key: &str) -> bool {
+    key.len() == 24
+        && key.ends_with("==")
+        && key[..22]
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'+' || b == b'/')
+        && matches!(key.as_bytes()[21], b'A' | b'Q' | b'g' | b'w')
+}
+
+/// The one value of header `name` as sent, untrimmed (tungstenite reads
+/// these so): `Ok(None)` when absent, `Err(())` when repeated or not text.
+fn single_raw<'h>(
+    headers: &'h [httparse::Header<'h>],
+    name: &'static str,
+) -> Result<Option<&'h str>, ()> {
+    let mut all = headers.iter().filter(|h| h.name.eq_ignore_ascii_case(name));
+    let first = all.next();
+    if all.next().is_some() {
+        return Err(());
+    }
+    match first {
+        None => Ok(None),
+        Some(h) => std::str::from_utf8(h.value).map(Some).map_err(|_| ()),
+    }
+}
+
+/// Decides what a whole request head is answered with.
+fn route(head: &[u8], options: &WebOptions) -> Route {
+    let mut fields = [httparse::EMPTY_HEADER; MAX_HEADERS];
+    let mut req = httparse::Request::new(&mut fields);
+    match req.parse(head) {
+        Ok(httparse::Status::Complete(_)) => {}
+        Ok(httparse::Status::Partial) => return Route::Answer(Answer::error(400, false)),
+        Err(httparse::Error::TooManyHeaders) => return Route::Answer(Answer::error(431, false)),
+        Err(_) => return Route::Answer(Answer::error(400, false)),
+    }
+    let (Some(method), Some(target), Some(version)) = (req.method, req.path, req.version) else {
+        return Route::Answer(Answer::error(400, false));
+    };
+    let headers: &[httparse::Header<'_>] = req.headers;
+    let head_only = method == "HEAD";
+    let refuse = |status| Route::Answer(Answer::error(status, head_only));
+
+    let host = match single(headers, "host") {
+        Err(()) => return refuse(400),
+        Ok(None) if version >= 1 => return refuse(400),
+        Ok(None) => "",
+        Ok(Some(host)) if !host_allowed(host, &options.allowed_hosts) => return refuse(403),
+        Ok(Some(host)) => host,
+    };
+    if !target.starts_with('/') {
+        return refuse(400);
+    }
+    let path = target.split('?').next().unwrap_or(target);
+
+    if tokens(headers, "upgrade").any(|t| t.eq_ignore_ascii_case("websocket")) {
+        if method != "GET" || version < 1 {
+            return refuse(400);
+        }
+        if path != options.ws_path {
+            return refuse(404);
+        }
+        match single(headers, "origin") {
+            Err(()) => return refuse(400),
+            Ok(None) => {}
+            Ok(Some(origin)) if !origin_allowed(origin, host, options) => return refuse(403),
+            Ok(Some(_)) => {}
+        }
+        // As tungstenite reads them, so that nothing passes here that its
+        // handshake then refuses without an answer: one Upgrade field that
+        // is exactly websocket, one Connection field with the Upgrade
+        // token, one version field that is exactly 13, one canonical key.
+        match single_raw(headers, "upgrade") {
+            Ok(Some(v)) if v.eq_ignore_ascii_case("websocket") => {}
+            _ => return refuse(400),
+        }
+        match single_raw(headers, "connection") {
+            Ok(Some(v))
+                if v.split([' ', ','])
+                    .any(|t| t.eq_ignore_ascii_case("upgrade")) => {}
+            _ => return refuse(400),
+        }
+        if single_raw(headers, "sec-websocket-version") != Ok(Some("13")) {
+            return refuse(426);
+        }
+        match single_raw(headers, "sec-websocket-key") {
+            Ok(Some(key)) if key_ok(key) => {}
+            _ => return refuse(400),
+        }
+        let mut offered = tokens(headers, "sec-websocket-protocol")
+            .filter(|t| !t.is_empty())
+            .peekable();
+        let protocol = offered.peek().is_some();
+        if protocol && !offered.any(|t| t == SUBPROTOCOL) {
+            return refuse(400);
+        }
+        return Route::Upgrade { protocol };
+    }
+
+    if method != "GET" && method != "HEAD" {
+        return refuse(405);
+    }
+    let path = if path == "/" { options.index } else { path };
+    let mut plain = None;
+    let mut gzipped = None;
+    for f in options.files.iter().filter(|f| f.path == path) {
+        if f.gzip {
+            gzipped = gzipped.or(Some(f));
+        } else {
+            plain = plain.or(Some(f));
+        }
+    }
+    let file = match (gzipped, plain) {
+        (None, None) => return refuse(404),
+        (Some(g), _) if accepts_gzip(headers) => g,
+        (_, Some(p)) => p,
+        (Some(_), None) => return refuse(406),
+    };
+    Route::Answer(Answer {
+        status: 200,
+        head_only,
+        file: Some(file),
+        vary: gzipped.is_some(),
+        extra: "",
+    })
+}
+
+/// Whether an `Origin` may open the WebSocket of a request whose `Host` is
+/// `host`, by the options' policy (see [`OriginPolicy`]).
+fn origin_allowed(origin: &str, host: &str, options: &WebOptions) -> bool {
+    if origin == "null" {
+        return options.allow_null_origin;
+    }
+    let Some(rest) = origin.strip_prefix("http://") else {
+        return false;
+    };
+    let Some(o) = authority(rest) else {
+        return false;
+    };
+    let same = authority(host).is_some_and(|h| h.host == o.host && h.port == o.port);
+    match options.origin_policy {
+        OriginPolicy::SameHost => same,
+        OriginPolicy::Listed => {
+            same || {
+                let text = format!("{}:{}", o.text, o.port);
+                options.allowed_origins.contains(&text)
+            }
+        }
+        OriginPolicy::LocalNetwork => host_allowed(rest, &options.allowed_hosts),
+    }
+}
+
+/// Whether an authority (`host` or `host:port`, as in `Host`) names this
+/// network or a listed host (see the module for the forms).
+fn host_allowed(text: &str, listed: &[String]) -> bool {
+    let Some(a) = authority(text) else {
+        return false;
+    };
+    let local = match &a.host {
+        Key::V4(ip) => {
+            let [a, b, ..] = ip.octets();
+            a == 10
+                || (a == 172 && (16..32).contains(&b))
+                || (a == 192 && b == 168)
+                || (a == 169 && b == 254)
+                || a == 127
+        }
+        Key::V6(ip) => {
+            let first = ip.segments()[0];
+            *ip == Ipv6Addr::LOCALHOST || (first & 0xfe00) == 0xfc00 || (first & 0xffc0) == 0xfe80
+        }
+        Key::Name(name) => {
+            name == "localhost"
+                || name
+                    .strip_suffix(".local")
+                    .is_some_and(|rest| !rest.is_empty())
+        }
+    };
+    local || listed.contains(&a.text)
+}
+
+/// A host, as read strictly.
+#[derive(Debug, PartialEq, Eq)]
+enum Host<'a> {
+    V4(Ipv4Addr),
+    V6(Ipv6Addr),
+    Name(&'a str),
+}
+
+/// A host, owned, for comparing two authorities.
+#[derive(Debug, PartialEq, Eq)]
+enum Key {
+    V4(Ipv4Addr),
+    V6(Ipv6Addr),
+    Name(String),
+}
+
+/// An authority read strictly after lower-casing (host names are
+/// case-insensitive): its host as text (brackets kept), its host, its port
+/// (80 when not written).
+#[derive(Debug)]
+struct Authority {
+    text: String,
+    host: Key,
+    port: u16,
+}
+
+fn authority(text: &str) -> Option<Authority> {
+    let lower = text.to_ascii_lowercase();
+    let (host, port) = host_of(&lower)?;
+    let host = match host {
+        Host::V4(ip) => Key::V4(ip),
+        Host::V6(ip) => Key::V6(ip),
+        Host::Name(n) => Key::Name(n.to_string()),
+    };
+    Some(Authority {
+        text: authority_host(&lower).to_string(),
+        host,
+        port: port.unwrap_or(80),
+    })
+}
+
+/// The host part of an authority, text as given (brackets kept).
+fn authority_host(authority: &str) -> &str {
+    if authority.starts_with('[') {
+        match authority.find(']') {
+            Some(i) => &authority[..=i],
+            None => authority,
+        }
+    } else {
+        authority.split(':').next().unwrap_or(authority)
+    }
+}
+
+/// The host and port of a lower-case `authority` when it is plainly one of
+/// the allowed forms, with a valid port or none; `None` otherwise.
+fn host_of(authority: &str) -> Option<(Host<'_>, Option<u16>)> {
+    let (host, port) = if let Some(rest) = authority.strip_prefix('[') {
+        let end = rest.find(']')?;
+        let inner = &rest[..end];
+        let after = &rest[end + 1..];
+        let port = match after {
+            "" => None,
+            _ => Some(after.strip_prefix(':')?),
+        };
+        if !inner
+            .bytes()
+            .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f' | b':'))
+        {
+            // No zone (%), no embedded IPv4.
+            return None;
+        }
+        let ip: Ipv6Addr = inner.parse().ok()?;
+        if ip.to_ipv4_mapped().is_some() {
+            return None;
+        }
+        (Host::V6(ip), port)
+    } else {
+        let mut parts = authority.split(':');
+        let host = parts.next()?;
+        let port = parts.next();
+        if parts.next().is_some() {
+            return None;
+        }
+        (name_or_v4(host)?, port)
+    };
+    let port = match port {
+        None => None,
+        Some(port) => {
+            let plain = !port.is_empty()
+                && port.len() <= 5
+                && port.bytes().all(|b| b.is_ascii_digit())
+                && !port.starts_with('0');
+            Some(port.parse::<u16>().ok().filter(|&p| plain && p >= 1)?)
+        }
+    };
+    Some((host, port))
+}
+
+/// An IPv4 literal written as four decimal parts, or a lower-case DNS name
+/// whose last label is not a number.
+fn name_or_v4(host: &str) -> Option<Host<'_>> {
+    if host.is_empty() || host.len() > 253 {
+        return None;
+    }
+    if host.bytes().all(|b| b.is_ascii_digit() || b == b'.') {
+        let parts: Vec<&str> = host.split('.').collect();
+        let plain = parts.len() == 4
+            && parts.iter().all(|p| {
+                !p.is_empty()
+                    && p.len() <= 3
+                    && (p.len() == 1 || !p.starts_with('0'))
+                    && p.parse::<u16>().is_ok_and(|v| v <= 255)
+            });
+        return if plain {
+            host.parse().ok().map(Host::V4)
+        } else {
+            None
+        };
+    }
+    let mut labels = host.split('.').peekable();
+    while let Some(label) = labels.next() {
+        let ok = !label.is_empty()
+            && label.len() <= 63
+            && !label.starts_with('-')
+            && !label.ends_with('-')
+            && label
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
+        if !ok {
+            return None;
+        }
+        if labels.peek().is_none() {
+            // A browser reads a last label that is a number as an address.
+            let hex = label
+                .strip_prefix("0x")
+                .is_some_and(|h| h.bytes().all(|b| b.is_ascii_hexdigit()));
+            if hex || label.bytes().all(|b| b.is_ascii_digit()) {
+                return None;
+            }
+        }
+    }
+    Some(Host::Name(host))
+}
+
+#[cfg(test)]
+#[path = "web_tests.rs"]
+mod tests;

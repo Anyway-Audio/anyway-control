@@ -1,0 +1,1042 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+//! The web listener's connection, as raw bytes over an in-memory pipe, and
+//! its Host and Origin policy, case by case.
+
+use super::*;
+use futures_util::{SinkExt, StreamExt};
+use tokio::io::{duplex, AsyncReadExt, AsyncWriteExt, DuplexStream};
+use tokio_tungstenite::tungstenite::{Bytes, Message};
+
+/// Every `Host` case: the value, accepted or not, and why.
+const HOSTS: &[(&str, bool, &str)] = &[
+    ("10.0.0.1", true, "RFC 1918 10/8"),
+    ("10.255.255.255", true, "RFC 1918 10/8"),
+    ("172.16.0.1", true, "RFC 1918 172.16/12"),
+    ("172.31.255.255", true, "RFC 1918 172.16/12, its end"),
+    ("172.15.255.255", false, "just below 172.16/12"),
+    ("172.32.0.0", false, "just above 172.16/12"),
+    ("192.168.0.1", true, "RFC 1918 192.168/16"),
+    ("169.254.0.1", true, "IPv4 link-local"),
+    ("127.0.0.1", true, "loopback"),
+    ("127.0.0.1:8080", true, "a port"),
+    ("127.0.0.1:65535", true, "the highest port"),
+    ("127.0.0.1:1", true, "the lowest port"),
+    ("127.255.0.9", true, "all of 127/8"),
+    ("192.0.2.1", false, "a public address (documentation)"),
+    ("198.51.100.7:80", false, "a public address with a port"),
+    ("203.0.113.9", false, "a public address"),
+    (
+        "100.64.0.1",
+        false,
+        "shared address space (RFC 6598) is not RFC 1918",
+    ),
+    ("0.0.0.0", false, "the unspecified address"),
+    ("255.255.255.255", false, "broadcast"),
+    ("[::1]", true, "IPv6 loopback"),
+    ("[::1]:80", true, "IPv6 loopback with a port"),
+    ("[fe80::1]", true, "IPv6 link-local"),
+    ("[febf::1]", true, "IPv6 link-local, its end"),
+    ("[fec0::1]", false, "past fe80::/10"),
+    ("[fc00::1]", true, "IPv6 unique local"),
+    (
+        "[fd12:3456::1]:65080",
+        true,
+        "IPv6 unique local with a port",
+    ),
+    (
+        "[2001:db8::1]",
+        false,
+        "a public IPv6 address (documentation)",
+    ),
+    (
+        "[::ffff:10.0.0.1]",
+        false,
+        "IPv4-mapped: not plainly one of the forms",
+    ),
+    ("[::ffff:a00:1]", false, "IPv4-mapped, in hex"),
+    ("[FE80::1]", true, "hexadecimal digits in either case"),
+    ("[fe80::1%25eth0]", false, "a zone, percent-encoded"),
+    ("[fe80::1%eth0]", false, "a zone"),
+    ("[::1", false, "no closing bracket"),
+    ("[::1]x", false, "text after the bracket"),
+    ("[::1]:", false, "an empty port"),
+    ("::1", false, "IPv6 without brackets"),
+    ("[]", false, "empty brackets"),
+    ("localhost", true, "localhost"),
+    ("localhost:65080", true, "localhost with a port"),
+    ("localhost.", false, "a trailing dot"),
+    ("LOCALHOST", true, "host names are case-insensitive"),
+    ("a.localhost", false, "only localhost itself"),
+    ("engine.local", true, "a .local name"),
+    ("amp-1.local:80", true, "a .local name with a port"),
+    ("a.b.local", true, "a .local name of three labels"),
+    (
+        "127.0.0.1.local",
+        true,
+        "a .local name (its labels are only labels)",
+    ),
+    ("engine.local.", false, "a trailing dot"),
+    ("Engine.local", true, "host names are case-insensitive"),
+    ("engine.LOCAL", true, "host names are case-insensitive"),
+    ("local", false, "no label before .local"),
+    (".local", false, "an empty label"),
+    ("a..local", false, "an empty label"),
+    ("-a.local", false, "a label starting with a hyphen"),
+    ("a-.local", false, "a label ending with a hyphen"),
+    ("a_b.local", false, "an underscore"),
+    ("evil.example", false, "a name not listed"),
+    (
+        "10.0.0.1.evil.com",
+        false,
+        "an address-like start of a public name",
+    ),
+    ("10.0.0.1@evil.com", false, "user information"),
+    ("user@10.0.0.1", false, "user information"),
+    (
+        "user:pass@10.0.0.1",
+        false,
+        "user information with a password",
+    ),
+    ("2130706433", false, "127.0.0.1 as one decimal number"),
+    ("0x7f.1", false, "hexadecimal and short form"),
+    ("0x7f000001", false, "127.0.0.1 as one hexadecimal number"),
+    (
+        "0X7F000001",
+        false,
+        "upper-case hexadecimal, still a number",
+    ),
+    ("0X7F.1", false, "upper-case hexadecimal and short form"),
+    ("[FE80::1%25ETH0]", false, "a zone, in upper case"),
+    ("ENGINE.LOCAL.", false, "a trailing dot, in upper case"),
+    ("0177.0.0.1", false, "an octal part"),
+    ("127.0.0.01", false, "a leading zero"),
+    ("127.1", false, "the short form"),
+    ("127.0.0.1.", false, "a trailing dot"),
+    ("127.0.0.256", false, "a part over 255"),
+    ("127.0.0", false, "three parts"),
+    ("127.0.0.1.2", false, "five parts"),
+    ("1.2.3.4.5.local", true, "a .local name"),
+    ("engine.1", false, "a numeric last label"),
+    ("engine.0x1f", false, "a hexadecimal last label"),
+    ("127.0.0.1:", false, "an empty port"),
+    ("127.0.0.1:0", false, "port 0"),
+    ("127.0.0.1:65536", false, "a port over 65535"),
+    ("127.0.0.1:080", false, "a port with a leading zero"),
+    ("127.0.0.1:+80", false, "a port with a sign"),
+    ("127.0.0.1:80:80", false, "two ports"),
+    (
+        "127.0.0.1 ",
+        false,
+        "a space (the field's own spaces are trimmed first)",
+    ),
+    ("127.0.0.1/", false, "a path"),
+    ("", false, "empty"),
+    ("studio.example", true, "listed"),
+    ("studio.example:8080", true, "listed, with a port"),
+    ("STUDIO.example", true, "listed, in another case"),
+    ("www.studio.example", false, "only the listed name itself"),
+    ("192.0.2.7", true, "a listed literal"),
+    ("[2001:db8::7]", true, "a listed IPv6 literal"),
+];
+
+fn listed() -> WebOptions {
+    WebOptions::default()
+        .allow_host("Studio.Example")
+        .allow_host("192.0.2.7")
+        .allow_host("[2001:db8::7]")
+}
+
+#[test]
+fn every_host_case() {
+    let options = listed();
+    let mut wrong = Vec::new();
+    for &(host, want, why) in HOSTS {
+        if host_allowed(host, &options.allowed_hosts) != want {
+            wrong.push(format!("{host:?}: expected {want} ({why})"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// Every `Origin` case, with the list of [`listed`].
+const ORIGINS: &[(&str, bool, &str)] = &[
+    ("http://127.0.0.1", true, "loopback"),
+    ("http://127.0.0.1:8080", true, "a port"),
+    ("http://192.168.0.1", true, "RFC 1918"),
+    ("http://[fe80::1]:65080", true, "IPv6 link-local"),
+    ("http://engine.local", true, ".local"),
+    ("http://localhost:3000", true, "localhost"),
+    ("http://studio.example", true, "listed"),
+    (
+        "https://127.0.0.1",
+        false,
+        "https (cannot reach ws:// anyway)",
+    ),
+    ("HTTP://127.0.0.1", false, "an upper-case scheme"),
+    ("ws://127.0.0.1", false, "not http"),
+    ("file://", false, "a file"),
+    ("http://", false, "no host"),
+    ("http://127.0.0.1/", false, "a path"),
+    ("http://127.0.0.1/page", false, "a path"),
+    ("http://user@127.0.0.1", false, "user information"),
+    ("http://10.0.0.1.evil.com", false, "a public name"),
+    ("http://10.0.0.1@evil.com", false, "user information"),
+    ("http://evil.example", false, "a name not listed"),
+    ("http://2130706433", false, "an address as one number"),
+    ("http://0x7f.1", false, "hexadecimal"),
+    ("http://engine.local.", false, "a trailing dot"),
+    ("http://192.0.2.1", false, "a public address"),
+    ("null", false, "null, not allowed by default"),
+    ("NULL", false, "not null, not http"),
+    ("", false, "empty"),
+];
+
+#[test]
+fn every_origin_case_on_the_local_network() {
+    let mut options = listed();
+    options.origin_policy = OriginPolicy::LocalNetwork;
+    let mut wrong = Vec::new();
+    for &(origin, want, why) in ORIGINS {
+        if origin_allowed(origin, "127.0.0.1:65080", &options) != want {
+            wrong.push(format!("{origin:?}: expected {want} ({why})"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+    let mut null_ok = listed();
+    null_ok.origin_policy = OriginPolicy::LocalNetwork;
+    null_ok.allow_null_origin = true;
+    assert!(origin_allowed("null", "127.0.0.1", &null_ok));
+    assert!(!origin_allowed("NULL", "127.0.0.1", &null_ok));
+}
+
+/// Each policy: (the request's Host, its Origin, accepted, why), with the
+/// options of [`policy`].
+const SAME_HOST: &[(&str, &str, bool, &str)] = &[
+    (
+        "127.0.0.1:65080",
+        "http://127.0.0.1:65080",
+        true,
+        "the engine's own page",
+    ),
+    (
+        "127.0.0.1",
+        "http://127.0.0.1",
+        true,
+        "own page, port 80 implied on both",
+    ),
+    (
+        "127.0.0.1",
+        "http://127.0.0.1:80",
+        true,
+        "port 80 written in the Origin",
+    ),
+    (
+        "127.0.0.1:80",
+        "http://127.0.0.1",
+        true,
+        "port 80 written in the Host",
+    ),
+    (
+        "engine.local:65080",
+        "http://engine.local:65080",
+        true,
+        "own page by name",
+    ),
+    (
+        "Engine.local:65080",
+        "http://engine.local:65080",
+        true,
+        "names in any case",
+    ),
+    (
+        "[::1]:65080",
+        "http://[0:0::1]:65080",
+        true,
+        "the same IPv6 address",
+    ),
+    (
+        "127.0.0.1:65080",
+        "http://127.0.0.1:8080",
+        false,
+        "same host, another port",
+    ),
+    (
+        "127.0.0.1:65080",
+        "http://127.0.0.1",
+        false,
+        "same host, port 80",
+    ),
+    (
+        "127.0.0.1:65080",
+        "http://10.0.0.7:65080",
+        false,
+        "another private address (listed, but only Listed reads the list)",
+    ),
+    (
+        "127.0.0.1:65080",
+        "http://localhost:65080",
+        false,
+        "another name for the same machine",
+    ),
+    (
+        "engine.local",
+        "http://other.local",
+        false,
+        "another .local engine",
+    ),
+    (
+        "127.0.0.1:65080",
+        "http://studio.example",
+        false,
+        "a listed origin, not read under SameHost",
+    ),
+    ("127.0.0.1:65080", "https://127.0.0.1:65080", false, "https"),
+    (
+        "127.0.0.1:65080",
+        "http://127.0.0.1:65080/",
+        false,
+        "a path",
+    ),
+    (
+        "127.0.0.1:65080",
+        "http://user@127.0.0.1:65080",
+        false,
+        "user information",
+    ),
+    (
+        "127.0.0.1:65080",
+        "http://127.0.0.1:065080",
+        false,
+        "a port not plainly written",
+    ),
+    ("127.0.0.1:65080", "null", false, "null, not allowed"),
+];
+
+const LISTED: &[(&str, &str, bool, &str)] = &[
+    (
+        "127.0.0.1:65080",
+        "http://127.0.0.1:65080",
+        true,
+        "the engine's own page",
+    ),
+    (
+        "127.0.0.1:65080",
+        "http://10.0.0.7:65080",
+        true,
+        "a listed engine",
+    ),
+    (
+        "127.0.0.1:65080",
+        "http://studio.example",
+        true,
+        "a listed name, port 80 implied",
+    ),
+    (
+        "127.0.0.1:65080",
+        "http://STUDIO.example:80",
+        true,
+        "listed, in another case",
+    ),
+    (
+        "127.0.0.1:65080",
+        "http://10.0.0.7:8080",
+        false,
+        "a listed host on another port",
+    ),
+    (
+        "127.0.0.1:65080",
+        "http://10.0.0.8:65080",
+        false,
+        "a private address not listed",
+    ),
+    (
+        "127.0.0.1:65080",
+        "http://evil.example",
+        false,
+        "not listed",
+    ),
+    ("127.0.0.1:65080", "https://10.0.0.7:65080", false, "https"),
+    ("127.0.0.1:65080", "null", false, "null, not allowed"),
+];
+
+const LOCAL_NETWORK: &[(&str, &str, bool, &str)] = &[
+    (
+        "127.0.0.1:65080",
+        "http://127.0.0.1:65080",
+        true,
+        "the engine's own page",
+    ),
+    (
+        "127.0.0.1:65080",
+        "http://10.0.0.7:65080",
+        true,
+        "another private address",
+    ),
+    (
+        "127.0.0.1:65080",
+        "http://127.0.0.1:8080",
+        true,
+        "same host, another port",
+    ),
+    (
+        "127.0.0.1:65080",
+        "http://other.local",
+        true,
+        "another .local name",
+    ),
+    (
+        "127.0.0.1:65080",
+        "http://192.0.2.1",
+        false,
+        "a public address",
+    ),
+    (
+        "127.0.0.1:65080",
+        "http://evil.example",
+        false,
+        "a public name",
+    ),
+    ("127.0.0.1:65080", "null", false, "null, not allowed"),
+];
+
+fn policy(p: OriginPolicy) -> WebOptions {
+    let mut o = WebOptions::default()
+        .allow_origin("10.0.0.7:65080")
+        .allow_origin("Studio.Example:80");
+    o.origin_policy = p;
+    o
+}
+
+#[test]
+fn every_policy_case() {
+    let mut wrong = Vec::new();
+    for (p, table) in [
+        (OriginPolicy::SameHost, SAME_HOST),
+        (OriginPolicy::Listed, LISTED),
+        (OriginPolicy::LocalNetwork, LOCAL_NETWORK),
+    ] {
+        let options = policy(p);
+        for &(host, origin, want, why) in table {
+            if origin_allowed(origin, host, &options) != want {
+                wrong.push(format!(
+                    "{p:?}: Host {host:?}, Origin {origin:?}: expected {want} ({why})"
+                ));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+    // allow_null_origin is its own switch, under every policy.
+    for p in [
+        OriginPolicy::SameHost,
+        OriginPolicy::Listed,
+        OriginPolicy::LocalNetwork,
+    ] {
+        let mut o = policy(p);
+        assert!(!origin_allowed("null", "127.0.0.1", &o));
+        o.allow_null_origin = true;
+        assert!(origin_allowed("null", "127.0.0.1", &o), "{p:?}");
+    }
+}
+
+static INDEX: &[u8] = b"<!doctype html><title>Amp</title>";
+static APP_JS: &[u8] = b"console.log(1)";
+/// Not a real gzip stream: the listener does not look inside.
+static APP_JS_GZ: &[u8] = b"\x1f\x8b gzip of app.js";
+static WASM_GZ: &[u8] = b"\x1f\x8b gzip of app.wasm";
+
+static FILES: &[File] = &[
+    File::new("/index.html", "text/html; charset=utf-8", INDEX),
+    File::new("/app.js", "text/javascript", APP_JS),
+    File::gzip("/app.js", "text/javascript", APP_JS_GZ),
+    File::gzip("/app.wasm", "application/wasm", WASM_GZ),
+];
+
+fn options() -> WebOptions {
+    WebOptions::new(FILES)
+}
+
+/// A parsed answer.
+#[derive(Debug)]
+struct Got {
+    status: u16,
+    headers: Vec<(String, String)>,
+    body: Vec<u8>,
+}
+
+impl Got {
+    fn header(&self, name: &str) -> Option<&str> {
+        self.headers
+            .iter()
+            .find(|(n, _)| n.eq_ignore_ascii_case(name))
+            .map(|(_, v)| v.as_str())
+    }
+}
+
+fn parse_answer(bytes: &[u8]) -> Got {
+    let mut fields = [httparse::EMPTY_HEADER; 32];
+    let mut r = httparse::Response::new(&mut fields);
+    let httparse::Status::Complete(n) = r.parse(bytes).expect("an HTTP answer") else {
+        panic!("a partial answer: {:?}", String::from_utf8_lossy(bytes));
+    };
+    Got {
+        status: r.code.unwrap(),
+        headers: r
+            .headers
+            .iter()
+            .map(|h| {
+                (
+                    h.name.to_string(),
+                    String::from_utf8(h.value.to_vec()).unwrap(),
+                )
+            })
+            .collect(),
+        body: bytes[n..].to_vec(),
+    }
+}
+
+/// Sends `request` to a connection served with `options`, gives the answer
+/// and whether the connection became a WebSocket.
+async fn exchange(request: &[u8], options: WebOptions) -> (Got, bool) {
+    let (mut ours, theirs) = duplex(1 << 16);
+    let server = tokio::spawn(async move { serve(theirs, &options).await.is_some() });
+    ours.write_all(request).await.unwrap();
+    let mut out = Vec::new();
+    let mut buf = [0u8; 4096];
+    // An upgraded connection stays open: read until the head ends.
+    loop {
+        let n = ours.read(&mut buf).await.unwrap();
+        out.extend_from_slice(&buf[..n]);
+        if n == 0 {
+            break;
+        }
+        if out.starts_with(b"HTTP/1.1 101") && out.windows(4).any(|w| w == b"\r\n\r\n") {
+            break;
+        }
+    }
+    // Closed: the server's linger ends at once.
+    drop(ours);
+    let upgraded = server.await.unwrap();
+    (parse_answer(&out), upgraded)
+}
+
+async fn get(request: &str) -> Got {
+    exchange(request.as_bytes(), options()).await.0
+}
+
+/// The headers every answer has.
+fn common(g: &Got) {
+    assert_eq!(g.header("connection"), Some("close"));
+    assert_eq!(g.header("cache-control"), Some("no-cache"));
+    assert_eq!(g.header("x-content-type-options"), Some("nosniff"));
+    assert!(g.header("content-length").is_some());
+    assert_eq!(g.header("referrer-policy"), Some("no-referrer"));
+    assert_eq!(
+        g.header("cross-origin-resource-policy"),
+        Some("same-origin")
+    );
+}
+
+#[tokio::test]
+async fn get_the_index_and_a_file() {
+    for target in ["/", "/index.html", "/index.html?x=1"] {
+        let g = get(&format!("GET {target} HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")).await;
+        assert_eq!(g.status, 200, "{target}");
+        common(&g);
+        assert_eq!(g.header("content-type"), Some("text/html; charset=utf-8"));
+        assert_eq!(g.header("content-length"), Some("33"));
+        assert_eq!(
+            g.header("content-security-policy"),
+            Some(CONTENT_SECURITY_POLICY)
+        );
+        assert_eq!(g.header("content-encoding"), None);
+        assert_eq!(g.body, INDEX);
+    }
+    let g = get("GET /app.js HTTP/1.1\r\nHost: engine.local:8080\r\n\r\n").await;
+    assert_eq!((g.status, &g.body[..]), (200, APP_JS));
+    assert_eq!(g.header("vary"), Some("Accept-Encoding"));
+}
+
+#[tokio::test]
+async fn head_has_no_body() {
+    let g = get("HEAD /index.html HTTP/1.1\r\nHost: localhost\r\n\r\n").await;
+    assert_eq!(g.status, 200);
+    common(&g);
+    assert_eq!(g.header("content-length"), Some("33"));
+    assert!(g.body.is_empty());
+    let g = get("HEAD /nothing HTTP/1.1\r\nHost: localhost\r\n\r\n").await;
+    assert_eq!(g.status, 404);
+    assert!(g.body.is_empty());
+}
+
+#[tokio::test]
+async fn not_found_and_exact_paths() {
+    for target in [
+        "/nothing",
+        "/index.html/",
+        "/INDEX.HTML",
+        "/%69ndex.html",
+        "//index.html",
+        "/./index.html",
+        "/../index.html",
+        "/index.html%00",
+    ] {
+        let g = get(&format!("GET {target} HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")).await;
+        assert_eq!(g.status, 404, "{target}");
+        common(&g);
+        assert_eq!(g.body, b"404 Not Found\n");
+    }
+    // No index in the table: / is 404.
+    let (g, _) = exchange(
+        b"GET / HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n",
+        WebOptions::default(),
+    )
+    .await;
+    assert_eq!(g.status, 404);
+}
+
+#[tokio::test]
+async fn other_methods_are_405() {
+    for method in [
+        "POST", "PUT", "DELETE", "OPTIONS", "PATCH", "TRACE", "CONNECT",
+    ] {
+        let g = get(&format!(
+            "{method} /index.html HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n"
+        ))
+        .await;
+        assert_eq!(g.status, 405, "{method}");
+        assert_eq!(g.header("allow"), Some("GET, HEAD"));
+        common(&g);
+    }
+}
+
+#[tokio::test]
+async fn gzip_when_accepted() {
+    let g = get(
+        "GET /app.js HTTP/1.1\r\nHost: 127.0.0.1\r\nAccept-Encoding: gzip, deflate, br\r\n\r\n",
+    )
+    .await;
+    assert_eq!(g.status, 200);
+    assert_eq!(g.header("content-encoding"), Some("gzip"));
+    assert_eq!(g.header("content-type"), Some("text/javascript"));
+    assert_eq!(g.header("vary"), Some("Accept-Encoding"));
+    assert_eq!(g.body, APP_JS_GZ);
+    // Refused by q=0: the plain one.
+    let g = get("GET /app.js HTTP/1.1\r\nHost: 127.0.0.1\r\nAccept-Encoding: gzip;q=0, br\r\n\r\n")
+        .await;
+    assert_eq!(g.header("content-encoding"), None);
+    assert_eq!(g.body, APP_JS);
+    // Only the gzipped one exists.
+    let g = get("GET /app.wasm HTTP/1.1\r\nHost: 127.0.0.1\r\nAccept-Encoding: GZIP\r\n\r\n").await;
+    assert_eq!(g.status, 200);
+    assert_eq!(g.header("content-type"), Some("application/wasm"));
+    assert_eq!(g.body, WASM_GZ);
+    let g = get("GET /app.wasm HTTP/1.1\r\nHost: 127.0.0.1\r\nAccept-Encoding: *\r\n\r\n").await;
+    assert_eq!(g.status, 200);
+    for refusal in [
+        "",
+        "Accept-Encoding: br\r\n",
+        "Accept-Encoding: gzip;q=0.000\r\n",
+        "Accept-Encoding: *, gzip;q=0\r\n",
+    ] {
+        let g = get(&format!(
+            "GET /app.wasm HTTP/1.1\r\nHost: 127.0.0.1\r\n{refusal}\r\n"
+        ))
+        .await;
+        assert_eq!(g.status, 406, "{refusal:?}");
+        common(&g);
+    }
+}
+
+#[tokio::test]
+async fn host_rules_on_files() {
+    let g = get("GET / HTTP/1.1\r\n\r\n").await;
+    assert_eq!(g.status, 400, "HTTP/1.1 without Host");
+    let g = get("GET / HTTP/1.0\r\n\r\n").await;
+    assert_eq!(g.status, 200, "HTTP/1.0 without Host");
+    let g = get("GET / HTTP/1.1\r\nHost: 127.0.0.1\r\nHost: 127.0.0.1\r\n\r\n").await;
+    assert_eq!(g.status, 400, "two Host fields");
+    for host in [
+        "evil.example",
+        "10.0.0.1.evil.com",
+        "192.0.2.1",
+        "localhost.",
+        "2130706433",
+    ] {
+        let g = get(&format!("GET / HTTP/1.1\r\nHost: {host}\r\n\r\n")).await;
+        assert_eq!(g.status, 403, "{host}");
+        common(&g);
+    }
+    let g = get("GET / HTTP/1.1\r\nHost: LOCALHOST\r\n\r\n").await;
+    assert_eq!(g.status, 200, "host names in any case");
+    let g = get("GET / HTTP/1.1\r\nhOsT:   127.0.0.1  \r\n\r\n").await;
+    assert_eq!(
+        g.status, 200,
+        "the field's name in any case, its spaces trimmed"
+    );
+    let (g, _) = exchange(b"GET / HTTP/1.1\r\nHost: studio.example\r\n\r\n", listed()).await;
+    assert_eq!(
+        g.status, 404,
+        "listed: allowed (and that table has no index)"
+    );
+}
+
+#[tokio::test]
+async fn bad_requests_are_400() {
+    for request in [
+        "GARBAGE\r\n\r\n",
+        "GET / HTTP/2.0\r\nHost: 127.0.0.1\r\n\r\n",
+        "GET * HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n",
+        "GET http://127.0.0.1/ HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n",
+        "GET / HTTP/1.1\r\nHost 127.0.0.1\r\n\r\n",
+    ] {
+        let g = get(request).await;
+        assert_eq!(g.status, 400, "{request:?}");
+        common(&g);
+    }
+}
+
+#[tokio::test]
+async fn a_head_too_large_is_431() {
+    let mut request = b"GET / HTTP/1.1\r\nHost: 127.0.0.1\r\nX: ".to_vec();
+    request.resize(MAX_HEAD_BYTES + 100, b'a');
+    let g = get(std::str::from_utf8(&request).unwrap()).await;
+    assert_eq!(g.status, 431);
+    // Exactly 8 KiB with its blank line is read.
+    let mut request = b"GET / HTTP/1.1\r\nHost: 127.0.0.1\r\nX: ".to_vec();
+    request.resize(MAX_HEAD_BYTES - 4, b'a');
+    request.extend_from_slice(b"\r\n\r\n");
+    let g = get(std::str::from_utf8(&request).unwrap()).await;
+    assert_eq!(g.status, 200);
+    // Too many fields.
+    let mut request = "GET / HTTP/1.1\r\nHost: 127.0.0.1\r\n".to_string();
+    for i in 0..MAX_HEADERS {
+        request.push_str(&format!("X-{i}: 1\r\n"));
+    }
+    request.push_str("\r\n");
+    let g = get(&request).await;
+    assert_eq!(g.status, 431);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_slow_head_is_408() {
+    let (mut ours, theirs) = duplex(1 << 16);
+    let options = options();
+    let server = tokio::spawn(async move { serve(theirs, &options).await.is_some() });
+    let started = tokio::time::Instant::now();
+    // One byte every 100 ms: 50 bytes by the 5 s mark, no blank line.
+    let request = b"GET / HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Slow: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\r\n\r\n";
+    let writer = tokio::spawn(async move {
+        for b in request {
+            if ours.write_all(&[*b]).await.is_err() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        ours
+    });
+    assert!(!server.await.unwrap());
+    let elapsed = started.elapsed();
+    assert!(
+        elapsed >= HEAD_TIMEOUT && elapsed < HEAD_TIMEOUT + LINGER + Duration::from_millis(200),
+        "{elapsed:?}"
+    );
+    let mut ours = writer.await.unwrap();
+    let mut out = Vec::new();
+    ours.read_to_end(&mut out).await.unwrap();
+    let g = parse_answer(&out);
+    assert_eq!(g.status, 408);
+    common(&g);
+}
+
+#[tokio::test]
+async fn a_client_that_closes_early_gets_nothing() {
+    let (mut ours, theirs) = duplex(1 << 16);
+    let options = options();
+    let server = tokio::spawn(async move { serve(theirs, &options).await.is_some() });
+    ours.write_all(b"GET / HTTP/1.1\r\nHo").await.unwrap();
+    ours.shutdown().await.unwrap();
+    assert!(!server.await.unwrap());
+    let mut out = Vec::new();
+    ours.read_to_end(&mut out).await.unwrap();
+    assert!(out.is_empty());
+}
+
+/// An upgrade request with `extra` header lines.
+fn upgrade(path: &str, extra: &str) -> Vec<u8> {
+    format!(
+        "GET {path} HTTP/1.1\r\nHost: 127.0.0.1:65080\r\nUpgrade: websocket\r\nConnection: keep-alive, Upgrade\r\n\
+         Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n{extra}\r\n"
+    )
+    .into_bytes()
+}
+
+#[tokio::test]
+async fn the_upgrade() {
+    // RFC 6455 1.3's example key and answer; the subprotocol echoed.
+    let (g, upgraded) = exchange(
+        &upgrade(
+            "/",
+            "Origin: http://127.0.0.1:65080\r\nSec-WebSocket-Protocol: other, AES70-OCP.1\r\n",
+        ),
+        options(),
+    )
+    .await;
+    assert_eq!(g.status, 101);
+    assert!(upgraded);
+    assert_eq!(
+        g.header("sec-websocket-accept"),
+        Some("s3pPLMBiTxaQ9kYGzzhZRbK+xOo=")
+    );
+    assert_eq!(g.header("sec-websocket-protocol"), Some(SUBPROTOCOL));
+    // No Origin (a program), no subprotocol offered: accepted, none echoed.
+    let (g, upgraded) = exchange(&upgrade("/", ""), options()).await;
+    assert_eq!((g.status, upgraded), (101, true));
+    assert_eq!(g.header("sec-websocket-protocol"), None);
+    // Origin null, allowed by the option.
+    let mut null_ok = options();
+    null_ok.allow_null_origin = true;
+    let (g, _) = exchange(&upgrade("/", "Origin: null\r\n"), null_ok).await;
+    assert_eq!(g.status, 101);
+    // Another path, set in the options.
+    let mut at = options();
+    at.ws_path = "/ocp1";
+    let (g, _) = exchange(&upgrade("/ocp1", ""), at.clone()).await;
+    assert_eq!(g.status, 101);
+    let (g, _) = exchange(&upgrade("/", ""), at).await;
+    assert_eq!(g.status, 404);
+}
+
+#[tokio::test]
+async fn upgrades_refused() {
+    let cases: &[(&str, &str, u16)] = &[
+        ("/", "Origin: http://evil.example\r\n", 403),
+        ("/", "Origin: http://10.0.0.7:65080\r\n", 403),
+        ("/", "Origin: http://127.0.0.1:8080\r\n", 403),
+        ("/", "Origin: https://127.0.0.1\r\n", 403),
+        ("/", "Origin: null\r\n", 403),
+        ("/", "Origin: http://10.0.0.1@evil.com\r\n", 403),
+        (
+            "/",
+            "Origin: http://127.0.0.1\r\nOrigin: http://127.0.0.1\r\n",
+            400,
+        ),
+        ("/", "Sec-WebSocket-Protocol: other\r\n", 400),
+        ("/index.html", "", 404),
+    ];
+    for &(path, extra, status) in cases {
+        let (g, upgraded) = exchange(&upgrade(path, extra), options()).await;
+        assert_eq!(g.status, status, "{extra:?}");
+        assert!(!upgraded);
+        common(&g);
+    }
+    let raw: &[(&str, u16)] = &[
+        // Upgrade with another protocol beside websocket; two Upgrade
+        // fields; a key whose padding is not canonical; two Connection
+        // fields, the Upgrade token in the second; two version fields:
+        // tungstenite would refuse each without an answer.
+        ("GET / HTTP/1.1\r\nHost: 127.0.0.1\r\nUpgrade: h2c, websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n", 400),
+        ("GET / HTTP/1.1\r\nHost: 127.0.0.1\r\nUpgrade: websocket\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n", 400),
+        ("GET / HTTP/1.1\r\nHost: 127.0.0.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: AAAAAAAAAAAAAAAAAAAAAB==\r\nSec-WebSocket-Version: 13\r\n\r\n", 400),
+        ("GET / HTTP/1.1\r\nHost: 127.0.0.1\r\nUpgrade: websocket\r\nConnection: keep-alive\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n", 400),
+        ("GET / HTTP/1.1\r\nHost: 127.0.0.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Version: 13\r\n\r\n", 426),
+        // Version 8.
+        ("GET / HTTP/1.1\r\nHost: 127.0.0.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 8\r\n\r\n", 426),
+        // No version.
+        ("GET / HTTP/1.1\r\nHost: 127.0.0.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n", 426),
+        // No key; a bad key.
+        ("GET / HTTP/1.1\r\nHost: 127.0.0.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\n\r\n", 400),
+        ("GET / HTTP/1.1\r\nHost: 127.0.0.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: short\r\nSec-WebSocket-Version: 13\r\n\r\n", 400),
+        // No Connection: Upgrade.
+        ("GET / HTTP/1.1\r\nHost: 127.0.0.1\r\nUpgrade: websocket\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n", 400),
+        // HTTP/1.0; HEAD; a bad Host; no Host.
+        ("GET / HTTP/1.0\r\nHost: 127.0.0.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n", 400),
+        ("HEAD / HTTP/1.1\r\nHost: 127.0.0.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n", 400),
+        ("GET / HTTP/1.1\r\nHost: evil.example\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n", 403),
+        ("GET / HTTP/1.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n", 400),
+    ];
+    for &(request, status) in raw {
+        let (g, upgraded) = exchange(request.as_bytes(), options()).await;
+        assert_eq!(g.status, status, "{request:?}");
+        assert!(!upgraded);
+        if status == 426 {
+            assert_eq!(g.header("sec-websocket-version"), Some("13"));
+        }
+    }
+}
+
+/// After the upgrade, what the client sent right behind its head is not
+/// lost, and the stream carries binary messages both ways.
+#[tokio::test]
+async fn the_upgraded_stream_works() {
+    use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+    let (ours, theirs) = duplex(1 << 16);
+    let server = tokio::spawn(async move { serve(theirs, &options()).await });
+    let mut request = "ws://127.0.0.1:65080/".into_client_request().unwrap();
+    request
+        .headers_mut()
+        .insert("origin", HeaderValue::from_static("http://127.0.0.1:65080"));
+    request.headers_mut().insert(
+        "sec-websocket-protocol",
+        HeaderValue::from_static(SUBPROTOCOL),
+    );
+    let (mut client, response) = tokio_tungstenite::client_async(request, ours)
+        .await
+        .unwrap();
+    assert_eq!(
+        response.headers().get("sec-websocket-protocol").unwrap(),
+        SUBPROTOCOL
+    );
+    let mut ws: WsStream<Replay<DuplexStream>> = server.await.unwrap().expect("upgraded");
+    client
+        .send(Message::Binary(Bytes::from_static(b"abc")))
+        .await
+        .unwrap();
+    let mut buf = [0u8; 3];
+    ws.read_exact(&mut buf).await.unwrap();
+    assert_eq!(&buf, b"abc");
+    ws.write_all(b"xyz").await.unwrap();
+    ws.flush().await.unwrap();
+    assert_eq!(
+        client.next().await.unwrap().unwrap(),
+        Message::Binary(Bytes::from_static(b"xyz"))
+    );
+}
+
+/// A client must wait for the 101 before it sends frames (RFC 6455 4.1):
+/// bytes behind the head are refused by tungstenite's handshake, and the
+/// connection is closed without a session.
+#[tokio::test]
+async fn bytes_behind_the_head_are_refused() {
+    let (mut ours, theirs) = duplex(1 << 16);
+    let server = tokio::spawn(async move { serve(theirs, &options()).await.is_some() });
+    let mut request = upgrade("/", "");
+    // A masked binary frame "hi" (mask 0x01020304), right behind the head.
+    request.extend_from_slice(&[0x82, 0x82, 1, 2, 3, 4, b'h' ^ 1, b'i' ^ 2]);
+    ours.write_all(&request).await.unwrap();
+    assert!(!server.await.unwrap());
+}
+
+/// The 101 has the same two headers as every other answer.
+#[tokio::test]
+async fn the_101_has_the_policy_headers() {
+    let (g, _) = exchange(&upgrade("/", ""), options()).await;
+    assert_eq!(g.status, 101);
+    assert_eq!(g.header("referrer-policy"), Some("no-referrer"));
+    assert_eq!(
+        g.header("cross-origin-resource-policy"),
+        Some("same-origin")
+    );
+}
+
+/// Another private page is refused by default, accepted under
+/// LocalNetwork (and under Listed when listed); the engine's own page is
+/// accepted under every policy.
+#[tokio::test]
+async fn the_policy_on_the_upgrade() {
+    let other = "Origin: http://10.0.0.7:65080\r\n";
+    let own = "Origin: http://127.0.0.1:65080\r\n";
+    assert_eq!(exchange(&upgrade("/", own), options()).await.0.status, 101);
+    assert_eq!(
+        exchange(&upgrade("/", other), options()).await.0.status,
+        403
+    );
+    let mut wide = options();
+    wide.origin_policy = OriginPolicy::LocalNetwork;
+    assert_eq!(
+        exchange(&upgrade("/", own), wide.clone()).await.0.status,
+        101
+    );
+    assert_eq!(exchange(&upgrade("/", other), wide).await.0.status, 101);
+    let mut listed = options().allow_origin("10.0.0.7:65080");
+    listed.origin_policy = OriginPolicy::Listed;
+    assert_eq!(
+        exchange(&upgrade("/", own), listed.clone()).await.0.status,
+        101
+    );
+    assert_eq!(exchange(&upgrade("/", other), listed).await.0.status, 101);
+}
+
+#[test]
+fn wasm_files_have_their_type() {
+    static W: &[u8] = b"\0asm";
+    let f = File::wasm("/app.wasm", W);
+    assert_eq!((f.content_type, f.gzip), ("application/wasm", false));
+    let f = File::wasm_gzip("/app.wasm", W);
+    assert_eq!((f.content_type, f.gzip), ("application/wasm", true));
+    for f in FILES {
+        if f.path.ends_with(".wasm") {
+            assert_eq!(f.content_type, "application/wasm", "{}", f.path);
+        }
+    }
+}
+
+#[test]
+fn the_defaults() {
+    let o = WebOptions::default();
+    assert_eq!(o.max_head_bytes, 8192);
+    assert_eq!(o.head_timeout, Duration::from_secs(5));
+    assert_eq!(o.response_timeout, Duration::from_secs(30));
+    assert_eq!(o.max_handshakes, 16);
+    assert_eq!(o.max_headless_per_address, 4);
+    assert_eq!(o.max_answering_per_address, 8);
+    assert_eq!(o.origin_policy, OriginPolicy::SameHost);
+    assert!(o.allowed_origins.is_empty());
+    assert_eq!(o.index, "/index.html");
+    assert_eq!(o.ws_path, "/");
+    assert!(!o.allow_null_origin);
+    assert!(o.allowed_hosts.is_empty());
+    assert!(o.files.is_empty());
+    assert_eq!(o.content_security_policy, CONTENT_SECURITY_POLICY);
+    assert_eq!(
+        WebOptions::default().allow_host("A.Example").allowed_hosts,
+        ["a.example"]
+    );
+}
+
+/// How long `serve` keeps a connection whose client got its answer (and
+/// sent bytes after its request) but keeps it open without reading more.
+async fn served_for(request: &[u8]) -> (u16, Duration) {
+    let (mut ours, theirs) = duplex(1 << 16);
+    let options = options();
+    let started = Instant::now();
+    let server = tokio::spawn(async move {
+        serve(theirs, &options).await;
+        started.elapsed()
+    });
+    ours.write_all(request).await.unwrap();
+    let mut out = Vec::new();
+    let mut buf = [0u8; 4096];
+    while !out.windows(4).any(|w| w == b"\r\n\r\n") {
+        let n = ours.read(&mut buf).await.unwrap();
+        assert!(n > 0);
+        out.extend_from_slice(&buf[..n]);
+    }
+    let took = server.await.unwrap();
+    drop(ours);
+    (parse_answer(&out).status, took)
+}
+
+/// A refusal is written, shut down and dropped with no linger; a file
+/// answer still lingers for the client to close.
+#[tokio::test(start_paused = true)]
+async fn refusals_do_not_linger() {
+    for (request, status) in [
+        (
+            &b"GET /nothing HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\nxxxx"[..],
+            404,
+        ),
+        (b"GET / HTTP/1.1\r\nHost: evil.example\r\n\r\nxxxx", 403),
+        (b"POST / HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\nxxxx", 405),
+        (b"GET / HTTP/1.1\r\n\r\nxxxx", 400),
+    ] {
+        let (got, took) = served_for(request).await;
+        assert_eq!(got, status);
+        assert!(took < Duration::from_millis(1), "{status}: {took:?}");
+    }
+    let (got, took) = served_for(b"GET / HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n").await;
+    assert_eq!(got, 200);
+    assert!(took >= LINGER, "200: {took:?}");
+}

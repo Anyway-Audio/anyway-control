@@ -16,16 +16,34 @@ exclude = ["tests/versions.rs"]
 aes70-controller = { path = "../aes70-controller", version = "=0.1.0-alpha.5", optional = true }
 aes70-device = { path = "../aes70-device", version = "=0.1.0-alpha.5", optional = true }
 tokio = { version = "1.44", default-features = false, features = ["net", "rt", "sync", "time"], optional = true }
+# The WebSocket protocol (features websocket and web): MIT, Rust 1.85.
+# handshake only: no client connect, no TLS. futures-core and
+# futures-sink are already in its tree; they name the Stream and Sink
+# traits its WebSocketStream implements.
+tokio-tungstenite = { version = "=0.30.0", default-features = false, features = ["handshake"], optional = true }
+futures-core = { version = "=0.3.34", default-features = false, optional = true }
+futures-sink = { version = "=0.3.34", default-features = false, optional = true }
+# Reads the request head (feature web); already in tungstenite's tree.
+httparse = { version = "=1.10.1", optional = true }
 
 [features]
 default = []
 controller = ["dep:aes70-controller", "dep:tokio"]  # module controller
 device = ["dep:aes70-device", "dep:tokio"]  # module device
+websocket = ["device", "dep:tokio-tungstenite", "dep:futures-core", "dep:futures-sink"]  # module ws
+web = ["websocket", "dep:httparse", "tokio/io-util"]  # module web; ServerBuilder::web
+# WsStream::new, WsStream::into_inner, ws::config and the re-export
+# ws::tokio_tungstenite: tungstenite's types in this crate's API, exempt from
+# semver (they change when tokio-tungstenite does).
+unstable-tungstenite = ["websocket"]
 
 [dev-dependencies]
 aes70-controller = { path = "../aes70-controller", version = "=0.1.0-alpha.5" }
 aes70-device = { path = "../aes70-device", version = "=0.1.0-alpha.5", features = ["test-support"] }
 tokio = { version = "1.44", default-features = false, features = ["io-util", "macros", "net", "rt", "rt-multi-thread", "signal", "sync", "test-util", "time"] }
+# The browser's side in the WebSocket tests.
+tokio-tungstenite = { version = "=0.30.0", default-features = false, features = ["handshake"] }
+futures-util = { version = "=0.3.34", default-features = false, features = ["sink"] }
 
 [package.metadata.docs.rs]
 all-features = true
