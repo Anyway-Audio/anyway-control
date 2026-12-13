@@ -1,6 +1,6 @@
 [package]
 name = "oca"
-description = "A command-line AES70 controller: reads a device's identity and object tree"
+description = "A command-line AES70 controller: reads a device's identity and object tree, gets and sets properties, calls methods"
 edition.workspace = true
 # aes70-controller's tokio feature needs 1.85; clap 4.6 needs no more.
 rust-version = "1.85"

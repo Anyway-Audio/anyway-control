@@ -33,6 +33,13 @@ pub const GET_PRODUCT: MethodId = MethodId {
     index: 22,
 };
 
+/// `OcaRoot.GetClassIdentification`.
+pub const CLASS_IDENTIFICATION: MethodId = MethodId { level: 1, index: 1 };
+/// `OcaWorker.GetLabel`.
+pub const GET_LABEL: MethodId = MethodId { level: 2, index: 8 };
+/// `OcaGain.GetGain`.
+pub const GET_GAIN: MethodId = MethodId { level: 4, index: 1 };
+
 pub const BLOCK: &[u16] = &[1, 1, 3];
 pub const GAIN: &[u16] = &[1, 1, 1, 5];
 
