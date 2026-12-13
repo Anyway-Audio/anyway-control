@@ -19,12 +19,14 @@ This crate is early: expect its API to change between alpha releases.
 | `device` | `aes70_net::device` | `Server`, `ServerBuilder`, `DeviceHandle`, `serve_tcp`: a device served over TCP and any byte stream |
 | `controller` | `aes70_net::controller` | `Client`, `connect_tcp`, `connect_stream`: a controller connected over TCP and any byte stream; `mirror_tcp`, `mirror`, `MirrorHandle`, `MirrorOptions`: the live mirror over either, with reconnection |
 | `websocket` (with `device`) | `aes70_net::ws` | `WsStream`: a WebSocket, its handshake done, as a byte stream for `DeviceHandle::accept_stream`; `config`, `SUBPROTOCOL`, `MAX_MESSAGE_BYTES`, `TEXT_CLOSE_CODE` |
+| `web` (with `websocket`) | `aes70_net::web` | `WebOptions`, `File`: a web listener serving a page's files and the WebSocket upgrade on one HTTP port, to pages from the local network only |
 
 No feature is on by default. Each feature brings in tokio (`net`,
 `rt`, `sync`, `time`); with no feature the crate is empty but for
 `PROVISIONAL`. `websocket` also brings in `tokio-tungstenite` 0.30.0
 (handshake only: no client, no TLS), 32 packages more than `device`
-alone (`cargo tree -e normal`).
+alone (`cargo tree -e normal`); `web` adds no package beyond those
+(`httparse`, already among them, is named directly).
 
 ## Serving a device
 
@@ -370,6 +372,10 @@ Not yet released; the version is still `0.1.0-alpha.5`.
   messages are one byte stream; text closes with 1003; a message or frame
   over 64 KiB closes with 1009; the device's bytes go out in binary
   messages of at most 64 KiB. These rules are PROVISIONAL (below).
+- New feature `web`, module `web`: `WebOptions` and `File`, the files,
+  Host and Origin policy and limits of a web listener (one request per
+  connection; the head within 8 KiB and 5 s; the WebSocket upgrade with
+  the subprotocol `AES70-OCP.1`, PROVISIONAL).
 
 - `controller`: at most 256 streams of closed connections are shut down
   at once in the process (the device server already had this bound); a
@@ -472,3 +478,4 @@ AES70-3 (its text is not in hand):
 - a stream that gives Interrupted 1024 times in a row, with no byte read or written between, is taken as failed (the device ends its session; the controller closes with CloseReason::Transport) and dropped without a shutdown; a controller-side shutdown stops retrying Interrupted after 1024
 - over WebSocket the payloads of the binary messages, in order, are one byte stream of OCP.1 PDUs: a message may hold several PDUs or part of one, and an empty message adds nothing; ws::WsStream sends the device's bytes as binary messages of at most 64 KiB, cut wherever that falls
 - a text message on an OCP.1 WebSocket closes the connection with close code 1003 (ws::TEXT_CLOSE_CODE)
+- the WebSocket subprotocol of OCP.1 is AES70-OCP.1 (ws::SUBPROTOCOL): the web listener echoes it when the client offers it, accepts a client that offers no subprotocol, and refuses with 400 one that offers others but not it

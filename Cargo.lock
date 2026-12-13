@@ -50,6 +50,7 @@ dependencies = [
  "futures-core",
  "futures-sink",
  "futures-util",
+ "httparse",
  "tokio",
  "tokio-tungstenite",
 ]

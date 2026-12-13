@@ -23,13 +23,15 @@ tokio = { version = "1.44", default-features = false, features = ["net", "rt", "
 tokio-tungstenite = { version = "=0.30.0", default-features = false, features = ["handshake"], optional = true }
 futures-core = { version = "=0.3.34", default-features = false, optional = true }
 futures-sink = { version = "=0.3.34", default-features = false, optional = true }
+# Reads the request head (feature web); already in tungstenite's tree.
+httparse = { version = "=1.10.1", optional = true }
 
 [features]
 default = []
 controller = ["dep:aes70-controller", "dep:tokio"]  # module controller
 device = ["dep:aes70-device", "dep:tokio"]  # module device
 websocket = ["device", "dep:tokio-tungstenite", "dep:futures-core", "dep:futures-sink"]  # module ws
-web = ["websocket", "tokio/io-util"]  # module web; ServerBuilder::web
+web = ["websocket", "dep:httparse", "tokio/io-util"]  # module web; ServerBuilder::web
 
 [dev-dependencies]
 aes70-controller = { path = "../aes70-controller", version = "=0.1.0-alpha.5" }
