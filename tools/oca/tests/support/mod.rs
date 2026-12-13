@@ -37,8 +37,13 @@ pub const GET_PRODUCT: MethodId = MethodId {
 pub const CLASS_IDENTIFICATION: MethodId = MethodId { level: 1, index: 1 };
 /// `OcaWorker.GetLabel`.
 pub const GET_LABEL: MethodId = MethodId { level: 2, index: 8 };
-/// `OcaGain.GetGain`.
+/// `OcaGain.GetGain` and `SetGain`.
 pub const GET_GAIN: MethodId = MethodId { level: 4, index: 1 };
+pub const SET_GAIN: MethodId = MethodId { level: 4, index: 2 };
+/// `OcaBlockFactory.DefineProtoControlObject`.
+pub const DEFINE_PROTO_CONTROL_OBJECT: MethodId = MethodId { level: 3, index: 4 };
+/// `OcaTimeSource.SetTimeDeliveryMechanism`.
+pub const SET_TIME_DELIVERY: MethodId = MethodId { level: 3, index: 3 };
 
 pub const BLOCK: &[u16] = &[1, 1, 3];
 pub const GAIN: &[u16] = &[1, 1, 1, 5];
@@ -47,6 +52,8 @@ pub const GAIN: &[u16] = &[1, 1, 1, 5];
 enum Reply {
     Ok(u8, Vec<u8>),
     Status(u8),
+    /// Closes the connection instead of answering.
+    HangUp,
 }
 
 /// What the device answers.
@@ -75,6 +82,12 @@ impl Script {
     pub fn refuse(mut self, ono: u32, method: MethodId, status: OcaStatus) -> Script {
         self.replies
             .insert((ono, method), Reply::Status(status as u8));
+        self
+    }
+
+    /// Closes the connection when `method` of `ono` is called.
+    pub fn hang_up(mut self, ono: u32, method: MethodId) -> Script {
+        self.replies.insert((ono, method), Reply::HangUp);
         self
     }
 
@@ -141,6 +154,9 @@ fn serve_one(mut stream: TcpStream, script: &Script) {
                         .iter()
                         .map(|m| (m.handle, script.reply(m.target, m.method)))
                         .collect();
+                    if replies.iter().any(|(_, r)| matches!(r, Reply::HangUp)) {
+                        return;
+                    }
                     let responses = replies
                         .iter()
                         .map(|(handle, reply)| match reply {
@@ -150,6 +166,7 @@ fn serve_one(mut stream: TcpStream, script: &Script) {
                                 param_count: *count,
                                 params,
                             },
+                            Reply::HangUp => unreachable!("returned above"),
                             Reply::Status(status) => Response {
                                 handle: *handle,
                                 status: *status,

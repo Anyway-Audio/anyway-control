@@ -166,6 +166,28 @@ fn failed(ono: u32, what: &str, e: &Error) -> Failure {
     }
 }
 
+/// As [`failed`], but a value that does not encode is bad usage: nothing
+/// went to the device.
+fn not_sent(ono: u32, what: &str, e: &Error) -> Failure {
+    match e {
+        Error::Encode(e) => usage(format!(
+            "#{ono} {what}: the value does not fit its type ({e}); nothing was sent"
+        )),
+        e => failed(ono, what, e),
+    }
+}
+
+/// The write was accepted but the read-back got no answer (exit 2 for a
+/// lost connection or a timeout).
+fn lost_read_back(ono: u32, name: &str, e: &Error) -> Failure {
+    Failure {
+        code: exit_code(e),
+        message: format!(
+            "#{ono} {name}: the device accepted the write, but reading it back failed: {e}"
+        ),
+    }
+}
+
 /// JSON, pretty, with a newline.
 fn json_line(json: &serde_json::Value) -> String {
     // A Value always serializes.
@@ -327,10 +349,17 @@ async fn set(args: &Set, client: &Client) -> Result<String, Failure> {
     client
         .call(call)
         .await
-        .map_err(|e| failed(ono, p.name, &e))?;
+        .map_err(|e| not_sent(ono, p.name, &e))?;
     // The device may hold something other than what was sent (clamped, say).
+    // A refused read-back still printed what was sent; a lost one is exit 2.
     let read = match generic::read(ono, class, p) {
-        Some(call) => client.call(call).await.map_err(|e| e.to_string()),
+        Some(call) => match client.call(call).await {
+            Ok(reading) => Ok(reading),
+            Err(e) => match refusal(&e) {
+                Some(why) => Err(why),
+                None => return Err(lost_read_back(ono, p.name, &e)),
+            },
+        },
         None => Err("it has no getter".to_string()),
     };
     let (reading, read_back) = match read {
@@ -349,10 +378,7 @@ async fn set(args: &Set, client: &Client) -> Result<String, Failure> {
         }
     };
     Ok(if args.target.json {
-        let mut out = serde_json::json!({
-            "name": p.name,
-            "value": print::value_json(&p.ty, &reading.value),
-        });
+        let mut out = print::reading_json(p.name, &p.ty, &reading);
         if !read_back {
             out["read_back"] = serde_json::json!(false);
         }
@@ -374,11 +400,7 @@ async fn call(args: &CallMethod, client: &Client) -> Result<String, Failure> {
         )));
     }
     if args.inputs.len() != m.inputs.len() {
-        let wanted: Vec<String> = m
-            .inputs
-            .iter()
-            .map(|p| format!("{} ({})", p.name, p.type_name))
-            .collect();
+        let wanted: Vec<String> = m.inputs.iter().map(|p| p.name.to_string()).collect();
         return Err(usage(format!(
             "{} takes {} input{}, not {}{}{}",
             m.name,
@@ -398,7 +420,7 @@ async fn call(args: &CallMethod, client: &Client) -> Result<String, Failure> {
     let outputs = client
         .call(generic::invoke(ono, m, &inputs))
         .await
-        .map_err(|e| failed(ono, m.name, &e))?;
+        .map_err(|e| not_sent(ono, m.name, &e))?;
     let pairs = m.outputs.iter().zip(&outputs);
     Ok(if args.target.json {
         json_line(&serde_json::Value::Array(

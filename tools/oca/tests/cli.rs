@@ -613,3 +613,120 @@ fn ambiguous_path_names_both_objects() {
     assert_eq!(out.status.code(), Some(0), "{out:?}");
     assert_eq!(stdout(&out), "1.5\n");
 }
+
+/// A scripted device whose object 4096 is of class `class_id`.
+fn object_of(class_id: &[u16]) -> Script {
+    Script::new().answer(
+        4096,
+        CLASS_IDENTIFICATION,
+        &(OcaClassIdentification {
+            class_id: OcaClassID(class_id.to_vec()),
+            class_version: 2,
+        },),
+    )
+}
+
+#[test]
+fn value_that_cannot_be_sent_is_usage_error() {
+    // OcaTimeSource's TimeDeliveryMechanism is a 1-byte enum open from 128;
+    // the device hangs up if the setter reaches it.
+    let addr = object_of(&[1, 2, 16])
+        .hang_up(4096, SET_TIME_DELIVERY)
+        .serve()
+        .to_string();
+    let out = oca(&["set", &addr, "4096", "TimeDeliveryMechanism", "300"]);
+    assert_eq!(out.status.code(), Some(64), "{out:?}");
+    assert!(stderr(&out).contains("from 128 to 255"), "{out:?}");
+    // An over-long label, on the amplifier.
+    let addr = amp().to_string();
+    let long = "x".repeat(65_536);
+    let out = oca(&["set", &addr, "Ch 1/Gain", "Label", &long]);
+    assert_eq!(out.status.code(), Some(64), "{out:?}");
+    assert!(out.stdout.is_empty(), "{out:?}");
+    assert!(stderr(&out).contains("at most 65535 characters"), "{out:?}");
+    let out = oca(&["get", &addr, "Ch 1/Gain", "Label"]);
+    assert_eq!(stdout(&out), "\"Gain\"\n");
+}
+
+#[test]
+fn float_out_of_range_is_usage_error() {
+    let addr = amp().to_string();
+    for value in ["1e39", "infinity"] {
+        let out = oca(&["set", &addr, "Ch 1/Gain", "Gain", value]);
+        assert_eq!(out.status.code(), Some(64), "{value}: {out:?}");
+        assert!(stderr(&out).contains("or inf, -inf or nan"), "{out:?}");
+    }
+    // The words are taken, in any case, and sent: this device refuses them.
+    let out = oca(&["set", &addr, "Ch 1/Gain", "Gain", "-INF"]);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert!(stderr(&out).contains("ParameterOutOfRange"), "{out:?}");
+}
+
+#[test]
+fn set_read_back_refused_prints_what_was_sent() {
+    let addr = object_of(GAIN)
+        .answer(4096, SET_GAIN, &())
+        .refuse(4096, GET_GAIN, OcaStatus::DeviceError)
+        .serve()
+        .to_string();
+    let out = oca(&["set", &addr, "4096", "Gain", "1.5"]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert_eq!(stdout(&out), "1.5\n");
+    let err = stderr(&out);
+    assert!(
+        err.contains("could not be read back") && err.contains("DeviceError"),
+        "{err}"
+    );
+    assert!(err.contains("printing the value sent"), "{err}");
+    let out = oca(&["set", "--json", &addr, "4096", "Gain", "1.5"]);
+    assert_eq!(
+        json(&out),
+        serde_json::json!({"name": "Gain", "value": 1.5, "read_back": false})
+    );
+}
+
+#[test]
+fn set_read_back_lost_exits_2() {
+    let addr = object_of(GAIN)
+        .answer(4096, SET_GAIN, &())
+        .hang_up(4096, GET_GAIN)
+        .serve()
+        .to_string();
+    let out = oca(&["set", &addr, "4096", "Gain", "1.5"]);
+    assert_eq!(out.status.code(), Some(2), "{out:?}");
+    assert!(out.stdout.is_empty(), "{out:?}");
+    assert!(stderr(&out).contains("accepted the write"), "{out:?}");
+}
+
+#[test]
+fn set_json_has_limits() {
+    let addr = amp().to_string();
+    let out = oca(&["set", "--json", &addr, "Ch 1/Gain", "Gain", "-3"]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert_eq!(
+        json(&out),
+        serde_json::json!({"name": "Gain", "value": -3.0, "min": -80.0, "max": 12.0})
+    );
+}
+
+#[test]
+fn call_with_opaque_input_is_refused() {
+    // OcaBlockFactory's DefineProtoControlObject ends in an input of no
+    // fixed layout; the device hangs up if the call reaches it.
+    let addr = object_of(&[1, 1, 4])
+        .hang_up(4096, DEFINE_PROTO_CONTROL_OBJECT)
+        .serve()
+        .to_string();
+    for args in [
+        &["4096", "DefineProtoControlObject"][..],
+        &["4096", "DefineProtoControlObject", "1", "2"][..],
+    ] {
+        let out = oca(&[&["call", &addr][..], args].concat());
+        assert_eq!(out.status.code(), Some(64), "{out:?}");
+        assert!(out.stdout.is_empty(), "{out:?}");
+        assert!(
+            stderr(&out).contains("DefineProtoControlObject takes an input of no fixed layout; it cannot be called from the command line"),
+            "{out:?}"
+        );
+    }
+}

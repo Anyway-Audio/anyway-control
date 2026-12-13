@@ -2,13 +2,16 @@
 //! what it reads from the command line.
 //!
 //! Integers are decimal; floats take the shortest form that reads back
-//! the same (`-6`, `0.5`); booleans are `true` / `false`. A string is
+//! the same (`-6`, `0.5`), or `inf`, `-inf` or `nan` (any case on input;
+//! a number out of range for the type is refused); booleans are `true` / `false`. A string is
 //! bare when it is the whole argument and quoted, with JSON escapes,
 //! inside a list or other value and on output. An enum is an item name
 //! (any case) or number on input, the name on output, `#<n>` for a
 //! number with no name. A bitset is a number, or numbers joined by `|`;
 //! blobs are hex; a bitstring is binary digits; a class ID is dotted
-//! (`1.1.3`). Lists are `[a, b]` (2-D: `[[a, b], [c, d]]`), structs
+//! (`1.1.3`). An empty blob is `0x`, an empty bitstring `0b` and an empty
+//! class ID `.`, so a list of one is not `[]`. A count the wire cannot
+//! carry (a string past 65535 characters, say) is refused when parsed. Lists are `[a, b]` (2-D: `[[a, b], [c, d]]`), structs
 //! `{a, b}` in field order, maps `{k: v}`, a variant `<index>:<value>`.
 
 use crate::print::needs_escape;
@@ -60,11 +63,15 @@ fn write_value(out: &mut String, desc: Option<&TypeDesc>, v: &Value) {
             quote(out, s);
             Ok(())
         }
+        // Empty ones have a mark of their own, so a list of one is not `[]`.
+        Value::Bytes(bytes) if bytes.is_empty() => write!(out, "0x"),
         Value::Bytes(bytes) => bytes.iter().try_for_each(|b| write!(out, "{b:02x}")),
+        Value::Bits(bits) if bits.is_empty() => write!(out, "0b"),
         Value::Bits(bits) => {
             out.extend(bits.iter().map(|&b| if b { '1' } else { '0' }));
             Ok(())
         }
+        Value::ClassId(fields) if fields.is_empty() => write!(out, "."),
         Value::ClassId(fields) => {
             let parts: Vec<String> = fields.iter().map(u16::to_string).collect();
             out.push_str(&parts.join("."));
@@ -172,16 +179,87 @@ fn quote(out: &mut String, s: &str) {
 /// `text` as a value of type `desc`, or why it is not one, naming the form
 /// expected. A string type takes the whole text as it is.
 pub fn parse_value(desc: &TypeDesc, text: &str) -> Result<Value, String> {
-    if matches!(desc, TypeDesc::String) {
-        return Ok(Value::String(text.to_string()));
-    }
-    let mut cursor = Cursor { text, pos: 0 };
-    let value = cursor.value(desc)?;
-    cursor.skip_space();
-    if !cursor.rest().is_empty() {
-        return Err(format!("unexpected \"{}\" after the value", cursor.rest()));
-    }
+    let value = if matches!(desc, TypeDesc::String) {
+        Value::String(text.to_string())
+    } else {
+        let mut cursor = Cursor { text, pos: 0 };
+        let value = cursor.value(desc)?;
+        cursor.skip_space();
+        if !cursor.rest().is_empty() {
+            return Err(format!("unexpected \"{}\" after the value", cursor.rest()));
+        }
+        value
+    };
+    fits(desc, &value)?;
     Ok(value)
+}
+
+/// The most a 16-bit count can say.
+const MAX16: usize = u16::MAX as usize;
+
+/// `Ok` when `n` is at most `max`; else what is too long.
+fn at_most(what: &str, unit: &str, n: usize, max: usize) -> Result<(), String> {
+    if n <= max {
+        Ok(())
+    } else {
+        Err(format!(
+            "{what} holds at most {max} {unit}; this one has {n}"
+        ))
+    }
+}
+
+/// Checks the counts the wire carries: strings, blobs, bitstrings, class
+/// IDs, lists, maps and 2-D values within their counts, 2-D rows all of
+/// one length, so that a value that parses also encodes.
+fn fits(desc: &TypeDesc, v: &Value) -> Result<(), String> {
+    let max32 = usize::try_from(u32::MAX).unwrap_or(usize::MAX);
+    match (desc, v) {
+        (TypeDesc::String, Value::String(s)) => {
+            at_most("a string", "characters", s.chars().count(), MAX16)
+        }
+        (TypeDesc::Blob, Value::Bytes(b)) => at_most("a blob", "bytes", b.len(), MAX16),
+        (TypeDesc::LongBlob, Value::Bytes(b)) => at_most("a long blob", "bytes", b.len(), max32),
+        (TypeDesc::Bitstring, Value::Bits(b)) => at_most("a bitstring", "bits", b.len(), MAX16),
+        (TypeDesc::ClassId, Value::ClassId(f)) => at_most("a class ID", "fields", f.len(), MAX16),
+        (TypeDesc::Array(item, _), Value::List(items)) => {
+            items.iter().try_for_each(|v| fits(item, v))
+        }
+        (TypeDesc::List(item) | TypeDesc::Array1D(item), Value::List(items)) => {
+            at_most("a list", "items", items.len(), MAX16)?;
+            items.iter().try_for_each(|v| fits(item, v))
+        }
+        (TypeDesc::List32(item), Value::List(items)) => {
+            at_most("a list", "items", items.len(), max32)?;
+            items.iter().try_for_each(|v| fits(item, v))
+        }
+        (TypeDesc::List2D(item) | TypeDesc::Array2D(item), Value::Grid(rows)) => {
+            let columns = rows.first().map_or(0, Vec::len);
+            if rows.iter().any(|row| row.len() != columns) {
+                return Err("every row must hold the same number of items".into());
+            }
+            if columns == 0 && rows.len() > 1 {
+                return Err("rows of no items: there can be at most one".into());
+            }
+            at_most("a 2-D value", "rows", rows.len(), MAX16)?;
+            at_most("a row", "items", columns, MAX16)?;
+            rows.iter().flatten().try_for_each(|v| fits(item, v))
+        }
+        (TypeDesc::Map(key, val) | TypeDesc::MultiMap(key, val), Value::Map(entries)) => {
+            at_most("a map", "entries", entries.len(), MAX16)?;
+            entries
+                .iter()
+                .try_for_each(|(k, v)| fits(key, k).and_then(|()| fits(val, v)))
+        }
+        (TypeDesc::Variant(first, second), Value::Variant(index, v)) => {
+            fits(if *index == 0 { first } else { second }, v)
+        }
+        (TypeDesc::Struct(s), Value::Struct(fields)) => s
+            .fields
+            .iter()
+            .zip(fields)
+            .try_for_each(|(f, v)| fits(&f.ty, v)),
+        _ => Ok(()),
+    }
 }
 
 /// The form a value of `desc` is written in, for error messages.
@@ -199,7 +277,14 @@ fn form(desc: &TypeDesc) -> String {
         TypeDesc::I16 => whole(i16::MIN, i16::MAX),
         TypeDesc::I32 => whole(i32::MIN, i32::MAX),
         TypeDesc::I64 => whole(i64::MIN, i64::MAX),
-        TypeDesc::F32 | TypeDesc::F64 => "a number".into(),
+        TypeDesc::F32 => format!(
+            "a number, at most {} in size, or inf, -inf or nan",
+            f32::MAX
+        ),
+        TypeDesc::F64 => format!(
+            "a number, at most {} in size, or inf, -inf or nan",
+            f64::MAX
+        ),
         TypeDesc::String => "a quoted string".into(),
         TypeDesc::Blob | TypeDesc::LongBlob | TypeDesc::Opaque(_) => {
             "hex bytes, such as 0a1b".into()
@@ -237,14 +322,25 @@ fn enum_form(e: &EnumDesc) -> String {
     let names: Vec<&str> = e.items.iter().map(|(name, _)| *name).collect();
     let mut form = format!("{} or a number", names.join(", "));
     if let Some(from) = e.open_from {
-        let _ = write!(form, " listed or from {from} up");
+        let _ = write!(form, " listed or from {from} to {}", enum_max(e));
     }
     form
 }
 
-/// True when the enum lists `n` or `n` lies in its open range.
+/// The largest number the enum's wire width carries.
+fn enum_max(e: &EnumDesc) -> u32 {
+    if e.wide {
+        u32::from(u16::MAX)
+    } else {
+        u32::from(u8::MAX)
+    }
+}
+
+/// True when the enum lists `n` or `n` lies in its open range, within
+/// the enum's wire width.
 fn enum_allows(e: &EnumDesc, n: u32) -> bool {
-    e.items.iter().any(|(_, v)| *v == n) || e.open_from.is_some_and(|from| n >= from)
+    n <= enum_max(e)
+        && (e.items.iter().any(|(_, v)| *v == n) || e.open_from.is_some_and(|from| n >= from))
 }
 
 fn expected(desc: &TypeDesc, found: &str) -> String {
@@ -447,11 +543,13 @@ fn scalar(desc: &TypeDesc, token: &str) -> Option<Value> {
         TypeDesc::I16 => Value::I16(token.parse().ok()?),
         TypeDesc::I32 => Value::I32(token.parse().ok()?),
         TypeDesc::I64 => Value::I64(token.parse().ok()?),
-        TypeDesc::F32 => Value::F32(token.parse().ok()?),
-        TypeDesc::F64 => Value::F64(token.parse().ok()?),
+        TypeDesc::F32 => Value::F32(float(token, f32::INFINITY, f32::NAN)?),
+        TypeDesc::F64 => Value::F64(float(token, f64::INFINITY, f64::NAN)?),
         TypeDesc::Blob | TypeDesc::LongBlob | TypeDesc::Opaque(_) => Value::Bytes(hex(token)?),
         TypeDesc::Bitstring => Value::Bits(
             token
+                .strip_prefix("0b")
+                .unwrap_or(token)
                 .chars()
                 .map(|c| match c {
                     '0' => Some(false),
@@ -460,7 +558,7 @@ fn scalar(desc: &TypeDesc, token: &str) -> Option<Value> {
                 })
                 .collect::<Option<_>>()?,
         ),
-        TypeDesc::ClassId if token.is_empty() => Value::ClassId(Vec::new()),
+        TypeDesc::ClassId if token.is_empty() || token == "." => Value::ClassId(Vec::new()),
         TypeDesc::ClassId => Value::ClassId(
             token
                 .split('.')
@@ -491,6 +589,28 @@ fn scalar(desc: &TypeDesc, token: &str) -> Option<Value> {
         ),
         _ => return None,
     })
+}
+
+/// A float: a finite number in range for the type (one that would round
+/// to an infinity is refused), or `inf`, `-inf` or `nan` in any case.
+fn float<F: std::str::FromStr + Copy + std::ops::Neg<Output = F> + PartialEq>(
+    token: &str,
+    inf: F,
+    nan: F,
+) -> Option<F> {
+    let word = token.to_ascii_lowercase();
+    match word.as_str() {
+        "inf" => return Some(inf),
+        "-inf" => return Some(-inf),
+        "nan" => return Some(nan),
+        _ => {}
+    }
+    // Rust reads "infinity", "+inf" and the rest too; only the words above are taken.
+    if word.contains("inf") || word.contains("nan") {
+        return None;
+    }
+    let x: F = token.parse().ok()?;
+    (x != inf && x != -inf).then_some(x)
 }
 
 /// Hex digits, two per byte, after an optional `0x`.
@@ -561,7 +681,14 @@ mod tests {
             (TypeDesc::I8, "-128"),
             (TypeDesc::U64, "18446744073709551615"),
             (TypeDesc::Blob, "0a1bff"),
-            (TypeDesc::LongBlob, ""),
+            (TypeDesc::LongBlob, "0x"),
+            (TypeDesc::List(&TypeDesc::Blob), "[0x]"),
+            (TypeDesc::List(&TypeDesc::Bitstring), "[0b, 01]"),
+            (TypeDesc::List(&TypeDesc::ClassId), "[., 1.1]"),
+            (TypeDesc::F32, "inf"),
+            (TypeDesc::F64, "-inf"),
+            (TypeDesc::F32, "NaN"),
+            (TypeDesc::F32, "-0"),
             (TypeDesc::ClassId, "1.1.3"),
             (TypeDesc::Bitstring, "0110"),
             (TypeDesc::BitSet, "5"),
@@ -590,6 +717,21 @@ mod tests {
         assert_eq!(parse_value(&switch, "on"), Ok(Value::Enum(1)));
         assert_eq!(parse_value(&switch, "1"), Ok(Value::Enum(1)));
         assert_eq!(parse_value(&switch, "200"), Ok(Value::Enum(200)));
+        assert_eq!(parse_value(&switch, "255"), Ok(Value::Enum(255)));
+        assert_eq!(
+            parse_value(&TypeDesc::F32, "INF"),
+            Ok(Value::F32(f32::INFINITY))
+        );
+        assert!(matches!(parse_value(&TypeDesc::F64, "nan"), Ok(Value::F64(x)) if x.is_nan()));
+        assert_eq!(
+            parse_value(&TypeDesc::F32, "3.4028235e38"),
+            Ok(Value::F32(f32::MAX))
+        );
+        assert_eq!(parse_value(&TypeDesc::Blob, ""), Ok(Value::Bytes(vec![])));
+        assert_eq!(
+            parse_value(&TypeDesc::Bitstring, "0b101"),
+            Ok(Value::Bits(vec![true, false, true]))
+        );
         assert_eq!(parse_value(&TypeDesc::BitSet, "1|4"), Ok(Value::BitSet(5)));
         assert_eq!(
             parse_value(&TypeDesc::String, r#"a "b", c"#),
@@ -643,10 +785,43 @@ mod tests {
             ),
             (TypeDesc::U8, "1 2", "a whole number from 0 to 255"),
             (TypeDesc::AnyValue, "1", "no fixed type"),
+            (
+                TypeDesc::F32,
+                "1e39",
+                "at most 340282350000000000000000000000000000000 in size",
+            ),
+            (TypeDesc::F32, "infinity", "or inf, -inf or nan"),
+            (TypeDesc::F64, "+inf", "or inf, -inf or nan"),
+            (switch, "300", "from 128 to 255"),
+            (
+                TypeDesc::List2D(&TypeDesc::U8),
+                "[[1, 2], [3]]",
+                "same number of items",
+            ),
         ] {
             let e = parse_value(&desc, text).expect_err(text);
             assert!(e.contains(expected), "{text}: {e}");
         }
+    }
+
+    /// What the wire cannot count is refused when it is parsed.
+    #[test]
+    fn too_long_is_refused() {
+        let long = "x".repeat(65_536);
+        let e = parse_value(&TypeDesc::String, &long).unwrap_err();
+        assert!(
+            e.contains("at most 65535 characters; this one has 65536"),
+            "{e}"
+        );
+        assert!(parse_value(&TypeDesc::String, &long[1..]).is_ok());
+        let e = parse_value(&TypeDesc::Blob, &"ab".repeat(65_536)).unwrap_err();
+        assert!(e.contains("at most 65535 bytes"), "{e}");
+        let list = format!("[{}]", vec!["1"; 65_536].join(", "));
+        let e = parse_value(&TypeDesc::List(&TypeDesc::U8), &list).unwrap_err();
+        assert!(e.contains("at most 65535 items"), "{e}");
+        let nested = format!("[\"{long}\"]");
+        let e = parse_value(&TypeDesc::List(&TypeDesc::String), &nested).unwrap_err();
+        assert!(e.contains("65535 characters"), "{e}");
     }
 
     #[test]
