@@ -19,8 +19,10 @@
 //! request's `Accept-Encoding` takes gzip, the plain one otherwise; when
 //! only the gzipped one exists and the request does not take gzip, the
 //! answer is 406. Every answer has `Content-Length`,
-//! `Cache-Control: no-cache`, `X-Content-Type-Options: nosniff` and
-//! `Connection: close`: one request per connection, no keep-alive, so a
+//! `Cache-Control: no-cache`, `X-Content-Type-Options: nosniff`,
+//! `Referrer-Policy: no-referrer`, `Cross-Origin-Resource-Policy:
+//! same-origin` and `Connection: close`: one request per connection, no
+//! keep-alive, so a
 //! connection's cost is bounded and short. A file also has the
 //! [`WebOptions::content_security_policy`] ([`CONTENT_SECURITY_POLICY`]
 //! by default). Errors: 400 (a request that does not parse, a missing or
@@ -37,35 +39,49 @@
 //! [`crate::ws::WsStream`] (see `ws` for the framing rules). The
 //! subprotocol `AES70-OCP.1` is echoed when offered; a request offering
 //! no subprotocol is accepted; one offering others but not this one is
-//! refused with 400 (PROVISIONAL, as the rules in `ws`). The head is
-//! handed to tungstenite's handshake, which answers 101; a client that
+//! refused with 400 (PROVISIONAL, as the rules in `ws`). The upgrade must
+//! have one `Upgrade` field that is exactly `websocket`, one `Connection`
+//! field with the `Upgrade` token, one `Sec-WebSocket-Version: 13` and one
+//! canonical `Sec-WebSocket-Key`, else 400 (426 for the version): the
+//! checks tungstenite's handshake makes, made first so that each refusal
+//! has an answer. The head is handed to tungstenite's handshake, which
+//! answers 101; a client that
 //! sends frames before that answer (RFC 6455 4.1 says it must wait) is
 //! refused by it, the connection closed without a session.
 //!
 //! **Who may connect** (the owner's ruling: an engine accepts control only
 //! from pages served by engines on the local network, its own page or
-//! another engine's). On every request, the `Host` must name this network:
-//! an IPv4 literal in 10/8, 172.16/12, 192.168/16 (RFC 1918), 169.254/16
-//! (link-local) or 127/8 (loopback); a bracketed IPv6 literal in fc00::/7
-//! (unique local), fe80::/10 (link-local) or `::1`; a name ending in
-//! `.local`; `localhost`; or a name (or literal) listed in
-//! [`WebOptions::allowed_hosts`]. That stops DNS rebinding: a hostile
-//! site's name pointed at a device's address arrives with the hostile name
-//! as `Host`. On the upgrade, the `Origin` must be absent (a program, not a
-//! browser) or `http://` and a host by the same rule, with any port.
-//! `Origin: null` (a sandboxed frame, a file opened from disk) is refused
-//! unless [`WebOptions::allow_null_origin`]. An `https` origin is refused:
-//! a page from `https` cannot open a `ws://` socket anyway (mixed content),
-//! and this listener has no TLS.
+//! another engine's). On every request, under every policy, the `Host`
+//! must name this network: an IPv4 literal in 10/8, 172.16/12, 192.168/16
+//! (RFC 1918), 169.254/16 (link-local) or 127/8 (loopback); a bracketed
+//! IPv6 literal in fc00::/7 (unique local), fe80::/10 (link-local) or
+//! `::1`; a name ending in `.local`; `localhost`; or a name (or literal)
+//! listed in [`WebOptions::allowed_hosts`] (exact names or literals only:
+//! no wildcard, no range). 100.64/10 (shared address space: carrier NAT,
+//! some mesh VPNs) is not among them and is refused unless listed. That
+//! stops DNS rebinding: a hostile site's name pointed at a device's
+//! address arrives with the hostile name as `Host`. On the upgrade, the
+//! `Origin` must be absent (a program, not a browser) or an `http://`
+//! origin that [`WebOptions::origin_policy`] accepts: by default
+//! ([`OriginPolicy::SameHost`]) only the engine's own page, whose origin
+//! is the request's own host and port; [`OriginPolicy::Listed`] adds exact
+//! origins of other engines; [`OriginPolicy::LocalNetwork`] takes any page
+//! whose host passes the `Host` rule (wider: see there). `Origin: null` (a
+//! sandboxed frame, a file opened from disk) is refused unless
+//! [`WebOptions::allow_null_origin`]. An `https` origin is refused: a page
+//! from `https` cannot open a `ws://` socket anyway (mixed content), and
+//! this listener has no TLS.
 //!
-//! Hosts are read strictly; anything that is not plainly one of the forms
-//! above is refused: lower case only (browsers send lower case), no
-//! trailing dot, no user information (`@`), a port of 1 to 65535 written
-//! without leading zeros, an IPv4 literal only as four decimal parts
-//! without leading zeros (so `2130706433`, `0x7f.1`, `0177.0.0.1` and
-//! `127.1` are refused), no IPv6 zone (`%`), no IPv4-mapped IPv6 literal,
-//! and a name whose last label is a number (decimal or `0x`) is refused,
-//! since a browser would read it as an address.
+//! Hosts are read strictly, after lower-casing (host names are
+//! case-insensitive); anything that is not plainly one of the forms above
+//! is refused: no trailing dot, no user information (`@`), a port of 1 to
+//! 65535 written without leading zeros, an IPv4 literal only as four
+//! decimal parts without leading zeros (so `2130706433`, `0x7f.1`,
+//! `0177.0.0.1` and `127.1` are refused), no IPv6 zone (`%`), no
+//! IPv4-mapped IPv6 literal, and a name whose last label is a number
+//! (decimal or `0x`) is refused, since a browser would read it as an
+//! address. The scheme must be written `http`, in lower case, as browsers
+//! send it.
 //!
 //! **Bounds** (per listener): the head within [`MAX_HEAD_BYTES`] and
 //! [`HEAD_TIMEOUT`]; the answer (a file, an error or the handshake's) within
@@ -104,8 +120,12 @@ pub const HEAD_TIMEOUT: Duration = Duration::from_secs(5);
 pub const RESPONSE_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Connections of one web listener between accept and session at once, at
-/// most: 8.
-pub const MAX_HANDSHAKES: usize = 8;
+/// most: 16 (see the module for what happens past it).
+pub const MAX_HANDSHAKES: usize = 16;
+
+/// Connections from one source address between accept and session at
+/// once, at most: 4 (see the module).
+pub const MAX_PER_SOURCE: usize = 4;
 
 /// After an answer, how long the listener reads (and drops) what the
 /// client still sends, waiting for it to close, so that its unread bytes
@@ -161,6 +181,44 @@ impl File {
             bytes,
         }
     }
+
+    /// A WebAssembly module, served as `application/wasm` (the type
+    /// `WebAssembly.instantiateStreaming` requires).
+    pub const fn wasm(path: &'static str, bytes: &'static [u8]) -> File {
+        File::new(path, "application/wasm", bytes)
+    }
+
+    /// A gzipped WebAssembly module, served as `application/wasm` with
+    /// `Content-Encoding: gzip`.
+    pub const fn wasm_gzip(path: &'static str, bytes: &'static [u8]) -> File {
+        File::gzip(path, "application/wasm", bytes)
+    }
+}
+
+/// Which pages may open the WebSocket: the upgrade's `Origin` (when it has
+/// one) against the request's own `Host`. Under every policy an upgrade
+/// with no `Origin` (a program, not a browser) is accepted, `Origin: null`
+/// is refused unless [`WebOptions::allow_null_origin`], the `Origin` must
+/// be `http://`, and the `Host` is checked as on every request.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[non_exhaustive]
+pub enum OriginPolicy {
+    /// The engine's own page only (the default): the `Origin`'s host and
+    /// port equal the request's `Host` (port 80 when not written), compared
+    /// after strict parsing.
+    #[default]
+    SameHost,
+    /// The engine's own page, and pages of the origins in
+    /// [`WebOptions::allowed_origins`], each an exact `host:port` (for
+    /// other engines, from their peer list).
+    Listed,
+    /// Any page whose host is on the local network by the `Host` rule
+    /// (private, link-local and loopback literals, `.local` names,
+    /// `localhost`, [`WebOptions::allowed_hosts`]), any port. Wider than
+    /// "pages served by engines": a router's or a NAS's page, or a local
+    /// development server, may then control the engine. For reaching an
+    /// engine from another engine's page before peer lists exist.
+    LocalNetwork,
 }
 
 /// What a web listener serves, and to whom.
@@ -176,8 +234,15 @@ pub struct WebOptions {
     /// Host names (or literals) accepted beside this network's, in lower
     /// case as [`WebOptions::allow_host`] stores them (default none).
     pub allowed_hosts: Vec<String>,
+    /// Which pages may open the WebSocket (default
+    /// [`OriginPolicy::SameHost`]).
+    pub origin_policy: OriginPolicy,
+    /// The origins [`OriginPolicy::Listed`] accepts beside the engine's
+    /// own, each an exact `host:port` in lower case as
+    /// [`WebOptions::allow_origin`] stores it (default none).
+    pub allowed_origins: Vec<String>,
     /// Accept an upgrade with `Origin: null` (default false; a sandboxed
-    /// frame on any site sends it).
+    /// frame on any site sends it), under every policy.
     pub allow_null_origin: bool,
     /// See [`MAX_HEAD_BYTES`] (the default).
     pub max_head_bytes: usize,
@@ -187,8 +252,14 @@ pub struct WebOptions {
     pub response_timeout: Duration,
     /// See [`MAX_HANDSHAKES`] (the default).
     pub max_handshakes: usize,
+    /// See [`MAX_PER_SOURCE`] (the default).
+    pub max_per_source: usize,
     /// The `Content-Security-Policy` of every file (default
-    /// [`CONTENT_SECURITY_POLICY`]).
+    /// [`CONTENT_SECURITY_POLICY`]). The default allows no inline script,
+    /// no inline style (no `<style>` element, no `style=` attribute), no
+    /// `data:` or remote image, nothing from another site: a page must keep
+    /// its scripts, styles and images in files of its own. A `.wasm` file
+    /// must be served as `application/wasm` ([`File::wasm`]).
     pub content_security_policy: &'static str,
 }
 
@@ -199,11 +270,14 @@ impl Default for WebOptions {
             index: "/index.html",
             ws_path: "/",
             allowed_hosts: Vec::new(),
+            origin_policy: OriginPolicy::SameHost,
+            allowed_origins: Vec::new(),
             allow_null_origin: false,
             max_head_bytes: MAX_HEAD_BYTES,
             head_timeout: HEAD_TIMEOUT,
             response_timeout: RESPONSE_TIMEOUT,
             max_handshakes: MAX_HANDSHAKES,
+            max_per_source: MAX_PER_SOURCE,
             content_security_policy: CONTENT_SECURITY_POLICY,
         }
     }
@@ -218,12 +292,24 @@ impl WebOptions {
         }
     }
 
-    /// Accepts `host` (a name such as `studio.example`, or a literal such
-    /// as `192.0.2.7` or `[2001:db8::7]`, without a port) as `Host` and in
-    /// `Origin`, beside this network's; stored in lower case. A request
-    /// must still write it in lower case.
+    /// Accepts `host` as `Host` (and, under [`OriginPolicy::LocalNetwork`],
+    /// in `Origin`), beside this network's: one exact name such as
+    /// `studio.example`, or one literal such as `192.0.2.7` or
+    /// `[2001:db8::7]`, without a port; no wildcard, no range, no
+    /// sub-domains. Stored in lower case and compared without regard to
+    /// case. Use it for a host outside the ranges the module lists, such
+    /// as an address in 100.64/10 (carrier NAT, some mesh VPNs), which is
+    /// refused otherwise.
     pub fn allow_host(mut self, host: &str) -> WebOptions {
         self.allowed_hosts.push(host.to_ascii_lowercase());
+        self
+    }
+
+    /// Accepts pages of `origin` under [`OriginPolicy::Listed`]: an exact
+    /// `host:port` (`192.0.2.7:65080`, `engine-2.local:80`), the port
+    /// written even when it is 80; stored in lower case.
+    pub fn allow_origin(mut self, origin: &str) -> WebOptions {
+        self.allowed_origins.push(origin.to_ascii_lowercase());
         self
     }
 }
@@ -310,12 +396,18 @@ where
                 inner: stream,
             };
             let callback = move |_: &Request, mut response: Response| {
+                let h = response.headers_mut();
                 if protocol {
-                    response.headers_mut().insert(
+                    h.insert(
                         "sec-websocket-protocol",
                         HeaderValue::from_static(SUBPROTOCOL),
                     );
                 }
+                h.insert("referrer-policy", HeaderValue::from_static("no-referrer"));
+                h.insert(
+                    "cross-origin-resource-policy",
+                    HeaderValue::from_static("same-origin"),
+                );
                 Ok::<Response, ErrorResponse>(response)
             };
             let handshake =
@@ -452,7 +544,7 @@ async fn answer<S: AsyncRead + AsyncWrite + Unpin>(
         let _ = write!(head, "{}\r\n", a.extra);
     }
     head.push_str(
-        "Cache-Control: no-cache\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n",
+        "Cache-Control: no-cache\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\nCross-Origin-Resource-Policy: same-origin\r\nConnection: close\r\n\r\n",
     );
     let write = async {
         stream.write_all(head.as_bytes()).await?;
@@ -549,13 +641,32 @@ fn accepts_gzip(headers: &[httparse::Header<'_>]) -> bool {
     gzip.or(any).unwrap_or(false)
 }
 
-/// Whether `key` looks like a `Sec-WebSocket-Key`: 16 bytes in base64.
+/// Whether `key` is a `Sec-WebSocket-Key`: 16 bytes in canonical base64
+/// (the last character before `==` carries only 2 bits: A, Q, g or w).
 fn key_ok(key: &str) -> bool {
     key.len() == 24
         && key.ends_with("==")
         && key[..22]
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b == b'+' || b == b'/')
+        && matches!(key.as_bytes()[21], b'A' | b'Q' | b'g' | b'w')
+}
+
+/// The one value of header `name` as sent, untrimmed (tungstenite reads
+/// these so): `Ok(None)` when absent, `Err(())` when repeated or not text.
+fn single_raw<'h>(
+    headers: &'h [httparse::Header<'h>],
+    name: &'static str,
+) -> Result<Option<&'h str>, ()> {
+    let mut all = headers.iter().filter(|h| h.name.eq_ignore_ascii_case(name));
+    let first = all.next();
+    if all.next().is_some() {
+        return Err(());
+    }
+    match first {
+        None => Ok(None),
+        Some(h) => std::str::from_utf8(h.value).map(Some).map_err(|_| ()),
+    }
 }
 
 /// Decides what a whole request head is answered with.
@@ -575,13 +686,13 @@ fn route(head: &[u8], options: &WebOptions) -> Route {
     let head_only = method == "HEAD";
     let refuse = |status| Route::Answer(Answer::error(status, head_only));
 
-    match single(headers, "host") {
+    let host = match single(headers, "host") {
         Err(()) => return refuse(400),
         Ok(None) if version >= 1 => return refuse(400),
-        Ok(None) => {}
+        Ok(None) => "",
         Ok(Some(host)) if !host_allowed(host, &options.allowed_hosts) => return refuse(403),
-        Ok(Some(_)) => {}
-    }
+        Ok(Some(host)) => host,
+    };
     if !target.starts_with('/') {
         return refuse(400);
     }
@@ -597,16 +708,27 @@ fn route(head: &[u8], options: &WebOptions) -> Route {
         match single(headers, "origin") {
             Err(()) => return refuse(400),
             Ok(None) => {}
-            Ok(Some(origin)) if !origin_allowed(origin, options) => return refuse(403),
+            Ok(Some(origin)) if !origin_allowed(origin, host, options) => return refuse(403),
             Ok(Some(_)) => {}
         }
-        if !tokens(headers, "connection").any(|t| t.eq_ignore_ascii_case("upgrade")) {
-            return refuse(400);
+        // As tungstenite reads them, so that nothing passes here that its
+        // handshake then refuses without an answer: one Upgrade field that
+        // is exactly websocket, one Connection field with the Upgrade
+        // token, one version field that is exactly 13, one canonical key.
+        match single_raw(headers, "upgrade") {
+            Ok(Some(v)) if v.eq_ignore_ascii_case("websocket") => {}
+            _ => return refuse(400),
         }
-        if single(headers, "sec-websocket-version") != Ok(Some("13")) {
+        match single_raw(headers, "connection") {
+            Ok(Some(v))
+                if v.split([' ', ','])
+                    .any(|t| t.eq_ignore_ascii_case("upgrade")) => {}
+            _ => return refuse(400),
+        }
+        if single_raw(headers, "sec-websocket-version") != Ok(Some("13")) {
             return refuse(426);
         }
-        match single(headers, "sec-websocket-key") {
+        match single_raw(headers, "sec-websocket-key") {
             Ok(Some(key)) if key_ok(key) => {}
             _ => return refuse(400),
         }
@@ -648,26 +770,39 @@ fn route(head: &[u8], options: &WebOptions) -> Route {
     })
 }
 
-/// Whether an `Origin` may open the WebSocket: `null` when the options
-/// allow it, else `http://` and an allowed host (see the module).
-fn origin_allowed(origin: &str, options: &WebOptions) -> bool {
+/// Whether an `Origin` may open the WebSocket of a request whose `Host` is
+/// `host`, by the options' policy (see [`OriginPolicy`]).
+fn origin_allowed(origin: &str, host: &str, options: &WebOptions) -> bool {
     if origin == "null" {
         return options.allow_null_origin;
     }
-    match origin.strip_prefix("http://") {
-        Some(authority) => host_allowed(authority, &options.allowed_hosts),
-        None => false,
+    let Some(rest) = origin.strip_prefix("http://") else {
+        return false;
+    };
+    let Some(o) = authority(rest) else {
+        return false;
+    };
+    let same = authority(host).is_some_and(|h| h.host == o.host && h.port == o.port);
+    match options.origin_policy {
+        OriginPolicy::SameHost => same,
+        OriginPolicy::Listed => {
+            same || {
+                let text = format!("{}:{}", o.text, o.port);
+                options.allowed_origins.contains(&text)
+            }
+        }
+        OriginPolicy::LocalNetwork => host_allowed(rest, &options.allowed_hosts),
     }
 }
 
 /// Whether an authority (`host` or `host:port`, as in `Host`) names this
 /// network or a listed host (see the module for the forms).
-fn host_allowed(authority: &str, listed: &[String]) -> bool {
-    let Some(host) = host_of(authority) else {
+fn host_allowed(text: &str, listed: &[String]) -> bool {
+    let Some(a) = authority(text) else {
         return false;
     };
-    let local = match host {
-        Host::V4(ip) => {
+    let local = match &a.host {
+        Key::V4(ip) => {
             let [a, b, ..] = ip.octets();
             a == 10
                 || (a == 172 && (16..32).contains(&b))
@@ -675,19 +810,18 @@ fn host_allowed(authority: &str, listed: &[String]) -> bool {
                 || (a == 169 && b == 254)
                 || a == 127
         }
-        Host::V6(ip) => {
+        Key::V6(ip) => {
             let first = ip.segments()[0];
-            ip == Ipv6Addr::LOCALHOST || (first & 0xfe00) == 0xfc00 || (first & 0xffc0) == 0xfe80
+            *ip == Ipv6Addr::LOCALHOST || (first & 0xfe00) == 0xfc00 || (first & 0xffc0) == 0xfe80
         }
-        Host::Name(name) => {
+        Key::Name(name) => {
             name == "localhost"
                 || name
                     .strip_suffix(".local")
                     .is_some_and(|rest| !rest.is_empty())
         }
     };
-    let text = authority_host(authority);
-    local || listed.iter().any(|l| l == text)
+    local || listed.contains(&a.text)
 }
 
 /// A host, as read strictly.
@@ -696,6 +830,39 @@ enum Host<'a> {
     V4(Ipv4Addr),
     V6(Ipv6Addr),
     Name(&'a str),
+}
+
+/// A host, owned, for comparing two authorities.
+#[derive(Debug, PartialEq, Eq)]
+enum Key {
+    V4(Ipv4Addr),
+    V6(Ipv6Addr),
+    Name(String),
+}
+
+/// An authority read strictly after lower-casing (host names are
+/// case-insensitive): its host as text (brackets kept), its host, its port
+/// (80 when not written).
+#[derive(Debug)]
+struct Authority {
+    text: String,
+    host: Key,
+    port: u16,
+}
+
+fn authority(text: &str) -> Option<Authority> {
+    let lower = text.to_ascii_lowercase();
+    let (host, port) = host_of(&lower)?;
+    let host = match host {
+        Host::V4(ip) => Key::V4(ip),
+        Host::V6(ip) => Key::V6(ip),
+        Host::Name(n) => Key::Name(n.to_string()),
+    };
+    Some(Authority {
+        text: authority_host(&lower).to_string(),
+        host,
+        port: port.unwrap_or(80),
+    })
 }
 
 /// The host part of an authority, text as given (brackets kept).
@@ -710,9 +877,9 @@ fn authority_host(authority: &str) -> &str {
     }
 }
 
-/// The host of `authority` when it is plainly one of the allowed forms,
-/// with a valid port or none; `None` otherwise.
-fn host_of(authority: &str) -> Option<Host<'_>> {
+/// The host and port of a lower-case `authority` when it is plainly one of
+/// the allowed forms, with a valid port or none; `None` otherwise.
+fn host_of(authority: &str) -> Option<(Host<'_>, Option<u16>)> {
     let (host, port) = if let Some(rest) = authority.strip_prefix('[') {
         let end = rest.find(']')?;
         let inner = &rest[..end];
@@ -725,7 +892,7 @@ fn host_of(authority: &str) -> Option<Host<'_>> {
             .bytes()
             .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f' | b':'))
         {
-            // No zone (%), no upper case, no embedded IPv4.
+            // No zone (%), no embedded IPv4.
             return None;
         }
         let ip: Ipv6Addr = inner.parse().ok()?;
@@ -742,17 +909,17 @@ fn host_of(authority: &str) -> Option<Host<'_>> {
         }
         (name_or_v4(host)?, port)
     };
-    if let Some(port) = port {
-        let ok = !port.is_empty()
-            && port.len() <= 5
-            && port.bytes().all(|b| b.is_ascii_digit())
-            && !port.starts_with('0')
-            && port.parse::<u32>().is_ok_and(|p| (1..=65535).contains(&p));
-        if !ok {
-            return None;
+    let port = match port {
+        None => None,
+        Some(port) => {
+            let plain = !port.is_empty()
+                && port.len() <= 5
+                && port.bytes().all(|b| b.is_ascii_digit())
+                && !port.starts_with('0');
+            Some(port.parse::<u16>().ok().filter(|&p| plain && p >= 1)?)
         }
-    }
-    Some(host)
+    };
+    Some((host, port))
 }
 
 /// An IPv4 literal written as four decimal parts, or a lower-case DNS name

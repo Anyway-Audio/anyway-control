@@ -57,7 +57,7 @@ const HOSTS: &[(&str, bool, &str)] = &[
         "IPv4-mapped: not plainly one of the forms",
     ),
     ("[::ffff:a00:1]", false, "IPv4-mapped, in hex"),
-    ("[FE80::1]", false, "upper case"),
+    ("[FE80::1]", true, "hexadecimal digits in either case"),
     ("[fe80::1%25eth0]", false, "a zone, percent-encoded"),
     ("[fe80::1%eth0]", false, "a zone"),
     ("[::1", false, "no closing bracket"),
@@ -68,7 +68,7 @@ const HOSTS: &[(&str, bool, &str)] = &[
     ("localhost", true, "localhost"),
     ("localhost:65080", true, "localhost with a port"),
     ("localhost.", false, "a trailing dot"),
-    ("LOCALHOST", false, "upper case"),
+    ("LOCALHOST", true, "host names are case-insensitive"),
     ("a.localhost", false, "only localhost itself"),
     ("engine.local", true, "a .local name"),
     ("amp-1.local:80", true, "a .local name with a port"),
@@ -79,8 +79,8 @@ const HOSTS: &[(&str, bool, &str)] = &[
         "a .local name (its labels are only labels)",
     ),
     ("engine.local.", false, "a trailing dot"),
-    ("Engine.local", false, "upper case"),
-    ("engine.LOCAL", false, "upper case"),
+    ("Engine.local", true, "host names are case-insensitive"),
+    ("engine.LOCAL", true, "host names are case-insensitive"),
     ("local", false, "no label before .local"),
     (".local", false, "an empty label"),
     ("a..local", false, "an empty label"),
@@ -103,7 +103,14 @@ const HOSTS: &[(&str, bool, &str)] = &[
     ("2130706433", false, "127.0.0.1 as one decimal number"),
     ("0x7f.1", false, "hexadecimal and short form"),
     ("0x7f000001", false, "127.0.0.1 as one hexadecimal number"),
-    ("0X7F000001", false, "upper-case hexadecimal"),
+    (
+        "0X7F000001",
+        false,
+        "upper-case hexadecimal, still a number",
+    ),
+    ("0X7F.1", false, "upper-case hexadecimal and short form"),
+    ("[FE80::1%25ETH0]", false, "a zone, in upper case"),
+    ("ENGINE.LOCAL.", false, "a trailing dot, in upper case"),
     ("0177.0.0.1", false, "an octal part"),
     ("127.0.0.01", false, "a leading zero"),
     ("127.1", false, "the short form"),
@@ -129,7 +136,7 @@ const HOSTS: &[(&str, bool, &str)] = &[
     ("", false, "empty"),
     ("studio.example", true, "listed"),
     ("studio.example:8080", true, "listed, with a port"),
-    ("STUDIO.example", false, "listed, but upper case"),
+    ("STUDIO.example", true, "listed, in another case"),
     ("www.studio.example", false, "only the listed name itself"),
     ("192.0.2.7", true, "a listed literal"),
     ("[2001:db8::7]", true, "a listed IPv6 literal"),
@@ -188,19 +195,250 @@ const ORIGINS: &[(&str, bool, &str)] = &[
 ];
 
 #[test]
-fn every_origin_case() {
-    let options = listed();
+fn every_origin_case_on_the_local_network() {
+    let mut options = listed();
+    options.origin_policy = OriginPolicy::LocalNetwork;
     let mut wrong = Vec::new();
     for &(origin, want, why) in ORIGINS {
-        if origin_allowed(origin, &options) != want {
+        if origin_allowed(origin, "127.0.0.1:65080", &options) != want {
             wrong.push(format!("{origin:?}: expected {want} ({why})"));
         }
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
     let mut null_ok = listed();
+    null_ok.origin_policy = OriginPolicy::LocalNetwork;
     null_ok.allow_null_origin = true;
-    assert!(origin_allowed("null", &null_ok));
-    assert!(!origin_allowed("NULL", &null_ok));
+    assert!(origin_allowed("null", "127.0.0.1", &null_ok));
+    assert!(!origin_allowed("NULL", "127.0.0.1", &null_ok));
+}
+
+/// Each policy: (the request's Host, its Origin, accepted, why), with the
+/// options of [`policy`].
+const SAME_HOST: &[(&str, &str, bool, &str)] = &[
+    (
+        "127.0.0.1:65080",
+        "http://127.0.0.1:65080",
+        true,
+        "the engine's own page",
+    ),
+    (
+        "127.0.0.1",
+        "http://127.0.0.1",
+        true,
+        "own page, port 80 implied on both",
+    ),
+    (
+        "127.0.0.1",
+        "http://127.0.0.1:80",
+        true,
+        "port 80 written in the Origin",
+    ),
+    (
+        "127.0.0.1:80",
+        "http://127.0.0.1",
+        true,
+        "port 80 written in the Host",
+    ),
+    (
+        "engine.local:65080",
+        "http://engine.local:65080",
+        true,
+        "own page by name",
+    ),
+    (
+        "Engine.local:65080",
+        "http://engine.local:65080",
+        true,
+        "names in any case",
+    ),
+    (
+        "[::1]:65080",
+        "http://[0:0::1]:65080",
+        true,
+        "the same IPv6 address",
+    ),
+    (
+        "127.0.0.1:65080",
+        "http://127.0.0.1:8080",
+        false,
+        "same host, another port",
+    ),
+    (
+        "127.0.0.1:65080",
+        "http://127.0.0.1",
+        false,
+        "same host, port 80",
+    ),
+    (
+        "127.0.0.1:65080",
+        "http://10.0.0.7:65080",
+        false,
+        "another private address (listed, but only Listed reads the list)",
+    ),
+    (
+        "127.0.0.1:65080",
+        "http://localhost:65080",
+        false,
+        "another name for the same machine",
+    ),
+    (
+        "engine.local",
+        "http://other.local",
+        false,
+        "another .local engine",
+    ),
+    (
+        "127.0.0.1:65080",
+        "http://studio.example",
+        false,
+        "a listed origin, not read under SameHost",
+    ),
+    ("127.0.0.1:65080", "https://127.0.0.1:65080", false, "https"),
+    (
+        "127.0.0.1:65080",
+        "http://127.0.0.1:65080/",
+        false,
+        "a path",
+    ),
+    (
+        "127.0.0.1:65080",
+        "http://user@127.0.0.1:65080",
+        false,
+        "user information",
+    ),
+    (
+        "127.0.0.1:65080",
+        "http://127.0.0.1:065080",
+        false,
+        "a port not plainly written",
+    ),
+    ("127.0.0.1:65080", "null", false, "null, not allowed"),
+];
+
+const LISTED: &[(&str, &str, bool, &str)] = &[
+    (
+        "127.0.0.1:65080",
+        "http://127.0.0.1:65080",
+        true,
+        "the engine's own page",
+    ),
+    (
+        "127.0.0.1:65080",
+        "http://10.0.0.7:65080",
+        true,
+        "a listed engine",
+    ),
+    (
+        "127.0.0.1:65080",
+        "http://studio.example",
+        true,
+        "a listed name, port 80 implied",
+    ),
+    (
+        "127.0.0.1:65080",
+        "http://STUDIO.example:80",
+        true,
+        "listed, in another case",
+    ),
+    (
+        "127.0.0.1:65080",
+        "http://10.0.0.7:8080",
+        false,
+        "a listed host on another port",
+    ),
+    (
+        "127.0.0.1:65080",
+        "http://10.0.0.8:65080",
+        false,
+        "a private address not listed",
+    ),
+    (
+        "127.0.0.1:65080",
+        "http://evil.example",
+        false,
+        "not listed",
+    ),
+    ("127.0.0.1:65080", "https://10.0.0.7:65080", false, "https"),
+    ("127.0.0.1:65080", "null", false, "null, not allowed"),
+];
+
+const LOCAL_NETWORK: &[(&str, &str, bool, &str)] = &[
+    (
+        "127.0.0.1:65080",
+        "http://127.0.0.1:65080",
+        true,
+        "the engine's own page",
+    ),
+    (
+        "127.0.0.1:65080",
+        "http://10.0.0.7:65080",
+        true,
+        "another private address",
+    ),
+    (
+        "127.0.0.1:65080",
+        "http://127.0.0.1:8080",
+        true,
+        "same host, another port",
+    ),
+    (
+        "127.0.0.1:65080",
+        "http://other.local",
+        true,
+        "another .local name",
+    ),
+    (
+        "127.0.0.1:65080",
+        "http://192.0.2.1",
+        false,
+        "a public address",
+    ),
+    (
+        "127.0.0.1:65080",
+        "http://evil.example",
+        false,
+        "a public name",
+    ),
+    ("127.0.0.1:65080", "null", false, "null, not allowed"),
+];
+
+fn policy(p: OriginPolicy) -> WebOptions {
+    let mut o = WebOptions::default()
+        .allow_origin("10.0.0.7:65080")
+        .allow_origin("Studio.Example:80");
+    o.origin_policy = p;
+    o
+}
+
+#[test]
+fn every_policy_case() {
+    let mut wrong = Vec::new();
+    for (p, table) in [
+        (OriginPolicy::SameHost, SAME_HOST),
+        (OriginPolicy::Listed, LISTED),
+        (OriginPolicy::LocalNetwork, LOCAL_NETWORK),
+    ] {
+        let options = policy(p);
+        for &(host, origin, want, why) in table {
+            if origin_allowed(origin, host, &options) != want {
+                wrong.push(format!(
+                    "{p:?}: Host {host:?}, Origin {origin:?}: expected {want} ({why})"
+                ));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+    // allow_null_origin is its own switch, under every policy.
+    for p in [
+        OriginPolicy::SameHost,
+        OriginPolicy::Listed,
+        OriginPolicy::LocalNetwork,
+    ] {
+        let mut o = policy(p);
+        assert!(!origin_allowed("null", "127.0.0.1", &o));
+        o.allow_null_origin = true;
+        assert!(origin_allowed("null", "127.0.0.1", &o), "{p:?}");
+    }
 }
 
 static INDEX: &[u8] = b"<!doctype html><title>Amp</title>";
@@ -294,6 +532,11 @@ fn common(g: &Got) {
     assert_eq!(g.header("cache-control"), Some("no-cache"));
     assert_eq!(g.header("x-content-type-options"), Some("nosniff"));
     assert!(g.header("content-length").is_some());
+    assert_eq!(g.header("referrer-policy"), Some("no-referrer"));
+    assert_eq!(
+        g.header("cross-origin-resource-policy"),
+        Some("same-origin")
+    );
 }
 
 #[tokio::test]
@@ -419,13 +662,15 @@ async fn host_rules_on_files() {
         "evil.example",
         "10.0.0.1.evil.com",
         "192.0.2.1",
-        "LOCALHOST",
+        "localhost.",
         "2130706433",
     ] {
         let g = get(&format!("GET / HTTP/1.1\r\nHost: {host}\r\n\r\n")).await;
         assert_eq!(g.status, 403, "{host}");
         common(&g);
     }
+    let g = get("GET / HTTP/1.1\r\nHost: LOCALHOST\r\n\r\n").await;
+    assert_eq!(g.status, 200, "host names in any case");
     let g = get("GET / HTTP/1.1\r\nhOsT:   127.0.0.1  \r\n\r\n").await;
     assert_eq!(
         g.status, 200,
@@ -534,7 +779,7 @@ async fn the_upgrade() {
     let (g, upgraded) = exchange(
         &upgrade(
             "/",
-            "Origin: http://192.168.0.1\r\nSec-WebSocket-Protocol: other, AES70-OCP.1\r\n",
+            "Origin: http://127.0.0.1:65080\r\nSec-WebSocket-Protocol: other, AES70-OCP.1\r\n",
         ),
         options(),
     )
@@ -568,6 +813,8 @@ async fn the_upgrade() {
 async fn upgrades_refused() {
     let cases: &[(&str, &str, u16)] = &[
         ("/", "Origin: http://evil.example\r\n", 403),
+        ("/", "Origin: http://10.0.0.7:65080\r\n", 403),
+        ("/", "Origin: http://127.0.0.1:8080\r\n", 403),
         ("/", "Origin: https://127.0.0.1\r\n", 403),
         ("/", "Origin: null\r\n", 403),
         ("/", "Origin: http://10.0.0.1@evil.com\r\n", 403),
@@ -586,6 +833,15 @@ async fn upgrades_refused() {
         common(&g);
     }
     let raw: &[(&str, u16)] = &[
+        // Upgrade with another protocol beside websocket; two Upgrade
+        // fields; a key whose padding is not canonical; two Connection
+        // fields, the Upgrade token in the second; two version fields:
+        // tungstenite would refuse each without an answer.
+        ("GET / HTTP/1.1\r\nHost: 127.0.0.1\r\nUpgrade: h2c, websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n", 400),
+        ("GET / HTTP/1.1\r\nHost: 127.0.0.1\r\nUpgrade: websocket\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n", 400),
+        ("GET / HTTP/1.1\r\nHost: 127.0.0.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: AAAAAAAAAAAAAAAAAAAAAB==\r\nSec-WebSocket-Version: 13\r\n\r\n", 400),
+        ("GET / HTTP/1.1\r\nHost: 127.0.0.1\r\nUpgrade: websocket\r\nConnection: keep-alive\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n", 400),
+        ("GET / HTTP/1.1\r\nHost: 127.0.0.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Version: 13\r\n\r\n", 426),
         // Version 8.
         ("GET / HTTP/1.1\r\nHost: 127.0.0.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 8\r\n\r\n", 426),
         // No version.
@@ -621,7 +877,7 @@ async fn the_upgraded_stream_works() {
     let mut request = "ws://127.0.0.1:65080/".into_client_request().unwrap();
     request
         .headers_mut()
-        .insert("origin", HeaderValue::from_static("http://engine.local"));
+        .insert("origin", HeaderValue::from_static("http://127.0.0.1:65080"));
     request.headers_mut().insert(
         "sec-websocket-protocol",
         HeaderValue::from_static(SUBPROTOCOL),
@@ -663,13 +919,70 @@ async fn bytes_behind_the_head_are_refused() {
     assert!(!server.await.unwrap());
 }
 
+/// The 101 has the same two headers as every other answer.
+#[tokio::test]
+async fn the_101_has_the_policy_headers() {
+    let (g, _) = exchange(&upgrade("/", ""), options()).await;
+    assert_eq!(g.status, 101);
+    assert_eq!(g.header("referrer-policy"), Some("no-referrer"));
+    assert_eq!(
+        g.header("cross-origin-resource-policy"),
+        Some("same-origin")
+    );
+}
+
+/// Another private page is refused by default, accepted under
+/// LocalNetwork (and under Listed when listed); the engine's own page is
+/// accepted under every policy.
+#[tokio::test]
+async fn the_policy_on_the_upgrade() {
+    let other = "Origin: http://10.0.0.7:65080\r\n";
+    let own = "Origin: http://127.0.0.1:65080\r\n";
+    assert_eq!(exchange(&upgrade("/", own), options()).await.0.status, 101);
+    assert_eq!(
+        exchange(&upgrade("/", other), options()).await.0.status,
+        403
+    );
+    let mut wide = options();
+    wide.origin_policy = OriginPolicy::LocalNetwork;
+    assert_eq!(
+        exchange(&upgrade("/", own), wide.clone()).await.0.status,
+        101
+    );
+    assert_eq!(exchange(&upgrade("/", other), wide).await.0.status, 101);
+    let mut listed = options().allow_origin("10.0.0.7:65080");
+    listed.origin_policy = OriginPolicy::Listed;
+    assert_eq!(
+        exchange(&upgrade("/", own), listed.clone()).await.0.status,
+        101
+    );
+    assert_eq!(exchange(&upgrade("/", other), listed).await.0.status, 101);
+}
+
+#[test]
+fn wasm_files_have_their_type() {
+    static W: &[u8] = b"\0asm";
+    let f = File::wasm("/app.wasm", W);
+    assert_eq!((f.content_type, f.gzip), ("application/wasm", false));
+    let f = File::wasm_gzip("/app.wasm", W);
+    assert_eq!((f.content_type, f.gzip), ("application/wasm", true));
+    for f in FILES {
+        if f.path.ends_with(".wasm") {
+            assert_eq!(f.content_type, "application/wasm", "{}", f.path);
+        }
+    }
+}
+
 #[test]
 fn the_defaults() {
     let o = WebOptions::default();
     assert_eq!(o.max_head_bytes, 8192);
     assert_eq!(o.head_timeout, Duration::from_secs(5));
     assert_eq!(o.response_timeout, Duration::from_secs(30));
-    assert_eq!(o.max_handshakes, 8);
+    assert_eq!(o.max_handshakes, 16);
+    assert_eq!(o.max_per_source, 4);
+    assert_eq!(o.origin_policy, OriginPolicy::SameHost);
+    assert!(o.allowed_origins.is_empty());
     assert_eq!(o.index, "/index.html");
     assert_eq!(o.ws_path, "/");
     assert!(!o.allow_null_origin);

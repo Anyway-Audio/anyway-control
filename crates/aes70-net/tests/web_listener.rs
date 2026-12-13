@@ -168,7 +168,7 @@ async fn one_session_table_for_tcp_and_websocket() {
     let held = TcpStream::connect(tcp).await.unwrap();
     until_sessions(&handle, 1).await;
     // The handshake succeeds; then the device has no seat: closed.
-    let mut ws = websocket(web, "http://localhost").await;
+    let mut ws = websocket(web, &format!("http://{web}")).await;
     match soon("close", ws.next()).await {
         Some(Ok(Message::Close(Some(f)))) => assert_eq!(u16::from(f.code), 1000),
         other => panic!("{other:?}"),
@@ -177,7 +177,7 @@ async fn one_session_table_for_tcp_and_websocket() {
     drop(held);
     until_sessions(&handle, 0).await;
 
-    let ws = websocket(web, "http://localhost").await;
+    let ws = websocket(web, &format!("http://{web}")).await;
     until_sessions(&handle, 1).await;
     let mut refused = TcpStream::connect(tcp).await.unwrap();
     let mut buf = [0u8; 16];
@@ -196,7 +196,7 @@ async fn one_session_table_for_tcp_and_websocket() {
 async fn at_most_8_handshakes_at_once() {
     let (_handle, _, _, web) = amp(aes70_device::Limits::default()).await;
     let mut idle = Vec::new();
-    for _ in 0..8 {
+    for _ in 0..aes70_net::web::MAX_HANDSHAKES {
         idle.push(TcpStream::connect(web).await.unwrap());
     }
     // Accepted in order: the eight are handshaking when the ninth comes.

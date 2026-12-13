@@ -373,27 +373,42 @@ tokio::spawn(server.run());
 ```
 
 Who may connect (the owner's ruling: control only from pages served by
-engines on the local network): every request's `Host`, and the upgrade's
-`Origin` when there is one, must be an IPv4 literal in 10/8, 172.16/12,
-192.168/16, 169.254/16 or 127/8, a bracketed IPv6 literal in fc00::/7,
-fe80::/10 or `::1`, a name ending in `.local`, `localhost`, or a host
-listed with `WebOptions::allow_host`; anything else is 403. The `Host`
-rule stops DNS rebinding. `Origin` must be `http://` (an `https` page
-cannot open `ws://` anyway); `Origin: null` is refused unless
-`WebOptions::allow_null_origin`. Hosts are read strictly: lower case, no
-trailing dot, no user information, no IPv6 zone, an IPv4 literal only as
-four plain decimal parts (`2130706433` and `0x7f.1` are refused). An
-upgrade with no `Origin` (a program, not a browser) is accepted.
+engines on the local network). Every request's `Host` must be an IPv4
+literal in 10/8, 172.16/12, 192.168/16, 169.254/16 or 127/8, a bracketed
+IPv6 literal in fc00::/7, fe80::/10 or `::1`, a name ending in `.local`,
+`localhost`, or a host listed with `WebOptions::allow_host` (exact names
+or literals only; 100.64/10, carrier NAT and some mesh VPNs, is refused
+unless listed); anything else is 403. This stops DNS rebinding. On the
+upgrade, `WebOptions::origin_policy` decides which pages may open the
+WebSocket:
+
+| `OriginPolicy` | Accepts an `Origin` of |
+|---|---|
+| `SameHost` (default) | the engine's own page: the same host and port as the request's `Host` |
+| `Listed` | that, and the exact `host:port` origins given with `WebOptions::allow_origin` (other engines, from their peer list) |
+| `LocalNetwork` | any `http://` page whose host passes the `Host` rule, any port: wider than "pages served by engines" (a router's or NAS's page qualifies), for reaching an engine from another engine's page before peer lists exist |
+
+Under every policy an upgrade with no `Origin` (a program, not a
+browser) is accepted, `Origin` must be `http://` (an `https` page cannot
+open `ws://` anyway), and `Origin: null` is refused unless
+`WebOptions::allow_null_origin`. Hosts are read strictly after
+lower-casing: no trailing dot, no user information, no IPv6 zone, an IPv4
+literal only as four plain decimal parts (`2130706433` and `0x7f.1` are
+refused).
 
 Files: `GET` and `HEAD` only (405 otherwise, with `Allow`), the path
 matched exactly (404), `/` served as `WebOptions::index`
 (`/index.html`); gzip when the request takes it, 406 when only a gzipped
 form exists and it does not. Every answer has `Content-Length`,
 `Cache-Control: no-cache`, `X-Content-Type-Options: nosniff` and
-`Connection: close`; files have the `Content-Security-Policy`
+`Referrer-Policy: no-referrer`, `Cross-Origin-Resource-Policy:
+same-origin` and `Connection: close`; files have the `Content-Security-Policy`
 `web::CONTENT_SECURITY_POLICY` (the page's own scripts, styles and
 WebAssembly, `connect-src 'self' ws:` so the page reaches other engines,
-nothing else, no framing).
+nothing else, no framing). A page must therefore keep its scripts, styles
+and images in files of its own: no inline script, no `<style>` element or
+`style=` attribute, no `data:` image; serve `.wasm` as `application/wasm`
+(`File::wasm`, `File::wasm_gzip`).
 
 ## Limits
 
