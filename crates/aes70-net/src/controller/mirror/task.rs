@@ -130,7 +130,8 @@ pub(super) async fn supervise<C, F>(
                     delay = first;
                 }
             }
-            // Refused, or no answer in time.
+            // Refused, or no answer in time. PROVISIONAL
+            // (aes70_net::PROVISIONAL): this counts as a failed attempt.
             Ok(Err(_)) | Err(_) => {
                 {
                     let mut inner = shared.lock();
@@ -142,6 +143,9 @@ pub(super) async fn supervise<C, F>(
         if !options.reconnect {
             return;
         }
+        // PROVISIONAL (aes70_net::PROVISIONAL): the retry delay starts at
+        // first_retry_ms, doubles to max_retry_ms and starts over after a
+        // sync that reached Live.
         let wait = tokio::time::sleep(Duration::from_millis(delay));
         if unless_gone(&mut rings, wait).await.is_none() {
             return;

@@ -15,17 +15,23 @@
 //! Each round starts `mirror_tcp` (no reconnect, default limits,
 //! `command_timeout_ms` 500) and the listener, on accepting, sends one of:
 //! the recording damaged (bit flips, truncation, PDUs duplicated and
-//! reordered, size fields and counts raised) in random chunks; random
+//! reordered, size fields and counts raised) in random chunks, either
+//! anywhere or only after the sync, once the mirror is Live; random
 //! bytes; an endless stream of valid notifications nobody subscribed to
 //! (64 MiB or until the socket closes); nothing at all. Changes are drained
 //! throughout.
 //!
 //! Every round asserts that the task ends (on its own, or once the handle
-//! is dropped) within 30 s of real time, so nothing panics or hangs; that
-//! the peak of live bytes above the round's start, counted by a counting
-//! allocator over the whole binary (this file holds only this test), stays
-//! under `MirrorLimits::max_total_bytes + Limits::max_queued_bytes + 8 MiB`;
-//! and that once the handle is dropped and the task has ended, live bytes
+//! is dropped) within 30 s of real time, so nothing hangs; that no thread
+//! panicked (a panic hook counts them, the task's own included, which
+//! tokio otherwise only prints), and that a task that ended did so
+//! through a loss it reported; that the peak of live bytes above the
+//! round's start, counted by a counting allocator over the whole binary
+//! (this file holds only this test), stays under
+//! `MirrorLimits::max_total_bytes + Limits::max_queued_bytes + 8 MiB`, and,
+//! in a flood round, under `Limits::max_queued_bytes + 4 MiB` (the flood
+//! is 64 MiB, so a mirror that kept what nobody subscribed to would fail
+//! it though it passes the general bound); and that once the handle is dropped and the task has ended, live bytes
 //! are back within 64 KiB of the baseline taken before the first round.
 //!
 //! Deterministic input: seed 7 and 200 rounds; `AES70_HOSTILE_SEED` and
@@ -92,6 +98,26 @@ const ROUNDS: usize = 200;
 const PATIENCE: Duration = Duration::from_secs(30);
 /// The most a notification flood sends.
 const FLOOD_BYTES: usize = 64 << 20;
+/// How long a damaged playback waits for the mirror to send the commands
+/// a PDU answers before it gives up on the rest.
+const STALL: Duration = Duration::from_millis(300);
+/// How long the playback stays silent at its end.
+const SILENCE: Duration = Duration::from_millis(300);
+/// The keep-alive interval of the mirror under test: three silent
+/// intervals close a connection.
+const KEEP_ALIVE_MS: u32 = 200;
+
+/// Panics seen by any thread since the hook was installed.
+static PANICS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// Counts every panic, then does what the hook did before.
+fn count_panics() {
+    let before = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        PANICS.fetch_add(1, Ordering::SeqCst);
+        before(info);
+    }));
+}
 
 /// A PDU the device sent, and how many commands the mirror had sent
 /// before it.
@@ -110,8 +136,10 @@ fn commands_in(framer: &mut Framer, bytes: &[u8]) -> usize {
 }
 
 /// The session the virtual amp has with a mirror: sync, `watch_all` (asked
-/// before the first turn, as the test's handle asks it), ten changes.
-fn recorded() -> Vec<Sent> {
+/// before the first turn, as the test's handle asks it), ten changes; and
+/// how many of its PDUs come before the first change, the mirror being
+/// Live after them.
+fn recorded() -> (Vec<Sent>, usize) {
     let (mut dev, ch) = amp();
     let session = dev.connect(0).unwrap().session;
     let mut conn = Connection::new(Limits::default(), 0);
@@ -146,6 +174,7 @@ fn recorded() -> Vec<Sent> {
         }
     };
     assert_eq!(pump(&mut dev, &mut sent), MirrorState::Live);
+    let live_at = sent.len();
     for i in 0..10 {
         let c = ch[i % 2];
         if i % 3 == 0 {
@@ -155,7 +184,7 @@ fn recorded() -> Vec<Sent> {
         }
         pump(&mut dev, &mut sent);
     }
-    sent
+    (sent, live_at)
 }
 
 /// A xorshift generator: the same seed always gives the same numbers.
@@ -203,28 +232,29 @@ fn amount(rng: &mut Rng) -> u64 {
 }
 
 /// The session, damaged by one to four mutations, as the core test damages
-/// it. PDU offsets: size at 3 (4 bytes), message count at 8 (2), the first
+/// it, touching only the PDUs from index `from` on (so `from` PDUs of the
+/// sync are sent as recorded). PDU offsets: size at 3 (4 bytes), message count at 8 (2), the first
 /// message's size at 10 (4), a response's parameter count at 19 (1). A PDU
 /// moved or copied keeps the count it waits for.
-fn mutated(session: &[Sent], rng: &mut Rng) -> Vec<Sent> {
+fn mutated(session: &[Sent], from: usize, rng: &mut Rng) -> Vec<Sent> {
     let mut steps = session.to_vec();
     for _ in 0..=rng.below(4) {
-        if steps.is_empty() {
+        if steps.len() <= from {
             break;
         }
-        let i = rng.below(steps.len());
+        let i = from + rng.below(steps.len() - from);
         let kind = rng.below(9);
         match kind {
             // A PDU sent again, somewhere else.
             0 => {
                 let copy = steps[i].clone();
-                let at = rng.below(steps.len() + 1);
+                let at = from + rng.below(steps.len() - from + 1);
                 steps.insert(at, copy);
                 continue;
             }
             // Two PDUs swapped.
             1 => {
-                let j = rng.below(steps.len());
+                let j = from + rng.below(steps.len() - from);
                 steps.swap(i, j);
                 continue;
             }
@@ -314,7 +344,10 @@ async fn count_commands(mut read: OwnedReadHalf, count: watch::Sender<Option<usi
 enum Kind {
     /// The recording, undamaged (the warm-up round only).
     Clean,
+    /// Damaged anywhere, the sync included.
     Damaged,
+    /// The sync as recorded, the changes after it damaged.
+    DamagedLate,
     Random,
     Flood,
     Nothing,
@@ -328,6 +361,7 @@ async fn round(
     listener: &TcpListener,
     kind: Kind,
     session: &[Sent],
+    live_at: usize,
     flood: &[u8],
     rng: &mut Rng,
 ) -> (MirrorState, Option<CloseReason>) {
@@ -335,6 +369,7 @@ async fn round(
     let mut options = MirrorOptions::default();
     options.reconnect = false;
     options.limits.command_timeout_ms = 500;
+    options.limits.keep_alive_ms = KEEP_ALIVE_MS;
     let handle = mirror_tcp(addr.to_string(), options);
     handle.watch_all();
     // Held by the waker, so by the task's shared state: back to one
@@ -349,6 +384,9 @@ async fn round(
         .await
         .expect("the mirror connects")
         .expect("accept");
+    // Small writes in turn with the mirror's: Nagle's wait for an
+    // acknowledgement would add 40 ms to each.
+    stream.set_nodelay(true).unwrap();
     let (read, mut write) = stream.into_split();
     let (count_tx, mut count) = watch::channel(Some(0));
     let reader = tokio::spawn(count_commands(read, count_tx));
@@ -358,7 +396,8 @@ async fn round(
     let close_after = rng.below(4) != 0;
     let plan: Vec<Sent> = match kind {
         Kind::Clean => session.to_vec(),
-        Kind::Damaged => mutated(session, rng),
+        Kind::Damaged => mutated(session, 0, rng),
+        Kind::DamagedLate => mutated(session, live_at, rng),
         Kind::Random => {
             let len = 1 + rng.below(64 << 10);
             vec![(0, (0..len).map(|_| rng.next_u64() as u8).collect())]
@@ -372,12 +411,19 @@ async fn round(
 
     let device = async {
         match kind {
-            Kind::Clean | Kind::Damaged | Kind::Random => {
+            Kind::Clean | Kind::Damaged | Kind::DamagedLate | Kind::Random => {
                 'pdus: for ((wait_for, _), pieces) in plan.iter().zip(&cut) {
                     // Until the mirror has sent the commands this PDU
                     // answers, or has closed.
                     let ready = count.wait_for(|c| c.is_none_or(|c| c >= *wait_for));
-                    match tokio::time::timeout(PATIENCE, ready).await {
+                    // The clean playback is patient; a damaged one that the
+                    // mirror never answers is given up on.
+                    let stall = if matches!(kind, Kind::Clean) {
+                        PATIENCE
+                    } else {
+                        STALL
+                    };
+                    match tokio::time::timeout(stall, ready).await {
                         Ok(Ok(c)) if c.is_some() => {}
                         _ => break 'pdus,
                     }
@@ -389,11 +435,7 @@ async fn round(
                 }
                 if matches!(kind, Kind::Clean) || !close_after {
                     // Silent from here: the mirror stays, or gives up.
-                    let _ = tokio::time::timeout(
-                        Duration::from_secs(1),
-                        count.wait_for(Option::is_none),
-                    )
-                    .await;
+                    let _ = tokio::time::timeout(SILENCE, count.wait_for(Option::is_none)).await;
                 }
                 let quiet = handle.read(Mirror::state);
                 let _ = write.shutdown().await;
@@ -420,6 +462,12 @@ async fn round(
     let drain = drained(&handle);
     let (state, ()) = tokio::join!(device, drain);
     let loss = handle.last_loss();
+    // Every end, with reconnecting off, is reported as a loss; a task that
+    // ended without one died of a panic or an abort.
+    assert!(
+        loss.is_some() || handle.is_running(),
+        "{kind:?}: the task ended without reporting a loss"
+    );
 
     // Ended on its own, or ends now that the handle is dropped.
     drop(handle);
@@ -439,7 +487,7 @@ async fn round(
     (state, loss)
 }
 
-/// Takes the changes until the task has ended, or a second after it went
+/// Takes the changes until the task has ended, or `SILENCE` after it went
 /// quiet.
 async fn drained(handle: &MirrorHandle) {
     loop {
@@ -447,7 +495,7 @@ async fn drained(handle: &MirrorHandle) {
         if !handle.is_running() {
             return;
         }
-        if tokio::time::timeout(Duration::from_secs(1), handle.changed())
+        if tokio::time::timeout(SILENCE, handle.changed())
             .await
             .is_err()
         {
@@ -475,49 +523,75 @@ fn flood_pdu() -> Vec<u8> {
 
 #[tokio::test(flavor = "current_thread")]
 async fn a_hostile_tcp_device_cannot_grow_or_hang_a_mirror() {
-    let session = recorded();
-    assert!(session.len() > 20);
+    count_panics();
+    let (session, live_at) = recorded();
+    assert!(session.len() > 20 && live_at > 5 && live_at < session.len());
     let flood = flood_pdu().repeat(2);
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
 
     // The undamaged recording, played back over the socket, is the real
     // session; it also makes, before the baseline, what is made once.
     let mut rng = Rng::new(1);
-    let (clean, _) = round(&listener, Kind::Clean, &session, &flood, &mut rng).await;
+    let (clean, _) = round(&listener, Kind::Clean, &session, live_at, &flood, &mut rng).await;
     assert_eq!(clean, MirrorState::Live, "the clean playback reaches Live");
+    assert_eq!(
+        PANICS.load(Ordering::SeqCst),
+        0,
+        "the warm-up round panicked"
+    );
     tokio::time::sleep(Duration::from_millis(50)).await;
     let baseline = LIVE.load(Ordering::Relaxed);
 
     let bound = (MirrorLimits::default().max_total_bytes
         + Limits::default().max_queued_bytes
         + (8 << 20)) as isize;
+    let flood_bound = (Limits::default().max_queued_bytes + (4 << 20)) as isize;
     let rounds = env_or("AES70_HOSTILE_ROUNDS", ROUNDS);
     let seed = env_or("AES70_HOSTILE_SEED", SEED);
     let mut rng = Rng::new(seed);
     let started = Instant::now();
-    let (mut worst, mut worst_left) = (0isize, 0isize);
-    let mut kinds = [0usize; 4];
-    let mut spent = [Duration::ZERO; 4];
+    let (mut worst, mut worst_flood, mut worst_left) = (0isize, 0isize, 0isize);
+    let mut kinds = [0usize; 5];
+    let mut spent = [Duration::ZERO; 5];
+    let mut live = [0usize; 5];
     let mut losses = std::collections::BTreeMap::new();
-    let mut live = 0;
     for n in 0..rounds {
-        let pick = rng.below(4);
+        let pick = rng.below(5);
         kinds[pick] += 1;
-        let kind = [Kind::Damaged, Kind::Random, Kind::Flood, Kind::Nothing][pick];
+        let kind = [
+            Kind::Damaged,
+            Kind::DamagedLate,
+            Kind::Random,
+            Kind::Flood,
+            Kind::Nothing,
+        ][pick];
         let start = LIVE.load(Ordering::Relaxed);
         PEAK.store(start, Ordering::Relaxed);
         let began = Instant::now();
-        let (state, loss) = round(&listener, kind, &session, &flood, &mut rng).await;
+        let (state, loss) = round(&listener, kind, &session, live_at, &flood, &mut rng).await;
         *losses
             .entry(format!("{kind:?}: {loss:?}"))
             .or_insert(0usize) += 1;
         spent[pick] += began.elapsed();
-        live += usize::from(state == MirrorState::Live);
+        live[pick] += usize::from(state == MirrorState::Live);
+        assert_eq!(
+            PANICS.load(Ordering::SeqCst),
+            0,
+            "round {n} ({kind:?}): a thread panicked"
+        );
         let peak = PEAK.load(Ordering::Relaxed) - start;
         assert!(
             peak < bound,
             "round {n} ({kind:?}) peaked at {peak} B above its start, past {bound} B"
         );
+        if matches!(kind, Kind::Flood) {
+            assert!(
+                peak < flood_bound,
+                "round {n} (Flood) peaked at {peak} B above its start, past {flood_bound} B \
+                 although nobody subscribed to what it sent"
+            );
+            worst_flood = worst_flood.max(peak);
+        }
         worst = worst.max(peak);
         // What the runtime frees a moment later (a stream's shutdown
         // task) is given that moment.
@@ -536,11 +610,11 @@ async fn a_hostile_tcp_device_cannot_grow_or_hang_a_mirror() {
         worst_left = worst_left.max(left.abs());
     }
     println!(
-        "seed {seed}: {rounds} rounds (damaged, random, flood, nothing: {kinds:?}, taking \
-         {spent:?}) in {:?}; \
-         {live} rounds Live when the device went quiet; worst peak {worst} B above \
-         the round's start (bound {bound} B); at most {worst_left} B away from the baseline; \
-         losses {losses:?}",
+        "seed {seed}: {rounds} rounds (damaged, damaged late, random, flood, nothing: \
+         {kinds:?}, taking {spent:?}) in {:?}; rounds Live when the device went quiet, by \
+         kind: {live:?}; worst peak {worst} B above the round's start (bound {bound} B), \
+         of a flood {worst_flood} B (bound {flood_bound} B); at most {worst_left} B away \
+         from the baseline; losses {losses:?}",
         started.elapsed()
     );
 }

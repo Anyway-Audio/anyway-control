@@ -383,5 +383,12 @@ to its baseline.
 ## Provisional rules
 
 `aes70_net::PROVISIONAL` lists the adapters' rules that neither the
-standard nor the wire-format notes settle, one line each. There are none:
-the adapters add no rule of their own.
+standard nor the wire-format notes settle, one line each. They are the
+mirror supervisor's:
+
+- mirror and mirror_tcp wait first_retry_ms after a failed attempt or a loss, doubled after each attempt that does not reach Live, up to max_retry_ms; a sync that reaches Live starts it again from first_retry_ms
+- MirrorHandle keeps watch, unwatch and watch_all as each object's latest wish, watch_all clearing those before it, until the task hands them to the mirror on a connection
+- a write MirrorHandle::set queued that the mirror then refuses ends with WriteFailed carrying the mirror's error; one still queued when the connection is lost carries Closed with the connection's reason
+- MirrorHandle::set queues one value per property, a newer value replacing the queued one in its place; the properties queued count against max_changes with the mirror's own writes
+- an attempt to connect fails when the connect closure returns an error (for mirror_tcp, when the connection is refused or the address does not resolve), past connect_timeout_ms, or when its connection is lost before the sync reaches Live; MirrorHandle::failed_attempts counts them since the mirror was last Live, and each wakes the wake function
+- a write MirrorHandle::set queued, or the mirror held, when the task ends (panic, abort, runtime shutdown, even before its first poll) ends with WriteFailed carrying TaskEnded, then Change::Ended is queued; from then on is_running() is false, set() is TaskEnded at once, watch, unwatch and watch_all do nothing, and changed() resolves at once

@@ -320,7 +320,7 @@ where
     F: Future<Output = ()>,
 {
     let (done, finished) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
+    let thread = std::thread::spawn(move || {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
@@ -333,7 +333,11 @@ where
         Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
             panic!("not done within 30 s of real time: the runtime was starved")
         }
-        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => panic!("the body panicked"),
+        // The body panicked: pass its message on.
+        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => match thread.join() {
+            Err(payload) => std::panic::resume_unwind(payload),
+            Ok(()) => panic!("the body ended without finishing"),
+        },
     }
 }
 

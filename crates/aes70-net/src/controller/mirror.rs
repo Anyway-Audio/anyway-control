@@ -211,9 +211,13 @@ impl Inner {
     }
 }
 
-/// A live mirror run over a network connection by a task of its own; clones share it, and
-/// the task ends once every clone is dropped. Every method may be called
-/// from any thread, in async code or not; none waits on the network.
+/// A live mirror run over a network connection by a task of its own;
+/// clones share it, and the task ends once every clone is dropped. Every
+/// method may be called from any thread, in async code or not; none waits
+/// on the network.
+///
+/// PROVISIONAL: the wishes, the queued writes, `failed_attempts` and the
+/// end of the task follow rules listed in `aes70_net::PROVISIONAL`.
 #[derive(Clone)]
 pub struct MirrorHandle {
     shared: Arc<Shared>,
