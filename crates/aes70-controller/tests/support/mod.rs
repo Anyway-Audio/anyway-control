@@ -4,7 +4,7 @@
 
 #![allow(dead_code)]
 
-use aes70_controller::{Connection, Limits};
+use aes70_controller::{Connection, Event, Limits};
 use aes70_device::{Device, SessionId};
 use aes70_model::{EventId, MethodId};
 use aes70_ocp1::{
@@ -172,6 +172,31 @@ impl Script {
     /// A keep-alive PDU.
     pub fn keep_alive(k: KeepAlive) -> Vec<u8> {
         pdu(&Pdu::KeepAlive(k))
+    }
+}
+
+/// Subscribes `conn` to each (emitter, event) in `pairs`, a script
+/// answering each command OK, and takes the answers.
+///
+/// # Panics
+///
+/// When a subscribe is refused or its answer is not the next event.
+pub fn subscribe_all(conn: &mut Connection, pairs: &[(u32, EventId)]) {
+    let mut script = Script::new();
+    for &(emitter, event) in pairs {
+        let id = conn
+            .subscribe(emitter, event, 0)
+            .expect("room to subscribe");
+        let sent = script.read(conn);
+        let handle = sent.last().expect("a subscribe command").handle;
+        conn.receive(&Script::answer(handle, 0, 0, &[]), 0);
+        match conn.poll_event() {
+            Some(Event::Answer {
+                id: got,
+                result: Ok(_),
+            }) if got == id => {}
+            other => panic!("expected the subscribe answered OK, got {other:?}"),
+        }
     }
 }
 

@@ -1,4 +1,5 @@
 use crate::call::Decoder;
+use crate::subscribe::{self, Finished, Join, Key, Leave, Style, Subscriptions};
 use crate::{Call, CloseReason, Error, Limits};
 use aes70_model::{EventId, OcaStatus};
 use aes70_ocp1::{decode_pdu, encode_pdu, Command, Framer, KeepAlive, Pdu, Response};
@@ -133,6 +134,7 @@ pub struct Connection {
     event_bytes: usize,
     closed: Option<CloseReason>,
     dropped_answers: u64,
+    subscriptions: Subscriptions,
 }
 
 impl fmt::Debug for Connection {
@@ -142,6 +144,7 @@ impl fmt::Debug for Connection {
             .field("outstanding", &self.outstanding.len())
             .field("waiting", &self.waiting.len())
             .field("events", &self.events.len())
+            .field("subscriptions", &self.subscriptions.count())
             .field("closed", &self.closed)
             .finish_non_exhaustive()
     }
@@ -155,6 +158,14 @@ fn event_bytes(event: &Event) -> usize {
         Event::Answer { result: Ok(a), .. } => a.params.len(),
         Event::Notification(n) => n.data.len(),
         _ => 0,
+    }
+}
+
+/// What a subscribe or unsubscribe answers on success.
+fn empty_answer() -> Answer {
+    Answer {
+        param_count: 0,
+        params: Vec::new(),
     }
 }
 
@@ -194,6 +205,7 @@ impl Connection {
             event_bytes: 0,
             closed: None,
             dropped_answers: 0,
+            subscriptions: Subscriptions::default(),
         };
         c.queue_keep_alive();
         c
@@ -344,16 +356,22 @@ impl Connection {
             .into_values()
             .collect();
         outstanding.sort_unstable_by_key(|o| o.seq);
-        let ids = outstanding
+        let ids: Vec<CommandId> = outstanding
             .into_iter()
             .map(|o| o.id)
-            .chain(core::mem::take(&mut self.waiting).into_iter().map(|w| w.id));
-        for id in ids {
-            self.events.push_back(Event::Answer {
-                id,
-                result: Err(Error::Closed(reason.clone())),
-            });
+            .chain(core::mem::take(&mut self.waiting).into_iter().map(|w| w.id))
+            .collect();
+        for wire in ids {
+            // A subscription command ends for the users waiting on it.
+            let users = self.subscriptions.users_of(wire);
+            for id in users.unwrap_or_else(|| vec![wire]) {
+                self.events.push_back(Event::Answer {
+                    id,
+                    result: Err(Error::Closed(reason.clone())),
+                });
+            }
         }
+        self.subscriptions.clear();
         self.events.push_back(Event::Closed(reason));
         self.live.clear();
         self.waiting_bytes = 0;
@@ -370,6 +388,125 @@ impl Connection {
     /// a handle, and ones for a handle never sent.
     pub fn dropped_answers(&self) -> u64 {
         self.dropped_answers
+    }
+
+    /// Subscribes to `event` of object `emitter`, counting users per
+    /// (emitter, event): the first user sends the subscribe command, and a
+    /// later one completes at once without bytes on the wire, or, while the
+    /// first user's command is on the wire, with its outcome. The first
+    /// subscribe uses `AddSubscription2`; if the device refuses it with
+    /// `NotImplemented` or `BadMethod`, the connection switches to the old
+    /// style (`AddSubscription`) for good and repeats the command. The
+    /// returned ID gets one `Event::Answer`: `Ok` with an empty answer, or
+    /// the final error, which every user waiting on that command gets too,
+    /// the pair then having no users.
+    ///
+    /// `Err`: `Busy` past `Limits::max_subscriptions` pairs, while the
+    /// pair's removal is on the wire, when `max_pending_events` events are
+    /// pending (for an answer given at once), or when the command cannot be
+    /// queued; `Closed` once closed.
+    pub fn subscribe(
+        &mut self,
+        emitter: u32,
+        event: EventId,
+        now: u64,
+    ) -> Result<CommandId, Error> {
+        self.advance(now);
+        self.check_open()?;
+        let key: Key = (emitter, event);
+        match self
+            .subscriptions
+            .join(key, self.limits.max_subscriptions)?
+        {
+            Join::Now => {
+                let id = self.answer_now()?;
+                self.subscriptions.joined(key);
+                Ok(id)
+            }
+            Join::Wait => {
+                let id = self.new_id();
+                self.subscriptions.wait(key, id);
+                Ok(id)
+            }
+            Join::Send(style) => {
+                let wire = self.send(subscribe::add_call(key, style), now)?.id();
+                let id = self.new_id();
+                self.subscriptions.adding(key, style, wire, id);
+                Ok(id)
+            }
+        }
+    }
+
+    /// Unsubscribes one user from `event` of object `emitter`. The last
+    /// user sends the removal in the style the subscription was made in and
+    /// gets its result (the pair is forgotten even when it fails); any other
+    /// user, or one of a pair nobody holds, completes at once with `Ok` and
+    /// no bytes on the wire. The returned ID gets one `Event::Answer`.
+    ///
+    /// `Err`: `Busy` for the last user while the pair's subscribe is on the
+    /// wire, when `max_pending_events` events are pending (for an answer
+    /// given at once), or when the command cannot be queued; `Closed` once
+    /// closed.
+    pub fn unsubscribe(
+        &mut self,
+        emitter: u32,
+        event: EventId,
+        now: u64,
+    ) -> Result<CommandId, Error> {
+        self.advance(now);
+        self.check_open()?;
+        let key: Key = (emitter, event);
+        match self.subscriptions.leave(key)? {
+            Leave::NotHeld => self.answer_now(),
+            Leave::Drop => {
+                let id = self.answer_now()?;
+                self.subscriptions.left(key);
+                Ok(id)
+            }
+            Leave::Send(style) => {
+                let wire = self.send(subscribe::remove_call(key, style), now)?.id();
+                let id = self.new_id();
+                self.subscriptions.removing(key, wire, id);
+                Ok(id)
+            }
+        }
+    }
+
+    /// The subscription style the device takes; `None` until a subscribe
+    /// has been answered `OK`, or refused in the new style.
+    pub fn style(&self) -> Option<Style> {
+        self.subscriptions.style()
+    }
+
+    /// The (emitter, event) pairs with at least one user, the ones whose
+    /// subscribe is still on the wire included.
+    pub fn subscriptions(&self) -> usize {
+        self.subscriptions.count()
+    }
+
+    /// Notifications dropped so far because no user is subscribed to their
+    /// (emitter, event).
+    pub fn dropped_notifications(&self) -> u64 {
+        self.subscriptions.dropped()
+    }
+
+    /// `Closed` once closed.
+    fn check_open(&self) -> Result<(), Error> {
+        match &self.closed {
+            Some(reason) => Err(Error::Closed(reason.clone())),
+            None => Ok(()),
+        }
+    }
+
+    /// A new command ID answered `Ok` at once, with no bytes on the wire;
+    /// `Busy` when `max_pending_events` events are pending.
+    fn answer_now(&mut self) -> Result<CommandId, Error> {
+        if self.events.len() >= self.limits.max_pending_events {
+            return Err(Error::Busy);
+        }
+        let id = self.new_id();
+        self.end(id, Ok(empty_answer()));
+        Ok(id)
     }
 
     /// Takes the caller's time; one earlier than the latest given counts as
@@ -470,14 +607,46 @@ impl Connection {
         self.events.push_back(event);
     }
 
-    /// Ends live command `id` with `result`.
+    /// Ends live command `id` with `result`. A subscription command ends
+    /// for the users waiting on it instead, with an empty answer on
+    /// success; their answers hold no bytes and are not checked against
+    /// `max_pending_events`, as the caller made them.
     fn end(&mut self, id: CommandId, result: Result<Answer, Error>) {
         self.live.remove(&id);
-        self.push_event(Event::Answer { id, result });
+        match self.subscriptions.finished(id, &result) {
+            None => self.push_event(Event::Answer { id, result }),
+            Some(Finished::Done(users)) => {
+                let result = result.map(|_| empty_answer());
+                self.end_users(users, &result);
+            }
+            Some(Finished::Retry(key)) => {
+                let call = subscribe::add_call(key, Style::Old);
+                match self.send(call, self.clock) {
+                    Ok(token) => self.subscriptions.retrying(key, token.id()),
+                    Err(e) => {
+                        let users = self.subscriptions.fail(key);
+                        self.end_users(users, &Err(e));
+                    }
+                }
+            }
+        }
     }
 
+    /// Ends each of `users` with `result`.
+    fn end_users(&mut self, users: Vec<CommandId>, result: &Result<Answer, Error>) {
+        for id in users {
+            self.live.remove(&id);
+            self.push_event(Event::Answer {
+                id,
+                result: result.clone(),
+            });
+        }
+    }
+
+    /// Queues notification `n` when a user is subscribed to its (emitter,
+    /// event); else drops and counts it.
     fn notify(&mut self, n: Notification) {
-        if self.room(n.data.len()) {
+        if self.subscriptions.take(&n) && self.room(n.data.len()) {
             self.push_event(Event::Notification(n));
         }
     }

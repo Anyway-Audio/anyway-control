@@ -69,6 +69,31 @@ assert_eq!(token.finish(result), Ok((-6.0, -80.0, 12.0)));
   (4 MiB) of answer parameters and notification data not taken with
   `CloseReason::Limit("event bytes")`.
 
+## Subscriptions
+
+`Connection::subscribe(emitter, event, now)` counts users per (emitter,
+event). The first user sends the subscribe command to the subscription
+manager (object 4); a later user is answered at once, with no bytes on the
+wire, or, while the first user's command is still on the wire, with that
+command's outcome. If the subscribe fails, every user waiting on it gets the
+error and the pair has no users again. `unsubscribe` by the last user sends
+the removal and reports its result; by any other user, or for a pair nobody
+holds, it is answered at once. Either way the returned `CommandId` gets
+exactly one `Event::Answer`, `Ok` with an empty `Answer` on success.
+
+The first subscribe uses AES70-2024's `AddSubscription2` (3.8). A device
+that refuses it with `NotImplemented` or `BadMethod` is switched to the
+older `AddSubscription` (3.1) for good, and the command is repeated inside
+the connection: the caller still sees one answer. `style()` tells which
+(`None` until settled); removals use the matching method (3.9 or 3.2).
+
+A notification for a pair nobody is subscribed to is dropped and counted
+(`dropped_notifications`), and the table holds at most
+`Limits::max_subscriptions` (65,536) pairs; past it `subscribe` is
+`Error::Busy`. Closing forgets every subscription. `property_changed(&n,
+class)` reads a property-changed notification's property and new value, as
+the type the model gives that property in `class` or an ancestor.
+
 ## Generated calls, proxies and notification readers
 
 `aes70_controller::generated` is written by the generator from the model,
@@ -102,8 +127,8 @@ one entry per method, class, property and event:
 
 ## What is not there yet
 
-- Subscriptions, a tokio TCP adapter (and so a `Caller`) and a mirror of a
-  device's objects.
+- A tokio TCP adapter (and so a `Caller`) and a mirror of a device's
+  objects.
 - Commands a device sends are ignored, and an old-style notification's
   subscriber context is dropped.
 - Checked only against `aes70-device`.
@@ -125,3 +150,15 @@ the model nor the wire-format notes settle, one line each:
 - a whole PDU of any type counts as hearing from the device
 - a command's timeout runs from when it goes on the wire, not from when it is queued
 - a keep-alive interval of 0 sends no keep-alive and never closes for silence
+- the first subscribe uses AddSubscription2 (3.8) with delivery mode Normal and an empty destination
+- a subscribe answered NotImplemented or BadMethod switches the connection to the old style for good and is repeated with AddSubscription (3.1)
+- an old-style subscribe names subscriber method 1.1 of object 0, an empty context, delivery mode Normal and an empty destination
+- the caller sees one answer per subscribe or unsubscribe, carrying the final result
+- unsubscribe uses the removal of the subscription's style (3.9 or 3.2)
+- a notification for an (emitter, event) with no user is dropped and counted
+- past max_subscriptions (65,536) pairs a subscribe of a new pair is Busy
+- the style is settled by the first subscribe answered OK or refused NotImplemented or BadMethod; other failures leave it unsettled
+- once the new style has been answered OK, a refusal does not switch styles
+- the last user's unsubscribe while the pair's subscribe is on the wire, or a subscribe while its removal is on the wire, is Busy
+- a failed removal still forgets the pair
+- closing forgets every subscription

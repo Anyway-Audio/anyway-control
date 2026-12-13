@@ -27,6 +27,9 @@ pub struct Limits {
     /// The keep-alive interval, in ms (default 1000); 0 sends none and
     /// never closes for silence.
     pub keep_alive_ms: u32,
+    /// (emitter, event) pairs subscribed or on their way (default 65,536);
+    /// past it `subscribe` for a new pair is `Error::Busy`.
+    pub max_subscriptions: usize,
 }
 
 impl Default for Limits {
@@ -40,6 +43,7 @@ impl Default for Limits {
             max_pending_event_bytes: 4 << 20,
             command_timeout_ms: 5000,
             keep_alive_ms: 1000,
+            max_subscriptions: 65_536,
         }
     }
 }

@@ -10,7 +10,7 @@ use aes70_device::controls::Gain;
 use aes70_device::{Device, DeviceInfo};
 use aes70_model::{oca_gain, oca_root, EventId, OcaStatus};
 use aes70_ocp1::{to_bytes, DecodeError, KeepAlive, Params, Pdu, Response};
-use support::{pdu, Link, Script};
+use support::{pdu, subscribe_all, Link, Script};
 
 /// The gain's object number: the first one the device hands out.
 const GAIN: u32 = 4096;
@@ -396,6 +396,10 @@ fn time_going_back_counts_as_no_time() {
 fn both_notification_styles_arrive() {
     let mut conn = Connection::new(quiet(), 0);
     let event = EventId { level: 1, index: 1 };
+    subscribe_all(
+        &mut conn,
+        &[(GAIN, event), (GAIN + 1, event), (GAIN + 2, event)],
+    );
     conn.receive(&Script::notification1(GAIN, event, b"ctx", &[1, 2, 3]), 1);
     conn.receive(&Script::notification2(GAIN + 1, event, false, &[4, 5]), 2);
     conn.receive(&Script::notification2(GAIN + 2, event, true, &[6]), 3);
@@ -459,8 +463,9 @@ fn event_flood_closes_with_limit() {
         },
         0,
     );
-    let token = conn.send(get_gain(), 0).unwrap();
     let event = EventId { level: 1, index: 1 };
+    subscribe_all(&mut conn, &[(GAIN, event)]);
+    let token = conn.send(get_gain(), 0).unwrap();
     for i in 0..5 {
         conn.receive(&Script::notification2(GAIN, event, false, &[i]), 1);
     }
@@ -502,6 +507,7 @@ fn limits_default() {
     assert_eq!(l.max_pending_event_bytes, 4 << 20);
     assert_eq!(l.command_timeout_ms, 5000);
     assert_eq!(l.keep_alive_ms, 1000);
+    assert_eq!(l.max_subscriptions, 65_536);
 }
 
 #[test]
@@ -514,8 +520,9 @@ fn event_bytes_flood_closes_with_limit() {
         },
         0,
     );
-    let token = conn.send(get_gain(), 0).unwrap();
     let event = EventId { level: 1, index: 1 };
+    subscribe_all(&mut conn, &[(GAIN, event)]);
+    let token = conn.send(get_gain(), 0).unwrap();
     for i in 0..20 {
         conn.receive(&Script::notification2(GAIN, event, false, &[i; 100]), 1);
     }
@@ -550,10 +557,11 @@ fn answer_past_event_bytes_ends_closed() {
         },
         0,
     );
+    let event = EventId { level: 1, index: 1 };
+    subscribe_all(&mut conn, &[(GAIN, event)]);
     let mut script = Script::new();
     let token = conn.send(get_gain(), 0).unwrap();
     let h = script.read(&mut conn)[0].handle;
-    let event = EventId { level: 1, index: 1 };
     conn.receive(&Script::notification2(GAIN, event, false, &[0; 60]), 1);
     conn.receive(&Script::answer(h, 0, 3, &[0; 50]), 2);
     assert!(matches!(conn.poll_event(), Some(Event::Notification(_))));
@@ -573,6 +581,7 @@ fn taking_events_frees_their_bytes() {
         0,
     );
     let event = EventId { level: 1, index: 1 };
+    subscribe_all(&mut conn, &[(GAIN, event)]);
     for _ in 0..10 {
         conn.receive(&Script::notification2(GAIN, event, false, &[0; 80]), 1);
         assert!(matches!(conn.poll_event(), Some(Event::Notification(_))));
