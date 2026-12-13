@@ -362,7 +362,7 @@ Everything a device can make the controller hold is bounded:
 | `MirrorLimits` | `max_objects`: objects held, managers included | 100,000 |
 | | `max_depth`: block nesting below the root block | 64 |
 | | `max_value_bytes`: largest value kept | 64 KiB |
-| | `max_total_bytes`: per object its entry, class ID, role and list place, and while watched its property entries, values and limits | 64 MiB |
+| | `max_total_bytes`: per object its entry, class ID, role and list place, and while watched its property entries and the memory its values and limits hold (not their wire bytes) | 64 MiB |
 | | `max_changes`: changes waiting before the feed overflows; properties with a write not ended (`MirrorHandle::set`'s queue included) | 4096 |
 | `MirrorOptions` | `first_retry_ms` / `max_retry_ms`: waits between attempts | 1000 / 30,000 |
 | | `connect_timeout_ms`: one attempt to connect | 10,000 |
@@ -414,6 +414,15 @@ measures a mirror of about 100,000 objects against `max_total_bytes`.
   a mirror write refused so ends with `Change::WriteFailed` carrying
   `OutputFull`, and the mirror's other commands wait for room. Code that
   builds `Limits` field by field needs the new field.
+- `aes70-controller`: `MirrorLimits::max_total_bytes` now counts a
+  watched value (and its limits) by the memory it holds, not by its wire
+  bytes: every heap block it owns, each item of a list, struct, grid or map
+  as a whole `Value`, plus two words per block; a scalar counts nothing
+  beyond its property entry. A list of many small items counts many times
+  its wire size, so a mirror watching such values truncates sooner than
+  before (values past the budget are `Unreadable(TooLarge)`). The same
+  count is released when the value is replaced or dropped.
+  `max_value_bytes` still compares wire bytes. No API change.
 
 ## Rust version
 
@@ -462,7 +471,7 @@ the model nor the wire-format notes settle, one line each:
 - a subscribe, a block's member list or the manager list of the mirror's that times out is sent again once; a subscribe timing out again counts as a refusal
 - a block's member list or the manager list the mirror cannot read (refused, not decoding, or timed out twice) truncates the mirror; the block keeps the list it had, with members_read false, and once Live gives Change::Object
 - a watch of an object already watched and followed reads again its properties left Unreadable by Timeout or Closed, not those the device refused or that did not decode
-- the mirror builds an object's property entries when it is first watched and drops them when it is unwatched; max_total_bytes counts, per object, twice its map entry (B-tree nodes can be half empty), its class ID, role and place in a list, and while watched its property entries and stored values
+- the mirror builds an object's property entries when it is first watched and drops them when it is unwatched; max_total_bytes counts, per object, twice its map entry (B-tree nodes can be half empty), its class ID, role and place in a list, and while watched its property entries and the heap its stored values and limits hold (a whole Value per list, struct, grid or map item and two words per heap block), not their wire bytes
 - an object a block lists while another block holds it stays with the first owner, and moves to the listing block when the owner lets it go
 - the mirror gives no Change::Object during a sync: the reader reads objects() when Live comes, and a recovery gives one, before its Live, for each object whose followed or members_read ended different from before the loss or whose role or owner changed
 - the mirror has at most one write per property on the connection and one value waiting; a newer value replaces the waiting one, and a value equal to the one in flight drops it

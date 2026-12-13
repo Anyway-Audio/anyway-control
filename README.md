@@ -105,6 +105,15 @@ This writes the model crate's `src/generated/`, and the `src/generated.rs` of `a
   growing lists; adds on either side of an output give one notification
   each. A block too long to list (over 65535 members) counts one dropped
   event per announcement, not one per add.
+- `aes70-controller`: `MirrorLimits::max_total_bytes` now counts a
+  watched value (and its limits) by the memory it holds, not by its wire
+  bytes: every heap block it owns, each item of a list, struct, grid or map
+  as a whole `Value`, plus two words per block; a scalar counts nothing
+  beyond its property entry. A list of many small items counts many times
+  its wire size, so a mirror watching such values truncates sooner than
+  before (values past the budget are `Unreadable(TooLarge)`). The same
+  count is released when the value is replaced or dropped.
+  `max_value_bytes` still compares wire bytes. No API change.
 
 ## Changes in 0.1.0-alpha.3
 

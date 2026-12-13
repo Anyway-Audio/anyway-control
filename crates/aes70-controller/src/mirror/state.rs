@@ -8,35 +8,80 @@
 use super::sync::Work;
 use super::{Change, Mirror, MirrorState, ObjectEntry, PropertyEntry, ValueState};
 use crate::{generic, resolve_class, Error};
-use aes70_model::{PropertyId, PropertyInfo, OCA_BLOCK};
-use aes70_ocp1::{encode_value, Value};
+use aes70_model::{PropertyId, OCA_BLOCK};
+use aes70_ocp1::Value;
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::mem::size_of;
 
-/// The bytes `v` takes on the wire as a value of property `info`, or the
-/// size of a `Value` when it does not encode as that type (a limit typed
-/// otherwise).
-fn value_bytes(info: &PropertyInfo, v: &Value) -> usize {
-    let mut bytes = Vec::new();
-    match encode_value(&info.ty, v, &mut bytes) {
-        Ok(()) => bytes.len(),
-        Err(_) => core::mem::size_of::<Value>(),
+/// The bytes the allocator is taken to keep for each heap block beyond the
+/// block itself (its bookkeeping and rounding).
+const BLOCK_OVERHEAD: usize = 2 * size_of::<usize>();
+
+/// The bytes a heap block of `cap` items of `T` holds: none when nothing
+/// is allocated.
+fn block<T>(cap: usize) -> usize {
+    if cap == 0 || size_of::<T>() == 0 {
+        0
+    } else {
+        cap * size_of::<T>() + BLOCK_OVERHEAD
     }
 }
 
-/// The bytes counted for an entry's value and limits.
-fn entry_bytes(
-    info: &PropertyInfo,
-    state: &ValueState,
-    min: &Option<Value>,
-    max: &Option<Value>,
-) -> usize {
+/// The bytes the items of `items` hold: their block, then what each
+/// holds on the heap.
+fn items_bytes(items: &Vec<Value>) -> usize {
+    block::<Value>(items.capacity()) + items.iter().map(held_bytes).sum::<usize>()
+}
+
+/// An estimate of the heap bytes `v` holds beyond its own
+/// `size_of::<Value>()`: every heap block it owns (each item of a list,
+/// struct, grid or map is a whole `Value` in its block, whatever its wire
+/// size) plus the allocator's overhead per block. Scalars hold none.
+fn held_bytes(v: &Value) -> usize {
+    match v {
+        Value::Bool(_)
+        | Value::U8(_)
+        | Value::U16(_)
+        | Value::U32(_)
+        | Value::U64(_)
+        | Value::I8(_)
+        | Value::I16(_)
+        | Value::I32(_)
+        | Value::I64(_)
+        | Value::F32(_)
+        | Value::F64(_)
+        | Value::Enum(_)
+        | Value::BitSet(_) => 0,
+        Value::String(s) => block::<u8>(s.capacity()),
+        Value::Bytes(b) => block::<u8>(b.capacity()),
+        Value::Bits(b) => block::<bool>(b.capacity()),
+        Value::ClassId(c) => block::<u16>(c.capacity()),
+        Value::List(items) | Value::Struct(items) => items_bytes(items),
+        Value::Grid(rows) => {
+            block::<Vec<Value>>(rows.capacity()) + rows.iter().map(items_bytes).sum::<usize>()
+        }
+        Value::Map(entries) => {
+            block::<(Value, Value)>(entries.capacity())
+                + entries
+                    .iter()
+                    .map(|(k, v)| held_bytes(k) + held_bytes(v))
+                    .sum::<usize>()
+        }
+        Value::Variant(_, inner) => block::<Value>(1) + held_bytes(inner),
+    }
+}
+
+/// The bytes counted for an entry's value and limits: what they hold on
+/// the heap (the `Value`s themselves sit in the entry, which
+/// `properties_bytes` counts). Charged when stored and released, the same
+/// number, when replaced or dropped.
+fn entry_bytes(state: &ValueState, min: &Option<Value>, max: &Option<Value>) -> usize {
     let value = match state {
-        ValueState::Current(v) | ValueState::Stale(v) => value_bytes(info, v),
+        ValueState::Current(v) | ValueState::Stale(v) => held_bytes(v),
         ValueState::NotRead | ValueState::Unreadable(_) => 0,
     };
-    let limit = |l: &Option<Value>| l.as_ref().map_or(0, |v| value_bytes(info, v));
+    let limit = |l: &Option<Value>| l.as_ref().map_or(0, held_bytes);
     value + limit(min) + limit(max)
 }
 
@@ -226,7 +271,7 @@ impl Mirror {
         else {
             return;
         };
-        let bytes = entry_bytes(p.info, &state, &min, &max);
+        let bytes = entry_bytes(&state, &min, &max);
         let total = self.total_bytes - p.bytes;
         let over = total.saturating_add(bytes) > budget;
         let (state, min, max, bytes) = if over {
@@ -383,5 +428,135 @@ impl Mirror {
         if self.subscribed.remove(&ono) {
             self.push(Work::Unsubscribe(ono));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use aes70_model::{oca_switch, OCA_SWITCH};
+    use aes70_ocp1::encode_value;
+    use alloc::vec;
+
+    /// A mirror holding one switch, watched.
+    fn switch_watched() -> (Mirror, usize, usize) {
+        let mut m = Mirror::new(super::super::MirrorLimits::default());
+        assert!(m.adopt(7, OCA_SWITCH.class_id.to_vec(), None, Some("S".into())));
+        let adopted = m.total_bytes;
+        m.watch_known(7);
+        let watched = m.total_bytes;
+        assert!(watched > adopted);
+        (m, adopted, watched)
+    }
+
+    fn names(n: usize) -> Value {
+        Value::List(
+            (0..n)
+                .map(|i| Value::String(alloc::format!("{}", i % 10)))
+                .collect(),
+        )
+    }
+
+    fn charged(m: &Mirror) -> usize {
+        m.objects[&7]
+            .property(oca_switch::PROP_POSITION_NAMES)
+            .unwrap()
+            .bytes
+    }
+
+    #[test]
+    fn a_list_of_small_items_is_charged_more_than_its_wire_bytes() {
+        let (mut m, _, watched) = switch_watched();
+        let v = names(1000);
+        let info = OCA_SWITCH
+            .property(oca_switch::PROP_POSITION_NAMES)
+            .unwrap();
+        let mut wire = Vec::new();
+        encode_value(&info.ty, &v, &mut wire).unwrap();
+        m.store(
+            7,
+            oca_switch::PROP_POSITION_NAMES,
+            ValueState::Current(v),
+            None,
+            None,
+        );
+        let c = charged(&m);
+        assert_eq!(m.total_bytes, watched + c);
+        // Each item holds a whole Value and a heap block, past its 3 wire bytes.
+        assert!(
+            c >= 1000 * size_of::<Value>(),
+            "{c} charged, {} on the wire",
+            wire.len()
+        );
+        assert!(
+            c > wire.len() * 4,
+            "{c} charged, {} on the wire",
+            wire.len()
+        );
+    }
+
+    #[test]
+    fn replacing_and_dropping_values_release_what_was_charged() {
+        let (mut m, adopted, watched) = switch_watched();
+        let id = oca_switch::PROP_POSITION_NAMES;
+        m.store(7, id, ValueState::Current(names(500)), None, None);
+        let first = charged(&m);
+        m.store(
+            7,
+            id,
+            ValueState::Current(names(20)),
+            Some(names(3)),
+            Some(names(4)),
+        );
+        let second = charged(&m);
+        assert!(second < first);
+        assert_eq!(m.total_bytes, watched + second);
+        m.store(7, id, ValueState::Unreadable(Error::Timeout), None, None);
+        assert_eq!(charged(&m), 0);
+        assert_eq!(m.total_bytes, watched);
+        m.store(7, id, ValueState::Current(names(300)), None, None);
+        m.unwatch_known(7);
+        assert_eq!(m.total_bytes, adopted);
+        m.watch_known(7);
+        m.store(7, id, ValueState::Current(names(300)), None, None);
+        m.remove_object(7);
+        assert_eq!(m.total_bytes, 0);
+    }
+
+    #[test]
+    fn a_value_past_the_budget_is_too_large_and_charges_nothing() {
+        let (m0, _, watched) = switch_watched();
+        drop(m0);
+        let mut m = Mirror::new(super::super::MirrorLimits {
+            max_total_bytes: watched + 2000,
+            ..super::super::MirrorLimits::default()
+        });
+        assert!(m.adopt(7, OCA_SWITCH.class_id.to_vec(), None, Some("S".into())));
+        m.watch_known(7);
+        // 200 items of one byte: about 600 bytes on the wire, far more held.
+        m.store(
+            7,
+            oca_switch::PROP_POSITION_NAMES,
+            ValueState::Current(names(200)),
+            None,
+            None,
+        );
+        let p = m.objects[&7]
+            .property(oca_switch::PROP_POSITION_NAMES)
+            .unwrap();
+        assert_eq!(p.state, ValueState::Unreadable(Error::TooLarge));
+        assert_eq!(m.total_bytes, watched);
+        assert!(m.truncated);
+    }
+
+    #[test]
+    fn held_bytes_counts_nested_heap() {
+        assert_eq!(held_bytes(&Value::U32(5)), 0);
+        let s = held_bytes(&Value::String("abc".into()));
+        assert!(s >= 3);
+        let list = Value::List(vec![Value::String("abc".into()); 2]);
+        assert!(held_bytes(&list) >= 2 * size_of::<Value>() + 2 * s);
+        let variant = Value::Variant(0, alloc::boxed::Box::new(Value::String("abc".into())));
+        assert!(held_bytes(&variant) >= size_of::<Value>() + s);
     }
 }

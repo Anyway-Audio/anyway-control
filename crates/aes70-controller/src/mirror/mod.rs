@@ -50,8 +50,11 @@ pub struct MirrorLimits {
     pub max_value_bytes: usize,
     /// Bytes held in all for the objects (default 64 MiB): each object's
     /// entry, class ID, role and place in a member list, and for a watched
-    /// object its property entries and the values (with their limits)
-    /// stored in them. Past it an object is not added, a role or value not
+    /// object its property entries and what the values (with their limits)
+    /// stored in them hold in memory: every heap block, each item of a
+    /// list, struct, grid or map as a whole `Value`, which is more than
+    /// its wire bytes (a list of one-byte items holds tens of times its
+    /// wire size). Past it an object is not added, a role or value not
     /// kept, or a watch not taken, and the mirror is truncated.
     pub max_total_bytes: usize,
     /// Changes waiting in the feed before it overflows (default 4096).
