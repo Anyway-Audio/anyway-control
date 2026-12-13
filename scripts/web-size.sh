@@ -17,6 +17,10 @@
 #   cargo install --locked --root "$HOME/.cache/primo-wasm-tools" wasm-bindgen-cli --version <version>
 # Leaves the package in $CARGO_TARGET_DIR/aes70-web-pkg/<target>. Exits 0
 # with a SKIP line when the target or the CLI is missing.
+#
+# Fails (exit 1) when the module after wasm-bindgen is more than
+# 200,000 bytes gzipped (-9): the budget for this stage, set by the
+# project; $WEB_GZIP_BUDGET overrides it.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 . scripts/web-common.sh
@@ -32,6 +36,8 @@ gz() { gzip -9c "$1" | wc -c | tr -d ' '; }
 printf '%-28s %10s %10s\n' module raw gzip-9
 printf '%-28s %10d %10d\n' "rustc (wasm-release)" "$(size "$src")" "$(gz "$src")"
 printf '%-28s %10d %10d\n' "wasm-bindgen $WEB_BINDGEN_VERSION" "$(size "$bg")" "$(gz "$bg")"
+budget="${WEB_GZIP_BUDGET:-200000}"
+gzipped="$(gz "$bg")"
 if command -v brotli >/dev/null 2>&1; then
     printf '%-28s %10s %10d (brotli -q 11)\n' "" "" "$(brotli -c -q 11 "$bg" | wc -c | tr -d ' ')"
 fi
@@ -45,3 +51,8 @@ if command -v wasm-opt >/dev/null 2>&1; then
 else
     echo "(wasm-opt not installed: no -Oz figure)"
 fi
+if [ "$gzipped" -gt "$budget" ]; then
+    echo "FAIL: the module is $gzipped bytes gzipped, over the budget of $budget" >&2
+    exit 1
+fi
+echo "within the budget: $gzipped of $budget bytes gzipped"

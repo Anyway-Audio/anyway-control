@@ -21,9 +21,14 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 aes70-controller = { path = "../aes70-controller", version = "=0.1.0-alpha.5" }
-# The JavaScript exports. The CLI that reads the module must be this exact
-# version: the lock file holds it, and scripts/web-size.sh and
-# scripts/web-node-test.sh check the CLI against it.
+# The JavaScript exports. A caret requirement, not an exact pin: a user
+# building their own module picks the wasm-bindgen of their own lock file
+# and CLI, and an exact pin here would force every such user onto
+# 0.2.130 (two wasm-bindgen versions cannot be in one module). The CLI
+# that reads the module must be the exact version of the lock file in
+# use; this workspace's scripts/web-size.sh and scripts/web-node-test.sh
+# check their CLI against Cargo.lock. Accepted by the project for this
+# stage.
 wasm-bindgen = { version = "0.2.130", optional = true }
 
 [features]
