@@ -19,12 +19,13 @@
 
 use crate::mirror::{Change, Mirror, MirrorLimits, Prepared};
 use crate::tcp::Client;
+use crate::CloseReason;
 use crate::{Connection, Error, Limits};
 use aes70_model::PropertyId;
 use aes70_ocp1::Value;
 use core::future::Future;
 use core::pin::pin;
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::BTreeMap;
 use std::io;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::string::String;
@@ -32,10 +33,6 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::vec::Vec;
 use tokio::net::TcpStream;
 use tokio::sync::{mpsc, Notify};
-
-/// Writes [`MirrorHandle::set`] queues for the task at most; past it
-/// `set` is `Err(Error::Busy)`.
-pub const WRITE_QUEUE: usize = 256;
 
 /// How the task connects, mirrors and reconnects.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -96,8 +93,13 @@ struct Inner {
     /// object's latest watch (true) or unwatch.
     watch_all: bool,
     wishes: BTreeMap<u32, bool>,
-    /// Writes not yet given to the mirror, in order, checked.
-    writes: VecDeque<(u32, PropertyId, Value, Prepared)>,
+    /// Writes not yet given to the mirror, checked: per property the
+    /// latest value, with the order of the property's first write.
+    writes: BTreeMap<(u32, PropertyId), Queued>,
+    /// The order the next new property in `writes` gets.
+    next_write: u64,
+    /// Why the connection was last lost.
+    last_loss: Option<CloseReason>,
     /// `Mirror::changes_queued` when last told.
     told: u64,
     /// Attempts to connect that failed since the mirror was last `Live`.
@@ -140,7 +142,21 @@ impl Shared {
     }
 }
 
+/// A write queued by [`MirrorHandle::set`]: its order, value and check.
+struct Queued(u64, Value, Prepared);
+
 impl Inner {
+    /// Takes the queued writes, in the order their properties were first
+    /// written.
+    fn take_writes(&mut self) -> Vec<(u32, PropertyId, Value, Prepared)> {
+        let mut writes: Vec<_> = core::mem::take(&mut self.writes).into_iter().collect();
+        writes.sort_unstable_by_key(|(_, q)| q.0);
+        writes
+            .into_iter()
+            .map(|((ono, id), Queued(_, value, prepared))| (ono, id, value, prepared))
+            .collect()
+    }
+
     /// Gives the mirror what the handles asked for while it could not
     /// take it.
     fn hand_over(&mut self, conn: &mut Connection, now: u64) {
@@ -154,7 +170,7 @@ impl Inner {
                 self.mirror.unwatch(conn, ono, now);
             }
         }
-        while let Some((ono, id, value, prepared)) = self.writes.pop_front() {
+        for (ono, id, value, prepared) in self.take_writes() {
             if let Err(error) = self
                 .mirror
                 .set_prepared(conn, ono, id, value, prepared, now)
@@ -210,7 +226,9 @@ where
             client: None,
             watch_all: false,
             wishes: BTreeMap::new(),
-            writes: VecDeque::new(),
+            writes: BTreeMap::new(),
+            next_write: 0,
+            last_loss: None,
             told: 0,
             failed_attempts: 0,
         }),
@@ -284,23 +302,41 @@ impl MirrorHandle {
     /// task. Errors, nothing queued: what [`Mirror::set`] refuses before
     /// sending, by the same checks on the copy (`NotLive`, `UnknownObject`,
     /// `NoSetter`, `Encode`, `TooLarge`, and `Busy` past
-    /// `MirrorLimits::max_changes`, the writes queued here counted), and
-    /// `Busy` when [`WRITE_QUEUE`] writes wait for the task. A queued write
-    /// the mirror then refuses, or one still queued when the connection is
+    /// `MirrorLimits::max_changes` properties, the writes queued here
+    /// counted). The queue holds one value per property: a newer value
+    /// replaces the one queued, keeping its place, so a fader dragged
+    /// faster than the task turns is never `Busy`. A queued write the
+    /// mirror then refuses, or one still queued when the connection is
     /// lost, ends with `Change::WriteFailed` (carrying `Closed` with the
     /// connection's reason for a loss).
     pub fn set(&self, ono: u32, id: PropertyId, value: Value) -> Result<(), Error> {
         {
-            let mut inner = self.shared.lock();
-            let queued: Vec<(u32, PropertyId)> = inner.writes.iter().map(|w| (w.0, w.1)).collect();
-            let prepared = inner.mirror.check_write(ono, id, &value, &queued)?;
-            if inner.writes.len() >= WRITE_QUEUE {
-                return Err(Error::Busy);
+            let mut guard = self.shared.lock();
+            let inner = &mut *guard;
+            let prepared = inner.mirror.check_write(ono, id, &value, &inner.writes)?;
+            match inner.writes.get_mut(&(ono, id)) {
+                Some(queued) => {
+                    queued.1 = value;
+                    queued.2 = prepared;
+                }
+                None => {
+                    let order = inner.next_write;
+                    inner.next_write += 1;
+                    inner
+                        .writes
+                        .insert((ono, id), Queued(order, value, prepared));
+                }
             }
-            inner.writes.push_back((ono, id, value, prepared));
         }
         self.ring();
         Ok(())
+    }
+
+    /// Why the connection was last lost (`None` before the first loss):
+    /// the connection's own reason, `Local` after [`MirrorHandle::client`]'s
+    /// `close`.
+    pub fn last_loss(&self) -> Option<CloseReason> {
+        self.shared.lock().last_loss.clone()
     }
 
     /// Attempts to connect that failed since the mirror was last `Live`

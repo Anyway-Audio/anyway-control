@@ -1,7 +1,7 @@
 //! `oca watch`: the starting value of each watched property, then a line
 //! per change, from the controller's live mirror over TCP.
 
-use crate::print::{escape, value_json};
+use crate::print::{escape, json_text, value_json};
 use crate::text::format_value;
 use crate::{readable, refusal, seconds, Failure};
 use aes70_controller::mirror::{Change, Mirror, MirrorState, ValueState};
@@ -181,7 +181,7 @@ impl Run {
 
     fn note(&self, what: &str) -> Line {
         let text = if self.json {
-            serde_json::json!({ "event": what }).to_string()
+            json_text(&serde_json::json!({ "event": what }), false)
         } else {
             format!("# {what}")
         };
@@ -198,7 +198,7 @@ impl Run {
         let now = match &entry.property(id)?.state {
             ValueState::Current(value) => Shown::Value(value.clone()),
             ValueState::Unreadable(e) => Shown::Unreadable(why(e)),
-            ValueState::NotRead | ValueState::Stale(_) => return None,
+            _ => return None,
         };
         if self.shown.get(&(ono, id)) == Some(&now) {
             return None;
@@ -217,7 +217,7 @@ impl Run {
                 Shown::Value(v) => line["value"] = value_json(&info.ty, v),
                 Shown::Unreadable(why) => line["unreadable"] = why.as_str().into(),
             }
-            line.to_string()
+            json_text(&line, false)
         } else {
             let path = match path {
                 Some(p) if p.is_empty() => "/".to_string(),

@@ -133,3 +133,30 @@ fn recovery_removes_managers_gone_or_changed() {
     assert!(changes.contains(&Change::ObjectRemoved(5)));
     assert!(!changes.contains(&Change::ObjectRemoved(1)));
 }
+
+/// A loss told with its reason fails the writes with that reason;
+/// `connection_lost()` tells `Transport`.
+#[test]
+fn connection_lost_with_carries_the_reason() {
+    for (reason, lose) in [
+        (CloseReason::KeepAliveLost, true),
+        (CloseReason::Transport, false),
+    ] {
+        let mut s = Scripted::new(MirrorLimits::default());
+        s.serve(answer);
+        s.changes();
+        s.set(4096, oca_gain::PROP_GAIN, Value::F32(-1.0)).unwrap();
+        if lose {
+            s.mirror.connection_lost_with(reason.clone());
+        } else {
+            s.mirror.connection_lost();
+        }
+        assert_eq!(s.mirror.state(), MirrorState::Lost);
+        let failed = Change::WriteFailed {
+            ono: 4096,
+            id: oca_gain::PROP_GAIN,
+            error: Error::Closed(reason),
+        };
+        assert!(s.changes().contains(&failed));
+    }
+}

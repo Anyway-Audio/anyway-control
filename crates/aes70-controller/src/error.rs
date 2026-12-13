@@ -1,4 +1,4 @@
-use aes70_model::OcaStatus;
+use aes70_model::{EventId, OcaStatus, PropertyId};
 use aes70_ocp1::{DecodeError, EncodeError};
 use core::fmt;
 
@@ -36,6 +36,14 @@ pub enum Error {
     /// The live mirror is not `Live` (not started, syncing, or lost): it
     /// takes no writes.
     NotLive,
+    /// A notification of this event, not the one the reader reads
+    /// (from [`property_changed`](crate::property_changed), which reads
+    /// PropertyChanged, 1.1).
+    OtherEvent(EventId),
+    /// A property-changed notification for a property the class given to
+    /// [`property_changed`](crate::property_changed) and its ancestors do
+    /// not have.
+    UnknownProperty(PropertyId),
 }
 
 impl fmt::Display for Error {
@@ -58,6 +66,18 @@ impl fmt::Display for Error {
             Error::NoSetter => f.write_str("the property has no setter"),
             Error::UnknownObject => f.write_str("no such object"),
             Error::NotLive => f.write_str("the mirror is not live"),
+            Error::OtherEvent(e) => {
+                write!(
+                    f,
+                    "a notification of event {}.{}, not this one",
+                    e.level, e.index
+                )
+            }
+            Error::UnknownProperty(p) => write!(
+                f,
+                "a change of property {}.{}, which the class does not have",
+                p.level, p.index
+            ),
         }
     }
 }

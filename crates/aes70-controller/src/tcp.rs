@@ -32,7 +32,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use tokio::net::{TcpStream, ToSocketAddrs};
 use tokio::sync::{mpsc, oneshot, watch, Notify};
 
-pub use crate::tcp_mirror::{mirror_tcp, MirrorHandle, MirrorOptions, WRITE_QUEUE};
+pub use crate::tcp_mirror::{mirror_tcp, MirrorHandle, MirrorOptions};
 
 mod task;
 pub(crate) use task::{runner, Rider};

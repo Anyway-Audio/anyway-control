@@ -67,11 +67,11 @@ fn unwatched_values_are_not_read() {
     let gain = ch[0].gain.ono();
     let entry = rig.mirror.object(gain).unwrap();
     assert!(!entry.watched);
-    assert!(!entry.properties.is_empty());
-    assert!(entry
-        .properties
-        .iter()
-        .all(|p| p.state == ValueState::NotRead));
+    // No property entries until watched (ruling R28); the class still lists
+    // what could be watched.
+    assert!(entry.properties.is_empty());
+    assert!(entry.property(oca_gain::PROP_GAIN).is_none());
+    assert!(entry.class.property(oca_gain::PROP_GAIN).is_some());
     let to_gain: Vec<MethodId> = rig
         .sent
         .iter()
@@ -137,11 +137,8 @@ fn unwatch_unsubscribes_and_forgets() {
     assert_eq!(rig.link.dev.subscriptions_held(rig.link.session), held);
     let entry = rig.mirror.object(gain).unwrap();
     assert!(!entry.watched);
-    assert!(entry
-        .properties
-        .iter()
-        .all(|p| p.state == ValueState::NotRead));
-    assert!(entry.properties.iter().all(|p| p.min.is_none()));
+    // Its property entries, values and limits, are dropped.
+    assert!(entry.properties.is_empty());
     rig.changes();
     rig.link
         .dev

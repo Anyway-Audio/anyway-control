@@ -213,7 +213,7 @@ fn failing_role_prints_question_mark() {
 
 #[test]
 fn control_characters_are_escaped() {
-    let evil = "Evil\n  Fake  OcaGain  #1\x1b[31m\t\r\\\u{202e}";
+    let evil = "Evil\n  Fake  OcaGain  #1\x1b[31m\t\r\\\u{202e}\u{9b}";
     let addr = Script::new()
         .role(100, "Root")
         .members(100, &[(4096, GAIN)])
@@ -225,11 +225,12 @@ fn control_characters_are_escaped() {
     assert_eq!(out.status.code(), Some(0), "{out:?}");
     assert_eq!(
         stdout(&out),
-        "Root  OcaBlock  #100\n  Evil\\n  Fake  OcaGain  #1\\u{1b}[31m\\t\\r\\\\\\u{202e}  OcaGain  #4096\n"
+        "Root  OcaBlock  #100\n  Evil\\n  Fake  OcaGain  #1\\u{1b}[31m\\t\\r\\\\\\u{202e}\\u{9b}  OcaGain  #4096\n"
     );
-    // JSON carries the string as it came.
+    // JSON carries the string as it came, escaped.
     let out = oca(&["tree", "--json", &addr]);
     assert_eq!(json(&out)["members"][0]["role"], evil);
+    assert!(!stdout(&out).contains(['\u{9b}', '\u{202e}']), "{out:?}");
     let out = oca(&["info", &addr]);
     assert_eq!(out.status.code(), Some(0), "{out:?}");
     assert!(

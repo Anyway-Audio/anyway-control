@@ -33,8 +33,8 @@ pub fn needs_escape(c: char) -> bool {
 
 /// A string from a device, safe to print as text: `\\n`, `\\r`, `\\t` and
 /// `\\\\` for those, `\\u{hex}` for the other characters [`needs_escape`]
-/// names. Every device string in text output goes through it; JSON does
-/// not need it.
+/// names. Every device string in text output goes through it; JSON goes
+/// through [`json_text`] instead.
 pub fn escape(s: &str) -> Cow<'_, str> {
     if !s.chars().any(needs_escape) {
         return Cow::Borrowed(s);
@@ -54,6 +54,37 @@ pub fn escape(s: &str) -> Cow<'_, str> {
         }
     }
     Cow::Owned(out)
+}
+
+/// `json` as JSON text (indented when `pretty`), with every character
+/// [`needs_escape`] names that serde_json leaves raw (DEL, C1, the line
+/// and paragraph separators, the bidirectional controls) written as a
+/// `\uXXXX` escape. Such characters occur only inside strings, all in
+/// the Basic Multilingual Plane, so the text stays valid JSON and parses
+/// back to the same strings. Every JSON the tool prints goes through it.
+pub fn json_text(json: &Value, pretty: bool) -> String {
+    // A Value always serializes.
+    let text = if pretty {
+        serde_json::to_string_pretty(json).unwrap_or_default()
+    } else {
+        json.to_string()
+    };
+    // serde_json escapes C0, the quote and the backslash itself: the rest
+    // that needs it is from DEL on.
+    let raw = |c: char| c >= '\x7f' && needs_escape(c);
+    if !text.chars().any(raw) {
+        return text;
+    }
+    let mut out = String::with_capacity(text.len() + 16);
+    for c in text.chars() {
+        if raw(c) {
+            // Writing to a String does not fail.
+            let _ = write!(out, "\\u{:04x}", u32::from(c));
+        } else {
+            out.push(c);
+        }
+    }
+    out
 }
 
 pub fn info_text(info: &Info) -> String {
@@ -261,6 +292,24 @@ mod tests {
             class_id: class_id.to_vec(),
             class: resolve_class(class_id),
             members,
+        }
+    }
+
+    /// JSON text escapes C1 controls, DEL and the bidirectional controls
+    /// (serde_json leaves them raw) and still parses back to the string.
+    #[test]
+    fn json_text_escapes_what_a_terminal_acts_on() {
+        let role = "a\u{9b}31m\u{7f}b\u{202e}c\u{2028}d\\e\n";
+        let root = node(100, Some(role), &[1, 1, 3], vec![]);
+        for pretty in [false, true] {
+            let text = json_text(&tree_json(&root), pretty);
+            let raw = |c: char| c != '\n' && c != '\\' && needs_escape(c);
+            assert!(!text.chars().any(raw), "{text}");
+            for escaped in ["\\u009b", "\\u007f", "\\u202e", "\\u2028"] {
+                assert!(text.contains(escaped), "{escaped} in {text}");
+            }
+            let back: Value = serde_json::from_str(&text).unwrap();
+            assert_eq!(back["role"], role);
         }
     }
 

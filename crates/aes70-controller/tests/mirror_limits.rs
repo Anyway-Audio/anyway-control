@@ -230,7 +230,8 @@ fn subscription_limit_leaves_watches_unwatched() {
     rig.pump();
     assert_eq!(rig.mirror.state(), MirrorState::Live);
     assert!(rig.mirror.truncated());
-    assert_eq!(truncations(&rig.changes()), 1);
+    let changes = rig.changes();
+    assert_eq!(truncations(&changes), 1);
     // Every block is watched on the subscription it holds; of the six
     // others (two managers, four mutes) one got the last subscription.
     let others: Vec<u32> = rig
@@ -248,10 +249,9 @@ fn subscription_limit_leaves_watches_unwatched() {
     assert_eq!(watched.len(), 1);
     for &m in others.iter().filter(|m| !watched.contains(m)) {
         let entry = rig.mirror.object(m).unwrap();
-        assert!(entry
-            .properties
-            .iter()
-            .all(|p| p.state == ValueState::NotRead));
+        // Each watch turned back is told, not only the first.
+        assert!(changes.contains(&Change::Object(m)), "#{m}: {changes:?}");
+        assert!(entry.properties.is_empty());
     }
     assert!(rig
         .mirror

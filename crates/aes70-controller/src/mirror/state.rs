@@ -8,6 +8,7 @@ use aes70_model::{PropertyId, PropertyInfo, OCA_BLOCK};
 use aes70_ocp1::{encode_value, Value};
 use alloc::string::String;
 use alloc::vec::Vec;
+use core::mem::size_of;
 
 /// The bytes `v` takes on the wire as a value of property `info`, or the
 /// size of a `Value` when it does not encode as that type (a limit typed
@@ -44,9 +45,21 @@ fn same_value(old: &ValueState, new: &ValueState) -> bool {
     }
 }
 
-/// The bytes an object's class ID and role count.
+/// The bytes an object counts whatever it holds: its entry in the object
+/// map with its number, twice over (the map's nodes can be as little as
+/// half full), and its place in a list (its owner's members or the
+/// managers).
+const FIXED_BYTES: usize = 2 * size_of::<(u32, ObjectEntry)>() + size_of::<u32>();
+
+/// The bytes an object with `class_id` and `role` counts before it holds
+/// properties.
 fn object_bytes(class_id: &[u16], role: Option<&str>) -> usize {
-    class_id.len() * 2 + role.map_or(0, str::len)
+    FIXED_BYTES + core::mem::size_of_val(class_id) + role.map_or(0, str::len)
+}
+
+/// The bytes `n` property entries count, their values apart.
+fn properties_bytes(n: usize) -> usize {
+    n * size_of::<PropertyEntry>()
 }
 
 impl Mirror {
@@ -86,16 +99,6 @@ impl Mirror {
         let resolved = resolve_class(&class_id);
         let block = resolved.class.is_a(&OCA_BLOCK);
         let read_role = role.is_none();
-        let properties = generic::properties(resolved.class)
-            .into_iter()
-            .map(|info| PropertyEntry {
-                info,
-                state: ValueState::NotRead,
-                min: None,
-                max: None,
-                bytes: 0,
-            })
-            .collect();
         self.objects.insert(
             ono,
             ObjectEntry {
@@ -106,9 +109,10 @@ impl Mirror {
                 role,
                 owner,
                 members: block.then(Vec::new),
+                members_read: false,
                 watched: false,
                 followed: false,
-                properties,
+                properties: Vec::new(),
             },
         );
         self.total_bytes += bytes;
@@ -165,18 +169,28 @@ impl Mirror {
         {
             members.retain(|&m| m != ono);
         }
+        self.remove_detached(ono);
+    }
+
+    /// Removes object `ono` and its subtree, `ono` being already out of
+    /// its owner's member list (the caller has replaced that list): the
+    /// work is in the size of the subtree, not of the owner's list.
+    pub(super) fn remove_detached(&mut self, ono: u32) {
         let mut todo = alloc::vec![ono];
         while let Some(x) = todo.pop() {
             let Some(entry) = self.objects.remove(&x) else {
                 continue;
             };
             let bytes = object_bytes(&entry.class_id, entry.role.as_deref())
+                + properties_bytes(entry.properties.len())
                 + entry.properties.iter().map(|p| p.bytes).sum::<usize>();
             self.total_bytes -= bytes;
             todo.extend(entry.members.into_iter().flatten());
-            if self.managers.contains(&x) {
+            // Only the root block and the managers have no owner.
+            if entry.owner.is_none() && self.managers.contains(&x) {
                 self.managers.retain(|&m| m != x);
             }
+            self.members_failed.remove(&x);
             self.request_unsubscribe(x);
             self.jobs.claims.remove(&x);
             self.jobs.awaiting.remove(&x);
@@ -230,20 +244,63 @@ impl Mirror {
         }
     }
 
-    /// Watches known object `ono`: subscribes, and reads every property
-    /// with a getter once the device has answered the subscribe, so that no
-    /// change made after a read can go unnotified.
+    /// Watches known object `ono`: builds its property entries (within the
+    /// byte budget: past it the watch is not taken and the mirror is
+    /// truncated), subscribes, and reads every property with a getter once
+    /// the device has answered the subscribe, so that no change made after
+    /// a read can go unnotified. Of an object already watched, the
+    /// subscribe is tried again when the object is not followed, and
+    /// otherwise the properties a timeout or a closed connection left
+    /// unreadable are read again.
     pub(super) fn watch_known(&mut self, ono: u32) {
-        let Some(o) = self.objects.get_mut(&ono) else {
+        let Some(o) = self.objects.get(&ono) else {
             return;
         };
         if o.watched {
             if !o.followed && !self.subscribed.contains(&ono) {
                 self.request_subscribe(ono);
                 self.jobs.awaiting.insert(ono);
+            } else if !self.jobs.awaiting.contains(&ono) {
+                let again: Vec<PropertyId> = o
+                    .properties
+                    .iter()
+                    .filter(|p| {
+                        matches!(
+                            p.state,
+                            ValueState::Unreadable(Error::Timeout | Error::Closed(_))
+                        )
+                    })
+                    .map(|p| p.info.id)
+                    .collect();
+                for id in again {
+                    self.push(Work::Read(ono, id));
+                }
             }
             return;
         }
+        let infos = generic::properties(o.class);
+        let bytes = properties_bytes(infos.len());
+        if self.total_bytes.saturating_add(bytes) > self.limits.max_total_bytes {
+            self.truncate();
+            if self.state == MirrorState::Live {
+                self.feed.push(Change::Object(ono));
+            }
+            return;
+        }
+        self.total_bytes += bytes;
+        let Some(o) = self.objects.get_mut(&ono) else {
+            return;
+        };
+        o.properties = infos
+            .into_iter()
+            .map(|info| PropertyEntry {
+                info,
+                state: ValueState::NotRead,
+                min: None,
+                max: None,
+                bytes: 0,
+            })
+            .collect();
         o.watched = true;
         self.request_subscribe(ono);
         if self.jobs.confirmed.contains(&ono) {
@@ -270,8 +327,8 @@ impl Mirror {
         }
     }
 
-    /// Stops watching known object `ono`: its values are forgotten, and a
-    /// non-block is unsubscribed.
+    /// Stops watching known object `ono`: its property entries and values
+    /// are dropped, and a non-block is unsubscribed.
     pub(super) fn unwatch_known(&mut self, ono: u32) {
         let Some(o) = self.objects.get_mut(&ono) else {
             return;
@@ -281,13 +338,9 @@ impl Mirror {
         }
         o.watched = false;
         self.jobs.awaiting.remove(&ono);
-        let mut freed = 0;
-        for p in &mut o.properties {
-            p.state = ValueState::NotRead;
-            p.min = None;
-            p.max = None;
-            freed += core::mem::take(&mut p.bytes);
-        }
+        let properties = core::mem::take(&mut o.properties);
+        let freed =
+            properties_bytes(properties.len()) + properties.iter().map(|p| p.bytes).sum::<usize>();
         let block = o.members.is_some();
         self.total_bytes -= freed;
         if !block {

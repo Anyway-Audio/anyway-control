@@ -242,7 +242,9 @@ fn unwatched_write_leaves_the_copy_alone() {
     rig.set(g, oca_gain::PROP_GAIN, gain(-6.0)).unwrap();
     rig.pump();
     assert_eq!(rig.link.dev.with(ch[0].gain, |x, _| x.get()), -6.0);
-    assert_eq!(rig.state(g, oca_gain::PROP_GAIN), ValueState::NotRead);
+    // Not watched: no property entry, no read.
+    let entry = rig.mirror.object(g).unwrap();
+    assert!(entry.property(oca_gain::PROP_GAIN).is_none());
     assert_eq!(sent_to(&rig, g, oca_gain::GET_GAIN), 0);
     assert_eq!(rig.changes(), []);
 }
@@ -446,8 +448,5 @@ fn unwatch_during_a_write_still_sends_the_waiting_value() {
     assert_eq!(gain_reads(&s), reads, "no read-back");
     let e = s.mirror.object(4096).unwrap();
     assert!(!e.watched);
-    assert_eq!(
-        e.property(oca_gain::PROP_GAIN).unwrap().state,
-        ValueState::NotRead
-    );
+    assert!(e.property(oca_gain::PROP_GAIN).is_none());
 }

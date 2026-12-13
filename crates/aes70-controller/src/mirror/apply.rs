@@ -9,7 +9,7 @@ use aes70_model::{
     oca_block, oca_root, OcaManagerDescriptor, OcaPropertyChangeType, PropertyId, OCA_BLOCK,
 };
 use aes70_ocp1::PropertyChangedRaw;
-use alloc::collections::BTreeSet;
+use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec::Vec;
 
 /// The property of a block whose getter is `GetActionObjects` (3.5).
@@ -27,10 +27,13 @@ impl Mirror {
     /// (and the new one added).
     pub(super) fn take_managers(&mut self, list: Vec<OcaManagerDescriptor>) {
         if self.recovery.is_some() {
+            let listed: BTreeMap<u32, &Vec<u16>> = list
+                .iter()
+                .map(|d| (d.object_number, &d.class_id.0))
+                .collect();
             for m in self.managers.clone() {
                 let held = self.objects.get(&m).map(|e| &e.class_id);
-                let listed = list.iter().find(|d| d.object_number == m);
-                if !listed.is_some_and(|d| held == Some(&d.class_id.0)) {
+                if !listed.get(&m).is_some_and(|c| held == Some(*c)) {
                     self.remove_object(m);
                 }
             }
@@ -51,11 +54,21 @@ impl Mirror {
     /// remembered as claiming it; an object without an owner (the root
     /// block, a manager) or `b` itself is skipped. A member no longer
     /// listed moves to a block claiming it, else is removed with its
-    /// subtree.
+    /// subtree. The block's `members_read` becomes true; once `Live`, a
+    /// read that works after one that failed on this connection gives
+    /// `Change::Object`.
+    ///
+    /// The old list is replaced in one go and the members dropped taken
+    /// out with it: the work is in the lists' length (and the subtrees
+    /// removed), not their product.
     pub(super) fn take_members(&mut self, b: u32, list: Vec<Member>) {
-        let Some(old) = self.objects.get(&b).and_then(|e| e.members.clone()) else {
+        let Some(old) = self.objects.get_mut(&b).and_then(|e| e.members.take()) else {
             return;
         };
+        if let Some(e) = self.objects.get_mut(&b) {
+            // Back until replaced: the members kept are found under `b`.
+            e.members = Some(Vec::new());
+        }
         let mut new = Vec::new();
         let mut seen = BTreeSet::new();
         for m in list {
@@ -65,7 +78,8 @@ impl Mirror {
             let held = self.objects.get(&m.ono);
             if held.is_some_and(|o| o.owner == Some(b) && o.class_id != m.class_id) {
                 // Another object at the same number: the old one is gone.
-                self.remove_object(m.ono);
+                // `b`'s list is being replaced: it need not be searched.
+                self.remove_detached(m.ono);
             }
             match self.objects.get(&m.ono).map(|o| o.owner) {
                 Some(Some(owner)) if owner == b => {
@@ -87,8 +101,14 @@ impl Mirror {
                 }
             }
         }
+        let failed = self.members_failed.remove(&b);
         if let Some(e) = self.objects.get_mut(&b) {
+            new.shrink_to_fit();
             e.members = Some(new);
+            e.members_read = true;
+        }
+        if failed && self.state == MirrorState::Live {
+            self.feed.push(super::Change::Object(b));
         }
         for o in old {
             if !seen.contains(&o) {
@@ -97,19 +117,11 @@ impl Mirror {
         }
     }
 
-    /// Member `o` is no longer listed by its owner: it moves to the block
-    /// claiming it, if that can hold it (the claim is checked by reading
-    /// that block again), else it is removed.
+    /// Member `o` is no longer listed by its owner, whose list no longer
+    /// holds it: it moves to the block claiming it, if that can hold it
+    /// (the claim is checked by reading that block again), else it is
+    /// removed.
     fn let_go(&mut self, o: u32) {
-        if let Some(owner) = self.objects.get(&o).and_then(|e| e.owner) {
-            if let Some(m) = self
-                .objects
-                .get_mut(&owner)
-                .and_then(|e| e.members.as_mut())
-            {
-                m.retain(|&x| x != o);
-            }
-        }
         match self.jobs.claims.remove(&o) {
             Some(to) if self.can_move(o, to) => {
                 if let Some(e) = self.objects.get_mut(&o) {
@@ -121,8 +133,23 @@ impl Mirror {
                 self.entry_changed(o);
                 self.push(Work::Members(to));
             }
-            _ => self.remove_object(o),
+            _ => self.remove_detached(o),
         }
+    }
+
+    /// Block `b`'s member list could not be read: `members` stays as it
+    /// was, `members_read` becomes false, the mirror is truncated, and once
+    /// `Live` `Change::Object` says so (a recovery compares at its end).
+    pub(super) fn members_unread(&mut self, b: u32) {
+        let Some(e) = self.objects.get_mut(&b) else {
+            return;
+        };
+        e.members_read = false;
+        self.members_failed.insert(b);
+        if self.state == MirrorState::Live {
+            self.feed.push(super::Change::Object(b));
+        }
+        self.truncate();
     }
 
     /// Whether `o` can move under block `to`: `to` is a block held outside

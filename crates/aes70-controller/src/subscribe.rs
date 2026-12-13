@@ -9,7 +9,7 @@ use aes70_model::{
     ClassInfo, EventId, OcaEvent, OcaEventID, OcaMethod, OcaMethodID, OcaNotificationDeliveryMode,
     OcaStatus, PropertyId,
 };
-use aes70_ocp1::{DecodeError, PropertyChangedRaw, Value};
+use aes70_ocp1::{PropertyChangedRaw, Value};
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
@@ -497,29 +497,20 @@ pub(crate) fn remove_call(key: Key, style: Style) -> Call<()> {
 /// The property and new value a property-changed notification carries,
 /// the value decoded as the type the model gives that property in `class`
 /// or one of its ancestors (the emitter's class, which the notification does
-/// not name). `Error::Decode`: `n` is not event 1.1
-/// (`UnknownEnumValue` of `OcaEventID`), its data does not parse, the class has
-/// no such property (`UnknownEnumValue` of `OcaPropertyID`), or the value does
-/// not decode as its type.
+/// not name). Errors: `OtherEvent` when `n` is not event 1.1;
+/// `Decode` when its data does not parse or the value does not decode as
+/// its type; `UnknownProperty` when the class has no such property.
 pub fn property_changed(
     n: &Notification,
     class: &'static ClassInfo,
 ) -> Result<(PropertyId, Value), Error> {
-    let id = |level: u16, index: u16| (u32::from(level) << 16) | u32::from(index);
     if n.event != PROPERTY_CHANGED {
-        return Err(Error::Decode(DecodeError::UnknownEnumValue {
-            type_name: "OcaEventID",
-            value: id(n.event.level, n.event.index),
-        }));
+        return Err(Error::OtherEvent(n.event));
     }
     let raw = PropertyChangedRaw::parse(&n.data).map_err(Error::Decode)?;
-    let info =
-        class
-            .property(raw.property)
-            .ok_or(Error::Decode(DecodeError::UnknownEnumValue {
-                type_name: "OcaPropertyID",
-                value: id(raw.property.level, raw.property.index),
-            }))?;
+    let info = class
+        .property(raw.property)
+        .ok_or(Error::UnknownProperty(raw.property))?;
     let value = raw.value_with(&info.ty).map_err(Error::Decode)?;
     Ok((raw.property, value))
 }

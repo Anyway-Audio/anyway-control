@@ -8,8 +8,8 @@ use aes70_controller::{Connection, Error, Limits};
 use aes70_device::controls::{Gain, LevelSensor, Mute};
 use aes70_device::{Block, Device, DeviceInfo, Handle};
 use aes70_model::{
-    oca_root, MethodId, OcaClassID, OcaClassIdentification, OcaObjectIdentification, OcaStatus,
-    PropertyId,
+    oca_device_manager, oca_root, MethodId, OcaClassID, OcaClassIdentification,
+    OcaManagerDescriptor, OcaObjectIdentification, OcaStatus, PropertyId,
 };
 use aes70_ocp1::{decode_pdu, to_bytes, Encode, Framer, Pdu, Value};
 
@@ -210,10 +210,12 @@ pub fn member(ono: u32, class_id: &[u16]) -> OcaObjectIdentification {
 }
 
 /// The answers every script gives unless told otherwise: subscriptions
-/// OK, the root block's role "Root", everything else NotImplemented.
+/// OK, the device manager's list of managers empty, the root block's role
+/// "Root", everything else NotImplemented.
 pub fn base(s: &Sent) -> Reply {
     match (s.target, s.method) {
         (SUBSCRIPTION_MANAGER, _) => ok(),
+        (1, oca_device_manager::GET_MANAGERS) => one(&Vec::<OcaManagerDescriptor>::new()),
         (ROOT, GET_ROLE) => one(&String::from("Root")),
         _ => refuse(OcaStatus::NotImplemented),
     }

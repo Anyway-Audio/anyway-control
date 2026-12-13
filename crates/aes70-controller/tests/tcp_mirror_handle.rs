@@ -12,7 +12,8 @@ use aes70_controller::model::oca_worker::PROP_LABEL;
 use aes70_controller::model::PropertyId;
 use aes70_controller::ocp1::Value;
 use aes70_controller::tcp::{mirror_tcp, MirrorHandle, MirrorOptions};
-use aes70_controller::Error;
+use aes70_controller::{CloseReason, Error};
+use aes70_device::controls::Gain;
 use aes70_device::tcp::{serve_tcp, DeviceHandle};
 use aes70_device::Device;
 use std::future::Future;
@@ -20,7 +21,7 @@ use std::net::SocketAddr;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
-use support::mirror::{amp, Rig};
+use support::mirror::{amp, amp_info, Rig};
 use tokio::time::timeout;
 
 const PATIENCE: Duration = Duration::from_secs(30);
@@ -153,7 +154,7 @@ async fn handle_refuses_what_the_mirror_refuses() {
     assert_eq!(rig.set(gain, PROP_GAIN, f(-3.0)), Ok(()));
     assert_eq!(handle.set(gain, PROP_GAIN, f(-3.0)), Ok(()));
     until(&handle, "-3 written", |m| {
-        m.object(gain).and_then(|e| e.property(PROP_GAIN)).is_some() && m.writes_in_flight() == 0
+        m.object(gain).is_some() && m.writes_in_flight() == 0
     })
     .await;
 }
@@ -212,4 +213,84 @@ async fn a_panicking_waker_is_dropped_and_the_task_goes_on() {
     assert!(wakes.load(Ordering::SeqCst) >= 1);
     assert_eq!(calls.load(Ordering::SeqCst), 1);
     assert!(handle.client().is_some());
+}
+
+/// The current value of property `id` of `ono` in the copy is `v`, and
+/// no write is on the connection.
+fn shows(m: &Mirror, ono: u32, id: PropertyId, v: &Value) -> bool {
+    m.writes_in_flight() == 0
+        && m.object(ono)
+            .and_then(|e| e.property(id))
+            .is_some_and(|p| p.state == ValueState::Current(v.clone()))
+}
+
+/// A thousand sets of one property before the task's next turn (no await
+/// between them) are all taken, merged per property, and the device ends on
+/// the last.
+#[tokio::test]
+async fn many_sets_of_one_property_are_merged() {
+    let (dev, ch) = amp();
+    let (addr, _dev) = serve(dev, "127.0.0.1:0").await;
+    let handle = mirror_tcp(addr.to_string(), MirrorOptions::default());
+    let gain = ch[0].gain.ono();
+    handle.watch(gain);
+    until(&handle, "gain read", |m| {
+        m.state() == MirrorState::Live && m.object(gain).is_some_and(|e| e.followed)
+    })
+    .await;
+    for i in 0..1000 {
+        let db = -((i % 80) as f32) - 0.5;
+        assert_eq!(
+            handle.set(gain, PROP_GAIN, Value::F32(db)),
+            Ok(()),
+            "set {i}"
+        );
+    }
+    let last = Value::F32(-((999 % 80) as f32) - 0.5);
+    until(&handle, "the last value", |m| {
+        shows(m, gain, PROP_GAIN, &last)
+    })
+    .await;
+}
+
+/// Sets of 300 different properties before the task's next turn are all
+/// taken: the handle queues up to `MirrorLimits::max_changes` properties.
+#[tokio::test]
+async fn sets_of_hundreds_of_properties_are_taken() {
+    let mut dev = Device::new(amp_info(), aes70_device::Limits::default());
+    let root = dev.root();
+    let gains: Vec<u32> = (0..300)
+        .map(|i| {
+            let g = Gain::new("Gain", -80.0..=12.0, 0.0);
+            dev.add(root, &format!("G{i}"), g).unwrap().ono()
+        })
+        .collect();
+    let (addr, _dev) = serve(dev, "127.0.0.1:0").await;
+    let handle = mirror_tcp(addr.to_string(), MirrorOptions::default());
+    handle.watch(gains[299]);
+    until(&handle, "live", |m| {
+        m.state() == MirrorState::Live && m.object(gains[299]).is_some_and(|e| e.followed)
+    })
+    .await;
+    for &g in &gains {
+        assert_eq!(handle.set(g, PROP_GAIN, Value::F32(-2.0)), Ok(()), "#{g}");
+    }
+    let v = Value::F32(-2.0);
+    until(&handle, "the last gain set", |m| {
+        shows(m, gains[299], PROP_GAIN, &v)
+    })
+    .await;
+}
+
+/// The handle tells why the connection was last lost.
+#[tokio::test]
+async fn last_loss_gives_the_reason() {
+    let (dev, _) = amp();
+    let (addr, _dev) = serve(dev, "127.0.0.1:0").await;
+    let handle = mirror_tcp(addr.to_string(), MirrorOptions::default());
+    until(&handle, "live", |m| m.state() == MirrorState::Live).await;
+    assert_eq!(handle.last_loss(), None);
+    handle.client().unwrap().close();
+    eventually("a loss", || handle.last_loss().is_some()).await;
+    assert_eq!(handle.last_loss(), Some(CloseReason::Local));
 }

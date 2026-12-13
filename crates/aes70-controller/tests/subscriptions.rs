@@ -819,10 +819,13 @@ fn property_changed_rejects_what_it_cannot_read() {
         ))
     );
     // A property ID the class does not have.
-    assert!(matches!(
+    assert_eq!(
         property_changed(&n(CHANGED, &[0, 4, 0, 99, 0, 0, 0, 0, 1]), &OCA_GAIN),
-        Err(Error::Decode(_))
-    ));
+        Err(Error::UnknownProperty(PropertyId {
+            level: 4,
+            index: 99
+        }))
+    );
     // Too short to parse.
     assert_eq!(
         property_changed(&n(CHANGED, &[0, 4]), &OCA_GAIN),
@@ -835,8 +838,8 @@ fn property_changed_rejects_what_it_cannot_read() {
     ));
     // Not a property-changed event.
     let other = EventId { level: 3, index: 1 };
-    assert!(matches!(
+    assert_eq!(
         property_changed(&n(other, &[0, 4, 0, 1, 0xC0, 0xC0, 0, 0, 1]), &OCA_GAIN),
-        Err(Error::Decode(_))
-    ));
+        Err(Error::OtherEvent(other))
+    );
 }

@@ -4,11 +4,9 @@
 use super::{Mirror, MirrorState, ValueState};
 use crate::generated::calls::oca_device_manager as dm;
 use crate::generic::{self, Member, Reading};
-use crate::{Answer, CommandId, Connection, Error, IdentityAnswer, IdentityRead, Token};
+use crate::{CommandId, Connection, Error, IdentityAnswer, IdentityRead, Token};
 use aes70_model::object_numbers::DEVICE_MANAGER;
-use aes70_model::{
-    oca_root, OcaManagerDescriptor, OcaStatus, PropertyId, OCA_BLOCK, ROOT_BLOCK_ONO,
-};
+use aes70_model::{oca_root, OcaManagerDescriptor, PropertyId, OCA_BLOCK, ROOT_BLOCK_ONO};
 use alloc::collections::{BTreeMap, BTreeSet, VecDeque};
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -44,8 +42,16 @@ struct Job {
     sync: bool,
 }
 
+/// A command kind sent again once when it times out.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum Retry {
+    Managers,
+    Members,
+    Subscribe,
+}
+
 /// A started command and how to read its answer.
-enum Started {
+pub(super) enum Started {
     Identity(IdentityRead, Token<IdentityAnswer>),
     Managers(Token<Vec<OcaManagerDescriptor>>),
     Role(u32, Token<String>),
@@ -65,14 +71,14 @@ enum Started {
 pub(super) struct Jobs {
     commands: VecDeque<Job>,
     subscriptions: VecDeque<Job>,
-    started: BTreeMap<CommandId, (Started, bool)>,
+    pub(super) started: BTreeMap<CommandId, (Started, bool)>,
     /// Sync jobs queued or started.
     sync_left: usize,
     /// Members re-reads queued, not yet started.
     members_queued: BTreeSet<u32>,
     /// Property re-reads queued, not yet started.
     reads_queued: BTreeSet<(u32, PropertyId)>,
-    fallback_queued: bool,
+    pub(super) fallback_queued: bool,
     /// Subscribe and unsubscribe jobs queued or started, per object.
     sub_ops: BTreeMap<u32, usize>,
     /// Objects whose subscription the device has confirmed.
@@ -82,6 +88,9 @@ pub(super) struct Jobs {
     /// Objects a block listed while another block held them, with that
     /// block: if the holder lets go, the object moves there.
     pub(super) claims: BTreeMap<u32, u32>,
+    /// Commands that timed out and were sent again, by kind and object
+    /// (0 for the managers), until one of the kind works.
+    pub(super) retried: BTreeSet<(Retry, u32)>,
 }
 
 impl Mirror {
@@ -117,7 +126,7 @@ impl Mirror {
     }
 
     /// A job has ended.
-    fn done(&mut self, work: Work, sync: bool) {
+    pub(super) fn done(&mut self, work: Work, sync: bool) {
         if sync {
             self.jobs.sync_left -= 1;
         }
@@ -132,7 +141,7 @@ impl Mirror {
     }
 
     /// True when no subscribe or unsubscribe of `o` is queued or started.
-    fn subscription_settled(&self, o: u32) -> bool {
+    pub(super) fn subscription_settled(&self, o: u32) -> bool {
         !self.jobs.sub_ops.contains_key(&o)
     }
 
@@ -235,12 +244,22 @@ impl Mirror {
 
     /// The connection holds as many subscriptions as it may: `o` goes
     /// without one. A block is still walked (its members read once); a
-    /// watched object is left unwatched. The mirror is truncated.
+    /// watched object is left unwatched, and once `Live` `Change::Object`
+    /// says so each time. The mirror is truncated.
     fn cannot_subscribe(&mut self, o: u32) {
         self.subscribed.remove(&o);
         self.jobs.awaiting.remove(&o);
-        if self.objects.get(&o).is_some_and(|e| e.watched) {
+        if let Some(followed) = self
+            .objects
+            .get(&o)
+            .filter(|e| e.watched)
+            .map(|e| e.followed)
+        {
             self.unwatch_known(o);
+            // A change of `followed` was announced by unwatch_known.
+            if !followed && self.state == MirrorState::Live {
+                self.feed.push(super::Change::Object(o));
+            }
         }
         self.truncate();
     }
@@ -314,119 +333,6 @@ impl Mirror {
             _ => {}
         }
     }
-
-    /// The answer to command `id`; false when it is not the mirror's. A
-    /// command ended by the connection closing makes the mirror `Lost` at
-    /// once (the close ends every command before `Event::Closed` comes).
-    pub(super) fn answer(&mut self, id: CommandId, result: &Result<Answer, Error>) -> bool {
-        if self.orphans.remove(&id) {
-            return true;
-        }
-        let Some((started, sync)) = self.jobs.started.remove(&id) else {
-            return false;
-        };
-        if let Err(e @ Error::Closed(_)) = result {
-            self.lost(e.clone());
-            return true;
-        }
-        let work = started.work();
-        self.done(work, sync);
-        self.answered(started, result);
-        true
-    }
-
-    fn answered(&mut self, started: Started, result: &Result<Answer, Error>) {
-        let gone = matches!(result, Err(Error::Status(OcaStatus::BadONo)));
-        match started {
-            Started::Identity(r, t) => self.take_identity(r, t.finish(result.clone())),
-            Started::Managers(t) => {
-                if let Ok(list) = t.finish(result.clone()) {
-                    self.take_managers(list);
-                }
-            }
-            Started::Role(o, _) if gone => self.remove_object(o),
-            Started::Role(o, t) => self.set_role(o, t.finish(result.clone()).ok()),
-            Started::Members(b, _) if gone => self.remove_object(b),
-            Started::Members(b, t) => {
-                if let Ok(list) = t.finish(result.clone()) {
-                    self.take_members(b, list);
-                }
-            }
-            Started::Subscribe(o) => self.subscribe_ended(o, result.is_ok()),
-            Started::Unsubscribe(_) => {}
-            Started::Read(o, _, _) | Started::Write(o, _, _, _) if gone => self.remove_object(o),
-            Started::Write(o, id, serial, t) => {
-                self.write_answered(o, id, serial, t.finish(result.clone()));
-            }
-            Started::Read(o, id, t) => {
-                if !self.objects.get(&o).is_some_and(|e| e.watched) {
-                    return;
-                }
-                let too_large = result
-                    .as_ref()
-                    .is_ok_and(|a| a.params.len() > self.limits.max_value_bytes);
-                if too_large {
-                    return self.store(o, id, ValueState::Unreadable(Error::TooLarge), None, None);
-                }
-                match t.finish(result.clone()) {
-                    Ok(r) => self.store(o, id, ValueState::Current(r.value), r.min, r.max),
-                    Err(e) => self.store(o, id, ValueState::Unreadable(e), None, None),
-                }
-            }
-        }
-    }
-
-    /// A subscribe of `o` ended, `ok` or not. Once no later subscribe or
-    /// unsubscribe of `o` is pending, the outcome stands. On success the
-    /// subscription is confirmed and the object followed; a block that
-    /// becomes followed has its members read again, so that none added
-    /// while nothing followed it (before the subscribe, or after an earlier
-    /// refusal) is missed. On a device's refusal the object is not followed,
-    /// and once `Live` `Change::Object` says so. Either way the reads of a
-    /// watched object waiting for it start (after a refusal its values are
-    /// read once).
-    fn subscribe_ended(&mut self, o: u32, ok: bool) {
-        if !self.subscription_settled(o) {
-            return;
-        }
-        if ok && self.subscribed.contains(&o) {
-            self.jobs.confirmed.insert(o);
-            let was = self.objects.get(&o).is_some_and(|e| e.followed);
-            self.set_followed(o);
-            let block = self
-                .objects
-                .get(&o)
-                .is_some_and(|e| e.followed && e.members.is_some());
-            if block && !was {
-                self.push(Work::Members(o));
-            }
-        } else if !ok {
-            self.subscribed.remove(&o);
-            if let Some(e) = self.objects.get_mut(&o) {
-                e.followed = false;
-                if self.state == MirrorState::Live {
-                    self.feed.push(super::Change::Object(o));
-                }
-            }
-        }
-        if self.jobs.awaiting.remove(&o) {
-            self.queue_reads(o);
-        }
-    }
-
-    fn take_identity(&mut self, r: IdentityRead, result: Result<IdentityAnswer, Error>) {
-        self.identity.take(r, result);
-        if self.identity.needs_fallback() && !self.jobs.fallback_queued {
-            self.jobs.fallback_queued = true;
-            self.push(Work::Identity(IdentityRead::ModelDescription));
-        } else if self.identity.is_done() {
-            let id = self.identity.identity();
-            if self.told_identity.as_ref() != Some(id) {
-                self.told_identity = Some(id.clone());
-                self.feed.push(super::Change::Identity);
-            }
-        }
-    }
 }
 
 #[cfg(test)]
@@ -442,7 +348,7 @@ impl Jobs {
 
 impl Started {
     /// The work this command does.
-    fn work(&self) -> Work {
+    pub(super) fn work(&self) -> Work {
         match self {
             Started::Identity(r, _) => Work::Identity(*r),
             Started::Managers(_) => Work::Managers,

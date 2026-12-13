@@ -11,8 +11,8 @@ use alloc::vec::Vec;
 #[derive(Debug, Default)]
 pub(super) struct Recovery {
     /// The objects held at the loss (and not removed since), with whether
-    /// each was followed.
-    followed: BTreeMap<u32, bool>,
+    /// each was followed and whether its members were read.
+    followed: BTreeMap<u32, (bool, bool)>,
     /// Those of them whose role or owner changed during the recovery.
     touched: BTreeSet<u32>,
     /// `Change::Truncated` has been given.
@@ -34,13 +34,19 @@ impl Mirror {
         self.subscribed.clear();
         if self.recovery.is_none() {
             self.recovery = Some(Recovery {
-                followed: self.objects.iter().map(|(&o, e)| (o, e.followed)).collect(),
+                followed: self
+                    .objects
+                    .iter()
+                    .map(|(&o, e)| (o, (e.followed, e.members_read)))
+                    .collect(),
                 touched: BTreeSet::new(),
                 truncated: self.truncated,
             });
         }
+        self.members_failed.clear();
         for e in self.objects.values_mut() {
             e.followed = false;
+            e.members_read = false;
             for p in &mut e.properties {
                 p.state = match core::mem::replace(&mut p.state, ValueState::NotRead) {
                     ValueState::Current(v) => ValueState::Stale(v),
@@ -67,12 +73,13 @@ impl Mirror {
         }
         self.push(Work::Managers);
         let held: Vec<u32> = self.objects.keys().copied().collect();
+        let managers: BTreeSet<u32> = self.managers.iter().copied().collect();
         for o in held {
             let Some(e) = self.objects.get(&o) else {
                 continue;
             };
             let (block, watched) = (e.members.is_some(), e.watched);
-            if !self.managers.contains(&o) {
+            if !managers.contains(&o) {
                 self.push(Work::Role(o));
             }
             if block {
@@ -89,16 +96,21 @@ impl Mirror {
     }
 
     /// A recovery's sync is done: `Change::Object` for each object held at
-    /// the loss whose `followed` differs from then or whose role or owner
-    /// changed, and for each object added since that is followed.
+    /// the loss whose `followed` or `members_read` differs from then or
+    /// whose role or owner changed, and for each object added since that is
+    /// followed.
     pub(super) fn end_recovery(&mut self) {
         let Some(r) = self.recovery.take() else {
             return;
         };
         for (o, e) in &self.objects {
-            let before = r.followed.get(o);
-            let touched = before.is_some() && r.touched.contains(o);
-            if touched || e.followed != before.copied().unwrap_or(false) {
+            let differs = match r.followed.get(o) {
+                Some(&(followed, read)) => {
+                    r.touched.contains(o) || e.followed != followed || e.members_read != read
+                }
+                None => e.followed,
+            };
+            if differs {
                 self.feed.push(Change::Object(*o));
             }
         }

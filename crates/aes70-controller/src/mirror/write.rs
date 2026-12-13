@@ -80,44 +80,46 @@ impl Mirror {
         if !self.is_on(conn) {
             return Err(Error::NotLive);
         }
-        let prepared = self.check_write(ono, id, &value, &[])?;
+        let prepared = self.check_write::<()>(ono, id, &value, &BTreeMap::new())?;
         self.set_prepared(conn, ono, id, value, prepared, now)
     }
 
     /// What [`Mirror::set`] refuses that the copy shows, in its order,
     /// and otherwise the setter and the encoded value. `queued` are writes
     /// waiting elsewhere to be handed to `set_prepared` (the TCP handle's
-    /// queue): they count against `MirrorLimits::max_changes` as the
-    /// mirror's own do.
-    pub(crate) fn check_write(
+    /// queue, one per property): they count against
+    /// `MirrorLimits::max_changes` as the mirror's own do.
+    pub(crate) fn check_write<Q>(
         &self,
         ono: u32,
         id: PropertyId,
         value: &Value,
-        queued: &[(u32, PropertyId)],
+        queued: &BTreeMap<(u32, PropertyId), Q>,
     ) -> Result<Prepared, Error> {
         if self.state != MirrorState::Live {
             return Err(Error::NotLive);
         }
         let entry = self.objects.get(&ono).ok_or(Error::UnknownObject)?;
-        let p = entry.property(id).ok_or(Error::NoSetter)?;
-        let method = generic::setter(entry.class, p.info)
+        // From the class: an object not watched has no property entries.
+        let info = generic::properties(entry.class)
+            .into_iter()
+            .find(|p| p.id == id)
+            .ok_or(Error::NoSetter)?;
+        let method = generic::setter(entry.class, info)
             .ok_or(Error::NoSetter)?
             .id;
         let mut bytes = Vec::new();
-        encode_value(&p.info.ty, value, &mut bytes).map_err(Error::Encode)?;
+        encode_value(&info.ty, value, &mut bytes).map_err(Error::Encode)?;
         if bytes.len() > self.limits.max_value_bytes {
             return Err(Error::TooLarge);
         }
         let key = (ono, id);
-        if !self.writes.slots.contains_key(&key) && !queued.contains(&key) {
-            let mut others: Vec<&(u32, PropertyId)> = queued
-                .iter()
+        if !self.writes.slots.contains_key(&key) && !queued.contains_key(&key) {
+            let others = queued
+                .keys()
                 .filter(|k| !self.writes.slots.contains_key(k))
-                .collect();
-            others.sort_unstable();
-            others.dedup();
-            if self.writes.slots.len() + others.len() >= self.limits.max_changes {
+                .count();
+            if self.writes.slots.len() + others >= self.limits.max_changes {
                 return Err(Error::Busy);
             }
         }

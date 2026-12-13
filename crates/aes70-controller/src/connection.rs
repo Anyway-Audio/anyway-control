@@ -60,6 +60,7 @@ pub struct Answer {
 
 /// What a connection has to tell its user; see [`Connection::poll_event`].
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub enum Event {
     /// The end of command `id`: its answer with status `OK`, or why
     /// there is none (`Status`, `UnknownStatus`, `Timeout`, `Closed`).

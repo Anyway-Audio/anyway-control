@@ -8,6 +8,7 @@
 //! the work that answer allows. The device is not trusted: what it can make
 //! the mirror hold is bounded by [`MirrorLimits`].
 
+mod answer;
 mod apply;
 mod feed;
 mod recover;
@@ -42,8 +43,11 @@ pub struct MirrorLimits {
     /// bytes (default 64 KiB); a larger one is
     /// `ValueState::Unreadable(Error::TooLarge)`.
     pub max_value_bytes: usize,
-    /// Bytes held in all by stored values (with their limits), roles and
-    /// class IDs (default 64 MiB).
+    /// Bytes held in all for the objects (default 64 MiB): each object's
+    /// entry, class ID, role and place in a member list, and for a watched
+    /// object its property entries and the values (with their limits)
+    /// stored in them. Past it an object is not added, a role or value not
+    /// kept, or a watch not taken, and the mirror is truncated.
     pub max_total_bytes: usize,
     /// Changes waiting in the feed before it overflows (default 4096).
     pub max_changes: usize,
@@ -63,6 +67,7 @@ impl Default for MirrorLimits {
 
 /// Where a mirror is in its life.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum MirrorState {
     /// Made, not yet started.
     Connecting,
@@ -80,20 +85,22 @@ pub enum MirrorState {
 
 /// What the mirror knows of a property's value.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub enum ValueState {
-    /// Not read: the object is not watched, or the read has not been
-    /// answered.
+    /// Not read: the read has not been answered.
     NotRead,
     /// The value the device last gave.
     Current(Value),
     /// A value that may no longer be the device's: the connection was
     /// lost.
     Stale(Value),
-    /// The read failed this way; it is not retried.
+    /// The read failed this way. It is not retried by itself; a
+    /// [`Mirror::watch`] of the watched object reads again those that
+    /// failed by `Timeout` or `Closed`.
     Unreadable(Error),
 }
 
-/// One property of a mirrored object.
+/// One property of a watched object.
 #[derive(Clone, Debug)]
 pub struct PropertyEntry {
     pub info: &'static PropertyInfo,
@@ -121,6 +128,13 @@ pub struct ObjectEntry {
     pub owner: Option<u32>,
     /// The members, in the device's order: `Some` for blocks.
     pub members: Option<Vec<u32>>,
+    /// True when `members` came from a successful read of the block's
+    /// member list on the mirror's current connection. False for a block
+    /// not yet read, one whose last read failed (refused, timed out twice,
+    /// or not decoding: `members` is then what was read before, or empty,
+    /// and the mirror is truncated), every block while `Lost`, and every
+    /// object that is not a block.
+    pub members_read: bool,
     /// Whether its values are read (see `followed` for whether they are
     /// kept up to date).
     pub watched: bool,
@@ -131,12 +145,15 @@ pub struct ObjectEntry {
     /// do not update; [`Mirror::watch`] tries again) or the connection's
     /// subscription limit left none.
     pub followed: bool,
-    /// Every property of its class and ancestors, ancestors first.
+    /// While watched, every property of its class and ancestors, ancestors
+    /// first; empty while not watched (`class` lists what could be
+    /// watched). Built when the object is watched, dropped when it is
+    /// unwatched.
     pub properties: Vec<PropertyEntry>,
 }
 
 impl ObjectEntry {
-    /// The property with ID `id`.
+    /// The property with ID `id`; `None` while the object is not watched.
     pub fn property(&self, id: PropertyId) -> Option<&PropertyEntry> {
         self.properties.iter().find(|p| p.info.id == id)
     }
@@ -144,6 +161,7 @@ impl ObjectEntry {
 
 /// One change, from [`Mirror::poll_change`].
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub enum Change {
     /// The mirror's state changed. `Lost` says every `Current` value is
     /// now `Stale` and nothing is followed (no change is given per object
@@ -160,13 +178,16 @@ pub enum Change {
     /// (an object whose class ID changed is removed and added).
     ObjectRemoved(u32),
     /// Something about the entry itself changed: whether it is
-    /// `followed`, its owner (it moved between blocks), or, in a
-    /// recovery, its role. Given once `Live` (a device's refusal of a
-    /// subscribe always, even when `followed` was already false); none
-    /// during a sync: read `objects()` when the first `Live` comes, and a
-    /// recovery gives, before its `Live`, one for each object whose
-    /// `followed` ended different from before the loss (for an object it
-    /// found, different from false) or whose role or owner changed. A move
+    /// `followed` or `watched` (a watch the subscription limit turned
+    /// back), whether its `members` were read, its owner (it moved between
+    /// blocks), or, in a recovery, its role. Given once `Live` (a device's
+    /// refusal of a subscribe, a watch turned back and a failed members
+    /// read always, even when nothing shown changed); none during a sync:
+    /// read `objects()` when the first `Live` comes, and a recovery gives,
+    /// before its `Live`, one for each object whose `followed` or
+    /// `members_read` ended different from before the loss (for an object
+    /// it found, `followed` different from false) or whose role or owner
+    /// changed. A move
     /// is seen this way when the block it moves to lists it first; in the
     /// other order the reader sees `ObjectRemoved` then `ObjectAdded`.
     Object(u32),
@@ -187,8 +208,9 @@ pub enum Change {
     /// The feed passed `MirrorLimits::max_changes` and lost changes:
     /// re-read every object shown.
     Overflow,
-    /// The device has more than the limits let the mirror hold; some of it
-    /// is missing. Given once; a recovery works `truncated` out afresh and
+    /// The device has more than the limits let the mirror hold, or a list
+    /// could not be read (the managers, or a block's members): some of it is
+    /// missing. Given once; a recovery works `truncated` out afresh and
     /// gives it again only if it was not given before the loss.
     Truncated,
 }
@@ -211,6 +233,9 @@ pub struct Mirror {
     watch_all: bool,
     /// Objects the mirror holds a subscription to (event 1.1) for.
     subscribed: BTreeSet<u32>,
+    /// Blocks whose last members read failed while `Live`: the next read
+    /// that works is announced.
+    members_failed: BTreeSet<u32>,
     /// The mirror's commands still on the connection when it closed: their
     /// answers are the mirror's, and do nothing, until `Event::Closed` or
     /// the next `start`.
@@ -241,6 +266,7 @@ impl Mirror {
             want_watch: BTreeSet::new(),
             watch_all: false,
             subscribed: BTreeSet::new(),
+            members_failed: BTreeSet::new(),
             orphans: BTreeSet::new(),
             writes: Writes::default(),
             recovery: None,
@@ -310,7 +336,8 @@ impl Mirror {
     /// its changes; for an object not yet known, once it is. For an object
     /// watched but not `followed` (the device refused its subscribe), the
     /// subscribe is tried again, and the values read again once it is
-    /// answered.
+    /// answered; for a watched object otherwise, the properties left
+    /// `Unreadable` by a `Timeout` or `Closed` are read again.
     ///
     /// `watch`, `unwatch` and `watch_all` do no work on a connection
     /// while the mirror is not started, while it is `Lost`, or when `conn`
@@ -352,7 +379,13 @@ impl Mirror {
     /// (the connection's own reason when it closed by itself). Called again,
     /// or on a mirror never started, it does nothing.
     pub fn connection_lost(&mut self) {
-        self.lost(Error::Closed(CloseReason::Transport));
+        self.connection_lost_with(CloseReason::Transport);
+    }
+
+    /// As [`Mirror::connection_lost`], the writes failing with
+    /// `Error::Closed(reason)`.
+    pub fn connection_lost_with(&mut self, reason: CloseReason) {
+        self.lost(Error::Closed(reason));
     }
 
     pub fn state(&self) -> MirrorState {

@@ -156,9 +156,9 @@ fn lost(shared: &Shared, reason: CloseReason, failed: bool) {
     {
         let mut inner = shared.lock();
         inner.client = None;
-        inner.mirror.connection_lost();
-        let writes = core::mem::take(&mut inner.writes);
-        for (ono, id, _, _) in writes {
+        inner.mirror.connection_lost_with(reason.clone());
+        inner.last_loss = Some(reason.clone());
+        for (ono, id, _, _) in inner.take_writes() {
             let error = Error::Closed(reason.clone());
             inner.mirror.write_refused(ono, id, error);
         }

@@ -200,11 +200,7 @@ fn lost_read_back(ono: u32, name: &str, e: &Error) -> Failure {
 
 /// JSON, pretty, with a newline.
 fn json_line(json: &serde_json::Value) -> String {
-    // A Value always serializes.
-    format!(
-        "{}\n",
-        serde_json::to_string_pretty(json).unwrap_or_default()
-    )
+    format!("{}\n", print::json_text(json, true))
 }
 
 async fn connect(target: &Target) -> Result<Client, Failure> {
@@ -229,7 +225,7 @@ async fn info(target: &Target, client: &Client) -> Result<String, Failure> {
         objects: walked.count,
     };
     Ok(if target.json {
-        format!("{}\n", print::info_json(&info))
+        format!("{}\n", print::json_text(&print::info_json(&info), false))
     } else {
         print::info_text(&info)
     })
@@ -241,12 +237,7 @@ async fn tree(target: &Target, client: &Client) -> Result<String, Failure> {
         .map_err(|e| walk_failure(&target.device, e))?;
     notes(&walked);
     Ok(if target.json {
-        let json = print::tree_json(&walked.root);
-        // A Value always serializes.
-        format!(
-            "{}\n",
-            serde_json::to_string_pretty(&json).unwrap_or_default()
-        )
+        json_line(&print::tree_json(&walked.root))
     } else {
         print::tree_text(&walked.root)
     })
