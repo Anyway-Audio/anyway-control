@@ -1,0 +1,226 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+//! The one place the connection's task touches the transport. It has one
+//! variant on purpose: it is where a datagram link would go, and nothing
+//! outside this file matches on it.
+
+use aes70_controller::Connection;
+use core::future::poll_fn;
+use core::pin::Pin;
+use core::task::{Context, Poll};
+use core::time::Duration;
+use std::io;
+use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
+
+/// Bytes read from the stream at a time.
+const READ_CHUNK: usize = 64 * 1024;
+
+/// How long a stream may take to shut down, once the connection is
+/// closed, before it is dropped anyway.
+const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// A connected byte stream the task can run a connection over.
+pub(crate) trait ByteStream: AsyncRead + AsyncWrite + Unpin + Send {}
+
+impl<S: AsyncRead + AsyncWrite + Unpin + Send> ByteStream for S {}
+
+/// The transport of one connection.
+pub(crate) enum Wire {
+    /// A connected byte stream (TCP, TLS, a pipe, a WebSocket shim).
+    Stream(Stream),
+}
+
+/// A byte stream, with the batch being written to it and the read buffer.
+pub(crate) struct Stream {
+    stream: Box<dyn ByteStream>,
+    /// One batch taken from the connection; `out[sent..]` is still to write.
+    out: Vec<u8>,
+    sent: usize,
+    /// The batch is written and `poll_flush` has not yet finished.
+    flushing: bool,
+    /// Non-empty batches taken from the connection so far.
+    batches: u64,
+    /// The stream failed (an I/O error, or a write of 0 bytes): it is
+    /// dropped without being shut down.
+    failed: bool,
+    buf: Vec<u8>,
+}
+
+impl Wire {
+    /// A connected byte stream as the wire.
+    pub(crate) fn stream<S>(stream: S) -> Wire
+    where
+        S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+    {
+        Wire::Stream(Stream {
+            stream: Box::new(stream),
+            out: Vec::new(),
+            sent: 0,
+            flushing: false,
+            batches: 0,
+            failed: false,
+            buf: vec![0u8; READ_CHUNK],
+        })
+    }
+
+    /// Reads what is ready into the connection, once, at `now`.
+    /// `Ready(Ok)` when bytes were read; `Ready(Err)` on end-of-file or
+    /// an I/O error; `Pending` (with the waker registered) when the stream
+    /// has nothing. `Interrupted` is tried again on a later poll, the task
+    /// woken so that it comes, never at once: a stream interrupted for ever
+    /// cannot hold the task inside one poll.
+    pub(crate) fn poll_recv(
+        &mut self,
+        cx: &mut Context<'_>,
+        conn: &mut Connection,
+        now: u64,
+    ) -> Poll<io::Result<()>> {
+        match self {
+            Wire::Stream(s) => s.poll_recv(cx, conn, now),
+        }
+    }
+
+    /// Writes what the connection has to send, then flushes, taking its
+    /// next batch once the last one is written and flushed. `Ready(Ok)`
+    /// once everything is written and flushed and the connection has
+    /// nothing more; `Pending` (with the waker registered) while the stream
+    /// takes no more; `Ready(Err)` when it failed. `Interrupted` as for
+    /// [`Wire::poll_recv`].
+    pub(crate) fn poll_send(
+        &mut self,
+        cx: &mut Context<'_>,
+        conn: &mut Connection,
+    ) -> Poll<io::Result<()>> {
+        match self {
+            Wire::Stream(s) => s.poll_send(cx, conn),
+        }
+    }
+
+    /// Whether bytes taken from the connection are still to be written or
+    /// flushed.
+    pub(crate) fn sending(&self) -> bool {
+        match self {
+            Wire::Stream(s) => s.sent < s.out.len() || s.flushing,
+        }
+    }
+
+    /// Non-empty batches taken from the connection so far.
+    pub(crate) fn batches(&self) -> u64 {
+        match self {
+            Wire::Stream(s) => s.batches,
+        }
+    }
+
+    /// The connection is closed: a stream that has not failed is shut down
+    /// (so that a TLS stream, say, can send its close) in a task of its own,
+    /// given up to 5 s, then dropped; a failed one is dropped at once.
+    pub(crate) fn close(self) {
+        match self {
+            Wire::Stream(s) => {
+                if s.failed {
+                    return;
+                }
+                let mut stream = s.stream;
+                tokio::spawn(async move {
+                    let shutdown = poll_fn(|cx| match Pin::new(&mut stream).poll_shutdown(cx) {
+                        Poll::Ready(Err(e)) if e.kind() == io::ErrorKind::Interrupted => {
+                            cx.waker().wake_by_ref();
+                            Poll::Pending
+                        }
+                        other => other,
+                    });
+                    // Done, failed or out of time: dropped either way.
+                    let _ = tokio::time::timeout(SHUTDOWN_TIMEOUT, shutdown).await;
+                });
+            }
+        }
+    }
+}
+
+impl Stream {
+    fn poll_recv(
+        &mut self,
+        cx: &mut Context<'_>,
+        conn: &mut Connection,
+        now: u64,
+    ) -> Poll<io::Result<()>> {
+        let mut read = ReadBuf::new(&mut self.buf);
+        match Pin::new(&mut self.stream).poll_read(cx, &mut read) {
+            Poll::Ready(Ok(())) => {
+                let bytes = read.filled();
+                if bytes.is_empty() {
+                    // The peer ended its side: ours is shut down in turn.
+                    return Poll::Ready(Err(io::ErrorKind::UnexpectedEof.into()));
+                }
+                conn.receive(bytes, now);
+                Poll::Ready(Ok(()))
+            }
+            Poll::Ready(Err(e)) if e.kind() == io::ErrorKind::Interrupted => interrupted(cx),
+            Poll::Ready(Err(e)) => {
+                self.failed = true;
+                Poll::Ready(Err(e))
+            }
+            Poll::Pending => Poll::Pending,
+        }
+    }
+
+    fn poll_send(&mut self, cx: &mut Context<'_>, conn: &mut Connection) -> Poll<io::Result<()>> {
+        loop {
+            if self.sent < self.out.len() {
+                let rest = self.out.get(self.sent..).unwrap_or_default();
+                match Pin::new(&mut self.stream).poll_write(cx, rest) {
+                    Poll::Ready(Ok(0)) => {
+                        self.failed = true;
+                        return Poll::Ready(Err(io::ErrorKind::WriteZero.into()));
+                    }
+                    // A stream that says it wrote more than it was given is
+                    // taken as having written all of it.
+                    Poll::Ready(Ok(n)) => {
+                        self.sent = self.sent.saturating_add(n).min(self.out.len());
+                        if self.sent == self.out.len() {
+                            self.flushing = true;
+                        }
+                    }
+                    Poll::Ready(Err(e)) if e.kind() == io::ErrorKind::Interrupted => {
+                        return interrupted(cx)
+                    }
+                    Poll::Ready(Err(e)) => {
+                        self.failed = true;
+                        return Poll::Ready(Err(e));
+                    }
+                    Poll::Pending => return Poll::Pending,
+                }
+                continue;
+            }
+            if self.flushing {
+                match Pin::new(&mut self.stream).poll_flush(cx) {
+                    Poll::Ready(Ok(())) => self.flushing = false,
+                    Poll::Ready(Err(e)) if e.kind() == io::ErrorKind::Interrupted => {
+                        return interrupted(cx)
+                    }
+                    Poll::Ready(Err(e)) => {
+                        self.failed = true;
+                        return Poll::Ready(Err(e));
+                    }
+                    Poll::Pending => return Poll::Pending,
+                }
+                continue;
+            }
+            self.out = conn.transmit();
+            self.sent = 0;
+            if self.out.is_empty() {
+                return Poll::Ready(Ok(()));
+            }
+            self.batches = self.batches.wrapping_add(1);
+        }
+    }
+}
+
+/// An `Interrupted` error from the stream: tried again on a later poll, as
+/// if the stream were not ready, with the task woken so that it comes.
+fn interrupted<T>(cx: &mut Context<'_>) -> Poll<T> {
+    cx.waker().wake_by_ref();
+    Poll::Pending
+}

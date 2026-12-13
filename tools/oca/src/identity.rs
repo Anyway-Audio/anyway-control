@@ -5,8 +5,8 @@
 //! Reading who a device is, from its device manager, with the controller
 //! crate's sans-IO reader.
 
-use aes70_controller::tcp::Client;
 use aes70_controller::{Caller, IdentityRead, IdentityReader};
+use aes70_net::controller::Client;
 
 pub use aes70_controller::Identity;
 

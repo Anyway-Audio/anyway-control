@@ -2,6 +2,8 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
+#![cfg(all(feature = "controller", feature = "device"))]
+
 //! The live mirror's handle over TCP: it refuses what `Mirror::set` refuses,
 //! counts failed attempts to connect, and outlives a wake function that
 //! panics. (The connect timeout is tested in the crate, with a connect
@@ -15,17 +17,17 @@ use aes70_controller::model::oca_root::PROP_ROLE;
 use aes70_controller::model::oca_worker::PROP_LABEL;
 use aes70_controller::model::PropertyId;
 use aes70_controller::ocp1::Value;
-use aes70_controller::tcp::{mirror_tcp, MirrorHandle, MirrorOptions};
 use aes70_controller::{CloseReason, Error};
 use aes70_device::controls::Gain;
-use aes70_device::tcp::{serve_tcp, DeviceHandle};
 use aes70_device::Device;
+use aes70_net::controller::{mirror_tcp, MirrorHandle, MirrorOptions};
+use aes70_net::device::{serve_tcp, DeviceHandle};
 use std::future::Future;
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
-use support::mirror::{amp, amp_info, Rig};
+use support::{amp, amp_info, Rig};
 use tokio::time::timeout;
 
 const PATIENCE: Duration = Duration::from_secs(30);

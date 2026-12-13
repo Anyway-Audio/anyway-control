@@ -35,7 +35,10 @@ impl Peer {
     ///
     /// When the device refuses the session.
     pub fn connect(dev: &mut Device) -> Peer {
-        let session = dev.connect(0).expect("the device refused the session");
+        let session = dev
+            .connect(0)
+            .expect("the device refused the session")
+            .session;
         Peer {
             session,
             next_handle: 1,

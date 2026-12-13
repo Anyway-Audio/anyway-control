@@ -2,48 +2,57 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-//! Talks to a device over OCP.1 on TCP, with tokio (feature `tokio`).
+//! Talks to a device over OCP.1 on TCP or any connected byte stream, with
+//! tokio (feature `controller`).
 //!
-//! One task, spawned by [`connect_tcp`](crate::tcp::connect_tcp), owns the socket and the
-//! [`Connection`]: it reads, writes, sleeps until the connection's next
+//! One task, spawned by [`connect_tcp`](crate::controller::connect_tcp) or
+//! [`connect_stream`](crate::controller::connect_stream), owns the stream and the
+//! [`Connection`](aes70_controller::Connection): it reads, writes, sleeps until the connection's next
 //! timeout and routes its events, so the connection needs no lock. Local
-//! code reaches it through a cloneable [`Client`](crate::tcp::Client), which is a [`Caller`]
+//! code reaches it through a cloneable [`Client`](crate::controller::Client), which is a [`Caller`](aes70_controller::Caller)
 //! for the generated proxies. Dropping every `Client` closes the
-//! connection and the socket, and ends the task.
+//! connection and the stream, and ends the task.
 //!
-//! Each [`Subscription`](crate::tcp::Subscription) buffers up to [`SUBSCRIPTION_BUFFER`](crate::tcp::SUBSCRIPTION_BUFFER)
-//! (256) notifications and [`SUBSCRIPTION_BUFFER_BYTES`](crate::tcp::SUBSCRIPTION_BUFFER_BYTES)
+//! The stream is read and written through `AsyncRead::poll_read` and
+//! `AsyncWrite::poll_write` only (a batch fully written is followed by
+//! `poll_flush`), so a stream that moves one byte at a time, with
+//! `Pending` between, works like a socket. When the connection closes,
+//! the stream is shut down (`poll_shutdown`, given up to 5 s, in a task of
+//! its own) unless it failed.
+//!
+//! [`mirror_tcp`](crate::controller::mirror_tcp) and
+//! [`mirror`](crate::controller::mirror()) run the live mirror on such a
+//! task, over TCP or any stream a connect closure gives, reconnecting.
+//!
+//! Each [`Subscription`](crate::controller::Subscription) buffers up to [`SUBSCRIPTION_BUFFER`](crate::controller::SUBSCRIPTION_BUFFER)
+//! (256) notifications and [`SUBSCRIPTION_BUFFER_BYTES`](crate::controller::SUBSCRIPTION_BUFFER_BYTES)
 //! (1 MiB) of their data. When one more comes in, the oldest are dropped
-//! and counted; the reader's next item is then [`Lagged`](crate::tcp::Lagged) with that count,
+//! and counted; the reader's next item is then [`Lagged`](crate::controller::Lagged) with that count,
 //! before the notifications kept.
-//!
-//! [`mirror_tcp`](crate::tcp::mirror_tcp) runs the live mirror on such a task, reconnecting,
-//! behind a [`MirrorHandle`](crate::tcp::MirrorHandle) usable from any thread.
 
-use crate::generated::events::oca_root::PROPERTY_CHANGED;
-use crate::{
+use aes70_controller::generated::events::oca_root::PROPERTY_CHANGED;
+use aes70_controller::model::EventId;
+use aes70_controller::ocp1::DecodeError;
+use aes70_controller::{
     Answer, Call, Caller, CloseReason, CommandId, Connection, Error, Limits, Notification, Proxy,
-    TypedEvent,
+    Subscriber, TypedEvent,
 };
-use aes70_model::EventId;
-use aes70_ocp1::DecodeError;
 use core::fmt;
 use core::future::Future;
-use std::boxed::Box;
 use std::collections::VecDeque;
 use std::io;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::{TcpStream, ToSocketAddrs};
 use tokio::sync::{mpsc, oneshot, watch, Notify};
 
-pub use crate::tcp_mirror::{mirror_tcp, MirrorHandle, MirrorOptions};
-
+mod mirror;
 mod task;
-pub(crate) use task::{runner, Rider};
-
-/// Bytes read from the socket at a time.
-const READ_CHUNK: usize = 64 * 1024;
+mod wire;
+pub use mirror::{mirror, mirror_tcp, MirrorHandle, MirrorOptions};
+use task::runner;
+use wire::Wire;
 
 /// Requests from [`Client`]s waiting for the connection's task.
 const REQUEST_QUEUE: usize = 64;
@@ -113,9 +122,24 @@ pub async fn connect_tcp(addr: impl ToSocketAddrs, limits: Limits) -> io::Result
     let stream = TcpStream::connect(addr).await?;
     // Without it the connection still works, only slower.
     let _ = stream.set_nodelay(true);
+    Ok(connect_stream(stream, limits))
+}
+
+/// Spawns the task that runs a connection with `limits` over `stream`, on
+/// the current tokio runtime (it panics outside one, as `tokio::spawn`
+/// does). The stream is used as it is: for a `TcpStream` turn
+/// `TCP_NODELAY` on first, as [`connect_tcp`] does. It is read and written
+/// through `poll_read` / `poll_write` / `poll_flush` only; a read of 0
+/// bytes is the end of the stream and closes the connection
+/// (`CloseReason::Transport`), so a stream with no data for now must return
+/// `Pending`. The connection's clock counts milliseconds from here.
+pub fn connect_stream<S>(stream: S, limits: Limits) -> Client
+where
+    S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+{
     let (client, runner) = runner(limits);
-    tokio::spawn(runner.run(stream, None));
-    Ok(client)
+    tokio::spawn(runner.run(Wire::stream(stream), None));
+    client
 }
 
 impl Client {
@@ -193,7 +217,7 @@ impl Client {
     }
 
     /// Closes the connection (`CloseReason::Local`): calls waiting end with
-    /// `Error::Closed`, subscriptions end, the socket is closed. Returns at
+    /// `Error::Closed`, subscriptions end, the stream is shut down. Returns at
     /// once; [`Client::closed`] tells when it is done.
     pub fn close(&self) {
         // One close is queued, however often it is called.
@@ -210,6 +234,19 @@ impl Client {
             .borrow()
             .clone()
             .unwrap_or(CloseReason::Transport)
+    }
+}
+
+impl Subscriber for Client {
+    type Typed<T: Send + 'static> = TypedSubscription<T>;
+
+    /// [`Client::subscribe_event`].
+    fn subscribe_event<T: Send + 'static>(
+        &self,
+        emitter: u32,
+        event: TypedEvent<T>,
+    ) -> impl Future<Output = Result<TypedSubscription<T>, Error>> + Send {
+        Client::subscribe_event(self, emitter, event)
     }
 }
 
@@ -392,7 +429,6 @@ impl<T> TypedSubscription<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::vec;
 
     fn notification(len: usize) -> Notification {
         Notification {
@@ -427,7 +463,7 @@ mod tests {
     /// the subscription goes on.
     #[tokio::test]
     async fn typed_event_exception_is_not_event_data() {
-        use crate::generated::events::oca_subscription_manager as sm;
+        use aes70_controller::generated::events::oca_subscription_manager as sm;
         let (mut sub, buffer) = typed(sm::NOTIFICATIONS_DISABLED_EVENT.reader());
         // An empty payload would decode as the event's (empty) data; a
         // real exception payload would not.
@@ -453,7 +489,7 @@ mod tests {
     /// PropertyChanged is not read as a change.
     #[tokio::test]
     async fn watched_property_exception_is_not_a_value() {
-        use crate::generated::events::oca_gain;
+        use aes70_controller::generated::events::oca_gain;
         let (mut sub, buffer) = typed(oca_gain::gain_changed);
         // A change of gain (4.1) to 0.0 dB, flagged as an exception.
         let mut data = vec![0, 4, 0, 1];

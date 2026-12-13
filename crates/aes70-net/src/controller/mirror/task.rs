@@ -6,17 +6,16 @@
 //! between attempts.
 
 use super::{Inner, MirrorOptions, Shared};
-use crate::mirror::MirrorState;
-use crate::tcp::{runner, Rider};
-use crate::{CloseReason, Connection, Error, Event};
+use crate::controller::task::{runner, Rider};
+use crate::controller::wire::Wire;
+use aes70_controller::mirror::MirrorState;
+use aes70_controller::{CloseReason, Connection, Error, Event};
 use core::future::{poll_fn, Future};
 use core::pin::pin;
 use core::task::{Context, Poll};
 use core::time::Duration;
 use std::io;
-use std::string::String;
 use std::sync::Arc;
-use tokio::net::TcpStream;
 use tokio::sync::mpsc;
 
 /// The mirror on one connection.
@@ -96,25 +95,22 @@ pub(super) async fn supervise<C, F>(
     _ended: Ended,
     shared: Arc<Shared>,
     mut rings: mpsc::Receiver<()>,
-    addr: String,
     options: MirrorOptions,
     connect: C,
 ) where
-    C: Fn(String) -> F,
-    F: Future<Output = io::Result<TcpStream>>,
+    C: Fn() -> F,
+    F: Future<Output = io::Result<Wire>>,
 {
     let first = options.first_retry_ms.max(1);
     let connect_timeout = Duration::from_millis(options.connect_timeout_ms.max(1));
     let mut delay = first;
     loop {
-        let attempt = tokio::time::timeout(connect_timeout, connect(addr.clone()));
+        let attempt = tokio::time::timeout(connect_timeout, connect());
         let Some(attempt) = unless_gone(&mut rings, attempt).await else {
             return;
         };
         match attempt {
-            Ok(Ok(stream)) => {
-                // Without it the connection still works, only slower.
-                let _ = stream.set_nodelay(true);
+            Ok(Ok(wire)) => {
                 let (client, runner) = runner(options.limits.clone());
                 shared.lock().client = Some(client);
                 let mut rider = MirrorRider {
@@ -124,7 +120,7 @@ pub(super) async fn supervise<C, F>(
                     reached_live: false,
                     gone: false,
                 };
-                let reason = runner.run(stream, Some(&mut rider as &mut dyn Rider)).await;
+                let reason = runner.run(wire, Some(&mut rider as &mut dyn Rider)).await;
                 let (reached_live, gone) = (rider.reached_live, rider.gone);
                 lost(&shared, reason, !reached_live && !gone);
                 if gone {
@@ -134,7 +130,8 @@ pub(super) async fn supervise<C, F>(
                     delay = first;
                 }
             }
-            // Refused, or no answer in time.
+            // Refused, or no answer in time. PROVISIONAL
+            // (aes70_net::PROVISIONAL): this counts as a failed attempt.
             Ok(Err(_)) | Err(_) => {
                 {
                     let mut inner = shared.lock();
@@ -146,6 +143,9 @@ pub(super) async fn supervise<C, F>(
         if !options.reconnect {
             return;
         }
+        // PROVISIONAL (aes70_net::PROVISIONAL): the retry delay starts at
+        // first_retry_ms, doubles to max_retry_ms and starts over after a
+        // sync that reached Live.
         let wait = tokio::time::sleep(Duration::from_millis(delay));
         if unless_gone(&mut rings, wait).await.is_none() {
             return;
@@ -163,9 +163,11 @@ fn lost(shared: &Shared, reason: CloseReason, failed: bool) {
         inner.client = None;
         inner.mirror.connection_lost_with(reason.clone());
         inner.last_loss = Some(reason.clone());
-        for (ono, id, _, _) in inner.take_writes() {
+        for prepared in inner.take_writes() {
             let error = Error::Closed(reason.clone());
-            inner.mirror.write_refused(ono, id, error);
+            inner
+                .mirror
+                .write_refused(prepared.ono(), prepared.id(), error);
         }
         if failed {
             inner.failed_attempts = inner.failed_attempts.saturating_add(1);
@@ -191,8 +193,10 @@ impl Drop for Ended {
             inner.watch_all = false;
             inner.wishes.clear();
             inner.mirror.connection_ended(Error::TaskEnded);
-            for (ono, id, _, _) in inner.take_writes() {
-                inner.mirror.write_refused(ono, id, Error::TaskEnded);
+            for prepared in inner.take_writes() {
+                inner
+                    .mirror
+                    .write_refused(prepared.ono(), prepared.id(), Error::TaskEnded);
             }
             inner.mirror.task_ended();
         }
@@ -204,8 +208,9 @@ impl Drop for Ended {
 mod tests {
     use super::super::start;
     use super::*;
-    use crate::mirror::Mirror;
+    use aes70_controller::mirror::Mirror;
     use std::vec::Vec;
+    use tokio::net::TcpStream;
     use tokio::sync::Notify;
     use tokio::time::Instant;
 
@@ -220,9 +225,7 @@ mod tests {
             ..MirrorOptions::default()
         };
         let started = Instant::now();
-        let (handle, _task) = start(String::from("never"), options, |_| {
-            core::future::pending::<io::Result<TcpStream>>()
-        });
+        let (handle, _task) = start(core::future::pending::<io::Result<Wire>>, options);
         let woken = Arc::new(Notify::new());
         let w = Arc::clone(&woken);
         handle.set_waker(move || w.notify_one());
@@ -236,7 +239,8 @@ mod tests {
     }
 
     /// A device of `n` gains, served on loopback; their object numbers.
-    async fn gains(n: usize) -> (String, Vec<u32>, aes70_device::tcp::DeviceHandle) {
+    #[cfg(feature = "device")]
+    async fn gains(n: usize) -> (String, Vec<u32>, crate::device::DeviceHandle) {
         use aes70_device::controls::Gain;
         use aes70_device::{Device, DeviceInfo, Limits};
         let mut info = DeviceInfo::default();
@@ -253,9 +257,7 @@ mod tests {
                 dev.add(root, &std::format!("G{i}"), g).unwrap().ono()
             })
             .collect();
-        let (server, handle) = aes70_device::tcp::serve_tcp(dev, "127.0.0.1:0")
-            .await
-            .unwrap();
+        let (server, handle) = crate::device::serve_tcp(dev, "127.0.0.1:0").await.unwrap();
         let addr = std::format!("{}", server.local_addr());
         tokio::spawn(async move {
             let _ = server.run().await;
@@ -265,15 +267,20 @@ mod tests {
 
     /// Stopping the task with writes queued fails each of them, through
     /// the feed, with `TaskEnded`; a write after that is refused at once.
+    #[cfg(feature = "device")]
     #[tokio::test]
     async fn writes_queued_when_the_task_is_stopped_fail() {
-        use crate::mirror::Change;
-        use aes70_model::oca_gain::PROP_GAIN;
-        use aes70_ocp1::Value;
+        use aes70_controller::mirror::Change;
+        use aes70_controller::model::oca_gain::PROP_GAIN;
+        use aes70_controller::ocp1::Value;
         let (addr, onos, _dev) = gains(3).await;
-        let (handle, task) = start(addr, MirrorOptions::default(), |addr| async move {
-            TcpStream::connect(addr).await
-        });
+        let (handle, task) = start(
+            move || {
+                let addr = addr.clone();
+                async move { TcpStream::connect(addr).await.map(Wire::stream) }
+            },
+            MirrorOptions::default(),
+        );
         tokio::time::timeout(Duration::from_secs(30), async {
             while handle.read(Mirror::state) != MirrorState::Live {
                 handle.changed().await;
@@ -317,28 +324,33 @@ mod tests {
     /// A task stopped before it ever ran has ended too.
     #[tokio::test]
     async fn a_task_stopped_before_its_first_poll_has_ended() {
-        let (handle, task) = start(String::from("x"), MirrorOptions::default(), |_| {
-            core::future::pending::<io::Result<TcpStream>>()
-        });
+        let (handle, task) = start(
+            core::future::pending::<io::Result<Wire>>,
+            MirrorOptions::default(),
+        );
         // No await before the abort: the task has not been polled.
         task.abort();
         assert!(task.await.unwrap_err().is_cancelled());
         assert!(!handle.is_running());
-        assert_eq!(handle.take_changes(), [crate::mirror::Change::Ended]);
+        assert_eq!(
+            handle.take_changes(),
+            [aes70_controller::mirror::Change::Ended]
+        );
     }
 
     /// A reader waiting in `changed()` when the task ends wakes and takes
     /// `Change::Ended`; after that `changed()` resolves at once.
     #[tokio::test]
     async fn a_reader_waiting_in_changed_sees_the_end() {
-        use crate::mirror::Change;
+        use aes70_controller::mirror::Change;
         let options = MirrorOptions {
             reconnect: false,
             ..MirrorOptions::default()
         };
-        let (handle, _task) = start(String::from("x"), options, |_| async {
-            Err::<TcpStream, _>(io::Error::other("refused"))
-        });
+        let (handle, _task) = start(
+            || async { Err::<Wire, _>(io::Error::other("refused")) },
+            options,
+        );
         let mut seen = Vec::new();
         tokio::time::timeout(Duration::from_secs(5), async {
             while !seen.contains(&Change::Ended) {
@@ -358,11 +370,12 @@ mod tests {
 
     /// Dropping the runtime under a live mirror with writes queued fails
     /// each write, then gives `Ended`.
+    #[cfg(feature = "device")]
     #[test]
     fn writes_queued_when_the_runtime_stops_fail() {
-        use crate::mirror::Change;
-        use aes70_model::oca_gain::PROP_GAIN;
-        use aes70_ocp1::Value;
+        use aes70_controller::mirror::Change;
+        use aes70_controller::model::oca_gain::PROP_GAIN;
+        use aes70_controller::ocp1::Value;
         let rt = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
@@ -370,9 +383,13 @@ mod tests {
         let (handle, onos) = rt.block_on(async {
             let (addr, onos, dev) = gains(2).await;
             core::mem::forget(dev);
-            let (handle, _task) = start(addr, MirrorOptions::default(), |addr| async move {
-                TcpStream::connect(addr).await
-            });
+            let (handle, _task) = start(
+                move || {
+                    let addr = addr.clone();
+                    async move { TcpStream::connect(addr).await.map(Wire::stream) }
+                },
+                MirrorOptions::default(),
+            );
             tokio::time::timeout(Duration::from_secs(30), async {
                 while handle.read(Mirror::state) != MirrorState::Live {
                     handle.changed().await;
@@ -405,15 +422,14 @@ mod tests {
     /// A task that panics has ended: a write is refused at once.
     #[tokio::test]
     async fn a_task_that_panics_has_ended() {
-        use aes70_model::oca_gain::PROP_GAIN;
-        use aes70_ocp1::Value;
+        use aes70_controller::model::oca_gain::PROP_GAIN;
+        use aes70_controller::ocp1::Value;
         let (handle, task) = start(
-            String::from("x"),
-            MirrorOptions::default(),
-            |_| -> core::future::Ready<io::Result<TcpStream>> {
+            || -> core::future::Ready<io::Result<Wire>> {
                 // Without the panic message (resume_unwind skips the hook).
                 std::panic::resume_unwind(std::boxed::Box::new("connect"))
             },
+            MirrorOptions::default(),
         );
         assert!(task.await.unwrap_err().is_panic());
         assert!(!handle.is_running());
@@ -435,7 +451,7 @@ mod tests {
         Arc<std::sync::Mutex<Vec<Instant>>>,
         Arc<std::sync::Mutex<Option<TcpStream>>>,
         Arc<Notify>,
-        impl Fn(String) -> core::future::Ready<io::Result<TcpStream>> + Send + 'static,
+        impl Fn() -> core::future::Ready<io::Result<Wire>> + Send + 'static,
     ) {
         let times = Arc::new(std::sync::Mutex::new(Vec::new()));
         let ready = Arc::new(std::sync::Mutex::new(None::<TcpStream>));
@@ -445,7 +461,7 @@ mod tests {
             Arc::clone(&ready),
             Arc::clone(&attempted),
         );
-        let connect = move |_: String| {
+        let connect = move || {
             let mut times = t.lock().unwrap();
             times.push(Instant::now());
             let stream = if times.len() == handed {
@@ -455,7 +471,9 @@ mod tests {
             };
             a.notify_one();
             core::future::ready(
-                stream.ok_or_else(|| io::Error::from(io::ErrorKind::ConnectionRefused)),
+                stream
+                    .map(Wire::stream)
+                    .ok_or_else(|| io::Error::from(io::ErrorKind::ConnectionRefused)),
             )
         };
         (times, ready, attempted, connect)
@@ -480,7 +498,7 @@ mod tests {
             max_retry_ms: 1000,
             ..MirrorOptions::default()
         };
-        let (_handle, _task) = start(String::from("x"), options, connect);
+        let (_handle, _task) = start(connect, options);
         while times.lock().unwrap().len() < 8 {
             attempted.notified().await;
         }
@@ -490,26 +508,25 @@ mod tests {
 
     /// Once a connection reached `Live`, the delay after its loss is the
     /// first one again, not the doubled one.
+    #[cfg(feature = "device")]
     #[tokio::test(start_paused = true)]
     async fn retry_delay_resets_once_live() {
-        use crate::mirror::Change;
+        use aes70_controller::mirror::Change;
         let (times, ready, attempted, connect) = recorder(4);
         // A device, its server stopped by aborting the task.
         let info = aes70_device::DeviceInfo::default();
         let dev = aes70_device::Device::new(info, aes70_device::Limits::default());
-        let (server, _dev) = aes70_device::tcp::serve_tcp(dev, "127.0.0.1:0")
-            .await
-            .unwrap();
+        let (server, _dev) = crate::device::serve_tcp(dev, "127.0.0.1:0").await.unwrap();
         let addr = server.local_addr();
         let server = tokio::spawn(async move {
             let _ = server.run().await;
         });
+        // Limits is non_exhaustive outside its crate: set field by field.
+        let mut limits = aes70_controller::Limits::default();
+        limits.keep_alive_ms = 0;
+        limits.command_timeout_ms = u64::MAX;
         let options = MirrorOptions {
-            limits: crate::Limits {
-                keep_alive_ms: 0,
-                command_timeout_ms: u64::MAX,
-                ..crate::Limits::default()
-            },
+            limits,
             first_retry_ms: 100,
             max_retry_ms: 10_000,
             ..MirrorOptions::default()
@@ -518,7 +535,7 @@ mod tests {
         *ready.lock().unwrap() = Some(TcpStream::connect(addr).await.unwrap());
         // Three failed attempts: the delay goes 100, 200, then 400 before
         // the fourth, which is handed the connection.
-        let (handle, _task) = start(String::from("x"), options, connect);
+        let (handle, _task) = start(connect, options);
         // Changes left untaken keep `changed` ready: take them each time.
         while handle.read(Mirror::state) != MirrorState::Live {
             handle.take_changes();

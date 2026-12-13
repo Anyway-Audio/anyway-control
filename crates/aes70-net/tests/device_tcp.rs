@@ -2,13 +2,15 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
+#![cfg(feature = "device")]
+
 //! The tokio TCP adapter, driven by raw sockets on 127.0.0.1.
 
 use aes70_device::generated::OcaDeviceManager;
-use aes70_device::tcp::{serve_tcp, DeviceHandle};
+use aes70_device::model::{MethodId, OcaClassID, OcaClassIdentification, OcaStatus};
+use aes70_device::ocp1::{decode_pdu, encode_pdu, Command, Framer, KeepAlive, Params, Pdu};
 use aes70_device::{Device, DeviceInfo, Limits};
-use aes70_model::{MethodId, OcaClassID, OcaClassIdentification, OcaStatus};
-use aes70_ocp1::{decode_pdu, encode_pdu, Command, Framer, KeepAlive, Params, Pdu};
+use aes70_net::device::{serve_tcp, DeviceHandle};
 use std::net::SocketAddr;
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -311,7 +313,7 @@ async fn peer_that_does_not_read_is_closed() {
 #[tokio::test]
 async fn member_announcement_past_the_queue_closes_the_socket() {
     use aes70_device::controls::Mute;
-    use aes70_model::{
+    use aes70_device::model::{
         oca_subscription_manager as sm, OcaEvent, OcaEventID, OcaNotificationDeliveryMode,
     };
     let (addr, handle) = start({
@@ -330,7 +332,7 @@ async fn member_announcement_past_the_queue_closes_the_socket() {
     };
     let () = c
         .call(
-            aes70_model::object_numbers::SUBSCRIPTION_MANAGER,
+            aes70_device::model::object_numbers::SUBSCRIPTION_MANAGER,
             sm::ADD_SUBSCRIPTION2,
             &(event, OcaNotificationDeliveryMode::Normal, Vec::<u8>::new()),
         )
@@ -357,7 +359,7 @@ async fn member_announcement_past_the_queue_closes_the_socket() {
 #[tokio::test]
 async fn adds_from_queued_with_calls_coalesce_per_output() {
     use aes70_device::controls::Mute;
-    use aes70_model::{
+    use aes70_device::model::{
         oca_subscription_manager as sm, OcaEvent, OcaEventID, OcaNotificationDeliveryMode,
     };
     let (addr, handle) = start(Limits::default()).await;
@@ -371,7 +373,7 @@ async fn adds_from_queued_with_calls_coalesce_per_output() {
     };
     let () = c
         .call(
-            aes70_model::object_numbers::SUBSCRIPTION_MANAGER,
+            aes70_device::model::object_numbers::SUBSCRIPTION_MANAGER,
             sm::ADD_SUBSCRIPTION2,
             &(event, OcaNotificationDeliveryMode::Normal, Vec::<u8>::new()),
         )

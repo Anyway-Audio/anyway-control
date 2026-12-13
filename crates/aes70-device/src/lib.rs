@@ -25,9 +25,6 @@ mod object;
 mod session;
 mod setup;
 mod subscriptions;
-/// Serving a device over TCP with tokio.
-#[cfg(feature = "tokio")]
-pub mod tcp;
 #[cfg(feature = "test-support")]
 pub mod testing;
 mod tree;
@@ -36,7 +33,7 @@ pub use base::MAX_TEXT_LEN;
 pub use base::{AgentBase, WorkerBase};
 pub use block::Block;
 pub use context::{Context, RaisedEvent, SessionId};
-pub use device::Device;
+pub use device::{Admitted, Device};
 pub use handle::{AddError, Handle};
 pub use managers::{DeviceManager, DeviceManagerHook, SubscriptionManager};
 pub use object::{ClassDispatch, Object};
@@ -83,7 +80,8 @@ pub const PROVISIONAL: &[&str] = &[
     "GetDeviceRole answers an empty string until a DeviceManagerHook accepts a role",
     "GetMessage answers an empty string until a DeviceManagerHook accepts a message",
     "GetResetCause answers PowerOn",
-    "GetOperationalState answers NormalOperation with no details",
+    "GetOperationalState answers NormalOperation with no details until the device sets another with DeviceManager::set_operational_state",
+    "set_operational_state keeps the generic state and the details as the device gives them, without checking the details; PropertyChanged for property 3.17 is raised when either differs from the one held",
     "the subscription manager is always present at object 4",
     "the subscription manager's role is \"SubscriptionManager\"",
     "the subscription manager's name in GetManagers is \"SubscriptionManager\"",
@@ -191,4 +189,5 @@ pub const PROVISIONAL: &[&str] = &[
     "a block search that would find more than 65535 results answers BufferOverflow",
     "Device::add and add_at raise PropertyChanged for ActionObjects (3.2) on the block added to, the value its whole new member list, once for all the adds since it was last announced, at the device's next call that can queue output (transmit, receive, handle_timeout, with, disconnect or a session closing, set_lockable ending a lock)",
     "a block with more than 65535 members raises nothing when its member list is announced; that counts as one dropped event",
+    "when max_sessions sessions are open, a new one takes the place of the session without a heartbeat that has been silent longest, if that is at least min_idle_evict_ms; otherwise it is refused",
 ];

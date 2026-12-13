@@ -6,7 +6,7 @@ on `aes70-model` (the generated object model) and `aes70-ocp1` (the OCP.1
 wire protocol), which it re-exports as `aes70_controller::model` and
 `aes70_controller::ocp1`.
 
-Not yet published (`publish = false`), and early: read "What is not there"
+This crate is early: read "What is not there"
 before relying on it. The `oca` command-line tool in `tools/oca` is built
 on it.
 
@@ -26,8 +26,9 @@ on it.
    the values someone watches, with a feed of what changed; what a
    graphical controller is built on.
 
-With feature `tokio`, `tcp` runs a `Connection` (`connect_tcp`) or a
-`Mirror` (`mirror_tcp`) over TCP.
+The crate has no networking: `aes70-net` (`aes70_net::controller`) runs a
+`Connection` (`connect_tcp`, `connect_stream`) or a `Mirror` (`mirror_tcp`,
+`mirror`) over TCP or any byte stream with tokio.
 
 ## A typed call, in memory
 
@@ -42,7 +43,7 @@ use aes70_device::{Device, DeviceInfo};
 
 let mut device = Device::new(DeviceInfo::default(), aes70_device::Limits::default());
 let gain = device.add(device.root(), "Gain", Gain::new("Gain", -80.0..=12.0, -6.0))?;
-let session = device.connect(0).expect("a free session");
+let session = device.connect(0).expect("a free session").session;
 
 let mut conn = Connection::new(Limits::default(), 0);
 let token = conn.send(oca_gain::get_gain(gain.ono()), 0).expect("room to send");
@@ -72,7 +73,7 @@ use aes70_controller::ocp1::Value;
 # use aes70_device::{Device, DeviceInfo};
 # let mut device = Device::new(DeviceInfo::default(), aes70_device::Limits::default());
 # let gain = device.add(device.root(), "Gain", Gain::new("Gain", -80.0..=12.0, -6.0))?;
-# let session = device.connect(0).expect("a free session");
+# let session = device.connect(0).expect("a free session").session;
 # let mut conn = Connection::new(Limits::default(), 0);
 
 let p = generic::property_by_name(&OCA_GAIN, "gain").expect("OcaGain has Gain");
@@ -92,43 +93,11 @@ assert_eq!(reading.min, Some(Value::F32(-80.0)));
 ## A mirror with a waker
 
 A graphical program runs the mirror on a tokio runtime and reads it from
-its own thread; the waker asks for a redraw (needs feature `tokio`; the
-address is an example):
-
-```rust,no_run
-# #[cfg(feature = "tokio")]
-# fn main() {
-use aes70_controller::mirror::{Change, MirrorState};
-use aes70_controller::model::oca_gain;
-use aes70_controller::ocp1::Value;
-use aes70_controller::tcp::{mirror_tcp, MirrorOptions};
-
-let runtime = tokio::runtime::Runtime::new().expect("a runtime");
-let _inside = runtime.enter();
-let mirror = mirror_tcp("192.0.2.10:65000".into(), MirrorOptions::default());
-mirror.set_waker(|| { /* ask the user interface for a redraw */ });
-mirror.watch_all();
-
-// On each redraw:
-for change in mirror.take_changes() {
-    match change {
-        Change::State(MirrorState::Live) => { /* draw the whole tree */ }
-        Change::Property { ono, id } => {
-            let value = mirror.read(|m| m.object(ono)?.property(id).map(|p| p.state.clone()));
-            println!("#{ono} {id:?}: {value:?}");
-        }
-        _ => {}
-    }
-}
-if let Ok(gain) = mirror.read(|m| m.find("Ch 1/Gain")) {
-    if let Err(e) = mirror.set(gain, oca_gain::PROP_GAIN, Value::F32(-6.0)) {
-        eprintln!("not written: {e}");
-    }
-}
-# }
-# #[cfg(not(feature = "tokio"))]
-# fn main() {}
-```
+its own thread; the waker asks for a redraw. That is `aes70-net`'s
+`aes70_net::controller::mirror_tcp` (or `mirror`, over any stream), whose
+`MirrorHandle` has `set_waker`, `take_changes`, `read` and `set`; the
+example is in the `aes70-net` README, where it is tested. Without tokio the
+same is "Driving the mirror from your own task", below.
 
 ## The connection
 
@@ -213,7 +182,7 @@ one entry per method, class, property and event:
   method of its class, sent through a `C: Caller`. Inherited methods are
   reached through `Deref` to the parent class's proxy, down to
   `OcaRootProxy`, which holds the caller and the object number; every proxy
-  implements `Proxy` (`new`, `ono`, `CLASS`). `tcp::Client` is a
+  implements `Proxy` (`new`, `ono`, `CLASS`). `aes70_net::controller::Client` is a
   `Caller`.
 - `events::<class>::<property>_changed(&n)`: the new value, typed, when
   notification `n` is a property-changed event (1.1) for that property ID,
@@ -228,14 +197,17 @@ one entry per method, class, property and event:
   class, ID and reader, for every event of the model but OcaRoot's
   PropertyChanged (whose reader borrows the notification;
   `watch_property` reads it typed); code generic over events takes one,
-  as `tcp::Client::subscribe_event` does. An event ID names an event only
+  as `Subscriber::subscribe_event` does. An event ID names an event only
   within its class and subclasses (3.1 is CounterUpdate on an
   OcaCounterNotifier, StatusChange on an OcaGrouper) and a notification
   does not name the emitter's class, so a `TypedEvent` used on an object
   of another class misreads that class's event; nothing checks it.
-- With feature `tokio`, each class's proxy over `tcp::Client` has
+- Each class's proxy over a `C: Subscriber` (a `Caller` that can also
+  subscribe to typed events; `aes70_net::controller::Client` is one) has
   `subscribe_<event>()` per event of its class, and its ancestors'
-  through `Deref`: the safe way, since the proxy picks the event.
+  through `Deref`: the safe way, since the proxy picks the event. It
+  returns `C::Typed<T>`, the client's typed subscription
+  (`aes70_net::controller::TypedSubscription<T>` for `Client`).
 - Every reader gives `None` for an exception notification (Notification2
   with the exception flag), whose data is exception data, not the event's.
 - `ALL_PROXIES`: the class of every proxy. With feature `test-support`,
@@ -317,76 +289,50 @@ mirror's own commands. Then:
   still there with the same class ID kept, and the reader told only what
   differs.
 
+### Driving the mirror from your own task
+
+An adapter that runs the mirror in a task of its own (as `aes70_net::controller::MirrorHandle`
+does, with its handle in other tasks) has eight more methods, public with
+no feature, and the type `mirror::Prepared`:
+
+- `turn(conn, now)` starts the work waiting that the connection has room
+  for; it does nothing unless the mirror is `Syncing` or `Live` on
+  `conn`, the connection it was last started on (a mirror turned only on
+  a foreign connection stalls, with no error).
+- `changes_queued()` counts the changes queued since the mirror was made
+  (it only grows: when it moves, changes came); `has_changes()` says
+  whether some wait to be taken. Both in any state.
+- A write taken in one task and sent in another is split in two:
+  `check_write(ono, id, value, &queued)` refuses what `set` would refuse
+  (`NotLive` unless `Live`), counting the writes `queued` elsewhere (one
+  per property) against `MirrorLimits::max_changes`, and gives a
+  `Prepared` that holds the object, the property and the value it was
+  checked for (`ono()`, `id()`, `value()`) with the setter and the
+  encoded value; `set_prepared(conn, prepared, now)` writes exactly that,
+  checking again what can have changed: `NotLive` unless `Live` on its
+  own connection, `UnknownObject` when the object is gone or now of
+  another class, `Busy`. On an error nothing is sent.
+- `write_refused(ono, id, error)` reports, as `WriteFailed`, a write the
+  adapter held and never gave to `set_prepared` (or that `set_prepared`
+  refused); never for one `set_prepared` accepted.
+- At the task's end, on every path and in this order:
+  `connection_ended(error)` (as `connection_lost`, for a connection that
+  will not come back: `Lost`, the writes failing with `error`; nothing
+  unless `Syncing` or `Live`), then `write_refused` for each write still
+  queued, then `task_ended()`, which queues `Change::Ended` once (a second
+  call adds nothing) and changes nothing else.
+
+No call panics in any state.
+
 ## Over TCP with tokio
 
-With feature `tokio`, `tcp::connect_tcp(addr, limits)` connects to a
-device (`TCP_NODELAY` on) and spawns one task that owns the socket and the
-`Connection`. The `Client` it returns is cloneable, `Send` and `Sync`,
-and a `Caller`, so the generated proxies' futures can be spawned:
-
-```rust,no_run
-# #[cfg(feature = "tokio")]
-# async fn example(gain_ono: u32) -> Result<(), Box<dyn std::error::Error>> {
-use aes70_controller::generated::{events::oca_gain, OcaGainProxy};
-use aes70_controller::tcp::{connect_tcp, Client};
-use aes70_controller::Limits;
-
-let client = connect_tcp("192.0.2.10:65000", Limits::default()).await?;
-let gain: OcaGainProxy<Client> = client.object(gain_ono);
-gain.set_gain(-6.0).await?;
-let mut changes = client.watch_property(gain_ono, oca_gain::gain_changed).await?;
-while let Some(value) = changes.next().await {
-    println!("{:?}", value?);
-}
-# Ok(())
-# }
-```
-
-- `Client::subscribe(emitter, event)` gives a `Subscription` once the
-  device has answered; each one gets every notification for its pair, and
-  dropping it unsubscribes. `watch_property(ono, reader)` subscribes to
-  the object's property-changed event and yields the values the reader
-  takes. `subscribe_event(ono, events::<class>::<EVENT>_EVENT)` does the
-  same for any other event, yielding its data typed; the object must be of
-  the event's class or a subclass, which is not checked, so prefer the
-  proxy's `subscribe_<event>()` (`client.object::<OcaCounterNotifierProxy<_>>(ono).subscribe_counter_update()`).
-  Both fail as `subscribe` does, `Error::OutputFull` included when the
-  device is not taking the bytes already queued. An exception
-  notification is `Err(Error::Exception(data))` with its exception data,
-  never decoded as a value; the subscription goes on.
-- A subscription buffers up to `SUBSCRIPTION_BUFFER` notifications and
-  `SUBSCRIPTION_BUFFER_BYTES` of their data; past either the oldest are
-  dropped, and the reader's next item is `Err(Lagged(n))`
-  (`Err(Error::Lagged(n))` for a typed one). After the connection closes,
-  `next` gives what is left, then `None`.
-- A socket error or end of stream closes with `CloseReason::Transport`;
-  `Client::close` with `CloseReason::Local`, as does dropping every
-  `Client`. `closed()` resolves with the reason, and a call made once
-  closed is `Err(Error::Closed(reason))` at once.
-- The connection's clock counts milliseconds of tokio's `Instant` from the
-  connect, so tests with paused time work.
-
-`tcp::mirror_tcp(addr, options)` runs a `Mirror` the same way, in a task
-that connects, mirrors and, with `options.reconnect`, connects again, the
-mirror recovering on the new connection. The `MirrorHandle` it returns is
-cloneable and callable from any thread, async or not, and never waits on
-the network: `read(|m| ...)` runs a quick closure on the copy under its
-lock, `take_changes()` drains the feed, `watch`, `unwatch` and
-`watch_all` are queued for the task, `set` checks what the copy can tell
-and queues the write (one value per property: a newer one replaces the one
-queued), `set_waker` is called after each batch of changes and after each
-failed attempt to connect (one that panics is dropped),
-`failed_attempts()` counts the attempts that failed since the mirror was
-last `Live`, `last_loss()` says why the connection was last lost,
-`changed().await` resolves while changes wait, and
-`client()` gives a `Client` of the mirrored connection. The task ends
-when every handle is dropped, at a loss without `reconnect`, or when it
-panics or is stopped (its runtime shutting down, even before it first
-ran); `is_running()` then reads false, every write it still held ends
-with `Change::WriteFailed` carrying `Error::TaskEnded` (a loss has failed
-them with `Closed` already), the last change is `Change::Ended`, `set` is
-`Err(Error::TaskEnded)` at once, and `changed()` resolves at once: a
-reading loop stops at `Ended`.
+Not in this crate: `aes70-net` has it. `aes70_net::controller` holds
+`connect_tcp`, `connect_stream`, `Client` (a `Caller` and a `Subscriber`),
+`Subscription`, `TypedSubscription`, `Lagged`, the two buffer constants
+`SUBSCRIPTION_BUFFER` and `SUBSCRIPTION_BUFFER_BYTES`, `mirror_tcp`,
+`mirror`, `MirrorHandle` and `MirrorOptions`, with the behaviour this
+README described for `tcp` in 0.1.0-alpha.4 (see "Moving from
+0.1.0-alpha.4" in the `aes70-net` README). Its examples are tested there.
 
 ## Limits
 
@@ -407,9 +353,6 @@ Everything a device can make the controller hold is bounded:
 | | `max_value_bytes`: largest value kept | 64 KiB |
 | | `max_total_bytes`: per object its entry, class ID, role and label (each as its heap block) and list place, and while watched its property entries and the memory its values and limits hold (not their wire bytes) | 64 MiB |
 | | `max_changes`: changes waiting before the feed overflows; properties with a write not ended (`MirrorHandle::set`'s queue included) plus `WriteFailed` changes not yet taken (`set` is `Busy` while this many wait) | 4096 |
-| `MirrorOptions` | `first_retry_ms` / `max_retry_ms`: waits between attempts | 1000 / 30,000 |
-| | `connect_timeout_ms`: one attempt to connect | 10,000 |
-| `tcp` | `SUBSCRIPTION_BUFFER` / `SUBSCRIPTION_BUFFER_BYTES`: per subscription | 256 / 1 MiB |
 
 The mirror also has at most 32 of its own commands started at once.
 `tests/hostile.rs` feeds 20,000 damaged device sessions to a connection
@@ -420,14 +363,45 @@ measures a mirror of about 100,000 objects against `max_total_bytes`.
 ## What is not there
 
 - No discovery (mDNS / DNS-SD): the device's address is given.
-- OCP.1 over TCP only: no UDP, no WebSocket, no TLS.
+- No networking at all in this crate: TCP and any byte stream are in
+  `aes70-net`; no UDP, no WebSocket, no TLS.
 - Checked against `aes70-device` and, read-only with `oca`, the public
   AES70 test devices (`scripts/controller-check.sh --outside`); not against
   the text of the standard or the AES70 compliance tool.
 
+## Changes in 0.1.0-alpha.5
+
+- **Breaking: the `tokio` feature and module `tcp` are gone; `connect_tcp`,
+  `Client`, `Subscription`, `TypedSubscription`, `Lagged`, the two buffer
+  constants, `mirror_tcp`, `MirrorHandle` and `MirrorOptions` are
+  `aes70_net::controller::...` with the same signatures.** The crate has no
+  tokio dependency or dev-dependency any more, and the six `PROVISIONAL`
+  rules of the mirror supervisor moved to `aes70_net::PROVISIONAL`. See
+  "Moving from 0.1.0-alpha.4" in the `aes70-net` README.
+- New trait `Subscriber`: a `Caller` that can also subscribe to typed
+  events, with an associated `Typed<T>` (the client's typed subscription)
+  and `subscribe_event(emitter, event)`. `aes70_net::controller::Client`
+  implements it.
+- The generated `subscribe_<event>()` methods are on `<Class>Proxy<C>` for
+  every `C: Subscriber`, no longer only on the proxy over the TCP client,
+  and return `C::Typed<T>` (for `Client` still `TypedSubscription<T>`). Breaking only for code that wrote
+  the return type out.
+- The mirror's adapter surface is public, with no feature (it was
+  crate-private behind the feature `tokio`, now gone): `Mirror::turn`, `changes_queued`,
+  `has_changes`, `connection_ended`, `task_ended`, `write_refused`,
+  `check_write` and `set_prepared`, and the type `mirror::Prepared`.
+  A `Prepared` carries the object, property and value it was checked for
+  (`ono()`, `id()`, `value()`): `check_write(ono, id, value, &queued)`
+  takes the value by value, and `set_prepared(conn, prepared, now)` takes
+  no object, property or value of its own. `set_prepared` also refuses
+  (`UnknownObject`) an object now of another class than when checked, and
+  `task_ended` queues `Change::Ended` only once; nothing else changes in
+  behaviour.
+- The crate declares Rust 1.83 (for its generated code).
+
 ## Changes in 0.1.0-alpha.4
 
-- `Limits`, `mirror::MirrorLimits` and `tcp::MirrorOptions` are
+- `Limits`, `mirror::MirrorLimits` and `MirrorOptions` (now `aes70_net::controller::MirrorOptions`) are
   `#[non_exhaustive]`: their fields stay public, but outside this crate
   they are built from `Default` with fields set one by one
   (`let mut options = MirrorOptions::default(); options.reconnect = false;`),
@@ -532,11 +506,11 @@ measures a mirror of about 100,000 objects against `max_total_bytes`.
   a new `TypedEvent<T>` (class, event ID and reader; `class()`, `id()`,
   `decode(&n)`, `reader()`), for each event whose data decodes on its own (15 in the
   model; OcaRoot's PropertyChanged has none, `watch_property` covers it).
-  New `tcp::Client::subscribe_event(emitter, event)`, generic over it,
+  New `Client::subscribe_event(emitter, event)` (of `aes70_net::controller` since 0.1.0-alpha.5), generic over it,
   gives a `TypedSubscription<T>` of the event's data; it fails as
   `subscribe` does, `Error::OutputFull` included. The emitter must be of
-  the event's class (`TypedEvent::class()`) or a subclass, unchecked; with
-  feature `tokio` each class's proxy over `tcp::Client` has
+  the event's class (`TypedEvent::class()`) or a subclass, unchecked; each
+  class's proxy over the TCP client has
   `subscribe_<event>()` per event of its class, which picks the right one.
   `TypedEvent` is made only by the generated code.
 - `aes70-controller`: exception notifications (Notification2 with the
@@ -577,7 +551,12 @@ measures a mirror of about 100,000 objects against `max_total_bytes`.
 
 ## Rust version
 
-`aes70-controller` declares Rust 1.85, as `aes70-device` does.
+`aes70-controller` declares Rust 1.83 and has no tokio: its generated code
+refers to statics of `aes70-model` in constants, which needs 1.83 (checked
+with `cargo +1.82.0`: 138 errors), and `Option::is_none_or` needs 1.82. The
+tokio adapters, and Rust 1.85 with them, are in `aes70-net`.
+`scripts/check.sh` checks the crate with 1.83.0 when that toolchain is
+installed.
 
 ## Provisional rules
 
@@ -640,9 +619,3 @@ the model nor the wire-format notes settle, one line each:
 - a recovery removes managers the device no longer lists or lists with another class ID
 - during a recovery identity() shows the identity read before until the re-read is complete
 - a watch of an object whose class ID changed across a recovery is dropped with the old object
-- mirror_tcp waits first_retry_ms after a failed attempt or a loss, doubled after each attempt that does not reach Live, up to max_retry_ms; a sync that reaches Live starts it again from first_retry_ms
-- MirrorHandle keeps watch, unwatch and watch_all as each object's latest wish, watch_all clearing those before it, until the task hands them to the mirror on a connection
-- a write MirrorHandle::set queued that the mirror then refuses ends with WriteFailed carrying the mirror's error; one still queued when the connection is lost carries Closed with the connection's reason
-- MirrorHandle::set queues one value per property, a newer value replacing the queued one in its place; the properties queued count against max_changes with the mirror's own writes
-- an attempt to connect fails when refused, past connect_timeout_ms, or when its connection is lost before the sync reaches Live; MirrorHandle::failed_attempts counts them since the mirror was last Live, and each wakes the wake function
-- a write MirrorHandle::set queued, or the mirror held, when the task ends (panic, abort, runtime shutdown, even before its first poll) ends with WriteFailed carrying TaskEnded, then Change::Ended is queued; from then on is_running() is false, set() is TaskEnded at once, watch, unwatch and watch_all do nothing, and changed() resolves at once

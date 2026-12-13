@@ -14,11 +14,14 @@ the name `oca` on crates.io belongs to another project, so do not
 To try it, start the two-channel virtual amplifier of `aes70-device` in
 another terminal:
 
-    cargo run -p aes70-device --features tokio --example virtual-amp
+    cargo run -p aes70-net --features device --example virtual-amp
 
 ## Naming a device, an object, a property
 
-- The device is `host:port` (AES70 devices often listen on 65000).
+- The device is `host:port` or `tcp://host:port` (AES70 devices often
+  listen on 65000); the scheme may be in any case and the two forms mean
+  the same. `udp://`, `ws://` and a device name (anything not ending in
+  `:<port>`) are usage errors for now (exit 64): nothing is sent.
 - An object is a role path from the root block, roles joined by `/`
   (`"Ch 1/Gain"`), each matched exactly or else, when only one member
   matches so, in any case; `/` is the root block; `4097` or `#4097` is an
@@ -55,7 +58,7 @@ holds:
     manufacturer: Primo Mobile
     serial: 0001
     device name: Virtual Amp
-    version: 0.1.0-alpha.4
+    version: 0.1.0-alpha.5
     objects: 9
 
 With `--json`, one object with keys `model`, `manufacturer`,
@@ -155,6 +158,18 @@ on until interrupted; `--retry` keeps trying when the first attempt to
 connect fails. Once the device has been reached it is reconnected to after
 a loss, whatever `--retry` says.
 
+## Changes in 0.1.0-alpha.5
+
+- The device argument may be `tcp://host:port` as well as `host:port`.
+  `udp://`, `ws://`, any other scheme, and an argument with no scheme that
+  does not end in `:<port>` (what a device name will look like) are usage
+  errors, exit 64, before anything touches the network. An argument
+  without a port used to reach the resolver and end with exit 2; it now
+  ends with 64. Messages name the device as `host:port`, without the
+  scheme.
+- `oca` runs on `aes70-net` (`aes70_net::controller`); no other change to
+  the commands.
+
 ## Changes in 0.1.0-alpha.4
 
 - Built against the `0.1.0-alpha.4` crates, whose settings structs are
@@ -191,8 +206,8 @@ a loss, whatever `--retry` says.
 |---|---|
 | 0 | Done. |
 | 1 | The device answered with an error, or no object matches the path. |
-| 2 | Could not connect, lost the connection, or no outcome within `--timeout`. |
-| 64 | Bad usage: a value that does not parse or fit its type, a name the class does not have, a property that cannot be read or set. Nothing was written or called. |
+| 2 | Could not connect, lost the connection, or no outcome within `--timeout`. (A device argument with no port, or with a scheme other than `tcp://`, is 64, not 2.) |
+| 64 | Bad usage: a device argument that is not `host:port` or `tcp://host:port`, a value that does not parse or fit its type, a name the class does not have, a property that cannot be read or set. Nothing was written or called. |
 
 ## Checked how
 

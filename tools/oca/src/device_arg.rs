@@ -1,0 +1,106 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+//! The device argument of every command: `host:port` or `tcp://host:port`.
+
+use std::fmt;
+use std::str::FromStr;
+
+/// The device argument: "host:port" or "tcp://host:port".
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DeviceArg {
+    addr: String,
+}
+
+impl DeviceArg {
+    /// "host:port", for the resolver.
+    pub fn addr(&self) -> &str {
+        &self.addr
+    }
+}
+
+impl fmt::Display for DeviceArg {
+    /// The address without a scheme: what messages have always shown.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.addr)
+    }
+}
+
+const FORMS: &str = "host:port or tcp://host:port";
+
+impl FromStr for DeviceArg {
+    type Err = String;
+
+    fn from_str(text: &str) -> Result<Self, String> {
+        let addr = match text.split_once("://") {
+            Some((scheme, rest)) => {
+                let scheme = scheme.to_ascii_lowercase();
+                match scheme.as_str() {
+                    "tcp" => rest,
+                    "udp" | "ws" => {
+                        return Err(format!("{scheme}:// is not supported yet; use {FORMS}"))
+                    }
+                    _ => return Err(format!("unknown scheme {scheme}; use {FORMS}")),
+                }
+            }
+            None => text,
+        };
+        let port_ok = addr.rsplit_once(':').is_some_and(|(_, port)| {
+            !port.is_empty()
+                && port.bytes().all(|b| b.is_ascii_digit())
+                && port.parse::<u16>().is_ok()
+        });
+        if addr.is_empty() || addr.contains('/') || !port_ok {
+            return Err(format!(
+                "a device is {FORMS}; finding devices by name is not supported yet"
+            ));
+        }
+        Ok(DeviceArg {
+            addr: addr.to_string(),
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses() {
+        for (text, addr) in [
+            ("amp.local:65000", "amp.local:65000"),
+            ("tcp://10.0.0.5:65000", "10.0.0.5:65000"),
+            ("TCP://[::1]:65000", "[::1]:65000"),
+        ] {
+            let d: DeviceArg = text.parse().unwrap();
+            assert_eq!(d.addr(), addr);
+            assert_eq!(d.to_string(), addr);
+        }
+        for bad in [
+            "udp://h:1",
+            "ws://h:1",
+            "wss://h:1",
+            "http://h:1",
+            "tcp://",
+            "tcp://h:1/x",
+            "://h:1",
+            "",
+            "Amp 1",
+            "amp.local",
+            "h:port",
+            "h:65536",
+            "Front of House._oca._tcp.local.",
+        ] {
+            assert!(bad.parse::<DeviceArg>().is_err(), "{bad}");
+        }
+        assert!("udp://h:1"
+            .parse::<DeviceArg>()
+            .unwrap_err()
+            .contains("not supported yet"));
+        assert!("Amp 1"
+            .parse::<DeviceArg>()
+            .unwrap_err()
+            .contains("by name"));
+    }
+}

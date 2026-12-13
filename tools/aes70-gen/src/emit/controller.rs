@@ -338,8 +338,8 @@ fn class_proxy(
 /// except the root's property-changed event (1.1), whose reader gives the
 /// change with its value as bytes. Each other event with a reader also
 /// gets `<EVENT>_EVENT`, a `TypedEvent` pairing its class, ID and reader,
-/// and the class's proxy over `tcp::Client` a `subscribe_<event>` method
-/// (feature `tokio`).
+/// and the class's proxy over any `C: Subscriber` a `subscribe_<event>`
+/// method.
 fn class_events(
     e: &mut Emitter,
     m: &Model,
@@ -351,7 +351,7 @@ fn class_events(
 ) -> Option<TokenStream> {
     let before = errors.len();
     let mut items = Vec::new();
-    // The proxy's `subscribe_<event>` methods (feature `tokio`).
+    // The proxy's `subscribe_<event>` methods (over any `Subscriber`).
     let mut subscribes = Vec::new();
     // Reader name → its member, to catch two members with one reader name.
     let mut taken: BTreeMap<String, String> = BTreeMap::new();
@@ -448,14 +448,14 @@ fn class_events(
                 continue;
             };
             let sub_doc = format!(
-                " Subscribes to event {}.{} (`{}`) of this object, typed: `tcp::Client::subscribe_event` with `events::{}::{}`. Dropping the subscription unsubscribes.",
+                " Subscribes to event {}.{} (`{}`) of this object, typed: `Subscriber::subscribe_event` with `events::{}::{}`; what it gives is the client's `Typed` subscription.",
                 ev.id.level, ev.id.index, ev.name, module, typed
             );
             subscribes.push(quote! {
                 #[doc = #sub_doc]
                 #dep
-                pub async fn #sub(&self) -> Result<crate::tcp::TypedSubscription<#ty>, Error> {
-                    self.caller().subscribe_event(self.ono(), #typed).await
+                pub async fn #sub(&self) -> Result<C::Typed<#ty>, Error> {
+                    Subscriber::subscribe_event(self.caller(), self.ono(), #typed).await
                 }
             });
             quote! {
@@ -488,8 +488,7 @@ fn class_events(
     } else {
         let proxy = ident(&format!("{}Proxy", c.name), &c.name, errors)?;
         quote! {
-            #[cfg(feature = "tokio")]
-            impl crate::generated::#proxy<crate::tcp::Client> {
+            impl<C: Subscriber> crate::generated::#proxy<C> {
                 #(#subscribes)*
             }
         }

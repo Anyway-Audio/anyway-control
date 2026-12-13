@@ -6,8 +6,8 @@
 
 use aes70_controller::generated::calls::{oca_block, oca_root};
 use aes70_controller::model::{OcaObjectIdentification, OCA_BLOCK, ROOT_BLOCK_ONO};
-use aes70_controller::tcp::Client;
 use aes70_controller::{generic, resolve_class, Call, Caller, Error, Resolved};
+use aes70_net::controller::Client;
 use std::collections::{HashMap, HashSet, VecDeque};
 use tokio::task::JoinSet;
 use tokio::time::Instant;
@@ -302,8 +302,8 @@ fn build(slots: &mut [Option<Entry>], i: usize) -> Node {
 mod tests {
     use super::*;
     use crate::support::{Script, BLOCK, GAIN};
-    use aes70_controller::tcp::connect_tcp;
     use aes70_controller::Limits;
+    use aes70_net::controller::connect_tcp;
 
     async fn walk_of(script: Script, limits: WalkLimits) -> Walk {
         let client = connect_tcp(script.serve(), Limits::default())

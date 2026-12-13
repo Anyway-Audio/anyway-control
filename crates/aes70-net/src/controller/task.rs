@@ -2,26 +2,20 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-//! The connection's task: one per connection, owning the socket and the
-//! [`Connection`], with an optional [`Rider`] (the live mirror) given
-//! every event first.
+//! The connection's task: one per connection, owning the stream (through
+//! its [`Wire`]) and the [`Connection`], with an optional [`Rider`] (the
+//! live mirror) given every event first.
 
-use super::{
-    Buffer, Client, Control, Finish, Key, Request, Subscription, READ_CHUNK, REQUEST_QUEUE,
-};
-use crate::{CloseReason, CommandId, Connection, Error, Event, Limits};
+use super::wire::Wire;
+use super::{Buffer, Client, Control, Finish, Key, Request, Subscription, REQUEST_QUEUE};
+use aes70_controller::{CloseReason, CommandId, Connection, Error, Event, Limits};
 use core::future::{poll_fn, Future};
 use core::pin::Pin;
 use core::task::{Context, Poll};
 use core::time::Duration;
-use std::boxed::Box;
 use std::collections::{HashMap, VecDeque};
-use std::io;
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
-use std::vec;
-use std::vec::Vec;
-use tokio::net::TcpStream;
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::time::{sleep_until, Instant, Sleep};
 
@@ -80,16 +74,13 @@ pub(crate) fn runner<'r>(limits: Limits) -> (Client, Runner<'r>) {
 }
 
 impl<'r> Runner<'r> {
-    /// Runs the connection on `stream` until it closes, with `rider`
-    /// given its events first; why it closed.
-    pub(crate) async fn run(
-        mut self,
-        stream: TcpStream,
-        rider: Option<&'r mut dyn Rider>,
-    ) -> CloseReason {
+    /// Runs the connection on `wire` until it closes, with `rider`
+    /// given its events first; why it closed. The stream is then shut
+    /// down in a task of its own, unless it failed.
+    pub(crate) async fn run(mut self, wire: Wire, rider: Option<&'r mut dyn Rider>) -> CloseReason {
         self.task.rider = rider;
         self.task
-            .run(stream, self.requests, self.control, self.closed)
+            .run(wire, self.requests, self.control, self.closed)
             .await
     }
 }
@@ -119,17 +110,31 @@ enum Wake {
     RequestsEnded,
     Control(Control),
     Timeout,
-    Readable,
-    Writable,
+    /// Bytes were read into the connection.
+    Received,
+    /// Everything taken from the connection is written and flushed.
+    Sent,
+    /// The stream ended or failed.
+    Failed,
     /// The rider asks for a turn (`true`) or is done.
     Rider(bool),
 }
 
+/// Milliseconds since `start`, the connection's clock.
+fn millis_since(start: Instant) -> u64 {
+    u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX)
+}
+
 /// Every source that is ready, or `Pending` with a waker registered on
-/// each of them.
+/// each of them. Reads what the stream has into `conn` (at the
+/// connection's time, `start` being its 0), and goes on writing what
+/// `wire` holds when it is `writing`.
+#[allow(clippy::too_many_arguments)]
 fn poll_wakes<'r>(
     cx: &mut Context<'_>,
-    stream: &TcpStream,
+    start: Instant,
+    wire: &mut Wire,
+    conn: &mut Connection,
     writing: bool,
     requests: &mut mpsc::Receiver<Request>,
     control: &mut mpsc::UnboundedReceiver<Control>,
@@ -155,12 +160,18 @@ fn poll_wakes<'r>(
             wakes.push(Wake::Timeout);
         }
     }
-    // An error shows as ready; the read or write that follows meets it.
-    if stream.poll_read_ready(cx).is_ready() {
-        wakes.push(Wake::Readable);
+    // The events the bytes make are routed before any wake is handled.
+    match wire.poll_recv(cx, conn, millis_since(start)) {
+        Poll::Ready(Ok(())) => wakes.push(Wake::Received),
+        Poll::Ready(Err(_)) => wakes.push(Wake::Failed),
+        Poll::Pending => {}
     }
-    if writing && stream.poll_write_ready(cx).is_ready() {
-        wakes.push(Wake::Writable);
+    if writing {
+        match wire.poll_send(cx, conn) {
+            Poll::Ready(Ok(())) => wakes.push(Wake::Sent),
+            Poll::Ready(Err(_)) => wakes.push(Wake::Failed),
+            Poll::Pending => {}
+        }
     }
     if wakes.is_empty() {
         Poll::Pending
@@ -172,20 +183,26 @@ fn poll_wakes<'r>(
 impl Task<'_> {
     /// Milliseconds since `start`, the connection's clock.
     fn now(&self) -> u64 {
-        u64::try_from(self.start.elapsed().as_millis()).unwrap_or(u64::MAX)
+        millis_since(self.start)
+    }
+
+    /// Writes what the stream takes now, without waiting; a failed stream
+    /// closes the connection (`CloseReason::Transport`).
+    async fn send(&mut self, wire: &mut Wire) {
+        let conn = &mut self.conn;
+        let sent = poll_fn(|cx| Poll::Ready(wire.poll_send(cx, conn))).await;
+        if let Poll::Ready(Err(_)) = sent {
+            self.conn.close(CloseReason::Transport);
+        }
     }
 
     async fn run(
         mut self,
-        stream: TcpStream,
+        mut wire: Wire,
         mut requests: mpsc::Receiver<Request>,
         mut control: mpsc::UnboundedReceiver<Control>,
         closed: watch::Sender<Option<CloseReason>>,
     ) -> CloseReason {
-        let mut buf = vec![0u8; READ_CHUNK];
-        // Bytes taken from the connection; `out[sent..]` is still to write.
-        let mut out = Vec::new();
-        let mut sent = 0;
         let mut timer = Box::pin(sleep_until(self.start));
         loop {
             if let Some(reason) = self.conn.closed().cloned() {
@@ -197,29 +214,18 @@ impl Task<'_> {
                 // Sent before the request queue is dropped, so a caller
                 // that finds the task gone finds the reason too.
                 closed.send_replace(Some(reason.clone()));
+                wire.close();
                 return reason;
             }
+            // A turn that did something comes round at once; a stream that
+            // is always ready (one that takes no part in tokio's work
+            // budget, as a user's stream need not) would keep the task in
+            // the loop for good. One unit of budget per turn makes the task
+            // yield to the runtime once the budget is spent.
+            tokio::task::coop::consume_budget().await;
             self.retry_unsubscribes();
             self.ride();
-            if sent == out.len() {
-                out = self.conn.transmit();
-                sent = 0;
-            }
-            while sent < out.len() {
-                match stream.try_write(&out[sent..]) {
-                    Ok(0) => {
-                        self.conn.close(CloseReason::Transport);
-                        break;
-                    }
-                    Ok(n) => sent += n,
-                    Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
-                    Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
-                    Err(_) => {
-                        self.conn.close(CloseReason::Transport);
-                        break;
-                    }
-                }
-            }
+            self.send(&mut wire).await;
             self.route();
             if self.conn.closed().is_some() {
                 continue;
@@ -231,11 +237,10 @@ impl Task<'_> {
                 if self.conn.closed().is_some() {
                     continue;
                 }
-                if sent == out.len() {
-                    let more = self.conn.transmit();
-                    if !more.is_empty() {
-                        out = more;
-                        sent = 0;
+                if !wire.sending() {
+                    let taken = wire.batches();
+                    self.send(&mut wire).await;
+                    if wire.batches() != taken {
                         continue;
                     }
                 }
@@ -248,11 +253,14 @@ impl Task<'_> {
             if let Some(deadline) = deadline {
                 timer.as_mut().reset(deadline);
             }
-            let writing = sent < out.len();
+            let writing = wire.sending();
+            let start = self.start;
             let wakes = poll_fn(|cx| {
                 poll_wakes(
                     cx,
-                    &stream,
+                    start,
+                    &mut wire,
+                    &mut self.conn,
                     writing,
                     &mut requests,
                     &mut control,
@@ -261,6 +269,9 @@ impl Task<'_> {
                 )
             })
             .await;
+            // What the bytes read made goes to its waiters first, before a
+            // request can give a new command the ID of one that has ended.
+            self.route();
 
             let now = self.now();
             for wake in wakes {
@@ -274,18 +285,9 @@ impl Task<'_> {
                         self.unsubscribe(key, id, now)
                     }
                     Wake::Timeout => self.conn.handle_timeout(now),
-                    Wake::Readable => match stream.try_read(&mut buf) {
-                        Ok(0) => self.conn.close(CloseReason::Transport),
-                        Ok(n) => self.conn.receive(buf.get(..n).unwrap_or_default(), now),
-                        Err(e)
-                            if matches!(
-                                e.kind(),
-                                io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted
-                            ) => {}
-                        Err(_) => self.conn.close(CloseReason::Transport),
-                    },
-                    // The top of the loop writes.
-                    Wake::Writable => {}
+                    Wake::Failed => self.conn.close(CloseReason::Transport),
+                    // Read and routed already; the top of the loop writes.
+                    Wake::Received | Wake::Sent => {}
                     // The top of the loop gives the rider its turn.
                     Wake::Rider(true) => {}
                     Wake::Rider(false) => self.conn.close(CloseReason::Local),
@@ -371,7 +373,7 @@ impl Task<'_> {
     fn route(&mut self) {
         while let Some(event) = self.conn.poll_event() {
             if let Some(rider) = self.rider.as_deref_mut() {
-                let now = u64::try_from(self.start.elapsed().as_millis()).unwrap_or(u64::MAX);
+                let now = millis_since(self.start);
                 if rider.event(&mut self.conn, &event, now) {
                     continue;
                 }
@@ -392,8 +394,9 @@ impl Task<'_> {
                         }
                     }
                 }
-                // The loop sees the connection closed.
-                Event::Closed(_) => {}
+                // The loop sees the connection closed; an event added to
+                // the core later has no waiter here.
+                _ => {}
             }
         }
     }

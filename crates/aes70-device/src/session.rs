@@ -85,6 +85,17 @@ impl Session {
         self.last_received = now;
     }
 
+    /// Whether the controller has a heartbeat running: it sent a keep-alive
+    /// and has not turned it off with one of zero.
+    pub(crate) fn has_heartbeat(&self) -> bool {
+        self.heartbeat.is_some()
+    }
+
+    /// When a whole PDU was last received (or the session opened), in ms.
+    pub(crate) fn last_received(&self) -> u64 {
+        self.last_received
+    }
+
     /// Takes the controller's keep-alive interval; `None` (interval zero)
     /// turns the heartbeat off.
     pub(crate) fn set_heartbeat(&mut self, heartbeat: Option<KeepAlive>) {

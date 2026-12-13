@@ -1,0 +1,174 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+//! The device's own say over the device manager's operational state
+//! (`DeviceManager::set_operational_state`), driven through
+//! `testing::Peer`.
+
+// AddSubscription is deprecated in AES70-2024; the old style is tested on purpose.
+#![allow(deprecated)]
+
+use aes70_device::testing::Peer;
+use aes70_device::{Device, DeviceInfo, Limits};
+use aes70_model::{
+    oca_device_manager as dm, oca_subscription_manager as sm, OcaDeviceGenericState,
+    OcaDeviceOperationalState, OcaEvent, OcaEventID, OcaMethod, OcaMethodID,
+    OcaNotificationDeliveryMode,
+};
+use aes70_ocp1::{decode_pdu, Decode, Pdu, PropertyChangedRaw};
+
+const DM: u32 = aes70_model::object_numbers::DEVICE_MANAGER;
+const SM: u32 = aes70_model::object_numbers::SUBSCRIPTION_MANAGER;
+
+fn normal() -> OcaDeviceOperationalState {
+    OcaDeviceOperationalState {
+        generic: OcaDeviceGenericState::NormalOperation,
+        details: Vec::new(),
+    }
+}
+
+fn fault() -> OcaDeviceOperationalState {
+    OcaDeviceOperationalState {
+        generic: OcaDeviceGenericState::Fault,
+        details: vec![7, 1],
+    }
+}
+
+fn device() -> Device {
+    Device::new(DeviceInfo::default(), Limits::default())
+}
+
+fn state_event() -> OcaEvent {
+    OcaEvent {
+        emitter_o_no: DM,
+        event_id: OcaEventID {
+            def_level: 1,
+            event_index: 1,
+        },
+    }
+}
+
+fn get(p: &mut Peer, dev: &mut Device) -> OcaDeviceOperationalState {
+    let (s,): (OcaDeviceOperationalState,) =
+        p.call(dev, DM, dm::GET_OPERATIONAL_STATE, &()).unwrap();
+    s
+}
+
+fn set(dev: &mut Device, state: OcaDeviceOperationalState) {
+    let h = dev.device_manager();
+    dev.with(h, |m, cx| m.set_operational_state(cx, state));
+}
+
+/// A session subscribed in the new style.
+fn watcher(dev: &mut Device) -> Peer {
+    let mut w = Peer::connect(dev);
+    let () = w
+        .call(
+            dev,
+            SM,
+            sm::ADD_SUBSCRIPTION2,
+            &(
+                state_event(),
+                OcaNotificationDeliveryMode::Normal,
+                Vec::<u8>::new(),
+            ),
+        )
+        .unwrap();
+    w
+}
+
+/// A session subscribed in the old style.
+fn old_watcher(dev: &mut Device) -> Peer {
+    let mut w = Peer::connect(dev);
+    let subscriber = OcaMethod {
+        o_no: 55,
+        method_id: OcaMethodID {
+            def_level: 1,
+            method_index: 1,
+        },
+    };
+    let () = w
+        .call(
+            dev,
+            SM,
+            sm::ADD_SUBSCRIPTION,
+            &(
+                state_event(),
+                subscriber,
+                Vec::<u8>::new(),
+                OcaNotificationDeliveryMode::Normal,
+                Vec::<u8>::new(),
+            ),
+        )
+        .unwrap();
+    w
+}
+
+/// The (property, value) pairs of the new-style notifications `w` has.
+fn new_style(w: &mut Peer, dev: &mut Device) -> Vec<(aes70_model::PropertyId, Vec<u8>)> {
+    w.poll(dev);
+    let mut all = Vec::new();
+    for pdu in w.take_notifications() {
+        if let Pdu::Notifications2(ns) = decode_pdu(&pdu).unwrap().pdu {
+            for n in ns {
+                let raw = PropertyChangedRaw::parse(n.data).unwrap();
+                all.push((raw.property, raw.value.to_vec()));
+            }
+        }
+    }
+    all
+}
+
+#[test]
+fn operational_state_is_normal_until_set() {
+    let mut dev = device();
+    let mut p = Peer::connect(&mut dev);
+    assert_eq!(get(&mut p, &mut dev), normal());
+}
+
+#[test]
+fn a_set_operational_state_is_answered_and_raised_once() {
+    let mut dev = device();
+    let mut w = watcher(&mut dev);
+    let mut old = old_watcher(&mut dev);
+    let mut p = Peer::connect(&mut dev);
+
+    set(&mut dev, fault());
+    assert_eq!(get(&mut p, &mut dev), fault());
+
+    let seen = new_style(&mut w, &mut dev);
+    assert_eq!(seen.len(), 1);
+    assert_eq!(seen[0].0, dm::PROP_OPERATIONAL_STATE);
+    let value =
+        OcaDeviceOperationalState::decode(&mut aes70_ocp1::Reader::new(&seen[0].1)).unwrap();
+    assert_eq!(value, fault());
+
+    // The old style gets its notification too.
+    old.poll(&mut dev);
+    assert_eq!(old.take_notifications().len(), 1);
+
+    // And back to normal is a change as well.
+    set(&mut dev, normal());
+    assert_eq!(get(&mut p, &mut dev), normal());
+    assert_eq!(new_style(&mut w, &mut dev).len(), 1);
+}
+
+#[test]
+fn the_same_operational_state_set_again_raises_nothing() {
+    let mut dev = device();
+    // Normal is already held.
+    let mut w = watcher(&mut dev);
+    set(&mut dev, normal());
+    assert!(new_style(&mut w, &mut dev).is_empty());
+
+    set(&mut dev, fault());
+    assert_eq!(new_style(&mut w, &mut dev).len(), 1);
+    set(&mut dev, fault());
+    assert!(new_style(&mut w, &mut dev).is_empty());
+    // Same generic state, other details: a change.
+    let mut other = fault();
+    other.details = vec![9];
+    set(&mut dev, other);
+    assert_eq!(new_style(&mut w, &mut dev).len(), 1);
+}

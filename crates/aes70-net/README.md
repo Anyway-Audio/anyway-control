@@ -1,0 +1,426 @@
+# aes70-net
+
+AES70 (OCA) over the network, with tokio: the adapters that put the
+networking-free cores `aes70-device` and `aes70-controller` on a socket. It
+serves a device over TCP, from one server with any number of listeners, and
+over any connected byte stream you hand it (a TLS stream, a pipe, a
+WebSocket shim). It holds no rule of the standard of its own:
+sessions, keep-alives, limits and every other protocol rule live in the
+cores; this crate moves bytes and keeps time. The only rules it adds are
+the mirror supervisor's reconnection and write queue, listed under
+"Provisional rules" below.
+
+This crate is early: expect its API to change between alpha releases.
+
+## Features
+
+| Feature | Module | What it brings |
+|---|---|---|
+| `device` | `aes70_net::device` | `Server`, `ServerBuilder`, `DeviceHandle`, `serve_tcp`: a device served over TCP and any byte stream |
+| `controller` | `aes70_net::controller` | `Client`, `connect_tcp`, `connect_stream`: a controller connected over TCP and any byte stream; `mirror_tcp`, `mirror`, `MirrorHandle`, `MirrorOptions`: the live mirror over either, with reconnection |
+
+No feature is on by default. Each feature brings in tokio (`net`,
+`rt`, `sync`, `time`); with no feature the crate is empty but for
+`PROVISIONAL`.
+
+## Serving a device
+
+`serve_tcp` binds one TCP listener; `Server::run` serves the device until
+a listener becomes unusable. Local code reaches the device through the
+`DeviceHandle`, in the server's task, so the device needs no lock.
+
+```rust
+# #[cfg(feature = "device")]
+# fn main() -> std::io::Result<()> {
+use aes70_device::{Device, DeviceInfo, Limits};
+use aes70_net::device::serve_tcp;
+
+# tokio::runtime::Builder::new_current_thread().enable_all().build()?.block_on(async {
+let mut info = DeviceInfo::default();
+info.name = "Amp 1".into();
+let device = Device::new(info, Limits::default());
+// Port 0: the system chooses; 65000 is the usual OCP.1 port.
+let (server, handle) = serve_tcp(device, "127.0.0.1:0").await?;
+println!("serving on {}", server.local_addr());
+tokio::spawn(server.run());
+let open = handle.with(|device| device.sessions_open()).await;
+assert_eq!(open, Some(0));
+# Ok(())
+# })
+# }
+# #[cfg(not(feature = "device"))]
+# fn main() {}
+```
+
+A server with several listeners comes from the builder: every listener feeds
+the one session table, so a seat taken on one port is taken on all.
+`start` binds in the order given; the first failure is returned and nothing
+stays bound. `Server::bound()` lists the listeners with the ports the system
+chose.
+
+```rust
+# #[cfg(feature = "device")]
+# fn main() -> std::io::Result<()> {
+use aes70_device::{Device, DeviceInfo, Limits};
+use aes70_net::device::{ListenerKind, Server};
+use std::net::SocketAddr;
+
+# tokio::runtime::Builder::new_current_thread().enable_all().build()?.block_on(async {
+let v4: SocketAddr = "127.0.0.1:0".parse().unwrap();
+let v6: SocketAddr = "[::1]:0".parse().unwrap();
+# // No IPv6 loopback on this machine: nothing to show.
+# if std::net::TcpListener::bind(v6).is_err() { return Ok(()); }
+let device = Device::new(DeviceInfo::default(), Limits::default());
+let (server, _handle) = Server::builder(device).tcp(v4).tcp(v6).start().await?;
+assert_eq!(server.bound().len(), 2);
+assert!(server.bound().iter().all(|b| b.kind == ListenerKind::Tcp));
+tokio::spawn(server.run());
+# Ok(())
+# })
+# }
+# #[cfg(not(feature = "device"))]
+# fn main() {}
+```
+
+## Connecting a controller
+
+`controller::connect_tcp(addr, limits)` connects to a device
+(`TCP_NODELAY` on) and spawns one task that owns the socket and the
+`Connection` of `aes70-controller`. The `Client` it returns is
+cloneable, `Send` and `Sync`, and a `Caller` and `Subscriber`, so the
+generated proxies work over it and their futures can be spawned:
+
+```rust,no_run
+# #[cfg(feature = "controller")]
+# async fn example(gain_ono: u32) -> Result<(), Box<dyn std::error::Error>> {
+use aes70_controller::generated::{events::oca_gain, OcaGainProxy};
+use aes70_controller::Limits;
+use aes70_net::controller::{connect_tcp, Client};
+
+let client = connect_tcp("192.0.2.10:65000", Limits::default()).await?;
+let gain: OcaGainProxy<Client> = client.object(gain_ono);
+gain.set_gain(-6.0).await?;
+let mut changes = client.watch_property(gain_ono, oca_gain::gain_changed).await?;
+while let Some(value) = changes.next().await {
+    println!("{:?}", value?);
+}
+# Ok(())
+# }
+# fn main() {}
+```
+
+- `Client::subscribe(emitter, event)` gives a `Subscription` once the
+  device has answered; each one gets every notification for its pair, and
+  dropping it unsubscribes. `watch_property(ono, reader)` subscribes to
+  the object's property-changed event and yields the values the reader
+  takes. `subscribe_event(ono, events::<class>::<EVENT>_EVENT)` does the
+  same for any other event, yielding its data typed; the object must be of
+  the event's class or a subclass, which is not checked, so prefer the
+  proxy's `subscribe_<event>()`. An exception notification is
+  `Err(Error::Exception(data))`, never decoded as a value.
+- A subscription buffers up to `SUBSCRIPTION_BUFFER` (256) notifications
+  and `SUBSCRIPTION_BUFFER_BYTES` (1 MiB) of their data; past either the
+  oldest are dropped, and the reader's next item is `Err(Lagged(n))`
+  (`Err(Error::Lagged(n))` for a typed one).
+- An I/O error or end of stream closes with `CloseReason::Transport`;
+  `Client::close` with `CloseReason::Local`, as does dropping every
+  `Client`. `closed()` resolves with the reason, and a call made once
+  closed is `Err(Error::Closed(reason))` at once.
+- The connection's clock counts milliseconds of tokio's `Instant` from the
+  connect.
+
+## The live mirror over the network
+
+`controller::mirror_tcp(addr, options)` starts a task that connects to
+the device (`TCP_NODELAY` on), runs `aes70-controller`'s `Mirror` on the
+connection and, with `MirrorOptions::reconnect` (on by default),
+connects again after a failed attempt or a loss, waiting
+`first_retry_ms` (doubled after each attempt that does not reach
+`Live`, up to `max_retry_ms`). The `MirrorHandle` it returns reads the
+copy and asks for work from any thread, async or not: `read`,
+`take_changes`, `watch`, `unwatch`, `watch_all`, `set`, `changed`,
+`set_waker`, `client` (a `Client` sharing the mirrored connection),
+`is_running`, `last_loss` and `failed_attempts`. A graphical program runs
+the mirror on a tokio runtime and reads it from its own thread; the waker
+asks for a redraw (the address is an example):
+
+```rust,no_run
+# #[cfg(feature = "controller")]
+# fn main() {
+use aes70_controller::mirror::{Change, MirrorState};
+use aes70_controller::model::oca_gain;
+use aes70_controller::ocp1::Value;
+use aes70_net::controller::{mirror_tcp, MirrorOptions};
+
+let runtime = tokio::runtime::Builder::new_multi_thread()
+    .enable_all()
+    .build()
+    .expect("a runtime");
+let _inside = runtime.enter();
+let mirror = mirror_tcp("192.0.2.10:65000".into(), MirrorOptions::default());
+mirror.set_waker(|| { /* ask the user interface for a redraw */ });
+mirror.watch_all();
+
+// On each redraw:
+for change in mirror.take_changes() {
+    match change {
+        Change::State(MirrorState::Live) => { /* draw the whole tree */ }
+        Change::Property { ono, id } => {
+            let value = mirror.read(|m| m.object(ono)?.property(id).map(|p| p.state.clone()));
+            println!("#{ono} {id:?}: {value:?}");
+        }
+        _ => {}
+    }
+}
+if let Ok(gain) = mirror.read(|m| m.find("Ch 1/Gain")) {
+    if let Err(e) = mirror.set(gain, oca_gain::PROP_GAIN, Value::F32(-6.0)) {
+        eprintln!("not written: {e}");
+    }
+}
+# }
+# #[cfg(not(feature = "controller"))]
+# fn main() {}
+```
+
+`controller::mirror(connect, options)` is the same over any stream: the
+task calls `connect` for every attempt and runs the mirror on the
+`AsyncRead + AsyncWrite + Unpin + Send` stream its future gives. That
+closure is where the address is resolved (it may give another one each
+time) and where a TLS handshake, or any other wrapping, goes. An attempt
+fails when the future is `Err`, takes longer than `connect_timeout_ms`
+(it is then dropped), or when the connection is lost before the sync
+reaches `Live`; `failed_attempts()` counts them since the mirror was last
+`Live`, and without `reconnect` the first one ends the task
+(`Change::Ended`). The stream is used as `connect_stream` uses it; its
+shutdown (up to 5 s) runs in a task of its own and never holds the next
+attempt.
+
+```rust,no_run
+# #[cfg(feature = "controller")]
+# fn main() {
+use aes70_net::controller::{mirror, MirrorOptions};
+use tokio::net::TcpStream;
+
+let runtime = tokio::runtime::Builder::new_multi_thread()
+    .enable_all()
+    .build()
+    .expect("a runtime");
+let _inside = runtime.enter();
+let handle = mirror(
+    || async {
+        // Resolved again on every attempt: a discovery lookup could go here.
+        let tcp = TcpStream::connect("192.0.2.10:65000").await?;
+        tcp.set_nodelay(true)?;
+        // A TLS handshake goes here: return the wrapped stream instead.
+        Ok(tcp)
+    },
+    MirrorOptions::default(),
+);
+handle.watch_all();
+# }
+# #[cfg(not(feature = "controller"))]
+# fn main() {}
+```
+
+`tests/hostile_controller.rs` plays a hostile device over TCP (the
+recorded session of a real amp damaged, random bytes, an endless flood of
+notifications nobody asked for, silence) against `mirror_tcp` and checks
+that nothing panics or hangs and that memory stays bounded and returns to
+its baseline.
+
+## Your own stream (TLS)
+
+`DeviceHandle::accept_stream` serves any connected stream that is
+`AsyncRead + AsyncWrite + Unpin + Send` as one session, as an accepted TCP
+connection is served: accept TLS (or anything else) yourself and hand the
+wrapped stream over. It is read and written through `poll_read` /
+`poll_write` / `poll_flush` only, so a stream that moves one byte at a time
+works. It returns false once the server has stopped. A server with no
+listener at all serves only what it is handed.
+
+On the controller side, `controller::connect_stream(stream, limits)` runs
+a connection over any such stream (`+ 'static`), as `connect_tcp` does
+over the socket it opens, and returns the `Client` at once; it must be
+called inside a tokio runtime. The stream is used as it is (for a
+`TcpStream`, turn `TCP_NODELAY` on first) and is read and written the same
+way, `poll_read` / `poll_write` / `poll_flush` only. When the connection
+closes, the stream is shut down (`poll_shutdown`, in a task of its own, up
+to 5 s) unless it failed; `closed()` does not wait for that. The same two
+rules hold: a read of 0 bytes ends the connection, and an always-ready
+stream does not hold the runtime (the task takes one unit of work budget
+per turn); `Interrupted` is retried on a later poll.
+
+A read that gives 0 bytes is the end of the stream and ends the session: a
+stream with no data for now (a WebSocket shim after a ping frame, say) must
+return `Pending`, not an empty `Ready`. When the session ends otherwise
+(the device closed it, or evicted it), the server calls `poll_shutdown`,
+so a TLS stream can send its close, and drops the stream once that is done
+or after 5 s; a stream that failed is dropped at once. A stream that is
+always ready does not hold the server's task: the task takes one unit of
+tokio's work budget per turn and yields when it is spent.
+
+```rust
+# #[cfg(feature = "device")]
+# fn main() -> std::io::Result<()> {
+use aes70_device::ocp1::{decode_pdu, encode_pdu, Command, Framer, Pdu};
+use aes70_device::model::{oca_device_manager, OcaStatus};
+use aes70_device::{Device, DeviceInfo, Limits};
+use aes70_net::device::Server;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+# tokio::runtime::Builder::new_current_thread().enable_all().build()?.block_on(async {
+let mut info = DeviceInfo::default();
+info.name = "Amp 1".into();
+let (server, handle) = Server::builder(Device::new(info, Limits::default()))
+    .start()
+    .await?;
+tokio::spawn(server.run());
+
+// Stands in for a TLS stream: one end to the server, the other ours.
+let (mut ours, theirs) = tokio::io::duplex(4096);
+assert!(handle.accept_stream(theirs).await);
+
+// GetDeviceName on the device manager (object 1), as raw OCP.1.
+let mut params = Vec::new();
+let command = Command::with_params(1, 1, oca_device_manager::GET_DEVICE_NAME, &(), &mut params)
+    .unwrap();
+let mut pdu = Vec::new();
+encode_pdu(&Pdu::Commands { response_required: true, messages: vec![command] }, &mut pdu)
+    .unwrap();
+ours.write_all(&pdu).await?;
+let mut framer = Framer::default();
+let mut buf = [0u8; 1024];
+let answer = loop {
+    if let Some(pdu) = framer.next_pdu().unwrap() {
+        break pdu;
+    }
+    let n = ours.read(&mut buf).await?;
+    framer.push(&buf[..n]);
+};
+let Pdu::Responses(responses) = decode_pdu(&answer).unwrap().pdu else { panic!() };
+assert_eq!(responses[0].oca_status().unwrap(), OcaStatus::OK);
+let (name,): (String,) = responses[0].params().unwrap();
+assert_eq!(name, "Amp 1");
+# Ok(())
+# })
+# }
+# #[cfg(not(feature = "device"))]
+# fn main() {}
+```
+
+## Limits
+
+- Per connection the server holds at most one batch taken from the device
+  (and the task one 64 KiB read buffer for all): it takes the next batch
+  only once the last one is written and flushed. A peer that does not read
+  leaves its bytes queued in the device, where `Limits::max_queued_bytes`
+  bounds them and the device closes the session.
+- The device decides who is closed: bytes that do not frame, a PDU that
+  does not decode, a queue past its limit, three silent keep-alive
+  intervals. The server shuts down (`poll_shutdown`, up to 5 s, at most
+  256 streams at once) and drops the stream of every session the device
+  closed, and ends the session of every stream that ends (a read of 0
+  bytes) or fails.
+- A full session table: a newcomer is refused (its stream closed at once)
+  while every session is fresh. Once a session without heartbeat has been
+  silent `Limits::min_idle_evict_ms`, the device evicts it for the
+  newcomer: the server shuts down the evicted session's stream in the same
+  turn (over TCP its peer sees end-of-file) and serves the newcomer. A session with a
+  heartbeat is never the one evicted.
+- An accept error about one incoming connection is skipped; running out of
+  file descriptors or memory pauses that listener for 100 ms; a listener
+  that is unusable ends `Server::run` with its error.
+
+`tests/hostile_device.rs` sends damaged, oversized and endless input over
+TCP beside a well-behaved client and checks that nothing panics, the
+well-behaved client is still answered, and memory stays bounded and returns
+to its baseline.
+
+## What is not there
+
+- No TLS itself: hand a TLS stream to `accept_stream` or
+  `connect_stream`.
+- No UDP.
+- No WebSocket (a shim can be handed to `accept_stream`).
+- No discovery (mDNS / DNS-SD).
+
+## Changes in 0.1.0-alpha.5
+
+- New crate. Module `device` (feature `device`) is the TCP server of
+  `aes70_device::tcp` (feature `tokio`), moved: `serve_tcp`, `Server`
+  (`local_addr`, `run`) and `DeviceHandle::with` keep their signatures
+  and behaviour.
+- New in the move: `Server::builder` and `ServerBuilder` (`tcp`,
+  `tcp_listener`, `start`, which returns `(Server, DeviceHandle)`) for a
+  server with any number of listeners, or none; `Server::bound()`, every
+  listener as `Bound { kind, addr }` with `ListenerKind::Tcp` (both
+  `#[non_exhaustive]`); `DeviceHandle::accept_stream`, any connected byte
+  stream served as one session. A session evicted by the device's idle rule
+  has its connection closed. A stream whose session ends is shut down
+  (`poll_shutdown`, up to 5 s) before it is dropped.
+- Module `controller` (feature `controller`) is the client of
+  `aes70_controller::tcp` (feature `tokio`), moved: `connect_tcp`,
+  `Client` (`object`, `subscribe`, `watch_property`, `subscribe_event`,
+  `closed`, `close`, `Caller`, `Subscriber`), `Subscription`,
+  `TypedSubscription`, `Lagged`, `SUBSCRIPTION_BUFFER` and
+  `SUBSCRIPTION_BUFFER_BYTES` keep their signatures and behaviour.
+- New in the move: `controller::connect_stream(stream, limits)`, a
+  connection over any connected byte stream. A closed connection's stream
+  is shut down (`poll_shutdown`, up to 5 s, without holding `closed()`)
+  unless it failed.
+- The live mirror of `aes70_controller::tcp` (feature `tokio`), moved:
+  `controller::mirror_tcp`, `MirrorHandle` (`read`, `take_changes`,
+  `watch`, `unwatch`, `watch_all`, `set`, `is_running`, `last_loss`,
+  `failed_attempts`, `set_waker`, `client`, `changed`) and
+  `MirrorOptions` keep their signatures and behaviour.
+- New in the move: `controller::mirror(connect, options)`, the live
+  mirror over any connected byte stream, `connect` called for every
+  attempt (an `Err`, a future past `connect_timeout_ms` or a stream lost
+  before `Live` is a failed attempt).
+
+## Moving from 0.1.0-alpha.4
+
+The lines an outside user changes in `Cargo.toml`:
+
+```toml
+# before
+aes70-device = { version = "=0.1.0-alpha.4", features = ["tokio"] }
+aes70-controller = { version = "=0.1.0-alpha.4", features = ["tokio"] }
+# after
+aes70-device = "=0.1.0-alpha.5"
+aes70-controller = "=0.1.0-alpha.5"
+aes70-net = { version = "=0.1.0-alpha.5", features = ["device", "controller"] }
+```
+
+What else changes:
+
+| Before | Now |
+|---|---|
+| `aes70_device::tcp::X` | `aes70_net::device::X` |
+| `aes70_controller::tcp::X` | `aes70_net::controller::X` |
+| `device.connect(now)` gave `Option<SessionId>` | `Option<Admitted>`: take `.session`; when you drive the core yourself, close the transport of `.evicted` |
+| a full session table refused every newcomer | it may close a session that sends no keep-alive and has been silent 30 s (`Limits::min_idle_evict_ms`), so a controller that wants its seat sends keep-alives |
+| `tcp::TypedSubscription<T>` written out as the return of a generated `subscribe_<event>` | `aes70_net::controller::TypedSubscription<T>` |
+| `cargo run -p aes70-device --features tokio --example virtual-amp` | `cargo run -p aes70-net --features device --example virtual-amp` |
+
+`aes70-net` needs Rust 1.85; `aes70-device` alone needs 1.82 and
+`aes70-controller` alone 1.83.
+
+## Rust version
+
+`aes70-net` declares Rust 1.85, the version tokio 1.54 declares. The cores it
+uses declare 1.82 (`aes70-device`) and 1.83 (`aes70-controller`) and have no
+tokio.
+
+## Provisional rules
+
+`aes70_net::PROVISIONAL` lists the adapters' rules that neither the
+standard nor the wire-format notes settle, one line each. They are the
+mirror supervisor's:
+
+- mirror and mirror_tcp wait first_retry_ms after a failed attempt or a loss, doubled after each attempt that does not reach Live, up to max_retry_ms; a sync that reaches Live starts it again from first_retry_ms
+- MirrorHandle keeps watch, unwatch and watch_all as each object's latest wish, watch_all clearing those before it, until the task hands them to the mirror on a connection
+- a write MirrorHandle::set queued that the mirror then refuses ends with WriteFailed carrying the mirror's error; one still queued when the connection is lost carries Closed with the connection's reason
+- MirrorHandle::set queues one value per property, a newer value replacing the queued one in its place; the properties queued count against max_changes with the mirror's own writes
+- an attempt to connect fails when the connect closure returns an error (for mirror_tcp, when the connection is refused or the address does not resolve), past connect_timeout_ms, or when its connection is lost before the sync reaches Live; MirrorHandle::failed_attempts counts them since the mirror was last Live, and each wakes the wake function
+- a write MirrorHandle::set queued, or the mirror held, when the task ends (panic, abort, runtime shutdown, even before its first poll) ends with WriteFailed carrying TaskEnded, then Change::Ended is queued; from then on is_running() is false, set() is TaskEnded at once, watch, unwatch and watch_all do nothing, and changed() resolves at once

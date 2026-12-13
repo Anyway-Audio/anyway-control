@@ -2,22 +2,25 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-//! The tokio TCP adapter, against an `aes70-device` served by its own
-//! tokio adapter on 127.0.0.1.
+#![cfg(all(feature = "controller", feature = "device"))]
+
+//! The controller client over TCP, against an `aes70-device` served by
+//! `aes70_net::device` on 127.0.0.1. A copy of `aes70-controller`'s
+//! `tests/tcp.rs`: same tests, same assertions, only the imports changed.
 
 use aes70_controller::generated::events::{oca_counter_notifier, oca_gain, oca_root};
 use aes70_controller::generated::{OcaCounterNotifierProxy, OcaGainProxy};
 use aes70_controller::model::EventId;
 use aes70_controller::model::{OcaCounterUpdate, OcaCounterUpdateEventData, OcaStatus};
 use aes70_controller::ocp1::Encode;
-use aes70_controller::tcp::{
-    connect_tcp, Client, Lagged, Subscription, TypedSubscription, SUBSCRIPTION_BUFFER,
-};
 use aes70_controller::{Call, Caller, CloseReason, Error, Limits, Notification};
 use aes70_device::controls::Gain;
-use aes70_device::tcp::{serve_tcp, DeviceHandle, Server};
 use aes70_device::testing::Echo;
 use aes70_device::{Device, DeviceInfo, Handle, SessionId};
+use aes70_net::controller::{
+    connect_tcp, Client, Lagged, Subscription, TypedSubscription, SUBSCRIPTION_BUFFER,
+};
+use aes70_net::device::{serve_tcp, DeviceHandle, Server};
 use std::future::Future;
 use std::net::SocketAddr;
 use std::time::Duration;

@@ -24,11 +24,6 @@ pub mod mirror;
 mod proxy;
 pub mod role_path;
 mod subscribe;
-/// Talking to a device over TCP with tokio.
-#[cfg(feature = "tokio")]
-pub mod tcp;
-#[cfg(feature = "tokio")]
-mod tcp_mirror;
 
 pub use call::Call;
 pub use classes::{resolve_class, Resolved};
@@ -38,7 +33,7 @@ pub use identity::{Identity, IdentityAnswer, IdentityRead, IdentityReader};
 pub use limits::Limits;
 #[cfg(feature = "test-support")]
 pub use proxy::CallCase;
-pub use proxy::{Caller, Proxy, TypedEvent};
+pub use proxy::{Caller, Proxy, Subscriber, TypedEvent};
 pub use subscribe::{property_changed, Style};
 
 /// The object model (`aes70-model`): class descriptions, method,
@@ -107,10 +102,4 @@ pub const PROVISIONAL: &[&str] = &[
     "a recovery removes managers the device no longer lists or lists with another class ID",
     "during a recovery identity() shows the identity read before until the re-read is complete",
     "a watch of an object whose class ID changed across a recovery is dropped with the old object",
-    "mirror_tcp waits first_retry_ms after a failed attempt or a loss, doubled after each attempt that does not reach Live, up to max_retry_ms; a sync that reaches Live starts it again from first_retry_ms",
-    "MirrorHandle keeps watch, unwatch and watch_all as each object's latest wish, watch_all clearing those before it, until the task hands them to the mirror on a connection",
-    "a write MirrorHandle::set queued that the mirror then refuses ends with WriteFailed carrying the mirror's error; one still queued when the connection is lost carries Closed with the connection's reason",
-    "MirrorHandle::set queues one value per property, a newer value replacing the queued one in its place; the properties queued count against max_changes with the mirror's own writes",
-    "an attempt to connect fails when refused, past connect_timeout_ms, or when its connection is lost before the sync reaches Live; MirrorHandle::failed_attempts counts them since the mirror was last Live, and each wakes the wake function",
-    "a write MirrorHandle::set queued, or the mirror held, when the task ends (panic, abort, runtime shutdown, even before its first poll) ends with WriteFailed carrying TaskEnded, then Change::Ended is queued; from then on is_running() is false, set() is TaskEnded at once, watch, unwatch and watch_all do nothing, and changed() resolves at once",
 ];

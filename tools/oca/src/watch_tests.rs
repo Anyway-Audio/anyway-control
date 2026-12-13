@@ -36,7 +36,7 @@ impl Rig {
 
     /// As [`Rig::new`], on `dev`, whose gain is `gain`.
     fn on(mut dev: Device, gain: Handle<Gain>, limits: MirrorLimits) -> Rig {
-        let session = dev.connect(0).unwrap();
+        let session = dev.connect(0).unwrap().session;
         let mut rig = Rig {
             mirror: Mirror::new(limits),
             conn: Connection::new(Limits::default(), 0),

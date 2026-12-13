@@ -3,7 +3,7 @@
 # License, v. 2.0. If a copy of the MPL was not distributed with this
 # file, You can obtain one at https://mozilla.org/MPL/2.0/.
 # Checks the `oca` tool (tools/oca) against the virtual-amp example of
-# aes70-device: info, tree, get, set, watch and call, one OK or FAIL line
+# aes70-net: info, tree, get, set, watch and call, one OK or FAIL line
 # each. Not part of scripts/check.sh.
 #
 #   scripts/controller-check.sh [--outside]
@@ -51,7 +51,7 @@ built() {
 }
 
 # One cargo command at a time.
-amp="$(built virtual-amp -p aes70-device --features tokio --example virtual-amp)" || amp=""
+amp="$(built virtual-amp -p aes70-net --features device --example virtual-amp)" || amp=""
 if [ -z "$amp" ]; then
     echo "error: the virtual-amp example did not build (see the compiler output above); nothing was checked" >&2
     exit 1
@@ -141,6 +141,7 @@ check 'set "Ch 1/Mute" State Muted' 'Muted' set "$amp_at" "Ch 1/Mute" State Mute
 check 'watch "Ch 1/Level" --count 1' 'Ch 1/Level\.Reading = -120' \
     watch "$amp_at" "Ch 1/Level" --count 1 --timeout 3
 check 'call "Ch 1/Gain" GetGain' '-6' call "$amp_at" "Ch 1/Gain" GetGain
+check 'tree over tcp://' ' +Gain  OcaGain  #[0-9]+' tree "tcp://$amp_at"
 
 stop_amp
 

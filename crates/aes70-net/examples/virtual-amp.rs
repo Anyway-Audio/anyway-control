@@ -13,15 +13,15 @@
 //! or -120 dB when the channel is muted, through `DeviceHandle::with`, so
 //! that subscribed controllers see a moving meter.
 //!
-//! `cargo run -p aes70-device --features tokio --example virtual-amp -- [--port N]`
+//! `cargo run -p aes70-net --features device --example virtual-amp -- [--port N]`
 //!
 //! Listens on port 65000 unless `--port` says otherwise; `--port 0` lets
 //! the system choose. Prints `listening on <port>` once it accepts
 //! connections. Ctrl-C stops it.
 
 use aes70_device::controls::{Gain, LevelSensor, Mute};
-use aes70_device::tcp::{serve_tcp, DeviceHandle};
 use aes70_device::{Block, Device, DeviceInfo, Handle, Limits};
+use aes70_net::device::{serve_tcp, DeviceHandle};
 use std::f32::consts::PI;
 use std::process::ExitCode;
 use std::time::Duration;

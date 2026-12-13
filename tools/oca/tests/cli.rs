@@ -11,8 +11,8 @@ mod support;
 use aes70_controller::model::OcaModelDescription;
 use aes70_controller::model::{OcaClassID, OcaClassIdentification, OcaStatus};
 use aes70_device::controls::{Gain, LevelSensor, Mute};
-use aes70_device::tcp::serve_tcp;
 use aes70_device::{Block, Device, DeviceInfo, Limits};
+use aes70_net::device::serve_tcp;
 use std::net::{SocketAddr, TcpListener};
 use std::process::{Command, Output};
 use std::sync::mpsc;
@@ -893,4 +893,57 @@ fn call_with_opaque_input_is_refused() {
             "{out:?}"
         );
     }
+}
+
+#[test]
+fn tree_over_tcp_scheme_equals_tree_without() {
+    let addr = amp().to_string();
+    let plain = oca(&["tree", &addr]);
+    let scheme = oca(&["tree", &format!("tcp://{addr}")]);
+    assert_eq!(plain.status.code(), Some(0), "{plain:?}");
+    assert_eq!(scheme.status.code(), plain.status.code(), "{scheme:?}");
+    assert_eq!(stdout(&scheme), stdout(&plain));
+    assert_eq!(stderr(&scheme), "");
+}
+
+#[test]
+fn get_and_set_over_tcp_scheme() {
+    let addr = amp().to_string();
+    let url = format!("tcp://{addr}");
+    let out = oca(&["set", &url, "Ch 1/Gain", "Gain", "-6"]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert_eq!(stdout(&out), "-6\n");
+    let out = oca(&["get", &addr, "Ch 1/Gain", "Gain"]);
+    assert_eq!(stdout(&out), "-6\n");
+}
+
+#[test]
+fn unsupported_device_forms_exit_64_without_touching_the_network() {
+    for device in ["udp://127.0.0.1:1", "ws://127.0.0.1:1", "Amp 1"] {
+        for command in ["info", "tree", "watch"] {
+            let started = std::time::Instant::now();
+            let out = oca(&[command, "--timeout", "30", device]);
+            assert_eq!(out.status.code(), Some(64), "{command} {device}: {out:?}");
+            assert!(out.stdout.is_empty(), "{command} {device}: {out:?}");
+            assert!(
+                stderr(&out).contains("tcp://host:port"),
+                "{command} {device}: {out:?}"
+            );
+            assert!(started.elapsed() < std::time::Duration::from_secs(2));
+        }
+    }
+}
+
+#[test]
+fn messages_name_the_device_without_the_scheme() {
+    let port = TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let out = oca(&["info", "--timeout", "2", &format!("tcp://127.0.0.1:{port}")]);
+    assert_eq!(out.status.code(), Some(2), "{out:?}");
+    let text = stderr(&out);
+    assert!(text.contains(&format!("127.0.0.1:{port}")), "{text}");
+    assert!(!text.contains("tcp://"), "{text}");
 }

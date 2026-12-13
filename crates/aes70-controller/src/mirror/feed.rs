@@ -25,7 +25,7 @@ use alloc::collections::{BTreeSet, VecDeque};
 /// while `max_changes` wait, whatever the property, and with the writes
 /// not yet ended they count against `max_changes` for a new property. A
 /// write accepted can still add at most three (in flight, waiting, and in
-/// the TCP handle's queue), so fewer than four times `max_changes` wait.
+/// the adapter handle's queue), so fewer than four times `max_changes` wait.
 #[derive(Debug)]
 pub(super) struct Feed {
     queue: VecDeque<Change>,
@@ -43,6 +43,8 @@ pub(super) struct Feed {
     queued: u64,
     /// `WriteFailed` changes waiting.
     failed: usize,
+    /// `Ended` has been queued (by `Mirror::task_ended`).
+    ended: bool,
 }
 
 impl Feed {
@@ -57,6 +59,7 @@ impl Feed {
             max,
             queued: 0,
             failed: 0,
+            ended: false,
         }
     }
 
@@ -148,41 +151,72 @@ impl Feed {
     }
 }
 
-/// What the TCP task (`tcp_mirror`) needs of the mirror beyond its
-/// public surface.
-#[cfg(feature = "tokio")]
+/// The adapter surface: what a task of its own that runs the mirror needs
+/// beyond the calls made with a connection's events. See "Driving the
+/// mirror from your own task" on [`Mirror`](super::Mirror).
 impl super::Mirror {
     /// Starts the work waiting that the connection has room for, as any
-    /// call with `conn` does.
-    pub(crate) fn turn(&mut self, conn: &mut crate::Connection, now: u64) {
+    /// call with `conn` does: call it when the connection has room again
+    /// (its output drained). Does nothing unless the mirror is `Syncing`
+    /// or `Live` and `conn` is the connection it was last started on: a
+    /// foreign connection is never written to, and a mirror turned only on
+    /// one stalls (no error is given). Never panics.
+    pub fn turn(&mut self, conn: &mut crate::Connection, now: u64) {
         self.pump(conn, now);
     }
 
-    /// Changes queued since the mirror was made: when it moves, changes
-    /// came.
-    pub(crate) fn changes_queued(&self) -> u64 {
+    /// How many changes have been queued since the mirror was made: a
+    /// count that only grows, so a task that remembers it knows changes
+    /// came when it has moved (the changes may since have been taken). In
+    /// any state.
+    pub fn changes_queued(&self) -> u64 {
         self.feed.queued
     }
 
-    /// True while changes wait to be taken.
-    pub(crate) fn has_changes(&self) -> bool {
+    /// True while changes wait to be taken by
+    /// [`Mirror::poll_change`](super::Mirror::poll_change). In any state.
+    pub fn has_changes(&self) -> bool {
         !self.feed.queue.is_empty()
     }
 
-    /// The connection is gone and none will come (the TCP mirror's task
-    /// ended): as [`Mirror::connection_lost`], the writes failing with
-    /// `error`.
-    pub(crate) fn connection_ended(&mut self, error: crate::Error) {
+    /// The connection is gone and none will come (the adapter's task is
+    /// ending): as [`Mirror::connection_lost`](super::Mirror::connection_lost),
+    /// the writes in flight or waiting failing with `error`. When
+    /// `Syncing` or `Live` the mirror becomes `Lost`, its values
+    /// `Stale`; in any other state (never started, `Connecting`, already
+    /// `Lost`) it does nothing, so calling it on every exit path is safe.
+    /// The commands it had started stay the mirror's (their answers do
+    /// nothing) until the connection's `Event::Closed` or the next
+    /// `start`.
+    ///
+    /// Order at the end of a task: this first, then
+    /// [`Mirror::write_refused`](super::Mirror::write_refused) for each write the adapter still holds,
+    /// then [`Mirror::task_ended`](super::Mirror::task_ended); take the changes after that.
+    pub fn connection_ended(&mut self, error: crate::Error) {
         self.lost(error);
     }
 
-    /// The TCP mirror's task ended: the last change, `Ended`.
-    pub(crate) fn task_ended(&mut self) {
-        self.feed.push(Change::Ended);
+    /// The adapter's task has ended: queues `Change::Ended`, the feed's
+    /// last change, once (a second call adds nothing). It changes nothing
+    /// else: the state and the writes are as they were, so call
+    /// [`Mirror::connection_ended`](super::Mirror::connection_ended) (and `write_refused` for the writes
+    /// the adapter held) first, or a `Live` mirror's feed ends with writes
+    /// still in flight. In any state.
+    pub fn task_ended(&mut self) {
+        if !self.feed.ended {
+            self.feed.ended = true;
+            self.feed.push(Change::Ended);
+        }
     }
 
-    /// A write handed over for the mirror ended without reaching it.
-    pub(crate) fn write_refused(&mut self, ono: u32, id: PropertyId, error: crate::Error) {
+    /// A write the adapter took but never handed to
+    /// [`Mirror::set_prepared`](super::Mirror::set_prepared) (its task ended or the connection was
+    /// lost while it was queued, or `set_prepared` refused it) ended
+    /// with `error`: queues `Change::WriteFailed` (never dropped from the
+    /// feed). It touches no write of the mirror's own, so it is not for a
+    /// write `set_prepared` accepted: that one ends by itself, and may
+    /// still land. In any state.
+    pub fn write_refused(&mut self, ono: u32, id: PropertyId, error: crate::Error) {
         self.feed.push(Change::WriteFailed { ono, id, error });
     }
 }

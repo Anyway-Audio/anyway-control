@@ -2,6 +2,8 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
+#![cfg(all(feature = "controller", feature = "device"))]
+
 //! The live mirror over TCP, against an `aes70-device` served by its own tokio
 //! adapter on 127.0.0.1: a handle read from plain threads, its waker,
 //! writes, reconnects with doubling delays, and the task's end.
@@ -12,11 +14,11 @@ use aes70_controller::model::oca_gain::PROP_GAIN;
 use aes70_controller::model::oca_root::PROP_ROLE;
 use aes70_controller::model::OcaStatus;
 use aes70_controller::ocp1::Value;
-use aes70_controller::tcp::{mirror_tcp, Client, MirrorHandle, MirrorOptions};
 use aes70_controller::{Error, Limits};
 use aes70_device::controls::Gain;
-use aes70_device::tcp::{serve_tcp, DeviceHandle};
 use aes70_device::{Device, DeviceInfo, Handle, SessionId};
+use aes70_net::controller::{mirror_tcp, Client, MirrorHandle, MirrorOptions};
+use aes70_net::device::{serve_tcp, DeviceHandle};
 use std::future::Future;
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, Ordering};

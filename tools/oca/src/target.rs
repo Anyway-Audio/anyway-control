@@ -10,8 +10,8 @@ use crate::{exit_code, notes, walk_failed, Failure};
 use aes70_controller::generic::class_of;
 use aes70_controller::model::{OCA_BLOCK, ROOT_BLOCK_ONO};
 use aes70_controller::role_path::{self, RolePathError};
-use aes70_controller::tcp::Client;
 use aes70_controller::{resolve_class, Caller, Resolved};
+use aes70_net::controller::Client;
 
 /// The object `target` names, and its class: `"#4097"` or `"4097"` (an
 /// object number, whose class is read from the object), `"/"` for the
@@ -81,11 +81,11 @@ pub fn path_failure(path: &str, e: &RolePathError) -> Failure {
 mod tests {
     use super::*;
     use aes70_controller::mirror::MirrorState;
-    use aes70_controller::tcp::{connect_tcp, mirror_tcp, MirrorOptions};
     use aes70_controller::Limits;
     use aes70_device::controls::Mute;
-    use aes70_device::tcp::serve_tcp;
     use aes70_device::{Block, Device, DeviceInfo};
+    use aes70_net::controller::{connect_tcp, mirror_tcp, MirrorOptions};
+    use aes70_net::device::serve_tcp;
     use std::time::Duration;
 
     /// Serves `dev` on an ephemeral port of 127.0.0.1, from a thread of its

@@ -7,8 +7,8 @@
 mod support;
 
 use aes70_device::controls::{Gain, LevelSensor, Mute};
-use aes70_device::tcp::{serve_tcp, DeviceHandle};
 use aes70_device::{Block, Device, DeviceInfo, Handle, Limits};
+use aes70_net::device::{serve_tcp, DeviceHandle};
 use std::io::{BufRead, BufReader, Read};
 use std::net::{SocketAddr, TcpListener};
 use std::process::{Child, Command, Output, Stdio};
@@ -378,5 +378,26 @@ fn watch_prints_unreadable_values() {
     assert_eq!(
         label,
         serde_json::json!({"ono": 4096, "path": "G", "property": "Label", "unreadable": "DeviceError"})
+    );
+}
+
+#[test]
+fn watch_over_tcp_scheme_prints_a_change() {
+    let (addr, dev, gains) = amp(false);
+    let url = format!("tcp://{addr}");
+    let child = spawn(&[
+        "watch",
+        &url,
+        "Ch 1/Gain",
+        "--count",
+        "1",
+        "--timeout",
+        "20",
+    ]);
+    let (lines, code) = change_after(child, "Ch 1/Gain.Gain = 0", &dev, gains[0]);
+    assert_eq!(code, Some(0), "{lines:?}");
+    assert_eq!(
+        lines.last().map(String::as_str),
+        Some("Ch 1/Gain.Gain = -6")
     );
 }

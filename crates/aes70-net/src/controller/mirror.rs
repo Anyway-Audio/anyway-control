@@ -2,16 +2,18 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-//! The live mirror over TCP: [`mirror_tcp`] starts a task that connects,
-//! runs a [`Mirror`] on the connection and, if asked, reconnects; a
-//! [`MirrorHandle`] reads the copy and asks for work from any thread, async
-//! or not.
+//! The live mirror over TCP or any byte stream: [`mirror`] starts a task
+//! that asks its connect closure for a stream on every attempt, runs a
+//! [`Mirror`] on the connection and, if asked, reconnects;
+//! [`mirror_tcp`] is that over TCP. A [`MirrorHandle`] reads the copy and
+//! asks for work from any thread, async or not.
 //!
-//! The task runs the connection as [`connect_tcp`](crate::tcp::connect_tcp)'s task
-//! does, with the mirror riding on it: each event goes to the mirror first
-//! and, when it is not the answer to one of the mirror's own commands, on
-//! to [`Client`] callers and subscriptions, so
-//! [`MirrorHandle::client`] shares the mirrored connection.
+//! The task runs the connection as
+//! [`connect_stream`](crate::controller::connect_stream)'s task does, with
+//! the mirror riding on it: each event goes to the mirror first and, when it
+//! is not the answer to one of the mirror's own commands, on to [`Client`]
+//! callers and subscriptions, so [`MirrorHandle::client`] shares the
+//! mirrored connection.
 //!
 //! The copy sits behind a `std::sync::Mutex`, held only for short sections
 //! that never await. A poisoned mutex is taken over as it is: only a
@@ -30,12 +32,12 @@
 //! `Closed`); the last change is `Change::Ended`; and
 //! [`MirrorHandle::set`] is `Err(Error::TaskEnded)` from then on.
 
-use crate::mirror::{Change, Mirror, MirrorLimits, Prepared};
-use crate::tcp::Client;
-use crate::CloseReason;
-use crate::{Connection, Error, Limits};
-use aes70_model::PropertyId;
-use aes70_ocp1::Value;
+use super::wire::Wire;
+use super::Client;
+use aes70_controller::mirror::{Change, Mirror, MirrorLimits, Prepared};
+use aes70_controller::model::PropertyId;
+use aes70_controller::ocp1::Value;
+use aes70_controller::{CloseReason, Connection, Error, Limits};
 use core::future::Future;
 use core::pin::pin;
 use std::collections::BTreeMap;
@@ -44,6 +46,7 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::string::String;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::vec::Vec;
+use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpStream;
 use tokio::sync::{mpsc, Notify};
 
@@ -53,7 +56,7 @@ use tokio::sync::{mpsc, Notify};
 /// cannot be written as a struct literal outside this crate.
 ///
 /// ```
-/// use aes70_controller::tcp::MirrorOptions;
+/// use aes70_net::controller::MirrorOptions;
 ///
 /// let mut options = MirrorOptions::default();
 /// options.reconnect = false;
@@ -170,18 +173,19 @@ impl Shared {
     }
 }
 
-/// A write queued by [`MirrorHandle::set`]: its order, value and check.
-struct Queued(u64, Value, Prepared);
+/// A write queued by [`MirrorHandle::set`]: its order and its check
+/// (which holds the value).
+struct Queued(u64, Prepared);
 
 impl Inner {
     /// Takes the queued writes, in the order their properties were first
     /// written.
-    fn take_writes(&mut self) -> Vec<(u32, PropertyId, Value, Prepared)> {
-        let mut writes: Vec<_> = core::mem::take(&mut self.writes).into_iter().collect();
-        writes.sort_unstable_by_key(|(_, q)| q.0);
+    fn take_writes(&mut self) -> Vec<Prepared> {
+        let mut writes: Vec<_> = core::mem::take(&mut self.writes).into_values().collect();
+        writes.sort_unstable_by_key(|q| q.0);
         writes
             .into_iter()
-            .map(|((ono, id), Queued(_, value, prepared))| (ono, id, value, prepared))
+            .map(|Queued(_, prepared)| prepared)
             .collect()
     }
 
@@ -198,20 +202,22 @@ impl Inner {
                 self.mirror.unwatch(conn, ono, now);
             }
         }
-        for (ono, id, value, prepared) in self.take_writes() {
-            if let Err(error) = self
-                .mirror
-                .set_prepared(conn, ono, id, value, prepared, now)
-            {
+        for prepared in self.take_writes() {
+            let (ono, id) = (prepared.ono(), prepared.id());
+            if let Err(error) = self.mirror.set_prepared(conn, prepared, now) {
                 self.mirror.write_refused(ono, id, error);
             }
         }
     }
 }
 
-/// A live mirror run over TCP by a task of its own; clones share it, and
-/// the task ends once every clone is dropped. Every method may be called
-/// from any thread, in async code or not; none waits on the network.
+/// A live mirror run over a network connection by a task of its own;
+/// clones share it, and the task ends once every clone is dropped. Every
+/// method may be called from any thread, in async code or not; none waits
+/// on the network.
+///
+/// PROVISIONAL: the wishes, the queued writes, `failed_attempts` and the
+/// end of the task follow rules listed in `aes70_net::PROVISIONAL`.
 #[derive(Clone)]
 pub struct MirrorHandle {
     shared: Arc<Shared>,
@@ -227,31 +233,71 @@ impl core::fmt::Debug for MirrorHandle {
     }
 }
 
+/// Starts a task, on the current tokio runtime, that calls `connect` for
+/// every attempt, runs a mirror on the stream it gives and, with
+/// `options.reconnect`, tries again after a failed attempt or a loss, the
+/// mirror recovering on the new connection (see [`Mirror::start`]). It goes
+/// on for as long as a handle lives.
+///
+/// `connect` is where the address is resolved, so a closure may give
+/// another address each time; it is also where a TLS handshake (or any
+/// other wrapping) goes. An attempt fails when the future it returns is
+/// `Err`, takes longer than `options.connect_timeout_ms` (it is then
+/// dropped), or when the connection is lost before the sync reaches
+/// `Live`: [`MirrorHandle::failed_attempts`] counts them. The stream is
+/// used as [`connect_stream`](crate::controller::connect_stream) uses it:
+/// read and written through `poll_read` / `poll_write` / `poll_flush`
+/// only, a read of 0 bytes ending the connection, and shut down (in a task
+/// of its own, up to 5 s, never holding the next attempt) when the
+/// connection closes, unless it failed.
+///
+/// # Panics
+///
+/// Outside a tokio runtime, as `tokio::spawn` does.
+pub fn mirror<C, F, S>(connect: C, options: MirrorOptions) -> MirrorHandle
+where
+    C: Fn() -> F + Send + 'static,
+    F: Future<Output = io::Result<S>> + Send + 'static,
+    S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+{
+    let (handle, _task) = start(
+        move || {
+            let stream = connect();
+            async move { stream.await.map(Wire::stream) }
+        },
+        options,
+    );
+    handle
+}
+
 /// Starts a task, on the current tokio runtime, that connects to the
-/// device at `addr` (resolved again on every attempt), runs a mirror on
-/// the connection and, with `options.reconnect`, connects again after a
-/// failed attempt or a loss, the mirror recovering on the new connection
-/// (see [`Mirror::start`]). It goes on for as long as a handle lives.
+/// device at `addr` (resolved again on every attempt, `TCP_NODELAY` on),
+/// runs a mirror on the connection and, with `options.reconnect`, connects
+/// again after a failed attempt or a loss: [`mirror`] over TCP.
 ///
 /// # Panics
 ///
 /// Outside a tokio runtime, as `tokio::spawn` does.
 pub fn mirror_tcp(addr: String, options: MirrorOptions) -> MirrorHandle {
-    let (handle, _task) = start(addr, options, |addr| async move {
-        TcpStream::connect(addr).await
-    });
-    handle
+    mirror(
+        move || {
+            let addr = addr.clone();
+            async move {
+                let stream = TcpStream::connect(addr).await?;
+                // Without it the connection still works, only slower.
+                let _ = stream.set_nodelay(true);
+                Ok(stream)
+            }
+        },
+        options,
+    )
 }
 
-/// As [`mirror_tcp`], each attempt made by `connect`; with the task.
-fn start<C, F>(
-    addr: String,
-    options: MirrorOptions,
-    connect: C,
-) -> (MirrorHandle, tokio::task::JoinHandle<()>)
+/// As [`mirror`], each attempt's wire made by `connect`; with the task.
+fn start<C, F>(connect: C, options: MirrorOptions) -> (MirrorHandle, tokio::task::JoinHandle<()>)
 where
-    C: Fn(String) -> F + Send + 'static,
-    F: Future<Output = io::Result<TcpStream>> + Send + 'static,
+    C: Fn() -> F + Send + 'static,
+    F: Future<Output = io::Result<Wire>> + Send + 'static,
 {
     let shared = Arc::new(Shared {
         inner: Mutex::new(Inner {
@@ -274,7 +320,6 @@ where
         Ended(Arc::clone(&shared)),
         Arc::clone(&shared),
         rings,
-        addr,
         options,
         connect,
     ));
@@ -363,18 +408,13 @@ impl MirrorHandle {
             if inner.ended {
                 return Err(Error::TaskEnded);
             }
-            let prepared = inner.mirror.check_write(ono, id, &value, &inner.writes)?;
+            let prepared = inner.mirror.check_write(ono, id, value, &inner.writes)?;
             match inner.writes.get_mut(&(ono, id)) {
-                Some(queued) => {
-                    queued.1 = value;
-                    queued.2 = prepared;
-                }
+                Some(queued) => queued.1 = prepared,
                 None => {
                     let order = inner.next_write;
                     inner.next_write += 1;
-                    inner
-                        .writes
-                        .insert((ono, id), Queued(order, value, prepared));
+                    inner.writes.insert((ono, id), Queued(order, prepared));
                 }
             }
         }
