@@ -250,7 +250,9 @@ such shutdowns run at once in the process; a stream closed past that is
 dropped without one. The same two
 rules hold: a read of 0 bytes ends the connection, and an always-ready
 stream does not hold the runtime (the task takes one unit of work budget
-per turn); `Interrupted` is retried on a later poll.
+per turn); `Interrupted` is retried on a later poll, but after 1024 in a
+row with no byte read or written the stream is taken as failed
+(`CloseReason::Transport`).
 
 A read that gives 0 bytes is the end of the stream and ends the session: a
 stream with no data for now (a WebSocket shim after a ping frame, say) must
@@ -259,7 +261,9 @@ return `Pending`, not an empty `Ready`. When the session ends otherwise
 so a TLS stream can send its close, and drops the stream once that is done
 or after 5 s; a stream that failed is dropped at once. A stream that is
 always ready does not hold the server's task: the task takes one unit of
-tokio's work budget per turn and yields when it is spent.
+tokio's work budget per turn and yields when it is spent. `Interrupted` is
+retried on a later turn; after 1024 in a row with no byte read or written
+the stream is taken as failed and its session ended.
 
 ```rust
 # #[cfg(feature = "device")]
@@ -356,6 +360,14 @@ Not yet released; the version is still `0.1.0-alpha.5`.
   closed connection spawned a shutdown task of up to 5 s, so connections
   closing faster than their streams shut down piled tasks up without
   bound.
+- `device` and `controller`: a stream that answers `Interrupted` 1024
+  times in a row, with no byte read or written between, is taken as
+  failed (the session ended, the connection closed with
+  `CloseReason::Transport`) and dropped; a controller-side shutdown stops
+  retrying after as many. Before, such a stream was retried on every poll
+  for ever, keeping the server's or the connection's task busy (one core)
+  for as long as it lived. A TCP socket from tokio does not do this; a
+  stream of your own could.
 
 ## Changes in 0.1.0-alpha.5
 

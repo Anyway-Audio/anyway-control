@@ -76,6 +76,8 @@ pub(crate) struct Stream {
     /// The stream failed (an I/O error, or a write of 0 bytes): it is
     /// dropped without being shut down.
     failed: bool,
+    /// `Interrupted` results in a row, with no byte read or written.
+    interrupted: u32,
     buf: Vec<u8>,
 }
 
@@ -92,6 +94,7 @@ impl Wire {
             flushing: false,
             batches: 0,
             failed: false,
+            interrupted: 0,
             buf: vec![0u8; READ_CHUNK],
         })
     }
@@ -101,7 +104,9 @@ impl Wire {
     /// an I/O error; `Pending` (with the waker registered) when the stream
     /// has nothing. `Interrupted` is tried again on a later poll, the task
     /// woken so that it comes, never at once: a stream interrupted for ever
-    /// cannot hold the task inside one poll.
+    /// cannot hold the task inside one poll. Past [`MAX_INTERRUPTED`] in a
+    /// row with no byte read or written, the stream is taken as failed
+    /// (`Ready(Err)`), so that it cannot keep the task busy for good.
     pub(crate) fn poll_recv(
         &mut self,
         cx: &mut Context<'_>,
@@ -160,8 +165,13 @@ impl Wire {
                 let mut stream = s.stream;
                 tokio::spawn(async move {
                     let _seat = seat;
+                    let mut interrupted = 0u32;
                     let shutdown = poll_fn(|cx| match Pin::new(&mut stream).poll_shutdown(cx) {
-                        Poll::Ready(Err(e)) if e.kind() == io::ErrorKind::Interrupted => {
+                        Poll::Ready(Err(e))
+                            if e.kind() == io::ErrorKind::Interrupted
+                                && interrupted < MAX_INTERRUPTED =>
+                        {
+                            interrupted += 1;
                             cx.waker().wake_by_ref();
                             Poll::Pending
                         }
@@ -185,6 +195,7 @@ impl Stream {
         let mut read = ReadBuf::new(&mut self.buf);
         match Pin::new(&mut self.stream).poll_read(cx, &mut read) {
             Poll::Ready(Ok(())) => {
+                self.interrupted = 0;
                 let bytes = read.filled();
                 if bytes.is_empty() {
                     // The peer ended its side: ours is shut down in turn.
@@ -193,7 +204,9 @@ impl Stream {
                 conn.receive(bytes, now);
                 Poll::Ready(Ok(()))
             }
-            Poll::Ready(Err(e)) if e.kind() == io::ErrorKind::Interrupted => interrupted(cx),
+            Poll::Ready(Err(e)) if e.kind() == io::ErrorKind::Interrupted => {
+                self.interrupted(cx, e)
+            }
             Poll::Ready(Err(e)) => {
                 self.failed = true;
                 Poll::Ready(Err(e))
@@ -214,13 +227,14 @@ impl Stream {
                     // A stream that says it wrote more than it was given is
                     // taken as having written all of it.
                     Poll::Ready(Ok(n)) => {
+                        self.interrupted = 0;
                         self.sent = self.sent.saturating_add(n).min(self.out.len());
                         if self.sent == self.out.len() {
                             self.flushing = true;
                         }
                     }
                     Poll::Ready(Err(e)) if e.kind() == io::ErrorKind::Interrupted => {
-                        return interrupted(cx)
+                        return self.interrupted(cx, e)
                     }
                     Poll::Ready(Err(e)) => {
                         self.failed = true;
@@ -232,9 +246,12 @@ impl Stream {
             }
             if self.flushing {
                 match Pin::new(&mut self.stream).poll_flush(cx) {
-                    Poll::Ready(Ok(())) => self.flushing = false,
+                    Poll::Ready(Ok(())) => {
+                        self.interrupted = 0;
+                        self.flushing = false;
+                    }
                     Poll::Ready(Err(e)) if e.kind() == io::ErrorKind::Interrupted => {
-                        return interrupted(cx)
+                        return self.interrupted(cx, e)
                     }
                     Poll::Ready(Err(e)) => {
                         self.failed = true;
@@ -254,9 +271,24 @@ impl Stream {
     }
 }
 
-/// An `Interrupted` error from the stream: tried again on a later poll, as
-/// if the stream were not ready, with the task woken so that it comes.
-fn interrupted<T>(cx: &mut Context<'_>) -> Poll<T> {
-    cx.waker().wake_by_ref();
-    Poll::Pending
+impl Stream {
+    /// An `Interrupted` error `e` from the stream: tried again on a later
+    /// poll, as if the stream were not ready, with the task woken so that
+    /// it comes; past [`MAX_INTERRUPTED`] in a row, the stream has failed
+    /// with `e`.
+    fn interrupted<T>(&mut self, cx: &mut Context<'_>, e: io::Error) -> Poll<io::Result<T>> {
+        self.interrupted = self.interrupted.saturating_add(1);
+        if self.interrupted > MAX_INTERRUPTED {
+            self.failed = true;
+            return Poll::Ready(Err(e));
+        }
+        cx.waker().wake_by_ref();
+        Poll::Pending
+    }
 }
+
+/// `Interrupted` results in a row, with no byte read or written (or in
+/// one shutdown), after which a stream is taken as failed (or its
+/// shutdown as over): retrying it at once for ever would keep the task
+/// busy for good.
+const MAX_INTERRUPTED: u32 = 1024;
