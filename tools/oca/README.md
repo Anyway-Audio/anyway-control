@@ -171,6 +171,11 @@ a loss, whatever `--retry` says.
   read only within the time left of `--timeout`: those not read are left
   out with a note on stderr, never an error. New `--no-labels` reads
   none. `info` reads no labels.
+- `oca`: device strings in text and JSON output now also escape the
+  zero-width space, the word joiner and the byte-order mark (U+200B,
+  U+2060, U+FEFF, written `\u{200b}` and so on in text, `\u200b` in
+  JSON), which could make two roles look alike. The zero-width joiners,
+  which scripts and emoji need, are left as they are.
 
 ## Exit codes
 

@@ -24,14 +24,24 @@ pub struct Info {
 /// True for a character a terminal could act on or that reorders or
 /// breaks lines: control characters (newline, carriage return, tab, ESC
 /// and the rest of C0, DEL, C1), the line and paragraph separators, and
-/// the bidirectional marks and overrides; also the backslash, so an
-/// escape cannot be forged.
+/// the bidirectional marks and overrides, and the invisible characters
+/// that would let two strings look alike (zero-width space, word joiner,
+/// byte-order mark; not the zero-width joiners, which scripts and emoji
+/// need); also the backslash, so an escape cannot be forged.
 pub fn needs_escape(c: char) -> bool {
     c == '\\'
         || c.is_control()
         || matches!(
             c,
-            '\u{200e}' | '\u{200f}' | '\u{2028}' | '\u{2029}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'
+            '\u{200b}'
+                | '\u{200e}'
+                | '\u{200f}'
+                | '\u{2028}'
+                | '\u{2029}'
+                | '\u{202a}'..='\u{202e}'
+                | '\u{2060}'
+                | '\u{2066}'..='\u{2069}'
+                | '\u{feff}'
         )
 }
 
@@ -307,6 +317,22 @@ mod tests {
             class: resolve_class(class_id),
             members,
         }
+    }
+
+    /// Invisible characters that would let two roles look alike are
+    /// escaped (zero-width space, word joiner, byte-order mark); the
+    /// joiners that scripts and emoji need are not.
+    #[test]
+    fn zero_width_characters_are_escaped() {
+        assert_eq!(escape("a\u{200b}b"), "a\\u{200b}b");
+        assert_eq!(escape("a\u{2060}b\u{feff}"), "a\\u{2060}b\\u{feff}");
+        assert_eq!(
+            escape("\u{1f469}\u{200d}\u{1f52c}"),
+            "\u{1f469}\u{200d}\u{1f52c}"
+        );
+        assert_eq!(escape("\u{200c}"), "\u{200c}");
+        let text = json_text(&json!({ "role": "x\u{200b}y" }), false);
+        assert!(text.contains("\\u200b"), "{text}");
     }
 
     /// JSON text escapes C1 controls, DEL and the bidirectional controls

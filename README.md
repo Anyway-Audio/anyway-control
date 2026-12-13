@@ -222,6 +222,11 @@ This writes the model crate's `src/generated/`, and the `src/generated.rs` of `a
   read is `Unreadable(PduTooLarge)`, a write ends with `WriteFailed`, a
   member or manager list is unread and the mirror truncated. A refused
   unsubscribe over TCP is not retried for it.
+- `oca`: device strings in text and JSON output now also escape the
+  zero-width space, the word joiner and the byte-order mark (U+200B,
+  U+2060, U+FEFF, written `\u{200b}` and so on in text, `\u200b` in
+  JSON), which could make two roles look alike. The zero-width joiners,
+  which scripts and emoji need, are left as they are.
 
 ## Changes in 0.1.0-alpha.3
 
