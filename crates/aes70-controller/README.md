@@ -228,14 +228,17 @@ one entry per method, class, property and event:
   class, ID and reader, for every event of the model but OcaRoot's
   PropertyChanged (whose reader borrows the notification;
   `watch_property` reads it typed); code generic over events takes one,
-  as `tcp::Client::subscribe_event` does. An event ID names an event only
+  as `Subscriber::subscribe_event` does. An event ID names an event only
   within its class and subclasses (3.1 is CounterUpdate on an
   OcaCounterNotifier, StatusChange on an OcaGrouper) and a notification
   does not name the emitter's class, so a `TypedEvent` used on an object
   of another class misreads that class's event; nothing checks it.
-- With feature `tokio`, each class's proxy over `tcp::Client` has
+- Each class's proxy over a `C: Subscriber` (a `Caller` that can also
+  subscribe to typed events; `tcp::Client` is one) has
   `subscribe_<event>()` per event of its class, and its ancestors'
-  through `Deref`: the safe way, since the proxy picks the event.
+  through `Deref`: the safe way, since the proxy picks the event. It
+  returns `C::Typed<T>`, the client's typed subscription
+  (`tcp::TypedSubscription<T>` for `tcp::Client`).
 - Every reader gives `None` for an exception notification (Notification2
   with the exception flag), whose data is exception data, not the event's.
 - `ALL_PROXIES`: the class of every proxy. With feature `test-support`,
@@ -424,6 +427,17 @@ measures a mirror of about 100,000 objects against `max_total_bytes`.
 - Checked against `aes70-device` and, read-only with `oca`, the public
   AES70 test devices (`scripts/controller-check.sh --outside`); not against
   the text of the standard or the AES70 compliance tool.
+
+## Changes in 0.1.0-alpha.5
+
+- New trait `Subscriber`: a `Caller` that can also subscribe to typed
+  events, with an associated `Typed<T>` (the client's typed subscription)
+  and `subscribe_event(emitter, event)`. `tcp::Client` implements it.
+- The generated `subscribe_<event>()` methods are on `<Class>Proxy<C>` for
+  every `C: Subscriber`, no longer only on `<Class>Proxy<tcp::Client>`
+  behind feature `tokio`, and return `C::Typed<T>` (for `tcp::Client`
+  still `tcp::TypedSubscription<T>`). Breaking only for code that wrote
+  the return type out.
 
 ## Changes in 0.1.0-alpha.4
 

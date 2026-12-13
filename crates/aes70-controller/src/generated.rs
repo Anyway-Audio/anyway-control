@@ -18056,16 +18056,17 @@ pub mod events {
         ) -> Option<Result<aes70_model::OcaCounterUpdateEventData, DecodeError>> {
             event(n, COUNTER_UPDATE)
         }
-        #[cfg(feature = "tokio")]
-        impl crate::generated::OcaCounterNotifierProxy<crate::tcp::Client> {
-            /// Subscribes to event 3.1 (`CounterUpdate`) of this object, typed: `tcp::Client::subscribe_event` with `events::oca_counter_notifier::COUNTER_UPDATE_EVENT`. Dropping the subscription unsubscribes.
+        impl<C: Subscriber> crate::generated::OcaCounterNotifierProxy<C> {
+            /// Subscribes to event 3.1 (`CounterUpdate`) of this object, typed: `Subscriber::subscribe_event` with `events::oca_counter_notifier::COUNTER_UPDATE_EVENT`; what it gives is the client's `Typed` subscription.
             pub async fn subscribe_counter_update(
                 &self,
-            ) -> Result<
-                crate::tcp::TypedSubscription<aes70_model::OcaCounterUpdateEventData>,
-                Error,
-            > {
-                self.caller().subscribe_event(self.ono(), COUNTER_UPDATE_EVENT).await
+            ) -> Result<C::Typed<aes70_model::OcaCounterUpdateEventData>, Error> {
+                Subscriber::subscribe_event(
+                        self.caller(),
+                        self.ono(),
+                        COUNTER_UPDATE_EVENT,
+                    )
+                    .await
             }
         }
     }
@@ -18712,16 +18713,17 @@ pub mod events {
         ) -> Option<Result<aes70_model::OcaGroupExceptionEventData, DecodeError>> {
             event(n, GROUP_EXCEPTION)
         }
-        #[cfg(feature = "tokio")]
-        impl crate::generated::OcaGroupProxy<crate::tcp::Client> {
-            /// Subscribes to event 3.1 (`GroupException`) of this object, typed: `tcp::Client::subscribe_event` with `events::oca_group::GROUP_EXCEPTION_EVENT`. Dropping the subscription unsubscribes.
+        impl<C: Subscriber> crate::generated::OcaGroupProxy<C> {
+            /// Subscribes to event 3.1 (`GroupException`) of this object, typed: `Subscriber::subscribe_event` with `events::oca_group::GROUP_EXCEPTION_EVENT`; what it gives is the client's `Typed` subscription.
             pub async fn subscribe_group_exception(
                 &self,
-            ) -> Result<
-                crate::tcp::TypedSubscription<aes70_model::OcaGroupExceptionEventData>,
-                Error,
-            > {
-                self.caller().subscribe_event(self.ono(), GROUP_EXCEPTION_EVENT).await
+            ) -> Result<C::Typed<aes70_model::OcaGroupExceptionEventData>, Error> {
+                Subscriber::subscribe_event(
+                        self.caller(),
+                        self.ono(),
+                        GROUP_EXCEPTION_EVENT,
+                    )
+                    .await
             }
         }
     }
@@ -18769,18 +18771,17 @@ pub mod events {
         ) -> Option<Result<aes70_model::OcaGrouperStatusChangeEventData, DecodeError>> {
             event(n, STATUS_CHANGE)
         }
-        #[cfg(feature = "tokio")]
-        impl crate::generated::OcaGrouperProxy<crate::tcp::Client> {
-            /// Subscribes to event 3.1 (`StatusChange`) of this object, typed: `tcp::Client::subscribe_event` with `events::oca_grouper::STATUS_CHANGE_EVENT`. Dropping the subscription unsubscribes.
+        impl<C: Subscriber> crate::generated::OcaGrouperProxy<C> {
+            /// Subscribes to event 3.1 (`StatusChange`) of this object, typed: `Subscriber::subscribe_event` with `events::oca_grouper::STATUS_CHANGE_EVENT`; what it gives is the client's `Typed` subscription.
             pub async fn subscribe_status_change(
                 &self,
-            ) -> Result<
-                crate::tcp::TypedSubscription<
-                    aes70_model::OcaGrouperStatusChangeEventData,
-                >,
-                Error,
-            > {
-                self.caller().subscribe_event(self.ono(), STATUS_CHANGE_EVENT).await
+            ) -> Result<C::Typed<aes70_model::OcaGrouperStatusChangeEventData>, Error> {
+                Subscriber::subscribe_event(
+                        self.caller(),
+                        self.ono(),
+                        STATUS_CHANGE_EVENT,
+                    )
+                    .await
             }
         }
     }
@@ -18809,16 +18810,13 @@ pub mod events {
         ) -> Option<Result<aes70_model::OcaEmptyEventData, DecodeError>> {
             event(n, IDENTIFY)
         }
-        #[cfg(feature = "tokio")]
-        impl crate::generated::OcaIdentificationSensorProxy<crate::tcp::Client> {
-            /// Subscribes to event 4.1 (`Identify`) of this object, typed: `tcp::Client::subscribe_event` with `events::oca_identification_sensor::IDENTIFY_EVENT`. Dropping the subscription unsubscribes.
+        impl<C: Subscriber> crate::generated::OcaIdentificationSensorProxy<C> {
+            /// Subscribes to event 4.1 (`Identify`) of this object, typed: `Subscriber::subscribe_event` with `events::oca_identification_sensor::IDENTIFY_EVENT`; what it gives is the client's `Typed` subscription.
             pub async fn subscribe_identify(
                 &self,
-            ) -> Result<
-                crate::tcp::TypedSubscription<aes70_model::OcaEmptyEventData>,
-                Error,
-            > {
-                self.caller().subscribe_event(self.ono(), IDENTIFY_EVENT).await
+            ) -> Result<C::Typed<aes70_model::OcaEmptyEventData>, Error> {
+                Subscriber::subscribe_event(self.caller(), self.ono(), IDENTIFY_EVENT)
+                    .await
             }
         }
     }
@@ -18972,17 +18970,16 @@ pub mod events {
         ) -> Option<Result<aes70_model::OcaLibVolChangedEventData, DecodeError>> {
             event(n, OCA_LIB_VOL_CHANGED)
         }
-        #[cfg(feature = "tokio")]
-        impl crate::generated::OcaLibraryProxy<crate::tcp::Client> {
-            /// Subscribes to event 3.1 (`OcaLibVolChanged`) of this object, typed: `tcp::Client::subscribe_event` with `events::oca_library::OCA_LIB_VOL_CHANGED_EVENT`. Dropping the subscription unsubscribes.
+        impl<C: Subscriber> crate::generated::OcaLibraryProxy<C> {
+            /// Subscribes to event 3.1 (`OcaLibVolChanged`) of this object, typed: `Subscriber::subscribe_event` with `events::oca_library::OCA_LIB_VOL_CHANGED_EVENT`; what it gives is the client's `Typed` subscription.
             pub async fn subscribe_oca_lib_vol_changed(
                 &self,
-            ) -> Result<
-                crate::tcp::TypedSubscription<aes70_model::OcaLibVolChangedEventData>,
-                Error,
-            > {
-                self.caller()
-                    .subscribe_event(self.ono(), OCA_LIB_VOL_CHANGED_EVENT)
+            ) -> Result<C::Typed<aes70_model::OcaLibVolChangedEventData>, Error> {
+                Subscriber::subscribe_event(
+                        self.caller(),
+                        self.ono(),
+                        OCA_LIB_VOL_CHANGED_EVENT,
+                    )
                     .await
             }
         }
@@ -19427,45 +19424,47 @@ pub mod events {
         > {
             event(n, CONNECTOR_STATUS_CHANGED)
         }
-        #[cfg(feature = "tokio")]
-        impl crate::generated::OcaMediaTransportNetworkProxy<crate::tcp::Client> {
-            /// Subscribes to event 3.1 (`SourceConnectorChanged`) of this object, typed: `tcp::Client::subscribe_event` with `events::oca_media_transport_network::SOURCE_CONNECTOR_CHANGED_EVENT`. Dropping the subscription unsubscribes.
+        impl<C: Subscriber> crate::generated::OcaMediaTransportNetworkProxy<C> {
+            /// Subscribes to event 3.1 (`SourceConnectorChanged`) of this object, typed: `Subscriber::subscribe_event` with `events::oca_media_transport_network::SOURCE_CONNECTOR_CHANGED_EVENT`; what it gives is the client's `Typed` subscription.
             pub async fn subscribe_source_connector_changed(
                 &self,
             ) -> Result<
-                crate::tcp::TypedSubscription<
-                    aes70_model::OcaMediaSourceConnectorChangedEventData,
-                >,
+                C::Typed<aes70_model::OcaMediaSourceConnectorChangedEventData>,
                 Error,
             > {
-                self.caller()
-                    .subscribe_event(self.ono(), SOURCE_CONNECTOR_CHANGED_EVENT)
+                Subscriber::subscribe_event(
+                        self.caller(),
+                        self.ono(),
+                        SOURCE_CONNECTOR_CHANGED_EVENT,
+                    )
                     .await
             }
-            /// Subscribes to event 3.2 (`SinkConnectorChanged`) of this object, typed: `tcp::Client::subscribe_event` with `events::oca_media_transport_network::SINK_CONNECTOR_CHANGED_EVENT`. Dropping the subscription unsubscribes.
+            /// Subscribes to event 3.2 (`SinkConnectorChanged`) of this object, typed: `Subscriber::subscribe_event` with `events::oca_media_transport_network::SINK_CONNECTOR_CHANGED_EVENT`; what it gives is the client's `Typed` subscription.
             pub async fn subscribe_sink_connector_changed(
                 &self,
             ) -> Result<
-                crate::tcp::TypedSubscription<
-                    aes70_model::OcaMediaSinkConnectorChangedEventData,
-                >,
+                C::Typed<aes70_model::OcaMediaSinkConnectorChangedEventData>,
                 Error,
             > {
-                self.caller()
-                    .subscribe_event(self.ono(), SINK_CONNECTOR_CHANGED_EVENT)
+                Subscriber::subscribe_event(
+                        self.caller(),
+                        self.ono(),
+                        SINK_CONNECTOR_CHANGED_EVENT,
+                    )
                     .await
             }
-            /// Subscribes to event 3.3 (`ConnectorStatusChanged`) of this object, typed: `tcp::Client::subscribe_event` with `events::oca_media_transport_network::CONNECTOR_STATUS_CHANGED_EVENT`. Dropping the subscription unsubscribes.
+            /// Subscribes to event 3.3 (`ConnectorStatusChanged`) of this object, typed: `Subscriber::subscribe_event` with `events::oca_media_transport_network::CONNECTOR_STATUS_CHANGED_EVENT`; what it gives is the client's `Typed` subscription.
             pub async fn subscribe_connector_status_changed(
                 &self,
             ) -> Result<
-                crate::tcp::TypedSubscription<
-                    aes70_model::OcaMediaConnectorStatusChangedEventData,
-                >,
+                C::Typed<aes70_model::OcaMediaConnectorStatusChangedEventData>,
                 Error,
             > {
-                self.caller()
-                    .subscribe_event(self.ono(), CONNECTOR_STATUS_CHANGED_EVENT)
+                Subscriber::subscribe_event(
+                        self.caller(),
+                        self.ono(),
+                        CONNECTOR_STATUS_CHANGED_EVENT,
+                    )
                     .await
             }
         }
@@ -19835,16 +19834,13 @@ pub mod events {
         ) -> Option<Result<aes70_model::OcaObservationEventData, DecodeError>> {
             event(n, OBSERVATION)
         }
-        #[cfg(feature = "tokio")]
-        impl crate::generated::OcaNumericObserverProxy<crate::tcp::Client> {
-            /// Subscribes to event 3.1 (`Observation`) of this object, typed: `tcp::Client::subscribe_event` with `events::oca_numeric_observer::OBSERVATION_EVENT`. Dropping the subscription unsubscribes.
+        impl<C: Subscriber> crate::generated::OcaNumericObserverProxy<C> {
+            /// Subscribes to event 3.1 (`Observation`) of this object, typed: `Subscriber::subscribe_event` with `events::oca_numeric_observer::OBSERVATION_EVENT`; what it gives is the client's `Typed` subscription.
             pub async fn subscribe_observation(
                 &self,
-            ) -> Result<
-                crate::tcp::TypedSubscription<aes70_model::OcaObservationEventData>,
-                Error,
-            > {
-                self.caller().subscribe_event(self.ono(), OBSERVATION_EVENT).await
+            ) -> Result<C::Typed<aes70_model::OcaObservationEventData>, Error> {
+                Subscriber::subscribe_event(self.caller(), self.ono(), OBSERVATION_EVENT)
+                    .await
             }
         }
     }
@@ -19908,16 +19904,13 @@ pub mod events {
         ) -> Option<Result<aes70_model::OcaObservationListEventData, DecodeError>> {
             event(n, OBSERVATION)
         }
-        #[cfg(feature = "tokio")]
-        impl crate::generated::OcaNumericObserverListProxy<crate::tcp::Client> {
-            /// Subscribes to event 3.1 (`Observation`) of this object, typed: `tcp::Client::subscribe_event` with `events::oca_numeric_observer_list::OBSERVATION_EVENT`. Dropping the subscription unsubscribes.
+        impl<C: Subscriber> crate::generated::OcaNumericObserverListProxy<C> {
+            /// Subscribes to event 3.1 (`Observation`) of this object, typed: `Subscriber::subscribe_event` with `events::oca_numeric_observer_list::OBSERVATION_EVENT`; what it gives is the client's `Typed` subscription.
             pub async fn subscribe_observation(
                 &self,
-            ) -> Result<
-                crate::tcp::TypedSubscription<aes70_model::OcaObservationListEventData>,
-                Error,
-            > {
-                self.caller().subscribe_event(self.ono(), OBSERVATION_EVENT).await
+            ) -> Result<C::Typed<aes70_model::OcaObservationListEventData>, Error> {
+                Subscriber::subscribe_event(self.caller(), self.ono(), OBSERVATION_EVENT)
+                    .await
             }
         }
     }
@@ -20431,27 +20424,28 @@ pub mod events {
         ) -> Option<Result<aes70_model::OcaObjectListEventData, DecodeError>> {
             event(n, SYNCHRONIZE_STATE)
         }
-        #[cfg(feature = "tokio")]
-        impl crate::generated::OcaSubscriptionManagerProxy<crate::tcp::Client> {
-            /// Subscribes to event 3.1 (`NotificationsDisabled`) of this object, typed: `tcp::Client::subscribe_event` with `events::oca_subscription_manager::NOTIFICATIONS_DISABLED_EVENT`. Dropping the subscription unsubscribes.
+        impl<C: Subscriber> crate::generated::OcaSubscriptionManagerProxy<C> {
+            /// Subscribes to event 3.1 (`NotificationsDisabled`) of this object, typed: `Subscriber::subscribe_event` with `events::oca_subscription_manager::NOTIFICATIONS_DISABLED_EVENT`; what it gives is the client's `Typed` subscription.
             pub async fn subscribe_notifications_disabled(
                 &self,
-            ) -> Result<
-                crate::tcp::TypedSubscription<aes70_model::OcaEmptyEventData>,
-                Error,
-            > {
-                self.caller()
-                    .subscribe_event(self.ono(), NOTIFICATIONS_DISABLED_EVENT)
+            ) -> Result<C::Typed<aes70_model::OcaEmptyEventData>, Error> {
+                Subscriber::subscribe_event(
+                        self.caller(),
+                        self.ono(),
+                        NOTIFICATIONS_DISABLED_EVENT,
+                    )
                     .await
             }
-            /// Subscribes to event 3.2 (`SynchronizeState`) of this object, typed: `tcp::Client::subscribe_event` with `events::oca_subscription_manager::SYNCHRONIZE_STATE_EVENT`. Dropping the subscription unsubscribes.
+            /// Subscribes to event 3.2 (`SynchronizeState`) of this object, typed: `Subscriber::subscribe_event` with `events::oca_subscription_manager::SYNCHRONIZE_STATE_EVENT`; what it gives is the client's `Typed` subscription.
             pub async fn subscribe_synchronize_state(
                 &self,
-            ) -> Result<
-                crate::tcp::TypedSubscription<aes70_model::OcaObjectListEventData>,
-                Error,
-            > {
-                self.caller().subscribe_event(self.ono(), SYNCHRONIZE_STATE_EVENT).await
+            ) -> Result<C::Typed<aes70_model::OcaObjectListEventData>, Error> {
+                Subscriber::subscribe_event(
+                        self.caller(),
+                        self.ono(),
+                        SYNCHRONIZE_STATE_EVENT,
+                    )
+                    .await
             }
         }
     }
@@ -20533,19 +20527,19 @@ pub mod events {
         > {
             event(n, EXECUTION_TERMINATED)
         }
-        #[cfg(feature = "tokio")]
-        impl crate::generated::OcaTaskAgentProxy<crate::tcp::Client> {
-            /// Subscribes to event 3.1 (`ExecutionTerminated`) of this object, typed: `tcp::Client::subscribe_event` with `events::oca_task_agent::EXECUTION_TERMINATED_EVENT`. Dropping the subscription unsubscribes.
+        impl<C: Subscriber> crate::generated::OcaTaskAgentProxy<C> {
+            /// Subscribes to event 3.1 (`ExecutionTerminated`) of this object, typed: `Subscriber::subscribe_event` with `events::oca_task_agent::EXECUTION_TERMINATED_EVENT`; what it gives is the client's `Typed` subscription.
             pub async fn subscribe_execution_terminated(
                 &self,
             ) -> Result<
-                crate::tcp::TypedSubscription<
-                    aes70_model::OcaTaskExecutionTerminatedEventData,
-                >,
+                C::Typed<aes70_model::OcaTaskExecutionTerminatedEventData>,
                 Error,
             > {
-                self.caller()
-                    .subscribe_event(self.ono(), EXECUTION_TERMINATED_EVENT)
+                Subscriber::subscribe_event(
+                        self.caller(),
+                        self.ono(),
+                        EXECUTION_TERMINATED_EVENT,
+                    )
                     .await
             }
         }
@@ -20585,18 +20579,17 @@ pub mod events {
         ) -> Option<Result<aes70_model::OcaTaskStatusChangedEventData, DecodeError>> {
             event(n, TASK_STATE_CHANGED)
         }
-        #[cfg(feature = "tokio")]
-        impl crate::generated::OcaTaskManagerProxy<crate::tcp::Client> {
-            /// Subscribes to event 3.1 (`TaskStateChanged`) of this object, typed: `tcp::Client::subscribe_event` with `events::oca_task_manager::TASK_STATE_CHANGED_EVENT`. Dropping the subscription unsubscribes.
+        impl<C: Subscriber> crate::generated::OcaTaskManagerProxy<C> {
+            /// Subscribes to event 3.1 (`TaskStateChanged`) of this object, typed: `Subscriber::subscribe_event` with `events::oca_task_manager::TASK_STATE_CHANGED_EVENT`; what it gives is the client's `Typed` subscription.
             pub async fn subscribe_task_state_changed(
                 &self,
-            ) -> Result<
-                crate::tcp::TypedSubscription<
-                    aes70_model::OcaTaskStatusChangedEventData,
-                >,
-                Error,
-            > {
-                self.caller().subscribe_event(self.ono(), TASK_STATE_CHANGED_EVENT).await
+            ) -> Result<C::Typed<aes70_model::OcaTaskStatusChangedEventData>, Error> {
+                Subscriber::subscribe_event(
+                        self.caller(),
+                        self.ono(),
+                        TASK_STATE_CHANGED_EVENT,
+                    )
+                    .await
             }
         }
     }
@@ -20634,16 +20627,17 @@ pub mod events {
         ) -> Option<Result<aes70_model::OcaJobDisposedEventData, DecodeError>> {
             event(n, JOB_DISPOSED)
         }
-        #[cfg(feature = "tokio")]
-        impl crate::generated::OcaTaskSchedulerProxy<crate::tcp::Client> {
-            /// Subscribes to event 3.1 (`JobDisposed`) of this object, typed: `tcp::Client::subscribe_event` with `events::oca_task_scheduler::JOB_DISPOSED_EVENT`. Dropping the subscription unsubscribes.
+        impl<C: Subscriber> crate::generated::OcaTaskSchedulerProxy<C> {
+            /// Subscribes to event 3.1 (`JobDisposed`) of this object, typed: `Subscriber::subscribe_event` with `events::oca_task_scheduler::JOB_DISPOSED_EVENT`; what it gives is the client's `Typed` subscription.
             pub async fn subscribe_job_disposed(
                 &self,
-            ) -> Result<
-                crate::tcp::TypedSubscription<aes70_model::OcaJobDisposedEventData>,
-                Error,
-            > {
-                self.caller().subscribe_event(self.ono(), JOB_DISPOSED_EVENT).await
+            ) -> Result<C::Typed<aes70_model::OcaJobDisposedEventData>, Error> {
+                Subscriber::subscribe_event(
+                        self.caller(),
+                        self.ono(),
+                        JOB_DISPOSED_EVENT,
+                    )
+                    .await
             }
         }
     }

@@ -17,6 +17,22 @@ pub trait Caller {
     ) -> impl core::future::Future<Output = Result<R, Error>> + Send;
 }
 
+/// A Caller that can also subscribe to typed events: what a client of a running connection is.
+///
+/// The generated proxies' `subscribe_<event>` methods are on
+/// `<Class>Proxy<C>` for every `C: Subscriber`; they return `C::Typed<T>`,
+/// whatever the client yields the event's data through.
+pub trait Subscriber: Caller {
+    /// The client's typed subscription to events carrying a T.
+    type Typed<T: Send + 'static>: Send;
+    /// Subscribes to "event" of object "emitter".
+    fn subscribe_event<T: Send + 'static>(
+        &self,
+        emitter: u32,
+        event: TypedEvent<T>,
+    ) -> impl core::future::Future<Output = Result<Self::Typed<T>, Error>> + Send;
+}
+
 /// What every generated proxy implements.
 pub trait Proxy<C>: Sized {
     /// The class the proxy is for.
@@ -29,7 +45,9 @@ pub trait Proxy<C>: Sized {
 
 /// The names the generated code uses.
 pub(crate) mod support {
-    pub(crate) use super::{changed, event, one, raw_change, Caller, Proxy, TypedEvent};
+    pub(crate) use super::{
+        changed, event, one, raw_change, Caller, Proxy, Subscriber, TypedEvent,
+    };
     pub(crate) use crate::{Call, Error, Notification};
     pub(crate) use aes70_model::{ClassInfo, EventId, MethodId, PropertyId};
     pub(crate) use aes70_ocp1::{DecodeError, Params, PropertyChangedRaw};
@@ -58,7 +76,7 @@ pub(crate) fn event<T: Decode>(
 /// the model but OcaRoot's PropertyChanged (whose reader borrows the
 /// notification; `watch_property` reads it typed). Only the generated
 /// code makes them. Code generic over events takes one, as
-/// `tcp::Client::subscribe_event` does.
+/// [`Subscriber::subscribe_event`] does.
 ///
 /// An event ID names an event only within a class and its subclasses:
 /// 3.1 is CounterUpdate on an OcaCounterNotifier and StatusChange on an
@@ -67,7 +85,7 @@ pub(crate) fn event<T: Decode>(
 /// event as this one's type: usually `Error::Decode`, and for events
 /// with no data (`OcaEmptyEventData`) a silent `Ok`. Nothing checks it.
 /// [`TypedEvent::class`] says which class it belongs to; the generated
-/// proxies' `subscribe_<event>` methods (feature `tokio`) pick the event
+/// proxies' `subscribe_<event>` methods (over any [`Subscriber`]) pick the event
 /// from the proxy's class, so they cannot pick another class's.
 pub struct TypedEvent<T> {
     class: &'static ClassInfo,

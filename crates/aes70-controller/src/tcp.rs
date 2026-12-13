@@ -23,7 +23,7 @@
 use crate::generated::events::oca_root::PROPERTY_CHANGED;
 use crate::{
     Answer, Call, Caller, CloseReason, CommandId, Connection, Error, Limits, Notification, Proxy,
-    TypedEvent,
+    Subscriber, TypedEvent,
 };
 use aes70_model::EventId;
 use aes70_ocp1::DecodeError;
@@ -210,6 +210,19 @@ impl Client {
             .borrow()
             .clone()
             .unwrap_or(CloseReason::Transport)
+    }
+}
+
+impl Subscriber for Client {
+    type Typed<T: Send + 'static> = TypedSubscription<T>;
+
+    /// [`Client::subscribe_event`].
+    fn subscribe_event<T: Send + 'static>(
+        &self,
+        emitter: u32,
+        event: TypedEvent<T>,
+    ) -> impl Future<Output = Result<TypedSubscription<T>, Error>> + Send {
+        Client::subscribe_event(self, emitter, event)
     }
 }
 

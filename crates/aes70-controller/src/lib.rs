@@ -38,7 +38,7 @@ pub use identity::{Identity, IdentityAnswer, IdentityRead, IdentityReader};
 pub use limits::Limits;
 #[cfg(feature = "test-support")]
 pub use proxy::CallCase;
-pub use proxy::{Caller, Proxy, TypedEvent};
+pub use proxy::{Caller, Proxy, Subscriber, TypedEvent};
 pub use subscribe::{property_changed, Style};
 
 /// The object model (`aes70-model`): class descriptions, method,

@@ -83,6 +83,12 @@ This writes the model crate's `src/generated/`, and the `src/generated.rs` of `a
   The evicted session is closed as `Device::disconnect` closes one (queue
   dropped, subscriptions removed, locks released and announced). A session
   with a heartbeat is never evicted. Provisional.
+- `aes70-controller`: new trait `Subscriber` (a `Caller` that can also
+  subscribe to typed events: `Typed<T>` and `subscribe_event`);
+  `tcp::Client` implements it. The generated `subscribe_<event>()`
+  methods are on `<Class>Proxy<C>` for every `C: Subscriber` (no longer
+  only over `tcp::Client` with feature `tokio`) and return
+  `C::Typed<T>`. Breaking only for code that wrote the return type out.
 
 ## Changes in 0.1.0-alpha.4
 
