@@ -19,6 +19,7 @@ use core::fmt;
 
 /// Why a role path names no single object.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum RolePathError {
     /// No object has the path.
     NotFound,

@@ -454,6 +454,32 @@ impl Mirror {
         )
     }
 
+    /// The role path of `ono` (roles from the root block down, joined by
+    /// `/`), only when [`Mirror::find`] gives that path back as `ono`.
+    /// `None` for the root block, an object not in the tree (a manager) or
+    /// with a role on the way not known, and an object the path does not
+    /// name uniquely: a sibling with the same role, here or on the way up,
+    /// or a role holding `/`. Name such an object by its number.
+    pub fn role_path(&self, ono: u32) -> Option<String> {
+        let root = self.root()?.ono;
+        let mut roles = Vec::new();
+        let mut at = self.objects.get(&ono)?;
+        while at.ono != root {
+            roles.push(at.role.as_deref()?);
+            // Owners cannot loop in the mirror; this bounds it all the same.
+            if roles.len() > self.objects.len() {
+                return None;
+            }
+            at = self.objects.get(&at.owner?)?;
+        }
+        if roles.is_empty() {
+            return None;
+        }
+        roles.reverse();
+        let path = roles.join("/");
+        (self.find(&path) == Ok(ono)).then_some(path)
+    }
+
     /// The next change, oldest first.
     pub fn poll_change(&mut self) -> Option<Change> {
         self.feed.pop()

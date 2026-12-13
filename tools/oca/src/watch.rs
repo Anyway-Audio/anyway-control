@@ -70,27 +70,19 @@ fn target(object: Option<&str>) -> Target {
     }
 }
 
-/// The roles from the root block down to `ono`; `None` when one is not
-/// known or the object is not in the tree (a manager).
-fn path_of(m: &Mirror, ono: u32) -> Option<Vec<&str>> {
+/// How `ono` is printed: `/` for the root block, its role path when
+/// that path, given back to `oca`, names `ono` again (see
+/// [`Mirror::role_path`]; a path oca would read as an object number does
+/// not), and `#<number>` otherwise: same-role siblings, a role not known,
+/// a manager.
+fn printed_path(m: &Mirror, ono: u32) -> String {
     if ono == ROOT_BLOCK_ONO {
-        return Some(Vec::new());
+        return "/".to_string();
     }
-    let mut roles = Vec::new();
-    let mut at = m.object(ono)?;
-    loop {
-        roles.push(at.role.as_deref()?);
-        match at.owner? {
-            ROOT_BLOCK_ONO => break,
-            owner => at = m.object(owner)?,
-        }
-        // Owners cannot loop in the mirror; this bounds it all the same.
-        if roles.len() > m.objects().count() {
-            return None;
-        }
+    match m.role_path(ono) {
+        Some(p) if target(Some(&p)) == Target::Path(p.clone()) => p,
+        _ => format!("#{ono}"),
     }
-    roles.reverse();
-    Some(roles)
 }
 
 /// What was last printed for a property.
@@ -178,11 +170,11 @@ impl Run {
         let (label, info) = readable(entry.class)
             .into_iter()
             .find(|(_, p)| p.id == id)?;
-        let path = path_of(m, ono);
+        let path = printed_path(m, ono);
         let text = if self.json {
             let mut line = serde_json::json!({
                 "ono": ono,
-                "path": path.as_ref().map(|p| if p.is_empty() { "/".to_string() } else { p.join("/") }),
+                "path": path,
                 "property": label,
             });
             match &now {
@@ -191,11 +183,7 @@ impl Run {
             }
             json_text(&line, false)
         } else {
-            let path = match path {
-                Some(p) if p.is_empty() => "/".to_string(),
-                Some(p) => p.iter().map(|r| escape(r)).collect::<Vec<_>>().join("/"),
-                None => format!("#{ono}"),
-            };
+            let path = escape(&path);
             match &now {
                 Shown::Value(v) => format!("{path}.{label} = {}", format_value(&info.ty, v)),
                 Shown::Unreadable(why) => format!("{path}.{label} unreadable ({})", escape(why)),

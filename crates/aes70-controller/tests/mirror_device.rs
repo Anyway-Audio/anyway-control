@@ -445,3 +445,49 @@ fn rewatch_reads_only_after_the_new_subscribe() {
         ValueState::Current(Value::F32(-6.0))
     );
 }
+
+#[test]
+fn role_path_is_given_only_when_it_finds_the_object_again() {
+    let mut dev = Device::new(DeviceInfo::default(), aes70_device::Limits::default());
+    let root = dev.root();
+    // Same-role siblings in the last segment.
+    let sensors = dev.add(root, "Sensors", Block::new()).unwrap();
+    let a = dev
+        .add(sensors, "Level Meter", Mute::new("", false))
+        .unwrap();
+    let b = dev
+        .add(sensors, "Level Meter", Mute::new("", false))
+        .unwrap();
+    let peak = dev.add(sensors, "Peak", Mute::new("", false)).unwrap();
+    // Same-role siblings in a middle segment, each with a unique member.
+    let ch_a = dev.add(root, "Ch", Block::new()).unwrap();
+    let in_a = dev.add(ch_a, "Gain", Mute::new("", false)).unwrap();
+    let ch_b = dev.add(root, "Ch", Block::new()).unwrap();
+    let in_b = dev.add(ch_b, "Gain", Mute::new("", false)).unwrap();
+    // A role holding the separator: its joined path names something else.
+    let slash = dev.add(root, "A/B", Mute::new("", false)).unwrap();
+    let rig = Rig::live(dev, MirrorLimits::default());
+    let m = &rig.mirror;
+    assert_eq!(m.role_path(peak.ono()).as_deref(), Some("Sensors/Peak"));
+    assert_eq!(m.role_path(sensors.ono()).as_deref(), Some("Sensors"));
+    for o in [
+        a.ono(),
+        b.ono(),
+        ch_a.ono(),
+        in_a.ono(),
+        ch_b.ono(),
+        in_b.ono(),
+    ] {
+        assert_eq!(m.role_path(o), None, "#{o}");
+    }
+    assert_eq!(m.role_path(slash.ono()), None);
+    // The root block has no role path; an unknown object neither.
+    assert_eq!(m.role_path(100), None);
+    assert_eq!(m.role_path(99_999), None);
+    // What it gives, find gives back.
+    for e in m.objects() {
+        if let Some(p) = m.role_path(e.ono) {
+            assert_eq!(m.find(&p), Ok(e.ono), "{p}");
+        }
+    }
+}

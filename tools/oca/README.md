@@ -121,11 +121,20 @@ then a line for each change, as `<role path>.<Property> = <value>`:
     Ch 1/Level.Reading = -26.476189
 
 `<path>.<Property> unreadable (<why>)` for a property that cannot be
-read; an object with no known role path prints as `#<number>`. Notes come
+read. The path is printed only when, given back to `oca`, it names the
+same object; otherwise the object prints as `#<number>`, which `oca`
+accepts back as input: an object with a sibling of the same role (two
+`Sensors/Level Meter` print as `#4109` and `#4110`), or below such a
+sibling, one with a role holding `/` or a role `oca` would read as an
+object number (`4097`), one whose role is not known, and a manager. The
+root block prints as `/`. `oca tree` shows every object's number beside
+its role. Notes come
 as they happen: `# lost connection`, `# reconnected`, `# missed
 changes` and `# incomplete` (the device holds more than the mirror's
 limits). With `--json`, one JSON object per line: `{ono, path, property,
-value}` or `{..., unreadable}`, and `{event}` for a note.
+value}` or `{..., unreadable}`, and `{event}` for a note; `path` is
+always a string, chosen as in text (`"#4109"` where the path would not
+name the object).
 
 Options: `--count <n>` stops after `n` changes (the starting values do
 not count); `--timeout <seconds>` stops after that long in all, exit 0 if

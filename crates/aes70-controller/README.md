@@ -244,7 +244,10 @@ mirror's own commands. Then:
   `find("Ch 1/Gain")` by role path (the rule of the `role_path` module:
   per segment exactly, else in any case when only one member matches so;
   `Err(RolePathError::Ambiguous)` with the candidates' object numbers when
-  a segment matches two or more, `NotFound` when none). An `ObjectEntry` has
+  a segment matches two or more, `NotFound` when none); `role_path(ono)`
+  the other way, given only when `find` gives that path back as `ono`
+  (`None` for same-role siblings and what lies under them, so name those
+  by number). An `ObjectEntry` has
   its class ID and the nearest class the model knows (`exact_class`), its
   `role` (`None` while unread or refused, which an empty role is not),
   owner, members (blocks) with `members_read` (false when the list shown
@@ -385,6 +388,13 @@ measures a mirror of about 100,000 objects against `max_total_bytes`.
   candidates. `oca` uses the same function, so a path whose first segment
   names two objects now fails even when only one of them has the rest of
   the path.
+- `aes70-controller`: new `Mirror::role_path(ono)`, the object's role path
+  only when `Mirror::find` gives it back as that object. `RolePathError`
+  is `#[non_exhaustive]`.
+- `oca watch` prints an object whose role path would not name it again
+  (same-role siblings, say) as `#<number>`; in JSON `path` is now always a
+  string (it was `null` for an object with no known role path, and a
+  same-role sibling got the shared, ambiguous path).
 
 ## Rust version
 

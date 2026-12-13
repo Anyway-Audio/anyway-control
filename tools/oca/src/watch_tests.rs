@@ -31,6 +31,11 @@ impl Rig {
             .add(block, "Gain", Gain::new("Gain", -80.0..=12.0, 0.0))
             .unwrap();
         dev.add(block, "Mute", Mute::new("Mute", false)).unwrap();
+        Rig::on(dev, gain, limits)
+    }
+
+    /// As [`Rig::new`], on `dev`, whose gain is `gain`.
+    fn on(mut dev: Device, gain: Handle<Gain>, limits: MirrorLimits) -> Rig {
         let session = dev.connect(0).unwrap();
         let mut rig = Rig {
             mirror: Mirror::new(limits),
@@ -260,4 +265,70 @@ fn a_value_that_becomes_unreadable_is_printed_so() {
             "unreadable": "the value is larger than the mirror keeps",
         })
     );
+}
+
+/// The object a printed path names, as `oca watch` and `oca get` would
+/// read it back.
+fn read_back(m: &Mirror, printed: &str) -> Result<u32, String> {
+    match target(Some(printed)) {
+        Target::Number(ono) => Ok(ono),
+        Target::Path(p) => m.find(&p).map_err(|e| format!("{p}: {e}")),
+        Target::All => Err("nothing".into()),
+    }
+}
+
+#[test]
+fn same_role_siblings_print_as_object_numbers() {
+    let mut dev = Device::new(DeviceInfo::default(), aes70_device::Limits::default());
+    let root = dev.root();
+    let sensors = dev.add(root, "Sensors", Block::new()).unwrap();
+    let a = dev
+        .add(sensors, "Level Meter", Mute::new("", false))
+        .unwrap();
+    let b = dev
+        .add(sensors, "Level Meter", Mute::new("", false))
+        .unwrap();
+    let gain = dev
+        .add(sensors, "Peak", Gain::new("Gain", -80.0..=12.0, 0.0))
+        .unwrap();
+    let ch_a = dev.add(root, "Ch", Block::new()).unwrap();
+    let in_a = dev.add(ch_a, "Mute", Mute::new("", false)).unwrap();
+    let ch_b = dev.add(root, "Ch", Block::new()).unwrap();
+    let in_b = dev.add(ch_b, "Mute", Mute::new("", false)).unwrap();
+    // A role oca would read as an object number.
+    let numeric = dev.add(root, "4097", Mute::new("", false)).unwrap();
+    let mut rig = Rig::on(dev, gain, MirrorLimits::default());
+    let mut run = all();
+    let start = rig.started(&mut run);
+    let state = |ono: u32| format!("#{ono}.State = Unmuted");
+    for o in [a.ono(), b.ono(), in_a.ono(), in_b.ono(), numeric.ono()] {
+        assert!(start.contains(&state(o)), "#{o}: {start:?}");
+    }
+    assert!(
+        start.contains(&"Sensors/Peak.Gain = 0".to_string()),
+        "{start:?}"
+    );
+    assert!(!start.iter().any(|l| l.starts_with("Sensors/Level Meter.")));
+    assert!(!start.iter().any(|l| l.starts_with("Ch/")));
+    // Every printed path reads back as the object it was printed for.
+    let mut run = Run::new(Target::All, true, false);
+    let start = rig.started(&mut run);
+    assert!(!start.is_empty());
+    for line in &start {
+        let json: serde_json::Value = serde_json::from_str(line).unwrap();
+        let ono = json["ono"].as_u64().unwrap() as u32;
+        let path = json["path"].as_str().expect("a path, always");
+        assert_eq!(read_back(&rig.mirror, path), Ok(ono), "{line}");
+    }
+    let path_of = |ono: u32| {
+        start
+            .iter()
+            .map(|l| serde_json::from_str::<serde_json::Value>(l).unwrap())
+            .find(|j| j["ono"] == ono)
+            .unwrap()["path"]
+            .clone()
+    };
+    assert_eq!(path_of(a.ono()), format!("#{}", a.ono()));
+    assert_eq!(path_of(in_b.ono()), format!("#{}", in_b.ono()));
+    assert_eq!(path_of(gain.ono()), "Sensors/Peak");
 }
