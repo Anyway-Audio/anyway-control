@@ -51,6 +51,45 @@ A page with many engines holds one `Engine` each, all in one wasm
 instance; each has its own connection and mirror, bounded by
 `maxTotalBytes`, and nothing is shared between them.
 
+The same loop in Rust, the "transport" here an `aes70-device` `Device`
+in memory:
+
+```rust
+use aes70_device::controls::Gain;
+use aes70_device::{Device, DeviceInfo};
+use aes70_web::{Event, Options, Session, State};
+
+let mut device = Device::new(DeviceInfo::default(), aes70_device::Limits::default());
+let gain = device.add(device.root(), "Gain", Gain::new("Gain", -80.0..=12.0, -6.0))?;
+let mut session = Session::new(Options::default(), 0);
+
+// The session asks for a transport at once: "open" one.
+let id = session.transport().expect("a transport wanted");
+let seat = device.connect(0).expect("a free session").session;
+session.transport_opened(id, 0);
+// Move bytes until neither side has any.
+loop {
+    let up = session.transmit();
+    device.receive(seat, &up, 0);
+    let mut down = Vec::new();
+    device.transmit(seat, &mut down);
+    if up.is_empty() && down.is_empty() {
+        break;
+    }
+    session.receive(id, &down, 0);
+}
+assert_eq!(session.state(), State::Live);
+assert_eq!(session.mirror().find("Gain"), Ok(gain.ono()));
+let mut events = Vec::new();
+while let Some(e) = session.poll_event() {
+    events.push(e);
+}
+assert!(events.contains(&Event::State(State::Live)));
+// Nothing due before the next keep-alive.
+assert!(session.next_deadline().is_some_and(|t| t <= 1000));
+# Ok::<(), aes70_device::AddError>(())
+```
+
 ## States, and what the page does
 
 | State | Meaning | The page |
@@ -214,10 +253,23 @@ small reader (no serde) and by the browser's `JSON.parse`.
 
 ## Sizes
 
-`scripts/web-size.sh` builds the module in release (opt-level `s`, LTO,
-one codegen unit, `panic = "abort"`, profile `wasm-release`), runs
-wasm-bindgen, and prints the sizes raw and gzipped. See the repository's
-notes for the figures of each build.
+`scripts/web-size.sh` builds the module in release (profile
+`wasm-release`: opt-level `z`, LTO, one codegen unit, `panic = "abort"`),
+runs wasm-bindgen, and prints the sizes raw and gzipped. Measured with
+rustc 1.100.1 and wasm-bindgen 0.2.130:
+
+| | raw | gzip -9 |
+|---|---|---|
+| the module, after wasm-bindgen | 551,285 | 182,526 |
+| the same, brotli -q 11 | | 149,513 |
+| the JavaScript glue (`--target web`) | 18,587 | 3,993 |
+| wasm-opt -Oz (binaryen 133), not used | 502,110 | 201,473 |
+
+wasm-opt makes the module smaller raw but larger gzipped, so it is not
+used. Of the module, about 168 KB is read-only data (the class table, its
+names and the type descriptions) and about 120 KB is `BTreeMap` code,
+copied for each key and value type of the controller core's mirror and
+connection; this crate's own code is about 53 KB.
 
 ## Features
 

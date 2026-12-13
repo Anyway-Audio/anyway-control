@@ -5,8 +5,8 @@
 #
 # Builds aes70-web's WebAssembly module (feature wasm, profile
 # wasm-release), runs wasm-bindgen on it, and prints the module's size raw
-# and gzipped (-9), before and after wasm-bindgen (and after wasm-opt -Oz
-# when wasm-opt is installed).
+# and gzipped (-9), before and after wasm-bindgen; brotli -q 11 and
+# wasm-opt -Oz figures too when those tools are installed.
 #
 #   scripts/web-size.sh [--target nodejs|web]   (default: web)
 #
@@ -32,10 +32,16 @@ gz() { gzip -9c "$1" | wc -c | tr -d ' '; }
 printf '%-28s %10s %10s\n' module raw gzip-9
 printf '%-28s %10d %10d\n' "rustc (wasm-release)" "$(size "$src")" "$(gz "$src")"
 printf '%-28s %10d %10d\n' "wasm-bindgen $WEB_BINDGEN_VERSION" "$(size "$bg")" "$(gz "$bg")"
+if command -v brotli >/dev/null 2>&1; then
+    printf '%-28s %10s %10d (brotli -q 11)\n' "" "" "$(brotli -c -q 11 "$bg" | wc -c | tr -d ' ')"
+fi
+# wasm-opt -Oz (binaryen 133) made the module 9 % smaller raw but 10 %
+# larger gzipped: shown for comparison, not used.
 if command -v wasm-opt >/dev/null 2>&1; then
     opt="$WEB_PKG/aes70_web_bg.opt.wasm"
     wasm-opt -Oz --enable-bulk-memory --enable-nontrapping-float-to-int -o "$opt" "$bg"
-    printf '%-28s %10d %10d\n' "wasm-opt -Oz" "$(size "$opt")" "$(gz "$opt")"
+    printf '%-28s %10d %10d\n' "wasm-opt -Oz (not used)" "$(size "$opt")" "$(gz "$opt")"
+    rm -f "$opt"
 else
     echo "(wasm-opt not installed: no -Oz figure)"
 fi

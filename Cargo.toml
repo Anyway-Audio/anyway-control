@@ -19,10 +19,11 @@ categories = ["multimedia::audio", "no-std"]
 publish = false
 
 # The WebAssembly module of aes70-web (scripts/web-size.sh,
-# scripts/web-node-test.sh): small over fast.
+# scripts/web-node-test.sh): small over fast. opt-level z gave 182,526 bytes
+# gzipped against 189,747 for s (wasm-bindgen 0.2.130, rustc 1.100.1).
 [profile.wasm-release]
 inherits = "release"
-opt-level = "s"
+opt-level = "z"
 lto = true
 codegen-units = 1
 panic = "abort"
