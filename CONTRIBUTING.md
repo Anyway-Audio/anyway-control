@@ -35,3 +35,5 @@ learned it.
 Run the full check:
 
     scripts/check.sh
+
+A pull request runs it on Linux and on macOS, without the model file.

@@ -1,0 +1,82 @@
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+# What CONTRIBUTING.md asks for, run on Linux and macOS: scripts/check.sh,
+# as a contributor runs it. The AES70 model file is copyrighted and not
+# committed, so the script prints SKIP for the generator check and the tests
+# that need it.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  linux:
+    name: Linux
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+          targets: thumbv7em-none-eabihf
+      # The script checks aes70-model and aes70-ocp1 on 1.81.0, their
+      # rust-version, when that toolchain is installed.
+      - name: Rust 1.81.0, the rust-version of aes70-model and aes70-ocp1
+        run: rustup toolchain install 1.81.0 --profile minimal
+      - uses: Swatinem/rust-cache@v2
+      - name: Check
+        run: scripts/check.sh
+
+  macos:
+    name: macOS
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+          targets: thumbv7em-none-eabihf
+      - name: Rust 1.81.0, the rust-version of aes70-model and aes70-ocp1
+        run: rustup toolchain install 1.81.0 --profile minimal
+      - uses: Swatinem/rust-cache@v2
+      - name: Check
+        run: scripts/check.sh
+
+  sign-off:
+    name: Commits are signed off
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Every commit of the pull request carries Signed-off-by
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          missing=0
+          for commit in $(git rev-list --no-merges "$BASE..$HEAD"); do
+            if ! git show -s --format=%B "$commit" | grep -q '^Signed-off-by: .\+ <.\+>$'; then
+              echo "::error::no Signed-off-by line: $(git show -s --format='%h %s' "$commit")"
+              missing=1
+            fi
+          done
+          if [ "$missing" = 1 ]; then
+            echo "Sign commits off with 'git commit -s' (see CONTRIBUTING.md)."
+            exit 1
+          fi
