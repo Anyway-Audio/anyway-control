@@ -25,7 +25,9 @@ const OCA_VERSION: OcaUint16 = 3;
 /// controller or from local code, asks it first.
 ///
 /// Each method gets who asked (`None` for local code, through
-/// [`crate::Device::with`]) and the value asked for. `Ok(value)` accepts:
+/// [`crate::Device::with`]) and the value asked for, not the value held: a
+/// hook that acts only on a change ("save only when it differs") keeps
+/// its own copy. `Ok(value)` accepts:
 /// the manager keeps `value`, which may differ from the one asked for,
 /// answers `OK` and, when it differs from the value held, raises
 /// `PropertyChanged` with it. `Err(status)` refuses: the controller is
