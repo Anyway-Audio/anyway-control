@@ -39,13 +39,30 @@ After every call into the session (or the `Engine`):
 2. `transmit()`: send these bytes on the open socket.
 3. `takeChanges()` (Rust: `poll_event` until `None`).
 4. `nextDeadline()`: one timer for it, replacing the last, that calls
-   `handleTimeout(now)`.
+   `handleTimeout(now)`. Clamp the delay to 2,147,483,647 ms (2^31 - 1):
+   a browser fires a `setTimeout` longer than that at once.
+
+```text
+const due = engine.nextDeadline();
+clearTimeout(timer);
+if (due !== undefined) {
+  const delay = Math.min(Math.max(due - performance.now(), 0), 2147483647);
+  timer = setTimeout(() => { engine.handleTimeout(performance.now()); loop(); }, delay);
+}
+```
 
 Socket events report with their transport's ID: `receive(id, bytes, now)`
 for each message, `closed(id, now)` when it closes. Events of a socket the
 session no longer wants do nothing, so a late `close` of an old socket
 cannot end the new one. `now` is `performance.now()`; a time earlier than
 one given before counts as the latest given.
+
+The waits between attempts are jittered from a seed. `new Engine` draws
+it from `crypto.getRandomValues` (or `Math.random` where there is no
+`crypto`), unless the options give `seed`; in Rust, `Options::new(seed)`
+takes it, and there is no `Default`, so a host cannot forget it. Two
+sessions with the same seed, lost at the same moment, come back at the
+same moment.
 
 A page with many engines holds one `Engine` each, all in one wasm
 instance; each has its own connection and mirror, bounded by
@@ -61,7 +78,8 @@ use aes70_web::{Event, Options, Session, State};
 
 let mut device = Device::new(DeviceInfo::default(), aes70_device::Limits::default());
 let gain = device.add(device.root(), "Gain", Gain::new("Gain", -80.0..=12.0, -6.0))?;
-let mut session = Session::new(Options::default(), 0);
+// A real host draws the seed from a random source.
+let mut session = Session::new(Options::new(0x5eed), 0);
 
 // The session asks for a transport at once: "open" one.
 let id = session.transport().expect("a transport wanted");
@@ -84,7 +102,9 @@ let mut events = Vec::new();
 while let Some(e) = session.poll_event() {
     events.push(e);
 }
-assert!(events.contains(&Event::State(State::Live)));
+assert!(events
+    .iter()
+    .any(|e| matches!(e, Event::State { state: State::Live, .. })));
 // Nothing due before the next keep-alive.
 assert!(session.next_deadline().is_some_and(|t| t <= 1000));
 # Ok::<(), aes70_device::AddError>(())
@@ -106,10 +126,12 @@ closed, the transport did not open within `connectTimeoutMs`, a new
 keep-alive interval, or `close()`.
 
 Waits between attempts: 1 s after a failure, doubled after each attempt
-that does not reach `live`, up to 30 s, each shortened at random by up to
-a quarter (so that many engines lost at once do not all come back at
-once); reaching `live` starts again from 1 s. Reads and calls need an
-open transport and are not queued across a loss; edits through the mirror
+that does not stay `live` for 10 s (`STABLE_LIVE_MS`), up to 30 s, each
+shortened at random by up to a quarter (so that many engines lost at once
+do not all come back at once); staying `live` for 10 s starts again from
+1 s and sets `failedAttempts` to 0. So a device that reaches `live` and
+then fails at once still backs off. Reads and calls need an open
+transport and are not queued across a loss; edits through the mirror
 need `live`.
 
 ## Keep-alives and hidden tabs
@@ -132,7 +154,11 @@ Three things help:
   drops it and asks at once for a new one (reason "reconnecting with a new
   keep-alive interval", no wait, no failed attempt); the mirror recovers on
   it, and tells only what changed. 30 s lets a device wait 90 s, enough for
-  timers that fire once a minute.
+  timers that fire once a minute. A change comes no sooner than 10 s
+  (`KEEP_ALIVE_CHANGE_MIN_MS`) after the socket opened: one made earlier
+  waits until then (its time is in `nextDeadline()`), and a change back to
+  the interval in use cancels it. A page flipping the interval on every
+  `visibilitychange` thus opens at most one socket per 10 s per engine.
 - A call later than the next deadline by one keep-alive interval or more
   gives a `lapse` change (`due`, `now`, `lateMs`): the device may have
   dropped the session. If it did, its socket closes and the session
@@ -145,7 +171,10 @@ What a page should do on `visibilitychange`:
   each); a view-only page can leave them.
 - It becomes visible again: call `handleTimeout(now)` on each engine
   (timers may have been held back), then `retryNow(now)` on those
-  `waiting`, then `setKeepAlive(1000, now)` if it was raised. Treat a
+  `waiting`, then `setKeepAlive(1000, now)` if it was raised. A tab
+  hidden and shown again within 10 s of a socket opening has its change
+  wait for the floor, or cancelled when it is back to the interval in
+  use. Treat a
   `lapse` as "the values may be old": they become current again when the
   connection is live, or after a recovery.
 
@@ -157,18 +186,29 @@ dedicated Worker, where throttling may not apply (UNVERIFIED).
 `now` is always `performance.now()`. Methods that fail throw an `Error`
 with a message. Values cross as JSON (see "Values").
 
+Every number given is checked, and a bad one throws (JavaScript's own
+conversion to a 32-bit integer would wrap it into another number without
+a word): object numbers and transport IDs are whole numbers in
+0..4294967295, levels and indexes 0..65535, `paramCount` 0..255,
+`setKeepAlive`'s interval 0..4294967295 ms, option numbers 0..2^53 - 1.
+NaN, infinities, negative numbers, fractions and numbers past the range
+throw. `now` must be a finite number from 0 to 2^53 - 1; its fraction
+(which `performance.now()` has) is dropped. Bytes given (`receive`,
+`callRaw`) are a `Uint8Array` or an `ArrayBuffer`; anything else throws.
+
 ```text
 new Engine(now, options?)        options: {keepAliveMs, commandTimeoutMs,
                                  firstRetryMs, maxRetryMs, connectTimeoutMs,
                                  reconnect, seed, maxObjects, maxTotalBytes,
-                                 readLabels, maxNotifications}, all optional
+                                 readLabels, maxEvents}, all optional
 transport(): number | undefined  the socket to have open
-opened(id, now)                  receive(id, bytes: Uint8Array, now)
+opened(id, now)                  receive(id, bytes: Uint8Array | ArrayBuffer, now)
 closed(id, now)                  transmit(): Uint8Array
 handleTimeout(now)               nextDeadline(): number | undefined
 retryNow(now)                    setKeepAlive(ms, now)
 close(now)
-state(): {state, reason, retryAt, failedAttempts, keepAliveMs, truncated}
+state(): {state, reason, retryAt, failedAttempts, keepAliveMs, truncated,
+          droppedNotifications, droppedEvents}
 identity(): {name, model, manufacturer, serial, version}
 find(rolePath): number           the object number, e.g. find("Ch 1/Gain")
 treeGeneration(): number         moves when the tree changes
@@ -183,7 +223,7 @@ value(ono, property): {property, id, state, value, min, max}
 set(ono, property, value, now)   a checked write through the mirror
 read(ono, property, now): number            a request; its answer comes as a change
 call(ono, method, args: [], now): number    one value per input
-callRaw(ono, level, index, paramCount, bytes, now): number
+callRaw(ono, level, index, paramCount, bytes: Uint8Array | ArrayBuffer, now): number
 subscribe(ono, event, now)   unsubscribe(ono, event, now)
 takeChanges(): [{type, ...}]
 ```
@@ -198,7 +238,9 @@ a value is `current`, `stale` (the connection was lost), `notRead` or
 Each change has a `type`:
 
 - `state`: `state`, and for `waiting` and `closed` `reason`, for
-  `waiting` `retryAt`.
+  `waiting` `retryAt`: those of that transition, not of a later one
+  (`state()` gives the current ones). `connecting`, `syncing` and `live`
+  carry neither.
 - `identity`: read it with `identity()`.
 - `objectAdded`, `objectRemoved`, `object` (its entry changed: read it
   with `object(ono)`): `ono`. Objects found by the first sync are not
@@ -209,11 +251,21 @@ Each change has a `type`:
 - `answer`: `request`, `ok`, and `value` (`min`, `max`) for a read,
   `outputs` for a call, `paramCount` and `bytes` for a raw call, `error`
   when `ok` is false.
-- `subscribed`: `ono`, `event`, `ok`, `error`; once per connection.
+- `subscribed`: `ono`, `event`, `ok`, `error`; once per connection. None
+  for a subscription unsubscribed before its answer came. A refused one
+  (`ok` false, any error but the connection closing) is removed: subscribe
+  again to retry.
 - `notification`: `ono`, `event`, `name`, and `value` (for
   `PropertyChanged` also `property` and `id`); `data` (bytes) when it
   cannot be decoded, `exception: true` for an exception notification.
 - `lapse`: `due`, `now`, `lateMs`.
+- `dropped`: `notifications`, `events`, the totals so far. At most
+  `maxEvents` changes (default 4096) wait to be taken; past it a
+  notification, `subscribed` or `lapse` is dropped and counted, and a
+  `state` replaces the latest `state` waiting (counted in `events`); one
+  `dropped` waits at a time, kept up to date. Reads and calls throw
+  "busy" while the answers they could need would not fit. Mirror changes
+  have their own bound (`overflow`).
 - `exception` (`ono`), `overflow` (changes were lost: read again what is
   shown), `truncated` (the device has more than the limits let the mirror
   hold), `ended` (the last change after `close()`).
@@ -228,7 +280,7 @@ One converter for every type, guided by the model's type descriptions
 | boolean | `true` / `false` |
 | integers up to 32 bits, enum, bitset | number |
 | 64-bit integers | number when within ±2^53, else a decimal string; either is read |
-| float32, float64 | number; `"NaN"`, `"Infinity"`, `"-Infinity"` for those |
+| float32, float64 | number; `"NaN"`, `"Infinity"`, `"-Infinity"` for those (a device's NaN or infinity is given as that string, since JSON has none, and the strings set them); a number too large for the type is refused, not made an infinity |
 | string | string |
 | blob, long blob, opaque | array of byte numbers (a plain array, not a `Uint8Array`) |
 | bitstring | array of booleans |
@@ -255,15 +307,20 @@ small reader (no serde) and by the browser's `JSON.parse`.
 
 `scripts/web-size.sh` builds the module in release (profile
 `wasm-release`: opt-level `z`, LTO, one codegen unit, `panic = "abort"`),
-runs wasm-bindgen, and prints the sizes raw and gzipped. Measured with
-rustc 1.100.1 and wasm-bindgen 0.2.130:
+runs wasm-bindgen, and prints the sizes raw and gzipped; it fails when
+the module is more than 200,000 bytes gzipped, the budget for this stage.
+Measured with rustc 1.100.1 and wasm-bindgen 0.2.130:
 
 | | raw | gzip -9 |
 |---|---|---|
-| the module, after wasm-bindgen | 551,285 | 182,526 |
-| the same, brotli -q 11 | | 149,513 |
-| the JavaScript glue (`--target web`) | 18,587 | 3,993 |
-| wasm-opt -Oz (binaryen 133), not used | 502,110 | 201,473 |
+| the module, after wasm-bindgen | 558,493 | 184,577 |
+| the same, brotli -q 11 | | 151,551 |
+| the JavaScript glue (`--target web`) | 21,292 | 4,293 |
+| wasm-opt -Oz (binaryen 133), not used | 508,485 | 204,918 |
+
+The platform seed (`crypto.getRandomValues`, `Math.random`) costs 376
+bytes of module (164 gzipped) and 814 bytes of glue; it uses two
+wasm-bindgen imports, not `js-sys` or `web-sys`.
 
 wasm-opt makes the module smaller raw but larger gzipped, so it is not
 used. Of the module, about 168 KB is read-only data (the class table, its
@@ -297,15 +354,29 @@ exact version of the library in `Cargo.lock`; the scripts check it.
 - Checked against `aes70-device` in memory and, through Node, over TCP;
   not in a browser, not against other devices.
 
+## Limits set by the project
+
+- Size: the module's 184,577 bytes gzipped are accepted for now; the
+  budget for this stage is 200,000 bytes gzipped, and
+  `scripts/web-size.sh` fails above it. Making the controller core's
+  maps smaller (about 120 KB of `BTreeMap` code) is a later, separate
+  task.
+- `wasm-bindgen` is a caret dependency (`0.2.130`), and the CLI is
+  checked against the version in `Cargo.lock` (see the manifest's
+  comment for why).
+- Publishing: this crate is published with the next workspace release,
+  0.1.0-alpha.6, not before; its version is the workspace's.
+
 ## Provisional rules
 
 `aes70_web::PROVISIONAL` lists this crate's rules that neither the
 standard nor the wire-format notes settle, one line each:
 
-- a session asks for its first transport when it is made; a transport not opened within connect_timeout_ms, or closed before the mirror is Live, is a failed attempt
-- the wait after a failed attempt or a loss starts at first_retry_ms and doubles after each attempt that does not reach Live, up to max_retry_ms; reaching Live starts it again from first_retry_ms; each wait is shortened by a random part of up to a quarter of it
-- a keep-alive interval set while a transport is open with another interval drops that transport and asks at once for a new one, with no wait and no failed attempt counted
+- a session asks for its first transport when it is made; a transport not opened within connect_timeout_ms, or closed before the session stayed Live for STABLE_LIVE_MS (10 s), is a failed attempt
+- the wait after a failed attempt or a loss starts at first_retry_ms and doubles after each attempt that does not stay Live for STABLE_LIVE_MS, up to max_retry_ms; staying Live that long starts it again from first_retry_ms; each wait is shortened by a random part of up to a quarter of it, from Options::seed
+- a keep-alive interval set while a transport is open with another interval drops that transport and asks at once for a new one, with no wait and no failed attempt counted, but no sooner than KEEP_ALIVE_CHANGE_MIN_MS (10 s) after that transport opened
 - a call into the session later than the connection's next deadline by the keep-alive interval or more is a lapse, given once per deadline; with a keep-alive interval of 0 there are none
 - every receive runs what is due, as handle_timeout does
-- the host's subscriptions are made again on every connection, each answer given; notifications past max_notifications are dropped and counted
+- the host's subscriptions are made again on every connection, each answer given; one refused (any error but Closed) is removed; the answer to one unsubscribed since is not given
+- at most max_events events wait to be polled: past it a notification, Subscribed or Lapse is dropped and counted in one Dropped event, a State replaces the latest State waiting, and reads and calls are Busy
 - reads and calls need an open transport and are not queued across a loss; those open when it is lost fail with Closed

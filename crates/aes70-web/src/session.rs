@@ -16,10 +16,23 @@ use aes70_controller::{
 use std::collections::VecDeque;
 use std::fmt;
 
+/// How long a session must stay `Live` before the wait between attempts
+/// starts again from `Options::first_retry_ms` (and `failed_attempts`
+/// from 0): a device that reaches `Live` and then fails at once still
+/// backs off.
+pub const STABLE_LIVE_MS: u64 = 10_000;
+
+/// The least time between opening a transport and dropping it for a new
+/// keep-alive interval ([`Session::set_keep_alive`]): changes made sooner
+/// wait until then, so a page flipping the interval cannot make a
+/// reconnect storm.
+pub const KEEP_ALIVE_CHANGE_MIN_MS: u64 = 10_000;
+
 /// How a session connects and reconnects, and what it holds.
 ///
-/// Built from [`Default`], fields set one by one: more may come, so it
-/// cannot be written as a struct literal outside this crate.
+/// Built by [`Options::new`] with a seed, fields then set one by one: more
+/// may come, so it cannot be written as a struct literal outside this
+/// crate. There is no `Default`: the seed must be given.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Options {
@@ -30,8 +43,8 @@ pub struct Options {
     /// each with `max_total_bytes`.
     pub mirror: MirrorLimits,
     /// The wait after the first failed attempt or a loss, in ms (default
-    /// 1000). Doubled after each attempt that does not reach `Live`, up to
-    /// `max_retry_ms`.
+    /// 1000). Doubled after each attempt that does not stay `Live` for
+    /// [`STABLE_LIVE_MS`], up to `max_retry_ms`.
     pub first_retry_ms: u64,
     /// The longest wait between attempts, in ms (default 30,000).
     pub max_retry_ms: u64,
@@ -42,17 +55,21 @@ pub struct Options {
     /// true). Off, the first loss closes the session.
     pub reconnect: bool,
     /// Seeds the jitter of the waits between attempts, so that many
-    /// sessions lost at once do not all come back at once. The host gives
-    /// a random number (default 0, a fixed sequence).
+    /// sessions lost at once do not all come back at once. Given to
+    /// [`Options::new`]: the host draws it from a random source (the wasm
+    /// exports use `crypto.getRandomValues`).
     pub seed: u64,
-    /// Notifications of [`Session::subscribe`]d events held for
-    /// [`Session::poll_event`] (default 4096); past it new ones are dropped
-    /// and counted in [`Session::dropped_notifications`].
-    pub max_notifications: usize,
+    /// Events held for [`Session::poll_event`], notifications included
+    /// (default 4096). Past it a notification, `Subscribed` or `Lapse` is
+    /// dropped and counted ([`Session::dropped_notifications`],
+    /// [`Session::dropped_events`]), a `State` replaces the latest one
+    /// queued, and reads and calls are `Busy` (so every answer has room).
+    pub max_events: usize,
 }
 
-impl Default for Options {
-    fn default() -> Self {
+impl Options {
+    /// The defaults, with the jitter seeded by `seed`.
+    pub fn new(seed: u64) -> Options {
         Options {
             limits: Limits::default(),
             mirror: MirrorLimits::default(),
@@ -60,8 +77,8 @@ impl Default for Options {
             max_retry_ms: 30_000,
             connect_timeout_ms: 10_000,
             reconnect: true,
-            seed: 0,
-            max_notifications: 4096,
+            seed,
+            max_events: 4096,
         }
     }
 }
@@ -183,8 +200,14 @@ pub enum Answered {
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub enum Event {
-    /// The session's state changed.
-    State(State),
+    /// The session's state changed, at that moment: for `Waiting` and
+    /// `Closed` the reason the transport ended, for `Waiting` when the next
+    /// attempt is; both `None` for the other states.
+    State {
+        state: State,
+        reason: Option<Reason>,
+        retry_at: Option<u64>,
+    },
     /// A change of the live mirror (never `Change::State`: the session's
     /// own `State` covers it). Read the object or value from
     /// [`Session::mirror`].
@@ -210,6 +233,10 @@ pub enum Event {
     /// interval passed three times with nothing heard drops the session;
     /// the transport then closes and the session reconnects.
     Lapse { due: u64, now: u64 },
+    /// Events were dropped because `Options::max_events` were waiting: the
+    /// totals so far. At most one waits at a time, its totals kept up to
+    /// date.
+    Dropped { notifications: u64, events: u64 },
 }
 
 enum Pending {
@@ -263,6 +290,14 @@ pub struct Session {
     /// The wait after the next failed attempt.
     delay: u64,
     reached_live: bool,
+    /// When the mirror reached `Live` on the open transport.
+    live_since: u64,
+    /// The transport has stayed `Live` for `STABLE_LIVE_MS`.
+    stable: bool,
+    /// When the open transport was opened.
+    opened_at: u64,
+    /// A keep-alive change waits for `KEEP_ALIVE_CHANGE_MIN_MS`.
+    keep_alive_change_at: Option<u64>,
     failed_attempts: u32,
     reason: Option<Reason>,
     closed: bool,
@@ -270,8 +305,8 @@ pub struct Session {
     rng: u64,
     told: State,
     events: VecDeque<Event>,
-    notifications_queued: usize,
     dropped_notifications: u64,
+    dropped_events: u64,
     /// Commands waiting for their answers. Vectors rather than maps:
     /// they are short, and each map type costs its own code in the module.
     pending: Vec<(CommandId, Pending)>,
@@ -317,6 +352,10 @@ impl Session {
             retry_at: None,
             delay: options.first_retry_ms.max(1),
             reached_live: false,
+            live_since: now,
+            stable: false,
+            opened_at: now,
+            keep_alive_change_at: None,
             failed_attempts: 0,
             reason: None,
             closed: false,
@@ -324,8 +363,8 @@ impl Session {
             rng: options.seed ^ 0x9E37_79B9_7F4A_7C15,
             told: State::Connecting,
             events: VecDeque::new(),
-            notifications_queued: 0,
             dropped_notifications: 0,
+            dropped_events: 0,
             pending: Vec::new(),
             next_request: 1,
             subscriptions: Vec::new(),
@@ -368,6 +407,9 @@ impl Session {
         self.conn_keep_alive_ms = self.options.limits.keep_alive_ms;
         self.open = true;
         self.reached_live = false;
+        self.stable = false;
+        self.opened_at = now;
+        self.keep_alive_change_at = None;
         self.lapse_told = None;
         self.mirror.start(&mut self.conn, now);
         let wanted = self.subscriptions.clone();
@@ -424,7 +466,10 @@ impl Session {
             return None;
         }
         if self.open {
-            return self.conn.next_timeout();
+            return match (self.conn.next_timeout(), self.keep_alive_change_at) {
+                (Some(a), Some(b)) => Some(a.min(b)),
+                (a, b) => a.or(b),
+            };
         }
         match (self.transport, self.retry_at) {
             (Some(_), _) => Some(
@@ -448,6 +493,12 @@ impl Session {
         if self.open {
             self.check_lapse(now);
             self.conn.handle_timeout(now);
+            if self.keep_alive_change_at.is_some_and(|t| now >= t) {
+                self.keep_alive_change_at = None;
+                if self.conn_keep_alive_ms != self.options.limits.keep_alive_ms {
+                    self.change_keep_alive(now);
+                }
+            }
         } else if self.transport.is_some() {
             let due = self
                 .asked_at
@@ -480,17 +531,36 @@ impl Session {
     /// a connection starts: with a transport open and a different interval
     /// declared, the session drops it ([`Reason::KeepAliveChanged`]) and
     /// asks at once for a new one, with no wait and no failed attempt
-    /// counted; the mirror recovers on it. Otherwise it applies to the
-    /// next connection.
+    /// counted; the mirror recovers on it. That happens no sooner than
+    /// [`KEEP_ALIVE_CHANGE_MIN_MS`] after the transport opened: a change
+    /// made earlier waits until then (its time is in
+    /// [`Session::next_deadline`]), and a change back to the interval
+    /// declared cancels it. Otherwise it applies to the next connection.
     pub fn set_keep_alive(&mut self, ms: u32, now: u64) {
         let now = self.advance(now);
         self.options.limits.keep_alive_ms = ms;
-        if self.open && self.conn_keep_alive_ms != ms && !self.closed {
-            self.conn.close(CloseReason::Local);
-            self.route(now);
-            self.lost(Reason::KeepAliveChanged, now, true);
-            self.after(now);
+        if !self.open || self.closed {
+            return;
         }
+        if self.conn_keep_alive_ms == ms {
+            self.keep_alive_change_at = None;
+            return;
+        }
+        let at = self.opened_at.saturating_add(KEEP_ALIVE_CHANGE_MIN_MS);
+        if now >= at {
+            self.keep_alive_change_at = None;
+            self.change_keep_alive(now);
+        } else {
+            self.keep_alive_change_at = Some(at);
+        }
+    }
+
+    /// Drops the open transport for a new keep-alive interval.
+    fn change_keep_alive(&mut self, now: u64) {
+        self.conn.close(CloseReason::Local);
+        self.route(now);
+        self.lost(Reason::KeepAliveChanged, now, true);
+        self.after(now);
     }
 
     /// The keep-alive interval the next connection declares, in ms.
@@ -548,16 +618,22 @@ impl Session {
         self.retry_at
     }
 
-    /// Attempts that failed since the mirror was last `Live`: a transport
-    /// that did not open or was lost before `Live`.
+    /// Attempts that failed since the session last stayed `Live` for
+    /// [`STABLE_LIVE_MS`]: a transport that did not open, or was lost
+    /// before that.
     pub fn failed_attempts(&self) -> u32 {
         self.failed_attempts
     }
 
-    /// Notifications dropped because `Options::max_notifications` were
-    /// waiting.
+    /// Notifications dropped because `Options::max_events` were waiting.
     pub fn dropped_notifications(&self) -> u64 {
         self.dropped_notifications
+    }
+
+    /// Other events dropped because `Options::max_events` were waiting
+    /// (`Subscribed`, `Lapse`, and `State`s replaced by a later one).
+    pub fn dropped_events(&self) -> u64 {
+        self.dropped_events
     }
 
     /// The live mirror: the device's tree, identity and watched values.
@@ -568,9 +644,6 @@ impl Session {
     /// The next event: the session's own first, then the mirror's changes.
     pub fn poll_event(&mut self) -> Option<Event> {
         if let Some(e) = self.events.pop_front() {
-            if matches!(e, Event::Notification(_)) {
-                self.notifications_queued -= 1;
-            }
             return Some(e);
         }
         loop {
@@ -619,6 +692,22 @@ impl Session {
         id
     }
 
+    /// `Busy` when the answers of the requests open, with the events
+    /// waiting, would fill `Options::max_events`: every answer then has
+    /// room.
+    fn room_for_request(&self) -> Result<(), Error> {
+        let requests = self
+            .pending
+            .iter()
+            .filter(|(_, p)| matches!(p, Pending::Read(..) | Pending::Call(..) | Pending::Raw(..)))
+            .count();
+        if self.events.len() + requests >= self.options.max_events {
+            Err(Error::Busy)
+        } else {
+            Ok(())
+        }
+    }
+
     fn class_of(&self, ono: u32) -> Result<&'static aes70_controller::model::ClassInfo, Error> {
         if !self.open {
             return Err(Error::NotLive);
@@ -638,6 +727,7 @@ impl Session {
     pub fn read(&mut self, ono: u32, id: PropertyId, now: u64) -> Result<RequestId, Error> {
         let now = self.advance(now);
         let class = self.class_of(ono)?;
+        self.room_for_request()?;
         let call = generic::property_by_id(class, id)
             .and_then(|p| generic::read(ono, class, p))
             .ok_or(Error::UnknownProperty(id))?;
@@ -666,6 +756,7 @@ impl Session {
         if !self.open {
             return Err(Error::NotLive);
         }
+        self.room_for_request()?;
         let token = self.conn.send(generic::invoke(ono, m, inputs), now)?;
         let request = self.request_id();
         self.pending
@@ -690,6 +781,7 @@ impl Session {
         if !self.open {
             return Err(Error::NotLive);
         }
+        self.room_for_request()?;
         let call = Call::raw(ono, method, param_count, params, |count, bytes| {
             Ok(Answer {
                 param_count: count,
@@ -708,7 +800,10 @@ impl Session {
     /// connection after: each subscription made gives
     /// [`Event::Subscribed`], and each notification [`Event::Notification`].
     /// A second subscribe of the same pair does nothing. `Busy` past
-    /// `Limits::max_subscriptions` pairs.
+    /// `Limits::max_subscriptions` pairs. A subscription the device or the
+    /// connection refuses (any error but `Closed`) is removed after its
+    /// `Subscribed`, so it can be made again; one lost with its connection
+    /// stays and is made on the next.
     pub fn subscribe(&mut self, emitter: u32, event: EventId, now: u64) -> Result<(), Error> {
         let now = self.advance(now);
         if self.subscriptions.contains(&(emitter, event)) {
@@ -754,11 +849,71 @@ impl Session {
             Ok(id) => {
                 self.pending.push((id, Pending::Subscribe(emitter, event)));
             }
-            Err(e) => self.events.push_back(Event::Subscribed {
-                emitter,
-                event,
-                result: Err(e),
-            }),
+            Err(e) => self.subscribed(emitter, event, Err(e)),
+        }
+    }
+
+    /// Tells a subscription's answer: nothing for one unsubscribed since,
+    /// and a refusal removes it.
+    fn subscribed(&mut self, emitter: u32, event: EventId, result: Result<(), Error>) {
+        let Some(at) = self
+            .subscriptions
+            .iter()
+            .position(|&p| p == (emitter, event))
+        else {
+            return;
+        };
+        if matches!(result, Err(ref e) if !matches!(e, Error::Closed(_))) {
+            self.subscriptions.remove(at);
+        }
+        self.push(Event::Subscribed {
+            emitter,
+            event,
+            result,
+        });
+    }
+
+    /// Queues an event within `Options::max_events`. Answers always have
+    /// room (see `room_for_request`); a `State` past it replaces the latest
+    /// one queued; anything else is dropped and counted, the counts given
+    /// in one `Dropped` that is kept up to date while it waits.
+    fn push(&mut self, event: Event) {
+        if self.events.len() < self.options.max_events.max(1)
+            || matches!(event, Event::Answer { .. } | Event::Dropped { .. })
+        {
+            self.events.push_back(event);
+            return;
+        }
+        if let Event::State { .. } = event {
+            if let Some(last) = self
+                .events
+                .iter_mut()
+                .rev()
+                .find(|e| matches!(e, Event::State { .. }))
+            {
+                *last = event;
+                self.dropped_events += 1;
+            } else {
+                self.events.push_back(event);
+                return;
+            }
+        } else if let Event::Notification(_) = event {
+            self.dropped_notifications += 1;
+        } else {
+            self.dropped_events += 1;
+        }
+        let totals = Event::Dropped {
+            notifications: self.dropped_notifications,
+            events: self.dropped_events,
+        };
+        match self
+            .events
+            .iter_mut()
+            .rev()
+            .find(|e| matches!(e, Event::Dropped { .. }))
+        {
+            Some(waiting) => *waiting = totals,
+            None => self.events.push_back(totals),
         }
     }
 
@@ -772,7 +927,7 @@ impl Session {
         if let Some(due) = self.conn.next_timeout() {
             if now >= due.saturating_add(late) && self.lapse_told != Some(due) {
                 self.lapse_told = Some(due);
-                self.events.push_back(Event::Lapse { due, now });
+                self.push(Event::Lapse { due, now });
             }
         }
     }
@@ -791,36 +946,27 @@ impl Session {
             }
             match event {
                 ConnEvent::Answer { id, result } => match self.take_pending(id) {
-                    Some(Pending::Read(request, token)) => self.events.push_back(Event::Answer {
+                    Some(Pending::Read(request, token)) => self.push(Event::Answer {
                         request,
                         result: token.finish(result).map(Answered::Reading),
                     }),
-                    Some(Pending::Call(request, token)) => self.events.push_back(Event::Answer {
+                    Some(Pending::Call(request, token)) => self.push(Event::Answer {
                         request,
                         result: token.finish(result).map(Answered::Outputs),
                     }),
-                    Some(Pending::Raw(request, token)) => self.events.push_back(Event::Answer {
+                    Some(Pending::Raw(request, token)) => self.push(Event::Answer {
                         request,
                         result: token.finish(result).map(Answered::Raw),
                     }),
                     Some(Pending::Subscribe(emitter, event)) => {
-                        self.events.push_back(Event::Subscribed {
-                            emitter,
-                            event,
-                            result: result.map(|_| ()),
-                        })
+                        self.subscribed(emitter, event, result.map(|_| ()))
                     }
                     Some(Pending::Unsubscribe) | None => {}
                 },
                 ConnEvent::Notification(n)
                     if self.subscriptions.contains(&(n.emitter, n.event)) =>
                 {
-                    if self.notifications_queued >= self.options.max_notifications {
-                        self.dropped_notifications += 1;
-                    } else {
-                        self.notifications_queued += 1;
-                        self.events.push_back(Event::Notification(n));
-                    }
+                    self.push(Event::Notification(n))
                 }
                 _ => {}
             }
@@ -837,9 +983,10 @@ impl Session {
             self.route(now);
             if self.mirror.state() == MirrorState::Live && !self.reached_live {
                 self.reached_live = true;
-                self.failed_attempts = 0;
-                self.delay = self.options.first_retry_ms.max(1);
+                self.live_since = now;
+                self.stable = false;
             }
+            self.check_stable(now);
             if let Some(reason) = self.conn.closed().cloned() {
                 self.lost(Reason::Connection(reason), now, false);
             }
@@ -847,7 +994,25 @@ impl Session {
         let state = self.state();
         if state != self.told {
             self.told = state;
-            self.events.push_back(Event::State(state));
+            let ended = matches!(state, State::Waiting | State::Closed);
+            self.push(Event::State {
+                state,
+                reason: self.reason.clone().filter(|_| ended),
+                retry_at: self.retry_at.filter(|_| state == State::Waiting),
+            });
+        }
+    }
+
+    /// Once `Live` has lasted `STABLE_LIVE_MS`, the waits start again from
+    /// the first and the failed attempts from 0.
+    fn check_stable(&mut self, now: u64) {
+        if self.reached_live
+            && !self.stable
+            && now >= self.live_since.saturating_add(STABLE_LIVE_MS)
+        {
+            self.stable = true;
+            self.failed_attempts = 0;
+            self.delay = self.options.first_retry_ms.max(1);
         }
     }
 
@@ -863,18 +1028,24 @@ impl Session {
                 _ => CloseReason::Transport,
             });
         }
+        self.check_stable(now);
+        let stable = self.open && self.stable;
         self.open = false;
         self.conn = stand_in(&self.options.limits, now);
         self.transport = None;
         self.reason = Some(reason);
+        self.keep_alive_change_at = None;
         if now_again {
             self.ask_transport(now);
             return;
         }
-        if !self.reached_live {
+        // PROVISIONAL: an attempt that did not stay Live for STABLE_LIVE_MS
+        // counts as failed, and the wait keeps doubling.
+        if !stable {
             self.failed_attempts = self.failed_attempts.saturating_add(1);
         }
         self.reached_live = false;
+        self.stable = false;
         if !self.options.reconnect {
             self.closed = true;
             self.mirror.task_ended();

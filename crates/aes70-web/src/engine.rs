@@ -19,14 +19,47 @@ use aes70_controller::model::{
 use aes70_controller::ocp1::{decode_value, Reader, Value};
 use aes70_controller::{property_changed, Error, Notification};
 
-/// The host's clock (`performance.now()`) as whole milliseconds; anything
-/// not a finite positive number is 0.
-pub fn ms(now: f64) -> u64 {
-    if now.is_finite() && now > 0.0 {
-        now as u64
+/// The largest whole number a JavaScript number holds exactly, 2^53 - 1.
+pub const MAX_SAFE: u64 = (1 << 53) - 1;
+
+/// A JavaScript number given for `what` as a whole number in `0..=max`:
+/// an error for NaN, an infinity, a negative number, a fraction, or one
+/// past `max` (JavaScript's own conversion would wrap these silently).
+pub fn whole(what: &str, n: f64, max: u64) -> Result<u64, String> {
+    let max = max.min(MAX_SAFE);
+    if n.is_nan() {
+        Err(format!("{what}: expected a whole number, given NaN"))
+    } else if n.is_infinite() {
+        Err(format!("{what}: expected a whole number, given {n}"))
+    } else if n < 0.0 {
+        Err(format!("{what}: {n} is negative"))
+    } else if n.fract() != 0.0 {
+        Err(format!("{what}: {n} is not a whole number"))
+    } else if n > max as f64 {
+        Err(format!("{what}: {n} is more than {max}"))
     } else {
-        0
+        Ok(n as u64)
     }
+}
+
+/// The host's clock (`performance.now()`) in whole milliseconds, the
+/// fraction dropped: `performance.now()` has one, so it is not an error
+/// here. NaN, an infinity, a negative time or one past 2^53 - 1 is.
+pub fn time(now: f64) -> Result<u64, String> {
+    whole(
+        "now",
+        if now.is_finite() { now.floor() } else { now },
+        MAX_SAFE,
+    )
+}
+
+/// An object number (or a transport ID): `0..=4294967295`.
+fn u32_arg(what: &str, n: f64) -> Result<u32, String> {
+    whole(what, n, u64::from(u32::MAX)).map(|v| v as u32)
+}
+
+fn ono_arg(n: f64) -> Result<u32, String> {
+    u32_arg("object number", n)
 }
 
 /// What a request was for: how to name its answer's values.
@@ -182,9 +215,10 @@ fn write_object(out: &mut String, e: &ObjectEntry, path: Option<&str>) {
 /// The JSON of `options` (all members optional): `keepAliveMs`,
 /// `commandTimeoutMs`, `firstRetryMs`, `maxRetryMs`, `connectTimeoutMs`,
 /// `reconnect`, `seed`, `maxObjects`, `maxTotalBytes`, `readLabels`,
-/// `maxNotifications`.
-pub fn options_from_json(text: &str) -> Result<Options, String> {
-    let mut options = Options::default();
+/// `maxEvents`. `seed` replaces the `seed` given (the wasm exports give
+/// a random one).
+pub fn options_from_json(text: &str, seed: u64) -> Result<Options, String> {
+    let mut options = Options::new(seed);
     if text.trim().is_empty() {
         return Ok(options);
     }
@@ -193,27 +227,32 @@ pub fn options_from_json(text: &str) -> Result<Options, String> {
         return Err("options: expected an object".into());
     };
     for (name, v) in members {
-        let num = || {
-            v.as_f64()
-                .filter(|f| *f >= 0.0 && f.fract() == 0.0)
-                .ok_or_else(|| format!("options.{name}: expected a whole number"))
+        let what = format!("options.{name}");
+        let num = || match v.as_f64() {
+            Some(f) => whole(&what, f, MAX_SAFE),
+            None => Err(format!("{what}: expected a whole number")),
         };
         let flag = || match v {
             Json::Bool(b) => Ok(*b),
             _ => Err(format!("options.{name}: expected a boolean")),
         };
         match name.as_str() {
-            "keepAliveMs" => options.limits.keep_alive_ms = num()?.min(u32::MAX as f64) as u32,
-            "commandTimeoutMs" => options.limits.command_timeout_ms = num()? as u64,
-            "firstRetryMs" => options.first_retry_ms = num()? as u64,
-            "maxRetryMs" => options.max_retry_ms = num()? as u64,
-            "connectTimeoutMs" => options.connect_timeout_ms = num()? as u64,
+            "keepAliveMs" => {
+                options.limits.keep_alive_ms = match v.as_f64() {
+                    Some(f) => u32_arg(&what, f)?,
+                    None => return Err(format!("{what}: expected a whole number")),
+                }
+            }
+            "commandTimeoutMs" => options.limits.command_timeout_ms = num()?,
+            "firstRetryMs" => options.first_retry_ms = num()?,
+            "maxRetryMs" => options.max_retry_ms = num()?,
+            "connectTimeoutMs" => options.connect_timeout_ms = num()?,
             "reconnect" => options.reconnect = flag()?,
-            "seed" => options.seed = num()? as u64,
+            "seed" => options.seed = num()?,
             "maxObjects" => options.mirror.max_objects = num()? as usize,
             "maxTotalBytes" => options.mirror.max_total_bytes = num()? as usize,
             "readLabels" => options.mirror.read_labels = flag()?,
-            "maxNotifications" => options.max_notifications = num()? as usize,
+            "maxEvents" => options.max_events = num()? as usize,
             other => return Err(format!("options: unknown member \"{other}\"")),
         }
     }
@@ -222,17 +261,18 @@ pub fn options_from_json(text: &str) -> Result<Options, String> {
 
 impl Engine {
     /// A session made at `now` with the options in `options` (JSON text,
-    /// see [`options_from_json`]; empty for the defaults).
-    pub fn new(options: &str, now: f64) -> Result<Engine, String> {
-        Ok(Engine::with_options(options_from_json(options)?, now))
+    /// see [`options_from_json`]; empty for the defaults), its jitter
+    /// seeded by `seed` unless the options give one.
+    pub fn new(options: &str, seed: u64, now: f64) -> Result<Engine, String> {
+        Engine::with_options(options_from_json(options, seed)?, now)
     }
 
     /// A session made at `now` with `options`.
-    pub fn with_options(options: Options, now: f64) -> Engine {
-        Engine {
-            session: Session::new(options, ms(now)),
+    pub fn with_options(options: Options, now: f64) -> Result<Engine, String> {
+        Ok(Engine {
+            session: Session::new(options, time(now)?),
             asked: Vec::new(),
-        }
+        })
     }
 
     /// The session underneath.
@@ -245,24 +285,31 @@ impl Engine {
         self.session.transport().map(TransportId::get)
     }
 
-    pub fn opened(&mut self, transport: u32, now: f64) {
-        self.session.transport_opened(transport.into(), ms(now));
+    pub fn opened(&mut self, transport: f64, now: f64) -> Result<(), String> {
+        let id = u32_arg("transport", transport)?;
+        self.session.transport_opened(id.into(), time(now)?);
+        Ok(())
     }
 
-    pub fn receive(&mut self, transport: u32, bytes: &[u8], now: f64) {
-        self.session.receive(transport.into(), bytes, ms(now));
+    pub fn receive(&mut self, transport: f64, bytes: &[u8], now: f64) -> Result<(), String> {
+        let id = u32_arg("transport", transport)?;
+        self.session.receive(id.into(), bytes, time(now)?);
+        Ok(())
     }
 
-    pub fn closed(&mut self, transport: u32, now: f64) {
-        self.session.transport_closed(transport.into(), ms(now));
+    pub fn closed(&mut self, transport: f64, now: f64) -> Result<(), String> {
+        let id = u32_arg("transport", transport)?;
+        self.session.transport_closed(id.into(), time(now)?);
+        Ok(())
     }
 
     pub fn transmit(&mut self) -> Vec<u8> {
         self.session.transmit()
     }
 
-    pub fn handle_timeout(&mut self, now: f64) {
-        self.session.handle_timeout(ms(now));
+    pub fn handle_timeout(&mut self, now: f64) -> Result<(), String> {
+        self.session.handle_timeout(time(now)?);
+        Ok(())
     }
 
     /// The next deadline in the host's milliseconds.
@@ -270,21 +317,27 @@ impl Engine {
         self.session.next_deadline().map(|t| t as f64)
     }
 
-    pub fn retry_now(&mut self, now: f64) {
-        self.session.retry_now(ms(now));
+    pub fn retry_now(&mut self, now: f64) -> Result<(), String> {
+        self.session.retry_now(time(now)?);
+        Ok(())
     }
 
-    pub fn set_keep_alive(&mut self, ms_: u32, now: f64) {
-        self.session.set_keep_alive(ms_, ms(now));
+    /// The keep-alive interval, `0..=4294967295` ms.
+    pub fn set_keep_alive(&mut self, ms: f64, now: f64) -> Result<(), String> {
+        let ms = u32_arg("keep-alive interval", ms)?;
+        self.session.set_keep_alive(ms, time(now)?);
+        Ok(())
     }
 
-    pub fn close(&mut self, now: f64) {
-        self.session.close(ms(now));
+    pub fn close(&mut self, now: f64) -> Result<(), String> {
+        self.session.close(time(now)?);
+        Ok(())
     }
 
     /// `{"state": "waiting", "reason": "...", "retryAt": 1234,
-    /// "failedAttempts": 2, "keepAliveMs": 1000, "truncated": false}`;
-    /// `reason` and `retryAt` are `null` when there is none.
+    /// "failedAttempts": 2, "keepAliveMs": 1000, "truncated": false,
+    /// "droppedNotifications": 0, "droppedEvents": 0}`; `reason` and
+    /// `retryAt` are `null` when there is none.
     pub fn state(&self) -> String {
         let s = &self.session;
         let mut out = String::new();
@@ -301,7 +354,9 @@ impl Engine {
         };
         o.num("failedAttempts", s.failed_attempts())
             .num("keepAliveMs", s.keep_alive_ms())
-            .bool("truncated", s.mirror().truncated());
+            .bool("truncated", s.mirror().truncated())
+            .num("droppedNotifications", s.dropped_notifications())
+            .num("droppedEvents", s.dropped_events());
         o.end();
         out
     }
@@ -355,16 +410,16 @@ impl Engine {
     /// `{"ono", "path", "role", "label", "class", "classId", "exactClass",
     /// "owner", "members", "membersRead", "watched", "followed"}`, or
     /// `null` for an object the mirror does not hold.
-    pub fn object(&self, ono: u32) -> String {
+    pub fn object(&self, ono: f64) -> Result<String, String> {
         let mirror = self.session.mirror();
-        match mirror.object(ono) {
+        Ok(match mirror.object(ono_arg(ono)?) {
             Some(e) => {
                 let mut out = String::new();
                 write_object(&mut out, e, None);
                 out
             }
             None => "null".into(),
-        }
+        })
     }
 
     /// The class of object `ono` as the model has it: `{"name",
@@ -372,7 +427,8 @@ impl Engine {
     /// "methods": [{"name", "id", "inputs": [{"name", "type"}],
     /// "outputs"}], "events": [{"name", "id", "type"}]}`, ancestors'
     /// members included, nearest class last.
-    pub fn class(&self, ono: u32) -> Result<String, String> {
+    pub fn class(&self, ono: f64) -> Result<String, String> {
+        let ono = ono_arg(ono)?;
         let entry = self
             .session
             .mirror()
@@ -460,16 +516,21 @@ impl Engine {
         Ok(out)
     }
 
-    pub fn watch(&mut self, ono: u32, now: f64) {
-        self.session.watch(ono, ms(now));
+    pub fn watch(&mut self, ono: f64, now: f64) -> Result<(), String> {
+        let ono = ono_arg(ono)?;
+        self.session.watch(ono, time(now)?);
+        Ok(())
     }
 
-    pub fn unwatch(&mut self, ono: u32, now: f64) {
-        self.session.unwatch(ono, ms(now));
+    pub fn unwatch(&mut self, ono: f64, now: f64) -> Result<(), String> {
+        let ono = ono_arg(ono)?;
+        self.session.unwatch(ono, time(now)?);
+        Ok(())
     }
 
-    pub fn watch_all(&mut self, now: f64) {
-        self.session.watch_all(ms(now));
+    pub fn watch_all(&mut self, now: f64) -> Result<(), String> {
+        self.session.watch_all(time(now)?);
+        Ok(())
     }
 
     fn class_of(&self, ono: u32) -> Result<&'static ClassInfo, String> {
@@ -482,7 +543,8 @@ impl Engine {
 
     /// A watched property's value as the mirror holds it: `{"property",
     /// "id", "state", "value", "min", "max"}`; an error for an object not held or not watched.
-    pub fn value(&self, ono: u32, property: &str) -> Result<String, String> {
+    pub fn value(&self, ono: f64, property: &str) -> Result<String, String> {
+        let ono = ono_arg(ono)?;
         let class = self.class_of(ono)?;
         let p = property_of(class, property)?;
         let entry = self
@@ -499,22 +561,26 @@ impl Engine {
     }
 
     /// Writes `value` (JSON text) to a property through the mirror.
-    pub fn set(&mut self, ono: u32, property: &str, value: &str, now: f64) -> Result<(), String> {
+    pub fn set(&mut self, ono: f64, property: &str, value: &str, now: f64) -> Result<(), String> {
+        let ono = ono_arg(ono)?;
+        let now = time(now)?;
         let class = self.class_of(ono)?;
         let p = property_of(class, property)?;
         let v = value::from_json(&json::parse(value)?, &p.ty)?;
         self.session
-            .set(ono, p.id, v, ms(now))
+            .set(ono, p.id, v, now)
             .map_err(|e| error_text(&e))
     }
 
     /// Reads a property once; the answer comes in `take_changes`.
-    pub fn read(&mut self, ono: u32, property: &str, now: f64) -> Result<u32, String> {
+    pub fn read(&mut self, ono: f64, property: &str, now: f64) -> Result<u32, String> {
+        let ono = ono_arg(ono)?;
+        let now = time(now)?;
         let class = self.class_of(ono)?;
         let p = property_of(class, property)?;
         let r = self
             .session
-            .read(ono, p.id, ms(now))
+            .read(ono, p.id, now)
             .map_err(|e| error_text(&e))?;
         self.asked.push((r, Asked::Property(p)));
         Ok(r.get())
@@ -522,7 +588,9 @@ impl Engine {
 
     /// Calls a method with `args`, a JSON array of its inputs in model
     /// order; the answer comes in `take_changes`.
-    pub fn call(&mut self, ono: u32, method: &str, args: &str, now: f64) -> Result<u32, String> {
+    pub fn call(&mut self, ono: f64, method: &str, args: &str, now: f64) -> Result<u32, String> {
+        let ono = ono_arg(ono)?;
+        let now = time(now)?;
         let class = self.class_of(ono)?;
         let m = method_of(class, method)?;
         let args = if args.trim().is_empty() {
@@ -547,7 +615,7 @@ impl Engine {
         }
         let r = self
             .session
-            .call(ono, m, &inputs, ms(now))
+            .call(ono, m, &inputs, now)
             .map_err(|e| error_text(&e))?;
         self.asked.push((r, Asked::Method(m)));
         Ok(r.get())
@@ -556,13 +624,18 @@ impl Engine {
     /// Calls method `level.index` with parameters already encoded.
     pub fn call_raw(
         &mut self,
-        ono: u32,
-        level: u16,
-        index: u16,
-        param_count: u8,
+        ono: f64,
+        level: f64,
+        index: f64,
+        param_count: f64,
         params: &[u8],
         now: f64,
     ) -> Result<u32, String> {
+        let ono = ono_arg(ono)?;
+        let level = whole("level", level, u16::MAX.into())? as u16;
+        let index = whole("index", index, u16::MAX.into())? as u16;
+        let param_count = whole("parameter count", param_count, u8::MAX.into())? as u8;
+        let now = time(now)?;
         let r = self
             .session
             .call_raw(
@@ -570,7 +643,7 @@ impl Engine {
                 MethodId { level, index },
                 param_count,
                 params.to_vec(),
-                ms(now),
+                now,
             )
             .map_err(|e| error_text(&e))?;
         self.asked.push((r, Asked::Raw));
@@ -579,16 +652,20 @@ impl Engine {
 
     /// Subscribes to an event by name or ID (`"1.1"`; an ID for an object
     /// the mirror does not hold yet).
-    pub fn subscribe(&mut self, ono: u32, event: &str, now: f64) -> Result<(), String> {
+    pub fn subscribe(&mut self, ono: f64, event: &str, now: f64) -> Result<(), String> {
+        let ono = ono_arg(ono)?;
+        let now = time(now)?;
         let id = self.event_id(ono, event)?;
         self.session
-            .subscribe(ono, id, ms(now))
+            .subscribe(ono, id, now)
             .map_err(|e| error_text(&e))
     }
 
-    pub fn unsubscribe(&mut self, ono: u32, event: &str, now: f64) -> Result<(), String> {
+    pub fn unsubscribe(&mut self, ono: f64, event: &str, now: f64) -> Result<(), String> {
+        let ono = ono_arg(ono)?;
+        let now = time(now)?;
         let id = self.event_id(ono, event)?;
-        self.session.unsubscribe(ono, id, ms(now));
+        self.session.unsubscribe(ono, id, now);
         Ok(())
     }
 
@@ -617,15 +694,27 @@ impl Engine {
     fn write_event(&mut self, out: &mut String, event: &Event) {
         let mut o = Obj::new(out);
         match event {
-            Event::State(state) => {
+            Event::State {
+                state,
+                reason,
+                retry_at,
+            } => {
                 o.str("type", "state").str("state", state.name());
-                if *state == State::Waiting || *state == State::Closed {
-                    let reason = self.session.reason().map(Reason::to_string);
+                if matches!(state, State::Waiting | State::Closed) {
+                    let reason = reason.as_ref().map(Reason::to_string);
                     opt_str(&mut o, "reason", reason.as_deref());
                 }
-                if let Some(t) = self.session.retry_at() {
+                if let Some(t) = retry_at {
                     o.num("retryAt", t);
                 }
+            }
+            Event::Dropped {
+                notifications,
+                events,
+            } => {
+                o.str("type", "dropped")
+                    .num("notifications", notifications)
+                    .num("events", events);
             }
             Event::Lapse { due, now } => {
                 o.str("type", "lapse")

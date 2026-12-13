@@ -13,7 +13,9 @@ use aes70_controller::mirror::{Change, ValueState};
 use aes70_controller::model::{EventId, PropertyId, OCA_GAIN, OCA_LEVEL_SENSOR};
 use aes70_controller::ocp1::Value;
 use aes70_controller::{CloseReason, Error};
-use aes70_web::{Answered, Event, Options, Reason, State};
+use aes70_web::{
+    Answered, Event, Options, Reason, State, KEEP_ALIVE_CHANGE_MIN_MS, STABLE_LIVE_MS,
+};
 use support::{amp, Bench};
 
 const PROPERTY_CHANGED: EventId = EventId { level: 1, index: 1 };
@@ -34,7 +36,7 @@ fn states(events: &[Event]) -> Vec<State> {
     events
         .iter()
         .filter_map(|e| match e {
-            Event::State(s) => Some(*s),
+            Event::State { state, .. } => Some(*state),
             _ => None,
         })
         .collect()
@@ -42,7 +44,7 @@ fn states(events: &[Event]) -> Vec<State> {
 
 #[test]
 fn connects_and_reaches_live() {
-    let mut b = Bench::new(Options::default());
+    let mut b = Bench::new(Options::new(1));
     assert_eq!(b.opened, 1, "the first transport is asked for at once");
     assert!(b.until(5_000, |b| b.s.state() == State::Live));
     // Connecting is the state a session is made in: not announced.
@@ -58,7 +60,7 @@ fn connects_and_reaches_live() {
 
 #[test]
 fn a_read_and_a_call_are_answered() {
-    let mut b = live(Options::default());
+    let mut b = live(Options::new(1));
     let gain = b.ch[0].gain.ono();
     let r = b.s.read(gain, GAIN, b.now).expect("a read");
     let set_gain = generic::method_by_name(&OCA_GAIN, "SetGain")
@@ -96,7 +98,7 @@ fn a_read_and_a_call_are_answered() {
 
 #[test]
 fn a_subscription_gives_notifications() {
-    let mut b = live(Options::default());
+    let mut b = live(Options::new(1));
     let level = b.ch[1].level;
     b.s.subscribe(level.ono(), PROPERTY_CHANGED, b.now).unwrap();
     b.pump();
@@ -132,7 +134,7 @@ fn a_subscription_gives_notifications() {
 
 #[test]
 fn subscriptions_are_made_again_after_a_reconnect() {
-    let mut b = live(Options::default());
+    let mut b = live(Options::new(1));
     let level = b.ch[0].level;
     b.s.subscribe(level.ono(), PROPERTY_CHANGED, b.now).unwrap();
     b.pump();
@@ -160,7 +162,7 @@ fn subscriptions_are_made_again_after_a_reconnect() {
 
 #[test]
 fn the_mirror_goes_live_and_sees_a_change() {
-    let mut b = live(Options::default());
+    let mut b = live(Options::new(1));
     let gain = b.ch[0].gain;
     b.s.watch(gain.ono(), b.now);
     b.pump();
@@ -199,7 +201,7 @@ fn the_mirror_goes_live_and_sees_a_change() {
 
 #[test]
 fn keep_alives_keep_the_device_session_open() {
-    let mut b = live(Options::default());
+    let mut b = live(Options::new(1));
     let sid = b.device_session().unwrap();
     let start = b.now;
     // The next deadline is never more than one interval away.
@@ -218,7 +220,7 @@ fn keep_alives_keep_the_device_session_open() {
 /// keep-alives arrive as messages, and each receive sends the session's.
 #[test]
 fn device_traffic_carries_the_keep_alive_when_the_timer_is_late() {
-    let mut b = live(Options::default());
+    let mut b = live(Options::new(1));
     let sid = b.device_session().unwrap();
     b.timers = false;
     b.advance(60_000);
@@ -232,7 +234,7 @@ fn device_traffic_carries_the_keep_alive_when_the_timer_is_late() {
 /// intervals and closes; the session reconnects.
 #[test]
 fn a_lapse_is_reported_and_the_session_recovers() {
-    let mut b = live(Options::default());
+    let mut b = live(Options::new(1));
     b.s.watch(b.ch[0].gain.ono(), b.now);
     b.pump();
     let due = b.s.next_deadline().unwrap();
@@ -274,7 +276,8 @@ fn a_lapse_is_reported_and_the_session_recovers() {
 /// the device then waits three of those intervals.
 #[test]
 fn a_longer_keep_alive_reconnects_once_and_survives_slow_timers() {
-    let mut b = live(Options::default());
+    let mut b = live(Options::new(1));
+    b.advance(KEEP_ALIVE_CHANGE_MIN_MS);
     let opened = b.opened;
     b.s.set_keep_alive(30_000, b.now);
     assert_eq!(b.s.reason(), Some(&Reason::KeepAliveChanged));
@@ -304,7 +307,7 @@ fn a_longer_keep_alive_reconnects_once_and_survives_slow_timers() {
 
 #[test]
 fn garbage_from_the_peer_closes_with_a_reason() {
-    let mut b = live(Options::default());
+    let mut b = live(Options::new(1));
     let (id, _) = b.link.unwrap();
     let gain = b.ch[0].gain.ono();
     let r = b.s.read(gain, GAIN, b.now).unwrap();
@@ -333,7 +336,7 @@ fn garbage_from_the_peer_closes_with_a_reason() {
 
 #[test]
 fn a_close_in_the_middle_of_a_message_is_a_loss() {
-    let mut b = live(Options::default());
+    let mut b = live(Options::new(1));
     let (id, sid) = b.link.unwrap();
     let gain = b.ch[0].gain.ono();
     let r = b.s.read(gain, GAIN, b.now).unwrap();
@@ -373,7 +376,7 @@ fn hostile_streams_never_panic() {
         rng
     };
     for round in 0..300 {
-        let mut b = live(Options::default());
+        let mut b = live(Options::new(1));
         let (id, _) = b.link.unwrap();
         let len = (next() % 64) as usize;
         let mut bytes: Vec<u8> = (0..len).map(|_| next() as u8).collect();
@@ -389,8 +392,7 @@ fn hostile_streams_never_panic() {
 
 #[test]
 fn waits_double_with_jitter_and_reset_when_live() {
-    let mut options = Options::default();
-    options.seed = 42;
+    let options = Options::new(42);
     let (dev, ch) = amp("Down");
     let mut b = Bench::configured(options, dev, ch, |b| b.device_up = false);
     let mut waits = Vec::new();
@@ -413,8 +415,10 @@ fn waits_double_with_jitter_and_reset_when_live() {
     assert_eq!(b.s.failed_attempts(), 9);
     b.device_up = true;
     assert!(b.until(40_000, |b| b.s.state() == State::Live));
-    assert_eq!(b.s.failed_attempts(), 0);
-    // Lost once live: the first wait again.
+    assert_eq!(b.s.failed_attempts(), 9, "not yet stable");
+    b.advance(STABLE_LIVE_MS);
+    assert_eq!(b.s.failed_attempts(), 0, "live for STABLE_LIVE_MS");
+    // Lost once stable: the first wait again.
     let sid = b.device_session().unwrap();
     b.dev.disconnect(sid);
     b.pump();
@@ -424,7 +428,7 @@ fn waits_double_with_jitter_and_reset_when_live() {
 
 #[test]
 fn a_transport_never_opened_times_out() {
-    let mut options = Options::default();
+    let mut options = Options::new(1);
     options.connect_timeout_ms = 2_000;
     let (dev, ch) = amp("Slow");
     let mut b = Bench::configured(options, dev, ch, |b| b.open_transports = false);
@@ -445,7 +449,7 @@ fn a_transport_never_opened_times_out() {
 
 #[test]
 fn reconnect_off_closes_on_the_first_loss() {
-    let mut options = Options::default();
+    let mut options = Options::new(1);
     options.reconnect = false;
     let mut b = live(options);
     let sid = b.device_session().unwrap();
@@ -461,7 +465,7 @@ fn reconnect_off_closes_on_the_first_loss() {
 
 #[test]
 fn close_ends_everything() {
-    let mut b = live(Options::default());
+    let mut b = live(Options::new(1));
     let r = b.s.read(b.ch[0].gain.ono(), GAIN, b.now).unwrap();
     b.s.close(b.now);
     b.pump();
@@ -486,7 +490,7 @@ fn close_ends_everything() {
 
 #[test]
 fn retry_now_skips_the_wait() {
-    let mut b = live(Options::default());
+    let mut b = live(Options::new(1));
     let sid = b.device_session().unwrap();
     b.dev.disconnect(sid);
     b.pump();
@@ -510,9 +514,7 @@ fn many_sessions_in_one_process() {
     let mut benches: Vec<Bench> = (0..64)
         .map(|i| {
             let (dev, ch) = amp(&format!("Amp {i}"));
-            let mut options = Options::default();
-            options.seed = i;
-            Bench::with_device(options, dev, ch)
+            Bench::with_device(Options::new(i), dev, ch)
         })
         .collect();
     for b in &mut benches {
@@ -546,4 +548,273 @@ fn many_sessions_in_one_process() {
     for b in &mut benches {
         assert!(b.until(5_000, |b| b.s.state() == State::Live));
     }
+}
+
+/// Two sessions made alike and lost alike wait alike only if their seeds
+/// are alike: the seed is what tells them apart.
+#[test]
+fn the_seed_spreads_identical_sessions() {
+    let lost_at = |seed: u64| {
+        let (dev, ch) = amp("Down");
+        let b = Bench::configured(Options::new(seed), dev, ch, |b| b.device_up = false);
+        b.s.retry_at().unwrap()
+    };
+    assert_eq!(lost_at(7), lost_at(7));
+    let spread: std::collections::BTreeSet<u64> = (0..16).map(lost_at).collect();
+    assert!(spread.len() > 4, "{spread:?}");
+}
+
+/// Each `State` carries the reason and the retry time of its own
+/// transition, not those of a later one.
+#[test]
+fn each_state_carries_its_own_reason_and_time() {
+    let mut options = Options::new(3);
+    options.connect_timeout_ms = 2_000;
+    let (dev, ch) = amp("Slow");
+    let mut b = Bench::configured(options, dev, ch, |b| b.open_transports = false);
+    b.events.clear();
+    // Three transitions, nothing polled between (the bench polls only in
+    // pump): a connect timeout, the retry, then a close.
+    b.timers = false;
+    b.s.handle_timeout(2_000);
+    let first_retry = b.s.retry_at().unwrap();
+    b.s.handle_timeout(first_retry);
+    assert_eq!(b.s.state(), State::Connecting);
+    b.s.close(first_retry + 5);
+    let mut told = Vec::new();
+    while let Some(e) = b.s.poll_event() {
+        if let Event::State {
+            state,
+            reason,
+            retry_at,
+        } = e
+        {
+            told.push((state, reason, retry_at));
+        }
+    }
+    assert_eq!(
+        told,
+        [
+            (
+                State::Waiting,
+                Some(Reason::ConnectTimeout),
+                Some(first_retry)
+            ),
+            (State::Connecting, None, None),
+            (State::Closed, Some(Reason::Local), None),
+        ]
+    );
+}
+
+/// A device that reaches Live and then sends garbage at once does not get
+/// the first wait back each time: the waits keep doubling.
+#[test]
+fn a_device_failing_right_after_live_still_backs_off() {
+    let mut b = live(Options::new(5));
+    let mut waits = Vec::new();
+    for _ in 0..5 {
+        assert_eq!(b.s.state(), State::Live);
+        let (t, _) = b.link.unwrap();
+        b.s.receive(t, &[0xFF; 64], b.now);
+        assert!(matches!(b.s.reason(), Some(Reason::Connection(_))));
+        let at = b.s.retry_at().unwrap();
+        waits.push(at - b.now);
+        b.pump();
+        assert!(b.until(60_000, |b| b.s.state() == State::Live));
+    }
+    let nominal = [1000, 2000, 4000, 8000, 16_000];
+    for (w, n) in waits.iter().zip(nominal) {
+        assert!(*w <= n && *w >= n * 3 / 4, "waits {waits:?}");
+    }
+    assert_eq!(b.s.failed_attempts(), 5);
+}
+
+/// Changes of the keep-alive interval come no closer than
+/// KEEP_ALIVE_CHANGE_MIN_MS after a transport opened.
+#[test]
+fn keep_alive_changes_are_throttled() {
+    let mut b = live(Options::new(1));
+    let opened = b.opened;
+    let start = b.now;
+    for i in 0..10 {
+        b.s.set_keep_alive(if i % 2 == 0 { 5_000 } else { 1_000 }, b.now);
+        b.pump();
+    }
+    assert_eq!(b.opened, opened, "no transport yet");
+    assert_eq!(b.s.state(), State::Live);
+    // The last change was back to the interval declared: nothing waits.
+    b.advance(KEEP_ALIVE_CHANGE_MIN_MS);
+    assert_eq!(b.opened, opened);
+    // A change now (past the floor) takes effect at once.
+    b.s.set_keep_alive(5_000, b.now);
+    b.pump();
+    assert_eq!(b.opened, opened + 1);
+    assert!(b.until(5_000, |b| b.s.state() == State::Live));
+    // And one right after waits for the floor, then happens by itself.
+    let reopened = b.now;
+    b.s.set_keep_alive(20_000, b.now);
+    b.pump();
+    assert_eq!(b.opened, opened + 1);
+    assert!(b.s.next_deadline().unwrap() <= reopened + KEEP_ALIVE_CHANGE_MIN_MS);
+    assert!(b.until(KEEP_ALIVE_CHANGE_MIN_MS + 100, |b| b.opened == opened + 2));
+    assert!(b.now >= start + KEEP_ALIVE_CHANGE_MIN_MS);
+    assert!(b.until(5_000, |b| b.s.state() == State::Live));
+    assert_eq!(b.s.keep_alive_ms(), 20_000);
+}
+
+/// A transport lost while the mirror syncs is a failed attempt; the next
+/// one reaches Live.
+#[test]
+fn a_loss_mid_sync_is_a_failed_attempt() {
+    let (dev, ch) = amp("Bench");
+    let mut b = Bench::configured(Options::new(9), dev, ch, |b| b.open_transports = false);
+    // The host opens the transport; it is lost before the mirror is read.
+    let id = b.s.transport().unwrap();
+    b.s.transport_opened(id, b.now);
+    assert_eq!(b.s.state(), State::Syncing);
+    b.s.transport_closed(id, b.now);
+    b.open_transports = true;
+    b.pump();
+    assert_eq!(b.s.state(), State::Waiting);
+    assert_eq!(b.s.failed_attempts(), 1);
+    assert!(b.until(5_000, |b| b.s.state() == State::Live));
+    assert_eq!(
+        states(&b.events),
+        [
+            State::Syncing,
+            State::Waiting,
+            State::Connecting,
+            State::Syncing,
+            State::Live
+        ]
+    );
+    b.advance(STABLE_LIVE_MS);
+    assert_eq!(b.s.failed_attempts(), 0);
+}
+
+/// Never polled, the session holds at most `max_events` (plus its latest
+/// State and one Dropped), and says what it dropped.
+#[test]
+fn the_event_queue_is_bounded_and_coalesced() {
+    let mut options = Options::new(2);
+    options.max_events = 8;
+    let mut b = live(options);
+    let level = b.ch[0].level.ono();
+    b.s.subscribe(level, PROPERTY_CHANGED, b.now).unwrap();
+    b.pump();
+    // Stop polling: drive the session by hand.
+    let (t, _) = b.link.unwrap();
+    for i in 0..40 {
+        b.dev
+            .with(b.ch[0].level, |l, cx| l.set_reading(cx, i as f32));
+        b.now += 10;
+        b.dev.handle_timeout(b.now);
+        let mut out = Vec::new();
+        b.dev.transmit(b.link.unwrap().1, &mut out);
+        b.s.receive(t, &out, b.now);
+    }
+    // Lost and back several times: many State events.
+    for _ in 0..4 {
+        b.s.transport_closed(b.s.transport().unwrap(), b.now);
+        b.s.retry_now(b.now);
+    }
+    let mut events = Vec::new();
+    while let Some(e) = b.s.poll_event() {
+        if !matches!(e, Event::Mirror(_)) {
+            events.push(e);
+        }
+    }
+    assert!(events.len() <= 8 + 2, "{events:?}");
+    let dropped = events.iter().find_map(|e| match e {
+        Event::Dropped {
+            notifications,
+            events,
+        } => Some((*notifications, *events)),
+        _ => None,
+    });
+    let (n, e) = dropped.expect("a Dropped");
+    assert!(n > 0 && e > 0, "{n} {e}");
+    assert_eq!(n, b.s.dropped_notifications());
+    assert_eq!(e, b.s.dropped_events());
+    assert_eq!(
+        events
+            .iter()
+            .filter(|e| matches!(e, Event::Dropped { .. }))
+            .count(),
+        1
+    );
+    // The latest State is kept.
+    let last = events
+        .iter()
+        .rev()
+        .find_map(|e| match e {
+            Event::State { state, .. } => Some(*state),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(last, b.s.state());
+}
+
+/// A full queue refuses new requests (Busy) so that every answer has room.
+#[test]
+fn requests_are_busy_when_the_queue_is_full() {
+    let mut options = Options::new(2);
+    options.max_events = 3;
+    let mut b = live(options);
+    let g = b.ch[0].gain.ono();
+    for _ in 0..3 {
+        b.s.read(g, GAIN, b.now).unwrap();
+    }
+    assert_eq!(b.s.read(g, GAIN, b.now), Err(Error::Busy));
+    b.pump();
+    assert_eq!(
+        b.events
+            .iter()
+            .filter(|e| matches!(e, Event::Answer { result: Ok(_), .. }))
+            .count(),
+        3
+    );
+    b.s.read(g, GAIN, b.now).unwrap();
+}
+
+/// A refused subscription is removed, so it can be made again and does
+/// not count against the limit.
+#[test]
+fn a_refused_subscription_is_removed() {
+    let mut b = live(Options::new(1));
+    let nobody = 0x7FFF_0000;
+    b.s.subscribe(nobody, PROPERTY_CHANGED, b.now).unwrap();
+    b.pump();
+    let refused = |b: &Bench| {
+        b.events
+            .iter()
+            .filter(|e| {
+                matches!(e, Event::Subscribed { emitter, result: Err(_), .. } if *emitter == nobody)
+            })
+            .count()
+    };
+    assert_eq!(refused(&b), 1, "{:?}", b.events);
+    assert_eq!(b.s.subscriptions().count(), 0);
+    // Again: sent again, refused again.
+    b.s.subscribe(nobody, PROPERTY_CHANGED, b.now).unwrap();
+    b.pump();
+    assert_eq!(refused(&b), 2);
+    assert_eq!(b.s.subscriptions().count(), 0);
+}
+
+/// The answer to a subscription unsubscribed before it came is not told.
+#[test]
+fn no_subscribed_after_an_unsubscribe() {
+    let mut b = live(Options::new(1));
+    let level = b.ch[0].level.ono();
+    b.s.subscribe(level, PROPERTY_CHANGED, b.now).unwrap();
+    b.s.unsubscribe(level, PROPERTY_CHANGED, b.now);
+    b.pump();
+    assert!(
+        !b.events
+            .iter()
+            .any(|e| matches!(e, Event::Subscribed { .. })),
+        "{:?}",
+        b.events
+    );
 }
