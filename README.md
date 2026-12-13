@@ -88,6 +88,13 @@ This writes the model crate's `src/generated/`, and the `src/generated.rs` of `a
   (same-role siblings, say) as `#<number>`; in JSON `path` is now always a
   string (it was `null` for an object with no known role path, and a
   same-role sibling got the shared, ambiguous path).
+- `aes70-controller`: new `Limits::max_output_bytes` (default 1 MiB) bounds
+  the bytes a `Connection` queues for a device that stops reading: a
+  command, subscription or write past it fails with the new
+  `Error::OutputFull` and queues nothing, the connection staying open;
+  over the limit for three keep-alive intervals (keep-alives are still
+  queued) the connection closes with `CloseReason::Limit("output bytes")`.
+  A mirror write refused so ends with `Change::WriteFailed`.
 
 ## Changes in 0.1.0-alpha.3
 

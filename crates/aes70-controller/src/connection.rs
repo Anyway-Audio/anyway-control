@@ -141,6 +141,8 @@ pub struct Connection {
     /// IDs of every command outstanding or waiting.
     live: BTreeSet<CommandId>,
     events: VecDeque<Event>,
+    /// Since when `out` has been over `Limits::max_output_bytes`.
+    over_since: Option<u64>,
     /// The bytes the pending events hold (see [`event_bytes`]).
     event_bytes: usize,
     closed: Option<CloseReason>,
@@ -214,6 +216,7 @@ impl Connection {
             waiting_bytes: 0,
             live: BTreeSet::new(),
             events: VecDeque::new(),
+            over_since: None,
             event_bytes: 0,
             closed: None,
             dropped_answers: 0,
@@ -231,9 +234,11 @@ impl Connection {
         self.id
     }
 
-    /// Sends `call`, or queues it until a slot is free. `Err`: its
-    /// parameters do not encode (`Encode`), too much is waiting (`Busy`),
-    /// or the connection is closed (`Closed`).
+    /// Sends `call`, or queues it until a slot is free. `Err`, nothing
+    /// queued: its parameters do not encode (`Encode`), its PDU would take
+    /// the bytes not yet transmitted past `Limits::max_output_bytes`
+    /// (`OutputFull`), too much is waiting (`Busy`), or the connection is
+    /// closed (`Closed`).
     pub fn send<R>(&mut self, call: Call<R>, now: u64) -> Result<Token<R>, Error> {
         self.advance(now);
         if let Some(reason) = &self.closed {
@@ -257,6 +262,9 @@ impl Connection {
             &mut pdu,
         )
         .map_err(Error::Encode)?;
+        if self.out.len().saturating_add(pdu.len()) > self.limits.max_output_bytes {
+            return Err(Error::OutputFull);
+        }
         let must_wait =
             !self.waiting.is_empty() || self.outstanding.len() >= self.limits.max_outstanding;
         if must_wait
@@ -300,6 +308,7 @@ impl Connection {
     /// The bytes queued for the device, which are then forgotten; empty
     /// when there are none, and always once closed.
     pub fn transmit(&mut self) -> Vec<u8> {
+        self.over_since = None;
         core::mem::take(&mut self.out)
     }
 
@@ -315,11 +324,13 @@ impl Connection {
             .filter_map(|o| o.deadline)
             .chain(send)
             .chain(lost)
+            .chain(self.output_deadline())
             .min()
     }
 
     /// Does what is due at `now`: closes after three silent intervals,
-    /// times out commands, and queues a keep-alive after an interval with
+    /// or after three intervals over `Limits::max_output_bytes`
+    /// (`CloseReason::Limit("output bytes")`), times out commands, and queues a keep-alive after an interval with
     /// nothing sent. When the silence and a command's deadline fall due at
     /// the same time, the silence wins: the command ends with
     /// `Error::Closed(CloseReason::KeepAliveLost)`, not `Error::Timeout`.
@@ -332,6 +343,10 @@ impl Connection {
         let (_, lost) = self.keep_alive_deadlines();
         if lost.is_some_and(|t| now >= t) {
             self.close(CloseReason::KeepAliveLost);
+            return;
+        }
+        if self.output_deadline().is_some_and(|t| now >= t) {
+            self.close(CloseReason::Limit("output bytes"));
             return;
         }
         let mut expired: Vec<(u64, u32)> = self
@@ -396,6 +411,7 @@ impl Connection {
         self.live.clear();
         self.waiting_bytes = 0;
         self.out = Vec::new();
+        self.over_since = None;
         self.framer = Framer::new(self.limits.max_pdu_len);
     }
 
@@ -539,12 +555,32 @@ impl Connection {
         )
     }
 
+    /// When being over `Limits::max_output_bytes` closes the connection:
+    /// three keep-alive intervals after it went over; `None` when not
+    /// over, without keep-alives, or past `u64::MAX`.
+    fn output_deadline(&self) -> Option<u64> {
+        self.keep_alive?;
+        let interval = u64::from(self.limits.keep_alive_ms);
+        self.over_since?.checked_add(interval * 3)
+    }
+
+    /// Notes when the bytes not yet transmitted went over
+    /// `Limits::max_output_bytes`; called after each addition to them.
+    fn note_output(&mut self) {
+        if self.out.len() > self.limits.max_output_bytes {
+            self.over_since.get_or_insert(self.clock);
+        }
+    }
+
+    /// Queued whatever the bytes waiting: it is small, and the device's
+    /// side may need it to keep the connection.
     fn queue_keep_alive(&mut self) {
         if let Some(k) = self.keep_alive {
             // Never fails: the interval is not zero.
             if encode_pdu(&Pdu::KeepAlive(k), &mut self.out).is_ok() {
                 self.last_sent = self.clock;
             }
+            self.note_output();
         }
     }
 
@@ -575,6 +611,7 @@ impl Connection {
         let handle = self.new_handle();
         pdu[HANDLE_AT..HANDLE_AT + 4].copy_from_slice(&handle.to_be_bytes());
         self.out.extend_from_slice(&pdu);
+        self.note_output();
         self.last_sent = self.clock;
         let seq = self.next_seq;
         self.next_seq += 1;

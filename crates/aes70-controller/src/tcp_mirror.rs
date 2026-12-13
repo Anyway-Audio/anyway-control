@@ -310,7 +310,8 @@ impl MirrorHandle {
     /// counted). The queue holds one value per property: a newer value
     /// replaces the one queued, keeping its place, so a fader dragged
     /// faster than the task turns is never `Busy`. A queued write the
-    /// mirror then refuses, or one still queued when the connection is
+    /// mirror then refuses (`OutputFull` when the device is not taking
+    /// bytes), or one still queued when the connection is
     /// lost, ends with `Change::WriteFailed` (carrying `Closed` with the
     /// connection's reason for a loss).
     pub fn set(&self, ono: u32, id: PropertyId, value: Value) -> Result<(), Error> {

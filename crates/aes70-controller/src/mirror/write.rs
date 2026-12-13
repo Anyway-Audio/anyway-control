@@ -64,7 +64,9 @@ impl Mirror {
     /// notification, or a read-back). Per property at most one write is on
     /// the connection and one value waits; a newer value replaces the one
     /// waiting, and one equal to the value in flight drops it. A write the
-    /// device refuses ends with `Change::WriteFailed`.
+    /// device refuses ends with `Change::WriteFailed`, as does one the
+    /// connection refuses as `Error::OutputFull` (the device is not
+    /// taking bytes).
     ///
     /// Errors, and nothing is sent: `NotLive` unless the mirror is
     /// `Live`; `UnknownObject` for an object it does not hold; `NoSetter`

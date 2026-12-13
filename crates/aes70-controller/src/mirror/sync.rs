@@ -167,8 +167,10 @@ impl Mirror {
     }
 
     /// Starts jobs from one queue until it is empty, the mirror has
-    /// `MAX_STARTED` commands out, or the connection is `Busy`: that job then
-    /// stays first for the next call. A subscribe refused because the
+    /// `MAX_STARTED` commands out, or the connection is `Busy` or
+    /// `OutputFull`: that job then stays first for the next call. A write
+    /// refused as `OutputFull` is not kept: it ends with
+    /// `Change::WriteFailed`. A subscribe refused because the
     /// connection's subscription limit is reached is not retried (see
     /// [`Mirror::cannot_subscribe`]).
     fn run_queue(&mut self, conn: &mut Connection, now: u64, subscriptions: bool) {
@@ -187,6 +189,15 @@ impl Mirror {
                     self.jobs.started.insert(id, (started, job.sync));
                 }
                 Ok(None) => self.done(job.work, job.sync),
+                Err(Error::OutputFull) if !matches!(job.work, Work::Write(..)) => {
+                    self.mark(job.work);
+                    if subscriptions {
+                        self.jobs.subscriptions.push_front(job);
+                    } else {
+                        self.jobs.commands.push_front(job);
+                    }
+                    return;
+                }
                 Err(Error::Busy) => match job.work {
                     Work::Subscribe(o)
                         if !conn.can_subscribe(o, oca_root::EVENT_PROPERTY_CHANGED) =>

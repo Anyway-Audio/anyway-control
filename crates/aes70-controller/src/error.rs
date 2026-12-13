@@ -25,6 +25,10 @@ pub enum Error {
     Busy,
     /// The connection is closed, for this reason.
     Closed(CloseReason),
+    /// The device is not taking the bytes sent: this command would take
+    /// the bytes not yet transmitted past `Limits::max_output_bytes`.
+    /// Nothing was queued and the connection stays open.
+    OutputFull,
     /// A subscription's buffer overflowed: this many notifications were
     /// dropped, oldest first (from `tcp::TypedSubscription::next`).
     Lagged(u64),
@@ -65,6 +69,9 @@ impl fmt::Display for Error {
             Error::Timeout => f.write_str("no answer within the command timeout"),
             Error::Busy => f.write_str("too many commands waiting to be sent"),
             Error::Closed(r) => write!(f, "the connection is closed: {r}"),
+            Error::OutputFull => {
+                f.write_str("too many bytes wait to be sent: the device is not taking them")
+            }
             Error::Lagged(n) => write!(f, "{n} notifications dropped for want of room"),
             Error::TooLarge => f.write_str("the value is larger than the mirror keeps"),
             Error::NoSetter => f.write_str("the property has no setter"),

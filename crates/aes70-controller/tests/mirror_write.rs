@@ -7,8 +7,8 @@
 
 mod support;
 
-use aes70_controller::mirror::{Change, MirrorLimits, ValueState};
-use aes70_controller::{generic, Error, Limits};
+use aes70_controller::mirror::{Change, MirrorLimits, MirrorState, ValueState};
+use aes70_controller::{generic, Call, Error, Limits};
 use aes70_model::{
     oca_gain, oca_level_sensor, oca_mute, OcaObjectIdentification, OcaStatus, PropertyId, OCA_GAIN,
 };
@@ -270,6 +270,57 @@ fn busy_write_is_retried() {
     rig.pump();
     assert_eq!(rig.mirror.writes_in_flight(), 0);
     assert_eq!(sent_to(&rig, m, oca_mute::SET_STATE), 1);
+}
+
+#[test]
+fn write_past_the_output_limit_fails() {
+    let (dev, _) = amp();
+    let conn = Limits {
+        max_output_bytes: 2048,
+        ..Limits::default()
+    };
+    let mut rig = Rig::with(dev, conn, MirrorLimits::default());
+    rig.start();
+    rig.pump();
+    let m = rig.mirror.find("Ch 1/Mute").unwrap();
+    rig.changes();
+    // Another user's command fills the bytes not yet transmitted.
+    let fill = Call::raw(1, GET_ROLE, 0, vec![0; 2000], |_, _| Ok(()));
+    rig.link.conn.send(fill, 0).unwrap();
+    rig.set(m, oca_mute::PROP_STATE, Value::Enum(1)).unwrap();
+    assert_eq!(rig.mirror.writes_in_flight(), 0);
+    assert_eq!(
+        rig.changes(),
+        [Change::WriteFailed {
+            ono: m,
+            id: oca_mute::PROP_STATE,
+            error: Error::OutputFull
+        }]
+    );
+    assert_eq!(rig.link.conn.closed(), None);
+}
+
+#[test]
+fn sync_waits_out_a_full_output_buffer() {
+    let (dev, ch) = amp();
+    let conn = Limits {
+        // Room for a few commands between transmits, not for the sync's.
+        max_output_bytes: 120,
+        ..Limits::default()
+    };
+    let mut rig = Rig::with(dev, conn, MirrorLimits::default());
+    rig.start();
+    rig.pump();
+    rig.mirror.watch_all(&mut rig.link.conn, rig.link.now);
+    rig.pump();
+    assert_eq!(rig.mirror.state(), MirrorState::Live);
+    assert!(!rig.mirror.truncated());
+    assert_eq!(rig.mirror.identity().model, "Virtual Amp");
+    assert_eq!(rig.mirror.identity().serial, "0001");
+    assert_eq!(
+        rig.state(ch[1].gain.ono(), oca_gain::PROP_GAIN),
+        ValueState::Current(gain(0.0))
+    );
 }
 
 // ---------------------------------------------------------------------

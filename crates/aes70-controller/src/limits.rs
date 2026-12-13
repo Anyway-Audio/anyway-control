@@ -34,6 +34,13 @@ pub struct Limits {
     /// (emitter, event) pairs subscribed or on their way (default 65,536);
     /// past it `subscribe` for a new pair is `Error::Busy`.
     pub max_subscriptions: usize,
+    /// Bytes queued for the device and not yet taken by
+    /// `Connection::transmit` (default 1 MiB): a command, subscription or
+    /// write that would take them past it is `Error::OutputFull` and
+    /// queues nothing. Keep-alives are still queued; over it for three
+    /// keep-alive intervals, the connection closes with
+    /// `CloseReason::Limit("output bytes")` (never without keep-alives).
+    pub max_output_bytes: usize,
 }
 
 impl Default for Limits {
@@ -48,6 +55,7 @@ impl Default for Limits {
             command_timeout_ms: 5000,
             keep_alive_ms: 1000,
             max_subscriptions: 65_536,
+            max_output_bytes: 1 << 20,
         }
     }
 }

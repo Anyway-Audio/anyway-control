@@ -12,7 +12,7 @@ use aes70_controller::model::OcaStatus;
 use aes70_controller::tcp::{
     connect_tcp, Client, Lagged, Subscription, TypedSubscription, SUBSCRIPTION_BUFFER,
 };
-use aes70_controller::{CloseReason, Error, Limits, Notification};
+use aes70_controller::{Call, Caller, CloseReason, Error, Limits, Notification};
 use aes70_device::controls::Gain;
 use aes70_device::tcp::{serve_tcp, DeviceHandle, Server};
 use aes70_device::{Device, DeviceInfo, Handle, SessionId};
@@ -298,6 +298,85 @@ async fn silent_device_is_given_up() {
     assert_eq!(client.closed().await, CloseReason::KeepAliveLost);
     assert_eq!(started.elapsed(), Duration::from_secs(3));
     drop(server);
+}
+
+/// Calls made by `call`, 64 at a time, until one is refused; panics when
+/// none is within 4096.
+async fn call_until_refused<F, Fut>(mut call: F)
+where
+    F: FnMut() -> Fut,
+    Fut: Future<Output = Result<(), Error>> + Send + 'static,
+{
+    let (results_tx, mut results) = tokio::sync::mpsc::unbounded_channel();
+    for _ in 0..64 {
+        for _ in 0..64 {
+            let results_tx = results_tx.clone();
+            let call = call();
+            // A call queued waits for an answer that never comes.
+            tokio::spawn(async move {
+                let _ = results_tx.send(call.await);
+            });
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        if let Ok(result) = results.try_recv() {
+            assert_eq!(result, Err(Error::OutputFull));
+            return;
+        }
+    }
+    panic!("no call was refused");
+}
+
+/// A peer that accepts and never reads: once the socket's buffers are
+/// full the bytes wait in the connection, and past
+/// `Limits::max_output_bytes` calls and subscribes fail with
+/// `Error::OutputFull`; the connection stays open.
+#[tokio::test]
+async fn peer_that_never_reads_makes_calls_fail_not_queue() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let (held_tx, held) = tokio::sync::oneshot::channel::<TcpStream>();
+    tokio::spawn(async move {
+        let (stream, _) = listener.accept().await.unwrap();
+        // Held open, never read.
+        let _ = held_tx.send(stream);
+    });
+    let limits = Limits {
+        max_output_bytes: 64 << 10,
+        max_outstanding: 100_000,
+        command_timeout_ms: 600_000,
+        keep_alive_ms: 0,
+        ..Limits::default()
+    };
+    let client = connect_tcp(addr, limits).await.unwrap();
+    let _peer = soon("accept", held).await.unwrap();
+    let call = |method, len: usize| {
+        let call = Call::raw(4096, method, 1, vec![0; len], |_, _| Ok(()));
+        let client = client.clone();
+        async move { client.call(call).await }
+    };
+    use aes70_controller::model::oca_gain::{GET_GAIN, SET_GAIN};
+    // 64 MiB at most: far more than loopback buffers hold.
+    call_until_refused(|| call(SET_GAIN, 16 << 10)).await;
+    // Still open; a new call is refused at once.
+    assert_eq!(
+        soon("call", call(SET_GAIN, 16 << 10)).await,
+        Err(Error::OutputFull)
+    );
+    // Calls with no parameters fill what room is left until one is
+    // refused; a subscribe's PDU is larger, so it is refused too.
+    call_until_refused(|| call(GET_GAIN, 0)).await;
+    assert_eq!(
+        soon(
+            "subscribe",
+            client.subscribe(4096, oca_root::PROPERTY_CHANGED)
+        )
+        .await
+        .err(),
+        Some(Error::OutputFull)
+    );
+    assert!(timeout(Duration::from_millis(50), client.closed())
+        .await
+        .is_err());
 }
 
 #[tokio::test]

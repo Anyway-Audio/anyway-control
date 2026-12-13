@@ -137,7 +137,13 @@ if let Ok(gain) = mirror.read(|m| m.find("Ch 1/Gain")) {
 - `Connection::send` puts each command in a PDU of its own, response
   required, with handles counting up from 1; at most `max_outstanding` on
   the wire and the rest waiting in order, up to `max_queued_commands` and
-  `max_queued_bytes` (past them `send` is `Error::Busy`). A command not
+  `max_queued_bytes` (past them `send` is `Error::Busy`). The bytes
+  queued for the device and not yet taken by `transmit` are bounded by
+  `max_output_bytes`: a command, subscribe or write whose PDU would take
+  them past it is `Error::OutputFull`, nothing is queued and the
+  connection stays open (a device that stops reading). Keep-alives are
+  queued regardless; over the limit for three keep-alive intervals the
+  connection closes with `CloseReason::Limit("output bytes")`. A command not
   answered within `command_timeout_ms` ends with `Error::Timeout`; an
   answer that comes late, twice, or for a handle never sent is counted in
   `dropped_answers`.
@@ -352,6 +358,7 @@ Everything a device can make the controller hold is bounded:
 | | `command_timeout_ms`: wait for an answer | 5000 |
 | | `keep_alive_ms`: keep-alive interval (0: none) | 1000 |
 | | `max_subscriptions`: (emitter, event) pairs | 65,536 |
+| | `max_output_bytes`: bytes queued for the device, not yet transmitted | 1 MiB |
 | `MirrorLimits` | `max_objects`: objects held, managers included | 100,000 |
 | | `max_depth`: block nesting below the root block | 64 |
 | | `max_value_bytes`: largest value kept | 64 KiB |
@@ -395,6 +402,17 @@ measures a mirror of about 100,000 objects against `max_total_bytes`.
   (same-role siblings, say) as `#<number>`; in JSON `path` is now always a
   string (it was `null` for an object with no known role path, and a
   same-role sibling got the shared, ambiguous path).
+- `aes70-controller`: the bytes a `Connection` queues for the device are
+  bounded by the new `Limits::max_output_bytes` (default 1 MiB). A
+  `send`, `subscribe`, `unsubscribe` or mirror write whose PDU would take
+  the bytes not yet transmitted past it fails with the new
+  `Error::OutputFull` and queues nothing; the connection stays open.
+  Keep-alives are still queued; over the limit for three keep-alive
+  intervals, the connection closes with `CloseReason::Limit("output
+  bytes")`. Over TCP the error reaches the caller of a call or subscribe;
+  a mirror write refused so ends with `Change::WriteFailed` carrying
+  `OutputFull`, and the mirror's other commands wait for room. Code that
+  builds `Limits` field by field needs the new field.
 
 ## Rust version
 
@@ -413,6 +431,7 @@ the model nor the wire-format notes settle, one line each:
 - a whole PDU of any type counts as hearing from the device
 - a command's timeout runs from when it goes on the wire, not from when it is queued
 - a keep-alive interval of 0 sends no keep-alive and never closes for silence
+- a command, subscribe or write whose PDU would take the bytes not yet transmitted past max_output_bytes is OutputFull and queues nothing; keep-alives are queued regardless, and three keep-alive intervals over the limit close with Limit("output bytes"), never without keep-alives
 - the first subscribe uses AddSubscription2 (3.8) with delivery mode Normal and an empty destination
 - a subscribe answered NotImplemented or BadMethod switches the connection to the old style for good and is repeated with AddSubscription (3.1)
 - an old-style subscribe names subscriber method 1.1 of object 0, an empty context, delivery mode Normal and an empty destination
@@ -449,6 +468,7 @@ the model nor the wire-format notes settle, one line each:
 - at most max_changes properties have a write waiting or in flight; past that set() is Busy
 - after a write is answered OK the mirror reads a watched property back once, unless the object is followed and a notification of the property carrying the value written came between sending the write and its answer
 - a write whose object is removed ends with WriteFailed carrying UnknownObject
+- a write the connection refuses as OutputFull ends with WriteFailed carrying OutputFull; the mirror's other commands refused so wait in its queue for its next turn
 - State(Lost) stands for every Current value becoming Stale and nothing followed; writes in flight or waiting then fail with WriteFailed, carrying Closed(Transport) when the loss came through connection_lost(), the reason given when it came through connection_lost_with()
 - a recovery keeps an object's entry when the same number has the same class ID, re-reads every role, and gives Property, Identity and Object changes only for what differs; State(Live) after it means every watched value is Current again
 - the mirror does no work on a connection while it is not started or Lost: watch, unwatch and watch_all only record what is wanted, and the next sync or recovery carries it out
