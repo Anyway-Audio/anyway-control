@@ -15,8 +15,9 @@ Not yet published (`publish = false`), and early.
 | Feature | Module | What it brings |
 |---|---|---|
 | `device` | `aes70_net::device` | `Server`, `ServerBuilder`, `DeviceHandle`, `serve_tcp`: a device served over TCP and any byte stream |
+| `controller` | `aes70_net::controller` | `Client`, `connect_tcp`, `connect_stream`: a controller connected over TCP and any byte stream |
 
-No feature is on by default. Feature `device` brings in tokio (`net`,
+No feature is on by default. Each feature brings in tokio (`net`,
 `rt`, `sync`, `time`); with no feature the crate is empty but for
 `PROVISIONAL`.
 
@@ -79,6 +80,53 @@ tokio::spawn(server.run());
 # fn main() {}
 ```
 
+## Connecting a controller
+
+`controller::connect_tcp(addr, limits)` connects to a device
+(`TCP_NODELAY` on) and spawns one task that owns the socket and the
+`Connection` of `aes70-controller`. The `Client` it returns is
+cloneable, `Send` and `Sync`, and a `Caller` and `Subscriber`, so the
+generated proxies work over it and their futures can be spawned:
+
+```rust,no_run
+# #[cfg(feature = "controller")]
+# async fn example(gain_ono: u32) -> Result<(), Box<dyn std::error::Error>> {
+use aes70_controller::generated::{events::oca_gain, OcaGainProxy};
+use aes70_controller::Limits;
+use aes70_net::controller::{connect_tcp, Client};
+
+let client = connect_tcp("192.0.2.10:65000", Limits::default()).await?;
+let gain: OcaGainProxy<Client> = client.object(gain_ono);
+gain.set_gain(-6.0).await?;
+let mut changes = client.watch_property(gain_ono, oca_gain::gain_changed).await?;
+while let Some(value) = changes.next().await {
+    println!("{:?}", value?);
+}
+# Ok(())
+# }
+# fn main() {}
+```
+
+- `Client::subscribe(emitter, event)` gives a `Subscription` once the
+  device has answered; each one gets every notification for its pair, and
+  dropping it unsubscribes. `watch_property(ono, reader)` subscribes to
+  the object's property-changed event and yields the values the reader
+  takes. `subscribe_event(ono, events::<class>::<EVENT>_EVENT)` does the
+  same for any other event, yielding its data typed; the object must be of
+  the event's class or a subclass, which is not checked, so prefer the
+  proxy's `subscribe_<event>()`. An exception notification is
+  `Err(Error::Exception(data))`, never decoded as a value.
+- A subscription buffers up to `SUBSCRIPTION_BUFFER` (256) notifications
+  and `SUBSCRIPTION_BUFFER_BYTES` (1 MiB) of their data; past either the
+  oldest are dropped, and the reader's next item is `Err(Lagged(n))`
+  (`Err(Error::Lagged(n))` for a typed one).
+- An I/O error or end of stream closes with `CloseReason::Transport`;
+  `Client::close` with `CloseReason::Local`, as does dropping every
+  `Client`. `closed()` resolves with the reason, and a call made once
+  closed is `Err(Error::Closed(reason))` at once.
+- The connection's clock counts milliseconds of tokio's `Instant` from the
+  connect.
+
 ## Your own stream (TLS)
 
 `DeviceHandle::accept_stream` serves any connected stream that is
@@ -88,6 +136,18 @@ wrapped stream over. It is read and written through `poll_read` /
 `poll_write` / `poll_flush` only, so a stream that moves one byte at a time
 works. It returns false once the server has stopped. A server with no
 listener at all serves only what it is handed.
+
+On the controller side, `controller::connect_stream(stream, limits)` runs
+a connection over any such stream (`+ 'static`), as `connect_tcp` does
+over the socket it opens, and returns the `Client` at once; it must be
+called inside a tokio runtime. The stream is used as it is (for a
+`TcpStream`, turn `TCP_NODELAY` on first) and is read and written the same
+way, `poll_read` / `poll_write` / `poll_flush` only. When the connection
+closes, the stream is shut down (`poll_shutdown`, in a task of its own, up
+to 5 s) unless it failed; `closed()` does not wait for that. The same two
+rules hold: a read of 0 bytes ends the connection, and an always-ready
+stream does not hold the runtime (the task takes one unit of work budget
+per turn); `Interrupted` is retried on a later poll.
 
 A read that gives 0 bytes is the end of the stream and ends the session: a
 stream with no data for now (a WebSocket shim after a ping frame, say) must
@@ -177,11 +237,12 @@ to its baseline.
 
 ## What is not there
 
-- No TLS itself: hand a TLS stream to `accept_stream`.
+- No TLS itself: hand a TLS stream to `accept_stream` or
+  `connect_stream`.
 - No UDP.
 - No WebSocket (a shim can be handed to `accept_stream`).
 - No discovery (mDNS / DNS-SD).
-- The controller side is not here yet.
+- The live mirror is not here yet.
 
 ## Changes in 0.1.0-alpha.5
 
@@ -197,6 +258,16 @@ to its baseline.
   stream served as one session. A session evicted by the device's idle rule
   has its connection closed. A stream whose session ends is shut down
   (`poll_shutdown`, up to 5 s) before it is dropped.
+- Module `controller` (feature `controller`) is the client of
+  `aes70_controller::tcp` (feature `tokio`), moved: `connect_tcp`,
+  `Client` (`object`, `subscribe`, `watch_property`, `subscribe_event`,
+  `closed`, `close`, `Caller`, `Subscriber`), `Subscription`,
+  `TypedSubscription`, `Lagged`, `SUBSCRIPTION_BUFFER` and
+  `SUBSCRIPTION_BUFFER_BYTES` keep their signatures and behaviour.
+- New in the move: `controller::connect_stream(stream, limits)`, a
+  connection over any connected byte stream. A closed connection's stream
+  is shut down (`poll_shutdown`, up to 5 s, without holding `closed()`)
+  unless it failed.
 
 ## Rust version
 

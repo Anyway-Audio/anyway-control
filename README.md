@@ -111,6 +111,13 @@ This writes the model crate's `src/generated/`, and the `src/generated.rs` of `a
   connected `AsyncRead + AsyncWrite` stream (TLS, a pipe) as one
   session. A session the device evicts has its connection closed, and a
   stream whose session ends is shut down before it is dropped.
+- `aes70-net`: module `controller` (feature `controller`) is the client
+  of `aes70_controller::tcp`, moved, with the same `connect_tcp`,
+  `Client`, `Subscription`, `TypedSubscription`, `Lagged` and buffer
+  constants (the old module stays until the move is complete). New there:
+  `connect_stream(stream, limits)`, which runs a connection over any
+  connected `AsyncRead + AsyncWrite` stream (TLS, a pipe); a closed
+  connection's stream is shut down before it is dropped.
 - `aes70-device`: new `Device::sessions_open()`, how many sessions are
   open.
 

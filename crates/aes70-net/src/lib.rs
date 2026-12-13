@@ -5,6 +5,11 @@
 #![doc = include_str!("../README.md")]
 #![forbid(unsafe_code)]
 
+/// Connecting a controller over TCP and any byte stream (feature
+/// `controller`).
+#[cfg(feature = "controller")]
+pub mod controller;
+
 /// Serving a device over TCP and any byte stream (feature `device`).
 #[cfg(feature = "device")]
 pub mod device;

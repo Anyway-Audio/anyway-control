@@ -25,6 +25,7 @@ RUSTDOCFLAGS="-D warnings" cargo doc --no-deps -p aes70-controller --features to
 RUSTDOCFLAGS="-D warnings" cargo doc --no-deps -p aes70-net --all-features
 # Each feature of aes70-net builds alone.
 cargo check -p aes70-net --no-default-features --features device
+cargo check -p aes70-net --no-default-features --features controller
 if rustup toolchain list 2>/dev/null | grep -q '^1\.81\.0'; then
     cargo +1.81.0 check -p aes70-model -p aes70-ocp1
 else
