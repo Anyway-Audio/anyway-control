@@ -158,6 +158,15 @@ on until interrupted; `--retry` keeps trying when the first attempt to
 connect fails. Once the device has been reached it is reconnected to after
 a loss, whatever `--retry` says.
 
+## Changes since 0.1.0-alpha.5
+
+- A device argument that is a malformed address (`tcp://` with nothing
+  after it, a path, a port that is not a number up to 65535, no port after
+  the colon) is still a usage error (exit 64), now reported as "not a
+  device address" with the forms and the port's range; only an argument
+  with neither scheme nor colon (what a device name looks like) is told
+  that finding devices by name is not supported yet.
+
 ## Changes in 0.1.0-alpha.5
 
 - The device argument may be `tcp://host:port` as well as `host:port`.

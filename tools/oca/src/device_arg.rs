@@ -52,8 +52,14 @@ impl FromStr for DeviceArg {
                 && port.parse::<u16>().is_ok()
         });
         if addr.is_empty() || addr.contains('/') || !port_ok {
+            // Without a scheme or a colon it reads as a device's name.
+            if addr.len() == text.len() && !text.contains(':') {
+                return Err(format!(
+                    "a device is {FORMS}; finding devices by name is not supported yet"
+                ));
+            }
             return Err(format!(
-                "a device is {FORMS}; finding devices by name is not supported yet"
+                "not a device address: a device is {FORMS}, the port a number from 0 to 65535"
             ));
         }
         Ok(DeviceArg {
@@ -102,5 +108,19 @@ mod tests {
             .parse::<DeviceArg>()
             .unwrap_err()
             .contains("by name"));
+        // An address that is only malformed is not taken for a name.
+        for bad in [
+            "tcp://",
+            "tcp://h:1/x",
+            "tcp://h",
+            "h:port",
+            "h:65536",
+            "h:",
+        ] {
+            let e = bad.parse::<DeviceArg>().unwrap_err();
+            assert!(!e.contains("by name"), "{bad}: {e}");
+            assert!(e.contains(FORMS), "{bad}: {e}");
+            assert!(e.contains("65535"), "{bad}: {e}");
+        }
     }
 }
