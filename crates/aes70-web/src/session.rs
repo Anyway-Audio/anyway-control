@@ -13,7 +13,7 @@ use aes70_controller::{
     Answer, Call, CloseReason, CommandId, Connection, Error, Event as ConnEvent, Limits,
     Notification, Token,
 };
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::VecDeque;
 use std::fmt;
 
 /// How a session connects and reconnects, and what it holds.
@@ -272,9 +272,12 @@ pub struct Session {
     events: VecDeque<Event>,
     notifications_queued: usize,
     dropped_notifications: u64,
-    pending: BTreeMap<CommandId, Pending>,
+    /// Commands waiting for their answers. Vectors rather than maps:
+    /// they are short, and each map type costs its own code in the module.
+    pending: Vec<(CommandId, Pending)>,
     next_request: u32,
-    subscriptions: BTreeSet<(u32, EventId)>,
+    /// In the order made.
+    subscriptions: Vec<(u32, EventId)>,
     /// The deadline a lapse was last given for.
     lapse_told: Option<u64>,
 }
@@ -323,9 +326,9 @@ impl Session {
             events: VecDeque::new(),
             notifications_queued: 0,
             dropped_notifications: 0,
-            pending: BTreeMap::new(),
+            pending: Vec::new(),
             next_request: 1,
-            subscriptions: BTreeSet::new(),
+            subscriptions: Vec::new(),
             lapse_told: None,
             options,
         };
@@ -367,7 +370,7 @@ impl Session {
         self.reached_live = false;
         self.lapse_told = None;
         self.mirror.start(&mut self.conn, now);
-        let wanted: Vec<(u32, EventId)> = self.subscriptions.iter().copied().collect();
+        let wanted = self.subscriptions.clone();
         for (emitter, event) in wanted {
             self.send_subscribe(emitter, event, now);
         }
@@ -641,7 +644,7 @@ impl Session {
         let token = self.conn.send(call, now)?;
         let request = self.request_id();
         self.pending
-            .insert(token.id(), Pending::Read(request, token));
+            .push((token.id(), Pending::Read(request, token)));
         self.after(now);
         Ok(request)
     }
@@ -666,7 +669,7 @@ impl Session {
         let token = self.conn.send(generic::invoke(ono, m, inputs), now)?;
         let request = self.request_id();
         self.pending
-            .insert(token.id(), Pending::Call(request, token));
+            .push((token.id(), Pending::Call(request, token)));
         self.after(now);
         Ok(request)
     }
@@ -696,7 +699,7 @@ impl Session {
         let token = self.conn.send(call, now)?;
         let request = self.request_id();
         self.pending
-            .insert(token.id(), Pending::Raw(request, token));
+            .push((token.id(), Pending::Raw(request, token)));
         self.after(now);
         Ok(request)
     }
@@ -714,7 +717,7 @@ impl Session {
         if self.subscriptions.len() >= self.options.limits.max_subscriptions {
             return Err(Error::Busy);
         }
-        self.subscriptions.insert((emitter, event));
+        self.subscriptions.push((emitter, event));
         if self.open {
             self.send_subscribe(emitter, event, now);
         }
@@ -725,12 +728,17 @@ impl Session {
     /// Ends a [`Session::subscribe`]; notifications already queued stay.
     pub fn unsubscribe(&mut self, emitter: u32, event: EventId, now: u64) {
         let now = self.advance(now);
-        if !self.subscriptions.remove(&(emitter, event)) {
+        let Some(at) = self
+            .subscriptions
+            .iter()
+            .position(|&p| p == (emitter, event))
+        else {
             return;
-        }
+        };
+        self.subscriptions.remove(at);
         if self.open {
             if let Ok(id) = self.conn.unsubscribe(emitter, event, now) {
-                self.pending.insert(id, Pending::Unsubscribe);
+                self.pending.push((id, Pending::Unsubscribe));
             }
         }
         self.after(now);
@@ -744,7 +752,7 @@ impl Session {
     fn send_subscribe(&mut self, emitter: u32, event: EventId, now: u64) {
         match self.conn.subscribe(emitter, event, now) {
             Ok(id) => {
-                self.pending.insert(id, Pending::Subscribe(emitter, event));
+                self.pending.push((id, Pending::Subscribe(emitter, event)));
             }
             Err(e) => self.events.push_back(Event::Subscribed {
                 emitter,
@@ -769,6 +777,11 @@ impl Session {
         }
     }
 
+    fn take_pending(&mut self, id: CommandId) -> Option<Pending> {
+        let at = self.pending.iter().position(|(c, _)| *c == id)?;
+        Some(self.pending.swap_remove(at).1)
+    }
+
     /// Hands every event of the connection to the mirror, then to the
     /// requests and subscriptions.
     fn route(&mut self, now: u64) {
@@ -777,7 +790,7 @@ impl Session {
                 continue;
             }
             match event {
-                ConnEvent::Answer { id, result } => match self.pending.remove(&id) {
+                ConnEvent::Answer { id, result } => match self.take_pending(id) {
                     Some(Pending::Read(request, token)) => self.events.push_back(Event::Answer {
                         request,
                         result: token.finish(result).map(Answered::Reading),

@@ -18,8 +18,6 @@ use aes70_controller::model::{
 };
 use aes70_controller::ocp1::{decode_value, Reader, Value};
 use aes70_controller::{property_changed, Error, Notification};
-use std::collections::BTreeMap;
-use std::fmt::Write as _;
 
 /// The host's clock (`performance.now()`) as whole milliseconds; anything
 /// not a finite positive number is 0.
@@ -42,7 +40,9 @@ enum Asked {
 /// API", for each method's JSON.
 pub struct Engine {
     session: Session,
-    asked: BTreeMap<RequestId, Asked>,
+    /// What each open request was for (a vector: few, and a map type
+    /// costs its own code in the module).
+    asked: Vec<(RequestId, Asked)>,
 }
 
 /// `class` and its ancestors, nearest first.
@@ -63,7 +63,7 @@ pub fn property_of(class: &'static ClassInfo, spec: &str) -> Result<&'static Pro
         Some((level, index)) => generic::property_by_id(class, PropertyId { level, index }),
         None => generic::property_by_name(class, spec),
     };
-    found.ok_or_else(|| format!("{} has no property {spec:?}", class.name))
+    found.ok_or_else(|| format!("{} has no property \"{spec}\"", class.name))
 }
 
 /// A method of `class` by name (`"SetGain"`) or ID (`"4.2"`).
@@ -80,7 +80,7 @@ pub fn method_of(class: &'static ClassInfo, spec: &str) -> Result<&'static Metho
         }
         None => generic::method_by_name(class, spec).map(|(_, m)| m),
     };
-    found.ok_or_else(|| format!("{} has no method {spec:?}", class.name))
+    found.ok_or_else(|| format!("{} has no method \"{spec}\"", class.name))
 }
 
 /// An event of `class` by name (`"PropertyChanged"`) or ID (`"1.1"`).
@@ -96,7 +96,7 @@ pub fn event_of(class: &'static ClassInfo, spec: &str) -> Result<&'static EventI
                 .find(|e| e.name.eq_ignore_ascii_case(spec) && e.alias_of.is_none())
         }),
     };
-    found.ok_or_else(|| format!("{} has no event {spec:?}", class.name))
+    found.ok_or_else(|| format!("{} has no event \"{spec}\"", class.name))
 }
 
 fn id_text(level: u16, index: u16) -> String {
@@ -214,7 +214,7 @@ pub fn options_from_json(text: &str) -> Result<Options, String> {
             "maxTotalBytes" => options.mirror.max_total_bytes = num()? as usize,
             "readLabels" => options.mirror.read_labels = flag()?,
             "maxNotifications" => options.max_notifications = num()? as usize,
-            other => return Err(format!("options: unknown member {other:?}")),
+            other => return Err(format!("options: unknown member \"{other}\"")),
         }
     }
     Ok(options)
@@ -231,7 +231,7 @@ impl Engine {
     pub fn with_options(options: Options, now: f64) -> Engine {
         Engine {
             session: Session::new(options, ms(now)),
-            asked: BTreeMap::new(),
+            asked: Vec::new(),
         }
     }
 
@@ -326,7 +326,7 @@ impl Engine {
         self.session
             .mirror()
             .find(path)
-            .map_err(|e| format!("{path:?}: {e:?}"))
+            .map_err(|e| format!("\"{path}\": {e}"))
     }
 
     /// Moves when an object comes or goes, a role or a member list
@@ -516,7 +516,7 @@ impl Engine {
             .session
             .read(ono, p.id, ms(now))
             .map_err(|e| error_text(&e))?;
-        self.asked.insert(r, Asked::Property(p));
+        self.asked.push((r, Asked::Property(p)));
         Ok(r.get())
     }
 
@@ -549,7 +549,7 @@ impl Engine {
             .session
             .call(ono, m, &inputs, ms(now))
             .map_err(|e| error_text(&e))?;
-        self.asked.insert(r, Asked::Method(m));
+        self.asked.push((r, Asked::Method(m)));
         Ok(r.get())
     }
 
@@ -573,7 +573,7 @@ impl Engine {
                 ms(now),
             )
             .map_err(|e| error_text(&e))?;
-        self.asked.insert(r, Asked::Raw);
+        self.asked.push((r, Asked::Raw));
         Ok(r.get())
     }
 
@@ -635,7 +635,11 @@ impl Engine {
             }
             Event::Answer { request, result } => {
                 o.str("type", "answer").num("request", request.get());
-                let asked = self.asked.remove(request);
+                let asked = self
+                    .asked
+                    .iter()
+                    .position(|(r, _)| r == request)
+                    .map(|at| self.asked.swap_remove(at).1);
                 match result {
                     Err(e) => {
                         o.bool("ok", false).str("error", &error_text(e));
@@ -792,10 +796,8 @@ impl Engine {
             Change::Ended => {
                 o.str("type", "ended");
             }
-            other => {
-                let mut s = String::new();
-                let _ = write!(s, "{other:?}");
-                o.str("type", "other").str("debug", &s);
+            _ => {
+                o.str("type", "other");
             }
         }
     }

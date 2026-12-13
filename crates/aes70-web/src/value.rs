@@ -170,17 +170,22 @@ fn int(j: &Json, min: i128, max: i128, path: &str, want: &str) -> Result<i128, S
         Json::Number(t) | Json::String(t) => t.as_str(),
         _ => return wrong(path, want, j),
     };
-    let v: i128 = match text.parse() {
-        Ok(v) => v,
+    // i64 and u64 rather than i128: no 128-bit parsing or printing in the
+    // module.
+    let v: i128 = if let Ok(v) = text.parse::<i64>() {
+        v.into()
+    } else if let Ok(v) = text.parse::<u64>() {
+        v.into()
+    } else {
         // 3.0 or 1e3 from JavaScript: whole, within range.
-        Err(_) => match text.parse::<f64>() {
+        match text.parse::<f64>() {
             Ok(f) if f.fract() == 0.0 && f.abs() < 1e19 => f as i128,
             _ => return wrong(path, want, j),
-        },
+        }
     };
     if v < min || v > max {
         let at = if path.is_empty() { "the value" } else { path };
-        return Err(format!("{at}: {v} is out of range for {want}"));
+        return Err(format!("{at}: {text} is out of range for {want}"));
     }
     Ok(v)
 }
@@ -223,7 +228,7 @@ fn enum_value(j: &Json, e: &EnumDesc, path: &str) -> Result<u32, String> {
         }
         if name.parse::<u32>().is_err() {
             let at = if path.is_empty() { "the value" } else { path };
-            return Err(format!("{at}: {name:?} is not an item of {}", e.name));
+            return Err(format!("{at}: \"{name}\" is not an item of {}", e.name));
         }
     }
     let max = if e.wide { 0xFFFF } else { 0xFF };
