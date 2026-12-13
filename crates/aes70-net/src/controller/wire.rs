@@ -26,6 +26,15 @@ const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
 /// it a stream is dropped without a shutdown, so connections that close
 /// faster than their streams shut down cannot pile up tasks without
 /// bound (as the device server's closing list is bounded).
+///
+/// The count is one static, shared by every tokio runtime in the
+/// process, not one per runtime. A seat is given back when its task ends
+/// (shutdown done, failed or out of its 5 s) or is dropped with its
+/// runtime: a runtime that is parked, not being driven, holds the seats
+/// of its shutdown tasks until it runs them or is dropped, and its 5 s do
+/// not run out meanwhile (they are measured by its own timer).
+///
+/// PROVISIONAL: listed in `aes70_net::PROVISIONAL`.
 const MAX_SHUTTING_DOWN: usize = 256;
 
 /// Shutdown tasks running now.
