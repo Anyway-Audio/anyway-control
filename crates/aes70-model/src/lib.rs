@@ -208,6 +208,26 @@ pub struct PropertyInfo {
     pub ty: TypeDesc,
     pub deprecated: bool,
     pub alias_of: Option<&'static str>,
+    /// The method that reads it; an alias has the links of its current name.
+    pub getter: Option<Getter>,
+    /// The method that writes it.
+    pub setter: Option<Setter>,
+}
+
+/// Which method reads a property. Indices count the method's outputs from 0:
+/// `value` is the property's value, `min` and `max` its limits.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Getter {
+    pub method: MethodId,
+    pub value: u8,
+    pub min: Option<u8>,
+    pub max: Option<u8>,
+}
+
+/// Which method writes a property; it takes exactly one input, the value.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Setter {
+    pub method: MethodId,
 }
 
 /// A method. `alias_of` is set on a deprecated old name that shares its ID

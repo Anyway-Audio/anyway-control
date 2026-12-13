@@ -34,6 +34,14 @@
 #                 not a number or two fields share one.
 #   param_direction  method parameter by class, method and parameter name (as
 #                 the model has them); `was` = its direction (in, out, inout).
+#   accessor      current property by class and name (an alias takes the links
+#                 of its current name); `getter` / `setter` name a current
+#                 method of the class, "" forces none; optional `value_output`
+#                 (getter output index from 0) skips the getter's type check.
+#                 Error if the named method is missing or cannot read (no
+#                 inputs, an output of the property's type) or write (exactly
+#                 one input, of the property's type) it, or if the naming rule
+#                 gives the same links already.
 
 # ---------------------------------------------------------------- not_abstract
 # Concrete stereotype (controlClass) but the UML isAbstract flag is set. The
@@ -301,3 +309,76 @@ class = "OcaSwitch"
 member = "PositionEnable[]"
 value = "PositionEnable"
 reason = "Provisional. The model names this property 'PositionEnable[]', which is no identifier; the '[]' is UML array notation leaked into the name (the property is a deprecated old name sharing its ID with PositionEnableFlags, a list of booleans). Renamed to PositionEnable, which nothing else in OcaSwitch uses. To be revisited against the AES70-2 text."
+
+# -------------------------------------------------------------------- accessor
+# A property whose getter or setter the naming rule (Get/Set + the property's
+# name, same type) does not find, because the method has another name. Only
+# methods that plainly read or write the property (same type, one value; the
+# name differs by case, word order or a rename) are linked here. Combined
+# getters (one method returning several properties, such as
+# OcaFilterPolynomial.GetCoefficients) and type mismatches stay unlinked, in
+# crates/aes70-model/tests/unlinked_properties.txt.
+
+[[accessor]]
+class = "OcaFilterParametric"
+property = "InBandGain"
+getter = "GetInbandGain"
+setter = "SetInbandGain"
+reason = "The methods spell the property 'Inband' where the property has 'InBand'; GetInbandGain (4.7) returns one OcaDB with its min and max, and SetInbandGain (4.8) takes one OcaDB, the property's type."
+
+[[accessor]]
+class = "OcaDynamicsCurve"
+property = "nSegments"
+getter = "GetNSegments"
+setter = "SetNSegments"
+reason = "The property is 'nSegments', the methods capitalise it 'NSegments'; GetNSegments (4.1) returns one OcaUint8 with its min and max, and SetNSegments (4.2) takes one OcaUint8, the property's type."
+
+[[accessor]]
+class = "OcaControlNetwork"
+property = "Protocol"
+getter = "GetControlProtocol"
+reason = "GetControlProtocol (3.1) is the class's only getter and returns one output named Protocol, of the property's type OcaNetworkControlProtocol."
+
+[[accessor]]
+class = "OcaMediaTransportNetwork"
+property = "Protocol"
+getter = "GetMediaProtocol"
+reason = "GetMediaProtocol (3.1) returns one output named Protocol, of the property's type OcaNetworkMediaProtocol."
+
+[[accessor]]
+class = "OcaMediaClock"
+property = "RatesSupported"
+getter = "GetSupportedRates"
+reason = "The method has the property's words in the other order; GetSupportedRates (3.5) returns one list of OcaMediaClockRate, the property's type."
+
+[[accessor]]
+class = "OcaMediaClock"
+property = "CurrentRate"
+getter = "GetRate"
+setter = "SetRate"
+reason = "GetRate (3.6) returns one OcaMediaClockRate and SetRate (3.7) takes one; the class has no other rate value, and the property is CurrentRate of that type."
+
+[[accessor]]
+class = "OcaGrouper"
+property = "Groups"
+getter = "GetGroupList"
+reason = "GetGroupList (3.4) returns one list of OcaGrouperGroup, the property's type."
+
+[[accessor]]
+class = "OcaGrouper"
+property = "Citizens"
+getter = "GetCitizenList"
+reason = "GetCitizenList (3.8) returns one list of OcaGrouperCitizen, the property's type."
+
+[[accessor]]
+class = "OcaDeviceManager"
+property = "ControlEnabled"
+getter = "GetEnabled"
+setter = "SetEnabled"
+reason = "The property was renamed from Enabled (kept as its deprecated alias, same ID 3.8) but the methods kept the old name: GetEnabled (3.11) returns one OcaBoolean and SetEnabled (3.12) takes one. GetLoggingEnabled is a different property."
+
+[[accessor]]
+class = "OcaMediaClockManager"
+property = "ClockSourceTypesSupported"
+getter = "GetMediaClockTypesSupported"
+reason = "GetMediaClockTypesSupported (3.2) returns one list of OcaMediaClockType, the property's type; the property name says 'ClockSource' where the method says 'MediaClock'."

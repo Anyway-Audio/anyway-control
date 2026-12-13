@@ -72,6 +72,8 @@ of the `0.1.0-alpha.1` on crates.io:
   `Vec<u8>`.
 - `PropertyInfo`, `ParamInfo` and `EventInfo` have new public fields: the type
   description (`TypeDesc`) of the property, parameter or event data.
+- `PropertyInfo` has new public fields `getter` (`Option<Getter>`) and `setter`
+  (`Option<Setter>`): the methods that read and write the property.
 - `OcaComponent` is open: every value but `BootLoader` (0) is device-specific
   and is held as `Proprietary(ProprietaryValue<u16>)`. The enum lost its
   `#[repr(u16)]`, so `as u16` casts no longer compile; use `value()`. Its
@@ -87,4 +89,6 @@ The model is AES70-2-2024 Annex A, the standard's class structure as an XMI file
 
 The generated code takes the standard's names, ID numbers and method signatures from that model. It does not copy the model's descriptive text.
 
-`tools/aes70-gen/overrides.toml` records every correction to the official model, each with its reason. Entries marked Provisional are best readings of the model that still need checking against the text of the standard.
+`tools/aes70-gen/overrides.toml` records every correction to the official model, each with its reason. Entries marked Provisional are best readings of the model that still need checking against the text of the standard. Its header lists every override kind and what the generator checks for each.
+
+The class tables link each property to the method that reads it (`getter`) and the one that writes it (`setter`). The rule: the getter is the class's current method `Get` + the property's name, with no inputs and an output of the property's type (outputs of that type named `min…` / `max…` are its limits); the setter is `Set` + the property's name, with exactly one input of the property's type. An old (alias) property name takes the links of its current name. Where a method has another name, an `[[accessor]]` override names it (`getter = ""` or `setter = ""` forces none; `value_output` picks the getter's value output and skips its type check). Properties left without a getter are pinned in `crates/aes70-model/tests/unlinked_properties.txt`; the generator prints the counts.

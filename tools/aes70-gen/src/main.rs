@@ -43,17 +43,18 @@ fn main() {
         check: cli.check,
     };
     let code = match generate(&options) {
-        Ok(Outcome::Written(files)) => {
+        Ok((Outcome::Written(files), summary)) => {
             for f in files {
                 println!("wrote {}", f.display());
             }
+            println!("{summary}");
             0
         }
-        Ok(Outcome::UpToDate) => {
+        Ok((Outcome::UpToDate, _)) => {
             println!("up to date");
             0
         }
-        Ok(Outcome::Stale(files)) => {
+        Ok((Outcome::Stale(files), _)) => {
             for f in files {
                 eprintln!("stale: {}", f.display());
             }

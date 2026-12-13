@@ -33,8 +33,10 @@ pub enum Outcome {
     Stale(Vec<PathBuf>),
 }
 
-/// Runs the pipeline. Every message of a failing stage is in the `Err`, one per line.
-pub fn generate(o: &Options) -> Result<Outcome, String> {
+/// Runs the pipeline; also returns a summary line of the accessor links
+/// (`accessors: N of M properties have a getter, K have a setter`). Every
+/// message of a failing stage is in the `Err`, one per line.
+pub fn generate(o: &Options) -> Result<(Outcome, String), String> {
     let raw = xmi::read_xmi(&o.xmi).map_err(|e| e.to_string())?;
     let bytes = std::fs::read(&o.xmi).map_err(|e| format!("{}: {e}", o.xmi.display()))?;
     let sha: String = Sha256::digest(&bytes)
@@ -43,6 +45,9 @@ pub fn generate(o: &Options) -> Result<Outcome, String> {
         .collect();
     let ov = resolve::load_overrides(&o.overrides)?;
     let model = resolve::resolve(&raw, &ov).map_err(|e| e.join("\n"))?;
+    let (all, get, set) = model.accessor_counts();
+    let summary =
+        format!("accessors: {get} of {all} properties have a getter, {set} have a setter");
     let types = emit::emit_types(&model, o.docs).map_err(|e| e.join("\n"))?;
     let classes = emit::emit_classes(&model, o.docs).map_err(|e| e.join("\n"))?;
     let desc = emit::emit_desc(&model).map_err(|e| e.join("\n"))?;
@@ -66,11 +71,12 @@ pub fn generate(o: &Options) -> Result<Outcome, String> {
             .filter(|(path, text)| std::fs::read(path).ok().as_deref() != Some(text.as_bytes()))
             .map(|(path, _)| path.clone())
             .collect();
-        return Ok(if stale.is_empty() {
+        let outcome = if stale.is_empty() {
             Outcome::UpToDate
         } else {
             Outcome::Stale(stale)
-        });
+        };
+        return Ok((outcome, summary));
     }
     let mut written = Vec::new();
     for (path, text) in files {
@@ -80,5 +86,5 @@ pub fn generate(o: &Options) -> Result<Outcome, String> {
         std::fs::write(&path, text).map_err(|e| format!("{}: {e}", path.display()))?;
         written.push(path);
     }
-    Ok(Outcome::Written(written))
+    Ok((Outcome::Written(written), summary))
 }

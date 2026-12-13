@@ -4,8 +4,8 @@
 //! not fit is reported, every problem at once.
 
 use crate::ir::{
-    ClassDef, ElementId, EnumItem, EventDef, Field, IntRepr, Marks, MethodDef, Model, ObjectNumber,
-    Param, PropertyDef, TypeDef, TypeKind, BUILTIN_GENERICS,
+    ClassDef, ElementId, EnumItem, EventDef, Field, Getter, IntRepr, Marks, MethodDef, Model,
+    ObjectNumber, Param, PropertyDef, Setter, TypeDef, TypeKind, BUILTIN_GENERICS,
 };
 use crate::typeref::{parse_type, TypeRef};
 use crate::xmi::{Direction, RawAttribute, RawElement, RawModel, RawOperation};
@@ -72,6 +72,8 @@ pub struct Overrides {
     pub object_numbers: Vec<ObjectNumbers>,
     #[serde(default)]
     pub param_direction: Vec<ParamDirection>,
+    #[serde(default)]
+    pub accessor: Vec<Accessor>,
 }
 
 /// Replace a type string (compared after trimming) wherever it occurs.
@@ -262,6 +264,25 @@ pub struct ParamDirection {
     pub reason: String,
 }
 
+/// The methods that read and write a property, where the naming rule (`Get`
+/// or `Set` + the property's name) does not find them. `property` is a
+/// current property (an alias takes the links of its current name). `getter`
+/// and `setter` name a current method of the class; `""` forces none. The
+/// getter takes no inputs; `value_output` picks its value output (from 0) and
+/// skips the type check, which otherwise wants an output of the property's
+/// type. The setter takes exactly one input, of the property's type. An entry
+/// whose links the rule gives already is an error.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Accessor {
+    pub class: String,
+    pub property: String,
+    pub getter: Option<String>,
+    pub setter: Option<String>,
+    pub value_output: Option<u8>,
+    pub reason: String,
+}
+
 /// A parameter direction as overrides write it.
 fn parse_direction(s: &str) -> Option<Direction> {
     match s.trim() {
@@ -301,6 +322,7 @@ enum OverrideKind {
     OpenEnum,
     ObjectNumbers,
     ParamDirection,
+    Accessor,
 }
 
 impl Overrides {
@@ -390,6 +412,10 @@ impl Overrides {
             let label = format!("param_direction {}.{}({})", o.class, o.method, o.param);
             out.push((OverrideKind::ParamDirection, i, label, &o.reason));
         }
+        for (i, o) in self.accessor.iter().enumerate() {
+            let label = format!("accessor {}.{}", o.class, o.property);
+            out.push((OverrideKind::Accessor, i, label, &o.reason));
+        }
         out
     }
 }
@@ -421,6 +447,19 @@ pub fn parse_overrides(text: &str) -> Result<Overrides, String> {
         };
         if was == value {
             return Err(format!("{label}: `was` and `value` are the same"));
+        }
+    }
+    for o in &ov.accessor {
+        let label = format!("accessor {}.{}", o.class, o.property);
+        if o.getter.is_none() && o.setter.is_none() && o.value_output.is_none() {
+            return Err(format!(
+                "{label}: give a getter, a setter or a value_output"
+            ));
+        }
+        if o.getter.as_deref() == Some("") && o.value_output.is_some() {
+            return Err(format!(
+                "{label}: value_output needs a getter, but getter = \"\" forces none"
+            ));
         }
     }
     for o in &ov.opaque {
@@ -1212,6 +1251,7 @@ impl<'o> Resolver<'o> {
         self.shared_ids(&e.name, "property", 'p', &mut properties);
         self.shared_ids(&e.name, "method", 'm', &mut methods);
         self.shared_ids(&e.name, "event", 'e', &mut events);
+        self.accessors(&e.name, &mut properties, &methods);
 
         Some(ClassDef {
             name: e.name.clone(),
@@ -1305,7 +1345,110 @@ impl<'o> Resolver<'o> {
             ty,
             deprecated: member_deprecated(a.stereotype.as_deref(), &marks),
             alias_of: None,
+            getter: None,
+            setter: None,
         })
+    }
+
+    /// Link each property of a class to its getter and setter: by the naming
+    /// rule ([`rule_getter`], [`rule_setter`]) or an `accessor` override. An
+    /// alias takes the links of the property it aliases.
+    fn accessors(&mut self, class: &str, properties: &mut [PropertyDef], methods: &[MethodDef]) {
+        let current = |name: &str| {
+            methods
+                .iter()
+                .find(|m| m.alias_of.is_none() && m.name == name)
+        };
+        let ov = self.ov;
+        let list = &ov.accessor;
+        for p in properties.iter_mut().filter(|p| p.alias_of.is_none()) {
+            let get_name = format!("Get{}", p.name);
+            let rule = (
+                current(&get_name).and_then(|m| rule_getter(p, m, None)),
+                current(&format!("Set{}", p.name)).and_then(|m| rule_setter(p, m)),
+            );
+            let (mut getter, mut setter) = rule;
+            let found = self.find(OverrideKind::Accessor, list, |o| {
+                o.class == class && o.property == p.name
+            });
+            if let Some(i) = found {
+                let o = &list[i];
+                let label = format!("accessor {class}.{}", p.name);
+                if o.getter.is_some() || o.value_output.is_some() {
+                    getter = match o.getter.as_deref() {
+                        Some("") => None,
+                        name => {
+                            let name = name.unwrap_or(&get_name);
+                            match current(name) {
+                                None => {
+                                    self.errors.push(format!(
+                                        "{label}: class {class} has no current method {name}"
+                                    ));
+                                    None
+                                }
+                                Some(m) => {
+                                    let g = rule_getter(p, m, o.value_output);
+                                    if g.is_none() {
+                                        self.errors.push(match o.value_output {
+                                            Some(n) => format!(
+                                                "{label}: {name} cannot read it: it must take no inputs and have an output at value_output = {n}"
+                                            ),
+                                            None => format!(
+                                                "{label}: {name} cannot read it: it must take no inputs and have an output of type {:?}",
+                                                p.ty
+                                            ),
+                                        });
+                                    }
+                                    g
+                                }
+                            }
+                        }
+                    };
+                }
+                if let Some(name) = o.setter.as_deref() {
+                    setter = if name.is_empty() {
+                        None
+                    } else {
+                        match current(name) {
+                            None => {
+                                self.errors.push(format!(
+                                    "{label}: class {class} has no current method {name}"
+                                ));
+                                None
+                            }
+                            Some(m) => {
+                                let s = rule_setter(p, m);
+                                if s.is_none() {
+                                    self.errors.push(format!(
+                                        "{label}: {name} cannot write it: it must take exactly one input, of type {:?}",
+                                        p.ty
+                                    ));
+                                }
+                                s
+                            }
+                        }
+                    };
+                }
+                if (getter, setter) == rule {
+                    self.errors.push(format!(
+                        "{label}: the naming rule gives these links already; the model may have been corrected, so review the override"
+                    ));
+                }
+            }
+            p.getter = getter;
+            p.setter = setter;
+        }
+        let links: HashMap<String, (Option<Getter>, Option<Setter>)> = properties
+            .iter()
+            .filter(|p| p.alias_of.is_none())
+            .map(|p| (p.name.clone(), (p.getter, p.setter)))
+            .collect();
+        for p in properties.iter_mut() {
+            if let Some((g, s)) = p.alias_of.as_ref().and_then(|a| links.get(a)) {
+                p.getter = *g;
+                p.setter = *s;
+            }
+        }
     }
 
     fn operation(
@@ -1619,6 +1762,44 @@ impl<'o> Resolver<'o> {
                     .push(format!("unused override: {label} matches nothing"));
             }
         }
+    }
+}
+
+/// `m` as the getter of `p`: no inputs, and the value at output `value`
+/// or, when that is not given, at the first output of `p`'s type. `min` and
+/// `max` are other outputs of `p`'s type whose names start with `min` or
+/// `max` (in any case).
+fn rule_getter(p: &PropertyDef, m: &MethodDef, value: Option<u8>) -> Option<Getter> {
+    if !m.inputs.is_empty() {
+        return None;
+    }
+    let value = match value {
+        Some(v) => (usize::from(v) < m.outputs.len()).then_some(usize::from(v))?,
+        None => m.outputs.iter().position(|o| o.ty == p.ty)?,
+    };
+    let limit = |prefix: &str| {
+        let i = m.outputs.iter().enumerate().position(|(i, o)| {
+            i != value
+                && o.ty == p.ty
+                && o.name
+                    .get(..prefix.len())
+                    .is_some_and(|s| s.eq_ignore_ascii_case(prefix))
+        })?;
+        u8::try_from(i).ok()
+    };
+    Some(Getter {
+        method: m.id,
+        value: u8::try_from(value).ok()?,
+        min: limit("min"),
+        max: limit("max"),
+    })
+}
+
+/// `m` as the setter of `p`: exactly one input, of `p`'s type.
+fn rule_setter(p: &PropertyDef, m: &MethodDef) -> Option<Setter> {
+    match m.inputs.as_slice() {
+        [only] if only.ty == p.ty => Some(Setter { method: m.id }),
+        _ => None,
     }
 }
 

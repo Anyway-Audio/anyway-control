@@ -3,7 +3,7 @@
 use super::desc::Describer;
 use super::types::{deprecated, doc_attrs, Emitter};
 use super::{snake, HEADER};
-use crate::ir::{ClassDef, ElementId, Model, Param};
+use crate::ir::{ClassDef, ElementId, Getter, Model, Param, Setter};
 use proc_macro2::{Ident, Literal, Span, TokenStream};
 use quote::quote;
 use std::collections::BTreeMap;
@@ -40,7 +40,7 @@ pub fn emit_classes(m: &Model, docs: bool) -> Result<String, Vec<String>> {
     let numbers = object_numbers(m, docs);
     let registry: Vec<Ident> = order.iter().map(|c| static_ident(&c.name)).collect();
     let file = quote! {
-        use crate::{ClassInfo, EventInfo, EventId, MethodId, MethodInfo, ParamInfo, PropertyId, PropertyInfo, TypeDesc};
+        use crate::{ClassInfo, EventInfo, EventId, Getter, MethodId, MethodInfo, ParamInfo, PropertyId, PropertyInfo, Setter, TypeDesc};
         #(#items)*
         #numbers
         /// Every class, sorted by class ID.
@@ -192,9 +192,11 @@ fn class(
         };
         let (name, id) = (&p.name, id_tokens(p.id, "PropertyId"));
         let (dep, alias) = (p.deprecated, alias(&p.alias_of));
+        let (getter, setter) = (getter(p.getter), setter(p.setter));
         props.push(quote! {
             PropertyInfo {
                 name: #name, id: #id, type_name: #ty, ty: #desc, deprecated: #dep, alias_of: #alias,
+                getter: #getter, setter: #setter,
             }
         });
     }
@@ -312,6 +314,33 @@ fn class(
 fn alias(a: &Option<String>) -> TokenStream {
     match a {
         Some(n) => quote! { Some(#n) },
+        None => quote! { None },
+    }
+}
+
+fn getter(g: Option<Getter>) -> TokenStream {
+    let Some(g) = g else {
+        return quote! { None };
+    };
+    let index = |i: Option<u8>| match i {
+        Some(i) => {
+            let i = Literal::u8_unsuffixed(i);
+            quote! { Some(#i) }
+        }
+        None => quote! { None },
+    };
+    let method = id_tokens(g.method, "MethodId");
+    let value = Literal::u8_unsuffixed(g.value);
+    let (min, max) = (index(g.min), index(g.max));
+    quote! { Some(Getter { method: #method, value: #value, min: #min, max: #max }) }
+}
+
+fn setter(s: Option<Setter>) -> TokenStream {
+    match s {
+        Some(s) => {
+            let method = id_tokens(s.method, "MethodId");
+            quote! { Some(Setter { method: #method }) }
+        }
         None => quote! { None },
     }
 }
