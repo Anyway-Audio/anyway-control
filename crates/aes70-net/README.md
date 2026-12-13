@@ -186,7 +186,10 @@ if let Ok(gain) = mirror.read(|m| m.find("Ch 1/Gain")) {
 task calls `connect` for every attempt and runs the mirror on the
 `AsyncRead + AsyncWrite + Unpin + Send` stream its future gives. That
 closure is where the address is resolved (it may give another one each
-time) and where a TLS handshake, or any other wrapping, goes. An attempt
+time) and where a TLS handshake, or any other wrapping, goes. The closure
+is called in the mirror's task and must not block; only its future is cut
+at `connect_timeout_ms`, so blocking work goes inside the future (through
+`spawn_blocking`, say). An attempt
 fails when the future is `Err`, takes longer than `connect_timeout_ms`
 (it is then dropped), or when the connection is lost before the sync
 reaches `Live`; `failed_attempts()` counts them since the mirror was last
