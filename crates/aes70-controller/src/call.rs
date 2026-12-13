@@ -52,11 +52,23 @@ impl<R> Call<R> {
         params: Vec<u8>,
         decode: impl Fn(u8, &[u8]) -> Result<R, DecodeError> + Send + 'static,
     ) -> Call<R> {
+        Call::encoded(target, method, param_count, Ok(params), decode)
+    }
+
+    /// A call whose parameters were encoded already, or failed to; a
+    /// failure is reported when the call is sent.
+    pub(crate) fn encoded(
+        target: u32,
+        method: MethodId,
+        param_count: u8,
+        params: Result<Vec<u8>, EncodeError>,
+        decode: impl Fn(u8, &[u8]) -> Result<R, DecodeError> + Send + 'static,
+    ) -> Call<R> {
         Call {
             target,
             method,
             param_count,
-            params: Ok(params),
+            params,
             decode: Box::new(decode),
         }
     }

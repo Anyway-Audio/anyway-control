@@ -8,6 +8,7 @@ mod call;
 mod classes;
 mod connection;
 mod error;
+pub mod generic;
 /// A call builder per method, a proxy per class and typed notification
 /// readers, for every class of the model.
 #[rustfmt::skip]
