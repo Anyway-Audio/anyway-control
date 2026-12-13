@@ -109,4 +109,5 @@ pub const PROVISIONAL: &[&str] = &[
     "a write MirrorHandle::set queued that the mirror then refuses ends with WriteFailed carrying the mirror's error; one still queued when the connection is lost carries Closed with the connection's reason",
     "MirrorHandle::set queues one value per property, a newer value replacing the queued one in its place; the properties queued count against max_changes with the mirror's own writes",
     "an attempt to connect fails when refused, past connect_timeout_ms, or when its connection is lost before the sync reaches Live; MirrorHandle::failed_attempts counts them since the mirror was last Live, and each wakes the wake function",
+    "a write MirrorHandle::set queued, or the mirror held, when the task ends (panic, abort, runtime shutdown) ends with WriteFailed carrying TaskEnded; from then on is_running() is false and set() is TaskEnded at once, watch, unwatch and watch_all doing nothing",
 ];

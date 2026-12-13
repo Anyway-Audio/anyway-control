@@ -106,6 +106,13 @@ impl super::Mirror {
         !self.feed.queue.is_empty()
     }
 
+    /// The connection is gone and none will come (the TCP mirror's task
+    /// ended): as [`Mirror::connection_lost`], the writes failing with
+    /// `error`.
+    pub(crate) fn connection_ended(&mut self, error: crate::Error) {
+        self.lost(error);
+    }
+
     /// A write handed over for the mirror ended without reaching it.
     pub(crate) fn write_refused(&mut self, ono: u32, id: PropertyId, error: crate::Error) {
         self.feed.push(Change::WriteFailed { ono, id, error });

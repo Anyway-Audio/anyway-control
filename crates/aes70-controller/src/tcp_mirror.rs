@@ -18,8 +18,11 @@
 //! panic in a caller's [`MirrorHandle::read`] closure, which sees the mirror
 //! read-only and so cannot leave it half-changed, can poison it from
 //! outside the task, and the task does not stop for it. Should the task
-//! end any other way than by its handles going (a panic, say), the copy is
-//! left `Lost` and [`MirrorHandle::client`] `None`.
+//! end any other way than by its handles going (a panic, an abort, a loss
+//! without reconnect), the copy is left `Lost`, [`MirrorHandle::client`]
+//! `None` and [`MirrorHandle::is_running`] false; every write it still
+//! held ends with `Change::WriteFailed` carrying `Error::TaskEnded`, and
+//! [`MirrorHandle::set`] is `Err(Error::TaskEnded)` from then on.
 
 use crate::mirror::{Change, Mirror, MirrorLimits, Prepared};
 use crate::tcp::Client;
@@ -108,6 +111,8 @@ struct Inner {
     told: u64,
     /// Attempts to connect that failed since the mirror was last `Live`.
     failed_attempts: u32,
+    /// The task has ended.
+    ended: bool,
 }
 
 impl Shared {
@@ -213,13 +218,18 @@ impl core::fmt::Debug for MirrorHandle {
 ///
 /// Outside a tokio runtime, as `tokio::spawn` does.
 pub fn mirror_tcp(addr: String, options: MirrorOptions) -> MirrorHandle {
-    start(addr, options, |addr| async move {
+    let (handle, _task) = start(addr, options, |addr| async move {
         TcpStream::connect(addr).await
-    })
+    });
+    handle
 }
 
-/// As [`mirror_tcp`], each attempt made by `connect`.
-fn start<C, F>(addr: String, options: MirrorOptions, connect: C) -> MirrorHandle
+/// As [`mirror_tcp`], each attempt made by `connect`; with the task.
+fn start<C, F>(
+    addr: String,
+    options: MirrorOptions,
+    connect: C,
+) -> (MirrorHandle, tokio::task::JoinHandle<()>)
 where
     C: Fn(String) -> F + Send + 'static,
     F: Future<Output = io::Result<TcpStream>> + Send + 'static,
@@ -235,19 +245,20 @@ where
             last_loss: None,
             told: 0,
             failed_attempts: 0,
+            ended: false,
         }),
         changed: Notify::new(),
         wake: Mutex::new(None),
     });
     let (bell, rings) = mpsc::channel(1);
-    tokio::spawn(supervise(
+    let task = tokio::spawn(supervise(
         Arc::clone(&shared),
         rings,
         addr,
         options,
         connect,
     ));
-    MirrorHandle { shared, bell }
+    (MirrorHandle { shared, bell }, task)
 }
 
 impl MirrorHandle {
@@ -303,21 +314,27 @@ impl MirrorHandle {
 
     /// Writes `value` to property `id` of object `ono` through the mirror
     /// (see [`Mirror::set`]): checked against the copy, then queued for the
-    /// task. Errors, nothing queued: what [`Mirror::set`] refuses before
-    /// sending, by the same checks on the copy (`NotLive`, `UnknownObject`,
-    /// `NoSetter`, `Encode`, `TooLarge`, and `Busy` past
+    /// task. Errors, nothing queued: `TaskEnded` once the task has ended
+    /// (see [`MirrorHandle::is_running`]), else what [`Mirror::set`]
+    /// refuses before sending, by the same checks on the copy (`NotLive`,
+    /// `UnknownObject`, `NoSetter`, `Encode`, `TooLarge`, and `Busy` past
     /// `MirrorLimits::max_changes` properties, the writes queued here
     /// counted). The queue holds one value per property: a newer value
     /// replaces the one queued, keeping its place, so a fader dragged
     /// faster than the task turns is never `Busy`. A queued write the
     /// mirror then refuses (`OutputFull` when the device is not taking
-    /// bytes), or one still queued when the connection is
-    /// lost, ends with `Change::WriteFailed` (carrying `Closed` with the
-    /// connection's reason for a loss).
+    /// bytes), or one still queued when the connection is lost or the task
+    /// ends, ends with `Change::WriteFailed` (carrying `Closed` with the
+    /// connection's reason for a loss, `TaskEnded` when the task ends
+    /// first). So no write `set` accepts vanishes: it is sent, or it ends
+    /// with `WriteFailed`.
     pub fn set(&self, ono: u32, id: PropertyId, value: Value) -> Result<(), Error> {
         {
             let mut guard = self.shared.lock();
             let inner = &mut *guard;
+            if inner.ended {
+                return Err(Error::TaskEnded);
+            }
             let prepared = inner.mirror.check_write(ono, id, &value, &inner.writes)?;
             match inner.writes.get_mut(&(ono, id)) {
                 Some(queued) => {
@@ -337,6 +354,15 @@ impl MirrorHandle {
         Ok(())
     }
 
+    /// True until the task has ended: it ends when every handle is
+    /// dropped, at a loss without `MirrorOptions::reconnect` (or when the
+    /// first attempt fails), or when it panics or its runtime stops it.
+    /// Once it has ended, `set` is `Err(Error::TaskEnded)` and `watch`,
+    /// `unwatch` and `watch_all` do nothing.
+    pub fn is_running(&self) -> bool {
+        !self.shared.lock().ended
+    }
+
     /// Why the connection was last lost (`None` before the first loss):
     /// the connection's own reason, `Local` after [`MirrorHandle::client`]'s
     /// `close`.
@@ -351,8 +377,9 @@ impl MirrorHandle {
         self.shared.lock().failed_attempts
     }
 
-    /// Sets the function called after each batch of changes and after each
-    /// failed attempt to connect, outside the lock, and never when nothing
+    /// Sets the function called after each batch of changes, after each
+    /// failed attempt to connect and once when the task ends, outside the
+    /// lock, and never when nothing
     /// changed (a graphical program asks its event loop to redraw, say), in
     /// place of any set before. It runs in the task, so it must be quick;
     /// one that panics is dropped. It may call this handle.

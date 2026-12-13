@@ -343,7 +343,10 @@ failed attempt to connect (one that panics is dropped),
 last `Live`, `last_loss()` says why the connection was last lost,
 `changed().await` resolves while changes wait, and
 `client()` gives a `Client` of the mirrored connection. The task ends
-when every handle is dropped.
+when every handle is dropped, at a loss without `reconnect`, or when it
+panics or is stopped; `is_running()` then reads false, every write it
+still held ends with `Change::WriteFailed` carrying `Error::TaskEnded`,
+and `set` is `Err(Error::TaskEnded)` at once.
 
 ## Limits
 
@@ -423,6 +426,15 @@ measures a mirror of about 100,000 objects against `max_total_bytes`.
   before (values past the budget are `Unreadable(TooLarge)`). The same
   count is released when the value is replaced or dropped.
   `max_value_bytes` still compares wire bytes. No API change.
+- `aes70-controller`: a write `MirrorHandle::set` accepted no longer
+  vanishes when the mirror's task ends other than by its handles going (a
+  panic, an abort, its runtime shutting down): each write still queued or
+  on the connection ends with `Change::WriteFailed` carrying the new
+  `Error::TaskEnded`. Once the task has ended, `set` returns
+  `Err(Error::TaskEnded)` at once (it was `NotLive`), `watch`, `unwatch`
+  and `watch_all` do nothing, and the wake function is called once. New
+  `MirrorHandle::is_running()`. Code matching `Error` exhaustively
+  already needs a wildcard (`#[non_exhaustive]`).
 
 ## Rust version
 
@@ -491,3 +503,4 @@ the model nor the wire-format notes settle, one line each:
 - a write MirrorHandle::set queued that the mirror then refuses ends with WriteFailed carrying the mirror's error; one still queued when the connection is lost carries Closed with the connection's reason
 - MirrorHandle::set queues one value per property, a newer value replacing the queued one in its place; the properties queued count against max_changes with the mirror's own writes
 - an attempt to connect fails when refused, past connect_timeout_ms, or when its connection is lost before the sync reaches Live; MirrorHandle::failed_attempts counts them since the mirror was last Live, and each wakes the wake function
+- a write MirrorHandle::set queued, or the mirror held, when the task ends (panic, abort, runtime shutdown) ends with WriteFailed carrying TaskEnded; from then on is_running() is false and set() is TaskEnded at once, watch, unwatch and watch_all doing nothing

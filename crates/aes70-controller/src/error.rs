@@ -44,6 +44,11 @@ pub enum Error {
     /// The live mirror is not `Live` (not started, syncing, or lost): it
     /// takes no writes.
     NotLive,
+    /// The task running the mirror over TCP has ended (it panicked, was
+    /// stopped, or met a loss without `MirrorOptions::reconnect`): it
+    /// sends nothing more (from `tcp::MirrorHandle::set`, and for the
+    /// writes it held when it ended).
+    TaskEnded,
     /// A notification of this event, not the one the reader reads
     /// (from [`property_changed`](crate::property_changed), which reads
     /// PropertyChanged, 1.1).
@@ -77,6 +82,7 @@ impl fmt::Display for Error {
             Error::NoSetter => f.write_str("the property has no setter"),
             Error::UnknownObject => f.write_str("no such object"),
             Error::NotLive => f.write_str("the mirror is not live"),
+            Error::TaskEnded => f.write_str("the mirror's task has ended"),
             Error::OtherEvent(e) => {
                 write!(
                     f,

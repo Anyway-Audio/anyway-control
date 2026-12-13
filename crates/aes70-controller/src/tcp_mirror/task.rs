@@ -173,18 +173,28 @@ fn lost(shared: &Shared, reason: CloseReason, failed: bool) {
     shared.tell(failed);
 }
 
-/// Dropped when the task ends, however it ends: the copy is `Lost` and
-/// there is no client. (After a loss, or with every handle gone, it
-/// changes nothing anyone sees.)
+/// Dropped when the task ends, however it ends (returning, panicking,
+/// stopped): the task has ended, the copy is `Lost`, there is no client,
+/// and every write the mirror or the handles' queue still holds ends with
+/// `WriteFailed` carrying `TaskEnded`. (After a loss the copy is already
+/// `Lost`, its writes failed.) Then the waiters and the wake function are
+/// told.
 struct Ended(Arc<Shared>);
 
 impl Drop for Ended {
     fn drop(&mut self) {
-        let mut inner = self.0.lock();
-        inner.client = None;
-        inner.mirror.connection_lost();
-        drop(inner);
-        self.0.changed.notify_waiters();
+        {
+            let mut inner = self.0.lock();
+            inner.ended = true;
+            inner.client = None;
+            inner.watch_all = false;
+            inner.wishes.clear();
+            inner.mirror.connection_ended(Error::TaskEnded);
+            for (ono, id, _, _) in inner.take_writes() {
+                inner.mirror.write_refused(ono, id, Error::TaskEnded);
+            }
+        }
+        self.0.tell(true);
     }
 }
 
@@ -208,7 +218,7 @@ mod tests {
             ..MirrorOptions::default()
         };
         let started = Instant::now();
-        let handle = start(String::from("never"), options, |_| {
+        let (handle, _task) = start(String::from("never"), options, |_| {
             core::future::pending::<io::Result<TcpStream>>()
         });
         let woken = Arc::new(Notify::new());
@@ -221,5 +231,104 @@ mod tests {
         }
         assert_eq!(ends, [(1, 100), (2, 210), (3, 320)]);
         assert_eq!(handle.read(Mirror::state), MirrorState::Connecting);
+    }
+
+    /// A device of `n` gains, served on loopback; their object numbers.
+    async fn gains(n: usize) -> (String, Vec<u32>, aes70_device::tcp::DeviceHandle) {
+        use aes70_device::controls::Gain;
+        use aes70_device::{Device, DeviceInfo, Limits};
+        let info = DeviceInfo {
+            model: "Test".into(),
+            manufacturer: "Test".into(),
+            serial: "1".into(),
+            name: "Test".into(),
+            version: "1".into(),
+        };
+        let mut dev = Device::new(info, Limits::default());
+        let root = dev.root();
+        let onos = (0..n)
+            .map(|i| {
+                let g = Gain::new("Gain", -80.0..=12.0, 0.0);
+                dev.add(root, &std::format!("G{i}"), g).unwrap().ono()
+            })
+            .collect();
+        let (server, handle) = aes70_device::tcp::serve_tcp(dev, "127.0.0.1:0")
+            .await
+            .unwrap();
+        let addr = std::format!("{}", server.local_addr());
+        tokio::spawn(async move {
+            let _ = server.run().await;
+        });
+        (addr, onos, handle)
+    }
+
+    /// Stopping the task with writes queued fails each of them, through
+    /// the feed, with `TaskEnded`; a write after that is refused at once.
+    #[tokio::test]
+    async fn writes_queued_when_the_task_is_stopped_fail() {
+        use crate::mirror::Change;
+        use aes70_model::oca_gain::PROP_GAIN;
+        use aes70_ocp1::Value;
+        let (addr, onos, _dev) = gains(3).await;
+        let (handle, task) = start(addr, MirrorOptions::default(), |addr| async move {
+            TcpStream::connect(addr).await
+        });
+        tokio::time::timeout(Duration::from_secs(30), async {
+            while handle.read(Mirror::state) != MirrorState::Live {
+                handle.changed().await;
+                handle.take_changes();
+            }
+        })
+        .await
+        .expect("live in time");
+        assert!(handle.is_running());
+        handle.take_changes();
+        // No await between the sets and the abort: on this one-thread
+        // runtime the task cannot take them.
+        for &ono in &onos {
+            assert_eq!(handle.set(ono, PROP_GAIN, Value::F32(-3.0)), Ok(()));
+        }
+        task.abort();
+        assert!(task.await.unwrap_err().is_cancelled());
+        assert!(!handle.is_running());
+        let failed: Vec<_> = handle
+            .take_changes()
+            .into_iter()
+            .filter_map(|c| match c {
+                Change::WriteFailed { ono, id, error } => Some((ono, id, error)),
+                _ => None,
+            })
+            .collect();
+        let want: Vec<_> = onos
+            .iter()
+            .map(|&ono| (ono, PROP_GAIN, Error::TaskEnded))
+            .collect();
+        assert_eq!(failed, want);
+        assert_eq!(handle.read(Mirror::state), MirrorState::Lost);
+        assert!(handle.client().is_none());
+        let late = handle.set(onos[0], PROP_GAIN, Value::F32(-4.0));
+        assert_eq!(late, Err(Error::TaskEnded));
+        assert!(handle.take_changes().is_empty());
+    }
+
+    /// A task that panics has ended: a write is refused at once.
+    #[tokio::test]
+    async fn a_task_that_panics_has_ended() {
+        use aes70_model::oca_gain::PROP_GAIN;
+        use aes70_ocp1::Value;
+        let (handle, task) = start(
+            String::from("x"),
+            MirrorOptions::default(),
+            |_| -> core::future::Ready<io::Result<TcpStream>> {
+                // Without the panic message (resume_unwind skips the hook).
+                std::panic::resume_unwind(std::boxed::Box::new("connect"))
+            },
+        );
+        assert!(task.await.unwrap_err().is_panic());
+        assert!(!handle.is_running());
+        assert_eq!(
+            handle.set(1, PROP_GAIN, Value::F32(0.0)),
+            Err(Error::TaskEnded)
+        );
     }
 }

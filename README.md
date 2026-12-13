@@ -117,6 +117,15 @@ This writes the model crate's `src/generated/`, and the `src/generated.rs` of `a
   before (values past the budget are `Unreadable(TooLarge)`). The same
   count is released when the value is replaced or dropped.
   `max_value_bytes` still compares wire bytes. No API change.
+- `aes70-controller`: a write `MirrorHandle::set` accepted no longer
+  vanishes when the mirror's task ends other than by its handles going (a
+  panic, an abort, its runtime shutting down): each write still queued or
+  on the connection ends with `Change::WriteFailed` carrying the new
+  `Error::TaskEnded`. Once the task has ended, `set` returns
+  `Err(Error::TaskEnded)` at once (it was `NotLive`), `watch`, `unwatch`
+  and `watch_all` do nothing, and the wake function is called once. New
+  `MirrorHandle::is_running()`. Code matching `Error` exhaustively
+  already needs a wildcard (`#[non_exhaustive]`).
 
 ## Changes in 0.1.0-alpha.3
 
