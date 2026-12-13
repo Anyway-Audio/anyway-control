@@ -238,6 +238,10 @@ async fn quiet_peer_without_keepalive_stays_open() {
     let (addr, _handle) = start(Limits::default()).await;
     let mut c = Client::connect(addr).await;
     tokio::time::sleep(Duration::from_secs(3600)).await;
+    // Back to real time for the call: paused time would jump to the
+    // client's patience whenever the runtime is idle, even while the answer
+    // is still on its way through the kernel.
+    tokio::time::resume();
     let (name,): (String,) = c.call(1, m(3, 4), &()).await.unwrap();
     assert_eq!(name, "Amp 1");
 }
@@ -313,7 +317,12 @@ async fn peer_that_does_not_read_is_closed() {
 /// Adds from local code that overflow a subscriber's queue when their
 /// member list is announced close the session, and the server closes the
 /// socket even though the peer only listens.
-#[tokio::test(start_paused = true)]
+///
+/// Real time, not paused: with paused time tokio moves the clock to the
+/// next timer whenever the runtime is idle, which includes the moment a
+/// socket's bytes or end are still on their way through the kernel, so the
+/// client's 30 s patience would run out at once.
+#[tokio::test]
 async fn member_announcement_past_the_queue_closes_the_socket() {
     use aes70_device::controls::Mute;
     use aes70_model::{
