@@ -1,0 +1,166 @@
+//! A scripted device for tests: on 127.0.0.1, it answers each (object,
+//! method) as the script says and everything else `NotImplemented`, and
+//! echoes keep-alives.
+
+#![allow(dead_code)]
+
+use aes70_controller::model::{
+    MethodId, OcaClassID, OcaClassIdentification, OcaObjectIdentification, OcaStatus,
+};
+use aes70_controller::ocp1::{
+    decode_pdu, encode_pdu, Framer, Params, Pdu, Response, DEFAULT_MAX_PDU_LEN,
+};
+use std::collections::HashMap;
+use std::io::{Read, Write};
+use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::sync::Arc;
+use std::thread;
+
+/// `OcaRoot.GetRole`.
+pub const GET_ROLE: MethodId = MethodId { level: 1, index: 5 };
+/// `OcaBlock.GetActionObjects`.
+pub const GET_MEMBERS: MethodId = MethodId { level: 3, index: 5 };
+/// `OcaDeviceManager` getters.
+pub const GET_SERIAL_NUMBER: MethodId = MethodId { level: 3, index: 3 };
+pub const GET_DEVICE_NAME: MethodId = MethodId { level: 3, index: 4 };
+pub const GET_MODEL_DESCRIPTION: MethodId = MethodId { level: 3, index: 6 };
+pub const GET_MANUFACTURER: MethodId = MethodId {
+    level: 3,
+    index: 21,
+};
+pub const GET_PRODUCT: MethodId = MethodId {
+    level: 3,
+    index: 22,
+};
+
+pub const BLOCK: &[u16] = &[1, 1, 3];
+pub const GAIN: &[u16] = &[1, 1, 1, 5];
+
+#[derive(Clone, Debug)]
+enum Reply {
+    Ok(u8, Vec<u8>),
+    Status(u8),
+}
+
+/// What the device answers.
+#[derive(Clone, Debug, Default)]
+pub struct Script {
+    replies: HashMap<(u32, MethodId), Reply>,
+}
+
+impl Script {
+    pub fn new() -> Script {
+        Script::default()
+    }
+
+    /// Answers `method` of `ono` OK with `params`.
+    pub fn answer<P: Params>(mut self, ono: u32, method: MethodId, params: &P) -> Script {
+        let mut bytes = Vec::new();
+        params
+            .encode_params(&mut bytes)
+            .expect("the parameters encode");
+        self.replies
+            .insert((ono, method), Reply::Ok(P::COUNT, bytes));
+        self
+    }
+
+    /// Answers `method` of `ono` with `status`.
+    pub fn refuse(mut self, ono: u32, method: MethodId, status: OcaStatus) -> Script {
+        self.replies
+            .insert((ono, method), Reply::Status(status as u8));
+        self
+    }
+
+    pub fn role(self, ono: u32, role: &str) -> Script {
+        self.answer(ono, GET_ROLE, &(role.to_string(),))
+    }
+
+    /// `ono`'s members, each an object number and class ID.
+    pub fn members(self, ono: u32, members: &[(u32, &[u16])]) -> Script {
+        let list: Vec<OcaObjectIdentification> = members
+            .iter()
+            .map(|&(o_no, class_id)| OcaObjectIdentification {
+                o_no,
+                class_identification: OcaClassIdentification {
+                    class_id: OcaClassID(class_id.to_vec()),
+                    class_version: 2,
+                },
+            })
+            .collect();
+        self.answer(ono, GET_MEMBERS, &(list,))
+    }
+
+    fn reply(&self, ono: u32, method: MethodId) -> Reply {
+        self.replies
+            .get(&(ono, method))
+            .cloned()
+            .unwrap_or(Reply::Status(OcaStatus::NotImplemented as u8))
+    }
+
+    /// Serves the script on an ephemeral port of 127.0.0.1, a thread per
+    /// connection, for the rest of the test process.
+    pub fn serve(self) -> SocketAddr {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("a free port");
+        let addr = listener.local_addr().expect("a bound address");
+        let script = Arc::new(self);
+        thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(stream) = stream else { return };
+                let script = Arc::clone(&script);
+                thread::spawn(move || serve_one(stream, &script));
+            }
+        });
+        addr
+    }
+}
+
+fn serve_one(mut stream: TcpStream, script: &Script) {
+    let mut framer = Framer::new(DEFAULT_MAX_PDU_LEN);
+    let mut buf = [0u8; 4096];
+    loop {
+        let n = match stream.read(&mut buf) {
+            Ok(0) | Err(_) => return,
+            Ok(n) => n,
+        };
+        framer.push(&buf[..n]);
+        while let Ok(Some(pdu)) = framer.next_pdu() {
+            let Ok(decoded) = decode_pdu(&pdu) else {
+                return;
+            };
+            let mut out = Vec::new();
+            match decoded.pdu {
+                Pdu::Commands { messages, .. } => {
+                    let replies: Vec<(u32, Reply)> = messages
+                        .iter()
+                        .map(|m| (m.handle, script.reply(m.target, m.method)))
+                        .collect();
+                    let responses = replies
+                        .iter()
+                        .map(|(handle, reply)| match reply {
+                            Reply::Ok(count, params) => Response {
+                                handle: *handle,
+                                status: 0,
+                                param_count: *count,
+                                params,
+                            },
+                            Reply::Status(status) => Response {
+                                handle: *handle,
+                                status: *status,
+                                param_count: 0,
+                                params: &[],
+                            },
+                        })
+                        .collect();
+                    encode_pdu(&Pdu::Responses(responses), &mut out).expect("responses encode");
+                }
+                Pdu::KeepAlive(k) => {
+                    encode_pdu(&Pdu::KeepAlive(k), &mut out).expect("a keep-alive encodes")
+                }
+                _ => {}
+            }
+            if stream.write_all(&out).is_err() {
+                return;
+            }
+        }
+    }
+}

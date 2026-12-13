@@ -6,18 +6,21 @@
 //! or lost the connection (or no outcome within `--timeout`), 64 bad
 //! usage.
 
+mod identity;
 mod print;
+#[cfg(test)]
+#[path = "../tests/support/mod.rs"]
+mod support;
 mod walk;
 
-use aes70_controller::generated::calls::oca_device_manager;
-use aes70_controller::model::object_numbers::DEVICE_MANAGER;
 use aes70_controller::tcp::{connect_tcp, Client};
-use aes70_controller::{Caller, Error, Limits};
+use aes70_controller::{Error, Limits};
 use clap::{Parser, Subcommand};
+use identity::identity;
 use print::Info;
 use std::process::ExitCode;
 use std::time::Duration;
-use walk::{walk, Walk, WalkError};
+use walk::{walk, Walk, WalkError, WalkLimits};
 
 /// A command-line AES70 (OCA) controller.
 #[derive(Parser)]
@@ -98,32 +101,12 @@ async fn connect(target: &Target) -> Result<Client, Failure> {
         })
 }
 
-/// The value, or empty when the device did not give it.
-fn or_empty(value: Result<String, Error>) -> String {
-    value.unwrap_or_default()
-}
-
 async fn info(target: &Target, client: &Client) -> Result<String, Failure> {
-    let dm = DEVICE_MANAGER;
-    let (product, manufacturer, serial, name, walked) = tokio::join!(
-        client.call(oca_device_manager::get_product(dm)),
-        client.call(oca_device_manager::get_manufacturer(dm)),
-        client.call(oca_device_manager::get_serial_number(dm)),
-        client.call(oca_device_manager::get_device_name(dm)),
-        walk(client),
-    );
+    let (identity, walked) = tokio::join!(identity(client), walk(client, WalkLimits::default()));
     let walked = walked.map_err(|e| walk_failure(&target.device, e))?;
     notes(&walked);
-    let (model, version) = match product {
-        Ok(p) => (p.name, p.revision_level),
-        Err(_) => Default::default(),
-    };
     let info = Info {
-        model,
-        manufacturer: or_empty(manufacturer.map(|m| m.name)),
-        serial: or_empty(serial),
-        device_name: or_empty(name),
-        version,
+        identity,
         objects: walked.count,
     };
     Ok(if target.json {
@@ -134,7 +117,7 @@ async fn info(target: &Target, client: &Client) -> Result<String, Failure> {
 }
 
 async fn tree(target: &Target, client: &Client) -> Result<String, Failure> {
-    let walked = walk(client)
+    let walked = walk(client, WalkLimits::default())
         .await
         .map_err(|e| walk_failure(&target.device, e))?;
     notes(&walked);

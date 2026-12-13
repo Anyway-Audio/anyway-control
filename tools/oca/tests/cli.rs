@@ -1,6 +1,11 @@
 //! The built `oca` binary against a two-channel amplifier served in this
 //! test process on 127.0.0.1.
 
+mod support;
+
+#[allow(deprecated)]
+use aes70_controller::model::OcaModelDescription;
+use aes70_controller::model::OcaStatus;
 use aes70_device::controls::{Gain, LevelSensor, Mute};
 use aes70_device::tcp::serve_tcp;
 use aes70_device::{Block, Device, DeviceInfo, Limits};
@@ -8,6 +13,7 @@ use std::net::{SocketAddr, TcpListener};
 use std::process::{Command, Output};
 use std::sync::mpsc;
 use std::thread;
+use support::*;
 
 /// A device built as the `virtual-amp` example builds it, served on an
 /// ephemeral port of 127.0.0.1 by a thread of its own for the rest of the
@@ -171,5 +177,221 @@ fn json_tree_parses() {
             "exact": true,
             "members": [channel(4096, "Ch 1"), channel(4100, "Ch 2")],
         })
+    );
+}
+
+fn stderr(out: &Output) -> String {
+    String::from_utf8(out.stderr.clone()).unwrap()
+}
+
+fn json(out: &Output) -> serde_json::Value {
+    serde_json::from_str(&stdout(out)).unwrap()
+}
+
+#[test]
+fn failing_role_prints_question_mark() {
+    let addr = Script::new()
+        .role(100, "Root")
+        .members(100, &[(4096, GAIN), (4097, GAIN)])
+        .role(4096, "A")
+        .refuse(4097, GET_ROLE, OcaStatus::DeviceError)
+        .serve()
+        .to_string();
+    let out = oca(&["tree", &addr]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert_eq!(
+        stdout(&out),
+        "Root  OcaBlock  #100\n  A  OcaGain  #4096\n  ?  OcaGain  #4097\n"
+    );
+    assert_eq!(stderr(&out), "");
+    let out = oca(&["tree", "--json", &addr]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let tree = json(&out);
+    assert_eq!(tree["members"][0]["role"], "A");
+    assert_eq!(tree["members"][1]["role"], serde_json::Value::Null);
+}
+
+#[test]
+fn control_characters_are_escaped() {
+    let evil = "Evil\n  Fake  OcaGain  #1\x1b[31m\t\r\\\u{202e}";
+    let addr = Script::new()
+        .role(100, "Root")
+        .members(100, &[(4096, GAIN)])
+        .role(4096, evil)
+        .answer(1, GET_DEVICE_NAME, &("Amp\x1b]0;x\x07".to_string(),))
+        .serve()
+        .to_string();
+    let out = oca(&["tree", &addr]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert_eq!(
+        stdout(&out),
+        "Root  OcaBlock  #100\n  Evil\\n  Fake  OcaGain  #1\\u{1b}[31m\\t\\r\\\\\\u{202e}  OcaGain  #4096\n"
+    );
+    // JSON carries the string as it came.
+    let out = oca(&["tree", "--json", &addr]);
+    assert_eq!(json(&out)["members"][0]["role"], evil);
+    let out = oca(&["info", &addr]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert!(
+        stdout(&out).contains("\ndevice name: Amp\\u{1b}]0;x\\u{7}\n"),
+        "{out:?}"
+    );
+    let out = oca(&["info", "--json", &addr]);
+    assert_eq!(json(&out)["device_name"], "Amp\x1b]0;x\x07");
+}
+
+#[test]
+fn empty_role_prints_no_role() {
+    let addr = Script::new()
+        .role(100, "")
+        .members(100, &[(4096, GAIN)])
+        .role(4096, "Gain")
+        .serve()
+        .to_string();
+    let out = oca(&["tree", &addr]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert_eq!(
+        stdout(&out),
+        "(no role)  OcaBlock  #100\n  Gain  OcaGain  #4096\n"
+    );
+    let out = oca(&["tree", "--json", &addr]);
+    assert_eq!(json(&out)["role"], "");
+}
+
+#[test]
+fn identity_errors_print_empty_values() {
+    // Every identity getter, 3.6 included, is NotImplemented.
+    let addr = Script::new()
+        .role(100, "Root")
+        .members(100, &[])
+        .refuse(1, GET_SERIAL_NUMBER, OcaStatus::DeviceError)
+        .serve()
+        .to_string();
+    let out = oca(&["info", &addr]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert_eq!(
+        stdout(&out),
+        "model: \nmanufacturer: \nserial: \ndevice name: \nversion: \nobjects: 1\n"
+    );
+    assert_eq!(stderr(&out), "");
+}
+
+#[test]
+#[allow(deprecated)] // OcaModelDescription, what such a device answers
+fn identity_falls_back_to_model_description() {
+    let addr = Script::new()
+        .role(100, "Root")
+        .members(100, &[])
+        .refuse(1, GET_PRODUCT, OcaStatus::NotImplemented)
+        .refuse(1, GET_MANUFACTURER, OcaStatus::BadMethod)
+        .answer(
+            1,
+            GET_MODEL_DESCRIPTION,
+            &(OcaModelDescription {
+                manufacturer: "Maker".into(),
+                name: "Model X".into(),
+                version: "2.0".into(),
+            },),
+        )
+        .answer(1, GET_SERIAL_NUMBER, &("S1".to_string(),))
+        .answer(1, GET_DEVICE_NAME, &("Dev".to_string(),))
+        .serve()
+        .to_string();
+    let out = oca(&["info", &addr]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert_eq!(
+        stdout(&out),
+        "model: Model X\nmanufacturer: Maker\nserial: S1\ndevice name: Dev\nversion: 2.0\nobjects: 1\n"
+    );
+}
+
+#[test]
+fn failing_root_members_exit_1() {
+    let addr = Script::new()
+        .role(100, "Root")
+        .refuse(100, GET_MEMBERS, OcaStatus::DeviceError)
+        .serve()
+        .to_string();
+    for command in ["tree", "info"] {
+        let out = oca(&[command, &addr]);
+        assert_eq!(out.status.code(), Some(1), "{out:?}");
+        assert!(out.stdout.is_empty(), "{out:?}");
+        assert_eq!(
+            stderr(&out),
+            format!(
+                "oca: {addr}: cannot read the members of the root block: the device answered DeviceError\n"
+            )
+        );
+    }
+}
+
+#[test]
+fn failing_deeper_members_is_a_note() {
+    let addr = Script::new()
+        .role(100, "Root")
+        .members(100, &[(4096, BLOCK), (4097, GAIN)])
+        .role(4096, "Ch")
+        .refuse(4096, GET_MEMBERS, OcaStatus::DeviceError)
+        .role(4097, "G")
+        .serve()
+        .to_string();
+    let out = oca(&["tree", &addr]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert_eq!(
+        stdout(&out),
+        "Root  OcaBlock  #100\n  Ch  OcaBlock  #4096\n  G  OcaGain  #4097\n"
+    );
+    assert_eq!(
+        stderr(&out),
+        "oca: cannot read the members of #4096: the device answered DeviceError\n"
+    );
+}
+
+#[test]
+fn block_listing_itself_ends_there() {
+    let addr = Script::new()
+        .role(100, "Root")
+        .members(100, &[(4096, BLOCK)])
+        .role(4096, "Loop")
+        .members(4096, &[(4096, BLOCK), (100, BLOCK), (4097, GAIN)])
+        .role(4097, "G")
+        .serve()
+        .to_string();
+    let out = oca(&["tree", &addr]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert_eq!(
+        stdout(&out),
+        "Root  OcaBlock  #100\n  Loop  OcaBlock  #4096\n    G  OcaGain  #4097\n"
+    );
+    assert_eq!(
+        stderr(&out),
+        "oca: skipped 2 repeated listings of objects already in the tree\n"
+    );
+    let out = oca(&["info", &addr]);
+    assert!(stdout(&out).ends_with("objects: 3\n"), "{out:?}");
+}
+
+#[test]
+fn object_under_two_blocks_prints_once() {
+    let addr = Script::new()
+        .role(100, "Root")
+        .members(100, &[(4096, BLOCK), (4097, BLOCK)])
+        .role(4096, "A")
+        .role(4097, "B")
+        .members(4096, &[(4098, GAIN)])
+        .members(4097, &[(4098, GAIN), (4099, GAIN)])
+        .role(4098, "Shared")
+        .role(4099, "Own")
+        .serve()
+        .to_string();
+    let out = oca(&["tree", &addr]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert_eq!(
+        stdout(&out),
+        "Root  OcaBlock  #100\n  A  OcaBlock  #4096\n    Shared  OcaGain  #4098\n  B  OcaBlock  #4097\n    Own  OcaGain  #4099\n"
+    );
+    assert_eq!(
+        stderr(&out),
+        "oca: skipped 1 repeated listing of objects already in the tree\n"
     );
 }
