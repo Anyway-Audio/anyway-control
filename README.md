@@ -198,6 +198,13 @@ This writes the model crate's `src/generated/`, and the `src/generated.rs` of `a
   device that never had a hook behaves exactly as before.
   `DeviceManager`'s `Debug` output now lists these items and whether a hook
   is set.
+- `aes70-controller`: the live mirror no longer reads an exception
+  notification (Notification2 with the exception flag) of PropertyChanged
+  as a property change: its data is exception data, so no stored value,
+  limit or label changes (before, data that happened to parse as a change
+  was stored as the value). The mirror gives the new
+  `Change::Exception(ono)` instead, once while one for the object waits
+  unread. `oca watch` ignores it.
 
 ## Changes in 0.1.0-alpha.3
 

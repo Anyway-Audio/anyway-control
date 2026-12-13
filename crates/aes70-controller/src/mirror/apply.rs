@@ -202,7 +202,9 @@ impl Mirror {
 
     /// A notification; only property changes of objects held do anything.
     /// A change of an object's label is kept in its entry whether or not
-    /// the object is watched (a block's subscription brings it too).
+    /// the object is watched (a block's subscription brings it too). An
+    /// exception notification (its data exception data, not a change)
+    /// changes nothing held: it gives `Change::Exception`.
     pub(super) fn notification(&mut self, n: &Notification) {
         if n.event != oca_root::EVENT_PROPERTY_CHANGED || self.state == MirrorState::Lost {
             return;
@@ -210,6 +212,10 @@ impl Mirror {
         let Some(entry) = self.objects.get(&n.emitter) else {
             return;
         };
+        if n.exception {
+            self.feed.push(super::Change::Exception(n.emitter));
+            return;
+        }
         let Ok(raw) = PropertyChangedRaw::parse(&n.data) else {
             return;
         };

@@ -26,6 +26,8 @@ pub(super) struct Feed {
     queue: VecDeque<Change>,
     /// The (object, property) pairs with a `Property` change waiting.
     waiting: BTreeSet<(u32, PropertyId)>,
+    /// The objects with an `Exception` change waiting.
+    exceptions: BTreeSet<u32>,
     overflowed: bool,
     max: usize,
     /// Changes queued since the feed was made, `Overflow` included.
@@ -39,6 +41,7 @@ impl Feed {
         Feed {
             queue: VecDeque::new(),
             waiting: BTreeSet::new(),
+            exceptions: BTreeSet::new(),
             overflowed: false,
             max,
             queued: 0,
@@ -57,6 +60,18 @@ impl Feed {
                     return;
                 }
                 self.waiting.insert((ono, id));
+            }
+            Change::Exception(ono) => {
+                if self.exceptions.contains(&ono) {
+                    return;
+                }
+                if self.queue.len() >= self.max {
+                    self.overflow();
+                    if self.queue.len() >= self.max.saturating_mul(2) {
+                        return;
+                    }
+                }
+                self.exceptions.insert(ono);
             }
             Change::State(_) | Change::Identity | Change::Truncated | Change::Ended => {}
             Change::WriteFailed { .. } => self.failed += 1,
@@ -78,6 +93,9 @@ impl Feed {
         match &change {
             Change::Property { ono, id } => {
                 self.waiting.remove(&(*ono, *id));
+            }
+            Change::Exception(ono) => {
+                self.exceptions.remove(ono);
             }
             Change::Overflow => self.overflowed = false,
             Change::WriteFailed { .. } => self.failed -= 1,

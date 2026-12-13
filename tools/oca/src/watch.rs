@@ -245,7 +245,10 @@ impl Run {
         let mut to_watch = None;
         for change in changes {
             // Anything but a value may have changed the tree, or roles.
-            if !matches!(change, Change::Property { .. } | Change::Truncated) {
+            if !matches!(
+                change,
+                Change::Property { .. } | Change::Truncated | Change::Exception(_)
+            ) {
                 self.paths = None;
             }
             match change {

@@ -234,6 +234,12 @@ pub enum Change {
         id: PropertyId,
         error: Error,
     },
+    /// The device sent an exception notification (Notification2 with the
+    /// exception flag) of PropertyChanged for this object: its data is
+    /// exception data, not a change, so no value, limit or label held
+    /// changes (the property it concerns cannot be known). Given once
+    /// while one for the object waits unread, in any state but `Lost`.
+    Exception(u32),
     /// The feed passed `MirrorLimits::max_changes` and lost changes:
     /// re-read every object shown.
     Overflow,

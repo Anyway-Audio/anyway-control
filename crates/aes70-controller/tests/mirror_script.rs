@@ -545,3 +545,52 @@ fn hostile_input_during_sync_still_reaches_live() {
     assert_eq!(s.mirror.state(), MirrorState::Live);
     assert!(s.mirror.object(4096).unwrap().watched);
 }
+
+/// An exception notification of PropertyChanged carries exception data,
+/// not a change: even data that would read as one changes no value nor
+/// label; the reader is told once, by `Change::Exception`.
+#[test]
+fn an_exception_notification_changes_no_value() {
+    let answer = |c: &Sent| match (c.target, c.method) {
+        (ROOT, GET_MEMBERS) => one(&vec![member(4096, OCA_GAIN.class_id)]),
+        (4096, GET_ROLE) => one(&String::from("g")),
+        (4096, oca_worker::GET_LABEL) => one(&String::from("Gain")),
+        (4096, m) if m == oca_gain::GET_GAIN => support::mirror::gain_reply(0.0),
+        _ => base(c),
+    };
+    let mut s = Scripted::new(MirrorLimits::default());
+    s.serve(answer);
+    s.mirror.watch(&mut s.conn, 4096, 0);
+    s.serve(answer);
+    s.changes();
+    let gain = |s: &Scripted| {
+        s.mirror
+            .object(4096)
+            .unwrap()
+            .property(oca_gain::PROP_GAIN)
+            .unwrap()
+            .state
+            .clone()
+    };
+    assert_eq!(gain(&s), ValueState::Current(Value::F32(0.0)));
+    // Data that parses as a change of the gain to 5 dB, and of the label.
+    let as_gain = changed(oca_gain::PROP_GAIN, &5.0f32.to_be_bytes());
+    let as_label = changed(
+        oca_worker::PROP_LABEL,
+        &to_bytes(&String::from("Wrong")).unwrap(),
+    );
+    for data in [&as_gain, &as_label, &as_gain] {
+        let pdu = Script::notification2(4096, PROPERTY_CHANGED, true, data);
+        assert!(!s.notify(&pdu));
+    }
+    assert_eq!(gain(&s), ValueState::Current(Value::F32(0.0)));
+    assert_eq!(
+        s.mirror.object(4096).unwrap().label.as_deref(),
+        Some("Gain")
+    );
+    assert_eq!(s.changes(), [Change::Exception(4096)], "once while unread");
+    // The same data without the flag is a change.
+    let pdu = Script::notification2(4096, PROPERTY_CHANGED, false, &as_gain);
+    s.notify(&pdu);
+    assert_eq!(gain(&s), ValueState::Current(Value::F32(5.0)));
+}

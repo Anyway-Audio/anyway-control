@@ -521,6 +521,13 @@ measures a mirror of about 100,000 objects against `max_total_bytes`.
   `Error::Exception(data)`, carrying the exception data as bytes;
   `property_changed` returns it; every generated reader gives `None`.
   Code that took an exception's bytes as a value now gets the error.
+- `aes70-controller`: the live mirror no longer reads an exception
+  notification (Notification2 with the exception flag) of PropertyChanged
+  as a property change: its data is exception data, so no stored value,
+  limit or label changes (before, data that happened to parse as a change
+  was stored as the value). The mirror gives the new
+  `Change::Exception(ono)` instead, once while one for the object waits
+  unread. `oca watch` ignores it.
 
 ## Rust version
 
@@ -566,6 +573,7 @@ the model nor the wire-format notes settle, one line each:
 - a subscribe the device refuses leaves the object not followed and, once Live, gives Change::Object; a watched object keeps watched, its values read once, and a later watch tries the subscribe again
 - the mirror has at most 32 of its own commands started at once
 - a label never fails and never delays the tree: the mirror reads each object's label, when its class has one (by name, the nearest Label with a getter: OcaWorker 2.3, OcaAgent 2.1), only once Live, after all other work, at most 4 at once; each label read that changes the entry gives Change::Object; a refusal by status (BadONo included) or an answer past max_value_bytes leaves it None and truncates nothing; after a label read times out no more are asked on that connection and what was known is kept; a label PropertyChanged from any object held updates it
+- an exception notification of PropertyChanged (Notification2 with the exception flag) changes nothing the mirror holds, the property it concerns being unknown; it gives Change::Exception, once while one for the object waits unread
 - a block's members are read again whenever it becomes followed
 - a subscribe, a block's member list or the manager list of the mirror's that times out is sent again once; a subscribe timing out again counts as a refusal
 - a block's member list or the manager list the mirror cannot read (refused, not decoding, or timed out twice) truncates the mirror; the block keeps the list it had, with members_read false, and once Live gives Change::Object
