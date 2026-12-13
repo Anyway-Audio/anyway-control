@@ -25,7 +25,7 @@ use std::future::Future;
 use std::net::SocketAddr;
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::{TcpListener, TcpStream};
+use tokio::net::{TcpListener, TcpSocket, TcpStream};
 use tokio::sync::watch;
 use tokio::time::timeout;
 
@@ -478,8 +478,18 @@ where
 /// `Error::OutputFull`; the connection stays open.
 #[tokio::test]
 async fn peer_that_never_reads_makes_calls_fail_not_queue() {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let addr = listener.local_addr().unwrap();
+    // The peer's receive buffer is small and fixed, set before `listen` so
+    // that the accepted socket has it too. Left to the kernel it grows as
+    // data arrives (Linux takes 2.5 MiB at once and several tens of KiB
+    // more over the next second, up to `tcp_rmem` and `tcp_wmem`), so the
+    // point at which the connection's own queue starts to fill would depend
+    // on the machine and on timing. With a fixed buffer the client's
+    // socket takes what it can and then nothing more, ever.
+    let socket = TcpSocket::new_v4().unwrap();
+    socket.set_recv_buffer_size(4096).unwrap();
+    socket.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+    let addr = socket.local_addr().unwrap();
+    let listener = socket.listen(16).unwrap();
     let (held_tx, held) = tokio::sync::oneshot::channel::<TcpStream>();
     tokio::spawn(async move {
         let (stream, _) = listener.accept().await.unwrap();
@@ -499,7 +509,8 @@ async fn peer_that_never_reads_makes_calls_fail_not_queue() {
         async move { client.call(call).await }
     };
     use aes70_controller::model::oca_gain::{GET_GAIN, SET_GAIN};
-    // 64 MiB at most: far more than loopback buffers hold.
+    // 64 MiB at most: far more than the client's socket takes (about
+    // 2 MiB on Linux with the peer's buffer fixed).
     call_until_refused(|| call(SET_GAIN, 16 << 10)).await;
     // Still open; a new call is refused at once.
     assert_eq!(
