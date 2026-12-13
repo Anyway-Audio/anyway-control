@@ -19,7 +19,7 @@ This crate is early: expect its API to change between alpha releases.
 | `device` | `aes70_net::device` | `Server`, `ServerBuilder`, `DeviceHandle`, `serve_tcp`: a device served over TCP and any byte stream |
 | `controller` | `aes70_net::controller` | `Client`, `connect_tcp`, `connect_stream`: a controller connected over TCP and any byte stream; `mirror_tcp`, `mirror`, `MirrorHandle`, `MirrorOptions`: the live mirror over either, with reconnection |
 | `websocket` (with `device`) | `aes70_net::ws` | `WsStream`: a WebSocket, its handshake done, as a byte stream for `DeviceHandle::accept_stream`; `config`, `SUBPROTOCOL`, `MAX_MESSAGE_BYTES`, `TEXT_CLOSE_CODE` |
-| `web` (with `websocket`) | `aes70_net::web` | `WebOptions`, `File`: a web listener serving a page's files and the WebSocket upgrade on one HTTP port, to pages from the local network only |
+| `web` (with `websocket`) | `aes70_net::web` | `WebOptions`, `File`; `ServerBuilder::web` and `web_or`, `ListenerKind::WebSocket`: a web listener serving a page's files and the WebSocket upgrade on one HTTP port, to pages from the local network only |
 
 No feature is on by default. Each feature brings in tokio (`net`,
 `rt`, `sync`, `time`); with no feature the crate is empty but for
@@ -324,6 +324,77 @@ assert_eq!(name, "Amp 1");
 # fn main() {}
 ```
 
+## A page and OCP.1 over WebSocket (feature `web`)
+
+`ServerBuilder::web(addr, options)` adds a web listener: one HTTP port
+serving the files of `WebOptions::files` (a table in memory, filled with
+`include_bytes!`; there is no file system behind it) and, on
+`WebOptions::ws_path` (`/` by default), the WebSocket upgrade to OCP.1
+with the subprotocol `AES70-OCP.1`. Each WebSocket is a session of the
+device like a TCP connection, in the same session table.
+`ServerBuilder::web_or(addr, fallback, options)` binds `fallback` when
+`addr` cannot be bound (port 80 without the right to it); `Server::bound`
+lists the listener as `ListenerKind::WebSocket` with the port it got.
+
+```rust
+# #[cfg(feature = "web")]
+# fn main() -> std::io::Result<()> {
+use aes70_device::{Device, DeviceInfo, Limits};
+use aes70_net::device::{ListenerKind, Server};
+use aes70_net::web::{File, WebOptions};
+
+static FILES: &[File] = &[
+    File::new("/index.html", "text/html; charset=utf-8", b"<!doctype html><title>Amp</title>"),
+    // A gzipped file is sent as it is, with Content-Encoding: gzip:
+    // File::gzip("/app.wasm", "application/wasm", include_bytes!("app.wasm.gz")),
+];
+
+# tokio::runtime::Builder::new_current_thread().enable_all().build()?.block_on(async {
+let device = Device::new(DeviceInfo::default(), Limits::default());
+// An engine would bind 0.0.0.0:80, falling back to a high port.
+let (server, _handle) = Server::builder(device)
+    .tcp("127.0.0.1:0".parse().unwrap())
+    .web_or(
+        "127.0.0.1:80".parse().unwrap(),
+        "127.0.0.1:0".parse().unwrap(),
+        WebOptions::new(FILES).allow_host("studio.example"),
+    )
+    .start()
+    .await?;
+let web = server.bound()[1];
+assert_eq!(web.kind, ListenerKind::WebSocket);
+println!("open http://{}/", web.addr);
+tokio::spawn(server.run());
+# Ok(())
+# })
+# }
+# #[cfg(not(feature = "web"))]
+# fn main() {}
+```
+
+Who may connect (the owner's ruling: control only from pages served by
+engines on the local network): every request's `Host`, and the upgrade's
+`Origin` when there is one, must be an IPv4 literal in 10/8, 172.16/12,
+192.168/16, 169.254/16 or 127/8, a bracketed IPv6 literal in fc00::/7,
+fe80::/10 or `::1`, a name ending in `.local`, `localhost`, or a host
+listed with `WebOptions::allow_host`; anything else is 403. The `Host`
+rule stops DNS rebinding. `Origin` must be `http://` (an `https` page
+cannot open `ws://` anyway); `Origin: null` is refused unless
+`WebOptions::allow_null_origin`. Hosts are read strictly: lower case, no
+trailing dot, no user information, no IPv6 zone, an IPv4 literal only as
+four plain decimal parts (`2130706433` and `0x7f.1` are refused). An
+upgrade with no `Origin` (a program, not a browser) is accepted.
+
+Files: `GET` and `HEAD` only (405 otherwise, with `Allow`), the path
+matched exactly (404), `/` served as `WebOptions::index`
+(`/index.html`); gzip when the request takes it, 406 when only a gzipped
+form exists and it does not. Every answer has `Content-Length`,
+`Cache-Control: no-cache`, `X-Content-Type-Options: nosniff` and
+`Connection: close`; files have the `Content-Security-Policy`
+`web::CONTENT_SECURITY_POLICY` (the page's own scripts, styles and
+WebAssembly, `connect-src 'self' ws:` so the page reaches other engines,
+nothing else, no framing).
+
 ## Limits
 
 - Per connection the server holds at most one batch taken from the device
@@ -348,10 +419,32 @@ assert_eq!(name, "Amp 1");
   file descriptors or memory pauses that listener for 100 ms; a listener
   that is unusable ends `Server::run` with its error.
 
+- The web listener (feature `web`): a request head within 8 KiB
+  (`web::MAX_HEAD_BYTES`, 431 past it) and 64 fields, and within 5 s
+  (`web::HEAD_TIMEOUT`, 408) of the whole head, however slowly it comes;
+  an answer written within 30 s (`web::RESPONSE_TIMEOUT`); one request per
+  connection. At most 8 connections between accept and session at once
+  per listener (`web::MAX_HANDSHAKES`): one more is closed at once,
+  unanswered, so 8 idle connections hold off new pages for up to 5 s.
+  Before its session, a connection holds its 8 KiB head buffer and its
+  handshake's state; `tests/hostile_web.rs` measured 97 KB above the
+  baseline for 1,000 idle connections (8 of them held).
+- A WebSocket session is under the TCP session's bounds (the device's
+  queue, one batch held by the server) plus what `ws::WsStream` holds: at
+  most one message of 64 KiB (`ws::MAX_MESSAGE_BYTES`) coming in, one
+  being assembled from fragments, one going out (and two control frames)
+  and a 4 KiB read buffer, under 261 KiB. A message or frame over 64 KiB
+  closes the WebSocket with 1009. A peer that does not read leaves its
+  bytes queued in the device until `Limits::max_queued_bytes` closes the
+  session, as over TCP.
+
 `tests/hostile_device.rs` sends damaged, oversized and endless input over
 TCP beside a well-behaved client and checks that nothing panics, the
 well-behaved client is still answered, and memory stays bounded and returns
-to its baseline.
+to its baseline. `tests/hostile_web.rs` does the same for the web
+listener: 1,000 idle connections, a head a byte at a time, 64 KiB + 1 in
+one message, fragments for ever, empty fragments, a peer that never
+reads.
 
 ## What is not there
 
@@ -360,6 +453,8 @@ to its baseline.
 - No UDP.
 - No WebSocket client (the controller side), and no `wss://`: hand a
   TLS WebSocket of your own to `accept_stream` as a `WsStream`.
+- No HTTP keep-alive, no ranges, no conditional requests, no directory
+  listing, no file system: the web listener serves a fixed table.
 - No discovery (mDNS / DNS-SD).
 
 ## Changes since 0.1.0-alpha.5
@@ -376,6 +471,10 @@ Not yet released; the version is still `0.1.0-alpha.5`.
   Host and Origin policy and limits of a web listener (one request per
   connection; the head within 8 KiB and 5 s; the WebSocket upgrade with
   the subprotocol `AES70-OCP.1`, PROVISIONAL).
+- `ServerBuilder::web(addr, options)` and `web_or(addr, fallback,
+  options)` add a web listener to a server (feature `web`);
+  `ListenerKind::WebSocket` names it in `Server::bound`. A WebSocket
+  session shares the device's session table with TCP.
 
 - `controller`: at most 256 streams of closed connections are shut down
   at once in the process (the device server already had this bound); a

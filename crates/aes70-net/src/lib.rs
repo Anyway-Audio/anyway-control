@@ -20,7 +20,6 @@ pub mod ws;
 
 // The web listener's files, policy and handshake (feature `web`).
 #[cfg(feature = "web")]
-#[cfg_attr(not(test), allow(dead_code))] // Until ServerBuilder::web uses it.
 pub mod web;
 
 /// Rules of the network adapters that neither the standard nor the

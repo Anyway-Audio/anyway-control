@@ -27,12 +27,26 @@
 //! queued (taken only once the previous one is written and flushed), so a
 //! peer that does not read leaves its bytes queued in the device, where
 //! `Limits::max_queued_bytes` bounds them and closes the session.
+//!
+//! With feature `web`, a listener added with
+//! [`ServerBuilder::web`](crate::device::ServerBuilder::web) serves a page's
+//! files and the WebSocket upgrade on one HTTP port (see `web`); each
+//! WebSocket, once its handshake is done, is a session like any other, in
+//! the same session table and under the same bounds (a
+//! [`WsStream`](crate::ws::WsStream) adds at most one message of 64 KiB and
+//! its read buffers to what a TCP connection holds). The handshakes run in
+//! the server's task, at most `WebOptions::max_handshakes` (8) at once per
+//! listener; a connection accepted past that is closed at once.
 
+#[cfg(feature = "web")]
+use crate::web::WebOptions;
 use aes70_device::{Device, SessionId};
 use std::future::{poll_fn, Future};
 use std::io;
 use std::net::{Ipv4Addr, SocketAddr};
 use std::pin::Pin;
+#[cfg(feature = "web")]
+use std::sync::Arc;
 use std::task::{Context, Poll};
 use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
@@ -78,6 +92,9 @@ enum Job {
 pub enum ListenerKind {
     /// OCP.1 over TCP.
     Tcp,
+    /// HTTP: a page's files, and OCP.1 over WebSocket (feature `web`).
+    #[cfg(feature = "web")]
+    WebSocket,
 }
 
 /// One listener of a [`Server`], as bound.
@@ -94,6 +111,9 @@ pub struct Bound {
 enum Wanted {
     Tcp(SocketAddr),
     TcpListener(TcpListener),
+    /// A web listener at the first address, else at the second.
+    #[cfg(feature = "web")]
+    Web(SocketAddr, Option<SocketAddr>, WebOptions),
 }
 
 /// What a [`Server`] is to bind; [`ServerBuilder::start`] binds it.
@@ -113,7 +133,7 @@ impl core::fmt::Debug for ServerBuilder {
 
 /// A device with its listeners bound; [`Server::run`] serves it.
 pub struct Server {
-    listeners: Vec<TcpListener>,
+    listeners: Vec<(TcpListener, Web)>,
     bound: Vec<Bound>,
     device: Device,
     jobs: mpsc::Receiver<Job>,
@@ -158,6 +178,27 @@ impl ServerBuilder {
         self
     }
 
+    /// Adds a web listener to bind at `addr` (feature `web`): HTTP, serving
+    /// the files of `options` and the WebSocket upgrade to OCP.1, to pages
+    /// of the local network only (see `web`). [`Server::bound`] gives its
+    /// port as [`ListenerKind::WebSocket`].
+    #[cfg(feature = "web")]
+    pub fn web(mut self, addr: SocketAddr, options: WebOptions) -> Self {
+        self.wanted.push(Wanted::Web(addr, None, options));
+        self
+    }
+
+    /// As [`ServerBuilder::web`], at `addr`, or at `fallback` when `addr`
+    /// cannot be bound (port 80 refused to a program without the right to
+    /// it, say, or taken): [`Server::bound`] tells which, and the caller
+    /// prints it. Only a failure to bind `fallback` fails
+    /// [`ServerBuilder::start`].
+    #[cfg(feature = "web")]
+    pub fn web_or(mut self, addr: SocketAddr, fallback: SocketAddr, options: WebOptions) -> Self {
+        self.wanted.push(Wanted::Web(addr, Some(fallback), options));
+        self
+    }
+
     /// Binds everything asked for, in the order given. The first failure
     /// is returned and nothing stays bound; the device goes with the
     /// builder, so a retry (on another port, say) needs a new one. A server with no listener is
@@ -169,15 +210,30 @@ impl ServerBuilder {
         let mut bound = Vec::with_capacity(wanted.len());
         for w in wanted {
             // On an error the listeners bound so far are dropped: closed.
-            let listener = match w {
-                Wanted::Tcp(addr) => TcpListener::bind(addr).await?,
-                Wanted::TcpListener(listener) => listener,
+            let (listener, web) = match w {
+                Wanted::Tcp(addr) => (TcpListener::bind(addr).await?, None),
+                Wanted::TcpListener(listener) => (listener, None),
+                #[cfg(feature = "web")]
+                Wanted::Web(addr, fallback, options) => {
+                    let listener = match (TcpListener::bind(addr).await, fallback) {
+                        (Ok(l), _) => l,
+                        (Err(_), Some(fallback)) => TcpListener::bind(fallback).await?,
+                        (Err(e), None) => return Err(e),
+                    };
+                    (listener, Some(Arc::new(options)))
+                }
             };
             bound.push(Bound {
-                kind: ListenerKind::Tcp,
+                kind: match &web {
+                    None => ListenerKind::Tcp,
+                    #[cfg(feature = "web")]
+                    Some(_) => ListenerKind::WebSocket,
+                    #[cfg(not(feature = "web"))]
+                    Some(never) => match *never {},
+                },
                 addr: listener.local_addr()?,
             });
-            listeners.push(listener);
+            listeners.push((listener, web));
         }
         let (tx, rx) = mpsc::channel(JOB_QUEUE);
         Ok((
@@ -432,11 +488,27 @@ fn retire(closing: &mut Vec<Closing>, stream: Box<dyn ByteStream>) {
     });
 }
 
+/// What a listener serves beside OCP.1 over TCP: `None` for that, the web
+/// options for a web listener.
+#[cfg(feature = "web")]
+type Web = Option<Arc<WebOptions>>;
+#[cfg(not(feature = "web"))]
+type Web = Option<core::convert::Infallible>;
+
+/// A web connection between accept and session: its stream once it is a
+/// WebSocket, `None` once it was answered (a file, an error) or failed.
+#[cfg(feature = "web")]
+type Handshake = Pin<Box<dyn Future<Output = Option<Box<dyn ByteStream>>> + Send>>;
+
 /// One TCP listener and its pause after an accept error.
 struct Listener {
     listener: TcpListener,
     pause: Pin<Box<Sleep>>,
     paused: bool,
+    /// For a web listener, its options and its connections not yet
+    /// sessions.
+    #[cfg(feature = "web")]
+    web: Option<(Arc<WebOptions>, Vec<Handshake>)>,
 }
 
 /// Milliseconds since `start`, the device's clock.
@@ -548,6 +620,18 @@ impl State {
                     progressed = true;
                     // Without it the session still works, only slower.
                     let _ = stream.set_nodelay(true);
+                    #[cfg(feature = "web")]
+                    if let Some((options, handshakes)) = &mut l.web {
+                        // Past the bound the stream is dropped: closed.
+                        if handshakes.len() < options.max_handshakes {
+                            let options = Arc::clone(options);
+                            handshakes.push(Box::pin(async move {
+                                let ws = crate::web::serve(stream, &options).await?;
+                                Some(Box::new(ws) as Box<dyn ByteStream>)
+                            }));
+                        }
+                        continue;
+                    }
                     admit(
                         &mut self.device,
                         &mut self.connections,
@@ -568,6 +652,34 @@ impl State {
                     }
                 }
                 Poll::Pending => {}
+            }
+        }
+
+        // Web connections: answered, or handed over as sessions. Polled
+        // after the accepts, so that a new one registers its wakers now.
+        #[cfg(feature = "web")]
+        for l in &mut self.listeners {
+            let Some((_, handshakes)) = &mut l.web else {
+                continue;
+            };
+            let mut i = 0;
+            while let Some(h) = handshakes.get_mut(i) {
+                match h.as_mut().poll(cx) {
+                    Poll::Pending => i += 1,
+                    Poll::Ready(stream) => {
+                        progressed = true;
+                        drop(handshakes.swap_remove(i));
+                        if let Some(stream) = stream {
+                            admit(
+                                &mut self.device,
+                                &mut self.connections,
+                                &mut self.closing,
+                                stream,
+                                now,
+                            );
+                        }
+                    }
+                }
             }
         }
 
@@ -701,10 +813,16 @@ impl Server {
             device,
             listeners: listeners
                 .into_iter()
-                .map(|listener| Listener {
-                    listener,
-                    pause: Box::pin(sleep_until(start)),
-                    paused: false,
+                .map(|(listener, web)| {
+                    #[cfg(not(feature = "web"))]
+                    let _: Web = web;
+                    Listener {
+                        listener,
+                        pause: Box::pin(sleep_until(start)),
+                        paused: false,
+                        #[cfg(feature = "web")]
+                        web: web.map(|options| (options, Vec::new())),
+                    }
                 })
                 .collect(),
             jobs: Some(jobs),
