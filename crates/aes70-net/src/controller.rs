@@ -20,6 +20,10 @@
 //! the stream is shut down (`poll_shutdown`, given up to 5 s, in a task of
 //! its own) unless it failed.
 //!
+//! [`mirror_tcp`](crate::controller::mirror_tcp) and
+//! [`mirror`](crate::controller::mirror()) run the live mirror on such a
+//! task, over TCP or any stream a connect closure gives, reconnecting.
+//!
 //! Each [`Subscription`](crate::controller::Subscription) buffers up to [`SUBSCRIPTION_BUFFER`](crate::controller::SUBSCRIPTION_BUFFER)
 //! (256) notifications and [`SUBSCRIPTION_BUFFER_BYTES`](crate::controller::SUBSCRIPTION_BUFFER_BYTES)
 //! (1 MiB) of their data. When one more comes in, the oldest are dropped
@@ -43,8 +47,10 @@ use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::{TcpStream, ToSocketAddrs};
 use tokio::sync::{mpsc, oneshot, watch, Notify};
 
+mod mirror;
 mod task;
 mod wire;
+pub use mirror::{mirror, mirror_tcp, MirrorHandle, MirrorOptions};
 use task::runner;
 use wire::Wire;
 

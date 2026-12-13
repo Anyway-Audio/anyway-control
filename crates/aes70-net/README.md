@@ -15,7 +15,7 @@ Not yet published (`publish = false`), and early.
 | Feature | Module | What it brings |
 |---|---|---|
 | `device` | `aes70_net::device` | `Server`, `ServerBuilder`, `DeviceHandle`, `serve_tcp`: a device served over TCP and any byte stream |
-| `controller` | `aes70_net::controller` | `Client`, `connect_tcp`, `connect_stream`: a controller connected over TCP and any byte stream |
+| `controller` | `aes70_net::controller` | `Client`, `connect_tcp`, `connect_stream`: a controller connected over TCP and any byte stream; `mirror_tcp`, `mirror`, `MirrorHandle`, `MirrorOptions`: the live mirror over either, with reconnection |
 
 No feature is on by default. Each feature brings in tokio (`net`,
 `rt`, `sync`, `time`); with no feature the crate is empty but for
@@ -126,6 +126,105 @@ while let Some(value) = changes.next().await {
   closed is `Err(Error::Closed(reason))` at once.
 - The connection's clock counts milliseconds of tokio's `Instant` from the
   connect.
+
+## The live mirror over the network
+
+`controller::mirror_tcp(addr, options)` starts a task that connects to
+the device (`TCP_NODELAY` on), runs `aes70-controller`'s `Mirror` on the
+connection and, with `MirrorOptions::reconnect` (on by default),
+connects again after a failed attempt or a loss, waiting
+`first_retry_ms` (doubled after each attempt that does not reach
+`Live`, up to `max_retry_ms`). The `MirrorHandle` it returns reads the
+copy and asks for work from any thread, async or not: `read`,
+`take_changes`, `watch`, `unwatch`, `watch_all`, `set`, `changed`,
+`set_waker`, `client` (a `Client` sharing the mirrored connection),
+`is_running`, `last_loss` and `failed_attempts`. A graphical program runs
+the mirror on a tokio runtime and reads it from its own thread; the waker
+asks for a redraw (the address is an example):
+
+```rust,no_run
+# #[cfg(feature = "controller")]
+# fn main() {
+use aes70_controller::mirror::{Change, MirrorState};
+use aes70_controller::model::oca_gain;
+use aes70_controller::ocp1::Value;
+use aes70_net::controller::{mirror_tcp, MirrorOptions};
+
+let runtime = tokio::runtime::Builder::new_multi_thread()
+    .enable_all()
+    .build()
+    .expect("a runtime");
+let _inside = runtime.enter();
+let mirror = mirror_tcp("192.0.2.10:65000".into(), MirrorOptions::default());
+mirror.set_waker(|| { /* ask the user interface for a redraw */ });
+mirror.watch_all();
+
+// On each redraw:
+for change in mirror.take_changes() {
+    match change {
+        Change::State(MirrorState::Live) => { /* draw the whole tree */ }
+        Change::Property { ono, id } => {
+            let value = mirror.read(|m| m.object(ono)?.property(id).map(|p| p.state.clone()));
+            println!("#{ono} {id:?}: {value:?}");
+        }
+        _ => {}
+    }
+}
+if let Ok(gain) = mirror.read(|m| m.find("Ch 1/Gain")) {
+    if let Err(e) = mirror.set(gain, oca_gain::PROP_GAIN, Value::F32(-6.0)) {
+        eprintln!("not written: {e}");
+    }
+}
+# }
+# #[cfg(not(feature = "controller"))]
+# fn main() {}
+```
+
+`controller::mirror(connect, options)` is the same over any stream: the
+task calls `connect` for every attempt and runs the mirror on the
+`AsyncRead + AsyncWrite + Unpin + Send` stream its future gives. That
+closure is where the address is resolved (it may give another one each
+time) and where a TLS handshake, or any other wrapping, goes. An attempt
+fails when the future is `Err`, takes longer than `connect_timeout_ms`
+(it is then dropped), or when the connection is lost before the sync
+reaches `Live`; `failed_attempts()` counts them since the mirror was last
+`Live`, and without `reconnect` the first one ends the task
+(`Change::Ended`). The stream is used as `connect_stream` uses it; its
+shutdown (up to 5 s) runs in a task of its own and never holds the next
+attempt.
+
+```rust,no_run
+# #[cfg(feature = "controller")]
+# fn main() {
+use aes70_net::controller::{mirror, MirrorOptions};
+use tokio::net::TcpStream;
+
+let runtime = tokio::runtime::Builder::new_multi_thread()
+    .enable_all()
+    .build()
+    .expect("a runtime");
+let _inside = runtime.enter();
+let handle = mirror(
+    || async {
+        // Resolved again on every attempt: a discovery lookup could go here.
+        let tcp = TcpStream::connect("192.0.2.10:65000").await?;
+        tcp.set_nodelay(true)?;
+        // A TLS handshake goes here: return the wrapped stream instead.
+        Ok(tcp)
+    },
+    MirrorOptions::default(),
+);
+handle.watch_all();
+# }
+# #[cfg(not(feature = "controller"))]
+# fn main() {}
+```
+
+`tests/hostile_controller.rs` plays a hostile device over TCP (the
+recorded session of a real amp damaged, random bytes, an endless flood of
+notifications nobody asked for, silence) against `mirror_tcp` and checks
+that nothing panics or hangs and that memory stays bounded and returns to
+its baseline.
 
 ## Your own stream (TLS)
 
@@ -242,7 +341,6 @@ to its baseline.
 - No UDP.
 - No WebSocket (a shim can be handed to `accept_stream`).
 - No discovery (mDNS / DNS-SD).
-- The live mirror is not here yet.
 
 ## Changes in 0.1.0-alpha.5
 
@@ -268,6 +366,15 @@ to its baseline.
   connection over any connected byte stream. A closed connection's stream
   is shut down (`poll_shutdown`, up to 5 s, without holding `closed()`)
   unless it failed.
+- The live mirror of `aes70_controller::tcp` (feature `tokio`), moved:
+  `controller::mirror_tcp`, `MirrorHandle` (`read`, `take_changes`,
+  `watch`, `unwatch`, `watch_all`, `set`, `is_running`, `last_loss`,
+  `failed_attempts`, `set_waker`, `client`, `changed`) and
+  `MirrorOptions` keep their signatures and behaviour.
+- New in the move: `controller::mirror(connect, options)`, the live
+  mirror over any connected byte stream, `connect` called for every
+  attempt (an `Err`, a future past `connect_timeout_ms` or a stream lost
+  before `Live` is a failed attempt).
 
 ## Rust version
 

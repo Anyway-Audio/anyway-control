@@ -5,8 +5,8 @@
 #![doc = include_str!("../README.md")]
 #![forbid(unsafe_code)]
 
-/// Connecting a controller over TCP and any byte stream (feature
-/// `controller`).
+/// Connecting a controller, and running the live mirror, over TCP and any
+/// byte stream (feature `controller`).
 #[cfg(feature = "controller")]
 pub mod controller;
 

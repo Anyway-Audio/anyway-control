@@ -118,6 +118,12 @@ This writes the model crate's `src/generated/`, and the `src/generated.rs` of `a
   `connect_stream(stream, limits)`, which runs a connection over any
   connected `AsyncRead + AsyncWrite` stream (TLS, a pipe); a closed
   connection's stream is shut down before it is dropped.
+- `aes70-net`: the live mirror of `aes70_controller::tcp`, moved into
+  module `controller`, with the same `mirror_tcp`, `MirrorHandle` and
+  `MirrorOptions` (the old one stays until the move is complete). New
+  there: `mirror(connect, options)`, the mirror over any connected stream,
+  `connect` called for every attempt, so it may give another address (or
+  wrap the stream in TLS) each time.
 - `aes70-device`: new `Device::sessions_open()`, how many sessions are
   open.
 
