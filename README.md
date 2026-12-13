@@ -15,7 +15,8 @@ publish those changes under the same licence; and a product that ships them
 tells its users so and where to get the source. See "Licence" below.
 
 The library is five crates, all alpha releases at `0.1.0-alpha.5`: `aes70-model`,
-`aes70-ocp1`, `aes70-device`, `aes70-controller` and `aes70-net`. Expect them to
+`aes70-ocp1`, `aes70-device`, `aes70-controller` and `aes70-net`; a sixth,
+`aes70-web`, is new since (see "Changes since 0.1.0-alpha.5"). Expect them to
 change as the rest of the library is built. Each crate pins the others to the exact same
 version. See "Changes since 0.1.0-alpha.5" (not yet released), "Changes in
 0.1.0-alpha.5", "Changes in 0.1.0-alpha.4", "Changes in 0.1.0-alpha.3" and
@@ -32,6 +33,7 @@ Alliance or the Audio Engineering Society.
 - `crates/aes70-device`: the device side. Its core is `no_std` (with `alloc`): one generated trait per class for a device maker to implement, a `Device` holding the object tree and the controllers' sessions (subscriptions, keep-alives, locks), and ready-made blocks, managers and controls (gain, mute, level sensor and more). It has no networking: `aes70-net` serves a device over TCP. The `virtual-amp` example of `aes70-net` is a two-channel amplifier. See its README for what is missing.
 - `crates/aes70-controller`: the controller side. Its core is `no_std` (with `alloc`): a `Connection` that sends commands to one device, matches the answers and holds the subscriptions, with no networking of its own; a generated typed call, proxy and notification reader for every class; generic access by name with dynamic values; and a live mirror of a device's tree and watched values with a feed of changes. It has no networking: `aes70-net` connects it over TCP, the mirror reconnecting by itself. See its README.
 - `crates/aes70-net`: the network adapters, on tokio. With feature `controller` it connects a controller and runs the live mirror over TCP or any byte stream. With feature `device` it serves a device over TCP from one server with any number of listeners, and over any connected byte stream handed to it (a TLS stream, a pipe); it holds no rule of the standard of its own (its only rules are the mirror supervisor's reconnection and write queue, listed as Provisional in its README). See its README.
+- `crates/aes70-web`: the controller in a web page. A `Session` wraps the controller core for one device with no I/O and no clock (bytes in and out, milliseconds in, the next deadline out): the connection, the live mirror, requests, subscriptions, reconnection with backoff, keep-alive lapses. An `Engine` puts it behind a JSON API for JavaScript, and with feature `wasm` it is a WebAssembly module exporting `Engine`. The page's WebSocket glue is not in it yet. See its README.
 - `tools/oca`: `oca`, a command-line controller built on it (`info`, `tree`, `get`, `set`, `call`, `watch`); built from this repository (`cargo run -p oca -- ...`), not published. See its README.
 
 Both sides speak OCP.1 over TCP, or over a byte stream you supply (a TLS
@@ -51,17 +53,22 @@ the public AES70 test devices (`scripts/controller-check.sh --outside`).
 - `crates/aes70-device/`: the device-side crate; `src/generated.rs` is written by the generator and never edited by hand.
 - `crates/aes70-controller/`: the controller-side crate; `src/generated.rs` is written by the generator and never edited by hand.
 - `crates/aes70-net/`: the tokio network adapters (device server over TCP and any byte stream); no generated code.
+- `crates/aes70-web/`: the browser crate (session, JSON API, wasm exports); no generated code.
 - `scripts/check.sh`: the full check.
 - `scripts/interop.sh`: checks the wire protocol against AES70py (needs `reference/aes70py` and Python 3.12 or newer; not part of the full check).
 - `scripts/device-check.sh`: starts the `virtual-amp` example and drives it with AES70py as the controller (same needs; not part of the full check).
 - `scripts/controller-check.sh`: starts the `virtual-amp` example and runs every `oca` command against it; `--outside` adds read-only runs against the public AES70 test devices (not part of the full check).
+- `scripts/web-size.sh`: builds `aes70-web`'s WebAssembly module in release and prints its size raw and gzipped (needs the wasm-bindgen CLI of `Cargo.lock`'s version; not part of the full check).
+- `scripts/web-node-test.sh`: builds that module for Node, starts the `virtual-amp` example and drives the module against it over TCP from Node (needs Node; not part of the full check).
 - `reference/`: the official model file and reference checkouts (not committed).
 
 ## Check
 
     scripts/check.sh
 
-This runs formatting, clippy, the tests, the generator in `--check` mode (skipped when the model file is absent), the documentation (with `-D warnings`), and a build of `aes70-model`, `aes70-ocp1`, `aes70-device` and `aes70-controller` for `thumbv7em-none-eabihf`.
+This runs formatting, clippy, the tests, the generator in `--check` mode (skipped when the model file is absent), the documentation (with `-D warnings`), a build of `aes70-model`, `aes70-ocp1`, `aes70-device` and `aes70-controller` for `thumbv7em-none-eabihf`, and the same four and `aes70-web` for `wasm32-unknown-unknown`, `aes70-device` and `aes70-controller` with and without their `std` feature and `aes70-web` with and without `wasm` (skipped, with a `SKIP` line, when that target is not installed: `rustup target add wasm32-unknown-unknown`).
+
+`scripts/check.sh` runs no other script. For `aes70-web` it runs clippy (with `wasm`), the documentation, a check with Rust 1.83.0 and the `wasm32-unknown-unknown` builds above. `scripts/interop.sh`, `scripts/device-check.sh`, `scripts/controller-check.sh`, `scripts/web-size.sh` and `scripts/web-node-test.sh` are run by hand, and none of them is in CI. (The subject of commit ed706ca, which added the two web scripts, says "in the full check": they are not in it.)
 
 Without the model file, the checks and tests that need it print `SKIP: reference model absent` and pass. Set `AES70_REQUIRE_MODEL=1` to make its absence a failure instead, in `scripts/check.sh` and in every test that reads the model:
 
@@ -75,8 +82,9 @@ This writes the model crate's `src/generated/`, and the `src/generated.rs` of `a
 
 ## Changes since 0.1.0-alpha.5
 
-Not yet released; every crate is still `0.1.0-alpha.5`. One addition to
-the API, no breaking change.
+Not yet released; every crate is still `0.1.0-alpha.5`. In the five
+published crates, one addition to the API, no breaking change; and one new
+crate.
 
 - `aes70-device`: new `Limits::max_trusted_keep_alive_ms` (default
   60_000). In a full session table, a session whose keep-alive interval is
@@ -94,6 +102,15 @@ the API, no breaking change.
 - `oca`: a malformed device argument (empty, `tcp://` alone, a path, no
   port, a bad port) is told what is wrong, no longer as if it were a
   device name; still exit 64.
+
+- New crate `aes70-web`, at the workspace version and pinned to
+  `aes70-controller` `=0.1.0-alpha.5`: a networking-free, clock-free
+  `Session` for one device in a web page, the `Engine` JSON API over it,
+  and with feature `wasm` its wasm-bindgen exports. Rust 1.83. It is
+  published with 0.1.0-alpha.6, not before. See its README.
+- `scripts/check.sh` and CI build `aes70-model`, `aes70-ocp1`,
+  `aes70-device` and `aes70-controller` (the last two with and without
+  `std`) and `aes70-web` for `wasm32-unknown-unknown`.
 
 ## Changes in 0.1.0-alpha.5
 

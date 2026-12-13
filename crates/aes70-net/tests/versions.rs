@@ -2,13 +2,14 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-//! The five crates are one release. This test reads the other crates'
+//! The published crates are one release. This test reads the other crates'
 //! manifests and the workspace's, which are not in this crate's package, so
 //! `Cargo.toml` leaves the file out of the package (`exclude`); it runs in
 //! the repository.
 
-/// The five published crates are one release: every dependency on a sibling
-/// that carries a version carries exactly the workspace version.
+/// The published crates (the five, and aes70-web, first published with
+/// 0.1.0-alpha.6) are one release: every dependency on a sibling that
+/// carries a version carries exactly the workspace version.
 #[test]
 fn versions_agree() {
     let root = include_str!("../../../Cargo.toml");
@@ -31,6 +32,7 @@ fn versions_agree() {
             include_str!("../../aes70-controller/Cargo.toml"),
         ),
         ("aes70-net", include_str!("../Cargo.toml")),
+        ("aes70-web", include_str!("../../aes70-web/Cargo.toml")),
     ];
     let pin = format!("version = \"={workspace_version}\"");
     let mut pins = 0;
@@ -45,6 +47,6 @@ fn versions_agree() {
             }
         }
     }
-    // ocp1 1, device 2, controller 3, net 4; the model has none.
-    assert_eq!(pins, 10, "every sibling dependency of the five crates");
+    // ocp1 1, device 2, controller 3, net 4, web 3; the model has none.
+    assert_eq!(pins, 13, "every sibling dependency of the published crates");
 }
