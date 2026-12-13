@@ -33,7 +33,7 @@ jobs:
         with:
           toolchain: stable
           components: rustfmt, clippy
-          targets: thumbv7em-none-eabihf
+          targets: thumbv7em-none-eabihf, wasm32-unknown-unknown
       # The script checks aes70-model and aes70-ocp1 on 1.81.0, and
       # aes70-device on 1.82.0 and aes70-controller on 1.83.0, their
       # rust-versions, when those toolchains are installed.
@@ -54,7 +54,7 @@ jobs:
         with:
           toolchain: stable
           components: rustfmt, clippy
-          targets: thumbv7em-none-eabihf
+          targets: thumbv7em-none-eabihf, wasm32-unknown-unknown
       - name: Rust 1.81.0, the rust-version of aes70-model and aes70-ocp1
         run: rustup toolchain install 1.81.0 --profile minimal
       - name: Rust 1.82.0 and 1.83.0, the rust-versions of aes70-device and aes70-controller

@@ -46,3 +46,15 @@ cargo build -p aes70-model --target thumbv7em-none-eabihf
 cargo build -p aes70-ocp1 --target thumbv7em-none-eabihf
 cargo build -p aes70-device --target thumbv7em-none-eabihf
 cargo build -p aes70-controller --target thumbv7em-none-eabihf
+# The browser's AES70 client is these cores compiled to WebAssembly: they
+# must keep building for wasm32-unknown-unknown, with and without std.
+if rustup target list --installed 2>/dev/null | grep -qx 'wasm32-unknown-unknown'; then
+    cargo build -p aes70-model --target wasm32-unknown-unknown
+    cargo build -p aes70-ocp1 --target wasm32-unknown-unknown
+    cargo build -p aes70-device --target wasm32-unknown-unknown
+    cargo build -p aes70-device --features std --target wasm32-unknown-unknown
+    cargo build -p aes70-controller --target wasm32-unknown-unknown
+    cargo build -p aes70-controller --features std --target wasm32-unknown-unknown
+else
+    echo "SKIP: target wasm32-unknown-unknown not installed (rustup target add wasm32-unknown-unknown); the cores not built for WebAssembly"
+fi

@@ -60,7 +60,7 @@ the public AES70 test devices (`scripts/controller-check.sh --outside`).
 
     scripts/check.sh
 
-This runs formatting, clippy, the tests, the generator in `--check` mode (skipped when the model file is absent), the documentation (with `-D warnings`), and a build of `aes70-model`, `aes70-ocp1`, `aes70-device` and `aes70-controller` for `thumbv7em-none-eabihf`.
+This runs formatting, clippy, the tests, the generator in `--check` mode (skipped when the model file is absent), the documentation (with `-D warnings`), a build of `aes70-model`, `aes70-ocp1`, `aes70-device` and `aes70-controller` for `thumbv7em-none-eabihf`, and the same four for `wasm32-unknown-unknown`, `aes70-device` and `aes70-controller` with and without their `std` feature (skipped, with a `SKIP` line, when that target is not installed: `rustup target add wasm32-unknown-unknown`).
 
 Without the model file, the checks and tests that need it print `SKIP: reference model absent` and pass. Set `AES70_REQUIRE_MODEL=1` to make its absence a failure instead, in `scripts/check.sh` and in every test that reads the model:
 
