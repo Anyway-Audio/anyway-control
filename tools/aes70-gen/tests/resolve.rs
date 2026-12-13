@@ -1492,3 +1492,49 @@ fn accessor_override_errors() {
         parse_overrides(&format!("{ACCESSOR}getter = \"\"\nvalue_output = 0\n{R}\n")).unwrap_err();
     assert!(both.contains("value_output"), "{both}");
 }
+
+#[test]
+fn accessors_compare_types_through_typedefs() {
+    // OcaDB is a typedef of OcaFloat32; OcaDBList of OcaList<OcaDB>.
+    let mut raw = mini();
+    field(&mut raw, "OcaMute", "State").type_str = Some("OcaDB".to_string());
+    param(&mut raw, "OcaMute", "GetState", "State").type_str = Some("OcaFloat32".to_string());
+    param(&mut raw, "OcaMute", "SetState", "State").type_str = Some("OcaDB".to_string());
+    let m = resolve(&raw, &Overrides::default()).unwrap();
+    let mute = class(&m, "OcaMute");
+    let state = prop(mute, "State");
+    assert_eq!(
+        state.getter.map(|g| g.method),
+        Some(method(mute, "GetState").id)
+    );
+    assert_eq!(
+        state.setter.map(|s| s.method),
+        Some(method(mute, "SetState").id)
+    );
+    // Inside generic arguments too.
+    let mut raw = mini();
+    field(&mut raw, "OcaMute", "State").type_str = Some("OcaDBList".to_string());
+    param(&mut raw, "OcaMute", "GetState", "State").type_str =
+        Some("OcaList<OcaFloat32>".to_string());
+    param(&mut raw, "OcaMute", "SetState", "State").type_str = Some("OcaList<OcaDB>".to_string());
+    let m = resolve(&raw, &Overrides::default()).unwrap();
+    let mute = class(&m, "OcaMute");
+    let state = prop(mute, "State");
+    assert_eq!(
+        state.getter.map(|g| g.method),
+        Some(method(mute, "GetState").id)
+    );
+    assert_eq!(
+        state.setter.map(|s| s.method),
+        Some(method(mute, "SetState").id)
+    );
+    // A real wire mismatch (f32 against u16) does not link.
+    let mut raw = mini();
+    field(&mut raw, "OcaMute", "State").type_str = Some("OcaDB".to_string());
+    param(&mut raw, "OcaMute", "GetState", "State").type_str = Some("OcaUint16".to_string());
+    param(&mut raw, "OcaMute", "SetState", "State").type_str =
+        Some("OcaList<OcaFloat32>".to_string());
+    let m = resolve(&raw, &Overrides::default()).unwrap();
+    let state = prop(class(&m, "OcaMute"), "State");
+    assert_eq!((state.getter, state.setter), (None, None));
+}

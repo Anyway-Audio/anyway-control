@@ -1,10 +1,7 @@
 OcaBlock.MostRecentParamSetIdentifier
 OcaBlockFactory.ProtoDatasets
 OcaBlockFactory.ProtoPortClockMap
-OcaBlockFactory.ProtoSignalPaths
-OcaBlockFactoryAgent.ProtoSignalPaths
 OcaDataset.MaxSize
-OcaDataset.Type
 OcaDeviceManager.Busy
 OcaFilterPolynomial.A
 OcaFilterPolynomial.B
@@ -22,11 +19,7 @@ OcaMediaRecorderPlayer.WindowStart
 OcaMediaTransportApplication.EndpointCounterSets
 OcaMediaTransportApplication.MaxInputEndpoints
 OcaMediaTransportApplication.MaxOutputEndpoints
-OcaNetworkApplication.AdaptationIdentifier
-OcaNetworkInterface.ActiveNetworkSettings
-OcaNetworkInterface.AdaptationIdentifier
 OcaNetworkInterface.Precedence
-OcaNetworkInterface.TargetNetworkSettings
 OcaPowerSensor.Power
 OcaPowerSensor.PowerFactor
 OcaRoot.ObjectNumber

@@ -574,6 +574,10 @@ pub fn resolve(raw: &RawModel, ov: &Overrides) -> Result<Model, Vec<String>> {
         object_numbers,
     };
     r.check_model(&model);
+    let typedefs = Typedefs::of(&model.types);
+    for c in &mut model.classes {
+        r.accessors(&c.name, &mut c.properties, &c.methods, &typedefs);
+    }
     model.fills = r.fills.iter().cloned().collect();
     r.check_unused();
     if r.errors.is_empty() {
@@ -1251,7 +1255,6 @@ impl<'o> Resolver<'o> {
         self.shared_ids(&e.name, "property", 'p', &mut properties);
         self.shared_ids(&e.name, "method", 'm', &mut methods);
         self.shared_ids(&e.name, "event", 'e', &mut events);
-        self.accessors(&e.name, &mut properties, &methods);
 
         Some(ClassDef {
             name: e.name.clone(),
@@ -1353,7 +1356,13 @@ impl<'o> Resolver<'o> {
     /// Link each property of a class to its getter and setter: by the naming
     /// rule ([`rule_getter`], [`rule_setter`]) or an `accessor` override. An
     /// alias takes the links of the property it aliases.
-    fn accessors(&mut self, class: &str, properties: &mut [PropertyDef], methods: &[MethodDef]) {
+    fn accessors(
+        &mut self,
+        class: &str,
+        properties: &mut [PropertyDef],
+        methods: &[MethodDef],
+        typedefs: &Typedefs,
+    ) {
         let current = |name: &str| {
             methods
                 .iter()
@@ -1364,8 +1373,8 @@ impl<'o> Resolver<'o> {
         for p in properties.iter_mut().filter(|p| p.alias_of.is_none()) {
             let get_name = format!("Get{}", p.name);
             let rule = (
-                current(&get_name).and_then(|m| rule_getter(p, m, None)),
-                current(&format!("Set{}", p.name)).and_then(|m| rule_setter(p, m)),
+                current(&get_name).and_then(|m| rule_getter(typedefs, p, m, None)),
+                current(&format!("Set{}", p.name)).and_then(|m| rule_setter(typedefs, p, m)),
             );
             let (mut getter, mut setter) = rule;
             let found = self.find(OverrideKind::Accessor, list, |o| {
@@ -1387,7 +1396,7 @@ impl<'o> Resolver<'o> {
                                     None
                                 }
                                 Some(m) => {
-                                    let g = rule_getter(p, m, o.value_output);
+                                    let g = rule_getter(typedefs, p, m, o.value_output);
                                     if g.is_none() {
                                         self.errors.push(match o.value_output {
                                             Some(n) => format!(
@@ -1417,7 +1426,7 @@ impl<'o> Resolver<'o> {
                                 None
                             }
                             Some(m) => {
-                                let s = rule_setter(p, m);
+                                let s = rule_setter(typedefs, p, m);
                                 if s.is_none() {
                                     self.errors.push(format!(
                                         "{label}: {name} cannot write it: it must take exactly one input, of type {:?}",
@@ -1765,22 +1774,75 @@ impl<'o> Resolver<'o> {
     }
 }
 
+/// The model's typedefs, to compare types by what they are on the wire: each
+/// typedef is replaced by its target, inside generic arguments too (as the
+/// type descriptions resolve them).
+pub(crate) struct Typedefs<'m>(HashMap<&'m str, &'m TypeRef>);
+
+impl<'m> Typedefs<'m> {
+    fn of(types: &'m [TypeDef]) -> Self {
+        Typedefs(
+            types
+                .iter()
+                .filter_map(|t| match &t.kind {
+                    TypeKind::Alias { target } => Some((t.name.as_str(), target)),
+                    _ => None,
+                })
+                .collect(),
+        )
+    }
+
+    /// `t` with every typedef replaced by its target. A typedef chain longer
+    /// than any real model's (a cycle) is left as it stands.
+    fn wire(&self, t: &TypeRef) -> TypeRef {
+        self.resolve(t, 0)
+    }
+
+    fn resolve(&self, t: &TypeRef, depth: usize) -> TypeRef {
+        const MAX_DEPTH: usize = 64;
+        if depth > MAX_DEPTH {
+            return t.clone();
+        }
+        match t {
+            TypeRef::Named(n) => match self.0.get(n.as_str()) {
+                Some(target) => self.resolve(target, depth + 1),
+                None => t.clone(),
+            },
+            TypeRef::Generic { name, args } => TypeRef::Generic {
+                name: name.clone(),
+                args: args.iter().map(|a| self.resolve(a, depth + 1)).collect(),
+            },
+            TypeRef::Void | TypeRef::Const(_) => t.clone(),
+        }
+    }
+
+    /// True when `a` and `b` are the same type on the wire.
+    fn same(&self, a: &TypeRef, b: &TypeRef) -> bool {
+        a == b || self.wire(a) == self.wire(b)
+    }
+}
+
 /// `m` as the getter of `p`: no inputs, and the value at output `value`
 /// or, when that is not given, at the first output of `p`'s type. `min` and
 /// `max` are other outputs of `p`'s type whose names start with `min` or
-/// `max` (in any case).
-fn rule_getter(p: &PropertyDef, m: &MethodDef, value: Option<u8>) -> Option<Getter> {
+/// `max` (in any case). Types are compared through typedefs ([`Typedefs`]).
+fn rule_getter(
+    typedefs: &Typedefs,
+    p: &PropertyDef,
+    m: &MethodDef,
+    value: Option<u8>,
+) -> Option<Getter> {
     if !m.inputs.is_empty() {
         return None;
     }
     let value = match value {
         Some(v) => (usize::from(v) < m.outputs.len()).then_some(usize::from(v))?,
-        None => m.outputs.iter().position(|o| o.ty == p.ty)?,
+        None => m.outputs.iter().position(|o| typedefs.same(&o.ty, &p.ty))?,
     };
     let limit = |prefix: &str| {
         let i = m.outputs.iter().enumerate().position(|(i, o)| {
             i != value
-                && o.ty == p.ty
+                && typedefs.same(&o.ty, &p.ty)
                 && o.name
                     .get(..prefix.len())
                     .is_some_and(|s| s.eq_ignore_ascii_case(prefix))
@@ -1795,10 +1857,11 @@ fn rule_getter(p: &PropertyDef, m: &MethodDef, value: Option<u8>) -> Option<Gett
     })
 }
 
-/// `m` as the setter of `p`: exactly one input, of `p`'s type.
-fn rule_setter(p: &PropertyDef, m: &MethodDef) -> Option<Setter> {
+/// `m` as the setter of `p`: exactly one input, of `p`'s type (compared
+/// through typedefs).
+fn rule_setter(typedefs: &Typedefs, p: &PropertyDef, m: &MethodDef) -> Option<Setter> {
     match m.inputs.as_slice() {
-        [only] if only.ty == p.ty => Some(Setter { method: m.id }),
+        [only] if typedefs.same(&only.ty, &p.ty) => Some(Setter { method: m.id }),
         _ => None,
     }
 }

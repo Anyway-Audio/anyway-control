@@ -1995,7 +1995,12 @@ pub static OCA_BLOCK_FACTORY: ClassInfo = ClassInfo {
             ),
             deprecated: false,
             alias_of: None,
-            getter: None,
+            getter: Some(Getter {
+                method: MethodId { level: 3, index: 10 },
+                value: 0,
+                min: None,
+                max: None,
+            }),
             setter: None,
         },
         PropertyInfo {
@@ -2597,8 +2602,15 @@ pub static OCA_BLOCK_FACTORY_AGENT: ClassInfo = ClassInfo {
             ),
             deprecated: false,
             alias_of: None,
-            getter: None,
-            setter: None,
+            getter: Some(Getter {
+                method: MethodId { level: 3, index: 13 },
+                value: 0,
+                min: None,
+                max: None,
+            }),
+            setter: Some(Setter {
+                method: MethodId { level: 3, index: 14 },
+            }),
         },
     ],
     methods: &[
@@ -3780,8 +3792,15 @@ pub static OCA_DATASET: ClassInfo = ClassInfo {
             ty: TypeDesc::String,
             deprecated: false,
             alias_of: None,
-            getter: None,
-            setter: None,
+            getter: Some(Getter {
+                method: MethodId { level: 2, index: 10 },
+                value: 0,
+                min: None,
+                max: None,
+            }),
+            setter: Some(Setter {
+                method: MethodId { level: 2, index: 11 },
+            }),
         },
         PropertyInfo {
             name: "ReadOnly",
@@ -15242,7 +15261,12 @@ pub static OCA_NETWORK_APPLICATION: ClassInfo = ClassInfo {
             ty: TypeDesc::String,
             deprecated: false,
             alias_of: None,
-            getter: None,
+            getter: Some(Getter {
+                method: MethodId { level: 2, index: 7 },
+                value: 0,
+                min: None,
+                max: None,
+            }),
             setter: None,
         },
         PropertyInfo {
@@ -15637,7 +15661,12 @@ pub static OCA_NETWORK_INTERFACE: ClassInfo = ClassInfo {
             ty: TypeDesc::String,
             deprecated: false,
             alias_of: None,
-            getter: None,
+            getter: Some(Getter {
+                method: MethodId { level: 2, index: 13 },
+                value: 0,
+                min: None,
+                max: None,
+            }),
             setter: None,
         },
         PropertyInfo {
@@ -15647,7 +15676,12 @@ pub static OCA_NETWORK_INTERFACE: ClassInfo = ClassInfo {
             ty: TypeDesc::Blob,
             deprecated: false,
             alias_of: None,
-            getter: None,
+            getter: Some(Getter {
+                method: MethodId { level: 2, index: 14 },
+                value: 0,
+                min: None,
+                max: None,
+            }),
             setter: None,
         },
         PropertyInfo {
@@ -15657,8 +15691,15 @@ pub static OCA_NETWORK_INTERFACE: ClassInfo = ClassInfo {
             ty: TypeDesc::Blob,
             deprecated: false,
             alias_of: None,
-            getter: None,
-            setter: None,
+            getter: Some(Getter {
+                method: MethodId { level: 2, index: 15 },
+                value: 0,
+                min: None,
+                max: None,
+            }),
+            setter: Some(Setter {
+                method: MethodId { level: 2, index: 16 },
+            }),
         },
         PropertyInfo {
             name: "NetworkSettingsPending",
