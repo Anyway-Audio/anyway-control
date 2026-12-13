@@ -144,7 +144,8 @@ at most once a second, then once a minute after some minutes hidden;
 UNVERIFIED in detail, and it changes), so `handleTimeout` can come late.
 Three things help:
 
-- Every `receive` also runs what is due. The device's own keep-alives
+- Every `receive` also runs what is due (all but a keep-alive change
+  waiting for its 10 s floor, which `handleTimeout` makes). The device's own keep-alives
   arrive as messages every interval, and each carries the page's keep-alive
   out, as long as the browser delivers WebSocket messages to a hidden tab
   (UNVERIFIED in browsers; tested here with a host whose timer never
@@ -190,9 +191,12 @@ Every number given is checked, and a bad one throws (JavaScript's own
 conversion to a 32-bit integer would wrap it into another number without
 a word): object numbers and transport IDs are whole numbers in
 0..4294967295, levels and indexes 0..65535, `paramCount` 0..255,
-`setKeepAlive`'s interval 0..4294967295 ms, option numbers 0..2^53 - 1.
-NaN, infinities, negative numbers, fractions and numbers past the range
-throw. `now` must be a finite number from 0 to 2^53 - 1; its fraction
+`setKeepAlive`'s interval 0..4294967295 ms, option numbers 0..2^53 - 1
+(`maxEvents`, `maxObjects`, `maxTotalBytes` and `maxChanges` also within
+the module's 32-bit sizes, 0..4294967295). A number parameter must be a
+JavaScript number: `null`, `undefined`, a string (even `"5"`), a boolean,
+an array or an object throws, naming the parameter. NaN, infinities,
+negative numbers, fractions and numbers past the range throw. `now` must be a finite number from 0 to 2^53 - 1; its fraction
 (which `performance.now()` has) is dropped. Bytes given (`receive`,
 `callRaw`) are a `Uint8Array` or an `ArrayBuffer`; anything else throws.
 
@@ -200,7 +204,8 @@ throw. `now` must be a finite number from 0 to 2^53 - 1; its fraction
 new Engine(now, options?)        options: {keepAliveMs, commandTimeoutMs,
                                  firstRetryMs, maxRetryMs, connectTimeoutMs,
                                  reconnect, seed, maxObjects, maxTotalBytes,
-                                 readLabels, maxEvents}, all optional
+                                 readLabels, maxEvents, maxChanges}, all
+                                 optional
 transport(): number | undefined  the socket to have open
 opened(id, now)                  receive(id, bytes: Uint8Array | ArrayBuffer, now)
 closed(id, now)                  transmit(): Uint8Array
@@ -259,13 +264,20 @@ Each change has a `type`:
   `PropertyChanged` also `property` and `id`); `data` (bytes) when it
   cannot be decoded, `exception: true` for an exception notification.
 - `lapse`: `due`, `now`, `lateMs`.
-- `dropped`: `notifications`, `events`, the totals so far. At most
-  `maxEvents` changes (default 4096) wait to be taken; past it a
-  notification, `subscribed` or `lapse` is dropped and counted, and a
-  `state` replaces the latest `state` waiting (counted in `events`); one
-  `dropped` waits at a time, kept up to date. Reads and calls throw
-  "busy" while the answers they could need would not fit. Mirror changes
-  have their own bound (`overflow`).
+- `dropped`: `notifications`, `events`, the totals so far.
+
+`maxEvents` (default 4096) bounds the `notification`, `state`,
+`subscribed` and `lapse` changes waiting to be taken. Past it a
+`notification`, `subscribed` or `lapse` is dropped and counted, and a
+`state` replaces the latest `state` waiting (counted in `events`) and
+takes its place in the order: while the queue is full, the order between
+kinds of change is not kept. One `dropped` waits at a time, kept up to
+date. Answers and `dropped` are outside the bound; instead `read`, `call`
+and `callRaw` throw "busy" while the changes waiting and the requests open
+reach `maxEvents`, so at most 2 × `maxEvents` + 1 of these changes wait
+(8,193 by default). The mirror's changes (`identity`, `object...`,
+`property`, `writeFailed` and the rest) have their own bound,
+`maxChanges` (default 4096), past which they give `overflow`.
 - `exception` (`ono`), `overflow` (changes were lost: read again what is
   shown), `truncated` (the device has more than the limits let the mirror
   hold), `ended` (the last change after `close()`).
@@ -313,14 +325,17 @@ Measured with rustc 1.100.1 and wasm-bindgen 0.2.130:
 
 | | raw | gzip -9 |
 |---|---|---|
-| the module, after wasm-bindgen | 558,493 | 184,577 |
-| the same, brotli -q 11 | | 151,551 |
-| the JavaScript glue (`--target web`) | 21,292 | 4,293 |
-| wasm-opt -Oz (binaryen 133), not used | 508,485 | 204,918 |
+| the module, after wasm-bindgen | 564,209 | 186,135 |
+| the same, brotli -q 11 | | 152,467 |
+| the JavaScript glue (`--target web`) | 21,266 | 4,312 |
+| wasm-opt -Oz (binaryen 133), not used | 513,873 | 207,043 |
 
 The platform seed (`crypto.getRandomValues`, `Math.random`) costs 376
 bytes of module (164 gzipped) and 814 bytes of glue; it uses two
-wasm-bindgen imports, not `js-sys` or `web-sys`.
+wasm-bindgen imports, not `js-sys` or `web-sys`. Taking every number
+as a `JsValue` and checking it is a JavaScript number costs 5,312 bytes
+of module (1,417 gzipped); the glue is 26 bytes smaller raw, 19 larger
+gzipped.
 
 wasm-opt makes the module smaller raw but larger gzipped, so it is not
 used. Of the module, about 168 KB is read-only data (the class table, its
@@ -356,7 +371,7 @@ exact version of the library in `Cargo.lock`; the scripts check it.
 
 ## Limits set by the project
 
-- Size: the module's 184,577 bytes gzipped are accepted for now; the
+- Size: the module's 186,135 bytes gzipped are accepted for now; the
   budget for this stage is 200,000 bytes gzipped, and
   `scripts/web-size.sh` fails above it. Making the controller core's
   maps smaller (about 120 KB of `BTreeMap` code) is a later, separate
@@ -376,7 +391,7 @@ standard nor the wire-format notes settle, one line each:
 - the wait after a failed attempt or a loss starts at first_retry_ms and doubles after each attempt that does not stay Live for STABLE_LIVE_MS, up to max_retry_ms; staying Live that long starts it again from first_retry_ms; each wait is shortened by a random part of up to a quarter of it, from Options::seed
 - a keep-alive interval set while a transport is open with another interval drops that transport and asks at once for a new one, with no wait and no failed attempt counted, but no sooner than KEEP_ALIVE_CHANGE_MIN_MS (10 s) after that transport opened
 - a call into the session later than the connection's next deadline by the keep-alive interval or more is a lapse, given once per deadline; with a keep-alive interval of 0 there are none
-- every receive runs what is due, as handle_timeout does
+- every receive runs what is due, as handle_timeout does, except a keep-alive change waiting for KEEP_ALIVE_CHANGE_MIN_MS, which only handle_timeout makes
 - the host's subscriptions are made again on every connection, each answer given; one refused (any error but Closed) is removed; the answer to one unsubscribed since is not given
-- at most max_events events wait to be polled: past it a notification, Subscribed or Lapse is dropped and counted in one Dropped event, a State replaces the latest State waiting, and reads and calls are Busy
+- max_events bounds the notification, State, Subscribed and Lapse events waiting to be polled: past it a notification, Subscribed or Lapse is dropped and counted in one Dropped event, and a State replaces the latest State waiting, in that State's place, so the order between kinds of events is not kept while the queue is full; answers and the Dropped event are outside the bound, and reads and calls are Busy while the events waiting and the requests open reach max_events, so at most 2 * max_events + 1 events wait; the mirror's changes have their own bound, MirrorLimits::max_changes, and their own overflow change
 - reads and calls need an open transport and are not queued across a loss; those open when it is lost fail with Closed

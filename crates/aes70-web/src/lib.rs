@@ -30,8 +30,8 @@ pub const PROVISIONAL: &[&str] = &[
     "the wait after a failed attempt or a loss starts at first_retry_ms and doubles after each attempt that does not stay Live for STABLE_LIVE_MS, up to max_retry_ms; staying Live that long starts it again from first_retry_ms; each wait is shortened by a random part of up to a quarter of it, from Options::seed",
     "a keep-alive interval set while a transport is open with another interval drops that transport and asks at once for a new one, with no wait and no failed attempt counted, but no sooner than KEEP_ALIVE_CHANGE_MIN_MS (10 s) after that transport opened",
     "a call into the session later than the connection's next deadline by the keep-alive interval or more is a lapse, given once per deadline; with a keep-alive interval of 0 there are none",
-    "every receive runs what is due, as handle_timeout does",
+    "every receive runs what is due, as handle_timeout does, except a keep-alive change waiting for KEEP_ALIVE_CHANGE_MIN_MS, which only handle_timeout makes",
     "the host's subscriptions are made again on every connection, each answer given; one refused (any error but Closed) is removed; the answer to one unsubscribed since is not given",
-    "at most max_events events wait to be polled: past it a notification, Subscribed or Lapse is dropped and counted in one Dropped event, a State replaces the latest State waiting, and reads and calls are Busy",
+    "max_events bounds the notification, State, Subscribed and Lapse events waiting to be polled: past it a notification, Subscribed or Lapse is dropped and counted in one Dropped event, and a State replaces the latest State waiting, in that State's place, so the order between kinds of events is not kept while the queue is full; answers and the Dropped event are outside the bound, and reads and calls are Busy while the events waiting and the requests open reach max_events, so at most 2 * max_events + 1 events wait; the mirror's changes have their own bound, MirrorLimits::max_changes, and their own overflow change",
     "reads and calls need an open transport and are not queued across a loss; those open when it is lost fail with Closed",
 ];
