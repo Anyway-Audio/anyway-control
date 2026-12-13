@@ -67,6 +67,8 @@ the public AES70 test devices (`scripts/controller-check.sh --outside`).
 
 This runs formatting, clippy, the tests, the generator in `--check` mode (skipped when the model file is absent), the documentation (with `-D warnings`), a build of `aes70-model`, `aes70-ocp1`, `aes70-device` and `aes70-controller` for `thumbv7em-none-eabihf`, and the same four and `aes70-web` for `wasm32-unknown-unknown`, `aes70-device` and `aes70-controller` with and without their `std` feature and `aes70-web` with and without `wasm` (skipped, with a `SKIP` line, when that target is not installed: `rustup target add wasm32-unknown-unknown`).
 
+`scripts/check.sh` runs no other script. For `aes70-web` it runs clippy (with `wasm`), the documentation, a check with Rust 1.83.0 and the `wasm32-unknown-unknown` builds above. `scripts/interop.sh`, `scripts/device-check.sh`, `scripts/controller-check.sh`, `scripts/web-size.sh` and `scripts/web-node-test.sh` are run by hand, and none of them is in CI. (The subject of commit ed706ca, which added the two web scripts, says "in the full check": they are not in it.)
+
 Without the model file, the checks and tests that need it print `SKIP: reference model absent` and pass. Set `AES70_REQUIRE_MODEL=1` to make its absence a failure instead, in `scripts/check.sh` and in every test that reads the model:
 
     AES70_REQUIRE_MODEL=1 scripts/check.sh
@@ -82,8 +84,8 @@ This writes the model crate's `src/generated/`, and the `src/generated.rs` of `a
 - New crate `aes70-web`, at the workspace version and pinned to
   `aes70-controller` `=0.1.0-alpha.5`: a networking-free, clock-free
   `Session` for one device in a web page, the `Engine` JSON API over it,
-  and with feature `wasm` its wasm-bindgen exports. Rust 1.83. See its
-  README.
+  and with feature `wasm` its wasm-bindgen exports. Rust 1.83. It is
+  published with 0.1.0-alpha.6, not before. See its README.
 - `scripts/check.sh` and CI build `aes70-model`, `aes70-ocp1`,
   `aes70-device` and `aes70-controller` (the last two with and without
   `std`) and `aes70-web` for `wasm32-unknown-unknown`.
