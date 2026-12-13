@@ -270,7 +270,13 @@ fn details_too_long_to_send_are_answered_with_device_error() {
     let mut p = Peer::connect(&mut dev);
     let mut long = fault();
     long.details = vec![1; 65_536];
-    set(&mut dev, long);
+    // A subscriber wanted the change: it counts as dropped.
+    let h = dev.device_manager();
+    let dropped = dev.with(h, |m, cx| {
+        m.set_operational_state(cx, long);
+        cx.dropped_events()
+    });
+    assert_eq!(dropped, 1);
     let r: Result<(OcaDeviceOperationalState,), _> =
         p.call(&mut dev, DM, dm::GET_OPERATIONAL_STATE, &());
     assert_eq!(r.unwrap_err(), aes70_model::OcaStatus::DeviceError);
@@ -278,7 +284,26 @@ fn details_too_long_to_send_are_answered_with_device_error() {
 
     let mut longest = fault();
     longest.details = vec![1; 65_535];
-    set(&mut dev, longest.clone());
+    let dropped = dev.with(h, |m, cx| {
+        m.set_operational_state(cx, longest.clone());
+        cx.dropped_events()
+    });
+    assert_eq!(dropped, 0);
     assert_eq!(get(&mut p, &mut dev), longest);
     assert_eq!(new_style(&mut w, &mut dev).len(), 1);
+}
+
+/// With no subscriber, details too long to send are not counted as
+/// dropped: a change nobody wants is never encoded.
+#[test]
+fn details_too_long_with_no_subscriber_count_nothing() {
+    let mut dev = device();
+    let mut long = fault();
+    long.details = vec![1; 65_536];
+    let h = dev.device_manager();
+    let dropped = dev.with(h, |m, cx| {
+        m.set_operational_state(cx, long);
+        cx.dropped_events()
+    });
+    assert_eq!(dropped, 0);
 }
