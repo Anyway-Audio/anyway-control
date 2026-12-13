@@ -16,7 +16,10 @@
 //! `command_timeout_ms` 500) and the listener, on accepting, sends one of:
 //! the recording damaged (bit flips, truncation, PDUs duplicated and
 //! reordered, size fields and counts raised) in random chunks, either
-//! anywhere or only after the sync, once the mirror is Live; random
+//! anywhere or only after the sync, once the mirror is Live; the recording
+//! damaged inside its messages only (parameters, counts, status, handles,
+//! notification data and emitters) and re-encoded, so that framing and
+//! every size field are valid and only the decoder can object; random
 //! bytes; an endless stream of valid notifications nobody subscribed to
 //! (64 MiB or until the socket closes); nothing at all. Changes are drained
 //! throughout.
@@ -31,7 +34,12 @@
 //! `MirrorLimits::max_total_bytes + Limits::max_queued_bytes + 8 MiB`, and,
 //! in a flood round, under `Limits::max_queued_bytes + 4 MiB` (the flood
 //! is 64 MiB, so a mirror that kept what nobody subscribed to would fail
-//! it though it passes the general bound); and that once the handle is dropped and the task has ended, live bytes
+//! it though it passes the general bound; the whole 64 MiB must also have
+//! been written and the connection lost at the end of the stream, so that
+//! the mirror has read all of it); with the default seed and rounds, every
+//! kind of damage the re-encoded rounds can do was done at least once; and
+//! that once the
+//! handle is dropped and the task has ended, live bytes
 //! are back within 64 KiB of the baseline taken before the first round.
 //!
 //! Deterministic input: seed 7 and 200 rounds; `AES70_HOSTILE_SEED` and
@@ -41,7 +49,7 @@ mod support;
 
 use aes70_controller::mirror::{Mirror, MirrorLimits, MirrorState};
 use aes70_controller::model::oca_root::EVENT_PROPERTY_CHANGED;
-use aes70_controller::ocp1::{decode_pdu, encode_pdu, Framer, Notification2, Pdu};
+use aes70_controller::ocp1::{decode_pdu, encode_pdu, Framer, KeepAlive, Notification2, Pdu};
 use aes70_controller::{CloseReason, Connection, Limits};
 use aes70_net::controller::{mirror_tcp, MirrorHandle, MirrorOptions};
 use std::alloc::{GlobalAlloc, Layout, System};
@@ -110,13 +118,36 @@ const KEEP_ALIVE_MS: u32 = 200;
 /// Panics seen by any thread since the hook was installed.
 static PANICS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
-/// Counts every panic, then does what the hook did before.
-fn count_panics() {
-    let before = std::panic::take_hook();
+/// The panic hook as it was before [`count_panics`].
+type Hook = Box<dyn Fn(&std::panic::PanicHookInfo<'_>) + Sync + Send + 'static>;
+
+/// Puts the hook that was there before back when dropped.
+struct CountingPanics(Arc<Hook>);
+
+impl Drop for CountingPanics {
+    fn drop(&mut self) {
+        // `set_hook` panics on a panicking thread; the test has failed
+        // then, and the process ends with it.
+        if std::thread::panicking() {
+            return;
+        }
+        // Drops the counting hook and with it its share of the old one.
+        drop(std::panic::take_hook());
+        let before = Arc::clone(&self.0);
+        std::panic::set_hook(Box::new(move |info| before(info)));
+    }
+}
+
+/// Counts every panic, then does what the hook did before, until the
+/// guard is dropped.
+fn count_panics() -> CountingPanics {
+    let before: Arc<Hook> = Arc::new(std::panic::take_hook());
+    let chained = Arc::clone(&before);
     std::panic::set_hook(Box::new(move |info| {
         PANICS.fetch_add(1, Ordering::SeqCst);
-        before(info);
+        chained(info);
     }));
+    CountingPanics(before)
 }
 
 /// A PDU the device sent, and how many commands the mirror had sent
@@ -298,6 +329,136 @@ fn mutated(session: &[Sent], from: usize, rng: &mut Rng) -> Vec<Sent> {
     steps
 }
 
+/// The damage `revalued` can do, by name, in the order of its code: a hit
+/// is counted once the damaged PDU has been re-encoded.
+const REVALUED_BRANCHES: [&str; 15] = [
+    "response params: bit flipped",
+    "response params: cut short",
+    "response params: bytes added",
+    "response params: emptied",
+    "response param count",
+    "response status",
+    "response handle",
+    "notification data: bit flipped",
+    "notification data: cut short",
+    "notification data: bytes added",
+    "notification data: emptied",
+    "notification emitter",
+    "notification event",
+    "notification exception flag",
+    "keep-alive of any interval sent",
+];
+const REVALUED_KEEP_ALIVE: usize = 14;
+/// Hits per entry of [`REVALUED_BRANCHES`].
+static REVALUED_HITS: [std::sync::atomic::AtomicUsize; REVALUED_BRANCHES.len()] =
+    [const { std::sync::atomic::AtomicUsize::new(0) }; REVALUED_BRANCHES.len()];
+
+/// `bytes` damaged in way `how` (0 bit flipped, 1 cut short, 2 random
+/// bytes added, 3 emptied); empty bytes cannot have a bit flipped and are
+/// given one instead.
+fn damage(bytes: &[u8], how: usize, rng: &mut Rng) -> Vec<u8> {
+    let mut out = bytes.to_vec();
+    match how {
+        0 if out.is_empty() => out.push(rng.next_u64() as u8),
+        0 => {
+            let at = rng.below(out.len());
+            out[at] ^= 1 << rng.below(8);
+        }
+        1 => out.truncate(rng.below(out.len() + 1)),
+        2 => out.extend((0..1 + rng.below(16)).map(|_| rng.next_u64() as u8)),
+        _ => out.clear(),
+    }
+    out
+}
+
+/// The session with one to four damages inside valid framing: a PDU
+/// re-encoded with a response's parameters, parameter count, status or
+/// handle changed, or a notification's data, emitter, event or exception
+/// flag; or a keep-alive of any interval sent in between. Every size field
+/// is right; only the decoders can object. Each damage is first one of
+/// the three sorts (response, notification, keep-alive), then one of its
+/// kinds, all equally likely, so that the few notifications of the
+/// recording are damaged as often as its many responses. PDUs from index
+/// `from` on. Each damage done is counted in [`REVALUED_HITS`]. (The
+/// mirror subscribes in the new style only, so the device sends no
+/// old-style notification to damage.)
+fn revalued(session: &[Sent], from: usize, rng: &mut Rng) -> Vec<Sent> {
+    let mut steps = session.to_vec();
+    for _ in 0..=rng.below(4) {
+        if steps.len() <= from {
+            break;
+        }
+        let sort = rng.below(3);
+        if sort == 2 {
+            let at = from + rng.below(steps.len() - from + 1);
+            let waits = steps.get(at).map_or(steps[steps.len() - 1].0, |s| s.0);
+            let interval = if rng.below(2) == 0 {
+                KeepAlive::Seconds(rng.next_u64() as u16)
+            } else {
+                KeepAlive::Millis(rng.next_u64() as u32)
+            };
+            let mut bytes = Vec::new();
+            encode_pdu(&Pdu::KeepAlive(interval), &mut bytes).unwrap();
+            steps.insert(at, (waits, bytes));
+            REVALUED_HITS[REVALUED_KEEP_ALIVE].fetch_add(1, Ordering::Relaxed);
+            continue;
+        }
+        let of_sort: Vec<usize> = (from..steps.len())
+            .filter(|&i| {
+                matches!(
+                    (sort, decode_pdu(&steps[i].1).map(|d| d.pdu)),
+                    (0, Ok(Pdu::Responses(_))) | (1, Ok(Pdu::Notifications2(_)))
+                )
+            })
+            .collect();
+        if of_sort.is_empty() {
+            continue;
+        }
+        let i = of_sort[rng.below(of_sort.len())];
+        let original = steps[i].1.clone();
+        let Ok(decoded) = decode_pdu(&original) else {
+            continue;
+        };
+        let owned: Vec<u8>;
+        let branch = rng.below(7);
+        let pdu = match decoded.pdu {
+            Pdu::Responses(mut rs) if !rs.is_empty() => {
+                let j = rng.below(rs.len());
+                match branch {
+                    0..=3 => {
+                        owned = damage(rs[j].params, branch, rng);
+                        rs[j].params = &owned;
+                    }
+                    4 => rs[j].param_count = rng.next_u64() as u8,
+                    5 => rs[j].status = rng.next_u64() as u8,
+                    _ => rs[j].handle = rs[j].handle.wrapping_add(1 + rng.below(4) as u32),
+                }
+                Pdu::Responses(rs)
+            }
+            Pdu::Notifications2(mut ns) if !ns.is_empty() => {
+                let j = rng.below(ns.len());
+                match branch {
+                    0..=3 => {
+                        owned = damage(ns[j].data, branch, rng);
+                        ns[j].data = &owned;
+                    }
+                    4 => ns[j].emitter = ns[j].emitter.wrapping_add(1 + rng.below(4) as u32),
+                    5 => ns[j].event.index = rng.next_u64() as u16,
+                    _ => ns[j].exception = !ns[j].exception,
+                }
+                Pdu::Notifications2(ns)
+            }
+            _ => continue,
+        };
+        let mut bytes = Vec::new();
+        if encode_pdu(&pdu, &mut bytes).is_ok() {
+            steps[i].1 = bytes;
+            REVALUED_HITS[sort * 7 + branch].fetch_add(1, Ordering::Relaxed);
+        }
+    }
+    steps
+}
+
 /// `bytes` cut into random chunks, drawn before anything is written.
 fn chunks<'a>(bytes: &'a [u8], rng: &mut Rng) -> Vec<&'a [u8]> {
     let mut out = Vec::new();
@@ -348,6 +509,8 @@ enum Kind {
     Damaged,
     /// The sync as recorded, the changes after it damaged.
     DamagedLate,
+    /// Damaged inside messages, re-encoded: valid framing and sizes.
+    Revalued,
     Random,
     Flood,
     Nothing,
@@ -355,8 +518,8 @@ enum Kind {
 
 /// One round: a mirror, a connection accepted, the hostile device's part,
 /// the changes drained; the task's end awaited. The mirror's state when
-/// the device had sent all it was to send and fell quiet, and why the
-/// connection was lost.
+/// the device had sent all it was to send and fell quiet, why the
+/// connection was lost, and how many bytes a flood wrote (0 otherwise).
 async fn round(
     listener: &TcpListener,
     kind: Kind,
@@ -364,7 +527,7 @@ async fn round(
     live_at: usize,
     flood: &[u8],
     rng: &mut Rng,
-) -> (MirrorState, Option<CloseReason>) {
+) -> (MirrorState, Option<CloseReason>, usize) {
     let addr = listener.local_addr().unwrap();
     let mut options = MirrorOptions::default();
     options.reconnect = false;
@@ -398,6 +561,7 @@ async fn round(
         Kind::Clean => session.to_vec(),
         Kind::Damaged => mutated(session, 0, rng),
         Kind::DamagedLate => mutated(session, live_at, rng),
+        Kind::Revalued => revalued(session, 0, rng),
         Kind::Random => {
             let len = 1 + rng.below(64 << 10);
             vec![(0, (0..len).map(|_| rng.next_u64() as u8).collect())]
@@ -411,7 +575,7 @@ async fn round(
 
     let device = async {
         match kind {
-            Kind::Clean | Kind::Damaged | Kind::DamagedLate | Kind::Random => {
+            Kind::Clean | Kind::Damaged | Kind::DamagedLate | Kind::Revalued | Kind::Random => {
                 'pdus: for ((wait_for, _), pieces) in plan.iter().zip(&cut) {
                     // Until the mirror has sent the commands this PDU
                     // answers, or has closed.
@@ -439,7 +603,7 @@ async fn round(
                 }
                 let quiet = handle.read(Mirror::state);
                 let _ = write.shutdown().await;
-                quiet
+                (quiet, 0)
             }
             Kind::Flood => {
                 let mut written = 0;
@@ -450,17 +614,17 @@ async fn round(
                     written += flood.len();
                 }
                 let _ = write.shutdown().await;
-                handle.read(Mirror::state)
+                (handle.read(Mirror::state), written)
             }
             Kind::Nothing => {
                 // The mirror's commands time out; it closes.
                 let _ = tokio::time::timeout(PATIENCE, count.wait_for(Option::is_none)).await;
-                handle.read(Mirror::state)
+                (handle.read(Mirror::state), 0)
             }
         }
     };
     let drain = drained(&handle);
-    let (state, ()) = tokio::join!(device, drain);
+    let ((state, flooded), ()) = tokio::join!(device, drain);
     let loss = handle.last_loss();
     // Every end, with reconnecting off, is reported as a loss; a task that
     // ended without one died of a panic or an abort.
@@ -484,7 +648,7 @@ async fn round(
         .await
         .expect("the mirror's side closes")
         .unwrap();
-    (state, loss)
+    (state, loss, flooded)
 }
 
 /// Takes the changes until the task has ended, or `SILENCE` after it went
@@ -523,7 +687,7 @@ fn flood_pdu() -> Vec<u8> {
 
 #[tokio::test(flavor = "current_thread")]
 async fn a_hostile_tcp_device_cannot_grow_or_hang_a_mirror() {
-    count_panics();
+    let _counting = count_panics();
     let (session, live_at) = recorded();
     assert!(session.len() > 20 && live_at > 5 && live_at < session.len());
     let flood = flood_pdu().repeat(2);
@@ -532,7 +696,7 @@ async fn a_hostile_tcp_device_cannot_grow_or_hang_a_mirror() {
     // The undamaged recording, played back over the socket, is the real
     // session; it also makes, before the baseline, what is made once.
     let mut rng = Rng::new(1);
-    let (clean, _) = round(&listener, Kind::Clean, &session, live_at, &flood, &mut rng).await;
+    let (clean, _, _) = round(&listener, Kind::Clean, &session, live_at, &flood, &mut rng).await;
     assert_eq!(clean, MirrorState::Live, "the clean playback reaches Live");
     assert_eq!(
         PANICS.load(Ordering::SeqCst),
@@ -546,21 +710,23 @@ async fn a_hostile_tcp_device_cannot_grow_or_hang_a_mirror() {
         + Limits::default().max_queued_bytes
         + (8 << 20)) as isize;
     let flood_bound = (Limits::default().max_queued_bytes + (4 << 20)) as isize;
+    let mut least_flooded = usize::MAX;
     let rounds = env_or("AES70_HOSTILE_ROUNDS", ROUNDS);
     let seed = env_or("AES70_HOSTILE_SEED", SEED);
     let mut rng = Rng::new(seed);
     let started = Instant::now();
     let (mut worst, mut worst_flood, mut worst_left) = (0isize, 0isize, 0isize);
-    let mut kinds = [0usize; 5];
-    let mut spent = [Duration::ZERO; 5];
-    let mut live = [0usize; 5];
+    let mut kinds = [0usize; 6];
+    let mut spent = [Duration::ZERO; 6];
+    let mut live = [0usize; 6];
     let mut losses = std::collections::BTreeMap::new();
     for n in 0..rounds {
-        let pick = rng.below(5);
+        let pick = rng.below(6);
         kinds[pick] += 1;
         let kind = [
             Kind::Damaged,
             Kind::DamagedLate,
+            Kind::Revalued,
             Kind::Random,
             Kind::Flood,
             Kind::Nothing,
@@ -568,7 +734,8 @@ async fn a_hostile_tcp_device_cannot_grow_or_hang_a_mirror() {
         let start = LIVE.load(Ordering::Relaxed);
         PEAK.store(start, Ordering::Relaxed);
         let began = Instant::now();
-        let (state, loss) = round(&listener, kind, &session, live_at, &flood, &mut rng).await;
+        let (state, loss, flooded) =
+            round(&listener, kind, &session, live_at, &flood, &mut rng).await;
         *losses
             .entry(format!("{kind:?}: {loss:?}"))
             .or_insert(0usize) += 1;
@@ -590,6 +757,18 @@ async fn a_hostile_tcp_device_cannot_grow_or_hang_a_mirror() {
                 "round {n} (Flood) peaked at {peak} B above its start, past {flood_bound} B \
                  although nobody subscribed to what it sent"
             );
+            // The flood must reach well past the bound, or a mirror that
+            // kept it all would pass: all 64 MiB were written, and the
+            // connection then ended at the end of the stream (the device's
+            // shutdown after the last byte), not by a close of the
+            // mirror's: so the mirror read every byte, whatever the
+            // socket buffers hold.
+            assert!(
+                flooded >= FLOOD_BYTES && loss == Some(CloseReason::Transport),
+                "round {n} (Flood): {flooded} B written, ended {loss:?}: the mirror did not \
+                 read the whole flood, so the flood bound proves nothing"
+            );
+            least_flooded = least_flooded.min(flooded);
             worst_flood = worst_flood.max(peak);
         }
         worst = worst.max(peak);
@@ -609,11 +788,23 @@ async fn a_hostile_tcp_device_cannot_grow_or_hang_a_mirror() {
         );
         worst_left = worst_left.max(left.abs());
     }
+    let hits: Vec<(&str, usize)> = REVALUED_BRANCHES
+        .iter()
+        .zip(&REVALUED_HITS)
+        .map(|(name, n)| (*name, n.load(Ordering::Relaxed)))
+        .collect();
+    println!("revalued damage done: {hits:?}");
+    if seed == SEED && rounds == ROUNDS {
+        for (name, n) in &hits {
+            assert!(*n > 0, "seed {SEED}: revalued never did \"{name}\"");
+        }
+    }
     println!(
-        "seed {seed}: {rounds} rounds (damaged, damaged late, random, flood, nothing: \
+        "seed {seed}: {rounds} rounds (damaged, damaged late, revalued, random, flood, nothing: \
          {kinds:?}, taking {spent:?}) in {:?}; rounds Live when the device went quiet, by \
          kind: {live:?}; worst peak {worst} B above the round's start (bound {bound} B), \
-         of a flood {worst_flood} B (bound {flood_bound} B); at most {worst_left} B away \
+         of a flood {worst_flood} B (bound {flood_bound} B), the least flood written \
+         {least_flooded} B, read to its end; at most {worst_left} B away \
          from the baseline; losses {losses:?}",
         started.elapsed()
     );

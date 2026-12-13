@@ -13,11 +13,10 @@
 //! through a [`DeviceHandle`](crate::device::DeviceHandle). Every listener and every handed-over stream
 //! feeds the one session table of the device.
 //!
-//! A session that has set a keep-alive interval is never evicted by the
-//! idle rule of a full session table, and the controller chooses the
-//! interval: over TCP such a peer can hold a seat for up to three of its own
-//! intervals without sending anything (a known limit; see
-//! `Device::connect`).
+//! A session that has set a keep-alive interval of at most
+//! `Limits::max_trusted_keep_alive_ms` (default 60 s) is never evicted by
+//! the idle rule of a full session table; one that set a longer interval
+//! counts as having none (see `Device::connect`).
 //!
 //! A connection is read and written through `AsyncRead::poll_read` and
 //! `AsyncWrite::poll_write` only (a batch fully written is followed by
@@ -262,6 +261,8 @@ struct Connection {
     open: bool,
     /// The stream failed: it is dropped without being shut down.
     failed: bool,
+    /// `Interrupted` results in a row, with no byte read or written.
+    interrupted: u32,
 }
 
 impl Connection {
@@ -274,6 +275,7 @@ impl Connection {
             flushing: false,
             open: true,
             failed: false,
+            interrupted: 0,
         }
     }
 
@@ -296,13 +298,14 @@ impl Connection {
                     // A stream that says it wrote more than it was given is
                     // taken as having written all of it.
                     Poll::Ready(Ok(n)) => {
+                        self.interrupted = 0;
                         self.sent = self.sent.saturating_add(n).min(self.out.len());
                         if self.sent == self.out.len() {
                             self.flushing = true;
                         }
                     }
                     Poll::Ready(Err(e)) if e.kind() == io::ErrorKind::Interrupted => {
-                        return interrupted(cx)
+                        return self.interrupted(cx, device)
                     }
                     Poll::Ready(Err(_)) => return self.fail(device),
                     Poll::Pending => return false,
@@ -311,9 +314,12 @@ impl Connection {
             }
             if self.flushing {
                 match Pin::new(&mut self.stream).poll_flush(cx) {
-                    Poll::Ready(Ok(())) => self.flushing = false,
+                    Poll::Ready(Ok(())) => {
+                        self.interrupted = 0;
+                        self.flushing = false;
+                    }
                     Poll::Ready(Err(e)) if e.kind() == io::ErrorKind::Interrupted => {
-                        return interrupted(cx)
+                        return self.interrupted(cx, device)
                     }
                     Poll::Ready(Err(_)) => return self.fail(device),
                     Poll::Pending => return false,
@@ -350,6 +356,7 @@ impl Connection {
         let mut read = ReadBuf::new(buf);
         match Pin::new(&mut self.stream).poll_read(cx, &mut read) {
             Poll::Ready(Ok(())) => {
+                self.interrupted = 0;
                 let bytes = read.filled();
                 if bytes.is_empty() {
                     // The peer ended its side: ours is shut down in turn.
@@ -360,7 +367,9 @@ impl Connection {
                 }
                 true
             }
-            Poll::Ready(Err(e)) if e.kind() == io::ErrorKind::Interrupted => interrupted(cx),
+            Poll::Ready(Err(e)) if e.kind() == io::ErrorKind::Interrupted => {
+                self.interrupted(cx, device)
+            }
             Poll::Ready(Err(_)) => self.fail(device),
             Poll::Pending => false,
         }
@@ -374,16 +383,28 @@ impl Connection {
         self.failed = true;
         true
     }
+
+    /// An `Interrupted` error from the stream: tried again on a later turn,
+    /// as if the stream were not ready, with the task woken so that it
+    /// comes. Not retried at once, so that a stream interrupted for ever
+    /// cannot hold the task inside one poll; and not for ever: past
+    /// [`MAX_INTERRUPTED`] in a row with no byte read or written, the
+    /// stream is taken as failed (which returns true). Otherwise returns
+    /// false (nothing happened).
+    fn interrupted(&mut self, cx: &mut Context<'_>, device: &mut Device) -> bool {
+        self.interrupted = self.interrupted.saturating_add(1);
+        if self.interrupted > MAX_INTERRUPTED {
+            return self.fail(device);
+        }
+        cx.waker().wake_by_ref();
+        false
+    }
 }
 
-/// An `Interrupted` error from a stream: tried again on a later turn, as
-/// if the stream were not ready, with the task woken so that it comes.
-/// Not retried at once, so that a stream interrupted for ever cannot hold
-/// the task inside one poll. Returns false (nothing happened).
-fn interrupted(cx: &mut Context<'_>) -> bool {
-    cx.waker().wake_by_ref();
-    false
-}
+/// `Interrupted` results in a row, with no byte read or written, after
+/// which a stream is taken as failed: retrying it at once for ever would
+/// keep the server's task busy for good.
+const MAX_INTERRUPTED: u32 = 1024;
 
 /// A stream whose session has ended, being shut down (so that a TLS
 /// stream, say, can send its close) before it is dropped.

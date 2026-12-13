@@ -256,11 +256,18 @@ device holds no more memory than before.
 When all `max_sessions` seats are taken, a newcomer takes the place of the
 session without a heartbeat that has been silent longest, if that is at least
 `min_idle_evict_ms` (default 30 s), and is refused otherwise; a session with a
-heartbeat is never taken, its own three-interval timeout ends it. That is a
-known limit: the interval is the controller's to choose and the device sets
-no upper bound on it (up to 65535 s, or 4294967295 ms in the millisecond
-form), so over TCP a peer that has sent a keep-alive can hold a seat for up
-to three of its own intervals without sending anything else.
+trusted heartbeat is never taken, its own three-interval timeout ends it. The
+interval is the controller's to choose (up to 65535 s, or 4294967295 ms in
+the millisecond form), so only a heartbeat of at most
+`max_trusted_keep_alive_ms` (default 60 s) shields its session: one that
+announced longer counts, for this rule, as having none. Over TCP a peer can
+so hold a seat without sending anything for three of its own intervals, at
+most 3 minutes by default, and longer only while seats are free. That also
+holds for a well-behaved controller: one whose interval is over the limit
+(two minutes, say) loses its seat to a newcomer in a full table once it is
+the longest silent of the untrusted sessions and has been silent at least
+`min_idle_evict_ms`, though it keeps to its interval. Raise
+`max_trusted_keep_alive_ms` to keep such controllers.
 
 What a controller sets is kept after its session ends, though: it can leave up
 to 255 bytes in every label and in the device name, and 65535 characters
@@ -283,6 +290,22 @@ in each string setting.
 - Classes other than the ready-made ones answer `NotImplemented` until you
   implement them.
 
+## Changes since 0.1.0-alpha.5
+
+Not yet released; the version is still `0.1.0-alpha.5`.
+
+- New `Limits::max_trusted_keep_alive_ms` (default 60_000): a session whose
+  controller announced a longer keep-alive interval counts as one without a
+  heartbeat for the idle rule of a full session table, so it can be evicted
+  for a newcomer once it has been silent longest and at least
+  `min_idle_evict_ms`. Before, any heartbeat shielded its session, and a
+  controller announcing 65535 s could hold a seat silently for some 54 h.
+  Nothing changes on the wire, nor while seats are free. `Limits` is
+  `#[non_exhaustive]`, so the new field breaks no caller. Provisional.
+- `DeviceManager::set_operational_state`: its documentation says what
+  happens to details longer than 65,535 bytes (held, not sent:
+  `GetOperationalState` answers `DeviceError`).
+
 ## Changes in 0.1.0-alpha.5
 
 - **Breaking: the `tokio` feature and module `tcp` are gone; `serve_tcp`,
@@ -303,7 +326,7 @@ in each string setting.
   `min_idle_evict_ms`; otherwise it is refused. The evicted session is
   closed as `Device::disconnect` closes one (queue dropped, subscriptions
   removed, locks released and announced). A session with a heartbeat is
-  never evicted. Before, a full table refused every newcomer, and a session
+  never evicted (since changed: see "Changes since 0.1.0-alpha.5"). Before, a full table refused every newcomer, and a session
   that never sent a keep-alive held its seat for ever. Provisional.
 - New `Device::sessions_open()`: how many sessions are open.
 - New `DeviceManager::set_operational_state`: the device's own code sets
@@ -500,3 +523,4 @@ nor the wire-format notes settle, one line each:
 - Device::add and add_at raise PropertyChanged for ActionObjects (3.2) on the block added to, the value its whole new member list, once for all the adds since it was last announced, at the device's next call that can queue output (transmit, receive, handle_timeout, with, disconnect or a session closing, set_lockable ending a lock)
 - a block with more than 65535 members raises nothing when its member list is announced; that counts as one dropped event
 - when max_sessions sessions are open, a new one takes the place of the session without a heartbeat that has been silent longest, if that is at least min_idle_evict_ms; otherwise it is refused
+- a session whose keep-alive interval is longer than Limits::max_trusted_keep_alive_ms (default 60_000 ms) counts as one without a heartbeat for that rule, its heartbeat and its own timeout running as announced: a well-behaved controller with a longer interval (two minutes, say) loses its seat to a newcomer in a full table once it is the longest silent of those sessions and has been silent at least min_idle_evict_ms; raise max_trusted_keep_alive_ms to keep such controllers

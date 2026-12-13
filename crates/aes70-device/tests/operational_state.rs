@@ -120,6 +120,41 @@ fn new_style(w: &mut Peer, dev: &mut Device) -> Vec<(aes70_model::PropertyId, Ve
     all
 }
 
+/// What an old-style notification carries: the subscriber's method, its
+/// context, the emitter and event, and the change's property and value.
+type OldStyle = (
+    u32,
+    aes70_model::MethodId,
+    Vec<u8>,
+    u32,
+    aes70_model::EventId,
+    aes70_model::PropertyId,
+    Vec<u8>,
+);
+
+/// The old-style notifications `w` has.
+fn old_style(w: &mut Peer, dev: &mut Device) -> Vec<OldStyle> {
+    w.poll(dev);
+    let mut all = Vec::new();
+    for pdu in w.take_notifications() {
+        if let Pdu::Notifications1(ns) = decode_pdu(&pdu).unwrap().pdu {
+            for n in ns {
+                let raw = PropertyChangedRaw::parse(n.data).unwrap();
+                all.push((
+                    n.target,
+                    n.method,
+                    n.context.to_vec(),
+                    n.emitter,
+                    n.event,
+                    raw.property,
+                    raw.value.to_vec(),
+                ));
+            }
+        }
+    }
+    all
+}
+
 #[test]
 fn operational_state_is_normal_until_set() {
     let mut dev = device();
@@ -144,9 +179,21 @@ fn a_set_operational_state_is_answered_and_raised_once() {
         OcaDeviceOperationalState::decode(&mut aes70_ocp1::Reader::new(&seen[0].1)).unwrap();
     assert_eq!(value, fault());
 
-    // The old style gets its notification too.
-    old.poll(&mut dev);
-    assert_eq!(old.take_notifications().len(), 1);
+    // The old style gets its notification too, to the method and with
+    // the context it gave, carrying the same change.
+    let seen = old_style(&mut old, &mut dev);
+    assert_eq!(seen.len(), 1);
+    let (target, method, context, emitter, event, property, value) = &seen[0];
+    assert_eq!(
+        (*target, *method),
+        (55, aes70_model::MethodId { level: 1, index: 1 })
+    );
+    assert!(context.is_empty());
+    assert_eq!(*emitter, DM);
+    assert_eq!(*event, aes70_model::EventId { level: 1, index: 1 });
+    assert_eq!(*property, dm::PROP_OPERATIONAL_STATE);
+    let value = OcaDeviceOperationalState::decode(&mut aes70_ocp1::Reader::new(value)).unwrap();
+    assert_eq!(value, fault());
 
     // And back to normal is a change as well.
     set(&mut dev, normal());
@@ -171,4 +218,92 @@ fn the_same_operational_state_set_again_raises_nothing() {
     other.details = vec![9];
     set(&mut dev, other);
     assert_eq!(new_style(&mut w, &mut dev).len(), 1);
+}
+
+/// A subscription to property 3.17 alone (`AddPropertyChangeSubscription2`)
+/// is told of a new operational state; one to another property of the
+/// device manager is not.
+#[test]
+fn a_property_subscription_to_the_operational_state_is_told() {
+    let mut dev = device();
+    let mut on_state = Peer::connect(&mut dev);
+    let mut on_other = Peer::connect(&mut dev);
+    for (peer, property) in [
+        (&mut on_state, dm::PROP_OPERATIONAL_STATE),
+        (&mut on_other, dm::PROP_DEVICE_NAME),
+    ] {
+        let () = peer
+            .call(
+                &mut dev,
+                SM,
+                sm::ADD_PROPERTY_CHANGE_SUBSCRIPTION2,
+                &(
+                    DM,
+                    aes70_model::OcaPropertyID {
+                        def_level: property.level,
+                        property_index: property.index,
+                    },
+                    OcaNotificationDeliveryMode::Normal,
+                    Vec::<u8>::new(),
+                ),
+            )
+            .unwrap();
+    }
+    set(&mut dev, fault());
+    let seen = new_style(&mut on_state, &mut dev);
+    assert_eq!(seen.len(), 1);
+    assert_eq!(seen[0].0, dm::PROP_OPERATIONAL_STATE);
+    let value =
+        OcaDeviceOperationalState::decode(&mut aes70_ocp1::Reader::new(&seen[0].1)).unwrap();
+    assert_eq!(value, fault());
+    assert!(new_style(&mut on_other, &mut dev).is_empty());
+}
+
+/// Details longer than an `OcaBlob` can carry (65,535 bytes) cannot be
+/// sent: `GetOperationalState` answers `DeviceError`, and the change is
+/// not raised. The state is still held, so a later state that fits is a
+/// change and is raised.
+#[test]
+fn details_too_long_to_send_are_answered_with_device_error() {
+    let mut dev = device();
+    let mut w = watcher(&mut dev);
+    let mut p = Peer::connect(&mut dev);
+    let mut long = fault();
+    long.details = vec![1; 65_536];
+    // A subscriber wanted the change: it counts as dropped.
+    let h = dev.device_manager();
+    let dropped = dev.with(h, |m, cx| {
+        m.set_operational_state(cx, long);
+        cx.dropped_events()
+    });
+    assert_eq!(dropped, 1);
+    let r: Result<(OcaDeviceOperationalState,), _> =
+        p.call(&mut dev, DM, dm::GET_OPERATIONAL_STATE, &());
+    assert_eq!(r.unwrap_err(), aes70_model::OcaStatus::DeviceError);
+    assert!(new_style(&mut w, &mut dev).is_empty());
+
+    let mut longest = fault();
+    longest.details = vec![1; 65_535];
+    let dropped = dev.with(h, |m, cx| {
+        m.set_operational_state(cx, longest.clone());
+        cx.dropped_events()
+    });
+    assert_eq!(dropped, 0);
+    assert_eq!(get(&mut p, &mut dev), longest);
+    assert_eq!(new_style(&mut w, &mut dev).len(), 1);
+}
+
+/// With no subscriber, details too long to send are not counted as
+/// dropped: a change nobody wants is never encoded.
+#[test]
+fn details_too_long_with_no_subscriber_count_nothing() {
+    let mut dev = device();
+    let mut long = fault();
+    long.details = vec![1; 65_536];
+    let h = dev.device_manager();
+    let dropped = dev.with(h, |m, cx| {
+        m.set_operational_state(cx, long);
+        cx.dropped_events()
+    });
+    assert_eq!(dropped, 0);
 }

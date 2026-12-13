@@ -18,8 +18,9 @@ The library is five crates, all alpha releases at `0.1.0-alpha.5`: `aes70-model`
 `aes70-ocp1`, `aes70-device`, `aes70-controller` and `aes70-net`; a sixth,
 `aes70-web`, is new since (see "Changes since 0.1.0-alpha.5"). Expect them to
 change as the rest of the library is built. Each crate pins the others to the exact same
-version. See "Changes since 0.1.0-alpha.5", "Changes in 0.1.0-alpha.5", "Changes in 0.1.0-alpha.4",
-"Changes in 0.1.0-alpha.3" and "Changes since 0.1.0-alpha.1" for what changed.
+version. See "Changes since 0.1.0-alpha.5" (not yet released), "Changes in
+0.1.0-alpha.5", "Changes in 0.1.0-alpha.4", "Changes in 0.1.0-alpha.3" and
+"Changes since 0.1.0-alpha.1" for what changed.
 
 This project is independent. It is not affiliated with or endorsed by the OCA
 Alliance or the Audio Engineering Society.
@@ -81,6 +82,27 @@ This writes the model crate's `src/generated/`, and the `src/generated.rs` of `a
 
 ## Changes since 0.1.0-alpha.5
 
+Not yet released; every crate is still `0.1.0-alpha.5`. In the five
+published crates, one addition to the API, no breaking change; and one new
+crate.
+
+- `aes70-device`: new `Limits::max_trusted_keep_alive_ms` (default
+  60_000). In a full session table, a session whose keep-alive interval is
+  longer counts as one without a heartbeat, so the idle rule can evict it
+  for a newcomer; before, any heartbeat (up to 65535 s) shielded it.
+  `Limits` is `#[non_exhaustive]`. Provisional.
+
+- `aes70-net`: at most 256 controller-side shutdowns of closed
+  connections' streams run at once in the process; a stream closed past
+  that is dropped without one (before, the shutdown tasks had no bound).
+- `aes70-net`: a stream that answers `Interrupted` 1024 times in a row,
+  with no byte read or written between, is taken as failed, on the device
+  side and the controller side, instead of being retried on every poll
+  for ever.
+- `oca`: a malformed device argument (empty, `tcp://` alone, a path, no
+  port, a bad port) is told what is wrong, no longer as if it were a
+  device name; still exit 64.
+
 - New crate `aes70-web`, at the workspace version and pinned to
   `aes70-controller` `=0.1.0-alpha.5`: a networking-free, clock-free
   `Session` for one device in a web page, the `Engine` JSON API over it,
@@ -89,7 +111,6 @@ This writes the model crate's `src/generated/`, and the `src/generated.rs` of `a
 - `scripts/check.sh` and CI build `aes70-model`, `aes70-ocp1`,
   `aes70-device` and `aes70-controller` (the last two with and without
   `std`) and `aes70-web` for `wasm32-unknown-unknown`.
-- No change to the five published crates.
 
 ## Changes in 0.1.0-alpha.5
 
@@ -106,7 +127,8 @@ This writes the model crate's `src/generated/`, and the `src/generated.rs` of `a
   tie, if that is at least `min_idle_evict_ms`; otherwise it is refused.
   The evicted session is closed as `Device::disconnect` closes one (queue
   dropped, subscriptions removed, locks released and announced). A session
-  with a heartbeat is never evicted. Provisional.
+  with a heartbeat is never evicted (since changed: see "Changes since
+  0.1.0-alpha.5"). Provisional.
 - `aes70-controller`: new trait `Subscriber` (a `Caller` that can also
   subscribe to typed events: `Typed<T>` and `subscribe_event`);
   `aes70_net::controller::Client` implements it. The generated `subscribe_<event>()`

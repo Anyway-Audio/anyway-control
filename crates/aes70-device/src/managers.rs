@@ -231,9 +231,18 @@ impl DeviceManager {
     /// example `Fault` with details the device maker defines. Subscribers
     /// get `PropertyChanged` for it only when `state` differs from the one
     /// held (the generic state or the details); the device starts with
-    /// `NormalOperation` and no details. Call it through
+    /// `NormalOperation` and no details. The details are an `OcaBlob`,
+    /// which carries at most 65,535 bytes: longer details are held but
+    /// cannot be sent, so `GetOperationalState` answers `DeviceError` and
+    /// the change is not raised (it counts in `Context::dropped_events`
+    /// when a subscriber wanted it; with none it is not encoded, so not
+    /// counted) until a state that fits is set. Call it through
     /// [`crate::Device::with`] on [`crate::Device::device_manager`], or
     /// from an object's own method with its `Context`.
+    // At the next breaking release this should return a `Result`,
+    // refusing details over 65,535 bytes instead of holding a state that
+    // cannot be sent (decided 2026-12-13; changing the signature now would
+    // break the published 0.1.0-alpha.5 API).
     pub fn set_operational_state(
         &mut self,
         cx: &mut Context<'_>,

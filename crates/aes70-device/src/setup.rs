@@ -53,11 +53,25 @@ pub struct Limits {
     /// its place in a full table, in ms (default 30_000).
     ///
     /// Only a session without a heartbeat (no keep-alive received, or one of
-    /// zero) can be taken: with `max_sessions` open, a new session replaces
+    /// zero), or with one longer than `max_trusted_keep_alive_ms`, can be
+    /// taken: with `max_sessions` open, a new session replaces
     /// the one of those whose last PDU (or opening) is oldest, lowest
     /// [`SessionId`](crate::SessionId) first on a tie, if that is at least
     /// this long ago; otherwise it is refused.
     pub min_idle_evict_ms: u64,
+    /// The longest keep-alive interval, in ms, that shields a session
+    /// from the idle rule of a full table (default 60_000).
+    ///
+    /// The wire allows intervals up to 65535 s, or 4294967295 ms in the
+    /// millisecond form. A session whose controller announced one longer
+    /// than this counts, for the rule of `min_idle_evict_ms`, as one
+    /// without a heartbeat: once the table is full a newcomer can take its
+    /// place when it has been silent longest and long enough, even if it
+    /// keeps to its interval. An interval of exactly this length is
+    /// trusted. Nothing else changes: its heartbeat and its own
+    /// three-interval timeout run as announced, and while seats are free
+    /// nobody is evicted.
+    pub max_trusted_keep_alive_ms: u64,
 }
 
 impl Default for Limits {
@@ -68,6 +82,7 @@ impl Default for Limits {
             max_subscriptions_per_session: 4096,
             max_queued_bytes: 1 << 20,
             min_idle_evict_ms: 30_000,
+            max_trusted_keep_alive_ms: 60_000,
         }
     }
 }

@@ -214,6 +214,15 @@ mod tests {
     use tokio::sync::Notify;
     use tokio::time::Instant;
 
+    /// A TCP connection to `addr` with `TCP_NODELAY` on, as `mirror_tcp`
+    /// makes it: without it each small write waits for the peer's
+    /// acknowledgement (some 40 ms on Linux).
+    async fn tcp(addr: std::string::String) -> io::Result<TcpStream> {
+        let stream = TcpStream::connect(addr).await?;
+        stream.set_nodelay(true)?;
+        Ok(stream)
+    }
+
     /// Each attempt ends at the connect timeout, counted as failed, and
     /// wakes; the waits between are the retry delays.
     #[tokio::test(start_paused = true)]
@@ -277,7 +286,7 @@ mod tests {
         let (handle, task) = start(
             move || {
                 let addr = addr.clone();
-                async move { TcpStream::connect(addr).await.map(Wire::stream) }
+                async move { tcp(addr).await.map(Wire::stream) }
             },
             MirrorOptions::default(),
         );
@@ -386,7 +395,7 @@ mod tests {
             let (handle, _task) = start(
                 move || {
                     let addr = addr.clone();
-                    async move { TcpStream::connect(addr).await.map(Wire::stream) }
+                    async move { tcp(addr).await.map(Wire::stream) }
                 },
                 MirrorOptions::default(),
             );
@@ -532,7 +541,7 @@ mod tests {
             ..MirrorOptions::default()
         };
         // Made before the task starts, so that no attempt waits on it.
-        *ready.lock().unwrap() = Some(TcpStream::connect(addr).await.unwrap());
+        *ready.lock().unwrap() = Some(tcp(addr.to_string()).await.unwrap());
         // Three failed attempts: the delay goes 100, 200, then 400 before
         // the fourth, which is handed the connection.
         let (handle, _task) = start(connect, options);

@@ -186,7 +186,10 @@ if let Ok(gain) = mirror.read(|m| m.find("Ch 1/Gain")) {
 task calls `connect` for every attempt and runs the mirror on the
 `AsyncRead + AsyncWrite + Unpin + Send` stream its future gives. That
 closure is where the address is resolved (it may give another one each
-time) and where a TLS handshake, or any other wrapping, goes. An attempt
+time) and where a TLS handshake, or any other wrapping, goes. The closure
+is called in the mirror's task and must not block; only its future is cut
+at `connect_timeout_ms`, so blocking work goes inside the future (through
+`spawn_blocking`, say). An attempt
 fails when the future is `Err`, takes longer than `connect_timeout_ms`
 (it is then dropped), or when the connection is lost before the sync
 reaches `Live`; `failed_attempts()` counts them since the mirror was last
@@ -245,10 +248,16 @@ called inside a tokio runtime. The stream is used as it is (for a
 `TcpStream`, turn `TCP_NODELAY` on first) and is read and written the same
 way, `poll_read` / `poll_write` / `poll_flush` only. When the connection
 closes, the stream is shut down (`poll_shutdown`, in a task of its own, up
-to 5 s) unless it failed; `closed()` does not wait for that. The same two
+to 5 s) unless it failed; `closed()` does not wait for that. At most 256
+such shutdowns run at once in the process, across all its runtimes; a
+stream closed past that is dropped without one, and a runtime that is not
+being driven keeps its shutdowns' places until it runs them or is
+dropped. The same two
 rules hold: a read of 0 bytes ends the connection, and an always-ready
 stream does not hold the runtime (the task takes one unit of work budget
-per turn); `Interrupted` is retried on a later poll.
+per turn); `Interrupted` is retried on a later poll, but after 1024 in a
+row with no byte read or written the stream is taken as failed
+(`CloseReason::Transport`).
 
 A read that gives 0 bytes is the end of the stream and ends the session: a
 stream with no data for now (a WebSocket shim after a ping frame, say) must
@@ -257,7 +266,9 @@ return `Pending`, not an empty `Ready`. When the session ends otherwise
 so a TLS stream can send its close, and drops the stream once that is done
 or after 5 s; a stream that failed is dropped at once. A stream that is
 always ready does not hold the server's task: the task takes one unit of
-tokio's work budget per turn and yields when it is spent.
+tokio's work budget per turn and yields when it is spent. `Interrupted` is
+retried on a later turn; after 1024 in a row with no byte read or written
+the stream is taken as failed and its session ended.
 
 ```rust
 # #[cfg(feature = "device")]
@@ -326,7 +337,8 @@ assert_eq!(name, "Amp 1");
   silent `Limits::min_idle_evict_ms`, the device evicts it for the
   newcomer: the server shuts down the evicted session's stream in the same
   turn (over TCP its peer sees end-of-file) and serves the newcomer. A session with a
-  heartbeat is never the one evicted.
+  heartbeat of at most `Limits::max_trusted_keep_alive_ms` (default 60 s) is
+  never the one evicted; a longer heartbeat counts as none.
 - An accept error about one incoming connection is skipped; running out of
   file descriptors or memory pauses that listener for 100 ms; a listener
   that is unusable ends `Server::run` with its error.
@@ -343,6 +355,25 @@ to its baseline.
 - No UDP.
 - No WebSocket (a shim can be handed to `accept_stream`).
 - No discovery (mDNS / DNS-SD).
+
+## Changes since 0.1.0-alpha.5
+
+Not yet released; the version is still `0.1.0-alpha.5`.
+
+- `controller`: at most 256 streams of closed connections are shut down
+  at once in the process (the device server already had this bound); a
+  stream closed past it is dropped without a shutdown. Before, every
+  closed connection spawned a shutdown task of up to 5 s, so connections
+  closing faster than their streams shut down piled tasks up without
+  bound.
+- `device` and `controller`: a stream that answers `Interrupted` 1024
+  times in a row, with no byte read or written between, is taken as
+  failed (the session ended, the connection closed with
+  `CloseReason::Transport`) and dropped; a controller-side shutdown stops
+  retrying after as many. Before, such a stream was retried on every poll
+  for ever, keeping the server's or the connection's task busy (one core)
+  for as long as it lived. A TCP socket from tokio does not do this; a
+  stream of your own could.
 
 ## Changes in 0.1.0-alpha.5
 
@@ -416,7 +447,7 @@ tokio.
 
 `aes70_net::PROVISIONAL` lists the adapters' rules that neither the
 standard nor the wire-format notes settle, one line each. They are the
-mirror supervisor's:
+mirror supervisor's, then the streams' (shutdowns and `Interrupted`):
 
 - mirror and mirror_tcp wait first_retry_ms after a failed attempt or a loss, doubled after each attempt that does not reach Live, up to max_retry_ms; a sync that reaches Live starts it again from first_retry_ms
 - MirrorHandle keeps watch, unwatch and watch_all as each object's latest wish, watch_all clearing those before it, until the task hands them to the mirror on a connection
@@ -424,3 +455,5 @@ mirror supervisor's:
 - MirrorHandle::set queues one value per property, a newer value replacing the queued one in its place; the properties queued count against max_changes with the mirror's own writes
 - an attempt to connect fails when the connect closure returns an error (for mirror_tcp, when the connection is refused or the address does not resolve), past connect_timeout_ms, or when its connection is lost before the sync reaches Live; MirrorHandle::failed_attempts counts them since the mirror was last Live, and each wakes the wake function
 - a write MirrorHandle::set queued, or the mirror held, when the task ends (panic, abort, runtime shutdown, even before its first poll) ends with WriteFailed carrying TaskEnded, then Change::Ended is queued; from then on is_running() is false, set() is TaskEnded at once, watch, unwatch and watch_all do nothing, and changed() resolves at once
+- a controller connection's stream is shut down in a task of its own, given up to 5 s, unless it failed; at most 256 such shutdowns run at once in the whole process, across every tokio runtime in it, and a stream closed past that is dropped without a shutdown; a shutdown task on a runtime that is not being driven holds its place until that runtime runs it to its end or is dropped
+- a stream that gives Interrupted 1024 times in a row, with no byte read or written between, is taken as failed (the device ends its session; the controller closes with CloseReason::Transport) and dropped without a shutdown; a controller-side shutdown stops retrying Interrupted after 1024

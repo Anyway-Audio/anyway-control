@@ -389,9 +389,33 @@ fn an_always_ready_stream_does_not_starve_the_runtime() {
 }
 
 /// A stream that hands over one command and then fails every read and
-/// every write with `Interrupted`, for good.
+/// every write with `Interrupted`, for good; it counts the polls that
+/// gave `Interrupted` and says when it is dropped.
 struct Interrupting {
     first: Option<Vec<u8>>,
+    polls: Arc<std::sync::atomic::AtomicUsize>,
+    dropped: Arc<AtomicBool>,
+}
+
+impl Interrupting {
+    fn new(first: Vec<u8>) -> Interrupting {
+        Interrupting {
+            first: Some(first),
+            polls: Arc::default(),
+            dropped: Arc::default(),
+        }
+    }
+
+    fn interrupted(&self) -> std::io::Error {
+        self.polls.fetch_add(1, Ordering::SeqCst);
+        interrupted()
+    }
+}
+
+impl Drop for Interrupting {
+    fn drop(&mut self) {
+        self.dropped.store(true, Ordering::SeqCst);
+    }
 }
 
 fn interrupted() -> std::io::Error {
@@ -409,7 +433,7 @@ impl AsyncRead for Interrupting {
                 buf.put_slice(&bytes);
                 Poll::Ready(Ok(()))
             }
-            None => Poll::Ready(Err(interrupted())),
+            None => Poll::Ready(Err(self.interrupted())),
         }
     }
 }
@@ -420,13 +444,13 @@ impl AsyncWrite for Interrupting {
         _cx: &mut Context<'_>,
         _buf: &[u8],
     ) -> Poll<std::io::Result<usize>> {
-        Poll::Ready(Err(interrupted()))
+        Poll::Ready(Err(self.interrupted()))
     }
     fn poll_flush(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
-        Poll::Ready(Err(interrupted()))
+        Poll::Ready(Err(self.interrupted()))
     }
     fn poll_shutdown(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
-        Poll::Ready(Err(interrupted()))
+        Poll::Ready(Err(self.interrupted()))
     }
 }
 
@@ -440,14 +464,41 @@ fn a_stream_interrupted_for_ever_does_not_hang_the_server() {
             .unwrap();
         let addr = server.local_addr();
         tokio::spawn(server.run());
-        let stream = Interrupting {
-            first: Some(command_pdu(1..2, 1, m(3, 4), &())),
-        };
+        let stream = Interrupting::new(command_pdu(1..2, 1, m(3, 4), &()));
         assert!(handle.accept_stream(stream).await);
         let mut c = Client::connect(addr).await;
         let (name,): (String,) = c.call(1, m(3, 4), &()).await.unwrap();
         assert_eq!(name, "Amp 1");
         assert_eq!(handle.with(|_| 7).await, Some(7));
+    });
+}
+
+/// A stream that is `Interrupted` for ever is not retried for ever, which
+/// would keep the server's task busy for good: after 1024 `Interrupted`
+/// in a row with nothing read or written it is taken as failed, its
+/// session ended and the stream dropped.
+#[test]
+fn a_stream_interrupted_for_ever_is_given_up() {
+    within_real_time(|| async {
+        let (server, handle) = serve_tcp(device(Limits::default()), "127.0.0.1:0")
+            .await
+            .unwrap();
+        tokio::spawn(server.run());
+        let stream = Interrupting::new(command_pdu(1..2, 1, m(3, 4), &()));
+        let (polls, dropped) = (stream.polls.clone(), stream.dropped.clone());
+        assert!(handle.accept_stream(stream).await);
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+        while !dropped.load(Ordering::SeqCst) {
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "still served after {} interrupted polls",
+                polls.load(Ordering::SeqCst)
+            );
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        assert_eq!(handle.with(|d| d.sessions_open()).await, Some(0));
+        let polls = polls.load(Ordering::SeqCst);
+        assert!(polls <= 1024 + 2, "{polls} interrupted polls");
     });
 }
 
