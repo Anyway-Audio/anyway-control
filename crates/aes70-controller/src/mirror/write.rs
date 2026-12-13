@@ -24,9 +24,11 @@ struct Slot {
     notified: bool,
 }
 
-/// A write checked against the copy: its setter and its value, encoded.
+/// A write checked against the copy; made by [`Mirror::check_write`],
+/// spent by [`Mirror::set_prepared`]. It holds the setter and the value,
+/// encoded. For an adapter that runs the mirror in a task of its own.
 #[derive(Debug)]
-pub(crate) struct Prepared {
+pub struct Prepared {
     method: MethodId,
     bytes: Vec<u8>,
 }
@@ -94,10 +96,11 @@ impl Mirror {
 
     /// What [`Mirror::set`] refuses that the copy shows, in its order,
     /// and otherwise the setter and the encoded value. `queued` are writes
-    /// waiting elsewhere to be handed to `set_prepared` (the TCP handle's
-    /// queue, one per property): they count against
-    /// `MirrorLimits::max_changes` as the mirror's own do.
-    pub(crate) fn check_write<Q>(
+    /// waiting elsewhere to be handed to `set_prepared` (an adapter's
+    /// queue, one per property, as the TCP handle's): they count against
+    /// `MirrorLimits::max_changes` as the mirror's own do. For an adapter
+    /// that runs the mirror in a task of its own.
+    pub fn check_write<Q>(
         &self,
         ono: u32,
         id: PropertyId,
@@ -142,8 +145,9 @@ impl Mirror {
 
     /// Writes a value [`Mirror::check_write`] passed, on `conn`; what can
     /// have changed since is checked again (`NotLive`, also off its own
-    /// connection; `UnknownObject`; `Busy`).
-    pub(crate) fn set_prepared(
+    /// connection; `UnknownObject`; `Busy`). For an adapter that runs the
+    /// mirror in a task of its own.
+    pub fn set_prepared(
         &mut self,
         conn: &mut Connection,
         ono: u32,

@@ -148,41 +148,47 @@ impl Feed {
     }
 }
 
-/// What the TCP task (`tcp_mirror`) needs of the mirror beyond its
-/// public surface.
-#[cfg(feature = "tokio")]
+/// For an adapter that runs the mirror in a task of its own (as
+/// `tcp_mirror` does): what such a task needs beyond the calls made with
+/// a connection's events.
 impl super::Mirror {
     /// Starts the work waiting that the connection has room for, as any
-    /// call with `conn` does.
-    pub(crate) fn turn(&mut self, conn: &mut crate::Connection, now: u64) {
+    /// call with `conn` does. For an adapter that runs the mirror in a
+    /// task of its own.
+    pub fn turn(&mut self, conn: &mut crate::Connection, now: u64) {
         self.pump(conn, now);
     }
 
     /// Changes queued since the mirror was made: when it moves, changes
-    /// came.
-    pub(crate) fn changes_queued(&self) -> u64 {
+    /// came. For an adapter that runs the mirror in a task of its own.
+    pub fn changes_queued(&self) -> u64 {
         self.feed.queued
     }
 
-    /// True while changes wait to be taken.
-    pub(crate) fn has_changes(&self) -> bool {
+    /// True while changes wait to be taken. For an adapter that runs the
+    /// mirror in a task of its own.
+    pub fn has_changes(&self) -> bool {
         !self.feed.queue.is_empty()
     }
 
-    /// The connection is gone and none will come (the TCP mirror's task
-    /// ended): as [`Mirror::connection_lost`], the writes failing with
-    /// `error`.
-    pub(crate) fn connection_ended(&mut self, error: crate::Error) {
+    /// The connection is gone and none will come (the adapter's task
+    /// ended): as [`Mirror::connection_lost`](super::Mirror::connection_lost),
+    /// the writes failing with `error`. For an adapter that runs the
+    /// mirror in a task of its own.
+    pub fn connection_ended(&mut self, error: crate::Error) {
         self.lost(error);
     }
 
-    /// The TCP mirror's task ended: the last change, `Ended`.
-    pub(crate) fn task_ended(&mut self) {
+    /// The adapter's task ended: the last change, `Ended`. For an adapter
+    /// that runs the mirror in a task of its own.
+    pub fn task_ended(&mut self) {
         self.feed.push(Change::Ended);
     }
 
-    /// A write handed over for the mirror ended without reaching it.
-    pub(crate) fn write_refused(&mut self, ono: u32, id: PropertyId, error: crate::Error) {
+    /// A write handed over for the mirror ended without reaching it: a
+    /// `WriteFailed` change with `error`. For an adapter that runs the
+    /// mirror in a task of its own.
+    pub fn write_refused(&mut self, ono: u32, id: PropertyId, error: crate::Error) {
         self.feed.push(Change::WriteFailed { ono, id, error });
     }
 }

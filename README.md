@@ -89,6 +89,12 @@ This writes the model crate's `src/generated/`, and the `src/generated.rs` of `a
   methods are on `<Class>Proxy<C>` for every `C: Subscriber` (no longer
   only over `tcp::Client` with feature `tokio`) and return
   `C::Typed<T>`. Breaking only for code that wrote the return type out.
+- `aes70-controller`: the mirror's adapter surface is public with no
+  feature (was crate-private behind `tokio`): `Mirror::turn`,
+  `changes_queued`, `has_changes`, `connection_ended`, `task_ended`,
+  `write_refused`, `check_write`, `set_prepared` and
+  `mirror::Prepared`, for an adapter that runs the mirror in a task of
+  its own. No change of behaviour.
 
 ## Changes in 0.1.0-alpha.4
 

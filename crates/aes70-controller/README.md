@@ -320,6 +320,25 @@ mirror's own commands. Then:
   still there with the same class ID kept, and the reader told only what
   differs.
 
+### Driving the mirror from your own task
+
+An adapter that runs the mirror in a task of its own (as `tcp_mirror`
+does, with its handle in other tasks) has eight more methods, public with
+no feature: `turn(conn, now)` starts the work waiting that the connection
+has room for; `changes_queued()` counts the changes queued since the
+mirror was made (when it moves, changes came) and `has_changes()` says
+whether some wait to be taken; `connection_ended(error)` is
+`connection_lost` for a connection that will not come back, the writes
+failing with `error`; `task_ended()` queues the last change, `Ended`;
+`write_refused(ono, id, error)` reports a write handed over that never
+reached the mirror as `WriteFailed`. A write taken in one task and sent in
+another is split in two: `check_write(ono, id, &value, &queued)` refuses
+what `set` would refuse, counting the writes `queued` elsewhere (one per
+property) against `MirrorLimits::max_changes`, and gives a
+`mirror::Prepared` (the setter and the encoded value);
+`set_prepared(conn, ono, id, value, prepared, now)` spends it, checking
+again what can have changed since.
+
 ## Over TCP with tokio
 
 With feature `tokio`, `tcp::connect_tcp(addr, limits)` connects to a
@@ -438,6 +457,11 @@ measures a mirror of about 100,000 objects against `max_total_bytes`.
   behind feature `tokio`, and return `C::Typed<T>` (for `tcp::Client`
   still `tcp::TypedSubscription<T>`). Breaking only for code that wrote
   the return type out.
+- The mirror's adapter surface is public, with no feature (it was
+  crate-private behind `tokio`): `Mirror::turn`, `changes_queued`,
+  `has_changes`, `connection_ended`, `task_ended`, `write_refused`,
+  `check_write` and `set_prepared`, and the type `mirror::Prepared`. No
+  change of behaviour.
 
 ## Changes in 0.1.0-alpha.4
 

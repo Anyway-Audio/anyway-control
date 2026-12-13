@@ -30,8 +30,7 @@ use alloc::vec::Vec;
 use feed::Feed;
 use recover::Recovery;
 use sync::Jobs;
-#[cfg(feature = "tokio")]
-pub(crate) use write::Prepared;
+pub use write::Prepared;
 use write::Writes;
 
 pub use crate::identity::Identity;
