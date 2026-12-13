@@ -129,6 +129,8 @@ pub struct Connection {
     /// IDs of every command outstanding or waiting.
     live: BTreeSet<CommandId>,
     events: VecDeque<Event>,
+    /// The bytes the pending events hold (see [`event_bytes`]).
+    event_bytes: usize,
     closed: Option<CloseReason>,
     dropped_answers: u64,
 }
@@ -142,6 +144,17 @@ impl fmt::Debug for Connection {
             .field("events", &self.events.len())
             .field("closed", &self.closed)
             .finish_non_exhaustive()
+    }
+}
+
+/// The bytes an event holds that count towards
+/// `Limits::max_pending_event_bytes`: an answer's parameters, a
+/// notification's data.
+fn event_bytes(event: &Event) -> usize {
+    match event {
+        Event::Answer { result: Ok(a), .. } => a.params.len(),
+        Event::Notification(n) => n.data.len(),
+        _ => 0,
     }
 }
 
@@ -178,6 +191,7 @@ impl Connection {
             waiting_bytes: 0,
             live: BTreeSet::new(),
             events: VecDeque::new(),
+            event_bytes: 0,
             closed: None,
             dropped_answers: 0,
         };
@@ -274,7 +288,9 @@ impl Connection {
 
     /// Does what is due at `now`: closes after three silent intervals,
     /// times out commands, and queues a keep-alive after an interval with
-    /// nothing sent.
+    /// nothing sent. When the silence and a command's deadline fall due at
+    /// the same time, the silence wins: the command ends with
+    /// `Error::Closed(CloseReason::KeepAliveLost)`, not `Error::Timeout`.
     pub fn handle_timeout(&mut self, now: u64) {
         self.advance(now);
         if self.closed.is_some() {
@@ -294,7 +310,7 @@ impl Connection {
             .collect();
         expired.sort_unstable();
         for (_, handle) in expired {
-            if !self.room() {
+            if !self.room(0) {
                 return;
             }
             if let Some(o) = self.outstanding.remove(&handle) {
@@ -310,7 +326,9 @@ impl Connection {
 
     /// The next event, oldest first.
     pub fn poll_event(&mut self) -> Option<Event> {
-        self.events.pop_front()
+        let event = self.events.pop_front()?;
+        self.event_bytes -= event_bytes(&event);
+        Some(event)
     }
 
     /// Closes the connection for `reason`: every command outstanding or
@@ -430,24 +448,37 @@ impl Connection {
         }
     }
 
-    /// Whether one more event fits; closes the connection when not.
-    fn room(&mut self) -> bool {
+    /// Whether one more event holding `bytes` fits under
+    /// `max_pending_events` and `max_pending_event_bytes`; closes the
+    /// connection when not.
+    fn room(&mut self, bytes: usize) -> bool {
         if self.events.len() >= self.limits.max_pending_events {
             self.close(CloseReason::Limit("events"));
+            return false;
+        }
+        if self.event_bytes.saturating_add(bytes) > self.limits.max_pending_event_bytes {
+            self.close(CloseReason::Limit("event bytes"));
             return false;
         }
         true
     }
 
+    /// Queues `event`; the caller has checked [`Connection::room`], except
+    /// for the events of a close, which hold no bytes.
+    fn push_event(&mut self, event: Event) {
+        self.event_bytes += event_bytes(&event);
+        self.events.push_back(event);
+    }
+
     /// Ends live command `id` with `result`.
     fn end(&mut self, id: CommandId, result: Result<Answer, Error>) {
         self.live.remove(&id);
-        self.events.push_back(Event::Answer { id, result });
+        self.push_event(Event::Answer { id, result });
     }
 
     fn notify(&mut self, n: Notification) {
-        if self.room() {
-            self.events.push_back(Event::Notification(n));
+        if self.room(n.data.len()) {
+            self.push_event(Event::Notification(n));
         }
     }
 
@@ -495,7 +526,8 @@ impl Connection {
             self.dropped_answers = self.dropped_answers.saturating_add(1);
             return;
         }
-        if !self.room() {
+        let ok = r.status == OcaStatus::OK as u8;
+        if !self.room(if ok { r.params.len() } else { 0 }) {
             return;
         }
         let Some(o) = self.outstanding.remove(&r.handle) else {

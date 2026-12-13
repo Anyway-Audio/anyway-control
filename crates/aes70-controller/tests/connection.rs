@@ -499,6 +499,178 @@ fn limits_default() {
     assert_eq!(l.max_queued_commands, 1024);
     assert_eq!(l.max_queued_bytes, 4 << 20);
     assert_eq!(l.max_pending_events, 4096);
+    assert_eq!(l.max_pending_event_bytes, 4 << 20);
     assert_eq!(l.command_timeout_ms, 5000);
     assert_eq!(l.keep_alive_ms, 1000);
+}
+
+#[test]
+fn event_bytes_flood_closes_with_limit() {
+    // 1000 bytes allowed: ten notifications of 100 fit, the eleventh does not.
+    let mut conn = Connection::new(
+        Limits {
+            max_pending_event_bytes: 1000,
+            ..quiet()
+        },
+        0,
+    );
+    let token = conn.send(get_gain(), 0).unwrap();
+    let event = EventId { level: 1, index: 1 };
+    for i in 0..20 {
+        conn.receive(&Script::notification2(GAIN, event, false, &[i; 100]), 1);
+    }
+    let mut held = 0;
+    let mut count = 0;
+    for _ in 0..10 {
+        match conn.poll_event() {
+            Some(Event::Notification(n)) => {
+                held += n.data.len();
+                count += 1;
+            }
+            other => panic!("expected a notification, got {other:?}"),
+        }
+    }
+    assert_eq!(count, 10);
+    assert!(held <= 1000);
+    let reason = CloseReason::Limit("event bytes");
+    assert_eq!(finish(&mut conn, token), Err(Error::Closed(reason.clone())));
+    assert_eq!(conn.poll_event(), Some(Event::Closed(reason.clone())));
+    assert_eq!(conn.poll_event(), None);
+    assert_eq!(conn.closed(), Some(&reason));
+}
+
+#[test]
+fn answer_past_event_bytes_ends_closed() {
+    // A pending notification holds 60 of 100 bytes; an answer of 50 more
+    // cannot be queued, so its command ends with Closed, not silently.
+    let mut conn = Connection::new(
+        Limits {
+            max_pending_event_bytes: 100,
+            ..quiet()
+        },
+        0,
+    );
+    let mut script = Script::new();
+    let token = conn.send(get_gain(), 0).unwrap();
+    let h = script.read(&mut conn)[0].handle;
+    let event = EventId { level: 1, index: 1 };
+    conn.receive(&Script::notification2(GAIN, event, false, &[0; 60]), 1);
+    conn.receive(&Script::answer(h, 0, 3, &[0; 50]), 2);
+    assert!(matches!(conn.poll_event(), Some(Event::Notification(_))));
+    let reason = CloseReason::Limit("event bytes");
+    assert_eq!(finish(&mut conn, token), Err(Error::Closed(reason.clone())));
+    assert_eq!(conn.poll_event(), Some(Event::Closed(reason)));
+    assert_eq!(conn.dropped_answers(), 0);
+}
+
+#[test]
+fn taking_events_frees_their_bytes() {
+    let mut conn = Connection::new(
+        Limits {
+            max_pending_event_bytes: 100,
+            ..quiet()
+        },
+        0,
+    );
+    let event = EventId { level: 1, index: 1 };
+    for _ in 0..10 {
+        conn.receive(&Script::notification2(GAIN, event, false, &[0; 80]), 1);
+        assert!(matches!(conn.poll_event(), Some(Event::Notification(_))));
+    }
+    assert_eq!(conn.closed(), None);
+}
+
+#[test]
+fn waiting_command_goes_out_after_a_timeout() {
+    let mut conn = Connection::new(
+        Limits {
+            max_outstanding: 1,
+            ..quiet()
+        },
+        0,
+    );
+    let mut script = Script::new();
+    let first = conn.send(get_gain(), 0).unwrap();
+    let second = conn.send(get_gain(), 0).unwrap();
+    let sent = script.read(&mut conn);
+    assert_eq!(sent.len(), 1);
+    conn.handle_timeout(5000);
+    assert_eq!(finish(&mut conn, first), Err(Error::Timeout));
+    let sent = script.read(&mut conn);
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].handle, 2);
+    // The second's own deadline runs from when it went out.
+    assert_eq!(conn.next_timeout(), Some(10_000));
+    conn.receive(&Script::answer(2, 0, 3, &floats(&[3.0, -80.0, 12.0])), 5001);
+    assert_eq!(finish(&mut conn, second), Ok((3.0, -80.0, 12.0)));
+    assert_eq!(conn.closed(), None);
+}
+
+#[test]
+fn answer_with_trailing_bytes_fails_one_command_only() {
+    let mut conn = Connection::new(quiet(), 0);
+    let mut script = Script::new();
+    let first = conn.send(get_gain(), 0).unwrap();
+    let second = conn.send(get_gain(), 0).unwrap();
+    let sent = script.read(&mut conn);
+    let mut long = floats(&[0.0, -80.0, 12.0]);
+    long.push(0xff);
+    conn.receive(&Script::answer(sent[0].handle, 0, 3, &long), 1);
+    assert_eq!(
+        finish(&mut conn, first),
+        Err(Error::Decode(DecodeError::TrailingBytes))
+    );
+    conn.receive(
+        &Script::answer(sent[1].handle, 0, 3, &floats(&[0.0, -80.0, 12.0])),
+        2,
+    );
+    assert_eq!(finish(&mut conn, second), Ok((0.0, -80.0, 12.0)));
+    assert_eq!(conn.closed(), None);
+}
+
+#[test]
+fn garbage_answer_fails_one_command_only() {
+    let mut conn = Connection::new(quiet(), 0);
+    let mut script = Script::new();
+    let role = |c: &mut Connection| {
+        c.send(
+            Call::new(GAIN, oca_root::GET_ROLE, &(), <(String,)>::decode_params),
+            0,
+        )
+        .unwrap()
+    };
+    let first = role(&mut conn);
+    let second = role(&mut conn);
+    let sent = script.read(&mut conn);
+    // A string claiming 200 characters with 2 bytes present.
+    conn.receive(
+        &Script::answer(sent[0].handle, 0, 1, &[0, 200, b'h', b'i']),
+        1,
+    );
+    assert!(matches!(finish(&mut conn, first), Err(Error::Decode(_))));
+    let good = to_bytes(&String::from("Gain")).unwrap();
+    conn.receive(&Script::answer(sent[1].handle, 0, 1, &good), 2);
+    assert_eq!(finish(&mut conn, second), Ok((String::from("Gain"),)));
+    assert_eq!(conn.closed(), None);
+}
+
+#[test]
+fn silence_wins_over_a_deadline_at_the_same_tick() {
+    let mut conn = Connection::new(
+        Limits {
+            command_timeout_ms: 3000,
+            ..Limits::default()
+        },
+        0,
+    );
+    let token = conn.send(get_gain(), 0).unwrap();
+    conn.handle_timeout(3000);
+    assert_eq!(
+        finish(&mut conn, token),
+        Err(Error::Closed(CloseReason::KeepAliveLost))
+    );
+    assert_eq!(
+        conn.poll_event(),
+        Some(Event::Closed(CloseReason::KeepAliveLost))
+    );
 }

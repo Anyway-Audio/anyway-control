@@ -18,6 +18,10 @@ pub struct Limits {
     /// Events not yet taken by `poll_event` (default 4096); past it the
     /// connection closes with `CloseReason::Limit("events")`.
     pub max_pending_events: usize,
+    /// Bytes held by events not yet taken (default 4 MiB): answers'
+    /// parameters and notifications' data; past it the connection closes
+    /// with `CloseReason::Limit("event bytes")`.
+    pub max_pending_event_bytes: usize,
     /// How long a sent command waits for its answer, in ms (default 5000).
     pub command_timeout_ms: u64,
     /// The keep-alive interval, in ms (default 1000); 0 sends none and
@@ -33,6 +37,7 @@ impl Default for Limits {
             max_queued_commands: 1024,
             max_queued_bytes: 4 << 20,
             max_pending_events: 4096,
+            max_pending_event_bytes: 4 << 20,
             command_timeout_ms: 5000,
             keep_alive_ms: 1000,
         }

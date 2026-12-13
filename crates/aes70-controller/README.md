@@ -65,7 +65,9 @@ assert_eq!(token.finish(result), Ok((-6.0, -80.0, 12.0)));
   with `Error::Closed`, then gives one `Event::Closed`. Bytes that do not
   frame or decode close with `CloseReason::BadPdu`; more than
   `max_pending_events` events not taken close with
-  `CloseReason::Limit("events")`.
+  `CloseReason::Limit("events")`, and more than `max_pending_event_bytes`
+  (4 MiB) of answer parameters and notification data not taken with
+  `CloseReason::Limit("event bytes")`.
 
 ## What is not there yet
 
