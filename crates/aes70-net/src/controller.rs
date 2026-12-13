@@ -18,7 +18,8 @@
 //! `poll_flush`), so a stream that moves one byte at a time, with
 //! `Pending` between, works like a socket. When the connection closes,
 //! the stream is shut down (`poll_shutdown`, given up to 5 s, in a task of
-//! its own) unless it failed.
+//! its own) unless it failed; at most 256 such shutdowns run at once in the
+//! process, and a stream closed past that is dropped without one.
 //!
 //! [`mirror_tcp`](crate::controller::mirror_tcp) and
 //! [`mirror`](crate::controller::mirror()) run the live mirror on such a

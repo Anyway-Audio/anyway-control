@@ -245,7 +245,9 @@ called inside a tokio runtime. The stream is used as it is (for a
 `TcpStream`, turn `TCP_NODELAY` on first) and is read and written the same
 way, `poll_read` / `poll_write` / `poll_flush` only. When the connection
 closes, the stream is shut down (`poll_shutdown`, in a task of its own, up
-to 5 s) unless it failed; `closed()` does not wait for that. The same two
+to 5 s) unless it failed; `closed()` does not wait for that. At most 256
+such shutdowns run at once in the process; a stream closed past that is
+dropped without one. The same two
 rules hold: a read of 0 bytes ends the connection, and an always-ready
 stream does not hold the runtime (the task takes one unit of work budget
 per turn); `Interrupted` is retried on a later poll.
@@ -343,6 +345,17 @@ to its baseline.
 - No UDP.
 - No WebSocket (a shim can be handed to `accept_stream`).
 - No discovery (mDNS / DNS-SD).
+
+## Changes since 0.1.0-alpha.5
+
+Not yet released; the version is still `0.1.0-alpha.5`.
+
+- `controller`: at most 256 streams of closed connections are shut down
+  at once in the process (the device server already had this bound); a
+  stream closed past it is dropped without a shutdown. Before, every
+  closed connection spawned a shutdown task of up to 5 s, so connections
+  closing faster than their streams shut down piled tasks up without
+  bound.
 
 ## Changes in 0.1.0-alpha.5
 

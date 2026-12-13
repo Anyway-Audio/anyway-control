@@ -12,6 +12,7 @@ use core::pin::Pin;
 use core::task::{Context, Poll};
 use core::time::Duration;
 use std::io;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 
 /// Bytes read from the stream at a time.
@@ -20,6 +21,36 @@ const READ_CHUNK: usize = 64 * 1024;
 /// How long a stream may take to shut down, once the connection is
 /// closed, before it is dropped anyway.
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Streams being shut down at once, at most, in the whole process: past
+/// it a stream is dropped without a shutdown, so connections that close
+/// faster than their streams shut down cannot pile up tasks without
+/// bound (as the device server's closing list is bounded).
+const MAX_SHUTTING_DOWN: usize = 256;
+
+/// Shutdown tasks running now.
+static SHUTTING_DOWN: AtomicUsize = AtomicUsize::new(0);
+
+/// One place among the [`MAX_SHUTTING_DOWN`], given back when dropped
+/// (the task ended, or was dropped with its runtime).
+struct ShutdownSeat;
+
+impl ShutdownSeat {
+    fn take() -> Option<ShutdownSeat> {
+        if SHUTTING_DOWN.fetch_add(1, Ordering::AcqRel) < MAX_SHUTTING_DOWN {
+            Some(ShutdownSeat)
+        } else {
+            SHUTTING_DOWN.fetch_sub(1, Ordering::AcqRel);
+            None
+        }
+    }
+}
+
+impl Drop for ShutdownSeat {
+    fn drop(&mut self) {
+        SHUTTING_DOWN.fetch_sub(1, Ordering::AcqRel);
+    }
+}
 
 /// A connected byte stream the task can run a connection over.
 pub(crate) trait ByteStream: AsyncRead + AsyncWrite + Unpin + Send {}
@@ -115,15 +146,20 @@ impl Wire {
 
     /// The connection is closed: a stream that has not failed is shut down
     /// (so that a TLS stream, say, can send its close) in a task of its own,
-    /// given up to 5 s, then dropped; a failed one is dropped at once.
+    /// given up to 5 s, then dropped; a failed one is dropped at once, and
+    /// so is one closed while 256 others are being shut down.
     pub(crate) fn close(self) {
         match self {
             Wire::Stream(s) => {
                 if s.failed {
                     return;
                 }
+                let Some(seat) = ShutdownSeat::take() else {
+                    return;
+                };
                 let mut stream = s.stream;
                 tokio::spawn(async move {
+                    let _seat = seat;
                     let shutdown = poll_fn(|cx| match Pin::new(&mut stream).poll_shutdown(cx) {
                         Poll::Ready(Err(e)) if e.kind() == io::ErrorKind::Interrupted => {
                             cx.waker().wake_by_ref();
