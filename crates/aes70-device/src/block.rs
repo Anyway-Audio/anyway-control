@@ -2,8 +2,8 @@ use crate::base::MAX_LEN;
 use crate::generated::{OcaBlock, OcaRoot};
 use crate::{impl_object, impl_worker, Context, Tree, WorkerBase};
 use aes70_model::{
-    OcaActionObjectSearchResult, OcaActionObjectSearchResultFlags, OcaBlockMember, OcaClassID,
-    OcaClassIdentification, OcaObjectIdentification, OcaRolePath, OcaStatus, OcaString,
+    oca_block, OcaActionObjectSearchResult, OcaActionObjectSearchResultFlags, OcaBlockMember,
+    OcaClassID, OcaClassIdentification, OcaObjectIdentification, OcaRolePath, OcaStatus, OcaString,
     OcaStringComparisonType,
 };
 use alloc::string::String;
@@ -169,6 +169,29 @@ fn search_results(
         results.push(search_result(tree, ono, flags));
     }
     Ok(results)
+}
+
+/// Raises `ActionObjects` (3.2) changed from block `cx.this()`, the
+/// value its member list as the tree now holds it: what `Device::add` does
+/// for the block it adds to, so that subscribed controllers see the tree
+/// grow.
+/// Nothing is built when no session wants the change, so adding many
+/// members to an unwatched block stays linear.
+pub(crate) fn members_changed(cx: &mut Context<'_>) {
+    let this = cx.this();
+    if cx
+        .subscriptions()
+        .is_some_and(|s| !s.wants_change(this, oca_block::PROP_ACTION_OBJECTS))
+    {
+        return;
+    }
+    let tree = cx.tree();
+    let list: Vec<OcaObjectIdentification> = tree
+        .children(cx.this())
+        .iter()
+        .filter_map(|&ono| identification(tree, ono))
+        .collect();
+    cx.property_changed(oca_block::PROP_ACTION_OBJECTS, &list);
 }
 
 impl OcaRoot for Block {}

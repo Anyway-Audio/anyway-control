@@ -24,6 +24,9 @@ pub enum Error {
     /// A subscription's buffer overflowed: this many notifications were
     /// dropped, oldest first (from `tcp::TypedSubscription::next`).
     Lagged(u64),
+    /// A value larger than the live mirror keeps
+    /// (`mirror::MirrorLimits::max_value_bytes`), or past its byte budget.
+    TooLarge,
 }
 
 impl fmt::Display for Error {
@@ -42,6 +45,7 @@ impl fmt::Display for Error {
             Error::Busy => f.write_str("too many commands waiting to be sent"),
             Error::Closed(r) => write!(f, "the connection is closed: {r}"),
             Error::Lagged(n) => write!(f, "{n} notifications dropped for want of room"),
+            Error::TooLarge => f.write_str("the value is larger than the mirror keeps"),
         }
     }
 }

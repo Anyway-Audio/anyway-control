@@ -104,7 +104,6 @@ impl<R> Call<R> {
     }
 
     /// The same call with its result passed through `f`.
-    #[cfg(feature = "test-support")]
     pub(crate) fn map<S>(self, f: impl Fn(R) -> S + Send + 'static) -> Call<S>
     where
         R: 'static,

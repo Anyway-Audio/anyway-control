@@ -14,7 +14,9 @@ pub mod generic;
 #[rustfmt::skip]
 #[allow(deprecated, clippy::all)]
 pub mod generated;
+mod identity;
 mod limits;
+pub mod mirror;
 mod proxy;
 mod subscribe;
 /// Talking to a device over TCP with tokio.
@@ -25,6 +27,7 @@ pub use call::Call;
 pub use classes::{resolve_class, Resolved};
 pub use connection::{Answer, CommandId, Connection, Event, Notification, Token};
 pub use error::{CloseReason, Error};
+pub use identity::{Identity, IdentityAnswer, IdentityRead, IdentityReader};
 pub use limits::Limits;
 #[cfg(feature = "test-support")]
 pub use proxy::CallCase;
