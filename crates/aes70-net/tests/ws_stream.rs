@@ -13,15 +13,15 @@ use aes70_device::model::{oca_device_manager, OcaStatus};
 use aes70_device::ocp1::{decode_pdu, encode_pdu, Command, Framer, Pdu};
 use aes70_device::{Device, DeviceInfo, Limits};
 use aes70_net::device::{DeviceHandle, Server};
-use aes70_net::ws::tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
-use aes70_net::ws::tokio_tungstenite::tungstenite::protocol::Role;
-use aes70_net::ws::tokio_tungstenite::tungstenite::{Bytes, Message};
-use aes70_net::ws::tokio_tungstenite::WebSocketStream;
-use aes70_net::ws::{config, WsStream, MAX_MESSAGE_BYTES, SUBPROTOCOL, TEXT_CLOSE_CODE};
+use aes70_net::ws::{WsStream, MAX_MESSAGE_BYTES, SUBPROTOCOL, TEXT_CLOSE_CODE};
 use futures_util::{SinkExt, StreamExt};
 use std::future::Future;
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt, DuplexStream};
+use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
+use tokio_tungstenite::tungstenite::protocol::Role;
+use tokio_tungstenite::tungstenite::{Bytes, Message};
+use tokio_tungstenite::WebSocketStream;
 
 /// Long enough never to pass on a healthy run.
 const PATIENCE: Duration = Duration::from_secs(30);
@@ -34,13 +34,12 @@ async fn soon<F: Future>(fut: F) -> F::Output {
 
 type Client = WebSocketStream<DuplexStream>;
 
-/// A `WsStream` (the server's side, with [`config`]) and a client
-/// WebSocket, joined by a pipe of `pipe` bytes.
+/// A `WsStream` (the server's side, made with `from_raw`, the stable
+/// constructor) and a client WebSocket, joined by a pipe of `pipe` bytes.
 async fn pair(pipe: usize) -> (WsStream<DuplexStream>, Client) {
     let (a, b) = tokio::io::duplex(pipe);
-    let server = WebSocketStream::from_raw_socket(a, Role::Server, Some(config())).await;
     let client = WebSocketStream::from_raw_socket(b, Role::Client, None).await;
-    (WsStream::new(server), client)
+    (WsStream::from_raw(a), client)
 }
 
 /// The next message that is not a ping or a pong; `None` at the end.
@@ -77,9 +76,36 @@ fn the_constants() {
     assert_eq!(SUBPROTOCOL, "AES70-OCP.1");
     assert_eq!(MAX_MESSAGE_BYTES, 65536);
     assert_eq!(TEXT_CLOSE_CODE, 1003);
-    let c = config();
-    assert_eq!(c.max_message_size, Some(65536));
-    assert_eq!(c.max_frame_size, Some(65536));
+    #[cfg(feature = "unstable-tungstenite")]
+    {
+        let c = aes70_net::ws::config();
+        assert_eq!(c.max_message_size, Some(65536));
+        assert_eq!(c.max_frame_size, Some(65536));
+    }
+}
+
+/// `new` and `into_inner` (feature `unstable-tungstenite`): a WebSocket in,
+/// the same WebSocket out.
+#[cfg(feature = "unstable-tungstenite")]
+#[tokio::test]
+async fn new_and_into_inner() {
+    let (a, b) = tokio::io::duplex(1 << 16);
+    let server =
+        WebSocketStream::from_raw_socket(a, Role::Server, Some(aes70_net::ws::config())).await;
+    let mut client = WebSocketStream::from_raw_socket(b, Role::Client, None).await;
+    let mut ws = WsStream::new(server);
+    soon(client.send(Message::Binary(Bytes::from_static(b"ab"))))
+        .await
+        .unwrap();
+    let mut buf = [0u8; 2];
+    soon(ws.read_exact(&mut buf)).await.unwrap();
+    assert_eq!(&buf, b"ab");
+    let mut inner = ws.into_inner();
+    soon(inner.send(Message::Binary(Bytes::from_static(b"cd"))))
+        .await
+        .unwrap();
+    let m = soon(client.next()).await.unwrap().unwrap();
+    assert_eq!(m, Message::Binary(Bytes::from_static(b"cd")));
 }
 
 /// Binary payloads are one byte stream: split, joined, empty; a ping adds
@@ -173,8 +199,8 @@ async fn an_oversize_message_closes() {
 /// each fragment is small.
 #[tokio::test]
 async fn an_oversize_fragmented_message_closes() {
-    use aes70_net::ws::tokio_tungstenite::tungstenite::protocol::frame::coding::{Data, OpCode};
-    use aes70_net::ws::tokio_tungstenite::tungstenite::protocol::frame::Frame;
+    use tokio_tungstenite::tungstenite::protocol::frame::coding::{Data, OpCode};
+    use tokio_tungstenite::tungstenite::protocol::frame::Frame;
     let (mut ws, mut client) = pair(1 << 20).await;
     let chunk = vec![1u8; 1024];
     let first = Frame::message(chunk.clone(), OpCode::Data(Data::Binary), false);

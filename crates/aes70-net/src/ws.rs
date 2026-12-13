@@ -6,9 +6,15 @@
 //! seen as the byte stream the device server serves, so that
 //! [`DeviceHandle::accept_stream`](crate::device::DeviceHandle::accept_stream)
 //! takes it as it takes a TCP connection. The WebSocket protocol itself
-//! (framing, masking, ping and close) is `tokio-tungstenite`'s, re-exported
-//! here as [`tokio_tungstenite`] so that your handshake and this crate use
-//! the same version.
+//! (framing, masking, ping and close) is `tokio-tungstenite`'s. The stable
+//! way in is [`WsStream::from_raw`]: a stream whose handshake is done,
+//! whatever did it. Feature `unstable-tungstenite` adds `WsStream::new`
+//! and `WsStream::into_inner` (from and to tungstenite's `WebSocketStream`),
+//! `config` (its `WebSocketConfig` for the server's bounds) and the
+//! re-export `ws::tokio_tungstenite`, so that your handshake and this
+//! crate use the same version; those name tungstenite's types and are
+//! exempt from semver: they change when this crate moves to another
+//! `tokio-tungstenite`.
 //!
 //! The rules below come from other implementations' reading of AES70-3,
 //! whose text is not in hand: each is PROVISIONAL and listed in
@@ -36,7 +42,8 @@
 //! the session it shuts the stream down, which sends a close with code
 //! 1000 (or the code above), then shuts the underlying stream down.
 //!
-//! Memory: with [`config`], one connection holds at most tungstenite's
+//! Memory: as built by [`WsStream::from_raw`] (or with `config`), one
+//! connection holds at most tungstenite's
 //! read buffer ([`READ_BUFFER_BYTES`], growing to one frame of at most
 //! [`MAX_MESSAGE_BYTES`] plus its 14-byte header), one fragmented message
 //! being assembled (at most [`MAX_MESSAGE_BYTES`]), one message received
@@ -48,6 +55,7 @@
 
 use futures_core::Stream;
 use futures_sink::Sink;
+use std::future::Future as _;
 use std::io;
 use std::pin::Pin;
 use std::task::{Context, Poll};
@@ -55,10 +63,13 @@ use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio_tungstenite::tungstenite::error::{Error as WsError, ProtocolError};
 use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 use tokio_tungstenite::tungstenite::protocol::frame::{CloseFrame, Utf8Bytes};
-use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
+use tokio_tungstenite::tungstenite::protocol::{Role, WebSocketConfig};
 use tokio_tungstenite::tungstenite::{Bytes, Message};
 use tokio_tungstenite::WebSocketStream;
 
+/// tokio-tungstenite, the version this crate uses (feature
+/// `unstable-tungstenite`, exempt from semver).
+#[cfg(feature = "unstable-tungstenite")]
 pub use tokio_tungstenite;
 
 /// The WebSocket subprotocol of OCP.1 (PROVISIONAL: see the module).
@@ -86,8 +97,15 @@ const MESSAGES_PER_READ: usize = 64;
 /// buffer bounded by one message, its header and two control frames (a
 /// write past it fails the stream). Pass it to tungstenite's
 /// `accept_hdr_async_with_config` (or `from_raw_socket`) when you do the
-/// handshake yourself.
+/// handshake yourself (feature `unstable-tungstenite`, exempt from semver:
+/// the type is tungstenite's).
+#[cfg(feature = "unstable-tungstenite")]
 pub fn config() -> WebSocketConfig {
+    server_config()
+}
+
+/// See `config`.
+pub(crate) fn server_config() -> WebSocketConfig {
     WebSocketConfig::default()
         .read_buffer_size(READ_BUFFER_BYTES)
         .write_buffer_size(0)
@@ -102,8 +120,10 @@ pub fn config() -> WebSocketConfig {
 /// go out as binary messages of at most [`MAX_MESSAGE_BYTES`] (see the
 /// module for every rule).
 ///
-/// Build the `WebSocketStream` with [`config`] (the server's bounds); one
-/// built with tungstenite's defaults accepts messages of up to 64 MiB.
+/// Make it with [`WsStream::from_raw`]. With `WsStream::new` (feature
+/// `unstable-tungstenite`), build the `WebSocketStream` with `config` (the
+/// server's bounds); one built with tungstenite's defaults accepts messages
+/// of up to 64 MiB.
 #[derive(Debug)]
 pub struct WsStream<S> {
     ws: WebSocketStream<S>,
@@ -120,10 +140,35 @@ pub struct WsStream<S> {
     close_flushed: bool,
 }
 
+impl<S: AsyncRead + AsyncWrite + Unpin> WsStream<S> {
+    /// The byte stream over `stream`, a connection whose WebSocket
+    /// handshake is done (by whatever did it), on the server's side, with
+    /// the server's bounds (see the module): the stable constructor.
+    pub fn from_raw(stream: S) -> WsStream<S> {
+        let raw = WebSocketStream::from_raw_socket(stream, Role::Server, Some(server_config()));
+        let mut raw = std::pin::pin!(raw);
+        // tokio-tungstenite 0.30.0's from_raw_socket is async but does no
+        // I/O: it is ready at its first poll. The waker it is given here
+        // is replaced at every later poll of the stream.
+        match raw
+            .as_mut()
+            .poll(&mut Context::from_waker(std::task::Waker::noop()))
+        {
+            Poll::Ready(ws) => WsStream::wrap(ws),
+            Poll::Pending => unreachable!("from_raw_socket waits for nothing"),
+        }
+    }
+}
+
 impl<S> WsStream<S> {
     /// The byte stream over `ws`, a WebSocket whose handshake is done
-    /// (server side).
+    /// (server side; feature `unstable-tungstenite`, exempt from semver).
+    #[cfg(feature = "unstable-tungstenite")]
     pub fn new(ws: WebSocketStream<S>) -> WsStream<S> {
+        WsStream::wrap(ws)
+    }
+
+    pub(crate) fn wrap(ws: WebSocketStream<S>) -> WsStream<S> {
         WsStream {
             ws,
             pending: Bytes::new(),
@@ -134,7 +179,9 @@ impl<S> WsStream<S> {
         }
     }
 
-    /// The WebSocket back (bytes of a message read in part are lost).
+    /// The WebSocket back (bytes of a message read in part are lost;
+    /// feature `unstable-tungstenite`, exempt from semver).
+    #[cfg(feature = "unstable-tungstenite")]
     pub fn into_inner(self) -> WebSocketStream<S> {
         self.ws
     }

@@ -18,7 +18,8 @@ This crate is early: expect its API to change between alpha releases.
 |---|---|---|
 | `device` | `aes70_net::device` | `Server`, `ServerBuilder`, `DeviceHandle`, `serve_tcp`: a device served over TCP and any byte stream |
 | `controller` | `aes70_net::controller` | `Client`, `connect_tcp`, `connect_stream`: a controller connected over TCP and any byte stream; `mirror_tcp`, `mirror`, `MirrorHandle`, `MirrorOptions`: the live mirror over either, with reconnection |
-| `websocket` (with `device`) | `aes70_net::ws` | `WsStream`: a WebSocket, its handshake done, as a byte stream for `DeviceHandle::accept_stream`; `config`, `SUBPROTOCOL`, `MAX_MESSAGE_BYTES`, `TEXT_CLOSE_CODE` |
+| `websocket` (with `device`) | `aes70_net::ws` | `WsStream` (made with `WsStream::from_raw`): a WebSocket, its handshake done, as a byte stream for `DeviceHandle::accept_stream`; `SUBPROTOCOL`, `MAX_MESSAGE_BYTES`, `TEXT_CLOSE_CODE` |
+| `unstable-tungstenite` (with `websocket`) | `aes70_net::ws` | `WsStream::new`, `WsStream::into_inner`, `config` and the re-export `ws::tokio_tungstenite`: tungstenite's own types, exempt from semver (they change when this crate moves to another tokio-tungstenite) |
 | `web` (with `websocket`) | `aes70_net::web` | `WebOptions`, `File`; `ServerBuilder::web` and `web_or`, `ListenerKind::WebSocket`: a web listener serving a page's files and the WebSocket upgrade on one HTTP port, to pages from the local network only |
 
 No feature is on by default. Each feature brings in tokio (`net`,
@@ -482,7 +483,8 @@ reads.
   `connect_stream`.
 - No UDP.
 - No WebSocket client (the controller side), and no `wss://`: hand a
-  TLS WebSocket of your own to `accept_stream` as a `WsStream`.
+  TLS WebSocket of your own to `accept_stream` as a `WsStream`
+  (`WsStream::from_raw` over the TLS stream, its handshake done).
 - No HTTP keep-alive, no ranges, no conditional requests, no directory
   listing, no file system: the web listener serves a fixed table.
 - No discovery (mDNS / DNS-SD).
@@ -492,8 +494,11 @@ reads.
 Not yet released; the version is still `0.1.0-alpha.5`.
 
 - New feature `websocket`, module `ws`: `WsStream`, a WebSocket (from
-  `tokio-tungstenite` 0.30.0, re-exported as `ws::tokio_tungstenite`)
-  served as one session through `DeviceHandle::accept_stream`. Binary
+  `tokio-tungstenite` 0.30.0) served as one session through
+  `DeviceHandle::accept_stream`, made from a stream whose handshake is
+  done with `WsStream::from_raw`; feature `unstable-tungstenite` (exempt
+  from semver) adds `WsStream::new` and `into_inner`, `ws::config` and the
+  re-export `ws::tokio_tungstenite`. Binary
   messages are one byte stream; text closes with 1003; a message or frame
   over 64 KiB closes with 1009; the device's bytes go out in binary
   messages of at most 64 KiB. These rules are PROVISIONAL (below).

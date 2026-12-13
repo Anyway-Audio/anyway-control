@@ -114,7 +114,7 @@
 //! KiB, beside the server's own state. Files are written from the table,
 //! never copied.
 
-use crate::ws::{config, WsStream, SUBPROTOCOL};
+use crate::ws::{server_config, WsStream, SUBPROTOCOL};
 use std::fmt::Write as _;
 use std::future::Future;
 use std::io;
@@ -454,10 +454,13 @@ where
                 );
                 Ok::<Response, ErrorResponse>(response)
             };
-            let handshake =
-                tokio_tungstenite::accept_hdr_async_with_config(replay, callback, Some(config()));
+            let handshake = tokio_tungstenite::accept_hdr_async_with_config(
+                replay,
+                callback,
+                Some(server_config()),
+            );
             match timeout(options.response_timeout, handshake).await {
-                Ok(Ok(ws)) => Some(WsStream::new(ws)),
+                Ok(Ok(ws)) => Some(WsStream::wrap(ws)),
                 _ => None,
             }
         }

@@ -2,7 +2,13 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-#![cfg(all(feature = "web", feature = "controller"))]
+// The browser's side here is a WsStream in the client role, which only
+// the unstable WsStream::new makes.
+#![cfg(all(
+    feature = "web",
+    feature = "controller",
+    feature = "unstable-tungstenite"
+))]
 
 //! The device server's web listener on loopback: the page's files, a
 //! tokio-tungstenite client upgrading to OCP.1 and run by the controller
@@ -18,10 +24,6 @@ use aes70_device::{Device, DeviceInfo, Handle};
 use aes70_net::controller::{connect_stream, Client};
 use aes70_net::device::{Bound, DeviceHandle, ListenerKind, Server};
 use aes70_net::web::{File, WebOptions};
-use aes70_net::ws::tokio_tungstenite::tungstenite::client::IntoClientRequest;
-use aes70_net::ws::tokio_tungstenite::tungstenite::http::HeaderValue;
-use aes70_net::ws::tokio_tungstenite::tungstenite::Message;
-use aes70_net::ws::tokio_tungstenite::{client_async, WebSocketStream};
 use aes70_net::ws::{WsStream, SUBPROTOCOL};
 use futures_util::StreamExt;
 use std::future::Future;
@@ -30,6 +32,10 @@ use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio::time::timeout;
+use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+use tokio_tungstenite::tungstenite::http::HeaderValue;
+use tokio_tungstenite::tungstenite::Message;
+use tokio_tungstenite::{client_async, WebSocketStream};
 
 /// Long enough never to pass on a healthy run.
 const PATIENCE: Duration = Duration::from_secs(30);

@@ -32,6 +32,10 @@ controller = ["dep:aes70-controller", "dep:tokio"]  # module controller
 device = ["dep:aes70-device", "dep:tokio"]  # module device
 websocket = ["device", "dep:tokio-tungstenite", "dep:futures-core", "dep:futures-sink"]  # module ws
 web = ["websocket", "dep:httparse", "tokio/io-util"]  # module web; ServerBuilder::web
+# WsStream::new, WsStream::into_inner, ws::config and the re-export
+# ws::tokio_tungstenite: tungstenite's types in this crate's API, exempt from
+# semver (they change when tokio-tungstenite does).
+unstable-tungstenite = ["websocket"]
 
 [dev-dependencies]
 aes70-controller = { path = "../aes70-controller", version = "=0.1.0-alpha.5" }

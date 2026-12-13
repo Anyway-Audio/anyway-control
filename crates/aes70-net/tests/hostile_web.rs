@@ -2,7 +2,13 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-#![cfg(all(feature = "web", feature = "controller"))]
+// The browser's side here is a WsStream in the client role, which only
+// the unstable WsStream::new makes.
+#![cfg(all(
+    feature = "web",
+    feature = "controller",
+    feature = "unstable-tungstenite"
+))]
 
 //! Hostile peers of the web listener beside a good WebSocket client,
 //! through the device server, with a counting allocator over the whole
@@ -37,8 +43,6 @@ use aes70_net::device::{DeviceHandle, Server};
 use aes70_net::web::{
     File, WebOptions, HEAD_TIMEOUT, MAX_HANDSHAKES, MAX_HEAD_BYTES, MAX_PER_SOURCE,
 };
-use aes70_net::ws::tokio_tungstenite::client_async;
-use aes70_net::ws::tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use aes70_net::ws::{WsStream, MAX_MESSAGE_BYTES};
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::io::Read as _;
@@ -47,6 +51,8 @@ use std::sync::atomic::{AtomicIsize, Ordering};
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
+use tokio_tungstenite::client_async;
+use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 
 /// Bytes allocated and not yet freed, by every thread of the binary.
 static LIVE: AtomicIsize = AtomicIsize::new(0);
