@@ -6,7 +6,7 @@ on `aes70-model` (the generated object model) and `aes70-ocp1` (the OCP.1
 wire protocol), which it re-exports as `aes70_controller::model` and
 `aes70_controller::ocp1`.
 
-Not yet published (`publish = false`), and early: read "What is not there"
+This crate is early: read "What is not there"
 before relying on it. The `oca` command-line tool in `tools/oca` is built
 on it.
 

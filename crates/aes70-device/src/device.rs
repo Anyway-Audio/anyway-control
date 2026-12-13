@@ -270,8 +270,11 @@ impl Device {
     /// to make room, as [`Device::disconnect`] would close it, if it has
     /// been silent at least `Limits::min_idle_evict_ms`; it is
     /// [`Admitted::evicted`], and its transport is to be closed. A session
-    /// with a heartbeat is never evicted: its own timeout ends it. `None`
-    /// when the table is full and nobody may be evicted. (Provisional.)
+    /// with a heartbeat is never evicted: its own timeout ends it. The
+    /// controller chooses that interval and nothing here caps it, so a
+    /// session can hold its seat for up to three of its own intervals
+    /// without sending anything (a known limit). `None` when the table is
+    /// full and nobody may be evicted. (Provisional.)
     pub fn connect(&mut self, now: u64) -> Option<Admitted> {
         let now = self.advance(now);
         let mut evicted = None;

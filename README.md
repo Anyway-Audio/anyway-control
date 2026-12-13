@@ -30,7 +30,7 @@ Alliance or the Audio Engineering Society.
 - `crates/aes70-ocp1`: the OCP.1 wire protocol. It is `no_std` (with `alloc`) and depends only on `aes70-model`. It encodes and decodes every data type, builds and parses PDUs of all message types, and cuts a byte stream into PDUs. A few encodings rest on thin sources and are listed as Provisional in its README.
 - `crates/aes70-device`: the device side. Its core is `no_std` (with `alloc`): one generated trait per class for a device maker to implement, a `Device` holding the object tree and the controllers' sessions (subscriptions, keep-alives, locks), and ready-made blocks, managers and controls (gain, mute, level sensor and more). It has no networking: `aes70-net` serves a device over TCP. The `virtual-amp` example of `aes70-net` is a two-channel amplifier. See its README for what is missing.
 - `crates/aes70-controller`: the controller side. Its core is `no_std` (with `alloc`): a `Connection` that sends commands to one device, matches the answers and holds the subscriptions, with no networking of its own; a generated typed call, proxy and notification reader for every class; generic access by name with dynamic values; and a live mirror of a device's tree and watched values with a feed of changes. It has no networking: `aes70-net` connects it over TCP, the mirror reconnecting by itself. See its README.
-- `crates/aes70-net`: the network adapters, on tokio. With feature `controller` it connects a controller and runs the live mirror over TCP or any byte stream. With feature `device` it serves a device over TCP from one server with any number of listeners, and over any connected byte stream handed to it (a TLS stream, a pipe); it holds no protocol rule of its own. Not published yet. See its README.
+- `crates/aes70-net`: the network adapters, on tokio. With feature `controller` it connects a controller and runs the live mirror over TCP or any byte stream. With feature `device` it serves a device over TCP from one server with any number of listeners, and over any connected byte stream handed to it (a TLS stream, a pipe); it holds no rule of the standard of its own (its only rules are the mirror supervisor's reconnection and write queue, listed as Provisional in its README). See its README.
 - `tools/oca`: `oca`, a command-line controller built on it (`info`, `tree`, `get`, `set`, `call`, `watch`); built from this repository (`cargo run -p oca -- ...`), not published. See its README.
 
 Both sides speak OCP.1 over TCP, or over a byte stream you supply (a TLS
@@ -103,7 +103,7 @@ This writes the model crate's `src/generated/`, and the `src/generated.rs` of `a
   checked for, so `set_prepared(conn, prepared, now)` writes exactly that;
   it is `UnknownObject` for an object now of another class, and
   `task_ended` gives `Change::Ended` once.
-- New crate `aes70-net` (not published yet): the tokio network
+- New crate `aes70-net`: the tokio network
   adapters. Module `device` (feature `device`) is the TCP server of
   `aes70_device::tcp`, moved, with the same `serve_tcp`, `Server::run`,
   `Server::local_addr` and `DeviceHandle::with`. New there: `Server::builder` /
@@ -135,8 +135,7 @@ This writes the model crate's `src/generated/`, and the `src/generated.rs` of `a
 - All five crates (`aes70-model`, `aes70-ocp1`, `aes70-device`,
   `aes70-controller`, `aes70-net`) are `0.1.0-alpha.5` and pin each other
   to `=0.1.0-alpha.5`. `aes70-model` and `aes70-ocp1` change in version
-  only. `aes70-net` is ready to publish (`publish = true`); nothing has been
-  published.
+  only.
 
 ## Changes in 0.1.0-alpha.4
 

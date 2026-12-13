@@ -13,6 +13,12 @@
 //! through a [`DeviceHandle`](crate::device::DeviceHandle). Every listener and every handed-over stream
 //! feeds the one session table of the device.
 //!
+//! A session that has set a keep-alive interval is never evicted by the
+//! idle rule of a full session table, and the controller chooses the
+//! interval: over TCP such a peer can hold a seat for up to three of its own
+//! intervals without sending anything (a known limit; see
+//! `Device::connect`).
+//!
 //! A connection is read and written through `AsyncRead::poll_read` and
 //! `AsyncWrite::poll_write` only (a batch fully written is followed by
 //! `poll_flush`), so a stream that moves one byte at a time, with
@@ -195,6 +201,11 @@ impl DeviceHandle {
     /// together (up to 256 a turn) before the output is taken, so their
     /// adds to a watched block are announced once; calls each awaited before
     /// the next is made are announced one by one.
+    ///
+    /// `f` runs inside the poll of [`Server::run`] and is not caught: if it
+    /// panics, the panic unwinds out of `Server::run`, which ends it and
+    /// every session with it (the connections and listeners it owns are
+    /// dropped).
     ///
     /// It waits until [`Server::run`] is being polled: called before the
     /// server runs (or from the task that is to run it, before it does), it

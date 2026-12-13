@@ -4,9 +4,11 @@ AES70 (OCA) over the network, with tokio: the adapters that put the
 networking-free cores `aes70-device` and `aes70-controller` on a socket. It
 serves a device over TCP, from one server with any number of listeners, and
 over any connected byte stream you hand it (a TLS stream, a pipe, a
-WebSocket shim). It holds no protocol rule of its own: sessions,
-keep-alives, limits and every other rule live in the cores; this crate only
-moves bytes and keeps time.
+WebSocket shim). It holds no rule of the standard of its own:
+sessions, keep-alives, limits and every other protocol rule live in the
+cores; this crate moves bytes and keeps time. The only rules it adds are
+the mirror supervisor's reconnection and write queue, listed under
+"Provisional rules" below.
 
 This crate is early: expect its API to change between alpha releases.
 

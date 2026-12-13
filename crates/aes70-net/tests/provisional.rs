@@ -51,48 +51,6 @@ fn provisional_entries_are_single_and_distinct() {
     }
 }
 
-/// The five published crates are one release: every dependency on a sibling
-/// that carries a version carries exactly the workspace version.
-#[test]
-fn versions_agree() {
-    let root = include_str!("../../../Cargo.toml");
-    let workspace_version = root
-        .lines()
-        .map(str::trim)
-        .find_map(|l| l.strip_prefix("version = \""))
-        .and_then(|l| l.strip_suffix('"'))
-        .expect("the root Cargo.toml has a workspace version");
-    assert_eq!(env!("CARGO_PKG_VERSION"), workspace_version);
-    let manifests = [
-        ("aes70-model", include_str!("../../aes70-model/Cargo.toml")),
-        ("aes70-ocp1", include_str!("../../aes70-ocp1/Cargo.toml")),
-        (
-            "aes70-device",
-            include_str!("../../aes70-device/Cargo.toml"),
-        ),
-        (
-            "aes70-controller",
-            include_str!("../../aes70-controller/Cargo.toml"),
-        ),
-        ("aes70-net", include_str!("../Cargo.toml")),
-    ];
-    let pin = format!("version = \"={workspace_version}\"");
-    let mut pins = 0;
-    for (name, manifest) in manifests {
-        for line in manifest.lines().map(str::trim) {
-            if line.starts_with('#') || !line.starts_with("aes70-") {
-                continue;
-            }
-            if line.contains("version") {
-                assert!(line.contains(&pin), "{name}: {line} must carry {pin}");
-                pins += 1;
-            }
-        }
-    }
-    // ocp1 1, device 2, controller 3, net 4; the model has none.
-    assert_eq!(pins, 10, "every sibling dependency of the five crates");
-}
-
 /// The README tells an alpha.4 user what to change.
 #[test]
 fn readme_has_the_migration_and_the_changes() {

@@ -7,7 +7,7 @@ their changes and lock them. It is `no_std` (with `alloc`) and builds on
 protocol). It has no networking of its own: the tokio adapters that serve a
 device over TCP, or over any byte stream, are in `aes70-net`.
 
-Not yet published (`publish = false`), and early: read "What is not there
+This crate is early: read "What is not there
 yet" before relying on it.
 
 ## A device in twenty lines
@@ -256,7 +256,11 @@ device holds no more memory than before.
 When all `max_sessions` seats are taken, a newcomer takes the place of the
 session without a heartbeat that has been silent longest, if that is at least
 `min_idle_evict_ms` (default 30 s), and is refused otherwise; a session with a
-heartbeat is never taken, its own three-interval timeout ends it.
+heartbeat is never taken, its own three-interval timeout ends it. That is a
+known limit: the interval is the controller's to choose and the device sets
+no upper bound on it (up to 65535 s, or 4294967295 ms in the millisecond
+form), so over TCP a peer that has sent a keep-alive can hold a seat for up
+to three of its own intervals without sending anything else.
 
 What a controller sets is kept after its session ends, though: it can leave up
 to 255 bytes in every label and in the device name, and 65535 characters

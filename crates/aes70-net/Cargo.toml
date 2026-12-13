@@ -9,11 +9,13 @@ repository.workspace = true
 keywords.workspace = true
 categories = ["multimedia::audio", "network-programming"]
 publish = true
+# Reads the manifests of the other crates and the workspace, which a package does not hold.
+exclude = ["tests/versions.rs"]
 
 [dependencies]
 aes70-controller = { path = "../aes70-controller", version = "=0.1.0-alpha.5", optional = true }
 aes70-device = { path = "../aes70-device", version = "=0.1.0-alpha.5", optional = true }
-tokio = { version = "1", default-features = false, features = ["net", "rt", "sync", "time"], optional = true }
+tokio = { version = "1.44", default-features = false, features = ["net", "rt", "sync", "time"], optional = true }
 
 [features]
 default = []
@@ -23,7 +25,7 @@ device = ["dep:aes70-device", "dep:tokio"]  # module device
 [dev-dependencies]
 aes70-controller = { path = "../aes70-controller", version = "=0.1.0-alpha.5" }
 aes70-device = { path = "../aes70-device", version = "=0.1.0-alpha.5", features = ["test-support"] }
-tokio = { version = "1", default-features = false, features = ["io-util", "macros", "net", "rt", "rt-multi-thread", "signal", "sync", "test-util", "time"] }
+tokio = { version = "1.44", default-features = false, features = ["io-util", "macros", "net", "rt", "rt-multi-thread", "signal", "sync", "test-util", "time"] }
 
 [package.metadata.docs.rs]
 all-features = true
