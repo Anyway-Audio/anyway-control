@@ -455,7 +455,18 @@ and images in files of its own: no inline script, no `<style>` element or
   `headless_grace`, `web::HEADLESS_GRACE`), and at most 8 being answered
   (`max_answering_per_address`, `web::MAX_ANSWERING_PER_ADDRESS`; one more
   whose head comes is answered `503` with `Retry-After: 1`, an upgrade
-  too, before any 101). A connection whose whole head has come is never
+  too, before any 101). Idle sockets older than the 100 ms grace from an
+  address past its bound of 4 are closed unanswered (a browser's
+  preconnects: 4 sockets, 4 more 150 ms later, heads only at 400 ms, lose
+  the first 4); browsers are believed to retry on a fresh connection,
+  unverified. A refusal (400, 403, 404, 405, 406, 408, 426, 431, 503) is
+  written within 250 ms (`web::REFUSAL_TIMEOUT`), then shut down and
+  dropped at once with no linger, its place given back; while it is
+  written it counts against its address's bound of connections without a
+  head, so a flood of refused requests from one address displaces only
+  itself (`tests/web_listener.rs`: 8 never-reading downloads and a refused
+  GET every 20 ms from one address for 10 s, another address's GETs 20 of
+  20 within 1 s, connect and answer). A connection whose whole head has come is never
   closed early, and a newcomer is never closed for its address's
   connections being answered, so a browser's page load (6 connections at
   once and its preconnects; `tests/web_listener.rs`: 2 preconnects and 6
@@ -510,7 +521,8 @@ reads.
 - No discovery (mDNS / DNS-SD).
 - No test with a real browser yet: every web test is a program on
   loopback. Still to be seen with one: how it retries a connection closed
-  for a newcomer, a 503 and a WebSocket closed with 1013; the
+  for a newcomer (an idle preconnect past its address's bound), a 503 and
+  a WebSocket closed with 1013; the
   `location.host` rule under `SameHost`; a page under the default CSP,
   its WebAssembly included.
 

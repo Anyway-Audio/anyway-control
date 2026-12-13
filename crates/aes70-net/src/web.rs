@@ -95,11 +95,23 @@
 //!   whole head: past it, a newcomer closes that address's oldest such
 //!   connection accepted at least [`HEADLESS_GRACE`] ago (when every one
 //!   is younger, as in a browser's burst, it joins them under the pool's
-//!   bound);
+//!   bound). So idle sockets older than the grace from an address past
+//!   this bound are closed unanswered: a browser's preconnects (4 sockets,
+//!   4 more 150 ms later, heads only at 400 ms) lose the first 4. Browsers
+//!   are believed to retry a request on a fresh connection then;
+//!   unverified (see below);
 //! - at most [`MAX_ANSWERING_PER_ADDRESS`] being answered: a connection
 //!   whose head comes when its address already has that many is answered
 //!   at once `503 Service Unavailable` with `Retry-After: 1` (an upgrade
 //!   too, before any 101), never closed silently.
+//!
+//! A refusal (400, 403, 404, 405, 406, 408, 426, 431, 503) is small: it is
+//! written within [`REFUSAL_TIMEOUT`] (250 ms), shut down and dropped at
+//! once, with no [`LINGER`] (what the client already sent is read and
+//! dropped, nothing waited for), and its place given back. While it is
+//! written it counts again as a connection without a head of its address,
+//! so that its address's newcomers displace it first: a flood of refused
+//! requests from one address displaces only itself.
 //!
 //! A connection whose whole head has come is never closed early, and a
 //! newcomer is never closed for its address's connections being answered:
@@ -131,8 +143,9 @@
 //!
 //! **Not yet tried with a browser.** Everything here is tested with
 //! programs on loopback, none with a real browser. Still to be seen with
-//! one: how it retries a connection closed for a newcomer, answered 503 or
-//! a WebSocket closed with 1013; that a page served by name reaches the
+//! one: how it retries a connection closed for a newcomer (an idle
+//! preconnect past its address's bound), answered 503 or a WebSocket
+//! closed with 1013; that a page served by name reaches the
 //! WebSocket under [`OriginPolicy::SameHost`] when it builds the URL from
 //! `location.host`; that a page keeping to the rules of the default
 //! [`CONTENT_SECURITY_POLICY`] loads under it, its WebAssembly included.
@@ -189,10 +202,17 @@ pub const HEADLESS_GRACE: Duration = Duration::from_millis(100);
 /// module).
 pub const MAX_ANSWERING_PER_ADDRESS: usize = 8;
 
-/// After an answer, how long the listener reads (and drops) what the
-/// client still sends, waiting for it to close, so that its unread bytes
+/// After a file's answer (not a refusal: see [`REFUSAL_TIMEOUT`]), how
+/// long the listener reads (and drops) what the client still sends, waiting for it to close, so that its unread bytes
 /// do not make the system reset the connection before the answer arrives.
 pub const LINGER: Duration = Duration::from_secs(1);
+
+/// How long writing a refusal (any 4xx or 5xx answer) may take: 250 ms.
+/// It is small, and goes out at once to a client that reads; then the
+/// connection is shut down and dropped, with no [`LINGER`], and its place
+/// given back, so that a client sending requests that are refused holds
+/// places only for that long.
+pub const REFUSAL_TIMEOUT: Duration = Duration::from_millis(250);
 
 /// The `Content-Security-Policy` of every file, by default: the page's own
 /// scripts, styles, images and WebAssembly, `fetch` of its own files, and
@@ -461,6 +481,16 @@ struct Mark {
 }
 
 impl Mark {
+    /// It is being refused: counted again as without a head (so that its
+    /// address's newcomers displace it first), no more as being answered.
+    fn refusing(&mut self) {
+        self.headed.store(false, Ordering::Relaxed);
+        if self.counted {
+            self.answering.fetch_sub(1, Ordering::Relaxed);
+            self.counted = false;
+        }
+    }
+
     /// The head has come: counted as being answered, unless its address
     /// already has `max` (then `false`, and not counted).
     fn headed(&mut self, max: usize) -> bool {
@@ -505,18 +535,21 @@ where
                 let head_only = head.starts_with(b"HEAD ");
                 let mut a = Answer::error(503, head_only);
                 a.extra = "Retry-After: 1";
+                mark.refusing();
                 answer(&mut stream, options, a).await;
                 return None;
             }
             len
         }
         Ok(Err(HeadEnd::TooLarge)) => {
+            mark.refusing();
             answer(&mut stream, options, Answer::error(431, false)).await;
             return None;
         }
         // The client closed or failed before a whole head: nobody to answer.
         Ok(Err(HeadEnd::Closed)) => return None,
         Err(_) => {
+            mark.refusing();
             answer(&mut stream, options, Answer::error(408, false)).await;
             return None;
         }
@@ -525,6 +558,9 @@ where
     let route = route(&head, options);
     match route {
         Route::Answer(a) => {
+            if a.status >= 400 {
+                mark.refusing();
+            }
             answer(&mut stream, options, a).await;
             None
         }
@@ -800,8 +836,11 @@ fn reason(status: u16) -> &'static str {
     }
 }
 
-/// Writes `a`, shuts the stream down, then waits a little for the client
-/// to close (see [`LINGER`]).
+/// Writes `a`, shuts the stream down, then, for a file, waits a little for
+/// the client to close (see [`LINGER`]); a refusal (4xx, 5xx) is written
+/// within [`REFUSAL_TIMEOUT`] and has no linger: what the client has
+/// already sent is read and dropped (so that the system does not reset the
+/// connection for unread bytes), nothing is waited for.
 async fn answer<S: AsyncRead + AsyncWrite + Unpin>(
     stream: &mut S,
     options: &WebOptions,
@@ -849,7 +888,29 @@ async fn answer<S: AsyncRead + AsyncWrite + Unpin>(
         stream.flush().await?;
         stream.shutdown().await
     };
-    if !matches!(timeout(options.response_timeout, write).await, Ok(Ok(()))) {
+    let refusal = a.status >= 400;
+    let limit = if refusal {
+        REFUSAL_TIMEOUT
+    } else {
+        options.response_timeout
+    };
+    if !matches!(timeout(limit, write).await, Ok(Ok(()))) {
+        return;
+    }
+    if refusal {
+        let mut sink = [0u8; 512];
+        let mut read = 0;
+        std::future::poll_fn(|cx| {
+            while read < LINGER_BYTES {
+                let mut buf = ReadBuf::new(&mut sink);
+                match Pin::new(&mut *stream).poll_read(cx, &mut buf) {
+                    Poll::Ready(Ok(())) if !buf.filled().is_empty() => read += buf.filled().len(),
+                    _ => break,
+                }
+            }
+            Poll::Ready(())
+        })
+        .await;
         return;
     }
     let linger = async {

@@ -995,3 +995,48 @@ fn the_defaults() {
         ["a.example"]
     );
 }
+
+/// How long `serve` keeps a connection whose client got its answer (and
+/// sent bytes after its request) but keeps it open without reading more.
+async fn served_for(request: &[u8]) -> (u16, Duration) {
+    let (mut ours, theirs) = duplex(1 << 16);
+    let options = options();
+    let started = Instant::now();
+    let server = tokio::spawn(async move {
+        serve(theirs, &options).await;
+        started.elapsed()
+    });
+    ours.write_all(request).await.unwrap();
+    let mut out = Vec::new();
+    let mut buf = [0u8; 4096];
+    while !out.windows(4).any(|w| w == b"\r\n\r\n") {
+        let n = ours.read(&mut buf).await.unwrap();
+        assert!(n > 0);
+        out.extend_from_slice(&buf[..n]);
+    }
+    let took = server.await.unwrap();
+    drop(ours);
+    (parse_answer(&out).status, took)
+}
+
+/// A refusal is written, shut down and dropped with no linger; a file
+/// answer still lingers for the client to close.
+#[tokio::test(start_paused = true)]
+async fn refusals_do_not_linger() {
+    for (request, status) in [
+        (
+            &b"GET /nothing HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\nxxxx"[..],
+            404,
+        ),
+        (b"GET / HTTP/1.1\r\nHost: evil.example\r\n\r\nxxxx", 403),
+        (b"POST / HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\nxxxx", 405),
+        (b"GET / HTTP/1.1\r\n\r\nxxxx", 400),
+    ] {
+        let (got, took) = served_for(request).await;
+        assert_eq!(got, status);
+        assert!(took < Duration::from_millis(1), "{status}: {took:?}");
+    }
+    let (got, took) = served_for(b"GET / HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n").await;
+    assert_eq!(got, 200);
+    assert!(took >= LINGER, "200: {took:?}");
+}
