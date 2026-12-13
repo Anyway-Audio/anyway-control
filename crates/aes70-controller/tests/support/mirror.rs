@@ -4,14 +4,14 @@
 
 use super::{Link, Script, Sent};
 use aes70_controller::mirror::{Change, Mirror, MirrorLimits, ValueState};
-use aes70_controller::{Connection, Limits};
+use aes70_controller::{Connection, Error, Limits};
 use aes70_device::controls::{Gain, LevelSensor, Mute};
 use aes70_device::{Block, Device, DeviceInfo, Handle};
 use aes70_model::{
     oca_root, MethodId, OcaClassID, OcaClassIdentification, OcaObjectIdentification, OcaStatus,
     PropertyId,
 };
-use aes70_ocp1::{decode_pdu, to_bytes, Encode, Framer, Pdu};
+use aes70_ocp1::{decode_pdu, to_bytes, Encode, Framer, Pdu, Value};
 
 pub const GET_ROLE: MethodId = oca_root::GET_ROLE;
 pub const GET_MEMBERS: MethodId = MethodId { level: 3, index: 5 };
@@ -30,16 +30,20 @@ pub struct Channel {
     pub level: Handle<LevelSensor>,
 }
 
-/// The virtual amp: "Ch 1" and "Ch 2", each a gain, a mute and a level.
-pub fn amp() -> (Device, Vec<Channel>) {
-    let info = DeviceInfo {
+/// Who the virtual amp is.
+pub fn amp_info() -> DeviceInfo {
+    DeviceInfo {
         model: "Virtual Amp".into(),
         manufacturer: "Primo Mobile".into(),
         serial: "0001".into(),
         name: "Virtual Amp".into(),
         version: "1.0".into(),
-    };
-    let mut dev = Device::new(info, aes70_device::Limits::default());
+    }
+}
+
+/// The virtual amp: "Ch 1" and "Ch 2", each a gain, a mute and a level.
+pub fn amp() -> (Device, Vec<Channel>) {
+    let mut dev = Device::new(amp_info(), aes70_device::Limits::default());
     let root = dev.root();
     let mut channels = Vec::new();
     for role in ["Ch 1", "Ch 2"] {
@@ -104,28 +108,57 @@ impl Rig {
 
     /// Moves bytes and events until nothing moves.
     pub fn pump(&mut self) {
-        loop {
-            let to_dev = self.link.conn.transmit();
-            self.record(&to_dev);
-            if !to_dev.is_empty() {
-                self.link
-                    .dev
-                    .receive(self.link.session, &to_dev, self.link.now);
-            }
-            let mut to_conn = Vec::new();
-            self.link.dev.transmit(self.link.session, &mut to_conn);
-            if !to_conn.is_empty() {
-                self.link.conn.receive(&to_conn, self.link.now);
-            }
-            let mut events = false;
-            while let Some(e) = self.link.conn.poll_event() {
-                events = true;
-                self.mirror.handle(&mut self.link.conn, &e, self.link.now);
-            }
-            if to_dev.is_empty() && to_conn.is_empty() && !events {
-                return;
-            }
+        while self.round() {}
+    }
+
+    /// One round of bytes both ways and the events they make; false when
+    /// nothing moved.
+    pub fn round(&mut self) -> bool {
+        let to_dev = self.link.conn.transmit();
+        self.record(&to_dev);
+        if !to_dev.is_empty() {
+            self.link
+                .dev
+                .receive(self.link.session, &to_dev, self.link.now);
         }
+        let mut to_conn = Vec::new();
+        self.link.dev.transmit(self.link.session, &mut to_conn);
+        if !to_conn.is_empty() {
+            self.link.conn.receive(&to_conn, self.link.now);
+        }
+        let mut events = false;
+        while let Some(e) = self.link.conn.poll_event() {
+            events = true;
+            self.mirror.handle(&mut self.link.conn, &e, self.link.now);
+        }
+        !to_dev.is_empty() || !to_conn.is_empty() || events
+    }
+
+    /// Writes `value` to property `id` of `ono` through the mirror (not
+    /// pumped).
+    pub fn set(&mut self, ono: u32, id: PropertyId, value: Value) -> Result<(), Error> {
+        self.mirror
+            .set(&mut self.link.conn, ono, id, value, self.link.now)
+    }
+
+    /// Tells the mirror its connection is gone.
+    pub fn lose(&mut self) {
+        self.mirror.connection_lost();
+    }
+
+    /// A new connection on a new session of the same device, the old
+    /// session closed (the mirror is not started on it).
+    pub fn reconnect(&mut self) {
+        self.link.dev.disconnect(self.link.session);
+        self.link.session = self.link.dev.connect(self.link.now).expect("a session");
+        self.link.conn = Connection::new(Limits::default(), self.link.now);
+        self.framer = Framer::default();
+    }
+
+    /// A new connection to `dev`, another device in place of the old one.
+    pub fn replace_device(&mut self, dev: Device) {
+        self.link = Link::new(dev, Limits::default());
+        self.framer = Framer::default();
     }
 
     pub fn watch(&mut self, ono: u32) {
@@ -214,6 +247,18 @@ impl Scripted {
         self.mirror.start(&mut self.conn, 0);
     }
 
+    /// A new connection and script in place of the old ones (the mirror
+    /// is not started on it).
+    pub fn reconnect(&mut self) {
+        self.conn = Connection::new(Limits::default(), 0);
+        self.script = Script::new();
+    }
+
+    /// Writes through the mirror.
+    pub fn set(&mut self, ono: u32, id: PropertyId, value: Value) -> Result<(), Error> {
+        self.mirror.set(&mut self.conn, ono, id, value, 0)
+    }
+
     /// Answers every command with `respond` until none comes.
     pub fn serve(&mut self, mut respond: impl FnMut(&Sent) -> Reply) {
         while self.step(&mut respond) {}
@@ -250,6 +295,22 @@ impl Scripted {
     pub fn changes(&mut self) -> Vec<Change> {
         std::iter::from_fn(|| self.mirror.poll_change()).collect()
     }
+}
+
+/// The emitter a subscription command names (its first parameter, an
+/// OcaEvent, starts with it).
+pub fn subscribed_to(c: &Sent) -> Option<u32> {
+    (c.target == SUBSCRIPTION_MANAGER)
+        .then(|| u32::from_be_bytes(c.params[..4].try_into().unwrap()))
+}
+
+/// GetGain's answer: `db`, -10 to +10.
+pub fn gain_reply(db: f32) -> Reply {
+    let mut p = Vec::new();
+    for v in [db, -10.0, 10.0] {
+        p.extend_from_slice(&v.to_be_bytes());
+    }
+    (0, 3, p)
 }
 
 /// Property-changed data: property `id`, value bytes, change type 1.

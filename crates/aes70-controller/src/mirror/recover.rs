@@ -1,0 +1,133 @@
+//! Losing the connection and recovering on a new one: what the reader
+//! was told before the loss, and what of it a recovery reports again.
+
+use super::sync::{Jobs, Work};
+use super::{Change, Mirror, MirrorState, ValueState};
+use crate::{Error, IdentityRead, IdentityReader};
+use alloc::collections::{BTreeMap, BTreeSet};
+use alloc::vec::Vec;
+
+/// What the reader knew at the loss, kept until a recovery goes `Live`.
+#[derive(Debug, Default)]
+pub(super) struct Recovery {
+    /// The objects held at the loss (and not removed since), with whether
+    /// each was followed.
+    followed: BTreeMap<u32, bool>,
+    /// Those of them whose role or owner changed during the recovery.
+    touched: BTreeSet<u32>,
+    /// `Change::Truncated` has been given.
+    pub(super) truncated: bool,
+}
+
+impl Mirror {
+    /// The connection is gone, for `error`: `Lost`, every `Current` value
+    /// `Stale`, nothing followed, every write failed. The commands started
+    /// stay the mirror's (their answers do nothing) until the connection's
+    /// `Event::Closed` or the next `start`. No effect unless syncing or
+    /// `Live`.
+    pub(super) fn lost(&mut self, error: Error) {
+        if !matches!(self.state, MirrorState::Syncing | MirrorState::Live) {
+            return;
+        }
+        self.orphans = self.jobs.started_ids().collect();
+        self.jobs = Jobs::default();
+        self.subscribed.clear();
+        if self.recovery.is_none() {
+            self.recovery = Some(Recovery {
+                followed: self.objects.iter().map(|(&o, e)| (o, e.followed)).collect(),
+                touched: BTreeSet::new(),
+                truncated: self.truncated,
+            });
+        }
+        for e in self.objects.values_mut() {
+            e.followed = false;
+            for p in &mut e.properties {
+                p.state = match core::mem::replace(&mut p.state, ValueState::NotRead) {
+                    ValueState::Current(v) => ValueState::Stale(v),
+                    other => other,
+                };
+            }
+        }
+        self.set_state(MirrorState::Lost);
+        self.fail_all_writes(&error);
+    }
+
+    /// A recovery's first work, on a new connection: nothing of the old one
+    /// is kept. The identity and the managers are read again, every
+    /// object's role (but a manager's), every block's members, with a
+    /// subscription; every watched object is subscribed and read again.
+    pub(super) fn begin_recovery(&mut self) {
+        self.orphans.clear();
+        self.jobs = Jobs::default();
+        self.subscribed.clear();
+        self.identity = IdentityReader::default();
+        self.truncated = false;
+        for r in IdentityRead::FIRST {
+            self.push(Work::Identity(r));
+        }
+        self.push(Work::Managers);
+        let held: Vec<u32> = self.objects.keys().copied().collect();
+        for o in held {
+            let Some(e) = self.objects.get(&o) else {
+                continue;
+            };
+            let (block, watched) = (e.members.is_some(), e.watched);
+            if !self.managers.contains(&o) {
+                self.push(Work::Role(o));
+            }
+            if block {
+                self.push(Work::Members(o));
+                self.request_subscribe(o);
+            }
+            if watched {
+                self.request_subscribe(o);
+                self.jobs.awaiting.insert(o);
+            } else if self.watch_all {
+                self.watch_known(o);
+            }
+        }
+    }
+
+    /// A recovery's sync is done: `Change::Object` for each object held at
+    /// the loss whose `followed` differs from then or whose role or owner
+    /// changed, and for each object added since that is followed.
+    pub(super) fn end_recovery(&mut self) {
+        let Some(r) = self.recovery.take() else {
+            return;
+        };
+        for (o, e) in &self.objects {
+            let before = r.followed.get(o);
+            let touched = before.is_some() && r.touched.contains(o);
+            if touched || e.followed != before.copied().unwrap_or(false) {
+                self.feed.push(Change::Object(*o));
+            }
+        }
+    }
+
+    /// Whether `ObjectAdded` and `ObjectRemoved` are given: once `Live`,
+    /// and during a recovery.
+    pub(super) fn announces_objects(&self) -> bool {
+        self.state == MirrorState::Live || self.recovery.is_some()
+    }
+
+    /// Object `ono`'s role or owner changed: `Change::Object` once `Live`;
+    /// during a recovery, at its end for an object held at the loss.
+    pub(super) fn entry_changed(&mut self, ono: u32) {
+        if let Some(r) = &mut self.recovery {
+            if r.followed.contains_key(&ono) {
+                r.touched.insert(ono);
+            }
+        } else if self.state == MirrorState::Live {
+            self.feed.push(Change::Object(ono));
+        }
+    }
+
+    /// Object `ono` was removed during a recovery: it is no longer one held
+    /// at the loss.
+    pub(super) fn recovery_forget(&mut self, ono: u32) {
+        if let Some(r) = &mut self.recovery {
+            r.followed.remove(&ono);
+            r.touched.remove(&ono);
+        }
+    }
+}

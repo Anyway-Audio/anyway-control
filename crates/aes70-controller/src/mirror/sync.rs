@@ -27,6 +27,8 @@ pub(super) enum Work {
     Subscribe(u32),
     Unsubscribe(u32),
     Read(u32, PropertyId),
+    /// The value waiting for this property.
+    Write(u32, PropertyId),
 }
 
 impl Work {
@@ -51,6 +53,8 @@ enum Started {
     Subscribe(u32),
     Unsubscribe(u32),
     Read(u32, PropertyId, Token<Reading>),
+    /// A write, with its serial.
+    Write(u32, PropertyId, u64, Token<()>),
 }
 
 /// The work queues and the started commands. The queues hold at most a few
@@ -78,10 +82,6 @@ pub(super) struct Jobs {
     /// Objects a block listed while another block held them, with that
     /// block: if the holder lets go, the object moves there.
     pub(super) claims: BTreeMap<u32, u32>,
-    /// Blocks whose members were read before their subscription was
-    /// confirmed: read again once it is, so no member added in between is
-    /// missed.
-    pub(super) early_members: BTreeSet<u32>,
 }
 
 impl Mirror {
@@ -142,6 +142,7 @@ impl Mirror {
         self.run_queue(conn, now, true);
         self.run_queue(conn, now, false);
         if self.state == MirrorState::Syncing && self.jobs.sync_left == 0 {
+            self.end_recovery();
             self.set_state(MirrorState::Live);
         }
     }
@@ -188,8 +189,8 @@ impl Mirror {
                         return;
                     }
                 },
-                Err(Error::Closed(_)) => {
-                    self.lost();
+                Err(Error::Closed(reason)) => {
+                    self.lost(Error::Closed(reason));
                     return;
                 }
                 Err(e) => {
@@ -232,7 +233,6 @@ impl Mirror {
     fn cannot_subscribe(&mut self, o: u32) {
         self.subscribed.remove(&o);
         self.jobs.awaiting.remove(&o);
-        self.jobs.early_members.remove(&o);
         if self.objects.get(&o).is_some_and(|e| e.watched) {
             self.unwatch_known(o);
         }
@@ -263,9 +263,6 @@ impl Mirror {
             }
             Work::Members(b) if known(b) => {
                 let t = conn.send(generic::members(b), now)?;
-                if self.subscribed.contains(&b) && !self.jobs.confirmed.contains(&b) {
-                    self.jobs.early_members.insert(b);
-                }
                 (t.id(), Started::Members(b, t))
             }
             Work::Subscribe(o) => (
@@ -289,6 +286,14 @@ impl Mirror {
                 let t = conn.send(call, now)?;
                 (t.id(), Started::Read(o, id, t))
             }
+            Work::Write(o, id) => {
+                let Some(call) = self.write_call(o, id) else {
+                    return Ok(None);
+                };
+                let t = conn.send(call, now)?;
+                let serial = self.write_sent(o, id);
+                (t.id(), Started::Write(o, id, serial, t))
+            }
             Work::Role(_) | Work::Members(_) => return Ok(None),
         }))
     }
@@ -299,6 +304,7 @@ impl Mirror {
             Work::Identity(r) => self.take_identity(r, Err(e)),
             Work::Read(o, id) => self.store(o, id, ValueState::Unreadable(e), None, None),
             Work::Subscribe(o) => self.subscribe_ended(o, false),
+            Work::Write(o, id) => self.write_unsent(o, id, e),
             _ => {}
         }
     }
@@ -313,8 +319,8 @@ impl Mirror {
         let Some((started, sync)) = self.jobs.started.remove(&id) else {
             return false;
         };
-        if matches!(result, Err(Error::Closed(_))) {
-            self.lost();
+        if let Err(e @ Error::Closed(_)) = result {
+            self.lost(e.clone());
             return true;
         }
         let work = started.work();
@@ -342,7 +348,10 @@ impl Mirror {
             }
             Started::Subscribe(o) => self.subscribe_ended(o, result.is_ok()),
             Started::Unsubscribe(_) => {}
-            Started::Read(o, _, _) if gone => self.remove_object(o),
+            Started::Read(o, _, _) | Started::Write(o, _, _, _) if gone => self.remove_object(o),
+            Started::Write(o, id, serial, t) => {
+                self.write_answered(o, id, serial, t.finish(result.clone()));
+            }
             Started::Read(o, id, t) => {
                 if !self.objects.get(&o).is_some_and(|e| e.watched) {
                     return;
@@ -363,27 +372,35 @@ impl Mirror {
 
     /// A subscribe of `o` ended, `ok` or not. Once no later subscribe or
     /// unsubscribe of `o` is pending, the outcome stands. On success the
-    /// subscription is confirmed, the object is followed, and a block whose
-    /// members were read before is read again. On a device's refusal the
-    /// object is not followed and `Change::Object` says so. Either way the
-    /// reads of a watched object waiting for it start (after a refusal its
-    /// values are read once).
+    /// subscription is confirmed and the object followed; a block that
+    /// becomes followed has its members read again, so that none added
+    /// while nothing followed it (before the subscribe, or after an earlier
+    /// refusal) is missed. On a device's refusal the object is not followed,
+    /// and once `Live` `Change::Object` says so. Either way the reads of a
+    /// watched object waiting for it start (after a refusal its values are
+    /// read once).
     fn subscribe_ended(&mut self, o: u32, ok: bool) {
         if !self.subscription_settled(o) {
             return;
         }
         if ok && self.subscribed.contains(&o) {
             self.jobs.confirmed.insert(o);
+            let was = self.objects.get(&o).is_some_and(|e| e.followed);
             self.set_followed(o);
-            if self.jobs.early_members.remove(&o) {
+            let block = self
+                .objects
+                .get(&o)
+                .is_some_and(|e| e.followed && e.members.is_some());
+            if block && !was {
                 self.push(Work::Members(o));
             }
         } else if !ok {
             self.subscribed.remove(&o);
-            self.jobs.early_members.remove(&o);
             if let Some(e) = self.objects.get_mut(&o) {
                 e.followed = false;
-                self.feed.push(super::Change::Object(o));
+                if self.state == MirrorState::Live {
+                    self.feed.push(super::Change::Object(o));
+                }
             }
         }
         if self.jobs.awaiting.remove(&o) {
@@ -397,7 +414,11 @@ impl Mirror {
             self.jobs.fallback_queued = true;
             self.push(Work::Identity(IdentityRead::ModelDescription));
         } else if self.identity.is_done() {
-            self.feed.push(super::Change::Identity);
+            let id = self.identity.identity();
+            if self.told_identity.as_ref() != Some(id) {
+                self.told_identity = Some(id.clone());
+                self.feed.push(super::Change::Identity);
+            }
         }
     }
 }
@@ -424,6 +445,7 @@ impl Started {
             Started::Subscribe(o) => Work::Subscribe(*o),
             Started::Unsubscribe(o) => Work::Unsubscribe(*o),
             Started::Read(o, id, _) => Work::Read(*o, *id),
+            Started::Write(o, id, _, _) => Work::Write(*o, *id),
         }
     }
 }

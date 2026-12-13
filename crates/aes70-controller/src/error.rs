@@ -27,6 +27,15 @@ pub enum Error {
     /// A value larger than the live mirror keeps
     /// (`mirror::MirrorLimits::max_value_bytes`), or past its byte budget.
     TooLarge,
+    /// The property has no setter (or the object's class has no such
+    /// property): it cannot be written.
+    NoSetter,
+    /// No such object: the mirror does not hold it, or the device removed
+    /// it.
+    UnknownObject,
+    /// The live mirror is not `Live` (not started, syncing, or lost): it
+    /// takes no writes.
+    NotLive,
 }
 
 impl fmt::Display for Error {
@@ -46,6 +55,9 @@ impl fmt::Display for Error {
             Error::Closed(r) => write!(f, "the connection is closed: {r}"),
             Error::Lagged(n) => write!(f, "{n} notifications dropped for want of room"),
             Error::TooLarge => f.write_str("the value is larger than the mirror keeps"),
+            Error::NoSetter => f.write_str("the property has no setter"),
+            Error::UnknownObject => f.write_str("no such object"),
+            Error::NotLive => f.write_str("the mirror is not live"),
         }
     }
 }

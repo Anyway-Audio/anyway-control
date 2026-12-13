@@ -1,0 +1,404 @@
+//! Writes through the live mirror: the copy follows the device, a fader
+//! drag is merged, refusals are reported, bad requests are refused at once.
+
+mod support;
+
+use aes70_controller::mirror::{Change, MirrorLimits, ValueState};
+use aes70_controller::{generic, Error, Limits};
+use aes70_model::{
+    oca_gain, oca_level_sensor, oca_mute, OcaObjectIdentification, OcaStatus, PropertyId, OCA_GAIN,
+};
+use aes70_ocp1::{to_bytes, Value};
+use std::cell::Cell;
+use support::mirror::{
+    amp, base, changed, gain_reply, member, ok, one, refuse, subscribed_to, Reply, Rig, Scripted,
+    GET_MEMBERS, GET_ROLE, MEMBERS, PROPERTY_CHANGED, ROOT,
+};
+use support::{Script, Sent};
+
+fn gain(v: f32) -> Value {
+    Value::F32(v)
+}
+
+/// How many commands of `method` went to `ono`.
+fn sent_to(rig: &Rig, ono: u32, method: aes70_model::MethodId) -> usize {
+    rig.sent.iter().filter(|&&s| s == (ono, method)).count()
+}
+
+#[test]
+fn set_updates_copy_only_after_device_confirms() {
+    let (dev, ch) = amp();
+    let mut rig = Rig::live(dev, MirrorLimits::default());
+    let g = ch[0].gain.ono();
+    rig.watch(g);
+    rig.changes();
+    let reads = sent_to(&rig, g, oca_gain::GET_GAIN);
+    rig.set(g, oca_gain::PROP_GAIN, gain(-6.0)).unwrap();
+    assert_eq!(
+        rig.state(g, oca_gain::PROP_GAIN),
+        ValueState::Current(gain(0.0))
+    );
+    assert_eq!(rig.mirror.writes_in_flight(), 1);
+    rig.pump();
+    assert_eq!(
+        rig.state(g, oca_gain::PROP_GAIN),
+        ValueState::Current(gain(-6.0))
+    );
+    assert_eq!(rig.mirror.writes_in_flight(), 0);
+    assert_eq!(rig.link.dev.with(ch[0].gain, |x, _| x.get()), -6.0);
+    assert_eq!(
+        rig.changes(),
+        [Change::Property {
+            ono: g,
+            id: oca_gain::PROP_GAIN
+        }]
+    );
+    // aes70-device answers before it notifies: the mirror reads back once.
+    assert_eq!(sent_to(&rig, g, oca_gain::GET_GAIN), reads + 1);
+}
+
+#[test]
+fn fader_drag_sends_few_commands_and_ends_on_the_last() {
+    let (dev, ch) = amp();
+    let mut rig = Rig::live(dev, MirrorLimits::default());
+    let g = ch[0].gain.ono();
+    rig.watch(g);
+    let mut last = 0.0;
+    for i in 0..1000 {
+        last = -80.0 + i as f32 * 0.05;
+        rig.set(g, oca_gain::PROP_GAIN, gain(last)).unwrap();
+        assert!(rig.mirror.writes_in_flight() <= 1);
+        if i % 50 == 49 {
+            rig.pump();
+            assert!(rig.mirror.writes_in_flight() <= 1);
+        }
+    }
+    rig.pump();
+    assert_eq!(rig.mirror.writes_in_flight(), 0);
+    assert_eq!(rig.link.dev.with(ch[0].gain, |x, _| x.get()), last);
+    assert_eq!(
+        rig.state(g, oca_gain::PROP_GAIN),
+        ValueState::Current(gain(last))
+    );
+    let writes = sent_to(&rig, g, oca_gain::SET_GAIN);
+    assert!(writes <= 41, "{writes} SetGain commands");
+}
+
+#[test]
+fn newer_set_replaces_the_waiting_value() {
+    let (dev, ch) = amp();
+    let mut rig = Rig::live(dev, MirrorLimits::default());
+    let g = ch[0].gain.ono();
+    rig.watch(g);
+    for v in [-6.0, -5.0, -4.0] {
+        rig.set(g, oca_gain::PROP_GAIN, gain(v)).unwrap();
+    }
+    rig.pump();
+    assert_eq!(sent_to(&rig, g, oca_gain::SET_GAIN), 2, "-6 and -4");
+    assert_eq!(rig.link.dev.with(ch[0].gain, |x, _| x.get()), -4.0);
+    // A value equal to the one in flight drops the waiting one.
+    for v in [-2.0, -3.0, -2.0] {
+        rig.set(g, oca_gain::PROP_GAIN, gain(v)).unwrap();
+    }
+    rig.pump();
+    assert_eq!(sent_to(&rig, g, oca_gain::SET_GAIN), 3, "-2 only");
+    assert_eq!(rig.link.dev.with(ch[0].gain, |x, _| x.get()), -2.0);
+    assert_eq!(
+        rig.state(g, oca_gain::PROP_GAIN),
+        ValueState::Current(gain(-2.0))
+    );
+}
+
+#[test]
+fn refused_write_reports_and_keeps_value() {
+    let (dev, ch) = amp();
+    let mut rig = Rig::live(dev, MirrorLimits::default());
+    let g = ch[0].gain.ono();
+    rig.watch(g);
+    rig.changes();
+    rig.set(g, oca_gain::PROP_GAIN, gain(99.0)).unwrap();
+    rig.pump();
+    assert_eq!(
+        rig.changes(),
+        [Change::WriteFailed {
+            ono: g,
+            id: oca_gain::PROP_GAIN,
+            error: Error::Status(OcaStatus::ParameterOutOfRange)
+        }]
+    );
+    assert_eq!(
+        rig.state(g, oca_gain::PROP_GAIN),
+        ValueState::Current(gain(0.0))
+    );
+    assert_eq!(rig.mirror.writes_in_flight(), 0);
+    // The property takes writes again.
+    rig.set(g, oca_gain::PROP_GAIN, gain(1.0)).unwrap();
+    rig.pump();
+    assert_eq!(
+        rig.state(g, oca_gain::PROP_GAIN),
+        ValueState::Current(gain(1.0))
+    );
+}
+
+#[test]
+fn set_on_read_only_is_no_setter() {
+    let (dev, ch) = amp();
+    let mut rig = Rig::live(dev, MirrorLimits::default());
+    let level = ch[0].level.ono();
+    rig.watch(level);
+    let before = rig.sent.len();
+    assert_eq!(
+        rig.set(level, oca_level_sensor::PROP_READING, gain(0.0)),
+        Err(Error::NoSetter)
+    );
+    // A property the class does not have has no setter either.
+    let none = PropertyId { level: 9, index: 9 };
+    assert_eq!(rig.set(level, none, gain(0.0)), Err(Error::NoSetter));
+    rig.pump();
+    assert_eq!(rig.sent.len(), before, "nothing sent");
+    assert_eq!(
+        rig.changes()
+            .iter()
+            .filter(|c| matches!(c, Change::WriteFailed { .. }))
+            .count(),
+        0
+    );
+}
+
+#[test]
+fn bad_requests_are_refused_at_once() {
+    let (dev, ch) = amp();
+    let g = ch[0].gain.ono();
+    let mut rig = Rig::new(dev, MirrorLimits::default());
+    assert_eq!(
+        rig.set(g, oca_gain::PROP_GAIN, gain(0.0)),
+        Err(Error::NotLive)
+    );
+    rig.start();
+    assert_eq!(
+        rig.set(g, oca_gain::PROP_GAIN, gain(0.0)),
+        Err(Error::NotLive),
+        "syncing"
+    );
+    rig.pump();
+    let before = rig.sent.len();
+    assert_eq!(
+        rig.set(1, oca_gain::PROP_GAIN, gain(0.0)),
+        Err(Error::NoSetter)
+    );
+    assert_eq!(
+        rig.set(77_777, oca_gain::PROP_GAIN, gain(0.0)),
+        Err(Error::UnknownObject)
+    );
+    assert!(matches!(
+        rig.set(g, oca_gain::PROP_GAIN, Value::String("loud".into())),
+        Err(Error::Encode(_))
+    ));
+    rig.pump();
+    assert_eq!(rig.sent.len(), before, "nothing sent");
+    assert_eq!(rig.mirror.writes_in_flight(), 0);
+}
+
+#[test]
+fn waiting_writes_are_bounded() {
+    let (dev, ch) = amp();
+    // A gain's value is 4 bytes.
+    let limits = MirrorLimits {
+        max_value_bytes: 3,
+        ..MirrorLimits::default()
+    };
+    let mut rig = Rig::live(dev, limits);
+    let g = ch[0].gain.ono();
+    assert_eq!(
+        rig.set(g, oca_gain::PROP_GAIN, gain(0.0)),
+        Err(Error::TooLarge)
+    );
+    let (dev, ch) = amp();
+    let limits = MirrorLimits {
+        max_changes: 1,
+        ..MirrorLimits::default()
+    };
+    let mut rig = Rig::live(dev, limits);
+    let (g, m) = (ch[0].gain.ono(), ch[1].gain.ono());
+    rig.set(g, oca_gain::PROP_GAIN, gain(-1.0)).unwrap();
+    rig.set(g, oca_gain::PROP_GAIN, gain(-2.0)).unwrap();
+    assert_eq!(
+        rig.set(m, oca_gain::PROP_GAIN, gain(-1.0)),
+        Err(Error::Busy)
+    );
+    rig.pump();
+    rig.set(m, oca_gain::PROP_GAIN, gain(-1.0)).unwrap();
+    rig.pump();
+    assert_eq!(rig.link.dev.with(ch[0].gain, |x, _| x.get()), -2.0);
+    assert_eq!(rig.link.dev.with(ch[1].gain, |x, _| x.get()), -1.0);
+}
+
+#[test]
+fn unwatched_write_leaves_the_copy_alone() {
+    let (dev, ch) = amp();
+    let mut rig = Rig::live(dev, MirrorLimits::default());
+    let g = ch[0].gain.ono();
+    rig.changes();
+    rig.set(g, oca_gain::PROP_GAIN, gain(-6.0)).unwrap();
+    rig.pump();
+    assert_eq!(rig.link.dev.with(ch[0].gain, |x, _| x.get()), -6.0);
+    assert_eq!(rig.state(g, oca_gain::PROP_GAIN), ValueState::NotRead);
+    assert_eq!(sent_to(&rig, g, oca_gain::GET_GAIN), 0);
+    assert_eq!(rig.changes(), []);
+}
+
+#[test]
+fn busy_write_is_retried() {
+    let (dev, _) = amp();
+    let conn = Limits {
+        max_queued_commands: 1,
+        ..Limits::default()
+    };
+    let mut rig = Rig::with(dev, conn, MirrorLimits::default());
+    rig.start();
+    rig.pump();
+    let m = rig.mirror.find("Ch 1/Mute").unwrap();
+    // Another user fills the connection's queue.
+    while rig.link.conn.send(generic::role_of(1), 0).is_ok() {}
+    rig.set(m, oca_mute::PROP_STATE, Value::Enum(1)).unwrap();
+    rig.pump();
+    assert_eq!(rig.mirror.writes_in_flight(), 0);
+    assert_eq!(sent_to(&rig, m, oca_mute::SET_STATE), 1);
+}
+
+// ---------------------------------------------------------------------
+// Read-back and removal, against a script.
+
+/// A script playing one gain, 4096, under the root: SetGain sets
+/// `value` without notifying, GetGain answers it. The gain's subscribe is
+/// refused when `refuse_sub`.
+fn gain_script(c: &Sent, value: &Cell<f32>, refuse_sub: bool, listed: bool) -> Reply {
+    if refuse_sub && subscribed_to(c) == Some(4096) {
+        return refuse(OcaStatus::ProcessingFailed);
+    }
+    match (c.target, c.method) {
+        (ROOT, GET_MEMBERS) if listed => one(&vec![member(4096, OCA_GAIN.class_id)]),
+        (ROOT, GET_MEMBERS) => one(&Vec::<OcaObjectIdentification>::new()),
+        (4096, GET_ROLE) => one(&String::from("g")),
+        (4096, m) if m == oca_gain::GET_GAIN => gain_reply(value.get()),
+        (4096, m) if m == oca_gain::SET_GAIN => {
+            value.set(f32::from_be_bytes(c.params[..4].try_into().unwrap()));
+            ok()
+        }
+        _ => base(c),
+    }
+}
+
+fn gain_reads(s: &Scripted) -> usize {
+    s.script
+        .commands
+        .iter()
+        .filter(|c| c.target == 4096 && c.method == oca_gain::GET_GAIN)
+        .count()
+}
+
+/// A scripted mirror, Live, with 4096 watched.
+fn watched_gain(value: &Cell<f32>, refuse_sub: bool) -> Scripted {
+    let mut s = Scripted::new(MirrorLimits::default());
+    s.serve(|c| gain_script(c, value, refuse_sub, true));
+    s.mirror.watch(&mut s.conn, 4096, 0);
+    s.serve(|c| gain_script(c, value, refuse_sub, true));
+    assert_eq!(s.mirror.object(4096).unwrap().followed, !refuse_sub);
+    s
+}
+
+#[test]
+fn ok_without_a_notification_reads_back_once() {
+    let value = Cell::new(0.0);
+    let mut s = watched_gain(&value, false);
+    let reads = gain_reads(&s);
+    s.set(4096, oca_gain::PROP_GAIN, gain(-6.0)).unwrap();
+    s.serve(|c| gain_script(c, &value, false, true));
+    assert_eq!(gain_reads(&s), reads + 1);
+    let state = &s
+        .mirror
+        .object(4096)
+        .unwrap()
+        .property(oca_gain::PROP_GAIN)
+        .unwrap()
+        .state;
+    assert_eq!(*state, ValueState::Current(gain(-6.0)));
+}
+
+#[test]
+fn ok_after_a_notification_does_not_read_back() {
+    let value = Cell::new(0.0);
+    let mut s = watched_gain(&value, false);
+    let reads = gain_reads(&s);
+    s.set(4096, oca_gain::PROP_GAIN, gain(-6.0)).unwrap();
+    let sent = s.script.read(&mut s.conn);
+    assert_eq!(sent.len(), 1);
+    let note = changed(oca_gain::PROP_GAIN, &(-6.0f32).to_be_bytes());
+    s.notify(&Script::notification2(4096, PROPERTY_CHANGED, false, &note));
+    s.notify(&Script::answer(sent[0].handle, 0, 0, &[]));
+    s.serve(|c| gain_script(c, &value, false, true));
+    assert_eq!(gain_reads(&s), reads);
+    let state = &s
+        .mirror
+        .object(4096)
+        .unwrap()
+        .property(oca_gain::PROP_GAIN)
+        .unwrap()
+        .state;
+    assert_eq!(*state, ValueState::Current(gain(-6.0)));
+}
+
+#[test]
+fn not_followed_object_always_reads_back() {
+    let value = Cell::new(0.0);
+    let mut s = watched_gain(&value, true);
+    let reads = gain_reads(&s);
+    s.set(4096, oca_gain::PROP_GAIN, gain(-6.0)).unwrap();
+    s.serve(|c| gain_script(c, &value, true, true));
+    assert_eq!(gain_reads(&s), reads + 1);
+    let state = &s
+        .mirror
+        .object(4096)
+        .unwrap()
+        .property(oca_gain::PROP_GAIN)
+        .unwrap()
+        .state;
+    assert_eq!(*state, ValueState::Current(gain(-6.0)));
+}
+
+#[test]
+fn removed_object_fails_its_write() {
+    let value = Cell::new(0.0);
+    let mut s = Scripted::new(MirrorLimits::default());
+    s.serve(|c| gain_script(c, &value, false, true));
+    s.changes();
+    s.set(4096, oca_gain::PROP_GAIN, gain(-6.0)).unwrap();
+    let sent = s.script.read(&mut s.conn);
+    // The root no longer lists the gain before the write is answered.
+    let list = to_bytes(&Vec::<OcaObjectIdentification>::new()).unwrap();
+    s.notify(&Script::notification2(
+        ROOT,
+        PROPERTY_CHANGED,
+        false,
+        &changed(MEMBERS, &list),
+    ));
+    s.serve(|c| gain_script(c, &value, false, false));
+    assert!(s.mirror.object(4096).is_none());
+    assert_eq!(s.mirror.writes_in_flight(), 0);
+    let mut changes = s.changes();
+    changes.sort_by_key(|c| format!("{c:?}"));
+    assert_eq!(
+        changes,
+        [
+            Change::ObjectRemoved(4096),
+            Change::WriteFailed {
+                ono: 4096,
+                id: oca_gain::PROP_GAIN,
+                error: Error::UnknownObject
+            }
+        ]
+    );
+    // Its answer comes late, and is the mirror's, doing nothing.
+    assert!(s.notify(&Script::answer(sent[0].handle, 0, 0, &[])));
+    assert_eq!(s.changes(), []);
+}

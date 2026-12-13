@@ -2,7 +2,7 @@
 //! list (objects added, moved and removed), and watched values.
 
 use super::sync::Work;
-use super::{Change, Mirror, MirrorState, ValueState};
+use super::{Mirror, MirrorState, ValueState};
 use crate::generic::Member;
 use crate::Notification;
 use aes70_model::{
@@ -49,6 +49,11 @@ impl Mirror {
         for m in list {
             if !seen.insert(m.ono) {
                 continue;
+            }
+            let held = self.objects.get(&m.ono);
+            if held.is_some_and(|o| o.owner == Some(b) && o.class_id != m.class_id) {
+                // Another object at the same number: the old one is gone.
+                self.remove_object(m.ono);
             }
             match self.objects.get(&m.ono).map(|o| o.owner) {
                 Some(Some(owner)) if owner == b => {
@@ -101,9 +106,7 @@ impl Mirror {
                 if let Some(m) = self.objects.get_mut(&to).and_then(|e| e.members.as_mut()) {
                     m.push(o);
                 }
-                if self.state == MirrorState::Live {
-                    self.feed.push(Change::Object(o));
-                }
+                self.entry_changed(o);
                 self.push(Work::Members(to));
             }
             _ => self.remove_object(o),
@@ -172,6 +175,7 @@ impl Mirror {
         let change = raw.change_type;
         match value {
             Ok(v) if change == OcaPropertyChangeType::CurrentChanged as u8 => {
+                self.write_notified(ono, id);
                 self.store(ono, id, ValueState::Current(v), min, max);
             }
             Ok(v) if change == OcaPropertyChangeType::MinChanged as u8 => {

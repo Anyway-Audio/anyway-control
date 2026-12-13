@@ -1,0 +1,218 @@
+//! Writes through the mirror: per property at most one command in flight
+//! and one value waiting, the copy changed only by what the device reports.
+
+use super::{Change, Mirror, MirrorState};
+use crate::{generic, Call, Connection, Error};
+use aes70_model::PropertyId;
+use aes70_ocp1::{encode_value, Value};
+use alloc::collections::BTreeMap;
+use alloc::vec::Vec;
+
+/// One property's writes.
+#[derive(Debug, Default)]
+struct Slot {
+    /// The serial of the command on the connection, and its value.
+    in_flight: Option<(u64, Value)>,
+    /// The value to send once nothing is in flight.
+    waiting: Option<Value>,
+    /// A notification of the property came after the command in flight
+    /// was sent.
+    notified: bool,
+}
+
+/// The writes not yet ended: one slot per (object, property) with a
+/// command in flight or a value waiting, at most `MirrorLimits::max_changes`.
+#[derive(Debug, Default)]
+pub(super) struct Writes {
+    slots: BTreeMap<(u32, PropertyId), Slot>,
+    /// The serial of the next command sent.
+    next: u64,
+}
+
+/// Every (`ono`, property) key.
+fn keys_of(ono: u32) -> core::ops::RangeInclusive<(u32, PropertyId)> {
+    let first = PropertyId { level: 0, index: 0 };
+    let last = PropertyId {
+        level: u16::MAX,
+        index: u16::MAX,
+    };
+    (ono, first)..=(ono, last)
+}
+
+impl Mirror {
+    /// Writes `value` to property `id` of object `ono`. The copy is not
+    /// changed: it shows what the device reports (a watched property's
+    /// notification, or a read-back). Per property at most one write is on
+    /// the connection and one value waits; a newer value replaces the one
+    /// waiting, and one equal to the value in flight drops it. A write the
+    /// device refuses ends with `Change::WriteFailed`.
+    ///
+    /// Errors, and nothing is sent: `NotLive` unless the mirror is
+    /// `Live`; `UnknownObject` for an object it does not hold; `NoSetter`
+    /// for a property the object's class lacks or cannot set; `Encode` for
+    /// a value that does not fit the property's type; `TooLarge` for one
+    /// past `MirrorLimits::max_value_bytes`; `Busy` when
+    /// `MirrorLimits::max_changes` other properties have writes not yet
+    /// ended.
+    pub fn set(
+        &mut self,
+        conn: &mut Connection,
+        ono: u32,
+        id: PropertyId,
+        value: Value,
+        now: u64,
+    ) -> Result<(), Error> {
+        if self.state != MirrorState::Live {
+            return Err(Error::NotLive);
+        }
+        let entry = self.objects.get(&ono).ok_or(Error::UnknownObject)?;
+        let p = entry.property(id).ok_or(Error::NoSetter)?;
+        if generic::write(ono, entry.class, p.info, &value).is_none() {
+            return Err(Error::NoSetter);
+        }
+        let mut bytes = Vec::new();
+        encode_value(&p.info.ty, &value, &mut bytes).map_err(Error::Encode)?;
+        if bytes.len() > self.limits.max_value_bytes {
+            return Err(Error::TooLarge);
+        }
+        let key = (ono, id);
+        if !self.writes.slots.contains_key(&key)
+            && self.writes.slots.len() >= self.limits.max_changes
+        {
+            return Err(Error::Busy);
+        }
+        let slot = self.writes.slots.entry(key).or_default();
+        match &slot.in_flight {
+            Some((_, v)) if *v == value => slot.waiting = None,
+            Some(_) => slot.waiting = Some(value),
+            None => {
+                let queued = slot.waiting.replace(value).is_some();
+                if !queued {
+                    self.push(super::sync::Work::Write(ono, id));
+                }
+            }
+        }
+        self.pump(conn, now);
+        Ok(())
+    }
+
+    /// The writes on the connection, not yet answered.
+    pub fn writes_in_flight(&self) -> usize {
+        self.writes
+            .slots
+            .values()
+            .filter(|s| s.in_flight.is_some())
+            .count()
+    }
+
+    /// The call writing the value waiting for (`ono`, `id`); `None` when
+    /// nothing waits, a write is already in flight, or the object is gone.
+    pub(super) fn write_call(&self, ono: u32, id: PropertyId) -> Option<Call<()>> {
+        let slot = self
+            .writes
+            .slots
+            .get(&(ono, id))
+            .filter(|s| s.in_flight.is_none())?;
+        let value = slot.waiting.as_ref()?;
+        let entry = self.objects.get(&ono)?;
+        generic::write(ono, entry.class, entry.property(id)?.info, value)
+    }
+
+    /// The waiting value of (`ono`, `id`) went on the connection; its
+    /// serial.
+    pub(super) fn write_sent(&mut self, ono: u32, id: PropertyId) -> u64 {
+        let serial = self.writes.next;
+        self.writes.next += 1;
+        if let Some(slot) = self.writes.slots.get_mut(&(ono, id)) {
+            slot.in_flight = slot.waiting.take().map(|v| (serial, v));
+            slot.notified = false;
+        }
+        serial
+    }
+
+    /// The waiting value of (`ono`, `id`) could not be sent, for `error`.
+    pub(super) fn write_unsent(&mut self, ono: u32, id: PropertyId, error: Error) {
+        let Some(slot) = self.writes.slots.get_mut(&(ono, id)) else {
+            return;
+        };
+        if slot.waiting.take().is_some() {
+            self.feed.push(Change::WriteFailed { ono, id, error });
+        }
+        if slot.in_flight.is_none() {
+            self.writes.slots.remove(&(ono, id));
+        }
+    }
+
+    /// A notification of (`ono`, `id`)'s value came.
+    pub(super) fn write_notified(&mut self, ono: u32, id: PropertyId) {
+        if let Some(slot) = self.writes.slots.get_mut(&(ono, id)) {
+            slot.notified |= slot.in_flight.is_some();
+        }
+    }
+
+    /// The device answered write `serial` of (`ono`, `id`). A refusal is
+    /// `WriteFailed`. On OK, a watched property is read back unless it is
+    /// followed and its notification came. Then the waiting value, if any,
+    /// is sent.
+    pub(super) fn write_answered(
+        &mut self,
+        ono: u32,
+        id: PropertyId,
+        serial: u64,
+        result: Result<(), Error>,
+    ) {
+        let key = (ono, id);
+        let Some(slot) = self.writes.slots.get_mut(&key) else {
+            return;
+        };
+        if slot.in_flight.as_ref().map(|(s, _)| *s) != Some(serial) {
+            return;
+        }
+        slot.in_flight = None;
+        let notified = core::mem::take(&mut slot.notified);
+        let next = slot.waiting.is_some();
+        if !next {
+            self.writes.slots.remove(&key);
+        }
+        match result {
+            Err(error) => self.feed.push(Change::WriteFailed { ono, id, error }),
+            Ok(()) => {
+                let read_back = self
+                    .objects
+                    .get(&ono)
+                    .is_some_and(|e| e.watched && !(e.followed && notified));
+                if read_back {
+                    self.push(super::sync::Work::Read(ono, id));
+                }
+            }
+        }
+        if next {
+            self.push(super::sync::Work::Write(ono, id));
+        }
+    }
+
+    /// Ends every write of object `ono` with `WriteFailed` carrying
+    /// `error`.
+    pub(super) fn fail_writes_of(&mut self, ono: u32, error: &Error) {
+        let ids: Vec<PropertyId> = self
+            .writes
+            .slots
+            .range(keys_of(ono))
+            .map(|(k, _)| k.1)
+            .collect();
+        for id in ids {
+            self.writes.slots.remove(&(ono, id));
+            let error = error.clone();
+            self.feed.push(Change::WriteFailed { ono, id, error });
+        }
+    }
+
+    /// Ends every write with `WriteFailed` carrying `error`.
+    pub(super) fn fail_all_writes(&mut self, error: &Error) {
+        let slots = core::mem::take(&mut self.writes.slots);
+        for (ono, id) in slots.into_keys() {
+            let error = error.clone();
+            self.feed.push(Change::WriteFailed { ono, id, error });
+        }
+    }
+}

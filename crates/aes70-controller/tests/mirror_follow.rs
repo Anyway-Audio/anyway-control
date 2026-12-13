@@ -8,25 +8,9 @@ use aes70_controller::mirror::{Change, MirrorLimits, MirrorState, ValueState};
 use aes70_model::{oca_gain, OcaObjectIdentification, OcaStatus, OCA_BLOCK, OCA_GAIN};
 use aes70_ocp1::Value;
 use support::mirror::{
-    base, member, one, refuse, Reply, Scripted, GET_MEMBERS, GET_ROLE, ROOT, SUBSCRIPTION_MANAGER,
+    base, gain_reply, member, one, refuse, subscribed_to, Scripted, GET_MEMBERS, GET_ROLE, ROOT,
 };
 use support::Sent;
-
-/// The emitter a subscription command names (its first parameter, an
-/// OcaEvent, starts with it).
-fn subscribed_to(c: &Sent) -> Option<u32> {
-    (c.target == SUBSCRIPTION_MANAGER)
-        .then(|| u32::from_be_bytes(c.params[..4].try_into().unwrap()))
-}
-
-/// GetGain's answer: 0 dB, -10 to +10.
-fn gain_reply() -> Reply {
-    let mut p = Vec::new();
-    for v in [0.0f32, -10.0, 10.0] {
-        p.extend_from_slice(&v.to_be_bytes());
-    }
-    (0, 3, p)
-}
 
 #[test]
 fn refused_subscribe_of_a_watched_object_is_not_followed() {
@@ -41,7 +25,7 @@ fn refused_subscribe_of_a_watched_object_is_not_followed() {
             (4096, GET_ROLE) => one(&String::from("g")),
             (4096, m) if m == oca_gain::GET_GAIN => {
                 gain_reads.set(gain_reads.get() + 1);
-                gain_reply()
+                gain_reply(0.0)
             }
             _ => base(c),
         }
@@ -94,9 +78,77 @@ fn refused_subscribe_of_a_block_is_not_followed() {
     let block = s.mirror.object(200).unwrap();
     assert!(!block.followed);
     assert_eq!(block.members.as_deref(), Some(&[300][..]), "still walked");
+    // Read from objects() at Live: no Change::Object during the sync.
+    let changes = s.changes();
+    assert!(!changes.contains(&Change::Object(200)), "{changes:?}");
+    assert!(!changes.contains(&Change::Truncated));
+}
+
+#[test]
+fn block_followed_after_a_refusal_reads_its_members_again() {
+    let refusing = std::cell::Cell::new(true);
+    let added = std::cell::Cell::new(false);
+    let answer = |c: &Sent| {
+        if subscribed_to(c) == Some(200) && refusing.get() {
+            return refuse(OcaStatus::ProcessingFailed);
+        }
+        match (c.target, c.method) {
+            (ROOT, GET_MEMBERS) => one(&vec![member(200, OCA_BLOCK.class_id)]),
+            (200, GET_MEMBERS) if added.get() => one(&vec![member(300, OCA_GAIN.class_id)]),
+            (200, GET_MEMBERS) => one(&Vec::<OcaObjectIdentification>::new()),
+            (_, GET_ROLE) => one(&format!("R{}", c.target)),
+            _ => base(c),
+        }
+    };
+    let mut s = Scripted::new(MirrorLimits::default());
+    s.serve(answer);
+    assert_eq!(s.mirror.state(), MirrorState::Live);
+    assert!(!s.mirror.object(200).unwrap().followed);
+    // A member is added while nothing follows the block; a later watch
+    // gets the subscription.
+    added.set(true);
+    refusing.set(false);
+    s.mirror.watch(&mut s.conn, 200, 0);
+    s.serve(answer);
+    assert!(s.mirror.object(200).unwrap().followed);
+    assert_eq!(s.mirror.find("R200/R300"), Some(300));
     let changes = s.changes();
     assert!(changes.contains(&Change::Object(200)), "{changes:?}");
-    assert!(!changes.contains(&Change::Truncated));
+    assert!(changes.contains(&Change::ObjectAdded(300)), "{changes:?}");
+}
+
+#[test]
+fn refusals_during_the_sync_cannot_overflow_the_feed() {
+    let members: Vec<_> = (0..50)
+        .map(|i| member(4096 + i, OCA_BLOCK.class_id))
+        .collect();
+    let answer = |c: &Sent| {
+        if subscribed_to(c).is_some() {
+            return refuse(OcaStatus::ProcessingFailed);
+        }
+        match (c.target, c.method) {
+            (ROOT, GET_MEMBERS) => one(&members),
+            (_, GET_MEMBERS) => one(&Vec::<OcaObjectIdentification>::new()),
+            (_, GET_ROLE) => one(&format!("R{}", c.target)),
+            _ => base(c),
+        }
+    };
+    let limits = MirrorLimits {
+        max_changes: 10,
+        ..MirrorLimits::default()
+    };
+    let mut s = Scripted::new(limits);
+    s.serve(answer);
+    assert_eq!(s.mirror.state(), MirrorState::Live);
+    assert_eq!(s.mirror.objects().filter(|o| o.followed).count(), 0);
+    let changes = s.changes();
+    assert_eq!(changes.last(), Some(&Change::State(MirrorState::Live)));
+    assert!(
+        changes
+            .iter()
+            .all(|c| !matches!(c, Change::Overflow | Change::Object(_))),
+        "{changes:?}"
+    );
 }
 
 #[test]

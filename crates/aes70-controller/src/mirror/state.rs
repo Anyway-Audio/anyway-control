@@ -35,6 +35,15 @@ fn entry_bytes(
     value + limit(min) + limit(max)
 }
 
+/// Whether `new` shows the reader what `old` did: a stale value made
+/// current again counts as the same.
+fn same_value(old: &ValueState, new: &ValueState) -> bool {
+    match (old, new) {
+        (ValueState::Stale(a) | ValueState::Current(a), ValueState::Current(b)) => a == b,
+        (a, b) => a == b,
+    }
+}
+
 /// The bytes an object's class ID and role count.
 fn object_bytes(class_id: &[u16], role: Option<&str>) -> usize {
     class_id.len() * 2 + role.map_or(0, str::len)
@@ -110,7 +119,7 @@ impl Mirror {
             self.push(Work::Members(ono));
             self.request_subscribe(ono);
         }
-        if self.state == MirrorState::Live {
+        if self.announces_objects() {
             self.feed.push(Change::ObjectAdded(ono));
         }
         if self.want_watch.remove(&ono) || self.watch_all {
@@ -125,16 +134,23 @@ impl Mirror {
         let Some(o) = self.objects.get_mut(&ono) else {
             return;
         };
-        let old = o.role.as_ref().map_or(0, String::len);
+        let before = o.role.take();
+        let old = before.as_ref().map_or(0, String::len);
         let new = role.as_ref().map_or(0, String::len);
         let total = self.total_bytes - old;
-        if total.saturating_add(new) > budget {
-            o.role = None;
+        let over = total.saturating_add(new) > budget;
+        if over {
             self.total_bytes = total;
-            self.truncate();
         } else {
             o.role = role;
             self.total_bytes = total + new;
+        }
+        let changed = o.role != before;
+        if over {
+            self.truncate();
+        }
+        if changed && self.recovery.is_some() {
+            self.entry_changed(ono);
         }
     }
 
@@ -164,14 +180,16 @@ impl Mirror {
             self.request_unsubscribe(x);
             self.jobs.claims.remove(&x);
             self.jobs.awaiting.remove(&x);
-            self.jobs.early_members.remove(&x);
-            if self.state == MirrorState::Live {
+            self.fail_writes_of(x, &Error::UnknownObject);
+            if self.announces_objects() {
                 self.feed.push(Change::ObjectRemoved(x));
             }
+            self.recovery_forget(x);
         }
     }
 
-    /// Stores what is known of property `id` of `ono` and announces it; past
+    /// Stores what is known of property `id` of `ono` and announces it
+    /// (during a recovery only when it differs from what was known); past
     /// the byte budget the property is `Unreadable(TooLarge)` and the mirror
     /// truncated.
     pub(super) fn store(
@@ -193,23 +211,23 @@ impl Mirror {
         let bytes = entry_bytes(p.info, &state, &min, &max);
         let total = self.total_bytes - p.bytes;
         let over = total.saturating_add(bytes) > budget;
-        if over {
-            p.state = ValueState::Unreadable(Error::TooLarge);
-            p.min = None;
-            p.max = None;
-            p.bytes = 0;
-            self.total_bytes = total;
+        let (state, min, max, bytes) = if over {
+            (ValueState::Unreadable(Error::TooLarge), None, None, 0)
         } else {
-            p.state = state;
-            p.min = min;
-            p.max = max;
-            p.bytes = bytes;
-            self.total_bytes = total + bytes;
-        }
+            (state, min, max, bytes)
+        };
+        let differs = !same_value(&p.state, &state) || p.min != min || p.max != max;
+        p.state = state;
+        p.min = min;
+        p.max = max;
+        p.bytes = bytes;
+        self.total_bytes = total + bytes;
         if over {
             self.truncate();
         }
-        self.feed.push(Change::Property { ono, id });
+        if differs || self.recovery.is_none() {
+            self.feed.push(Change::Property { ono, id });
+        }
     }
 
     /// Watches known object `ono`: subscribes, and reads every property

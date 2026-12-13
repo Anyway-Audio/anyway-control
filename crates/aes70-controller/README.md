@@ -214,11 +214,18 @@ the model nor the wire-format notes settle, one line each:
 - after a subscribe or a removal times out, the controller's table can disagree with the device until the connection closes
 - a failed removal still forgets the pair
 - closing forgets every subscription
-- the mirror emits ObjectAdded and ObjectRemoved only once Live; objects found during the sync are read from objects() when Live comes
+- the mirror emits ObjectAdded and ObjectRemoved only once Live or during a recovery; objects found during the first sync are read from objects() when Live comes
 - past max_changes the mirror's feed drops new Property changes and queues one Overflow until it is taken; other changes are queued up to twice max_changes, then dropped, except State, Identity and Truncated, which are always queued
 - when the connection's subscription limit is reached the mirror does not wait: a block it cannot subscribe is still walked, a watch it cannot subscribe leaves the object unwatched, and the mirror is truncated
 - the mirror reads a watched object's values only once its subscribe has been answered
-- a subscribe the device refuses leaves the object not followed and gives Change::Object; a watched object keeps watched, its values read once, and a later watch tries the subscribe again
+- a subscribe the device refuses leaves the object not followed and, once Live, gives Change::Object; a watched object keeps watched, its values read once, and a later watch tries the subscribe again
 - the mirror has at most 32 of its own commands started at once
-- a block whose members were read before its subscription was confirmed has them read again once it is
+- a block's members are read again whenever it becomes followed
 - an object a block lists while another block holds it stays with the first owner, and moves to the listing block when the owner lets it go
+- the mirror gives no Change::Object during a sync: the reader reads objects() when Live comes, and a recovery gives one, before its Live, for each object whose followed ended different from before the loss or whose role or owner changed
+- the mirror has at most one write per property on the connection and one value waiting; a newer value replaces the waiting one, and a value equal to the one in flight drops it
+- at most max_changes properties have a write waiting or in flight; past that set() is Busy
+- after a write is answered OK the mirror reads a watched property back once, unless the object is followed and the property's notification came between sending the write and its answer
+- a write whose object is removed ends with WriteFailed carrying UnknownObject
+- State(Lost) stands for every Current value becoming Stale and nothing followed; writes in flight or waiting then fail with WriteFailed, carrying Closed(Transport) when the loss came through connection_lost()
+- a recovery keeps an object's entry when the same number has the same class ID, re-reads every role, and gives Property, Identity and Object changes only for what differs; State(Live) after it means every watched value is Current again

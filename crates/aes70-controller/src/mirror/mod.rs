@@ -10,17 +10,21 @@
 
 mod apply;
 mod feed;
+mod recover;
 mod state;
 mod sync;
+mod write;
 
-use crate::{Connection, Error, Event, IdentityReader};
+use crate::{CloseReason, Connection, Error, Event, IdentityReader};
 use aes70_model::{ClassInfo, PropertyId, PropertyInfo};
 use aes70_ocp1::Value;
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::string::String;
 use alloc::vec::Vec;
 use feed::Feed;
+use recover::Recovery;
 use sync::Jobs;
+use write::Writes;
 
 pub use crate::identity::Identity;
 
@@ -66,7 +70,9 @@ pub enum MirrorState {
     /// watched before `Live` (asked before or during the sync) are part of
     /// the sync: `Live` comes after their answers.
     Live,
-    /// The connection closed.
+    /// The connection is gone: every `Current` value is now `Stale`,
+    /// nothing is `followed`, and writes have failed. [`Mirror::start`]
+    /// with a new connection recovers.
     Lost,
 }
 
@@ -78,7 +84,8 @@ pub enum ValueState {
     NotRead,
     /// The value the device last gave.
     Current(Value),
-    /// A value that may no longer be the device's.
+    /// A value that may no longer be the device's: the connection was
+    /// lost.
     Stale(Value),
     /// The read failed this way; it is not retried.
     Unreadable(Error),
@@ -136,29 +143,40 @@ impl ObjectEntry {
 /// One change, from [`Mirror::poll_change`].
 #[derive(Clone, Debug, PartialEq)]
 pub enum Change {
+    /// The mirror's state changed. `Lost` says every `Current` value is
+    /// now `Stale` and nothing is followed (no change is given per object
+    /// or property for it); `Live` after a recovery says every watched
+    /// value is `Current` again.
     State(MirrorState),
-    /// The identity has been read.
+    /// The identity has been read; after a recovery, only when it differs.
     Identity,
-    /// Added after the mirror went live (objects found during the sync
-    /// are not announced one by one: read them once `Live` comes).
+    /// Added after the mirror went live, or found by a recovery (objects
+    /// found during the first sync are not announced one by one: read them
+    /// once `Live` comes).
     ObjectAdded(u32),
-    /// Removed after the mirror went live.
+    /// Removed after the mirror went live, or gone when a recovery looked
+    /// (an object whose class ID changed is removed and added).
     ObjectRemoved(u32),
     /// Something about the entry itself changed: whether it is
-    /// `followed`, or its owner (it moved between blocks). Given once
-    /// `Live`, except a device's refusal of a subscribe, which is always
-    /// given. A move is seen this way when the block it moves to lists it
-    /// first; in the other order the reader sees `ObjectRemoved` then
-    /// `ObjectAdded`.
+    /// `followed`, its owner (it moved between blocks), or, in a
+    /// recovery, its role. Given once `Live` (a device's refusal of a
+    /// subscribe always, even when `followed` was already false); none
+    /// during a sync: read `objects()` when the first `Live` comes, and a
+    /// recovery gives, before its `Live`, one for each object whose
+    /// `followed` ended different from before the loss (for an object it
+    /// found, different from false) or whose role or owner changed. A move
+    /// is seen this way when the block it moves to lists it first; in the
+    /// other order the reader sees `ObjectRemoved` then `ObjectAdded`.
     Object(u32),
     /// A watched property's value or limits changed, or its read ended.
     /// Read the value from the mirror: a change already waiting is not
-    /// queued again.
-    Property {
-        ono: u32,
-        id: PropertyId,
-    },
-    /// A write failed (not produced yet).
+    /// queued again. During a recovery only for a value or limits that
+    /// differ from the stale ones, or that became unreadable or readable
+    /// again.
+    Property { ono: u32, id: PropertyId },
+    /// A write ended without the device taking it: refused (the device's
+    /// status), its object removed (`UnknownObject`), or the connection
+    /// lost (`Closed`). The copy is as the device last reported.
     WriteFailed {
         ono: u32,
         id: PropertyId,
@@ -168,7 +186,8 @@ pub enum Change {
     /// re-read every object shown.
     Overflow,
     /// The device has more than the limits let the mirror hold; some of it
-    /// is missing. Given once.
+    /// is missing. Given once; a recovery works `truncated` out afresh and
+    /// gives it again only if it was not given before the loss.
     Truncated,
 }
 
@@ -191,8 +210,15 @@ pub struct Mirror {
     /// Objects the mirror holds a subscription to (event 1.1) for.
     subscribed: BTreeSet<u32>,
     /// The mirror's commands still on the connection when it closed: their
-    /// answers are the mirror's, and do nothing, until `Event::Closed`.
+    /// answers are the mirror's, and do nothing, until `Event::Closed` or
+    /// the next `start`.
     orphans: BTreeSet<crate::CommandId>,
+    /// Writes not yet ended.
+    writes: Writes,
+    /// From a loss until a recovery is `Live`.
+    recovery: Option<Recovery>,
+    /// The identity last given with `Change::Identity`.
+    told_identity: Option<Identity>,
 }
 
 impl Mirror {
@@ -212,18 +238,37 @@ impl Mirror {
             watch_all: false,
             subscribed: BTreeSet::new(),
             orphans: BTreeSet::new(),
+            writes: Writes::default(),
+            recovery: None,
+            told_identity: None,
         }
     }
 
     /// Begins a sync on `conn`, a fresh connection: the identity, the
-    /// managers, then the tree from the root block. No effect unless the
-    /// mirror is `Connecting`.
+    /// managers, then the tree from the root block.
+    ///
+    /// On a `Lost` mirror it begins a recovery on `conn`, a new
+    /// connection (give the mirror only its events from then on): the tree
+    /// is walked again, objects no longer there are removed and new ones
+    /// added (an object whose class ID changed is both), entries of the
+    /// others kept; blocks are subscribed again and every watched object
+    /// (all, after `watch_all`) watched again. The reader is told only what
+    /// differs (see [`Change`]); `truncated` is worked out afresh. A loss
+    /// during the recovery leaves the mirror `Lost`, to be started again.
+    ///
+    /// No effect on a mirror syncing or `Live`.
     pub fn start(&mut self, conn: &mut Connection, now: u64) {
-        if self.state != MirrorState::Connecting {
-            return;
+        match self.state {
+            MirrorState::Connecting => {
+                self.set_state(MirrorState::Syncing);
+                self.begin_sync();
+            }
+            MirrorState::Lost => {
+                self.set_state(MirrorState::Syncing);
+                self.begin_recovery();
+            }
+            MirrorState::Syncing | MirrorState::Live => return,
         }
-        self.set_state(MirrorState::Syncing);
-        self.begin_sync();
         self.pump(conn, now);
     }
 
@@ -237,8 +282,8 @@ impl Mirror {
                 self.notification(n);
                 false
             }
-            Event::Closed(_) => {
-                self.lost();
+            Event::Closed(reason) => {
+                self.lost(Error::Closed(reason.clone()));
                 self.orphans.clear();
                 false
             }
@@ -277,6 +322,17 @@ impl Mirror {
             self.watch_known(ono);
         }
         self.pump(conn, now);
+    }
+
+    /// The connection is gone, as the caller has seen: the mirror becomes
+    /// `Lost` as when the connection closes by itself (an answer of
+    /// `Error::Closed` or `Event::Closed`): every `Current` value becomes
+    /// `Stale`, nothing is followed, and every write in flight or waiting
+    /// ends with `WriteFailed` carrying `Error::Closed(CloseReason::Transport)`
+    /// (the connection's own reason when it closed by itself). Called again,
+    /// or on a mirror never started, it does nothing.
+    pub fn connection_lost(&mut self) {
+        self.lost(Error::Closed(CloseReason::Transport));
     }
 
     pub fn state(&self) -> MirrorState {
@@ -357,22 +413,18 @@ impl Mirror {
         self.feed.push(Change::State(state));
     }
 
-    /// Marks the mirror truncated; `Truncated` the first time.
+    /// Marks the mirror truncated; `Truncated` the first time, and in a
+    /// recovery only if not given before the loss.
     fn truncate(&mut self) {
         if !self.truncated {
             self.truncated = true;
-            self.feed.push(Change::Truncated);
+            let told = match &mut self.recovery {
+                Some(r) => core::mem::replace(&mut r.truncated, true),
+                None => false,
+            };
+            if !told {
+                self.feed.push(Change::Truncated);
+            }
         }
-    }
-
-    /// The connection closed: `Lost`, and nothing more to do.
-    fn lost(&mut self) {
-        if self.state == MirrorState::Lost {
-            return;
-        }
-        self.orphans = self.jobs.started_ids().collect();
-        self.jobs = Jobs::default();
-        self.subscribed.clear();
-        self.set_state(MirrorState::Lost);
     }
 }
