@@ -376,9 +376,39 @@ to its baseline.
   attempt (an `Err`, a future past `connect_timeout_ms` or a stream lost
   before `Live` is a failed attempt).
 
+## Moving from 0.1.0-alpha.4
+
+The lines an outside user changes in `Cargo.toml`:
+
+```toml
+# before
+aes70-device = { version = "=0.1.0-alpha.4", features = ["tokio"] }
+aes70-controller = { version = "=0.1.0-alpha.4", features = ["tokio"] }
+# after
+aes70-device = "=0.1.0-alpha.5"
+aes70-controller = "=0.1.0-alpha.5"
+aes70-net = { version = "=0.1.0-alpha.5", features = ["device", "controller"] }
+```
+
+What else changes:
+
+| Before | Now |
+|---|---|
+| `aes70_device::tcp::X` | `aes70_net::device::X` |
+| `aes70_controller::tcp::X` | `aes70_net::controller::X` |
+| `device.connect(now)` gave `Option<SessionId>` | `Option<Admitted>`: take `.session`; when you drive the core yourself, close the transport of `.evicted` |
+| a full session table refused every newcomer | it may close a session that sends no keep-alive and has been silent 30 s (`Limits::min_idle_evict_ms`), so a controller that wants its seat sends keep-alives |
+| `tcp::TypedSubscription<T>` written out as the return of a generated `subscribe_<event>` | `aes70_net::controller::TypedSubscription<T>` |
+| `cargo run -p aes70-device --features tokio --example virtual-amp` | `cargo run -p aes70-net --features device --example virtual-amp` |
+
+`aes70-net` needs Rust 1.85; `aes70-device` alone needs 1.82 and
+`aes70-controller` alone 1.83.
+
 ## Rust version
 
-`aes70-net` declares Rust 1.85, the version tokio 1.54 declares.
+`aes70-net` declares Rust 1.85, the version tokio 1.54 declares. The cores it
+uses declare 1.82 (`aes70-device`) and 1.83 (`aes70-controller`) and have no
+tokio.
 
 ## Provisional rules
 

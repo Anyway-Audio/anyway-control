@@ -35,8 +35,8 @@ impl Subscriber for Fake {
     }
 }
 
-/// A waker that does nothing (`Waker::noop` needs Rust 1.85; the cores
-/// are headed for 1.82).
+/// A waker that does nothing (`Waker::noop` needs Rust 1.85; this crate
+/// declares 1.83).
 struct Noop;
 
 #[allow(clippy::manual_noop_waker)]

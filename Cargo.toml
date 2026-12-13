@@ -6,8 +6,9 @@ members = ["crates/*", "tools/*"]
 edition = "2021"
 # aes70-model and aes70-ocp1 build on this version (scripts/check.sh checks
 # them with 1.81.0 when it is installed; core::error::Error needs 1.81).
-# aes70-device (1.85, for its tokio feature) and aes70-gen set their own,
-# higher ones.
+# aes70-device (1.82), aes70-controller (1.83, for its generated code), aes70-net
+# (1.85, the version tokio 1.54 declares) and aes70-gen set their own, higher
+# ones.
 rust-version = "1.81"
 license = "MPL-2.0"
 version = "0.1.0-alpha.4"

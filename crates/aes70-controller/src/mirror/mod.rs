@@ -248,8 +248,8 @@ pub enum Change {
     /// status), its object removed (`UnknownObject`), not sent because
     /// the connection's output was full (`OutputFull`) or its PDU alone
     /// was past `Limits::max_output_bytes` (`PduTooLarge`), refused at
-    /// hand-over by a mirror over TCP that could no longer take it
-    /// (`NotLive`, `Busy`), or the connection lost (`Closed`) or the TCP
+    /// hand-over by a mirror task that could no longer take it
+    /// (`NotLive`, `Busy`), or the connection lost (`Closed`) or the mirror
     /// task ended (`TaskEnded`). The copy is as
     /// the device last reported. After a loss or an end, a write that was
     /// already on the connection may have been applied: its outcome is
@@ -274,7 +274,7 @@ pub enum Change {
     /// missing. Given once; a recovery works `truncated` out afresh and
     /// gives it again only if it was not given before the loss.
     Truncated,
-    /// The task running the mirror (`tcp::MirrorHandle`, feature `tokio`,
+    /// The task running the mirror (`aes70_net::controller::MirrorHandle`
     /// or another adapter's, through [`Mirror::task_ended`]) has ended: the
     /// last change, given once, after the writes it held have failed.
     /// Nothing more comes; stop reading. A [`Mirror`] driven by hand never
@@ -287,7 +287,7 @@ pub enum Change {
 /// # Driving the mirror from your own task
 ///
 /// An adapter that runs the mirror in a task of its own, with handles in
-/// other tasks (as `tcp::MirrorHandle` does), drives it so:
+/// other tasks (as `aes70_net::controller::MirrorHandle` does), drives it so:
 ///
 /// 1. [`Mirror::start`] on each new connection; then every event of the
 ///    connection to [`Mirror::handle`], and [`Mirror::turn`] whenever

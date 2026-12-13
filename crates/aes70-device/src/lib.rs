@@ -25,9 +25,6 @@ mod object;
 mod session;
 mod setup;
 mod subscriptions;
-/// Serving a device over TCP with tokio.
-#[cfg(feature = "tokio")]
-pub mod tcp;
 #[cfg(feature = "test-support")]
 pub mod testing;
 mod tree;

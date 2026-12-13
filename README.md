@@ -27,9 +27,9 @@ Alliance or the Audio Engineering Society.
 - `tools/aes70-gen`: a generator that reads the official class model and writes Rust source.
 - `crates/aes70-model`: the generated crate. It is `no_std` (with `alloc`), has no dependencies, and holds the AES70 data types and the class ID tables.
 - `crates/aes70-ocp1`: the OCP.1 wire protocol. It is `no_std` (with `alloc`) and depends only on `aes70-model`. It encodes and decodes every data type, builds and parses PDUs of all message types, and cuts a byte stream into PDUs. A few encodings rest on thin sources and are listed as Provisional in its README.
-- `crates/aes70-device`: the device side. Its core is `no_std` (with `alloc`): one generated trait per class for a device maker to implement, a `Device` holding the object tree and the controllers' sessions (subscriptions, keep-alives, locks), and ready-made blocks, managers and controls (gain, mute, level sensor and more). With feature `tokio` it serves a device over TCP; its `virtual-amp` example is a two-channel amplifier. See its README for what is missing.
-- `crates/aes70-controller`: the controller side. Its core is `no_std` (with `alloc`): a `Connection` that sends commands to one device, matches the answers and holds the subscriptions, with no networking of its own; a generated typed call, proxy and notification reader for every class; generic access by name with dynamic values; and a live mirror of a device's tree and watched values with a feed of changes. With feature `tokio` it talks to a device over TCP, the mirror reconnecting by itself. See its README.
-- `crates/aes70-net`: the network adapters, on tokio. With feature `device` it serves a device over TCP from one server with any number of listeners, and over any connected byte stream handed to it (a TLS stream, a pipe); it holds no protocol rule of its own. Not published yet. See its README.
+- `crates/aes70-device`: the device side. Its core is `no_std` (with `alloc`): one generated trait per class for a device maker to implement, a `Device` holding the object tree and the controllers' sessions (subscriptions, keep-alives, locks), and ready-made blocks, managers and controls (gain, mute, level sensor and more). It has no networking: `aes70-net` serves a device over TCP. The `virtual-amp` example of `aes70-net` is a two-channel amplifier. See its README for what is missing.
+- `crates/aes70-controller`: the controller side. Its core is `no_std` (with `alloc`): a `Connection` that sends commands to one device, matches the answers and holds the subscriptions, with no networking of its own; a generated typed call, proxy and notification reader for every class; generic access by name with dynamic values; and a live mirror of a device's tree and watched values with a feed of changes. It has no networking: `aes70-net` connects it over TCP, the mirror reconnecting by itself. See its README.
+- `crates/aes70-net`: the network adapters, on tokio. With feature `controller` it connects a controller and runs the live mirror over TCP or any byte stream. With feature `device` it serves a device over TCP from one server with any number of listeners, and over any connected byte stream handed to it (a TLS stream, a pipe); it holds no protocol rule of its own. Not published yet. See its README.
 - `tools/oca`: `oca`, a command-line controller built on it (`info`, `tree`, `get`, `set`, `call`, `watch`); built from this repository (`cargo run -p oca -- ...`), not published. See its README.
 
 Both sides speak OCP.1 over TCP only: no network announcement or discovery
@@ -72,6 +72,7 @@ This writes the model crate's `src/generated/`, and the `src/generated.rs` of `a
 
 ## Changes in 0.1.0-alpha.5
 
+- **Breaking: `aes70-device` and `aes70-controller` lose the `tokio` feature and their `tcp` module.** `aes70_device::tcp::{serve_tcp, Server, DeviceHandle}` are `aes70_net::device::...` and `aes70_controller::tcp::{connect_tcp, Client, Subscription, TypedSubscription, Lagged, mirror_tcp, MirrorHandle, MirrorOptions}` and the two buffer constants are `aes70_net::controller::...`, with the same signatures; the `virtual-amp` example is `cargo run -p aes70-net --features device --example virtual-amp`. The cores declare Rust 1.82 (`aes70-device`) and 1.83 (`aes70-controller`) and have no tokio; `aes70-net` needs 1.85. See "Moving from 0.1.0-alpha.4" in the `aes70-net` README.
 - `aes70-device`: `Device::connect` returns `Option<Admitted>` (was
   `Option<SessionId>`): `Admitted::session` is the new session and
   `Admitted::evicted` the session closed to make room for it, whose
@@ -87,12 +88,12 @@ This writes the model crate's `src/generated/`, and the `src/generated.rs` of `a
   with a heartbeat is never evicted. Provisional.
 - `aes70-controller`: new trait `Subscriber` (a `Caller` that can also
   subscribe to typed events: `Typed<T>` and `subscribe_event`);
-  `tcp::Client` implements it. The generated `subscribe_<event>()`
+  `aes70_net::controller::Client` implements it. The generated `subscribe_<event>()`
   methods are on `<Class>Proxy<C>` for every `C: Subscriber` (no longer
-  only over `tcp::Client` with feature `tokio`) and return
+  only over the TCP client) and return
   `C::Typed<T>`. Breaking only for code that wrote the return type out.
 - `aes70-controller`: the mirror's adapter surface is public with no
-  feature (was crate-private behind `tokio`): `Mirror::turn`,
+  feature (was crate-private behind the feature `tokio`, now gone): `Mirror::turn`,
   `changes_queued`, `has_changes`, `connection_ended`, `task_ended`,
   `write_refused`, `check_write`, `set_prepared` and
   `mirror::Prepared`, for an adapter that runs the mirror in a task of
@@ -103,8 +104,7 @@ This writes the model crate's `src/generated/`, and the `src/generated.rs` of `a
 - New crate `aes70-net` (not published yet): the tokio network
   adapters. Module `device` (feature `device`) is the TCP server of
   `aes70_device::tcp`, moved, with the same `serve_tcp`, `Server::run`,
-  `Server::local_addr` and `DeviceHandle::with` (the old module stays
-  until the move is complete). New there: `Server::builder` /
+  `Server::local_addr` and `DeviceHandle::with`. New there: `Server::builder` /
   `ServerBuilder` (`tcp`, `tcp_listener`, `start`) for any number of
   listeners sharing one session table, `Server::bound()` (`Bound`,
   `ListenerKind`), and `DeviceHandle::accept_stream`, which serves any
@@ -114,13 +114,13 @@ This writes the model crate's `src/generated/`, and the `src/generated.rs` of `a
 - `aes70-net`: module `controller` (feature `controller`) is the client
   of `aes70_controller::tcp`, moved, with the same `connect_tcp`,
   `Client`, `Subscription`, `TypedSubscription`, `Lagged` and buffer
-  constants (the old module stays until the move is complete). New there:
+  constants. New there:
   `connect_stream(stream, limits)`, which runs a connection over any
   connected `AsyncRead + AsyncWrite` stream (TLS, a pipe); a closed
   connection's stream is shut down before it is dropped.
 - `aes70-net`: the live mirror of `aes70_controller::tcp`, moved into
   module `controller`, with the same `mirror_tcp`, `MirrorHandle` and
-  `MirrorOptions` (the old one stays until the move is complete). New
+  `MirrorOptions`. New
   there: `mirror(connect, options)`, the mirror over any connected stream,
   `connect` called for every attempt, so it may give another address (or
   wrap the stream in TLS) each time.
@@ -136,7 +136,7 @@ This writes the model crate's `src/generated/`, and the `src/generated.rs` of `a
 - `aes70-controller`, `aes70-device`: the settings structs are
   `#[non_exhaustive]`, so a field added later is not a breaking change:
   `aes70_controller::Limits`, `aes70_controller::mirror::MirrorLimits`,
-  `aes70_controller::tcp::MirrorOptions`, `aes70_device::DeviceInfo` and
+  `aes70_net::controller::MirrorOptions` (then `aes70_controller::tcp`), `aes70_device::DeviceInfo` and
   `aes70_device::Limits`. Their fields stay public, but outside their
   crate they can no longer be written as struct literals (not even with
   `..Default::default()`): start from `Default` and set fields
@@ -260,11 +260,11 @@ This writes the model crate's `src/generated/`, and the `src/generated.rs` of `a
   a new `TypedEvent<T>` (class, event ID and reader; `class()`, `id()`,
   `decode(&n)`, `reader()`), for each event whose data decodes on its own (15 in the
   model; OcaRoot's PropertyChanged has none, `watch_property` covers it).
-  New `tcp::Client::subscribe_event(emitter, event)`, generic over it,
+  New `Client::subscribe_event(emitter, event)` (now `aes70_net::controller::Client`), generic over it,
   gives a `TypedSubscription<T>` of the event's data; it fails as
   `subscribe` does, `Error::OutputFull` included. The emitter must be of
-  the event's class (`TypedEvent::class()`) or a subclass, unchecked; with
-  feature `tokio` each class's proxy over `tcp::Client` has
+  the event's class (`TypedEvent::class()`) or a subclass, unchecked; each
+  class's proxy over the TCP client has
   `subscribe_<event>()` per event of its class, which picks the right one.
   `TypedEvent` is made only by the generated code.
 - `aes70-controller`: exception notifications (Notification2 with the

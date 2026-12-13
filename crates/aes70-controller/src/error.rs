@@ -35,7 +35,7 @@ pub enum Error {
     /// waits. Nothing was queued and the connection stays open.
     PduTooLarge,
     /// A subscription's buffer overflowed: this many notifications were
-    /// dropped, oldest first (from `tcp::TypedSubscription::next`).
+    /// dropped, oldest first (from `aes70_net::controller::TypedSubscription::next`).
     Lagged(u64),
     /// A value larger than the live mirror keeps
     /// (`mirror::MirrorLimits::max_value_bytes`), or past its byte budget.
@@ -49,11 +49,11 @@ pub enum Error {
     /// The live mirror is not `Live` (not started, syncing, or lost): it
     /// takes no writes.
     NotLive,
-    /// The task running the mirror over TCP has ended: it sends nothing
-    /// more. From `tcp::MirrorHandle::set` once it has ended, however it
+    /// The task running the mirror (`aes70_net::controller::MirrorHandle`) has ended: it sends nothing
+    /// more. From `MirrorHandle::set` once it has ended, however it
     /// ended, and in `Change::WriteFailed` for the writes it still held
     /// when it panicked or was stopped (a loss without
-    /// `MirrorOptions::reconnect` fails them with `Closed` first).
+    /// `aes70_net::controller::MirrorOptions::reconnect` fails them with `Closed` first).
     TaskEnded,
     /// A notification of this event, not the one the reader reads
     /// (from [`property_changed`](crate::property_changed), which reads
@@ -65,7 +65,7 @@ pub enum Error {
     UnknownProperty(PropertyId),
     /// An exception notification (Notification2 with the exception flag
     /// set) of the subscribed event, from a typed subscription
-    /// (`tcp::TypedSubscription::next`) or
+    /// (`aes70_net::controller::TypedSubscription::next`) or
     /// [`property_changed`](crate::property_changed): its data, exception
     /// data rather than the event's, as bytes. It reads as
     /// [`ocp1::ExceptionData`](crate::ocp1::ExceptionData), a provisional

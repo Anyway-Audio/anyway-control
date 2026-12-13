@@ -10,7 +10,6 @@ dependencies = [
  "aes70-device",
  "aes70-model",
  "aes70-ocp1",
- "tokio",
 ]
 
 [[package]]
@@ -20,7 +19,6 @@ dependencies = [
  "aes70-device",
  "aes70-model",
  "aes70-ocp1",
- "tokio",
 ]
 
 [[package]]

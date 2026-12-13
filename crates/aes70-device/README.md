@@ -4,8 +4,8 @@ The device side of AES70 (OCA), in Rust: what a device maker writes so that
 AES70 controllers can find a device's objects, read and set them, subscribe to
 their changes and lock them. It is `no_std` (with `alloc`) and builds on
 `aes70-model` (the generated object model) and `aes70-ocp1` (the OCP.1 wire
-protocol). With feature `tokio` (which brings in `std`) it serves a device
-over TCP.
+protocol). It has no networking of its own: the tokio adapters that serve a
+device over TCP, or over any byte stream, are in `aes70-net`.
 
 Not yet published (`publish = false`), and early: read "What is not there
 yet" before relying on it.
@@ -35,20 +35,18 @@ for channel in ["Ch 1", "Ch 2"] {
 }
 device.with(gains[0], |gain, cx| gain.set(cx, -6.0)).expect("in range");
 
-// With feature `tokio`, inside a tokio runtime:
-#[cfg(feature = "tokio")]
-async fn serve(device: Device) -> std::io::Result<()> {
-    let (server, _handle) = aes70_device::tcp::serve_tcp(device, "0.0.0.0:65000").await?;
-    server.run().await
-}
 # Ok::<(), aes70_device::AddError>(())
 ```
+
+To serve this device over TCP, hand it to `aes70_net::device::serve_tcp` (or
+the `ServerBuilder` for several listeners); the served example is in the
+`aes70-net` README, where it is tested.
 
 The `virtual-amp` example is this device with a level sensor per channel
 whose reading is a slow sine plus the channel's gain in dB (so a cut lowers
 it), at the bottom of its range when muted, updated ten times a second through
 a `DeviceHandle`:
-`cargo run -p aes70-device --features tokio --example virtual-amp` (port
+`cargo run -p aes70-net --features device --example virtual-amp` (port
 65000; `--port N` for another). `scripts/device-check.sh` starts it and
 drives it with AES70py as the controller.
 
@@ -153,8 +151,8 @@ hook. It is a security item and waits for the standard's text.
 covered either.
 
 **What a hook must not do.** It runs while the device handles a command,
-on the one thread or task that owns the device (with the `tokio` feature,
-the server task serving every connection). It must return quickly: no
+on the one thread or task that owns the device (in `aes70-net`, the server
+task serving every connection). It must return quickly: no
 blocking I/O (no file writes, no network), no sleeping, no waiting on a
 lock that other code may hold while it calls the device. It must not call
 back into the device: waiting on `DeviceHandle::with` from inside the hook
@@ -230,15 +228,15 @@ assert_eq!(saved.try_recv().as_deref(), Ok("Stage Left"));
   whether a controller or local code made it.
 - `WorkerBase` and `impl_worker!`, `AgentBase` and `impl_agent!`: the
   properties every worker or agent has.
-- `tcp` (feature `tokio`): `serve_tcp` binds a port for a `Device`;
-  `Server::run` serves it, one session per connection, and keeps its time with
-  or without traffic; a `DeviceHandle` runs local code on the device from
-  other tasks. Objects are `Send`. Adds coalesce per output: the server
-  runs every `with` call already queued (up to 256 a turn) before it
-  writes, so the member list of a watched block is announced once for the
-  adds of all of them; a loop that awaits each `with` before making the
-  next gives an output, and an announcement, per add, so make a bulk add in
-  one `with`.
+- Serving it is `aes70-net`'s job (`aes70_net::device`): `serve_tcp` binds a
+  port for a `Device`; `Server::run` serves it, one session per connection,
+  and keeps its time with or without traffic; a `DeviceHandle` runs local code
+  on the device from other tasks. Objects are `Send`. Adds coalesce per
+  output: the server runs every `with` call already queued (up to 256 a turn)
+  before it writes, so the member list of a watched block is announced once
+  for the adds of all of them; a loop that awaits each `with` before making
+  the next gives an output, and an announcement, per add, so make a bulk add
+  in one `with`.
 - `testing::Peer` (feature `test-support`): a scripted controller for tests.
 
 ## Limits
@@ -268,7 +266,8 @@ in each string setting.
 
 - No network announcement (mDNS / DNS-SD): a controller must be given the
   address and port.
-- No UDP and no WebSocket: OCP.1 over TCP only.
+- No UDP and no WebSocket: OCP.1 over TCP, or any byte stream, only (in
+  `aes70-net`).
 - No TLS and no secure sessions.
 - Not checked against the text of the standard: it follows the class model and
   the wire-format notes. Where they leave a rule open, the crate makes a
@@ -282,6 +281,12 @@ in each string setting.
 
 ## Changes in 0.1.0-alpha.5
 
+- **Breaking: the `tokio` feature and module `tcp` are gone; `serve_tcp`,
+  `Server` and `DeviceHandle` are `aes70_net::device::...` with the same
+  signatures.** The crate has no tokio dependency or dev-dependency any more.
+  The `virtual-amp` example moved to `aes70-net`:
+  `cargo run -p aes70-net --features device --example virtual-amp`. See
+  "Moving from 0.1.0-alpha.4" in the `aes70-net` README.
 - `Device::connect` returns `Option<Admitted>` (was
   `Option<SessionId>`): `Admitted::session` is the new session and
   `Admitted::evicted` the session closed to make room for it, whose
@@ -346,8 +351,9 @@ in each string setting.
 
 ## Rust version
 
-`aes70-device` declares Rust 1.85: `rust-version` covers the whole package,
-and the `tokio` feature needs 1.85, the version tokio 1.54 declares.
+`aes70-device` declares Rust 1.82 and has no tokio: the adapters that need
+tokio, and Rust 1.85 with it, are in `aes70-net`. `scripts/check.sh` checks
+the crate with 1.82.0 when that toolchain is installed.
 `aes70-model` and `aes70-ocp1` keep the workspace's Rust 1.81;
 `scripts/check.sh` checks them with 1.81.0 when that toolchain is installed.
 

@@ -2,7 +2,7 @@
 # This Source Code Form is subject to the terms of the Mozilla Public
 # License, v. 2.0. If a copy of the MPL was not distributed with this
 # file, You can obtain one at https://mozilla.org/MPL/2.0/.
-# Checks the virtual-amp example of aes70-device with AES70py (MIT, in
+# Checks the virtual-amp example of aes70-net with AES70py (MIT, in
 # reference/aes70py, not committed) as the controller. Not part of
 # scripts/check.sh. Needs Python 3.12 or newer. AES70py needs the package
 # `promise`: when the Python found cannot import it, version 2.3 is installed
@@ -57,7 +57,7 @@ fi
 # the example itself (not cargo) and can be stopped.
 # Compiler messages are rendered to stderr, so a build error is visible.
 build_status=0
-amp="$(cargo build -q -p aes70-device --features tokio --example virtual-amp \
+amp="$(cargo build -q -p aes70-net --features device --example virtual-amp \
     --message-format=json-render-diagnostics |
     "$py" -c '
 import json, sys

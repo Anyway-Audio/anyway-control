@@ -25,7 +25,7 @@ use alloc::collections::{BTreeSet, VecDeque};
 /// while `max_changes` wait, whatever the property, and with the writes
 /// not yet ended they count against `max_changes` for a new property. A
 /// write accepted can still add at most three (in flight, waiting, and in
-/// the TCP handle's queue), so fewer than four times `max_changes` wait.
+/// the adapter handle's queue), so fewer than four times `max_changes` wait.
 #[derive(Debug)]
 pub(super) struct Feed {
     queue: VecDeque<Change>,

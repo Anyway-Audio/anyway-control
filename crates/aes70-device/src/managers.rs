@@ -47,11 +47,11 @@ const OCA_VERSION: OcaUint16 = 3;
 /// # What a hook must not do
 ///
 /// The hook runs while the device handles a command, on the one thread or
-/// task that owns the device (with the `tokio` feature, the server task
-/// serving every connection). So it must return quickly: it must not block
+/// task that owns the device (in `aes70-net`, the server task serving
+/// every connection). So it must return quickly: it must not block
 /// on I/O (no file writes, no network), sleep or wait on a lock other code
 /// may hold while it calls the device. It must not call back into the device:
-/// waiting on `tcp::DeviceHandle::with` from inside the hook
+/// waiting on `aes70_net::device::DeviceHandle::with` from inside the hook
 /// deadlocks, as that job is queued for the very task running the hook.
 /// Decide from what the hook holds in memory, hand slow work (saving the
 /// value) to a task of your own, for example over a channel, and return.

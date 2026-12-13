@@ -125,7 +125,7 @@ impl Mirror {
     /// `value` to property `id` of object `ono`, to be spent by
     /// [`Mirror::set_prepared`]. Nothing is sent and nothing changes.
     /// `queued` are writes waiting elsewhere to be handed to
-    /// `set_prepared` (an adapter's queue, one per property, as the TCP
+    /// `set_prepared` (an adapter's queue, one per property, as the adapter
     /// handle's): they count against `MirrorLimits::max_changes` as the
     /// mirror's own do.
     ///

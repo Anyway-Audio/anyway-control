@@ -1,11 +1,10 @@
 [package]
 name = "aes70-controller"
-description = "AES70 controller side: a networking-free connection core that sends commands to one device, matches its answers and takes its notifications, typed proxies for every class, generic access by class table, a live mirror of a device with a change feed, and tokio TCP adapters. no_std."
+description = "AES70 controller side: a networking-free connection core that sends commands to one device, matches its answers and takes its notifications, typed proxies for every class, generic access by class table, a live mirror of a device with a change feed; the tokio adapters are in aes70-net. no_std."
 edition.workspace = true
-# Higher than the workspace's, as aes70-device's is: the field covers the
-# whole package, and the tokio feature needs 1.85 (the version tokio 1.54
-# declares).
-rust-version = "1.85"
+# 1.83: the generated code refers to statics of aes70-model in constants
+# (stable since 1.83); Option::is_none_or needs 1.82.
+rust-version = "1.83"
 license.workspace = true
 version.workspace = true
 repository.workspace = true
@@ -16,32 +15,16 @@ publish = true
 [dependencies]
 aes70-model = { path = "../aes70-model", version = "=0.1.0-alpha.4" }
 aes70-ocp1 = { path = "../aes70-ocp1", version = "=0.1.0-alpha.4" }
-tokio = { version = "1", optional = true, default-features = false, features = ["net", "rt", "sync", "time"] }
 
 [features]
 # Exposes `generated::ALL_CALLS`, every method as data.
 test-support = ["aes70-ocp1/test-support"]
 # Links the standard library; the crate is no_std without it.
 std = []
-# `tcp`: talks to a device over TCP with tokio.
-tokio = ["dep:tokio", "std"]
 
 [dev-dependencies]
 aes70-controller = { path = ".", features = ["test-support"] }
-aes70-device = { path = "../aes70-device", version = "=0.1.0-alpha.4", features = ["test-support", "tokio"] }
-tokio = { version = "1", default-features = false, features = ["io-util", "macros", "net", "rt", "rt-multi-thread", "sync", "test-util", "time"] }
+aes70-device = { path = "../aes70-device", version = "=0.1.0-alpha.4", features = ["test-support"] }
 
 [package.metadata.docs.rs]
 all-features = true
-
-[[test]]
-name = "tcp"
-required-features = ["tokio"]
-
-[[test]]
-name = "tcp_mirror"
-required-features = ["tokio"]
-
-[[test]]
-name = "tcp_mirror_handle"
-required-features = ["tokio"]

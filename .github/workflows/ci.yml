@@ -33,10 +33,13 @@ jobs:
         with:
           components: rustfmt, clippy
           targets: thumbv7em-none-eabihf
-      # The script checks aes70-model and aes70-ocp1 on 1.81.0, their
-      # rust-version, when that toolchain is installed.
+      # The script checks aes70-model and aes70-ocp1 on 1.81.0, and
+      # aes70-device on 1.82.0 and aes70-controller on 1.83.0, their
+      # rust-versions, when those toolchains are installed.
       - name: Rust 1.81.0, the rust-version of aes70-model and aes70-ocp1
         run: rustup toolchain install 1.81.0 --profile minimal
+      - name: Rust 1.82.0 and 1.83.0, the rust-versions of aes70-device and aes70-controller
+        run: rustup toolchain install 1.82.0 1.83.0 --profile minimal
       - uses: Swatinem/rust-cache@v2
       - name: Check
         run: scripts/check.sh
@@ -52,6 +55,8 @@ jobs:
           targets: thumbv7em-none-eabihf
       - name: Rust 1.81.0, the rust-version of aes70-model and aes70-ocp1
         run: rustup toolchain install 1.81.0 --profile minimal
+      - name: Rust 1.82.0 and 1.83.0, the rust-versions of aes70-device and aes70-controller
+        run: rustup toolchain install 1.82.0 1.83.0 --profile minimal
       - uses: Swatinem/rust-cache@v2
       - name: Check
         run: scripts/check.sh

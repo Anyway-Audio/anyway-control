@@ -17,7 +17,8 @@ use aes70_model::{EventId, OcaStatus, PropertyId, TypeDesc};
 use aes70_ocp1::{sample, to_bytes, DecodeError, PropertyChangedRaw, Reader, Rng};
 use std::cell::RefCell;
 use std::future::Future;
-use std::task::{Context, Poll, Waker};
+use std::sync::Arc;
+use std::task::{Context, Poll, Wake, Waker};
 use support::Link;
 
 /// Where each test puts its `Echo`.
@@ -268,10 +269,20 @@ impl Caller for LinkCaller {
     }
 }
 
+/// A waker that does nothing (`Waker::noop` needs Rust 1.85; this crate
+/// declares 1.83).
+struct Noop;
+
+#[allow(clippy::manual_noop_waker)]
+impl Wake for Noop {
+    fn wake(self: Arc<Self>) {}
+}
+
 /// The output of a future that is ready when first polled.
 fn ready<F: Future>(f: F) -> F::Output {
     let mut f = std::pin::pin!(f);
-    match f.as_mut().poll(&mut Context::from_waker(Waker::noop())) {
+    let waker = Waker::from(Arc::new(Noop));
+    match f.as_mut().poll(&mut Context::from_waker(&waker)) {
         Poll::Ready(v) => v,
         Poll::Pending => panic!("the future is not ready"),
     }

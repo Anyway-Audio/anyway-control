@@ -14,7 +14,7 @@ the name `oca` on crates.io belongs to another project, so do not
 To try it, start the two-channel virtual amplifier of `aes70-device` in
 another terminal:
 
-    cargo run -p aes70-device --features tokio --example virtual-amp
+    cargo run -p aes70-net --features device --example virtual-amp
 
 ## Naming a device, an object, a property
 
