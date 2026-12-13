@@ -69,10 +69,41 @@ assert_eq!(token.finish(result), Ok((-6.0, -80.0, 12.0)));
   (4 MiB) of answer parameters and notification data not taken with
   `CloseReason::Limit("event bytes")`.
 
+## Generated calls, proxies and notification readers
+
+`aes70_controller::generated` is written by the generator from the model,
+one entry per method, class, property and event:
+
+- `calls::<class>::<method>(ono, inputs…)`: the `Call` of that method on
+  object `ono`. Names and inputs are those of `aes70-device`'s class traits:
+  snake_case, with the class name (less `Oca`) appended when an ancestor
+  already has a method of that name (`get_lock_state_media_clock`), one
+  function per method ID under its current name, deprecated methods marked.
+  The result is `()` for no output, the type for one, a tuple in model order
+  for more. A last input with no fixed layout is passed as `rest_count` (the
+  parameters from it on) and `rest` (their bytes).
+- `<Class>Proxy<C>`: a proxy for one object, with an async function per
+  method of its class, sent through a `C: Caller`. Inherited methods are
+  reached through `Deref` to the parent class's proxy, down to
+  `OcaRootProxy`, which holds the caller and the object number; every proxy
+  implements `Proxy` (`new`, `ono`, `CLASS`). Nothing in the crate
+  implements `Caller` yet.
+- `events::<class>::<property>_changed(&n)`: the new value, typed, when
+  notification `n` is a property-changed event (1.1) for that property ID,
+  else `None`. A notification names the property ID, not the emitter's
+  class, so a reader cannot tell apart two classes' properties with the same
+  ID. `OcaLibrary.Volumes` and `OcaStreamConnector.Streams` have no reader:
+  their type holds an `OcaAnyValue`, which does not decode on its own.
+- `events::<class>::<EVENT>` and `events::<class>::<event>(&n)`: each event's
+  ID and its data, typed; OcaRoot's `property_changed` gives the change with
+  its value as bytes (`PropertyChangedRaw`).
+- `ALL_PROXIES`: the class of every proxy. With feature `test-support`,
+  `ALL_CALLS` lists every method as data.
+
 ## What is not there yet
 
-- Typed proxies for the model's classes, subscriptions, a tokio TCP adapter
-  and a mirror of a device's objects.
+- Subscriptions, a tokio TCP adapter (and so a `Caller`) and a mirror of a
+  device's objects.
 - Commands a device sends are ignored, and an old-style notification's
   subscriber context is dropped.
 - Checked only against `aes70-device`.

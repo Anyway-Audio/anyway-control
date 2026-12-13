@@ -6,6 +6,7 @@ version = 4
 name = "aes70-controller"
 version = "0.1.0-alpha.2"
 dependencies = [
+ "aes70-controller",
  "aes70-device",
  "aes70-model",
  "aes70-ocp1",

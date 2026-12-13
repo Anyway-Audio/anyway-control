@@ -82,7 +82,7 @@ fn object_numbers(m: &Model, docs: bool) -> TokenStream {
     }
 }
 
-fn screaming(name: &str) -> String {
+pub(crate) fn screaming(name: &str) -> String {
     snake(name).to_ascii_uppercase()
 }
 
@@ -112,7 +112,7 @@ fn check_names(m: &Model, errors: &mut Vec<String>) {
     }
 }
 
-fn id_tokens(id: ElementId, kind: &str) -> TokenStream {
+pub(crate) fn id_tokens(id: ElementId, kind: &str) -> TokenStream {
     let (level, index) = (
         Literal::u16_unsuffixed(id.level),
         Literal::u16_unsuffixed(id.index),

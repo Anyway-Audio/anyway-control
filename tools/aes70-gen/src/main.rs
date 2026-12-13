@@ -23,6 +23,11 @@ struct Cli {
     /// class there (generated.rs).
     #[arg(long)]
     device_out: Option<PathBuf>,
+    /// Directory of the aes70-controller sources: also write the call
+    /// builders, proxies and notification readers of every class there
+    /// (generated.rs).
+    #[arg(long)]
+    controller_out: Option<PathBuf>,
     /// Include the model's descriptive text in the generated code.
     #[arg(long)]
     docs: bool,
@@ -39,6 +44,7 @@ fn main() {
         out: cli.out,
         ocp1_out: cli.ocp1_out,
         device_out: cli.device_out,
+        controller_out: cli.controller_out,
         docs: cli.docs,
         check: cli.check,
     };

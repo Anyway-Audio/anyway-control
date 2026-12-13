@@ -5,12 +5,21 @@ extern crate alloc;
 mod call;
 mod connection;
 mod error;
+/// A call builder per method, a proxy per class and typed notification
+/// readers, for every class of the model.
+#[rustfmt::skip]
+#[allow(deprecated, clippy::all)]
+pub mod generated;
 mod limits;
+mod proxy;
 
 pub use call::Call;
 pub use connection::{Answer, CommandId, Connection, Event, Notification, Token};
 pub use error::{CloseReason, Error};
 pub use limits::Limits;
+#[cfg(feature = "test-support")]
+pub use proxy::CallCase;
+pub use proxy::{Caller, Proxy};
 
 /// The object model (`aes70-model`): class descriptions, method,
 /// property and event IDs, and the data types methods take and return.

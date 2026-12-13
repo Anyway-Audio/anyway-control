@@ -16,7 +16,12 @@ publish = false
 aes70-model = { path = "../aes70-model", version = "0.1.0-alpha.2" }
 aes70-ocp1 = { path = "../aes70-ocp1", version = "0.1.0-alpha.2" }
 
+[features]
+# Exposes `generated::ALL_CALLS`, every method as data.
+test-support = ["aes70-ocp1/test-support"]
+
 [dev-dependencies]
+aes70-controller = { path = ".", features = ["test-support"] }
 aes70-device = { path = "../aes70-device", version = "0.1.0-alpha.2", features = ["test-support"] }
 
 [package.metadata.docs.rs]

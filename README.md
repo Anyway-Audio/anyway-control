@@ -36,6 +36,7 @@ AES70py (`scripts/device-check.sh`).
 - `crates/aes70-model/`: the generated model crate; the files in `src/generated/` are never edited by hand.
 - `crates/aes70-ocp1/`: the wire protocol crate; `src/generated.rs` is written by the generator and never edited by hand.
 - `crates/aes70-device/`: the device-side crate; `src/generated.rs` is written by the generator and never edited by hand.
+- `crates/aes70-controller/`: the controller-side crate; `src/generated.rs` is written by the generator and never edited by hand.
 - `scripts/check.sh`: the full check.
 - `scripts/interop.sh`: checks the wire protocol against AES70py (needs `reference/aes70py` and Python 3.12 or newer; not part of the full check).
 - `scripts/device-check.sh`: starts the `virtual-amp` example and drives it with AES70py as the controller (same needs; not part of the full check).
@@ -53,9 +54,9 @@ Without the model file, the checks and tests that need it print `SKIP: reference
 
 ## Regenerate
 
-    cargo run -p aes70-gen -- --xmi reference/AES70-2-2024-AnnexA.xmi --out crates/aes70-model/src/generated --ocp1-out crates/aes70-ocp1/src --device-out crates/aes70-device/src
+    cargo run -p aes70-gen -- --xmi reference/AES70-2-2024-AnnexA.xmi --out crates/aes70-model/src/generated --ocp1-out crates/aes70-ocp1/src --device-out crates/aes70-device/src --controller-out crates/aes70-controller/src
 
-This writes the model crate's `src/generated/`, `aes70-ocp1`'s `src/generated.rs` and `aes70-device`'s `src/generated.rs`. Add `--check` to compare without writing: it exits 3 and lists the stale files if the committed files differ. The second line of `generated/mod.rs` is the SHA-256 of the model file the code was generated from, so `--check` also reports a different model file as stale.
+This writes the model crate's `src/generated/`, and the `src/generated.rs` of `aes70-ocp1`, `aes70-device` and `aes70-controller`. Add `--check` to compare without writing: it exits 3 and lists the stale files if the committed files differ. The second line of `generated/mod.rs` is the SHA-256 of the model file the code was generated from, so `--check` also reports a different model file as stale.
 
 ## Changes since 0.1.0-alpha.1
 

@@ -61,6 +61,52 @@ impl<R> Call<R> {
         }
     }
 
+    /// A call whose parameters are `params`, encoded now, followed by
+    /// `rest_count` more already encoded in `rest` (a trailing input with
+    /// no fixed layout). Too many parameters in all fail as `params` that
+    /// do not encode would.
+    pub(crate) fn with_rest<P: Params>(
+        target: u32,
+        method: MethodId,
+        params: &P,
+        rest_count: u8,
+        rest: &[u8],
+        decode: impl Fn(u8, &[u8]) -> Result<R, DecodeError> + Send + 'static,
+    ) -> Call<R> {
+        let mut call = Call::new(target, method, params, decode);
+        match P::COUNT.checked_add(rest_count) {
+            Some(count) => {
+                call.param_count = count;
+                if let Ok(bytes) = &mut call.params {
+                    bytes.extend_from_slice(rest);
+                }
+            }
+            None => {
+                call.params = Err(EncodeError::TooLong {
+                    what: "parameters",
+                    len: usize::from(P::COUNT) + usize::from(rest_count),
+                });
+            }
+        }
+        call
+    }
+
+    /// The same call with its result passed through `f`.
+    #[cfg(feature = "test-support")]
+    pub(crate) fn map<S>(self, f: impl Fn(R) -> S + Send + 'static) -> Call<S>
+    where
+        R: 'static,
+    {
+        let decode = self.decode;
+        Call {
+            target: self.target,
+            method: self.method,
+            param_count: self.param_count,
+            params: self.params,
+            decode: Box::new(move |count, bytes| decode(count, bytes).map(&f)),
+        }
+    }
+
     /// The encoded parameters and the decoder.
     pub(crate) fn into_parts(self) -> (Result<Vec<u8>, EncodeError>, Decoder<R>) {
         (self.params, self.decode)

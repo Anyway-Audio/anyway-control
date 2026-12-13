@@ -18,7 +18,7 @@ else
     echo "SKIP: Rust 1.81.0 not installed; aes70-model and aes70-ocp1 not checked on their rust-version"
 fi
 if [ -f reference/AES70-2-2024-AnnexA.xmi ]; then
-    cargo run -q -p aes70-gen -- --xmi reference/AES70-2-2024-AnnexA.xmi --out crates/aes70-model/src/generated --ocp1-out crates/aes70-ocp1/src --device-out crates/aes70-device/src --check
+    cargo run -q -p aes70-gen -- --xmi reference/AES70-2-2024-AnnexA.xmi --out crates/aes70-model/src/generated --ocp1-out crates/aes70-ocp1/src --device-out crates/aes70-device/src --controller-out crates/aes70-controller/src --check
 elif [ "${AES70_REQUIRE_MODEL:-}" = "1" ]; then
     echo "error: reference model absent and AES70_REQUIRE_MODEL=1: put it at reference/AES70-2-2024-AnnexA.xmi" >&2
     exit 1
