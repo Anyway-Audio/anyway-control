@@ -818,3 +818,29 @@ fn no_subscribed_after_an_unsubscribe() {
         b.events
     );
 }
+
+/// Unsubscribed and subscribed again before the first answer came: the
+/// first answer is not taken for the second subscription's.
+#[test]
+fn a_stale_subscription_answer_is_ignored() {
+    let mut b = live(Options::new(1));
+    let level = b.ch[0].level.ono();
+    b.s.subscribe(level, PROPERTY_CHANGED, b.now).unwrap();
+    b.s.unsubscribe(level, PROPERTY_CHANGED, b.now);
+    b.s.subscribe(level, PROPERTY_CHANGED, b.now).unwrap();
+    b.pump();
+    let subscribed = b
+        .events
+        .iter()
+        .filter(|e| matches!(e, Event::Subscribed { .. }))
+        .count();
+    assert_eq!(subscribed, 1, "{:?}", b.events);
+    // And the second subscription is the one in force.
+    let from = b.events.len();
+    b.dev.with(b.ch[0].level, |l, cx| l.set_reading(cx, -2.0));
+    b.pump();
+    assert!(b
+        .since(from)
+        .iter()
+        .any(|e| matches!(e, Event::Notification(_))));
+}

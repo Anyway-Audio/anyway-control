@@ -59,11 +59,16 @@ pub struct Options {
     /// [`Options::new`]: the host draws it from a random source (the wasm
     /// exports use `crypto.getRandomValues`).
     pub seed: u64,
-    /// Events held for [`Session::poll_event`], notifications included
-    /// (default 4096). Past it a notification, `Subscribed` or `Lapse` is
-    /// dropped and counted ([`Session::dropped_notifications`],
-    /// [`Session::dropped_events`]), a `State` replaces the latest one
-    /// queued, and reads and calls are `Busy` (so every answer has room).
+    /// Notification, `State`, `Subscribed` and `Lapse` events held for
+    /// [`Session::poll_event`] (default 4096). Past it a notification,
+    /// `Subscribed` or `Lapse` is dropped and counted
+    /// ([`Session::dropped_notifications`], [`Session::dropped_events`]),
+    /// and a `State` replaces the latest one queued, in its place (so the
+    /// order between kinds is not kept while full). Answers and `Dropped`
+    /// are outside it: reads and calls are `Busy` while the events queued
+    /// and the requests open reach it, so at most `2 * max_events + 1`
+    /// events wait. The mirror's changes have their own bound,
+    /// `MirrorLimits::max_changes`.
     pub max_events: usize,
 }
 
@@ -244,7 +249,8 @@ enum Pending {
     Call(RequestId, Token<Vec<Value>>),
     Raw(RequestId, Token<Answer>),
     Subscribe(u32, EventId),
-    /// An unsubscribe: nobody waits for its answer.
+    /// An unsubscribe, or a subscribe unsubscribed since: nobody waits
+    /// for its answer.
     Unsubscribe,
 }
 
@@ -831,6 +837,14 @@ impl Session {
             return;
         };
         self.subscriptions.remove(at);
+        // A subscribe of this pair still waiting for its answer: that
+        // answer is no longer anyone's, even if the pair is subscribed
+        // again before it comes.
+        for (_, p) in &mut self.pending {
+            if matches!(p, Pending::Subscribe(e, ev) if (*e, *ev) == (emitter, event)) {
+                *p = Pending::Unsubscribe;
+            }
+        }
         if self.open {
             if let Ok(id) = self.conn.unsubscribe(emitter, event, now) {
                 self.pending.push((id, Pending::Unsubscribe));
