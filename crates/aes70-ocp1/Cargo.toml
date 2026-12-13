@@ -8,10 +8,10 @@ version.workspace = true
 repository.workspace = true
 keywords.workspace = true
 categories.workspace = true
-publish = false
+publish = true
 
 [dependencies]
-aes70-model = { path = "../aes70-model", version = "0.1.0-alpha.2" }
+aes70-model = { path = "../aes70-model", version = "=0.1.0-alpha.2" }
 
 [features]
 # Exposes `sample` and `Rng` for tests.
