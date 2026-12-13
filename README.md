@@ -33,6 +33,7 @@ AES70py (`scripts/device-check.sh`).
 ## Layout
 
 - `tools/aes70-gen/`: the generator, its tests, and `overrides.toml`.
+- `tools/oca/`: `oca`, a command-line controller (`oca info`, `oca tree`); not published.
 - `crates/aes70-model/`: the generated model crate; the files in `src/generated/` are never edited by hand.
 - `crates/aes70-ocp1/`: the wire protocol crate; `src/generated.rs` is written by the generator and never edited by hand.
 - `crates/aes70-device/`: the device-side crate; `src/generated.rs` is written by the generator and never edited by hand.

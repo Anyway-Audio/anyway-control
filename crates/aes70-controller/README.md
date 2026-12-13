@@ -53,6 +53,9 @@ assert_eq!(token.finish(result), Ok((-6.0, -80.0, 12.0)));
   answered within `command_timeout_ms` (5 s) ends with `Error::Timeout`;
   an answer that comes late, twice, or for a handle never sent is counted in
   `dropped_answers`.
+- `resolve_class(id)`: the class with a class ID a device reports, or,
+  for one the model does not have (a maker's own subclass), its longest
+  known prefix with `exact: false`; `OcaRoot` when nothing matches.
 - `Event`: each command's answer (`Token::finish` makes it typed: a status
   other than `OK` is `Error::Status`, parameters that do not decode
   `Error::Decode`), each notification (old and new style alike), and the

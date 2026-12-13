@@ -5,6 +5,7 @@ extern crate alloc;
 extern crate std;
 
 mod call;
+mod classes;
 mod connection;
 mod error;
 /// A call builder per method, a proxy per class and typed notification
@@ -20,6 +21,7 @@ mod subscribe;
 pub mod tcp;
 
 pub use call::Call;
+pub use classes::{resolve_class, Resolved};
 pub use connection::{Answer, CommandId, Connection, Event, Notification, Token};
 pub use error::{CloseReason, Error};
 pub use limits::Limits;
