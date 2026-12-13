@@ -1,0 +1,29 @@
+[package]
+name = "aes70-net"
+description = "AES70 over the network with tokio: serves an aes70-device over TCP or any byte stream from one server with several listeners, connects an aes70-controller the same way, and runs the live mirror with reconnection."
+edition.workspace = true
+rust-version = "1.85"            # tokio 1.54 declares it
+license.workspace = true
+version.workspace = true
+repository.workspace = true
+keywords.workspace = true
+categories = ["multimedia::audio", "network-programming"]
+publish = false                  # Task 9 turns it on
+
+[dependencies]
+aes70-device = { path = "../aes70-device", version = "=0.1.0-alpha.4", optional = true }
+aes70-controller = { path = "../aes70-controller", version = "=0.1.0-alpha.4", optional = true }
+tokio = { version = "1", default-features = false, features = ["net", "rt", "sync", "time"] }
+
+[features]
+default = []
+device = ["dep:aes70-device"]            # module device
+controller = ["dep:aes70-controller"]    # module controller
+
+[dev-dependencies]
+aes70-device = { path = "../aes70-device", version = "=0.1.0-alpha.4", features = ["test-support"] }
+aes70-controller = { path = "../aes70-controller", version = "=0.1.0-alpha.4", features = ["test-support"] }
+tokio = { version = "1", default-features = false, features = ["io-util", "macros", "net", "rt", "rt-multi-thread", "signal", "sync", "test-util", "time"] }
+
+[package.metadata.docs.rs]
+all-features = true

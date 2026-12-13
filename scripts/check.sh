@@ -11,14 +11,20 @@ cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo clippy -p aes70-device --all-targets --features tokio -- -D warnings
 cargo clippy -p aes70-controller --all-targets --features tokio -- -D warnings
+cargo clippy -p aes70-net --all-targets --all-features -- -D warnings
 cargo test --workspace
 cargo test -p aes70-device --features tokio
 # With the doc tests: the crate README's examples, the TCP ones included.
 cargo test -p aes70-controller --features tokio
+# With the doc tests: the crate README's examples.
+cargo test -p aes70-net --all-features
 RUSTDOCFLAGS="-D warnings" cargo doc --no-deps -p aes70-model -p aes70-ocp1
 RUSTDOCFLAGS="-D warnings" cargo doc --no-deps -p aes70-device --features tokio
 RUSTDOCFLAGS="-D warnings" cargo doc --no-deps -p aes70-controller
 RUSTDOCFLAGS="-D warnings" cargo doc --no-deps -p aes70-controller --features tokio
+RUSTDOCFLAGS="-D warnings" cargo doc --no-deps -p aes70-net --all-features
+# Each feature of aes70-net builds alone.
+cargo check -p aes70-net --no-default-features --features device
 if rustup toolchain list 2>/dev/null | grep -q '^1\.81\.0'; then
     cargo +1.81.0 check -p aes70-model -p aes70-ocp1
 else

@@ -1,0 +1,632 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+//! Serves a [`Device`](aes70_device::Device) to controllers over OCP.1, with tokio (feature
+//! `device`): on any number of TCP listeners, and on any connected byte
+//! stream handed over with [`DeviceHandle::accept_stream`](crate::device::DeviceHandle::accept_stream) (a TLS stream,
+//! a pipe, a WebSocket shim).
+//!
+//! One task, the one running [`Server::run`](crate::device::Server::run), owns the device, every
+//! listener and every connection: it accepts, reads, writes and keeps time
+//! itself, so the device needs no lock. Local code reaches the device
+//! through a [`DeviceHandle`](crate::device::DeviceHandle). Every listener and every handed-over stream
+//! feeds the one session table of the device.
+//!
+//! A connection is read and written through `AsyncRead::poll_read` and
+//! `AsyncWrite::poll_write` only (a batch fully written is followed by
+//! `poll_flush`), so a stream that moves one byte at a time, with
+//! `Pending` between, is served like a socket.
+//!
+//! The adapter holds, per connection, at most one batch of what the device
+//! queued (taken only once the previous one is written and flushed), so a
+//! peer that does not read leaves its bytes queued in the device, where
+//! `Limits::max_queued_bytes` bounds them and closes the session.
+
+use aes70_device::{Device, SessionId};
+use std::future::{poll_fn, Future};
+use std::io;
+use std::net::{Ipv4Addr, SocketAddr};
+use std::pin::Pin;
+use std::task::{Context, Poll};
+use std::time::Duration;
+use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
+use tokio::net::{TcpListener, ToSocketAddrs};
+use tokio::sync::{mpsc, oneshot};
+use tokio::time::{sleep_until, Instant, Sleep};
+
+/// Bytes read from a connection at a time.
+const READ_CHUNK: usize = 64 * 1024;
+
+/// Calls from [`DeviceHandle`]s waiting for the server: as many as one
+/// turn runs, so that calls queued together are run together.
+const JOB_QUEUE: usize = JOBS_PER_TURN;
+
+/// Jobs run in one turn of the server's loop, at most, before it writes
+/// and reads its connections again: every job already queued runs before
+/// the output is taken (so adds from many `with` calls queued together
+/// share one member announcement), and a flood of jobs still leaves the
+/// connections a turn every this many.
+const JOBS_PER_TURN: usize = 256;
+
+/// How long a listener stops accepting after an accept error that is
+/// neither about one incoming connection nor fatal to the listener (running
+/// out of file descriptors or memory, say).
+const ACCEPT_PAUSE: Duration = Duration::from_millis(100);
+
+/// A connected byte stream the server can serve.
+trait ByteStream: AsyncRead + AsyncWrite + Unpin + Send {}
+
+impl<S: AsyncRead + AsyncWrite + Unpin + Send> ByteStream for S {}
+
+/// What a [`DeviceHandle`] asks of the server.
+enum Job {
+    /// Code to run on the device.
+    Run(Box<dyn FnOnce(&mut Device) + Send>),
+    /// A stream to serve as one session; the server says it took it.
+    Stream(Box<dyn ByteStream>, oneshot::Sender<()>),
+}
+
+/// What a listener of a [`Server`] speaks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum ListenerKind {
+    /// OCP.1 over TCP.
+    Tcp,
+}
+
+/// One listener of a [`Server`], as bound.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Bound {
+    /// What it speaks.
+    pub kind: ListenerKind,
+    /// Its address, with the port the system chose when port 0 was asked.
+    pub addr: SocketAddr,
+}
+
+/// A listener to bind, as the builder was given it.
+enum Wanted {
+    Tcp(SocketAddr),
+    TcpListener(TcpListener),
+}
+
+/// What a [`Server`] is to bind; [`ServerBuilder::start`] binds it.
+pub struct ServerBuilder {
+    device: Device,
+    wanted: Vec<Wanted>,
+}
+
+impl core::fmt::Debug for ServerBuilder {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("ServerBuilder")
+            .field("device", &self.device)
+            .field("listeners", &self.wanted.len())
+            .finish_non_exhaustive()
+    }
+}
+
+/// A device with its listeners bound; [`Server::run`] serves it.
+pub struct Server {
+    listeners: Vec<TcpListener>,
+    bound: Vec<Bound>,
+    device: Device,
+    jobs: mpsc::Receiver<Job>,
+}
+
+impl core::fmt::Debug for Server {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("Server")
+            .field("bound", &self.bound)
+            .field("device", &self.device)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Runs code on the device served by a [`Server`], in the server's task,
+/// and hands it streams to serve.
+#[derive(Clone, Debug)]
+pub struct DeviceHandle {
+    jobs: mpsc::Sender<Job>,
+}
+
+/// Binds `addr` for `device`: [`Server::builder`] with one TCP
+/// listener. Nothing is accepted until [`Server::run`] runs.
+pub async fn serve_tcp(
+    device: Device,
+    addr: impl ToSocketAddrs,
+) -> io::Result<(Server, DeviceHandle)> {
+    let listener = TcpListener::bind(addr).await?;
+    Server::builder(device).tcp_listener(listener).start().await
+}
+
+impl ServerBuilder {
+    /// Adds a TCP listener to bind at `addr` (port 0: the system chooses).
+    pub fn tcp(mut self, addr: SocketAddr) -> Self {
+        self.wanted.push(Wanted::Tcp(addr));
+        self
+    }
+
+    /// Adds a TCP listener already bound.
+    pub fn tcp_listener(mut self, listener: TcpListener) -> Self {
+        self.wanted.push(Wanted::TcpListener(listener));
+        self
+    }
+
+    /// Binds everything asked for, in the order given. The first failure
+    /// is returned and nothing stays bound. A server with no listener is
+    /// allowed: it serves only what [`DeviceHandle::accept_stream`] gives
+    /// it. Nothing is accepted until [`Server::run`] runs.
+    pub async fn start(self) -> io::Result<(Server, DeviceHandle)> {
+        let ServerBuilder { device, wanted } = self;
+        let mut listeners = Vec::with_capacity(wanted.len());
+        let mut bound = Vec::with_capacity(wanted.len());
+        for w in wanted {
+            // On an error the listeners bound so far are dropped: closed.
+            let listener = match w {
+                Wanted::Tcp(addr) => TcpListener::bind(addr).await?,
+                Wanted::TcpListener(listener) => listener,
+            };
+            bound.push(Bound {
+                kind: ListenerKind::Tcp,
+                addr: listener.local_addr()?,
+            });
+            listeners.push(listener);
+        }
+        let (tx, rx) = mpsc::channel(JOB_QUEUE);
+        Ok((
+            Server {
+                listeners,
+                bound,
+                device,
+                jobs: rx,
+            },
+            DeviceHandle { jobs: tx },
+        ))
+    }
+}
+
+impl DeviceHandle {
+    /// Runs `f` on the device in the server's task, between the server's
+    /// other work, and returns what it returns; `None` once the server has
+    /// stopped. What `f` makes the device queue (notifications, say) is
+    /// sent as any other output. Calls already queued together run
+    /// together (up to 256 a turn) before the output is taken, so their
+    /// adds to a watched block are announced once; calls each awaited before
+    /// the next is made are announced one by one.
+    ///
+    /// It waits until [`Server::run`] is being polled: called before the
+    /// server runs (or from the task that is to run it, before it does), it
+    /// waits for good.
+    pub async fn with<R: Send + 'static>(
+        &self,
+        f: impl FnOnce(&mut Device) -> R + Send + 'static,
+    ) -> Option<R> {
+        let (tx, rx) = oneshot::channel();
+        let job = Job::Run(Box::new(move |device| {
+            // The caller may have stopped waiting; the work is done anyway.
+            let _ = tx.send(f(device));
+        }));
+        self.jobs.send(job).await.ok()?;
+        rx.await.ok()
+    }
+
+    /// Gives the server a connected byte stream to serve as one session (a
+    /// TLS stream, a pipe, a WebSocket shim), as it serves an accepted TCP
+    /// connection. True once the server has taken it; false once the
+    /// server has stopped (the stream is then dropped). A stream the device
+    /// has no session for (`Device::connect` is `None`: the table is full
+    /// and nobody may be evicted) is dropped, closed at once, and still
+    /// counts as taken.
+    ///
+    /// Like [`DeviceHandle::with`], it waits until [`Server::run`] is being
+    /// polled.
+    pub async fn accept_stream<S>(&self, stream: S) -> bool
+    where
+        S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+    {
+        let (tx, rx) = oneshot::channel();
+        if self
+            .jobs
+            .send(Job::Stream(Box::new(stream), tx))
+            .await
+            .is_err()
+        {
+            return false;
+        }
+        rx.await.is_ok()
+    }
+}
+
+/// One controller's connection and its session on the device.
+struct Connection {
+    session: SessionId,
+    stream: Box<dyn ByteStream>,
+    /// One batch taken from the device; `out[sent..]` is still to write.
+    out: Vec<u8>,
+    sent: usize,
+    /// The batch is written and `poll_flush` has not yet finished.
+    flushing: bool,
+    open: bool,
+}
+
+impl Connection {
+    fn new(session: SessionId, stream: Box<dyn ByteStream>) -> Connection {
+        Connection {
+            session,
+            stream,
+            out: Vec::new(),
+            sent: 0,
+            flushing: false,
+            open: true,
+        }
+    }
+
+    /// Writes what is pending, taking the device's next batch once the last
+    /// one is written and flushed, until the stream is not ready or the
+    /// device has nothing more; notices a session the device closed.
+    /// Returns whether it closed the session.
+    fn poll_flush(&mut self, cx: &mut Context<'_>, device: &mut Device) -> bool {
+        loop {
+            if !self.open {
+                return false;
+            }
+            if !device.is_open(self.session) {
+                self.open = false;
+                return false;
+            }
+            if self.sent < self.out.len() {
+                match Pin::new(&mut self.stream).poll_write(cx, &self.out[self.sent..]) {
+                    Poll::Ready(Ok(0)) => return self.close(device),
+                    // A stream that says it wrote more than it was given is
+                    // taken as having written all of it.
+                    Poll::Ready(Ok(n)) => {
+                        self.sent = self.sent.saturating_add(n).min(self.out.len());
+                        if self.sent == self.out.len() {
+                            self.flushing = true;
+                        }
+                    }
+                    Poll::Ready(Err(e)) if e.kind() == io::ErrorKind::Interrupted => {}
+                    Poll::Ready(Err(_)) => return self.close(device),
+                    Poll::Pending => return false,
+                }
+                continue;
+            }
+            if self.flushing {
+                match Pin::new(&mut self.stream).poll_flush(cx) {
+                    Poll::Ready(Ok(())) => self.flushing = false,
+                    Poll::Ready(Err(e)) if e.kind() == io::ErrorKind::Interrupted => {}
+                    Poll::Ready(Err(_)) => return self.close(device),
+                    Poll::Pending => return false,
+                }
+                continue;
+            }
+            self.out.clear();
+            self.sent = 0;
+            // Taking the batch announces pending member changes first,
+            // which can close this session (or another).
+            device.transmit(self.session, &mut self.out);
+            if !device.is_open(self.session) {
+                self.open = false;
+                return false;
+            }
+            if self.out.is_empty() {
+                return false;
+            }
+        }
+    }
+
+    /// Reads once, up to `buf.len()` bytes, into the device. Returns
+    /// whether anything happened (bytes, end of stream or an error).
+    fn poll_read(
+        &mut self,
+        cx: &mut Context<'_>,
+        device: &mut Device,
+        buf: &mut [u8],
+        now: u64,
+    ) -> bool {
+        if !self.open {
+            return false;
+        }
+        let mut read = ReadBuf::new(buf);
+        match Pin::new(&mut self.stream).poll_read(cx, &mut read) {
+            Poll::Ready(Ok(())) => {
+                let bytes = read.filled();
+                if bytes.is_empty() {
+                    self.close(device);
+                } else {
+                    device.receive(self.session, bytes, now);
+                }
+                true
+            }
+            // Read again on the next turn.
+            Poll::Ready(Err(e)) if e.kind() == io::ErrorKind::Interrupted => true,
+            Poll::Ready(Err(_)) => {
+                self.close(device);
+                true
+            }
+            Poll::Pending => false,
+        }
+    }
+
+    /// The peer is gone: ends the session. The stream closes when the
+    /// connection is dropped. Returns true.
+    fn close(&mut self, device: &mut Device) -> bool {
+        device.disconnect(self.session);
+        self.open = false;
+        true
+    }
+}
+
+/// One TCP listener and its pause after an accept error.
+struct Listener {
+    listener: TcpListener,
+    pause: Pin<Box<Sleep>>,
+    paused: bool,
+}
+
+/// Milliseconds since `start`, the device's clock.
+fn millis_since(start: Instant) -> u64 {
+    u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX)
+}
+
+/// What the server does after an accept error.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum AcceptError {
+    /// It concerns one incoming connection only: accept the next at once.
+    Skip,
+    /// The listener itself is unusable (it is not a listening socket, or
+    /// the system does not support accepting on it): `run` returns it.
+    Fatal,
+    /// Anything else, such as running out of file descriptors or memory:
+    /// stop accepting on that listener for [`ACCEPT_PAUSE`], serving the
+    /// open connections meanwhile, then try again.
+    Pause,
+}
+
+fn accept_error(e: &io::Error) -> AcceptError {
+    match e.kind() {
+        io::ErrorKind::ConnectionAborted
+        | io::ErrorKind::ConnectionReset
+        | io::ErrorKind::ConnectionRefused
+        | io::ErrorKind::Interrupted
+        | io::ErrorKind::WouldBlock => AcceptError::Skip,
+        io::ErrorKind::InvalidInput | io::ErrorKind::Unsupported => AcceptError::Fatal,
+        _ => AcceptError::Pause,
+    }
+}
+
+/// Everything the server's task owns while it runs.
+struct State {
+    device: Device,
+    listeners: Vec<Listener>,
+    jobs: Option<mpsc::Receiver<Job>>,
+    connections: Vec<Connection>,
+    buf: Vec<u8>,
+    start: Instant,
+    timer: Pin<Box<Sleep>>,
+    /// The deadline `timer` is set to, when one is.
+    timer_at: Option<Instant>,
+}
+
+/// Gives a stream a session, as for every accepted connection: past the
+/// session limit (nobody to evict) it is dropped, closed at once; a session
+/// evicted for it has its connection dropped now.
+fn admit(
+    device: &mut Device,
+    connections: &mut Vec<Connection>,
+    stream: Box<dyn ByteStream>,
+    now: u64,
+) {
+    let Some(admitted) = device.connect(now) else {
+        return;
+    };
+    if let Some(evicted) = admitted.evicted {
+        connections.retain(|c| c.session != evicted);
+    }
+    connections.push(Connection::new(admitted.session, stream));
+}
+
+impl State {
+    /// One turn: writes what can be written, then polls every source and
+    /// handles what is ready. `Ready` when anything happened (the loop
+    /// turns again at once), `Pending` with a waker registered on every
+    /// source otherwise; `Ready(Err)` for a fatal accept error.
+    fn poll_turn(&mut self, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        let mut progressed = false;
+        for c in &mut self.connections {
+            progressed |= c.poll_flush(cx, &mut self.device);
+        }
+        // A flush can close a session flushed before it in this pass.
+        let device = &self.device;
+        self.connections
+            .retain(|c| c.open && device.is_open(c.session));
+
+        let now = millis_since(self.start);
+        for l in &mut self.listeners {
+            if l.paused {
+                if l.pause.as_mut().poll(cx).is_pending() {
+                    continue;
+                }
+                l.paused = false;
+                progressed = true;
+            }
+            match l.listener.poll_accept(cx) {
+                Poll::Ready(Ok((stream, _))) => {
+                    progressed = true;
+                    // Without it the session still works, only slower.
+                    let _ = stream.set_nodelay(true);
+                    admit(
+                        &mut self.device,
+                        &mut self.connections,
+                        Box::new(stream),
+                        now,
+                    );
+                }
+                Poll::Ready(Err(e)) => {
+                    progressed = true;
+                    match accept_error(&e) {
+                        AcceptError::Skip => {}
+                        AcceptError::Fatal => return Poll::Ready(Err(e)),
+                        AcceptError::Pause => {
+                            l.pause.as_mut().reset(Instant::now() + ACCEPT_PAUSE);
+                            l.paused = true;
+                        }
+                    }
+                }
+                Poll::Pending => {}
+            }
+        }
+
+        // Every job already queued, up to the bound: the output is taken
+        // only after them.
+        for _ in 0..JOBS_PER_TURN {
+            let Some(jobs) = self.jobs.as_mut() else {
+                break;
+            };
+            match jobs.poll_recv(cx) {
+                Poll::Ready(Some(Job::Run(job))) => {
+                    progressed = true;
+                    job(&mut self.device);
+                }
+                Poll::Ready(Some(Job::Stream(stream, taken))) => {
+                    progressed = true;
+                    // The caller may have stopped waiting; the stream is
+                    // served anyway.
+                    let _ = taken.send(());
+                    admit(&mut self.device, &mut self.connections, stream, now);
+                }
+                // Every handle is gone; the device is served on.
+                Poll::Ready(None) => {
+                    progressed = true;
+                    self.jobs = None;
+                }
+                Poll::Pending => break,
+            }
+        }
+
+        let deadline = self
+            .device
+            .next_timeout()
+            .and_then(|ms| self.start.checked_add(Duration::from_millis(ms)));
+        if let Some(deadline) = deadline {
+            if self.timer_at != Some(deadline) {
+                self.timer.as_mut().reset(deadline);
+                self.timer_at = Some(deadline);
+            }
+            if self.timer.as_mut().poll(cx).is_ready() {
+                progressed = true;
+                self.device.handle_timeout(now);
+            }
+        }
+
+        for c in &mut self.connections {
+            progressed |= c.poll_read(cx, &mut self.device, &mut self.buf, now);
+        }
+
+        if progressed {
+            Poll::Ready(Ok(()))
+        } else {
+            Poll::Pending
+        }
+    }
+}
+
+impl Server {
+    /// A server for `device`, with the listeners to be added to the
+    /// builder.
+    pub fn builder(device: Device) -> ServerBuilder {
+        ServerBuilder {
+            device,
+            wanted: Vec::new(),
+        }
+    }
+
+    /// Every listener, in the order the builder was given them, with the
+    /// ports the system chose.
+    pub fn bound(&self) -> &[Bound] {
+        &self.bound
+    }
+
+    /// The first listener's address (with the port chosen when the address
+    /// gave port 0); 0.0.0.0:0 when the server has none.
+    pub fn local_addr(&self) -> SocketAddr {
+        self.bound
+            .first()
+            .map(|b| b.addr)
+            .unwrap_or_else(|| SocketAddr::from((Ipv4Addr::UNSPECIFIED, 0)))
+    }
+
+    /// Serves the device until a listener itself is unusable (an accept
+    /// error of kind `InvalidInput` or `Unsupported`, which is returned).
+    /// An accept error about one incoming connection (aborted, reset,
+    /// refused, interrupted) is skipped; any other (running out of file
+    /// descriptors or memory, say) stops that listener accepting for 100 ms,
+    /// the open connections still served, and is not reported. Each
+    /// connection, accepted (`TCP_NODELAY` on) or handed over with
+    /// [`DeviceHandle::accept_stream`], gets a session; one the device has
+    /// no session for (past `Limits::max_sessions`, nobody to evict) is
+    /// closed at once, and a session evicted to make room has its
+    /// connection closed. The connection is closed when the device closes
+    /// the session, and the session when the peer ends the stream (a read
+    /// of 0 bytes) or the stream fails. Keep-alives and session time-outs
+    /// are handled when due, with or without traffic; the device's clock
+    /// counts milliseconds from the start of `run`.
+    pub async fn run(self) -> io::Result<()> {
+        let Server {
+            listeners,
+            device,
+            jobs,
+            ..
+        } = self;
+        let start = Instant::now();
+        let mut state = State {
+            device,
+            listeners: listeners
+                .into_iter()
+                .map(|listener| Listener {
+                    listener,
+                    pause: Box::pin(sleep_until(start)),
+                    paused: false,
+                })
+                .collect(),
+            jobs: Some(jobs),
+            connections: Vec::new(),
+            buf: vec![0u8; READ_CHUNK],
+            start,
+            timer: Box::pin(sleep_until(start)),
+            timer_at: None,
+        };
+        loop {
+            poll_fn(|cx| state.poll_turn(cx)).await?;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn accept_errors_are_sorted() {
+        for kind in [
+            io::ErrorKind::ConnectionAborted,
+            io::ErrorKind::ConnectionReset,
+            io::ErrorKind::Interrupted,
+        ] {
+            assert_eq!(accept_error(&kind.into()), AcceptError::Skip, "{kind:?}");
+        }
+        for kind in [io::ErrorKind::InvalidInput, io::ErrorKind::Unsupported] {
+            assert_eq!(accept_error(&kind.into()), AcceptError::Fatal, "{kind:?}");
+        }
+        for kind in [io::ErrorKind::OutOfMemory, io::ErrorKind::Other] {
+            assert_eq!(accept_error(&kind.into()), AcceptError::Pause, "{kind:?}");
+        }
+        // EMFILE and ENFILE: out of file descriptors.
+        #[cfg(unix)]
+        for errno in [24, 23] {
+            let e = io::Error::from_raw_os_error(errno);
+            assert_eq!(accept_error(&e), AcceptError::Pause, "{e}");
+        }
+    }
+}

@@ -29,6 +29,7 @@ Alliance or the Audio Engineering Society.
 - `crates/aes70-ocp1`: the OCP.1 wire protocol. It is `no_std` (with `alloc`) and depends only on `aes70-model`. It encodes and decodes every data type, builds and parses PDUs of all message types, and cuts a byte stream into PDUs. A few encodings rest on thin sources and are listed as Provisional in its README.
 - `crates/aes70-device`: the device side. Its core is `no_std` (with `alloc`): one generated trait per class for a device maker to implement, a `Device` holding the object tree and the controllers' sessions (subscriptions, keep-alives, locks), and ready-made blocks, managers and controls (gain, mute, level sensor and more). With feature `tokio` it serves a device over TCP; its `virtual-amp` example is a two-channel amplifier. See its README for what is missing.
 - `crates/aes70-controller`: the controller side. Its core is `no_std` (with `alloc`): a `Connection` that sends commands to one device, matches the answers and holds the subscriptions, with no networking of its own; a generated typed call, proxy and notification reader for every class; generic access by name with dynamic values; and a live mirror of a device's tree and watched values with a feed of changes. With feature `tokio` it talks to a device over TCP, the mirror reconnecting by itself. See its README.
+- `crates/aes70-net`: the network adapters, on tokio. With feature `device` it serves a device over TCP from one server with any number of listeners, and over any connected byte stream handed to it (a TLS stream, a pipe); it holds no protocol rule of its own. Not published yet. See its README.
 - `tools/oca`: `oca`, a command-line controller built on it (`info`, `tree`, `get`, `set`, `call`, `watch`); built from this repository (`cargo run -p oca -- ...`), not published. See its README.
 
 Both sides speak OCP.1 over TCP only: no network announcement or discovery
@@ -46,6 +47,7 @@ the public AES70 test devices (`scripts/controller-check.sh --outside`).
 - `crates/aes70-ocp1/`: the wire protocol crate; `src/generated.rs` is written by the generator and never edited by hand.
 - `crates/aes70-device/`: the device-side crate; `src/generated.rs` is written by the generator and never edited by hand.
 - `crates/aes70-controller/`: the controller-side crate; `src/generated.rs` is written by the generator and never edited by hand.
+- `crates/aes70-net/`: the tokio network adapters (device server over TCP and any byte stream); no generated code.
 - `scripts/check.sh`: the full check.
 - `scripts/interop.sh`: checks the wire protocol against AES70py (needs `reference/aes70py` and Python 3.12 or newer; not part of the full check).
 - `scripts/device-check.sh`: starts the `virtual-amp` example and drives it with AES70py as the controller (same needs; not part of the full check).
@@ -95,6 +97,16 @@ This writes the model crate's `src/generated/`, and the `src/generated.rs` of `a
   `write_refused`, `check_write`, `set_prepared` and
   `mirror::Prepared`, for an adapter that runs the mirror in a task of
   its own. No change of behaviour.
+- New crate `aes70-net` (not published yet): the tokio network
+  adapters. Module `device` (feature `device`) is the TCP server of
+  `aes70_device::tcp`, moved, with the same `serve_tcp`, `Server::run`,
+  `Server::local_addr` and `DeviceHandle::with` (the old module stays
+  until the move is complete). New there: `Server::builder` /
+  `ServerBuilder` (`tcp`, `tcp_listener`, `start`) for any number of
+  listeners sharing one session table, `Server::bound()` (`Bound`,
+  `ListenerKind`), and `DeviceHandle::accept_stream`, which serves any
+  connected `AsyncRead + AsyncWrite` stream (TLS, a pipe) as one
+  session. A session the device evicts has its connection closed.
 
 ## Changes in 0.1.0-alpha.4
 

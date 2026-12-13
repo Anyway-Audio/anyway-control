@@ -44,6 +44,15 @@ name = "aes70-model"
 version = "0.1.0-alpha.4"
 
 [[package]]
+name = "aes70-net"
+version = "0.1.0-alpha.4"
+dependencies = [
+ "aes70-controller",
+ "aes70-device",
+ "tokio",
+]
+
+[[package]]
 name = "aes70-ocp1"
 version = "0.1.0-alpha.4"
 dependencies = [
