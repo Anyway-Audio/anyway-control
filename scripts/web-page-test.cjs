@@ -177,41 +177,126 @@ const near = (what, got, want) => {
   eq("capped", [capped.strips.length, capped.total], [p.MAX_STRIPS, 40]);
   console.log("ok: strips");
 
-  // The control reducer.
+  // The control reducer: each write is tied to its answer.
   const C = p.control;
   const S = p.shown;
+  const start = () => C(p.NO_CONTROL, { type: "device", value: 0, min: -80, max: 12, current: true });
   let c = p.NO_CONTROL;
   eq("nothing yet", S(c), null);
-  c = C(c, { type: "device", value: 0, min: -80, max: 12, current: true });
-  eq("device value", [S(c), c.min, c.max, c.current], [0, -80, 12, true]);
-  // Dragging: the device's echoes do not move the control.
-  c = C(c, { type: "edit", value: -3, hold: true });
-  eq("drag shows the asked value", [S(c), c.editing], [-3, "drag"]);
-  c = C(c, { type: "device", value: -1.5 });
-  eq("an echo while dragging", [S(c), c.device, c.min], [-3, -1.5, -80]);
+  c = start();
+  eq("device value", [S(c), c.min, c.max, c.current, c.editing], [0, -80, 12, true, null]);
+
+  // Dragging: echoes do not move the control; let go, settle on the
+  // device's answer to the last write.
+  c = C(c, { type: "edit", value: -3, hold: true, now: 0 });
+  c = C(c, { type: "edit", value: -4, hold: true, now: 10 });
+  eq("drag", [S(c), c.editing, c.inFlight.value, c.waiting.value], [-4, "drag", -3, -4]);
+  c = C(c, { type: "device", value: -3, now: 20 });
+  eq("first write accepted, second sent", [S(c), c.inFlight.value, c.waiting, c.device], [-4, -4, null, -3]);
   c = C(c, { type: "release" });
-  eq("released: settling", [S(c), c.editing], [-3, "settle"]);
-  c = C(c, { type: "device", value: -3 });
-  eq("settled on the device's value", [S(c), c.editing], [-3, null]);
-  // A one-shot write (a nudge, the mute) refused: back to the device's value.
-  c = C(c, { type: "edit", value: 13, hold: false });
-  eq("nudge past the end", [S(c), c.editing], [13, "settle"]);
-  c = C(c, { type: "failed", error: "the device answered ParameterOutOfRange" });
-  eq("refused", [S(c), c.editing, c.error], [-3, null, "Not set: outside the device's range."]);
-  c = C(c, { type: "device", value: -2 });
-  eq("the error stays over device values", [S(c), c.error], [-2, "Not set: outside the device's range."]);
-  c = C(c, { type: "edit", value: -4, hold: true });
+  eq("released, still waiting for -4", [S(c), c.editing], [-4, "settle"]);
+  c = C(c, { type: "device", value: -4, now: 30 });
+  eq("settled", [S(c), c.editing, c.inFlight], [-4, null, null]);
+
+  // M2: a re-read of the old value does not end a pending write.
+  c = C(c, { type: "edit", value: -10, hold: false, now: 100 });
+  c = C(c, { type: "device", value: -4, current: true, now: 110 });
+  eq("a re-read of the old value", [S(c), c.editing, c.device], [-10, "settle", -4]);
+  c = C(c, { type: "device", value: -10, now: 120 });
+  eq("its own value ends it", [S(c), c.editing], [-10, null]);
+
+  // M1: a refusal of an older write while a newer one waits is dropped.
+  c = C(c, { type: "edit", value: 13, hold: false, now: 200 });
+  c = C(c, { type: "edit", value: 11, hold: false, now: 210 });
+  eq("two writes", [c.inFlight.value, c.waiting.value], [13, 11]);
+  c = C(c, { type: "failed", error: "the device answered ParameterOutOfRange", now: 220 });
+  eq("older refusal dropped", [S(c), c.editing, c.error, c.inFlight.value], [11, "settle", "", 11]);
+  c = C(c, { type: "device", value: 11, now: 230 });
+  eq("the newer accepted", [S(c), c.editing, c.error], [11, null, ""]);
+  // While dragging, a refusal of an earlier step is dropped too.
+  c = C(c, { type: "edit", value: 5, hold: true, now: 300 });
+  c = C(c, { type: "failed", error: "the device answered ParameterOutOfRange", now: 310 });
+  eq("drag survives an older refusal", [S(c), c.editing, c.error], [5, "drag", ""]);
+  c = C(c, { type: "release" });
+  eq("released with nothing pending", [S(c), c.editing], [11, null]);
+
+  // The latest write refused: the error, the device's value again.
+  c = C(c, { type: "edit", value: 13, hold: false, now: 400 });
+  c = C(c, { type: "failed", error: "the device answered ParameterOutOfRange", now: 410 });
+  eq("refused", [S(c), c.editing, c.error], [11, null, "Not set: outside the device's range."]);
+  c = C(c, { type: "device", value: 2, now: 420 });
+  eq("the error stays over other controllers' values", [S(c), c.error], [2, "Not set: outside the device's range."]);
+  // A later write accepted clears it (an edit clears it at once).
+  c = C(c, { type: "edit", value: 3, hold: false, now: 430 });
   eq("a new edit clears it", c.error, "");
+  c = C(c, { type: "device", value: 3, now: 440 });
+  eq("accepted", [S(c), c.error, c.editing], [3, "", null]);
+
+  // A refusal that comes after a newer write was accepted shows nothing.
+  c = C(c, { type: "edit", value: 20, hold: false, now: 500 });
+  c = C(c, { type: "edit", value: 4, hold: false, now: 510 });
+  c = C(c, { type: "device", value: 4, now: 520 });
+  eq("newer value seen first", [S(c), c.editing, c.inFlight, c.waiting], [4, null, null, null]);
+  c = C(c, { type: "failed", error: "the device answered ParameterOutOfRange", now: 530 });
+  eq("late refusal of the older write dropped", [S(c), c.error], [4, ""]);
+
+  // A write equal to the one in flight replaces nothing.
+  c = C(c, { type: "edit", value: 6, hold: false, now: 600 });
+  c = C(c, { type: "edit", value: 7, hold: false, now: 601 });
+  c = C(c, { type: "edit", value: 6, hold: false, now: 602 });
+  eq("back to the value in flight", [c.inFlight.value, c.waiting], [6, null]);
+  c = C(c, { type: "device", value: 6, now: 610 });
+  eq("done", [S(c), c.editing], [6, null]);
+
+  // Refused before it was sent (the engine threw): only that write.
+  c = C(c, { type: "edit", value: 8, hold: false, now: 700 });
+  c = C(c, { type: "edit", value: 9, hold: false, now: 701 });
+  c = C(c, { type: "rejected", error: "the mirror is not live" });
+  eq("rejected: the earlier write still pending", [S(c), c.error, c.inFlight.value, c.waiting], [8, "Not set: the mirror is not live.", 8, null]);
+  c = C(c, { type: "device", value: 8, now: 710 });
+  eq("the earlier write still lands", [S(c), c.editing, c.inFlight], [8, null, null]);
+  c = C(c, { type: "edit", value: 10, hold: false, now: 720 });
+  c = C(c, { type: "rejected", error: "the mirror is not live" });
+  eq("rejected alone: the device's value", [S(c), c.editing, c.inFlight, c.seq], [8, null, null, c.seq]);
+
+  // A device that never reports the asked value (it clamps): the write
+  // expires after SETTLE_MS.
+  c = C(c, { type: "edit", value: 5.3, hold: false, now: 1000 });
+  c = C(c, { type: "device", value: 5, now: 1010 });
+  c = C(c, { type: "expire", now: 1000 + p.SETTLE_MS });
+  eq("not yet expired", [S(c), c.editing], [5.3, "settle"]);
+  c = C(c, { type: "expire", now: 1001 + p.SETTLE_MS });
+  eq("expired", [S(c), c.editing, c.inFlight], [5, null, null]);
+
+  // The connection lost: edits end.
+  c = C(c, { type: "edit", value: -1, hold: true, now: 2000 });
   c = C(c, { type: "reset" });
-  eq("connection lost", [S(c), c.editing, c.current], [-2, null, false]);
-  c = C(c, { type: "release" });
-  eq("release without a drag", c.editing, null);
+  eq("reset", [S(c), c.editing, c.inFlight, c.waiting, c.current], [5, null, null, null, false]);
   c = C(c, { type: "device", value: 1, min: undefined, max: null, current: false });
   eq("min and max kept; stale value", [c.min, c.max, c.current], [-80, 12, false]);
   eq("unknown action", C(c, { type: "nonsense" }), c);
   eq("NO_CONTROL frozen", Object.isFrozen(p.NO_CONTROL), true);
   eq("mute states", [p.MUTED, p.UNMUTED], [1, 2]);
+  // Enum values compare exactly.
+  let m = C(p.NO_CONTROL, { type: "device", value: 2 });
+  m = C(m, { type: "edit", value: 1, hold: false, now: 0 });
+  m = C(m, { type: "device", value: 2, now: 1 });
+  eq("mute pending over a re-read", S(m), 1);
+  m = C(m, { type: "device", value: 1, now: 2 });
+  eq("mute done", [S(m), m.editing], [1, null]);
   console.log("ok: control reducer");
+
+  // Device names shown: at most 120 characters, the rest in a title.
+  const D = p.displayName;
+  eq("short", D("Virtual Amp"), { text: "Virtual Amp", title: "" });
+  eq("exactly the bound", D("x".repeat(120)), { text: "x".repeat(120), title: "" });
+  eq("long", D("y".repeat(121)), { text: `${"y".repeat(119)}…`, title: "y".repeat(121) });
+  const astral = "\u{1f50a}".repeat(130);
+  eq("counted by characters, not halves", Array.from(D(astral).text).length, p.MAX_NAME);
+  eq("no broken surrogate", D(astral).text.endsWith("\u{1f50a}…"), true);
+  eq("not a string", D(undefined), { text: "", title: "" });
+  eq("a number", D(42), { text: "42", title: "" });
+  console.log("ok: display names");
 
   console.log(`PASS (${checks} checks)`);
 })().catch((e) => fail((e && e.stack) || e));

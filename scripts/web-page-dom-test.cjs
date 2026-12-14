@@ -81,6 +81,9 @@ class El {
     if (k === "style") fail("setAttribute(style)");
     this.attrs[k] = String(v);
   }
+  removeAttribute(k) {
+    delete this.attrs[k];
+  }
   getAttribute(k) {
     return k in this.attrs ? this.attrs[k] : null;
   }
@@ -173,7 +176,16 @@ globalThis.WebSocket = class extends RealWebSocket {
     super(url, protocols);
     sockets.push(this);
   }
+  // Each OCA message the page sends, by PDU type (the byte after the
+  // sync byte, version and size: 0 Command, 1 Command with response
+  // wanted, 4 keep-alive).
+  send(data) {
+    const b = new Uint8Array(data instanceof ArrayBuffer ? data : data.buffer || data);
+    sent.push(b.length > 7 && b[0] === 0x3b ? b[7] : -1);
+    super.send(data);
+  }
 };
+const sent = [];
 // The glue fetches its wasm next to it.
 const realFetch = globalThis.fetch;
 globalThis.fetch = async (what) => {
@@ -223,6 +235,30 @@ const linkText = () => byId("link-text").textContent;
   if (part(0, ".gain").attrs["aria-valuetext"] !== part(0, ".gain-readout").textContent) fail("aria-valuetext");
   if (byId("strips").children[0].classes.has("stale")) fail("a live strip is stale");
 
+  // Every control's accessible name (aria-label, else its label, else
+  // its text) is there and unique, and a strip's carry its channel.
+  const nameOf = (e) => {
+    if (e.attrs["aria-label"]) return e.attrs["aria-label"];
+    for (const l of tree.walk()) if (l.tagName === "LABEL" && e.id && l.htmlFor === e.id) return l.textContent;
+    return e.textContent;
+  };
+  // The live page, not the template's unfilled copy.
+  const live = (e) => {
+    for (let p = e; p; p = p.parentElement) if (p.tagName === "TEMPLATE") return false;
+    return true;
+  };
+  const controls = [...tree.walk()].filter(live).filter((e) => ["BUTTON", "INPUT"].includes(e.tagName) || e.attrs.role === "meter");
+  const names = controls.map(nameOf);
+  if (names.some((n) => !n)) fail(`a control without a name: ${names.join(" | ")}`);
+  if (new Set(names).size !== names.length) fail(`accessible names repeat: ${names.join(" | ")}`);
+  for (const i of [0, 1]) {
+    for (const cls of [".gain", ".mute", ".nudge-up", ".nudge-down", ".meter"]) {
+      if (!nameOf(part(i, cls)).includes(`Ch ${i + 1}`)) fail(`${cls} of Ch ${i + 1} is named "${nameOf(part(i, cls))}"`);
+    }
+  }
+  if (nameOf(part(0, ".gain")) !== "Ch 1 gain") fail(`the slider is named "${nameOf(part(0, ".gain"))}"`);
+  console.log(`ok (${mode}): ${names.length} controls, each named once, with its channel`);
+
   if (phone) {
     if (byId("view-only").hidden) fail("the view-only line is hidden on a phone");
     for (const i of [0, 1]) {
@@ -231,6 +267,24 @@ const linkText = () => byId("link-text").textContent;
       }
     }
     console.log(`ok (${mode}): view-only line shown, every control disabled`);
+    // Even enabled by mistake, no control writes: every event at every
+    // control, and nothing but keep-alives goes to the device.
+    const before = [0, 1].map((i) => [part(i, ".gain-readout").textContent, part(i, ".mute").attrs["aria-pressed"]]);
+    await sleep(300);
+    sent.length = 0;
+    for (const i of [0, 1]) {
+      for (const cls of [".gain", ".nudge-up", ".nudge-down", ".mute"]) part(i, cls).disabled = false;
+      const g = part(i, ".gain");
+      g.value = "-30";
+      for (const type of ["input", "change", "blur"]) g.dispatch(type);
+      for (const cls of [".nudge-up", ".nudge-down", ".mute"]) part(i, cls).dispatch("click");
+    }
+    await sleep(500);
+    const commands = sent.filter((t) => t !== 4);
+    if (commands.length) fail(`the phone sent ${commands.length} message(s) of types ${commands.join(",")} after the events`);
+    const after = [0, 1].map((i) => [part(i, ".gain-readout").textContent, part(i, ".mute").attrs["aria-pressed"]]);
+    if (JSON.stringify(after) !== JSON.stringify(before)) fail(`the controls moved: ${JSON.stringify(before)} -> ${JSON.stringify(after)}`);
+    console.log(`ok (${mode}): events at every control (enabled by force) wrote nothing`);
   } else {
     if (!byId("view-only").hidden) fail("the view-only line is shown on a desktop");
     for (const cls of [".gain", ".nudge-up", ".nudge-down", ".mute"]) if (part(0, cls).disabled) fail(`${cls} disabled`);

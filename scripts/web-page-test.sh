@@ -3,7 +3,8 @@
 # License, v. 2.0. If a copy of the MPL was not distributed with this
 # file, You can obtain one at https://mozilla.org/MPL/2.0/.
 #
-# The virtual amplifier's control page, without a browser: the static
+# The virtual amplifier's control page, without a browser: the build
+# script's directory rules (scripts/web-page.sh --self-test), the static
 # check of its files (scripts/web-page-check.sh, its self-test first), then
 # its pure logic under Node (scripts/web-page-test.cjs imports the page's
 # own module). The static check needs only bash and grep and always runs.
@@ -14,6 +15,7 @@
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 . scripts/web-common.sh
+scripts/web-page.sh --self-test >/dev/null
 scripts/web-page-check.sh --self-test >/dev/null
 scripts/web-page-check.sh
 if ! command -v node >/dev/null 2>&1; then

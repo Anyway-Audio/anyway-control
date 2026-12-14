@@ -151,6 +151,17 @@ export function stripsFrom(objects) {
   return { strips: all.slice(0, MAX_STRIPS), total: all.length };
 }
 
+/** How long a write waits for the device to report its value before the
+ * control shows the device's value anyway (a device that clamps, or one
+ * that does not notify an unchanged value). */
+export const SETTLE_MS = 3000;
+
+/** The same value: numbers within 1e-4 (float32 round trips), else exact. */
+function same(a, b) {
+  if (typeof a === "number" && typeof b === "number") return Math.abs(a - b) < 1e-4;
+  return Object.is(a, b);
+}
+
 /** A control's state before anything is known. */
 export const NO_CONTROL = Object.freeze({
   device: null,
@@ -159,47 +170,98 @@ export const NO_CONTROL = Object.freeze({
   current: false,
   editing: null,
   local: null,
+  seq: 0,
+  inFlight: null,
+  waiting: null,
   error: "",
 });
 
+/** A "settle" ends once no write is pending. */
+function settled(s) {
+  if (s.inFlight || s.waiting || s.editing !== "settle") return s;
+  return { ...s, editing: null, local: null };
+}
+
+/** The waiting write, now sent: it becomes the one in flight. */
+function promote(s, now) {
+  return { ...s, inFlight: s.waiting ? { ...s.waiting, at: now ?? s.waiting.at } : null, waiting: null };
+}
+
 /**
  * One control's state: what the device says (`device`, `min`, `max`,
- * `current`), what the person is doing (`editing`: null, "drag" while a
- * slider is held, "settle" from a write until the device's next value;
- * `local`, the value asked for) and the last refusal (`error`). Actions:
- * - {type: "device", value, min, max, current}: a value from the device
- *   (it ends a "settle");
- * - {type: "edit", value, hold}: the person asks for `value` (sent to the
- *   device); `hold` while dragging;
- * - {type: "release"}: the person lets go of a slider ("drag" becomes
- *   "settle");
- * - {type: "failed", error}: the device (or the engine) refused the write:
- *   the edit ends, so the control shows the device's value again;
- * - {type: "reset"}: the connection is gone: edits end, the error stays.
- * `shown(state)` is what the control displays: the asked value while
- * editing, else the device's.
+ * `current`); what the person is doing (`editing`: null, "drag" while a
+ * slider is held, "settle" while a write is pending; `local`, the value
+ * last asked for); the writes, as the engine's mirror holds them: at most
+ * one in flight and one waiting, each `{seq, value, at}` (`seq` counts the
+ * control's writes); and the last refusal shown (`error`). Actions:
+ * - {type: "edit", value, hold, now}: the person asks for `value` (it is
+ *   sent): it is in flight if none is, else it replaces the one waiting,
+ *   or, equal to the one in flight, drops the one waiting (the mirror's
+ *   rule); `hold` while dragging; the error is cleared;
+ * - {type: "device", value, min, max, current, now}: a value from the
+ *   device (a notification or a re-read). Equal to the write in flight
+ *   (or the waiting one), that write is done; any other value does not end
+ *   a pending write: it shows when nothing is pending;
+ * - {type: "release"}: the slider let go ("drag" becomes "settle");
+ * - {type: "failed", error, now}: the device refused the write in flight.
+ *   When a newer write is pending (or the person still drags) the refusal
+ *   is of an older write: dropped. Else the edit ends (the control shows
+ *   the device's value) and the error shows;
+ * - {type: "rejected", error}: the engine refused the latest write before
+ *   sending it: only that write is removed; the error shows;
+ * - {type: "expire", now}: a write in flight for longer than SETTLE_MS is
+ *   taken as done;
+ * - {type: "reset"}: the connection is gone: writes and edits end, the
+ *   error stays.
  */
 export function control(state, action) {
   const s = state ?? NO_CONTROL;
   switch (action.type) {
-    case "device":
-      return {
+    case "edit": {
+      const seq = s.seq + 1;
+      const write = { seq, value: action.value, at: action.now ?? 0 };
+      let { inFlight, waiting } = s;
+      if (!inFlight) inFlight = write;
+      else if (same(action.value, inFlight.value)) waiting = null;
+      else waiting = write;
+      return { ...s, seq, editing: action.hold ? "drag" : "settle", local: action.value, error: "", inFlight, waiting };
+    }
+    case "device": {
+      let next = {
         ...s,
         device: action.value,
         min: typeof action.min === "number" ? action.min : s.min,
         max: typeof action.max === "number" ? action.max : s.max,
         current: action.current !== false,
-        editing: s.editing === "settle" ? null : s.editing,
-        local: s.editing === "settle" ? null : s.local,
       };
-    case "edit":
-      return { ...s, editing: action.hold ? "drag" : "settle", local: action.value, error: "" };
+      if (next.inFlight && same(action.value, next.inFlight.value)) next = promote(next, action.now);
+      else if (next.waiting && same(action.value, next.waiting.value)) next = { ...next, inFlight: null, waiting: null };
+      return settled(next);
+    }
     case "release":
-      return s.editing === "drag" ? { ...s, editing: "settle" } : s;
-    case "failed":
-      return { ...s, editing: null, local: null, error: refusalText(action.error) };
+      return s.editing === "drag" ? settled({ ...s, editing: "settle" }) : s;
+    case "failed": {
+      const next = promote(s, action.now);
+      if (!s.inFlight || next.inFlight || s.editing === "drag") return next;
+      return { ...next, editing: null, local: null, error: refusalText(action.error) };
+    }
+    case "rejected": {
+      let next = s;
+      if (s.waiting && s.waiting.seq === s.seq) next = { ...s, waiting: null };
+      else if (s.inFlight && s.inFlight.seq === s.seq) next = promote(s);
+      const pending = next.inFlight || next.waiting;
+      return {
+        ...next,
+        editing: pending && s.editing === "drag" ? "drag" : pending ? "settle" : null,
+        local: pending ? (next.waiting || next.inFlight).value : null,
+        error: refusalText(action.error),
+      };
+    }
+    case "expire":
+      if (!s.inFlight || action.now - s.inFlight.at <= SETTLE_MS) return s;
+      return settled(promote(s, action.now));
     case "reset":
-      return { ...s, editing: null, local: null, current: false };
+      return { ...s, editing: null, local: null, inFlight: null, waiting: null, current: false };
     default:
       return s;
   }
@@ -209,6 +271,21 @@ export function control(state, action) {
 export function shown(state) {
   if (!state) return null;
   return state.editing ? state.local : state.device;
+}
+
+/** Device-supplied names shown at most this long (characters). */
+export const MAX_NAME = 120;
+
+/**
+ * A device-supplied name as shown: at most MAX_NAME characters (code
+ * points, so no surrogate pair is split), the cut marked with an ellipsis,
+ * and then the whole name as `title` (else an empty title).
+ */
+export function displayName(name) {
+  const text = typeof name === "string" ? name : name == null ? "" : String(name);
+  const chars = Array.from(text);
+  if (chars.length <= MAX_NAME) return { text, title: "" };
+  return { text: `${chars.slice(0, MAX_NAME - 1).join("")}\u2026`, title: text };
 }
 
 /** The property each part reads and writes, by the model's names. */
@@ -279,13 +356,31 @@ function start() {
     }
   }
 
+  // A device-supplied name into `el`, cut to MAX_NAME with the whole in
+  // a title.
+  function showName(el, name) {
+    const d = displayName(name);
+    el.textContent = d.text;
+    if (d.title) el.setAttribute("title", d.title);
+    else el.removeAttribute("title");
+    return d.text;
+  }
+
   function setIdentity() {
     const id = engine.identity();
-    const name = id.name || id.model || "AES70 device";
-    ui.name.textContent = name;
+    const name = showName(ui.name, id.name || id.model || "AES70 device");
     document.title = name;
-    ui.model.textContent = [id.manufacturer, id.model].filter(Boolean).join(" ") || "\u00a0";
-    ui.version.textContent = id.version ? `version ${id.version}` : "";
+    const model = [id.manufacturer, id.model].filter(Boolean).join(" ");
+    if (model) showName(ui.model, model);
+    else ui.model.textContent = "\u00a0";
+    showName(ui.version, id.version ? `version ${id.version}` : "");
+  }
+
+  // The one gate for every write: never when view-only, never unless
+  // connected. The controls' disabled state follows it, and every handler
+  // checks it again, so no event path writes when it is false.
+  function canWrite() {
+    return engine !== null && !viewOnly && shownLink === "connected";
   }
 
   // --- strips
@@ -333,15 +428,17 @@ function start() {
       peak: null,
       drawn: { f: -1, p: -1, text: "", aria: 0 },
     };
-    s.nameEl.textContent = spec.name;
+    const name = showName(s.nameEl, spec.name);
     const id = `gain-${i}`;
     s.gainEl.id = id;
     s.labelEl.htmlFor = id;
     s.gainOut.htmlFor = id;
-    s.meterEl.setAttribute("aria-label", `${spec.name} level`);
-    s.muteEl.setAttribute("aria-label", `Mute ${spec.name}`);
-    s.downEl.setAttribute("aria-label", `${spec.name} gain down ${NUDGE_DB} dB`);
-    s.upEl.setAttribute("aria-label", `${spec.name} gain up ${NUDGE_DB} dB`);
+    // Every control's accessible name carries its channel.
+    s.meterEl.setAttribute("aria-label", `${name} level`);
+    s.gainEl.setAttribute("aria-label", `${name} gain`);
+    s.muteEl.setAttribute("aria-label", `Mute ${name}`);
+    s.downEl.setAttribute("aria-label", `${name} gain down ${NUDGE_DB} dB`);
+    s.upEl.setAttribute("aria-label", `${name} gain up ${NUDGE_DB} dB`);
     if (spec.gain === null) for (const e of [s.gainEl, s.downEl, s.upEl, s.labelEl, s.gainOut]) e.hidden = true;
     if (spec.mute === null) s.muteEl.hidden = true;
     if (spec.level === null) {
@@ -355,6 +452,7 @@ function start() {
     s.downEl.addEventListener("click", () => nudge(s, -NUDGE_DB));
     s.upEl.addEventListener("click", () => nudge(s, NUDGE_DB));
     s.muteEl.addEventListener("click", () => {
+      if (!canWrite()) return;
       const muted = shown(s.muteState) === MUTED;
       write(s, "mute", s.mute, PROPERTIES.mute, muted ? UNMUTED : MUTED, false);
     });
@@ -383,17 +481,28 @@ function start() {
       return;
     }
     const key = kind === "gain" ? "gainState" : "muteState";
-    s[key] = control(s[key], { type: "device", value: v.value, min: v.min, max: v.max, current: v.state === "current" });
+    s[key] = control(s[key], {
+      type: "device",
+      value: v.value,
+      min: v.min,
+      max: v.max,
+      current: v.state === "current",
+      now: now(),
+    });
     renderControls(s);
   }
 
+  // Every write goes through here, and here the gate is checked: a
+  // handler of a control enabled by mistake still writes nothing.
   function write(s, kind, ono, property, value, hold) {
+    if (!canWrite()) return;
     const key = kind === "gain" ? "gainState" : "muteState";
-    s[key] = control(s[key], { type: "edit", value, hold });
+    const t = now();
+    s[key] = control(s[key], { type: "edit", value, hold, now: t });
     try {
-      engine.set(ono, property, value, now());
+      engine.set(ono, property, value, t);
     } catch (e) {
-      s[key] = control(s[key], { type: "failed", error: e && e.message });
+      s[key] = control(s[key], { type: "rejected", error: e && e.message });
     }
     drive();
     renderControls(s);
@@ -405,19 +514,21 @@ function start() {
   }
 
   function release(s) {
+    if (!canWrite()) return;
     s.gainState = control(s.gainState, { type: "release" });
     renderControls(s);
   }
 
   // Sent as asked, past the slider's ends too: the device decides.
   function nudge(s, step) {
+    if (!canWrite()) return;
     const base = shown(s.gainState);
     if (typeof base !== "number") return;
     write(s, "gain", s.gain, PROPERTIES.gain, Math.round((base + step) * 2) / 2, false);
   }
 
   function renderControls(s) {
-    const usable = !viewOnly && shownLink === "connected";
+    const usable = canWrite();
     const g = s.gainState;
     const gv = shown(g);
     if (typeof g.min === "number" && s.gainEl.min !== String(g.min)) s.gainEl.min = String(g.min);
@@ -564,7 +675,7 @@ function start() {
         const [s, kind] = stripOf(c.ono);
         if (s && kind !== "level" && c.property === PROPERTIES[kind]) {
           const key = kind === "gain" ? "gainState" : "muteState";
-          s[key] = control(s[key], { type: "failed", error: c.error });
+          s[key] = control(s[key], { type: "failed", error: c.error, now: now() });
           renderControls(s);
         }
         break;
@@ -595,6 +706,14 @@ function start() {
 
   // The countdown of "retrying in N s".
   setInterval(() => {
+    // Writes the device never answered with a value end (SETTLE_MS).
+    for (const st of strips) {
+      for (const key of ["gainState", "muteState"]) {
+        const before = st[key];
+        st[key] = control(before, { type: "expire", now: now() });
+        if (st[key] !== before) renderControls(st);
+      }
+    }
     if (engine && !document.hidden) setLink(engine.state());
   }, 1000);
 

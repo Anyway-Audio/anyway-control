@@ -32,7 +32,12 @@
 //! `scripts/web-page.sh` builds it: the five files of [`page::FILES`],
 //! read once at start, each also served gzipped when `DIR` has it with
 //! `.gz` added. Nothing else in `DIR` is served: the table is built from
-//! those names only, so no request reaches any other file. Without
+//! those names only, so no request reaches any other file. `DIR` is
+//! trusted as the operator's own: its files are served as they are, and
+//! symbolic links in it are followed. A `.gz` is served only when it is
+//! not older than its plain file and the length its gzip trailer records
+//! (ISIZE, the last four bytes) is the plain file's; otherwise the plain
+//! file alone is served and one warning line says which. Without
 //! `--page` the listener serves a built-in page (embedded, two files)
 //! that says how to build the real one. The page itself is in
 //! `examples/virtual-amp-page` (see its README).
@@ -68,7 +73,10 @@ struct Options {
     page: Option<PathBuf>,
 }
 
-const USAGE: &str = "usage: virtual-amp [--port N] [--bind IP] [--web ADDR [--page DIR]]";
+const USAGE: &str = "usage: virtual-amp [--port N] [--bind IP] [--web ADDR [--page DIR]]
+  --page DIR: the control page, as scripts/web-page.sh builds it; DIR is
+  trusted as the operator's (its files served as they are, symbolic links
+  followed)";
 
 fn options(mut args: impl Iterator<Item = String>) -> Result<Options, String> {
     let mut options = Options {
@@ -122,7 +130,13 @@ async fn serve(device: Device, o: &Options) -> Result<(Server, DeviceHandle), St
         #[cfg(feature = "web")]
         Some(web) => {
             let files = match &o.page {
-                Some(dir) => page::load(dir)?,
+                Some(dir) => {
+                    let loaded = page::load(dir)?;
+                    if let Some(warning) = loaded.warning {
+                        eprintln!("virtual-amp: warning: {warning}");
+                    }
+                    loaded.files
+                }
                 None => &page::HELP,
             };
             Server::builder(device)
@@ -143,6 +157,7 @@ mod page {
     use aes70_net::web::File;
     use std::io::ErrorKind;
     use std::path::Path;
+    use std::time::SystemTime;
 
     const HTML: &str = "text/html; charset=utf-8";
     const CSS: &str = "text/css; charset=utf-8";
@@ -177,9 +192,12 @@ mod page {
         ),
     ];
 
-    /// `path`'s bytes, or `None` when it does not exist (only when
-    /// `optional`).
-    fn read(path: &Path, optional: bool) -> Result<Option<&'static [u8]>, String> {
+    /// A file's bytes, and its modification time when the system has one.
+    type Read = (&'static [u8], Option<SystemTime>);
+
+    /// `path`'s bytes and its modification time (when the system has
+    /// one), or `None` when it does not exist (only when `optional`).
+    fn read(path: &Path, optional: bool) -> Result<Option<Read>, String> {
         let shown = path.display();
         let meta = match std::fs::metadata(path) {
             Err(e) if optional && e.kind() == ErrorKind::NotFound => return Ok(None),
@@ -194,21 +212,72 @@ mod page {
         }
         let bytes = std::fs::read(path).map_err(|e| format!("cannot read {shown}: {e}"))?;
         // Read once, served until the process ends.
-        Ok(Some(Box::leak(bytes.into_boxed_slice())))
+        Ok(Some((
+            Box::leak(bytes.into_boxed_slice()),
+            meta.modified().ok(),
+        )))
+    }
+
+    /// Whether `gz` is the gzip of a file of `plain_len` bytes, as far as
+    /// it can tell without decompressing: the gzip magic, and the
+    /// trailer's ISIZE (the last four bytes, little-endian: the length
+    /// modulo 2^32) equal to `plain_len`.
+    pub fn gzip_of(gz: &[u8], plain_len: usize) -> bool {
+        // A header (10 bytes), an empty deflate stream (2), CRC and ISIZE (8).
+        if gz.len() < 20 || gz[..2] != [0x1f, 0x8b] {
+            return false;
+        }
+        let isize = u32::from_le_bytes([
+            gz[gz.len() - 4],
+            gz[gz.len() - 3],
+            gz[gz.len() - 2],
+            gz[gz.len() - 1],
+        ]);
+        // ISIZE is the length modulo 2^32 (the files are under 8 MiB).
+        u64::from(isize) == plain_len as u64 % (1 << 32)
+    }
+
+    /// The page as loaded: its files, and a warning about any `.gz` left
+    /// out.
+    pub struct Loaded {
+        pub files: &'static [File],
+        pub warning: Option<String>,
     }
 
     /// The page in `dir`: each file of [`FILES`] (all needed), and its
-    /// gzipped form when `dir` has it (`index.html.gz`).
-    pub fn load(dir: &Path) -> Result<&'static [File], String> {
+    /// gzipped form when `dir` has it (`index.html.gz`), is not older than
+    /// the file and records the file's length ([`gzip_of`]); a `.gz` that
+    /// fails either is left out, named in the warning.
+    pub fn load(dir: &Path) -> Result<Loaded, String> {
         let mut files = Vec::new();
+        let mut stale = Vec::new();
         for (path, name, ty) in FILES {
-            let plain = read(&dir.join(name), false)?.unwrap_or_default();
+            let Some((plain, plain_time)) = read(&dir.join(name), false)? else {
+                return Err(format!("cannot read {}", dir.join(name).display()));
+            };
             files.push(File::new(path, ty, plain));
-            if let Some(gz) = read(&dir.join(format!("{name}.gz")), true)? {
-                files.push(File::gzip(path, ty, gz));
+            let gz_name = format!("{name}.gz");
+            if let Some((gz, gz_time)) = read(&dir.join(&gz_name), true)? {
+                // Times compared only when the system has both.
+                let older = matches!((gz_time, plain_time), (Some(g), Some(p)) if g < p);
+                if older || !gzip_of(gz, plain.len()) {
+                    stale.push(gz_name);
+                } else {
+                    files.push(File::gzip(path, ty, gz));
+                }
             }
         }
-        Ok(Box::leak(files.into_boxed_slice()))
+        let warning = (!stale.is_empty()).then(|| {
+            format!(
+                "not serving {} (older than its plain file, or not its gzip): the plain \
+                 file is served instead; scripts/web-page.sh rebuilds them",
+                stale.join(", ")
+            )
+        });
+        Ok(Loaded {
+            files: Box::leak(files.into_boxed_slice()),
+            warning,
+        })
     }
 }
 
@@ -359,11 +428,112 @@ mod tests {
         )
         .unwrap();
         std::fs::write(dir.join("aes70_web_bg.wasm"), b"\0asm\x01\0\0\0").unwrap();
-        std::fs::write(dir.join("page.mjs.gz"), b"\x1f\x8b gzipped page.mjs").unwrap();
-        std::fs::write(dir.join("aes70_web_bg.wasm.gz"), b"\x1f\x8b gzipped wasm").unwrap();
+        for name in ["page.mjs", "aes70_web_bg.wasm"] {
+            let plain = std::fs::read(dir.join(name)).unwrap();
+            std::fs::write(dir.join(format!("{name}.gz")), gzip_stored(&plain)).unwrap();
+        }
         std::fs::write(dir.join("secret.txt"), b"not served").unwrap();
         std::fs::write(dir.join("sub/index.html"), b"not served").unwrap();
         dir
+    }
+
+    /// `data` as a gzip file with one stored (uncompressed) deflate block:
+    /// a real gzip, without a compressor.
+    fn gzip_stored(data: &[u8]) -> Vec<u8> {
+        let mut crc = !0u32;
+        for &b in data {
+            crc ^= u32::from(b);
+            for _ in 0..8 {
+                crc = if crc & 1 != 0 {
+                    (crc >> 1) ^ 0xedb8_8320
+                } else {
+                    crc >> 1
+                };
+            }
+        }
+        let len = u16::try_from(data.len()).expect("a stored block holds 65535 bytes");
+        let mut out = vec![0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 0xff, 1];
+        out.extend_from_slice(&len.to_le_bytes());
+        out.extend_from_slice(&(!len).to_le_bytes());
+        out.extend_from_slice(data);
+        out.extend_from_slice(&(!crc).to_le_bytes());
+        out.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        out
+    }
+
+    /// The trailer's length is checked, not the bytes: a stand-in that
+    /// records the right length passes, one that does not, or is too
+    /// short to be gzip, or lacks the magic, fails.
+    #[test]
+    fn a_gzip_records_the_plain_length() {
+        let g = gzip_stored(b"hello, page");
+        // The CRC-32 of the text (as zlib.crc32 gives it).
+        assert_eq!(
+            &g[g.len() - 8..g.len() - 4],
+            &0x7252_7198u32.to_le_bytes()[..],
+            "crc32"
+        );
+        assert!(page::gzip_of(&g, 11));
+        assert!(!page::gzip_of(&g, 12));
+        assert!(!page::gzip_of(&g[..19], 0));
+        let mut no_magic = g.clone();
+        no_magic[0] = 0;
+        assert!(!page::gzip_of(&no_magic, 11));
+    }
+
+    /// A `.gz` older than its file, or of another length, is not served:
+    /// the plain file is, and one warning names them.
+    #[tokio::test]
+    async fn a_stale_or_wrong_gzip_is_not_served() {
+        let dir = page_dir("stale");
+        // Another length: the gzip of an earlier page.mjs.
+        std::fs::write(dir.join("page.mjs.gz"), gzip_stored(b"an older page.mjs")).unwrap();
+        // Older: aes70_web.js.gz made, then the file changed after it.
+        let js = std::fs::read(dir.join("aes70_web.js")).unwrap();
+        std::fs::write(dir.join("aes70_web.js.gz"), gzip_stored(&js)).unwrap();
+        let old = std::time::SystemTime::now() - Duration::from_secs(3600);
+        std::fs::File::options()
+            .write(true)
+            .open(dir.join("aes70_web.js.gz"))
+            .unwrap()
+            .set_modified(old)
+            .unwrap();
+        let loaded = page::load(&dir).unwrap();
+        let warning = loaded.warning.expect("a warning");
+        assert_eq!(warning.lines().count(), 1, "{warning}");
+        assert!(
+            warning.contains("page.mjs.gz, aes70_web.js.gz"),
+            "{warning}"
+        );
+        assert!(!warning.contains("wasm"), "{warning}");
+        let gz: Vec<&str> = loaded
+            .files
+            .iter()
+            .filter(|f| f.gzip)
+            .map(|f| f.path)
+            .collect();
+        assert_eq!(gz, ["/aes70_web_bg.wasm"]);
+        let d = dir.to_str().unwrap();
+        let o = args(&[
+            "--bind",
+            "127.0.0.1",
+            "--port",
+            "0",
+            "--web",
+            "127.0.0.1:0",
+            "--page",
+            d,
+        ]);
+        let web = start(&o).await;
+        for name in ["page.mjs", "aes70_web.js"] {
+            let plain = std::fs::read(dir.join(name)).unwrap();
+            let (status, head, body) =
+                get(web, "GET", &format!("/{name}"), "Accept-Encoding: gzip\r\n").await;
+            assert_eq!(status, "HTTP/1.1 200 OK");
+            let ty = "text/javascript; charset=utf-8";
+            assert_file(&head, &body, ty, &plain, false, false);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     fn args(list: &[&str]) -> Options {

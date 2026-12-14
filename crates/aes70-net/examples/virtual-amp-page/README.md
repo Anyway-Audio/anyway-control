@@ -9,15 +9,17 @@ web font, nothing loaded from anywhere but the listener. The AES70 work
 `aes70-web`'s WebAssembly engine; the module opens its WebSocket, moves the
 bytes, keeps its timer and draws.
 
-**Not yet seen in a browser.** Everything here is tested without one:
+**Seen in headless Firefox on loopback at 1200 and 320 px, no
+interaction; not in Chrome or Safari, not on a phone.** (The reviewer's
+run: the page connected, showed the identity and two strips with moving
+meters, logged no console or Content-Security-Policy entry, and did not
+scroll sideways at 320 px.) Everything else is tested without a browser:
 the listener serving the files (a Rust test in `virtual-amp.rs`), the
 page's pure logic under Node (`scripts/web-page-test.sh`), a static check
 of its files (`scripts/web-page-check.sh`), and its script run under Node
 against a real device in a stand-in DOM (`scripts/web-page-dom-test.cjs`:
-no layout, no CSS, no Content-Security-Policy, no rendering). How it looks,
-whether the browser accepts it under the listener's
-Content-Security-Policy, and how it behaves on a phone are for the check
-below.
+no layout, no CSS, no Content-Security-Policy, no rendering). Controlling
+it in a browser, and how it behaves on a phone, are for the check below.
 
 ## Files
 
@@ -32,10 +34,19 @@ below.
 `aes70_web_bg.wasm` (the module) are generated: `scripts/web-page.sh`
 builds them, with copies of the three page files and gzipped forms of all
 five, into one git-ignored directory (`target/aes70-web-page` by default,
-under `CARGO_TARGET_DIR` when set). `virtual-amp --web ADDR --page DIR`
-reads those five names from `DIR` at start, and `name.gz` beside each when
-present, and serves only them; the table is fixed, so no request reaches
-any other file. Why not embedded in the example: an ordinary `cargo build`
+under `CARGO_TARGET_DIR` when set). The script writes only those ten
+names and never removes a directory: it creates `DIR` when absent, and
+refuses, changing nothing, a `DIR` that holds anything else (choose an
+empty or previously built directory), a `DIR` that is a symbolic link, and
+a `DIR` inside the repository that git does not ignore (so the page's
+sources here are refused). `virtual-amp --web ADDR --page DIR` reads those
+five names from `DIR` at start, and `name.gz` beside each when present,
+and serves only them; the table is fixed, so no request reaches any other
+file. `DIR` is trusted as the operator's own: its files are served as
+they are, and symbolic links in it are followed. A `name.gz` is served
+only when it is not older than `name` and its gzip trailer records
+`name`'s length (ISIZE, the last four bytes); otherwise `name` alone is
+served and the example prints one warning line at start. Why not embedded in the example: an ordinary `cargo build`
 or `cargo test` would then need the wasm target and the wasm-bindgen tool,
 or a build script running them; this way neither needs anything beyond
 Rust, and nothing generated is committed. Without `--page` the example
@@ -48,11 +59,11 @@ Sizes (wasm-bindgen 0.2.130, rustc 1.100.1, `gzip -9 -n`), as
 |---|---|---|
 | `index.html` | 2,764 | 1,135 |
 | `page.css` | 8,519 | 2,819 |
-| `page.mjs` | 21,982 | 7,430 |
-| the page's own three | 33,265 | 11,384 |
+| `page.mjs` | 26,865 | 8,925 |
+| the page's own three | 38,148 | 12,879 |
 | `aes70_web.js` | 21,266 | 4,299 |
 | `aes70_web_bg.wasm` | 564,209 | 186,117 |
-| all five | 618,740 | 201,800 |
+| all five | 623,623 | 203,295 |
 
 ## What the page does
 
@@ -74,8 +85,16 @@ Sizes (wasm-bindgen 0.2.130, rustc 1.100.1, `gzip -9 -n`), as
   what they are asked for, past the ends too: the device decides, so at
   +12 dB the + button shows the device's refusal.
 - The mute: a toggle button (`aria-pressed`), lit when muted.
-- A write the device refuses: the strip says why ("Not set: outside the
-  device's range."), and the control returns to the device's value.
+- Each write is numbered per control, and each answer is tied to the
+  write it answers (the engine keeps at most one write in flight and one
+  waiting per property). A refusal of an older write while a newer one is
+  pending, or while the slider is still held, is dropped. The latest write
+  refused: the strip says why ("Not set: outside the device's range."),
+  and the control returns to the device's value; the next write clears it.
+- A pending write wins: a value read or notified meanwhile that is not
+  the one written (a re-read after the tab was hidden, another
+  controller's) does not end it; it ends on its own value, its refusal, or
+  after 3 s (a device that clamps).
 - Values changed by another controller (another page, `oca`) follow live:
   the page watches every object it shows.
 - The link state, always shown: "Connecting", "Connected, reading the
@@ -86,7 +105,10 @@ Sizes (wasm-bindgen 0.2.130, rustc 1.100.1, `gzip -9 -n`), as
   back in hidden tabs), the page runs what is due at once, retries at once
   when waiting, and reads every value again.
 - Device strings (names, roles, error texts) go into the page as text
-  only, never as markup.
+  only, never as markup. A name longer than 120 characters is cut with an
+  ellipsis, the whole of it in the element's `title`.
+- Every control's accessible name carries its channel ("Ch 1 gain",
+  "Mute Ch 1", "Ch 1 gain up 1 dB", "Ch 1 level").
 
 ### View-only on phones
 
@@ -101,7 +123,9 @@ CSS pixels: phones (short sides of about 320 to 440) are view-only;
 tablets (744 and up), laptops with a touch screen (their primary pointer
 is the touchpad or mouse) and narrow desktop windows (the screen is
 measured, not the window) keep their controls. On a view-only device
-every control is disabled and one line says why. There is no switch to
+every control is disabled and one line says why; and every handler
+checks the same gate (one function, `canWrite`) before writing, so no
+event writes while view-only even at a control left enabled by mistake. There is no switch to
 allow control on a phone in this version.
 
 This is a rule of the page's interface, from screen and input heuristics,
