@@ -81,12 +81,19 @@ fi
 # The control page's script against the same device, in a stand-in DOM (not
 # a browser: see scripts/web-page-dom-test.cjs), as a desktop and as a
 # phone. The page is built for the browser (--target web) into a
-# directory of its own.
+# directory of its own. The desktop run is given that directory through a
+# symbolic link, as a temporary directory often is (macOS: /var is
+# /private/var), so a path compared in one spelling and seen in the other
+# fails here, on every system.
 page="$(mktemp -d)"
 trap 'kill "$amp" "$dog" 2>/dev/null || true; wait "$amp" "$dog" 2>/dev/null || true; rm -f "$log"; rm -rf "$page"' EXIT
-scripts/web-page.sh "$page" >/dev/null
+mkdir "$page/built"
+ln -s built "$page/link"
+scripts/web-page.sh "$page/built" >/dev/null
 for mode in desktop phone; do
-    if ! node scripts/web-page-dom-test.cjs "$page" "127.0.0.1:$port" "$mode"; then
+    dir="$page/built"
+    [ "$mode" = desktop ] && dir="$page/link"
+    if ! node scripts/web-page-dom-test.cjs "$dir" "127.0.0.1:$port" "$mode"; then
         echo "error: the page's script failed in the stand-in DOM ($mode)" >&2
         exit 1
     fi

@@ -187,12 +187,15 @@ globalThis.WebSocket = class extends RealWebSocket {
 };
 const sent = [];
 // The glue fetches its wasm next to it.
+const pageReal = fs.realpathSync(pageDir);
 const realFetch = globalThis.fetch;
 globalThis.fetch = async (what) => {
   const url = String(what);
   if (!url.startsWith("file:")) return realFetch(what);
   const file = fileURLToPath(url);
-  if (path.dirname(file) !== path.resolve(pageDir)) fail(`fetch of ${url}`);
+  // Both sides resolved the same way: Node's module URLs follow symbolic
+  // links (macOS: /var is /private/var), the directory given may not.
+  if (fs.realpathSync(path.dirname(file)) !== pageReal) fail(`fetch of ${url}`);
   return new Response(fs.readFileSync(file), { headers: { "Content-Type": "application/wasm" } });
 };
 const errors = [];
