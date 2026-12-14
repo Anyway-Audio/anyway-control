@@ -38,7 +38,9 @@ breach() {
 
 # has <file text> <extended regexp>: whether the text matches, ignoring case.
 has() {
-    printf '%s' "$1" | grep -qiE -- "$2"
+    # A here-string, not a pipe: grep -q stops at the first match, and a
+    # writer cut off by it would fail the pipeline (pipefail).
+    grep -qiE -- "$2" <<<"$1"
 }
 
 check_file() {

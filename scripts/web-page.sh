@@ -23,8 +23,9 @@
 # directory). Only those ten names are removed and written; no directory is
 # ever removed. DIR itself must not be a symbolic link, and a DIR inside
 # this repository must be one git ignores (the default is inside the build
-# directory, which git ignores). A relative DIR is from the current
-# directory.
+# directory, which git ignores; outside a git checkout, as from a source
+# archive, that check is skipped with a note). A relative DIR is from the
+# current directory. Plain bash 3.2 and POSIX tools (macOS).
 #   scripts/web-page.sh --self-test   tests those rules, without building.
 #
 # Needs the target wasm32-unknown-unknown and the wasm-bindgen CLI of
@@ -34,15 +35,64 @@
 set -euo pipefail
 here="$PWD"
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
-root="$PWD"
+root="$(pwd -P)"
 NAMES=(index.html page.css page.mjs aes70_web.js aes70_web_bg.wasm)
+# Whether this is a git checkout (a source tarball is not): only then is a
+# DIR inside it checked against what git ignores.
+if git -C "$root" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+    in_git=yes
+else
+    in_git=no
+fi
+
+# Plain bash 3.2 and POSIX tools only here (macOS): no realpath -m,
+# readlink -f or other GNU options.
+
+# $1 (absolute) without "." and empty components, each ".." taking off
+# the one before it: by the text alone.
+normalize() {
+    local part out=() parts=()
+    IFS=/ read -r -a parts <<<"$1"
+    for part in ${parts[@]+"${parts[@]}"}; do
+        case "$part" in
+            "" | .) ;;
+            ..) if [ "${#out[@]}" -gt 0 ]; then unset "out[$((${#out[@]} - 1))]"; out=(${out[@]+"${out[@]}"}); fi ;;
+            *) out+=("$part") ;;
+        esac
+    done
+    if [ "${#out[@]}" -eq 0 ]; then
+        echo /
+    else
+        (IFS=/; printf '/%s\n' "${out[*]}")
+    fi
+}
+
+# $1 (absolute, normalized) with the symbolic links of its longest
+# existing prefix resolved (cd -P, pwd -P), the rest appended as it is.
+physical() {
+    local p="$1" rest="" base
+    while [ ! -d "$p" ]; do
+        rest="/${p##*/}$rest"
+        p="${p%/*}"
+        [ -n "$p" ] || p=/
+    done
+    base="$(cd -P -- "$p" && pwd -P)"
+    [ "$base" = / ] && base=""
+    printf '%s%s\n' "$base" "$rest"
+}
 
 # Why DIR ($1, absolute) may not be used, on stderr, and status 1; or
 # nothing and status 0.
 refuse() {
     local dir="$1" real entry name ok
+    # Trailing slashes off, so "link/" is seen as the link it names.
+    while [ "$dir" != / ] && [ "${dir%/}" != "$dir" ]; do dir="${dir%/}"; done
+    case "/$dir/" in
+        // | */./* | */../*) echo "error: refusing to build the page into '$dir'" >&2; return 1 ;;
+    esac
     case "$dir" in
-        "" | / | */. | */..) echo "error: refusing to build the page into '$dir'" >&2; return 1 ;;
+        /*) ;;
+        *) echo "error: '$dir' is not an absolute path" >&2; return 1 ;;
     esac
     if [ -L "$dir" ]; then
         echo "error: $dir is a symbolic link; refusing to write through it: give the directory itself" >&2
@@ -52,9 +102,9 @@ refuse() {
         echo "error: $dir exists and is not a directory" >&2
         return 1
     fi
-    real="$(realpath -m -- "$dir")"
-    case "$real/" in
-        "$root"/*)
+    real="$(physical "$dir")"
+    case "$in_git:$real/" in
+        "yes:$root"/*)
             if ! git -C "$root" check-ignore -q --no-index -- "$real/"; then
                 echo "error: $dir is inside this repository and git does not ignore it; refusing to write there: choose a directory outside it, or under target/" >&2
                 return 1
@@ -106,7 +156,7 @@ self_test() {
     # Absent: created and built.
     refuse "$t/new" 2>/dev/null || bad "an absent directory refused"
     install_page "$src" "$src" "$t/new"
-    [ "$(ls "$t/new" | wc -l)" -eq 10 ] || bad "a new build is not ten files"
+    [ "$(ls "$t/new" | wc -l | tr -d ' ')" = 10 ] || bad "a new build is not ten files"
     # Built before: rebuilt, the new bytes in.
     echo "changed" >"$src/page.css"
     if refuse "$t/new" 2>/dev/null; then
@@ -135,17 +185,34 @@ self_test() {
     ln -s "$t/new" "$t/link"
     said="$(refuse "$t/link" 2>&1)" && bad "a symbolic link DIR accepted"
     case "$said" in *"symbolic link"*) ;; *) bad "the link refusal: $said" ;; esac
+    said="$(refuse "$t/link//" 2>&1)" && bad "a symbolic link DIR with a trailing slash accepted"
+    case "$said" in *"symbolic link"*) ;; *) bad "the link/ refusal: $said" ;; esac
+    # "." and ".." are taken off before the check (normalize); refuse itself
+    # turns down a path that still has them.
+    refuse "$t/link/../new" 2>/dev/null && bad "a path with .. accepted"
+    [ "$(normalize "/a/./b//c/../d/")" = /a/b/d ] || bad "normalize: $(normalize "/a/./b//c/../d/")"
+    [ "$(normalize "/..")" = / ] || bad "normalize /.."
+    [ "$(physical "$t/link/x/y")" = "$(cd -P "$t/new" && pwd -P)/x/y" ] || bad "physical: $(physical "$t/link/x/y")"
     # A file, the root, dot paths: refused.
     refuse "$t/foreign/notes.txt" 2>/dev/null && bad "a file accepted"
     refuse / 2>/dev/null && bad "/ accepted"
     refuse "$t/new/.." 2>/dev/null && bad "a .. path accepted"
+    refuse "relative/dir" 2>/dev/null && bad "a relative path accepted"
     # Inside the repository: its own sources and its root refused, an
-    # ignored path accepted.
-    said="$(refuse "$root/crates/aes70-net/examples/virtual-amp-page" 2>&1)" && bad "the page's sources accepted"
-    case "$said" in *"git does not ignore"*) ;; *) bad "the repository refusal: $said" ;; esac
-    refuse "$root" 2>/dev/null && bad "the repository accepted"
-    refuse "$root/scripts/page-out" 2>/dev/null && bad "an unignored path in the repository accepted"
-    refuse "$root/target/aes70-web-page-self-test-$$" 2>/dev/null || bad "an ignored path in the repository refused"
+    # ignored path accepted; outside a git checkout, not checked.
+    if [ "$in_git" = yes ]; then
+        said="$(refuse "$root/crates/aes70-net/examples/virtual-amp-page" 2>&1)" && bad "the page's sources accepted"
+        case "$said" in *"git does not ignore"*) ;; *) bad "the repository refusal: $said" ;; esac
+        refuse "$root" 2>/dev/null && bad "the repository accepted"
+        refuse "$root/scripts/page-out" 2>/dev/null && bad "an unignored path in the repository accepted"
+        refuse "$root/target/aes70-web-page-self-test-$$" 2>/dev/null || bad "an ignored path in the repository refused"
+    else
+        echo "note: not a git checkout: the repository cases not tested"
+    fi
+    local was="$in_git"
+    in_git=no
+    refuse "$root/scripts/page-out" 2>/dev/null || bad "outside git, a path refused as unignored"
+    in_git="$was"
     [ "$fails" -eq 0 ] || exit 1
     echo "web-page.sh self-test: ok"
 }
@@ -159,6 +226,11 @@ case "$out" in
     /*) ;;
     *) out="$here/$out" ;;
 esac
+# Checked and written by the same text: "." and ".." taken off first.
+out="$(normalize "$out")"
+if [ "$in_git" = no ]; then
+    echo "note: $root is not a git checkout: DIR is not checked against what git ignores"
+fi
 . scripts/web-common.sh
 src=crates/aes70-net/examples/virtual-amp-page
 refuse "$out"
