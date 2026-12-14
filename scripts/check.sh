@@ -25,6 +25,8 @@ cargo clippy -p aes70-web --all-targets --features wasm -- -D warnings
 # without them it is in the workspace runs above.
 cargo clippy -p aes70-discovery --all-targets --all-features -- -D warnings
 cargo clippy -p aes70-discovery --all-targets --features net -- -D warnings
+# server without server-web: aes70-net with device only (no web).
+cargo clippy -p aes70-discovery --all-targets --features server -- -D warnings
 cargo test --workspace
 # Each crate alone, with only its own features and dev-dependencies: in
 # the workspace's build a dev-dependency's features are unified for all

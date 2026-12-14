@@ -9,6 +9,7 @@
 use std::fmt;
 use std::net::{IpAddr, Ipv4Addr};
 use std::string::String;
+use std::sync::Arc;
 use std::time::Duration;
 use std::vec::Vec;
 
@@ -134,6 +135,11 @@ pub enum EngineEvent {
     },
 }
 
+/// Called by an engine when a registration's name or live state has
+/// changed, or the engine has stopped ([`EngineRegistration::wake_on_change`]).
+/// It must not block, and may be called from any thread.
+pub type Wake = Arc<dyn Fn() + Send + Sync>;
+
 /// Why an engine call failed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
@@ -195,6 +201,16 @@ pub trait Engine: Clone + Send + Sync + 'static {
 
     /// The engine's monotonic time, from an origin of its own.
     fn now(&self) -> Duration;
+
+    /// Whether the engine still runs.
+    ///
+    /// # Errors
+    ///
+    /// [`EngineError::Stopped`] once it has stopped. The default says it
+    /// runs.
+    fn check(&self) -> Result<(), EngineError> {
+        Ok(())
+    }
 }
 
 /// A service registered with an [`Engine`]. Dropped, it is withdrawn.
@@ -205,6 +221,15 @@ pub trait EngineRegistration: Send {
     /// Whether it has finished probing and is announced under
     /// [`EngineRegistration::instance`].
     fn is_live(&self) -> bool;
+
+    /// Asks the engine to call `wake` whenever this registration's name
+    /// or live state changes, and when the engine stops, for as long as
+    /// the registration lives. Returns whether it will; the default does
+    /// not (false), and the caller then looks for itself, now and then.
+    fn wake_on_change(&mut self, wake: Wake) -> bool {
+        let _ = wake;
+        false
+    }
 }
 
 /// A browse started by [`Engine::browse`]. Dropped, it stops.

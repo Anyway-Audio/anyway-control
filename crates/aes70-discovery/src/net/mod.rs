@@ -37,7 +37,7 @@ pub use browse::{
 };
 pub use engine::{
     Engine, EngineBrowse, EngineError, EngineEvent, EngineRegistration, Interface, Resolved,
-    ServiceAd,
+    ServiceAd, Wake,
 };
 pub use paradiso::{ParadisoBrowse, ParadisoEngine, ParadisoRegistration};
 /// The `paradiso-dns` crate, for its `driver::MdnsConfig` and the other
@@ -47,5 +47,6 @@ pub use paradiso_dns;
 #[cfg(feature = "server")]
 pub use server::{announce_server, ServerAnnounceOptions};
 pub use tasks::{
-    find, Announcement, AnnouncementState, Connector, DeviceBrowser, ANNOUNCE_TICK, BROWSE_QUEUE,
+    find, Announcement, AnnouncementEnd, AnnouncementState, Connector, DeviceBrowser,
+    ANNOUNCE_TICK, BROWSE_QUEUE, IDLE_TICK,
 };

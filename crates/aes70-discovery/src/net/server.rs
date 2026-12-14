@@ -85,6 +85,7 @@ pub fn announce_server<E: Engine>(
         .iter()
         .filter_map(|b| match b.kind {
             ListenerKind::Tcp => Some(Listener::tcp(b.addr)),
+            #[cfg(feature = "server-web")]
             ListenerKind::WebSocket => {
                 Some(Listener::websocket(b.addr, options.ws_path.as_deref()))
             }

@@ -85,3 +85,36 @@ async fn announces_the_bound_listeners_and_follows_the_device_name() {
     eventually("goodbye", || fake.active().is_empty()).await;
     running.abort();
 }
+
+/// With feature `server-web`, the web listener is announced too, as
+/// `_ocaws._tcp` (feature `server` alone does not bring aes70-net's
+/// `web`).
+#[cfg(feature = "server-web")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn server_web_announces_the_web_listener() {
+    use aes70_net::web::WebOptions;
+    let mut info = DeviceInfo::default();
+    info.name = "Amp 1".into();
+    let device = Device::new(info, Limits::default());
+    let loopback = "127.0.0.1:0".parse().unwrap();
+    let (server, handle) = Server::builder(device)
+        .tcp(loopback)
+        .web(loopback, WebOptions::new(&[]))
+        .start()
+        .await
+        .unwrap();
+    let web_port = server.bound()[1].addr.port();
+    let fake = Fake::two_links();
+    let announcement = announce_server(&fake, &server, &handle, ServerAnnounceOptions::default());
+    let running = tokio::spawn(server.run());
+    eventually("both announced", || fake.active().len() == 2).await;
+    let ws = fake
+        .active()
+        .into_iter()
+        .find(|r| r.ad.transport == Transport::WebSocket)
+        .expect("the web listener announced");
+    assert_eq!(ws.ad.port, web_port);
+    assert_eq!(ws.instance, "Amp 1");
+    drop(announcement);
+    running.abort();
+}

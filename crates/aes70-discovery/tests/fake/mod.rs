@@ -16,7 +16,7 @@ use std::time::Duration;
 
 use aes70_discovery::net::{
     Engine, EngineBrowse, EngineError, EngineEvent, EngineRegistration, Interface, Resolved,
-    ServiceAd,
+    ServiceAd, Wake,
 };
 use aes70_discovery::Transport;
 
@@ -62,6 +62,14 @@ struct State {
     browses_started: u64,
     interface_listings: u64,
     stopped: bool,
+    /// The wakes registrations were given, by registration id.
+    wakes: Vec<(u64, Wake)>,
+    /// Whether registrations take a wake (a waking engine).
+    waking: bool,
+    /// `instance` and `is_live` calls on registrations.
+    looks: u64,
+    /// The next look panics, with this text.
+    panic_next_look: Option<String>,
 }
 
 struct BrowseState {
@@ -106,8 +114,49 @@ fn key_eq(r: &Resolved, service_type: &str, instance: &str, interface: u32) -> b
 impl Fake {
     pub fn new(interfaces: Vec<Interface>) -> Fake {
         let f = Fake::default();
-        f.0.lock().unwrap().interfaces = interfaces;
+        {
+            let mut s = f.0.lock().unwrap();
+            s.interfaces = interfaces;
+            s.waking = true;
+        }
         f
+    }
+
+    /// The same engine, its registrations taking no wake (as
+    /// `ParadisoEngine`'s): the announcement looks for itself.
+    pub fn without_wakes(self) -> Fake {
+        self.0.lock().unwrap().waking = false;
+        self
+    }
+
+    /// Handles to this engine alive: this one, its other clones, and
+    /// those its registrations and browses hold (each thread of the
+    /// async face holds at least one).
+    pub fn clones(&self) -> usize {
+        Arc::strong_count(&self.0)
+    }
+
+    /// `instance` and `is_live` calls on registrations so far.
+    pub fn looks(&self) -> u64 {
+        self.0.lock().unwrap().looks
+    }
+
+    /// The next look at a registration panics with `text`; the
+    /// registrations' wakes are called so that it comes.
+    pub fn panic_next_look(&self, text: &str) {
+        self.0.lock().unwrap().panic_next_look = Some(text.into());
+        self.wake_all();
+    }
+
+    /// Calls every wake given, outside the lock.
+    fn wake_all(&self) {
+        let wakes: Vec<Wake> = {
+            let s = self.0.lock().unwrap();
+            s.wakes.iter().map(|(_, w)| w.clone()).collect()
+        };
+        for w in wakes {
+            w();
+        }
     }
 
     /// Two interfaces: 2 holds 192.0.2.1, 3 holds 198.51.100.1; and
@@ -154,6 +203,7 @@ impl Fake {
                 r.live = true;
             }
         }
+        self.wake_all();
     }
 
     /// Another host claims the name of the active registration of type
@@ -167,6 +217,8 @@ impl Fake {
             .expect("an active registration of that type");
         r.instance = responder_rename(&r.instance);
         r.live = false;
+        drop(s);
+        self.wake_all();
     }
 
     /// The clock moves on by `d` (changes due meanwhile are made).
@@ -207,6 +259,7 @@ impl Fake {
     /// The engine stops now: every call fails as stopped from then on.
     pub fn stop(&self) {
         self.0.lock().unwrap().stopped = true;
+        self.wake_all();
     }
 
     /// The engine stops at `at` (from now).
@@ -295,8 +348,23 @@ pub struct FakeRegistration {
     id: u64,
 }
 
+impl FakeRegistration {
+    /// Counts a look; panics (the lock released first) when asked to.
+    fn look(&self) {
+        let text = {
+            let mut s = self.fake.0.lock().unwrap();
+            s.looks += 1;
+            s.panic_next_look.take()
+        };
+        if let Some(text) = text {
+            panic!("{text}");
+        }
+    }
+}
+
 impl EngineRegistration for FakeRegistration {
     fn instance(&self) -> String {
+        self.look();
         let s = self.fake.0.lock().unwrap();
         s.regs
             .iter()
@@ -307,8 +375,18 @@ impl EngineRegistration for FakeRegistration {
     }
 
     fn is_live(&self) -> bool {
+        self.look();
         let s = self.fake.0.lock().unwrap();
         s.regs.iter().find(|r| r.id == self.id).unwrap().live
+    }
+
+    fn wake_on_change(&mut self, wake: Wake) -> bool {
+        let mut s = self.fake.0.lock().unwrap();
+        if !s.waking {
+            return false;
+        }
+        s.wakes.push((self.id, wake));
+        true
     }
 }
 
@@ -318,6 +396,7 @@ impl Drop for FakeRegistration {
         if let Some(r) = s.regs.iter_mut().find(|r| r.id == self.id) {
             r.withdrawn = true;
         }
+        s.wakes.retain(|(id, _)| *id != self.id);
     }
 }
 
@@ -448,5 +527,13 @@ impl Engine for Fake {
 
     fn now(&self) -> Duration {
         self.0.lock().unwrap().now
+    }
+
+    fn check(&self) -> Result<(), EngineError> {
+        if self.0.lock().unwrap().stopped {
+            Err(EngineError::Stopped)
+        } else {
+            Ok(())
+        }
     }
 }
