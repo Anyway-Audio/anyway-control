@@ -1,0 +1,15 @@
+[package]
+name = "aes70-discovery"
+description = "AES70 (OCA) discovery rules for DNS-SD, with no networking: the service types and their spellings, the TXT record, instance names and their renaming, one record per device across its services, and the choice of how to connect. no_std."
+edition.workspace = true
+# The workspace's (1.81, for core::error::Error). Checked with cargo +1.81.0
+# by scripts/check.sh when that toolchain is installed.
+rust-version.workspace = true
+license.workspace = true
+version.workspace = true
+repository.workspace = true
+keywords = ["aes70", "oca", "dns-sd", "mdns", "discovery"]
+categories = ["multimedia::audio", "network-programming", "no-std"]
+publish = true
+
+[dependencies]

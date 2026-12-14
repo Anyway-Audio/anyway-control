@@ -1,0 +1,124 @@
+# aes70-discovery
+
+The rules of AES70 (OCA) device discovery over DNS-SD, in Rust, with no
+networking: which service types AES70 uses and how their spellings on the
+wire are read, the TXT record a device announces and how a received one is
+read, the instance name a device announces and how it is renamed after a
+conflict, one record per device across all the ways it was seen, and which
+of those ways a controller connects by. It is `no_std` (with `alloc`), has
+no dependencies, and does no I/O: no sockets, no threads, no clock.
+
+It is an alpha release, and only the first part of discovery. Several of its
+rules rest on sources this project has not read yet (the discovery clause of
+AES70-3-2024); they are listed under "Provisional rules" below and in
+`PROVISIONAL`.
+
+## What is not in it yet
+
+- No network. Nothing here sends or receives mDNS. A DNS-SD browser and
+  responder (a separate crate, not released yet) will feed this crate plain
+  records (service type, instance name, interface, host, port, IPv4
+  addresses, TXT strings as bytes) and take its TXT record and instance
+  names to announce.
+- No `browse`, `find`, `announce` or connector: they come with that crate.
+- IPv4 only. There are no IPv6 addresses in a record.
+- Names are not put in Unicode normal form C (RFC 6763 §4.1.3 recommends
+  it; that needs tables this crate does not carry).
+
+## What it does
+
+- `Transport`: the five service types registered for AES70: `_oca._tcp`
+  (OCP.1 over TCP), `_ocasec._tcp` (TLS), `_oca._udp` (UDP),
+  `_ocasec._udp` (DTLS) and `_ocaws._tcp` (WebSocket).
+  `Transport::from_service_type` reads them in any ASCII case, with or
+  without the domain `local` and the trailing dot; another domain
+  (`ServiceTypeError::Domain`), a subtype, an empty label or any other type
+  (`ServiceTypeError::Unknown`) is refused. `Transport::usable` says which
+  ones the picker may choose: TCP and WebSocket.
+- `Txt`: `Txt::for_service` builds the record a service announces:
+  `txtvers=1`, then `protovers=1`, then for `_ocaws._tcp` only
+  `path=<path>`, omitted at the root `/`. `Txt::parse` reads a received one
+  leniently, as RFC 6763 §6 asks: a key with no `=` has no value, keys
+  compare case-insensitively and the first of a key wins, values are bytes
+  (binary and non-UTF-8 kept as they are), and unknown keys are kept. A
+  string with an empty key or a key outside printable ASCII, a string over
+  255 bytes, a repeated key, and every string past the first 64 are
+  dropped and counted (`Txt::dropped`). `txtvers`, `protovers` and
+  `ws_path` read the three AES70 keys, each with a defined result for every
+  value.
+- `instance_name`: the device name, else the model name, else
+  `AES70 device`, cut to 63 bytes on a character boundary.
+  `numbered_instance` is the renamed form after a conflict, `Name (2)`,
+  still within 63 bytes.
+- `DeviceTable`: one `DeviceRecord` per instance name, holding one `Way`
+  per service type and interface it was seen on (`DeviceTable::seen`); a
+  way lost removes only that way, and the record goes with its last
+  (`DeviceTable::lost`). It is bounded (`TableLimits`: devices, ways per
+  device, addresses per way), so a flood of spoofed names cannot grow it.
+- `DeviceRecord::candidates` and `DeviceRecord::pick`: the ways to connect,
+  best first: TCP, then WebSocket, never the secure types or UDP (this
+  project has no TLS or UDP yet: `PickError` says which were offered), in
+  a fixed order among addresses and interfaces.
+
+## Example
+
+```rust
+use std::net::Ipv4Addr;
+use aes70_discovery::{instance_name, Change, DeviceTable, Seen, TableLimits, Transport, Txt};
+
+// What a device announces.
+let instance = instance_name("Stage Left Amp", "Model 2");
+let txt = Txt::for_service(Transport::Tcp, None).unwrap();
+assert_eq!(txt.to_strings(), [&b"txtvers=1"[..], b"protovers=1"]);
+
+// What a controller found, as a browser hands it over.
+let addresses = [Ipv4Addr::new(192, 0, 2, 10)];
+let strings = txt.to_strings();
+let mut table = DeviceTable::new(TableLimits::default());
+let seen = Seen::new("_oca._tcp.local.", &instance, 1, "amp.local.", 65000)
+    .with_addresses(&addresses)
+    .with_txt(&strings);
+assert_eq!(table.seen(&seen), Ok(Change::Added));
+
+let way = table.get("Stage Left Amp").unwrap().pick().unwrap();
+assert_eq!((way.transport, way.address, way.port), (Transport::Tcp, addresses[0], 65000));
+```
+
+## Rust version
+
+1.81, the workspace's (`core::error::Error`). `scripts/check.sh` checks it
+with Rust 1.81.0 when that toolchain is installed, and builds it for
+`thumbv7em-none-eabihf` and `wasm32-unknown-unknown`.
+
+## Limits set by the project
+
+- At most 64 strings of a received TXT record are read (`MAX_TXT_STRINGS`),
+  each at most 255 bytes (`MAX_TXT_STRING_LEN`).
+- `TableLimits::default()`: 256 devices, 16 ways per device, 8 addresses
+  per way.
+- A received instance name must be 1 to 63 bytes with no control
+  character, a host 1 to 255 bytes with no control character, a port not
+  0; anything else is refused (`SeenError`).
+- A received address that is unspecified (0.0.0.0), broadcast or
+  multicast is dropped; repeated ones are kept once.
+
+## Provisional rules
+
+- an announced TXT record is txtvers=1, then protovers=1, then (for _ocaws._tcp only, and not at the root) path= and the path, in that order; protovers=1 is the owner's ruling, not yet checked against the discovery clause of AES70-3-2024
+- the path key of _ocaws._tcp carries the WebSocket path; absent means the root; a value that is not a path (empty, a flag, no leading /, a byte outside ! to ~, a #) makes that way unusable
+- the secure WebSocket service type is not known, so no spelling of it is accepted
+- the instance name is the device name, else the model name, else AES70 device; control characters become spaces, the ends are trimmed of white space, and it is cut to 63 bytes on a character boundary
+- a renamed instance is the name, cut so that the whole fits in 63 bytes, then a space and the number in parentheses, from (2)
+- one record per instance name, whatever the interface: names that differ only in ASCII case are one name, others are compared byte for byte
+- ways to connect are picked TCP first, then WebSocket; the secure types and UDP are never picked; among addresses, link-local (169.254/16) last, then the lowest address, then the lowest interface
+- a received port is any port but 0; the port range 49152 to 65535 that the compliance tool asks of devices is not checked
+
+Still to check against AES70-3-2024 (TO VERIFY in the project's discovery
+plan): whether `txtvers` must come first and `protovers` second; what
+`protovers` means (1, or the device manager's OcaVersion); further keys
+(such as `modelGUID`, kept as an unknown key meanwhile); the instance-name
+rule; the port range; where `path` is defined; the secure WebSocket type.
+
+## Licence
+
+Mozilla Public License 2.0 (the `LICENSE` file), as the rest of Primo Mobile.

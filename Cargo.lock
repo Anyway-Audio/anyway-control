@@ -22,6 +22,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "aes70-discovery"
+version = "0.1.0-alpha.5"
+
+[[package]]
 name = "aes70-gen"
 version = "0.1.0-alpha.5"
 dependencies = [
