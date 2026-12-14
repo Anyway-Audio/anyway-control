@@ -2,17 +2,19 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-// Drives aes70-web's wasm Engine from Node against a real device over TCP:
-//   node scripts/web-node-test.cjs <pkg dir (wasm-bindgen --target nodejs)> <port>
-// Node is the page's script here: it opens a socket when the engine asks
-// (TCP, as the device has no WebSocket listener yet; the engine sees bytes
-// either way), moves bytes, keeps one timer, and reads the changes. Every
-// AES70 rule runs in the wasm. Exits 0 when every check passes.
+// Drives aes70-web's wasm Engine from Node against a real device over
+// WebSocket, with Node's built-in WebSocket (global since Node 22.0.0):
+//   node scripts/web-node-test.cjs <pkg dir (wasm-bindgen --target nodejs)> <ws url>
+// Node is the page's script here: it opens a WebSocket when the engine asks
+// (offering the subprotocol AES70-OCP.1, which the device echoes), moves
+// bytes, keeps one timer per engine, and reads the changes. Every AES70 rule
+// runs in the wasm. Node's WebSocket sends no Origin header (checked by this
+// script's server side: the device accepts an upgrade without one). Exits 0
+// when every check passes. Only the device's address is used: 127.0.0.1.
 "use strict";
-const net = require("node:net");
 const path = require("node:path");
 const { performance } = require("node:perf_hooks");
-const [pkgDir, port] = process.argv.slice(2);
+const [pkgDir, url] = process.argv.slice(2);
 const { Engine } = require(path.resolve(pkgDir, "aes70_web.js"));
 
 const now = () => performance.now();
@@ -20,59 +22,67 @@ const fail = (msg) => {
   console.error(`FAIL: ${msg}`);
   process.exit(1);
 };
+if (typeof WebSocket !== "function") fail(`no global WebSocket in Node ${process.version}: Node 22 or newer is needed`);
 const deadline = setTimeout(() => fail("timed out after 20 s"), 20_000);
-
-const engine = new Engine(now(), { seed: Math.floor(Math.random() * 2 ** 32) });
-let sock = null; // { id, socket }
-let timer = null;
-const changes = [];
-let waiters = [];
-let received = 0;
 // setTimeout fires at once for a delay past 2^31 - 1 ms: clamp it.
 const MAX_DELAY = 2147483647;
+// The device closes a WebSocket that sends a message over 64 KiB.
+const MAX_MESSAGE = 64 * 1024;
 
-// The page's loop, after every call into the engine.
-function drive() {
-  const want = engine.transport();
-  if (sock && sock.id !== want) {
-    sock.socket.destroy();
-    sock = null;
-  }
-  if (want !== undefined && !sock) {
-    const id = want;
-    const socket = net.connect(Number(port), "127.0.0.1");
-    sock = { id, socket };
-    socket.on("connect", () => { engine.opened(id, now()); drive(); });
-    // Every other message as an ArrayBuffer (what a WebSocket with
-    // binaryType "arraybuffer" gives), the rest as a Buffer (a Uint8Array).
-    socket.on("data", (b) => {
-      const bytes = received++ % 2 ? b.buffer.slice(b.byteOffset, b.byteOffset + b.length) : b;
-      engine.receive(id, bytes, now());
-      drive();
-    });
-    socket.on("close", () => { engine.closed(id, now()); drive(); });
-    socket.on("error", () => {});
-  }
-  const out = engine.transmit();
-  if (out.length && sock && sock.socket.readyState === "open") sock.socket.write(out);
-  for (const c of engine.takeChanges()) changes.push(c);
-  clearTimeout(timer);
-  const due = engine.nextDeadline();
-  if (due !== undefined) {
-    timer = setTimeout(() => { engine.handleTimeout(now()); drive(); }, Math.min(Math.max(0, due - now()), MAX_DELAY));
-  }
-  waiters = waiters.filter((w) => !w());
-}
+// One engine and the page's loop around it: its WebSocket, its timer, the
+// changes it has given, the waiters for a condition.
+function makePage() {
+  const engine = new Engine(now(), { seed: Math.floor(Math.random() * 2 ** 32) });
+  const page = { engine, sock: null, received: 0, changes: [] };
+  let timer = null;
+  let waiters = [];
 
-// Resolves when check() is true after some drive().
-function until(what, check) {
-  return new Promise((resolve) => {
+  // The page's loop, after every call into the engine.
+  function drive() {
+    const want = engine.transport();
+    if (page.sock && page.sock.id !== want) {
+      page.sock.socket.close();
+      page.sock = null;
+    }
+    if (want !== undefined && !page.sock) {
+      const id = want;
+      const socket = new WebSocket(url, "AES70-OCP.1");
+      socket.binaryType = "arraybuffer";
+      page.sock = { id, socket };
+      socket.onopen = () => { engine.opened(id, now()); drive(); };
+      // Every other message as an ArrayBuffer (what a WebSocket with
+      // binaryType "arraybuffer" gives), the rest as a Uint8Array.
+      socket.onmessage = (ev) => {
+        const bytes = page.received++ % 2 ? new Uint8Array(ev.data) : ev.data;
+        engine.receive(id, bytes, now());
+        drive();
+      };
+      socket.onclose = () => { engine.closed(id, now()); drive(); };
+      socket.onerror = () => {};
+    }
+    const out = engine.transmit();
+    if (out.length && page.sock && page.sock.socket.readyState === WebSocket.OPEN) {
+      for (let at = 0; at < out.length; at += MAX_MESSAGE) page.sock.socket.send(out.subarray(at, at + MAX_MESSAGE));
+    }
+    for (const c of engine.takeChanges()) page.changes.push(c);
+    clearTimeout(timer);
+    const due = engine.nextDeadline();
+    if (due !== undefined) {
+      timer = setTimeout(() => { engine.handleTimeout(now()); drive(); }, Math.min(Math.max(0, due - now()), MAX_DELAY));
+    }
+    waiters = waiters.filter((w) => !w());
+  }
+
+  // Resolves when check() is true after some drive().
+  page.until = (what, check) => new Promise((resolve) => {
     const w = () => { if (check()) { resolve(); return true; } return false; };
     if (!w()) waiters.push(w);
   }).then(() => console.log(`ok: ${what}`));
+  page.drive = drive;
+  page.changeOf = (pred) => page.changes.find(pred);
+  page.stop = () => clearTimeout(timer);
+  return page;
 }
-
-const changeOf = (pred) => changes.find(pred);
 
 // f throws an Error whose message includes `part`.
 function throws(what, f, part) {
@@ -84,6 +94,9 @@ function throws(what, f, part) {
   }
   fail(`${what} did not throw`);
 }
+
+const page = makePage();
+const { engine, changes, drive, until, changeOf } = page;
 
 (async () => {
   drive();
@@ -118,7 +131,7 @@ function throws(what, f, part) {
   console.log("ok: a bad value throws");
 
   // Bad numbers throw, where JavaScript would wrap them into another.
-  const sid = sock.id;
+  const sid = page.sock.id;
   const t = now();
   const none = new Uint8Array(0);
   for (const n of [-1, 1.9, NaN, Infinity, -Infinity, 2 ** 32 + 1000]) {
@@ -207,8 +220,8 @@ function throws(what, f, part) {
     fail(`a bad number changed something: ${JSON.stringify(engine.state())}`);
   }
   console.log("ok: bad numbers and bytes throw, and change nothing");
-  if (received < 4) fail(`only ${received} messages`);
-  console.log(`ok: ${received} messages received, every other one as an ArrayBuffer`);
+  if (page.received < 4) fail(`only ${page.received} messages`);
+  console.log(`ok: ${page.received} messages received, every other one as an ArrayBuffer`);
 
   // A raw call, its parameters as a Uint8Array and as an ArrayBuffer.
   const raw1 = engine.callRaw(gain, 4, 1, 0, none, now());
@@ -221,9 +234,26 @@ function throws(what, f, part) {
   await until("five level notifications", () =>
     changes.filter((x) => x.type === "notification" && x.ono === level && x.property === "Reading").length >= 5);
 
-  // The socket dies: waiting, then live again by itself, the watch kept.
+  // A second connection (its own engine over its own WebSocket) writes the
+  // gain; the first, which watches it, is told.
+  const other = makePage();
+  other.drive();
+  await other.until("second connection live", () => other.engine.state().state === "live");
+  if (other.engine.identity().name !== "Virtual Amp") fail(`second identity ${JSON.stringify(other.engine.identity())}`);
+  if (other.engine.find("Ch 1/Gain") !== gain) fail("second connection: another object number");
+  other.engine.watch(gain, now()); other.drive();
+  await other.until("second: gain watched", () => other.engine.value(gain, "Gain").state === "current");
+  other.engine.set(gain, "Gain", -12, now()); other.drive();
+  await until("the first connection is told of -12 dB, written by the second", () =>
+    changeOf((c) => c.type === "property" && c.ono === gain && c.value === -12));
+  if (engine.value(gain, "Gain").value !== -12) fail(`first connection's value ${JSON.stringify(engine.value(gain, "Gain"))}`);
+  other.engine.close(now()); other.drive();
+  if (other.engine.state().state !== "closed") fail("second connection not closed");
+  other.stop();
+
+  // The socket is closed: waiting, then live again by itself, the watch kept.
   const before = changes.length;
-  sock.socket.destroy();
+  page.sock.socket.close();
   await until("waiting after the loss", () => engine.state().state === "waiting");
   await until("live again", () => engine.state().state === "live");
   await until("notifications again", () =>
@@ -267,7 +297,7 @@ function throws(what, f, part) {
   if (engine.state().state !== "closed") fail("not closed");
   console.log("ok: closed");
   clearTimeout(deadline);
-  clearTimeout(timer);
+  page.stop();
   console.log("PASS");
   process.exit(0);
 })().catch((e) => fail(e && e.stack || e));

@@ -13,16 +13,25 @@
 //! or -120 dB when the channel is muted, through `DeviceHandle::with`, so
 //! that subscribed controllers see a moving meter.
 //!
-//! `cargo run -p aes70-net --features device --example virtual-amp -- [--port N]`
+//! `cargo run -p aes70-net --features device --example virtual-amp -- [--port N] [--bind IP] [--web ADDR]`
 //!
 //! Listens on port 65000 unless `--port` says otherwise; `--port 0` lets
-//! the system choose. Prints `listening on <port>` once it accepts
-//! connections. Ctrl-C stops it.
+//! the system choose. `--bind IP` is the address of the TCP listener
+//! (default 0.0.0.0, all interfaces). Prints `listening on <port>` once it
+//! accepts connections. Ctrl-C stops it.
+//!
+//! With `--web ADDR` (an address and port, as `127.0.0.1:0`; needs the
+//! feature `web`: `--features web`) it also runs a web listener there,
+//! with no page: the WebSocket upgrade to OCP.1 at `/`, for controllers
+//! such as `oca ws://127.0.0.1:PORT/`, and prints
+//! `web listening on <port>`. The listener's rules about `Host` and
+//! `Origin` are the library's defaults (see `aes70_net::web`).
 
 use aes70_device::controls::{Gain, LevelSensor, Mute};
 use aes70_device::{Block, Device, DeviceInfo, Handle, Limits};
-use aes70_net::device::{serve_tcp, DeviceHandle};
+use aes70_net::device::{serve_tcp, DeviceHandle, Server};
 use std::f32::consts::PI;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::process::ExitCode;
 use std::time::Duration;
 use tokio::time::{interval, Instant, MissedTickBehavior};
@@ -40,21 +49,64 @@ struct Channel {
     level: Handle<LevelSensor>,
 }
 
-/// The port asked for on the command line.
-fn port(mut args: impl Iterator<Item = String>) -> Result<u16, String> {
-    let mut port = DEFAULT_PORT;
+/// What the command line asks for.
+struct Options {
+    port: u16,
+    bind: IpAddr,
+    web: Option<SocketAddr>,
+}
+
+fn options(mut args: impl Iterator<Item = String>) -> Result<Options, String> {
+    let mut options = Options {
+        port: DEFAULT_PORT,
+        bind: Ipv4Addr::UNSPECIFIED.into(),
+        web: None,
+    };
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--port" => {
                 let value = args.next().ok_or("--port needs a value")?;
-                port = value
+                options.port = value
                     .parse()
                     .map_err(|_| format!("not a port number: {value}"))?;
+            }
+            "--bind" => {
+                let value = args.next().ok_or("--bind needs a value")?;
+                options.bind = value
+                    .parse()
+                    .map_err(|_| format!("not an IP address: {value}"))?;
+            }
+            "--web" => {
+                let value = args.next().ok_or("--web needs a value")?;
+                options.web = Some(
+                    value
+                        .parse()
+                        .map_err(|_| format!("not an address and port: {value}"))?,
+                );
             }
             _ => return Err(format!("unknown argument: {arg}")),
         }
     }
-    Ok(port)
+    Ok(options)
+}
+
+/// The server: TCP on `bind:port`, and the web listener when asked for.
+async fn serve(device: Device, o: &Options) -> Result<(Server, DeviceHandle), String> {
+    let tcp = SocketAddr::new(o.bind, o.port);
+    match o.web {
+        None => serve_tcp(device, tcp)
+            .await
+            .map_err(|e| format!("cannot listen on {tcp}: {e}")),
+        #[cfg(feature = "web")]
+        Some(web) => Server::builder(device)
+            .tcp(tcp)
+            .web(web, aes70_net::web::WebOptions::new(&[]))
+            .start()
+            .await
+            .map_err(|e| format!("cannot listen on {tcp} and {web}: {e}")),
+        #[cfg(not(feature = "web"))]
+        Some(_) => Err("--web needs the feature web: cargo run -p aes70-net --features web --example virtual-amp".into()),
+    }
 }
 
 fn virtual_amp() -> (Device, Vec<Channel>) {
@@ -122,22 +174,29 @@ async fn meter(handle: DeviceHandle, channels: Vec<Channel>) {
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> ExitCode {
-    let port = match port(std::env::args().skip(1)) {
-        Ok(port) => port,
+    let options = match options(std::env::args().skip(1)) {
+        Ok(options) => options,
         Err(e) => {
-            eprintln!("virtual-amp: {e}\nusage: virtual-amp [--port N]");
+            eprintln!("virtual-amp: {e}\nusage: virtual-amp [--port N] [--bind IP] [--web ADDR]");
             return ExitCode::from(2);
         }
     };
     let (device, channels) = virtual_amp();
-    let (server, handle) = match serve_tcp(device, ("0.0.0.0", port)).await {
+    let (server, handle) = match serve(device, &options).await {
         Ok(served) => served,
         Err(e) => {
-            eprintln!("virtual-amp: cannot listen on port {port}: {e}");
+            eprintln!("virtual-amp: {e}");
             return ExitCode::FAILURE;
         }
     };
     println!("listening on {}", server.local_addr().port());
+    for bound in server.bound() {
+        #[cfg(feature = "web")]
+        if bound.kind == aes70_net::device::ListenerKind::WebSocket {
+            println!("web listening on {}", bound.addr.port());
+        }
+        let _ = bound;
+    }
     tokio::select! {
         result = server.run() => {
             if let Err(e) = result {

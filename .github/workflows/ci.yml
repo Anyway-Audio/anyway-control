@@ -42,7 +42,23 @@ jobs:
       - name: Rust 1.82.0 and 1.83.0, the rust-versions of aes70-device, aes70-controller and aes70-web
         run: rustup toolchain install 1.82.0 1.83.0 --profile minimal
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          # The wasm-bindgen CLI built below, kept with the build cache
+          # (its version follows Cargo.lock, which is in the cache key).
+          key: web-tools
+          cache-directories: ~/.cache/primo-wasm-tools
+      # The Node test needs the wasm-bindgen CLI of Cargo.lock's version.
+      - name: wasm-bindgen CLI, the version of Cargo.lock
+        run: scripts/web-tools.sh
+      # Node 22 or newer comes with the runner image (22.x on ubuntu-24.04
+      # and macos-15, 24.x on ubuntu-26.04 and macos-26 in the images'
+      # readmes of 2026-11); the Node test fails the check on an older one.
+      - name: Node
+        run: node --version
       - name: Check
+        env:
+          # The Node test may not be skipped here.
+          AES70_REQUIRE_WEB: "1"
         run: scripts/check.sh
 
   macos:
@@ -60,7 +76,23 @@ jobs:
       - name: Rust 1.82.0 and 1.83.0, the rust-versions of aes70-device, aes70-controller and aes70-web
         run: rustup toolchain install 1.82.0 1.83.0 --profile minimal
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          # The wasm-bindgen CLI built below, kept with the build cache
+          # (its version follows Cargo.lock, which is in the cache key).
+          key: web-tools
+          cache-directories: ~/.cache/primo-wasm-tools
+      # The Node test needs the wasm-bindgen CLI of Cargo.lock's version.
+      - name: wasm-bindgen CLI, the version of Cargo.lock
+        run: scripts/web-tools.sh
+      # Node 22 or newer comes with the runner image (22.x on ubuntu-24.04
+      # and macos-15, 24.x on ubuntu-26.04 and macos-26 in the images'
+      # readmes of 2026-11); the Node test fails the check on an older one.
+      - name: Node
+        run: node --version
       - name: Check
+        env:
+          # The Node test may not be skipped here.
+          AES70_REQUIRE_WEB: "1"
         run: scripts/check.sh
 
   sign-off:

@@ -361,12 +361,15 @@ exact version of the library in `Cargo.lock`; the scripts check it.
 
 ## What is not there
 
-- The browser's WebSocket glue (`web-sys`) and the page; the WebSocket
-  server (`aes70-net`, planned). The Node test (`scripts/web-node-test.sh`)
-  relays bytes over TCP to `aes70-net`'s `virtual-amp` example.
+- The browser's WebSocket glue (`web-sys`) and the page. The Node test
+  (`scripts/web-node-test.sh`, part of `scripts/check.sh` and of CI) is the
+  page's script: it opens a WebSocket with Node's built-in `WebSocket`
+  (Node 22 or newer; it sends no `Origin`, which the device accepts) to
+  the web listener of `aes70-net`'s `virtual-amp` example and relays bytes
+  to the module.
 - No discovery: the page is given addresses.
 - Edits are not queued across a loss.
-- Checked against `aes70-device` in memory and, through Node, over TCP;
+- Checked against `aes70-device` in memory and, through Node, over WebSocket;
   not in a browser, not against other devices.
 
 ## Limits set by the project

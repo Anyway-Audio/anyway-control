@@ -14,13 +14,25 @@ web_lock_version() {
     awk '/^name = "wasm-bindgen"$/ { getline; gsub(/version = |"/, ""); print; exit }' Cargo.lock
 }
 
+# web_skip <reason>: a tool is missing. Prints "SKIP: <reason>" and returns,
+# as scripts/check.sh does for a missing toolchain; with AES70_REQUIRE_WEB=1
+# (CI sets it) it is an error instead (exit 1), so a runner that lacks
+# a tool fails the check and never skips the test.
+web_skip() {
+    if [ "${AES70_REQUIRE_WEB:-}" = "1" ]; then
+        echo "error: $1 (AES70_REQUIRE_WEB=1: the Node test may not be skipped)" >&2
+        exit 1
+    fi
+    echo "SKIP: $1"
+}
+
 # web_build <nodejs|web>: sets WEB_RUSTC_WASM, WEB_PKG and
-# WEB_BINDGEN_VERSION; returns 1, after a SKIP line, when the target or the
-# CLI is missing; exits on a build failure.
+# WEB_BINDGEN_VERSION; returns 1, after a SKIP line (web_skip), when the
+# target or the CLI is missing; exits on a build failure.
 web_build() {
     local target="$1"
     if ! rustup target list --installed 2>/dev/null | grep -qx 'wasm32-unknown-unknown'; then
-        echo "SKIP: target wasm32-unknown-unknown not installed (rustup target add wasm32-unknown-unknown)"
+        web_skip "target wasm32-unknown-unknown not installed (rustup target add wasm32-unknown-unknown)"
         return 1
     fi
     local want bindgen have
@@ -34,7 +46,7 @@ web_build() {
         fi
     fi
     if [ -z "$bindgen" ]; then
-        echo "SKIP: wasm-bindgen CLI $want not found (cargo install --locked --root \"\$HOME/.cache/primo-wasm-tools\" wasm-bindgen-cli --version $want)"
+        web_skip "wasm-bindgen CLI $want not found (scripts/web-tools.sh installs it)"
         return 1
     fi
     have="$("$bindgen" --version | awk '{ print $2 }')"

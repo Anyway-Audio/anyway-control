@@ -59,7 +59,8 @@ the public AES70 test devices (`scripts/controller-check.sh --outside`).
 - `scripts/device-check.sh`: starts the `virtual-amp` example and drives it with AES70py as the controller (same needs; not part of the full check).
 - `scripts/controller-check.sh`: starts the `virtual-amp` example and runs every `oca` command against it; `--outside` adds read-only runs against the public AES70 test devices (not part of the full check).
 - `scripts/web-size.sh`: builds `aes70-web`'s WebAssembly module in release and prints its size raw and gzipped (needs the wasm-bindgen CLI of `Cargo.lock`'s version; not part of the full check).
-- `scripts/web-node-test.sh`: builds that module for Node, starts the `virtual-amp` example and drives the module against it over TCP from Node (needs Node; not part of the full check).
+- `scripts/web-node-test.sh`: builds that module for Node, starts the `virtual-amp` example with its web listener on 127.0.0.1 and drives the module against it over WebSocket from Node 22, with Node's own `WebSocket` (needs Node 22 or newer and the wasm-bindgen CLI of `Cargo.lock`'s version; part of the full check).
+- `scripts/web-tools.sh`: installs that wasm-bindgen CLI into `~/.cache/primo-wasm-tools` (CI runs it before the check).
 - `reference/`: the official model file and reference checkouts (not committed).
 
 ## Check
@@ -68,7 +69,7 @@ the public AES70 test devices (`scripts/controller-check.sh --outside`).
 
 This runs formatting, clippy, the tests, the generator in `--check` mode (skipped when the model file is absent), the documentation (with `-D warnings`), a build of `aes70-model`, `aes70-ocp1`, `aes70-device` and `aes70-controller` for `thumbv7em-none-eabihf`, and the same four and `aes70-web` for `wasm32-unknown-unknown`, `aes70-device` and `aes70-controller` with and without their `std` feature and `aes70-web` with and without `wasm` (skipped, with a `SKIP` line, when that target is not installed: `rustup target add wasm32-unknown-unknown`).
 
-`scripts/check.sh` runs no other script. For `aes70-web` it runs clippy (with `wasm`), the documentation, a check with Rust 1.83.0 and the `wasm32-unknown-unknown` builds above. `scripts/interop.sh`, `scripts/device-check.sh`, `scripts/controller-check.sh`, `scripts/web-size.sh` and `scripts/web-node-test.sh` are run by hand, and none of them is in CI. (The subject of commit ed706ca, which added the two web scripts, says "in the full check": they are not in it.)
+For `aes70-web` the check runs clippy (with `wasm`), the documentation, a check with Rust 1.83.0, the `wasm32-unknown-unknown` builds above, and `scripts/web-node-test.sh`: the wasm module, built for Node, against `virtual-amp`'s web listener over WebSocket (about 10 s with the build cached). That test prints a `SKIP` line with the reason, as the checks above do, when Node, the `wasm32-unknown-unknown` target or the wasm-bindgen CLI is missing (`scripts/web-tools.sh` installs the CLI); with `AES70_REQUIRE_WEB=1`, which CI sets, a missing tool fails the check. A Node older than 22 (the first with `WebSocket` on by default) fails it always. `scripts/interop.sh`, `scripts/device-check.sh`, `scripts/controller-check.sh` and `scripts/web-size.sh` are run by hand, and none of them is in CI.
 
 Without the model file, the checks and tests that need it print `SKIP: reference model absent` and pass. Set `AES70_REQUIRE_MODEL=1` to make its absence a failure instead, in `scripts/check.sh` and in every test that reads the model:
 
