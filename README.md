@@ -34,6 +34,7 @@ Alliance or the Audio Engineering Society.
 - `crates/aes70-controller`: the controller side. Its core is `no_std` (with `alloc`): a `Connection` that sends commands to one device, matches the answers and holds the subscriptions, with no networking of its own; a generated typed call, proxy and notification reader for every class; generic access by name with dynamic values; and a live mirror of a device's tree and watched values with a feed of changes. It has no networking: `aes70-net` connects it over TCP, the mirror reconnecting by itself. See its README.
 - `crates/aes70-net`: the network adapters, on tokio. With feature `controller` it connects a controller and runs the live mirror over TCP or any byte stream. With feature `device` it serves a device over TCP from one server with any number of listeners, and over any connected byte stream handed to it (a TLS stream, a pipe); it holds no rule of the standard of its own (its only rules are the mirror supervisor's reconnection and write queue, listed as Provisional in its README). See its README.
 - `crates/aes70-web`: the controller in a web page. A `Session` wraps the controller core for one device with no I/O and no clock (bytes in and out, milliseconds in, the next deadline out): the connection, the live mirror, requests, subscriptions, reconnection with backoff, keep-alive lapses. An `Engine` puts it behind a JSON API for JavaScript, and with feature `wasm` it is a WebAssembly module exporting `Engine`. The page's WebSocket glue is not in it yet. See its README.
+- `crates/aes70-discovery`: the rules of discovery over DNS-SD, with no networking. It is `no_std` (with `alloc`) and has no dependencies: AES70's service types and their spellings, the TXT record a device announces and the lenient reading of a received one, instance names cut to 63 bytes and renamed `Name (2)`, one record per device across its service types and interfaces, and the choice of the way to connect (TCP, then WebSocket). The mDNS browser and responder that will feed it are not here yet. Several rules are Provisional (see its README).
 - `tools/oca`: `oca`, a command-line controller built on it (`info`, `tree`, `get`, `set`, `call`, `watch`); built from this repository (`cargo run -p oca -- ...`), not published. See its README.
 
 Both sides speak OCP.1 over TCP, or over a byte stream you supply (a TLS
@@ -54,6 +55,7 @@ the public AES70 test devices (`scripts/controller-check.sh --outside`).
 - `crates/aes70-controller/`: the controller-side crate; `src/generated.rs` is written by the generator and never edited by hand.
 - `crates/aes70-net/`: the tokio network adapters (device server over TCP and any byte stream); no generated code.
 - `crates/aes70-web/`: the browser crate (session, JSON API, wasm exports); no generated code.
+- `crates/aes70-discovery/`: the DNS-SD rules (service types, TXT, instance names, device table, picker); no networking, no generated code.
 - `scripts/check.sh`: the full check.
 - `scripts/interop.sh`: checks the wire protocol against AES70py (needs `reference/aes70py` and Python 3.12 or newer; not part of the full check).
 - `scripts/device-check.sh`: starts the `virtual-amp` example and drives it with AES70py as the controller (same needs; not part of the full check).
@@ -116,6 +118,10 @@ crate.
 - `scripts/check.sh` and CI build `aes70-model`, `aes70-ocp1`,
   `aes70-device` and `aes70-controller` (the last two with and without
   `std`) and `aes70-web` for `wasm32-unknown-unknown`.
+- New crate `aes70-discovery`, at the workspace version, with no
+  dependencies: the DNS-SD rules of AES70 discovery, no networking yet.
+  Not published until its network side is in. Rust 1.81. `scripts/check.sh` checks it on 1.81.0 and builds it for
+  `thumbv7em-none-eabihf` and `wasm32-unknown-unknown`. See its README.
 
 ## Changes in 0.1.0-alpha.5
 

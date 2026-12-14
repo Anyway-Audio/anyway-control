@@ -8,7 +8,8 @@
 //! the repository.
 
 /// The published crates (the five, and aes70-web, first published with
-/// 0.1.0-alpha.6) are one release: every dependency on a sibling that
+/// 0.1.0-alpha.6; aes70-discovery is read too, though not yet published)
+/// are one release: every dependency on a sibling that
 /// carries a version carries exactly the workspace version.
 #[test]
 fn versions_agree() {
@@ -33,6 +34,10 @@ fn versions_agree() {
         ),
         ("aes70-net", include_str!("../Cargo.toml")),
         ("aes70-web", include_str!("../../aes70-web/Cargo.toml")),
+        (
+            "aes70-discovery",
+            include_str!("../../aes70-discovery/Cargo.toml"),
+        ),
     ];
     let pin = format!("version = \"={workspace_version}\"");
     let mut pins = 0;
@@ -47,6 +52,7 @@ fn versions_agree() {
             }
         }
     }
-    // ocp1 1, device 2, controller 3, net 4, web 3; the model has none.
+    // ocp1 1, device 2, controller 3, net 4, web 3; the model and discovery
+    // have none.
     assert_eq!(pins, 13, "every sibling dependency of the published crates");
 }

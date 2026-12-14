@@ -28,6 +28,7 @@ RUSTDOCFLAGS="-D warnings" cargo doc --no-deps -p aes70-model -p aes70-ocp1
 RUSTDOCFLAGS="-D warnings" cargo doc --no-deps -p aes70-device -p aes70-controller
 RUSTDOCFLAGS="-D warnings" cargo doc --no-deps -p aes70-net --all-features
 RUSTDOCFLAGS="-D warnings" cargo doc --no-deps -p aes70-web --all-features
+RUSTDOCFLAGS="-D warnings" cargo doc --no-deps -p aes70-discovery
 # Each feature of aes70-net builds alone.
 cargo check -p aes70-net --no-default-features --features device
 cargo check -p aes70-net --no-default-features --features controller
@@ -36,9 +37,9 @@ cargo check -p aes70-net --no-default-features --features web
 cargo check -p aes70-net --no-default-features --features websocket,unstable-tungstenite
 cargo test -p aes70-net --no-default-features --features web,controller
 if rustup toolchain list 2>/dev/null | grep -q '^1\.81\.0'; then
-    cargo +1.81.0 check -p aes70-model -p aes70-ocp1
+    cargo +1.81.0 check -p aes70-model -p aes70-ocp1 -p aes70-discovery
 else
-    skip "Rust 1.81.0 not installed; aes70-model and aes70-ocp1 not checked on their rust-version"
+    skip "Rust 1.81.0 not installed; aes70-model, aes70-ocp1 and aes70-discovery not checked on their rust-version"
 fi
 if rustup toolchain list 2>/dev/null | grep -q '^1\.82\.0'; then
     cargo +1.82.0 check -p aes70-device
@@ -68,6 +69,7 @@ cargo build -p aes70-model --target thumbv7em-none-eabihf
 cargo build -p aes70-ocp1 --target thumbv7em-none-eabihf
 cargo build -p aes70-device --target thumbv7em-none-eabihf
 cargo build -p aes70-controller --target thumbv7em-none-eabihf
+cargo build -p aes70-discovery --target thumbv7em-none-eabihf
 # The browser's AES70 client is these cores compiled to WebAssembly: they
 # must keep building for wasm32-unknown-unknown, with and without std.
 if rustup target list --installed 2>/dev/null | grep -qx 'wasm32-unknown-unknown'; then
@@ -77,6 +79,7 @@ if rustup target list --installed 2>/dev/null | grep -qx 'wasm32-unknown-unknown
     cargo build -p aes70-device --features std --target wasm32-unknown-unknown
     cargo build -p aes70-controller --target wasm32-unknown-unknown
     cargo build -p aes70-controller --features std --target wasm32-unknown-unknown
+    cargo build -p aes70-discovery --target wasm32-unknown-unknown
     # And the browser crate, with and without its exports.
     cargo build -p aes70-web --target wasm32-unknown-unknown
     cargo build -p aes70-web --features wasm --target wasm32-unknown-unknown
