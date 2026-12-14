@@ -87,6 +87,7 @@ impl TxtEntry {
 pub struct Txt {
     entries: Vec<TxtEntry>,
     dropped: usize,
+    truncated: bool,
 }
 
 impl Txt {
@@ -116,6 +117,7 @@ impl Txt {
         Ok(Txt {
             entries,
             dropped: 0,
+            truncated: false,
         })
     }
 
@@ -144,6 +146,7 @@ impl Txt {
             let string = string.as_ref();
             if i >= MAX_TXT_STRINGS {
                 txt.dropped += 1;
+                txt.truncated = true;
                 continue;
             }
             if string.is_empty() {
@@ -151,6 +154,7 @@ impl Txt {
             }
             if string.len() > MAX_TXT_STRING_LEN {
                 txt.dropped += 1;
+                txt.truncated = true;
                 continue;
             }
             let (key, value) = match string.iter().position(|&b| b == b'=') {
@@ -171,6 +175,7 @@ impl Txt {
             if over || bytes > max_bytes {
                 over = true;
                 txt.dropped += 1;
+                txt.truncated = true;
                 continue;
             }
             txt.entries.push(TxtEntry {
@@ -202,7 +207,8 @@ impl Txt {
         &self.entries
     }
 
-    /// The key `key`, compared case-insensitively.
+    /// The key `key`, compared case-insensitively. `None` means "not
+    /// kept": when [`Txt::truncated`], the key may have been dropped.
     pub fn get(&self, key: &str) -> Option<&TxtEntry> {
         self.entries
             .iter()
@@ -216,7 +222,16 @@ impl Txt {
         self.dropped
     }
 
-    /// `txtvers` as a decimal number, if present and one.
+    /// Whether a cap dropped strings that could have held any key: past
+    /// [`MAX_TXT_STRINGS`], longer than [`MAX_TXT_STRING_LEN`], or past a
+    /// byte bound. Repeated keys and bad keys do not count.
+    pub fn truncated(&self) -> bool {
+        self.truncated
+    }
+
+    /// `txtvers` as a decimal number, if present and one. `None` is never
+    /// a default: it says only that no number was kept (see
+    /// [`Txt::truncated`]).
     pub fn txtvers(&self) -> Option<u16> {
         self.number("txtvers")
     }
@@ -224,21 +239,24 @@ impl Txt {
     /// `protovers` as a decimal number, if present and one: ASCII digits
     /// only (leading zeros allowed), at most 65535; anything else (a key
     /// with no value, an empty value, a sign, a space, bytes that are not
-    /// digits) is `None`.
+    /// digits) is `None`. `None` is never a default (see
+    /// [`Txt::truncated`]).
     pub fn protovers(&self) -> Option<u16> {
         self.number("protovers")
     }
 
     /// The WebSocket path of an `_ocaws._tcp` record: `/` when the key is
-    /// absent.
+    /// absent from a record no cap cut (see [`Txt::truncated`]).
     ///
     /// # Errors
     ///
     /// [`PathError::Invalid`] when the key is there but is not a path as
     /// [`Txt::for_service`] defines one (including a key with no value or
-    /// an empty value).
+    /// an empty value), and when it is absent from a record a cap cut: the
+    /// path may have been dropped, and the root is not assumed.
     pub fn ws_path(&self) -> Result<&str, PathError> {
         match self.get("path") {
+            None if self.truncated => Err(PathError::Invalid),
             None => Ok("/"),
             Some(e) => match e.value() {
                 Some(v) if is_path(v) => core::str::from_utf8(v).map_err(|_| PathError::Invalid),

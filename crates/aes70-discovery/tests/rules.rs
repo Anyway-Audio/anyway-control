@@ -1221,3 +1221,54 @@ fn cut_and_suffix_rule_sampled() {
         }
     }
 }
+
+// ---- Fix round 2: no silent root after a cap ----------------------------
+
+#[test]
+fn ws_path_invalid_when_a_cap_dropped_strings() {
+    // Under the string-count cap: the path, if any, could be past it.
+    let mut many: Vec<Vec<u8>> = (0..MAX_TXT_STRINGS)
+        .map(|i| format!("k{i}=v").into_bytes())
+        .collect();
+    assert_eq!(Txt::parse(&many).ws_path(), Ok("/"));
+    assert!(!Txt::parse(&many).truncated());
+    many.push(b"path=/oca".to_vec());
+    let txt = Txt::parse(&many);
+    assert!(txt.truncated());
+    assert_eq!(txt.ws_path(), Err(PathError::Invalid));
+    // A string too long for its length byte could be the path.
+    let mut long = b"path=/".to_vec();
+    long.resize(256, b'a');
+    let txt = Txt::parse([long]);
+    assert!(txt.truncated());
+    assert_eq!(txt.ws_path(), Err(PathError::Invalid));
+    // A path kept before the cap is still read.
+    let mut first = vec![b"path=/oca".to_vec()];
+    first.extend((0..100).map(|i| format!("k{i}=v").into_bytes()));
+    assert_eq!(Txt::parse(&first).ws_path(), Ok("/oca"));
+    // Drops that cannot hide a path key (repeats, bad keys) are not a cap.
+    let txt = Txt::parse([&b"=x"[..], b"\xffk=1", b"k=1", b"K=2"]);
+    assert_eq!(txt.dropped(), 3);
+    assert!(!txt.truncated());
+    assert_eq!(txt.ws_path(), Ok("/"));
+
+    // The table's byte cap: the WebSocket way is not picked, and says why.
+    let mut limits = TableLimits::default();
+    limits.max_txt_bytes = 22;
+    let mut table = DeviceTable::new(limits);
+    let a = [ip(10)];
+    let txt = Txt::for_service(Transport::WebSocket, Some("/oca"))
+        .unwrap()
+        .to_strings();
+    table
+        .seen(
+            &Seen::new("_ocaws._tcp", AMP, 1, "amp.local", 65001)
+                .with_addresses(&a)
+                .with_txt(&txt),
+        )
+        .unwrap();
+    let way = &table.get(AMP).unwrap().ways()[0];
+    assert!(way.txt().truncated());
+    assert_eq!(way.txt().ws_path(), Err(PathError::Invalid));
+    assert!(no_way(&table).bad_path);
+}

@@ -45,7 +45,9 @@ AES70-3-2024); they are listed under "Provisional rules" below and in
   (binary and non-UTF-8 kept as they are), and unknown keys are kept. A
   string with an empty key or a key outside printable ASCII, a string over
   255 bytes, a repeated key, and every string past the first 64 are
-  dropped and counted (`Txt::dropped`). `txtvers`, `protovers` and
+  dropped and counted (`Txt::dropped`); when a cap dropped any,
+  `Txt::truncated` says so, and `ws_path` is then invalid rather than the
+  root if the key is missing. `txtvers`, `protovers` and
   `ws_path` read the three AES70 keys, each with a defined result for every
   value.
 - `instance_name`: the device name, else the model name, else
@@ -141,7 +143,7 @@ cannot:
 ## Provisional rules
 
 - an announced TXT record is txtvers=1, then protovers=1, then (for _ocaws._tcp only, and not at the root) path= and the path, in that order; protovers=1 is the owner's ruling, not yet checked against the discovery clause of AES70-3-2024
-- the path key of _ocaws._tcp carries the WebSocket path; absent means the root; a value that is not a path (empty, a flag, no leading /, a byte outside ! to ~, a #) makes that way unusable
+- the path key of _ocaws._tcp carries the WebSocket path; absent means the root, unless a cap (string count, string length, bytes per way) dropped strings, when it is invalid; a value that is not a path (empty, a flag, no leading /, a byte outside ! to ~, a #) makes that way unusable
 - a path value with no leading / is refused, not read as relative to the root: where path is defined (AES70-3, or AES70-4 Table 5) is not yet read, and guessing could send a controller to the wrong resource
 - the secure WebSocket service type is not known, so no spelling of it is accepted
 - the instance name is the device name, else the model name, else AES70 device; control characters become spaces, characters that show nothing (white space, zero-width, bidirectional controls) are trimmed from the ends, a name with nothing else is unusable, and it is cut to 63 bytes on a character boundary, before a character whose combining marks would be cut off (best effort, with no Unicode tables)
