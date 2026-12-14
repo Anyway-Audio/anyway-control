@@ -19,7 +19,7 @@
 //! Lists are `[a, b]` (2-D: `[[a, b], [c, d]]`), structs
 //! `{a, b}` in field order, maps `{k: v}`, a variant `<index>:<value>`.
 
-use crate::print::{escape_arg, needs_escape};
+use crate::print::{escape_arg, MarkRun};
 use aes70_controller::model::{EnumDesc, TypeDesc};
 use aes70_controller::ocp1::Value;
 use std::fmt::Write;
@@ -157,18 +157,20 @@ fn list<T>(
     out.push(close);
 }
 
-/// `s` quoted with JSON escapes, every character [`needs_escape`]
-/// names escaped (as `\uXXXX` when JSON has no shorter form).
+/// `s` quoted with JSON escapes, every character [`MarkRun`] escapes
+/// (what `needs_escape` names, a long run of combining marks) escaped (as `\uXXXX` when JSON has no shorter form).
 fn quote(out: &mut String, s: &str) {
     out.push('"');
+    let mut run = MarkRun::default();
     for c in s.chars() {
+        let escaped = run.escapes(c);
         match c {
             '"' => out.push_str("\\\""),
             '\\' => out.push_str("\\\\"),
             '\n' => out.push_str("\\n"),
             '\r' => out.push_str("\\r"),
             '\t' => out.push_str("\\t"),
-            c if needs_escape(c) => {
+            c if escaped => {
                 let mut units = [0u16; 2];
                 for unit in c.encode_utf16(&mut units) {
                     // Writing to a String does not fail.
@@ -768,6 +770,14 @@ mod tests {
             parse_value(&list, &listed),
             Ok(Value::List(vec![Value::String(s.into())]))
         );
+        // Tag characters as surrogate pairs; marks past 8 in a row escaped.
+        let s = format!("\u{61c}t\u{e0041}e{}", "\u{301}".repeat(9));
+        let text = format_value(&TypeDesc::String, &Value::String(s.clone()));
+        assert_eq!(
+            text,
+            format!("\"\\u061ct\\udb40\\udc41e{}\\u0301\"", "\u{301}".repeat(8))
+        );
+        assert_eq!(parse_value(&TypeDesc::String, &s), Ok(Value::String(s)));
     }
 
     /// Each refusal names the form expected.
