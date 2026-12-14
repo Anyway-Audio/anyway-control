@@ -1,16 +1,57 @@
 [package]
 name = "aes70-discovery"
-description = "AES70 (OCA) discovery rules for DNS-SD, with no networking: the service types and their spellings, the TXT record, instance names and their renaming, one record per device across its services, and the choice of how to connect. no_std."
+description = "AES70 (OCA) discovery over DNS-SD: the rules (service types and their spellings, the TXT record, instance names and their renaming, one record per device across its services, the choice of how to connect), no_std; and with feature net, announcing, browsing, finding by name and a connector, over paradiso-dns."
 edition.workspace = true
-# The workspace's (1.81, for core::error::Error). Checked with cargo +1.81.0
-# by scripts/check.sh when that toolchain is installed.
+# The workspace's (1.81, for core::error::Error), without features. Checked
+# with cargo +1.81.0 by scripts/check.sh. The feature net needs 1.85
+# (paradiso-dns's rust-version), checked with cargo +1.85.0.
 rust-version.workspace = true
 license.workspace = true
 version.workspace = true
 repository.workspace = true
 keywords = ["aes70", "oca", "dns-sd", "mdns", "discovery"]
 categories = ["multimedia::audio", "network-programming", "no-std"]
-# Not on crates.io until the network side (task 9 of plan 5b) is in.
+# Not on crates.io until the owner says so (its network side is new).
 publish = false
 
 [dependencies]
+# The mDNS engine of the network side (feature net): MPL-2.0, Rust 1.85,
+# with socket2, if-addrs and libc under its std feature.
+paradiso-dns = { version = "=0.1.0-alpha.2", features = ["std"], optional = true }
+# The async face of the network side: tokio's channels and TcpStream, as
+# aes70-net uses them.
+tokio = { version = "1.44", default-features = false, features = ["net", "sync"], optional = true }
+# announce_server (feature server): the device server and its device.
+aes70-net = { path = "../aes70-net", features = ["web"], optional = true }
+aes70-device = { path = "../aes70-device", optional = true }
+
+[features]
+default = []
+# The network side: announce, browse, find, connector (module net). Needs
+# Rust 1.85 (paradiso-dns's and tokio's rust-version) and std; without it
+# the crate is the rules alone, no_std, on 1.81.
+net = ["dep:paradiso-dns", "dep:tokio"]
+# net::announce_server: announces an aes70-net Server and follows its
+# device name. Rust 1.85, as aes70-net.
+server = ["net", "dep:aes70-net", "dep:aes70-device", "tokio/rt", "tokio/time", "tokio/macros"]
+
+[dev-dependencies]
+# Its test-hooks feature: Mdns::start_for_test, a driver on loopback only,
+# on a group and port of the test's own (tests/net_loopback.rs).
+paradiso-dns = { version = "=0.1.0-alpha.2", features = ["std", "test-hooks"] }
+# The connector under the live mirror (tests/net.rs).
+aes70-net = { path = "../aes70-net", features = ["controller"] }
+tokio = { version = "1.44", default-features = false, features = ["io-util", "macros", "net", "rt", "rt-multi-thread", "time", "test-util"] }
+aes70-device = { path = "../aes70-device" }
+
+[[test]]
+name = "net"
+required-features = ["net"]
+
+[[test]]
+name = "net_loopback"
+required-features = ["net"]
+
+[[test]]
+name = "net_server"
+required-features = ["server"]

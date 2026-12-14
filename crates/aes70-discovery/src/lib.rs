@@ -7,8 +7,15 @@
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 extern crate alloc;
+#[cfg(feature = "net")]
+extern crate std;
 
 mod instance;
+// The network side needs Rust 1.85 (paradiso-dns's rust-version), above
+// the crate's 1.81: its README and Cargo.toml say so.
+#[cfg(feature = "net")]
+#[clippy::msrv = "1.85"]
+pub mod net;
 mod table;
 mod transport;
 mod txt;
@@ -38,4 +45,6 @@ pub const PROVISIONAL: &[&str] = &[
     "when the ways of one record name more than one host (ASCII case and one trailing dot aside), pick chooses none and lists each host (PickError::Ambiguous); pick_on and pick_host choose explicitly; this is an aid for the user interface, not authentication",
     "received IPv6 addresses are dropped and counted: the owner ruled IPv4 only for now",
     "a received port is any port but 0; the port range 49152 to 65535 that the compliance tool asks of devices is not checked",
+    "find chooses 250 ms after it first sees the name (FindOptions::settle), not at its timeout: answers shared by several responders come 20 to 120 ms after a question (RFC 6762 §6), so a host that claims the name later than that is not seen by that find",
+    "an announced device keeps one instance name for all its services: a conflict on one moves them all to the next number; a second port (or path) for a service type cannot share that name and is not announced",
 ];
