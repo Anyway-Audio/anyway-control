@@ -126,7 +126,20 @@ impl Txt {
         I: IntoIterator,
         I::Item: AsRef<[u8]>,
     {
+        Txt::parse_within(strings, usize::MAX)
+    }
+
+    /// As [`Txt::parse`], keeping at most `max_bytes` bytes as on the wire
+    /// (each string kept and its length byte): the first string kept that
+    /// would pass the bound, and every string after it, is dropped.
+    pub(crate) fn parse_within<I>(strings: I, max_bytes: usize) -> Txt
+    where
+        I: IntoIterator,
+        I::Item: AsRef<[u8]>,
+    {
         let mut txt = Txt::default();
+        let mut bytes = 0usize;
+        let mut over = false;
         for (i, string) in strings.into_iter().enumerate() {
             let string = string.as_ref();
             if i >= MAX_TXT_STRINGS {
@@ -151,6 +164,12 @@ impl Txt {
                 continue;
             };
             if key.is_empty() || !printable || txt.get(key).is_some() {
+                txt.dropped += 1;
+                continue;
+            }
+            bytes = bytes.saturating_add(string.len() + 1);
+            if over || bytes > max_bytes {
+                over = true;
                 txt.dropped += 1;
                 continue;
             }

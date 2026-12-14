@@ -116,7 +116,7 @@ crate.
   `std`) and `aes70-web` for `wasm32-unknown-unknown`.
 - New crate `aes70-discovery`, at the workspace version, with no
   dependencies: the DNS-SD rules of AES70 discovery, no networking yet.
-  Rust 1.81. `scripts/check.sh` checks it on 1.81.0 and builds it for
+  Not published until its network side is in. Rust 1.81. `scripts/check.sh` checks it on 1.81.0 and builds it for
   `thumbv7em-none-eabihf` and `wasm32-unknown-unknown`. See its README.
 
 ## Changes in 0.1.0-alpha.5

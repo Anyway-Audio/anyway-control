@@ -29,7 +29,7 @@ cargo test -p aes70-net --no-default-features --features web,controller
 if rustup toolchain list 2>/dev/null | grep -q '^1\.81\.0'; then
     cargo +1.81.0 check -p aes70-model -p aes70-ocp1 -p aes70-discovery
 else
-    echo "SKIP: Rust 1.81.0 not installed; aes70-model and aes70-ocp1 not checked on their rust-version"
+    echo "SKIP: Rust 1.81.0 not installed; aes70-model, aes70-ocp1 and aes70-discovery not checked on their rust-version"
 fi
 if rustup toolchain list 2>/dev/null | grep -q '^1\.82\.0'; then
     cargo +1.82.0 check -p aes70-device

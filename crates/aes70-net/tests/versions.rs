@@ -7,8 +7,9 @@
 //! `Cargo.toml` leaves the file out of the package (`exclude`); it runs in
 //! the repository.
 
-/// The published crates (the five, and aes70-web and aes70-discovery,
-/// first published with a later alpha) are one release: every dependency on a sibling that
+/// The published crates (the five, and aes70-web, first published with
+/// 0.1.0-alpha.6; aes70-discovery is read too, though not yet published)
+/// are one release: every dependency on a sibling that
 /// carries a version carries exactly the workspace version.
 #[test]
 fn versions_agree() {

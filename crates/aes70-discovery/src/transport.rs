@@ -35,7 +35,7 @@ pub enum Transport {
 impl Transport {
     /// Every service type, in the order of the table in the IANA
     /// registrations as this project lists them.
-    pub const ALL: [Transport; 5] = [
+    pub const ALL: &'static [Transport] = &[
         Transport::Tcp,
         Transport::TcpSecure,
         Transport::Udp,
@@ -63,8 +63,10 @@ impl Transport {
 
     /// Reads a service type as it may be seen on the wire: in any ASCII
     /// case, with or without the domain `local`, with or without the
-    /// trailing dot. Any other domain, a subtype, an empty label or a
-    /// type that is not AES70's is refused.
+    /// trailing dot. A type that is not AES70's, a subtype, or an empty
+    /// label anywhere (`_oca._tcp..`, `_oca._tcp.local..`) is
+    /// [`ServiceTypeError::Unknown`]; one of AES70's types in a domain
+    /// other than `local` is [`ServiceTypeError::Domain`].
     ///
     /// ```
     /// use aes70_discovery::{ServiceTypeError, Transport};
@@ -84,8 +86,12 @@ impl Transport {
         let (Some(service), Some(proto)) = (labels.next(), labels.next()) else {
             return Err(ServiceTypeError::Unknown);
         };
+        if s.split('.').any(str::is_empty) {
+            return Err(ServiceTypeError::Unknown);
+        }
         let transport = Transport::ALL
-            .into_iter()
+            .iter()
+            .copied()
             .find(|t| {
                 let (ts, tp) = t.service_type().split_once('.').unwrap_or_default();
                 service.eq_ignore_ascii_case(ts) && proto.eq_ignore_ascii_case(tp)

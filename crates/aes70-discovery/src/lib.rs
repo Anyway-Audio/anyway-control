@@ -15,7 +15,8 @@ mod txt;
 
 pub use instance::{instance_name, numbered_instance, DEFAULT_INSTANCE, MAX_INSTANCE_LEN};
 pub use table::{
-    Candidate, Change, DeviceRecord, DeviceTable, PickError, Seen, SeenError, TableLimits, Way,
+    Candidate, Change, DeviceRecord, DeviceTable, HostChoice, NoWay, PickError, Seen, SeenError,
+    TableLimits, Way,
 };
 pub use transport::{ServiceTypeError, Transport};
 pub use txt::{
@@ -28,10 +29,13 @@ pub use txt::{
 pub const PROVISIONAL: &[&str] = &[
     "an announced TXT record is txtvers=1, then protovers=1, then (for _ocaws._tcp only, and not at the root) path= and the path, in that order; protovers=1 is the owner's ruling, not yet checked against the discovery clause of AES70-3-2024",
     "the path key of _ocaws._tcp carries the WebSocket path; absent means the root; a value that is not a path (empty, a flag, no leading /, a byte outside ! to ~, a #) makes that way unusable",
+    "a path value with no leading / is refused, not read as relative to the root: where path is defined (AES70-3, or AES70-4 Table 5) is not yet read, and guessing could send a controller to the wrong resource",
     "the secure WebSocket service type is not known, so no spelling of it is accepted",
-    "the instance name is the device name, else the model name, else AES70 device; control characters become spaces, the ends are trimmed of white space, and it is cut to 63 bytes on a character boundary",
+    "the instance name is the device name, else the model name, else AES70 device; control characters become spaces, characters that show nothing (white space, zero-width, bidirectional controls) are trimmed from the ends, a name with nothing else is unusable, and it is cut to 63 bytes on a character boundary, before a character whose combining marks would be cut off (best effort, with no Unicode tables)",
     "a renamed instance is the name, cut so that the whole fits in 63 bytes, then a space and the number in parentheses, from (2)",
     "one record per instance name, whatever the interface: names that differ only in ASCII case are one name, others are compared byte for byte",
     "ways to connect are picked TCP first, then WebSocket; the secure types and UDP are never picked; among addresses, link-local (169.254/16) last, then the lowest address, then the lowest interface",
+    "when the ways of one record name more than one host (ASCII case and one trailing dot aside), pick chooses none and lists each host (PickError::Ambiguous); pick_on and pick_host choose explicitly; this is an aid for the user interface, not authentication",
+    "received IPv6 addresses are dropped and counted: the owner ruled IPv4 only for now",
     "a received port is any port but 0; the port range 49152 to 65535 that the compliance tool asks of devices is not checked",
 ];

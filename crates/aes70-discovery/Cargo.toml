@@ -10,6 +10,7 @@ version.workspace = true
 repository.workspace = true
 keywords = ["aes70", "oca", "dns-sd", "mdns", "discovery"]
 categories = ["multimedia::audio", "network-programming", "no-std"]
-publish = true
+# Not on crates.io until the network side (task 9 of plan 5b) is in.
+publish = false
 
 [dependencies]

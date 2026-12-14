@@ -5,11 +5,11 @@
 //! The discovery rules: TXT records, instance names, service types, the
 //! merged device table and the picker.
 
-use std::net::Ipv4Addr;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
 use aes70_discovery::{
-    instance_name, numbered_instance, Change, DeviceTable, PathError, Seen, SeenError,
-    ServiceTypeError, TableLimits, Transport, Txt, DEFAULT_INSTANCE, MAX_INSTANCE_LEN,
+    instance_name, numbered_instance, Change, DeviceTable, NoWay, PathError, PickError, Seen,
+    SeenError, ServiceTypeError, TableLimits, Transport, Txt, DEFAULT_INSTANCE, MAX_INSTANCE_LEN,
     MAX_PATH_LEN, MAX_TXT_STRINGS,
 };
 
@@ -19,15 +19,19 @@ fn strings(txt: &Txt) -> Vec<Vec<u8>> {
 
 const AMP: &str = "Stage Left Amp";
 
-fn ip(d: u8) -> Ipv4Addr {
-    Ipv4Addr::new(192, 0, 2, d)
+fn ip(d: u8) -> IpAddr {
+    IpAddr::V4(Ipv4Addr::new(192, 0, 2, d))
+}
+
+fn v4(a: u8, b: u8, c: u8, d: u8) -> IpAddr {
+    IpAddr::V4(Ipv4Addr::new(a, b, c, d))
 }
 
 // ---- TXT ----------------------------------------------------------------
 
 #[test]
 fn txt_txtvers_then_protovers() {
-    for t in Transport::ALL {
+    for &t in Transport::ALL {
         let txt = Txt::for_service(t, None).unwrap();
         assert_eq!(
             strings(&txt),
@@ -206,7 +210,7 @@ fn ws_path_omitted_at_root() {
 
 #[test]
 fn ws_path_only_on_websocket() {
-    for t in Transport::ALL {
+    for &t in Transport::ALL {
         if t == Transport::WebSocket {
             continue;
         }
@@ -372,7 +376,7 @@ fn type_spellings_normalise() {
         }
         all
     };
-    for t in Transport::ALL {
+    for &t in Transport::ALL {
         assert_eq!(Transport::from_service_type(t.service_type()), Ok(t));
         for s in spellings(t.service_type()) {
             assert_eq!(Transport::from_service_type(&s), Ok(t), "{s}");
@@ -410,6 +414,9 @@ fn type_spellings_normalise() {
         "_oca\\._tcp",
         "_oca._tcp\u{0}",
         "_ocа._tcp", // Cyrillic a
+        "_oca._tcp..",
+        "_oca._tcp.local..",
+        "_oca..local",
     ] {
         assert_eq!(
             Transport::from_service_type(unknown),
@@ -421,8 +428,6 @@ fn type_spellings_normalise() {
         "_oca._tcp.example.com",
         "_oca._tcp.example.com.",
         "_oca._tcp.local.local",
-        "_oca._tcp..",
-        "_oca._tcp.local..",
         "_oca._tcp.lan",
     ] {
         assert_eq!(
@@ -608,22 +613,22 @@ fn addresses_filtered_sorted_bounded() {
     limits.max_addresses = 3;
     let mut table = DeviceTable::new(limits);
     let addrs = [
-        Ipv4Addr::new(169, 254, 7, 7),
+        v4(169, 254, 7, 7),
         ip(30),
-        Ipv4Addr::UNSPECIFIED,
-        Ipv4Addr::BROADCAST,
-        Ipv4Addr::new(224, 0, 0, 251),
+        v4(0, 0, 0, 0),
+        v4(255, 255, 255, 255),
+        v4(224, 0, 0, 251),
         ip(30),
         ip(5),
         ip(200),
-        Ipv4Addr::LOCALHOST,
+        v4(10, 1, 1, 1),
     ];
     let s = Seen::new("_oca._tcp", AMP, 1, "amp.local", 65000).with_addresses(&addrs);
     table.seen(&s).unwrap();
     // Link-local kept, but last; the bound keeps the first three.
     assert_eq!(
         table.get(AMP).unwrap().ways()[0].addresses(),
-        [Ipv4Addr::LOCALHOST, ip(5), ip(30)]
+        [v4(10, 1, 1, 1), ip(5), ip(30)]
     );
     // A way with no address yet is held, and gains them later.
     let s = Seen::new("_oca._udp", AMP, 1, "amp.local", 65000);
@@ -706,23 +711,32 @@ fn pick_never_secure_or_udp_and_says_so() {
     }
     let rec = table.get(AMP).unwrap();
     assert!(rec.candidates().is_empty());
-    let e = rec.pick().unwrap_err();
+    let PickError::NoWay(e) = rec.pick().unwrap_err() else {
+        panic!("not NoWay")
+    };
     assert_eq!(
         e.unsupported,
         [Transport::TcpSecure, Transport::Udp, Transport::UdpSecure]
     );
-    assert!(!e.without_address && !e.bad_path);
-    let text = e.to_string();
+    assert!(!e.without_address && !e.bad_path && !e.addresses_dropped);
+    let text = rec.pick().unwrap_err().to_string();
     assert!(
         text.contains("_ocasec._tcp") && text.contains("_oca._udp"),
         "{text}"
     );
-    for t in Transport::ALL {
+    for &t in Transport::ALL {
         assert_eq!(
             t.usable(),
             matches!(t, Transport::Tcp | Transport::WebSocket),
             "{t}"
         );
+    }
+}
+
+fn no_way(table: &DeviceTable) -> NoWay {
+    match table.get(AMP).unwrap().pick() {
+        Err(PickError::NoWay(e)) => e,
+        other => panic!("not NoWay: {other:?}"),
     }
 }
 
@@ -732,7 +746,7 @@ fn pick_skips_ways_without_address_or_with_bad_path() {
     table
         .seen(&Seen::new("_oca._tcp", AMP, 1, "amp.local", 65000))
         .unwrap();
-    let e = table.get(AMP).unwrap().pick().unwrap_err();
+    let e = no_way(&table);
     assert!(e.without_address && e.unsupported.is_empty());
 
     let a = [ip(10)];
@@ -744,7 +758,7 @@ fn pick_skips_ways_without_address_or_with_bad_path() {
                 .with_txt(&bad),
         )
         .unwrap();
-    let e = table.get(AMP).unwrap().pick().unwrap_err();
+    let e = no_way(&table);
     assert!(e.without_address && e.bad_path);
 
     // The WebSocket way at its root, with an address: picked, path "/".
@@ -760,8 +774,8 @@ fn pick_skips_ways_without_address_or_with_bad_path() {
 
 #[test]
 fn pick_deterministic_among_addresses() {
-    let ll = Ipv4Addr::new(169, 254, 1, 1);
-    let sets: [(u32, &[Ipv4Addr]); 3] = [(3, &[ip(20), ll]), (2, &[ip(9), ip(5)]), (1, &[ip(9)])];
+    let ll = v4(169, 254, 1, 1);
+    let sets: [(u32, &[IpAddr]); 3] = [(3, &[ip(20), ll]), (2, &[ip(9), ip(5)]), (1, &[ip(9)])];
     let mut orders = Vec::new();
     for rev in [false, true] {
         let mut table = DeviceTable::new(TableLimits::default());
@@ -798,4 +812,412 @@ fn errors_display() {
     is_error(&ServiceTypeError::Domain);
     is_error(&PathError::NotWebSocket);
     is_error(&SeenError::Port);
+}
+
+// ---- Fix round 1: intake, ambiguity, bounds -----------------------------
+
+#[test]
+fn intake_drops_addresses_pointing_elsewhere() {
+    // The reviewer's cases: a loopback address beside a real one, and an
+    // address in 0.0.0.0/8, both from the network.
+    let mut table = DeviceTable::new(TableLimits::default());
+    let a = [v4(127, 0, 0, 1), ip(50)];
+    let s = Seen::new("_oca._tcp", AMP, 1, "amp.local", 65000).with_addresses(&a);
+    table.seen(&s).unwrap();
+    let way = &table.get(AMP).unwrap().ways()[0];
+    assert_eq!(way.addresses(), [ip(50)]);
+    assert_eq!(way.dropped_addresses(), 1);
+    assert_eq!(table.get(AMP).unwrap().pick().unwrap().address, ip(50));
+
+    let mut table = DeviceTable::new(TableLimits::default());
+    let a = [v4(0, 0, 6, 101)];
+    table
+        .seen(&Seen::new("_oca._tcp", AMP, 1, "amp.local", 65000).with_addresses(&a))
+        .unwrap();
+    let e = no_way(&table);
+    assert!(e.addresses_dropped && !e.without_address, "{e:?}");
+    let text = table.get(AMP).unwrap().pick().unwrap_err().to_string();
+    assert!(text.contains("dropped"), "{text}");
+
+    // Every range that does not name a peer on the link.
+    let mut table = DeviceTable::new(TableLimits::default());
+    let a = [
+        v4(127, 1, 2, 3),
+        v4(0, 0, 0, 0),
+        v4(0, 255, 255, 255),
+        v4(240, 0, 0, 1),
+        v4(255, 255, 255, 254),
+        v4(255, 255, 255, 255),
+        v4(224, 0, 0, 251),
+        v4(239, 1, 1, 1),
+        ip(7),
+    ];
+    table
+        .seen(&Seen::new("_oca._tcp", AMP, 1, "amp.local", 65000).with_addresses(&a))
+        .unwrap();
+    let way = &table.get(AMP).unwrap().ways()[0];
+    assert_eq!(way.addresses(), [ip(7)]);
+    assert_eq!(way.dropped_addresses(), 8);
+}
+
+#[test]
+fn loopback_kept_only_on_a_loopback_interface() {
+    let mut table = DeviceTable::new(TableLimits::default());
+    let a = [
+        v4(127, 0, 0, 1),
+        v4(127, 9, 9, 9),
+        v4(0, 0, 0, 1),
+        v4(240, 0, 0, 1),
+    ];
+    let s = Seen::new("_oca._tcp", AMP, 7, "amp.local", 65000)
+        .with_addresses(&a)
+        .with_loopback_interface(true);
+    assert!(s.loopback_interface);
+    assert!(!Seen::new("_oca._tcp", AMP, 7, "amp.local", 65000).loopback_interface);
+    table.seen(&s).unwrap();
+    let way = &table.get(AMP).unwrap().ways()[0];
+    assert_eq!(way.addresses(), [v4(127, 0, 0, 1), v4(127, 9, 9, 9)]);
+    assert_eq!(way.dropped_addresses(), 2);
+}
+
+#[test]
+fn ipv6_dropped_and_counted() {
+    let mut table = DeviceTable::new(TableLimits::default());
+    let a = [
+        IpAddr::V6(Ipv6Addr::LOCALHOST),
+        IpAddr::V6(Ipv6Addr::new(0x2001, 0xdb8, 0, 0, 0, 0, 0, 1)),
+        IpAddr::V6(Ipv6Addr::new(0xfe80, 0, 0, 0, 0, 0, 0, 1)),
+        ip(10),
+    ];
+    table
+        .seen(&Seen::new("_oca._tcp", AMP, 1, "amp.local", 65000).with_addresses(&a))
+        .unwrap();
+    let way = &table.get(AMP).unwrap().ways()[0];
+    assert_eq!(way.addresses(), [ip(10)]);
+    assert_eq!(way.dropped_addresses(), 3);
+}
+
+#[test]
+fn differing_hosts_are_ambiguous() {
+    let mut table = DeviceTable::new(TableLimits::default());
+    let real = [ip(10)];
+    let spoof = [ip(1)];
+    table
+        .seen(&Seen::new("_oca._tcp", AMP, 1, "amp.local", 65000).with_addresses(&real))
+        .unwrap();
+    // Another spelling of the same host is the same host.
+    table
+        .seen(&Seen::new("_ocaws._tcp", AMP, 1, "AMP.local.", 65001).with_addresses(&real))
+        .unwrap();
+    assert_eq!(table.get(AMP).unwrap().hosts(), ["amp.local"]);
+    assert_eq!(table.get(AMP).unwrap().pick().unwrap().address, ip(10));
+
+    // A second host claims the name on another link.
+    table
+        .seen(&Seen::new("_oca._tcp", AMP, 2, "spoof.local", 65000).with_addresses(&spoof))
+        .unwrap();
+    let rec = table.get(AMP).unwrap();
+    assert_eq!(rec.hosts(), ["amp.local", "spoof.local"]);
+    let Err(PickError::Ambiguous(choices)) = rec.pick() else {
+        panic!("not Ambiguous: {:?}", rec.pick())
+    };
+    assert_eq!(choices.len(), 2);
+    assert_eq!(choices[0].host, "amp.local");
+    assert_eq!(choices[0].interfaces, [1]);
+    let c0: Vec<_> = choices[0]
+        .candidates
+        .iter()
+        .map(|c| (c.transport, c.address))
+        .collect();
+    assert_eq!(
+        c0,
+        [(Transport::Tcp, ip(10)), (Transport::WebSocket, ip(10))]
+    );
+    assert_eq!(choices[1].host, "spoof.local");
+    assert_eq!(choices[1].interfaces, [2]);
+    assert_eq!(choices[1].candidates[0].address, ip(1));
+    let text = rec.pick().unwrap_err().to_string();
+    assert!(
+        text.contains("amp.local") && text.contains("spoof.local"),
+        "{text}"
+    );
+
+    // The caller chooses explicitly.
+    assert_eq!(rec.pick_on(1).unwrap().address, ip(10));
+    assert_eq!(rec.pick_on(2).unwrap().address, ip(1));
+    assert!(matches!(rec.pick_on(3), Err(PickError::NoWay(_))));
+    assert_eq!(rec.pick_host("Amp.Local.").unwrap().address, ip(10));
+    assert_eq!(rec.pick_host("spoof.local").unwrap().address, ip(1));
+    assert!(matches!(
+        rec.pick_host("other.local"),
+        Err(PickError::NoWay(_))
+    ));
+
+    // Two hosts on one interface: pick_on is ambiguous too.
+    table
+        .seen(&Seen::new("_ocaws._tcp", AMP, 2, "amp.local", 65001).with_addresses(&real))
+        .unwrap();
+    let rec = table.get(AMP).unwrap();
+    assert!(matches!(rec.pick_on(2), Err(PickError::Ambiguous(_))));
+    assert_eq!(rec.pick_host("amp.local").unwrap().interface, 1);
+
+    // A host whose only ways cannot be used still makes it ambiguous.
+    let mut table = DeviceTable::new(TableLimits::default());
+    table
+        .seen(&Seen::new("_oca._tcp", AMP, 1, "amp.local", 65000).with_addresses(&real))
+        .unwrap();
+    table
+        .seen(&Seen::new("_ocasec._tcp", AMP, 1, "other.local", 65000).with_addresses(&spoof))
+        .unwrap();
+    let Err(PickError::Ambiguous(choices)) = table.get(AMP).unwrap().pick() else {
+        panic!("not Ambiguous")
+    };
+    assert!(choices[1].candidates.is_empty());
+    // Once the second host's way goes, the name is plain again.
+    table.lost("_ocasec._tcp", AMP, 1).unwrap();
+    assert_eq!(table.get(AMP).unwrap().pick().unwrap().address, ip(10));
+}
+
+#[test]
+fn txt_bytes_bounded_per_way() {
+    assert_eq!(TableLimits::default().max_txt_bytes, 1300);
+    let mut table = DeviceTable::new(TableLimits::default());
+    // 20 strings of 100 bytes, 101 on the wire with the length byte: 12
+    // fit in 1300, the rest are dropped.
+    let txt: Vec<Vec<u8>> = (0..20)
+        .map(|i| {
+            let mut s = format!("k{i:02}=").into_bytes();
+            s.resize(100, b'v');
+            s
+        })
+        .collect();
+    table
+        .seen(&Seen::new("_oca._tcp", AMP, 1, "amp.local", 65000).with_txt(&txt))
+        .unwrap();
+    let t = table.get(AMP).unwrap().ways()[0].txt();
+    assert_eq!(t.entries().len(), 12);
+    assert_eq!(t.dropped(), 8);
+    assert_eq!(t.entries()[11].key(), "k11");
+
+    let mut limits = TableLimits::default();
+    limits.max_txt_bytes = 22;
+    let mut table = DeviceTable::new(limits);
+    let txt = Txt::for_service(Transport::Tcp, None).unwrap().to_strings();
+    table
+        .seen(&Seen::new("_oca._tcp", AMP, 1, "amp.local", 65000).with_txt(&txt))
+        .unwrap();
+    // txtvers=1 is 10 bytes on the wire, protovers=1 12: both fit in 22.
+    assert_eq!(table.get(AMP).unwrap().ways()[0].txt().protovers(), Some(1));
+    limits.max_txt_bytes = 21;
+    let mut table = DeviceTable::new(limits);
+    table
+        .seen(&Seen::new("_oca._tcp", AMP, 1, "amp.local", 65000).with_txt(&txt))
+        .unwrap();
+    let t = table.get(AMP).unwrap().ways()[0].txt();
+    assert_eq!(
+        (t.txtvers(), t.protovers(), t.dropped()),
+        (Some(1), None, 1)
+    );
+}
+
+#[test]
+fn full_table_refuses_and_counts() {
+    let mut limits = TableLimits::default();
+    limits.max_devices = 1;
+    let mut table = DeviceTable::new(limits);
+    assert!(!table.is_full());
+    assert_eq!(table.full_refusals(), 0);
+    table
+        .seen(&Seen::new("_oca._tcp", "A", 1, "a.local", 1))
+        .unwrap();
+    assert!(table.is_full());
+    for _ in 0..3 {
+        assert_eq!(
+            table.seen(&Seen::new("_oca._tcp", "B", 1, "b.local", 1)),
+            Err(SeenError::Full)
+        );
+    }
+    assert_eq!(table.full_refusals(), 3);
+    // Nothing was evicted.
+    assert!(table.get("A").is_some());
+    // Other refusals are not counted there.
+    let _ = table.seen(&Seen::new("_oca._tcp", "A", 1, "a.local", 0));
+    assert_eq!(table.full_refusals(), 3);
+    table.lost("_oca._tcp", "A", 1).unwrap();
+    assert!(!table.is_full());
+}
+
+#[test]
+fn instance_without_visible_character_is_unusable() {
+    for invisible in [
+        "\u{200b}",
+        "\u{200c}\u{200d}",
+        "\u{2060}",
+        "\u{feff}",
+        "\u{202e}\u{202a}",
+        "\u{2066}\u{2069}",
+        "\u{200e}\u{200f}\u{61c}",
+        " \u{200b}\t\u{feff}\u{1} ",
+    ] {
+        assert_eq!(
+            instance_name(invisible, "Model 2"),
+            "Model 2",
+            "{invisible:?}"
+        );
+        assert_eq!(
+            instance_name("", invisible),
+            DEFAULT_INSTANCE,
+            "{invisible:?}"
+        );
+    }
+    // Stripped from the ends; kept inside.
+    assert_eq!(
+        instance_name("\u{200b}\u{202e}Amp\u{2060}\u{feff}", ""),
+        "Amp"
+    );
+    assert_eq!(instance_name("A\u{200d}B", ""), "A\u{200d}B");
+    // A cut that leaves an invisible character at the end drops it.
+    let name = format!("{}\u{200b}xyz", "a".repeat(62));
+    assert_eq!(instance_name(&name, ""), "a".repeat(62));
+}
+
+#[test]
+fn cut_keeps_combining_marks_with_their_base() {
+    // "a", then 21 times e + U+0301 (3 bytes): 64 bytes. A cut at 63
+    // would strip the last e of its accent: the whole e goes.
+    let name = format!("a{}", "e\u{301}".repeat(21));
+    assert_eq!(
+        instance_name(&name, ""),
+        format!("a{}", "e\u{301}".repeat(20))
+    );
+    // Exactly 63 bytes: kept whole.
+    let name = "e\u{301}".repeat(21);
+    assert_eq!(instance_name(&name, ""), name);
+    // A base with two marks, the cut between them.
+    let name = format!("{}o\u{308}\u{304}", "a".repeat(59));
+    assert_eq!(instance_name(&name, ""), "a".repeat(59));
+    // Variation selector, ZWJ sequence, skin tone, enclosing keycap.
+    for tail in [
+        "\u{2764}\u{fe0f}",
+        "\u{1f468}\u{200d}\u{1f3a4}",
+        "\u{1f44d}\u{1f3fd}",
+        "1\u{20e3}",
+        "x\u{fe20}\u{fe21}",
+        "x\u{1ab0}",
+        "x\u{1dc0}",
+    ] {
+        let name = format!("{}{tail}", "a".repeat(60));
+        let cut = instance_name(&name, "");
+        assert!(name.len() > 63 || cut == name, "{tail:?}");
+        if name.len() > 63 {
+            assert_eq!(cut, "a".repeat(60), "{tail:?}");
+        }
+    }
+    // With the suffix too.
+    let base = format!("{}e\u{301}", "a".repeat(58));
+    assert_eq!(
+        numbered_instance(&base, 2),
+        format!("{} (2)", "a".repeat(58))
+    );
+    // Best effort: a name that is one base and only marks past 63 bytes is
+    // cut between marks rather than emptied.
+    let name = format!("a{}", "\u{301}".repeat(40));
+    let cut = instance_name(&name, "");
+    assert!(cut.len() <= 63 && cut.starts_with('a') && name.starts_with(&cut));
+}
+
+/// The marks the cut keeps with their base character (the test's own copy
+/// of the crate's list).
+fn attached(c: char) -> bool {
+    matches!(c as u32,
+        0x0300..=0x036f | 0x1ab0..=0x1aff | 0x1dc0..=0x1dff | 0x20d0..=0x20ff
+        | 0xfe20..=0xfe2f | 0xfe00..=0xfe0f | 0xe0100..=0xe01ef | 0x200d
+        | 0x1f3fb..=0x1f3ff)
+}
+
+fn invisible_end(c: char) -> bool {
+    c.is_whitespace()
+        || c.is_control()
+        || matches!(c as u32,
+            0x200b..=0x200f | 0x2060 | 0xfeff | 0x061c | 0x202a..=0x202e | 0x2066..=0x2069)
+}
+
+#[test]
+fn cut_and_suffix_rule_sampled() {
+    let alphabet = [
+        'a',
+        'Z',
+        ' ',
+        '\t',
+        '\u{e9}',
+        '\u{20ac}',
+        '\u{1f39b}',
+        '\u{301}',
+        '\u{200d}',
+        '\u{fe0f}',
+        '\u{200b}',
+        '\u{202e}',
+        '\u{0}',
+        '.',
+        '(',
+        '2',
+        ')',
+        '\u{1f3fd}',
+    ];
+    let ns = [0, 1, 2, 9, 10, 99, 100, 12345, u32::MAX];
+    let mut seed: u64 = 0x9e37_79b9_7f4a_7c15;
+    let mut next = || {
+        seed = seed
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        (seed >> 33) as usize
+    };
+    for _ in 0..20_000 {
+        let len = next() % 48;
+        let base: String = (0..len)
+            .map(|_| alphabet[next() % alphabet.len()])
+            .collect();
+        let n = ns[next() % ns.len()];
+        let plain = instance_name(&base, "");
+        let name = numbered_instance(&base, n);
+        for (stem, whole) in [(plain.as_str(), plain.as_str()), {
+            let suffix = format!(" ({n})");
+            if n >= 2 {
+                assert!(name.ends_with(&suffix), "{base:?} {n}: {name:?}");
+                (&name[..name.len() - suffix.len()], name.as_str())
+            } else {
+                assert_eq!(name, plain);
+                (name.as_str(), name.as_str())
+            }
+        }] {
+            assert!(whole.len() <= 63, "{base:?} {n}: {whole:?}");
+            assert!(!stem.is_empty(), "{base:?} {n}");
+            let first = stem.chars().next().unwrap();
+            let last = stem.chars().next_back().unwrap();
+            assert!(
+                !invisible_end(first) && !invisible_end(last),
+                "{base:?} {n}: {stem:?}"
+            );
+            if plain == DEFAULT_INSTANCE {
+                assert!(DEFAULT_INSTANCE.starts_with(stem));
+                continue;
+            }
+            assert!(
+                plain.starts_with(stem),
+                "{base:?} {n}: {stem:?} of {plain:?}"
+            );
+            // The cut never strips a base of its marks, unless the base is
+            // the first character and only marks follow it (best effort).
+            if let Some(after) = plain[stem.len()..].chars().next() {
+                // A trailing invisible character trimmed away is not a mark
+                // stripped of its base.
+                if attached(after) && !invisible_end(after) {
+                    assert!(
+                        stem.chars().skip(1).all(attached),
+                        "{base:?} {n}: {stem:?} then {after:?}"
+                    );
+                }
+            }
+        }
+    }
 }
