@@ -51,3 +51,6 @@ all-features = true
 [[example]]
 name = "virtual-amp"
 required-features = ["device"]
+# Its tests (with feature web): the web listener serves the control page as
+# the example starts it.
+test = true

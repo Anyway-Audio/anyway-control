@@ -7,6 +7,16 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.."
 if ! command -v cargo >/dev/null 2>&1 && [ -f "$HOME/.cargo/env" ]; then
     . "$HOME/.cargo/env"
 fi
+# skip <reason>: a toolchain or target is missing. Prints "SKIP: <reason>";
+# with AES70_REQUIRE_TOOLCHAINS=1 (CI sets it) it is an error instead, so a
+# runner that lacks one fails the check and never skips silently.
+skip() {
+    if [ "${AES70_REQUIRE_TOOLCHAINS:-}" = "1" ]; then
+        echo "error: $1 (AES70_REQUIRE_TOOLCHAINS=1: it may not be skipped)" >&2
+        exit 1
+    fi
+    echo "SKIP: $1"
+}
 cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo clippy -p aes70-net --all-targets --all-features -- -D warnings
@@ -28,23 +38,23 @@ cargo test -p aes70-net --no-default-features --features web,controller
 if rustup toolchain list 2>/dev/null | grep -q '^1\.81\.0'; then
     cargo +1.81.0 check -p aes70-model -p aes70-ocp1
 else
-    echo "SKIP: Rust 1.81.0 not installed; aes70-model and aes70-ocp1 not checked on their rust-version"
+    skip "Rust 1.81.0 not installed; aes70-model and aes70-ocp1 not checked on their rust-version"
 fi
 if rustup toolchain list 2>/dev/null | grep -q '^1\.82\.0'; then
     cargo +1.82.0 check -p aes70-device
 else
-    echo "SKIP: Rust 1.82.0 not installed; aes70-device not checked on its rust-version"
+    skip "Rust 1.82.0 not installed; aes70-device not checked on its rust-version"
 fi
 if rustup toolchain list 2>/dev/null | grep -q '^1\.83\.0'; then
     cargo +1.83.0 check -p aes70-controller
     cargo +1.83.0 check -p aes70-web --features wasm
 else
-    echo "SKIP: Rust 1.83.0 not installed; aes70-controller and aes70-web not checked on their rust-version"
+    skip "Rust 1.83.0 not installed; aes70-controller and aes70-web not checked on their rust-version"
 fi
-if rustup toolchain list 2>/dev/null | grep -q '^1\.85'; then
-    cargo +1.85 check -p aes70-net --all-features
+if rustup toolchain list 2>/dev/null | grep -q '^1\.85\.0'; then
+    cargo +1.85.0 check -p aes70-net --all-features
 else
-    echo "SKIP: Rust 1.85 not installed; aes70-net not checked on its rust-version"
+    skip "Rust 1.85.0 not installed; aes70-net not checked on its rust-version"
 fi
 if [ -f reference/AES70-2-2024-AnnexA.xmi ]; then
     cargo run -q -p aes70-gen -- --xmi reference/AES70-2-2024-AnnexA.xmi --out crates/aes70-model/src/generated --ocp1-out crates/aes70-ocp1/src --device-out crates/aes70-device/src --controller-out crates/aes70-controller/src --check
@@ -71,7 +81,7 @@ if rustup target list --installed 2>/dev/null | grep -qx 'wasm32-unknown-unknown
     cargo build -p aes70-web --target wasm32-unknown-unknown
     cargo build -p aes70-web --features wasm --target wasm32-unknown-unknown
 else
-    echo "SKIP: target wasm32-unknown-unknown not installed (rustup target add wasm32-unknown-unknown); the cores and aes70-web not built for WebAssembly"
+    skip "target wasm32-unknown-unknown not installed (rustup target add wasm32-unknown-unknown); the cores and aes70-web not built for WebAssembly"
 fi
 # The browser's engine, the wasm module, against a real device over a real
 # WebSocket (virtual-amp's web listener on 127.0.0.1), driven from Node 22
@@ -80,3 +90,8 @@ fi
 # scripts/web-tools.sh); with AES70_REQUIRE_WEB=1, which CI sets, a
 # missing tool is an error. A Node older than 22 is an error.
 scripts/web-node-test.sh
+# The virtual amplifier's control page without a browser: a static check of
+# its files against the web listener's Content-Security-Policy (always), and
+# its pure logic under Node (SKIP without Node, as above; an error with
+# AES70_REQUIRE_WEB=1).
+scripts/web-page-test.sh

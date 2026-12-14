@@ -5,6 +5,7 @@
 //! The device argument of every command: `host:port`, `tcp://host:port` or
 //! `ws://host[:port][/path]`.
 
+use crate::print::escape_arg;
 use aes70_net::controller::check_ws_url;
 use std::fmt;
 use std::str::FromStr;
@@ -32,9 +33,11 @@ impl DeviceArg {
 
 impl fmt::Display for DeviceArg {
     /// A TCP address without a scheme, what messages have always shown; a
-    /// WebSocket device as its URL.
+    /// WebSocket device as its URL. As visible ASCII ([`escape_arg`]): a
+    /// TCP address is not checked for what a terminal acts on, and
+    /// messages print it.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.addr)
+        f.write_str(&escape_arg(&self.addr))
     }
 }
 
@@ -109,6 +112,16 @@ impl FromStr for DeviceArg {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A TCP host is not checked: what a terminal acts on is escaped
+    /// where the argument is printed, the address itself kept for the
+    /// resolver.
+    #[test]
+    fn prints_as_visible_ascii() {
+        let d: DeviceArg = "amp\u{1b}[2J\u{e4}:65000".parse().unwrap();
+        assert_eq!(d.addr(), "amp\u{1b}[2J\u{e4}:65000");
+        assert_eq!(d.to_string(), "amp\\u{1b}[2J\\u{e4}:65000");
+    }
 
     #[test]
     fn parses() {
