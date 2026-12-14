@@ -20,7 +20,7 @@ This crate is early: expect its API to change between alpha releases.
 | `controller` | `aes70_net::controller` | `Client`, `connect_tcp`, `connect_stream`: a controller connected over TCP and any byte stream; `mirror_tcp`, `mirror`, `MirrorHandle`, `MirrorOptions`: the live mirror over either, with reconnection |
 | `websocket` (with `device`) | `aes70_net::ws` | `WsStream` (made with `WsStream::from_raw`): a WebSocket, its handshake done, as a byte stream for `DeviceHandle::accept_stream`; `SUBPROTOCOL`, `MAX_MESSAGE_BYTES`, `TEXT_CLOSE_CODE` |
 | `unstable-tungstenite` (with `websocket`) | `aes70_net::ws` | `WsStream::new`, `WsStream::into_inner`, `config` and the re-export `ws::tokio_tungstenite`: tungstenite's own types, exempt from semver (they change when this crate moves to another tokio-tungstenite) |
-| `websocket` with `controller` | `aes70_net::controller` | `connect_ws`, `mirror_ws`, `check_ws_url`, `WsConnectError`, `WsUrlError`, `WS_CONNECT_TIMEOUT`, `WS_MAX_RESPONSE_HEAD_BYTES`: a controller and the live mirror over a WebSocket to a device's web listener (`ws://host[:port][/path]`) |
+| `websocket` with `controller` | `aes70_net::controller` | `connect_ws`, `mirror_ws`, `check_ws_url`, `WsConnectError`, `WsUrlError`, `WS_CONNECT_TIMEOUT`, `WS_MAX_RESPONSE_HEAD_BYTES`, `MAX_URL_BYTES`: a controller and the live mirror over a WebSocket to a device's web listener (`ws://host[:port][/path]`) |
 | `web` (with `websocket`) | `aes70_net::web` | `WebOptions`, `File`; `ServerBuilder::web` and `web_or`, `ListenerKind::WebSocket`: a web listener serving a page's files and the WebSocket upgrade on one HTTP port, to pages from the local network only |
 
 No feature is on by default. Each feature brings in tokio (`net`,
@@ -141,8 +141,10 @@ while let Some(value) = changes.next().await {
 `controller::connect_ws(url, limits)` does the same over a WebSocket to a
 device's web listener, for a URL `ws://host[:port][/path]` (port 80 and
 path `/` when absent; the `Client` it returns is the same). The URL is
-read strictly: `wss://` is refused (this client has no TLS), as are user
-information, a fragment, a port with leading zeros, `127.1` and the other
+read strictly: `wss://` is refused (this client has no TLS), as are a URL
+over 2048 bytes, user information, a fragment, a path or query that is not a
+valid request target (`<`, `>`, `` ` ``, `{`, `"`...), an IPv4 address
+written as IPv6 and the unspecified address, a port with leading zeros, `127.1` and the other
 spellings of an address that a device would refuse as `Host`. It sends
 `Host` as the URL's host (and port, unless 80), the subprotocol
 `AES70-OCP.1` (a device that does not echo it is refused) and no `Origin`:
@@ -152,7 +154,10 @@ by the device (403)**, even when the name resolves to it: dial a device by
 its private or loopback address, a `.local` name, or a name its owner has
 listed. The connect is cut at `WS_CONNECT_TIMEOUT` (10 s, name lookup and
 handshake included); the response head is read up to 16 KiB; messages are
-at most 64 KiB, as on the device's side. Failures are `WsConnectError`
+at most 64 KiB, as on the device's side. Text from a URL or a server that an error echoes is shown as visible
+ASCII only (the rest as `\u{..}`) and capped. The device must also echo no
+extension (none is offered) and exactly one `Sec-WebSocket-Protocol`.
+Failures are `WsConnectError`
 (`Url`, `Connect` with the OS error, `Timeout`, `Refused { status }` for a
 403, 503, 404 or a plain web server's 200, `Handshake` for anything else
 that is not a WebSocket server's answer), each with a sentence that says
@@ -444,6 +449,13 @@ open `ws://` anyway), and `Origin: null` is refused unless
 lower-casing: no trailing dot, no user information, no IPv6 zone, an IPv4
 literal only as four plain decimal parts (`2130706433` and `0x7f.1` are
 refused).
+
+Two limits of the refusals, from the server review: a refusal that is
+still being written can be cut by a newcomer from the same address (the
+newcomers displace refusals first, by design), and on a real network a
+reset could overtake a refusal while the client is still sending, so that
+the client sees a reset and not the 403 (unverified; loopback tests do not
+show it).
 
 Files: `GET` and `HEAD` only (405 otherwise, with `Allow`), the path
 matched exactly (404), `/` served as `WebOptions::index`

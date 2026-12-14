@@ -645,3 +645,100 @@ async fn bad_urls_are_refused_at_once() {
         "{e}"
     );
 }
+
+/// A 101 that is right in every way but one, from a hand-made server that
+/// completes the key exchange itself.
+async fn odd_101(extra: &'static str) -> SocketAddr {
+    hand_made(move |mut stream| async move {
+        let head = read_head(&mut stream).await;
+        let key = head
+            .lines()
+            .find_map(|l| {
+                let (n, v) = l.split_once(':')?;
+                n.eq_ignore_ascii_case("sec-websocket-key").then(|| v.trim().to_string())
+            })
+            .unwrap();
+        let accept = tokio_tungstenite::tungstenite::handshake::derive_accept_key(key.as_bytes());
+        let reply = format!(
+            "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {accept}\r\n{extra}\r\n"
+        );
+        let _ = stream.write_all(reply.as_bytes()).await;
+        let _ = tokio::time::timeout(Duration::from_secs(5), stream.read(&mut [0u8; 64])).await;
+    })
+    .await
+}
+
+/// The control: the same hand-made 101 with exactly our subprotocol
+/// connects, so the refusals below are for their one difference.
+#[tokio::test]
+async fn the_hand_made_101_is_good_with_one_protocol() {
+    let addr = odd_101("Sec-WebSocket-Protocol: AES70-OCP.1\r\n").await;
+    let client = soon("connect", connect_ws(&ws_url(addr), Limits::default()))
+        .await
+        .unwrap();
+    client.close();
+}
+
+/// An extension the client never offered, a second or a wrong
+/// subprotocol: RFC 6455 says the client fails the connection.
+#[tokio::test]
+async fn an_unoffered_extension_or_odd_protocols_are_refused() {
+    for (extra, says) in [
+        (
+            "Sec-WebSocket-Protocol: AES70-OCP.1\r\nSec-WebSocket-Extensions: permessage-deflate\r\n",
+            "permessage-deflate",
+        ),
+        (
+            "Sec-WebSocket-Protocol: AES70-OCP.1\r\nsec-websocket-extensions: x-evil\r\n",
+            "x-evil",
+        ),
+        (
+            "Sec-WebSocket-Protocol: AES70-OCP.1\r\nSec-WebSocket-Protocol: AES70-OCP.1\r\n",
+            "more than one",
+        ),
+        (
+            "Sec-WebSocket-Protocol: AES70-OCP.1\r\nSec-WebSocket-Protocol: other\r\n",
+            "more than one",
+        ),
+        ("Sec-WebSocket-Protocol: AES70-OCP.1, other\r\n", "subprotocol"),
+    ] {
+        let addr = odd_101(extra).await;
+        let e = connect_error(soon("connect", connect_ws(&ws_url(addr), Limits::default())).await);
+        assert!(matches!(e, WsConnectError::Handshake(_)), "{extra}: {e}");
+        assert!(e.to_string().contains(says), "{extra}: {e}");
+    }
+}
+
+/// Nothing a hostile server sends reaches an error as a control byte.
+#[tokio::test]
+async fn server_text_in_errors_is_safe() {
+    for reply in [
+        &b"\x1b[2J\x1b]0;pwned\x07 not http\r\n\r\n"[..],
+        b"HTTP/1.1 101 \x1b[2JSwitching\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nX\x1b[31m: y\r\n\r\n",
+        b"HTTP/1.1 403 \x1b[2JForbidden\r\n\r\n",
+    ] {
+        let addr = hand_made(move |mut stream| async move {
+            read_head(&mut stream).await;
+            let _ = stream.write_all(reply).await;
+            let _ = stream.shutdown().await;
+        })
+        .await;
+        let e = connect_error(soon("connect", connect_ws(&ws_url(addr), Limits::default())).await);
+        for text in [e.to_string(), io::Error::from(e).to_string()] {
+            assert!(
+                text.chars().all(|c| (' '..='~').contains(&c)),
+                "{text:?}"
+            );
+        }
+    }
+}
+
+/// The error text does not say "cannot connect" twice.
+#[tokio::test]
+async fn connect_error_text_is_not_doubled() {
+    let free = TcpListener::bind(loopback()).await.unwrap();
+    let addr = free.local_addr().unwrap();
+    drop(free);
+    let e = connect_error(connect_ws(&ws_url(addr), Limits::default()).await);
+    assert!(!e.to_string().contains("cannot connect"), "{e}");
+}

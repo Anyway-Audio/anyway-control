@@ -39,6 +39,14 @@
 //! with `/` (`/` when absent), optionally followed by a query, of visible
 //! ASCII only; no fragment.
 //!
+//! The response must have no `Sec-WebSocket-Extensions` (none is offered;
+//! RFC 6455 4.1 says to fail) and exactly one `Sec-WebSocket-Protocol`,
+//! equal to ours. A URL over [`MAX_URL_BYTES`] (2048) is refused; a path
+//! or query must be a valid request target, so that nothing passes
+//! `check_ws_url` that the dial would refuse. What an error echoes of the
+//! input or of the server is visible ASCII only (the rest written
+//! `\u{..}`) and capped, so it is safe to print.
+//!
 //! **Bounds.** The whole connect (name lookup, TCP, the handshake) is cut
 //! at [`WS_CONNECT_TIMEOUT`] (10 s, as the mirror's default
 //! `connect_timeout_ms`); the device's response head is read up to
@@ -63,7 +71,7 @@ use tokio::net::TcpStream;
 use tokio::time::timeout;
 use tokio_tungstenite::tungstenite::error::{Error as WsError, ProtocolError, SubProtocolError};
 use tokio_tungstenite::tungstenite::handshake::client::generate_key;
-use tokio_tungstenite::tungstenite::http::Request;
+use tokio_tungstenite::tungstenite::http::{Request, Uri};
 
 /// How long [`connect_ws`] may take in all: name lookup, TCP connection
 /// and WebSocket handshake. 10 s, the mirror's default
@@ -75,6 +83,33 @@ pub const WS_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 /// dropped, so a device that never ends its head costs no more than this.
 pub const WS_MAX_RESPONSE_HEAD_BYTES: usize = 16 * 1024;
 
+/// The longest URL read: 2048 bytes; longer is [`WsUrlError::TooLong`].
+pub const MAX_URL_BYTES: usize = 2048;
+
+/// `text` with every character that is not visible ASCII (or a space)
+/// written as `\u{hex}`, cut after `max` output characters with `...`: safe
+/// to print on a terminal, whatever a URL or a server sent.
+fn sanitize(text: &str, max: usize) -> String {
+    let mut out = String::new();
+    for c in text.chars() {
+        if out.len() >= max {
+            out.push_str("...");
+            break;
+        }
+        if (' '..='~').contains(&c) {
+            out.push(c);
+        } else {
+            out.push_str(&format!("\\u{{{:x}}}", c as u32));
+        }
+    }
+    out
+}
+
+/// A handshake failure with its text made safe to print.
+fn handshake(why: impl AsRef<str>) -> WsConnectError {
+    WsConnectError::Handshake(sanitize(why.as_ref(), 300))
+}
+
 /// What is wrong with a `ws://` URL, as [`connect_ws`] and [`mirror_ws`]
 /// read it (see the module). Each one's text says what to write instead.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -84,7 +119,9 @@ pub enum WsUrlError {
     NotAUrl,
     /// `wss://`: this client has no TLS.
     Tls,
-    /// A scheme other than `ws` and `wss` (as written).
+    /// A scheme other than `ws` and `wss`, as written but for what is
+    /// not visible ASCII (escaped as `\u{..}`) and past 40 characters
+    /// (cut), so that it is safe to print.
     Scheme(String),
     /// User information (`user:password@`) before the host.
     UserInfo,
@@ -97,8 +134,11 @@ pub enum WsUrlError {
     BadPort,
     /// A fragment (`#...`): it is never sent.
     Fragment,
-    /// A path or query with a byte that is not visible ASCII.
+    /// A path or query that is not a valid request target: visible ASCII
+    /// only, and none of `"` `<` `>` `\` `^` `` ` `` `{` `|` `}`.
     BadPath,
+    /// A URL longer than [`MAX_URL_BYTES`] (2048).
+    TooLong,
 }
 
 impl fmt::Display for WsUrlError {
@@ -108,6 +148,7 @@ impl fmt::Display for WsUrlError {
             WsUrlError::Tls => f.write_str(
                 "wss:// is refused: TLS is not supported by this client; use ws://host[:port][/path]",
             ),
+            // Built by `parse` with `sanitize`: visible ASCII, capped.
             WsUrlError::Scheme(s) => {
                 write!(f, "the scheme {s}:// is not supported: use ws://host[:port][/path]")
             }
@@ -120,8 +161,11 @@ impl fmt::Display for WsUrlError {
                 f.write_str("the port must be a number from 1 to 65535, written without leading zeros")
             }
             WsUrlError::Fragment => f.write_str("a WebSocket URL has no fragment (#...)"),
-            WsUrlError::BadPath => {
-                f.write_str("the path and query may hold visible ASCII characters only")
+            WsUrlError::BadPath => f.write_str(
+                "the path and query may hold only visible ASCII characters other than \" < > \\ ^ ` { | }",
+            ),
+            WsUrlError::TooLong => {
+                write!(f, "the URL is longer than {MAX_URL_BYTES} bytes")
             }
         }
     }
@@ -166,7 +210,7 @@ impl fmt::Display for WsConnectError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             WsConnectError::Url(e) => e.fmt(f),
-            WsConnectError::Connect(e) => write!(f, "cannot connect: {e}"),
+            WsConnectError::Connect(e) => write!(f, "the TCP connection failed: {e}"),
             WsConnectError::Timeout => write!(
                 f,
                 "no answer within {} s: the server did not complete the WebSocket handshake",
@@ -191,7 +235,9 @@ impl fmt::Display for WsConnectError {
                 ),
                 _ => write!(f, "the server refused the WebSocket upgrade (HTTP {status})"),
             },
-            WsConnectError::Handshake(why) => write!(f, "WebSocket handshake failed: {why}"),
+            WsConnectError::Handshake(why) => {
+                write!(f, "WebSocket handshake failed: {}", sanitize(why, 300))
+            }
         }
     }
 }
@@ -240,11 +286,14 @@ pub(crate) struct WsUrl {
 
 impl WsUrl {
     pub(crate) fn parse(text: &str) -> Result<WsUrl, WsUrlError> {
+        if text.len() > MAX_URL_BYTES {
+            return Err(WsUrlError::TooLong);
+        }
         let (scheme, rest) = text.split_once("://").ok_or(WsUrlError::NotAUrl)?;
         match scheme.to_ascii_lowercase().as_str() {
             "ws" => {}
             "wss" => return Err(WsUrlError::Tls),
-            other => return Err(WsUrlError::Scheme(other.to_string())),
+            other => return Err(WsUrlError::Scheme(sanitize(other, 40))),
         }
         if rest.contains('#') {
             return Err(WsUrlError::Fragment);
@@ -259,8 +308,12 @@ impl WsUrl {
             let ip = literal
                 .parse::<Ipv6Addr>()
                 .map_err(|_| WsUrlError::BadHost)?;
-            // The device's Host rule refuses an IPv4 address written as IPv6.
-            if ip.to_ipv4_mapped().is_some() {
+            // The device's Host rule refuses an IPv4 address written as
+            // IPv6 (mapped `::ffff:a.b.c.d` or compatible `::a.b.c.d`; only
+            // `::1` of the `::/96` block is an IPv6 address) and the
+            // unspecified address.
+            let compatible = ip.octets()[..12] == [0; 12] && ip != Ipv6Addr::LOCALHOST;
+            if ip.to_ipv4_mapped().is_some() || compatible || ip.is_unspecified() {
                 return Err(WsUrlError::BadHost);
             }
             let port = match after {
@@ -289,8 +342,17 @@ impl WsUrl {
             t if t.starts_with('?') => format!("/{t}"),
             t => t.to_string(),
         };
-        if !target.bytes().all(|b| (0x21..=0x7e).contains(&b)) {
+        // As the request target `http::Uri` will read it, so that what
+        // passes here is never refused after the dial.
+        let plain = |b: &u8| (0x21..=0x7e).contains(b) && !b"\"<>\\^`{|}".contains(b);
+        if !target.bytes().all(|b| plain(&b)) || target.parse::<Uri>().is_err() {
             return Err(WsUrlError::BadPath);
+        }
+        if format!("ws://{}{}", host_authority(&host, ipv6, port), target)
+            .parse::<Uri>()
+            .is_err()
+        {
+            return Err(WsUrlError::BadHost);
         }
         Ok(WsUrl {
             host,
@@ -302,16 +364,21 @@ impl WsUrl {
 
     /// The `Host` field: the host as written (lower case), `:port` unless 80.
     pub(crate) fn host_header(&self) -> String {
-        let host = if self.ipv6 {
-            format!("[{}]", self.host)
-        } else {
-            self.host.clone()
-        };
-        if self.port == 80 {
-            host
-        } else {
-            format!("{host}:{}", self.port)
-        }
+        host_authority(&self.host, self.ipv6, self.port)
+    }
+}
+
+/// The host (an IPv6 literal bracketed), `:port` unless 80.
+fn host_authority(host: &str, ipv6: bool, port: u16) -> String {
+    let host = if ipv6 {
+        format!("[{host}]")
+    } else {
+        host.to_string()
+    };
+    if port == 80 {
+        host
+    } else {
+        format!("{host}:{port}")
     }
 }
 
@@ -350,7 +417,11 @@ fn check_host(host: &str) -> Result<(), WsUrlError> {
     // written some other way: only four plain decimal parts pass.
     let last = host.rsplit('.').next().unwrap_or("");
     let numeric = last.bytes().all(|b| b.is_ascii_digit()) || last.starts_with("0x");
-    if numeric && host.parse::<Ipv4Addr>().is_err() {
+    if numeric
+        && host
+            .parse::<Ipv4Addr>()
+            .map_or(true, |ip| ip.is_unspecified())
+    {
         return Err(WsUrlError::BadHost);
     }
     Ok(())
@@ -427,15 +498,39 @@ async fn open(url: &WsUrl) -> Result<WsStream<Capped<TcpStream>>, WsConnectError
             .header("Sec-WebSocket-Key", generate_key())
             .header("Sec-WebSocket-Protocol", SUBPROTOCOL)
             .body(())
-            .map_err(|e| WsConnectError::Handshake(e.to_string()))?;
+            .map_err(|e| handshake(e.to_string()))?;
         let stream = Capped {
             inner: tcp,
             left: Some(WS_MAX_RESPONSE_HEAD_BYTES),
         };
-        let (mut ws, _response) =
+        let (mut ws, response) =
             tokio_tungstenite::client_async_with_config(request, stream, Some(client_config()))
                 .await
                 .map_err(handshake_error)?;
+        // What tungstenite 0.30 leaves to us (RFC 6455 4.1: fail the
+        // connection): an extension we never offered, and anything but one
+        // subprotocol header, equal to the one we offered.
+        let headers = response.headers();
+        if let Some(extension) = headers.get_all("sec-websocket-extensions").iter().next() {
+            return Err(handshake(format!(
+                "the server chose a WebSocket extension that was not offered ({})",
+                String::from_utf8_lossy(extension.as_bytes())
+            )));
+        }
+        let mut chosen = headers.get_all("sec-websocket-protocol").iter();
+        match (chosen.next(), chosen.next()) {
+            (Some(one), None) if one.as_bytes() == SUBPROTOCOL.as_bytes() => {}
+            (Some(_), Some(_)) => {
+                return Err(handshake(format!(
+                    "the server sent more than one Sec-WebSocket-Protocol header (only {SUBPROTOCOL} was offered)"
+                )))
+            }
+            _ => {
+                return Err(handshake(format!(
+                    "the server's subprotocol is not {SUBPROTOCOL}"
+                )))
+            }
+        }
         ws.get_mut().release();
         Ok(WsStream::wrap(ws))
     };
@@ -450,25 +545,25 @@ fn handshake_error(e: WsError) -> WsConnectError {
         WsError::Http(response) => WsConnectError::Refused {
             status: response.status().as_u16(),
         },
-        WsError::Io(e) if e.kind() == io::ErrorKind::InvalidData => WsConnectError::Handshake(
+        WsError::Io(e) if e.kind() == io::ErrorKind::InvalidData => handshake(
             format!(
                 "the response head is too large (over {WS_MAX_RESPONSE_HEAD_BYTES} bytes)"
             ),
         ),
         WsError::Io(e) if e.kind() == io::ErrorKind::UnexpectedEof => {
-            WsConnectError::Handshake("the connection closed before the answer".to_string())
+            handshake("the connection closed before the answer")
         }
-        WsError::Io(e) => WsConnectError::Handshake(e.to_string()),
+        WsError::Io(e) => handshake(e.to_string()),
         WsError::Protocol(ProtocolError::HandshakeIncomplete) => {
-            WsConnectError::Handshake("the connection closed before the answer".to_string())
+            handshake("the connection closed before the answer")
         }
-        WsError::Protocol(ProtocolError::SecWebSocketSubProtocolError(e)) => WsConnectError::Handshake(match e {
+        WsError::Protocol(ProtocolError::SecWebSocketSubProtocolError(e)) => handshake(match e {
             SubProtocolError::NoSubProtocol => format!(
                 "the server did not choose the subprotocol {SUBPROTOCOL}: it is not an OCP.1 WebSocket endpoint"
             ),
             e => format!("the server's subprotocol is not {SUBPROTOCOL} ({e})"),
         }),
-        other => WsConnectError::Handshake(format!(
+        other => handshake(format!(
             "the server did not answer as a WebSocket server ({other})"
         )),
     }
@@ -631,6 +726,20 @@ mod tests {
             ("ws://[::1%eth0]:81/", E::BadHost),
             ("ws://[1:2:3]/", E::BadHost),
             ("ws://[::ffff:127.0.0.1]:81/", E::BadHost),
+            ("ws://[::127.0.0.1]/", E::BadHost),
+            ("ws://[::7f00:1]/", E::BadHost),
+            ("ws://[::]/", E::BadHost),
+            ("ws://[0:0:0:0:0:0:0:0]:81/", E::BadHost),
+            ("ws://0.0.0.0:81/", E::BadHost),
+            ("ws://a.local/a`b", E::BadPath),
+            ("ws://a.local/a<b", E::BadPath),
+            ("ws://a.local/a>b", E::BadPath),
+            ("ws://a.local/a\\b", E::BadPath),
+            ("ws://a.local/a{b}", E::BadPath),
+            ("ws://a.local/a|b", E::BadPath),
+            ("ws://a.local/a^b", E::BadPath),
+            ("ws://a.local/a\"b", E::BadPath),
+            ("ws://a.local/?q=<x>", E::BadPath),
             ("ws://::1/", E::BadHost),
             ("ws://127.0.0.1:81:82/", E::BadHost),
             ("ws://127.1/", E::BadHost),
@@ -667,6 +776,40 @@ mod tests {
         }
     }
 
+    /// A URL past the cap is refused before anything else is read; one at
+    /// the cap reads.
+    #[test]
+    fn url_length_is_capped() {
+        let at = format!(
+            "ws://a.local/{}",
+            "a".repeat(MAX_URL_BYTES - "ws://a.local/".len())
+        );
+        assert_eq!(at.len(), MAX_URL_BYTES);
+        assert!(WsUrl::parse(&at).is_ok());
+        let over = format!("{at}a");
+        assert_eq!(WsUrl::parse(&over).unwrap_err(), WsUrlError::TooLong);
+        let mb = format!("ws://a.local/{}", "a".repeat(1 << 20));
+        assert_eq!(WsUrl::parse(&mb).unwrap_err(), WsUrlError::TooLong);
+        assert!(WsUrlError::TooLong.to_string().contains("2048"));
+    }
+
+    /// What an error echoes of the input is visible ASCII, capped.
+    #[test]
+    fn errors_echo_only_safe_text() {
+        let e = WsUrl::parse("w\x1b[2Js://h/").unwrap_err();
+        let text = e.to_string();
+        assert!(text.chars().all(|c| (' '..='~').contains(&c)), "{text:?}");
+        assert!(text.contains("\\u{1b}"), "{text}");
+        let long = format!("{}://h/", "s".repeat(500));
+        let text = WsUrl::parse(&long).unwrap_err().to_string();
+        assert!(
+            text.len() < 200 && text.ends_with("use ws://host[:port][/path]"),
+            "{text}"
+        );
+        let text = sanitize("a\r\n\x07\u{202e}b", 40);
+        assert_eq!(text, "a\\u{d}\\u{a}\\u{7}\\u{202e}b");
+    }
+
     /// Every error says what to write, and `wss` says TLS.
     #[test]
     fn url_errors_read() {
@@ -680,6 +823,7 @@ mod tests {
             WsUrlError::BadPort,
             WsUrlError::Fragment,
             WsUrlError::BadPath,
+            WsUrlError::TooLong,
         ] {
             let text = e.to_string();
             assert!(text.len() > 20 && !text.ends_with('.'), "{text}");

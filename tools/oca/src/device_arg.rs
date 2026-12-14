@@ -62,7 +62,12 @@ impl FromStr for DeviceArg {
                     ))
                     }
                     "udp" => return Err(format!("{scheme}:// is not supported yet; use {FORMS}")),
-                    _ => return Err(format!("unknown scheme {scheme}; use {FORMS}")),
+                    _ => {
+                        return Err(format!(
+                            "unknown scheme {}; use {FORMS}",
+                            scheme.escape_default()
+                        ))
+                    }
                 }
             }
             None => text,

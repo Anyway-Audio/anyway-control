@@ -1040,6 +1040,19 @@ fn ws_failures_are_told() {
         .port();
     let out = oca(&["info", "--timeout", "3", &format!("ws://127.0.0.1:{port}/")]);
     says(&out, 2, "cannot connect to ws://");
+    assert!(
+        !String::from_utf8_lossy(&out.stderr).contains("cannot connect: "),
+        "{out:?}"
+    );
+    // A scheme with a terminal escape in it is not printed raw.
+    let out = oca(&["info", "w\u{1b}[2Js://h/"]);
+    says(&out, 64, "scheme");
+    assert!(!out.stderr.contains(&0x1b), "{out:?}");
+    // Nor is a URL past the cap, or a path http would refuse.
+    let out = oca(&["info", &format!("ws://127.0.0.1:1/{}", "a".repeat(3000))]);
+    says(&out, 64, "longer than 2048");
+    let out = oca(&["info", "ws://127.0.0.1:1/a`b"]);
+    says(&out, 64, "path");
     // watch over a refused URL: exit 64 for a bad URL, 2 without --retry
     // when the first attempt fails.
     let out = oca(&["watch", "wss://127.0.0.1:1/"]);

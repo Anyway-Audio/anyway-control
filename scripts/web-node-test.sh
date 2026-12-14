@@ -55,12 +55,21 @@ if [ -z "$port" ]; then
     exit 1
 fi
 echo "node $(node --version), wasm-bindgen $WEB_BINDGEN_VERSION, virtual-amp web listener on 127.0.0.1:$port"
-# A watchdog beside the script's own deadline (20 s): kills a Node that hangs.
+# A watchdog beside the script's own deadline (20 s): kills a Node that hangs
+# after $WEB_NODE_TEST_TIMEOUT seconds (60). It is a subshell that waits for
+# its own `sleep`, and kills that on TERM, so stopping it leaves nothing.
 node scripts/web-node-test.cjs "$WEB_PKG" "ws://127.0.0.1:$port/" &
 test_pid=$!
-( sleep 60; kill -9 "$test_pid" 2>/dev/null ) &
+(
+    trap 'kill "$nap" 2>/dev/null; exit 0' TERM
+    sleep "${WEB_NODE_TEST_TIMEOUT:-60}" &
+    nap=$!
+    wait "$nap"
+    echo "error: the Node test did not end in ${WEB_NODE_TEST_TIMEOUT:-60} s; killed" >&2
+    kill -9 "$test_pid" 2>/dev/null
+) &
 dog=$!
-trap 'kill "$amp" "$dog" 2>/dev/null || true; wait "$amp" 2>/dev/null || true; rm -f "$log"' EXIT
+trap 'kill "$amp" "$dog" 2>/dev/null || true; wait "$amp" "$dog" 2>/dev/null || true; rm -f "$log"' EXIT
 status=0
 wait "$test_pid" || status=$?
 if [ "$status" -ne 0 ]; then

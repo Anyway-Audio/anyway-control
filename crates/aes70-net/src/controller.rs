@@ -60,8 +60,8 @@ pub use mirror::{mirror, mirror_tcp, MirrorHandle, MirrorOptions};
 use task::runner;
 #[cfg(feature = "websocket")]
 pub use websocket::{
-    check_ws_url, connect_ws, mirror_ws, WsConnectError, WsUrlError, WS_CONNECT_TIMEOUT,
-    WS_MAX_RESPONSE_HEAD_BYTES,
+    check_ws_url, connect_ws, mirror_ws, WsConnectError, WsUrlError, MAX_URL_BYTES,
+    WS_CONNECT_TIMEOUT, WS_MAX_RESPONSE_HEAD_BYTES,
 };
 use wire::Wire;
 

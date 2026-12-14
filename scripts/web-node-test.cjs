@@ -8,8 +8,9 @@
 // Node is the page's script here: it opens a WebSocket when the engine asks
 // (offering the subprotocol AES70-OCP.1, which the device echoes), moves
 // bytes, keeps one timer per engine, and reads the changes. Every AES70 rule
-// runs in the wasm. Node's WebSocket sends no Origin header (checked by this
-// script's server side: the device accepts an upgrade without one). Exits 0
+// runs in the wasm. Node's WebSocket sends no Origin header (seen once by hand, on
+// Node 22.23.4, with a raw TCP server printing the request; nothing here
+// checks it, but the device accepts an upgrade without one, so this passes). Exits 0
 // when every check passes. Only the device's address is used: 127.0.0.1.
 "use strict";
 const path = require("node:path");
