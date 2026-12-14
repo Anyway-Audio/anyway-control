@@ -275,8 +275,9 @@ in each string setting.
 
 ## What is not there yet
 
-- No network announcement (mDNS / DNS-SD): a controller must be given the
-  address and port.
+- No network announcement (mDNS / DNS-SD) in this crate: `aes70-discovery`
+  (not published; feature `server`) announces a device that `aes70-net`
+  serves, as the `virtual-amp` example does.
 - No UDP and no WebSocket: OCP.1 over TCP, or any byte stream, only (in
   `aes70-net`).
 - No TLS and no secure sessions.

@@ -142,13 +142,20 @@ own LAN address for `IP` (here 192.0.2.10; the example listens there
 only, for both its TCP and its web port):
 
     scripts/web-page.sh
-    cargo run -p aes70-net --features web --example virtual-amp -- --bind 192.0.2.10 --web 192.0.2.10:65080 --page target/aes70-web-page
+    cargo run -p aes70-net --features web --example virtual-amp -- --bind 192.0.2.10 --announce --web 192.0.2.10:65080 --page target/aes70-web-page
 
 The address must be one the listener accepts as `Host` (its rule, in
 `aes70_net::web`): a private one (10/8, 172.16/12, 192.168/16), link-local
 or loopback; 192.0.2.10 above is a placeholder and would itself be refused.
-Open the page by that address, not by a name (a `.local` name works too,
-but then open it by that name throughout). (With `CARGO_TARGET_DIR` set, the page is in `$CARGO_TARGET_DIR/aes70-web-page`:
+Open the page by that address. To find it from another machine on the
+network, the example announces itself by DNS-SD with `--announce` (its TCP listener,
+`_oca._tcp`, under "Virtual Amp"): `cargo run -p oca -- browse` there
+lists it, with the address and the host name its announcement claims
+(`<machine>-mdns.local`; its own responder answers for it), and the page
+is on the same address at the web port. A `.local` name works as `Host`
+too, the machine's own (when its system responder publishes it) or that
+one, but then open the page by that name throughout; whether a given
+browser resolves `.local` names is not checked here. (With `CARGO_TARGET_DIR` set, the page is in `$CARGO_TARGET_DIR/aes70-web-page`:
 the script prints the directory.) Then open `http://192.0.2.10:65080/` on
 the laptop and on the phone, both on the same network. Ctrl-C stops the
 example.

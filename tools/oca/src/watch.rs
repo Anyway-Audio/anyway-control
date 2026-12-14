@@ -5,7 +5,8 @@
 //! `oca watch`: the starting value of each watched property, then a line
 //! per change, from the controller's live mirror over TCP.
 
-use crate::device_arg::DeviceArg;
+use crate::device_arg::{Device, DeviceArg, Read};
+use crate::discover;
 use crate::print::{escape, json_text, value_json};
 use crate::target::path_failure;
 use crate::text::format_value;
@@ -14,7 +15,8 @@ use aes70_controller::mirror::{Change, Mirror, MirrorState, ValueState};
 use aes70_controller::model::{PropertyId, ROOT_BLOCK_ONO};
 use aes70_controller::ocp1::Value;
 use aes70_controller::Error;
-use aes70_net::controller::{mirror_tcp, mirror_ws, MirrorHandle, MirrorOptions};
+use aes70_discovery::net::Connector;
+use aes70_net::controller::{mirror, mirror_tcp, mirror_ws, MirrorHandle, MirrorOptions};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 use std::sync::Arc;
@@ -28,8 +30,13 @@ mod tests;
 
 #[derive(clap::Args)]
 pub struct Watch {
-    /// The device, as host:port, tcp://host:port or ws://host[:port][/path].
+    /// The device, as host:port, tcp://host:port or ws://host[:port][/path],
+    /// or its name as `oca browse` lists it (found by DNS-SD, and found
+    /// again at each reconnection).
     device: DeviceArg,
+    /// Read the device argument as a name, whatever it looks like.
+    #[arg(long)]
+    instance: bool,
     /// The object: a role path from the root block ("Ch 1/Gain"), "/" for
     /// the root block, or an object number (4097 or #4097); every object
     /// when left out.
@@ -345,15 +352,30 @@ fn print(line: &str) -> bool {
 
 /// Runs `oca watch`: `Ok` when it stops by `--count`, `--timeout` once
 /// connected, or a closed stdout.
-pub async fn watch(args: &Watch) -> Result<(), Failure> {
+pub async fn watch(args: &Watch, no_mdns: bool) -> Result<(), Failure> {
     let deadline = args.timeout.map(|t| Instant::now() + t);
-    let handle = if args.device.is_ws() {
-        mirror_ws(args.device.addr(), MirrorOptions::default()).map_err(|e| Failure {
-            code: 64,
-            message: format!("{}: {e}", args.device),
-        })?
-    } else {
-        mirror_tcp(args.device.addr().to_string(), MirrorOptions::default())
+    // Bad usage before anything touches the network.
+    let read = crate::read_device(&args.device, args.instance)?;
+    let (device, handle, _engine) = match read {
+        Read::Address(device) => {
+            let handle = mirror_to(&device)?;
+            (device, handle, None)
+        }
+        Read::Name(name) => {
+            // Found once now (not found or ambiguous: exit 2, listed),
+            // then found again at each attempt to connect, on the same
+            // host only.
+            let engine = crate::mdns(no_mdns)?;
+            let wait = discover::find_wait(args.timeout);
+            let (found, device) = discover::resolve(&engine, &name, wait).await?;
+            let handle = if device.is_ws() {
+                mirror_to(&device)?
+            } else {
+                let connector = Connector::from_found(&engine, &found);
+                mirror(move || connector.connect(), MirrorOptions::default())
+            };
+            (device, handle, Some(engine))
+        }
     };
     // Woken after each batch of changes and each failed attempt.
     let woken = Arc::new(Notify::new());
@@ -381,7 +403,7 @@ pub async fn watch(args: &Watch) -> Result<(), Failure> {
                             code: 2,
                             message: format!(
                                 "{}: not reached within {} s",
-                                args.device,
+                                device,
                                 args.timeout.unwrap_or_default().as_secs_f64()
                             ),
                         })
@@ -394,7 +416,7 @@ pub async fn watch(args: &Watch) -> Result<(), Failure> {
         if !run.ever_live && !args.retry && handle.failed_attempts() > 0 {
             return Err(Failure {
                 code: 2,
-                message: format!("cannot connect to {}", args.device),
+                message: format!("cannot connect to {device}"),
             });
         }
         if let Some(ono) = to_watch {
@@ -411,6 +433,21 @@ pub async fn watch(args: &Watch) -> Result<(), Failure> {
                 }
             }
         }
+    }
+}
+
+/// The live mirror of a device given by its address.
+fn mirror_to(device: &Device) -> Result<MirrorHandle, Failure> {
+    if device.is_ws() {
+        mirror_ws(device.addr(), MirrorOptions::default()).map_err(|e| Failure {
+            code: 64,
+            message: format!("{device}: {e}"),
+        })
+    } else {
+        Ok(mirror_tcp(
+            device.addr().to_string(),
+            MirrorOptions::default(),
+        ))
     }
 }
 

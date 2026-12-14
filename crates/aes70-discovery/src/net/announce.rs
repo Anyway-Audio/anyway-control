@@ -9,7 +9,7 @@ use std::net::SocketAddr;
 use std::string::String;
 use std::vec::Vec;
 
-use super::engine::{Engine, EngineError, EngineRegistration, Interface, ServiceAd};
+use super::engine::{Engine, EngineError, EngineRegistration, Interface, ServiceAd, Wake};
 use crate::{instance_name, numbered_instance, PathError, Transport, Txt};
 
 /// How many numbers past the current one [`Announcer::poll`] tries
@@ -171,6 +171,10 @@ pub struct Announcer<E: Engine> {
     plans: Vec<Plan>,
     registrations: Vec<Option<E::Registration>>,
     skipped: Vec<Skipped>,
+    /// Given to every registration ([`EngineRegistration::wake_on_change`]).
+    wake: Option<Wake>,
+    /// Every registration so far took the wake.
+    woken: bool,
 }
 
 impl<E: Engine> fmt::Debug for Announcer<E> {
@@ -199,6 +203,18 @@ impl<E: Engine> Announcer<E> {
         model_name: &str,
         listeners: &[Listener],
     ) -> Announcer<E> {
+        Announcer::start_waking(engine, device_name, model_name, listeners, None)
+    }
+
+    /// As [`Announcer::start`], every registration asked to call `wake`
+    /// on a change.
+    pub(crate) fn start_waking(
+        engine: &E,
+        device_name: &str,
+        model_name: &str,
+        listeners: &[Listener],
+        wake: Option<Wake>,
+    ) -> Announcer<E> {
         let (plans, skipped) = plan(engine, listeners);
         let base = instance_name(device_name, model_name);
         let mut a = Announcer {
@@ -210,12 +226,26 @@ impl<E: Engine> Announcer<E> {
             registrations: plans.iter().map(|_| None).collect(),
             plans,
             skipped,
+            woken: wake.is_some(),
+            wake,
         };
         for i in 0..a.plans.len() {
             a.register(i);
         }
         a.drop_refused();
         a
+    }
+
+    /// Whether every registration took the wake given: the engine calls
+    /// it on every change, and the owner need not look for itself.
+    pub(crate) fn woken(&self) -> bool {
+        self.woken
+    }
+
+    /// Whether the services are settled: every one live under the
+    /// instance name (or none announced).
+    pub(crate) fn settled(&self) -> bool {
+        self.registrations.iter().all(Option::is_none) || self.is_live()
     }
 
     /// The model name, as last given.
@@ -354,7 +384,12 @@ impl<E: Engine> Announcer<E> {
             interfaces: p.interfaces.clone(),
         };
         match self.engine.register(ad) {
-            Ok(r) => self.registrations[i] = Some(r),
+            Ok(mut r) => {
+                if let Some(wake) = &self.wake {
+                    self.woken &= r.wake_on_change(wake.clone());
+                }
+                self.registrations[i] = Some(r);
+            }
             Err(e) => {
                 let skipped = p.listeners.iter().map(|l| Skipped {
                     listener: l.clone(),

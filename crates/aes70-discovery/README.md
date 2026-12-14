@@ -162,9 +162,16 @@ let stream = connector.connect().await?; // or mirror(move || connector.connect(
     its interface only. The second is skipped (`OnePortPerType { kept }`).
     A browser on the second listener's interface then sees no such
     device at all; on the first, the device with the first port only.
-  - The instance name is `instance_name(device, model)`. The thread looks
-    at the names the engine claims every `ANNOUNCE_TICK` (50 ms): when a
-    conflict renamed one service, it moves every service of the device to
+  - The instance name is `instance_name(device, model)`. The thread
+    sleeps until a command or the engine's wake
+    (`EngineRegistration::wake_on_change`: the engine calls it when a
+    registration's name or live state changes, or it stops). An engine
+    that gives none, as `ParadisoEngine` (paradiso-dns 0.1.0-alpha.2 has
+    no way to wait on a registration's events and a command channel at
+    once), is looked at every `ANNOUNCE_TICK` (50 ms) until every service
+    is live under one name, then every `IDLE_TICK` (5 s); that is the
+    fallback of a waking engine too. When a conflict renamed one service,
+    it moves every service of the device to
     `numbered_instance(name, n)`, counting, so that they stay under one
     name; the device name is not changed. Where the engine renamed by
     another rule (paradiso-dns reads a number off a name already ending in
@@ -173,6 +180,14 @@ let stream = connector.connect().await?; // or mirror(move || connector.connect(
   - `set_device_name` and `set_names` follow the device name: a
     different instance name withdraws every service and announces it
     again, numbering from the start.
+  - It ends when closed or dropped, when the engine stops underneath it
+    (`Engine::check`, asked at each wake: within `IDLE_TICK` for
+    `ParadisoEngine`), or when its thread panics (the panic is contained
+    and the services withdrawn as it unwinds): the state then says
+    `stopped`, and `ended` says why (`AnnouncementEnd::Closed`,
+    `Engine(EngineError::Stopped)`, `Panicked(text)`).
+    `Announcement::subscribe` gives a receiver of the state that outlives
+    it.
   - Dropped, it never blocks: its thread withdraws every service (the
     engine sends the goodbyes) and drops the engine's clone.
     `Announcement::close` waits for that, blocking (not on a runtime
@@ -180,10 +195,12 @@ let stream = connector.connect().await?; // or mirror(move || connector.connect(
   - The interfaces are read when announcing and at each rename; an
     address that moves to another interface later is not followed.
 - `announce_server(engine, &Server, &DeviceHandle, ServerAnnounceOptions)`
-  (feature `server`, which brings `aes70-net` with `web`, and
+  (feature `server`, which brings `aes70-net` with `device` only, and
   `aes70-device`): an `Announcement` of the listeners of `Server::bound`
-  (the web listener as `_ocaws._tcp` at `ServerAnnounceOptions::ws_path`,
-  which `Bound` does not carry), under the device name and model name read
+  (with feature `server-web`, which turns on `aes70-net`'s `web`, the web
+  listener too, as `_ocaws._tcp` at `ServerAnnounceOptions::ws_path`,
+  which `Bound` does not carry; without it a web listener is not
+  announced), under the device name and model name read
   through the `DeviceHandle` (`PROP_DEVICE_NAME`, and the product's name),
   read again every `name_poll` (1 s) and followed. A task on the current
   tokio runtime reads them; nothing is registered until the server runs.
@@ -212,7 +229,9 @@ let stream = connector.connect().await?; // or mirror(move || connector.connect(
   claiming it: another host is never taken in its place), `NoWay`
   (nothing usable: a WebSocket way whose path is not a path is skipped,
   never connected to at the root), or `Engine` (`Stopped` as soon as the
-  engine stops: never a spin to the timeout).
+  engine stops: never a spin to the timeout). Dropping the future ends
+  its thread within 100 ms of the engine's time, not at its timeout; a
+  `Connector::resolve` given up ends its find the same way.
 - `Connector` (`new`, `from_found`, `with_options`, `with_host`): `find`
   again at every `resolve().await`, with a browse of its own and nothing
   cached, so a device that moved is followed. `connect().await` resolves
@@ -252,12 +271,21 @@ Tested:
   `test-hooks` feature, a dev-dependency here: a private group and port on
   the loopback interface, multicast time to live 0, never 224.0.0.251 or
   port 5353). Found, the second renamed `(2)` with its device name kept,
-  each lost on drop; a driver shut down ends a browse with `Stopped`.
+  each lost on drop; a driver shut down ends a browse with `Stopped`. CI
+  runs it on Linux and macOS (on GitHub's macOS runners not yet known to
+  work), with oca's `tests/discovery_loopback.rs` (virtual amplifiers
+  announced by `announce_server`, `oca browse` and `oca` by name in
+  another process).
+- The idle announcement: no look while settled with a waking engine
+  (300 ms watched), only every `IDLE_TICK` without; an engine stopped
+  underneath and a panic each end it with the reason; 100 `find`s whose
+  futures are dropped leave no thread holding the engine within 2 s.
 
 Not tested: beside a system responder (Avahi, `mDNSResponder`,
 systemd-resolved) on the same machine, on a real network, against another
 implementation (`dns-sd`, `avahi-browse`, AES70 Explorer, the compliance
-tool), on macOS's sockets, or with more than the loopback interface.
+tool), on macOS's sockets (until CI's macOS job has run it), or with more
+than the loopback interface.
 paradiso-dns's README lists what of that it has not run either.
 
 ### Limits of the network side

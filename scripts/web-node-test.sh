@@ -37,6 +37,7 @@ dir="${CARGO_TARGET_DIR:-target}"
 # The feature set of scripts/check.sh's test build: nothing to recompile.
 cargo build -q -p aes70-net --all-features --example virtual-amp
 log="$(mktemp)"
+# Loopback, without --announce: no multicast DNS on this machine's network.
 "$dir/debug/examples/virtual-amp" --bind 127.0.0.1 --port 0 --web 127.0.0.1:0 >"$log" 2>&1 &
 amp=$!
 trap 'kill "$amp" 2>/dev/null || true; wait "$amp" 2>/dev/null || true; rm -f "$log"' EXIT

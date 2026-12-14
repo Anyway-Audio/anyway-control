@@ -131,6 +131,15 @@ impl Engine for ParadisoEngine {
     fn now(&self) -> Duration {
         self.origin.elapsed()
     }
+
+    /// Asks the driver (one round trip to its thread): stopped once
+    /// `Mdns::stats` says so.
+    fn check(&self) -> Result<(), EngineError> {
+        match self.mdns.stats() {
+            Err(paradiso_dns::driver::MdnsError::Stopped) => Err(EngineError::Stopped),
+            _ => Ok(()),
+        }
+    }
 }
 
 /// A service registered with [`ParadisoEngine`]; dropped, its goodbye
@@ -149,6 +158,12 @@ impl EngineRegistration for ParadisoRegistration {
     fn is_live(&self) -> bool {
         self.0.is_live()
     }
+
+    // No `wake_on_change`: paradiso-dns 0.1.0-alpha.2 hands a
+    // registration's events to a channel of its own, which only a thread
+    // blocked on it would hear, and none can also wait for the
+    // announcement's commands. The announcement looks for itself
+    // (`ANNOUNCE_TICK` while probing, `IDLE_TICK` after).
 }
 
 /// A browse of [`ParadisoEngine`]; dropped, it stops.

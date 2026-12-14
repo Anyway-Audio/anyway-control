@@ -27,15 +27,21 @@ use tokio::sync::{mpsc, oneshot, watch};
 
 use super::announce::{AnnouncedService, Announcer, Listener, Skipped};
 use super::browse::{
-    find_blocking, BlockingBrowser, BrowseOptions, DeviceEvent, FindError, FindOptions, Found,
+    find_unless, BlockingBrowser, BrowseOptions, DeviceEvent, FindError, FindOptions, Found,
 };
-use super::engine::{Engine, EngineError};
+use super::engine::{Engine, EngineError, Wake};
 use crate::{Candidate, Transport};
 
 /// How often the announcement's thread looks at the names the engine
-/// claims (real time): a rename of one service reaches its siblings
-/// within about this.
+/// claims (real time) while a service probes or a rename is under way,
+/// when the engine gives no wake ([`EngineRegistration::wake_on_change`](super::EngineRegistration::wake_on_change)):
+/// a rename of one service then reaches its siblings within about this.
 pub const ANNOUNCE_TICK: Duration = Duration::from_millis(50);
+
+/// How often an idle announcement looks (real time), when its engine
+/// gives no wake: once every service is live under one name. With a
+/// waking engine, a fallback only.
+pub const IDLE_TICK: Duration = Duration::from_secs(5);
 
 /// The longest a browse thread waits in the engine before it looks
 /// whether its consumer is gone (the engine's time).
@@ -74,6 +80,22 @@ pub struct AnnouncementState {
     pub live: bool,
     /// The thread has ended: every service withdrawn.
     pub stopped: bool,
+    /// Why it ended, once it has.
+    pub ended: Option<AnnouncementEnd>,
+}
+
+/// Why an [`Announcement`] ended.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum AnnouncementEnd {
+    /// Closed or dropped by its owner.
+    Closed,
+    /// The engine failed underneath it: [`EngineError::Stopped`] when it
+    /// stopped.
+    Engine(EngineError),
+    /// Its thread panicked (and the services were withdrawn as it
+    /// unwound); the panic's text.
+    Panicked(String),
 }
 
 pub(crate) enum Command {
@@ -82,6 +104,8 @@ pub(crate) enum Command {
         device: String,
         model: Option<String>,
     },
+    /// The engine says a registration changed, or it stopped.
+    Wake,
     Stop,
 }
 
@@ -89,9 +113,17 @@ pub(crate) enum Command {
 /// all under one instance name, renamed together after a conflict with
 /// the device name kept, following the device name, withdrawn (goodbye)
 /// when dropped. See [`Announcer`] for the rules: this type owns one on
-/// a thread of its own, which looks at the engine's names every
-/// [`ANNOUNCE_TICK`] and moves every service to the name a conflict
+/// a thread of its own, which moves every service to the name a conflict
 /// gave one of them. Nothing depends on the caller.
+///
+/// The thread sleeps until a command, or the engine's wake when its
+/// registrations take one; with an engine that gives none (such as
+/// [`ParadisoEngine`](super::ParadisoEngine)) it looks every
+/// [`ANNOUNCE_TICK`] until every service is live under one name, then
+/// every [`IDLE_TICK`]. It also asks the engine whether it runs
+/// ([`Engine::check`]) each time it wakes: an engine stopped underneath
+/// ends it, and so does a panic in it, each with
+/// [`AnnouncementState::ended`] saying so.
 ///
 /// Dropping it never blocks: its thread withdraws the services and drops
 /// the engine's clone (which, if it was the last, blocks that thread
@@ -127,23 +159,27 @@ impl Announcement {
         let (publish, state) = watch::channel(AnnouncementState::default());
         let engine = engine.clone();
         let listeners = listeners.to_vec();
+        let wake = waker(commands.clone());
         let spawned = thread::Builder::new()
             .name("aes70-announce".into())
-            .spawn(move || drive(engine, listeners, inbox, publish));
+            .spawn(move || drive(engine, listeners, inbox, wake, publish));
         // No thread: nothing is announced, and the state says stopped.
-        let thread = spawned.ok();
-        if thread.is_none() {
-            let (publish, empty) = watch::channel(AnnouncementState {
-                stopped: true,
-                ..AnnouncementState::default()
-            });
-            drop(publish);
-            return Announcement {
-                commands,
-                state: empty,
-                thread: None,
-            };
-        }
+        let thread = match spawned {
+            Ok(t) => Some(t),
+            Err(e) => {
+                let (publish, empty) = watch::channel(AnnouncementState {
+                    stopped: true,
+                    ended: Some(AnnouncementEnd::Engine(spawn_error(&e))),
+                    ..AnnouncementState::default()
+                });
+                drop(publish);
+                return Announcement {
+                    commands,
+                    state: empty,
+                    thread: None,
+                };
+            }
+        };
         Announcement {
             commands,
             state,
@@ -183,6 +219,12 @@ impl Announcement {
         });
     }
 
+    /// A receiver of its state, which outlives the announcement: its last
+    /// value is the state the thread ended in.
+    pub fn subscribe(&self) -> watch::Receiver<AnnouncementState> {
+        self.state.clone()
+    }
+
     /// What it is doing now.
     pub fn state(&self) -> AnnouncementState {
         self.state.borrow().clone()
@@ -212,16 +254,81 @@ impl Drop for Announcement {
     }
 }
 
-/// The announcement's thread.
+/// The engine's wake: one [`Command::Wake`] in the inbox at a time,
+/// however often the engine calls it (the thread takes it before it
+/// looks, so a change after that brings another).
+struct Waker {
+    wake: Wake,
+    pending: Arc<AtomicBool>,
+}
+
+fn waker(commands: std_mpsc::Sender<Command>) -> Waker {
+    let pending = Arc::new(AtomicBool::new(false));
+    let flag = pending.clone();
+    // A Sender is Sync (Rust 1.72): no lock needed.
+    let wake: Wake = Arc::new(move || {
+        if !flag.swap(true, Ordering::AcqRel) {
+            let _ = commands.send(Command::Wake);
+        }
+    });
+    Waker { wake, pending }
+}
+
+/// The announcement's thread: [`run`], a panic in it contained, and the
+/// last state published whichever way it ended.
 fn drive<E: Engine>(
     engine: E,
     listeners: Vec<Listener>,
     inbox: std_mpsc::Receiver<Command>,
+    wake: Waker,
     publish: watch::Sender<AnnouncementState>,
 ) {
+    let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        run(engine, &listeners, &inbox, &wake, &publish)
+    }));
+    let ended = match ran {
+        Ok(ended) => ended,
+        Err(payload) => AnnouncementEnd::Panicked(panic_text(payload.as_ref())),
+    };
+    publish.send_modify(|s| {
+        s.services.clear();
+        s.live = false;
+        s.stopped = true;
+        s.ended = Some(ended);
+    });
+}
+
+fn panic_text(payload: &(dyn std::any::Any + Send)) -> String {
+    if let Some(s) = payload.downcast_ref::<&str>() {
+        String::from(*s)
+    } else if let Some(s) = payload.downcast_ref::<String>() {
+        s.clone()
+    } else {
+        String::from("a panic with no text")
+    }
+}
+
+/// Waits for a command or the engine's wake (or the tick, when the
+/// engine gives none or as a fallback), then looks at the names. Returns
+/// why it ended, with the services withdrawn and the engine's clone
+/// dropped (on a panic, as it unwinds).
+fn run<E: Engine>(
+    engine: E,
+    listeners: &[Listener],
+    inbox: &std_mpsc::Receiver<Command>,
+    wake: &Waker,
+    publish: &watch::Sender<AnnouncementState>,
+) -> AnnouncementEnd {
     let mut announcer: Option<Announcer<E>> = None;
-    loop {
-        match inbox.recv_timeout(ANNOUNCE_TICK) {
+    let ended = loop {
+        // Probing or renaming with an engine that does not wake: look
+        // every tick. Otherwise the engine's wake or a command comes
+        // first, and the idle tick is a fallback.
+        let wait = match &announcer {
+            Some(a) if !a.woken() && !a.settled() => ANNOUNCE_TICK,
+            _ => IDLE_TICK,
+        };
+        match inbox.recv_timeout(wait) {
             Ok(Command::Names { device, model }) => match &mut announcer {
                 Some(a) => {
                     let model = model.unwrap_or_else(|| String::from(a.model_name()));
@@ -229,11 +336,23 @@ fn drive<E: Engine>(
                 }
                 None => {
                     let model = model.unwrap_or_default();
-                    announcer = Some(Announcer::start(&engine, &device, &model, &listeners));
+                    announcer = Some(Announcer::start_waking(
+                        &engine,
+                        &device,
+                        &model,
+                        listeners,
+                        Some(wake.wake.clone()),
+                    ));
                 }
             },
-            Ok(Command::Stop) | Err(std_mpsc::RecvTimeoutError::Disconnected) => break,
+            Ok(Command::Wake) => wake.pending.store(false, Ordering::Release),
+            Ok(Command::Stop) | Err(std_mpsc::RecvTimeoutError::Disconnected) => {
+                break AnnouncementEnd::Closed
+            }
             Err(std_mpsc::RecvTimeoutError::Timeout) => {}
+        }
+        if let Err(e) = engine.check() {
+            break AnnouncementEnd::Engine(e);
         }
         if let Some(a) = &mut announcer {
             a.poll();
@@ -244,6 +363,7 @@ fn drive<E: Engine>(
                 skipped: a.skipped().to_vec(),
                 live: a.is_live(),
                 stopped: false,
+                ended: None,
             };
             publish.send_if_modified(|s| {
                 if *s == now {
@@ -254,16 +374,12 @@ fn drive<E: Engine>(
                 }
             });
         }
-    }
+    };
     // The goodbyes, then the engine's clone (perhaps the last: it may
     // block here, never on the caller's thread).
     drop(announcer);
     drop(engine);
-    publish.send_modify(|s| {
-        s.services.clear();
-        s.live = false;
-        s.stopped = true;
-    });
+    ended
 }
 
 // ---- DeviceBrowser --------------------------------------------------------
@@ -364,12 +480,13 @@ fn browse_thread<E: Engine>(
 
 // ---- find -----------------------------------------------------------------
 
-/// Finds the device named `instance`, as [`find_blocking`] does, on a
-/// thread of its own: the caller's task only awaits.
+/// Finds the device named `instance`, as [`find_blocking`](super::find_blocking)
+/// does, on a thread of its own: the caller's task only awaits. Dropping
+/// the future ends the thread within about 100 ms of the engine's time.
 ///
 /// # Errors
 ///
-/// As [`find_blocking`]; [`EngineError::Stopped`] (in
+/// As [`find_blocking`](super::find_blocking); [`EngineError::Stopped`] (in
 /// [`FindError::Engine`]) if the engine stops meanwhile.
 pub async fn find<E: Engine>(
     engine: &E,
@@ -383,9 +500,12 @@ pub async fn find<E: Engine>(
     let spawned = thread::Builder::new()
         .name("aes70-find".into())
         .spawn(move || {
-            let r = find_blocking(&engine, &instance, &options);
+            // Given up once the future is dropped (the receiver with it).
+            let r = find_unless(&engine, &instance, &options, Some(&|| tx.is_closed()));
             drop(engine);
-            let _ = tx.send(r);
+            if let Some(r) = r {
+                let _ = tx.send(r);
+            }
         });
     if let Err(e) = spawned {
         return Err(FindError::Engine(spawn_error(&e)));
@@ -458,8 +578,12 @@ impl Connector {
             .spawn(move || {
                 for request in inbox {
                     o.host = request.host;
-                    let found = find_blocking(&engine, &name, &o).map(|f| f.candidate);
-                    let _ = request.reply.send(found);
+                    let reply = request.reply;
+                    // Given up once the caller is: its future dropped.
+                    let found = find_unless(&engine, &name, &o, Some(&|| reply.is_closed()));
+                    if let Some(found) = found {
+                        let _ = reply.send(found.map(|f| f.candidate));
+                    }
                 }
                 drop(engine);
             });

@@ -12,9 +12,9 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use aes70_discovery::net::{
-    find, find_blocking, Announcement, Announcer, BlockingBrowser, BrowseOptions, Connector,
-    DeviceBrowser, DeviceEvent, EngineError, FindError, FindOptions, Listener, Resolved,
-    SkipReason,
+    find, find_blocking, Announcement, AnnouncementEnd, Announcer, BlockingBrowser, BrowseOptions,
+    Connector, DeviceBrowser, DeviceEvent, EngineError, FindError, FindOptions, Listener, Resolved,
+    SkipReason, IDLE_TICK,
 };
 use aes70_discovery::{numbered_instance, PathError, TableLimits, Transport, Txt};
 use fake::{ip, Fake};
@@ -818,4 +818,156 @@ async fn the_async_browse_reports_found_and_lost() {
     );
     drop(b);
     eventually("the browse thread stopped", || fake.open_browses() == 0);
+}
+
+// ---- waking, stopping, cancelling ------------------------------------------
+
+/// An engine that wakes the announcement: once live and settled, its
+/// thread looks at nothing until an event (here, for 300 ms of real time,
+/// six 50 ms ticks under the old loop); a conflict reaches it at once.
+#[test]
+fn an_idle_announcement_waits_for_the_engines_events() {
+    let fake = Fake::two_links();
+    let a = Announcement::start(
+        &fake,
+        AMP,
+        "",
+        &[
+            Listener::tcp(addr("0.0.0.0:65000")),
+            Listener::websocket(addr("0.0.0.0:65001"), None),
+        ],
+    );
+    eventually("registered", || fake.active().len() == 2);
+    fake.all_live();
+    eventually("live", || a.state().live);
+    // Settled: the last state is published; then nothing.
+    std::thread::sleep(ms(50));
+    let looks = fake.looks();
+    std::thread::sleep(ms(300));
+    assert_eq!(fake.looks(), looks, "the idle thread looked again");
+    // An event wakes it: the sibling follows well within one idle tick.
+    let start = std::time::Instant::now();
+    fake.conflict(Transport::Tcp);
+    eventually("the WebSocket service follows", || {
+        let active = fake.active();
+        active.len() == 2 && active.iter().all(|r| r.instance == "Stage Left Amp (2)")
+    });
+    assert!(start.elapsed() < IDLE_TICK, "{:?}", start.elapsed());
+}
+
+/// An engine that gives no wake (as `ParadisoEngine`): ticks while
+/// probing, then only every `IDLE_TICK`.
+#[test]
+fn without_wakes_an_idle_announcement_looks_only_each_idle_tick() {
+    let fake = Fake::two_links().without_wakes();
+    let a = Announcement::start(&fake, AMP, "", &[Listener::tcp(addr("0.0.0.0:65000"))]);
+    eventually("registered", || fake.active().len() == 1);
+    fake.all_live();
+    eventually("live", || a.state().live);
+    std::thread::sleep(ms(50));
+    let looks = fake.looks();
+    std::thread::sleep(ms(300));
+    assert_eq!(fake.looks(), looks, "looked within 300 ms of settling");
+    // A rename is still followed, by the idle tick.
+    fake.conflict(Transport::Tcp);
+    eventually("renamed in the state", || {
+        a.state().instance.as_deref() == Some("Stage Left Amp (2)")
+    });
+}
+
+#[test]
+fn an_engine_stopped_underneath_ends_the_announcement() {
+    for fake in [Fake::two_links(), Fake::two_links().without_wakes()] {
+        let a = Announcement::start(&fake, AMP, "", &[Listener::tcp(addr("0.0.0.0:65000"))]);
+        eventually("registered", || fake.active().len() == 1);
+        fake.all_live();
+        eventually("live", || a.state().live);
+        fake.stop();
+        // The idle tick bounds it without wakes; a wake makes it at once.
+        let mut s = a.state();
+        for _ in 0..(IDLE_TICK.as_millis() / 10 + 200) {
+            s = a.state();
+            if s.stopped {
+                break;
+            }
+            std::thread::sleep(ms(10));
+        }
+        assert!(s.stopped, "{s:?}");
+        assert!(!s.live && s.services.is_empty(), "{s:?}");
+        assert_eq!(s.ended, Some(AnnouncementEnd::Engine(EngineError::Stopped)));
+    }
+}
+
+#[test]
+fn a_panic_in_the_announcement_thread_is_reported_as_stopped() {
+    let fake = Fake::two_links();
+    let a = Announcement::start(&fake, AMP, "", &[Listener::tcp(addr("0.0.0.0:65000"))]);
+    eventually("registered", || fake.active().len() == 1);
+    fake.panic_next_look("the fake engine broke");
+    eventually("stopped", || a.state().stopped);
+    let s = a.state();
+    assert!(!s.live && s.services.is_empty(), "{s:?}");
+    match s.ended {
+        Some(AnnouncementEnd::Panicked(text)) => {
+            assert!(text.contains("the fake engine broke"), "{text}")
+        }
+        other => panic!("{other:?}"),
+    }
+    // Withdrawn as it unwound.
+    eventually("goodbye", || fake.active().is_empty());
+}
+
+#[test]
+fn closing_says_closed() {
+    let fake = Fake::two_links();
+    let a = Announcement::start(&fake, AMP, "", &[Listener::tcp(addr("0.0.0.0:65000"))]);
+    let state = a.subscribe();
+    a.close();
+    let s = state.borrow().clone();
+    assert!(s.stopped);
+    assert_eq!(s.ended, Some(AnnouncementEnd::Closed));
+}
+
+/// A find whose future is dropped ends its thread promptly, not at its
+/// timeout (a day of the engine's time here).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn cancelled_finds_leave_no_threads() {
+    let fake = Fake::two_links();
+    let mut options = FindOptions::default();
+    options.timeout = Duration::from_secs(24 * 3600);
+    for _ in 0..100 {
+        let f = find(&fake, AMP, &options);
+        assert!(tokio::time::timeout(ms(1), f).await.is_err());
+    }
+    let start = std::time::Instant::now();
+    while fake.clones() > 1 && start.elapsed() < Duration::from_secs(2) {
+        tokio::time::sleep(ms(10)).await;
+    }
+    assert_eq!(fake.clones(), 1, "find threads still hold the engine");
+    assert_eq!(fake.open_browses(), 0);
+}
+
+/// The same for a connector's resolve: the find stops when the caller
+/// gives up, and the connector's thread takes the next.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_cancelled_resolve_ends_its_find() {
+    let fake = Fake::two_links();
+    let mut options = FindOptions::default();
+    options.timeout = Duration::from_secs(24 * 3600);
+    let c = Connector::with_options(&fake, AMP, options);
+    // Fewer than the four a connector holds waiting: none refused.
+    for _ in 0..3 {
+        assert!(tokio::time::timeout(ms(1), c.resolve()).await.is_err());
+    }
+    let start = std::time::Instant::now();
+    while fake.open_browses() > 0 && start.elapsed() < Duration::from_secs(2) {
+        tokio::time::sleep(ms(10)).await;
+    }
+    assert_eq!(fake.open_browses(), 0);
+    drop(c);
+    let start = std::time::Instant::now();
+    while fake.clones() > 1 && start.elapsed() < Duration::from_secs(2) {
+        tokio::time::sleep(ms(10)).await;
+    }
+    assert_eq!(fake.clones(), 1);
 }

@@ -338,12 +338,38 @@ pub fn find_blocking<E: Engine>(
     instance: &str,
     options: &FindOptions,
 ) -> Result<Found, FindError> {
-    let mut browser =
-        BlockingBrowser::start(engine, options.browse.clone()).map_err(FindError::Engine)?;
+    find_unless(engine, instance, options, None)
+        .unwrap_or(Err(FindError::Engine(EngineError::Stopped)))
+}
+
+/// The longest a find waits in the engine before it asks whether it is
+/// still wanted (the engine's time).
+pub(crate) const FIND_SLICE: Duration = Duration::from_millis(100);
+
+/// [`find_blocking`], given up (`None`) within [`FIND_SLICE`] of
+/// `cancelled` saying so; without it, each wait is as long as it needs.
+pub(crate) fn find_unless<E: Engine>(
+    engine: &E,
+    instance: &str,
+    options: &FindOptions,
+    cancelled: Option<&dyn Fn() -> bool>,
+) -> Option<Result<Found, FindError>> {
+    let slice = if cancelled.is_some() {
+        FIND_SLICE
+    } else {
+        Duration::MAX
+    };
+    let mut browser = match BlockingBrowser::start(engine, options.browse.clone()) {
+        Ok(b) => b,
+        Err(e) => return Some(Err(FindError::Engine(e))),
+    };
     let start = engine.now();
     let end = start.saturating_add(options.timeout);
     let mut until = end;
     loop {
+        if cancelled.is_some_and(|c| c()) {
+            return None;
+        }
         if until == end && browser.table().get(instance).is_some() {
             // Seen: settle (once; `end` is never moved).
             until = engine.now().saturating_add(options.settle).min(end);
@@ -352,9 +378,11 @@ pub fn find_blocking<E: Engine>(
         if now >= until {
             break;
         }
-        browser.next(until - now).map_err(FindError::Engine)?;
+        if let Err(e) = browser.next((until - now).min(slice)) {
+            return Some(Err(FindError::Engine(e)));
+        }
     }
-    choose(browser.table(), instance, options.host.as_deref())
+    Some(choose(browser.table(), instance, options.host.as_deref()))
 }
 
 fn choose(table: &DeviceTable, instance: &str, host: Option<&str>) -> Result<Found, FindError> {

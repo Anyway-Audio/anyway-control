@@ -66,6 +66,20 @@ jobs:
           # Nor may a toolchain check (1.81.0 to 1.85.0, the wasm target).
           AES70_REQUIRE_TOOLCHAINS: "1"
         run: scripts/check.sh
+      # Multicast DNS on loopback only, as Paradiso's CI runs paradiso-dns's
+      # driver_loopback: aes70-discovery's announcer and browser, then
+      # virtual amplifiers and oca browse / oca by name in two processes,
+      # every driver through paradiso-dns's test hook (Mdns::start_for_test:
+      # the loopback interface only, 239.255.70.1 to .4 and ports 47701 to
+      # 47704 of the tests' own, never 224.0.0.251 or 5353, multicast time
+      # to live 0), about 30 s. With AES70_MDNS_TESTS=1 they fail, not
+      # skip, if loopback multicast does not work here.
+      - name: Multicast DNS on loopback
+        env:
+          AES70_MDNS_TESTS: "1"
+        run: |
+          cargo test -p aes70-discovery --features net --test net_loopback -- --ignored --nocapture
+          cargo test -p oca --features test-hooks --test discovery_loopback -- --ignored --nocapture
 
   macos:
     name: macOS
@@ -104,6 +118,22 @@ jobs:
           # Nor may a toolchain check (1.81.0 to 1.85.0, the wasm target).
           AES70_REQUIRE_TOOLCHAINS: "1"
         run: scripts/check.sh
+      # The same multicast DNS tests on loopback as the Linux job (lo0 only,
+      # 239.255.70.1 to .4, ports 47701 to 47704, never 224.0.0.251 or
+      # 5353, time to live 0), as Paradiso's macOS job runs paradiso-dns's
+      # driver_loopback. Not yet known to work on GitHub's macOS runners
+      # (Paradiso's own run is the first evidence; they refuse multicast on
+      # a real interface): if it fails, the job fails, and says so.
+      - name: Multicast DNS on loopback
+        # Also after an earlier step failed (the job stays failed); not if cancelled.
+        if: ${{ !cancelled() }}
+        env:
+          AES70_MDNS_TESTS: "1"
+        run: |
+          cargo test -p aes70-discovery --features net --test net_loopback -- --ignored --nocapture \
+            || { echo "::error::aes70-discovery net_loopback failed on macOS loopback (lo0, TTL 0): see the output above"; exit 1; }
+          cargo test -p oca --features test-hooks --test discovery_loopback -- --ignored --nocapture \
+            || { echo "::error::oca discovery_loopback failed on macOS loopback (lo0, TTL 0): see the output above"; exit 1; }
 
   sign-off:
     name: Commits are signed off

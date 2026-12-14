@@ -22,7 +22,7 @@ paradiso-dns = { version = "=0.1.0-alpha.2", features = ["std"], optional = true
 # aes70-net uses them.
 tokio = { version = "1.44", default-features = false, features = ["net", "sync"], optional = true }
 # announce_server (feature server): the device server and its device.
-aes70-net = { path = "../aes70-net", features = ["web"], optional = true }
+aes70-net = { path = "../aes70-net", features = ["device"], optional = true }
 aes70-device = { path = "../aes70-device", optional = true }
 
 [features]
@@ -34,6 +34,10 @@ net = ["dep:paradiso-dns", "dep:tokio"]
 # net::announce_server: announces an aes70-net Server and follows its
 # device name. Rust 1.85, as aes70-net.
 server = ["net", "dep:aes70-net", "dep:aes70-device", "tokio/rt", "tokio/time", "tokio/macros"]
+# announce_server announces the server's web listeners too (_ocaws._tcp):
+# turns on aes70-net's feature web. Without it a web listener is not
+# announced (aes70-net's ListenerKind::WebSocket exists only with web).
+server-web = ["server", "aes70-net/web"]
 
 [dev-dependencies]
 # Its test-hooks feature: Mdns::start_for_test, a driver on loopback only,

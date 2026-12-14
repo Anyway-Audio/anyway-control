@@ -44,6 +44,11 @@ tokio = { version = "1.44", default-features = false, features = ["io-util", "ma
 # The browser's side in the WebSocket tests.
 tokio-tungstenite = { version = "=0.30.0", default-features = false, features = ["handshake"] }
 futures-util = { version = "=0.3.34", default-features = false, features = ["sink"] }
+# The virtual-amp example announces itself by DNS-SD (announce_server).
+# A path only, so not in the package: aes70-discovery is not published
+# (and its feature server-web would turn on this crate's web in every
+# test build, so the example announces its TCP listener only).
+aes70-discovery = { path = "../aes70-discovery", features = ["server"] }
 
 [package.metadata.docs.rs]
 all-features = true

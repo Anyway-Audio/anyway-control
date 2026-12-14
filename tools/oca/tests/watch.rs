@@ -4,6 +4,8 @@
 
 //! `oca watch` against devices served in this test process on 127.0.0.1.
 
+#[path = "support/oca.rs"]
+mod run;
 mod support;
 
 use aes70_device::controls::{Gain, LevelSensor, Mute};
@@ -11,7 +13,7 @@ use aes70_device::{Block, Device, DeviceInfo, Handle, Limits};
 use aes70_net::device::{serve_tcp, DeviceHandle};
 use std::io::{BufRead, BufReader, Read};
 use std::net::{SocketAddr, TcpListener};
-use std::process::{Child, Command, Output, Stdio};
+use std::process::{Child, Output, Stdio};
 use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -96,14 +98,11 @@ fn set_gain(handle: &DeviceHandle, gain: Handle<Gain>, value: f32) {
 }
 
 fn oca(args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_oca"))
-        .args(args)
-        .output()
-        .unwrap()
+    run::oca_command().args(args).output().unwrap()
 }
 
 fn spawn(args: &[&str]) -> Child {
-    Command::new(env!("CARGO_BIN_EXE_oca"))
+    run::oca_command()
         .args(args)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
