@@ -27,10 +27,13 @@ mod announce;
 mod browse;
 mod engine;
 mod paradiso;
+#[cfg(feature = "server")]
+mod server;
+mod tasks;
 
-pub use announce::{AnnouncedService, Announcement, Listener, Renamed, SkipReason, Skipped};
+pub use announce::{AnnouncedService, Announcer, Listener, Renamed, SkipReason, Skipped};
 pub use browse::{
-    find, BrowseOptions, Connector, DeviceBrowser, DeviceEvent, FindError, FindOptions, Found,
+    find_blocking, BlockingBrowser, BrowseOptions, DeviceEvent, FindError, FindOptions, Found,
 };
 pub use engine::{
     Engine, EngineBrowse, EngineError, EngineEvent, EngineRegistration, Interface, Resolved,
@@ -41,3 +44,8 @@ pub use paradiso::{ParadisoBrowse, ParadisoEngine, ParadisoRegistration};
 /// types [`ParadisoEngine`] is started with. Pinned at an exact alpha
 /// version: its API changes with it.
 pub use paradiso_dns;
+#[cfg(feature = "server")]
+pub use server::{announce_server, ServerAnnounceOptions};
+pub use tasks::{
+    find, Announcement, AnnouncementState, Connector, DeviceBrowser, ANNOUNCE_TICK, BROWSE_QUEUE,
+};

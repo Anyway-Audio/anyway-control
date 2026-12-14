@@ -20,7 +20,7 @@ use crate::{
 /// whether one it has not seen is a loopback interface.
 const INTERFACE_REFRESH: Duration = Duration::from_secs(1);
 
-/// How a [`DeviceBrowser`] runs.
+/// How a [`BlockingBrowser`] runs.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct BrowseOptions {
@@ -41,7 +41,7 @@ impl Default for BrowseOptions {
     }
 }
 
-/// What a [`DeviceBrowser`] reports: the record as it is after the
+/// What a [`BlockingBrowser`] reports: the record as it is after the
 /// change.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
@@ -61,13 +61,16 @@ pub enum DeviceEvent {
 /// A browse for AES70 devices: the engine's services merged into a
 /// bounded [`DeviceTable`], one [`DeviceRecord`] per instance name.
 ///
-/// It holds no queue of its own: [`DeviceBrowser::next`] takes one
+/// The blocking face, on the caller's thread: [`DeviceBrowser`](super::DeviceBrowser)
+/// runs one on a thread of its own for async code.
+///
+/// It holds no queue of its own: [`BlockingBrowser::next`] takes one
 /// engine event at a time and returns the change it made, so a slow
 /// consumer leaves events waiting in the engine, whose queue is bounded
 /// (for [`ParadisoEngine`](super::ParadisoEngine): the driver's
 /// `event_capacity` channel, and the browser's bounded, coalescing
 /// queue behind it). The table is bounded by [`TableLimits`].
-pub struct DeviceBrowser<E: Engine> {
+pub struct BlockingBrowser<E: Engine> {
     engine: E,
     browse: E::Browse,
     table: DeviceTable,
@@ -75,49 +78,68 @@ pub struct DeviceBrowser<E: Engine> {
     /// When the interfaces were last listed, by the engine's clock.
     listed_at: Option<Duration>,
     refused: u64,
+    /// The engine's error that ended the browse.
+    ended: Option<EngineError>,
 }
 
-impl<E: Engine> fmt::Debug for DeviceBrowser<E> {
+impl<E: Engine> fmt::Debug for BlockingBrowser<E> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("DeviceBrowser")
+        f.debug_struct("BlockingBrowser")
             .field("devices", &self.table.devices().len())
             .field("refused", &self.refused)
             .finish_non_exhaustive()
     }
 }
 
-impl<E: Engine> DeviceBrowser<E> {
+impl<E: Engine> BlockingBrowser<E> {
     /// Starts browsing.
     ///
     /// # Errors
     ///
     /// When the engine refuses the browse or has stopped.
-    pub fn start(engine: &E, options: BrowseOptions) -> Result<DeviceBrowser<E>, EngineError> {
+    pub fn start(engine: &E, options: BrowseOptions) -> Result<BlockingBrowser<E>, EngineError> {
         let browse = engine.browse(&options.types)?;
-        let mut b = DeviceBrowser {
+        let mut b = BlockingBrowser {
             engine: engine.clone(),
             browse,
             table: DeviceTable::new(options.limits),
             interfaces: Vec::new(),
             listed_at: None,
             refused: 0,
+            ended: None,
         };
         b.list_interfaces();
         Ok(b)
     }
 
     /// The next change to the table, waiting at most `wait` of the
-    /// engine's time; `None` when nothing changed meanwhile.
-    pub fn next(&mut self, wait: Duration) -> Option<DeviceEvent> {
+    /// engine's time (any `Duration`, `Duration::MAX` included); `Ok(None)`
+    /// when nothing changed meanwhile.
+    ///
+    /// # Errors
+    ///
+    /// [`EngineError::Stopped`] once the engine has stopped, at once and
+    /// at every later call: never a loop that spins.
+    pub fn next(&mut self, wait: Duration) -> Result<Option<DeviceEvent>, EngineError> {
+        if let Some(e) = &self.ended {
+            return Err(e.clone());
+        }
         let deadline = self.engine.now().saturating_add(wait);
         loop {
             let left = deadline.saturating_sub(self.engine.now());
-            let event = self.browse.recv(left)?;
+            let event = match self.browse.recv(left) {
+                Ok(Some(event)) => event,
+                Ok(None) => return Ok(None),
+                Err(e) => {
+                    self.ended = Some(e.clone());
+                    return Err(e);
+                }
+            };
             if let Some(change) = self.apply(event) {
-                return Some(change);
+                return Ok(Some(change));
             }
             if self.engine.now() >= deadline {
-                return None;
+                return Ok(None);
             }
         }
     }
@@ -198,7 +220,7 @@ fn seen(r: &Resolved, loopback: bool) -> Seen<'_> {
         .with_loopback_interface(loopback)
 }
 
-/// How [`find`] looks.
+/// How [`find_blocking`] looks.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct FindOptions {
@@ -228,7 +250,7 @@ impl Default for FindOptions {
     }
 }
 
-/// A device found by [`find`].
+/// A device found by [`find_blocking`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Found {
@@ -241,7 +263,7 @@ pub struct Found {
     pub host: String,
 }
 
-/// Why [`find`] did not find a device.
+/// Why [`find_blocking`] did not find a device.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum FindError {
@@ -302,7 +324,8 @@ impl fmt::Display for FindError {
 
 impl std::error::Error for FindError {}
 
-/// Finds the device named `instance` (ASCII case aside): browses for at
+/// Finds the device named `instance` (ASCII case aside), blocking the
+/// caller's thread (async code: [`find`](super::find)): browses for at
 /// most `options.timeout`; once the name is seen, listens
 /// `options.settle` longer for other ways and hosts, then chooses.
 ///
@@ -310,25 +333,26 @@ impl std::error::Error for FindError {}
 ///
 /// [`FindError`]: not found (with the names seen), ambiguous (with every
 /// host), the saved host not seen, no usable way, or the engine's error.
-pub fn find<E: Engine>(
+pub fn find_blocking<E: Engine>(
     engine: &E,
     instance: &str,
     options: &FindOptions,
 ) -> Result<Found, FindError> {
     let mut browser =
-        DeviceBrowser::start(engine, options.browse.clone()).map_err(FindError::Engine)?;
+        BlockingBrowser::start(engine, options.browse.clone()).map_err(FindError::Engine)?;
     let start = engine.now();
     let end = start.saturating_add(options.timeout);
     let mut until = end;
     loop {
         if until == end && browser.table().get(instance).is_some() {
+            // Seen: settle (once; `end` is never moved).
             until = engine.now().saturating_add(options.settle).min(end);
         }
         let now = engine.now();
         if now >= until {
             break;
         }
-        browser.next(until - now);
+        browser.next(until - now).map_err(FindError::Engine)?;
     }
     choose(browser.table(), instance, options.host.as_deref())
 }
@@ -379,70 +403,4 @@ fn same_host(a: &str, b: &str) -> bool {
     let a = a.strip_suffix('.').unwrap_or(a);
     let b = b.strip_suffix('.').unwrap_or(b);
     a.eq_ignore_ascii_case(b)
-}
-
-/// Finds a device by name again at each attempt to connect: nothing is
-/// cached between attempts, so a device that moved to another address
-/// is followed. With a saved host ([`Connector::with_host`]) only that
-/// host's ways are taken ([`DeviceRecord::pick_host`]), so another host
-/// that comes to claim the name is not connected to.
-///
-/// [`Connector::resolve`] blocks for up to the find's timeout (on the
-/// engine's clock): from async code, run it with
-/// `tokio::task::spawn_blocking`, as `aes70_net::controller::mirror`
-/// asks of blocking work in its connect closure.
-#[derive(Clone, Debug)]
-pub struct Connector<E: Engine> {
-    engine: E,
-    instance: String,
-    options: FindOptions,
-}
-
-impl<E: Engine> Connector<E> {
-    /// A connector for the device named `instance`, with the find's
-    /// default options.
-    pub fn new(engine: &E, instance: &str) -> Connector<E> {
-        Connector {
-            engine: engine.clone(),
-            instance: String::from(instance),
-            options: FindOptions::default(),
-        }
-    }
-
-    /// The device found before: its name and its host saved.
-    pub fn from_found(engine: &E, found: &Found) -> Connector<E> {
-        Connector::new(engine, found.record.instance()).with_host(&found.host)
-    }
-
-    /// Only the ways of this host.
-    pub fn with_host(mut self, host: &str) -> Connector<E> {
-        self.options.host = Some(String::from(host));
-        self
-    }
-
-    /// With these find options (the host among them).
-    pub fn with_options(mut self, options: FindOptions) -> Connector<E> {
-        self.options = options;
-        self
-    }
-
-    /// The instance name looked for.
-    pub fn instance(&self) -> &str {
-        &self.instance
-    }
-
-    /// The saved host, if any.
-    pub fn host(&self) -> Option<&str> {
-        self.options.host.as_deref()
-    }
-
-    /// Finds the device now, with a browse of its own, and returns the
-    /// way to connect.
-    ///
-    /// # Errors
-    ///
-    /// As [`find`].
-    pub fn resolve(&self) -> Result<Candidate, FindError> {
-        find(&self.engine, &self.instance, &self.options).map(|f| f.candidate)
-    }
 }

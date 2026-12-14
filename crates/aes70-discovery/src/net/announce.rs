@@ -12,7 +12,7 @@ use std::vec::Vec;
 use super::engine::{Engine, EngineError, EngineRegistration, Interface, ServiceAd};
 use crate::{instance_name, numbered_instance, PathError, Transport, Txt};
 
-/// How many numbers past the current one [`Announcement::poll`] tries
+/// How many numbers past the current one [`Announcer::poll`] tries
 /// when matching a name the engine chose to this crate's rule.
 const RENAME_LOOKAHEAD: u32 = 64;
 
@@ -107,7 +107,7 @@ pub struct Skipped {
     pub reason: SkipReason,
 }
 
-/// One service announced, as [`Announcement::services`] lists it.
+/// One service announced, as [`Announcer::services`] lists it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct AnnouncedService {
@@ -124,7 +124,7 @@ pub struct AnnouncedService {
     pub live: bool,
 }
 
-/// A rename after a conflict, as [`Announcement::poll`] reports it.
+/// A rename after a conflict, as [`Announcer::poll`] reports it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Renamed {
@@ -145,16 +145,22 @@ struct Plan {
     listeners: Vec<Listener>,
 }
 
-/// A device announced: one DNS-SD service per listener (listeners of the
-/// same type and port merged into one, published on their interfaces
+/// The blocking, caller-driven core of [`Announcement`](super::Announcement): a device
+/// announced, one DNS-SD service per listener (listeners of the same
+/// type and port merged into one, published on their interfaces
 /// together). Dropped, every service is withdrawn (goodbye).
+///
+/// Nothing drives it: the caller must call [`Announcer::poll`] for the
+/// services to stay under one name after a conflict. [`Announcement`](super::Announcement)
+/// owns one on a thread of its own and does that itself; use this type
+/// only where that thread is not wanted (and in tests).
 ///
 /// The instance name is [`instance_name`] of the device name and the
 /// model name; after a conflict it is [`numbered_instance`] of that
 /// name, counting, and the device name is not changed. Every service of
 /// the device goes under the same name: when one is renamed,
-/// [`Announcement::poll`] moves the others to it.
-pub struct Announcement<E: Engine> {
+/// [`Announcer::poll`] moves the others to it.
+pub struct Announcer<E: Engine> {
     engine: E,
     device_name: String,
     model_name: String,
@@ -167,9 +173,9 @@ pub struct Announcement<E: Engine> {
     skipped: Vec<Skipped>,
 }
 
-impl<E: Engine> fmt::Debug for Announcement<E> {
+impl<E: Engine> fmt::Debug for Announcer<E> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Announcement")
+        f.debug_struct("Announcer")
             .field("device_name", &self.device_name)
             .field("instance", &self.instance())
             .field("skipped", &self.skipped)
@@ -177,10 +183,10 @@ impl<E: Engine> fmt::Debug for Announcement<E> {
     }
 }
 
-impl<E: Engine> Announcement<E> {
+impl<E: Engine> Announcer<E> {
     /// Announces a device named `device_name` (else `model_name`) with
     /// these listeners. A listener that cannot be announced is skipped,
-    /// with the reason ([`Announcement::skipped`]); none is an error.
+    /// with the reason ([`Announcer::skipped`]); none is an error.
     ///
     /// A listener bound to a specific address is published on the
     /// interface holding that address only, one bound to 0.0.0.0 on every
@@ -192,10 +198,10 @@ impl<E: Engine> Announcement<E> {
         device_name: &str,
         model_name: &str,
         listeners: &[Listener],
-    ) -> Announcement<E> {
+    ) -> Announcer<E> {
         let (plans, skipped) = plan(engine, listeners);
         let base = instance_name(device_name, model_name);
-        let mut a = Announcement {
+        let mut a = Announcer {
             engine: engine.clone(),
             device_name: String::from(device_name),
             model_name: String::from(model_name),
@@ -210,6 +216,11 @@ impl<E: Engine> Announcement<E> {
         }
         a.drop_refused();
         a
+    }
+
+    /// The model name, as last given.
+    pub fn model_name(&self) -> &str {
+        &self.model_name
     }
 
     /// The device name, as last given (not changed by a rename).
@@ -247,7 +258,7 @@ impl<E: Engine> Announcement<E> {
     }
 
     /// Whether every service announced is live (probing done) under
-    /// [`Announcement::instance`]. False when none is announced.
+    /// [`Announcer::instance`]. False when none is announced.
     pub fn is_live(&self) -> bool {
         let want = self.instance();
         let mut any = false;
@@ -265,8 +276,16 @@ impl<E: Engine> Announcement<E> {
     /// again under the new name, numbering from the start. Returns
     /// whether the services were announced again.
     pub fn set_device_name(&mut self, device_name: &str) -> bool {
+        let model = self.model_name.clone();
+        self.set_names(device_name, &model)
+    }
+
+    /// As [`Announcer::set_device_name`], the model name (the fallback
+    /// when the device name is unusable) changed too.
+    pub fn set_names(&mut self, device_name: &str, model_name: &str) -> bool {
         self.device_name = String::from(device_name);
-        let base = instance_name(device_name, &self.model_name);
+        self.model_name = String::from(model_name);
+        let base = instance_name(device_name, model_name);
         if base == self.base {
             return false;
         }
@@ -324,7 +343,7 @@ impl<E: Engine> Announcement<E> {
     }
 
     /// Registers plan `i` under the current name; a refusal is kept as
-    /// a skip for [`Announcement::drop_refused`].
+    /// a skip for [`Announcer::drop_refused`].
     fn register(&mut self, i: usize) {
         let p = &self.plans[i];
         let ad = ServiceAd {
@@ -422,6 +441,12 @@ fn plan<E: Engine>(engine: &E, listeners: &[Listener]) -> (Vec<Plan>, Vec<Skippe
                     (all, _) => *all = None,
                 }
             }
+            // ENGINE LIMIT (paradiso-dns 0.1.0-alpha.2): one registration
+            // per instance name and type, whatever the interfaces. When it
+            // allows the same name and type on interface sets that do not
+            // overlap, a listener here whose interfaces are disjoint from
+            // `p`'s gets a plan of its own instead of this skip (overlapping
+            // ones stay skipped: one SRV per name on an interface).
             Some(p) => skipped.push(skip(SkipReason::OnePortPerType { kept: p.port })),
             None => plans.push(Plan {
                 transport: l.transport,

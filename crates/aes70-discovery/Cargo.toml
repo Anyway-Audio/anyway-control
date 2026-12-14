@@ -18,13 +18,22 @@ publish = false
 # The mDNS engine of the network side (feature net): MPL-2.0, Rust 1.85,
 # with socket2, if-addrs and libc under its std feature.
 paradiso-dns = { version = "=0.1.0-alpha.2", features = ["std"], optional = true }
+# The async face of the network side: tokio's channels and TcpStream, as
+# aes70-net uses them.
+tokio = { version = "1.44", default-features = false, features = ["net", "sync"], optional = true }
+# announce_server (feature server): the device server and its device.
+aes70-net = { path = "../aes70-net", features = ["web"], optional = true }
+aes70-device = { path = "../aes70-device", optional = true }
 
 [features]
 default = []
 # The network side: announce, browse, find, connector (module net). Needs
-# Rust 1.85 (paradiso-dns's rust-version) and std; without it the crate is
-# the rules alone, no_std, on 1.81.
-net = ["dep:paradiso-dns"]
+# Rust 1.85 (paradiso-dns's and tokio's rust-version) and std; without it
+# the crate is the rules alone, no_std, on 1.81.
+net = ["dep:paradiso-dns", "dep:tokio"]
+# net::announce_server: announces an aes70-net Server and follows its
+# device name. Rust 1.85, as aes70-net.
+server = ["net", "dep:aes70-net", "dep:aes70-device", "tokio/rt", "tokio/time", "tokio/macros"]
 
 [dev-dependencies]
 # Its test-hooks feature: Mdns::start_for_test, a driver on loopback only,
@@ -32,7 +41,8 @@ net = ["dep:paradiso-dns"]
 paradiso-dns = { version = "=0.1.0-alpha.2", features = ["std", "test-hooks"] }
 # The connector under the live mirror (tests/net.rs).
 aes70-net = { path = "../aes70-net", features = ["controller"] }
-tokio = { version = "1.44", default-features = false, features = ["io-util", "macros", "rt", "time", "test-util"] }
+tokio = { version = "1.44", default-features = false, features = ["io-util", "macros", "net", "rt", "rt-multi-thread", "time", "test-util"] }
+aes70-device = { path = "../aes70-device" }
 
 [[test]]
 name = "net"
@@ -41,3 +51,7 @@ required-features = ["net"]
 [[test]]
 name = "net_loopback"
 required-features = ["net"]
+
+[[test]]
+name = "net_server"
+required-features = ["server"]

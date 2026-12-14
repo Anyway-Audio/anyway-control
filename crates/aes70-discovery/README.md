@@ -103,86 +103,128 @@ assert_eq!((way.transport, way.address, way.port), (Transport::Tcp, addresses[0]
 
 ## The network side (feature `net`)
 
-Everything runs on `net::Engine`, a small trait over an mDNS responder and
-browser (register, browse, list interfaces, a clock). The real engine is
-`net::ParadisoEngine`, a thin adapter over `paradiso_dns::driver::Mdns`
-(re-exported as `net::paradiso_dns`); the tests implement the trait with
-simulated time and no sockets.
+Everything runs on `net::Engine`, a small blocking trait over an mDNS
+responder and browser (register, browse, list interfaces, a clock). The
+real engine is `net::ParadisoEngine`, a thin adapter over
+`paradiso_dns::driver::Mdns` (re-exported as `net::paradiso_dns`); the
+tests implement the trait with simulated time and no sockets.
+
+The public face is async, on tokio as `aes70-net` is: `Announcement`,
+`DeviceBrowser`, `find` and `Connector` each run the blocking core on a
+thread of their own, which owns the engine's clone, and talk to it over
+tokio's channels. No call blocks a runtime thread and none needs
+`spawn_blocking`. Threads rather than tasks because the engine's calls
+block (paradiso-dns answers each command through its driver thread) and
+so may dropping its last handle. The blocking core stays public at no
+cost: `Announcer`, `BlockingBrowser`, `find_blocking`.
 
 ```rust,no_run
-# fn main() -> Result<(), Box<dyn std::error::Error>> {
+# async fn run() -> Result<(), Box<dyn std::error::Error>> {
 # #[cfg(feature = "net")] {
-use std::time::Duration;
 use aes70_discovery::net::paradiso_dns::driver::MdnsConfig;
 use aes70_discovery::net::{find, Announcement, Connector, FindOptions, Listener, ParadisoEngine};
 
 let engine = ParadisoEngine::start(MdnsConfig::default())?;
 
-// A device: one service per listener, goodbye when dropped.
+// A device: one service per listener, driving itself; goodbye on drop.
 let listeners = [Listener::tcp("0.0.0.0:65000".parse()?)];
-let mut amp = Announcement::start(&engine, "Stage Left Amp", "Model 2", &listeners);
-amp.poll(); // now and then: follows a rename after a conflict
+let amp = Announcement::start(&engine, "Stage Left Amp", "Model 2", &listeners);
 
 // A controller: by name, then again at each attempt, with the host saved.
-let found = find(&engine, "Stage Left Amp", &FindOptions::default())?;
+let found = find(&engine, "Stage Left Amp", &FindOptions::default()).await?;
 let connector = Connector::from_found(&engine, &found);
-let way = connector.resolve()?; // blocks up to the find's timeout
-println!("{}:{}", way.address, way.port);
+let stream = connector.connect().await?; // or mirror(move || connector.connect(), ..)
+# drop((amp, stream));
 # }
 # Ok(())
 # }
 ```
 
 - `Announcement::start(engine, device_name, model_name, listeners)`: one
-  DNS-SD service per `Listener` (TCP, or WebSocket with its path), with the
-  TXT record of `Txt::for_service`. A listener bound to one address is
-  published on the interface holding that address only (127.0.0.1 on the
-  loopback interface only); one bound to 0.0.0.0 on every interface the
-  engine uses. Listeners of the same type, port and path are one service
-  on their interfaces together. A listener that cannot be announced is
-  skipped with its reason (`Announcement::skipped`, `SkipReason`): IPv6,
-  port 0, a type other than TCP and WebSocket, a bad path, an address on no
-  interface the engine uses, a second port for a type (one instance name
-  of a type carries one port), or the engine's refusal.
-  - The instance name is `instance_name(device, model)`. After a conflict
-    `Announcement::poll` moves every service of the device to
+  DNS-SD service per `Listener` (TCP, or WebSocket with its path), with
+  the TXT record of `Txt::for_service`. It returns at once; its thread
+  registers, and `Announcement::state` (`AnnouncementState`) and
+  `changed().await` show what it does.
+  - A listener bound to one address is published on the interface
+    holding that address only (127.0.0.1 on the loopback interface
+    only); one bound to 0.0.0.0 on every interface the engine uses.
+    Listeners of the same type, port and path are one service on their
+    interfaces together.
+  - A listener that cannot be announced is skipped with its reason
+    (`AnnouncementState::skipped`, `SkipReason`): IPv6, port 0 (not bound
+    yet), a type other than TCP and WebSocket, a bad path, an address on
+    no interface the engine uses, a second port for a type, or the
+    engine's refusal.
+  - **One port per type** (a limit of paradiso-dns 0.1.0-alpha.2: one
+    registration per instance name and type, whatever the interfaces).
+    Two TCP listeners on different ports, say each on its own address
+    after asking for port 0, give one service: the first listener's, on
+    its interface only. The second is skipped (`OnePortPerType { kept }`).
+    A browser on the second listener's interface then sees no such
+    device at all; on the first, the device with the first port only.
+  - The instance name is `instance_name(device, model)`. The thread looks
+    at the names the engine claims every `ANNOUNCE_TICK` (50 ms): when a
+    conflict renamed one service, it moves every service of the device to
     `numbered_instance(name, n)`, counting, so that they stay under one
     name; the device name is not changed. Where the engine renamed by
     another rule (paradiso-dns reads a number off a name already ending in
-    ` (N)`), this crate's name is registered instead.
-  - `Announcement::set_device_name` follows the device name: a different
-    instance name withdraws every service and announces it again,
-    numbering from the start.
-  - Dropped, every service is withdrawn (the engine sends the goodbyes).
-  - The interfaces are read when announcing; an address that moves to
-    another interface later is not followed.
+    ` (N)`), this crate's name is registered instead. Nothing depends on
+    the caller.
+  - `set_device_name` and `set_names` follow the device name: a
+    different instance name withdraws every service and announces it
+    again, numbering from the start.
+  - Dropped, it never blocks: its thread withdraws every service (the
+    engine sends the goodbyes) and drops the engine's clone.
+    `Announcement::close` waits for that, blocking (not on a runtime
+    thread).
+  - The interfaces are read when announcing and at each rename; an
+    address that moves to another interface later is not followed.
+- `announce_server(engine, &Server, &DeviceHandle, ServerAnnounceOptions)`
+  (feature `server`, which brings `aes70-net` with `web`, and
+  `aes70-device`): an `Announcement` of the listeners of `Server::bound`
+  (the web listener as `_ocaws._tcp` at `ServerAnnounceOptions::ws_path`,
+  which `Bound` does not carry), under the device name and model name read
+  through the `DeviceHandle` (`PROP_DEVICE_NAME`, and the product's name),
+  read again every `name_poll` (1 s) and followed. A task on the current
+  tokio runtime reads them; nothing is registered until the server runs.
+  The glue is in this crate, not in `aes70-net`, which is published and
+  depends on nothing of this one.
 - `DeviceBrowser::start(engine, BrowseOptions)` browses every AES70
   service type and merges what the engine resolves into a `DeviceTable`
-  bounded by `TableLimits`; `DeviceBrowser::next(wait)` returns the next
-  change, `DeviceEvent::Found`, `Updated` or `Lost`. A way lost by goodbye,
-  by its records' expiry or by its interface going is removed alike
-  (paradiso-dns reports all three as lost). Interfaces the engine calls
-  loopback are marked so (`Seen::with_loopback_interface`): elsewhere a
-  loopback address is dropped. It holds no queue of its own: one engine
-  event is taken at a time, so a slow consumer leaves them in the
-  engine's bounded queue (paradiso-dns: a channel of
-  `MdnsConfig::event_capacity`, 64 by default, then its browser's bounded,
-  coalescing queue). Services the table refuses are counted
-  (`DeviceBrowser::refused`).
-- `find(engine, name, FindOptions)` browses for at most `timeout` (3 s);
-  once the name is seen it listens `settle` (250 ms) longer, then chooses
-  with `DeviceRecord::pick`, or `pick_host` with a saved host. It returns
-  `Found` (the record, the way, its host) or `FindError`: `NotFound`
-  (with the names seen), `Ambiguous` (every host claiming the name, with
-  its ways), `HostNotSeen` (the saved host is not among those claiming
-  it: another host is never taken in its place), `NoWay` (nothing usable:
-  a WebSocket way whose path is not a path is skipped, never connected to
-  at the root), or the engine's error.
-- `Connector`: `find` again at every `resolve`, with a browse of its own
-  and nothing cached, so a device that moved is followed; with the host
-  saved (`Connector::from_found`, `with_host`). It blocks up to the
-  find's timeout: in `aes70_net::controller::mirror`'s connect closure,
-  run it with `tokio::task::spawn_blocking`.
+  bounded by `TableLimits`; `next().await` returns the next change,
+  `DeviceEvent::Found`, `Updated` or `Lost`.
+  - A way lost by goodbye, by its records' expiry or by its interface
+    going is removed alike (paradiso-dns reports all three as lost).
+  - Interfaces the engine calls loopback are marked so
+    (`Seen::with_loopback_interface`): elsewhere a loopback address is
+    dropped.
+  - Bounded: its channel holds `BROWSE_QUEUE` (16) events; past it the
+    thread waits, and the engine's own queue holds the rest (paradiso-dns:
+    a channel of `MdnsConfig::event_capacity`, 64 by default, then its
+    browser's bounded, coalescing queue).
+  - An engine that stops ends it: `Err(EngineError::Stopped)`, for good.
+- `find(engine, name, FindOptions).await` browses for at most `timeout`
+  (3 s); once the name is seen it listens `settle` (250 ms) longer, then
+  chooses with `DeviceRecord::pick`, or `pick_host` with a saved host. It
+  returns `Found` (the record, the way, its host) or `FindError`:
+  `NotFound` (with the names seen), `Ambiguous` (every host claiming the
+  name, with its ways), `HostNotSeen` (the saved host is not among those
+  claiming it: another host is never taken in its place), `NoWay`
+  (nothing usable: a WebSocket way whose path is not a path is skipped,
+  never connected to at the root), or `Engine` (`Stopped` as soon as the
+  engine stops: never a spin to the timeout).
+- `Connector` (`new`, `from_found`, `with_options`, `with_host`): `find`
+  again at every `resolve().await`, with a browse of its own and nothing
+  cached, so a device that moved is followed. `connect().await` resolves
+  and opens TCP (`TCP_NODELAY`): the connect closure of
+  `aes70_net::controller::mirror`, as is. A WebSocket-only device is
+  `Unsupported` there; `resolve` gives its path.
+
+Dropping the last handle of a `ParadisoEngine` blocks the thread that
+drops it while the driver sends its goodbyes and joins its thread (about
+300 ms, at most 1.5 s, paradiso-dns's `SHUTDOWN_LIMIT`). The async types
+hold their clones on their own threads, so that never happens on a
+runtime thread; drop your own last clone off the runtime too.
 
 What the engine does on the network is `paradiso-dns`'s (its README):
 one socket on port 5353 with `SO_REUSEADDR` and `SO_REUSEPORT` beside the
@@ -192,9 +234,17 @@ announcing and goodbyes of RFC 6762, IPv4 only, every queue bounded.
 Tested:
 
 - Against a simulated engine (`tests/net.rs`, `tests/fake`), with no
-  sockets and simulated time: each rule above, and the connector under
-  `aes70_net`'s live mirror (each attempt a new browse; a moved device
-  followed; an intruder on another host not taken).
+  mDNS socket and a simulated clock: each rule above; the announcement
+  moving every sibling after a conflict with nothing called on it; the
+  engine stopping mid-browse and mid-find (blocking and async); waits of
+  `Duration::MAX`; the connector under `aes70_net`'s live mirror (each
+  attempt a new browse; a moved device followed; an intruder on another
+  host not taken); `connect` to a TCP listener of the test's own on
+  127.0.0.1.
+- `announce_server` (`tests/net_server.rs`) on a real `aes70_net` server
+  on 127.0.0.1, with the simulated engine: its listener announced on the
+  loopback interface only, the device name followed, the model name when
+  it is empty.
 - On real sockets over loopback only (`tests/net_loopback.rs`, ignored,
   run with `AES70_MDNS_TESTS=1 cargo test -p aes70-discovery --features
   net --test net_loopback -- --ignored`): two announcers of one name and a
@@ -202,7 +252,7 @@ Tested:
   `test-hooks` feature, a dev-dependency here: a private group and port on
   the loopback interface, multicast time to live 0, never 224.0.0.251 or
   port 5353). Found, the second renamed `(2)` with its device name kept,
-  each lost on drop.
+  each lost on drop; a driver shut down ends a browse with `Stopped`.
 
 Not tested: beside a system responder (Avahi, `mDNSResponder`,
 systemd-resolved) on the same machine, on a real network, against another
@@ -213,11 +263,14 @@ paradiso-dns's README lists what of that it has not run either.
 ### Limits of the network side
 
 - `TableLimits` bound the browser's table; `BrowseOptions::limits`.
-- `find` and `Connector::resolve` hold one browse while they run, and
-  stop it when they return.
+- `find` and each `Connector` resolve hold one browse and one thread
+  while they run; a `Connector` holds at most four resolves waiting.
 - The interfaces are listed again, to learn of one not seen before, at
   most once a second.
 - One instance name per device; one port per service type.
+- One wait in `ParadisoEngine` lasts at most a day (`Instant` cannot hold
+  every `Duration`); a longer one returns with nothing, as the trait
+  allows.
 
 ## Rust version
 
@@ -225,8 +278,9 @@ paradiso-dns's README lists what of that it has not run either.
 `scripts/check.sh` checks it with Rust 1.81.0 and builds it for
 `thumbv7em-none-eabihf` and `wasm32-unknown-unknown`.
 
-The feature `net` needs Rust 1.85 (paradiso-dns's `rust-version`) and
-`std`: `scripts/check.sh` checks it with Rust 1.85.0, never with 1.81.0.
+The features `net` and `server` need Rust 1.85 (paradiso-dns's, tokio's
+and aes70-net's `rust-version`) and `std`: `scripts/check.sh` checks them
+with Rust 1.85.0, never with 1.81.0.
 
 ## Limits set by the project
 
@@ -268,7 +322,7 @@ rules cannot, and how the `net` feature does it:
   `BrowseLimits` and event channel; `DeviceBrowser` adds no queue;
 - keep the device name as the base for `numbered_instance`, counting
   attempts, rather than numbering an already numbered name:
-  `Announcement::poll`;
+  `Announcement`'s thread (`Announcer::poll`);
 - rate-limit renames (RFC 6762 §8.1 TO VERIFY: after 15 conflicts in 10 s):
   paradiso-dns's responder does;
 - put network dependencies behind a feature, so that a raised

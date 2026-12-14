@@ -209,7 +209,14 @@ pub trait EngineRegistration: Send {
 
 /// A browse started by [`Engine::browse`]. Dropped, it stops.
 pub trait EngineBrowse: Send {
-    /// The next event, waiting at most `wait` of the engine's time;
-    /// `None` when none came (or the engine stopped).
-    fn recv(&mut self, wait: Duration) -> Option<EngineEvent>;
+    /// The next event, waiting at most `wait` of the engine's time (an
+    /// engine may return `Ok(None)` sooner, but must not spin: it waits
+    /// unless an event or the engine's end comes first). `Ok(None)` when
+    /// none came.
+    ///
+    /// # Errors
+    ///
+    /// [`EngineError::Stopped`] once the engine has stopped: for good,
+    /// every later call too.
+    fn recv(&mut self, wait: Duration) -> Result<Option<EngineEvent>, EngineError>;
 }

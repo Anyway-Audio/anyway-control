@@ -44,6 +44,8 @@ enum Script {
         instance: String,
         interface: u32,
     },
+    /// The engine stops, for good.
+    Stop,
 }
 
 #[derive(Default)]
@@ -59,6 +61,7 @@ struct State {
     browses: Vec<BrowseState>,
     browses_started: u64,
     interface_listings: u64,
+    stopped: bool,
 }
 
 struct BrowseState {
@@ -169,7 +172,7 @@ impl Fake {
     /// The clock moves on by `d` (changes due meanwhile are made).
     pub fn advance(&self, d: Duration) {
         let mut s = self.0.lock().unwrap();
-        let to = s.now + d;
+        let to = s.now.saturating_add(d);
         s.run_until(to);
     }
 
@@ -197,6 +200,20 @@ impl Fake {
                 interface,
             },
         );
+    }
+}
+
+impl Fake {
+    /// The engine stops now: every call fails as stopped from then on.
+    pub fn stop(&self) {
+        self.0.lock().unwrap().stopped = true;
+    }
+
+    /// The engine stops at `at` (from now).
+    pub fn stop_in(&self, at: Duration) {
+        let mut s = self.0.lock().unwrap();
+        let when = s.now + at;
+        s.schedule(when, Script::Stop);
     }
 }
 
@@ -240,6 +257,7 @@ impl State {
                 };
                 self.deliver(now, &r.service_type, event);
             }
+            Script::Stop => self.stopped = true,
             Script::Lose {
                 service_type,
                 instance,
@@ -309,17 +327,23 @@ pub struct FakeBrowse {
 }
 
 impl EngineBrowse for FakeBrowse {
-    fn recv(&mut self, wait: Duration) -> Option<EngineEvent> {
+    fn recv(&mut self, wait: Duration) -> Result<Option<EngineEvent>, EngineError> {
         let mut s = self.fake.0.lock().unwrap();
-        let deadline = s.now + wait;
+        let deadline = s.now.saturating_add(wait);
         loop {
+            if s.stopped {
+                return Err(EngineError::Stopped);
+            }
             let b = s.browses.iter_mut().find(|b| b.id == self.id).unwrap();
             if let Some((t, _)) = b.queue.front() {
                 if *t <= deadline {
                     let t = *t;
                     let (_, e) = b.queue.pop_front().unwrap();
                     s.run_until(t);
-                    return Some(e);
+                    if s.stopped {
+                        return Err(EngineError::Stopped);
+                    }
+                    return Ok(Some(e));
                 }
             }
             // The next change due before the deadline, if any.
@@ -327,7 +351,11 @@ impl EngineBrowse for FakeBrowse {
                 Some(t) if t <= deadline => s.run_until(t),
                 _ => {
                     s.run_until(deadline);
-                    return None;
+                    drop(s);
+                    // A browse thread that loops on this does not race the
+                    // simulated clock at full speed.
+                    std::thread::sleep(Duration::from_millis(1));
+                    return Ok(None);
                 }
             }
         }
@@ -350,12 +378,18 @@ impl Engine for Fake {
 
     fn interfaces(&self) -> Result<Vec<Interface>, EngineError> {
         let mut s = self.0.lock().unwrap();
+        if s.stopped {
+            return Err(EngineError::Stopped);
+        }
         s.interface_listings += 1;
         Ok(s.interfaces.clone())
     }
 
     fn register(&self, ad: ServiceAd) -> Result<FakeRegistration, EngineError> {
         let mut s = self.0.lock().unwrap();
+        if s.stopped {
+            return Err(EngineError::Stopped);
+        }
         let taken = s.regs.iter().any(|r| {
             !r.withdrawn
                 && r.ad.transport == ad.transport
@@ -383,6 +417,9 @@ impl Engine for Fake {
 
     fn browse(&self, types: &[Transport]) -> Result<FakeBrowse, EngineError> {
         let mut s = self.0.lock().unwrap();
+        if s.stopped {
+            return Err(EngineError::Stopped);
+        }
         s.browses_started += 1;
         let id = s.browses_started;
         let types: Vec<String> = types.iter().map(|t| t.service_type().to_string()).collect();

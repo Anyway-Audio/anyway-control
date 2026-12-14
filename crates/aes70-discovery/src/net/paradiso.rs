@@ -25,6 +25,15 @@ use crate::Transport;
 /// (port 5353, beside the system's responder; see that crate's README),
 /// its responder and its browses. Cloning shares the driver; it stops
 /// with the last clone, its registrations and its browses.
+///
+/// **Dropping the last handle blocks** the thread that drops it while the
+/// driver sends its goodbyes and joins its thread: about 300 ms measured
+/// by paradiso-dns, at most `paradiso_dns::driver::SHUTDOWN_LIMIT`
+/// (1.5 s). The async types of this module ([`Announcement`](super::Announcement),
+/// [`DeviceBrowser`](super::DeviceBrowser), [`Connector`](super::Connector),
+/// [`find`](super::find)) hold their clones on threads of their own, so
+/// that drop never lands on a runtime thread; in async code, drop your own
+/// last clone off the runtime too (`tokio::task::spawn_blocking`).
 #[derive(Clone, Debug)]
 pub struct ParadisoEngine {
     mdns: Mdns,
@@ -113,7 +122,10 @@ impl Engine for ParadisoEngine {
             .map(|&t| service_type(t))
             .collect::<Result<Vec<_>, _>>()?;
         let handle = self.mdns.browse(types).map_err(driver_error)?;
-        Ok(ParadisoBrowse { handle })
+        Ok(ParadisoBrowse {
+            handle,
+            mdns: self.mdns.clone(),
+        })
     }
 
     fn now(&self) -> Duration {
@@ -143,21 +155,55 @@ impl EngineRegistration for ParadisoRegistration {
 #[derive(Debug)]
 pub struct ParadisoBrowse {
     handle: BrowseHandle,
+    /// To tell a closed channel from a wait that ran out.
+    mdns: Mdns,
 }
 
 impl EngineBrowse for ParadisoBrowse {
-    fn recv(&mut self, wait: Duration) -> Option<EngineEvent> {
-        let end = Instant::now() + wait;
+    fn recv(&mut self, wait: Duration) -> Result<Option<EngineEvent>, EngineError> {
+        let end = deadline(Instant::now(), wait);
         loop {
-            let left = end.saturating_duration_since(Instant::now());
-            let event = self.handle.recv_timeout(left)?;
-            if let Some(e) = convert(event) {
-                return Some(e);
+            let now = Instant::now();
+            if now >= end {
+                return Ok(None);
             }
-            if Instant::now() >= end {
-                return None;
+            match self.handle.recv_timeout(end - now) {
+                Some(event) => {
+                    if let Some(e) = convert(event) {
+                        return Ok(Some(e));
+                    }
+                }
+                // `recv_timeout` says `None` both when the wait is over
+                // and, at once, when the driver has gone (its channel
+                // closed). Back before the end: ask the driver.
+                None if Instant::now() < end => {
+                    if self.mdns.stats().is_err() {
+                        return Err(EngineError::Stopped);
+                    }
+                    // Not seen to happen; never a spin if it does.
+                    let left = end.saturating_duration_since(Instant::now());
+                    std::thread::sleep(left.min(Duration::from_millis(10)));
+                }
+                None => return Ok(None),
             }
         }
+    }
+}
+
+/// The longest one wait lasts: `Instant` cannot hold every `Duration`
+/// past now, so a longer wait (`Duration::MAX`, say) ends after this one,
+/// as `EngineBrowse::recv` allows.
+const LONGEST_WAIT: Duration = Duration::from_secs(24 * 3600);
+
+/// `now + wait`, never past what `Instant` holds: [`LONGEST_WAIT`] at
+/// most, and less if even that does not fit.
+fn deadline(now: Instant, wait: Duration) -> Instant {
+    let mut wait = wait.min(LONGEST_WAIT);
+    loop {
+        if let Some(end) = now.checked_add(wait) {
+            return end;
+        }
+        wait /= 2;
     }
 }
 
@@ -210,6 +256,17 @@ mod tests {
         assert_eq!(name.first_label(), Some(&b"Rack 1.2 \\ A"[..]));
         assert_eq!(name.label_count(), 4);
         assert_eq!(name.to_string(), "Rack 1\\.2 \\\\ A._oca._tcp.local");
+    }
+
+    #[test]
+    fn a_wait_of_any_length_is_a_deadline() {
+        let now = Instant::now();
+        assert_eq!(
+            deadline(now, Duration::from_millis(5)),
+            now + Duration::from_millis(5)
+        );
+        assert_eq!(deadline(now, Duration::MAX), now + LONGEST_WAIT);
+        assert_eq!(deadline(now, Duration::ZERO), now);
     }
 
     #[test]

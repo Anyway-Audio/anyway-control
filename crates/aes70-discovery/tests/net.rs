@@ -12,8 +12,9 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use aes70_discovery::net::{
-    find, BrowseOptions, Connector, DeviceBrowser, DeviceEvent, FindError, FindOptions, Listener,
-    Resolved, SkipReason,
+    find, find_blocking, Announcement, Announcer, BlockingBrowser, BrowseOptions, Connector,
+    DeviceBrowser, DeviceEvent, EngineError, FindError, FindOptions, Listener, Resolved,
+    SkipReason,
 };
 use aes70_discovery::{numbered_instance, PathError, TableLimits, Transport, Txt};
 use fake::{ip, Fake};
@@ -49,7 +50,7 @@ fn each_tcp_listener_announced() {
         Listener::tcp(addr("198.51.100.1:65000")),
         Listener::websocket(addr("0.0.0.0:65001"), Some("/oca")),
     ];
-    let a = aes70_discovery::net::Announcement::start(&fake, AMP, "Model 2", &listeners);
+    let a = Announcer::start(&fake, AMP, "Model 2", &listeners);
     assert_eq!(a.skipped(), []);
     let regs = fake.active();
     assert_eq!(regs.len(), 2, "{regs:?}");
@@ -81,7 +82,7 @@ fn tcp_listener_on_another_port_is_skipped_with_the_reason() {
         Listener::tcp(addr("192.0.2.1:65000")),
         Listener::tcp(addr("198.51.100.1:65010")),
     ];
-    let a = aes70_discovery::net::Announcement::start(&fake, AMP, "", &listeners);
+    let a = Announcer::start(&fake, AMP, "", &listeners);
     assert_eq!(fake.active().len(), 1);
     assert_eq!(a.skipped().len(), 1);
     assert_eq!(a.skipped()[0].listener, listeners[1]);
@@ -89,6 +90,43 @@ fn tcp_listener_on_another_port_is_skipped_with_the_reason() {
         a.skipped()[0].reason,
         SkipReason::OnePortPerType { kept: 65000 }
     );
+}
+
+/// Two listeners on specific addresses, each asked for port 0: the
+/// system gives them different ports. The first is announced on its own
+/// interface only; the second is skipped with its reason, so a browser
+/// on the second interface sees no such device at all (and one on the
+/// first, only the first port). A listener still at port 0 (not bound)
+/// is skipped too.
+#[test]
+fn two_specific_listeners_asked_for_port_0_one_skipped_with_its_reason() {
+    let fake = Fake::two_links();
+    let listeners = [
+        Listener::tcp(addr("192.0.2.1:49152")),
+        Listener::tcp(addr("198.51.100.1:49153")),
+        Listener::tcp(addr("198.51.100.1:0")),
+    ];
+    let a = Announcer::start(&fake, AMP, "", &listeners);
+    let active = fake.active();
+    assert_eq!(active.len(), 1);
+    assert_eq!(active[0].ad.port, 49152);
+    assert_eq!(active[0].ad.interfaces, Some(vec![2]));
+    let reasons: Vec<_> = a
+        .skipped()
+        .iter()
+        .map(|s| (s.listener.clone(), s.reason.clone()))
+        .collect();
+    assert_eq!(
+        reasons,
+        [
+            (
+                listeners[1].clone(),
+                SkipReason::OnePortPerType { kept: 49152 }
+            ),
+            (listeners[2].clone(), SkipReason::PortZero),
+        ]
+    );
+    assert!(a.skipped()[0].reason.to_string().contains("49152"));
 }
 
 #[test]
@@ -105,7 +143,7 @@ fn unusable_listeners_are_skipped_with_reasons() {
             l
         },
     ];
-    let a = aes70_discovery::net::Announcement::start(&fake, AMP, "", &listeners);
+    let a = Announcer::start(&fake, AMP, "", &listeners);
     assert!(fake.active().is_empty());
     let reasons: Vec<_> = a.skipped().iter().map(|s| s.reason.clone()).collect();
     assert_eq!(
@@ -124,36 +162,21 @@ fn unusable_listeners_are_skipped_with_reasons() {
 #[test]
 fn specific_bind_own_interface_only() {
     let fake = Fake::two_links();
-    let a = aes70_discovery::net::Announcement::start(
-        &fake,
-        AMP,
-        "",
-        &[Listener::tcp(addr("198.51.100.1:65000"))],
-    );
+    let a = Announcer::start(&fake, AMP, "", &[Listener::tcp(addr("198.51.100.1:65000"))]);
     assert_eq!(fake.active()[0].ad.interfaces, Some(vec![3]));
     assert_eq!(a.services()[0].interfaces, Some(vec![3]));
     drop(a);
 
     // On loopback: announced on the loopback interface only, never on
     // the others.
-    let a = aes70_discovery::net::Announcement::start(
-        &fake,
-        AMP,
-        "",
-        &[Listener::tcp(addr("127.0.0.1:65000"))],
-    );
+    let a = Announcer::start(&fake, AMP, "", &[Listener::tcp(addr("127.0.0.1:65000"))]);
     assert_eq!(fake.active()[0].ad.interfaces, Some(vec![1]));
     drop(a);
 
     // 0.0.0.0: every interface the engine uses (None), and the
     // interfaces are not even listed.
     let before = fake.interface_listings();
-    let _a = aes70_discovery::net::Announcement::start(
-        &fake,
-        AMP,
-        "",
-        &[Listener::tcp(addr("0.0.0.0:65000"))],
-    );
+    let _a = Announcer::start(&fake, AMP, "", &[Listener::tcp(addr("0.0.0.0:65000"))]);
     assert_eq!(fake.active()[0].ad.interfaces, None);
     assert_eq!(fake.interface_listings(), before);
 }
@@ -161,7 +184,7 @@ fn specific_bind_own_interface_only() {
 #[test]
 fn a_wildcard_listener_widens_a_specific_one_of_the_same_service() {
     let fake = Fake::two_links();
-    let _a = aes70_discovery::net::Announcement::start(
+    let _a = Announcer::start(
         &fake,
         AMP,
         "",
@@ -177,7 +200,7 @@ fn a_wildcard_listener_widens_a_specific_one_of_the_same_service() {
 #[test]
 fn name_change_renames() {
     let fake = Fake::two_links();
-    let mut a = aes70_discovery::net::Announcement::start(
+    let mut a = Announcer::start(
         &fake,
         AMP,
         "Model 2",
@@ -213,7 +236,7 @@ fn name_change_renames() {
 #[test]
 fn conflict_keeps_device_name() {
     let fake = Fake::two_links();
-    let mut a = aes70_discovery::net::Announcement::start(
+    let mut a = Announcer::start(
         &fake,
         AMP,
         "",
@@ -257,7 +280,7 @@ fn conflict_keeps_device_name() {
 #[test]
 fn conflict_on_a_numbered_device_name_follows_this_crates_rule() {
     let fake = Fake::two_links();
-    let mut a = aes70_discovery::net::Announcement::start(
+    let mut a = Announcer::start(
         &fake,
         "Mix (2)",
         "",
@@ -274,7 +297,7 @@ fn conflict_on_a_numbered_device_name_follows_this_crates_rule() {
 #[test]
 fn drop_goodbye() {
     let fake = Fake::two_links();
-    let a = aes70_discovery::net::Announcement::start(
+    let a = Announcer::start(
         &fake,
         AMP,
         "",
@@ -295,11 +318,11 @@ fn drop_goodbye() {
 #[test]
 fn found_then_lost() {
     let fake = Fake::two_links();
-    let mut b = DeviceBrowser::start(&fake, BrowseOptions::default()).unwrap();
-    assert_eq!(b.next(ms(500)), None);
+    let mut b = BlockingBrowser::start(&fake, BrowseOptions::default()).unwrap();
+    assert_eq!(b.next(ms(500)).unwrap(), None);
 
     fake.announce_in(ms(100), tcp_service(AMP, "amp.local", 10));
-    let Some(DeviceEvent::Found(record)) = b.next(ms(1000)) else {
+    let Some(DeviceEvent::Found(record)) = b.next(ms(1000)).unwrap() else {
         panic!("found");
     };
     assert_eq!(record.instance(), AMP);
@@ -314,7 +337,7 @@ fn found_then_lost() {
                 .to_strings(),
         );
     fake.announce_in(ms(10), ws);
-    let Some(DeviceEvent::Updated(record)) = b.next(ms(1000)) else {
+    let Some(DeviceEvent::Updated(record)) = b.next(ms(1000)).unwrap() else {
         panic!("updated");
     };
     assert_eq!(record.ways().len(), 2);
@@ -322,10 +345,12 @@ fn found_then_lost() {
     // The TCP way's records expire: updated; then the WebSocket way's
     // goodbye: lost.
     fake.lose_in(ms(10), "_oca._tcp", AMP, 2);
-    assert!(matches!(b.next(ms(1000)), Some(DeviceEvent::Updated(r)) if r.ways().len() == 1));
+    assert!(
+        matches!(b.next(ms(1000)).unwrap(), Some(DeviceEvent::Updated(r)) if r.ways().len() == 1)
+    );
     fake.lose_in(ms(10), "_ocaws._tcp", AMP, 2);
     assert_eq!(
-        b.next(ms(1000)),
+        b.next(ms(1000)).unwrap(),
         Some(DeviceEvent::Lost {
             instance: AMP.into()
         })
@@ -333,13 +358,13 @@ fn found_then_lost() {
     assert!(b.table().devices().is_empty());
     // An event repeated changes nothing and is not reported.
     fake.lose_in(ms(10), "_ocaws._tcp", AMP, 2);
-    assert_eq!(b.next(ms(500)), None);
+    assert_eq!(b.next(ms(500)).unwrap(), None);
 }
 
 #[test]
 fn loopback_addresses_kept_only_on_the_loopback_interface() {
     let fake = Fake::two_links();
-    let mut b = DeviceBrowser::start(&fake, BrowseOptions::default()).unwrap();
+    let mut b = BlockingBrowser::start(&fake, BrowseOptions::default()).unwrap();
     let on = |interface| {
         Resolved::new("_oca._tcp", AMP, interface, "amp.local", 65000)
             .with_addresses(vec![ip(127, 0, 0, 1)])
@@ -347,13 +372,13 @@ fn loopback_addresses_kept_only_on_the_loopback_interface() {
     };
     // On interface 2, a peer pointing at 127.0.0.1: dropped.
     fake.announce_in(ms(10), on(2));
-    let Some(DeviceEvent::Found(r)) = b.next(ms(500)) else {
+    let Some(DeviceEvent::Found(r)) = b.next(ms(500)).unwrap() else {
         panic!()
     };
     assert!(r.pick().is_err());
     // On loopback (1): kept.
     fake.announce_in(ms(10), on(1));
-    let Some(DeviceEvent::Updated(r)) = b.next(ms(500)) else {
+    let Some(DeviceEvent::Updated(r)) = b.next(ms(500)).unwrap() else {
         panic!()
     };
     assert_eq!(r.pick_on(1).unwrap().address, ip(127, 0, 0, 1));
@@ -362,7 +387,7 @@ fn loopback_addresses_kept_only_on_the_loopback_interface() {
 #[test]
 fn an_interface_not_yet_listed_is_listed_again_at_most_each_second() {
     let fake = fake::Fake::new(vec![]);
-    let mut b = DeviceBrowser::start(&fake, BrowseOptions::default()).unwrap();
+    let mut b = BlockingBrowser::start(&fake, BrowseOptions::default()).unwrap();
     let listed = fake.interface_listings();
     fake.set_interfaces(vec![aes70_discovery::net::Interface::new(
         7,
@@ -374,7 +399,7 @@ fn an_interface_not_yet_listed_is_listed_again_at_most_each_second() {
             .with_addresses(vec![ip(127, 0, 0, 1)])
             .with_txt(tcp_txt());
         fake.announce_in(ms(10), r);
-        b.next(ms(100));
+        b.next(ms(100)).unwrap();
     }
     // Within a second of the start's listing: not listed again, however
     // many services name the unknown interface ...
@@ -384,7 +409,7 @@ fn an_interface_not_yet_listed_is_listed_again_at_most_each_second() {
         .with_addresses(vec![ip(127, 0, 0, 1)])
         .with_txt(tcp_txt());
     fake.announce_in(ms(10), r);
-    let Some(DeviceEvent::Found(r)) = b.next(ms(100)) else {
+    let Some(DeviceEvent::Found(r)) = b.next(ms(100)).unwrap() else {
         panic!()
     };
     // ... and once a second had passed, one listing found it loopback.
@@ -399,11 +424,11 @@ fn the_table_bounds_the_browser() {
     limits.max_devices = 3;
     let mut options = BrowseOptions::default();
     options.limits = limits;
-    let mut b = DeviceBrowser::start(&fake, options).unwrap();
+    let mut b = BlockingBrowser::start(&fake, options).unwrap();
     for i in 0..10 {
         fake.announce_in(ms(1), tcp_service(&format!("Amp {i}"), "amp.local", 10));
     }
-    while b.next(ms(200)).is_some() {}
+    while b.next(ms(200)).unwrap().is_some() {}
     assert_eq!(b.table().devices().len(), 3);
     assert_eq!(b.refused(), 7);
     assert_eq!(b.table().full_refusals(), 7);
@@ -420,7 +445,7 @@ fn ambiguous_lists_both() {
             .with_txt(tcp_txt()),
     );
     fake.advance(ms(1));
-    let err = find(&fake, AMP, &FindOptions::default()).unwrap_err();
+    let err = find_blocking(&fake, AMP, &FindOptions::default()).unwrap_err();
     let FindError::Ambiguous(hosts) = &err else {
         panic!("{err:?}");
     };
@@ -434,7 +459,7 @@ fn ambiguous_lists_both() {
     // With a saved host, that one is chosen.
     let mut options = FindOptions::default();
     options.host = Some("AMP-B.local.".into());
-    let found = find(&fake, AMP, &options).unwrap();
+    let found = find_blocking(&fake, AMP, &options).unwrap();
     assert_eq!(found.candidate.address, ip(198, 51, 100, 20));
     assert_eq!(found.host, "amp-b.local");
 }
@@ -444,7 +469,7 @@ fn find_returns_after_the_settle_not_the_timeout() {
     let fake = Fake::two_links();
     fake.announce_in(ms(400), tcp_service(AMP, "amp.local", 10));
     let start = fake.now();
-    let found = find(&fake, "stage left AMP", &FindOptions::default()).unwrap();
+    let found = find_blocking(&fake, "stage left AMP", &FindOptions::default()).unwrap();
     assert_eq!(found.candidate.address, ip(192, 0, 2, 10));
     assert_eq!(found.host, "amp.local");
     let took = fake.now() - start;
@@ -458,7 +483,7 @@ fn not_found_lists_the_names_seen() {
     let fake = Fake::two_links();
     fake.announce_in(ms(0), tcp_service("Other Amp", "other.local", 11));
     let start = fake.now();
-    let err = find(&fake, AMP, &FindOptions::default()).unwrap_err();
+    let err = find_blocking(&fake, AMP, &FindOptions::default()).unwrap_err();
     assert_eq!(
         err,
         FindError::NotFound {
@@ -477,7 +502,7 @@ fn a_bad_websocket_path_is_skipped_never_the_root() {
             .with_addresses(vec![ip(192, 0, 2, 10)])
             .with_txt(vec![b"txtvers=1".to_vec(), b"path=oca".to_vec()]),
     );
-    let err = find(&fake, AMP, &FindOptions::default()).unwrap_err();
+    let err = find_blocking(&fake, AMP, &FindOptions::default()).unwrap_err();
     let FindError::NoWay(why) = &err else {
         panic!("{err:?}");
     };
@@ -485,12 +510,12 @@ fn a_bad_websocket_path_is_skipped_never_the_root() {
     assert!(err.to_string().contains("bad path"), "{err}");
 }
 
-#[test]
-fn a_saved_host_not_seen_is_not_replaced() {
+#[tokio::test]
+async fn a_saved_host_not_seen_is_not_replaced() {
     let fake = Fake::two_links();
     fake.announce_in(ms(0), tcp_service(AMP, "intruder.local", 66));
     let c = Connector::new(&fake, AMP).with_host("amp.local");
-    let err = c.resolve().unwrap_err();
+    let err = c.resolve().await.unwrap_err();
     assert_eq!(
         err,
         FindError::HostNotSeen {
@@ -500,17 +525,18 @@ fn a_saved_host_not_seen_is_not_replaced() {
     );
 }
 
-/// The live mirror of aes70-net, with a connector: each attempt finds the
-/// device again (a browse of its own), so a device that moved is
-/// followed, and with the saved host an intruder is not taken. No socket
-/// is opened: the connect closure fails each attempt after resolving.
-#[tokio::test(start_paused = true)]
+/// The live mirror of aes70-net, with the connector's async resolve:
+/// each attempt finds the device again (a browse of its own, on the
+/// connector's thread), so a device that moved is followed, and with the
+/// saved host an intruder is not taken. No socket is opened: the connect
+/// future fails each attempt after resolving.
+#[tokio::test]
 async fn mirror_resolves_each_attempt() {
     use aes70_net::controller::{mirror, MirrorOptions};
 
     let fake = Fake::two_links();
     fake.announce_in(ms(0), tcp_service(AMP, "amp.local", 10));
-    let found = find(&fake, AMP, &FindOptions::default()).unwrap();
+    let found = find(&fake, AMP, &FindOptions::default()).await.unwrap();
     let connector = Connector::from_found(&fake, &found);
     assert_eq!(connector.host(), Some("amp.local"));
     let browses_before = fake.browses_started();
@@ -518,17 +544,18 @@ async fn mirror_resolves_each_attempt() {
     let tried: Arc<Mutex<Vec<Result<SocketAddr, String>>>> = Arc::default();
     let log = tried.clone();
     let mut options = MirrorOptions::default();
-    options.first_retry_ms = 1000;
-    options.max_retry_ms = 1000;
+    options.first_retry_ms = 50;
+    options.max_retry_ms = 50;
     let handle = mirror(
         move || {
-            // The fake's clock is simulated: resolving does not block.
-            let target = connector
-                .resolve()
-                .map(|c| SocketAddr::new(c.address, c.port))
-                .map_err(|e| e.to_string());
-            log.lock().unwrap().push(target);
+            let resolving = connector.resolve();
+            let log = log.clone();
             async move {
+                let target = resolving
+                    .await
+                    .map(|c| SocketAddr::new(c.address, c.port))
+                    .map_err(|e| e.to_string());
+                log.lock().unwrap().push(target);
                 Err::<tokio::io::DuplexStream, _>(std::io::Error::from(
                     std::io::ErrorKind::ConnectionRefused,
                 ))
@@ -537,14 +564,17 @@ async fn mirror_resolves_each_attempt() {
         options,
     );
 
+    // Real time, not paused: the resolves run on the connector's thread,
+    // which paused time would not wait for (the mirror's connect timeout
+    // would fire at once). Retries every 50 ms.
     let wait_for = |n: usize| {
         let tried = tried.clone();
         async move {
-            for _ in 0..100 {
+            for _ in 0..1000 {
                 if tried.lock().unwrap().len() >= n {
                     return;
                 }
-                tokio::time::sleep(ms(100)).await;
+                tokio::time::sleep(ms(5)).await;
             }
             panic!("fewer than {n} attempts");
         }
@@ -574,4 +604,218 @@ async fn mirror_resolves_each_attempt() {
     );
     // One browse per attempt: nothing cached.
     assert!(fake.browses_started() - browses_before >= 3);
+}
+
+/// `connect` resolves and opens TCP to the way found: here a listener of
+/// the test's own on 127.0.0.1 (loopback only), announced on the fake's
+/// loopback interface.
+#[tokio::test]
+async fn connect_opens_tcp_to_the_way_found() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let fake = Fake::two_links();
+    fake.announce_in(
+        ms(0),
+        Resolved::new("_oca._tcp", AMP, 1, "amp.local", port)
+            .with_addresses(vec![ip(127, 0, 0, 1)])
+            .with_txt(tcp_txt()),
+    );
+    let c = Connector::new(&fake, AMP);
+    let (stream, accepted) = tokio::join!(c.connect(), listener.accept());
+    let stream = stream.unwrap();
+    assert_eq!(
+        stream.peer_addr().unwrap(),
+        addr(&format!("127.0.0.1:{port}"))
+    );
+    assert!(stream.nodelay().unwrap());
+    accepted.unwrap();
+
+    // A device with only a WebSocket way: not connected over TCP.
+    let fake = Fake::two_links();
+    fake.announce_in(
+        ms(0),
+        Resolved::new("_ocaws._tcp", AMP, 1, "amp.local", port)
+            .with_addresses(vec![ip(127, 0, 0, 1)])
+            .with_txt(
+                Txt::for_service(Transport::WebSocket, None)
+                    .unwrap()
+                    .to_strings(),
+            ),
+    );
+    let err = Connector::new(&fake, AMP).connect().await.unwrap_err();
+    assert_eq!(err.kind(), std::io::ErrorKind::Unsupported);
+}
+
+// ---- the self-driving announcement ----------------------------------------
+
+/// Waits (real time, at most 5 s) for `cond`, while the announcement's
+/// thread works.
+fn eventually(what: &str, mut cond: impl FnMut() -> bool) {
+    for _ in 0..500 {
+        if cond() {
+            return;
+        }
+        std::thread::sleep(ms(10));
+    }
+    panic!("not within 5 s: {what}");
+}
+
+#[test]
+fn a_conflict_renames_every_sibling_with_no_caller_action() {
+    let fake = Fake::two_links();
+    let a = Announcement::start(
+        &fake,
+        AMP,
+        "",
+        &[
+            Listener::tcp(addr("0.0.0.0:65000")),
+            Listener::websocket(addr("0.0.0.0:65001"), None),
+        ],
+    );
+    eventually("both registered", || fake.active().len() == 2);
+    assert!(fake.active().iter().all(|r| r.instance == AMP));
+    // The engine renames the TCP service; nobody calls anything.
+    fake.conflict(Transport::Tcp);
+    eventually("the WebSocket service follows", || {
+        let active = fake.active();
+        active.len() == 2 && active.iter().all(|r| r.instance == "Stage Left Amp (2)")
+    });
+    eventually("the state says so", || {
+        a.state().instance.as_deref() == Some("Stage Left Amp (2)")
+    });
+    assert_eq!(a.state().device_name, AMP);
+    fake.all_live();
+    eventually("live", || a.state().live);
+}
+
+#[test]
+fn announcement_follows_the_device_name_and_says_goodbye_on_drop() {
+    let fake = Fake::two_links();
+    let a = Announcement::start(
+        &fake,
+        AMP,
+        "Model 2",
+        &[Listener::tcp(addr("0.0.0.0:65000"))],
+    );
+    eventually("registered", || fake.active().len() == 1);
+    a.set_device_name("Desk Amp");
+    eventually("renamed", || {
+        fake.active()
+            .iter()
+            .map(|r| r.instance.clone())
+            .collect::<Vec<_>>()
+            == ["Desk Amp"]
+    });
+    // The model name is kept: an empty device name falls back to it.
+    a.set_device_name("");
+    eventually("model name", || {
+        fake.active()
+            .iter()
+            .map(|r| r.instance.clone())
+            .collect::<Vec<_>>()
+            == ["Model 2"]
+    });
+    // Dropping never blocks; the thread withdraws.
+    drop(a);
+    eventually("goodbye", || fake.active().is_empty());
+}
+
+#[tokio::test]
+async fn announcement_changed_and_close() {
+    let fake = Fake::two_links();
+    let mut a = Announcement::start(&fake, AMP, "", &[Listener::tcp(addr("0.0.0.0:65000"))]);
+    while a.state().instance.is_none() {
+        assert!(a.changed().await);
+    }
+    assert_eq!(a.state().services.len(), 1);
+    tokio::task::spawn_blocking(move || a.close())
+        .await
+        .unwrap();
+    assert!(fake.active().is_empty());
+}
+
+// ---- the engine stopping ----------------------------------------------------
+
+#[test]
+fn a_stopped_engine_ends_a_blocking_browse_for_good() {
+    let fake = Fake::two_links();
+    let mut b = BlockingBrowser::start(&fake, BrowseOptions::default()).unwrap();
+    fake.stop_in(ms(100));
+    assert_eq!(b.next(Duration::MAX), Err(EngineError::Stopped));
+    assert_eq!(b.next(Duration::MAX), Err(EngineError::Stopped));
+    // No time passed in a spin: the stop came at 100 ms.
+    assert!(fake.now() < ms(200), "{:?}", fake.now());
+}
+
+#[test]
+fn a_wait_of_any_length_does_not_overflow() {
+    let fake = Fake::two_links();
+    let mut b = BlockingBrowser::start(&fake, BrowseOptions::default()).unwrap();
+    fake.announce_in(ms(10), tcp_service(AMP, "amp.local", 10));
+    assert!(matches!(
+        b.next(Duration::MAX),
+        Ok(Some(DeviceEvent::Found(_)))
+    ));
+    let mut options = FindOptions::default();
+    options.timeout = Duration::MAX;
+    options.settle = Duration::MAX;
+    let found = find_blocking(&fake, AMP, &options);
+    // Settle never ends before the timeout, which is the longest there
+    // is: found, at the end of time, without a panic.
+    assert!(found.is_ok(), "{found:?}");
+}
+
+#[test]
+fn a_stopped_engine_ends_a_find_at_once() {
+    let fake = Fake::two_links();
+    fake.stop_in(ms(500));
+    let start = fake.now();
+    let err = find_blocking(&fake, AMP, &FindOptions::default()).unwrap_err();
+    assert_eq!(err, FindError::Engine(EngineError::Stopped));
+    assert!(fake.now() - start < ms(600), "{:?}", fake.now() - start);
+    // Stopped before it starts: the same.
+    assert_eq!(
+        find_blocking(&fake, AMP, &FindOptions::default()).unwrap_err(),
+        FindError::Engine(EngineError::Stopped)
+    );
+}
+
+#[tokio::test]
+async fn a_stopped_engine_ends_the_async_browse_find_and_connector() {
+    let fake = Fake::two_links();
+    let mut b = DeviceBrowser::start(&fake, BrowseOptions::default());
+    fake.announce_in(ms(10), tcp_service(AMP, "amp.local", 10));
+    assert!(matches!(b.next().await, Ok(DeviceEvent::Found(_))));
+    fake.stop();
+    assert_eq!(b.next().await, Err(EngineError::Stopped));
+    assert_eq!(b.next().await, Err(EngineError::Stopped));
+    assert_eq!(
+        find(&fake, AMP, &FindOptions::default()).await.unwrap_err(),
+        FindError::Engine(EngineError::Stopped)
+    );
+    let c = Connector::new(&fake, AMP);
+    assert_eq!(
+        c.resolve().await.unwrap_err(),
+        FindError::Engine(EngineError::Stopped)
+    );
+}
+
+#[tokio::test]
+async fn the_async_browse_reports_found_and_lost() {
+    let fake = Fake::two_links();
+    let mut b = DeviceBrowser::start(&fake, BrowseOptions::default());
+    fake.announce_in(ms(10), tcp_service(AMP, "amp.local", 10));
+    let Ok(DeviceEvent::Found(r)) = b.next().await else {
+        panic!()
+    };
+    assert_eq!(r.instance(), AMP);
+    fake.lose_in(ms(10), "_oca._tcp", AMP, 2);
+    assert_eq!(
+        b.next().await,
+        Ok(DeviceEvent::Lost {
+            instance: AMP.into()
+        })
+    );
+    drop(b);
+    eventually("the browse thread stopped", || fake.open_browses() == 0);
 }
