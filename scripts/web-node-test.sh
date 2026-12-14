@@ -3,30 +3,44 @@
 # License, v. 2.0. If a copy of the MPL was not distributed with this
 # file, You can obtain one at https://mozilla.org/MPL/2.0/.
 #
-# Builds aes70-web's module for Node (wasm-bindgen --target nodejs), starts
-# aes70-net's virtual-amp example on a free port, and runs
-# scripts/web-node-test.cjs against it: the wasm Engine connects over TCP,
-# syncs, watches, writes, reads, calls, subscribes, survives a dropped
-# socket. Needs Node (18 or newer), the target wasm32-unknown-unknown and
-# the wasm-bindgen CLI of Cargo.lock's version (see scripts/web-size.sh);
-# prints SKIP and exits 0 when one is missing. Not part of scripts/check.sh.
+# Builds aes70-web's module for Node (wasm-bindgen --target nodejs: a
+# CommonJS package that Node loads with require(), no flags and no bundler),
+# starts aes70-net's virtual-amp example with its web listener on 127.0.0.1
+# at a free port (TCP on 127.0.0.1 too), and runs scripts/web-node-test.cjs
+# against it: the wasm Engine connects over WebSocket with Node's own global
+# WebSocket (on by default since Node 22.0.0), syncs, watches, writes,
+# reads, calls, subscribes, sees a change made through a second connection,
+# survives a closed socket. Only 127.0.0.1 is used.
+#
+# Needs Node 22 or newer (an older Node is an error), the target
+# wasm32-unknown-unknown and the wasm-bindgen CLI of Cargo.lock's version
+# (scripts/web-tools.sh installs it; see scripts/web-size.sh). When Node, the
+# target or the CLI is missing it prints SKIP and the reason and exits 0, as
+# scripts/check.sh does for a missing toolchain, unless AES70_REQUIRE_WEB=1
+# (CI): then that is an error. The test ends in 60 s at the latest.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 . scripts/web-common.sh
 if ! command -v node >/dev/null 2>&1; then
-    echo "SKIP: node not installed"
+    web_skip "node not installed (Node 22 or newer)"
     exit 0
+fi
+node_major="$(node -p 'process.versions.node.split(".")[0]')"
+if [ "$node_major" -lt 22 ]; then
+    echo "error: node $(node --version) found; the test needs Node 22 or newer (its global WebSocket)" >&2
+    exit 1
 fi
 web_build nodejs || exit 0
 dir="${CARGO_TARGET_DIR:-target}"
-cargo build -q -p aes70-net --features device --example virtual-amp
+# The feature set of scripts/check.sh's test build: nothing to recompile.
+cargo build -q -p aes70-net --all-features --example virtual-amp
 log="$(mktemp)"
-"$dir/debug/examples/virtual-amp" --port 0 >"$log" 2>&1 &
+"$dir/debug/examples/virtual-amp" --bind 127.0.0.1 --port 0 --web 127.0.0.1:0 >"$log" 2>&1 &
 amp=$!
-trap 'kill "$amp" 2>/dev/null || true; rm -f "$log"' EXIT
+trap 'kill "$amp" 2>/dev/null || true; wait "$amp" 2>/dev/null || true; rm -f "$log"' EXIT
 port=""
 for _ in $(seq 1 100); do
-    port="$(sed -n 's/^listening on \([0-9][0-9]*\)$/\1/p' "$log")"
+    port="$(sed -n 's/^web listening on \([0-9][0-9]*\)$/\1/p' "$log")"
     [ -n "$port" ] && break
     if ! kill -0 "$amp" 2>/dev/null; then
         cat "$log" >&2
@@ -36,8 +50,29 @@ for _ in $(seq 1 100); do
     sleep 0.1
 done
 if [ -z "$port" ]; then
-    echo "error: virtual-amp did not say its port" >&2
+    cat "$log" >&2
+    echo "error: virtual-amp did not say its web port" >&2
     exit 1
 fi
-echo "node $(node --version), virtual-amp on port $port"
-node scripts/web-node-test.cjs "$WEB_PKG" "$port"
+echo "node $(node --version), wasm-bindgen $WEB_BINDGEN_VERSION, virtual-amp web listener on 127.0.0.1:$port"
+# A watchdog beside the script's own deadline (20 s): kills a Node that hangs
+# after $WEB_NODE_TEST_TIMEOUT seconds (60). It is a subshell that waits for
+# its own `sleep`, and kills that on TERM, so stopping it leaves nothing.
+node scripts/web-node-test.cjs "$WEB_PKG" "ws://127.0.0.1:$port/" &
+test_pid=$!
+(
+    trap 'kill "$nap" 2>/dev/null; exit 0' TERM
+    sleep "${WEB_NODE_TEST_TIMEOUT:-60}" &
+    nap=$!
+    wait "$nap"
+    echo "error: the Node test did not end in ${WEB_NODE_TEST_TIMEOUT:-60} s; killed" >&2
+    kill -9 "$test_pid" 2>/dev/null
+) &
+dog=$!
+trap 'kill "$amp" "$dog" 2>/dev/null || true; wait "$amp" "$dog" 2>/dev/null || true; rm -f "$log"' EXIT
+status=0
+wait "$test_pid" || status=$?
+if [ "$status" -ne 0 ]; then
+    echo "error: the Node test failed (exit $status)" >&2
+fi
+exit "$status"

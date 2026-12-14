@@ -6,7 +6,7 @@
 //!
 //! `oca info <device>` prints the device's identity and how many
 //! objects its tree holds; `oca tree <device>` prints the tree; a device
-//! is `host:port` or `tcp://host:port`;
+//! is `host:port`, `tcp://host:port` or `ws://host[:port][/path]`;
 //! `oca get`, `oca set` and `oca call` read, write and call on one object;
 //! `oca watch` prints values and their changes as they come.
 //! Exit codes: 0 ok, 1 the device answered with an error (or no object
@@ -28,7 +28,7 @@ mod watch;
 use aes70_controller::generic::{self, Reading};
 use aes70_controller::model::{ClassInfo, PropertyInfo, TypeDesc};
 use aes70_controller::{Caller, Error, Limits};
-use aes70_net::controller::{connect_tcp, Client};
+use aes70_net::controller::{connect_tcp, connect_ws, Client};
 use clap::{Parser, Subcommand};
 use device_arg::DeviceArg;
 use identity::identity;
@@ -126,7 +126,7 @@ struct CallMethod {
 
 #[derive(clap::Args)]
 struct Target {
-    /// The device, as host:port or tcp://host:port.
+    /// The device, as host:port, tcp://host:port or ws://host[:port][/path].
     device: DeviceArg,
     /// Print JSON.
     #[arg(long)]
@@ -226,12 +226,19 @@ fn json_line(json: &serde_json::Value) -> String {
 async fn connect(target: &Target) -> Result<Client, Failure> {
     let mut limits = Limits::default();
     limits.command_timeout_ms = u64::try_from(target.timeout.as_millis()).unwrap_or(u64::MAX);
-    connect_tcp(target.device.addr(), limits)
-        .await
-        .map_err(|e| Failure {
-            code: 2,
-            message: format!("cannot connect to {}: {e}", target.device),
-        })
+    let connected = if target.device.is_ws() {
+        connect_ws(target.device.addr(), limits)
+            .await
+            .map_err(|e| e.to_string())
+    } else {
+        connect_tcp(target.device.addr(), limits)
+            .await
+            .map_err(|e| e.to_string())
+    };
+    connected.map_err(|e| Failure {
+        code: 2,
+        message: format!("cannot connect to {}: {e}", target.device),
+    })
 }
 
 async fn info(target: &Target, client: &Client) -> Result<String, Failure> {

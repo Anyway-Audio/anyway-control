@@ -27,7 +27,7 @@ pub mod web;
 /// settled. These are the mirror supervisor's (`controller::mirror`,
 /// `controller::mirror_tcp`, `controller::MirrorHandle`), the streams'
 /// (shutdowns and `Interrupted`, both modules) and OCP.1 over WebSocket's
-/// (`ws`, `web`), which rest on other implementations' reading of AES70-3;
+/// (`ws`, `web`, and the client in `controller`), which rest on other implementations' reading of AES70-3;
 /// the rules of the
 /// cores themselves are in `aes70_device::PROVISIONAL` and
 /// `aes70_controller::PROVISIONAL`. The README lists the same entries.
@@ -43,4 +43,5 @@ pub const PROVISIONAL: &[&str] = &[
     "over WebSocket the payloads of the binary messages, in order, are one byte stream of OCP.1 PDUs: a message may hold several PDUs or part of one, and an empty message adds nothing; ws::WsStream sends the device's bytes as binary messages of at most 64 KiB, cut wherever that falls",
     "a text message on an OCP.1 WebSocket closes the connection with close code 1003 (ws::TEXT_CLOSE_CODE)",
     "the WebSocket subprotocol of OCP.1 is AES70-OCP.1 (ws::SUBPROTOCOL): the web listener echoes it when the client offers it, accepts a client that offers no subprotocol, and refuses with 400 one that offers others but not it",
+    "the WebSocket client (controller::connect_ws, mirror_ws) offers the subprotocol AES70-OCP.1 and refuses a server that does not echo it, sends no Origin, and sends Host as the URL's host and port (no port for 80): the device's web listener refuses a Host that is not on the local network with 403",
 ];

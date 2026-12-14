@@ -2,7 +2,7 @@
 
 A command-line AES70 (OCA) controller, built on `aes70-controller`: it
 reads a device's identity and object tree, gets and sets properties, calls
-methods and watches values change, over OCP.1 on TCP.
+methods and watches values change, over OCP.1 on TCP or on a WebSocket.
 
 It is built from this repository and not published (`publish = false`;
 the name `oca` on crates.io belongs to another project, so do not
@@ -20,8 +20,13 @@ another terminal:
 
 - The device is `host:port` or `tcp://host:port` (AES70 devices often
   listen on 65000); the scheme may be in any case and the two forms mean
-  the same. `udp://`, `ws://` and a device name (anything not ending in
-  `:<port>`) are usage errors for now (exit 64): nothing is sent.
+  the same. Or `ws://host[:port][/path]`: OCP.1 over a WebSocket, to a
+  device's web listener (port 80 and path `/` when left out). The client
+  sends no `Origin`, and the device checks the `Host` it sends: use the
+  device's private or loopback address or a `.local` name; a public name
+  is refused with 403. `wss://` is a usage error (this client has no TLS),
+  as are `udp://` and a device name (anything not ending in `:<port>`)
+  (exit 64): nothing is sent. Every command takes either form.
 - An object is a role path from the root block, roles joined by `/`
   (`"Ch 1/Gain"`), each matched exactly or else, when only one member
   matches so, in any case; `/` is the root block; `4097` or `#4097` is an
@@ -160,6 +165,13 @@ a loss, whatever `--retry` says.
 
 ## Changes since 0.1.0-alpha.5
 
+- The device argument may be `ws://host[:port][/path]` (OCP.1 over
+  WebSocket) for every command, `watch` included; `wss://` is a usage
+  error saying TLS is not supported. A device that refuses the upgrade
+  (403 for a `Host` it does not accept, 503 busy, 404 for a wrong path),
+  is no WebSocket server, or does not answer within 10 s ends with exit 2
+  and a sentence saying which.
+
 - A device argument that is not an address is still a usage error (exit
   64), now told what is wrong: "no device given" (empty, or `tcp://` with
   nothing after it), "no path after host:port" (`a/b`, `tcp://h:1/x`),
@@ -217,8 +229,8 @@ a loss, whatever `--retry` says.
 |---|---|
 | 0 | Done. |
 | 1 | The device answered with an error, or no object matches the path. |
-| 2 | Could not connect, lost the connection, or no outcome within `--timeout`. (A device argument with no port, or with a scheme other than `tcp://`, is 64, not 2.) |
-| 64 | Bad usage: a device argument that is not `host:port` or `tcp://host:port`, a value that does not parse or fit its type, a name the class does not have, a property that cannot be read or set. Nothing was written or called. |
+| 2 | Could not connect, lost the connection, or no outcome within `--timeout`. (A device argument with no port, or with a scheme other than `tcp://` and `ws://`, is 64, not 2.) |
+| 64 | Bad usage: a device argument that is not `host:port`, `tcp://host:port` or `ws://host[:port][/path]`, a value that does not parse or fit its type, a name the class does not have, a property that cannot be read or set. Nothing was written or called. |
 
 ## Checked how
 

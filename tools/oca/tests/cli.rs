@@ -12,7 +12,8 @@ use aes70_controller::model::OcaModelDescription;
 use aes70_controller::model::{OcaClassID, OcaClassIdentification, OcaStatus};
 use aes70_device::controls::{Gain, LevelSensor, Mute};
 use aes70_device::{Block, Device, DeviceInfo, Limits};
-use aes70_net::device::serve_tcp;
+use aes70_net::device::Server;
+use aes70_net::web::WebOptions;
 use std::net::{SocketAddr, TcpListener};
 use std::process::{Command, Output};
 use std::sync::mpsc;
@@ -23,6 +24,12 @@ use support::*;
 /// ephemeral port of 127.0.0.1 by a thread of its own for the rest of the
 /// test process.
 fn amp() -> SocketAddr {
+    amp_both().0
+}
+
+/// The same amplifier, with a web listener too: its TCP and its
+/// WebSocket addresses.
+fn amp_both() -> (SocketAddr, SocketAddr) {
     let (tx, rx) = mpsc::channel();
     thread::spawn(move || {
         let runtime = tokio::runtime::Builder::new_current_thread()
@@ -48,8 +55,15 @@ fn amp() -> SocketAddr {
                     .add(block, "Level", LevelSensor::new("Level", -120.0..=20.0))
                     .unwrap();
             }
-            let (server, _handle) = serve_tcp(device, "127.0.0.1:0").await.unwrap();
-            tx.send(server.local_addr()).unwrap();
+            let loopback: SocketAddr = "127.0.0.1:0".parse().unwrap();
+            let (server, _handle) = Server::builder(device)
+                .tcp(loopback)
+                .web(loopback, WebOptions::new(&[]))
+                .start()
+                .await
+                .unwrap();
+            let bound = server.bound();
+            tx.send((bound[0].addr, bound[1].addr)).unwrap();
             server.run().await.unwrap();
         });
     });
@@ -919,14 +933,19 @@ fn get_and_set_over_tcp_scheme() {
 
 #[test]
 fn unsupported_device_forms_exit_64_without_touching_the_network() {
-    for device in ["udp://127.0.0.1:1", "ws://127.0.0.1:1", "Amp 1"] {
+    for device in [
+        "udp://127.0.0.1:1",
+        "wss://127.0.0.1:1",
+        "ws://127.0.0.1:0",
+        "Amp 1",
+    ] {
         for command in ["info", "tree", "watch"] {
             let started = std::time::Instant::now();
             let out = oca(&[command, "--timeout", "30", device]);
             assert_eq!(out.status.code(), Some(64), "{command} {device}: {out:?}");
             assert!(out.stdout.is_empty(), "{command} {device}: {out:?}");
             assert!(
-                stderr(&out).contains("tcp://host:port"),
+                stderr(&out).contains("tcp://host:port") && stderr(&out).contains("ws://host"),
                 "{command} {device}: {out:?}"
             );
             assert!(started.elapsed() < std::time::Duration::from_secs(2));
@@ -946,4 +965,103 @@ fn messages_name_the_device_without_the_scheme() {
     let text = stderr(&out);
     assert!(text.contains(&format!("127.0.0.1:{port}")), "{text}");
     assert!(!text.contains("tcp://"), "{text}");
+}
+
+/// Every command takes a `ws://` URL where it takes a TCP address, with
+/// the same output.
+#[test]
+fn ws_url_works_where_an_address_does() {
+    let (tcp, web) = amp_both();
+    let (tcp, url) = (tcp.to_string(), format!("ws://{web}/"));
+    for args in [
+        &["tree"][..],
+        &["tree", "--json"],
+        &["info"],
+        &["info", "--json"],
+    ] {
+        let run = |device: &str| {
+            let mut a = args.to_vec();
+            a.push(device);
+            oca(&a)
+        };
+        let (over_tcp, over_ws) = (run(&tcp), run(&url));
+        assert_eq!(over_ws.status.code(), Some(0), "{args:?}: {over_ws:?}");
+        assert_eq!(stdout(&over_ws), stdout(&over_tcp), "{args:?}");
+    }
+    let out = oca(&["set", &url, "Ch 1/Gain", "Gain", "-6"]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let out = oca(&["get", &url, "Ch 1/Gain", "Gain"]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert!(stdout(&out).contains("-6"), "{out:?}");
+    // And over TCP, the same device: the write was the device's.
+    let out = oca(&["get", &tcp, "Ch 1/Gain", "Gain"]);
+    assert!(stdout(&out).contains("-6"), "{out:?}");
+    let out = oca(&["call", &url, "Ch 1/Gain", "GetGain"]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    // The mirror, as `watch` runs it: the starting value of one object.
+    let out = oca(&["watch", &url, "Ch 1/Gain", "--timeout", "2"]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert!(stdout(&out).contains("Ch 1/Gain.Gain = -6"), "{out:?}");
+}
+
+/// What goes wrong with a `ws://` device, as exits and words.
+#[test]
+fn ws_failures_are_told() {
+    let (tcp, web) = amp_both();
+    let says = |out: &Output, code: i32, part: &str| {
+        assert_eq!(out.status.code(), Some(code), "{out:?}");
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(err.contains(part), "{part:?} not in {err:?}");
+    };
+    // TLS: refused before anything is sent.
+    let out = oca(&["info", &format!("wss://{web}/")]);
+    says(&out, 64, "TLS is not supported");
+    for bad in [
+        "ws://",
+        "ws://h:0/",
+        "ws://u@h/",
+        "ws://h/#x",
+        "ws://127.1/",
+    ] {
+        let out = oca(&["info", bad]);
+        says(&out, 64, "ws://host[:port][/path]");
+    }
+    // A path the listener does not serve: its 404.
+    let out = oca(&["info", "--timeout", "3", &format!("ws://{web}/nope")]);
+    says(&out, 2, "404");
+    // The TCP port is no web server.
+    let out = oca(&["info", "--timeout", "3", &format!("ws://{tcp}/")]);
+    says(&out, 2, "cannot connect to ws://");
+    // Nothing listens.
+    let port = TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let out = oca(&["info", "--timeout", "3", &format!("ws://127.0.0.1:{port}/")]);
+    says(&out, 2, "cannot connect to ws://");
+    assert!(
+        !String::from_utf8_lossy(&out.stderr).contains("cannot connect: "),
+        "{out:?}"
+    );
+    // A scheme with a terminal escape in it is not printed raw.
+    let out = oca(&["info", "w\u{1b}[2Js://h/"]);
+    says(&out, 64, "scheme");
+    assert!(!out.stderr.contains(&0x1b), "{out:?}");
+    // Nor is a URL past the cap, or a path http would refuse.
+    let out = oca(&["info", &format!("ws://127.0.0.1:1/{}", "a".repeat(3000))]);
+    says(&out, 64, "longer than 2048");
+    let out = oca(&["info", "ws://127.0.0.1:1/a`b"]);
+    says(&out, 64, "path");
+    // watch over a refused URL: exit 64 for a bad URL, 2 without --retry
+    // when the first attempt fails.
+    let out = oca(&["watch", "wss://127.0.0.1:1/"]);
+    says(&out, 64, "TLS");
+    let out = oca(&[
+        "watch",
+        "--timeout",
+        "3",
+        &format!("ws://127.0.0.1:{port}/"),
+    ]);
+    assert_eq!(out.status.code(), Some(2), "{out:?}");
 }

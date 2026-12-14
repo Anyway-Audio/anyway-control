@@ -73,3 +73,10 @@ if rustup target list --installed 2>/dev/null | grep -qx 'wasm32-unknown-unknown
 else
     echo "SKIP: target wasm32-unknown-unknown not installed (rustup target add wasm32-unknown-unknown); the cores and aes70-web not built for WebAssembly"
 fi
+# The browser's engine, the wasm module, against a real device over a real
+# WebSocket (virtual-amp's web listener on 127.0.0.1), driven from Node 22
+# with its built-in WebSocket. SKIP, with the reason, when Node, the wasm
+# target or the wasm-bindgen CLI of Cargo.lock's version is missing (see
+# scripts/web-tools.sh); with AES70_REQUIRE_WEB=1, which CI sets, a
+# missing tool is an error. A Node older than 22 is an error.
+scripts/web-node-test.sh
