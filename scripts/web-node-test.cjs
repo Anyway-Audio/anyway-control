@@ -119,6 +119,45 @@ const { engine, changes, drive, until, changeOf } = page;
   engine.set(gain, "Gain", -6, now()); drive();
   await until("gain -6 dB seen", () => changeOf((c) => c.type === "property" && c.ono === gain && c.value === -6));
 
+  // The control page's assumptions about this device, with its own module
+  // (crates/aes70-net/examples/virtual-amp-page/page.mjs): the strips it
+  // finds, the values it reads, the text of a refused write.
+  const pageModule = path.resolve(__dirname, "../crates/aes70-net/examples/virtual-amp-page/page.mjs");
+  const ui = await import(require("node:url").pathToFileURL(pageModule).href);
+  const found = ui.stripsFrom(engine.objects());
+  const want = ["Ch 1", "Ch 2"].map((name) => ({
+    owner: engine.object(engine.find(`${name}/Gain`)).owner,
+    name,
+    gain: engine.find(`${name}/Gain`),
+    mute: engine.find(`${name}/Mute`),
+    level: engine.find(`${name}/Level`),
+  }));
+  if (JSON.stringify(found) !== JSON.stringify({ strips: want, total: 2 })) fail(`page strips ${JSON.stringify(found)}`);
+  const mute = engine.find("Ch 1/Mute");
+  engine.watch(mute, now());
+  engine.watch(level, now()); drive();
+  await until("page: mute and level read", () =>
+    engine.value(mute, ui.PROPERTIES.mute).state === "current" && engine.value(level, ui.PROPERTIES.level).state === "current");
+  const m = engine.value(mute, ui.PROPERTIES.mute);
+  if (m.value !== ui.UNMUTED) fail(`mute ${JSON.stringify(m)}`);
+  const lv = engine.value(level, ui.PROPERTIES.level);
+  if (typeof lv.value !== "number") fail(`level ${JSON.stringify(lv)}`);
+  const g = engine.value(gain, ui.PROPERTIES.gain);
+  if (g.min !== -80 || g.max !== 12) fail(`gain range ${JSON.stringify(g)}`);
+  engine.set(gain, ui.PROPERTIES.gain, 13, now()); drive();
+  await until("page: a gain past the device's range refused", () =>
+    changeOf((c) => c.type === "writeFailed" && c.ono === gain && c.property === ui.PROPERTIES.gain));
+  const refused = changeOf((c) => c.type === "writeFailed" && c.ono === gain);
+  if (ui.refusalText(refused.error) !== "Not set: outside the device's range.") fail(`refusal ${JSON.stringify(refused)}`);
+  if (engine.value(gain, "Gain").value !== -6) fail("a refused write changed the value");
+  engine.set(mute, ui.PROPERTIES.mute, ui.MUTED, now()); drive();
+  await until("page: muted", () =>
+    changeOf((c) => c.type === "property" && c.ono === mute && c.property === ui.PROPERTIES.mute && c.value === ui.MUTED));
+  engine.set(mute, ui.PROPERTIES.mute, ui.UNMUTED, now()); drive();
+  await until("page: unmuted", () => engine.value(mute, ui.PROPERTIES.mute).value === ui.UNMUTED);
+  engine.unwatch(mute, now()); drive();
+  console.log("ok: the page's strips, values and refusal text match the device");
+
   // A read and a call, answered.
   const r = engine.read(gain, "Gain", now());
   const c = engine.call(gain, "SetGain", [0], now()); drive();

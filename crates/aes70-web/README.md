@@ -11,8 +11,9 @@ Rust, and every layer is tested natively against a real `aes70-device`
 device in memory.
 
 This crate is early: expect its API to change between alpha releases. The
-browser side's WebSocket glue and the page are not here yet, nor is a
-WebSocket server (see "What is not there").
+browser side's WebSocket glue is the page's own script, not in this crate
+(see "What is not there"); `aes70-net`'s `virtual-amp` example serves a
+small demo page built on it (`crates/aes70-net/examples/virtual-amp-page`).
 
 ## Three layers
 
@@ -361,7 +362,9 @@ exact version of the library in `Cargo.lock`; the scripts check it.
 
 ## What is not there
 
-- The browser's WebSocket glue (`web-sys`) and the page. The Node test
+- The browser's WebSocket glue (`web-sys`): a page opens its sockets in
+  its own script, as `aes70-net`'s demo page
+  (`crates/aes70-net/examples/virtual-amp-page/page.mjs`) does. The Node test
   (`scripts/web-node-test.sh`, part of `scripts/check.sh` and of CI) is the
   page's script: it opens a WebSocket with Node's built-in `WebSocket`
   (Node 22 or newer; it sends no `Origin`, which the device accepts) to

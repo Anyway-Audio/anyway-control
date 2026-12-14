@@ -80,3 +80,8 @@ fi
 # scripts/web-tools.sh); with AES70_REQUIRE_WEB=1, which CI sets, a
 # missing tool is an error. A Node older than 22 is an error.
 scripts/web-node-test.sh
+# The virtual amplifier's control page without a browser: a static check of
+# its files against the web listener's Content-Security-Policy (always), and
+# its pure logic under Node (SKIP without Node, as above; an error with
+# AES70_REQUIRE_WEB=1).
+scripts/web-page-test.sh
