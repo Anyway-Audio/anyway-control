@@ -34,13 +34,16 @@ jobs:
           toolchain: stable
           components: rustfmt, clippy
           targets: thumbv7em-none-eabihf, wasm32-unknown-unknown
-      # The script checks aes70-model and aes70-ocp1 on 1.81.0, and
-      # aes70-device on 1.82.0 and aes70-controller and aes70-web on 1.83.0,
-      # their rust-versions, when those toolchains are installed.
+      # The script checks aes70-model and aes70-ocp1 on 1.81.0,
+      # aes70-device on 1.82.0, aes70-controller and aes70-web on 1.83.0 and
+      # aes70-net on 1.85.0, their rust-versions; here a missing one fails
+      # the check (AES70_REQUIRE_TOOLCHAINS below).
       - name: Rust 1.81.0, the rust-version of aes70-model and aes70-ocp1
         run: rustup toolchain install 1.81.0 --profile minimal
       - name: Rust 1.82.0 and 1.83.0, the rust-versions of aes70-device, aes70-controller and aes70-web
         run: rustup toolchain install 1.82.0 1.83.0 --profile minimal
+      - name: Rust 1.85.0, the rust-version of aes70-net
+        run: rustup toolchain install 1.85.0 --profile minimal
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           # The wasm-bindgen CLI built below, kept with the build cache
@@ -59,6 +62,8 @@ jobs:
         env:
           # The Node test may not be skipped here.
           AES70_REQUIRE_WEB: "1"
+          # Nor may a toolchain check (1.81.0 to 1.85.0, the wasm target).
+          AES70_REQUIRE_TOOLCHAINS: "1"
         run: scripts/check.sh
 
   macos:
@@ -75,6 +80,8 @@ jobs:
         run: rustup toolchain install 1.81.0 --profile minimal
       - name: Rust 1.82.0 and 1.83.0, the rust-versions of aes70-device, aes70-controller and aes70-web
         run: rustup toolchain install 1.82.0 1.83.0 --profile minimal
+      - name: Rust 1.85.0, the rust-version of aes70-net
+        run: rustup toolchain install 1.85.0 --profile minimal
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           # The wasm-bindgen CLI built below, kept with the build cache
@@ -93,6 +100,8 @@ jobs:
         env:
           # The Node test may not be skipped here.
           AES70_REQUIRE_WEB: "1"
+          # Nor may a toolchain check (1.81.0 to 1.85.0, the wasm target).
+          AES70_REQUIRE_TOOLCHAINS: "1"
         run: scripts/check.sh
 
   sign-off:

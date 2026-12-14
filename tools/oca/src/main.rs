@@ -138,11 +138,12 @@ struct Target {
 
 /// A positive number of seconds.
 fn seconds(s: &str) -> Result<Duration, String> {
-    let secs: f64 = s.parse().map_err(|_| format!("not a number: {s}"))?;
+    let shown = print::escape_arg(s);
+    let secs: f64 = s.parse().map_err(|_| format!("not a number: {shown}"))?;
     if secs.is_nan() || secs <= 0.0 {
-        return Err(format!("not a positive number of seconds: {s}"));
+        return Err(format!("not a positive number of seconds: {shown}"));
     }
-    Duration::try_from_secs_f64(secs).map_err(|e| format!("{s}: {e}"))
+    Duration::try_from_secs_f64(secs).map_err(|e| format!("{shown}: {e}"))
 }
 
 /// Why a command failed: its exit code and message.
@@ -175,6 +176,7 @@ fn walk_failed(e: WalkError) -> Failure {
     }
 }
 
+/// `device` is printed: give its `Display` (escaped), not its address.
 fn walk_failure(device: &str, e: WalkError) -> Failure {
     let f = walk_failed(e);
     Failure {
@@ -245,7 +247,7 @@ async fn info(target: &Target, client: &Client) -> Result<String, Failure> {
     // Only the count is printed: no labels.
     let limits = WalkLimits::default();
     let (identity, walked) = tokio::join!(identity(client), walk(client, limits));
-    let walked = walked.map_err(|e| walk_failure(target.device.addr(), e))?;
+    let walked = walked.map_err(|e| walk_failure(&target.device.to_string(), e))?;
     notes(&walked);
     let info = Info {
         identity,
@@ -267,7 +269,7 @@ async fn tree(args: &Tree, client: &Client, until: Instant) -> Result<String, Fa
     };
     let walked = walk(client, limits)
         .await
-        .map_err(|e| walk_failure(target.device.addr(), e))?;
+        .map_err(|e| walk_failure(&target.device.to_string(), e))?;
     notes(&walked);
     Ok(if target.json {
         json_line(&print::tree_json(&walked.root))
@@ -285,8 +287,13 @@ fn notes(walked: &Walk) {
 
 /// The property of `class` named `name`, or bad usage.
 fn property(class: &'static ClassInfo, name: &str) -> Result<&'static PropertyInfo, Failure> {
-    generic::property_by_name(class, name)
-        .ok_or_else(|| usage(format!("{} has no property {name}", class.name)))
+    generic::property_by_name(class, name).ok_or_else(|| {
+        usage(format!(
+            "{} has no property {}",
+            class.name,
+            print::escape_arg(name)
+        ))
+    })
 }
 
 /// The properties of `class` that have a getter, each with the name it
@@ -425,8 +432,13 @@ async fn set(args: &Set, client: &Client) -> Result<String, Failure> {
 async fn call(args: &CallMethod, client: &Client) -> Result<String, Failure> {
     let (ono, class) = find_object(client, &args.object).await?;
     let class = class.class;
-    let (_, m) = generic::method_by_name(class, &args.method)
-        .ok_or_else(|| usage(format!("{} has no method {}", class.name, args.method)))?;
+    let (_, m) = generic::method_by_name(class, &args.method).ok_or_else(|| {
+        usage(format!(
+            "{} has no method {}",
+            class.name,
+            print::escape_arg(&args.method)
+        ))
+    })?;
     if matches!(m.inputs.last(), Some(p) if matches!(p.ty, TypeDesc::Opaque(_))) {
         return Err(usage(format!(
             "{} takes an input of no fixed layout; it cannot be called from the command line",
@@ -512,7 +524,14 @@ async fn main() -> ExitCode {
     let cli = match Cli::try_parse() {
         Ok(cli) => cli,
         Err(e) => {
-            let _ = e.print();
+            // Its messages quote what was typed: escaped, newlines kept.
+            // Rendered without colour (to_string), so nothing but text.
+            let text = print::escape_arg_lines(&e.render().to_string());
+            if e.use_stderr() {
+                eprint!("{text}");
+            } else {
+                print!("{text}");
+            }
             return ExitCode::from(if e.use_stderr() { 64 } else { 0 });
         }
     };

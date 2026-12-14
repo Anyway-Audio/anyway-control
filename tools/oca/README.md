@@ -46,7 +46,10 @@ bitstring in binary digits (`0b` empty); a class ID dotted (`1.1.3`);
 lists `[a, b]`, structs `{a, b}` in field order, maps `{k: v}`, a
 variant `<index>:<value>`. A string is given bare as a whole argument
 and is quoted, with JSON escapes, inside other values and on output, so
-nothing a device sends can act on the terminal.
+nothing a device sends can act on the terminal. Nor can what is typed: a
+message that quotes an argument (the device, an object path, a property
+or method name, a value, the argument parser's own messages) prints it as
+visible ASCII, anything else as `\u{hex}`.
 
 ## Commands
 

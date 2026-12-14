@@ -27,40 +27,95 @@ pub struct Info {
 /// the bidirectional marks and overrides, and the invisible characters
 /// that would let two strings look alike (zero-width space, word joiner,
 /// byte-order mark; not the zero-width joiners, which scripts and emoji
-/// need); also the backslash, so an escape cannot be forged.
+/// need), the invisible operators U+2061 to U+2064, the Arabic letter
+/// mark U+061C and the tag characters U+E0000 to U+E007F; also the
+/// backslash, so an escape cannot be forged. A long run of combining marks
+/// is cut by [`MarkRun`], not here.
 pub fn needs_escape(c: char) -> bool {
     c == '\\'
         || c.is_control()
         || matches!(
             c,
-            '\u{200b}'
+            '\u{061c}'
+                | '\u{200b}'
                 | '\u{200e}'
                 | '\u{200f}'
                 | '\u{2028}'
                 | '\u{2029}'
                 | '\u{202a}'..='\u{202e}'
-                | '\u{2060}'
+                | '\u{2060}'..='\u{2064}'
                 | '\u{2066}'..='\u{2069}'
                 | '\u{feff}'
+                | '\u{e0000}'..='\u{e007f}'
         )
+}
+
+/// Combining marks in a row kept as they are, at most: past it the rest of
+/// the run is escaped, so a string cannot pile marks over the lines
+/// around it.
+pub const MAX_MARK_RUN: usize = 8;
+
+/// Whether `c` is a combining mark, by the Unicode blocks of combining
+/// marks: Combining Diacritical Marks (U+0300 to U+036F), Cyrillic
+/// (U+0483 to U+0489), Extended (U+1AB0 to U+1AFF), Supplement (U+1DC0 to
+/// U+1DFF), for Symbols (U+20D0 to U+20FF), Half Marks (U+FE20 to
+/// U+FE2F). An approximation of the category Mark (there is no Unicode
+/// table here): the marks of scripts' own blocks are not counted.
+pub fn is_combining_mark(c: char) -> bool {
+    matches!(
+        c,
+        '\u{0300}'..='\u{036f}'
+            | '\u{0483}'..='\u{0489}'
+            | '\u{1ab0}'..='\u{1aff}'
+            | '\u{1dc0}'..='\u{1dff}'
+            | '\u{20d0}'..='\u{20ff}'
+            | '\u{fe20}'..='\u{fe2f}'
+    )
+}
+
+/// Counts combining marks in a row as a string is written.
+#[derive(Default)]
+pub struct MarkRun(usize);
+
+impl MarkRun {
+    /// Whether `c`, the next character, must be escaped: it needs it
+    /// ([`needs_escape`]), or it is a combining mark past
+    /// [`MAX_MARK_RUN`] in a row.
+    pub fn escapes(&mut self, c: char) -> bool {
+        if is_combining_mark(c) {
+            self.0 += 1;
+            return self.0 > MAX_MARK_RUN;
+        }
+        self.0 = 0;
+        needs_escape(c)
+    }
+}
+
+/// Whether `s` has anything [`MarkRun`] escapes.
+fn any_escape(s: &str) -> bool {
+    let mut run = MarkRun::default();
+    s.chars().any(|c| run.escapes(c))
 }
 
 /// A string from a device, safe to print as text: `\\n`, `\\r`, `\\t` and
 /// `\\\\` for those, `\\u{hex}` for the other characters [`needs_escape`]
-/// names. Every device string in text output goes through it; JSON goes
-/// through [`json_text`] instead.
+/// names and for combining marks past [`MAX_MARK_RUN`] in a row. Every
+/// device string in text output goes through it; JSON goes through
+/// [`json_text`] instead.
 pub fn escape(s: &str) -> Cow<'_, str> {
-    if !s.chars().any(needs_escape) {
+    if !any_escape(s) {
         return Cow::Borrowed(s);
     }
     let mut out = String::with_capacity(s.len() + 8);
+    let mut run = MarkRun::default();
     for c in s.chars() {
+        let escaped = run.escapes(c);
         match c {
             '\\' => out.push_str("\\\\"),
             '\n' => out.push_str("\\n"),
             '\r' => out.push_str("\\r"),
             '\t' => out.push_str("\\t"),
-            c if needs_escape(c) => {
+            c if escaped => {
                 // Writing to a String does not fail.
                 let _ = write!(out, "\\u{{{:x}}}", u32::from(c));
             }
@@ -68,6 +123,36 @@ pub fn escape(s: &str) -> Cow<'_, str> {
         }
     }
     Cow::Owned(out)
+}
+
+/// Text the user typed (an argument), safe to print: visible ASCII as
+/// it is, `\\` for the backslash, `\u{hex}` for everything else
+/// (controls, and every character past ASCII: an argument quoted in a
+/// message is for reading back exactly, not for display). Device strings
+/// go through [`escape`] instead, which keeps the characters of names.
+pub fn escape_arg(s: &str) -> Cow<'_, str> {
+    let plain = |c: char| (' '..='~').contains(&c) && c != '\\';
+    if s.chars().all(plain) {
+        return Cow::Borrowed(s);
+    }
+    let mut out = String::with_capacity(s.len() + 8);
+    for c in s.chars() {
+        if c == '\\' {
+            out.push_str("\\\\");
+        } else if plain(c) {
+            out.push(c);
+        } else {
+            // Writing to a String does not fail.
+            let _ = write!(out, "\\u{{{:x}}}", u32::from(c));
+        }
+    }
+    Cow::Owned(out)
+}
+
+/// As [`escape_arg`], but newlines are kept: for the argument parser's
+/// messages, which quote what was typed over several lines.
+pub fn escape_arg_lines(s: &str) -> String {
+    s.split('\n').map(escape_arg).collect::<Vec<_>>().join("\n")
 }
 
 /// `json` as JSON text (indented when `pretty`), with every character
@@ -84,16 +169,23 @@ pub fn json_text(json: &Value, pretty: bool) -> String {
         json.to_string()
     };
     // serde_json escapes C0, the quote and the backslash itself: the rest
-    // that needs it is from DEL on.
-    let raw = |c: char| c >= '\x7f' && needs_escape(c);
-    if !text.chars().any(raw) {
+    // that needs it is from DEL on (marks past a run's bound included).
+    let raw = |run: &mut MarkRun, c: char| run.escapes(c) && c >= '\x7f';
+    let mut run = MarkRun::default();
+    if !text.chars().any(|c| raw(&mut run, c)) {
         return text;
     }
     let mut out = String::with_capacity(text.len() + 16);
+    let mut run = MarkRun::default();
     for c in text.chars() {
-        if raw(c) {
-            // Writing to a String does not fail.
-            let _ = write!(out, "\\u{:04x}", u32::from(c));
+        if raw(&mut run, c) {
+            // A character past the Basic Multilingual Plane (a tag
+            // character) as its surrogate pair, as JSON writes it.
+            let mut units = [0u16; 2];
+            for unit in c.encode_utf16(&mut units) {
+                // Writing to a String does not fail.
+                let _ = write!(out, "\\u{unit:04x}");
+            }
         } else {
             out.push(c);
         }
@@ -333,6 +425,52 @@ mod tests {
         assert_eq!(escape("\u{200c}"), "\u{200c}");
         let text = json_text(&json!({ "role": "x\u{200b}y" }), false);
         assert!(text.contains("\\u200b"), "{text}");
+    }
+
+    /// The Arabic letter mark, the invisible operators and the tag
+    /// characters are escaped; a run of more than 8 combining marks keeps
+    /// its first 8; in JSON too, a tag character as a surrogate pair.
+    #[test]
+    fn hidden_characters_and_long_mark_runs_are_escaped() {
+        assert_eq!(escape("a\u{61c}b"), "a\\u{61c}b");
+        assert_eq!(escape("a\u{2061}\u{2064}b"), "a\\u{2061}\\u{2064}b");
+        assert_eq!(escape("x\u{e0041}\u{e007f}"), "x\\u{e0041}\\u{e007f}");
+        let eight = "\u{301}".repeat(8);
+        assert_eq!(escape(&format!("e{eight}")), format!("e{eight}"));
+        assert_eq!(
+            escape(&format!("e{eight}\u{301}\u{36f}f\u{301}")),
+            format!("e{eight}\\u{{301}}\\u{{36f}}f\u{301}")
+        );
+        // Accents in names, one or two to a letter, are kept.
+        assert_eq!(
+            escape("Caf\u{e9} e\u{301}\u{302}"),
+            "Caf\u{e9} e\u{301}\u{302}"
+        );
+        let role = format!("x\u{e0041}{eight}\u{301}\u{61c}");
+        let text = json_text(&json!({ "role": role }), false);
+        assert!(text.contains("\\udb40\\udc41"), "{text}");
+        assert!(
+            text.contains("\\u0301\"") || text.contains("\\u0301\\u061c"),
+            "{text}"
+        );
+        assert!(!text.contains('\u{61c}'), "{text}");
+        let back: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(back["role"], role);
+    }
+
+    /// An argument prints as visible ASCII; several lines keep their
+    /// newlines and nothing else raw.
+    #[test]
+    fn arguments_print_as_visible_ascii() {
+        assert_eq!(escape_arg("127.0.0.1:65000"), "127.0.0.1:65000");
+        assert_eq!(
+            escape_arg("h\u{1b}[2J\u{9b}\u{202e}\\\u{e9}\u{7f}:1"),
+            "h\\u{1b}[2J\\u{9b}\\u{202e}\\\\\\u{e9}\\u{7f}:1"
+        );
+        assert_eq!(
+            escape_arg_lines("error: '--x\u{1b}'\n\nUsage: oca\r\n"),
+            "error: '--x\\u{1b}'\n\nUsage: oca\\u{d}\n"
+        );
     }
 
     /// JSON text escapes C1 controls, DEL and the bidirectional controls

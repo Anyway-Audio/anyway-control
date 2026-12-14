@@ -5,6 +5,7 @@
 //! Finding the object a command names: by object number, or by role path
 //! from the root block.
 
+use crate::print::escape_arg;
 use crate::walk::{walk, Node, WalkLimits};
 use crate::{exit_code, notes, walk_failed, Failure};
 use aes70_controller::generic::class_of;
@@ -54,6 +55,8 @@ fn find<'a>(root: &'a Node, path: &str) -> Result<&'a Node, RolePathError> {
 
 /// The failure (exit 1) for a role path that names no single object.
 pub fn path_failure(path: &str, e: &RolePathError) -> Failure {
+    // The path is the user's, its segments too: escaped as printed.
+    let path = &*escape_arg(path);
     let message = match e {
         RolePathError::Ambiguous {
             segment,

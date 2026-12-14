@@ -1065,3 +1065,93 @@ fn ws_failures_are_told() {
     ]);
     assert_eq!(out.status.code(), Some(2), "{out:?}");
 }
+
+/// What `out` wrote to stderr, after checking it is visible ASCII and
+/// newlines only: nothing typed reaches the terminal raw.
+fn clean_stderr(out: &Output) -> String {
+    let text = String::from_utf8(out.stderr.clone()).unwrap();
+    assert!(
+        text.chars().all(|c| c == '\n' || (' '..='~').contains(&c)),
+        "{text:?}"
+    );
+    text
+}
+
+/// Every argument the user typed is printed as visible ASCII wherever a
+/// message quotes it: the device (a TCP host is not checked for what a
+/// terminal acts on), an object path, a property or method name, a value,
+/// a timeout, and the argument parser's own messages.
+#[test]
+fn arguments_are_escaped_where_printed() {
+    let evil = "\x1b[2J\u{9b}\u{202e}\u{e4}";
+    let shown = "\\u{1b}[2J\\u{9b}\\u{202e}\\u{e4}";
+    let host = format!("127.0.0.1{evil}:1");
+    for command in ["info", "tree"] {
+        let out = oca(&[command, "--timeout", "2", &host]);
+        assert_eq!(out.status.code(), Some(2), "{out:?}");
+        let text = clean_stderr(&out);
+        assert!(text.contains(&format!("127.0.0.1{shown}:1")), "{text}");
+    }
+    let out = oca(&["watch", "--timeout", "2", &host]);
+    assert_eq!(out.status.code(), Some(2), "{out:?}");
+    assert!(clean_stderr(&out).contains(shown), "{out:?}");
+    for args in [
+        vec![format!("frob{evil}"), "127.0.0.1:1".to_string()],
+        vec![
+            "tree".into(),
+            format!("--timeout{evil}"),
+            "127.0.0.1:1".into(),
+        ],
+        vec![
+            "tree".into(),
+            "--timeout".into(),
+            format!("s{evil}"),
+            "127.0.0.1:1".into(),
+        ],
+        vec!["tree".into(), format!("udp://h{evil}:1")],
+    ] {
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        let out = oca(&args);
+        assert_eq!(out.status.code(), Some(64), "{args:?}: {out:?}");
+        let text = clean_stderr(&out);
+        assert!(!text.is_empty(), "{args:?}");
+    }
+    let addr = amp().to_string();
+    let path = format!("Ch 1/Ga{evil}in");
+    let property = format!("Gain{evil}");
+    let method = format!("SetGain{evil}");
+    let value = format!("1{evil}");
+    let cases: [(Vec<&str>, i32, String); 5] = [
+        (
+            vec!["get", &addr, &path],
+            1,
+            format!("no object at \"Ch 1/Ga{shown}in\""),
+        ),
+        (
+            vec!["get", &addr, "Ch 1/Gain", &property],
+            64,
+            format!("has no property Gain{shown}"),
+        ),
+        (
+            vec!["call", &addr, "Ch 1/Gain", &method],
+            64,
+            format!("has no method SetGain{shown}"),
+        ),
+        (
+            vec!["set", &addr, "Ch 1/Gain", "Gain", &value],
+            64,
+            format!("not \"1{shown}\""),
+        ),
+        (
+            vec!["watch", "--timeout", "5", &addr, &path],
+            1,
+            format!("\"Ch 1/Ga{shown}in\""),
+        ),
+    ];
+    for (args, code, want) in &cases {
+        let out = oca(args);
+        assert_eq!(out.status.code(), Some(*code), "{args:?}: {out:?}");
+        let text = clean_stderr(&out);
+        assert!(text.contains(want.as_str()), "{args:?}: {text}");
+    }
+}
