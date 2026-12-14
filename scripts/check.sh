@@ -21,14 +21,21 @@ cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo clippy -p aes70-net --all-targets --all-features -- -D warnings
 cargo clippy -p aes70-web --all-targets --features wasm -- -D warnings
+# aes70-discovery's network side (feature net, Rust 1.85); without the
+# feature it is in the workspace runs above.
+cargo clippy -p aes70-discovery --all-targets --features net -- -D warnings
 cargo test --workspace
 # With the doc tests: the crate README's examples.
 cargo test -p aes70-net --all-features
+# Against a simulated engine, no sockets; the loopback test is ignored
+# (tests/net_loopback.rs says how to run it).
+cargo test -p aes70-discovery --features net
 RUSTDOCFLAGS="-D warnings" cargo doc --no-deps -p aes70-model -p aes70-ocp1
 RUSTDOCFLAGS="-D warnings" cargo doc --no-deps -p aes70-device -p aes70-controller
 RUSTDOCFLAGS="-D warnings" cargo doc --no-deps -p aes70-net --all-features
 RUSTDOCFLAGS="-D warnings" cargo doc --no-deps -p aes70-web --all-features
 RUSTDOCFLAGS="-D warnings" cargo doc --no-deps -p aes70-discovery
+RUSTDOCFLAGS="-D warnings" cargo doc --no-deps -p aes70-discovery --features net
 # Each feature of aes70-net builds alone.
 cargo check -p aes70-net --no-default-features --features device
 cargo check -p aes70-net --no-default-features --features controller
@@ -54,8 +61,10 @@ else
 fi
 if rustup toolchain list 2>/dev/null | grep -q '^1\.85\.0'; then
     cargo +1.85.0 check -p aes70-net --all-features
+    # Its network side needs 1.85, not the crate's 1.81: never built on 1.81.0.
+    cargo +1.85.0 check -p aes70-discovery --features net
 else
-    skip "Rust 1.85.0 not installed; aes70-net not checked on its rust-version"
+    skip "Rust 1.85.0 not installed; aes70-net and aes70-discovery's feature net not checked on their rust-version"
 fi
 if [ -f reference/AES70-2-2024-AnnexA.xmi ]; then
     cargo run -q -p aes70-gen -- --xmi reference/AES70-2-2024-AnnexA.xmi --out crates/aes70-model/src/generated --ocp1-out crates/aes70-ocp1/src --device-out crates/aes70-device/src --controller-out crates/aes70-controller/src --check

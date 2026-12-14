@@ -34,12 +34,13 @@ Alliance or the Audio Engineering Society.
 - `crates/aes70-controller`: the controller side. Its core is `no_std` (with `alloc`): a `Connection` that sends commands to one device, matches the answers and holds the subscriptions, with no networking of its own; a generated typed call, proxy and notification reader for every class; generic access by name with dynamic values; and a live mirror of a device's tree and watched values with a feed of changes. It has no networking: `aes70-net` connects it over TCP, the mirror reconnecting by itself. See its README.
 - `crates/aes70-net`: the network adapters, on tokio. With feature `controller` it connects a controller and runs the live mirror over TCP or any byte stream. With feature `device` it serves a device over TCP from one server with any number of listeners, and over any connected byte stream handed to it (a TLS stream, a pipe); it holds no rule of the standard of its own (its only rules are the mirror supervisor's reconnection and write queue, listed as Provisional in its README). See its README.
 - `crates/aes70-web`: the controller in a web page. A `Session` wraps the controller core for one device with no I/O and no clock (bytes in and out, milliseconds in, the next deadline out): the connection, the live mirror, requests, subscriptions, reconnection with backoff, keep-alive lapses. An `Engine` puts it behind a JSON API for JavaScript, and with feature `wasm` it is a WebAssembly module exporting `Engine`. The page's WebSocket glue is not in it yet. See its README.
-- `crates/aes70-discovery`: the rules of discovery over DNS-SD, with no networking. It is `no_std` (with `alloc`) and has no dependencies: AES70's service types and their spellings, the TXT record a device announces and the lenient reading of a received one, instance names cut to 63 bytes and renamed `Name (2)`, one record per device across its service types and interfaces, and the choice of the way to connect (TCP, then WebSocket). The mDNS browser and responder that will feed it are not here yet. Several rules are Provisional (see its README).
+- `crates/aes70-discovery`: discovery over DNS-SD. Its rules are `no_std` (with `alloc`), with no dependencies: AES70's service types and their spellings, the TXT record a device announces and the lenient reading of a received one, instance names cut to 63 bytes and renamed `Name (2)`, one record per device across its service types and interfaces, and the choice of the way to connect (TCP, then WebSocket). With feature `net` (Rust 1.85) it announces a device (one service per listener, on the listener's interface, renamed on a conflict, goodbye on drop), browses, finds a device by name (or lists every host claiming it) and gives a connector that finds it again at each attempt, over the mDNS engine of `paradiso-dns`; IPv4 only, run so far against a simulated engine and on loopback only. Several rules are Provisional (see its README). Not published.
 - `tools/oca`: `oca`, a command-line controller built on it (`info`, `tree`, `get`, `set`, `call`, `watch`); built from this repository (`cargo run -p oca -- ...`), not published. See its README.
 
 Both sides speak OCP.1 over TCP, or over a byte stream you supply (a TLS
-stream, a pipe): no network announcement or discovery
-(mDNS / DNS-SD), no UDP, no WebSocket, no TLS of its own. Nothing here has been checked
+stream, a pipe): no UDP, no TLS of its own. Announcement and discovery
+(mDNS / DNS-SD) are in `aes70-discovery` with feature `net`; `oca` and
+`virtual-amp` do not use them yet. Nothing here has been checked
 against the text of the standard, a real device or the AES70 compliance tool.
 The device side has been driven by one outside controller, AES70py
 (`scripts/device-check.sh`); the controller side, through `oca`, has read
@@ -55,7 +56,7 @@ the public AES70 test devices (`scripts/controller-check.sh --outside`).
 - `crates/aes70-controller/`: the controller-side crate; `src/generated.rs` is written by the generator and never edited by hand.
 - `crates/aes70-net/`: the tokio network adapters (device server over TCP and any byte stream); no generated code.
 - `crates/aes70-web/`: the browser crate (session, JSON API, wasm exports); no generated code.
-- `crates/aes70-discovery/`: the DNS-SD rules (service types, TXT, instance names, device table, picker); no networking, no generated code.
+- `crates/aes70-discovery/`: the DNS-SD rules (service types, TXT, instance names, device table, picker), and with feature `net` announce, browse, find and connector over `paradiso-dns`; no generated code.
 - `scripts/check.sh`: the full check.
 - `scripts/interop.sh`: checks the wire protocol against AES70py (needs `reference/aes70py` and Python 3.12 or newer; not part of the full check).
 - `scripts/device-check.sh`: starts the `virtual-amp` example and drives it with AES70py as the controller (same needs; not part of the full check).
@@ -75,7 +76,7 @@ This runs formatting, clippy, the tests, the generator in `--check` mode (skippe
 
 For `aes70-web` the check runs clippy (with `wasm`), the documentation, a check with Rust 1.83.0, the `wasm32-unknown-unknown` builds above, and `scripts/web-node-test.sh`: the wasm module, built for Node, against `virtual-amp`'s web listener over WebSocket, then the control page's script, in a stand-in DOM under Node (not a browser), against the same device (about 15 s with the build cached). `scripts/web-page-test.sh` checks the page's files statically (no inline script or style, no URL to anywhere else) and tests its pure logic under Node. That test prints a `SKIP` line with the reason, as the checks above do, when Node, the `wasm32-unknown-unknown` target or the wasm-bindgen CLI is missing (`scripts/web-tools.sh` installs the CLI); with `AES70_REQUIRE_WEB=1`, which CI sets, a missing tool fails the check. A Node older than 22 (the first with `WebSocket` on by default) fails it always. `scripts/interop.sh`, `scripts/device-check.sh`, `scripts/controller-check.sh` and `scripts/web-size.sh` are run by hand, and none of them is in CI.
 
-The check also builds each crate with the Rust of its `rust-version` (1.81.0 for `aes70-model` and `aes70-ocp1`, 1.82.0 for `aes70-device`, 1.83.0 for `aes70-controller` and `aes70-web`, 1.85.0 for `aes70-net`) when that toolchain is installed (`rustup toolchain install 1.85.0 --profile minimal`), and prints a `SKIP` line otherwise; with `AES70_REQUIRE_TOOLCHAINS=1`, which CI sets, a missing toolchain or `wasm32-unknown-unknown` target fails the check.
+The check also builds each crate with the Rust of its `rust-version` (1.81.0 for `aes70-model`, `aes70-ocp1` and `aes70-discovery`, 1.82.0 for `aes70-device`, 1.83.0 for `aes70-controller` and `aes70-web`, 1.85.0 for `aes70-net` and `aes70-discovery` with feature `net`) when that toolchain is installed (`rustup toolchain install 1.85.0 --profile minimal`), and prints a `SKIP` line otherwise; with `AES70_REQUIRE_TOOLCHAINS=1`, which CI sets, a missing toolchain or `wasm32-unknown-unknown` target fails the check.
 
 Without the model file, the checks and tests that need it print `SKIP: reference model absent` and pass. Set `AES70_REQUIRE_MODEL=1` to make its absence a failure instead, in `scripts/check.sh` and in every test that reads the model:
 
@@ -120,8 +121,19 @@ crate.
   `std`) and `aes70-web` for `wasm32-unknown-unknown`.
 - New crate `aes70-discovery`, at the workspace version, with no
   dependencies: the DNS-SD rules of AES70 discovery, no networking yet.
-  Not published until its network side is in. Rust 1.81. `scripts/check.sh` checks it on 1.81.0 and builds it for
+  Not published. Rust 1.81. `scripts/check.sh` checks it on 1.81.0 and builds it for
   `thumbv7em-none-eabihf` and `wasm32-unknown-unknown`. See its README.
+- `aes70-discovery`, feature `net` (Rust 1.85): the network side, over
+  `paradiso-dns` `=0.1.0-alpha.2` (its `std` socket driver).
+  `Announcement` (one DNS-SD service per listener, on the listener's
+  interface only when bound to one address, renamed by `numbered_instance`
+  on a conflict with the device name kept, following the device name,
+  goodbye on drop), `DeviceBrowser` (found, updated, lost, into a bounded
+  table), `find` (one device, or every host claiming the name) and
+  `Connector` (finds again at each attempt, with the saved host), behind a
+  small `Engine` trait. IPv4 only. Tested against a simulated engine, and
+  on loopback with a private group and port (an ignored test). The check
+  runs its clippy, tests and documentation, and checks it on 1.85.0.
 
 ## Changes in 0.1.0-alpha.5
 
