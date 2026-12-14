@@ -70,6 +70,36 @@ pub fn escape(s: &str) -> Cow<'_, str> {
     Cow::Owned(out)
 }
 
+/// Text the user typed (an argument), safe to print: visible ASCII as
+/// it is, `\\` for the backslash, `\u{hex}` for everything else
+/// (controls, and every character past ASCII: an argument quoted in a
+/// message is for reading back exactly, not for display). Device strings
+/// go through [`escape`] instead, which keeps the characters of names.
+pub fn escape_arg(s: &str) -> Cow<'_, str> {
+    let plain = |c: char| (' '..='~').contains(&c) && c != '\\';
+    if s.chars().all(plain) {
+        return Cow::Borrowed(s);
+    }
+    let mut out = String::with_capacity(s.len() + 8);
+    for c in s.chars() {
+        if c == '\\' {
+            out.push_str("\\\\");
+        } else if plain(c) {
+            out.push(c);
+        } else {
+            // Writing to a String does not fail.
+            let _ = write!(out, "\\u{{{:x}}}", u32::from(c));
+        }
+    }
+    Cow::Owned(out)
+}
+
+/// As [`escape_arg`], but newlines are kept: for the argument parser's
+/// messages, which quote what was typed over several lines.
+pub fn escape_arg_lines(s: &str) -> String {
+    s.split('\n').map(escape_arg).collect::<Vec<_>>().join("\n")
+}
+
 /// `json` as JSON text (indented when `pretty`), with every character
 /// [`needs_escape`] names that serde_json leaves raw (DEL, C1, the line
 /// and paragraph separators, the bidirectional controls) written as a
@@ -333,6 +363,21 @@ mod tests {
         assert_eq!(escape("\u{200c}"), "\u{200c}");
         let text = json_text(&json!({ "role": "x\u{200b}y" }), false);
         assert!(text.contains("\\u200b"), "{text}");
+    }
+
+    /// An argument prints as visible ASCII; several lines keep their
+    /// newlines and nothing else raw.
+    #[test]
+    fn arguments_print_as_visible_ascii() {
+        assert_eq!(escape_arg("127.0.0.1:65000"), "127.0.0.1:65000");
+        assert_eq!(
+            escape_arg("h\u{1b}[2J\u{9b}\u{202e}\\\u{e9}\u{7f}:1"),
+            "h\\u{1b}[2J\\u{9b}\\u{202e}\\\\\\u{e9}\\u{7f}:1"
+        );
+        assert_eq!(
+            escape_arg_lines("error: '--x\u{1b}'\n\nUsage: oca\r\n"),
+            "error: '--x\\u{1b}'\n\nUsage: oca\\u{d}\n"
+        );
     }
 
     /// JSON text escapes C1 controls, DEL and the bidirectional controls

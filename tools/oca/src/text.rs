@@ -19,7 +19,7 @@
 //! Lists are `[a, b]` (2-D: `[[a, b], [c, d]]`), structs
 //! `{a, b}` in field order, maps `{k: v}`, a variant `<index>:<value>`.
 
-use crate::print::needs_escape;
+use crate::print::{escape_arg, needs_escape};
 use aes70_controller::model::{EnumDesc, TypeDesc};
 use aes70_controller::ocp1::Value;
 use std::fmt::Write;
@@ -191,7 +191,10 @@ pub fn parse_value(desc: &TypeDesc, text: &str) -> Result<Value, String> {
         let value = cursor.value(desc)?;
         cursor.skip_space();
         if !cursor.rest().is_empty() {
-            return Err(format!("unexpected \"{}\" after the value", cursor.rest()));
+            return Err(format!(
+                "unexpected \"{}\" after the value",
+                escape_arg(cursor.rest())
+            ));
         }
         value
     };
@@ -352,7 +355,7 @@ fn expected(desc: &TypeDesc, found: &str) -> String {
     if found.is_empty() {
         format!("expected {}, found nothing", form(desc))
     } else {
-        format!("expected {}, not \"{found}\"", form(desc))
+        format!("expected {}, not \"{}\"", form(desc), escape_arg(found))
     }
 }
 
