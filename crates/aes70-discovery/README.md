@@ -271,12 +271,21 @@ Tested:
   `test-hooks` feature, a dev-dependency here: a private group and port on
   the loopback interface, multicast time to live 0, never 224.0.0.251 or
   port 5353). Found, the second renamed `(2)` with its device name kept,
-  each lost on drop; a driver shut down ends a browse with `Stopped`.
+  each lost on drop; a driver shut down ends a browse with `Stopped`. CI
+  runs it on Linux and macOS (on GitHub's macOS runners not yet known to
+  work), with oca's `tests/discovery_loopback.rs` (virtual amplifiers
+  announced by `announce_server`, `oca browse` and `oca` by name in
+  another process).
+- The idle announcement: no look while settled with a waking engine
+  (300 ms watched), only every `IDLE_TICK` without; an engine stopped
+  underneath and a panic each end it with the reason; 100 `find`s whose
+  futures are dropped leave no thread holding the engine within 2 s.
 
 Not tested: beside a system responder (Avahi, `mDNSResponder`,
 systemd-resolved) on the same machine, on a real network, against another
 implementation (`dns-sd`, `avahi-browse`, AES70 Explorer, the compliance
-tool), on macOS's sockets, or with more than the loopback interface.
+tool), on macOS's sockets (until CI's macOS job has run it), or with more
+than the loopback interface.
 paradiso-dns's README lists what of that it has not run either.
 
 ### Limits of the network side

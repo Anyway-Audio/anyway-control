@@ -362,7 +362,9 @@ measures a mirror of about 100,000 objects against `max_total_bytes`.
 
 ## What is not there
 
-- No discovery (mDNS / DNS-SD): the device's address is given.
+- No discovery (mDNS / DNS-SD) in this crate: the device's address is
+  given. `aes70-discovery` (not published; feature `net`) finds one by
+  name, as `oca` does.
 - No networking at all in this crate: TCP and any byte stream are in
   `aes70-net`; no UDP, no WebSocket, no TLS.
 - Checked against `aes70-device` and, read-only with `oca`, the public

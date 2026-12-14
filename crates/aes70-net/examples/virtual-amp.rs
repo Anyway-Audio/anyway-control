@@ -13,12 +13,22 @@
 //! or -120 dB when the channel is muted, through `DeviceHandle::with`, so
 //! that subscribed controllers see a moving meter.
 //!
-//! `cargo run -p aes70-net --features device --example virtual-amp -- [--port N] [--bind IP] [--web ADDR [--page DIR]]`
+//! `cargo run -p aes70-net --features device --example virtual-amp -- [--port N] [--bind IP] [--no-announce] [--web ADDR [--page DIR]]`
 //!
 //! Listens on port 65000 unless `--port` says otherwise; `--port 0` lets
 //! the system choose. `--bind IP` is the address of the TCP listener
 //! (default 0.0.0.0, all interfaces). Prints `listening on <port>` once it
-//! accepts connections. Ctrl-C stops it.
+//! accepts connections. Ctrl-C stops it (and says goodbye on the network).
+//!
+//! It announces its TCP listener by DNS-SD (`_oca._tcp`, multicast DNS on
+//! every IPv4 interface that can multicast, through
+//! `aes70_discovery::net::announce_server` and paradiso-dns), under its
+//! device name, "Virtual Amp", renamed "Virtual Amp (2)" and so on when
+//! another device on the network holds that name, and prints `announced
+//! as "<name>"` once the name is won; `oca browse` lists it. Not with
+//! `--no-announce`, nor when `--bind` is a loopback or IPv6 address (the
+//! announcement is IPv4 only and leaves loopback out): then no multicast
+//! DNS is started at all. The web listener is not announced.
 //!
 //! With `--web ADDR` (an address and port, as `127.0.0.1:0`; needs the
 //! feature `web`: `--features web`) it also runs a web listener there:
@@ -44,12 +54,17 @@
 
 use aes70_device::controls::{Gain, LevelSensor, Mute};
 use aes70_device::{Block, Device, DeviceInfo, Handle, Limits};
+use aes70_discovery::net::{
+    announce_server, Announcement, AnnouncementEnd, AnnouncementState, ParadisoEngine,
+    ServerAnnounceOptions,
+};
 use aes70_net::device::{serve_tcp, DeviceHandle, Server};
 use std::f32::consts::PI;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::Duration;
+use tokio::sync::watch;
 use tokio::time::{interval, Instant, MissedTickBehavior};
 
 const DEFAULT_PORT: u16 = 65000;
@@ -71,9 +86,13 @@ struct Options {
     bind: IpAddr,
     web: Option<SocketAddr>,
     page: Option<PathBuf>,
+    /// Announce the TCP listener by DNS-SD (unless `--no-announce`).
+    announce: bool,
 }
 
-const USAGE: &str = "usage: virtual-amp [--port N] [--bind IP] [--web ADDR [--page DIR]]
+const USAGE: &str =
+    "usage: virtual-amp [--port N] [--bind IP] [--no-announce] [--web ADDR [--page DIR]]
+  --no-announce: no DNS-SD announcement (and no multicast DNS at all)
   --page DIR: the control page, as scripts/web-page.sh builds it; DIR is
   trusted as the operator's (its files served as they are, symbolic links
   followed)";
@@ -84,9 +103,11 @@ fn options(mut args: impl Iterator<Item = String>) -> Result<Options, String> {
         bind: Ipv4Addr::UNSPECIFIED.into(),
         web: None,
         page: None,
+        announce: true,
     };
     while let Some(arg) = args.next() {
         match arg.as_str() {
+            "--no-announce" => options.announce = false,
             "--port" => {
                 let value = args.next().ok_or("--port needs a value")?;
                 options.port = value
@@ -148,6 +169,58 @@ async fn serve(device: Device, o: &Options) -> Result<(Server, DeviceHandle), St
         }
         #[cfg(not(feature = "web"))]
         Some(_) => Err("--web needs the feature web: cargo run -p aes70-net --features web --example virtual-amp".into()),
+    }
+}
+
+/// The announcement, when there is one to make: started on every IPv4
+/// interface that can multicast. None (and no multicast DNS) with
+/// `--no-announce`, or a listener on a loopback or IPv6 address, which
+/// would not be announced.
+fn announce(
+    o: &Options,
+    server: &Server,
+    handle: &DeviceHandle,
+) -> Option<(ParadisoEngine, Announcement)> {
+    if !o.announce {
+        return None;
+    }
+    if o.bind.is_loopback() || !o.bind.is_ipv4() {
+        println!("not announced: {} is not announced by DNS-SD", o.bind);
+        return None;
+    }
+    let engine = match ParadisoEngine::start(Default::default()) {
+        Ok(engine) => engine,
+        Err(e) => {
+            eprintln!("virtual-amp: warning: not announced: cannot start multicast DNS: {e}");
+            return None;
+        }
+    };
+    let announcement = announce_server(&engine, server, handle, ServerAnnounceOptions::default());
+    Some((engine, announcement))
+}
+
+/// Says the name the announcement holds each time it is won, and why it
+/// ended if not by Ctrl-C.
+async fn report(mut state: watch::Receiver<AnnouncementState>) {
+    let mut said: Option<String> = None;
+    loop {
+        let s = state.borrow_and_update().clone();
+        if s.live && s.instance != said {
+            if let Some(name) = &s.instance {
+                println!("announced as {name:?}");
+            }
+            said = s.instance.clone();
+        }
+        if s.stopped {
+            match s.ended {
+                Some(AnnouncementEnd::Closed) | None => {}
+                Some(why) => eprintln!("virtual-amp: warning: no longer announced: {why:?}"),
+            }
+            return;
+        }
+        if state.changed().await.is_err() {
+            return;
+        }
     }
 }
 
@@ -375,26 +448,44 @@ async fn main() -> ExitCode {
         }
         let _ = bound;
     }
-    tokio::select! {
-        result = server.run() => {
-            if let Err(e) = result {
+    let announced = announce(&options, &server, &handle);
+    if let Some((_, a)) = &announced {
+        tokio::spawn(report(a.subscribe()));
+    }
+    let code = tokio::select! {
+        result = server.run() => match result {
+            Err(e) => {
                 eprintln!("virtual-amp: stopped: {e}");
-                return ExitCode::FAILURE;
+                ExitCode::FAILURE
             }
-        }
+            Ok(()) => ExitCode::SUCCESS,
+        },
         () = meter(handle, channels) => {
             eprintln!("virtual-amp: the server stopped");
-            return ExitCode::FAILURE;
+            ExitCode::FAILURE
         }
-        result = tokio::signal::ctrl_c() => {
-            if let Err(e) = result {
+        result = tokio::signal::ctrl_c() => match result {
+            Err(e) => {
                 eprintln!("virtual-amp: cannot wait for Ctrl-C: {e}");
-                return ExitCode::FAILURE;
+                ExitCode::FAILURE
             }
-            println!("stopped");
-        }
+            Ok(()) => {
+                println!("stopped");
+                ExitCode::SUCCESS
+            }
+        },
+    };
+    // The goodbyes, before the process ends: the announcement's thread
+    // withdraws, then the last handle of the driver sends them (at most
+    // 1.5 s).
+    if let Some((engine, announcement)) = announced {
+        let _ = tokio::task::spawn_blocking(move || {
+            announcement.close();
+            drop(engine);
+        })
+        .await;
     }
-    ExitCode::SUCCESS
+    code
 }
 
 /// The web listener as `main` starts it (the same `options` and `serve`),
@@ -754,5 +845,20 @@ mod tests {
             .err()
             .unwrap();
         assert!(!e.contains('\u{1b}'), "{e}");
+    }
+
+    /// Announced unless --no-announce; never from a loopback listener.
+    /// Neither starts multicast DNS: `announce` returns before it.
+    #[tokio::test]
+    async fn no_announcement_from_loopback_or_when_asked_not_to() {
+        let args = |list: &[&str]| options(list.iter().map(|s| s.to_string())).unwrap();
+        assert!(args(&[]).announce);
+        let (device, _) = virtual_amp();
+        let o = args(&["--bind", "127.0.0.1", "--port", "0"]);
+        let (server, handle) = serve(device, &o).await.unwrap();
+        assert!(announce(&o, &server, &handle).is_none());
+        let o = args(&["--no-announce", "--bind", "127.0.0.1", "--port", "0"]);
+        assert!(!o.announce);
+        assert!(announce(&o, &server, &handle).is_none());
     }
 }

@@ -35,12 +35,14 @@ Alliance or the Audio Engineering Society.
 - `crates/aes70-net`: the network adapters, on tokio. With feature `controller` it connects a controller and runs the live mirror over TCP or any byte stream. With feature `device` it serves a device over TCP from one server with any number of listeners, and over any connected byte stream handed to it (a TLS stream, a pipe); it holds no rule of the standard of its own (its only rules are the mirror supervisor's reconnection and write queue, listed as Provisional in its README). See its README.
 - `crates/aes70-web`: the controller in a web page. A `Session` wraps the controller core for one device with no I/O and no clock (bytes in and out, milliseconds in, the next deadline out): the connection, the live mirror, requests, subscriptions, reconnection with backoff, keep-alive lapses. An `Engine` puts it behind a JSON API for JavaScript, and with feature `wasm` it is a WebAssembly module exporting `Engine`. The page's WebSocket glue is not in it yet. See its README.
 - `crates/aes70-discovery`: discovery over DNS-SD. Its rules are `no_std` (with `alloc`), with no dependencies: AES70's service types and their spellings, the TXT record a device announces and the lenient reading of a received one, instance names cut to 63 bytes and renamed `Name (2)`, one record per device across its service types and interfaces, and the choice of the way to connect (TCP, then WebSocket). With feature `net` (Rust 1.85) it announces a device (one service per listener, on the listener's interface, renamed together on a conflict, goodbye on drop; feature `server` reads an `aes70-net` server's listeners and follows its device name), browses, finds a device by name (or lists every host claiming it) and gives a connector that finds it again at each attempt, over the mDNS engine of `paradiso-dns`; IPv4 only, run so far against a simulated engine and on loopback only. Several rules are Provisional (see its README). Not published.
-- `tools/oca`: `oca`, a command-line controller built on it (`info`, `tree`, `get`, `set`, `call`, `watch`); built from this repository (`cargo run -p oca -- ...`), not published. See its README.
+- `tools/oca`: `oca`, a command-line controller built on it (`info`, `tree`, `get`, `set`, `call`, `watch`, and `browse`, the devices announced on the network; a device is given by address or by name); built from this repository (`cargo run -p oca -- ...`), not published. See its README.
 
 Both sides speak OCP.1 over TCP, or over a byte stream you supply (a TLS
 stream, a pipe): no UDP, no TLS of its own. Announcement and discovery
-(mDNS / DNS-SD) are in `aes70-discovery` with feature `net`; `oca` and
-`virtual-amp` do not use them yet. Nothing here has been checked
+(mDNS / DNS-SD) are in `aes70-discovery` with feature `net`: the
+`virtual-amp` example announces itself with it, and `oca browse` and `oca`
+by name find devices with it (run so far on loopback only, and against a
+simulated engine). Nothing here has been checked
 against the text of the standard, a real device or the AES70 compliance tool.
 The device side has been driven by one outside controller, AES70py
 (`scripts/device-check.sh`); the controller side, through `oca`, has read
@@ -49,7 +51,7 @@ the public AES70 test devices (`scripts/controller-check.sh --outside`).
 ## Layout
 
 - `tools/aes70-gen/`: the generator, its tests, and `overrides.toml`.
-- `tools/oca/`: `oca`, a command-line controller (`oca info`, `oca tree`, `oca get`, `oca set`, `oca call`, `oca watch`); not published.
+- `tools/oca/`: `oca`, a command-line controller (`oca info`, `oca tree`, `oca get`, `oca set`, `oca call`, `oca watch`, `oca browse`); not published.
 - `crates/aes70-model/`: the generated model crate; the files in `src/generated/` are never edited by hand.
 - `crates/aes70-ocp1/`: the wire protocol crate; `src/generated.rs` is written by the generator and never edited by hand.
 - `crates/aes70-device/`: the device-side crate; `src/generated.rs` is written by the generator and never edited by hand.
@@ -136,6 +138,28 @@ crate.
   name. IPv4 only. Tested against a simulated engine, and
   on loopback with a private group and port (an ignored test). The check
   runs its clippy, tests and documentation, and checks it on 1.85.0.
+- `aes70-discovery`: an idle `Announcement` waits for a command or the
+  engine's wake (`EngineRegistration::wake_on_change`), with a 5 s
+  fallback (`IDLE_TICK`); `ParadisoEngine` gives no wake and is looked at
+  every 50 ms only while probing. An engine stopped underneath, or a
+  panic in its thread, ends it, and `AnnouncementState::ended` says why.
+  A dropped `find` future ends its thread within 100 ms. Feature `server`
+  brings `aes70-net` with `device` only; new feature `server-web` (with
+  `web`) announces the web listener too.
+- `oca browse` lists the AES70 devices announced on the local network
+  (`--json`, `--timeout`); every command takes a device's name (no
+  scheme, colon or slash, or anything with `--instance`), found by
+  DNS-SD; not found and ambiguous are exit 2 with the candidates. A name
+  was exit 64 before.
+- The `virtual-amp` example announces its TCP listener through
+  `announce_server` (not with `--no-announce`, nor when bound to a
+  loopback or IPv6 address: then no multicast DNS starts). The scripts
+  that run it by address pass `--no-announce`. `aes70-net` gains a
+  path-only dev-dependency on `aes70-discovery` for it (left out of its
+  package, so the example does not build from the published crate).
+- CI runs the multicast DNS loopback tests (aes70-discovery's
+  `net_loopback`, oca's `discovery_loopback`) on Linux and macOS, as
+  Paradiso runs its own.
 
 ## Changes in 0.1.0-alpha.5
 

@@ -6,15 +6,21 @@
 //!
 //! `oca info <device>` prints the device's identity and how many
 //! objects its tree holds; `oca tree <device>` prints the tree; a device
-//! is `host:port`, `tcp://host:port` or `ws://host[:port][/path]`;
+//! is `host:port`, `tcp://host:port`, `ws://host[:port][/path]`, or a
+//! device's name, found by DNS-SD (`oca browse` lists them);
 //! `oca get`, `oca set` and `oca call` read, write and call on one object;
 //! `oca watch` prints values and their changes as they come.
 //! Exit codes: 0 ok, 1 the device answered with an error (or no object
 //! matches), 2 could not connect or lost the connection (or no outcome
-//! within `--timeout`), 64 bad usage (a value that does not parse, a
-//! name the class does not have).
+//! within `--timeout`, or a device's name not found or claimed by several
+//! hosts), 64 bad usage (a value that does not parse, a name the class
+//! does not have).
 
 mod device_arg;
+mod discover;
+#[cfg(test)]
+#[path = "../../../crates/aes70-discovery/tests/fake/mod.rs"]
+mod fake;
 mod identity;
 mod print;
 #[cfg(test)]
@@ -30,7 +36,7 @@ use aes70_controller::model::{ClassInfo, PropertyInfo, TypeDesc};
 use aes70_controller::{Caller, Error, Limits};
 use aes70_net::controller::{connect_tcp, connect_ws, Client};
 use clap::{Parser, Subcommand};
-use device_arg::DeviceArg;
+use device_arg::{Device, DeviceArg, Read};
 use identity::identity;
 use print::Info;
 use std::process::ExitCode;
@@ -70,6 +76,10 @@ enum Command {
     /// reached. An object with no known role path prints as #<number>, a
     /// property that cannot be read as "<path>.<Property> unreadable (why)".
     Watch(watch::Watch),
+    /// Lists the AES70 devices announced on the local network (DNS-SD
+    /// over multicast DNS, IPv4), each with its name and the ways to
+    /// reach it, as the device argument takes them.
+    Browse(discover::Browse),
 }
 
 #[derive(clap::Args)]
@@ -126,8 +136,13 @@ struct CallMethod {
 
 #[derive(clap::Args)]
 struct Target {
-    /// The device, as host:port, tcp://host:port or ws://host[:port][/path].
+    /// The device, as host:port, tcp://host:port or ws://host[:port][/path],
+    /// or its name as `oca browse` lists it (found by DNS-SD).
     device: DeviceArg,
+    /// Read the device argument as a name, whatever it looks like (a name
+    /// with ":" or "/" in it, or one that looks like an address).
+    #[arg(long)]
+    instance: bool,
     /// Print JSON.
     #[arg(long)]
     json: bool,
@@ -225,29 +240,40 @@ fn json_line(json: &serde_json::Value) -> String {
     format!("{}\n", print::json_text(json, true))
 }
 
-async fn connect(target: &Target) -> Result<Client, Failure> {
+async fn connect(target: &Target, device: &Device) -> Result<Client, Failure> {
     let mut limits = Limits::default();
     limits.command_timeout_ms = u64::try_from(target.timeout.as_millis()).unwrap_or(u64::MAX);
-    let connected = if target.device.is_ws() {
-        connect_ws(target.device.addr(), limits)
+    let connected = if device.is_ws() {
+        connect_ws(device.addr(), limits)
             .await
             .map_err(|e| e.to_string())
     } else {
-        connect_tcp(target.device.addr(), limits)
+        connect_tcp(device.addr(), limits)
             .await
             .map_err(|e| e.to_string())
     };
     connected.map_err(|e| Failure {
         code: 2,
-        message: format!("cannot connect to {}: {e}", target.device),
+        message: format!("cannot connect to {device}: {e}"),
     })
 }
 
-async fn info(target: &Target, client: &Client) -> Result<String, Failure> {
+/// What the device argument names, or bad usage (exit 64): nothing is
+/// sent.
+fn read_device(device: &DeviceArg, instance: bool) -> Result<Read, Failure> {
+    device.read(instance).map_err(|e| {
+        usage(format!(
+            "invalid value '{}' for '<DEVICE>': {e}",
+            device.shown()
+        ))
+    })
+}
+
+async fn info(target: &Target, device: &Device, client: &Client) -> Result<String, Failure> {
     // Only the count is printed: no labels.
     let limits = WalkLimits::default();
     let (identity, walked) = tokio::join!(identity(client), walk(client, limits));
-    let walked = walked.map_err(|e| walk_failure(&target.device.to_string(), e))?;
+    let walked = walked.map_err(|e| walk_failure(&device.to_string(), e))?;
     notes(&walked);
     let info = Info {
         identity,
@@ -261,7 +287,12 @@ async fn info(target: &Target, client: &Client) -> Result<String, Failure> {
 }
 
 /// The labels are read until `until` (none with `--no-labels`).
-async fn tree(args: &Tree, client: &Client, until: Instant) -> Result<String, Failure> {
+async fn tree(
+    args: &Tree,
+    device: &Device,
+    client: &Client,
+    until: Instant,
+) -> Result<String, Failure> {
     let target = &args.target;
     let limits = WalkLimits {
         labels_until: (!args.no_labels).then_some(until),
@@ -269,7 +300,7 @@ async fn tree(args: &Tree, client: &Client, until: Instant) -> Result<String, Fa
     };
     let walked = walk(client, limits)
         .await
-        .map_err(|e| walk_failure(&target.device.to_string(), e))?;
+        .map_err(|e| walk_failure(&device.to_string(), e))?;
     notes(&walked);
     Ok(if target.json {
         json_line(&print::tree_json(&walked.root))
@@ -482,25 +513,46 @@ async fn call(args: &CallMethod, client: &Client) -> Result<String, Failure> {
 async fn run(command: &Command) -> Result<String, Failure> {
     let target = match command {
         Command::Watch(args) => return watch::watch(args).await.map(|()| String::new()),
+        Command::Browse(args) => {
+            let engine = discover::start_engine()?;
+            return discover::browse(&engine, args).await;
+        }
         Command::Info(t) => t,
         Command::Tree(t) => &t.target,
         Command::Get(g) => &g.target,
         Command::Set(s) => &s.target,
         Command::Call(c) => &c.target,
     };
+    // Bad usage before anything touches the network.
+    let read = read_device(&target.device, target.instance)?;
     // Labels stop a little before --timeout, leaving time to print the
     // tree with those read.
     let margin = (target.timeout / 10).min(Duration::from_millis(250));
     let labels_until = Instant::now() + target.timeout.saturating_sub(margin);
+    let named = match &read {
+        Read::Address(device) => device.to_string(),
+        Read::Name(name) => format!("\"{}\"", print::escape_arg(name)),
+    };
     let work = async {
-        let client = connect(target).await?;
+        // A name is found first (within the time of --timeout too), on a
+        // multicast DNS driver kept until the command ends.
+        let (device, _engine) = match read {
+            Read::Address(device) => (device, None),
+            Read::Name(name) => {
+                let engine = discover::start_engine()?;
+                let wait = discover::find_wait(Some(target.timeout));
+                let (_, device) = discover::resolve(&engine, &name, wait).await?;
+                (device, Some(engine))
+            }
+        };
+        let client = connect(target, &device).await?;
         let out = match command {
-            Command::Info(_) => info(target, &client).await,
-            Command::Tree(args) => tree(args, &client, labels_until).await,
+            Command::Info(_) => info(target, &device, &client).await,
+            Command::Tree(args) => tree(args, &device, &client, labels_until).await,
             Command::Get(args) => get(args, &client).await,
             Command::Set(args) => set(args, &client).await,
             Command::Call(args) => call(args, &client).await,
-            Command::Watch(_) => Ok(String::new()),
+            Command::Watch(_) | Command::Browse(_) => Ok(String::new()),
         };
         client.close();
         out
@@ -511,8 +563,7 @@ async fn run(command: &Command) -> Result<String, Failure> {
             Err(Failure {
                 code: 2,
                 message: format!(
-                    "{}: no outcome within {} s",
-                    target.device,
+                    "{named}: no outcome within {} s",
                     target.timeout.as_secs_f64()
                 ),
             })

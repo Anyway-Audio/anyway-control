@@ -57,6 +57,7 @@ version = "0.1.0-alpha.5"
 dependencies = [
  "aes70-controller",
  "aes70-device",
+ "aes70-discovery",
  "futures-core",
  "futures-sink",
  "futures-util",
@@ -446,8 +447,10 @@ version = "0.1.0-alpha.5"
 dependencies = [
  "aes70-controller",
  "aes70-device",
+ "aes70-discovery",
  "aes70-net",
  "clap",
+ "paradiso-dns",
  "serde_json",
  "tokio",
 ]

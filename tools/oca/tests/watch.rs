@@ -97,6 +97,9 @@ fn set_gain(handle: &DeviceHandle, gain: Handle<Gain>, value: f32) {
 
 fn oca(args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_oca"))
+        // Never multicast DNS on this machine's network: a name given
+        // by mistake fails at once (exit 2) instead of browsing.
+        .env("OCA_NO_MDNS", "1")
         .args(args)
         .output()
         .unwrap()
@@ -104,6 +107,9 @@ fn oca(args: &[&str]) -> Output {
 
 fn spawn(args: &[&str]) -> Child {
     Command::new(env!("CARGO_BIN_EXE_oca"))
+        // Never multicast DNS on this machine's network: a name given
+        // by mistake fails at once (exit 2) instead of browsing.
+        .env("OCA_NO_MDNS", "1")
         .args(args)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

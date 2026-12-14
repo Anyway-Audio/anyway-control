@@ -72,6 +72,9 @@ fn amp_both() -> (SocketAddr, SocketAddr) {
 
 fn oca(args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_oca"))
+        // Never multicast DNS on this machine's network: a name given
+        // by mistake fails at once (exit 2) instead of browsing.
+        .env("OCA_NO_MDNS", "1")
         .args(args)
         .output()
         .unwrap()
@@ -937,7 +940,7 @@ fn unsupported_device_forms_exit_64_without_touching_the_network() {
         "udp://127.0.0.1:1",
         "wss://127.0.0.1:1",
         "ws://127.0.0.1:0",
-        "Amp 1",
+        "h:port",
     ] {
         for command in ["info", "tree", "watch"] {
             let started = std::time::Instant::now();
@@ -950,6 +953,28 @@ fn unsupported_device_forms_exit_64_without_touching_the_network() {
             );
             assert!(started.elapsed() < std::time::Duration::from_secs(2));
         }
+    }
+}
+
+/// A name (neither scheme, colon nor slash) goes to DNS-SD: here, with
+/// multicast DNS turned off for tests, exit 2 at once, nothing sent.
+/// The search itself is tested against a simulated engine (src/discover)
+/// and on loopback (tests/discovery_loopback.rs).
+#[test]
+fn a_name_is_looked_for_by_dns_sd() {
+    for args in [
+        &["info", "Amp 1"][..],
+        &["tree", "amp.local"][..],
+        &["get", "--instance", "Amp: 1", "/"][..],
+        &["watch", "Amp 1", "--timeout", "30"][..],
+        &["browse"][..],
+    ] {
+        let started = std::time::Instant::now();
+        let out = oca(args);
+        assert_eq!(out.status.code(), Some(2), "{args:?}: {out:?}");
+        assert!(out.stdout.is_empty(), "{args:?}: {out:?}");
+        assert!(stderr(&out).contains("OCA_NO_MDNS"), "{args:?}: {out:?}");
+        assert!(started.elapsed() < std::time::Duration::from_secs(2));
     }
 }
 

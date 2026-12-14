@@ -2,7 +2,9 @@
 
 A command-line AES70 (OCA) controller, built on `aes70-controller`: it
 reads a device's identity and object tree, gets and sets properties, calls
-methods and watches values change, over OCP.1 on TCP or on a WebSocket.
+methods and watches values change, over OCP.1 on TCP or on a WebSocket; it
+lists the devices announced on the local network (DNS-SD) and reaches one
+by its name.
 
 It is built from this repository and not published (`publish = false`;
 the name `oca` on crates.io belongs to another project, so do not
@@ -16,6 +18,12 @@ another terminal:
 
     cargo run -p aes70-net --features device --example virtual-amp
 
+It announces itself by DNS-SD on the local network (`--no-announce` to
+not), so that, on the same network:
+
+    cargo run -p oca -- browse
+    cargo run -p oca -- info "Virtual Amp"
+
 ## Naming a device, an object, a property
 
 - The device is `host:port` or `tcp://host:port` (AES70 devices often
@@ -25,8 +33,20 @@ another terminal:
   sends no `Origin`, and the device checks the `Host` it sends: use the
   device's private or loopback address or a `.local` name; a public name
   is refused with 403. `wss://` is a usage error (this client has no TLS),
-  as are `udp://` and a device name (anything not ending in `:<port>`)
-  (exit 64): nothing is sent. Every command takes either form.
+  as is `udp://` (exit 64): nothing is sent.
+- Or the device's name, as `oca browse` lists it (`"Virtual Amp"`), found
+  by DNS-SD (below): an argument with neither scheme, colon nor slash is
+  a name; one with them is an address, and a malformed one is still a
+  usage error (exit 64). `--instance` reads the argument as a name
+  whatever it looks like (`--instance "Rack 1/Amp: Left"`). The name is
+  looked for for at most 3 s (half of `--timeout` when that is shorter),
+  in any ASCII case; once seen, 250 ms more for other hosts claiming it.
+  Not found is exit 2 with the names seen, one per line; claimed by
+  several hosts is exit 2 with each host and its addresses (give one of
+  them instead); found, it is connected to by TCP, else WebSocket, and
+  messages name it as `"Virtual Amp" (192.0.2.10:65000)`. `oca watch`
+  finds it again, on the same host, at each reconnection. Every command
+  takes every form.
 - An object is a role path from the root block, roles joined by `/`
   (`"Ch 1/Gain"`), each matched exactly or else, when only one member
   matches so, in any case; `/` is the root block; `4097` or `#4097` is an
@@ -56,6 +76,31 @@ visible ASCII, anything else as `\u{hex}`.
 Every command takes `--json`. `info`, `tree`, `get`, `set` and `call` take
 `--timeout <seconds>` (default 5): give up after that long, connecting
 included; `watch`'s is below.
+
+### `oca browse`
+
+Listens on the local network for `--timeout` seconds (default 3) and
+lists the AES70 devices announced there (DNS-SD over multicast DNS, every
+IPv4 interface that can multicast: `_oca._tcp`, `_ocaws._tcp` and the
+other AES70 types), by name: the name, quoted and escaped as `tree`
+quotes labels, then each way to reach it, one per address, as the device
+argument takes it, with the host the device names:
+
+    "Desk Amp"
+      tcp://192.0.2.20:65000  desk.local
+    "Virtual Amp"
+      tcp://192.0.2.10:65000  amp-1.local
+      ws://192.0.2.10:65080/  amp-1.local
+
+A way `oca` cannot use is listed with its service type (`_oca._udp
+192.0.2.10:65001 (not used by oca)`). With `--json`, an array, one object
+per device: `{instance, device, ways}`, `device` the way `oca` would
+connect to by that name (`"tcp://192.0.2.10:65000"`), null when several
+hosts claim the name or no way can be used; each way `{type, host,
+interface, port, addresses, path}` (`path` null but for `_ocaws._tcp`).
+Nothing seen is exit 0 with no output and a note on stderr. A device that
+says goodbye before the end is not listed. What it prints is what is on
+the network when it runs: addresses and host names of other machines.
 
 ### `oca info <device>`
 
@@ -168,6 +213,18 @@ a loss, whatever `--retry` says.
 
 ## Changes since 0.1.0-alpha.5
 
+- New `oca browse`: the AES70 devices announced on the local network
+  (DNS-SD, IPv4), with `--json` and `--timeout`.
+- The device argument may be a device's name (no scheme, colon or slash),
+  found by DNS-SD, for every command, `watch` included (found again at
+  each reconnection); `--instance` reads any argument as a name. Not
+  found and claimed by several hosts are exit 2, the candidates listed.
+  A name used to be a usage error (exit 64, "finding devices by name is
+  not supported yet"); the messages for a malformed address now say
+  `--instance` where it would read the argument as a name.
+- `OCA_NO_MDNS` set turns multicast DNS off: a name fails at once with
+  exit 2 (the tests set it).
+
 - The device argument may be `ws://host[:port][/path]` (OCP.1 over
   WebSocket) for every command, `watch` included; `wss://` is a usage
   error saying TLS is not supported. A device that refuses the upgrade
@@ -232,8 +289,8 @@ a loss, whatever `--retry` says.
 |---|---|
 | 0 | Done. |
 | 1 | The device answered with an error, or no object matches the path. |
-| 2 | Could not connect, lost the connection, or no outcome within `--timeout`. (A device argument with no port, or with a scheme other than `tcp://` and `ws://`, is 64, not 2.) |
-| 64 | Bad usage: a device argument that is not `host:port`, `tcp://host:port` or `ws://host[:port][/path]`, a value that does not parse or fit its type, a name the class does not have, a property that cannot be read or set. Nothing was written or called. |
+| 2 | Could not connect, lost the connection, or no outcome within `--timeout`; a device's name not found, or claimed by several hosts (the candidates listed); multicast DNS could not start. (A device argument with a malformed port, or with a scheme other than `tcp://` and `ws://`, is 64, not 2.) |
+| 64 | Bad usage: a device argument that is not `host:port`, `tcp://host:port`, `ws://host[:port][/path]` or a name, a value that does not parse or fit its type, a name the class does not have, a property that cannot be read or set. Nothing was written or called. |
 
 ## Checked how
 
@@ -243,3 +300,16 @@ also runs `info`, `tree`, `get /` and `watch`, read-only, against the
 public AES70 test devices `eu.aes70x.net:65000` and
 `usa.aes70x.net:65000`. Do not send `set` or `call` to devices that are
 not yours.
+
+`oca browse` and names are tested against `aes70-discovery`'s simulated
+engine (no sockets, `src/discover_tests.rs`), and on loopback only by
+`tests/discovery_loopback.rs`: virtual amplifiers announced in the test's
+process, `oca browse` and `oca` by name in another, every multicast DNS
+driver on a group and port of the test's own (never 224.0.0.251 or
+5353), multicast time to live 0. Built with feature `test-hooks` and run
+with `AES70_MDNS_TESTS=1` (CI runs it on Linux and macOS):
+
+    AES70_MDNS_TESTS=1 cargo test -p oca --features test-hooks --test discovery_loopback -- --ignored
+
+Not tested: a real network, other responders (Bonjour, Avahi), several
+interfaces, IPv6 (not supported).

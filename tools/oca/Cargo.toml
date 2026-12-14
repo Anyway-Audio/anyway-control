@@ -10,13 +10,30 @@ publish = false
 
 [dependencies]
 aes70-controller = { path = "../../crates/aes70-controller" }
+# oca browse, and a device argument that is a name: DNS-SD over paradiso-dns.
+aes70-discovery = { path = "../../crates/aes70-discovery", features = ["net"] }
+# Only for feature test-hooks (its Mdns::start_for_test); the same crate
+# aes70-discovery uses.
+paradiso-dns = { version = "=0.1.0-alpha.2", features = ["std"], optional = true }
 aes70-net = { path = "../../crates/aes70-net", features = ["controller", "websocket"] }
 clap = { version = "4.6.10", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", default-features = false, features = ["macros", "net", "rt", "time"] }
 
+[features]
+# OCA_MDNS_TEST_NETWORK=<group>:<port> puts oca's multicast DNS on
+# loopback only, on that group and port (paradiso-dns's test hook), for
+# tests/discovery_loopback.rs. Not for use otherwise.
+test-hooks = ["dep:paradiso-dns", "paradiso-dns/test-hooks"]
+
 [dev-dependencies]
+# The amplifier the loopback test announces (announce_server).
+aes70-discovery = { path = "../../crates/aes70-discovery", features = ["server"] }
 aes70-device = { path = "../../crates/aes70-device" }
 aes70-net = { path = "../../crates/aes70-net", features = ["controller", "device", "web"] }
 serde_json = "1"
 tokio = { version = "1", default-features = false, features = ["net", "rt", "time"] }
+
+[[test]]
+name = "discovery_loopback"
+required-features = ["test-hooks"]
