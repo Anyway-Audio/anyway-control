@@ -131,8 +131,29 @@ impl FromStr for DeviceArg {
     }
 }
 
-/// A scheme, then host:port, then a name (neither scheme, colon nor
-/// slash).
+/// An IP address without a port: IPv4, IPv6 bare or in brackets.
+fn is_ip_literal(addr: &str) -> bool {
+    let bare = addr
+        .strip_prefix('[')
+        .and_then(|a| a.strip_suffix(']'))
+        .unwrap_or(addr);
+    bare.parse::<std::net::IpAddr>().is_ok()
+}
+
+/// Made of what a host name is made of: ASCII letters, digits, `-` and
+/// `.` (`localhost`, `amp-1.local`, `192.0.2.10`).
+fn is_host_name(text: &str) -> bool {
+    !text.is_empty()
+        && text
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'.')
+}
+
+/// A scheme, then host:port, then a name. A name is looked up only when
+/// the argument cannot be an address or a host name: no scheme, colon
+/// or slash, and a character no host name has (a space, `_`, `(`, a
+/// letter outside ASCII). A host name or an IP address without its port
+/// is bad usage, never a multicast query.
 fn read(text: &str) -> Result<Read, String> {
     let addr = match text.split_once("://") {
         Some((scheme, rest)) => {
@@ -161,6 +182,12 @@ fn read(text: &str) -> Result<Read, String> {
     };
     if addr.is_empty() {
         return Err(format!("no device given: a device is {FORMS}"));
+    }
+    if is_ip_literal(addr) || (!addr.contains(':') && !addr.contains('/') && is_host_name(addr)) {
+        return Err(format!(
+            "{} is an address or a host name with no port: it needs :port, or use --instance NAME to look a device up by name (a device is {FORMS})",
+            escape_arg(addr)
+        ));
     }
     if addr.contains('/') {
         return Err(format!(
@@ -298,7 +325,6 @@ mod tests {
     fn name_after_host_port() {
         for name in [
             "Amp 1",
-            "amp.local",
             "Virtual Amp (2)",
             "Front of House._oca._tcp.local.",
             "B\u{fc}hne",
@@ -318,6 +344,35 @@ mod tests {
         // message says how to give it as a name.
         let e = error("Amp: Left");
         assert!(e.contains("port must") && e.contains("--instance"), "{e}");
+    }
+
+    /// What could be an address or a host name, its port forgotten, is
+    /// bad usage, never a multicast query: an IPv4 or IPv6 literal,
+    /// `localhost`, any word of host-name characters (letters, digits,
+    /// `-`, `.`). A name lookup needs a character no host name has (a
+    /// space, say), or `--instance`.
+    #[test]
+    fn a_host_without_port_is_exit_64_not_a_lookup() {
+        for text in [
+            "192.0.2.10",
+            "localhost",
+            "LOCALHOST",
+            "amp.local",
+            "amp-1",
+            "Amp1",
+            "[::1]",
+            "::1",
+            "2001:db8::1",
+        ] {
+            let e = error(text);
+            assert!(
+                e.contains("needs :port, or use --instance NAME to look a device up by name"),
+                "{text}: {e}"
+            );
+            // With --instance, a name.
+            let arg: DeviceArg = text.parse().unwrap();
+            assert_eq!(arg.read(true), Ok(Read::Name(text.into())), "{text}");
+        }
     }
 
     /// `--instance` reads any argument as a name: one with a colon, a

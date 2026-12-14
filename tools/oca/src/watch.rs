@@ -352,7 +352,7 @@ fn print(line: &str) -> bool {
 
 /// Runs `oca watch`: `Ok` when it stops by `--count`, `--timeout` once
 /// connected, or a closed stdout.
-pub async fn watch(args: &Watch) -> Result<(), Failure> {
+pub async fn watch(args: &Watch, no_mdns: bool) -> Result<(), Failure> {
     let deadline = args.timeout.map(|t| Instant::now() + t);
     // Bad usage before anything touches the network.
     let read = crate::read_device(&args.device, args.instance)?;
@@ -365,7 +365,7 @@ pub async fn watch(args: &Watch) -> Result<(), Failure> {
             // Found once now (not found or ambiguous: exit 2, listed),
             // then found again at each attempt to connect, on the same
             // host only.
-            let engine = discover::start_engine()?;
+            let engine = crate::mdns(no_mdns)?;
             let wait = discover::find_wait(args.timeout);
             let (found, device) = discover::resolve(&engine, &name, wait).await?;
             let handle = if device.is_ws() {

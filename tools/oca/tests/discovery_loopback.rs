@@ -25,7 +25,7 @@
 //! amplifiers listen on 127.0.0.1.
 
 use std::net::Ipv4Addr;
-use std::process::{Command, Output};
+use std::process::Output;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
@@ -38,6 +38,9 @@ use aes70_discovery::net::{
 };
 use aes70_net::device::Server;
 use tokio::sync::watch;
+
+#[path = "support/oca.rs"]
+mod run;
 
 fn enabled() -> bool {
     let on = std::env::var("AES70_MDNS_TESTS").is_ok_and(|v| v == "1");
@@ -127,9 +130,7 @@ fn live_name(state: &watch::Receiver<AnnouncementState>) -> String {
 /// only.
 fn oca(test: u8, args: &[&str]) -> Output {
     let n = network(test);
-    Command::new(env!("CARGO_BIN_EXE_oca"))
-        .env("OCA_MDNS_TEST_NETWORK", format!("{}:{}", n.group, n.port))
-        .env_remove("OCA_NO_MDNS")
+    run::on_loopback(n.group, n.port)
         .args(args)
         .output()
         .unwrap()
@@ -143,7 +144,8 @@ fn browse_json(test: u8) -> Vec<serde_json::Value> {
     let out = oca(test, &["browse", "--json", "--timeout", "3"]);
     assert_eq!(out.status.code(), Some(0), "{out:?}");
     let v: serde_json::Value = serde_json::from_str(&text(&out.stdout)).unwrap();
-    v.as_array().unwrap().clone()
+    assert_eq!(v["version"], 1);
+    v["devices"].as_array().unwrap().clone()
 }
 
 #[test]

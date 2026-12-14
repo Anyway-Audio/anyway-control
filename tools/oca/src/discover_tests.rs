@@ -122,7 +122,8 @@ fn browse_json() {
     let devices = browse_blocking(&fake, WAIT).unwrap();
     let text = json_text(&super::browse_json(&devices), true);
     let v: Value = serde_json::from_str(&text).unwrap();
-    let list = v.as_array().unwrap();
+    assert_eq!(v["version"], 1);
+    let list = v["devices"].as_array().unwrap();
     assert_eq!(list.len(), 2);
     // By name.
     assert_eq!(list[0]["instance"], "Desk Amp");

@@ -5,6 +5,8 @@
 //! The built `oca` binary against a two-channel amplifier served in this
 //! test process on 127.0.0.1.
 
+#[path = "support/oca.rs"]
+mod run;
 mod support;
 
 #[allow(deprecated)]
@@ -15,7 +17,7 @@ use aes70_device::{Block, Device, DeviceInfo, Limits};
 use aes70_net::device::Server;
 use aes70_net::web::WebOptions;
 use std::net::{SocketAddr, TcpListener};
-use std::process::{Command, Output};
+use std::process::Output;
 use std::sync::mpsc;
 use std::thread;
 use support::*;
@@ -71,13 +73,7 @@ fn amp_both() -> (SocketAddr, SocketAddr) {
 }
 
 fn oca(args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_oca"))
-        // Never multicast DNS on this machine's network: a name given
-        // by mistake fails at once (exit 2) instead of browsing.
-        .env("OCA_NO_MDNS", "1")
-        .args(args)
-        .output()
-        .unwrap()
+    run::oca_command().args(args).output().unwrap()
 }
 
 fn stdout(out: &Output) -> String {
@@ -956,15 +952,13 @@ fn unsupported_device_forms_exit_64_without_touching_the_network() {
     }
 }
 
-/// A name (neither scheme, colon nor slash) goes to DNS-SD: here, with
-/// multicast DNS turned off for tests, exit 2 at once, nothing sent.
-/// The search itself is tested against a simulated engine (src/discover)
-/// and on loopback (tests/discovery_loopback.rs).
+/// A name (a character no host name has, or `--instance`) goes to
+/// DNS-SD: here, with multicast DNS off, exit 2 at once, nothing sent.
 #[test]
 fn a_name_is_looked_for_by_dns_sd() {
     for args in [
         &["info", "Amp 1"][..],
-        &["tree", "amp.local"][..],
+        &["tree", "Virtual Amp (2)"][..],
         &["get", "--instance", "Amp: 1", "/"][..],
         &["watch", "Amp 1", "--timeout", "30"][..],
         &["browse"][..],
@@ -976,6 +970,120 @@ fn a_name_is_looked_for_by_dns_sd() {
         assert!(stderr(&out).contains("OCA_NO_MDNS"), "{args:?}: {out:?}");
         assert!(started.elapsed() < std::time::Duration::from_secs(2));
     }
+    // --no-mdns says the same, with or without the variable, before or
+    // after the command.
+    for args in [
+        &["--no-mdns", "info", "Amp 1"][..],
+        &["browse", "--no-mdns"][..],
+    ] {
+        let out = run::on_simulated_network("Amp 1,amp-1.local,192.0.2.10,65000")
+            .args(args)
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(2), "{args:?}: {out:?}");
+        assert!(stderr(&out).contains("--no-mdns"), "{args:?}: {out:?}");
+    }
+}
+
+/// What could be an address or a host name with its port forgotten is
+/// exit 64, before anything is sent, never a multicast query: on the
+/// simulated network, nothing is even looked for.
+#[test]
+fn a_host_without_port_is_exit_64() {
+    for device in [
+        "192.0.2.10",
+        "localhost",
+        "amp.local",
+        "Amp1",
+        "[::1]",
+        "::1",
+    ] {
+        for command in ["info", "watch"] {
+            let out = run::on_simulated_network("Amp1,amp-1.local,192.0.2.10,65000")
+                .args([command, device])
+                .output()
+                .unwrap();
+            assert_eq!(out.status.code(), Some(64), "{command} {device}: {out:?}");
+            assert!(
+                stderr(&out).contains("needs :port, or use --instance NAME"),
+                "{command} {device}: {out:?}"
+            );
+        }
+    }
+}
+
+/// The process's exit status for a name not found: 2, the names seen
+/// listed (the simulated network, through the test-hooks build).
+#[test]
+fn not_found_exit_2() {
+    let out = run::on_simulated_network(
+        "Virtual Amp,amp-1.local,192.0.2.10,65000;Desk Amp,desk.local,192.0.2.20,65000",
+    )
+    .args(["info", "Stage Left Amp"])
+    .output()
+    .unwrap();
+    assert_eq!(out.status.code(), Some(2), "{out:?}");
+    assert!(out.stdout.is_empty(), "{out:?}");
+    assert!(
+        stderr(&out).contains("seen (2):\n  \"Desk Amp\"\n  \"Virtual Amp\""),
+        "{out:?}"
+    );
+}
+
+/// Two hosts claiming one name, on the two links: exit 2, each host
+/// with its address; nothing connected to.
+#[test]
+fn ambiguous_exit_2() {
+    let out = run::on_simulated_network(
+        "Virtual Amp,amp-1.local,192.0.2.10,65000,2;Virtual Amp,amp-2.local,192.0.2.11,65000,3",
+    )
+    .args(["tree", "Virtual Amp"])
+    .output()
+    .unwrap();
+    assert_eq!(out.status.code(), Some(2), "{out:?}");
+    let err = stderr(&out);
+    assert!(
+        err.contains("2 hosts claim the name \"Virtual Amp\""),
+        "{err}"
+    );
+    assert!(err.contains("amp-1.local  tcp://192.0.2.10:65000"), "{err}");
+    assert!(err.contains("amp-2.local  tcp://192.0.2.11:65000"), "{err}");
+}
+
+/// `oca browse --json` from the program: a version, then the devices.
+#[test]
+fn browse_json() {
+    let out = run::on_simulated_network("Virtual Amp,amp-1.local,192.0.2.10,65000")
+        .args(["browse", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let v: serde_json::Value = serde_json::from_str(&stdout(&out)).unwrap();
+    assert_eq!(v["version"], 1);
+    assert_eq!(v["devices"][0]["instance"], "Virtual Amp");
+    assert_eq!(v["devices"][0]["device"], "tcp://192.0.2.10:65000");
+}
+
+/// Found by name on the simulated network, then connected to for real:
+/// the amplifier on 127.0.0.1, seen on the loopback link.
+#[test]
+fn a_name_found_is_connected_to() {
+    let port = amp().port();
+    let spec = format!("Virtual Amp,amp-1.local,127.0.0.1,{port},1");
+    let out = run::on_simulated_network(&spec)
+        .args(["info", "Virtual Amp"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert!(
+        stdout(&out).contains("device name: Virtual Amp\n"),
+        "{out:?}"
+    );
+    let out = run::on_simulated_network(&spec)
+        .args(["get", "--instance", "virtual amp", "Ch 1/Gain", "Gain"])
+        .output()
+        .unwrap();
+    assert_eq!(stdout(&out), "0\n", "{out:?}");
 }
 
 #[test]

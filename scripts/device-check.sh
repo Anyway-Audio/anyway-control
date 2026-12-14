@@ -91,8 +91,8 @@ stop_amp() {
 trap 'stop_amp; rm -f "$out"' EXIT
 trap 'exit 130' INT TERM
 
-# By address: --no-announce, no multicast DNS on this machine's network.
-"$amp" --port 0 --no-announce >"$out" 2>&1 &
+# By address, without --announce: no multicast DNS on this machine's network.
+"$amp" --port 0 >"$out" 2>&1 &
 amp_pid=$!
 port=""
 for _ in $(seq 1 100); do

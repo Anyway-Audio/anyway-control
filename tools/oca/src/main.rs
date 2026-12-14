@@ -18,7 +18,8 @@
 
 mod device_arg;
 mod discover;
-#[cfg(test)]
+mod engine;
+#[cfg(any(test, feature = "test-hooks"))]
 #[path = "../../../crates/aes70-discovery/tests/fake/mod.rs"]
 mod fake;
 mod identity;
@@ -52,6 +53,11 @@ use walk::{walk, Walk, WalkError, WalkLimits};
 struct Cli {
     #[command(subcommand)]
     command: Command,
+    /// Never use multicast DNS: a device given by name fails (exit 2)
+    /// instead of being looked for, and `browse` fails. As does setting
+    /// OCA_NO_MDNS.
+    #[arg(long, global = true)]
+    no_mdns: bool,
 }
 
 #[derive(Subcommand)]
@@ -510,11 +516,16 @@ async fn call(args: &CallMethod, client: &Client) -> Result<String, Failure> {
     })
 }
 
-async fn run(command: &Command) -> Result<String, Failure> {
+/// The multicast DNS engine, if it may start (see [`engine::start_engine`]).
+fn mdns(no_mdns: bool) -> Result<engine::OcaEngine, Failure> {
+    engine::start_engine(no_mdns, &engine::process_env)
+}
+
+async fn run(command: &Command, no_mdns: bool) -> Result<String, Failure> {
     let target = match command {
-        Command::Watch(args) => return watch::watch(args).await.map(|()| String::new()),
+        Command::Watch(args) => return watch::watch(args, no_mdns).await.map(|()| String::new()),
         Command::Browse(args) => {
-            let engine = discover::start_engine()?;
+            let engine = mdns(no_mdns)?;
             return discover::browse(&engine, args).await;
         }
         Command::Info(t) => t,
@@ -539,7 +550,7 @@ async fn run(command: &Command) -> Result<String, Failure> {
         let (device, _engine) = match read {
             Read::Address(device) => (device, None),
             Read::Name(name) => {
-                let engine = discover::start_engine()?;
+                let engine = mdns(no_mdns)?;
                 let wait = discover::find_wait(Some(target.timeout));
                 let (_, device) = discover::resolve(&engine, &name, wait).await?;
                 (device, Some(engine))
@@ -586,7 +597,7 @@ async fn main() -> ExitCode {
             return ExitCode::from(if e.use_stderr() { 64 } else { 0 });
         }
     };
-    match run(&cli.command).await {
+    match run(&cli.command, cli.no_mdns).await {
         Ok(out) => {
             // `watch` prints as it goes, and leaves nothing (a closed
             // stdout included) for here.

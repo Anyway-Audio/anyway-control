@@ -142,13 +142,13 @@ own LAN address for `IP` (here 192.0.2.10; the example listens there
 only, for both its TCP and its web port):
 
     scripts/web-page.sh
-    cargo run -p aes70-net --features web --example virtual-amp -- --bind 192.0.2.10 --web 192.0.2.10:65080 --page target/aes70-web-page
+    cargo run -p aes70-net --features web --example virtual-amp -- --bind 192.0.2.10 --announce --web 192.0.2.10:65080 --page target/aes70-web-page
 
 The address must be one the listener accepts as `Host` (its rule, in
 `aes70_net::web`): a private one (10/8, 172.16/12, 192.168/16), link-local
 or loopback; 192.0.2.10 above is a placeholder and would itself be refused.
 Open the page by that address. To find it from another machine on the
-network, the example announces itself by DNS-SD (its TCP listener,
+network, the example announces itself by DNS-SD with `--announce` (its TCP listener,
 `_oca._tcp`, under "Virtual Amp"): `cargo run -p oca -- browse` there
 lists it, with the address and the host name its announcement claims
 (`<machine>-mdns.local`; its own responder answers for it), and the page

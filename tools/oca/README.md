@@ -18,8 +18,8 @@ another terminal:
 
     cargo run -p aes70-net --features device --example virtual-amp
 
-It announces itself by DNS-SD on the local network (`--no-announce` to
-not), so that, on the same network:
+With `--announce` it also announces itself by DNS-SD on the local network
+(it does not without), so that, on the same network:
 
     cargo run -p oca -- browse
     cargo run -p oca -- info "Virtual Amp"
@@ -35,10 +35,17 @@ not), so that, on the same network:
   is refused with 403. `wss://` is a usage error (this client has no TLS),
   as is `udp://` (exit 64): nothing is sent.
 - Or the device's name, as `oca browse` lists it (`"Virtual Amp"`), found
-  by DNS-SD (below): an argument with neither scheme, colon nor slash is
-  a name; one with them is an address, and a malformed one is still a
-  usage error (exit 64). `--instance` reads the argument as a name
-  whatever it looks like (`--instance "Rack 1/Amp: Left"`). The name is
+  by DNS-SD (below). A name is looked for only when the argument cannot
+  be an address or a host name: it has no scheme, colon or slash, and
+  has a character no host name has (a space, `_`, `(`, a letter outside
+  ASCII). An IP address or a host name without its port (`192.0.2.10`,
+  `localhost`, `amp.local`, `Amp1`, `::1`) is a usage error (exit 64:
+  "needs :port, or use --instance NAME to look a device up by name"),
+  never a multicast query; so is a malformed address. `--instance` reads
+  the argument as a name whatever it looks like (`--instance Amp1`,
+  `--instance "Rack 1/Amp: Left"`). `--no-mdns` (any command, or
+  `OCA_NO_MDNS` set) never uses multicast DNS: a name then fails with
+  exit 2 at once, and so does `browse`. The name is
   looked for for at most 3 s (half of `--timeout` when that is shorter),
   in any ASCII case; once seen, 250 ms more for other hosts claiming it.
   Not found is exit 2 with the names seen, one per line; claimed by
@@ -93,8 +100,10 @@ argument takes it, with the host the device names:
       ws://192.0.2.10:65080/  amp-1.local
 
 A way `oca` cannot use is listed with its service type (`_oca._udp
-192.0.2.10:65001 (not used by oca)`). With `--json`, an array, one object
-per device: `{instance, device, ways}`, `device` the way `oca` would
+192.0.2.10:65001 (not used by oca)`). With `--json`, one object
+`{version, devices}`: `version` is 1 (raised when a field changes
+meaning or goes, not when one is added); `devices` holds one object per
+device, `{instance, device, ways}`, `device` the way `oca` would
 connect to by that name (`"tcp://192.0.2.10:65000"`), null when several
 hosts claim the name or no way can be used; each way `{type, host,
 interface, port, addresses, path}` (`path` null but for `_ocaws._tcp`).
@@ -215,15 +224,18 @@ a loss, whatever `--retry` says.
 
 - New `oca browse`: the AES70 devices announced on the local network
   (DNS-SD, IPv4), with `--json` and `--timeout`.
-- The device argument may be a device's name (no scheme, colon or slash),
-  found by DNS-SD, for every command, `watch` included (found again at
-  each reconnection); `--instance` reads any argument as a name. Not
+- The device argument may be a device's name (no scheme, colon or slash,
+  and a character no host name has), found by DNS-SD, for every command,
+  `watch` included (found again at each reconnection); `--instance` reads
+  any argument as a name. A host name or IP address without a port stays
+  exit 64. Not
   found and claimed by several hosts are exit 2, the candidates listed.
   A name used to be a usage error (exit 64, "finding devices by name is
   not supported yet"); the messages for a malformed address now say
   `--instance` where it would read the argument as a name.
-- `OCA_NO_MDNS` set turns multicast DNS off: a name fails at once with
-  exit 2 (the tests set it).
+- `--no-mdns`, or `OCA_NO_MDNS` set, turns multicast DNS off: a name
+  fails at once with exit 2. Every test that runs `oca` uses a build
+  (feature `test-hooks`) that has no real multicast DNS driver at all.
 
 - The device argument may be `ws://host[:port][/path]` (OCP.1 over
   WebSocket) for every command, `watch` included; `wss://` is a usage

@@ -61,6 +61,7 @@ the public AES70 test devices (`scripts/controller-check.sh --outside`).
 - `crates/aes70-discovery/`: the DNS-SD rules (service types, TXT, instance names, device table, picker), and with feature `net` announce, browse, find and connector over `paradiso-dns`; no generated code.
 - `scripts/check.sh`: the full check.
 - `scripts/interop.sh`: checks the wire protocol against AES70py (needs `reference/aes70py` and Python 3.12 or newer; not part of the full check).
+- `scripts/no-real-mdns.sh`: fails if a test runs `oca` other than through `tools/oca/tests/support/oca.rs`, or if code outside three gated places, or a doc code block that runs, can start a real multicast DNS driver (part of the full check).
 - `scripts/device-check.sh`: starts the `virtual-amp` example and drives it with AES70py as the controller (same needs; not part of the full check).
 - `scripts/controller-check.sh`: starts the `virtual-amp` example and runs every `oca` command against it; `--outside` adds read-only runs against the public AES70 test devices (not part of the full check).
 - `scripts/web-size.sh`: builds `aes70-web`'s WebAssembly module in release and prints its size raw and gzipped (needs the wasm-bindgen CLI of `Cargo.lock`'s version; not part of the full check).
@@ -147,14 +148,20 @@ crate.
   brings `aes70-net` with `device` only; new feature `server-web` (with
   `web`) announces the web listener too.
 - `oca browse` lists the AES70 devices announced on the local network
-  (`--json`, `--timeout`); every command takes a device's name (no
-  scheme, colon or slash, or anything with `--instance`), found by
-  DNS-SD; not found and ambiguous are exit 2 with the candidates. A name
-  was exit 64 before.
+  (`--json`, versioned, `--timeout`); every command takes a device's name
+  (an argument that cannot be an address or a host name, or anything
+  with `--instance`), found by DNS-SD; not found and ambiguous are exit 2
+  with the candidates; a host name or IP address without its port is
+  exit 64, never a query. `--no-mdns` (or `OCA_NO_MDNS`) turns multicast
+  DNS off. Every test that runs `oca` needs its feature `test-hooks`,
+  whose build has no real multicast DNS driver; `scripts/check.sh` runs
+  them so, and fails if a test runs the program other than through
+  `tests/support/oca.rs`.
 - The `virtual-amp` example announces its TCP listener through
-  `announce_server` (not with `--no-announce`, nor when bound to a
-  loopback or IPv6 address: then no multicast DNS starts). The scripts
-  that run it by address pass `--no-announce`. `aes70-net` gains a
+  `announce_server` with `--announce` only (off by default; never when
+  bound to a loopback or IPv6 address: then no multicast DNS starts).
+  `scripts/check.sh` fails if an example other than it, or a runnable
+  doctest, can start a real driver. `aes70-net` gains a
   path-only dev-dependency on `aes70-discovery` for it (left out of its
   package, so the example does not build from the published crate).
 - CI runs the multicast DNS loopback tests (aes70-discovery's

@@ -7,14 +7,14 @@
 //!
 //! Generic over the engine, so that the tests run against the simulated
 //! one of `aes70-discovery` (no sockets, simulated time); `oca` itself
-//! runs on [`ParadisoEngine`], every IPv4 interface that can multicast.
+//! runs on the engine of [`crate::engine::start_engine`].
 
 use crate::device_arg::Device;
 use crate::print::{escape, json_text};
 use crate::{seconds, Failure};
 use aes70_discovery::net::{
     find_blocking, BlockingBrowser, BrowseOptions, Engine, EngineError, FindError, FindOptions,
-    Found, ParadisoEngine,
+    Found,
 };
 use aes70_discovery::{Candidate, DeviceRecord, HostChoice, Transport};
 use serde_json::{json, Value};
@@ -23,7 +23,7 @@ use std::time::Duration;
 
 #[derive(clap::Args)]
 pub struct Browse {
-    /// Print JSON: an array, one object per device.
+    /// Print JSON: an object, {"version": 1, "devices": [...]}.
     #[arg(long)]
     pub json: bool,
     /// Listen this many seconds.
@@ -40,60 +40,6 @@ pub fn find_wait(timeout: Option<Duration>) -> Duration {
         Some(t) => default.min(t / 2),
         None => default,
     }
-}
-
-/// The engine `oca` runs on: paradiso-dns's driver on every IPv4
-/// interface that can multicast. With feature `test-hooks` and
-/// `OCA_MDNS_TEST_NETWORK=<group>:<port>` set, a driver on loopback only,
-/// on that group and port (paradiso-dns's `Mdns::start_for_test`, which
-/// refuses 224.0.0.251 and 5353): for tests/discovery_loopback.rs.
-///
-/// `OCA_NO_MDNS` set (to anything) turns it off: exit 2 at once, nothing
-/// sent. The tests set it, so that a name given by mistake never reaches
-/// the machine's network; built with `test-hooks`, it is off unless
-/// `OCA_MDNS_TEST_NETWORK` is set.
-pub fn start_engine() -> Result<ParadisoEngine, Failure> {
-    let cannot = |e: std::io::Error| Failure {
-        code: 2,
-        message: format!("cannot start multicast DNS: {e}"),
-    };
-    #[cfg(feature = "test-hooks")]
-    if let Some(network) = test_network()? {
-        use aes70_discovery::net::paradiso_dns::driver::{Mdns, MdnsConfig};
-        return Mdns::start_for_test(MdnsConfig::default(), network)
-            .map(ParadisoEngine::new)
-            .map_err(cannot);
-    }
-    if cfg!(feature = "test-hooks") || std::env::var_os("OCA_NO_MDNS").is_some() {
-        return Err(Failure {
-            code: 2,
-            message: "multicast DNS is turned off here (OCA_NO_MDNS, or a test-hooks build \
-                      without OCA_MDNS_TEST_NETWORK): a device by name cannot be found"
-                .into(),
-        });
-    }
-    ParadisoEngine::start(Default::default()).map_err(cannot)
-}
-
-#[cfg(feature = "test-hooks")]
-fn test_network() -> Result<Option<aes70_discovery::net::paradiso_dns::driver::TestNetwork>, Failure>
-{
-    use aes70_discovery::net::paradiso_dns::driver::TestNetwork;
-    let Ok(text) = std::env::var("OCA_MDNS_TEST_NETWORK") else {
-        return Ok(None);
-    };
-    let bad = || Failure {
-        code: 64,
-        message: format!(
-            "OCA_MDNS_TEST_NETWORK is not <group>:<port>: {}",
-            crate::print::escape_arg(&text)
-        ),
-    };
-    let (group, port) = text.split_once(':').ok_or_else(bad)?;
-    Ok(Some(TestNetwork {
-        group: group.parse().map_err(|_| bad())?,
-        port: port.parse().map_err(|_| bad())?,
-    }))
 }
 
 /// The engine failed: exit 2.
@@ -238,12 +184,17 @@ pub fn browse_text(devices: &[DeviceRecord]) -> String {
     out
 }
 
-/// `[{instance, device, ways: [{type, host, interface, port, addresses,
-/// path}]}]`: `device` is what `oca` would connect to by this name (the
+/// The version of `oca browse --json`'s layout: raised when a field
+/// changes meaning or goes; a new field does not raise it.
+pub const BROWSE_JSON_VERSION: u32 = 1;
+
+/// `{version, devices: [{instance, device, ways: [{type, host, interface,
+/// port, addresses, path}]}]}`: `version` is [`BROWSE_JSON_VERSION`];
+/// `device` is what `oca` would connect to by this name (the
 /// best way, as `tcp://...` or `ws://...`), null when hosts differ or
 /// nothing can be used; `path` is null but for WebSocket.
 pub fn browse_json(devices: &[DeviceRecord]) -> Value {
-    Value::Array(
+    let list = Value::Array(
         devices
             .iter()
             .map(|d| {
@@ -272,7 +223,8 @@ pub fn browse_json(devices: &[DeviceRecord]) -> Value {
                 })
             })
             .collect(),
-    )
+    );
+    json!({"version": BROWSE_JSON_VERSION, "devices": list})
 }
 
 /// The device named `name`, found within `wait` of the engine's time.

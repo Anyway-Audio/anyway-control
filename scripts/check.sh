@@ -18,6 +18,9 @@ skip() {
     echo "SKIP: $1"
 }
 cargo fmt --all --check
+# No test, example or doctest can start multicast DNS on this machine's
+# network unasked (see the script).
+scripts/no-real-mdns.sh
 cargo clippy --workspace --all-targets -- -D warnings
 cargo clippy -p aes70-net --all-targets --all-features -- -D warnings
 cargo clippy -p aes70-web --all-targets --features wasm -- -D warnings
@@ -37,6 +40,12 @@ cargo test --workspace
 for crate in aes70-model aes70-ocp1 aes70-device aes70-controller aes70-net aes70-web aes70-discovery aes70-gen oca; do
     cargo check -p "$crate" --tests
 done
+cargo check -p oca --tests --features test-hooks
+# oca's tests that run the program need its test-hooks build (no real
+# multicast DNS driver in it), so the workspace run above skips them:
+# named here, so that they cannot silently stop running (cargo fails on a
+# --test it cannot build). The loopback one is ignored (CI runs it).
+cargo test -p oca --features test-hooks --bin oca --test cli --test watch --test discovery_loopback
 # With the doc tests: the crate README's examples.
 cargo test -p aes70-net --all-features
 # Against a simulated engine, no sockets; the loopback test is ignored

@@ -13,22 +13,23 @@
 //! or -120 dB when the channel is muted, through `DeviceHandle::with`, so
 //! that subscribed controllers see a moving meter.
 //!
-//! `cargo run -p aes70-net --features device --example virtual-amp -- [--port N] [--bind IP] [--no-announce] [--web ADDR [--page DIR]]`
+//! `cargo run -p aes70-net --features device --example virtual-amp -- [--port N] [--bind IP] [--announce] [--web ADDR [--page DIR]]`
 //!
 //! Listens on port 65000 unless `--port` says otherwise; `--port 0` lets
 //! the system choose. `--bind IP` is the address of the TCP listener
 //! (default 0.0.0.0, all interfaces). Prints `listening on <port>` once it
 //! accepts connections. Ctrl-C stops it (and says goodbye on the network).
 //!
-//! It announces its TCP listener by DNS-SD (`_oca._tcp`, multicast DNS on
+//! With `--announce` it announces its TCP listener by DNS-SD (`_oca._tcp`, multicast DNS on
 //! every IPv4 interface that can multicast, through
 //! `aes70_discovery::net::announce_server` and paradiso-dns), under its
 //! device name, "Virtual Amp", renamed "Virtual Amp (2)" and so on when
 //! another device on the network holds that name, and prints `announced
-//! as "<name>"` once the name is won; `oca browse` lists it. Not with
-//! `--no-announce`, nor when `--bind` is a loopback or IPv6 address (the
-//! announcement is IPv4 only and leaves loopback out): then no multicast
-//! DNS is started at all. The web listener is not announced.
+//! as "<name>"` once the name is won; `oca browse` lists it. Without
+//! `--announce` (the default: no example announces without being asked),
+//! or when `--bind` is a loopback or IPv6 address (the announcement is
+//! IPv4 only and leaves loopback out), no multicast DNS is started at all.
+//! The web listener is not announced.
 //!
 //! With `--web ADDR` (an address and port, as `127.0.0.1:0`; needs the
 //! feature `web`: `--features web`) it also runs a web listener there:
@@ -86,13 +87,14 @@ struct Options {
     bind: IpAddr,
     web: Option<SocketAddr>,
     page: Option<PathBuf>,
-    /// Announce the TCP listener by DNS-SD (unless `--no-announce`).
+    /// Announce the TCP listener by DNS-SD (`--announce`).
     announce: bool,
 }
 
 const USAGE: &str =
-    "usage: virtual-amp [--port N] [--bind IP] [--no-announce] [--web ADDR [--page DIR]]
-  --no-announce: no DNS-SD announcement (and no multicast DNS at all)
+    "usage: virtual-amp [--port N] [--bind IP] [--announce] [--web ADDR [--page DIR]]
+  --announce: announce the TCP listener by DNS-SD on the local network
+  (without it no multicast DNS is started)
   --page DIR: the control page, as scripts/web-page.sh builds it; DIR is
   trusted as the operator's (its files served as they are, symbolic links
   followed)";
@@ -103,11 +105,11 @@ fn options(mut args: impl Iterator<Item = String>) -> Result<Options, String> {
         bind: Ipv4Addr::UNSPECIFIED.into(),
         web: None,
         page: None,
-        announce: true,
+        announce: false,
     };
     while let Some(arg) = args.next() {
         match arg.as_str() {
-            "--no-announce" => options.announce = false,
+            "--announce" => options.announce = true,
             "--port" => {
                 let value = args.next().ok_or("--port needs a value")?;
                 options.port = value
@@ -172,10 +174,10 @@ async fn serve(device: Device, o: &Options) -> Result<(Server, DeviceHandle), St
     }
 }
 
-/// The announcement, when there is one to make: started on every IPv4
-/// interface that can multicast. None (and no multicast DNS) with
-/// `--no-announce`, or a listener on a loopback or IPv6 address, which
-/// would not be announced.
+/// The announcement, when asked for (`--announce`): started on every
+/// IPv4 interface that can multicast. None (and no multicast DNS)
+/// without `--announce`, or for a listener on a loopback or IPv6
+/// address, which would not be announced.
 fn announce(
     o: &Options,
     server: &Server,
@@ -847,18 +849,20 @@ mod tests {
         assert!(!e.contains('\u{1b}'), "{e}");
     }
 
-    /// Announced unless --no-announce; never from a loopback listener.
-    /// Neither starts multicast DNS: `announce` returns before it.
+    /// Announced only with --announce, and never from a loopback
+    /// listener. Neither case starts multicast DNS: `announce` returns
+    /// before it. (No test here starts a real driver.)
     #[tokio::test]
-    async fn no_announcement_from_loopback_or_when_asked_not_to() {
+    async fn announces_only_when_asked_and_never_from_loopback() {
         let args = |list: &[&str]| options(list.iter().map(|s| s.to_string())).unwrap();
-        assert!(args(&[]).announce);
+        assert!(!args(&[]).announce, "announcing must be off by default");
+        assert!(!args(&["--port", "0", "--web", "127.0.0.1:0"]).announce);
         let (device, _) = virtual_amp();
         let o = args(&["--bind", "127.0.0.1", "--port", "0"]);
         let (server, handle) = serve(device, &o).await.unwrap();
         assert!(announce(&o, &server, &handle).is_none());
-        let o = args(&["--no-announce", "--bind", "127.0.0.1", "--port", "0"]);
-        assert!(!o.announce);
+        let o = args(&["--announce", "--bind", "127.0.0.1", "--port", "0"]);
+        assert!(o.announce);
         assert!(announce(&o, &server, &handle).is_none());
     }
 }
