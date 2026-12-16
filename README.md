@@ -5,8 +5,15 @@ AES standard for controlling and monitoring networked audio devices. Early
 days; see "What exists today".
 
 The name: in Dante's *Paradiso* the Primo Mobile is the ninth sphere, which has
-no light of its own and sets every other sphere in motion. Sibling project:
-[Paradiso](https://github.com/TheChaseFiore/paradiso), AES67 audio over IP.
+no light of its own and sets every other sphere in motion.
+
+It is one of three open projects that fit together:
+
+- [Paradiso](https://github.com/TheChaseFiore/paradiso): AES67, the audio.
+- **Primo Mobile** (this one): AES70 (OCA), the control.
+- [Cielo](https://github.com/TheChaseFiore/cielo): patching, built on both.
+  Subscriptions live in the device, come back by themselves after a power
+  cut or a pulled cable, and are set over AES70.
 
 Licensed under the [Mozilla Public License 2.0](LICENSE) from `0.1.0-alpha.3` on
 (earlier releases were MIT or Apache-2.0). In short: you may use these crates
