@@ -237,6 +237,6 @@ fn second_amp_renamed() {
     for name in ["Virtual Amp", "Virtual Amp (2)"] {
         let out = oca(TEST, &["tree", "--no-labels", name]);
         assert_eq!(out.status.code(), Some(0), "{name}: {out:?}");
-        assert!(text(&out.stdout).starts_with("Root  OcaBlock"), "{out:?}");
+        assert!(text(&out.stdout).starts_with("(no role)  OcaBlock"), "{out:?}");
     }
 }
