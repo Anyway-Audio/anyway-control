@@ -344,32 +344,22 @@ fn closing_releases_only_that_sessions_locks() {
     assert_eq!(dev.tree().lock(9999), (OcaLockState::NoLock, None));
 }
 
-/// The device manager and the root block (both have writable state) are
-/// lockable from the start; the subscription manager starts not lockable and
-/// `set_lockable` opts in or out.
+/// Every manager and the root block are lockable from the start (the model:
+/// all concrete managers are lockable; A2 B.3.1 lets only read-only objects
+/// say they are not); `set_lockable` opts out.
 #[test]
-fn device_manager_and_root_block_start_lockable() {
+fn managers_and_root_block_start_lockable() {
     let (mut dev, _) = device();
     let mut a = Peer::connect(&mut dev);
-    for ono in [1, 100] {
+    for ono in [1, SUBSCRIPTION_MANAGER, 100] {
         let (lockable,): (bool,) = a.call(&mut dev, ono, m(1, 2), &()).unwrap();
         assert!(lockable, "{ono}");
         lock_no_write(&mut a, &mut dev, ono).unwrap();
         unlock(&mut a, &mut dev, ono).unwrap();
     }
-    let (lockable,): (bool,) = a
-        .call(&mut dev, SUBSCRIPTION_MANAGER, m(1, 2), &())
-        .unwrap();
-    assert!(!lockable);
+    dev.set_lockable(SUBSCRIPTION_MANAGER, false);
     assert_eq!(
         lock_no_write(&mut a, &mut dev, SUBSCRIPTION_MANAGER),
-        Err(OcaStatus::NotImplemented)
-    );
-    dev.set_lockable(SUBSCRIPTION_MANAGER, true);
-    lock_no_read_write(&mut a, &mut dev, SUBSCRIPTION_MANAGER).unwrap();
-    dev.set_lockable(1, false);
-    assert_eq!(
-        lock_no_write(&mut a, &mut dev, 1),
         Err(OcaStatus::NotImplemented)
     );
 }
@@ -542,8 +532,7 @@ fn lock_rules_are_provisional() {
         "another session has locked answers Locked",
         "not lockable answers NotImplemented",
         "lockable unless Device::set_lockable",
-        "the device manager and the root block start lockable",
-        "the subscription manager (and any other manager added) starts not lockable",
+        "every manager and the root block start lockable",
         "a lock on the device manager (object 1) applies",
         "turning lockable off ends",
         "does not hold the lock answers Locked",

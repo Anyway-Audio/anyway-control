@@ -117,7 +117,7 @@ first below (AES70-3-2024 conformance); and one new crate.
 - Behaviour changes in `aes70-device` (AES70-1-2024 and AES70-2-2024
   conformance; none changes a signature). Breaks for a controller that
   relied on the old behaviour: the root block's role is empty, not
-  `"Root"`; the device manager and the root block are lockable, and a lock
+  `"Root"`; the managers and the root block are lockable, and a lock
   on the device manager locks every object for the other sessions;
   a subscriber context over 4 bytes (was 255) is `ParameterOutOfRange`, and
   `GetMaximumSubscriberContextLength` answers 4;

@@ -218,8 +218,8 @@ assert_eq!(saved.try_recv().as_deref(), Ok("Stage Left"));
   interval with nothing sent, and closes the session after three intervals with
   nothing received.
 - Locks: a lock belongs to the session that set it and ends with it. Objects
-  you add are lockable, and so are the root block and the device manager; the
-  subscription manager is not. `Device::set_lockable` changes that. A lock on
+  you add are lockable, and so are the root block and the managers.
+  `Device::set_lockable` changes that. A lock on
   the device manager (object 1) locks the whole device for other sessions.
 - `controls`: ready-made `Gain`, `Mute`, `Polarity`, `Delay`, `Switch`,
   `LevelSensor` and the basic actuators and sensors (`BooleanActuator`,
@@ -302,9 +302,6 @@ in each string setting.
   `ProtocolVersionError` (any non-zero protocol version is accepted). The
   model gives each only a one-line meaning, not the cases, so none is
   guessed. `BufferOverflow` also answers a session's subscription limit.
-- Locking: only the device manager, the root block and the objects you add
-  are lockable by default; the subscription manager and any other manager
-  are not (`Device::set_lockable` changes it).
 - Classes other than the ready-made ones answer `NotImplemented` until you
   implement them.
 
@@ -320,14 +317,14 @@ Not yet released; the version is still `0.1.0-alpha.5`.
   controller announcing 65535 s could hold a seat silently for some 54 h.
   Nothing changes on the wire, nor while seats are free. `Limits` is
   `#[non_exhaustive]`, so the new field breaks no caller. Provisional.
-- **Behaviour change:** the device manager and the root block are now
+- **Behaviour change:** the managers and the root block are now
   lockable from the start (AES70-2-2024 B.3.1 lets only read-only objects
   say they are not), and a lock on the device manager locks every other
   object for other sessions, leaving their own locks as they were
-  (AES70-1-2024 clause 26 rules 10 and 11). Before, both answered
-  `NotImplemented` to a lock. The subscription manager is still not
-  lockable, which is optional here as it has no writable state. A device that
-  relied on the old default calls `Device::set_lockable(ono, false)`.
+  (AES70-1-2024 clause 26 rules 10 and 11). Before, the root block and every
+  manager answered `NotImplemented` to a lock (the model says all concrete
+  managers are lockable). A device that relied on the old default calls
+  `Device::set_lockable(ono, false)`.
   Provisional.
 - **Behaviour change:** an old-style subscription (`AddSubscription` 3.1, `AddPropertyChangeSubscription` 3.5) with a subscriber context over 4 bytes is refused with `ParameterOutOfRange` (the limit was 255), and `GetMaximumSubscriberContextLength` answers 4 (was 255). The model allows no context or at most four bytes, and says arbitrary lengths were allowed in 2015 only. Provisional.
 - **Behaviour change:** `AddPropertyChangeSubscription2List` (3.14) answers
@@ -536,8 +533,7 @@ nor the wire-format notes settle, one line each:
 - locking an object another session has locked answers Locked
 - locking an object that is not lockable answers NotImplemented
 - objects the device author adds are lockable unless Device::set_lockable turns it off
-- the device manager and the root block start lockable (they hold writable state, and AES70-2-2024 clause B.3.1 lets only read-only objects answer False to GetLockable)
-- the subscription manager (and any other manager added) starts not lockable; Device::set_lockable(ono, true) opts in
+- every manager and the root block start lockable (the model says all concrete managers are, and AES70-2-2024 clause B.3.1 lets only read-only objects answer False to GetLockable); Device::set_lockable(ono, false) opts out
 - a lock on the device manager (object 1) applies to every other object as a lock on that object would, for the other sessions (AES70-1-2024 clause 26 rules 10 and 11); locks on the other objects are neither changed nor lifted by it
 - turning lockable off ends a lock in force on that object
 - Unlock by a session that does not hold the lock answers Locked
