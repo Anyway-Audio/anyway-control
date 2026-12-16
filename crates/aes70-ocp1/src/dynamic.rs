@@ -34,7 +34,7 @@ pub enum Value {
     ClassId(Vec<u16>),
     /// A list, 32-bit list or array.
     List(Vec<Value>),
-    /// A 2-D list or array, as rows.
+    /// A 2-D value: the rows of an `Array2D`, or the columns of a `List2D`.
     Grid(Vec<Vec<Value>>),
     /// A map or multimap, its entries in wire order.
     Map(Vec<(Value, Value)>),
@@ -98,7 +98,18 @@ pub fn decode_value(desc: &TypeDesc, r: &mut Reader<'_>) -> Result<Value, Decode
             let count = count_from_u32(r)?;
             Value::List(decode_list(item, r, count)?)
         }
-        TypeDesc::List2D(item) | TypeDesc::Array2D(item) => {
+        TypeDesc::List2D(item) => {
+            let columns = usize::from(u16::decode(r)?);
+            let mut grid: Vec<Vec<Value>> = reserve(columns, r.remaining());
+            for _ in 0..columns {
+                grid.push(r.item(|r| {
+                    let count = usize::from(u16::decode(r)?);
+                    decode_list(item, r, count)
+                })?);
+            }
+            Value::Grid(grid)
+        }
+        TypeDesc::Array2D(item) => {
             let (rows, columns) = grid_shape(r)?;
             let mut grid: Vec<Vec<Value>> = reserve(rows, r.remaining());
             for _ in 0..rows {
@@ -201,7 +212,13 @@ pub fn encode_value(desc: &TypeDesc, value: &Value, out: &mut Vec<u8>) -> Result
             count32("list32", items.len())?.encode(out)?;
             encode_list(item, items, out)
         }
-        (TypeDesc::List2D(item), Value::Grid(rows)) => encode_grid("list2d", item, rows, out),
+        (TypeDesc::List2D(item), Value::Grid(columns)) => {
+            count16("list2d", columns.len())?.encode(out)?;
+            columns.iter().try_for_each(|column| {
+                count16("list2d", column.len())?.encode(out)?;
+                encode_list(item, column, out)
+            })
+        }
         (TypeDesc::Array2D(item), Value::Grid(rows)) => encode_grid("array2d", item, rows, out),
         (TypeDesc::Map(key, val), Value::Map(entries)) => {
             encode_entries("map", key, val, entries, out)

@@ -80,40 +80,59 @@ fn array2d_rows() {
 }
 
 #[test]
-fn list2d_empty_and_zero_columns() {
-    let empty = OcaList2D::<u8>(vec![]);
+fn array2d_empty_and_zero_columns() {
+    let empty = OcaArray2D::<u8>(vec![]);
     assert_eq!(to_bytes(&empty).unwrap(), hex("0000 0000"));
-    assert_eq!(from_bytes::<OcaList2D<u8>>(&hex("0000 0000")), Ok(empty));
-    let one = OcaList2D::<u8>(vec![vec![]]);
+    assert_eq!(from_bytes::<OcaArray2D<u8>>(&hex("0000 0000")), Ok(empty));
+    let one = OcaArray2D::<u8>(vec![vec![]]);
     assert_eq!(to_bytes(&one).unwrap(), hex("0001 0000"));
-    assert_eq!(from_bytes::<OcaList2D<u8>>(&hex("0001 0000")), Ok(one));
+    assert_eq!(from_bytes::<OcaArray2D<u8>>(&hex("0001 0000")), Ok(one));
     // No rows with some columns is accepted (and re-encodes as 0 by 0).
     assert_eq!(
-        from_bytes::<OcaList2D<u8>>(&hex("0000 0005")),
-        Ok(OcaList2D(vec![]))
+        from_bytes::<OcaArray2D<u8>>(&hex("0000 0005")),
+        Ok(OcaArray2D(vec![]))
     );
     // With no columns, at most one row, whatever follows.
     assert_eq!(
-        from_bytes::<OcaList2D<u8>>(&hex("0002 0000")),
-        Err(DecodeError::RowsWithoutColumns)
-    );
-    assert_eq!(
-        from_bytes::<OcaArray2D<u8>>(&hex("ffff 0000")),
+        from_bytes::<OcaArray2D<u8>>(&hex("0002 0000")),
         Err(DecodeError::RowsWithoutColumns)
     );
     let followed = hex("0003 0000 0007");
     assert_eq!(
-        OcaList2D::<u8>::decode(&mut Reader::new(&followed)),
+        OcaArray2D::<u8>::decode(&mut Reader::new(&followed)),
         Err(DecodeError::RowsWithoutColumns)
     );
     // The encoder refuses what the decoder would.
     assert_eq!(
-        to_bytes(&OcaList2D::<u8>(vec![vec![], vec![]])),
-        Err(EncodeError::RowsWithoutColumns)
-    );
-    assert_eq!(
         to_bytes(&OcaArray2D::<u8>(vec![vec![]; 3])),
         Err(EncodeError::RowsWithoutColumns)
+    );
+}
+
+/// AES70-3-2024 Table 2 (6.3.2.3): a list of lists, the column list
+/// outermost, each column an ordinary counted list. `OcaList2D` holds the
+/// columns.
+#[test]
+fn list2d_is_a_list_of_column_lists() {
+    let l = OcaList2D(vec![vec![1u8, 2, 3], vec![4]]);
+    assert_eq!(to_bytes(&l).unwrap(), hex("0002 0003 010203 0001 04"));
+    assert_eq!(
+        from_bytes::<OcaList2D<u8>>(&hex("0002 0003 010203 0001 04")),
+        Ok(l)
+    );
+    assert_eq!(to_bytes(&OcaList2D::<u8>(vec![])).unwrap(), hex("0000"));
+    let empty_columns = OcaList2D::<u8>(vec![vec![]; 3]);
+    assert_eq!(
+        to_bytes(&empty_columns).unwrap(),
+        hex("0003 0000 0000 0000")
+    );
+    assert_eq!(
+        from_bytes::<OcaList2D<u8>>(&hex("0003 0000 0000 0000")),
+        Ok(empty_columns)
+    );
+    assert_eq!(
+        from_bytes::<OcaList2D<u8>>(&hex("0002 0001 01")),
+        Err(DecodeError::UnexpectedEnd)
     );
 }
 
@@ -123,12 +142,12 @@ fn list2d_empty_and_zero_columns() {
 fn zero_column_grids_followed_by_bytes_are_refused_at_encode() {
     let mut out = Vec::new();
     assert_eq!(
-        (OcaList2D::<u8>(vec![vec![]; 3]), 7u8).encode_params(&mut out),
+        (OcaArray2D::<u8>(vec![vec![]; 3]), 7u8).encode_params(&mut out),
         Err(EncodeError::RowsWithoutColumns)
     );
     let mut out = Vec::new();
     assert_eq!(
-        (OcaList2D::<u8>(vec![vec![]; 6]), 7u32).encode_params(&mut out),
+        (OcaArray2D::<u8>(vec![vec![]; 6]), 7u32).encode_params(&mut out),
         Err(EncodeError::RowsWithoutColumns)
     );
 }
@@ -139,10 +158,6 @@ fn zero_column_grids_followed_by_bytes_are_refused_at_encode() {
 fn nested_zero_column_grids_fail_fast() {
     let mut bytes = (16640u16).to_be_bytes().to_vec();
     (0..16640).for_each(|_| bytes.extend(hex("ffff 0000")));
-    assert_eq!(
-        from_bytes::<Vec<OcaList2D<u8>>>(&bytes),
-        Err(DecodeError::RowsWithoutColumns)
-    );
     assert_eq!(
         from_bytes::<Vec<OcaArray2D<u8>>>(&bytes),
         Err(DecodeError::RowsWithoutColumns)
@@ -155,9 +170,10 @@ fn ragged_rows_are_rejected() {
         to_bytes(&OcaArray2D(vec![vec![1u8, 2], vec![3]])),
         Err(EncodeError::RaggedRows)
     );
+    // Columns of a list-of-lists need not match.
     assert_eq!(
-        to_bytes(&OcaList2D(vec![vec![1u8], vec![3, 4]])),
-        Err(EncodeError::RaggedRows)
+        to_bytes(&OcaList2D(vec![vec![1u8], vec![3, 4]])).unwrap(),
+        hex("0002 0001 01 0002 0304")
     );
 }
 
@@ -305,10 +321,6 @@ fn padded_2d_grid_of_zero_byte_items_fails_fast() {
     // rows 65535, columns 65534, then 64 KiB of padding: about 4.3e9 items.
     let mut bytes = hex("ffff fffe");
     bytes.extend(vec![0u8; 65536]);
-    assert_eq!(
-        from_bytes::<OcaList2D<ZeroBytes>>(&bytes),
-        Err(DecodeError::TooManyEmptyItems)
-    );
     assert_eq!(
         from_bytes::<OcaArray2D<ZeroBytes>>(&bytes),
         Err(DecodeError::TooManyEmptyItems)

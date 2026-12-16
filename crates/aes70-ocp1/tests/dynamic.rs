@@ -154,7 +154,7 @@ fn list32_of_field_less_structs_zero_and_one_still_decode() {
     );
 }
 
-static GRID_U8: TypeDesc = TypeDesc::List2D(&TypeDesc::U8);
+static GRID_U8: TypeDesc = TypeDesc::Array2D(&TypeDesc::U8);
 
 #[test]
 fn zero_column_grids_have_at_most_one_row() {
@@ -186,16 +186,31 @@ fn zero_column_grids_have_at_most_one_row() {
         encode_value(&GRID_U8, &Value::Grid(vec![vec![]; 2]), &mut out),
         Err(EncodeError::RowsWithoutColumns)
     );
-    assert_eq!(
-        encode_value(
-            &TypeDesc::Array2D(&TypeDesc::U8),
-            &Value::Grid(vec![vec![]; 3]),
-            &mut out
-        ),
-        Err(EncodeError::RowsWithoutColumns)
-    );
     encode_value(&GRID_U8, &Value::Grid(vec![vec![]]), &mut out).unwrap();
     assert_eq!(out, hex("0001 0000"));
+}
+
+static LIST2D_U8: TypeDesc = TypeDesc::List2D(&TypeDesc::U8);
+
+/// AES70-3-2024 Table 2 (6.3.2.3): a list of column lists; `Value::Grid`
+/// holds the columns for a `List2D`.
+#[test]
+fn list2d_is_a_list_of_column_lists() {
+    let columns = Value::Grid(vec![
+        vec![Value::U8(1), Value::U8(2), Value::U8(3)],
+        vec![Value::U8(4)],
+    ]);
+    let mut out = Vec::new();
+    encode_value(&LIST2D_U8, &columns, &mut out).unwrap();
+    assert_eq!(out, hex("0002 0003 010203 0001 04"));
+    assert_eq!(
+        decode_value(&LIST2D_U8, &mut Reader::new(&out)),
+        Ok(columns)
+    );
+    assert_eq!(
+        decode_value(&LIST2D_U8, &mut Reader::new(&hex("0003 0000 0000 0000"))),
+        Ok(Value::Grid(vec![vec![]; 3]))
+    );
 }
 
 static OPAQUE: TypeDesc = TypeDesc::Opaque("ConstructionParameters");
@@ -255,15 +270,17 @@ fn opaque_may_be_empty_but_a_later_item_may_not_start_at_the_end() {
 fn padded_2d_grid_and_map_of_zero_byte_items_fail_fast() {
     let mut grid = hex("ffff fffe");
     grid.extend(vec![0u8; 65536]);
-    for desc in [
-        TypeDesc::List2D(&EMPTY_DESC),
-        TypeDesc::Array2D(&EMPTY_DESC),
-    ] {
-        assert_eq!(
-            decode_value(&desc, &mut Reader::new(&grid)),
-            Err(DecodeError::TooManyEmptyItems)
-        );
-    }
+    assert_eq!(
+        decode_value(&TypeDesc::Array2D(&EMPTY_DESC), &mut Reader::new(&grid)),
+        Err(DecodeError::TooManyEmptyItems)
+    );
+    assert_eq!(
+        decode_value(
+            &TypeDesc::List2D(&EMPTY_DESC),
+            &mut Reader::new(&hex("0001 ffff"))
+        ),
+        Err(DecodeError::TooManyEmptyItems)
+    );
     let mut map = hex("ffff");
     map.extend(vec![0u8; 1024]);
     for desc in [

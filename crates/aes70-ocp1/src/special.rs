@@ -154,15 +154,17 @@ fn decode_rows<T: Decode>(r: &mut Reader<'_>) -> Result<Vec<Vec<T>>, DecodeError
     Ok(out)
 }
 
+/// A list of lists, the column list outermost (AES70-3-2024 Table 2): a
+/// 16-bit count of columns, then each column as an ordinary counted list.
 impl<T: Encode> Encode for OcaList2D<T> {
     fn encode(&self, out: &mut Vec<u8>) -> Result<(), EncodeError> {
-        encode_rows("list2d", &self.0, out)
+        self.0.encode(out)
     }
 }
 
 impl<T: Decode> Decode for OcaList2D<T> {
     fn decode(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
-        decode_rows(r).map(OcaList2D)
+        Vec::<Vec<T>>::decode(r).map(OcaList2D)
     }
 }
 

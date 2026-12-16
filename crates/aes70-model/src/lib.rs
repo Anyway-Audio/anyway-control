@@ -52,7 +52,8 @@ pub struct OcaBitstring(pub alloc::vec::Vec<bool>);
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct OcaArray1D<T>(pub alloc::vec::Vec<T>);
 
-/// A two-dimensional list (`OcaList2D<T>`), as rows.
+/// A two-dimensional list (`OcaList2D<T>`): a list of lists, the outer list
+/// being the columns (each inner list is one column and may differ in length).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct OcaList2D<T>(pub alloc::vec::Vec<alloc::vec::Vec<T>>);
 
