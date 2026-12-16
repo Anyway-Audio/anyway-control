@@ -463,9 +463,9 @@ checksum = "384b8ab6d37215f3c5301a95a4accb5d64aa607f1fcb26a11b5303878451b4fe"
 
 [[package]]
 name = "paradiso-dns"
-version = "0.1.0-alpha.2"
+version = "0.1.0-beta.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "43a6726e28de5a6dd0686df2fb3c2d59446392b9fbc88cd044f5f0ea4f846052"
+checksum = "49e9d0153cac509322b497495d12671b9cc1743ac1bfa892570c4edc3b9ffe12"
 dependencies = [
  "if-addrs",
  "libc",

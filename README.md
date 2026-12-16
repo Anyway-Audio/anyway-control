@@ -119,6 +119,8 @@ crate.
   `Session` for one device in a web page, the `Engine` JSON API over it,
   and with feature `wasm` its wasm-bindgen exports. Rust 1.83. It is
   published with 0.1.0-alpha.6, not before. See its README.
+- `aes70-discovery` (feature `net`) and `oca`: `paradiso-dns` is pinned to
+  `=0.1.0-beta.1` (was `=0.1.0-alpha.2`). No source change was needed.
 - `scripts/check.sh` and CI build `aes70-model`, `aes70-ocp1`,
   `aes70-device` and `aes70-controller` (the last two with and without
   `std`) and `aes70-web` for `wasm32-unknown-unknown`.
@@ -127,7 +129,7 @@ crate.
   Not published. Rust 1.81. `scripts/check.sh` checks it on 1.81.0 and builds it for
   `thumbv7em-none-eabihf` and `wasm32-unknown-unknown`. See its README.
 - `aes70-discovery`, feature `net` (Rust 1.85): the network side, over
-  `paradiso-dns` `=0.1.0-alpha.2` (its `std` socket driver).
+  `paradiso-dns` `=0.1.0-beta.1` (its `std` socket driver).
   `Announcement` (one DNS-SD service per listener, on the listener's
   interface only when bound to one address, renamed by `numbered_instance`
   on a conflict with the device name kept, following the device name,
