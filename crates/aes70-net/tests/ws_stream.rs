@@ -13,7 +13,9 @@ use aes70_device::model::{oca_device_manager, OcaStatus};
 use aes70_device::ocp1::{decode_pdu, encode_pdu, Command, Framer, Pdu};
 use aes70_device::{Device, DeviceInfo, Limits};
 use aes70_net::device::{DeviceHandle, Server};
-use aes70_net::ws::{WsStream, MAX_MESSAGE_BYTES, SUBPROTOCOL, TEXT_CLOSE_CODE};
+use aes70_net::ws::{
+    WsStream, BAD_DATA_CLOSE_CODE, MAX_MESSAGE_BYTES, SUBPROTOCOL, TEXT_CLOSE_CODE,
+};
 use futures_util::{SinkExt, StreamExt};
 use std::future::Future;
 use std::time::Duration;
@@ -75,7 +77,8 @@ async fn read_to_end(ws: &mut WsStream<DuplexStream>) -> Vec<u8> {
 fn the_constants() {
     assert_eq!(SUBPROTOCOL, "AES70-OCP.1");
     assert_eq!(MAX_MESSAGE_BYTES, 65536);
-    assert_eq!(TEXT_CLOSE_CODE, 1003);
+    assert_eq!(TEXT_CLOSE_CODE, 1011);
+    assert_eq!(BAD_DATA_CLOSE_CODE, 1007);
     #[cfg(feature = "unstable-tungstenite")]
     {
         let c = aes70_net::ws::config();
@@ -163,7 +166,7 @@ async fn a_message_is_read_in_parts() {
     assert_eq!(got, b"0123456789");
 }
 
-/// A text message ends the stream and closes with 1003.
+/// A text message ends the stream and closes with 1011.
 #[tokio::test]
 async fn a_text_message_closes() {
     let (mut ws, mut client) = pair(1 << 20).await;
@@ -328,7 +331,7 @@ async fn the_device_answers_through_it() {
         .unwrap();
     assert_eq!(answers(&mut client, 2).await, [2, 3]);
 
-    // A text message: the device's session ends, the client sees 1003.
+    // A text message: the device's session ends, the client sees 1011.
     soon(client.send(Message::text("no"))).await.unwrap();
     assert_eq!(close_code(&mut client).await, Some(TEXT_CLOSE_CODE));
     let deadline = tokio::time::Instant::now() + PATIENCE;
@@ -338,14 +341,37 @@ async fn the_device_answers_through_it() {
     }
 }
 
-/// When the device ends the session, the client gets a close (1000) and the
-/// end of the stream.
+/// Bytes that are not OCP.1 close the connection with 1007 (AES70-3-2024
+/// 8.4.3.4.4), then the end of the stream.
 #[tokio::test]
-async fn a_session_the_device_ends_is_closed_normally() {
+async fn malformed_ocp1_closes_with_1007() {
+    let handle = device_server().await;
+    let (ws, mut client) = pair(1 << 16).await;
+    assert!(handle.accept_ws_stream(ws).await);
+    // Bytes that do not frame: the device closes the session.
+    soon(client.send(Message::Binary(Bytes::from_static(&[0u8; 16]))))
+        .await
+        .unwrap();
+    assert_eq!(close_code(&mut client).await, Some(BAD_DATA_CLOSE_CODE));
+    assert!(next_data(&mut client).await.is_none());
+    // A PDU that frames but does not decode (no messages), in a second
+    // session.
+    let (ws, mut client) = pair(1 << 16).await;
+    assert!(handle.accept_ws_stream(ws).await);
+    let empty = [0x3b, 0, 1, 0, 0, 0, 9, 1, 0, 0];
+    soon(client.send(Message::Binary(Bytes::copy_from_slice(&empty))))
+        .await
+        .unwrap();
+    assert_eq!(close_code(&mut client).await, Some(1007));
+}
+
+/// A session that ends for another reason closes normally (1000), and a
+/// `WsStream` given to `accept_stream` (which cannot be told why) always does.
+#[tokio::test]
+async fn other_ends_close_with_1000() {
     let handle = device_server().await;
     let (ws, mut client) = pair(1 << 16).await;
     assert!(handle.accept_stream(ws).await);
-    // Bytes that do not frame: the device closes the session.
     soon(client.send(Message::Binary(Bytes::from_static(&[0u8; 16]))))
         .await
         .unwrap();

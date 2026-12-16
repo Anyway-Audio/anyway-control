@@ -214,7 +214,7 @@ impl Task<'_> {
                 // Sent before the request queue is dropped, so a caller
                 // that finds the task gone finds the reason too.
                 closed.send_replace(Some(reason.clone()));
-                wire.close();
+                wire.close(&reason);
                 return reason;
             }
             // A turn that did something comes round at once; a stream that

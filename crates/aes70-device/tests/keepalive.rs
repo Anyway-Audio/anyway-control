@@ -407,3 +407,26 @@ fn a_command_pdu_of_no_messages_closes_the_session_with_no_response() {
         assert!(queued(&p, &mut dev).is_empty(), "type {kind}");
     }
 }
+
+/// The device says why a session closed when it was for malformed OCP.1
+/// data, once: the WebSocket layer closes such a connection with 1007.
+#[test]
+fn a_session_closed_for_a_malformed_pdu_is_reported_once() {
+    let mut dev = device();
+    // Bytes that do not frame.
+    let p = Peer::connect(&mut dev);
+    dev.receive(p.session(), &[0u8; 16], 0);
+    assert!(!dev.is_open(p.session()));
+    assert!(dev.take_bad_pdu(p.session()));
+    assert!(!dev.take_bad_pdu(p.session()));
+    // A PDU that frames but does not decode (no messages).
+    let p = Peer::connect(&mut dev);
+    dev.receive(p.session(), &[0x3b, 0, 1, 0, 0, 0, 9, 1, 0, 0], 0);
+    assert!(dev.take_bad_pdu(p.session()));
+    // Other ends are not malformed data.
+    let p = Peer::connect(&mut dev);
+    dev.disconnect(p.session());
+    assert!(!dev.take_bad_pdu(p.session()));
+    let p = Peer::connect(&mut dev);
+    assert!(!dev.take_bad_pdu(p.session()));
+}

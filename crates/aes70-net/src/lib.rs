@@ -7,6 +7,9 @@
 
 /// Connecting a controller, and running the live mirror, over TCP and any
 /// byte stream (feature `controller`).
+#[cfg(any(feature = "controller", feature = "device"))]
+mod bad_data;
+
 #[cfg(feature = "controller")]
 pub mod controller;
 
@@ -41,7 +44,6 @@ pub const PROVISIONAL: &[&str] = &[
     "a controller connection's stream is shut down in a task of its own, given up to 5 s, unless it failed; at most 256 such shutdowns run at once in the whole process, across every tokio runtime in it, and a stream closed past that is dropped without a shutdown; a shutdown task on a runtime that is not being driven holds its place until that runtime runs it to its end or is dropped",
     "a stream that gives Interrupted 1024 times in a row, with no byte read or written between, is taken as failed (the device ends its session; the controller closes with CloseReason::Transport) and dropped without a shutdown; a controller-side shutdown stops retrying Interrupted after 1024",
     "over WebSocket the payloads of the binary messages, in order, are one byte stream of OCP.1 PDUs: a message may hold several PDUs or part of one, and an empty message adds nothing; ws::WsStream sends the device's bytes as binary messages of at most 64 KiB, cut wherever that falls",
-    "a text message on an OCP.1 WebSocket closes the connection with close code 1003 (ws::TEXT_CLOSE_CODE)",
     "the WebSocket subprotocol of OCP.1 is AES70-OCP.1 (ws::SUBPROTOCOL): the web listener echoes it when the client offers it, accepts a client that offers no subprotocol, and refuses with 400 one that offers others but not it",
     "the WebSocket client (controller::connect_ws, mirror_ws) offers the subprotocol AES70-OCP.1 and refuses a server that does not echo it, sends no Origin, and sends Host as the URL's host and port (no port for 80): the device's web listener refuses a Host that is not on the local network with 403",
 ];

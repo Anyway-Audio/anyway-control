@@ -148,8 +148,13 @@ pub fn connect_stream<S>(stream: S, limits: Limits) -> Client
 where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
+    connect_wire(Wire::stream(stream), limits)
+}
+
+/// [`connect_stream`] over a wire made by the caller.
+fn connect_wire(wire: Wire, limits: Limits) -> Client {
     let (client, runner) = runner(limits);
-    tokio::spawn(runner.run(Wire::stream(stream), None));
+    tokio::spawn(runner.run(wire, None));
     client
 }
 

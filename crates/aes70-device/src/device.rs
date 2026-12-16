@@ -88,6 +88,9 @@ pub struct Device {
     /// with the list as it is then, before the device next queues anything
     /// for a session or hands out its bytes.
     stale_members: BTreeSet<u32>,
+    /// The session most recently closed for malformed data, until asked
+    /// about.
+    bad_pdu: Option<SessionId>,
     /// The latest time given by the caller, in ms.
     clock: u64,
 }
@@ -117,6 +120,7 @@ impl Device {
             next_ono: FIRST_FREE_ONO,
             dropped_events: 0,
             stale_members: BTreeSet::new(),
+            bad_pdu: None,
             clock: 0,
         };
         device.place(ROOT_BLOCK_ONO, ROOT_ROLE, None, Box::new(Block::new()));
@@ -306,6 +310,9 @@ impl Device {
             id = SessionId(id.0.wrapping_add(1));
         }
         self.next_session = id.0.wrapping_add(1);
+        if self.bad_pdu == Some(id) {
+            self.bad_pdu = None;
+        }
         self.sessions
             .insert(id, Session::new(self.limits.max_pdu_len, now));
         Some(Admitted {
@@ -337,13 +344,13 @@ impl Device {
                         return;
                     }
                     if self.handle_pdu(s, &pdu).is_err() {
-                        self.close(s);
+                        self.close_bad_pdu(s);
                         return;
                     }
                 }
                 Ok(None) => return,
                 Err(_) => {
-                    self.close(s);
+                    self.close_bad_pdu(s);
                     return;
                 }
             }
@@ -416,6 +423,29 @@ impl Device {
     /// Ends session `s`, dropping what was queued for it and its
     /// subscriptions.
     pub fn disconnect(&mut self, s: SessionId) {
+        self.close(s);
+    }
+
+    /// Whether session `s` was the latest to be closed for malformed OCP.1
+    /// data (bytes that do not frame, or a PDU that does not decode), once:
+    /// it forgets the answer when it gives it. Ask right after
+    /// [`Device::receive`]; the transport layer can then say why it closed (a
+    /// WebSocket closes with 1007, AES70-3-2024 8.4.3.4.4). `false` for a
+    /// session that is open or was closed otherwise.
+    pub fn take_bad_pdu(&mut self, s: SessionId) -> bool {
+        if self.bad_pdu == Some(s) {
+            self.bad_pdu = None;
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Ends session `s` as `receive` does for malformed data.
+    fn close_bad_pdu(&mut self, s: SessionId) {
+        if self.sessions.contains_key(&s) {
+            self.bad_pdu = Some(s);
+        }
         self.close(s);
     }
 

@@ -29,9 +29,13 @@
 //!   the client offers it the server echoes it; a client offering no
 //!   subprotocol is accepted (the web listener, feature `web`, refuses one
 //!   that offers others but not this one).
-//! - PROVISIONAL: a text message closes the connection with close code
-//!   [`TEXT_CLOSE_CODE`] (1003, "unsupported data", RFC 6455 7.4.1; one
-//!   other implementation is reported to use 1011).
+//!
+//! AES70-3-2024 8.4.3.4.4 fixes two close codes: a text message closes the
+//! connection with [`TEXT_CLOSE_CODE`] (1011), and a malformed OCP.1
+//! message with [`BAD_DATA_CLOSE_CODE`] (1007). The second needs the
+//! device or controller to say why the session ended: the web listener and
+//! `DeviceHandle::accept_ws_stream` do; a `WsStream` given to the plain
+//! `accept_stream` closes with 1000.
 //!
 //! The rest is RFC 6455 and this adapter's own bounds: a message (or a
 //! frame) larger than [`MAX_MESSAGE_BYTES`] closes the connection with 1009
@@ -40,7 +44,7 @@
 //! adds no byte; a close from the peer is the end of the stream (the reply
 //! is sent when the server shuts the stream down); when the server ends
 //! the session it shuts the stream down, which sends a close with code
-//! 1000 (or the code above), then shuts the underlying stream down.
+//! 1000 (or one of the codes above), then shuts the underlying stream down.
 //!
 //! Memory: as built by [`WsStream::from_raw`] (or with `config`), one
 //! connection holds at most tungstenite's
@@ -53,6 +57,7 @@
 //! under 4 x 64 KiB + 4 KiB + 1 KiB (261 KiB) at the very most, beside
 //! what the server holds for every session.
 
+use crate::bad_data::BadData;
 use futures_core::Stream;
 use futures_sink::Sink;
 use std::future::Future as _;
@@ -80,9 +85,16 @@ pub const SUBPROTOCOL: &str = "AES70-OCP.1";
 /// bytes go out in messages of at most this.
 pub const MAX_MESSAGE_BYTES: usize = 64 * 1024;
 
-/// The close code sent when a text message arrives: 1003, "unsupported
-/// data" (PROVISIONAL: see the module).
-pub const TEXT_CLOSE_CODE: u16 = 1003;
+/// The close code sent when a text message arrives: 1011, which AES70-3-2024
+/// 8.4.3.4.4 names for it (before 0.1.0-alpha.6 it was 1003).
+pub const TEXT_CLOSE_CODE: u16 = 1011;
+
+/// The close code sent when the session ends for malformed OCP.1 data
+/// (bytes that do not frame, a PDU that does not decode): 1007, as
+/// AES70-3-2024 8.4.3.4.4 requires. The device server sends it for a stream
+/// given to [`DeviceHandle::accept_ws_stream`](crate::device::DeviceHandle::accept_ws_stream)
+/// and the controller for its own WebSocket connections.
+pub const BAD_DATA_CLOSE_CODE: u16 = 1007;
 
 /// Bytes tungstenite reads from the socket at a time, per connection.
 pub const READ_BUFFER_BYTES: usize = 4 * 1024;
@@ -145,6 +157,9 @@ pub struct WsStream<S> {
     /// tungstenite has written the close; the underlying stream is being
     /// shut down.
     close_flushed: bool,
+    /// Raised by the device or controller when the session ended for
+    /// malformed OCP.1 data: the close frame is then 1007.
+    bad_data: BadData,
 }
 
 impl<S: AsyncRead + AsyncWrite + Unpin> WsStream<S> {
@@ -183,7 +198,13 @@ impl<S> WsStream<S> {
             close: None,
             close_sent: false,
             close_flushed: false,
+            bad_data: BadData::default(),
         }
+    }
+
+    /// The handle for telling this stream the session ended for bad data.
+    pub(crate) fn bad_data(&self) -> BadData {
+        self.bad_data.clone()
     }
 
     /// The WebSocket back (bytes of a message read in part are lost;
@@ -306,9 +327,17 @@ impl<S: AsyncRead + AsyncWrite + Unpin> AsyncWrite for WsStream<S> {
                 Poll::Ready(Err(e)) => return Poll::Ready(Err(io_error(e))),
                 Poll::Ready(Ok(())) => {}
             }
-            let frame = this.close.take().unwrap_or(CloseFrame {
-                code: CloseCode::Normal,
-                reason: Utf8Bytes::from_static(""),
+            let bad_data = this.bad_data.raised();
+            let frame = this.close.take().unwrap_or(if bad_data {
+                CloseFrame {
+                    code: CloseCode::from(BAD_DATA_CLOSE_CODE),
+                    reason: Utf8Bytes::from_static("malformed OCP.1 message"),
+                }
+            } else {
+                CloseFrame {
+                    code: CloseCode::Normal,
+                    reason: Utf8Bytes::from_static(""),
+                }
             });
             this.close_sent = true;
             // Closed by the peer already: tungstenite sends its reply
