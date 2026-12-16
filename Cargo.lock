@@ -26,6 +26,7 @@ name = "aes70-discovery"
 version = "0.1.0-alpha.5"
 dependencies = [
  "aes70-device",
+ "aes70-model",
  "aes70-net",
  "paradiso-dns",
  "tokio",

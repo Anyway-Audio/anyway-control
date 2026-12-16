@@ -66,7 +66,7 @@ fn each_tcp_listener_announced() {
     assert_eq!(ws.transport, Transport::WebSocket);
     assert_eq!(ws.port, 65001);
     assert_eq!(ws.interfaces, None);
-    assert_eq!(ws.txt, [&b"txtvers=1"[..], b"protovers=1", b"path=/oca"]);
+    assert_eq!(ws.txt, [&b"txtvers=1"[..], b"protovers=3", b"path=/oca"]);
     let services = a.services();
     assert_eq!(services.len(), 2);
     assert!(services.iter().all(|s| s.instance == AMP && !s.live));

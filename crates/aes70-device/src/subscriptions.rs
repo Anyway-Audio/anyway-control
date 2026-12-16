@@ -7,14 +7,16 @@
 
 use crate::session::{QueueError, Session};
 use crate::{RaisedEvent, SessionId};
-use aes70_model::{oca_root, EventId, MethodId, OcaStatus, PropertyId};
+use aes70_model::{object_numbers, oca_root, EventId, MethodId, OcaStatus, PropertyId};
 use aes70_ocp1::{Decode, Notification1, Notification2, Pdu, Reader};
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec::Vec;
 use core::cmp::Ordering;
 
-/// The longest subscriber context an old-style subscription may carry.
-pub(crate) const MAX_CONTEXT_LEN: u16 = 255;
+/// The longest subscriber context an old-style subscription may carry:
+/// the model (OcaSubscriptionManager, AddSubscription and
+/// AddPropertyChangeSubscription) allows none or at most four bytes.
+pub(crate) const MAX_CONTEXT_LEN: u16 = 4;
 
 /// An old-style notification's parameters: the context and the event.
 /// Provisional.
@@ -114,7 +116,10 @@ impl PartialOrd for Holder {
 pub(crate) struct Subscriptions {
     by_key: BTreeMap<Key, BTreeMap<Holder, Vec<u8>>>,
     counts: BTreeMap<SessionId, usize>,
-    disabled: BTreeSet<SessionId>,
+    /// The session that turned notifications off, while they are off.
+    disabler: Option<SessionId>,
+    /// The objects that raised events while they were off.
+    changed: BTreeSet<u32>,
     max_per_session: usize,
 }
 
@@ -124,7 +129,8 @@ impl Subscriptions {
         Subscriptions {
             by_key: BTreeMap::new(),
             counts: BTreeMap::new(),
-            disabled: BTreeSet::new(),
+            disabler: None,
+            changed: BTreeSet::new(),
             max_per_session,
         }
     }
@@ -171,13 +177,34 @@ impl Subscriptions {
         };
     }
 
-    /// Turns notifications to `session` on or off.
-    pub(crate) fn set_enabled(&mut self, session: SessionId, enabled: bool) {
-        if enabled {
-            self.disabled.remove(&session);
-        } else {
-            self.disabled.insert(session);
+    /// Turns notifications off for every subscriber, on behalf of
+    /// `session`; whether they were on. The manager's own events still go
+    /// out.
+    pub(crate) fn disable(&mut self, session: SessionId) -> bool {
+        if self.disabler.is_some() {
+            return false;
         }
+        self.disabler = Some(session);
+        self.changed.clear();
+        true
+    }
+
+    /// Turns notifications back on; the objects that raised events while
+    /// they were off, ascending, or `None` when they were on.
+    pub(crate) fn enable(&mut self) -> Option<Vec<u32>> {
+        self.disabler.take()?;
+        Some(core::mem::take(&mut self.changed).into_iter().collect())
+    }
+
+    /// The session that turned notifications off, if they are off.
+    pub(crate) fn disabler(&self) -> Option<SessionId> {
+        self.disabler
+    }
+
+    /// Whether an event of `emitter` is held back: notifications are off
+    /// and it is not the subscription manager's own.
+    fn held_back(&self, emitter: u32) -> bool {
+        self.disabler.is_some() && emitter != object_numbers::SUBSCRIPTION_MANAGER
     }
 
     /// How many subscriptions `session` holds.
@@ -189,7 +216,6 @@ impl Subscriptions {
     /// Forgets everything `session` held (one pass over the table, once per
     /// closed session).
     pub(crate) fn remove_session(&mut self, session: SessionId) {
-        self.disabled.remove(&session);
         if self.counts.remove(&session).is_none() {
             return;
         }
@@ -202,7 +228,8 @@ impl Subscriptions {
     /// Whether any subscription, of any session, matches an event
     /// `event` of `emitter` with data `data` (two lookups).
     pub(crate) fn wants(&self, emitter: u32, event: EventId, data: &[u8]) -> bool {
-        self.by_key.contains_key(&(emitter, event, None))
+        self.held_back(emitter)
+            || self.by_key.contains_key(&(emitter, event, None))
             || changed_property(event, data)
                 .is_some_and(|p| self.by_key.contains_key(&(emitter, event, Some(p))))
     }
@@ -211,17 +238,19 @@ impl Subscriptions {
     /// of `emitter` (two lookups).
     pub(crate) fn wants_change(&self, emitter: u32, property: PropertyId) -> bool {
         let event = oca_root::EVENT_PROPERTY_CHANGED;
-        self.by_key.contains_key(&(emitter, event, None))
+        self.held_back(emitter)
+            || self.by_key.contains_key(&(emitter, event, None))
             || self.by_key.contains_key(&(emitter, event, Some(property)))
     }
 
     /// Queues a notification of each of `events`, in order, for every
-    /// matching subscription of a session with notifications on. Returns the
+    /// matching subscription, unless notifications are off (then the emitter
+    /// is only noted for `enable`). Returns the
     /// sessions whose queue would pass `max_queued_bytes` (to be closed;
     /// nothing more is queued for them) and the number of notifications that
     /// did not encode.
     pub(crate) fn deliver(
-        &self,
+        &mut self,
         events: &[RaisedEvent],
         sessions: &mut BTreeMap<SessionId, Session>,
         max_queued_bytes: usize,
@@ -230,6 +259,11 @@ impl Subscriptions {
         let mut full = BTreeSet::new();
         let mut dropped: u32 = 0;
         for raised in events {
+            if self.held_back(raised.emitter) {
+                // Notifications are off: the event is not sent, only noted.
+                self.changed.insert(raised.emitter);
+                continue;
+            }
             let plain = Some((raised.emitter, raised.event, None));
             let filtered = changed_property(raised.event, &raised.data)
                 .map(|p| (raised.emitter, raised.event, Some(p)));
@@ -249,8 +283,7 @@ impl Subscriptions {
     }
 
     /// Queues `raised` for `holders` (all under one key); the number of
-    /// notifications that did not encode. A session that is gone, has
-    /// notifications off or is full is passed over with one jump past its
+    /// notifications that did not encode. A session that is gone or is full is passed over with one jump past its
     /// holders, not a walk through them.
     fn deliver_one(
         &self,
@@ -264,12 +297,7 @@ impl Subscriptions {
             #[cfg(test)]
             tests::count_visit();
             let session = match target.sessions.get_mut(&holder.session) {
-                Some(session)
-                    if !self.disabled.contains(&holder.session)
-                        && !target.full.contains(&holder.session) =>
-                {
-                    session
-                }
+                Some(session) if !target.full.contains(&holder.session) => session,
                 _ => match holder.session.0.checked_add(1) {
                     Some(next) => {
                         rest = holders.range(Holder::first_of(SessionId(next))..);
@@ -403,9 +431,8 @@ mod tests {
         t.add(a, sub(10, Style::New)).unwrap();
         t.add(a, sub(11, Style::New)).unwrap();
         t.add(b, sub(10, Style::New)).unwrap();
-        t.set_enabled(a, false);
         t.remove_session(a);
-        assert!(!t.counts.contains_key(&a) && !t.disabled.contains(&a));
+        assert!(!t.counts.contains_key(&a));
         assert_eq!(t.by_key.len(), 1, "only b's subscription to 10 is left");
         assert_eq!(t.counts.get(&b), Some(&1));
         assert_consistent(&t);
@@ -503,7 +530,7 @@ mod tests {
 
     /// Final review finding 1: an event costs lookups, not a walk over every
     /// holder of its (emitter, event). Holders whose property filter does
-    /// not match are never looked at; a disabled or full session costs one
+    /// not match are never looked at; a full session costs one
     /// look per event however many subscriptions it holds.
     #[test]
     fn crowded_delivery_costs_lookups_not_scans() {
@@ -530,8 +557,8 @@ mod tests {
                 t.add(s, sub).unwrap();
             }
         }
-        // Sessions 15..20, notifications off, and session 20, its queue
-        // full: old-style subscriptions that all match.
+        // Sessions 15..21, their queues full: old-style subscriptions that
+        // all match.
         for s in 15..21 {
             let s = open(&mut sessions, s);
             for i in 0..PER_SESSION {
@@ -542,12 +569,9 @@ mod tests {
                 };
                 t.add(s, sub(10, style)).unwrap();
             }
-            if s.0 < 20 {
-                t.set_enabled(s, false);
-            }
+            sessions.get_mut(&s).unwrap().out = alloc::vec![0; LIMIT - 8];
         }
-        let full = SessionId(20);
-        sessions.get_mut(&full).unwrap().out = alloc::vec![0; LIMIT - 8];
+        let full: Vec<SessionId> = (15..21).map(SessionId).collect();
         // Session 21 reads: one plain subscription.
         let reader = open(&mut sessions, 21);
         t.add(reader, sub(10, Style::New)).unwrap();
@@ -568,7 +592,7 @@ mod tests {
         let (v0, c0) = (visits(), comparisons());
         let (closing, dropped) = t.deliver(&events, &mut sessions, LIMIT, 0);
         let (spent_visits, spent_comparisons) = (visits() - v0, comparisons() - c0);
-        assert_eq!((closing, dropped), (alloc::vec![full], 0));
+        assert_eq!((closing, dropped), (full, 0));
         let mut framer = aes70_ocp1::Framer::new(LIMIT);
         framer.push(&sessions[&reader].out);
         let mut got = 0;
@@ -577,7 +601,7 @@ mod tests {
         }
         assert_eq!(got, EVENTS, "the reader gets every event");
         // A walk would look at some 86,000 holders per event. Here: the
-        // reader, one look per disabled session, the full one.
+        // reader and one look per full session.
         assert!(
             spent_visits <= EVENTS * 8,
             "{spent_visits} holders looked at"

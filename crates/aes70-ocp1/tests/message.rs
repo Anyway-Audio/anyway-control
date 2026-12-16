@@ -116,13 +116,19 @@ fn rejects_bad_headers() {
 
 #[test]
 fn keep_alive_rules() {
+    // AES70-3-2024 gives an interval of zero no meaning and no rule against
+    // it, so it decodes; what it means to a session is the session's call.
     assert_eq!(
-        decode_pdu(&hex("3b 0001 0000000b 04 0001 0000")),
-        Err(DecodeError::BadKeepAlive)
+        decode_pdu(&hex("3b 0001 0000000b 04 0001 0000"))
+            .unwrap()
+            .pdu,
+        Pdu::KeepAlive(KeepAlive::Seconds(0))
     );
     assert_eq!(
-        decode_pdu(&hex("3b 0001 0000000d 04 0001 00000000")),
-        Err(DecodeError::BadKeepAlive)
+        decode_pdu(&hex("3b 0001 0000000d 04 0001 00000000"))
+            .unwrap()
+            .pdu,
+        Pdu::KeepAlive(KeepAlive::Millis(0))
     );
     assert_eq!(
         decode_pdu(&hex("3b 0001 0000000c 04 0001 000001")),
@@ -189,8 +195,35 @@ fn new_notification_exception_and_empty_pdu() {
         data: &[9],
     }]);
     assert_eq!(decode_pdu(&enc(&pdu)).unwrap().pdu, pdu);
-    let empty = Pdu::Responses(vec![]);
-    assert_eq!(decode_pdu(&enc(&empty)).unwrap().pdu, empty);
+}
+
+/// AES70-3-2024 6.2.1.2: a PDU holds at least one message.
+#[test]
+fn a_pdu_of_no_messages_is_refused_both_ways() {
+    for kind in [0u8, 1, 2, 3, 5] {
+        let b = [0x3b, 0, 1, 0, 0, 0, 9, kind, 0, 0];
+        assert_eq!(decode_pdu(&b), Err(DecodeError::NoMessages), "type {kind}");
+    }
+    let mut out = Vec::new();
+    for pdu in [
+        Pdu::Commands {
+            response_required: true,
+            messages: vec![],
+        },
+        Pdu::Commands {
+            response_required: false,
+            messages: vec![],
+        },
+        Pdu::Responses(vec![]),
+        Pdu::Notifications1(vec![]),
+        Pdu::Notifications2(vec![]),
+    ] {
+        assert_eq!(encode_pdu(&pdu, &mut out), Err(EncodeError::NoMessages));
+        assert!(out.is_empty());
+    }
+    // The keep-alive PDU has its own form (a count of 1, then the interval).
+    let keep = Pdu::KeepAlive(KeepAlive::Seconds(1));
+    assert_eq!(decode_pdu(&enc(&keep)).unwrap().pdu, keep);
 }
 
 #[test]

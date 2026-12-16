@@ -35,14 +35,13 @@ pub use reader::{Reader, EMPTY_ITEMS_BASE};
 pub use sample::{sample, Rng, RoundTripError};
 pub use special::PropertyChangedRaw;
 
-/// Encodings that rest on thin or conflicting sources; do not present them as settled.
+/// Encodings that the text of AES70-3-2024 does not settle; do not present
+/// them as settled. `OcaLongBlob` and `OcaList32` are confirmed by it (Table
+/// 2 of 6.3.2.3) and `OcaList2D`, `OcaArray2D` and `OcaVariant` were
+/// corrected to it, so they are no longer listed. `OcaArray1D` has no count
+/// there, but the standard does not say how a reader finds its length.
 pub const PROVISIONAL: &[&str] = &[
-    "OcaLongBlob",
-    "OcaList32",
     "OcaArray1D",
-    "OcaList2D",
-    "OcaArray2D",
-    "OcaVariant",
     "notification exception data",
     "extra parameters ignored",
 ];
@@ -52,6 +51,13 @@ use alloc::vec::Vec;
 /// Writes a value in its OCP.1 wire form.
 pub trait Encode {
     fn encode(&self, out: &mut Vec<u8>) -> Result<(), EncodeError>;
+
+    /// Whether the value is an unsized array (`OcaArray1D`), which has no
+    /// count on the wire and so may only be the last value of a parameter
+    /// list. The default is false.
+    fn is_unsized_array(&self) -> bool {
+        false
+    }
 }
 
 /// Reads a value from its OCP.1 wire form.

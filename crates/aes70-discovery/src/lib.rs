@@ -34,7 +34,6 @@ pub use txt::{
 /// nor the RFCs settle, one entry per rule; do not present them as settled.
 /// The README lists the same entries.
 pub const PROVISIONAL: &[&str] = &[
-    "an announced TXT record is txtvers=1, then protovers=1, then (for _ocaws._tcp only, and not at the root) path= and the path, in that order; protovers=1 is the owner's ruling, not yet checked against the discovery clause of AES70-3-2024",
     "the path key of _ocaws._tcp carries the WebSocket path; absent means the root, unless a cap (string count, string length, bytes per way) dropped strings, when it is invalid; a value that is not a path (empty, a flag, no leading /, a byte outside ! to ~, a #) makes that way unusable",
     "a path value with no leading / is refused, not read as relative to the root: where path is defined (AES70-3, or AES70-4 Table 5) is not yet read, and guessing could send a controller to the wrong resource",
     "the secure WebSocket service type is not known, so no spelling of it is accepted",

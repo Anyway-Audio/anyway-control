@@ -15,7 +15,7 @@ use aes70_model::{
     object_numbers, oca_root, MethodId, OcaClassID, OcaClassIdentification, OcaLockState,
     OcaStatus, FIRST_FREE_ONO, ROOT_BLOCK_ONO,
 };
-use aes70_ocp1::{decode_pdu, Command, Encode, Pdu, Response, MIN_PDU_LEN};
+use aes70_ocp1::{decode_pdu, Command, Encode, KeepAlive, Pdu, Response, MIN_PDU_LEN};
 use alloc::boxed::Box;
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::string::{String, ToString};
@@ -52,8 +52,9 @@ fn event_bytes(event: &RaisedEvent) -> usize {
     core::mem::size_of::<RaisedEvent>().saturating_add(event.data.len())
 }
 
-/// Role of the root block. Provisional.
-const ROOT_ROLE: &str = "Root";
+/// Role of the root block: empty, the value A1 8.3.1 reserves for it.
+/// Provisional.
+const ROOT_ROLE: &str = "";
 /// Role (and name in `GetManagers`) of the device manager. Provisional.
 const DEVICE_MANAGER_ROLE: &str = "DeviceManager";
 /// Role (and name in `GetManagers`) of the subscription manager. Provisional.
@@ -88,6 +89,9 @@ pub struct Device {
     /// with the list as it is then, before the device next queues anything
     /// for a session or hands out its bytes.
     stale_members: BTreeSet<u32>,
+    /// The session most recently closed for malformed data, until asked
+    /// about.
+    bad_pdu: Option<SessionId>,
     /// The latest time given by the caller, in ms.
     clock: u64,
 }
@@ -117,6 +121,7 @@ impl Device {
             next_ono: FIRST_FREE_ONO,
             dropped_events: 0,
             stale_members: BTreeSet::new(),
+            bad_pdu: None,
             clock: 0,
         };
         device.place(ROOT_BLOCK_ONO, ROOT_ROLE, None, Box::new(Block::new()));
@@ -174,6 +179,7 @@ impl Device {
         object: T,
     ) -> Result<Handle<T>, AddError> {
         self.check_parent(parent)?;
+        Self::check_role(role)?;
         let mut ono = self.next_ono;
         while self.tree.contains(ono) {
             ono = ono.checked_add(1).ok_or(AddError::ObjectNumberInUse)?;
@@ -196,6 +202,7 @@ impl Device {
         object: T,
     ) -> Result<Handle<T>, AddError> {
         self.check_parent(parent)?;
+        Self::check_role(role)?;
         if self.tree.contains(ono) {
             return Err(AddError::ObjectNumberInUse);
         }
@@ -248,8 +255,7 @@ impl Device {
     }
 
     /// Sets whether object `ono` can be locked. Objects are lockable when
-    /// added, except the root block and the managers, which start not
-    /// lockable. Making a locked object not lockable ends its lock. No effect
+    /// added. Making a locked object not lockable ends its lock. No effect
     /// on an object that does not exist.
     pub fn set_lockable(&mut self, ono: u32, lockable: bool) {
         if !self.tree.set_lockable(ono, lockable) || lockable {
@@ -306,6 +312,9 @@ impl Device {
             id = SessionId(id.0.wrapping_add(1));
         }
         self.next_session = id.0.wrapping_add(1);
+        if self.bad_pdu == Some(id) {
+            self.bad_pdu = None;
+        }
         self.sessions
             .insert(id, Session::new(self.limits.max_pdu_len, now));
         Some(Admitted {
@@ -337,13 +346,13 @@ impl Device {
                         return;
                     }
                     if self.handle_pdu(s, &pdu).is_err() {
-                        self.close(s);
+                        self.close_bad_pdu(s);
                         return;
                     }
                 }
                 Ok(None) => return,
                 Err(_) => {
-                    self.close(s);
+                    self.close_bad_pdu(s);
                     return;
                 }
             }
@@ -419,15 +428,35 @@ impl Device {
         self.close(s);
     }
 
+    /// Whether session `s` was the latest to be closed for malformed OCP.1
+    /// data (bytes that do not frame, or a PDU that does not decode), once:
+    /// it forgets the answer when it gives it. Ask right after
+    /// [`Device::receive`]; the transport layer can then say why it closed (a
+    /// WebSocket closes with 1007, AES70-3-2024 8.4.3.4.4). `false` for a
+    /// session that is open or was closed otherwise.
+    pub fn take_bad_pdu(&mut self, s: SessionId) -> bool {
+        if self.bad_pdu == Some(s) {
+            self.bad_pdu = None;
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Ends session `s` as `receive` does for malformed data.
+    fn close_bad_pdu(&mut self, s: SessionId) {
+        if self.sessions.contains_key(&s) {
+            self.bad_pdu = Some(s);
+        }
+        self.close(s);
+    }
+
     /// Records an object; the caller has checked the number and parent.
-    /// The root block and an object at a manager's number start not
-    /// lockable (Provisional); every other object starts lockable.
+    /// Every object starts lockable: the model says all concrete managers
+    /// are, and A2 B.3.1 lets only read-only objects answer False.
     fn place(&mut self, ono: u32, role: &str, parent: Option<u32>, object: Box<dyn Object>) {
         self.tree
             .insert(ono, object.class(), cut_text(role.to_string()), parent);
-        if ono == ROOT_BLOCK_ONO || MANAGER_NUMBERS.contains(&ono) {
-            self.tree.set_lockable(ono, false);
-        }
         self.objects.insert(ono, object);
     }
 
@@ -463,6 +492,15 @@ impl Device {
         events
     }
 
+    /// The empty role is the root block's alone (AES70-1-2024 8.3.1).
+    fn check_role(role: &str) -> Result<(), AddError> {
+        if role.is_empty() {
+            Err(AddError::EmptyRole)
+        } else {
+            Ok(())
+        }
+    }
+
     fn check_parent(&self, parent: Handle<Block>) -> Result<(), AddError> {
         let class = self
             .tree
@@ -482,8 +520,16 @@ impl Device {
         let mut closing = alloc::vec![s];
         while let Some(s) = closing.pop() {
             self.sessions.remove(&s);
+            let was_disabler = self.subscriptions.disabler() == Some(s);
             self.subscriptions.remove_session(s);
             let mut events = Vec::new();
+            if was_disabler {
+                // Its notifications-off ends with it, as ReEnableNotifications
+                // would end it.
+                if let Some(object_list) = self.subscriptions.enable() {
+                    events.extend(synchronize_state(object_list));
+                }
+            }
             for ono in self.tree.locks_mut().release_session(s) {
                 lock_changed(&self.tree, ono, OcaLockState::NoLock, &mut events);
             }
@@ -540,12 +586,6 @@ impl Device {
         if bytes.get(7).is_some_and(|&kind| kind > 5) {
             return Ok(());
         }
-        if is_keep_alive_zero(bytes) {
-            if let Some(session) = self.sessions.get_mut(&s) {
-                session.set_heartbeat(None);
-            }
-            return Ok(());
-        }
         let decoded = decode_pdu(bytes).map_err(|_| ())?;
         match decoded.pdu {
             Pdu::Commands {
@@ -553,8 +593,14 @@ impl Device {
                 messages,
             } => self.run_commands(s, response_required, &messages),
             Pdu::KeepAlive(k) => {
+                // An interval of zero has no meaning in AES70-3-2024; the
+                // session is left without a heartbeat (Provisional).
+                let heartbeat = match k {
+                    KeepAlive::Seconds(0) | KeepAlive::Millis(0) => None,
+                    k => Some(k),
+                };
                 if let Some(session) = self.sessions.get_mut(&s) {
-                    session.set_heartbeat(Some(k));
+                    session.set_heartbeat(heartbeat);
                 }
             }
             // Responses and notifications from a controller are ignored
@@ -768,21 +814,6 @@ impl Device {
     }
 }
 
-/// Whether `pdu`, one whole framed PDU, is a keep-alive of interval zero in
-/// either form, with a protocol version other than 0, which `decode_pdu`
-/// rejects but which turns the heartbeat off (Provisional). Version 0 does
-/// not decode, so it is left to `decode_pdu`.
-fn is_keep_alive_zero(pdu: &[u8]) -> bool {
-    const KEEP_ALIVE: u8 = 4;
-    // Sync, version (2 bytes), size (4 bytes), type, message count 1,
-    // interval.
-    pdu.get(1..3).is_some_and(|version| version != [0, 0])
-        && matches!(
-            pdu.get(7..),
-            Some([KEEP_ALIVE, 0, 1, 0, 0] | [KEEP_ALIVE, 0, 1, 0, 0, 0, 0])
-        )
-}
-
 /// Every command of `answers` answered `DeviceError`, with no outputs.
 fn failed_answers(answers: &[Answer]) -> Vec<Response<'static>> {
     answers
@@ -794,6 +825,18 @@ fn failed_answers(answers: &[Answer]) -> Vec<Response<'static>> {
             params: &[],
         })
         .collect()
+}
+
+/// The `SynchronizeState` event of the subscription manager for
+/// `object_list`, as `ReEnableNotifications` raises it; `None` when it does
+/// not encode.
+fn synchronize_state(object_list: Vec<u32>) -> Option<RaisedEvent> {
+    let data = aes70_ocp1::to_bytes(&aes70_model::OcaObjectListEventData { object_list }).ok()?;
+    Some(RaisedEvent {
+        emitter: object_numbers::SUBSCRIPTION_MANAGER,
+        event: aes70_model::oca_subscription_manager::EVENT_SYNCHRONIZE_STATE,
+        data,
+    })
 }
 
 #[cfg(test)]

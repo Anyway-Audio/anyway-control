@@ -15,13 +15,16 @@ pub enum DecodeError {
         type_name: &'static str,
         value: u32,
     },
-    BadVariantIndex(u8),
+    BadVariantIndex(u16),
     Untyped,
     BadSync(u8),
     BadVersion(u16),
     BadPduType(u8),
     BadSize,
     BadKeepAlive,
+    /// A command, response or notification PDU with a message count of 0
+    /// (AES70-3-2024 6.2.1.2: at least one).
+    NoMessages,
     PduTooLarge(u32),
     ParameterCount {
         expected: u8,
@@ -50,6 +53,7 @@ impl fmt::Display for DecodeError {
             DecodeError::BadPduType(t) => write!(f, "unknown PDU type {t}"),
             DecodeError::BadSize => f.write_str("a size field does not match the data"),
             DecodeError::BadKeepAlive => f.write_str("malformed keep-alive"),
+            DecodeError::NoMessages => f.write_str("a PDU holds no messages"),
             DecodeError::PduTooLarge(n) => write!(f, "PDU size {n} is over the limit"),
             DecodeError::ParameterCount { expected, found } => {
                 write!(f, "expected {expected} parameters, found {found}")
@@ -76,11 +80,18 @@ pub enum EncodeError {
     },
     RaggedRows,
     Untyped,
-    /// A keep-alive interval of zero, which the decoder rejects.
+    /// A keep-alive interval of zero. The decoder accepts one, but this crate
+    /// never writes one: AES70-3-2024 gives it no meaning.
     BadKeepAlive,
     /// A 2-D value with no columns and more than one row, which the decoder
     /// rejects.
     RowsWithoutColumns,
+    /// A command, response or notification PDU with no messages.
+    NoMessages,
+    /// An unsized `OcaArray1D` that is not the last value of its parameter
+    /// list: it has no count on the wire, so a reader could not tell where
+    /// it ends.
+    UnsizedArrayNotLast,
 }
 
 impl fmt::Display for EncodeError {
@@ -90,6 +101,10 @@ impl fmt::Display for EncodeError {
             EncodeError::RaggedRows => f.write_str("rows of a 2-D value differ in length"),
             EncodeError::Untyped => f.write_str("the value does not match its type description"),
             EncodeError::BadKeepAlive => f.write_str("keep-alive interval of zero"),
+            EncodeError::NoMessages => f.write_str("a PDU must hold at least one message"),
+            EncodeError::UnsizedArrayNotLast => {
+                f.write_str("an unsized array has no count and must be the last parameter")
+            }
             EncodeError::RowsWithoutColumns => {
                 f.write_str("a 2-D value has more than one row but no columns")
             }

@@ -13,10 +13,11 @@ use crate::Transport;
 /// The `txtvers` this crate announces (RFC 6763 §6.7).
 pub const TXTVERS: u16 = 1;
 
-/// The `protovers` this crate announces. Provisional (see
-/// [`PROVISIONAL`](crate::PROVISIONAL)): the owner's ruling, not yet
-/// checked against AES70-3-2024.
-pub const PROTOVERS: u16 = 1;
+/// The `protovers` this crate announces: the AES70 version the device's
+/// device manager reports (AES70-3-2024 8.5.5, Table 5), which is
+/// [`aes70_model::OCA_VERSION`], the constant the device manager answers
+/// with, so the two cannot differ. Up to 0.1.0-alpha.5 it was 1.
+pub const PROTOVERS: u16 = aes70_model::OCA_VERSION;
 
 /// The most strings of a received TXT record that are read; the rest are
 /// dropped (and counted in [`Txt::dropped`]).
@@ -77,10 +78,10 @@ impl TxtEntry {
 /// let txt = Txt::for_service(Transport::WebSocket, Some("/oca")).unwrap();
 /// assert_eq!(
 ///     txt.to_strings(),
-///     [&b"txtvers=1"[..], b"protovers=1", b"path=/oca"]
+///     [&b"txtvers=1"[..], b"protovers=3", b"path=/oca"]
 /// );
 /// let back = Txt::parse(txt.to_strings());
-/// assert_eq!(back.protovers(), Some(1));
+/// assert_eq!(back.protovers(), Some(3));
 /// assert_eq!(back.ws_path(), Ok("/oca"));
 /// ```
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

@@ -325,8 +325,8 @@ fn hook_opens_the_other_settable_items() {
     // Not set yet: as without a hook.
     let r: Result<(String,), _> = p.call(&mut dev, DM, dm::GET_USER_INVENTORY_CODE, &());
     assert_eq!(r, Err(OcaStatus::NotImplemented));
-    let r: Result<(bool,), _> = p.call(&mut dev, DM, dm::GET_ENABLED, &());
-    assert_eq!(r, Err(OcaStatus::NotImplemented));
+    let (e,): (bool,) = p.call(&mut dev, DM, dm::GET_ENABLED, &()).unwrap();
+    assert!(e, "true until set");
 
     let () = p
         .call(&mut dev, DM, dm::SET_DEVICE_ROLE, &("FOH".to_string(),))
@@ -603,7 +603,7 @@ fn without_a_hook_nothing_changes() {
     assert_eq!((role.as_str(), message.as_str()), ("", ""));
     let r: Result<(String,), _> = p.call(&mut dev, DM, dm::GET_USER_INVENTORY_CODE, &());
     assert_eq!(r, Err(OcaStatus::NotImplemented));
-    let r: Result<(bool,), _> = p.call(&mut dev, DM, dm::GET_ENABLED, &());
-    assert_eq!(r, Err(OcaStatus::NotImplemented));
+    let (e,): (bool,) = p.call(&mut dev, DM, dm::GET_ENABLED, &()).unwrap();
+    assert!(e);
     assert!(changes(&mut w, &mut dev).is_empty());
 }

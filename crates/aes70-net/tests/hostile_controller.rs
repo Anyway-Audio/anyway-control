@@ -625,6 +625,21 @@ async fn round(
     };
     let drain = drained(&handle);
     let ((state, flooded), ()) = tokio::join!(device, drain);
+    if matches!(kind, Kind::Flood) {
+        // `drained` gives up after `SILENCE` without a change, and a flood
+        // nobody subscribed to makes none: on a slow machine the mirror is
+        // still reading the backlog the device wrote and shut down behind.
+        // The device's shutdown is what ends the mirror, whenever it has
+        // read that far: waited for here, so that the loss read next is
+        // the end of the stream and not the lack of one yet. The time is
+        // the same `PATIENCE` as every other wait for an end; a mirror
+        // that stopped reading would still fail, with no loss.
+        let deadline = Instant::now() + PATIENCE;
+        while handle.is_running() && Instant::now() < deadline {
+            handle.take_changes();
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    }
     let loss = handle.last_loss();
     // Every end, with reconnecting off, is reported as a loss; a task that
     // ended without one died of a panic or an abort.

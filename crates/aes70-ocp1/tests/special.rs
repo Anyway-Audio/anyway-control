@@ -71,49 +71,70 @@ fn huge_counts_fail_without_allocating() {
 
 #[test]
 fn array2d_rows() {
+    // AES70-3-2024 Table 2 (6.3.2.3): the column count comes first, then the
+    // row count; items go row by row.
     let a = OcaArray2D(vec![vec![1u8, 2, 3], vec![4, 5, 6]]);
-    assert_eq!(to_bytes(&a).unwrap(), hex("0002 0003 010203 040506"));
+    assert_eq!(to_bytes(&a).unwrap(), hex("0003 0002 010203 040506"));
     assert_eq!(
-        from_bytes::<OcaArray2D<u8>>(&hex("0002 0003 010203 040506")),
+        from_bytes::<OcaArray2D<u8>>(&hex("0003 0002 010203 040506")),
         Ok(a)
     );
 }
 
 #[test]
-fn list2d_empty_and_zero_columns() {
-    let empty = OcaList2D::<u8>(vec![]);
+fn array2d_empty_and_zero_columns() {
+    let empty = OcaArray2D::<u8>(vec![]);
     assert_eq!(to_bytes(&empty).unwrap(), hex("0000 0000"));
-    assert_eq!(from_bytes::<OcaList2D<u8>>(&hex("0000 0000")), Ok(empty));
-    let one = OcaList2D::<u8>(vec![vec![]]);
-    assert_eq!(to_bytes(&one).unwrap(), hex("0001 0000"));
-    assert_eq!(from_bytes::<OcaList2D<u8>>(&hex("0001 0000")), Ok(one));
+    assert_eq!(from_bytes::<OcaArray2D<u8>>(&hex("0000 0000")), Ok(empty));
+    let one = OcaArray2D::<u8>(vec![vec![]]);
+    assert_eq!(to_bytes(&one).unwrap(), hex("0000 0001"));
+    assert_eq!(from_bytes::<OcaArray2D<u8>>(&hex("0000 0001")), Ok(one));
     // No rows with some columns is accepted (and re-encodes as 0 by 0).
     assert_eq!(
-        from_bytes::<OcaList2D<u8>>(&hex("0000 0005")),
-        Ok(OcaList2D(vec![]))
+        from_bytes::<OcaArray2D<u8>>(&hex("0005 0000")),
+        Ok(OcaArray2D(vec![]))
     );
     // With no columns, at most one row, whatever follows.
     assert_eq!(
-        from_bytes::<OcaList2D<u8>>(&hex("0002 0000")),
+        from_bytes::<OcaArray2D<u8>>(&hex("0000 0002")),
         Err(DecodeError::RowsWithoutColumns)
     );
+    let followed = hex("0000 0003 0007");
     assert_eq!(
-        from_bytes::<OcaArray2D<u8>>(&hex("ffff 0000")),
-        Err(DecodeError::RowsWithoutColumns)
-    );
-    let followed = hex("0003 0000 0007");
-    assert_eq!(
-        OcaList2D::<u8>::decode(&mut Reader::new(&followed)),
+        OcaArray2D::<u8>::decode(&mut Reader::new(&followed)),
         Err(DecodeError::RowsWithoutColumns)
     );
     // The encoder refuses what the decoder would.
     assert_eq!(
-        to_bytes(&OcaList2D::<u8>(vec![vec![], vec![]])),
-        Err(EncodeError::RowsWithoutColumns)
-    );
-    assert_eq!(
         to_bytes(&OcaArray2D::<u8>(vec![vec![]; 3])),
         Err(EncodeError::RowsWithoutColumns)
+    );
+}
+
+/// AES70-3-2024 Table 2 (6.3.2.3): a list of lists, the column list
+/// outermost, each column an ordinary counted list. `OcaList2D` holds the
+/// columns.
+#[test]
+fn list2d_is_a_list_of_column_lists() {
+    let l = OcaList2D(vec![vec![1u8, 2, 3], vec![4]]);
+    assert_eq!(to_bytes(&l).unwrap(), hex("0002 0003 010203 0001 04"));
+    assert_eq!(
+        from_bytes::<OcaList2D<u8>>(&hex("0002 0003 010203 0001 04")),
+        Ok(l)
+    );
+    assert_eq!(to_bytes(&OcaList2D::<u8>(vec![])).unwrap(), hex("0000"));
+    let empty_columns = OcaList2D::<u8>(vec![vec![]; 3]);
+    assert_eq!(
+        to_bytes(&empty_columns).unwrap(),
+        hex("0003 0000 0000 0000")
+    );
+    assert_eq!(
+        from_bytes::<OcaList2D<u8>>(&hex("0003 0000 0000 0000")),
+        Ok(empty_columns)
+    );
+    assert_eq!(
+        from_bytes::<OcaList2D<u8>>(&hex("0002 0001 01")),
+        Err(DecodeError::UnexpectedEnd)
     );
 }
 
@@ -123,12 +144,12 @@ fn list2d_empty_and_zero_columns() {
 fn zero_column_grids_followed_by_bytes_are_refused_at_encode() {
     let mut out = Vec::new();
     assert_eq!(
-        (OcaList2D::<u8>(vec![vec![]; 3]), 7u8).encode_params(&mut out),
+        (OcaArray2D::<u8>(vec![vec![]; 3]), 7u8).encode_params(&mut out),
         Err(EncodeError::RowsWithoutColumns)
     );
     let mut out = Vec::new();
     assert_eq!(
-        (OcaList2D::<u8>(vec![vec![]; 6]), 7u32).encode_params(&mut out),
+        (OcaArray2D::<u8>(vec![vec![]; 6]), 7u32).encode_params(&mut out),
         Err(EncodeError::RowsWithoutColumns)
     );
 }
@@ -138,11 +159,7 @@ fn zero_column_grids_followed_by_bytes_are_refused_at_encode() {
 #[test]
 fn nested_zero_column_grids_fail_fast() {
     let mut bytes = (16640u16).to_be_bytes().to_vec();
-    (0..16640).for_each(|_| bytes.extend(hex("ffff 0000")));
-    assert_eq!(
-        from_bytes::<Vec<OcaList2D<u8>>>(&bytes),
-        Err(DecodeError::RowsWithoutColumns)
-    );
+    (0..16640).for_each(|_| bytes.extend(hex("0000 ffff")));
     assert_eq!(
         from_bytes::<Vec<OcaArray2D<u8>>>(&bytes),
         Err(DecodeError::RowsWithoutColumns)
@@ -155,24 +172,30 @@ fn ragged_rows_are_rejected() {
         to_bytes(&OcaArray2D(vec![vec![1u8, 2], vec![3]])),
         Err(EncodeError::RaggedRows)
     );
+    // Columns of a list-of-lists need not match.
     assert_eq!(
-        to_bytes(&OcaList2D(vec![vec![1u8], vec![3, 4]])),
-        Err(EncodeError::RaggedRows)
+        to_bytes(&OcaList2D(vec![vec![1u8], vec![3, 4]])).unwrap(),
+        hex("0002 0001 01 0002 0304")
     );
 }
 
 #[test]
 fn variant() {
     let v = OcaVariant::<u8, u16>::Second(7);
-    assert_eq!(to_bytes(&v).unwrap(), hex("01 0007"));
-    assert_eq!(from_bytes::<OcaVariant<u8, u16>>(&hex("01 0007")), Ok(v));
+    // AES70-3-2024 Table 2 (6.3.2.3): the selector is 16 bits.
+    assert_eq!(to_bytes(&v).unwrap(), hex("0001 0007"));
+    assert_eq!(from_bytes::<OcaVariant<u8, u16>>(&hex("0001 0007")), Ok(v));
     assert_eq!(
-        from_bytes::<OcaVariant<u8, u16>>(&hex("00 05")),
+        from_bytes::<OcaVariant<u8, u16>>(&hex("0000 05")),
         Ok(OcaVariant::First(5))
     );
     assert_eq!(
-        from_bytes::<OcaVariant<u8, u16>>(&hex("02 00")),
+        from_bytes::<OcaVariant<u8, u16>>(&hex("0002 00")),
         Err(DecodeError::BadVariantIndex(2))
+    );
+    assert_eq!(
+        from_bytes::<OcaVariant<u8, u16>>(&hex("0100 00")),
+        Err(DecodeError::BadVariantIndex(0x0100))
     );
 }
 
@@ -205,9 +228,14 @@ fn property_changed_raw() {
 
 #[test]
 fn provisional_list() {
-    assert_eq!(PROVISIONAL.len(), 8);
-    assert_eq!(PROVISIONAL[0], "OcaLongBlob");
-    assert_eq!(PROVISIONAL[7], "extra parameters ignored");
+    assert_eq!(
+        PROVISIONAL,
+        [
+            "OcaArray1D",
+            "notification exception data",
+            "extra parameters ignored"
+        ]
+    );
 }
 
 /// A type that takes no bytes on the wire, like a struct with no fields.
@@ -301,23 +329,32 @@ fn padded_2d_grid_of_zero_byte_items_fails_fast() {
     let mut bytes = hex("ffff fffe");
     bytes.extend(vec![0u8; 65536]);
     assert_eq!(
-        from_bytes::<OcaList2D<ZeroBytes>>(&bytes),
-        Err(DecodeError::TooManyEmptyItems)
-    );
-    assert_eq!(
         from_bytes::<OcaArray2D<ZeroBytes>>(&bytes),
         Err(DecodeError::TooManyEmptyItems)
     );
 }
 
+/// AES70-3-2024 Table 2 (6.3.2.3): an unsized array has no count of its own;
+/// it takes the bytes to the end of the value it is in.
 #[test]
-fn array1d_is_a_counted_list() {
+fn array1d_has_no_count() {
     let a = OcaArray1D(vec![1u16, 2]);
-    assert_eq!(to_bytes(&a).unwrap(), hex("0002 0001 0002"));
-    assert_eq!(from_bytes::<OcaArray1D<u16>>(&hex("0002 0001 0002")), Ok(a));
+    assert_eq!(to_bytes(&a).unwrap(), hex("0001 0002"));
+    assert_eq!(from_bytes::<OcaArray1D<u16>>(&hex("0001 0002")), Ok(a));
+    assert_eq!(to_bytes(&OcaArray1D::<u16>(vec![])).unwrap(), hex(""));
     assert_eq!(
-        from_bytes::<OcaArray1D<u16>>(&hex("ffff 0001")),
+        from_bytes::<OcaArray1D<u16>>(&hex("")),
+        Ok(OcaArray1D(vec![]))
+    );
+    // A half item at the end is a truncation.
+    assert_eq!(
+        from_bytes::<OcaArray1D<u16>>(&hex("0001 00")),
         Err(DecodeError::UnexpectedEnd)
+    );
+    // Items that take no bytes cannot be counted from the input.
+    assert_eq!(
+        from_bytes::<OcaArray1D<ZeroBytes>>(&hex("")),
+        Ok(OcaArray1D(vec![]))
     );
 }
 
@@ -330,5 +367,33 @@ fn truncated_bitstring_and_class_id_fail() {
     assert_eq!(
         from_bytes::<OcaClassID>(&hex("0003 0001")),
         Err(DecodeError::UnexpectedEnd)
+    );
+}
+
+/// The standard gives an unsized array no count and does not say how a
+/// reader finds its length, so this crate writes one only as the last value
+/// of its parameter list (the reader takes the rest).
+#[test]
+fn unsized_array1d_is_written_only_last() {
+    let a = OcaArray1D(vec![1u8, 2]);
+    let mut out = Vec::new();
+    assert_eq!(
+        (a.clone(), 7u8).encode_params(&mut out),
+        Err(EncodeError::UnsizedArrayNotLast)
+    );
+    let mut out = Vec::new();
+    (7u8, a.clone()).encode_params(&mut out).unwrap();
+    assert_eq!(out, [7, 1, 2]);
+    let mut out = Vec::new();
+    (a.clone(),).encode_params(&mut out).unwrap();
+    assert_eq!(out, [1, 2]);
+    // Inside a list the reader could not tell where each one ends.
+    assert_eq!(
+        to_bytes(&vec![a.clone(), a.clone()]),
+        Err(EncodeError::UnsizedArrayNotLast)
+    );
+    assert_eq!(
+        to_bytes(&[a.clone(), a]),
+        Err(EncodeError::UnsizedArrayNotLast)
     );
 }

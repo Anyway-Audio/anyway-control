@@ -87,7 +87,7 @@ fn tree_of_two_channel_amp() {
     assert_eq!(out.status.code(), Some(0), "{out:?}");
     assert_eq!(
         stdout(&out),
-        "Root  OcaBlock  #100\n\
+        "(no role)  OcaBlock  #100\n\
          \x20 Ch 1  OcaBlock  #4096\n\
          \x20   Gain  OcaGain  #4097\n\
          \x20   Mute  OcaMute  #4098\n\
@@ -190,7 +190,7 @@ fn json_tree_parses() {
     assert_eq!(
         tree,
         serde_json::json!({
-            "ono": 100, "role": "Root", "label": "", "class": "OcaBlock", "class_id": [1, 1, 3],
+            "ono": 100, "role": "", "label": "", "class": "OcaBlock", "class_id": [1, 1, 3],
             "exact": true,
             "members": [channel(4096, "Ch 1"), channel(4100, "Ch 2")],
         })
@@ -589,7 +589,7 @@ fn get_one_property() {
         assert_eq!(stdout(&out), "0\n", "{target}: {out:?}");
     }
     let out = oca(&["get", &addr, "/", "Role"]);
-    assert_eq!(stdout(&out), "\"Root\"\n", "{out:?}");
+    assert_eq!(stdout(&out), "\"\"\n", "{out:?}");
     let out = oca(&["get", "--json", &addr, "Ch 1/Gain", "Gain"]);
     assert_eq!(out.status.code(), Some(0), "{out:?}");
     assert_eq!(

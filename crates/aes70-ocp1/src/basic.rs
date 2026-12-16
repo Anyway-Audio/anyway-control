@@ -132,6 +132,9 @@ pub(crate) fn decode_items<T: Decode>(
 
 impl<T: Encode> Encode for Vec<T> {
     fn encode(&self, out: &mut Vec<u8>) -> Result<(), EncodeError> {
+        if self.iter().any(Encode::is_unsized_array) {
+            return Err(EncodeError::UnsizedArrayNotLast);
+        }
         count16("list", self.len())?.encode(out)?;
         self.iter().try_for_each(|item| item.encode(out))
     }
@@ -146,6 +149,9 @@ impl<T: Decode> Decode for Vec<T> {
 
 impl<T: Encode, const N: usize> Encode for [T; N] {
     fn encode(&self, out: &mut Vec<u8>) -> Result<(), EncodeError> {
+        if self.iter().any(Encode::is_unsized_array) {
+            return Err(EncodeError::UnsizedArrayNotLast);
+        }
         self.iter().try_for_each(|item| item.encode(out))
     }
 }

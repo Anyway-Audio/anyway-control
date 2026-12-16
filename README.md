@@ -5,8 +5,15 @@ AES standard for controlling and monitoring networked audio devices. Early
 days; see "What exists today".
 
 The name: in Dante's *Paradiso* the Primo Mobile is the ninth sphere, which has
-no light of its own and sets every other sphere in motion. Sibling project:
-[Paradiso](https://github.com/TheChaseFiore/paradiso), AES67 audio over IP.
+no light of its own and sets every other sphere in motion.
+
+It is one of three open projects that fit together:
+
+- [Paradiso](https://github.com/TheChaseFiore/paradiso): AES67, the audio.
+- **Primo Mobile** (this one): AES70 (OCA), the control.
+- [Cielo](https://github.com/TheChaseFiore/cielo): patching, built on both.
+  Subscriptions live in the device, come back by themselves after a power
+  cut or a pulled cable, and are set over AES70.
 
 Licensed under the [Mozilla Public License 2.0](LICENSE) from `0.1.0-alpha.3` on
 (earlier releases were MIT or Apache-2.0). In short: you may use these crates
@@ -34,7 +41,7 @@ Alliance or the Audio Engineering Society.
 - `crates/aes70-controller`: the controller side. Its core is `no_std` (with `alloc`): a `Connection` that sends commands to one device, matches the answers and holds the subscriptions, with no networking of its own; a generated typed call, proxy and notification reader for every class; generic access by name with dynamic values; and a live mirror of a device's tree and watched values with a feed of changes. It has no networking: `aes70-net` connects it over TCP, the mirror reconnecting by itself. See its README.
 - `crates/aes70-net`: the network adapters, on tokio. With feature `controller` it connects a controller and runs the live mirror over TCP or any byte stream. With feature `device` it serves a device over TCP from one server with any number of listeners, and over any connected byte stream handed to it (a TLS stream, a pipe); it holds no rule of the standard of its own (its only rules are the mirror supervisor's reconnection and write queue, listed as Provisional in its README). See its README.
 - `crates/aes70-web`: the controller in a web page. A `Session` wraps the controller core for one device with no I/O and no clock (bytes in and out, milliseconds in, the next deadline out): the connection, the live mirror, requests, subscriptions, reconnection with backoff, keep-alive lapses. An `Engine` puts it behind a JSON API for JavaScript, and with feature `wasm` it is a WebAssembly module exporting `Engine`. The page's WebSocket glue is not in it yet. See its README.
-- `crates/aes70-discovery`: discovery over DNS-SD. Its rules are `no_std` (with `alloc`), with no dependencies: AES70's service types and their spellings, the TXT record a device announces and the lenient reading of a received one, instance names cut to 63 bytes and renamed `Name (2)`, one record per device across its service types and interfaces, and the choice of the way to connect (TCP, then WebSocket). With feature `net` (Rust 1.85) it announces a device (one service per listener, on the listener's interface, renamed together on a conflict, goodbye on drop; feature `server` reads an `aes70-net` server's listeners and follows its device name), browses, finds a device by name (or lists every host claiming it) and gives a connector that finds it again at each attempt, over the mDNS engine of `paradiso-dns`; IPv4 only, run so far against a simulated engine and on loopback only. Several rules are Provisional (see its README). Not published.
+- `crates/aes70-discovery`: discovery over DNS-SD. Its rules are `no_std` (with `alloc`), with no dependency but `aes70-model`: AES70's service types and their spellings, the TXT record a device announces and the lenient reading of a received one, instance names cut to 63 bytes and renamed `Name (2)`, one record per device across its service types and interfaces, and the choice of the way to connect (TCP, then WebSocket). With feature `net` (Rust 1.85) it announces a device (one service per listener, on the listener's interface, renamed together on a conflict, goodbye on drop; feature `server` reads an `aes70-net` server's listeners and follows its device name), browses, finds a device by name (or lists every host claiming it) and gives a connector that finds it again at each attempt, over the mDNS engine of `paradiso-dns`; IPv4 only, run so far against a simulated engine and on loopback only. Several rules are Provisional (see its README). Not published.
 - `tools/oca`: `oca`, a command-line controller built on it (`info`, `tree`, `get`, `set`, `call`, `watch`, and `browse`, the devices announced on the network; a device is given by address or by name); built from this repository (`cargo run -p oca -- ...`), not published. See its README.
 
 Both sides speak OCP.1 over TCP, or over a byte stream you supply (a TLS
@@ -94,8 +101,48 @@ This writes the model crate's `src/generated/`, and the `src/generated.rs` of `a
 ## Changes since 0.1.0-alpha.5
 
 Not yet released; every crate is still `0.1.0-alpha.5`. In the five
-published crates, one addition to the API, no breaking change; and one new
-crate.
+published crates, one addition to the API and the breaking changes listed
+first below (AES70-3-2024 conformance); and one new crate.
+
+- Breaking, `aes70-ocp1` (wire): the `OcaVariant` selector is 16 bits;
+  `OcaArray2D` writes columns then rows; `OcaList2D` is a list of column
+  lists; an unsized `OcaArray1D` has no count. `OcaList2D` and
+  `Value::Grid` of a `List2D` hold columns; `DecodeError::BadVariantIndex`
+  carries a `u16`. A PDU of no messages is refused
+  (`DecodeError::NoMessages`, `EncodeError::NoMessages`); a keep-alive of
+  zero decodes. `PROVISIONAL` is down to three entries. See its README.
+- Breaking, `aes70-net`: `ws::TEXT_CLOSE_CODE` is 1011 (was 1003); a
+  malformed OCP.1 message closes a WebSocket with 1007
+  (`ws::BAD_DATA_CLOSE_CODE`); new `DeviceHandle::accept_ws_stream`. New in
+  `aes70-device`: `Device::take_bad_pdu`.
+- Breaking, `aes70-discovery` (unpublished): `Transport::UdpSecure` and
+  `_ocasec._udp` are removed (no such type in AES70-3-2024); `PROTOVERS` is
+  `aes70_model::OCA_VERSION` (3, what the device manager answers; it was 1,
+  so older Primo devices announce 1), no longer Provisional; the crate
+  depends on `aes70-model`. New `aes70_model::OCA_VERSION`.
+
+- Behaviour changes in `aes70-device` (AES70-1-2024 and AES70-2-2024
+  conformance; none changes a signature). Breaks for a controller that
+  relied on the old behaviour: the root block's role is empty, not
+  `"Root"`; the managers and the root block are lockable, and a lock
+  on the device manager locks every object for the other sessions;
+  a subscriber context over 4 bytes (was 255) is `ParameterOutOfRange`, and
+  `GetMaximumSubscriberContextLength` answers 4;
+  `AddPropertyChangeSubscription2List` answers `OK` with one status per pair
+  (not all or none), and an identical property-change subscription is
+  `InvalidRequest` there and in `AddPropertyChangeSubscription2`;
+  `DisableNotifications` and `ReEnableNotifications` act on the whole
+  device and raise the subscription manager's `NotificationsDisabled` and
+  `SynchronizeState` events. Additions: the device manager answers the
+  methods AES70-2-2018 required (`GetModelDescription`, `GetModelGUID`,
+  `GetDeviceRevisionID`, `GetState`, `GetEnabled`), and `DeviceInfo` has
+  `organization_id` and `model_code`. Not done: `GetMembersRecursive` (3.6)
+  answers only the 2024 form (the model gives the 2018 form the same ID and
+  nothing in a request tells them apart), and the status codes
+  `BadFormat`, `ProcessingFailed`, `PartiallySucceeded`, `Timeout`,
+  `PermissionDenied`, `OutOfMemory`, `Busy` and `ProtocolVersionError` are
+  still never returned (the model's one-line meanings do not settle when).
+  See the `aes70-device` README.
 
 - `aes70-device`: new `Limits::max_trusted_keep_alive_ms` (default
   60_000). In a full session table, a session whose keep-alive interval is
@@ -476,6 +523,14 @@ The generated code takes the standard's names, ID numbers and method signatures 
 `tools/aes70-gen/overrides.toml` records every correction to the official model, each with its reason. Entries marked Provisional are best readings of the model that still need checking against the text of the standard. Its header lists every override kind and what the generator checks for each.
 
 The class tables link each property to the method that reads it (`getter`) and the one that writes it (`setter`). The rule: the getter is the class's current method `Get` + the property's name, with no inputs and an output of the property's type (outputs of that type named `min…` / `max…` are its limits); the setter is `Set` + the property's name, with exactly one input of the property's type. Types are compared after replacing each typedef by its target (inside generic arguments too), so a typedef and its target link. An old (alias) property name takes the links of its current name. Where a method has another name, an `[[accessor]]` override names it (`getter = ""` or `setter = ""` forces none; `value_output` picks the getter's value output and skips its type check). Properties left without a getter are pinned in `crates/aes70-model/tests/unlinked_properties.txt`; the generator prints the counts.
+
+## Sponsoring
+
+The Sponsor button at the top of this page supports the maintainer. The
+money goes to three things: hardware to test against (AES67 and AES70
+devices from more makers than the few on the bench today), the
+certificate and accounts needed to sign a Windows driver, and the
+development tools the project is built with.
 
 ## Licence
 

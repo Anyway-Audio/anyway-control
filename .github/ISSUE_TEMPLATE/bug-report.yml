@@ -1,0 +1,92 @@
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+name: Bug report
+description: Something in the library or in `oca` does not work as its docs say.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you. Before pasting anything: the tools' output can hold network
+        addresses and host names. Replace what you do not want public, for
+        example with 192.0.2.x and `device.example.com`; say that you did,
+        and keep it consistent (the same address replaced the same way).
+        Security problems: report them privately instead (see SECURITY.md).
+  - type: input
+    id: version
+    attributes:
+      label: Version or commit
+      description: "The crate version from Cargo.lock, or `git rev-parse --short HEAD` if built from this repository."
+      placeholder: aes70-device 0.1.0-alpha.5, or commit 1a2b3c4
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: System
+      description: Operating system and version, and the machine's kind (Apple silicon or Intel, x86-64 or ARM).
+      placeholder: Fedora 45, x86-64 laptop
+    validations:
+      required: true
+  - type: dropdown
+    id: component
+    attributes:
+      label: Crate or tool
+      options:
+        - aes70-model
+        - aes70-ocp1
+        - aes70-device
+        - aes70-controller
+        - aes70-net
+        - aes70-web (the module or the control page)
+        - aes70-discovery
+        - oca (command-line controller)
+        - aes70-gen (generator)
+        - Other (say below)
+    validations:
+      required: true
+  - type: textarea
+    id: peer
+    attributes:
+      label: Peer device or controller
+      description: "The other end, if there is one: the device or controller's maker, model and firmware or version (or AES70py, or `virtual-amp`). Write \"none\" if you ran it against nothing."
+    validations:
+      required: true
+  - type: input
+    id: browser
+    attributes:
+      label: Browser
+      description: Only for the control page or `aes70-web` in a browser; its name and version.
+    validations:
+      required: false
+  - type: textarea
+    id: command
+    attributes:
+      label: What you ran
+      description: The exact command line (or, for the library, the smallest code that shows it).
+      render: shell
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: Its output
+      description: The last 20 lines, and the first lines if it failed at the start (any `error:` or `warning:`), redacted as above.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected, and what happened
+    validations:
+      required: true
+  - type: checkboxes
+    id: redacted
+    attributes:
+      label: Private detail
+      options:
+        - label: I have REMOVED the addresses and host names from everything above (replace them, for example with 192.0.2.x).
+          required: true

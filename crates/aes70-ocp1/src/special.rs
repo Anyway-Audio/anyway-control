@@ -79,6 +79,9 @@ impl Decode for OcaLongBlob {
 
 impl<T: Encode> Encode for OcaList32<T> {
     fn encode(&self, out: &mut Vec<u8>) -> Result<(), EncodeError> {
+        if self.0.iter().any(Encode::is_unsized_array) {
+            return Err(EncodeError::UnsizedArrayNotLast);
+        }
         count32("list32", self.0.len())?.encode(out)?;
         self.0.iter().try_for_each(|item| item.encode(out))
     }
@@ -91,19 +94,29 @@ impl<T: Decode> Decode for OcaList32<T> {
     }
 }
 
+/// An unsized array has no count on the wire (AES70-3-2024 Table 2): the
+/// items run to the end of the data, so decoding takes everything left.
 impl<T: Encode> Encode for OcaArray1D<T> {
     fn encode(&self, out: &mut Vec<u8>) -> Result<(), EncodeError> {
-        self.0.encode(out)
+        self.0.iter().try_for_each(|item| item.encode(out))
+    }
+
+    fn is_unsized_array(&self) -> bool {
+        true
     }
 }
 
 impl<T: Decode> Decode for OcaArray1D<T> {
     fn decode(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
-        Vec::<T>::decode(r).map(OcaArray1D)
+        let mut items = Vec::new();
+        while r.remaining() > 0 {
+            items.push(r.item(T::decode)?);
+        }
+        Ok(OcaArray1D(items))
     }
 }
 
-/// Writes the row and column counts of a 2-D value: every row must have the
+/// Writes the column and row counts (in that order, AES70-3-2024 Table 2) of a 2-D value: every row must have the
 /// same length, and with no columns there may be at most one row (the rule
 /// [`grid_shape`] applies on decode). Shared by the typed and dynamic codecs.
 pub(crate) fn encode_grid_shape<R>(
@@ -118,17 +131,17 @@ pub(crate) fn encode_grid_shape<R>(
     if columns == 0 && rows.len() > 1 {
         return Err(EncodeError::RowsWithoutColumns);
     }
-    count16(what, rows.len())?.encode(out)?;
-    count16(what, columns)?.encode(out)
+    count16(what, columns)?.encode(out)?;
+    count16(what, rows.len())?.encode(out)
 }
 
-/// Reads the row and column counts of a 2-D value. A row of no columns takes
+/// Reads the column and row counts (in that order) of a 2-D value. A row of no columns takes
 /// no bytes, so more than one of them is `RowsWithoutColumns`; no rows with
 /// any column count is accepted. Every row then has at least one item, each
 /// of which consumes bytes or is charged to the reader's budget.
 pub(crate) fn grid_shape(r: &mut Reader<'_>) -> Result<(usize, usize), DecodeError> {
-    let rows = usize::from(u16::decode(r)?);
     let columns = usize::from(u16::decode(r)?);
+    let rows = usize::from(u16::decode(r)?);
     if columns == 0 && rows > 1 {
         return Err(DecodeError::RowsWithoutColumns);
     }
@@ -154,15 +167,17 @@ fn decode_rows<T: Decode>(r: &mut Reader<'_>) -> Result<Vec<Vec<T>>, DecodeError
     Ok(out)
 }
 
+/// A list of lists, the column list outermost (AES70-3-2024 Table 2): a
+/// 16-bit count of columns, then each column as an ordinary counted list.
 impl<T: Encode> Encode for OcaList2D<T> {
     fn encode(&self, out: &mut Vec<u8>) -> Result<(), EncodeError> {
-        encode_rows("list2d", &self.0, out)
+        self.0.encode(out)
     }
 }
 
 impl<T: Decode> Decode for OcaList2D<T> {
     fn decode(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
-        decode_rows(r).map(OcaList2D)
+        Vec::<Vec<T>>::decode(r).map(OcaList2D)
     }
 }
 
@@ -182,11 +197,11 @@ impl<A: Encode, B: Encode> Encode for OcaVariant<A, B> {
     fn encode(&self, out: &mut Vec<u8>) -> Result<(), EncodeError> {
         match self {
             OcaVariant::First(a) => {
-                out.push(0);
+                0u16.encode(out)?;
                 a.encode(out)
             }
             OcaVariant::Second(b) => {
-                out.push(1);
+                1u16.encode(out)?;
                 b.encode(out)
             }
         }
@@ -195,7 +210,7 @@ impl<A: Encode, B: Encode> Encode for OcaVariant<A, B> {
 
 impl<A: Decode, B: Decode> Decode for OcaVariant<A, B> {
     fn decode(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
-        match u8::decode(r)? {
+        match u16::decode(r)? {
             0 => A::decode(r).map(OcaVariant::First),
             1 => B::decode(r).map(OcaVariant::Second),
             n => Err(DecodeError::BadVariantIndex(n)),

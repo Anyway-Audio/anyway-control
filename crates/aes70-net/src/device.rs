@@ -38,6 +38,7 @@
 //! the server's task, at most `WebOptions::max_handshakes` (8) at once per
 //! listener; a connection accepted past that is closed at once.
 
+use crate::bad_data::BadData;
 #[cfg(feature = "web")]
 use crate::web::WebOptions;
 use aes70_device::{Device, SessionId};
@@ -81,7 +82,7 @@ enum Job {
     /// Code to run on the device.
     Run(Box<dyn FnOnce(&mut Device) + Send>),
     /// A stream to serve as one session; the server says it took it.
-    Stream(Box<dyn ByteStream>, oneshot::Sender<()>),
+    Stream(Box<dyn ByteStream>, oneshot::Sender<()>, Option<BadData>),
 }
 
 /// What a listener of a [`Server`] speaks.
@@ -294,7 +295,30 @@ impl DeviceHandle {
         let (tx, rx) = oneshot::channel();
         if self
             .jobs
-            .send(Job::Stream(Box::new(stream), tx))
+            .send(Job::Stream(Box::new(stream), tx, None))
+            .await
+            .is_err()
+        {
+            return false;
+        }
+        rx.await.is_ok()
+    }
+
+    /// As [`DeviceHandle::accept_stream`], for a [`WsStream`](crate::ws::WsStream)
+    /// (feature `websocket`): a session that ends for malformed OCP.1 data
+    /// closes the WebSocket with 1007 ([`BAD_DATA_CLOSE_CODE`](crate::ws::BAD_DATA_CLOSE_CODE))
+    /// instead of 1000, as AES70-3-2024 8.4.3.4.4 requires. `accept_stream`
+    /// cannot tell a `WsStream` from any other stream and closes it with 1000.
+    #[cfg(feature = "websocket")]
+    pub async fn accept_ws_stream<S>(&self, stream: crate::ws::WsStream<S>) -> bool
+    where
+        S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+    {
+        let (tx, rx) = oneshot::channel();
+        let bad_data = Some(stream.bad_data());
+        if self
+            .jobs
+            .send(Job::Stream(Box::new(stream), tx, bad_data))
             .await
             .is_err()
         {
@@ -308,6 +332,8 @@ impl DeviceHandle {
 struct Connection {
     session: SessionId,
     stream: Box<dyn ByteStream>,
+    /// Told when the session ends for malformed data (WebSocket only).
+    bad_data: Option<BadData>,
     /// One batch taken from the device; `out[sent..]` is still to write.
     out: Vec<u8>,
     sent: usize,
@@ -321,10 +347,15 @@ struct Connection {
 }
 
 impl Connection {
-    fn new(session: SessionId, stream: Box<dyn ByteStream>) -> Connection {
+    fn new(
+        session: SessionId,
+        stream: Box<dyn ByteStream>,
+        bad_data: Option<BadData>,
+    ) -> Connection {
         Connection {
             session,
             stream,
+            bad_data,
             out: Vec::new(),
             sent: 0,
             flushing: false,
@@ -419,6 +450,11 @@ impl Connection {
                     self.open = false;
                 } else {
                     device.receive(self.session, bytes, now);
+                    if !device.is_open(self.session) && device.take_bad_pdu(self.session) {
+                        if let Some(signal) = &self.bad_data {
+                            signal.raise();
+                        }
+                    }
                 }
                 true
             }
@@ -562,10 +598,11 @@ fn admit(
     connections: &mut Vec<Connection>,
     closing: &mut Vec<Closing>,
     stream: Box<dyn ByteStream>,
+    bad_data: Option<BadData>,
     now: u64,
 ) {
     match seat(device, connections, closing, now) {
-        Some(session) => connections.push(Connection::new(session, stream)),
+        Some(session) => connections.push(Connection::new(session, stream, bad_data)),
         None => retire(closing, stream),
     }
 }
@@ -644,6 +681,7 @@ impl State {
                         &mut self.connections,
                         &mut self.closing,
                         Box::new(stream),
+                        None,
                         now,
                     );
                 }
@@ -672,7 +710,10 @@ impl State {
             let (device, connections, closing) =
                 (&mut self.device, &mut self.connections, &mut self.closing);
             progressed |= pool.poll(cx, |mut ws| match seat(device, connections, closing, now) {
-                Some(session) => connections.push(Connection::new(session, Box::new(ws))),
+                Some(session) => {
+                    let bad_data = Some(ws.bad_data());
+                    connections.push(Connection::new(session, Box::new(ws), bad_data))
+                }
                 // No seat: closed with 1013, try again later.
                 None => {
                     ws.refuse();
@@ -692,7 +733,7 @@ impl State {
                     progressed = true;
                     job(&mut self.device);
                 }
-                Poll::Ready(Some(Job::Stream(stream, taken))) => {
+                Poll::Ready(Some(Job::Stream(stream, taken, bad_data))) => {
                     progressed = true;
                     // The caller may have stopped waiting; the stream is
                     // served anyway.
@@ -702,6 +743,7 @@ impl State {
                         &mut self.connections,
                         &mut self.closing,
                         stream,
+                        bad_data,
                         now,
                     );
                 }

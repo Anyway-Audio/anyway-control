@@ -6,7 +6,7 @@ TXT record a device announces and how a received one is read, the instance
 name a device announces and how it is renamed after a conflict, one record
 per device across all the ways it was seen, and which of those ways a
 controller connects by. Without features it is `no_std` (with `alloc`),
-has no dependencies, and does no I/O: no sockets, no threads, no clock.
+has no dependencies but `aes70-model` (for `PROTOVERS`), and does no I/O: no sockets, no threads, no clock.
 
 With the feature `net` it also has the network side (module `net`):
 announcing a device, browsing for devices, finding one by name, and a
@@ -33,16 +33,19 @@ AES70-3-2024); they are listed under "Provisional rules" below and in
 
 ## What it does
 
-- `Transport`: the five service types registered for AES70: `_oca._tcp`
-  (OCP.1 over TCP), `_ocasec._tcp` (TLS), `_oca._udp` (UDP),
-  `_ocasec._udp` (DTLS) and `_ocaws._tcp` (WebSocket).
+- `Transport`: the four service types AES70-3-2024 Table 4 defines: `_oca._tcp`
+  (OCP.1 over TCP), `_ocasec._tcp` (TLS), `_oca._udp` (UDP) and
+  `_ocaws._tcp` (WebSocket). There is no secure UDP type (8.4.3.3.6), so
+  `_ocasec._udp` is unknown.
   `Transport::from_service_type` reads them in any ASCII case, with or
   without the domain `local` and the trailing dot; another domain
   (`ServiceTypeError::Domain`), a subtype, an empty label anywhere or any
   other type (`ServiceTypeError::Unknown`) is refused. `Transport::usable` says which
   ones the picker may choose: TCP and WebSocket.
 - `Txt`: `Txt::for_service` builds the record a service announces:
-  `txtvers=1`, then `protovers=1`, then for `_ocaws._tcp` only
+  `txtvers=1`, then `protovers=3` (the version the device manager reports,
+  `aes70_model::OCA_VERSION`; up to 0.1.0-alpha.5 it was 1, and a received
+  record that says 1 or any other number is read as it is), then for `_ocaws._tcp` only
   `path=<path>`, omitted at the root `/`. `Txt::parse` reads a received one
   leniently, as RFC 6763 §6 asks: a key with no `=` has no value, keys
   compare case-insensitively and the first of a key wins, values are bytes
@@ -86,7 +89,7 @@ use aes70_discovery::{instance_name, Change, DeviceTable, Seen, TableLimits, Tra
 // What a device announces.
 let instance = instance_name("Stage Left Amp", "Model 2");
 let txt = Txt::for_service(Transport::Tcp, None).unwrap();
-assert_eq!(txt.to_strings(), [&b"txtvers=1"[..], b"protovers=1"]);
+assert_eq!(txt.to_strings(), [&b"txtvers=1"[..], b"protovers=3"]);
 
 // What a controller found, as a browser hands it over.
 let addresses = [IpAddr::V4(Ipv4Addr::new(192, 0, 2, 10))];
@@ -358,7 +361,6 @@ rules cannot, and how the `net` feature does it:
 
 ## Provisional rules
 
-- an announced TXT record is txtvers=1, then protovers=1, then (for _ocaws._tcp only, and not at the root) path= and the path, in that order; protovers=1 is the owner's ruling, not yet checked against the discovery clause of AES70-3-2024
 - the path key of _ocaws._tcp carries the WebSocket path; absent means the root, unless a cap (string count, string length, bytes per way) dropped strings, when it is invalid; a value that is not a path (empty, a flag, no leading /, a byte outside ! to ~, a #) makes that way unusable
 - a path value with no leading / is refused, not read as relative to the root: where path is defined (AES70-3, or AES70-4 Table 5) is not yet read, and guessing could send a controller to the wrong resource
 - the secure WebSocket service type is not known, so no spelling of it is accepted
@@ -374,7 +376,7 @@ rules cannot, and how the `net` feature does it:
 
 Still to check against AES70-3-2024 (TO VERIFY in the project's discovery
 plan): whether `txtvers` must come first and `protovers` second; what
-`protovers` means (1, or the device manager's OcaVersion); further keys
+further keys
 (such as `modelGUID`, kept as an unknown key meanwhile); the instance-name
 rule; the port range; where `path` is defined; the secure WebSocket type.
 
