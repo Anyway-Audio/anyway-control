@@ -525,6 +525,92 @@ fn the_disabling_session_ending_re_enables() {
     assert_eq!(new_style(&notifications(&mut b, &mut dev)).len(), 1);
 }
 
+/// Every way a session ends (disconnect, heartbeat timeout, undecodable
+/// bytes, its own queue overflowing, eviction for a newcomer) releases its
+/// locks and turns back on the notifications it turned off.
+#[test]
+fn every_way_a_session_ends_releases_locks_and_re_enables() {
+    #[derive(Clone, Copy, Debug)]
+    enum End {
+        Disconnect,
+        Timeout,
+        BadBytes,
+        Overflow,
+        Evicted,
+    }
+    for end in [
+        End::Disconnect,
+        End::Timeout,
+        End::BadBytes,
+        End::Overflow,
+        End::Evicted,
+    ] {
+        let mut limits = Limits::default();
+        limits.max_sessions = 3;
+        limits.min_idle_evict_ms = 0;
+        // Room for A's lock and disable responses, not for much more.
+        limits.max_queued_bytes = if matches!(end, End::Overflow) {
+            120
+        } else {
+            1 << 20
+        };
+        let (mut dev, g) = device_with(limits);
+        let mut a = Peer::connect(&mut dev);
+        let mut b = Peer::connect(&mut dev);
+        let mut w = Peer::connect(&mut dev);
+        if matches!(end, End::Timeout) {
+            a.keep_alive(&mut dev, aes70_ocp1::KeepAlive::Seconds(1));
+        }
+        add2(&mut b, &mut dev, g).unwrap();
+        watch_manager(&mut w, &mut dev, SYNCHRONIZE_STATE);
+        let () = a.call(&mut dev, g, oca_root_lock(), &()).unwrap();
+        disable(&mut a, &mut dev);
+        assert_eq!(
+            dev.tree().lock(g),
+            (aes70_model::OcaLockState::LockNoWrite, Some(a.session())),
+            "{end:?}"
+        );
+        match end {
+            End::Disconnect => dev.disconnect(a.session()),
+            End::Timeout => dev.handle_timeout(3000),
+            End::BadBytes => {
+                a.send_raw(
+                    &mut dev,
+                    &[0x3b, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff],
+                );
+            }
+            End::Overflow => {
+                // Asks for more answers than the queue holds.
+                let calls: Vec<Call> = (0..20).map(|_| call(g, oca_gain::GET_GAIN, &())).collect();
+                dev.receive(a.session(), &command_pdu(&calls), 0);
+            }
+            End::Evicted => {
+                let _c = Peer::connect(&mut dev);
+            }
+        }
+        assert!(!dev.is_open(a.session()), "{end:?}: still open");
+        assert_eq!(
+            dev.tree().lock(g),
+            (aes70_model::OcaLockState::NoLock, None),
+            "{end:?}: lock kept"
+        );
+        let got = new_style(&notifications(&mut w, &mut dev));
+        assert!(
+            got.iter().any(|n| n.1 == SYNCHRONIZE_STATE),
+            "{end:?}: no SynchronizeState: {got:?}"
+        );
+        set_gain(&mut b, &mut dev, g, 2.0);
+        assert!(
+            !new_style(&notifications(&mut b, &mut dev)).is_empty(),
+            "{end:?}: notifications still off"
+        );
+    }
+}
+
+fn oca_root_lock() -> MethodId {
+    aes70_model::oca_root::SET_LOCK_NO_WRITE
+}
+
 #[test]
 fn remove_subscription() {
     let (mut dev, g) = device();
