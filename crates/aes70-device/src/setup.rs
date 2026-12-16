@@ -26,6 +26,12 @@ pub struct DeviceInfo {
     pub name: String,
     /// The product's revision.
     pub version: String,
+    /// The manufacturer's IEEE company ID (OUI); `GetManufacturer` and the
+    /// deprecated `GetModelGUID` answer it. Zeros when not set.
+    pub organization_id: [u8; 3],
+    /// The manufacturer's own code for the model, which the deprecated
+    /// `GetModelGUID` answers. Zeros when not set.
+    pub model_code: [u8; 4],
 }
 
 /// Bounds on what peers can make the device hold.

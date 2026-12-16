@@ -125,8 +125,6 @@ mod tests {
         dev.add(root, "Twin", Mute::new("", false)).unwrap();
         dev.add(root, "MIX", Mute::new("", false)).unwrap();
         dev.add(root, "mix", Mute::new("", false)).unwrap();
-        let blank = dev.add(root, "", Block::new()).unwrap();
-        dev.add(blank, "Inner", Mute::new("", false)).unwrap();
         let addr = serve(dev);
         let client = connect_tcp(addr, Limits::default()).await.unwrap();
         let walked = tokio::time::timeout(

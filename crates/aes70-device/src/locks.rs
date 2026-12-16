@@ -10,6 +10,8 @@ use aes70_model::{oca_root, ClassInfo, MethodId, OcaLockState, OcaStatus};
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
+const DEVICE_MANAGER_ONO: u32 = aes70_model::object_numbers::DEVICE_MANAGER;
+
 /// The methods any session may call on an object another session holds
 /// `LockNoReadWrite` on.
 const ALLOWED_UNDER_NO_READ_WRITE: [MethodId; 4] = [
@@ -59,7 +61,26 @@ impl Locks {
         s: SessionId,
         method: MethodId,
     ) -> Result<(), OcaStatus> {
-        let Some(lock) = self.held.get(&ono) else {
+        self.check_lock_on(ono, class, s, method)?;
+        // A lock on the device manager locks the whole device (AES70-1-2024
+        // clause 26 rule 10): the same rule applies to every other object.
+        // Locks on the objects themselves are untouched by it (rule 11).
+        if ono != DEVICE_MANAGER_ONO {
+            self.check_lock_on(DEVICE_MANAGER_ONO, class, s, method)?;
+        }
+        Ok(())
+    }
+
+    /// As [`Locks::check`], for the lock (if any) on object `lock_ono`
+    /// against a call of `method` of `class`.
+    fn check_lock_on(
+        &self,
+        lock_ono: u32,
+        class: &ClassInfo,
+        s: SessionId,
+        method: MethodId,
+    ) -> Result<(), OcaStatus> {
+        let Some(lock) = self.held.get(&lock_ono) else {
             return Ok(());
         };
         if lock.holder == s {

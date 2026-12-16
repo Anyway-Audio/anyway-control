@@ -12,9 +12,9 @@ use aes70_device::generated::*;
 use aes70_device::testing::Peer;
 use aes70_device::{impl_object, Context, Device, DeviceInfo, Handle, Limits};
 use aes70_model::{
-    oca_gain, oca_string_actuator, oca_subscription_manager as sm, EventId, MethodId, OcaDB,
-    OcaEvent, OcaEventID, OcaMethod, OcaMethodID, OcaNotificationDeliveryMode, OcaPropertyID,
-    OcaStatus, PropertyId, TypeDesc,
+    oca_gain, oca_string_actuator, oca_subscription_manager as sm, oca_worker, EventId, MethodId,
+    OcaDB, OcaEvent, OcaEventID, OcaMethod, OcaMethodID, OcaNotificationDeliveryMode,
+    OcaPropertyID, OcaStatus, PropertyId, TypeDesc,
 };
 use aes70_ocp1::{decode_pdu, encode_pdu, Command, Framer, Params, Pdu, PropertyChangedRaw, Value};
 
@@ -389,7 +389,7 @@ fn disable_and_reenable() {
         .unwrap();
     set_gain(&mut a, &mut dev, g, 1.0);
     assert!(a.take_notifications().is_empty(), "A disabled its own");
-    assert_eq!(new_style(&notifications(&mut b, &mut dev)).len(), 1);
+    assert!(notifications(&mut b, &mut dev).is_empty(), "and B's");
 
     let () = a
         .call(
@@ -404,6 +404,211 @@ fn disable_and_reenable() {
     assert_eq!(got.len(), 1);
     let data = PropertyChangedRaw::parse(&got[0].2).unwrap();
     assert_eq!(data.value_as::<f32>().unwrap(), 2.0);
+    assert_eq!(new_style(&notifications(&mut b, &mut dev)).len(), 1);
+}
+
+const NOTIFICATIONS_DISABLED: EventId = EventId { level: 3, index: 1 };
+const SYNCHRONIZE_STATE: EventId = EventId { level: 3, index: 2 };
+
+fn disable(p: &mut Peer, dev: &mut Device) {
+    let () = p
+        .call(dev, SUBSCRIPTION_MANAGER, sm::DISABLE_NOTIFICATIONS, &())
+        .unwrap();
+}
+
+fn re_enable(p: &mut Peer, dev: &mut Device) {
+    let () = p
+        .call(dev, SUBSCRIPTION_MANAGER, sm::RE_ENABLE_NOTIFICATIONS, &())
+        .unwrap();
+}
+
+/// Subscribes `p` to event `event` of the subscription manager.
+fn watch_manager(p: &mut Peer, dev: &mut Device, event: EventId) {
+    let () = p
+        .call(
+            dev,
+            SUBSCRIPTION_MANAGER,
+            sm::ADD_SUBSCRIPTION2,
+            &(
+                OcaEvent {
+                    emitter_o_no: SUBSCRIPTION_MANAGER,
+                    event_id: OcaEventID {
+                        def_level: event.level,
+                        event_index: event.index,
+                    },
+                },
+                NORMAL,
+                Vec::<u8>::new(),
+            ),
+        )
+        .unwrap();
+}
+
+/// DisableNotifications stops every subscriber's notifications, not the
+/// caller's alone, and raises NotificationsDisabled (3.1) once, to its
+/// subscribers (the manager's own events are not disabled).
+#[test]
+fn disable_is_device_wide_and_raises_the_event() {
+    let (mut dev, g) = device();
+    let mut a = Peer::connect(&mut dev);
+    let mut b = Peer::connect(&mut dev);
+    let mut w = Peer::connect(&mut dev);
+    add2(&mut a, &mut dev, g).unwrap();
+    add2(&mut b, &mut dev, g).unwrap();
+    watch_manager(&mut w, &mut dev, NOTIFICATIONS_DISABLED);
+    watch_manager(&mut w, &mut dev, SYNCHRONIZE_STATE);
+    disable(&mut a, &mut dev);
+    let got = new_style(&notifications(&mut w, &mut dev));
+    assert_eq!(
+        got,
+        [(SUBSCRIPTION_MANAGER, NOTIFICATIONS_DISABLED, vec![])]
+    );
+    // Again: no state change, no second event.
+    disable(&mut b, &mut dev);
+    assert!(notifications(&mut w, &mut dev).is_empty());
+    set_gain(&mut a, &mut dev, g, 1.0);
+    assert!(a.take_notifications().is_empty());
+    assert!(notifications(&mut b, &mut dev).is_empty());
+}
+
+/// ReEnableNotifications (by any session) raises SynchronizeState (3.2)
+/// with the objects that raised events meanwhile, each once, whether or not
+/// anyone had subscribed to them; then notifications flow again.
+#[test]
+fn re_enable_raises_synchronize_state_with_the_changed_objects() {
+    let (mut dev, g) = device();
+    let mut a = Peer::connect(&mut dev);
+    let mut b = Peer::connect(&mut dev);
+    let mut w = Peer::connect(&mut dev);
+    add2(&mut b, &mut dev, g).unwrap();
+    watch_manager(&mut w, &mut dev, SYNCHRONIZE_STATE);
+    // Re-enabling when nothing is disabled raises nothing.
+    re_enable(&mut a, &mut dev);
+    assert!(notifications(&mut w, &mut dev).is_empty());
+    disable(&mut a, &mut dev);
+    set_gain(&mut a, &mut dev, g, 1.0);
+    set_gain(&mut a, &mut dev, g, 2.0);
+    // The device's own change of an object nobody subscribed to.
+    let () = a
+        .call(&mut dev, 100, oca_worker::SET_LABEL, &("x".to_string(),))
+        .unwrap();
+    re_enable(&mut b, &mut dev);
+    let got = new_style(&notifications(&mut w, &mut dev));
+    assert_eq!(got.len(), 1);
+    assert_eq!(
+        (got[0].0, got[0].1),
+        (SUBSCRIPTION_MANAGER, SYNCHRONIZE_STATE)
+    );
+    // OcaList of object numbers, ascending: u16 count, then each u32.
+    assert_eq!(got[0].2, [0, 2, 0, 0, 0, 100, 0, 0, 0x10, 0x00]);
+    set_gain(&mut a, &mut dev, g, 3.0);
+    assert_eq!(new_style(&notifications(&mut b, &mut dev)).len(), 1);
+}
+
+/// When the session that disabled notifications ends, they are re-enabled.
+#[test]
+fn the_disabling_session_ending_re_enables() {
+    let (mut dev, g) = device();
+    let mut a = Peer::connect(&mut dev);
+    let mut b = Peer::connect(&mut dev);
+    let mut w = Peer::connect(&mut dev);
+    add2(&mut b, &mut dev, g).unwrap();
+    watch_manager(&mut w, &mut dev, SYNCHRONIZE_STATE);
+    disable(&mut a, &mut dev);
+    set_gain(&mut a, &mut dev, g, 1.0);
+    dev.disconnect(a.session());
+    let got = new_style(&notifications(&mut w, &mut dev));
+    assert_eq!(got.len(), 1);
+    assert_eq!(got[0].2, [0, 1, 0, 0, 0x10, 0x00]);
+    let mut c = Peer::connect(&mut dev);
+    set_gain(&mut c, &mut dev, g, 2.0);
+    assert_eq!(new_style(&notifications(&mut b, &mut dev)).len(), 1);
+}
+
+/// Every way a session ends (disconnect, heartbeat timeout, undecodable
+/// bytes, its own queue overflowing, eviction for a newcomer) releases its
+/// locks and turns back on the notifications it turned off.
+#[test]
+fn every_way_a_session_ends_releases_locks_and_re_enables() {
+    #[derive(Clone, Copy, Debug)]
+    enum End {
+        Disconnect,
+        Timeout,
+        BadBytes,
+        Overflow,
+        Evicted,
+    }
+    for end in [
+        End::Disconnect,
+        End::Timeout,
+        End::BadBytes,
+        End::Overflow,
+        End::Evicted,
+    ] {
+        let mut limits = Limits::default();
+        limits.max_sessions = 3;
+        limits.min_idle_evict_ms = 0;
+        // Room for A's lock and disable responses, not for much more.
+        limits.max_queued_bytes = if matches!(end, End::Overflow) {
+            120
+        } else {
+            1 << 20
+        };
+        let (mut dev, g) = device_with(limits);
+        let mut a = Peer::connect(&mut dev);
+        let mut b = Peer::connect(&mut dev);
+        let mut w = Peer::connect(&mut dev);
+        if matches!(end, End::Timeout) {
+            a.keep_alive(&mut dev, aes70_ocp1::KeepAlive::Seconds(1));
+        }
+        add2(&mut b, &mut dev, g).unwrap();
+        watch_manager(&mut w, &mut dev, SYNCHRONIZE_STATE);
+        let () = a.call(&mut dev, g, oca_root_lock(), &()).unwrap();
+        disable(&mut a, &mut dev);
+        assert_eq!(
+            dev.tree().lock(g),
+            (aes70_model::OcaLockState::LockNoWrite, Some(a.session())),
+            "{end:?}"
+        );
+        match end {
+            End::Disconnect => dev.disconnect(a.session()),
+            End::Timeout => dev.handle_timeout(3000),
+            End::BadBytes => {
+                a.send_raw(
+                    &mut dev,
+                    &[0x3b, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff],
+                );
+            }
+            End::Overflow => {
+                // Asks for more answers than the queue holds.
+                let calls: Vec<Call> = (0..20).map(|_| call(g, oca_gain::GET_GAIN, &())).collect();
+                dev.receive(a.session(), &command_pdu(&calls), 0);
+            }
+            End::Evicted => {
+                let _c = Peer::connect(&mut dev);
+            }
+        }
+        assert!(!dev.is_open(a.session()), "{end:?}: still open");
+        assert_eq!(
+            dev.tree().lock(g),
+            (aes70_model::OcaLockState::NoLock, None),
+            "{end:?}: lock kept"
+        );
+        let got = new_style(&notifications(&mut w, &mut dev));
+        assert!(
+            got.iter().any(|n| n.1 == SYNCHRONIZE_STATE),
+            "{end:?}: no SynchronizeState: {got:?}"
+        );
+        set_gain(&mut b, &mut dev, g, 2.0);
+        assert!(
+            !new_style(&notifications(&mut b, &mut dev)).is_empty(),
+            "{end:?}: notifications still off"
+        );
+    }
+}
+
+fn oca_root_lock() -> MethodId {
+    aes70_model::oca_root::SET_LOCK_NO_WRITE
 }
 
 #[test]
@@ -493,7 +698,7 @@ fn list_forms() {
     assert_eq!(statuses, [OcaStatus::OK, OcaStatus::OK]);
     set_gain(&mut p, &mut dev, g, 3.0);
     assert_eq!(new_style(&p.take_notifications()).len(), 1);
-    // Lists of different lengths, or an unknown object: nothing is added.
+    // Lists of different lengths: no attempt is made, the call fails.
     let r: Result<(Vec<OcaStatus>,), _> = p.call(
         &mut dev,
         SUBSCRIPTION_MANAGER,
@@ -506,18 +711,21 @@ fn list_forms() {
         ),
     );
     assert_eq!(r.unwrap_err(), OcaStatus::ParameterError);
-    let r: Result<(Vec<OcaStatus>,), _> = p.call(
-        &mut dev,
-        SUBSCRIPTION_MANAGER,
-        sm::ADD_PROPERTY_CHANGE_SUBSCRIPTION2_LIST,
-        &(
-            vec![100, 9999],
-            vec![prop(LABEL), prop(LABEL)],
-            NORMAL,
-            Vec::<u8>::new(),
-        ),
-    );
-    assert_eq!(r.unwrap_err(), OcaStatus::BadONo);
+    // An unknown object fails its own pair only; the call is OK.
+    let (statuses,): (Vec<OcaStatus>,) = p
+        .call(
+            &mut dev,
+            SUBSCRIPTION_MANAGER,
+            sm::ADD_PROPERTY_CHANGE_SUBSCRIPTION2_LIST,
+            &(
+                vec![100, 9999],
+                vec![prop(LABEL), prop(LABEL)],
+                NORMAL,
+                Vec::<u8>::new(),
+            ),
+        )
+        .unwrap();
+    assert_eq!(statuses, [OcaStatus::OK, OcaStatus::BadONo]);
     let () = p
         .call(
             &mut dev,
@@ -535,39 +743,91 @@ fn list_forms() {
     assert!(p.take_notifications().is_empty());
 }
 
-/// 3.14 adds every pair or none: an overflow part-way through the list
-/// takes back the pairs already added.
+/// 3.14 answers OK with one status per pair: an overflow part-way through
+/// fails the pairs after it and keeps the pairs before it.
 #[test]
-fn property_list_rolls_back_on_overflow() {
+fn property_list_reports_each_pair() {
     let mut limits = Limits::default();
     limits.max_subscriptions_per_session = 3;
     let (mut dev, g) = device_with(limits);
     let mut p = Peer::connect(&mut dev);
     add2(&mut p, &mut dev, g).unwrap();
     // Two pairs fit, the third does not.
-    let r: Result<(Vec<OcaStatus>,), _> = p.call(
+    let (statuses,): (Vec<OcaStatus>,) = p
+        .call(
+            &mut dev,
+            SUBSCRIPTION_MANAGER,
+            sm::ADD_PROPERTY_CHANGE_SUBSCRIPTION2_LIST,
+            &(
+                vec![g, g, g],
+                vec![
+                    prop(oca_gain::PROP_GAIN),
+                    prop(LABEL),
+                    prop(PropertyId { level: 2, index: 4 }),
+                ],
+                NORMAL,
+                Vec::<u8>::new(),
+            ),
+        )
+        .unwrap();
+    assert_eq!(
+        statuses,
+        [OcaStatus::OK, OcaStatus::OK, OcaStatus::BufferOverflow]
+    );
+    // The plain subscription and the 4.1 pair both deliver.
+    set_gain(&mut p, &mut dev, g, 1.0);
+    assert_eq!(new_style(&p.take_notifications()).len(), 2);
+    assert_eq!(add2(&mut p, &mut dev, 100), Err(OcaStatus::BufferOverflow));
+}
+
+/// An identical property-change subscription (emitter, property, delivery
+/// mode, destination) is not added again: the list reports InvalidRequest
+/// for it, whether it was held before or comes twice in the list, and so
+/// does 3.13.
+#[test]
+fn identical_property_subscription_is_invalid_request() {
+    let (mut dev, g) = device();
+    let mut p = Peer::connect(&mut dev);
+    let add = |p: &mut Peer, dev: &mut Device, pairs: Vec<(u32, PropertyId)>| {
+        let (e, pr): (Vec<u32>, Vec<OcaPropertyID>) =
+            pairs.into_iter().map(|(e, pr)| (e, prop(pr))).unzip();
+        p.call::<_, (Vec<OcaStatus>,)>(
+            dev,
+            SUBSCRIPTION_MANAGER,
+            sm::ADD_PROPERTY_CHANGE_SUBSCRIPTION2_LIST,
+            &(e, pr, NORMAL, Vec::<u8>::new()),
+        )
+        .unwrap()
+        .0
+    };
+    assert_eq!(
+        add(
+            &mut p,
+            &mut dev,
+            vec![(g, oca_gain::PROP_GAIN), (g, oca_gain::PROP_GAIN)]
+        ),
+        [OcaStatus::OK, OcaStatus::InvalidRequest]
+    );
+    assert_eq!(
+        add(&mut p, &mut dev, vec![(g, oca_gain::PROP_GAIN), (g, LABEL)]),
+        [OcaStatus::InvalidRequest, OcaStatus::OK]
+    );
+    let r: Result<(), _> = p.call(
         &mut dev,
         SUBSCRIPTION_MANAGER,
-        sm::ADD_PROPERTY_CHANGE_SUBSCRIPTION2_LIST,
-        &(
-            vec![g, g, g],
-            vec![
-                prop(oca_gain::PROP_GAIN),
-                prop(LABEL),
-                prop(PropertyId { level: 2, index: 4 }),
-            ],
-            NORMAL,
-            Vec::<u8>::new(),
-        ),
+        sm::ADD_PROPERTY_CHANGE_SUBSCRIPTION2,
+        &(g, prop(LABEL), NORMAL, Vec::<u8>::new()),
     );
-    assert_eq!(r.unwrap_err(), OcaStatus::BufferOverflow);
-    // Only the plain subscription delivers: the 4.1 pair was taken back.
+    assert_eq!(r, Err(OcaStatus::InvalidRequest));
+    // Another session's identical subscription is its own.
+    let mut q = Peer::connect(&mut dev);
+    assert_eq!(
+        add(&mut q, &mut dev, vec![(g, oca_gain::PROP_GAIN)]),
+        [OcaStatus::OK]
+    );
+    // Held once: one notification each.
     set_gain(&mut p, &mut dev, g, 1.0);
     assert_eq!(new_style(&p.take_notifications()).len(), 1);
-    // And its place in the limit is free again: two more fit, not three.
-    add2(&mut p, &mut dev, 100).unwrap();
-    add2(&mut p, &mut dev, 1).unwrap();
-    assert_eq!(add2(&mut p, &mut dev, 4), Err(OcaStatus::BufferOverflow));
 }
 
 #[test]
@@ -637,6 +897,9 @@ fn limit_is_buffer_overflow() {
     add2(&mut q, &mut dev, 100).unwrap();
 }
 
+/// Of the subscription methods only the two EV1 ones (3.1 and 3.5) carry a
+/// context; the model allows none or at most four bytes, and the device says
+/// four.
 #[test]
 fn subscriber_context_length() {
     let (mut dev, g) = device();
@@ -649,10 +912,36 @@ fn subscriber_context_length() {
             &(),
         )
         .unwrap();
-    assert_eq!(max, 255);
-    add1(&mut p, &mut dev, g, &[0; 255]).unwrap();
+    assert_eq!(max, 4);
+    add1(&mut p, &mut dev, g, &[]).unwrap();
+    add1(&mut p, &mut dev, g, &[1, 2, 3, 4]).unwrap();
     assert_eq!(
-        add1(&mut p, &mut dev, 100, &[0; 256]),
+        add1(&mut p, &mut dev, 100, &[0; 5]),
+        Err(OcaStatus::ParameterOutOfRange)
+    );
+    assert_eq!(
+        add1(&mut p, &mut dev, 100, &[0; 255]),
+        Err(OcaStatus::ParameterOutOfRange)
+    );
+    // The same limit for 3.5.
+    let add5 = |p: &mut Peer, dev: &mut Device, context: &[u8]| -> Result<(), OcaStatus> {
+        p.call(
+            dev,
+            SUBSCRIPTION_MANAGER,
+            sm::ADD_PROPERTY_CHANGE_SUBSCRIPTION,
+            &(
+                g,
+                prop(oca_gain::PROP_GAIN),
+                subscriber(),
+                context.to_vec(),
+                NORMAL,
+                Vec::<u8>::new(),
+            ),
+        )
+    };
+    add5(&mut p, &mut dev, &[9; 4]).unwrap();
+    assert_eq!(
+        add5(&mut p, &mut dev, &[9; 5]),
         Err(OcaStatus::ParameterOutOfRange)
     );
 }
@@ -795,18 +1084,10 @@ fn text_gain_pairs(text: u32, gain: u32) -> Vec<Call> {
 #[test]
 fn early_flush_keeps_responses_before_their_notifications() {
     let (mut dev, text, gain) = text_and_gain(4096);
-    // A subscriber to the text with notifications off: its events are kept
-    // (they have a subscriber) but reach no one.
+    // A subscriber to the text that never reads: its events are kept (they
+    // have a subscriber) until delivered, which closes it.
     let mut quiet = Peer::connect(&mut dev);
     add2(&mut quiet, &mut dev, text.ono()).unwrap();
-    let () = quiet
-        .call(
-            &mut dev,
-            SUBSCRIPTION_MANAGER,
-            sm::DISABLE_NOTIFICATIONS,
-            &(),
-        )
-        .unwrap();
     let mut p = Peer::connect(&mut dev);
     add2(&mut p, &mut dev, gain.ono()).unwrap();
     p.poll(&mut dev);
@@ -917,7 +1198,10 @@ fn subscription_rules_are_provisional() {
         "dropped at once",
         "stops its PDU",
         "AddSubscription2List with a refused",
+        "answers OK with one status per pair",
+        "identical subscription answers InvalidRequest",
         "takes the new context",
+        "a subscriber context longer than 4 bytes",
         "given to a removal are ignored",
         "longer than 255 bytes",
         "gets a notification in each",

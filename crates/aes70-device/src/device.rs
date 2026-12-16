@@ -52,8 +52,9 @@ fn event_bytes(event: &RaisedEvent) -> usize {
     core::mem::size_of::<RaisedEvent>().saturating_add(event.data.len())
 }
 
-/// Role of the root block. Provisional.
-const ROOT_ROLE: &str = "Root";
+/// Role of the root block: empty, the value A1 8.3.1 reserves for it.
+/// Provisional.
+const ROOT_ROLE: &str = "";
 /// Role (and name in `GetManagers`) of the device manager. Provisional.
 const DEVICE_MANAGER_ROLE: &str = "DeviceManager";
 /// Role (and name in `GetManagers`) of the subscription manager. Provisional.
@@ -178,6 +179,7 @@ impl Device {
         object: T,
     ) -> Result<Handle<T>, AddError> {
         self.check_parent(parent)?;
+        Self::check_role(role)?;
         let mut ono = self.next_ono;
         while self.tree.contains(ono) {
             ono = ono.checked_add(1).ok_or(AddError::ObjectNumberInUse)?;
@@ -200,6 +202,7 @@ impl Device {
         object: T,
     ) -> Result<Handle<T>, AddError> {
         self.check_parent(parent)?;
+        Self::check_role(role)?;
         if self.tree.contains(ono) {
             return Err(AddError::ObjectNumberInUse);
         }
@@ -252,8 +255,7 @@ impl Device {
     }
 
     /// Sets whether object `ono` can be locked. Objects are lockable when
-    /// added, except the root block and the managers, which start not
-    /// lockable. Making a locked object not lockable ends its lock. No effect
+    /// added. Making a locked object not lockable ends its lock. No effect
     /// on an object that does not exist.
     pub fn set_lockable(&mut self, ono: u32, lockable: bool) {
         if !self.tree.set_lockable(ono, lockable) || lockable {
@@ -450,14 +452,11 @@ impl Device {
     }
 
     /// Records an object; the caller has checked the number and parent.
-    /// The root block and an object at a manager's number start not
-    /// lockable (Provisional); every other object starts lockable.
+    /// Every object starts lockable: the model says all concrete managers
+    /// are, and A2 B.3.1 lets only read-only objects answer False.
     fn place(&mut self, ono: u32, role: &str, parent: Option<u32>, object: Box<dyn Object>) {
         self.tree
             .insert(ono, object.class(), cut_text(role.to_string()), parent);
-        if ono == ROOT_BLOCK_ONO || MANAGER_NUMBERS.contains(&ono) {
-            self.tree.set_lockable(ono, false);
-        }
         self.objects.insert(ono, object);
     }
 
@@ -493,6 +492,15 @@ impl Device {
         events
     }
 
+    /// The empty role is the root block's alone (AES70-1-2024 8.3.1).
+    fn check_role(role: &str) -> Result<(), AddError> {
+        if role.is_empty() {
+            Err(AddError::EmptyRole)
+        } else {
+            Ok(())
+        }
+    }
+
     fn check_parent(&self, parent: Handle<Block>) -> Result<(), AddError> {
         let class = self
             .tree
@@ -512,8 +520,16 @@ impl Device {
         let mut closing = alloc::vec![s];
         while let Some(s) = closing.pop() {
             self.sessions.remove(&s);
+            let was_disabler = self.subscriptions.disabler() == Some(s);
             self.subscriptions.remove_session(s);
             let mut events = Vec::new();
+            if was_disabler {
+                // Its notifications-off ends with it, as ReEnableNotifications
+                // would end it.
+                if let Some(object_list) = self.subscriptions.enable() {
+                    events.extend(synchronize_state(object_list));
+                }
+            }
             for ono in self.tree.locks_mut().release_session(s) {
                 lock_changed(&self.tree, ono, OcaLockState::NoLock, &mut events);
             }
@@ -809,6 +825,18 @@ fn failed_answers(answers: &[Answer]) -> Vec<Response<'static>> {
             params: &[],
         })
         .collect()
+}
+
+/// The `SynchronizeState` event of the subscription manager for
+/// `object_list`, as `ReEnableNotifications` raises it; `None` when it does
+/// not encode.
+fn synchronize_state(object_list: Vec<u32>) -> Option<RaisedEvent> {
+    let data = aes70_ocp1::to_bytes(&aes70_model::OcaObjectListEventData { object_list }).ok()?;
+    Some(RaisedEvent {
+        emitter: object_numbers::SUBSCRIPTION_MANAGER,
+        event: aes70_model::oca_subscription_manager::EVENT_SYNCHRONIZE_STATE,
+        data,
+    })
 }
 
 #[cfg(test)]

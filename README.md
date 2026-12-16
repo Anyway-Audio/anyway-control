@@ -121,6 +121,29 @@ first below (AES70-3-2024 conformance); and one new crate.
   so older Primo devices announce 1), no longer Provisional; the crate
   depends on `aes70-model`. New `aes70_model::OCA_VERSION`.
 
+- Behaviour changes in `aes70-device` (AES70-1-2024 and AES70-2-2024
+  conformance; none changes a signature). Breaks for a controller that
+  relied on the old behaviour: the root block's role is empty, not
+  `"Root"`; the managers and the root block are lockable, and a lock
+  on the device manager locks every object for the other sessions;
+  a subscriber context over 4 bytes (was 255) is `ParameterOutOfRange`, and
+  `GetMaximumSubscriberContextLength` answers 4;
+  `AddPropertyChangeSubscription2List` answers `OK` with one status per pair
+  (not all or none), and an identical property-change subscription is
+  `InvalidRequest` there and in `AddPropertyChangeSubscription2`;
+  `DisableNotifications` and `ReEnableNotifications` act on the whole
+  device and raise the subscription manager's `NotificationsDisabled` and
+  `SynchronizeState` events. Additions: the device manager answers the
+  methods AES70-2-2018 required (`GetModelDescription`, `GetModelGUID`,
+  `GetDeviceRevisionID`, `GetState`, `GetEnabled`), and `DeviceInfo` has
+  `organization_id` and `model_code`. Not done: `GetMembersRecursive` (3.6)
+  answers only the 2024 form (the model gives the 2018 form the same ID and
+  nothing in a request tells them apart), and the status codes
+  `BadFormat`, `ProcessingFailed`, `PartiallySucceeded`, `Timeout`,
+  `PermissionDenied`, `OutOfMemory`, `Busy` and `ProtocolVersionError` are
+  still never returned (the model's one-line meanings do not settle when).
+  See the `aes70-device` README.
+
 - `aes70-device`: new `Limits::max_trusted_keep_alive_ms` (default
   60_000). In a full session table, a session whose keep-alive interval is
   longer counts as one without a heartbeat, so the idle rule can evict it

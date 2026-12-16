@@ -216,7 +216,7 @@ fn watch_all_shows_the_meter_moving() {
     let gain_1 = lines.iter().position(|l| *l == "Ch 1/Gain.Gain = 0");
     let mute_2 = lines.iter().position(|l| *l == "Ch 2/Mute.State = Unmuted");
     assert!(gain_1.unwrap() < mute_2.unwrap(), "{text}");
-    assert!(lines.contains(&"/.Role = \"Root\""), "{text}");
+    assert!(lines.contains(&"/.Role = \"\""), "{text}");
     // Then five changes, all of them the meters.
     assert!(lines.len() > 5, "{text}");
     for line in &lines[lines.len() - 5..] {

@@ -218,8 +218,9 @@ assert_eq!(saved.try_recv().as_deref(), Ok("Stage Left"));
   interval with nothing sent, and closes the session after three intervals with
   nothing received.
 - Locks: a lock belongs to the session that set it and ends with it. Objects
-  you add are lockable; the root block and the managers are not, and
-  `Device::set_lockable` changes that.
+  you add are lockable, and so are the root block and the managers.
+  `Device::set_lockable` changes that. A lock on
+  the device manager (object 1) locks the whole device for other sessions.
 - `controls`: ready-made `Gain`, `Mute`, `Polarity`, `Delay`, `Switch`,
   `LevelSensor` and the basic actuators and sensors (`BooleanActuator`,
   `Int8Actuator` ... `Float64Sensor`, `StringActuator`, `BitstringSensor`,
@@ -288,6 +289,19 @@ in each string setting.
 - Checked against one controller only (AES70py, by `scripts/device-check.sh`);
   not yet against AES70 Explorer, other controllers, real devices or the
   compliance tool.
+- A 2018-era controller calling `GetMembersRecursive` (3.6) gets the 2024
+  list (`OcaBlockMember`), not the 2018 one (`OcaObjectSearchResult`): the
+  model reuses the method ID with another result type and a request carries
+  nothing to tell the two apart, so the device does not guess. The
+  controller side uses `GetActionObjects` (3.5), which has one form.
+- Status codes the device never returns: `BadFormat` (a parameter that does
+  not decode answers `ParameterError`), `ProcessingFailed`,
+  `PartiallySucceeded` (the model has the subscription lists answer `OK`
+  with a status per item), `Timeout` (no method here has a timeout),
+  `PermissionDenied` (no access control), `OutOfMemory`, `Busy` and
+  `ProtocolVersionError` (any non-zero protocol version is accepted). The
+  model gives each only a one-line meaning, not the cases, so none is
+  guessed. `BufferOverflow` also answers a session's subscription limit.
 - Classes other than the ready-made ones answer `NotImplemented` until you
   implement them.
 
@@ -303,6 +317,51 @@ Not yet released; the version is still `0.1.0-alpha.5`.
   controller announcing 65535 s could hold a seat silently for some 54 h.
   Nothing changes on the wire, nor while seats are free. `Limits` is
   `#[non_exhaustive]`, so the new field breaks no caller. Provisional.
+- **Behaviour change:** the managers and the root block are now
+  lockable from the start (AES70-2-2024 B.3.1 lets only read-only objects
+  say they are not), and a lock on the device manager locks every other
+  object for other sessions, leaving their own locks as they were
+  (AES70-1-2024 clause 26 rules 10 and 11). Before, the root block and every
+  manager answered `NotImplemented` to a lock (the model says all concrete
+  managers are lockable). A device that relied on the old default calls
+  `Device::set_lockable(ono, false)`.
+  Provisional.
+- **Behaviour change:** an old-style subscription (`AddSubscription` 3.1, `AddPropertyChangeSubscription` 3.5) with a subscriber context over 4 bytes is refused with `ParameterOutOfRange` (the limit was 255), and `GetMaximumSubscriberContextLength` answers 4 (was 255). The model allows no context or at most four bytes, and says arbitrary lengths were allowed in 2015 only. Provisional.
+- **Behaviour change:** `AddPropertyChangeSubscription2List` (3.14) answers
+  `OK` with one status per pair (it added all or none, and failed with the
+  first bad status); a pair that fails (unknown object, session limit) no
+  longer undoes the pairs before it. A subscription identical to one held
+  (same emitter, property, delivery mode and destination) is reported
+  `InvalidRequest` in the list and by `AddPropertyChangeSubscription2`
+  (3.13), as the model says; both answered `OK` before. `AddSubscription2`
+  and its list are unchanged (the model has no such rule for them).
+  Provisional.
+- **Behaviour change:** `DisableNotifications` and `ReEnableNotifications`
+  now act on the whole device, as the model says: while notifications are off
+  no subscriber gets any (the subscription manager's own events excepted),
+  `NotificationsDisabled` (3.1) is raised when they go off, and
+  `SynchronizeState` (3.2) with the numbers of the objects that raised events
+  meanwhile when they come on, by `ReEnableNotifications` from any session or
+  automatically when the session that turned them off ends. They acted on the
+  calling session only, and raised nothing. The `State` property raises no
+  `PropertyChanged`. Provisional.
+- **2018 controllers:** the deprecated device manager methods that
+  AES70-2-2018 (B.4.3) required now answer real values instead of
+  `NotImplemented`: `GetModelDescription`, `GetModelGUID`,
+  `GetDeviceRevisionID`, `GetState` and `GetEnabled` (true until a hook sets
+  otherwise; `SetEnabled` stays the hook's). New `DeviceInfo` fields
+  `organization_id` and `model_code` (`DeviceInfo` is `#[non_exhaustive]`:
+  not a break) fill `GetModelGUID` and the manufacturer's organization ID in
+  `GetManufacturer` (zeros before). `GetMembersRecursive` (3.6) still
+  answers in the 2024 form: see "What is not there yet". Provisional.
+- **Behaviour change:** the root block's role is now empty, not `"Root"`:
+  AES70-1-2024 8.3.1 reserves the empty Role for the root block. A
+  controller that looked for the role `"Root"` must look at object 100
+  instead. **Breaking:** `AddError` is not
+  `#[non_exhaustive]` and has a new variant, `EmptyRole`: `Device::add` and
+  `add_at` refuse an empty role for any other object (the reserved value),
+  and a `match` on `AddError` without a wildcard no longer compiles.
+  Provisional.
 - `DeviceManager::set_operational_state`: its documentation says what
   happens to details longer than 65,535 bytes (held, not sent:
   `GetOperationalState` answers `DeviceError`).
@@ -372,8 +431,9 @@ Not yet released; the version is still `0.1.0-alpha.5`.
   held. A lock is checked before the hook. A hook answer of `Err(OK)`, or
   text over 255 bytes, is answered `DeviceError` and keeps nothing. With a
   hook, the other items work: `GetDeviceRole` and `GetMessage` answer the
-  value kept (empty before), `GetUserInventoryCode`, `GetEnabled` and
-  `GetLoggingEnabled` answer `NotImplemented` until a value is accepted.
+  value kept (empty before), `GetUserInventoryCode` and
+  `GetLoggingEnabled` answer `NotImplemented` until a value is accepted
+  (`GetEnabled` answers `true`).
   `SetResetKey` is deliberately not covered. The hook runs on the device's
   task and must return quickly and never call back into the device (see
   "Saving or refusing the device name" in the aes70-device README). A
@@ -400,7 +460,7 @@ nor the wire-format notes settle, one line each:
 - a call claiming more parameters than the typed inputs, with no bytes after them, is ParameterError (every OCP.1 value takes at least one byte)
 - responses and notifications sent by a controller are ignored
 - a PDU of an undefined type (above 5) is ignored before any other check of its header
-- the root block's role is "Root"
+- the root block's role is empty (AES70-1-2024 8.3.1 reserves the empty Role for the root block, without saying outright that the root block has it); Device::add and add_at refuse an empty role for any other object with AddError::EmptyRole
 - the device manager's role is "DeviceManager"
 - the device manager's name in GetManagers is "DeviceManager"
 - a manager added at its fixed object number is a member of no block
@@ -430,22 +490,24 @@ nor the wire-format notes settle, one line each:
 - an old-style notification (PDU type 2) has parameter count 2: the context and the event
 - notifications are delivered over the same session only: a non-empty destination address, or delivery mode Lightweight, is refused with NotImplemented
 - subscribing to an object that does not exist is BadONo
-- adding a subscription the session already holds (same event, property filter and style; for the old style the same subscriber method) twice is OK and delivers once
+- adding a subscription the session already holds (same event, property filter and style; for the old style the same subscriber method) twice is OK and delivers once, except through AddPropertyChangeSubscription2 (3.13) and its list (3.14), whose identical subscription answers InvalidRequest (the model says so there and not for AddSubscription2)
 - adding an old-style subscription the session already holds takes the new context
 - removing a subscription that does not exist, or one on an object that does not exist, is OK
 - the delivery mode and destination given to a removal are ignored
-- DisableNotifications and ReEnableNotifications act on the calling session only
-- notifications raised while a session's notifications are off are dropped, not held for later
+- DisableNotifications stops the notifications of every session, not the caller's alone, and raises NotificationsDisabled (3.1) from the subscription manager; with notifications off already it does nothing
+- ReEnableNotifications, from any session, turns notifications on again and raises SynchronizeState (3.2) with the numbers of the objects that raised events meanwhile (ascending, each once, subscribed to or not); with notifications on it does nothing
+- events of the subscription manager itself are delivered while notifications are off
+- notifications raised while notifications are off are dropped, not held for later: only the emitter is noted for SynchronizeState
+- when the session that turned notifications off ends, they are turned on as ReEnableNotifications would
+- the subscription manager's State property (3.1) raises no PropertyChanged when notifications are turned off or on
 - a subscription past max_subscriptions_per_session is BufferOverflow
-- GetMaximumSubscriberContextLength answers 255
-- a subscriber context longer than 255 bytes is ParameterOutOfRange
+- GetMaximumSubscriberContextLength answers 4 (the model allows 0 or 4)
+- a subscriber context longer than 4 bytes, in AddSubscription (3.1) or AddPropertyChangeSubscription (3.5), the only methods that carry one, is ParameterOutOfRange (the model names no status for it)
 - the subscription manager's methods called by the device's own code (no session) are InvalidRequest
 - AddSubscription2List answers one status per event and the call OK
 - AddSubscription2List with a refused delivery mode or destination refuses the whole call
 - the property-change list methods pair Emitters and Properties by position; lists of different lengths are ParameterError
-- AddPropertyChangeSubscription2List (3.14) adds every pair or none
-- AddPropertyChangeSubscription2List's ResultStatuses (an output by a generator override; the model has an input) holds one OK per pair on success
-- AddPropertyChangeSubscription2List that fails answers the first failing status and adds nothing
+- AddPropertyChangeSubscription2List (3.14) answers OK with one status per pair in ResultStatuses (an output by a generator override; the model has an input): OK, InvalidRequest for an identical subscription held already or earlier in the list, BadONo, BufferOverflow; pairs before a failing one stay added
 - a command PDU's responses are queued before the notifications its commands caused
 - events raised by a command that then fails are still delivered
 - a response PDU that does not encode is replaced by one answering every command DeviceError
@@ -474,7 +536,8 @@ nor the wire-format notes settle, one line each:
 - locking an object another session has locked answers Locked
 - locking an object that is not lockable answers NotImplemented
 - objects the device author adds are lockable unless Device::set_lockable turns it off
-- the managers and the root block start not lockable; Device::set_lockable(ono, true) opts in
+- every manager and the root block start lockable (the model says all concrete managers are, and AES70-2-2024 clause B.3.1 lets only read-only objects answer False to GetLockable); Device::set_lockable(ono, false) opts out
+- a lock on the device manager (object 1) applies to every other object as a lock on that object would, for the other sessions (AES70-1-2024 clause 26 rules 10 and 11); locks on the other objects are neither changed nor lifted by it
 - turning lockable off ends a lock in force on that object
 - Unlock by a session that does not hold the lock answers Locked
 - unlocking an unlocked object answers OK
@@ -509,7 +572,9 @@ nor the wire-format notes settle, one line each:
 - SetLabel refuses a label longer than 255 bytes with ParameterOutOfRange
 - text the device holds (identity, roles, labels) is at most 255 bytes: local code's longer text is cut at a character boundary; SetLabel and SetDeviceName over the network refuse longer text with ParameterOutOfRange
 - with a DeviceManagerHook set, SetDeviceRole, SetUserInventoryCode and SetMessage refuse text longer than 255 bytes with ParameterOutOfRange before the hook is asked; without one they answer NotImplemented, whatever the length
-- GetUserInventoryCode, GetEnabled and GetLoggingEnabled answer NotImplemented until a DeviceManagerHook accepts a value
+- GetUserInventoryCode and GetLoggingEnabled answer NotImplemented until a DeviceManagerHook accepts a value
+- the deprecated AES70-2-2018 device manager getters answer from DeviceInfo and the operational state: GetModelDescription (manufacturer, model, version), GetModelGUID (organization_id and model_code, reserved byte 0), GetDeviceRevisionID (version), GetState (Operational, Initializing, Updating or Error by the generic operational state; Disabled in place of Operational, or besides the others, once a hook has set Enabled to false), GetEnabled (true until a DeviceManagerHook accepts another value)
+- GetMembersRecursive (3.6) answers in the 2024 form (OcaBlockMember list), not the 2018 one (OcaObjectSearchResult list): the model gives both the one method ID and the request tells a device nothing about which form the controller expects
 - a DeviceManagerHook answer of Err(OK), or text longer than 255 bytes, is answered DeviceError and nothing is kept (the text is not cut)
 - SetResetKey answers NotImplemented, with or without a DeviceManagerHook
 - a case-insensitive string comparison (OcaStringComparisonType) compares the Unicode lowercase forms of both strings

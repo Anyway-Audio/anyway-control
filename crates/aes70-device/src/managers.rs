@@ -2,15 +2,20 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
+// The device manager answers methods AES70-2-2024 deprecates (they are
+// what AES70-2-2018 required), so it names deprecated types.
+#![allow(deprecated)]
+
 use crate::base::{cut_text, MAX_TEXT_LEN};
 use crate::generated::{OcaDeviceManager, OcaManager, OcaRoot, OcaSubscriptionManager};
 use crate::subscriptions::{Style, Subscription, Subscriptions, MAX_CONTEXT_LEN};
 use crate::{impl_object, Context, DeviceInfo, SessionId};
 use aes70_model::{
-    oca_device_manager, oca_root, EventId, MethodId, OcaBlob, OcaClassID, OcaDeviceGenericState,
-    OcaDeviceOperationalState, OcaEvent, OcaManagerDescriptor, OcaManufacturer, OcaMethod,
-    OcaNetworkAddress, OcaNotificationDeliveryMode, OcaONo, OcaProduct, OcaPropertyID,
-    OcaResetCause, OcaStatus, OcaString, OcaUint16, PropertyId, OCA_MANAGER,
+    oca_device_manager, oca_root, oca_subscription_manager, EventId, MethodId, OcaBlob, OcaClassID,
+    OcaDeviceGenericState, OcaDeviceOperationalState, OcaDeviceState, OcaEmptyEventData, OcaEvent,
+    OcaManagerDescriptor, OcaManufacturer, OcaMethod, OcaModelDescription, OcaModelGUID,
+    OcaNetworkAddress, OcaNotificationDeliveryMode, OcaONo, OcaObjectListEventData, OcaProduct,
+    OcaPropertyID, OcaResetCause, OcaStatus, OcaString, OcaUint16, PropertyId, OCA_MANAGER,
 };
 use alloc::boxed::Box;
 use alloc::string::String;
@@ -91,8 +96,8 @@ pub trait DeviceManagerHook: Send + 'static {
         Err(OcaStatus::NotImplemented)
     }
 
-    /// `SetEnabled` (3.12). `GetEnabled` answers `NotImplemented` until
-    /// a value has been accepted, then the value kept.
+    /// `SetEnabled` (3.12). `GetEnabled` answers `true` until a value has
+    /// been accepted, then the value kept.
     #[deprecated(note = "deprecated in AES70-2024")]
     fn set_enabled(&mut self, from: Option<SessionId>, enabled: bool) -> Result<bool, OcaStatus> {
         let _ = (from, enabled);
@@ -132,8 +137,7 @@ pub struct DeviceManager {
     /// `None` until a hook accepts one: `GetUserInventoryCode` is then
     /// `NotImplemented`.
     user_inventory_code: Option<OcaString>,
-    /// `None` until a hook accepts one: `GetEnabled` is then
-    /// `NotImplemented`.
+    /// `None` until a hook accepts one: `GetEnabled` is then `true`.
     enabled: Option<bool>,
     message: OcaString,
     /// `None` until a hook accepts one: `GetLoggingEnabled` is then
@@ -349,8 +353,56 @@ impl OcaDeviceManager for DeviceManager {
         Ok(())
     }
 
+    /// True until a `DeviceManagerHook` has accepted another value: control
+    /// is enabled (AES70-2-2018 B.4.3 requires this method).
     fn get_enabled(&mut self, _cx: &mut Context<'_>) -> Result<bool, OcaStatus> {
-        self.enabled.ok_or(OcaStatus::NotImplemented)
+        Ok(self.enabled.unwrap_or(true))
+    }
+
+    /// The model description of AES70-2-2018: the manufacturer, model and
+    /// version of `DeviceInfo`.
+    fn get_model_description(
+        &mut self,
+        _cx: &mut Context<'_>,
+    ) -> Result<OcaModelDescription, OcaStatus> {
+        Ok(OcaModelDescription {
+            manufacturer: self.info.manufacturer.clone(),
+            name: self.info.model.clone(),
+            version: self.info.version.clone(),
+        })
+    }
+
+    /// The model GUID of AES70-2-2018: the manufacturer's company ID and
+    /// the model code of `DeviceInfo`.
+    fn get_model_guid(&mut self, _cx: &mut Context<'_>) -> Result<OcaModelGUID, OcaStatus> {
+        Ok(OcaModelGUID {
+            reserved: [0],
+            mfr_code: self.info.organization_id,
+            model_code: self.info.model_code,
+        })
+    }
+
+    /// The revision of `DeviceInfo`, as `GetProduct` gives it.
+    fn get_device_revision_id(&mut self, _cx: &mut Context<'_>) -> Result<OcaString, OcaStatus> {
+        Ok(self.info.version.clone())
+    }
+
+    /// AES70-2-2018's bit set of the operational state: Initializing,
+    /// Updating or Error for those generic states, otherwise Operational;
+    /// Disabled in place of Operational, or besides the others, when a hook
+    /// has set `Enabled` to false.
+    fn get_state(&mut self, _cx: &mut Context<'_>) -> Result<OcaDeviceState, OcaStatus> {
+        let base = match self.operational_state.generic {
+            OcaDeviceGenericState::Initializaing => OcaDeviceState::Initializing,
+            OcaDeviceGenericState::Updating => OcaDeviceState::Updating,
+            OcaDeviceGenericState::Fault => OcaDeviceState::Error,
+            _ => OcaDeviceState::Operational,
+        };
+        Ok(match (self.enabled, base) {
+            (Some(false), OcaDeviceState::Operational) => OcaDeviceState::Disabled,
+            (Some(false), other) => other.union(OcaDeviceState::Disabled),
+            (_, other) => other,
+        })
     }
 
     #[allow(deprecated)]
@@ -426,7 +478,7 @@ impl OcaDeviceManager for DeviceManager {
     fn get_manufacturer(&mut self, _cx: &mut Context<'_>) -> Result<OcaManufacturer, OcaStatus> {
         Ok(OcaManufacturer {
             name: self.info.manufacturer.clone(),
-            organization_id: [0; 3],
+            organization_id: self.info.organization_id,
             website: String::new(),
             business_contact: String::new(),
             technical_contact: String::new(),
@@ -556,6 +608,16 @@ fn add(cx: &mut Context<'_>, sub: Subscription) -> Result<(), OcaStatus> {
     table.add(session, sub).map(|_| ())
 }
 
+/// As [`add`], but `InvalidRequest` when the caller holds `sub` already.
+fn add_new(cx: &mut Context<'_>, sub: Subscription) -> Result<(), OcaStatus> {
+    exists(cx, sub.emitter)?;
+    let (session, table) = table(cx)?;
+    match table.add(session, sub)? {
+        true => Ok(()),
+        false => Err(OcaStatus::InvalidRequest),
+    }
+}
+
 fn remove(cx: &mut Context<'_>, sub: &Subscription) -> Result<(), OcaStatus> {
     let (session, table) = table(cx)?;
     table.remove(session, sub);
@@ -615,15 +677,31 @@ impl OcaSubscriptionManager for SubscriptionManager {
         )
     }
 
+    /// Turns every subscriber's notifications off, not the caller's alone,
+    /// and raises `NotificationsDisabled` (3.1); nothing happens when they
+    /// are off already. The manager's own events still go out.
     fn disable_notifications(&mut self, cx: &mut Context<'_>) -> Result<(), OcaStatus> {
         let (session, table) = table(cx)?;
-        table.set_enabled(session, false);
+        if table.disable(session) {
+            cx.event(
+                oca_subscription_manager::EVENT_NOTIFICATIONS_DISABLED,
+                &OcaEmptyEventData {},
+            );
+        }
         Ok(())
     }
 
+    /// Turns notifications back on for everyone and raises
+    /// `SynchronizeState` (3.2) with the objects that raised events
+    /// meanwhile; nothing happens when they are on.
     fn re_enable_notifications(&mut self, cx: &mut Context<'_>) -> Result<(), OcaStatus> {
-        let (session, table) = table(cx)?;
-        table.set_enabled(session, true);
+        let (_, table) = table(cx)?;
+        if let Some(object_list) = table.enable() {
+            cx.event(
+                oca_subscription_manager::EVENT_SYNCHRONIZE_STATE,
+                &OcaObjectListEventData { object_list },
+            );
+        }
         Ok(())
     }
 
@@ -691,7 +769,7 @@ impl OcaSubscriptionManager for SubscriptionManager {
         destination_information: OcaNetworkAddress,
     ) -> Result<(), OcaStatus> {
         same_session(notification_delivery_mode, &destination_information)?;
-        add(cx, on_property(emitter, &property, Style::New))
+        add_new(cx, on_property(emitter, &property, Style::New))
     }
 
     fn remove_property_change_subscription2(
@@ -735,7 +813,11 @@ impl OcaSubscriptionManager for SubscriptionManager {
         Ok(())
     }
 
-    /// Adds every pair or none: on success, one `OK` per pair.
+    /// Answers `OK` with one status per pair: `OK` for one added,
+    /// `InvalidRequest` for one the session holds already (or an earlier
+    /// pair of this call), `BadONo` or `BufferOverflow` for one that could
+    /// not be. Lists of different lengths, or a refused delivery mode, make
+    /// the call fail with no attempt made.
     fn add_property_change_subscription2_list(
         &mut self,
         cx: &mut Context<'_>,
@@ -745,25 +827,16 @@ impl OcaSubscriptionManager for SubscriptionManager {
         destination_information: OcaNetworkAddress,
     ) -> Result<Vec<OcaStatus>, OcaStatus> {
         same_session(notification_delivery_mode, &destination_information)?;
-        for (emitter, _) in pairs(&emitters, &properties)? {
-            exists(cx, emitter)?;
-        }
-        let (session, table) = table(cx)?;
-        let mut added = Vec::new();
-        for (emitter, property) in pairs(&emitters, &properties)? {
-            let sub = on_property(emitter, property, Style::New);
-            match table.add(session, sub.clone()) {
-                Ok(true) => added.push(sub),
-                Ok(false) => {}
-                Err(status) => {
-                    for sub in &added {
-                        table.remove(session, sub);
-                    }
-                    return Err(status);
+        let pairs = pairs(&emitters, &properties)?.collect::<Vec<_>>();
+        Ok(pairs
+            .into_iter()
+            .map(|(emitter, property)| {
+                match add_new(cx, on_property(emitter, property, Style::New)) {
+                    Ok(()) => OcaStatus::OK,
+                    Err(status) => status,
                 }
-            }
-        }
-        Ok(alloc::vec![OcaStatus::OK; emitters.len()])
+            })
+            .collect())
     }
 
     fn remove_property_change_subscription2_list(
