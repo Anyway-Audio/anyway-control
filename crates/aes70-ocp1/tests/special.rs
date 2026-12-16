@@ -71,10 +71,12 @@ fn huge_counts_fail_without_allocating() {
 
 #[test]
 fn array2d_rows() {
+    // AES70-3-2024 Table 2 (6.3.2.3): the column count comes first, then the
+    // row count; items go row by row.
     let a = OcaArray2D(vec![vec![1u8, 2, 3], vec![4, 5, 6]]);
-    assert_eq!(to_bytes(&a).unwrap(), hex("0002 0003 010203 040506"));
+    assert_eq!(to_bytes(&a).unwrap(), hex("0003 0002 010203 040506"));
     assert_eq!(
-        from_bytes::<OcaArray2D<u8>>(&hex("0002 0003 010203 040506")),
+        from_bytes::<OcaArray2D<u8>>(&hex("0003 0002 010203 040506")),
         Ok(a)
     );
 }
@@ -85,19 +87,19 @@ fn array2d_empty_and_zero_columns() {
     assert_eq!(to_bytes(&empty).unwrap(), hex("0000 0000"));
     assert_eq!(from_bytes::<OcaArray2D<u8>>(&hex("0000 0000")), Ok(empty));
     let one = OcaArray2D::<u8>(vec![vec![]]);
-    assert_eq!(to_bytes(&one).unwrap(), hex("0001 0000"));
-    assert_eq!(from_bytes::<OcaArray2D<u8>>(&hex("0001 0000")), Ok(one));
+    assert_eq!(to_bytes(&one).unwrap(), hex("0000 0001"));
+    assert_eq!(from_bytes::<OcaArray2D<u8>>(&hex("0000 0001")), Ok(one));
     // No rows with some columns is accepted (and re-encodes as 0 by 0).
     assert_eq!(
-        from_bytes::<OcaArray2D<u8>>(&hex("0000 0005")),
+        from_bytes::<OcaArray2D<u8>>(&hex("0005 0000")),
         Ok(OcaArray2D(vec![]))
     );
     // With no columns, at most one row, whatever follows.
     assert_eq!(
-        from_bytes::<OcaArray2D<u8>>(&hex("0002 0000")),
+        from_bytes::<OcaArray2D<u8>>(&hex("0000 0002")),
         Err(DecodeError::RowsWithoutColumns)
     );
-    let followed = hex("0003 0000 0007");
+    let followed = hex("0000 0003 0007");
     assert_eq!(
         OcaArray2D::<u8>::decode(&mut Reader::new(&followed)),
         Err(DecodeError::RowsWithoutColumns)
@@ -157,7 +159,7 @@ fn zero_column_grids_followed_by_bytes_are_refused_at_encode() {
 #[test]
 fn nested_zero_column_grids_fail_fast() {
     let mut bytes = (16640u16).to_be_bytes().to_vec();
-    (0..16640).for_each(|_| bytes.extend(hex("ffff 0000")));
+    (0..16640).for_each(|_| bytes.extend(hex("0000 ffff")));
     assert_eq!(
         from_bytes::<Vec<OcaArray2D<u8>>>(&bytes),
         Err(DecodeError::RowsWithoutColumns)

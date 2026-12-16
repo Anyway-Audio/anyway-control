@@ -159,24 +159,24 @@ static GRID_U8: TypeDesc = TypeDesc::Array2D(&TypeDesc::U8);
 #[test]
 fn zero_column_grids_have_at_most_one_row() {
     assert_eq!(
-        decode_value(&GRID_U8, &mut Reader::new(&hex("0001 0000"))),
+        decode_value(&GRID_U8, &mut Reader::new(&hex("0000 0001"))),
         Ok(Value::Grid(vec![vec![]]))
     );
     assert_eq!(
-        decode_value(&GRID_U8, &mut Reader::new(&hex("0000 0005"))),
+        decode_value(&GRID_U8, &mut Reader::new(&hex("0005 0000"))),
         Ok(Value::Grid(vec![]))
     );
     assert_eq!(
-        decode_value(&GRID_U8, &mut Reader::new(&hex("ffff 0000"))),
+        decode_value(&GRID_U8, &mut Reader::new(&hex("0000 ffff"))),
         Err(DecodeError::RowsWithoutColumns)
     );
     assert_eq!(
-        decode_value(&GRID_U8, &mut Reader::new(&hex("0003 0000 0007"))),
+        decode_value(&GRID_U8, &mut Reader::new(&hex("0000 0003 0007"))),
         Err(DecodeError::RowsWithoutColumns)
     );
     // The review's input: 16640 grids of 65535 rows and no columns.
     let mut nested = (16640u16).to_be_bytes().to_vec();
-    (0..16640).for_each(|_| nested.extend(hex("ffff 0000")));
+    (0..16640).for_each(|_| nested.extend(hex("0000 ffff")));
     assert_eq!(
         decode_value(&TypeDesc::List(&GRID_U8), &mut Reader::new(&nested)),
         Err(DecodeError::RowsWithoutColumns)
@@ -187,7 +187,7 @@ fn zero_column_grids_have_at_most_one_row() {
         Err(EncodeError::RowsWithoutColumns)
     );
     encode_value(&GRID_U8, &Value::Grid(vec![vec![]]), &mut out).unwrap();
-    assert_eq!(out, hex("0001 0000"));
+    assert_eq!(out, hex("0000 0001"));
 }
 
 static LIST2D_U8: TypeDesc = TypeDesc::List2D(&TypeDesc::U8);

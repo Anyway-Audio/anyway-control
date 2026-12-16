@@ -428,7 +428,7 @@ fn hostile_counts_allocate_little() {
     // The review's input: a list of 16640 grids of 65535 rows and no columns
     // (66,562 bytes), which once allocated about 535 MB.
     let mut grids = (16640u16).to_be_bytes().to_vec();
-    (0..16640).for_each(|_| grids.extend(hex("ffff 0000")));
+    (0..16640).for_each(|_| grids.extend(hex("0000 ffff")));
 
     let (r, s) = measure(|| from_bytes::<Vec<OcaMediaStreamEndpoint>>(&list16));
     assert!(r.is_err());

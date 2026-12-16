@@ -103,7 +103,7 @@ impl<T: Decode> Decode for OcaArray1D<T> {
     }
 }
 
-/// Writes the row and column counts of a 2-D value: every row must have the
+/// Writes the column and row counts (in that order, AES70-3-2024 Table 2) of a 2-D value: every row must have the
 /// same length, and with no columns there may be at most one row (the rule
 /// [`grid_shape`] applies on decode). Shared by the typed and dynamic codecs.
 pub(crate) fn encode_grid_shape<R>(
@@ -118,17 +118,17 @@ pub(crate) fn encode_grid_shape<R>(
     if columns == 0 && rows.len() > 1 {
         return Err(EncodeError::RowsWithoutColumns);
     }
-    count16(what, rows.len())?.encode(out)?;
-    count16(what, columns)?.encode(out)
+    count16(what, columns)?.encode(out)?;
+    count16(what, rows.len())?.encode(out)
 }
 
-/// Reads the row and column counts of a 2-D value. A row of no columns takes
+/// Reads the column and row counts (in that order) of a 2-D value. A row of no columns takes
 /// no bytes, so more than one of them is `RowsWithoutColumns`; no rows with
 /// any column count is accepted. Every row then has at least one item, each
 /// of which consumes bytes or is charged to the reader's budget.
 pub(crate) fn grid_shape(r: &mut Reader<'_>) -> Result<(usize, usize), DecodeError> {
-    let rows = usize::from(u16::decode(r)?);
     let columns = usize::from(u16::decode(r)?);
+    let rows = usize::from(u16::decode(r)?);
     if columns == 0 && rows > 1 {
         return Err(DecodeError::RowsWithoutColumns);
     }

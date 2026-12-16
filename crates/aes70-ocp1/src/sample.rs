@@ -163,7 +163,16 @@ fn write(desc: &TypeDesc, rng: &mut Rng, out: &mut Vec<u8>) {
             push_u32(n, out);
             (0..n).for_each(|_| write(item, rng, out));
         }
-        TypeDesc::List2D(item) | TypeDesc::Array2D(item) => {
+        TypeDesc::List2D(item) => {
+            let columns = rng.count();
+            push_u16(columns, out);
+            for _ in 0..columns {
+                let n = rng.count();
+                push_u16(n, out);
+                (0..n).for_each(|_| write(item, rng, out));
+            }
+        }
+        TypeDesc::Array2D(item) => {
             let mut rows = rng.count();
             // With no rows the column count is zero, as the encoder writes it.
             let columns = if rows == 0 { 0 } else { rng.count() };
@@ -172,8 +181,8 @@ fn write(desc: &TypeDesc, rng: &mut Rng, out: &mut Vec<u8>) {
             if columns == 0 {
                 rows = rows.min(1);
             }
-            push_u16(rows, out);
             push_u16(columns, out);
+            push_u16(rows, out);
             (0..rows * columns).for_each(|_| write(item, rng, out));
         }
         TypeDesc::Map(key, value) | TypeDesc::MultiMap(key, value) => {
