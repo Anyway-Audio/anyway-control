@@ -294,6 +294,17 @@ in each string setting.
   model reuses the method ID with another result type and a request carries
   nothing to tell the two apart, so the device does not guess. The
   controller side uses `GetActionObjects` (3.5), which has one form.
+- Status codes the device never returns: `BadFormat` (a parameter that does
+  not decode answers `ParameterError`), `ProcessingFailed`,
+  `PartiallySucceeded` (the model has the subscription lists answer `OK`
+  with a status per item), `Timeout` (no method here has a timeout),
+  `PermissionDenied` (no access control), `OutOfMemory`, `Busy` and
+  `ProtocolVersionError` (any non-zero protocol version is accepted). The
+  model gives each only a one-line meaning, not the cases, so none is
+  guessed. `BufferOverflow` also answers a session's subscription limit.
+- Locking: only the device manager, the root block and the objects you add
+  are lockable by default; the subscription manager and any other manager
+  are not (`Device::set_lockable` changes it).
 - Classes other than the ready-made ones answer `NotImplemented` until you
   implement them.
 
