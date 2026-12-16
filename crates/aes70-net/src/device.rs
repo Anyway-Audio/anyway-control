@@ -38,8 +38,8 @@
 //! the server's task, at most `WebOptions::max_handshakes` (8) at once per
 //! listener; a connection accepted past that is closed at once.
 
-#[cfg(feature = "web")]
 use crate::bad_data::BadData;
+#[cfg(feature = "web")]
 use crate::web::WebOptions;
 use aes70_device::{Device, SessionId};
 use std::future::{poll_fn, Future};

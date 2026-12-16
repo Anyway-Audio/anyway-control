@@ -228,9 +228,10 @@ fn property_changed_raw() {
 
 #[test]
 fn provisional_list() {
-    assert_eq!(PROVISIONAL.len(), 8);
-    assert_eq!(PROVISIONAL[0], "OcaLongBlob");
-    assert_eq!(PROVISIONAL[7], "extra parameters ignored");
+    assert_eq!(
+        PROVISIONAL,
+        ["notification exception data", "extra parameters ignored"]
+    );
 }
 
 /// A type that takes no bytes on the wire, like a struct with no fields.

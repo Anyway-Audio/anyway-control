@@ -55,35 +55,53 @@ assert_eq!((gain, min, max), (-6.0, -80.0, 12.0));
 - A PDU with protocol version 1 or higher is accepted (real devices send others, for example 4); version 0 is an error. This crate sends version 1.
 - An opaque value takes every byte left, which may be none. In a list, map or 2-D value, an item that consumes no bytes after an opaque value has taken the rest is a decode error (`UnexpectedEnd`), so a list of two opaque values cannot decode as everything, then nothing.
 - Items that take no bytes on the wire (a struct with no fields, such as `OcaEmptyEventData`) decode whatever follows them, but one decode may produce at most 4096 of them plus one per byte of its input (`EMPTY_ITEMS_BASE` plus the length given to `Reader::new`); the budget is shared by every list, array, map and 2-D value in that decode, typed or dynamic, and running out is `DecodeError::TooManyEmptyItems`. Each call of `from_bytes`, `decode_params` or `Reader::new` starts a fresh budget.
-- A 2-D value with no columns has at most one row. More is `DecodeError::RowsWithoutColumns`, and the encoder refuses such a value with `EncodeError::RowsWithoutColumns`, so everything that encodes also decodes. No rows with a non-zero column count is accepted (and re-encodes as 0 by 0).
+- An `OcaArray2D` with no columns has at most one row. More is `DecodeError::RowsWithoutColumns`, and the encoder refuses such a value with `EncodeError::RowsWithoutColumns`, so everything that encodes also decodes. No rows with a non-zero column count is accepted (and re-encodes as 0 by 0).
 - A count larger than the bytes that follow is a decode error (`UnexpectedEnd`) for items that take bytes. A count never sizes an allocation on its own: a list, map or 2-D value reserves at most 4096 bytes, and at most one item per byte left, ahead of the items it has read, and grows only as items are decoded (each from bytes that are present, or charged to the budget above); a blob, string or bitstring allocates only after its bytes are known to be present. So what a decode allocates is at most 4 KiB per level of nesting plus an amount proportional to its input's length, the factor being set by the in-memory size of the decoded types.
 - Extra parameters beyond those a method declares are ignored on decode; fewer is an error.
 - An enum value the 2024 model does not list is a decode error that names the type and value, except in the ranges the model marks as proprietary, and in `OcaComponent` every value but the boot loader's (device-specific, opened by an override in `tools/aes70-gen/overrides.toml`); those are accepted and encoded back unchanged.
 - Duplicate keys in a map are all kept.
-- `encode_pdu` refuses a keep-alive of zero (`EncodeError::BadKeepAlive`), which `decode_pdu` would reject.
+- `decode_pdu` accepts a keep-alive of interval zero (AES70-3-2024 gives it no meaning, so what it means is the session's call; the device turns that session's heartbeat off); `encode_pdu` still refuses to write one (`EncodeError::BadKeepAlive`).
+- A command, response or notification PDU with a message count of 0 is `DecodeError::NoMessages` on decode and `EncodeError::NoMessages` on encode (AES70-3-2024 6.2.1.2: at least one). The keep-alive PDU has its own form and is not affected.
 - `DecodeError` and `EncodeError` implement `Display` and `core::error::Error`, and are `#[non_exhaustive]`: match them with a wildcard arm.
 - `Response::oca_status()` reads the `status` byte as an `OcaStatus`.
 
+## Encodings checked against AES70-3-2024
+
+The standard's text was read for these (Table 2 of 6.3.2.3, and the clauses named). Clause numbers only; the text is not reproduced.
+
+- Confirmed: `OcaLongBlob` (u32 length then the bytes) and `OcaList32` (u32 count, unsigned, then the items), Table 2.
+- Corrected, as of 0.1.0-alpha.6 (Table 2): `OcaVariant` has a 16-bit selector (it was one byte); `OcaArray2D` writes the column count, then the row count, then the items row by row (it wrote rows first); `OcaList2D` is a list of lists with the column list outermost, each column a counted list (it was two counts and a flat body); an unsized `OcaArray1D` has no count of its own and takes the rest of the data (it had a u16 count).
+- Also, 6.2.1.2: a PDU holds at least one message; a keep-alive of zero is not specified (see above).
+
 ## Provisional encodings
 
-`aes70_ocp1::PROVISIONAL` lists these. Each rests on thin or conflicting sources and is unconfirmed against the text of the standard; do not rely on any of them.
+`aes70_ocp1::PROVISIONAL` lists these. They are not settled by the text of the standard that was read; do not rely on either.
 
-- `OcaLongBlob`: u32 length then the bytes. One library does this; the other has no such type.
-- `OcaList32`: u32 count then the items. One library reads the count as signed; nothing else confirms the type.
-- `OcaArray1D`: encoded like `OcaList` (u16 count then the items). No independent confirmation.
-- `OcaList2D` and `OcaArray2D`: u16 row count, u16 column count, then the items row by row; every row must have the same length. Three layouts were found in two libraries (rows then columns; columns then rows; a list of lists), so this is a choice, not a finding.
-- `OcaVariant`: u8 index (0 or 1) then the value. One library writes this and says the standard gives no rule.
-- Notification exception data: exception kind u8, try-again boolean, then a blob. Read from one library only.
-- Extra parameters ignored: more parameters than the method declares are skipped rather than rejected. A policy choice, not something the standard was found to say.
+- Notification exception data: exception kind u8, try-again boolean, then a blob. The field order and types are confirmed by 6.2.4.7; the width of the exception-kind enum on the wire is not in AES70-3 (it is in the external model), so `kind` stays a raw `u8`.
+- Extra parameters ignored: more parameters than the method declares are skipped rather than rejected. AES70-3 6.2.2.5 binds only the sender; no receiver rule was found.
+
+## Not implemented
+
+- Notifications over UDP (lightweight delivery): a subscription asking for a mode other than Normal, or for a destination, is answered `NotImplemented`.
+- Exception notifications: a device never sends a notification with the exception flag set.
 
 ## Where the format came from
 
-The layouts were read from two open-source implementations, SwiftOCA (Apache-2.0) and AES70py (MIT), and from the OCA Alliance's OCAMicro reference code, and then written fresh; no code was copied. One real-device capture (a property-changed notification with protocol version 4) is among the test vectors; it is the message in AES70py's test suite (`tests/test_ocp1.py`), used with thanks. The standard's text (AES70-3) had not been read when this was written, so everything above should be read as "matches what those sources agree on", and the Provisional list marks where they do not.
+The layouts were read from two open-source implementations, SwiftOCA (Apache-2.0) and AES70py (MIT), and from the OCA Alliance's OCAMicro reference code, and then written fresh; no code was copied. One real-device capture (a property-changed notification with protocol version 4) is among the test vectors; it is the message in AES70py's test suite (`tests/test_ocp1.py`), used with thanks. The standard's text (AES70-3-2024) was read afterwards for the encodings listed under "Encodings checked" above; the rest still matches what those sources agree on.
 
 ## Checks
 
 - `cargo test -p aes70-ocp1` and the workspace check (`AES70_REQUIRE_MODEL=1 scripts/check.sh`) cover round trips for every type, the pinned test vectors, split and batched PDUs, and hostile input (huge counts, cut strings, bad sizes).
 - `scripts/interop.sh` feeds the bytes printed by `cargo run -p aes70-ocp1 --example vectors` to AES70py (decode then encode must reproduce them). AES70py is not copied or installed by the script: it needs a checkout in `reference/aes70py` and Python 3.12 or newer, and exits with code 3 and a message if no such Python is found. At the AES70py commit read for this work, about six of the sixteen lines are expected to end as LIBRARY-FAULT because of defects in that library (both command PDUs among them), so a clean run confirms less than its exit code suggests. **It has not been run yet.** A mismatch on a settled encoding is a bug here; a mismatch on a Provisional one is recorded, not fixed without a second source.
+
+## Changes since 0.1.0-alpha.5
+
+Not yet released. Breaking, on the wire: the `OcaVariant`, `OcaArray2D`,
+`OcaList2D` and unsized `OcaArray1D` encodings above. Breaking, in the
+API: `DecodeError::BadVariantIndex` carries a `u16` (was `u8`); `OcaList2D`
+and `Value::Grid` of a `List2D` hold the columns (they held rows). New:
+`DecodeError::NoMessages`, `EncodeError::NoMessages`; `decode_pdu` accepts
+a keep-alive of zero. `PROVISIONAL` has two entries (was eight).
 
 ## Changes in 0.1.0-alpha.5
 

@@ -35,17 +35,11 @@ pub use reader::{Reader, EMPTY_ITEMS_BASE};
 pub use sample::{sample, Rng, RoundTripError};
 pub use special::PropertyChangedRaw;
 
-/// Encodings that rest on thin or conflicting sources; do not present them as settled.
-pub const PROVISIONAL: &[&str] = &[
-    "OcaLongBlob",
-    "OcaList32",
-    "OcaArray1D",
-    "OcaList2D",
-    "OcaArray2D",
-    "OcaVariant",
-    "notification exception data",
-    "extra parameters ignored",
-];
+/// Encodings that the text of AES70-3-2024 does not settle; do not present
+/// them as settled. `OcaLongBlob` and `OcaList32` are confirmed by it (Table
+/// 2 of 6.3.2.3) and `OcaArray1D`, `OcaList2D`, `OcaArray2D` and
+/// `OcaVariant` were corrected to it, so they are no longer listed.
+pub const PROVISIONAL: &[&str] = &["notification exception data", "extra parameters ignored"];
 
 use alloc::vec::Vec;
 

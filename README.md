@@ -94,8 +94,23 @@ This writes the model crate's `src/generated/`, and the `src/generated.rs` of `a
 ## Changes since 0.1.0-alpha.5
 
 Not yet released; every crate is still `0.1.0-alpha.5`. In the five
-published crates, one addition to the API, no breaking change; and one new
-crate.
+published crates, one addition to the API and the breaking changes listed
+first below (AES70-3-2024 conformance); and one new crate.
+
+- Breaking, `aes70-ocp1` (wire): the `OcaVariant` selector is 16 bits;
+  `OcaArray2D` writes columns then rows; `OcaList2D` is a list of column
+  lists; an unsized `OcaArray1D` has no count. `OcaList2D` and
+  `Value::Grid` of a `List2D` hold columns; `DecodeError::BadVariantIndex`
+  carries a `u16`. A PDU of no messages is refused
+  (`DecodeError::NoMessages`, `EncodeError::NoMessages`); a keep-alive of
+  zero decodes. `PROVISIONAL` is down to two entries. See its README.
+- Breaking, `aes70-net`: `ws::TEXT_CLOSE_CODE` is 1011 (was 1003); a
+  malformed OCP.1 message closes a WebSocket with 1007
+  (`ws::BAD_DATA_CLOSE_CODE`); new `DeviceHandle::accept_ws_stream`. New in
+  `aes70-device`: `Device::take_bad_pdu`.
+- Breaking, `aes70-discovery` (unpublished): `Transport::UdpSecure` and
+  `_ocasec._udp` are removed (no such type in AES70-3-2024); `PROTOVERS` is
+  `aes70_ocp1::PROTOCOL_VERSION`, and the crate depends on `aes70-ocp1`.
 
 - `aes70-device`: new `Limits::max_trusted_keep_alive_ms` (default
   60_000). In a full session table, a session whose keep-alive interval is
