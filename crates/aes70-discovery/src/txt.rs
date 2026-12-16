@@ -13,10 +13,12 @@ use crate::Transport;
 /// The `txtvers` this crate announces (RFC 6763 §6.7).
 pub const TXTVERS: u16 = 1;
 
-/// The `protovers` this crate announces. Provisional (see
-/// [`PROVISIONAL`](crate::PROVISIONAL)): the owner's ruling, not yet
-/// checked against AES70-3-2024.
-pub const PROTOVERS: u16 = 1;
+/// The `protovers` this crate announces: the protocol version the OCP.1
+/// codec puts in every PDU it writes (`aes70_ocp1::PROTOCOL_VERSION`), so
+/// the two cannot differ. Provisional (see
+/// [`PROVISIONAL`](crate::PROVISIONAL)): which number AES70-3-2024 Table 5
+/// means is not settled.
+pub const PROTOVERS: u16 = aes70_ocp1::PROTOCOL_VERSION;
 
 /// The most strings of a received TXT record that are read; the rest are
 /// dropped (and counted in [`Txt::dropped`]).

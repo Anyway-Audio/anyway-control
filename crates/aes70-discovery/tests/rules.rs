@@ -385,13 +385,12 @@ fn type_spellings_normalise() {
     let written: Vec<_> = Transport::ALL.iter().map(|t| t.service_type()).collect();
     assert_eq!(
         written,
-        [
-            "_oca._tcp",
-            "_ocasec._tcp",
-            "_oca._udp",
-            "_ocasec._udp",
-            "_ocaws._tcp"
-        ]
+        ["_oca._tcp", "_ocasec._tcp", "_oca._udp", "_ocaws._tcp"]
+    );
+    // AES70-3-2024 Table 4 has no secure UDP service type (8.4.3.3.6).
+    assert_eq!(
+        Transport::from_service_type("_ocasec._udp"),
+        Err(ServiceTypeError::Unknown)
     );
 
     for unknown in [
@@ -704,7 +703,7 @@ fn pick_prefers_tcp() {
 fn pick_never_secure_or_udp_and_says_so() {
     let mut table = DeviceTable::new(TableLimits::default());
     let a = [ip(10)];
-    for t in ["_ocasec._udp", "_oca._udp", "_ocasec._tcp"] {
+    for t in ["_oca._udp", "_ocasec._tcp"] {
         table
             .seen(&Seen::new(t, AMP, 1, "amp.local", 65000).with_addresses(&a))
             .unwrap();
@@ -714,10 +713,7 @@ fn pick_never_secure_or_udp_and_says_so() {
     let PickError::NoWay(e) = rec.pick().unwrap_err() else {
         panic!("not NoWay")
     };
-    assert_eq!(
-        e.unsupported,
-        [Transport::TcpSecure, Transport::Udp, Transport::UdpSecure]
-    );
+    assert_eq!(e.unsupported, [Transport::TcpSecure, Transport::Udp]);
     assert!(!e.without_address && !e.bad_path && !e.addresses_dropped);
     let text = rec.pick().unwrap_err().to_string();
     assert!(
@@ -1271,4 +1267,22 @@ fn ws_path_invalid_when_a_cap_dropped_strings() {
     assert!(way.txt().truncated());
     assert_eq!(way.txt().ws_path(), Err(PathError::Invalid));
     assert!(no_way(&table).bad_path);
+}
+
+/// `protovers` is the protocol version the codec writes in its PDUs.
+#[test]
+fn protovers_is_the_version_of_the_pdus_the_codec_writes() {
+    let mut pdu = Vec::new();
+    aes70_ocp1::encode_pdu(
+        &aes70_ocp1::Pdu::KeepAlive(aes70_ocp1::KeepAlive::Seconds(1)),
+        &mut pdu,
+    )
+    .unwrap();
+    let version = aes70_ocp1::decode_pdu(&pdu).unwrap().version;
+    assert_eq!(aes70_discovery::PROTOVERS, version);
+    let txt = Txt::for_service(Transport::Tcp, None).unwrap();
+    assert_eq!(
+        strings(&txt)[1],
+        format!("protovers={version}").into_bytes()
+    );
 }

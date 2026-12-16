@@ -15,6 +15,8 @@ categories = ["multimedia::audio", "network-programming", "no-std"]
 publish = false
 
 [dependencies]
+# PROTOVERS is the codec's PROTOCOL_VERSION, so the two cannot differ.
+aes70-ocp1 = { path = "../aes70-ocp1", version = "=0.1.0-alpha.5", default-features = false }
 # The mDNS engine of the network side (feature net): MPL-2.0, Rust 1.85,
 # with socket2, if-addrs and libc under its std feature.
 paradiso-dns = { version = "=0.1.0-beta.1", features = ["std"], optional = true }

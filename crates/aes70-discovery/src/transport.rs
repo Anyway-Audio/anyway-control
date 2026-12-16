@@ -26,8 +26,6 @@ pub enum Transport {
     TcpSecure,
     /// `_oca._udp`: OCP.1 over UDP.
     Udp,
-    /// `_ocasec._udp`: OCP.1 over DTLS.
-    UdpSecure,
     /// `_ocaws._tcp`: OCP.1 over WebSocket.
     WebSocket,
 }
@@ -39,7 +37,6 @@ impl Transport {
         Transport::Tcp,
         Transport::TcpSecure,
         Transport::Udp,
-        Transport::UdpSecure,
         Transport::WebSocket,
     ];
 
@@ -56,7 +53,6 @@ impl Transport {
             Transport::Tcp => "_oca._tcp",
             Transport::TcpSecure => "_ocasec._tcp",
             Transport::Udp => "_oca._udp",
-            Transport::UdpSecure => "_ocasec._udp",
             Transport::WebSocket => "_ocaws._tcp",
         }
     }

@@ -6,7 +6,7 @@ TXT record a device announces and how a received one is read, the instance
 name a device announces and how it is renamed after a conflict, one record
 per device across all the ways it was seen, and which of those ways a
 controller connects by. Without features it is `no_std` (with `alloc`),
-has no dependencies, and does no I/O: no sockets, no threads, no clock.
+has no dependencies but `aes70-ocp1` (for `PROTOVERS`), and does no I/O: no sockets, no threads, no clock.
 
 With the feature `net` it also has the network side (module `net`):
 announcing a device, browsing for devices, finding one by name, and a
@@ -33,9 +33,10 @@ AES70-3-2024); they are listed under "Provisional rules" below and in
 
 ## What it does
 
-- `Transport`: the five service types registered for AES70: `_oca._tcp`
-  (OCP.1 over TCP), `_ocasec._tcp` (TLS), `_oca._udp` (UDP),
-  `_ocasec._udp` (DTLS) and `_ocaws._tcp` (WebSocket).
+- `Transport`: the four service types AES70-3-2024 Table 4 defines: `_oca._tcp`
+  (OCP.1 over TCP), `_ocasec._tcp` (TLS), `_oca._udp` (UDP) and
+  `_ocaws._tcp` (WebSocket). There is no secure UDP type (8.4.3.3.6), so
+  `_ocasec._udp` is unknown.
   `Transport::from_service_type` reads them in any ASCII case, with or
   without the domain `local` and the trailing dot; another domain
   (`ServiceTypeError::Domain`), a subtype, an empty label anywhere or any
@@ -358,7 +359,7 @@ rules cannot, and how the `net` feature does it:
 
 ## Provisional rules
 
-- an announced TXT record is txtvers=1, then protovers=1, then (for _ocaws._tcp only, and not at the root) path= and the path, in that order; protovers=1 is the owner's ruling, not yet checked against the discovery clause of AES70-3-2024
+- an announced TXT record is txtvers=1, then protovers=1, then (for _ocaws._tcp only, and not at the root) path= and the path, in that order; protovers is aes70_ocp1::PROTOCOL_VERSION (1), the version of the PDUs the codec writes: the owner's ruling, but AES70-3-2024 Table 5 ties it to the version the device manager reports (this device's is 3, itself Provisional), so the number is not settled
 - the path key of _ocaws._tcp carries the WebSocket path; absent means the root, unless a cap (string count, string length, bytes per way) dropped strings, when it is invalid; a value that is not a path (empty, a flag, no leading /, a byte outside ! to ~, a #) makes that way unusable
 - a path value with no leading / is refused, not read as relative to the root: where path is defined (AES70-3, or AES70-4 Table 5) is not yet read, and guessing could send a controller to the wrong resource
 - the secure WebSocket service type is not known, so no spelling of it is accepted
