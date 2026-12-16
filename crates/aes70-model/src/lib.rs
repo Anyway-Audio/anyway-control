@@ -12,6 +12,12 @@ pub use generated::classes::*;
 pub use generated::desc::*;
 pub use generated::types::*;
 
+/// The AES70 version number a device reports: what its device manager
+/// answers to `GetOcaVersion` and what discovery announces as `protovers`
+/// (AES70-3-2024 8.5.5, Table 5). One constant, so the two cannot differ.
+/// Provisional: the model gives no number for its edition.
+pub const OCA_VERSION: u16 = 3;
+
 /// The object number of the root block, which every device has.
 pub const ROOT_BLOCK_ONO: u32 = 100;
 

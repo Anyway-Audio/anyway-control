@@ -16,9 +16,10 @@ use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-/// What `GetOcaVersion` answers. Provisional: the model gives no number for
-/// its edition.
-const OCA_VERSION: OcaUint16 = 3;
+/// What `GetOcaVersion` answers: [`aes70_model::OCA_VERSION`], which
+/// discovery also announces. Provisional: the model gives no number for its
+/// edition.
+const OCA_VERSION: OcaUint16 = aes70_model::OCA_VERSION;
 
 /// A device maker's say over the device manager's settable items: set one
 /// with [`DeviceManager::set_hook`], and every set of those items, from a

@@ -35,10 +35,11 @@ fn txt_txtvers_then_protovers() {
         let txt = Txt::for_service(t, None).unwrap();
         assert_eq!(
             strings(&txt),
-            [b"txtvers=1".to_vec(), b"protovers=1".to_vec()],
+            [b"txtvers=1".to_vec(), b"protovers=3".to_vec()],
             "{t}"
         );
     }
+    // Older Primo and others announce 1: read as it is.
     let back = Txt::parse([&b"txtvers=1"[..], b"protovers=1"]);
     assert_eq!(back.txtvers(), Some(1));
     assert_eq!(back.protovers(), Some(1));
@@ -178,7 +179,7 @@ fn txt_parse_then_strings_round_trip() {
 
 #[test]
 fn ws_path_omitted_at_root() {
-    let root = [b"txtvers=1".to_vec(), b"protovers=1".to_vec()];
+    let root = [b"txtvers=1".to_vec(), b"protovers=3".to_vec()];
     for path in [None, Some("/")] {
         let txt = Txt::for_service(Transport::WebSocket, path).unwrap();
         assert_eq!(strings(&txt), root, "{path:?}");
@@ -189,7 +190,7 @@ fn ws_path_omitted_at_root() {
         strings(&txt),
         [
             b"txtvers=1".to_vec(),
-            b"protovers=1".to_vec(),
+            b"protovers=3".to_vec(),
             b"path=/oca".to_vec()
         ]
     );
@@ -510,7 +511,7 @@ fn types_merge_per_instance() {
     );
     assert_eq!(amp.ways()[0].addresses(), a1);
     assert_eq!(amp.ways()[1].addresses(), a2);
-    assert_eq!(amp.ways()[0].txt().protovers(), Some(1));
+    assert_eq!(amp.ways()[0].txt().protovers(), Some(3));
     assert_eq!(amp.ways()[0].host(), "amp.local");
 
     // A change of a way's port, host, addresses or TXT is an update.
@@ -1002,8 +1003,8 @@ fn txt_bytes_bounded_per_way() {
     table
         .seen(&Seen::new("_oca._tcp", AMP, 1, "amp.local", 65000).with_txt(&txt))
         .unwrap();
-    // txtvers=1 is 10 bytes on the wire, protovers=1 12: both fit in 22.
-    assert_eq!(table.get(AMP).unwrap().ways()[0].txt().protovers(), Some(1));
+    // txtvers=1 is 10 bytes on the wire, protovers=3 12: both fit in 22.
+    assert_eq!(table.get(AMP).unwrap().ways()[0].txt().protovers(), Some(3));
     limits.max_txt_bytes = 21;
     let mut table = DeviceTable::new(limits);
     table
@@ -1269,20 +1270,38 @@ fn ws_path_invalid_when_a_cap_dropped_strings() {
     assert!(no_way(&table).bad_path);
 }
 
-/// `protovers` is the protocol version the codec writes in its PDUs.
+/// `protovers` is the AES70 version the device's device manager answers to
+/// `GetOcaVersion` (AES70-3-2024 8.5.5, Table 5): one constant, two readers.
 #[test]
-fn protovers_is_the_version_of_the_pdus_the_codec_writes() {
-    let mut pdu = Vec::new();
-    aes70_ocp1::encode_pdu(
-        &aes70_ocp1::Pdu::KeepAlive(aes70_ocp1::KeepAlive::Seconds(1)),
-        &mut pdu,
-    )
-    .unwrap();
-    let version = aes70_ocp1::decode_pdu(&pdu).unwrap().version;
+fn protovers_is_what_the_device_manager_answers() {
+    use aes70_device::testing::Peer;
+    use aes70_device::{Device, DeviceInfo, Limits};
+    use aes70_model::{object_numbers::DEVICE_MANAGER, oca_device_manager};
+    let mut dev = Device::new(DeviceInfo::default(), Limits::default());
+    let mut peer = Peer::connect(&mut dev);
+    let (version,): (u16,) = peer
+        .call(
+            &mut dev,
+            DEVICE_MANAGER,
+            oca_device_manager::GET_OCA_VERSION,
+            &(),
+        )
+        .unwrap();
     assert_eq!(aes70_discovery::PROTOVERS, version);
     let txt = Txt::for_service(Transport::Tcp, None).unwrap();
+    assert_eq!(txt.protovers(), Some(version));
     assert_eq!(
         strings(&txt)[1],
         format!("protovers={version}").into_bytes()
     );
+}
+
+/// A peer that announces another number (1, from older Primo and others) is
+/// read as it is: the number is never a reason to refuse it.
+#[test]
+fn a_received_protovers_of_any_number_is_kept() {
+    for n in ["1", "2", "3", "99"] {
+        let txt = Txt::parse([&b"txtvers=1"[..], format!("protovers={n}").as_bytes()]);
+        assert_eq!(txt.protovers(), n.parse().ok());
+    }
 }

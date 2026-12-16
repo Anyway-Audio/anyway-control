@@ -15,8 +15,9 @@ categories = ["multimedia::audio", "network-programming", "no-std"]
 publish = false
 
 [dependencies]
-# PROTOVERS is the codec's PROTOCOL_VERSION, so the two cannot differ.
-aes70-ocp1 = { path = "../aes70-ocp1", version = "=0.1.0-alpha.5", default-features = false }
+# PROTOVERS is aes70_model::OCA_VERSION, which the device manager answers
+# too, so the two cannot differ.
+aes70-model = { path = "../aes70-model", version = "=0.1.0-alpha.5" }
 # The mDNS engine of the network side (feature net): MPL-2.0, Rust 1.85,
 # with socket2, if-addrs and libc under its std feature.
 paradiso-dns = { version = "=0.1.0-beta.1", features = ["std"], optional = true }
@@ -48,7 +49,7 @@ paradiso-dns = { version = "=0.1.0-beta.1", features = ["std", "test-hooks"] }
 # The connector under the live mirror (tests/net.rs).
 aes70-net = { path = "../aes70-net", features = ["controller"] }
 tokio = { version = "1.44", default-features = false, features = ["io-util", "macros", "net", "rt", "rt-multi-thread", "time", "test-util"] }
-aes70-device = { path = "../aes70-device" }
+aes70-device = { path = "../aes70-device", features = ["test-support"] }
 
 [[test]]
 name = "net"
