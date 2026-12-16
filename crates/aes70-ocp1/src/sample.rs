@@ -185,8 +185,8 @@ fn write(desc: &TypeDesc, rng: &mut Rng, out: &mut Vec<u8>) {
             }
         }
         TypeDesc::Variant(first, second) => {
-            let index = rng.below(2) as u8;
-            out.push(index);
+            let index = rng.below(2) as u16;
+            push_u16(usize::from(index), out);
             write(if index == 0 { first } else { second }, rng, out);
         }
         TypeDesc::Enum(e) => {

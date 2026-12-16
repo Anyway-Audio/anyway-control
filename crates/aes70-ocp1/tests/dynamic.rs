@@ -336,3 +336,24 @@ fn hostile_counts_through_decode_value() {
         );
     }
 }
+
+#[test]
+fn variant_selector_is_16_bits() {
+    static VARIANT: TypeDesc = TypeDesc::Variant(&TypeDesc::U8, &TypeDesc::U16);
+    let mut out = Vec::new();
+    encode_value(
+        &VARIANT,
+        &Value::Variant(1, Box::new(Value::U16(7))),
+        &mut out,
+    )
+    .unwrap();
+    assert_eq!(out, hex("0001 0007"));
+    assert_eq!(
+        decode_value(&VARIANT, &mut Reader::new(&hex("0001 0007"))),
+        Ok(Value::Variant(1, Box::new(Value::U16(7))))
+    );
+    assert_eq!(
+        decode_value(&VARIANT, &mut Reader::new(&hex("0100 00"))),
+        Err(DecodeError::BadVariantIndex(0x0100))
+    );
+}

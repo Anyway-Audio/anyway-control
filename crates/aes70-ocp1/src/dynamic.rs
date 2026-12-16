@@ -114,7 +114,7 @@ pub fn decode_value(desc: &TypeDesc, r: &mut Reader<'_>) -> Result<Value, Decode
             }
             Value::Map(entries)
         }
-        TypeDesc::Variant(first, second) => match u8::decode(r)? {
+        TypeDesc::Variant(first, second) => match u16::decode(r)? {
             0 => Value::Variant(0, Box::new(decode_value(first, r)?)),
             1 => Value::Variant(1, Box::new(decode_value(second, r)?)),
             n => return Err(DecodeError::BadVariantIndex(n)),
@@ -215,7 +215,7 @@ pub fn encode_value(desc: &TypeDesc, value: &Value, out: &mut Vec<u8>) -> Result
                 1 => second,
                 _ => return Err(EncodeError::Untyped),
             };
-            out.push(*index);
+            u16::from(*index).encode(out)?;
             encode_value(arm, v, out)
         }
         (TypeDesc::Enum(e), Value::Enum(v)) => {

@@ -15,7 +15,7 @@ pub enum DecodeError {
         type_name: &'static str,
         value: u32,
     },
-    BadVariantIndex(u8),
+    BadVariantIndex(u16),
     Untyped,
     BadSync(u8),
     BadVersion(u16),

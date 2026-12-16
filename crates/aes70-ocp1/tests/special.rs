@@ -164,15 +164,20 @@ fn ragged_rows_are_rejected() {
 #[test]
 fn variant() {
     let v = OcaVariant::<u8, u16>::Second(7);
-    assert_eq!(to_bytes(&v).unwrap(), hex("01 0007"));
-    assert_eq!(from_bytes::<OcaVariant<u8, u16>>(&hex("01 0007")), Ok(v));
+    // AES70-3-2024 Table 2 (6.3.2.3): the selector is 16 bits.
+    assert_eq!(to_bytes(&v).unwrap(), hex("0001 0007"));
+    assert_eq!(from_bytes::<OcaVariant<u8, u16>>(&hex("0001 0007")), Ok(v));
     assert_eq!(
-        from_bytes::<OcaVariant<u8, u16>>(&hex("00 05")),
+        from_bytes::<OcaVariant<u8, u16>>(&hex("0000 05")),
         Ok(OcaVariant::First(5))
     );
     assert_eq!(
-        from_bytes::<OcaVariant<u8, u16>>(&hex("02 00")),
+        from_bytes::<OcaVariant<u8, u16>>(&hex("0002 00")),
         Err(DecodeError::BadVariantIndex(2))
+    );
+    assert_eq!(
+        from_bytes::<OcaVariant<u8, u16>>(&hex("0100 00")),
+        Err(DecodeError::BadVariantIndex(0x0100))
     );
 }
 

@@ -182,11 +182,11 @@ impl<A: Encode, B: Encode> Encode for OcaVariant<A, B> {
     fn encode(&self, out: &mut Vec<u8>) -> Result<(), EncodeError> {
         match self {
             OcaVariant::First(a) => {
-                out.push(0);
+                0u16.encode(out)?;
                 a.encode(out)
             }
             OcaVariant::Second(b) => {
-                out.push(1);
+                1u16.encode(out)?;
                 b.encode(out)
             }
         }
@@ -195,7 +195,7 @@ impl<A: Encode, B: Encode> Encode for OcaVariant<A, B> {
 
 impl<A: Decode, B: Decode> Decode for OcaVariant<A, B> {
     fn decode(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
-        match u8::decode(r)? {
+        match u16::decode(r)? {
             0 => A::decode(r).map(OcaVariant::First),
             1 => B::decode(r).map(OcaVariant::Second),
             n => Err(DecodeError::BadVariantIndex(n)),
