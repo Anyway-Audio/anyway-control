@@ -344,34 +344,82 @@ fn closing_releases_only_that_sessions_locks() {
     assert_eq!(dev.tree().lock(9999), (OcaLockState::NoLock, None));
 }
 
-/// The managers and the root block start not lockable; `set_lockable` opts
-/// in.
+/// The device manager and the root block (both have writable state) are
+/// lockable from the start; the subscription manager starts not lockable and
+/// `set_lockable` opts in or out.
 #[test]
-fn managers_and_root_block_start_not_lockable() {
+fn device_manager_and_root_block_start_lockable() {
     let (mut dev, _) = device();
     let mut a = Peer::connect(&mut dev);
-    for ono in [1, SUBSCRIPTION_MANAGER, 100] {
+    for ono in [1, 100] {
         let (lockable,): (bool,) = a.call(&mut dev, ono, m(1, 2), &()).unwrap();
-        assert!(!lockable, "{ono}");
-        assert_eq!(
-            lock_no_write(&mut a, &mut dev, ono),
-            Err(OcaStatus::NotImplemented),
-            "{ono}"
-        );
-        assert_eq!(
-            lock_no_read_write(&mut a, &mut dev, ono),
-            Err(OcaStatus::NotImplemented),
-            "{ono}"
-        );
+        assert!(lockable, "{ono}");
+        lock_no_write(&mut a, &mut dev, ono).unwrap();
+        unlock(&mut a, &mut dev, ono).unwrap();
     }
-    dev.set_lockable(100, true);
-    let (lockable,): (bool,) = a.call(&mut dev, 100, m(1, 2), &()).unwrap();
-    assert!(lockable);
-    lock_no_read_write(&mut a, &mut dev, 100).unwrap();
+    let (lockable,): (bool,) = a
+        .call(&mut dev, SUBSCRIPTION_MANAGER, m(1, 2), &())
+        .unwrap();
+    assert!(!lockable);
     assert_eq!(
-        lock_state(&mut a, &mut dev, 100),
-        OcaLockState::LockNoReadWrite
+        lock_no_write(&mut a, &mut dev, SUBSCRIPTION_MANAGER),
+        Err(OcaStatus::NotImplemented)
     );
+    dev.set_lockable(SUBSCRIPTION_MANAGER, true);
+    lock_no_read_write(&mut a, &mut dev, SUBSCRIPTION_MANAGER).unwrap();
+    dev.set_lockable(1, false);
+    assert_eq!(
+        lock_no_write(&mut a, &mut dev, 1),
+        Err(OcaStatus::NotImplemented)
+    );
+}
+
+/// A lock on the device manager (object 1) locks the whole device: another
+/// session's commands on every object meet the same rule as under a lock on
+/// that object.
+#[test]
+fn device_manager_lock_locks_every_object() {
+    let (mut dev, g) = device();
+    let mut a = Peer::connect(&mut dev);
+    let mut b = Peer::connect(&mut dev);
+    lock_no_write(&mut a, &mut dev, 1).unwrap();
+    assert_eq!(set_gain(&mut b, &mut dev, g, 3.0), Err(OcaStatus::Locked));
+    assert_eq!(get_gain(&mut b, &mut dev, g), Ok(0.0));
+    assert_eq!(lock_no_write(&mut b, &mut dev, g), Err(OcaStatus::Locked));
+    assert_eq!(lock_no_write(&mut b, &mut dev, 100), Err(OcaStatus::Locked));
+    set_gain(&mut a, &mut dev, g, 3.0).unwrap();
+    // Upgrade: reads are refused too.
+    lock_no_read_write(&mut a, &mut dev, 1).unwrap();
+    assert_eq!(get_gain(&mut b, &mut dev, g), Err(OcaStatus::Locked));
+    assert_eq!(get_gain(&mut a, &mut dev, g), Ok(3.0));
+    unlock(&mut a, &mut dev, 1).unwrap();
+    assert_eq!(get_gain(&mut b, &mut dev, g), Ok(3.0));
+    set_gain(&mut b, &mut dev, g, 4.0).unwrap();
+}
+
+/// The lock state of each object is kept while the device manager is
+/// locked, and still holds when that lock goes.
+#[test]
+fn individual_locks_survive_a_device_lock() {
+    let (mut dev, g) = device();
+    let mut a = Peer::connect(&mut dev);
+    let mut b = Peer::connect(&mut dev);
+    lock_no_write(&mut b, &mut dev, g).unwrap();
+    lock_no_write(&mut a, &mut dev, 1).unwrap();
+    assert_eq!(lock_state(&mut a, &mut dev, g), OcaLockState::LockNoWrite);
+    // b still holds its own lock and may use the object it holds, but
+    // not under a's device lock for other sessions.
+    assert_eq!(
+        dev.tree().lock(g),
+        (OcaLockState::LockNoWrite, Some(b.session()))
+    );
+    unlock(&mut a, &mut dev, 1).unwrap();
+    assert_eq!(
+        dev.tree().lock(g),
+        (OcaLockState::LockNoWrite, Some(b.session()))
+    );
+    assert_eq!(set_gain(&mut a, &mut dev, g, 1.0), Err(OcaStatus::Locked));
+    set_gain(&mut b, &mut dev, g, 1.0).unwrap();
 }
 
 /// One PDU that locks and then passes `max_queued_bytes`: the session
@@ -494,7 +542,9 @@ fn lock_rules_are_provisional() {
         "another session has locked answers Locked",
         "not lockable answers NotImplemented",
         "lockable unless Device::set_lockable",
-        "the managers and the root block start not lockable",
+        "the device manager and the root block start lockable",
+        "the subscription manager (and any other manager added) starts not lockable",
+        "a lock on the device manager (object 1) applies",
         "turning lockable off ends",
         "does not hold the lock answers Locked",
         "unlocking an unlocked object answers OK",

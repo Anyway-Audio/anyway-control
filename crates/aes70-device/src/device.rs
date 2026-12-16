@@ -252,8 +252,8 @@ impl Device {
     }
 
     /// Sets whether object `ono` can be locked. Objects are lockable when
-    /// added, except the root block and the managers, which start not
-    /// lockable. Making a locked object not lockable ends its lock. No effect
+    /// added, except the managers other than the device manager, which start
+    /// not lockable. Making a locked object not lockable ends its lock. No effect
     /// on an object that does not exist.
     pub fn set_lockable(&mut self, ono: u32, lockable: bool) {
         if !self.tree.set_lockable(ono, lockable) || lockable {
@@ -450,12 +450,14 @@ impl Device {
     }
 
     /// Records an object; the caller has checked the number and parent.
-    /// The root block and an object at a manager's number start not
-    /// lockable (Provisional); every other object starts lockable.
+    /// The subscription manager and any other manager except the device
+    /// manager start not lockable (Provisional); the device manager, the
+    /// root block (both hold writable state, so A2 B.3.1 forbids answering
+    /// False) and every other object start lockable.
     fn place(&mut self, ono: u32, role: &str, parent: Option<u32>, object: Box<dyn Object>) {
         self.tree
             .insert(ono, object.class(), cut_text(role.to_string()), parent);
-        if ono == ROOT_BLOCK_ONO || MANAGER_NUMBERS.contains(&ono) {
+        if ono != object_numbers::DEVICE_MANAGER && MANAGER_NUMBERS.contains(&ono) {
             self.tree.set_lockable(ono, false);
         }
         self.objects.insert(ono, object);
