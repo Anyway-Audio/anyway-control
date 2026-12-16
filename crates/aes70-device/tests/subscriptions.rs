@@ -12,9 +12,9 @@ use aes70_device::generated::*;
 use aes70_device::testing::Peer;
 use aes70_device::{impl_object, Context, Device, DeviceInfo, Handle, Limits};
 use aes70_model::{
-    oca_gain, oca_string_actuator, oca_subscription_manager as sm, EventId, MethodId, OcaDB,
-    OcaEvent, OcaEventID, OcaMethod, OcaMethodID, OcaNotificationDeliveryMode, OcaPropertyID,
-    OcaStatus, PropertyId, TypeDesc,
+    oca_gain, oca_string_actuator, oca_subscription_manager as sm, oca_worker, EventId, MethodId,
+    OcaDB, OcaEvent, OcaEventID, OcaMethod, OcaMethodID, OcaNotificationDeliveryMode,
+    OcaPropertyID, OcaStatus, PropertyId, TypeDesc,
 };
 use aes70_ocp1::{decode_pdu, encode_pdu, Command, Framer, Params, Pdu, PropertyChangedRaw, Value};
 
@@ -389,7 +389,7 @@ fn disable_and_reenable() {
         .unwrap();
     set_gain(&mut a, &mut dev, g, 1.0);
     assert!(a.take_notifications().is_empty(), "A disabled its own");
-    assert_eq!(new_style(&notifications(&mut b, &mut dev)).len(), 1);
+    assert!(notifications(&mut b, &mut dev).is_empty(), "and B's");
 
     let () = a
         .call(
@@ -404,6 +404,125 @@ fn disable_and_reenable() {
     assert_eq!(got.len(), 1);
     let data = PropertyChangedRaw::parse(&got[0].2).unwrap();
     assert_eq!(data.value_as::<f32>().unwrap(), 2.0);
+    assert_eq!(new_style(&notifications(&mut b, &mut dev)).len(), 1);
+}
+
+const NOTIFICATIONS_DISABLED: EventId = EventId { level: 3, index: 1 };
+const SYNCHRONIZE_STATE: EventId = EventId { level: 3, index: 2 };
+
+fn disable(p: &mut Peer, dev: &mut Device) {
+    let () = p
+        .call(dev, SUBSCRIPTION_MANAGER, sm::DISABLE_NOTIFICATIONS, &())
+        .unwrap();
+}
+
+fn re_enable(p: &mut Peer, dev: &mut Device) {
+    let () = p
+        .call(dev, SUBSCRIPTION_MANAGER, sm::RE_ENABLE_NOTIFICATIONS, &())
+        .unwrap();
+}
+
+/// Subscribes `p` to event `event` of the subscription manager.
+fn watch_manager(p: &mut Peer, dev: &mut Device, event: EventId) {
+    let () = p
+        .call(
+            dev,
+            SUBSCRIPTION_MANAGER,
+            sm::ADD_SUBSCRIPTION2,
+            &(
+                OcaEvent {
+                    emitter_o_no: SUBSCRIPTION_MANAGER,
+                    event_id: OcaEventID {
+                        def_level: event.level,
+                        event_index: event.index,
+                    },
+                },
+                NORMAL,
+                Vec::<u8>::new(),
+            ),
+        )
+        .unwrap();
+}
+
+/// DisableNotifications stops every subscriber's notifications, not the
+/// caller's alone, and raises NotificationsDisabled (3.1) once, to its
+/// subscribers (the manager's own events are not disabled).
+#[test]
+fn disable_is_device_wide_and_raises_the_event() {
+    let (mut dev, g) = device();
+    let mut a = Peer::connect(&mut dev);
+    let mut b = Peer::connect(&mut dev);
+    let mut w = Peer::connect(&mut dev);
+    add2(&mut a, &mut dev, g).unwrap();
+    add2(&mut b, &mut dev, g).unwrap();
+    watch_manager(&mut w, &mut dev, NOTIFICATIONS_DISABLED);
+    watch_manager(&mut w, &mut dev, SYNCHRONIZE_STATE);
+    disable(&mut a, &mut dev);
+    let got = new_style(&notifications(&mut w, &mut dev));
+    assert_eq!(
+        got,
+        [(SUBSCRIPTION_MANAGER, NOTIFICATIONS_DISABLED, vec![])]
+    );
+    // Again: no state change, no second event.
+    disable(&mut b, &mut dev);
+    assert!(notifications(&mut w, &mut dev).is_empty());
+    set_gain(&mut a, &mut dev, g, 1.0);
+    assert!(a.take_notifications().is_empty());
+    assert!(notifications(&mut b, &mut dev).is_empty());
+}
+
+/// ReEnableNotifications (by any session) raises SynchronizeState (3.2)
+/// with the objects that raised events meanwhile, each once, whether or not
+/// anyone had subscribed to them; then notifications flow again.
+#[test]
+fn re_enable_raises_synchronize_state_with_the_changed_objects() {
+    let (mut dev, g) = device();
+    let mut a = Peer::connect(&mut dev);
+    let mut b = Peer::connect(&mut dev);
+    let mut w = Peer::connect(&mut dev);
+    add2(&mut b, &mut dev, g).unwrap();
+    watch_manager(&mut w, &mut dev, SYNCHRONIZE_STATE);
+    // Re-enabling when nothing is disabled raises nothing.
+    re_enable(&mut a, &mut dev);
+    assert!(notifications(&mut w, &mut dev).is_empty());
+    disable(&mut a, &mut dev);
+    set_gain(&mut a, &mut dev, g, 1.0);
+    set_gain(&mut a, &mut dev, g, 2.0);
+    // The device's own change of an object nobody subscribed to.
+    let () = a
+        .call(&mut dev, 100, oca_worker::SET_LABEL, &("x".to_string(),))
+        .unwrap();
+    re_enable(&mut b, &mut dev);
+    let got = new_style(&notifications(&mut w, &mut dev));
+    assert_eq!(got.len(), 1);
+    assert_eq!(
+        (got[0].0, got[0].1),
+        (SUBSCRIPTION_MANAGER, SYNCHRONIZE_STATE)
+    );
+    // OcaList of object numbers, ascending: u16 count, then each u32.
+    assert_eq!(got[0].2, [0, 2, 0, 0, 0, 100, 0, 0, 0x10, 0x00]);
+    set_gain(&mut a, &mut dev, g, 3.0);
+    assert_eq!(new_style(&notifications(&mut b, &mut dev)).len(), 1);
+}
+
+/// When the session that disabled notifications ends, they are re-enabled.
+#[test]
+fn the_disabling_session_ending_re_enables() {
+    let (mut dev, g) = device();
+    let mut a = Peer::connect(&mut dev);
+    let mut b = Peer::connect(&mut dev);
+    let mut w = Peer::connect(&mut dev);
+    add2(&mut b, &mut dev, g).unwrap();
+    watch_manager(&mut w, &mut dev, SYNCHRONIZE_STATE);
+    disable(&mut a, &mut dev);
+    set_gain(&mut a, &mut dev, g, 1.0);
+    dev.disconnect(a.session());
+    let got = new_style(&notifications(&mut w, &mut dev));
+    assert_eq!(got.len(), 1);
+    assert_eq!(got[0].2, [0, 1, 0, 0, 0x10, 0x00]);
+    let mut c = Peer::connect(&mut dev);
+    set_gain(&mut c, &mut dev, g, 2.0);
+    assert_eq!(new_style(&notifications(&mut b, &mut dev)).len(), 1);
 }
 
 #[test]
@@ -879,18 +998,10 @@ fn text_gain_pairs(text: u32, gain: u32) -> Vec<Call> {
 #[test]
 fn early_flush_keeps_responses_before_their_notifications() {
     let (mut dev, text, gain) = text_and_gain(4096);
-    // A subscriber to the text with notifications off: its events are kept
-    // (they have a subscriber) but reach no one.
+    // A subscriber to the text that never reads: its events are kept (they
+    // have a subscriber) until delivered, which closes it.
     let mut quiet = Peer::connect(&mut dev);
     add2(&mut quiet, &mut dev, text.ono()).unwrap();
-    let () = quiet
-        .call(
-            &mut dev,
-            SUBSCRIPTION_MANAGER,
-            sm::DISABLE_NOTIFICATIONS,
-            &(),
-        )
-        .unwrap();
     let mut p = Peer::connect(&mut dev);
     add2(&mut p, &mut dev, gain.ono()).unwrap();
     p.poll(&mut dev);

@@ -7,9 +7,10 @@ use crate::generated::{OcaDeviceManager, OcaManager, OcaRoot, OcaSubscriptionMan
 use crate::subscriptions::{Style, Subscription, Subscriptions, MAX_CONTEXT_LEN};
 use crate::{impl_object, Context, DeviceInfo, SessionId};
 use aes70_model::{
-    oca_device_manager, oca_root, EventId, MethodId, OcaBlob, OcaClassID, OcaDeviceGenericState,
-    OcaDeviceOperationalState, OcaEvent, OcaManagerDescriptor, OcaManufacturer, OcaMethod,
-    OcaNetworkAddress, OcaNotificationDeliveryMode, OcaONo, OcaProduct, OcaPropertyID,
+    oca_device_manager, oca_root, oca_subscription_manager, EventId, MethodId, OcaBlob, OcaClassID,
+    OcaDeviceGenericState, OcaDeviceOperationalState, OcaEmptyEventData, OcaEvent,
+    OcaManagerDescriptor, OcaManufacturer, OcaMethod, OcaNetworkAddress,
+    OcaNotificationDeliveryMode, OcaONo, OcaObjectListEventData, OcaProduct, OcaPropertyID,
     OcaResetCause, OcaStatus, OcaString, OcaUint16, PropertyId, OCA_MANAGER,
 };
 use alloc::boxed::Box;
@@ -625,15 +626,31 @@ impl OcaSubscriptionManager for SubscriptionManager {
         )
     }
 
+    /// Turns every subscriber's notifications off, not the caller's alone,
+    /// and raises `NotificationsDisabled` (3.1); nothing happens when they
+    /// are off already. The manager's own events still go out.
     fn disable_notifications(&mut self, cx: &mut Context<'_>) -> Result<(), OcaStatus> {
         let (session, table) = table(cx)?;
-        table.set_enabled(session, false);
+        if table.disable(session) {
+            cx.event(
+                oca_subscription_manager::EVENT_NOTIFICATIONS_DISABLED,
+                &OcaEmptyEventData {},
+            );
+        }
         Ok(())
     }
 
+    /// Turns notifications back on for everyone and raises
+    /// `SynchronizeState` (3.2) with the objects that raised events
+    /// meanwhile; nothing happens when they are on.
     fn re_enable_notifications(&mut self, cx: &mut Context<'_>) -> Result<(), OcaStatus> {
-        let (session, table) = table(cx)?;
-        table.set_enabled(session, true);
+        let (_, table) = table(cx)?;
+        if let Some(object_list) = table.enable() {
+            cx.event(
+                oca_subscription_manager::EVENT_SYNCHRONIZE_STATE,
+                &OcaObjectListEventData { object_list },
+            );
+        }
         Ok(())
     }
 

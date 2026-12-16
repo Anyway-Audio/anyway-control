@@ -323,6 +323,15 @@ Not yet released; the version is still `0.1.0-alpha.5`.
   (3.13), as the model says; both answered `OK` before. `AddSubscription2`
   and its list are unchanged (the model has no such rule for them).
   Provisional.
+- **Behaviour change:** `DisableNotifications` and `ReEnableNotifications`
+  now act on the whole device, as the model says: while notifications are off
+  no subscriber gets any (the subscription manager's own events excepted),
+  `NotificationsDisabled` (3.1) is raised when they go off, and
+  `SynchronizeState` (3.2) with the numbers of the objects that raised events
+  meanwhile when they come on, by `ReEnableNotifications` from any session or
+  automatically when the session that turned them off ends. They acted on the
+  calling session only, and raised nothing. The `State` property raises no
+  `PropertyChanged`. Provisional.
 - **Behaviour change:** the root block's role is now empty, not `"Root"`:
   AES70-1-2024 8.3.1 reserves the empty Role for the root block. A
   controller that looked for the role `"Root"` must look at object 100
@@ -459,8 +468,12 @@ nor the wire-format notes settle, one line each:
 - adding an old-style subscription the session already holds takes the new context
 - removing a subscription that does not exist, or one on an object that does not exist, is OK
 - the delivery mode and destination given to a removal are ignored
-- DisableNotifications and ReEnableNotifications act on the calling session only
-- notifications raised while a session's notifications are off are dropped, not held for later
+- DisableNotifications stops the notifications of every session, not the caller's alone, and raises NotificationsDisabled (3.1) from the subscription manager; with notifications off already it does nothing
+- ReEnableNotifications, from any session, turns notifications on again and raises SynchronizeState (3.2) with the numbers of the objects that raised events meanwhile (ascending, each once, subscribed to or not); with notifications on it does nothing
+- events of the subscription manager itself are delivered while notifications are off
+- notifications raised while notifications are off are dropped, not held for later: only the emitter is noted for SynchronizeState
+- when the session that turned notifications off ends, they are turned on as ReEnableNotifications would
+- the subscription manager's State property (3.1) raises no PropertyChanged when notifications are turned off or on
 - a subscription past max_subscriptions_per_session is BufferOverflow
 - GetMaximumSubscriberContextLength answers 4 (the model allows 0 or 4)
 - a subscriber context longer than 4 bytes, in AddSubscription (3.1) or AddPropertyChangeSubscription (3.5), the only methods that carry one, is ParameterOutOfRange (the model names no status for it)

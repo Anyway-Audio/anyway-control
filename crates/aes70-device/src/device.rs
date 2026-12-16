@@ -515,8 +515,16 @@ impl Device {
         let mut closing = alloc::vec![s];
         while let Some(s) = closing.pop() {
             self.sessions.remove(&s);
+            let was_disabler = self.subscriptions.disabler() == Some(s);
             self.subscriptions.remove_session(s);
             let mut events = Vec::new();
+            if was_disabler {
+                // Its notifications-off ends with it, as ReEnableNotifications
+                // would end it.
+                if let Some(object_list) = self.subscriptions.enable() {
+                    events.extend(synchronize_state(object_list));
+                }
+            }
             for ono in self.tree.locks_mut().release_session(s) {
                 lock_changed(&self.tree, ono, OcaLockState::NoLock, &mut events);
             }
@@ -812,6 +820,18 @@ fn failed_answers(answers: &[Answer]) -> Vec<Response<'static>> {
             params: &[],
         })
         .collect()
+}
+
+/// The `SynchronizeState` event of the subscription manager for
+/// `object_list`, as `ReEnableNotifications` raises it; `None` when it does
+/// not encode.
+fn synchronize_state(object_list: Vec<u32>) -> Option<RaisedEvent> {
+    let data = aes70_ocp1::to_bytes(&aes70_model::OcaObjectListEventData { object_list }).ok()?;
+    Some(RaisedEvent {
+        emitter: object_numbers::SUBSCRIPTION_MANAGER,
+        event: aes70_model::oca_subscription_manager::EVENT_SYNCHRONIZE_STATE,
+        data,
+    })
 }
 
 #[cfg(test)]
