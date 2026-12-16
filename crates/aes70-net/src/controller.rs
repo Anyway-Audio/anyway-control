@@ -5,11 +5,11 @@
 //! Talks to a device over OCP.1 on TCP or any connected byte stream, with
 //! tokio (feature `controller`).
 //!
-//! One task, spawned by [`connect_tcp`](crate::controller::connect_tcp) or
-//! [`connect_stream`](crate::controller::connect_stream), owns the stream and the
-//! [`Connection`](aes70_controller::Connection): it reads, writes, sleeps until the connection's next
+//! One task, spawned by [`connect_tcp`] or
+//! [`connect_stream`], owns the stream and the
+//! [`Connection`]: it reads, writes, sleeps until the connection's next
 //! timeout and routes its events, so the connection needs no lock. Local
-//! code reaches it through a cloneable [`Client`](crate::controller::Client), which is a [`Caller`](aes70_controller::Caller)
+//! code reaches it through a cloneable [`Client`], which is a [`Caller`]
 //! for the generated proxies. Dropping every `Client` closes the
 //! connection and the stream, and ends the task.
 //!
@@ -24,14 +24,14 @@
 //! With feature `websocket` too, `connect_ws` and `mirror_ws` do the same
 //! over a WebSocket to a device's web listener (`ws://host[:port][/path]`).
 //!
-//! [`mirror_tcp`](crate::controller::mirror_tcp) and
+//! [`mirror_tcp`] and
 //! [`mirror`](crate::controller::mirror()) run the live mirror on such a
 //! task, over TCP or any stream a connect closure gives, reconnecting.
 //!
-//! Each [`Subscription`](crate::controller::Subscription) buffers up to [`SUBSCRIPTION_BUFFER`](crate::controller::SUBSCRIPTION_BUFFER)
-//! (256) notifications and [`SUBSCRIPTION_BUFFER_BYTES`](crate::controller::SUBSCRIPTION_BUFFER_BYTES)
+//! Each [`Subscription`] buffers up to [`SUBSCRIPTION_BUFFER`]
+//! (256) notifications and [`SUBSCRIPTION_BUFFER_BYTES`]
 //! (1 MiB) of their data. When one more comes in, the oldest are dropped
-//! and counted; the reader's next item is then [`Lagged`](crate::controller::Lagged) with that count,
+//! and counted; the reader's next item is then [`Lagged`] with that count,
 //! before the notifications kept.
 
 use aes70_controller::generated::events::oca_root::PROPERTY_CHANGED;
