@@ -242,7 +242,14 @@ fn fits(desc: &TypeDesc, v: &Value) -> Result<(), String> {
             at_most("a list", "items", items.len(), max32)?;
             items.iter().try_for_each(|v| fits(item, v))
         }
-        (TypeDesc::List2D(item) | TypeDesc::Array2D(item), Value::Grid(rows)) => {
+        (TypeDesc::List2D(item), Value::Grid(columns)) => {
+            at_most("a 2-D list", "columns", columns.len(), MAX16)?;
+            for column in columns {
+                at_most("a column", "items", column.len(), MAX16)?;
+            }
+            columns.iter().flatten().try_for_each(|v| fits(item, v))
+        }
+        (TypeDesc::Array2D(item), Value::Grid(rows)) => {
             let columns = rows.first().map_or(0, Vec::len);
             if rows.iter().any(|row| row.len() != columns) {
                 return Err("every row must hold the same number of items".into());
@@ -308,7 +315,10 @@ fn form(desc: &TypeDesc) -> String {
         TypeDesc::List(item) | TypeDesc::List32(item) | TypeDesc::Array1D(item) => {
             format!("a list [a, b, ...], each item {}", form(item))
         }
-        TypeDesc::List2D(item) | TypeDesc::Array2D(item) => {
+        TypeDesc::List2D(item) => {
+            format!("columns [[a, b], [c]], each item {}", form(item))
+        }
+        TypeDesc::Array2D(item) => {
             format!("rows [[a, b], [c, d]], each item {}", form(item))
         }
         TypeDesc::Map(k, v) | TypeDesc::MultiMap(k, v) => {
@@ -672,6 +682,23 @@ mod tests {
         format_value(desc, &value)
     }
 
+    /// An `OcaList2D` is a list of columns, which may differ in length
+    /// (AES70-3-2024 Table 2); an `OcaArray2D` is rows of one length.
+    #[test]
+    fn list2d_columns_may_differ_in_length() {
+        let list2d = TypeDesc::List2D(&TypeDesc::U8);
+        let array2d = TypeDesc::Array2D(&TypeDesc::U8);
+        let v = parse_value(&list2d, "[[1, 2, 3], [4]]").unwrap();
+        assert_eq!(format_value(&list2d, &v), "[[1, 2, 3], [4]]");
+        assert!(fits(&list2d, &v).is_ok());
+        assert!(fits(&list2d, &Value::Grid(vec![vec![]; 3])).is_ok());
+        assert!(form(&list2d).contains("columns"));
+        assert!(parse_value(&array2d, "[[1, 2, 3], [4]]")
+            .unwrap_err()
+            .contains("same number of items"));
+        assert!(form(&array2d).contains("rows"));
+    }
+
     #[test]
     fn value_text_round_trips() {
         for (desc, text) in [
@@ -812,7 +839,7 @@ mod tests {
             (TypeDesc::F64, "+inf", "or inf, -inf or nan"),
             (switch, "300", "from 128 to 255"),
             (
-                TypeDesc::List2D(&TypeDesc::U8),
+                TypeDesc::Array2D(&TypeDesc::U8),
                 "[[1, 2], [3]]",
                 "same number of items",
             ),
