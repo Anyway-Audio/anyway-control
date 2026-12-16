@@ -13,8 +13,10 @@ use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec::Vec;
 use core::cmp::Ordering;
 
-/// The longest subscriber context an old-style subscription may carry.
-pub(crate) const MAX_CONTEXT_LEN: u16 = 255;
+/// The longest subscriber context an old-style subscription may carry:
+/// the model (OcaSubscriptionManager, AddSubscription and
+/// AddPropertyChangeSubscription) allows none or at most four bytes.
+pub(crate) const MAX_CONTEXT_LEN: u16 = 4;
 
 /// An old-style notification's parameters: the context and the event.
 /// Provisional.

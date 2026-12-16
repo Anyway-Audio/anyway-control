@@ -637,6 +637,9 @@ fn limit_is_buffer_overflow() {
     add2(&mut q, &mut dev, 100).unwrap();
 }
 
+/// Of the subscription methods only the two EV1 ones (3.1 and 3.5) carry a
+/// context; the model allows none or at most four bytes, and the device says
+/// four.
 #[test]
 fn subscriber_context_length() {
     let (mut dev, g) = device();
@@ -649,10 +652,36 @@ fn subscriber_context_length() {
             &(),
         )
         .unwrap();
-    assert_eq!(max, 255);
-    add1(&mut p, &mut dev, g, &[0; 255]).unwrap();
+    assert_eq!(max, 4);
+    add1(&mut p, &mut dev, g, &[]).unwrap();
+    add1(&mut p, &mut dev, g, &[1, 2, 3, 4]).unwrap();
     assert_eq!(
-        add1(&mut p, &mut dev, 100, &[0; 256]),
+        add1(&mut p, &mut dev, 100, &[0; 5]),
+        Err(OcaStatus::ParameterOutOfRange)
+    );
+    assert_eq!(
+        add1(&mut p, &mut dev, 100, &[0; 255]),
+        Err(OcaStatus::ParameterOutOfRange)
+    );
+    // The same limit for 3.5.
+    let add5 = |p: &mut Peer, dev: &mut Device, context: &[u8]| -> Result<(), OcaStatus> {
+        p.call(
+            dev,
+            SUBSCRIPTION_MANAGER,
+            sm::ADD_PROPERTY_CHANGE_SUBSCRIPTION,
+            &(
+                g,
+                prop(oca_gain::PROP_GAIN),
+                subscriber(),
+                context.to_vec(),
+                NORMAL,
+                Vec::<u8>::new(),
+            ),
+        )
+    };
+    add5(&mut p, &mut dev, &[9; 4]).unwrap();
+    assert_eq!(
+        add5(&mut p, &mut dev, &[9; 5]),
         Err(OcaStatus::ParameterOutOfRange)
     );
 }
@@ -918,6 +947,7 @@ fn subscription_rules_are_provisional() {
         "stops its PDU",
         "AddSubscription2List with a refused",
         "takes the new context",
+        "a subscriber context longer than 4 bytes",
         "given to a removal are ignored",
         "longer than 255 bytes",
         "gets a notification in each",

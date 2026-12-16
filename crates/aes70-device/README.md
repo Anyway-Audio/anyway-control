@@ -313,6 +313,7 @@ Not yet released; the version is still `0.1.0-alpha.5`.
   lockable, which is optional here as it has no writable state. A device that
   relied on the old default calls `Device::set_lockable(ono, false)`.
   Provisional.
+- **Behaviour change:** an old-style subscription (`AddSubscription` 3.1, `AddPropertyChangeSubscription` 3.5) with a subscriber context over 4 bytes is refused with `ParameterOutOfRange` (the limit was 255), and `GetMaximumSubscriberContextLength` answers 4 (was 255). The model allows no context or at most four bytes, and says arbitrary lengths were allowed in 2015 only. Provisional.
 - **Behaviour change:** the root block's role is now empty, not `"Root"`:
   AES70-1-2024 8.3.1 reserves the empty Role for the root block. A
   controller that looked for the role `"Root"` must look at object 100
@@ -452,8 +453,8 @@ nor the wire-format notes settle, one line each:
 - DisableNotifications and ReEnableNotifications act on the calling session only
 - notifications raised while a session's notifications are off are dropped, not held for later
 - a subscription past max_subscriptions_per_session is BufferOverflow
-- GetMaximumSubscriberContextLength answers 255
-- a subscriber context longer than 255 bytes is ParameterOutOfRange
+- GetMaximumSubscriberContextLength answers 4 (the model allows 0 or 4)
+- a subscriber context longer than 4 bytes, in AddSubscription (3.1) or AddPropertyChangeSubscription (3.5), the only methods that carry one, is ParameterOutOfRange (the model names no status for it)
 - the subscription manager's methods called by the device's own code (no session) are InvalidRequest
 - AddSubscription2List answers one status per event and the call OK
 - AddSubscription2List with a refused delivery mode or destination refuses the whole call
