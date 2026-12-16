@@ -80,7 +80,8 @@ pub enum EncodeError {
     },
     RaggedRows,
     Untyped,
-    /// A keep-alive interval of zero, which the decoder rejects.
+    /// A keep-alive interval of zero. The decoder accepts one, but this crate
+    /// never writes one: AES70-3-2024 gives it no meaning.
     BadKeepAlive,
     /// A 2-D value with no columns and more than one row, which the decoder
     /// rejects.

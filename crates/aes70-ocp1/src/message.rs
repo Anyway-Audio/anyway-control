@@ -348,9 +348,7 @@ pub fn decode_pdu(bytes: &[u8]) -> Result<Decoded<'_>, DecodeError> {
                 4 => KeepAlive::Millis(u32::decode(&mut r)?),
                 _ => return Err(DecodeError::BadKeepAlive),
             };
-            if matches!(keep, KeepAlive::Seconds(0) | KeepAlive::Millis(0)) {
-                return Err(DecodeError::BadKeepAlive);
-            }
+            // An interval of zero decodes: AES70-3-2024 gives it no meaning.
             Pdu::KeepAlive(keep)
         }
     };

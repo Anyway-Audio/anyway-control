@@ -15,7 +15,7 @@ use aes70_model::{
     object_numbers, oca_root, MethodId, OcaClassID, OcaClassIdentification, OcaLockState,
     OcaStatus, FIRST_FREE_ONO, ROOT_BLOCK_ONO,
 };
-use aes70_ocp1::{decode_pdu, Command, Encode, Pdu, Response, MIN_PDU_LEN};
+use aes70_ocp1::{decode_pdu, Command, Encode, KeepAlive, Pdu, Response, MIN_PDU_LEN};
 use alloc::boxed::Box;
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::string::{String, ToString};
@@ -540,12 +540,6 @@ impl Device {
         if bytes.get(7).is_some_and(|&kind| kind > 5) {
             return Ok(());
         }
-        if is_keep_alive_zero(bytes) {
-            if let Some(session) = self.sessions.get_mut(&s) {
-                session.set_heartbeat(None);
-            }
-            return Ok(());
-        }
         let decoded = decode_pdu(bytes).map_err(|_| ())?;
         match decoded.pdu {
             Pdu::Commands {
@@ -553,8 +547,14 @@ impl Device {
                 messages,
             } => self.run_commands(s, response_required, &messages),
             Pdu::KeepAlive(k) => {
+                // An interval of zero has no meaning in AES70-3-2024; the
+                // session is left without a heartbeat (Provisional).
+                let heartbeat = match k {
+                    KeepAlive::Seconds(0) | KeepAlive::Millis(0) => None,
+                    k => Some(k),
+                };
                 if let Some(session) = self.sessions.get_mut(&s) {
-                    session.set_heartbeat(Some(k));
+                    session.set_heartbeat(heartbeat);
                 }
             }
             // Responses and notifications from a controller are ignored
@@ -766,21 +766,6 @@ impl Device {
             _ => lock_method(&mut self.tree, ono, s, c.method, events).map(|()| 0),
         }
     }
-}
-
-/// Whether `pdu`, one whole framed PDU, is a keep-alive of interval zero in
-/// either form, with a protocol version other than 0, which `decode_pdu`
-/// rejects but which turns the heartbeat off (Provisional). Version 0 does
-/// not decode, so it is left to `decode_pdu`.
-fn is_keep_alive_zero(pdu: &[u8]) -> bool {
-    const KEEP_ALIVE: u8 = 4;
-    // Sync, version (2 bytes), size (4 bytes), type, message count 1,
-    // interval.
-    pdu.get(1..3).is_some_and(|version| version != [0, 0])
-        && matches!(
-            pdu.get(7..),
-            Some([KEEP_ALIVE, 0, 1, 0, 0] | [KEEP_ALIVE, 0, 1, 0, 0, 0, 0])
-        )
 }
 
 /// Every command of `answers` answered `DeviceError`, with no outputs.

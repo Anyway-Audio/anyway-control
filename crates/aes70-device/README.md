@@ -458,7 +458,7 @@ nor the wire-format notes settle, one line each:
 - closing a session, by disconnect or otherwise, removes its subscriptions
 - a session has no heartbeat, and never times out, until its controller sends a keep-alive
 - the controller's latest keep-alive sets the interval
-- a well-formed keep-alive of interval 0 (either form) turns the session's heartbeat off and does not close the session, though the wire notes call 0 invalid
+- a well-formed keep-alive of interval 0 (either form) turns the session's heartbeat off and does not close the session; AES70-3-2024 gives zero no meaning
 - after one interval with nothing queued for a session, the device queues a keep-alive of its own
 - the device's keep-alive is in the form (seconds or milliseconds) and value of the controller's latest one
 - the device's keep-alives count towards max_queued_bytes as responses do

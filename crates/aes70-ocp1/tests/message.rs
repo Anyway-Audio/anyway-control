@@ -116,13 +116,19 @@ fn rejects_bad_headers() {
 
 #[test]
 fn keep_alive_rules() {
+    // AES70-3-2024 gives an interval of zero no meaning and no rule against
+    // it, so it decodes; what it means to a session is the session's call.
     assert_eq!(
-        decode_pdu(&hex("3b 0001 0000000b 04 0001 0000")),
-        Err(DecodeError::BadKeepAlive)
+        decode_pdu(&hex("3b 0001 0000000b 04 0001 0000"))
+            .unwrap()
+            .pdu,
+        Pdu::KeepAlive(KeepAlive::Seconds(0))
     );
     assert_eq!(
-        decode_pdu(&hex("3b 0001 0000000d 04 0001 00000000")),
-        Err(DecodeError::BadKeepAlive)
+        decode_pdu(&hex("3b 0001 0000000d 04 0001 00000000"))
+            .unwrap()
+            .pdu,
+        Pdu::KeepAlive(KeepAlive::Millis(0))
     );
     assert_eq!(
         decode_pdu(&hex("3b 0001 0000000c 04 0001 000001")),
