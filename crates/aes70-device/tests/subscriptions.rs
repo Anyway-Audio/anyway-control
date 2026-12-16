@@ -493,7 +493,7 @@ fn list_forms() {
     assert_eq!(statuses, [OcaStatus::OK, OcaStatus::OK]);
     set_gain(&mut p, &mut dev, g, 3.0);
     assert_eq!(new_style(&p.take_notifications()).len(), 1);
-    // Lists of different lengths, or an unknown object: nothing is added.
+    // Lists of different lengths: no attempt is made, the call fails.
     let r: Result<(Vec<OcaStatus>,), _> = p.call(
         &mut dev,
         SUBSCRIPTION_MANAGER,
@@ -506,18 +506,21 @@ fn list_forms() {
         ),
     );
     assert_eq!(r.unwrap_err(), OcaStatus::ParameterError);
-    let r: Result<(Vec<OcaStatus>,), _> = p.call(
-        &mut dev,
-        SUBSCRIPTION_MANAGER,
-        sm::ADD_PROPERTY_CHANGE_SUBSCRIPTION2_LIST,
-        &(
-            vec![100, 9999],
-            vec![prop(LABEL), prop(LABEL)],
-            NORMAL,
-            Vec::<u8>::new(),
-        ),
-    );
-    assert_eq!(r.unwrap_err(), OcaStatus::BadONo);
+    // An unknown object fails its own pair only; the call is OK.
+    let (statuses,): (Vec<OcaStatus>,) = p
+        .call(
+            &mut dev,
+            SUBSCRIPTION_MANAGER,
+            sm::ADD_PROPERTY_CHANGE_SUBSCRIPTION2_LIST,
+            &(
+                vec![100, 9999],
+                vec![prop(LABEL), prop(LABEL)],
+                NORMAL,
+                Vec::<u8>::new(),
+            ),
+        )
+        .unwrap();
+    assert_eq!(statuses, [OcaStatus::OK, OcaStatus::BadONo]);
     let () = p
         .call(
             &mut dev,
@@ -535,39 +538,91 @@ fn list_forms() {
     assert!(p.take_notifications().is_empty());
 }
 
-/// 3.14 adds every pair or none: an overflow part-way through the list
-/// takes back the pairs already added.
+/// 3.14 answers OK with one status per pair: an overflow part-way through
+/// fails the pairs after it and keeps the pairs before it.
 #[test]
-fn property_list_rolls_back_on_overflow() {
+fn property_list_reports_each_pair() {
     let mut limits = Limits::default();
     limits.max_subscriptions_per_session = 3;
     let (mut dev, g) = device_with(limits);
     let mut p = Peer::connect(&mut dev);
     add2(&mut p, &mut dev, g).unwrap();
     // Two pairs fit, the third does not.
-    let r: Result<(Vec<OcaStatus>,), _> = p.call(
+    let (statuses,): (Vec<OcaStatus>,) = p
+        .call(
+            &mut dev,
+            SUBSCRIPTION_MANAGER,
+            sm::ADD_PROPERTY_CHANGE_SUBSCRIPTION2_LIST,
+            &(
+                vec![g, g, g],
+                vec![
+                    prop(oca_gain::PROP_GAIN),
+                    prop(LABEL),
+                    prop(PropertyId { level: 2, index: 4 }),
+                ],
+                NORMAL,
+                Vec::<u8>::new(),
+            ),
+        )
+        .unwrap();
+    assert_eq!(
+        statuses,
+        [OcaStatus::OK, OcaStatus::OK, OcaStatus::BufferOverflow]
+    );
+    // The plain subscription and the 4.1 pair both deliver.
+    set_gain(&mut p, &mut dev, g, 1.0);
+    assert_eq!(new_style(&p.take_notifications()).len(), 2);
+    assert_eq!(add2(&mut p, &mut dev, 100), Err(OcaStatus::BufferOverflow));
+}
+
+/// An identical property-change subscription (emitter, property, delivery
+/// mode, destination) is not added again: the list reports InvalidRequest
+/// for it, whether it was held before or comes twice in the list, and so
+/// does 3.13.
+#[test]
+fn identical_property_subscription_is_invalid_request() {
+    let (mut dev, g) = device();
+    let mut p = Peer::connect(&mut dev);
+    let add = |p: &mut Peer, dev: &mut Device, pairs: Vec<(u32, PropertyId)>| {
+        let (e, pr): (Vec<u32>, Vec<OcaPropertyID>) =
+            pairs.into_iter().map(|(e, pr)| (e, prop(pr))).unzip();
+        p.call::<_, (Vec<OcaStatus>,)>(
+            dev,
+            SUBSCRIPTION_MANAGER,
+            sm::ADD_PROPERTY_CHANGE_SUBSCRIPTION2_LIST,
+            &(e, pr, NORMAL, Vec::<u8>::new()),
+        )
+        .unwrap()
+        .0
+    };
+    assert_eq!(
+        add(
+            &mut p,
+            &mut dev,
+            vec![(g, oca_gain::PROP_GAIN), (g, oca_gain::PROP_GAIN)]
+        ),
+        [OcaStatus::OK, OcaStatus::InvalidRequest]
+    );
+    assert_eq!(
+        add(&mut p, &mut dev, vec![(g, oca_gain::PROP_GAIN), (g, LABEL)]),
+        [OcaStatus::InvalidRequest, OcaStatus::OK]
+    );
+    let r: Result<(), _> = p.call(
         &mut dev,
         SUBSCRIPTION_MANAGER,
-        sm::ADD_PROPERTY_CHANGE_SUBSCRIPTION2_LIST,
-        &(
-            vec![g, g, g],
-            vec![
-                prop(oca_gain::PROP_GAIN),
-                prop(LABEL),
-                prop(PropertyId { level: 2, index: 4 }),
-            ],
-            NORMAL,
-            Vec::<u8>::new(),
-        ),
+        sm::ADD_PROPERTY_CHANGE_SUBSCRIPTION2,
+        &(g, prop(LABEL), NORMAL, Vec::<u8>::new()),
     );
-    assert_eq!(r.unwrap_err(), OcaStatus::BufferOverflow);
-    // Only the plain subscription delivers: the 4.1 pair was taken back.
+    assert_eq!(r, Err(OcaStatus::InvalidRequest));
+    // Another session's identical subscription is its own.
+    let mut q = Peer::connect(&mut dev);
+    assert_eq!(
+        add(&mut q, &mut dev, vec![(g, oca_gain::PROP_GAIN)]),
+        [OcaStatus::OK]
+    );
+    // Held once: one notification each.
     set_gain(&mut p, &mut dev, g, 1.0);
     assert_eq!(new_style(&p.take_notifications()).len(), 1);
-    // And its place in the limit is free again: two more fit, not three.
-    add2(&mut p, &mut dev, 100).unwrap();
-    add2(&mut p, &mut dev, 1).unwrap();
-    assert_eq!(add2(&mut p, &mut dev, 4), Err(OcaStatus::BufferOverflow));
 }
 
 #[test]
@@ -946,6 +1001,8 @@ fn subscription_rules_are_provisional() {
         "dropped at once",
         "stops its PDU",
         "AddSubscription2List with a refused",
+        "answers OK with one status per pair",
+        "identical subscription answers InvalidRequest",
         "takes the new context",
         "a subscriber context longer than 4 bytes",
         "given to a removal are ignored",

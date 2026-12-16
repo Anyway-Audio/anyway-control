@@ -556,6 +556,16 @@ fn add(cx: &mut Context<'_>, sub: Subscription) -> Result<(), OcaStatus> {
     table.add(session, sub).map(|_| ())
 }
 
+/// As [`add`], but `InvalidRequest` when the caller holds `sub` already.
+fn add_new(cx: &mut Context<'_>, sub: Subscription) -> Result<(), OcaStatus> {
+    exists(cx, sub.emitter)?;
+    let (session, table) = table(cx)?;
+    match table.add(session, sub)? {
+        true => Ok(()),
+        false => Err(OcaStatus::InvalidRequest),
+    }
+}
+
 fn remove(cx: &mut Context<'_>, sub: &Subscription) -> Result<(), OcaStatus> {
     let (session, table) = table(cx)?;
     table.remove(session, sub);
@@ -691,7 +701,7 @@ impl OcaSubscriptionManager for SubscriptionManager {
         destination_information: OcaNetworkAddress,
     ) -> Result<(), OcaStatus> {
         same_session(notification_delivery_mode, &destination_information)?;
-        add(cx, on_property(emitter, &property, Style::New))
+        add_new(cx, on_property(emitter, &property, Style::New))
     }
 
     fn remove_property_change_subscription2(
@@ -735,7 +745,11 @@ impl OcaSubscriptionManager for SubscriptionManager {
         Ok(())
     }
 
-    /// Adds every pair or none: on success, one `OK` per pair.
+    /// Answers `OK` with one status per pair: `OK` for one added,
+    /// `InvalidRequest` for one the session holds already (or an earlier
+    /// pair of this call), `BadONo` or `BufferOverflow` for one that could
+    /// not be. Lists of different lengths, or a refused delivery mode, make
+    /// the call fail with no attempt made.
     fn add_property_change_subscription2_list(
         &mut self,
         cx: &mut Context<'_>,
@@ -745,25 +759,16 @@ impl OcaSubscriptionManager for SubscriptionManager {
         destination_information: OcaNetworkAddress,
     ) -> Result<Vec<OcaStatus>, OcaStatus> {
         same_session(notification_delivery_mode, &destination_information)?;
-        for (emitter, _) in pairs(&emitters, &properties)? {
-            exists(cx, emitter)?;
-        }
-        let (session, table) = table(cx)?;
-        let mut added = Vec::new();
-        for (emitter, property) in pairs(&emitters, &properties)? {
-            let sub = on_property(emitter, property, Style::New);
-            match table.add(session, sub.clone()) {
-                Ok(true) => added.push(sub),
-                Ok(false) => {}
-                Err(status) => {
-                    for sub in &added {
-                        table.remove(session, sub);
-                    }
-                    return Err(status);
+        let pairs = pairs(&emitters, &properties)?.collect::<Vec<_>>();
+        Ok(pairs
+            .into_iter()
+            .map(|(emitter, property)| {
+                match add_new(cx, on_property(emitter, property, Style::New)) {
+                    Ok(()) => OcaStatus::OK,
+                    Err(status) => status,
                 }
-            }
-        }
-        Ok(alloc::vec![OcaStatus::OK; emitters.len()])
+            })
+            .collect())
     }
 
     fn remove_property_change_subscription2_list(

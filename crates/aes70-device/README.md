@@ -314,6 +314,15 @@ Not yet released; the version is still `0.1.0-alpha.5`.
   relied on the old default calls `Device::set_lockable(ono, false)`.
   Provisional.
 - **Behaviour change:** an old-style subscription (`AddSubscription` 3.1, `AddPropertyChangeSubscription` 3.5) with a subscriber context over 4 bytes is refused with `ParameterOutOfRange` (the limit was 255), and `GetMaximumSubscriberContextLength` answers 4 (was 255). The model allows no context or at most four bytes, and says arbitrary lengths were allowed in 2015 only. Provisional.
+- **Behaviour change:** `AddPropertyChangeSubscription2List` (3.14) answers
+  `OK` with one status per pair (it added all or none, and failed with the
+  first bad status); a pair that fails (unknown object, session limit) no
+  longer undoes the pairs before it. A subscription identical to one held
+  (same emitter, property, delivery mode and destination) is reported
+  `InvalidRequest` in the list and by `AddPropertyChangeSubscription2`
+  (3.13), as the model says; both answered `OK` before. `AddSubscription2`
+  and its list are unchanged (the model has no such rule for them).
+  Provisional.
 - **Behaviour change:** the root block's role is now empty, not `"Root"`:
   AES70-1-2024 8.3.1 reserves the empty Role for the root block. A
   controller that looked for the role `"Root"` must look at object 100
@@ -446,7 +455,7 @@ nor the wire-format notes settle, one line each:
 - an old-style notification (PDU type 2) has parameter count 2: the context and the event
 - notifications are delivered over the same session only: a non-empty destination address, or delivery mode Lightweight, is refused with NotImplemented
 - subscribing to an object that does not exist is BadONo
-- adding a subscription the session already holds (same event, property filter and style; for the old style the same subscriber method) twice is OK and delivers once
+- adding a subscription the session already holds (same event, property filter and style; for the old style the same subscriber method) twice is OK and delivers once, except through AddPropertyChangeSubscription2 (3.13) and its list (3.14), whose identical subscription answers InvalidRequest (the model says so there and not for AddSubscription2)
 - adding an old-style subscription the session already holds takes the new context
 - removing a subscription that does not exist, or one on an object that does not exist, is OK
 - the delivery mode and destination given to a removal are ignored
@@ -459,9 +468,7 @@ nor the wire-format notes settle, one line each:
 - AddSubscription2List answers one status per event and the call OK
 - AddSubscription2List with a refused delivery mode or destination refuses the whole call
 - the property-change list methods pair Emitters and Properties by position; lists of different lengths are ParameterError
-- AddPropertyChangeSubscription2List (3.14) adds every pair or none
-- AddPropertyChangeSubscription2List's ResultStatuses (an output by a generator override; the model has an input) holds one OK per pair on success
-- AddPropertyChangeSubscription2List that fails answers the first failing status and adds nothing
+- AddPropertyChangeSubscription2List (3.14) answers OK with one status per pair in ResultStatuses (an output by a generator override; the model has an input): OK, InvalidRequest for an identical subscription held already or earlier in the list, BadONo, BufferOverflow; pairs before a failing one stay added
 - a command PDU's responses are queued before the notifications its commands caused
 - events raised by a command that then fails are still delivered
 - a response PDU that does not encode is replaced by one answering every command DeviceError
