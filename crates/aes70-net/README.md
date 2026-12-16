@@ -581,9 +581,9 @@ reads.
   `location.host` rule under `SameHost`; a page under the default CSP,
   its WebAssembly included.
 
-## Changes since 0.1.0-alpha.5
+## Changes in 0.1.0-alpha.6
 
-Not yet released; the version is still `0.1.0-alpha.5`.
+Released 2026-12-16. Breaking: the WebSocket close codes below.
 
 - WebSocket close codes now follow AES70-3-2024 8.4.3.4.4. Breaking
   (value): `ws::TEXT_CLOSE_CODE` is 1011 (was 1003). New

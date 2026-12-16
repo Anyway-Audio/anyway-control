@@ -17,7 +17,7 @@ publish = false
 [dependencies]
 # PROTOVERS is aes70_model::OCA_VERSION, which the device manager answers
 # too, so the two cannot differ.
-aes70-model = { path = "../aes70-model", version = "=0.1.0-alpha.5" }
+aes70-model = { path = "../aes70-model", version = "=0.1.0-alpha.6" }
 # The mDNS engine of the network side (feature net): MPL-2.0, Rust 1.85,
 # with socket2, if-addrs and libc under its std feature.
 paradiso-dns = { version = "=0.1.0-beta.1", features = ["std"], optional = true }

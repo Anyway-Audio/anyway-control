@@ -95,9 +95,9 @@ The layouts were read from two open-source implementations, SwiftOCA (Apache-2.0
 - `cargo test -p aes70-ocp1` and the workspace check (`AES70_REQUIRE_MODEL=1 scripts/check.sh`) cover round trips for every type, the pinned test vectors, split and batched PDUs, and hostile input (huge counts, cut strings, bad sizes).
 - `scripts/interop.sh` feeds the bytes printed by `cargo run -p aes70-ocp1 --example vectors` to AES70py (decode then encode must reproduce them). AES70py is not copied or installed by the script: it needs a checkout in `reference/aes70py` and Python 3.12 or newer, and exits with code 3 and a message if no such Python is found. At the AES70py commit read for this work, about six of the sixteen lines are expected to end as LIBRARY-FAULT because of defects in that library (both command PDUs among them), so a clean run confirms less than its exit code suggests. **It has not been run yet.** A mismatch on a settled encoding is a bug here; a mismatch on a Provisional one is recorded, not fixed without a second source.
 
-## Changes since 0.1.0-alpha.5
+## Changes in 0.1.0-alpha.6
 
-Not yet released. Breaking, on the wire: the `OcaVariant`, `OcaArray2D`,
+Released 2026-12-16. Breaking, on the wire: the `OcaVariant`, `OcaArray2D`,
 `OcaList2D` and unsized `OcaArray1D` encodings above. Breaking, in the
 API: `DecodeError::BadVariantIndex` carries a `u16` (was `u8`); `OcaList2D`
 and `Value::Grid` of a `List2D` hold the columns (they held rows). New:

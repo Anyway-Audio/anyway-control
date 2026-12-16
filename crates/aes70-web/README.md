@@ -15,6 +15,18 @@ browser side's WebSocket glue is the page's own script, not in this crate
 (see "What is not there"); `aes70-net`'s `virtual-amp` example serves a
 small demo page built on it (`crates/aes70-net/examples/virtual-amp-page`).
 
+## Use it
+
+```toml
+[dependencies]
+aes70-web = "=0.1.0-alpha.6"   # add features = ["wasm"] to build the module
+```
+
+A pre-release version is not chosen by `^` or `*` requirements, so name it
+as above (`cargo add aes70-web@=0.1.0-alpha.6`). Building the WebAssembly
+module needs the `wasm32-unknown-unknown` target and the wasm-bindgen
+command-line tool of the exact version in your `Cargo.lock`.
+
 ## Three layers
 
 1. `Session`: one device over one transport at a time. Bytes in
@@ -372,8 +384,9 @@ exact version of the library in `Cargo.lock`; the scripts check it.
   to the module.
 - No discovery: the page is given addresses.
 - Edits are not queued across a loss.
-- Checked against `aes70-device` in memory and, through Node, over WebSocket;
-  not in a browser, not against other devices.
+- Checked against `aes70-device` in memory and, through Node, over WebSocket.
+  It has never been run in a real browser, except one look in a headless
+  Firefox on loopback; not on a phone, not against other devices.
 
 ## Limits set by the project
 
@@ -385,8 +398,8 @@ exact version of the library in `Cargo.lock`; the scripts check it.
 - `wasm-bindgen` is a caret dependency (`0.2.130`), and the CLI is
   checked against the version in `Cargo.lock` (see the manifest's
   comment for why).
-- Publishing: this crate is published with the next workspace release,
-  0.1.0-alpha.6, not before; its version is the workspace's.
+- Publishing: this crate is first published as `0.1.0-alpha.6`; its version
+  is the workspace's.
 
 ## Provisional rules
 

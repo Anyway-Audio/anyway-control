@@ -305,9 +305,10 @@ in each string setting.
 - Classes other than the ready-made ones answer `NotImplemented` until you
   implement them.
 
-## Changes since 0.1.0-alpha.5
+## Changes in 0.1.0-alpha.6
 
-Not yet released; the version is still `0.1.0-alpha.5`.
+Released 2026-12-16. Breaking, in the API: `AddError::EmptyRole` (see the
+entry on the root block's role below). Breaking, in behaviour: the entries marked so.
 
 - New `Limits::max_trusted_keep_alive_ms` (default 60_000): a session whose
   controller announced a longer keep-alive interval counts as one without a
@@ -386,7 +387,7 @@ Not yet released; the version is still `0.1.0-alpha.5`.
   `min_idle_evict_ms`; otherwise it is refused. The evicted session is
   closed as `Device::disconnect` closes one (queue dropped, subscriptions
   removed, locks released and announced). A session with a heartbeat is
-  never evicted (since changed: see "Changes since 0.1.0-alpha.5"). Before, a full table refused every newcomer, and a session
+  never evicted (since changed: see "Changes in 0.1.0-alpha.6"). Before, a full table refused every newcomer, and a session
   that never sent a keep-alive held its seat for ever. Provisional.
 - New `Device::sessions_open()`: how many sessions are open.
 - New `DeviceManager::set_operational_state`: the device's own code sets

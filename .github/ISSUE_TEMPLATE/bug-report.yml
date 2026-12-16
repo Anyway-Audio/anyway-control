@@ -19,7 +19,7 @@ body:
     attributes:
       label: Version or commit
       description: "The crate version from Cargo.lock, or `git rev-parse --short HEAD` if built from this repository."
-      placeholder: aes70-device 0.1.0-alpha.5, or commit 1a2b3c4
+      placeholder: aes70-device 0.1.0-alpha.6, or commit 1a2b3c4
     validations:
       required: true
   - type: input
