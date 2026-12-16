@@ -21,16 +21,26 @@ in any product, open or closed; if you change the files of this project, you
 publish those changes under the same licence; and a product that ships them
 tells its users so and where to get the source. See "Licence" below.
 
-The library is five crates, all alpha releases at `0.1.0-alpha.5`: `aes70-model`,
-`aes70-ocp1`, `aes70-device`, `aes70-controller` and `aes70-net`; a sixth,
-`aes70-web`, is new since (see "Changes since 0.1.0-alpha.5"). Expect them to
+The library is six crates, all alpha releases at `0.1.0-alpha.6`: `aes70-model`,
+`aes70-ocp1`, `aes70-device`, `aes70-controller`, `aes70-net` and `aes70-web`
+(new in this release). Expect them to
 change as the rest of the library is built. Each crate pins the others to the exact same
-version. See "Changes since 0.1.0-alpha.5" (not yet released), "Changes in
-0.1.0-alpha.5", "Changes in 0.1.0-alpha.4", "Changes in 0.1.0-alpha.3" and
+version. See "Changes in 0.1.0-alpha.6" (it breaks the API and the wire
+encodings of `0.1.0-alpha.5`), "Changes in 0.1.0-alpha.5", "Changes in 0.1.0-alpha.4", "Changes in 0.1.0-alpha.3" and
 "Changes since 0.1.0-alpha.1" for what changed.
 
 This project is independent. It is not affiliated with or endorsed by the OCA
 Alliance or the Audio Engineering Society.
+
+## Install
+
+The crates are alpha releases; name the version, as a pre-release is not
+picked by a plain requirement:
+
+    cargo add aes70-model@=0.1.0-alpha.6 aes70-ocp1@=0.1.0-alpha.6
+    cargo add aes70-device@=0.1.0-alpha.6 aes70-controller@=0.1.0-alpha.6
+    cargo add aes70-net@=0.1.0-alpha.6 --features device,controller
+    cargo add aes70-web@=0.1.0-alpha.6
 
 ## What exists today
 
@@ -98,51 +108,74 @@ Without the model file, the checks and tests that need it print `SKIP: reference
 
 This writes the model crate's `src/generated/`, and the `src/generated.rs` of `aes70-ocp1`, `aes70-device` and `aes70-controller`. Add `--check` to compare without writing: it exits 3 and lists the stale files if the committed files differ. The second line of `generated/mod.rs` is the SHA-256 of the model file the code was generated from, so `--check` also reports a different model file as stale.
 
-## Changes since 0.1.0-alpha.5
+## Changes in 0.1.0-alpha.6
 
-Not yet released; every crate is still `0.1.0-alpha.5`. In the five
-published crates, one addition to the API and the breaking changes listed
-first below (AES70-3-2024 conformance); and one new crate.
+Released 2026-12-16. Every crate is `0.1.0-alpha.6` and the five library
+crates pin each other to `=0.1.0-alpha.6`. `aes70-web` is new and is
+published for the first time; `aes70-discovery` and `oca` are not
+published. The breaking changes come first (AES70-3-2024 conformance, then
+the AES70-1-2024 and AES70-2-2024 reading of `aes70-device`).
 
-- Breaking, `aes70-ocp1` (wire): the `OcaVariant` selector is 16 bits;
-  `OcaArray2D` writes columns then rows; `OcaList2D` is a list of column
-  lists; an unsized `OcaArray1D` has no count. `OcaList2D` and
-  `Value::Grid` of a `List2D` hold columns; `DecodeError::BadVariantIndex`
-  carries a `u16`. A PDU of no messages is refused
-  (`DecodeError::NoMessages`, `EncodeError::NoMessages`); a keep-alive of
-  zero decodes. `PROVISIONAL` is down to three entries. See its README.
-- Breaking, `aes70-net`: `ws::TEXT_CLOSE_CODE` is 1011 (was 1003); a
-  malformed OCP.1 message closes a WebSocket with 1007
-  (`ws::BAD_DATA_CLOSE_CODE`); new `DeviceHandle::accept_ws_stream`. New in
-  `aes70-device`: `Device::take_bad_pdu`.
-- Breaking, `aes70-discovery` (unpublished): `Transport::UdpSecure` and
+Breaking:
+
+- `aes70-ocp1`, on the wire (AES70-3-2024 Table 2). Before: an `OcaVariant`
+  had a one-byte selector; an `OcaArray2D` wrote rows, then columns; an
+  `OcaList2D` was two counts and a flat body; an unsized `OcaArray1D` had a
+  `u16` count. After: the selector is 16 bits; an `OcaArray2D` writes the
+  column count, then the row count, then the items; an `OcaList2D` is a list
+  of columns, each a counted list; an unsized `OcaArray1D` has no count (it
+  is written only as the last value of a parameter list, and read as
+  everything left). Peers of `0.1.0-alpha.5` or older do not agree with
+  these four encodings.
+- `aes70-ocp1`, in the API. `DecodeError::BadVariantIndex(u8)` is now
+  `BadVariantIndex(u16)`. `OcaList2D` and `Value::Grid` of a `List2D` held
+  rows and now hold columns. A PDU of no messages is refused
+  (`DecodeError::NoMessages`, `EncodeError::NoMessages`; both enums are
+  `#[non_exhaustive]`), and a keep-alive of zero now decodes. `PROVISIONAL`
+  is down to three entries (was eight). New: `EncodeError::UnsizedArrayNotLast`,
+  `Encode::is_unsized_array`. See its README.
+- `aes70-net`, values. `ws::TEXT_CLOSE_CODE` is 1011 (was 1003). A
+  WebSocket whose session ends for malformed OCP.1 data is closed with 1007
+  (`ws::BAD_DATA_CLOSE_CODE`; it was 1000). New
+  `DeviceHandle::accept_ws_stream`; new in `aes70-device`:
+  `Device::take_bad_pdu`.
+- `aes70-device`, API. Before: `AddError` had five variants and `Device::add`
+  and `add_at` took any role. After: `AddError::EmptyRole` is a sixth, and
+  both refuse an empty role for every object but the root block (AES70-1-2024
+  8.3.1 reserves it). `AddError` is not `#[non_exhaustive]`, so a `match` on
+  it without a wildcard arm no longer compiles: add `AddError::EmptyRole`
+  (or `_`) to it, and give any object that has an empty role a name.
+- `aes70-device`, behaviour (none changes a signature; each breaks a
+  controller that relied on the old behaviour). The root block's role is
+  empty (before: `"Root"`; look at object 100 instead). The managers and the
+  root block are lockable (before: `NotImplemented` to a lock), and a lock
+  on the device manager locks every object for the other sessions. A
+  subscriber context over 4 bytes (before: 255) is `ParameterOutOfRange`,
+  and `GetMaximumSubscriberContextLength` answers 4 (was 255).
+  `AddPropertyChangeSubscription2List` answers `OK` with one status per
+  pair (before: all or none), and an identical property-change subscription
+  is `InvalidRequest` there and in `AddPropertyChangeSubscription2` (before:
+  `OK`). `DisableNotifications` and `ReEnableNotifications` act on the whole
+  device (before: the calling session) and raise the subscription manager's
+  `NotificationsDisabled` and `SynchronizeState` events. See the
+  `aes70-device` README.
+- `aes70-discovery` (unpublished): `Transport::UdpSecure` and
   `_ocasec._udp` are removed (no such type in AES70-3-2024); `PROTOVERS` is
-  `aes70_model::OCA_VERSION` (3, what the device manager answers; it was 1,
+  `aes70_model::OCA_VERSION` (3, what the device manager answers; before: 1,
   so older Primo devices announce 1), no longer Provisional; the crate
   depends on `aes70-model`. New `aes70_model::OCA_VERSION`.
 
-- Behaviour changes in `aes70-device` (AES70-1-2024 and AES70-2-2024
-  conformance; none changes a signature). Breaks for a controller that
-  relied on the old behaviour: the root block's role is empty, not
-  `"Root"`; the managers and the root block are lockable, and a lock
-  on the device manager locks every object for the other sessions;
-  a subscriber context over 4 bytes (was 255) is `ParameterOutOfRange`, and
-  `GetMaximumSubscriberContextLength` answers 4;
-  `AddPropertyChangeSubscription2List` answers `OK` with one status per pair
-  (not all or none), and an identical property-change subscription is
-  `InvalidRequest` there and in `AddPropertyChangeSubscription2`;
-  `DisableNotifications` and `ReEnableNotifications` act on the whole
-  device and raise the subscription manager's `NotificationsDisabled` and
-  `SynchronizeState` events. Additions: the device manager answers the
-  methods AES70-2-2018 required (`GetModelDescription`, `GetModelGUID`,
-  `GetDeviceRevisionID`, `GetState`, `GetEnabled`), and `DeviceInfo` has
-  `organization_id` and `model_code`. Not done: `GetMembersRecursive` (3.6)
-  answers only the 2024 form (the model gives the 2018 form the same ID and
-  nothing in a request tells them apart), and the status codes
-  `BadFormat`, `ProcessingFailed`, `PartiallySucceeded`, `Timeout`,
-  `PermissionDenied`, `OutOfMemory`, `Busy` and `ProtocolVersionError` are
-  still never returned (the model's one-line meanings do not settle when).
-  See the `aes70-device` README.
+Additions to `aes70-device`: the device manager answers the methods
+AES70-2-2018 required (`GetModelDescription`, `GetModelGUID`,
+`GetDeviceRevisionID`, `GetState`, `GetEnabled`), and `DeviceInfo` has
+`organization_id` and `model_code`. Not done: `GetMembersRecursive` (3.6)
+answers only the 2024 form (the model gives the 2018 form the same ID and
+nothing in a request tells them apart), and the status codes
+`BadFormat`, `ProcessingFailed`, `PartiallySucceeded`, `Timeout`,
+`PermissionDenied`, `OutOfMemory`, `Busy` and `ProtocolVersionError` are
+still never returned (the model's one-line meanings do not settle when).
+
+Other changes:
 
 - `aes70-device`: new `Limits::max_trusted_keep_alive_ms` (default
   60_000). In a full session table, a session whose keep-alive interval is
@@ -162,10 +195,12 @@ first below (AES70-3-2024 conformance); and one new crate.
   device name; still exit 64.
 
 - New crate `aes70-web`, at the workspace version and pinned to
-  `aes70-controller` `=0.1.0-alpha.5`: a networking-free, clock-free
+  `aes70-controller` `=0.1.0-alpha.6`: a networking-free, clock-free
   `Session` for one device in a web page, the `Engine` JSON API over it,
-  and with feature `wasm` its wasm-bindgen exports. Rust 1.83. It is
-  published with 0.1.0-alpha.6, not before. See its README.
+  and with feature `wasm` its wasm-bindgen exports. Rust 1.83. First
+  published with `0.1.0-alpha.6`. Its module has been run in Node and once
+  in a headless Firefox on loopback, never in another browser or on a phone.
+  See its README.
 - `aes70-discovery` (feature `net`) and `oca`: `paradiso-dns` is pinned to
   `=0.1.0-beta.1` (was `=0.1.0-alpha.2`). No source change was needed.
 - `scripts/check.sh` and CI build `aes70-model`, `aes70-ocp1`,
@@ -232,8 +267,8 @@ first below (AES70-3-2024 conformance); and one new crate.
   tie, if that is at least `min_idle_evict_ms`; otherwise it is refused.
   The evicted session is closed as `Device::disconnect` closes one (queue
   dropped, subscriptions removed, locks released and announced). A session
-  with a heartbeat is never evicted (since changed: see "Changes since
-  0.1.0-alpha.5"). Provisional.
+  with a heartbeat is never evicted (since changed: see "Changes in
+  0.1.0-alpha.6"). Provisional.
 - `aes70-controller`: new trait `Subscriber` (a `Caller` that can also
   subscribe to typed events: `Typed<T>` and `subscribe_event`);
   `aes70_net::controller::Client` implements it. The generated `subscribe_<event>()`

@@ -120,7 +120,7 @@ holds:
     manufacturer: Primo Mobile
     serial: 0001
     device name: Virtual Amp
-    version: 0.1.0-alpha.5
+    version: 0.1.0-alpha.6
     objects: 9
 
 With `--json`, one object with keys `model`, `manufacturer`,
@@ -220,7 +220,9 @@ on until interrupted; `--retry` keeps trying when the first attempt to
 connect fails. Once the device has been reached it is reconnected to after
 a loss, whatever `--retry` says.
 
-## Changes since 0.1.0-alpha.5
+## Changes in 0.1.0-alpha.6
+
+Released 2026-12-16 (with the library; `oca` is not published).
 
 - New `oca browse`: the AES70 devices announced on the local network
   (DNS-SD, IPv4), with `--json` and `--timeout`.

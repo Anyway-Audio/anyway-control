@@ -226,8 +226,8 @@ fn old_style_notification_carries_context() {
     assert_eq!(data.property, oca_gain::PROP_GAIN);
     assert_eq!(data.value_as::<f32>().unwrap(), -6.0);
 
-    // The layout of docs/superpowers/ocp1-wire-format-notes.md, "Notification,
-    // old form (type 2)": size, target, method ID, parameter count, context
+    // The layout of the old-form notification (AES70-3-2024 6.2.4,
+    // type 2): size, target, method ID, parameter count, context
     // (u16 length + bytes), event (emitter, level, index), event data.
     #[rustfmt::skip]
     let want: &[u8] = &[

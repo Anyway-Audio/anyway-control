@@ -32,7 +32,7 @@ are in scope.
 
 ## Supported versions
 
-Primo Mobile is alpha: the published crates are `0.1.0-alpha.5`. Only the
+Primo Mobile is alpha: the published crates are `0.1.0-alpha.6`. Only the
 latest published version of each crate, and `main`, receive fixes; there
 are no backports.
 

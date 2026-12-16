@@ -11,8 +11,8 @@ categories.workspace = true
 publish = true
 
 [dependencies]
-aes70-model = { path = "../aes70-model", version = "=0.1.0-alpha.5" }
-aes70-ocp1 = { path = "../aes70-ocp1", version = "=0.1.0-alpha.5" }
+aes70-model = { path = "../aes70-model", version = "=0.1.0-alpha.6" }
+aes70-ocp1 = { path = "../aes70-ocp1", version = "=0.1.0-alpha.6" }
 
 [features]
 # Exposes `testing::Peer`, `testing::Echo` and the generated test helpers.

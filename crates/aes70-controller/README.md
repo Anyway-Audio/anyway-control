@@ -371,6 +371,12 @@ measures a mirror of about 100,000 objects against `max_total_bytes`.
   AES70 test devices (`scripts/controller-check.sh --outside`); not against
   the text of the standard or the AES70 compliance tool.
 
+## Changes in 0.1.0-alpha.6
+
+Released 2026-12-16. No change to the crate's code or API: the version, and
+the exact pins on `aes70-model` and `aes70-ocp1`, are `0.1.0-alpha.6`. Its
+behaviour follows `aes70-ocp1`'s corrected encodings (see that README).
+
 ## Changes in 0.1.0-alpha.5
 
 - **Breaking: the `tokio` feature and module `tcp` are gone; `connect_tcp`,
