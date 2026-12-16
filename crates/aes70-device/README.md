@@ -313,6 +313,11 @@ Not yet released; the version is still `0.1.0-alpha.5`.
   lockable, which is optional here as it has no writable state. A device that
   relied on the old default calls `Device::set_lockable(ono, false)`.
   Provisional.
+- **Behaviour change:** the root block's role is now empty, not `"Root"`:
+  AES70-1-2024 8.3.1 reserves the empty Role for the root block. A
+  controller that looked for the role `"Root"` must look at object 100
+  instead. Objects you add may still be given an empty role (not
+  refused). Provisional.
 - `DeviceManager::set_operational_state`: its documentation says what
   happens to details longer than 65,535 bytes (held, not sent:
   `GetOperationalState` answers `DeviceError`).
@@ -410,7 +415,7 @@ nor the wire-format notes settle, one line each:
 - a call claiming more parameters than the typed inputs, with no bytes after them, is ParameterError (every OCP.1 value takes at least one byte)
 - responses and notifications sent by a controller are ignored
 - a PDU of an undefined type (above 5) is ignored before any other check of its header
-- the root block's role is "Root"
+- the root block's role is empty (AES70-1-2024 8.3.1 reserves the empty Role for the root block, without saying outright that the root block has it); other objects may still be added with an empty role
 - the device manager's role is "DeviceManager"
 - the device manager's name in GetManagers is "DeviceManager"
 - a manager added at its fixed object number is a member of no block

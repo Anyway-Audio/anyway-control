@@ -52,8 +52,9 @@ fn event_bytes(event: &RaisedEvent) -> usize {
     core::mem::size_of::<RaisedEvent>().saturating_add(event.data.len())
 }
 
-/// Role of the root block. Provisional.
-const ROOT_ROLE: &str = "Root";
+/// Role of the root block: empty, the value A1 8.3.1 reserves for it.
+/// Provisional.
+const ROOT_ROLE: &str = "";
 /// Role (and name in `GetManagers`) of the device manager. Provisional.
 const DEVICE_MANAGER_ROLE: &str = "DeviceManager";
 /// Role (and name in `GetManagers`) of the subscription manager. Provisional.

@@ -154,7 +154,7 @@ fn no_read_write_lock_blocks_get() {
     assert_eq!(r, Err(OcaStatus::BadMethod));
     // Another object is not locked.
     let (role,): (String,) = b.call(&mut dev, 100, m(1, 5), &()).unwrap();
-    assert_eq!(role, "Root");
+    assert_eq!(role, "");
     assert_eq!(get_gain(&mut a, &mut dev, g), Ok(0.0));
 }
 
@@ -436,7 +436,7 @@ fn lock_then_overflow_in_one_pdu_ends_unlocked() {
     let mut a = Peer::connect(&mut dev);
     let mut b = Peer::connect(&mut dev);
     subscribe(&mut b, &mut dev, g);
-    // A lock (a 10-byte response), then GetRole on the root block six times
+    // A lock (a 10-byte response), then GetRole on the gain six times
     // (16 bytes each): 10 + 10 + 96 passes 100.
     let mut messages = vec![Command {
         handle: 1,
@@ -448,7 +448,7 @@ fn lock_then_overflow_in_one_pdu_ends_unlocked() {
     for handle in 2..8 {
         messages.push(Command {
             handle,
-            target: 100,
+            target: g,
             method: oca_root::GET_ROLE,
             param_count: 0,
             params: &[],

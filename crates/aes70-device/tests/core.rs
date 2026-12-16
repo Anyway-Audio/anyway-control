@@ -151,6 +151,16 @@ fn unknown_object_is_bad_ono() {
     assert_eq!(r, Err(OcaStatus::BadONo));
 }
 
+/// The root block's Role is empty (AES70-1-2024 8.3.1 reserves the empty
+/// value for the root block).
+#[test]
+fn root_block_role_is_empty() {
+    let mut dev = device();
+    let mut p = Peer::connect(&mut dev);
+    let (role,): (String,) = p.call(&mut dev, 100, m(1, 5), &()).unwrap();
+    assert_eq!(role, "");
+}
+
 #[test]
 fn root_level_role_lockable_and_unknown_method() {
     let mut dev = device();
@@ -871,7 +881,7 @@ fn core_rules_are_provisional() {
     let p = aes70_device::PROVISIONAL;
     for needle in [
         "above 5",
-        "\"Root\"",
+        "the root block's role is empty",
         "member of no block",
         "GetOcaVersion",
         "OcaProduct",
