@@ -2,16 +2,20 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
+// The device manager answers methods AES70-2-2024 deprecates (they are
+// what AES70-2-2018 required), so it names deprecated types.
+#![allow(deprecated)]
+
 use crate::base::{cut_text, MAX_TEXT_LEN};
 use crate::generated::{OcaDeviceManager, OcaManager, OcaRoot, OcaSubscriptionManager};
 use crate::subscriptions::{Style, Subscription, Subscriptions, MAX_CONTEXT_LEN};
 use crate::{impl_object, Context, DeviceInfo, SessionId};
 use aes70_model::{
     oca_device_manager, oca_root, oca_subscription_manager, EventId, MethodId, OcaBlob, OcaClassID,
-    OcaDeviceGenericState, OcaDeviceOperationalState, OcaEmptyEventData, OcaEvent,
-    OcaManagerDescriptor, OcaManufacturer, OcaMethod, OcaNetworkAddress,
-    OcaNotificationDeliveryMode, OcaONo, OcaObjectListEventData, OcaProduct, OcaPropertyID,
-    OcaResetCause, OcaStatus, OcaString, OcaUint16, PropertyId, OCA_MANAGER,
+    OcaDeviceGenericState, OcaDeviceOperationalState, OcaDeviceState, OcaEmptyEventData, OcaEvent,
+    OcaManagerDescriptor, OcaManufacturer, OcaMethod, OcaModelDescription, OcaModelGUID,
+    OcaNetworkAddress, OcaNotificationDeliveryMode, OcaONo, OcaObjectListEventData, OcaProduct,
+    OcaPropertyID, OcaResetCause, OcaStatus, OcaString, OcaUint16, PropertyId, OCA_MANAGER,
 };
 use alloc::boxed::Box;
 use alloc::string::String;
@@ -92,8 +96,8 @@ pub trait DeviceManagerHook: Send + 'static {
         Err(OcaStatus::NotImplemented)
     }
 
-    /// `SetEnabled` (3.12). `GetEnabled` answers `NotImplemented` until
-    /// a value has been accepted, then the value kept.
+    /// `SetEnabled` (3.12). `GetEnabled` answers `true` until a value has
+    /// been accepted, then the value kept.
     #[deprecated(note = "deprecated in AES70-2024")]
     fn set_enabled(&mut self, from: Option<SessionId>, enabled: bool) -> Result<bool, OcaStatus> {
         let _ = (from, enabled);
@@ -133,8 +137,7 @@ pub struct DeviceManager {
     /// `None` until a hook accepts one: `GetUserInventoryCode` is then
     /// `NotImplemented`.
     user_inventory_code: Option<OcaString>,
-    /// `None` until a hook accepts one: `GetEnabled` is then
-    /// `NotImplemented`.
+    /// `None` until a hook accepts one: `GetEnabled` is then `true`.
     enabled: Option<bool>,
     message: OcaString,
     /// `None` until a hook accepts one: `GetLoggingEnabled` is then
@@ -350,8 +353,56 @@ impl OcaDeviceManager for DeviceManager {
         Ok(())
     }
 
+    /// True until a `DeviceManagerHook` has accepted another value: control
+    /// is enabled (AES70-2-2018 B.4.3 requires this method).
     fn get_enabled(&mut self, _cx: &mut Context<'_>) -> Result<bool, OcaStatus> {
-        self.enabled.ok_or(OcaStatus::NotImplemented)
+        Ok(self.enabled.unwrap_or(true))
+    }
+
+    /// The model description of AES70-2-2018: the manufacturer, model and
+    /// version of `DeviceInfo`.
+    fn get_model_description(
+        &mut self,
+        _cx: &mut Context<'_>,
+    ) -> Result<OcaModelDescription, OcaStatus> {
+        Ok(OcaModelDescription {
+            manufacturer: self.info.manufacturer.clone(),
+            name: self.info.model.clone(),
+            version: self.info.version.clone(),
+        })
+    }
+
+    /// The model GUID of AES70-2-2018: the manufacturer's company ID and
+    /// the model code of `DeviceInfo`.
+    fn get_model_guid(&mut self, _cx: &mut Context<'_>) -> Result<OcaModelGUID, OcaStatus> {
+        Ok(OcaModelGUID {
+            reserved: [0],
+            mfr_code: self.info.organization_id,
+            model_code: self.info.model_code,
+        })
+    }
+
+    /// The revision of `DeviceInfo`, as `GetProduct` gives it.
+    fn get_device_revision_id(&mut self, _cx: &mut Context<'_>) -> Result<OcaString, OcaStatus> {
+        Ok(self.info.version.clone())
+    }
+
+    /// AES70-2-2018's bit set of the operational state: Initializing,
+    /// Updating or Error for those generic states, otherwise Operational;
+    /// Disabled in place of Operational, or besides the others, when a hook
+    /// has set `Enabled` to false.
+    fn get_state(&mut self, _cx: &mut Context<'_>) -> Result<OcaDeviceState, OcaStatus> {
+        let base = match self.operational_state.generic {
+            OcaDeviceGenericState::Initializaing => OcaDeviceState::Initializing,
+            OcaDeviceGenericState::Updating => OcaDeviceState::Updating,
+            OcaDeviceGenericState::Fault => OcaDeviceState::Error,
+            _ => OcaDeviceState::Operational,
+        };
+        Ok(match (self.enabled, base) {
+            (Some(false), OcaDeviceState::Operational) => OcaDeviceState::Disabled,
+            (Some(false), other) => other.union(OcaDeviceState::Disabled),
+            (_, other) => other,
+        })
     }
 
     #[allow(deprecated)]
@@ -427,7 +478,7 @@ impl OcaDeviceManager for DeviceManager {
     fn get_manufacturer(&mut self, _cx: &mut Context<'_>) -> Result<OcaManufacturer, OcaStatus> {
         Ok(OcaManufacturer {
             name: self.info.manufacturer.clone(),
-            organization_id: [0; 3],
+            organization_id: self.info.organization_id,
             website: String::new(),
             business_contact: String::new(),
             technical_contact: String::new(),

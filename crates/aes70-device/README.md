@@ -289,6 +289,11 @@ in each string setting.
 - Checked against one controller only (AES70py, by `scripts/device-check.sh`);
   not yet against AES70 Explorer, other controllers, real devices or the
   compliance tool.
+- A 2018-era controller calling `GetMembersRecursive` (3.6) gets the 2024
+  list (`OcaBlockMember`), not the 2018 one (`OcaObjectSearchResult`): the
+  model reuses the method ID with another result type and a request carries
+  nothing to tell the two apart, so the device does not guess. The
+  controller side uses `GetActionObjects` (3.5), which has one form.
 - Classes other than the ready-made ones answer `NotImplemented` until you
   implement them.
 
@@ -332,6 +337,15 @@ Not yet released; the version is still `0.1.0-alpha.5`.
   automatically when the session that turned them off ends. They acted on the
   calling session only, and raised nothing. The `State` property raises no
   `PropertyChanged`. Provisional.
+- **2018 controllers:** the deprecated device manager methods that
+  AES70-2-2018 (B.4.3) required now answer real values instead of
+  `NotImplemented`: `GetModelDescription`, `GetModelGUID`,
+  `GetDeviceRevisionID`, `GetState` and `GetEnabled` (true until a hook sets
+  otherwise; `SetEnabled` stays the hook's). New `DeviceInfo` fields
+  `organization_id` and `model_code` (`DeviceInfo` is `#[non_exhaustive]`:
+  not a break) fill `GetModelGUID` and the manufacturer's organization ID in
+  `GetManufacturer` (zeros before). `GetMembersRecursive` (3.6) still
+  answers in the 2024 form: see "What is not there yet". Provisional.
 - **Behaviour change:** the root block's role is now empty, not `"Root"`:
   AES70-1-2024 8.3.1 reserves the empty Role for the root block. A
   controller that looked for the role `"Root"` must look at object 100
@@ -406,8 +420,9 @@ Not yet released; the version is still `0.1.0-alpha.5`.
   held. A lock is checked before the hook. A hook answer of `Err(OK)`, or
   text over 255 bytes, is answered `DeviceError` and keeps nothing. With a
   hook, the other items work: `GetDeviceRole` and `GetMessage` answer the
-  value kept (empty before), `GetUserInventoryCode`, `GetEnabled` and
-  `GetLoggingEnabled` answer `NotImplemented` until a value is accepted.
+  value kept (empty before), `GetUserInventoryCode` and
+  `GetLoggingEnabled` answer `NotImplemented` until a value is accepted
+  (`GetEnabled` answers `true`).
   `SetResetKey` is deliberately not covered. The hook runs on the device's
   task and must return quickly and never call back into the device (see
   "Saving or refusing the device name" in the aes70-device README). A
@@ -547,7 +562,9 @@ nor the wire-format notes settle, one line each:
 - SetLabel refuses a label longer than 255 bytes with ParameterOutOfRange
 - text the device holds (identity, roles, labels) is at most 255 bytes: local code's longer text is cut at a character boundary; SetLabel and SetDeviceName over the network refuse longer text with ParameterOutOfRange
 - with a DeviceManagerHook set, SetDeviceRole, SetUserInventoryCode and SetMessage refuse text longer than 255 bytes with ParameterOutOfRange before the hook is asked; without one they answer NotImplemented, whatever the length
-- GetUserInventoryCode, GetEnabled and GetLoggingEnabled answer NotImplemented until a DeviceManagerHook accepts a value
+- GetUserInventoryCode and GetLoggingEnabled answer NotImplemented until a DeviceManagerHook accepts a value
+- the deprecated AES70-2-2018 device manager getters answer from DeviceInfo and the operational state: GetModelDescription (manufacturer, model, version), GetModelGUID (organization_id and model_code, reserved byte 0), GetDeviceRevisionID (version), GetState (Operational, Initializing, Updating or Error by the generic operational state; Disabled in place of Operational, or besides the others, once a hook has set Enabled to false), GetEnabled (true until a DeviceManagerHook accepts another value)
+- GetMembersRecursive (3.6) answers in the 2024 form (OcaBlockMember list), not the 2018 one (OcaObjectSearchResult list): the model gives both the one method ID and the request tells a device nothing about which form the controller expects
 - a DeviceManagerHook answer of Err(OK), or text longer than 255 bytes, is answered DeviceError and nothing is kept (the text is not cut)
 - SetResetKey answers NotImplemented, with or without a DeviceManagerHook
 - a case-insensitive string comparison (OcaStringComparisonType) compares the Unicode lowercase forms of both strings
