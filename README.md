@@ -5,8 +5,15 @@ AES standard for controlling and monitoring networked audio devices. Early
 days; see "What exists today".
 
 The name: in Dante's *Paradiso* the Primo Mobile is the ninth sphere, which has
-no light of its own and sets every other sphere in motion. Sibling project:
-[Paradiso](https://github.com/TheChaseFiore/paradiso), AES67 audio over IP.
+no light of its own and sets every other sphere in motion.
+
+It is one of three open projects that fit together:
+
+- [Paradiso](https://github.com/TheChaseFiore/paradiso): AES67, the audio.
+- **Primo Mobile** (this one): AES70 (OCA), the control.
+- [Cielo](https://github.com/TheChaseFiore/cielo): patching, built on both.
+  Subscriptions live in the device, come back by themselves after a power
+  cut or a pulled cable, and are set over AES70.
 
 Licensed under the [Mozilla Public License 2.0](LICENSE) from `0.1.0-alpha.3` on
 (earlier releases were MIT or Apache-2.0). In short: you may use these crates
@@ -476,6 +483,14 @@ The generated code takes the standard's names, ID numbers and method signatures 
 `tools/aes70-gen/overrides.toml` records every correction to the official model, each with its reason. Entries marked Provisional are best readings of the model that still need checking against the text of the standard. Its header lists every override kind and what the generator checks for each.
 
 The class tables link each property to the method that reads it (`getter`) and the one that writes it (`setter`). The rule: the getter is the class's current method `Get` + the property's name, with no inputs and an output of the property's type (outputs of that type named `min…` / `max…` are its limits); the setter is `Set` + the property's name, with exactly one input of the property's type. Types are compared after replacing each typedef by its target (inside generic arguments too), so a typedef and its target link. An old (alias) property name takes the links of its current name. Where a method has another name, an `[[accessor]]` override names it (`getter = ""` or `setter = ""` forces none; `value_output` picks the getter's value output and skips its type check). Properties left without a getter are pinned in `crates/aes70-model/tests/unlinked_properties.txt`; the generator prints the counts.
+
+## Sponsoring
+
+The Sponsor button at the top of this page supports the maintainer. The
+money goes to three things: hardware to test against (AES67 and AES70
+devices from more makers than the few on the bench today), the
+certificate and accounts needed to sign a Windows driver, and the
+development tools the project is built with.
 
 ## Licence
 
