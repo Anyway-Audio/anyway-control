@@ -770,6 +770,16 @@ fn add_errors() {
         dev.add_at(dev.root(), 0, "x", Block::new()).err(),
         Some(AddError::ReservedObjectNumber)
     );
+    // The empty role is the root block's alone.
+    assert_eq!(
+        dev.add(dev.root(), "", Block::new()).err(),
+        Some(AddError::EmptyRole)
+    );
+    assert_eq!(
+        dev.add_at(dev.root(), 5001, "", Block::new()).err(),
+        Some(AddError::EmptyRole)
+    );
+    assert!(dev.tree().class(5001).is_none());
     let h = dev.add_at(dev.root(), 5000, "x", Block::new()).unwrap();
     assert_eq!(h.ono(), 5000);
     assert_eq!(

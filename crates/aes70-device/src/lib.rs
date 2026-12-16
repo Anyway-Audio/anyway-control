@@ -66,7 +66,7 @@ pub const PROVISIONAL: &[&str] = &[
     "a call claiming more parameters than the typed inputs, with no bytes after them, is ParameterError (every OCP.1 value takes at least one byte)",
     "responses and notifications sent by a controller are ignored",
     "a PDU of an undefined type (above 5) is ignored before any other check of its header",
-    "the root block's role is empty (AES70-1-2024 8.3.1 reserves the empty Role for the root block, without saying outright that the root block has it); other objects may still be added with an empty role",
+    "the root block's role is empty (AES70-1-2024 8.3.1 reserves the empty Role for the root block, without saying outright that the root block has it); Device::add and add_at refuse an empty role for any other object with AddError::EmptyRole",
     "the device manager's role is \"DeviceManager\"",
     "the device manager's name in GetManagers is \"DeviceManager\"",
     "a manager added at its fixed object number is a member of no block",

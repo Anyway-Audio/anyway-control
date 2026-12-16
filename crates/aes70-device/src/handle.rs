@@ -62,6 +62,9 @@ pub enum AddError {
     /// [`FIRST_FREE_ONO`](aes70_model::FIRST_FREE_ONO) and is not the fixed
     /// number of a manager added as that manager.
     ReservedObjectNumber,
+    /// The role is empty: AES70-1-2024 8.3.1 reserves the empty role for
+    /// the root block.
+    EmptyRole,
 }
 
 impl fmt::Display for AddError {
@@ -71,6 +74,7 @@ impl fmt::Display for AddError {
             AddError::NotABlock => "the parent is not a block",
             AddError::ObjectNumberInUse => "the object number is in use",
             AddError::ReservedObjectNumber => "the object number is reserved",
+            AddError::EmptyRole => "the empty role is the root block's",
         })
     }
 }

@@ -451,7 +451,6 @@ fn find_names_both_objects_of_an_ambiguous_path() {
     let mut dev = Device::new(DeviceInfo::default(), aes70_device::Limits::default());
     let a = dev.add(dev.root(), "Twin", Mute::new("", false)).unwrap();
     let b = dev.add(dev.root(), "Twin", Mute::new("", false)).unwrap();
-    let blank = dev.add(dev.root(), "", Mute::new("", false)).unwrap();
     let rig = Rig::live(dev, MirrorLimits::default());
     let twins = Err(RolePathError::Ambiguous {
         segment: 0,
@@ -460,8 +459,9 @@ fn find_names_both_objects_of_an_ambiguous_path() {
     assert_eq!(rig.mirror.find("Twin"), twins);
     assert_eq!(rig.mirror.find("twin"), twins);
     assert_eq!(rig.mirror.find("Twin/x"), twins);
-    // An empty segment matches an empty role.
-    assert_eq!(rig.mirror.find(""), Ok(blank.ono()));
+    // A device of this crate cannot hold an empty role below the root
+    // block (AES70-1-2024 8.3.1); an empty segment finds nothing here.
+    assert_eq!(rig.mirror.find(""), Err(RolePathError::NotFound));
     assert_eq!(rig.mirror.find("Blank"), Err(RolePathError::NotFound));
 }
 

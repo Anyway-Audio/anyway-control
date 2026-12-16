@@ -179,6 +179,7 @@ impl Device {
         object: T,
     ) -> Result<Handle<T>, AddError> {
         self.check_parent(parent)?;
+        Self::check_role(role)?;
         let mut ono = self.next_ono;
         while self.tree.contains(ono) {
             ono = ono.checked_add(1).ok_or(AddError::ObjectNumberInUse)?;
@@ -201,6 +202,7 @@ impl Device {
         object: T,
     ) -> Result<Handle<T>, AddError> {
         self.check_parent(parent)?;
+        Self::check_role(role)?;
         if self.tree.contains(ono) {
             return Err(AddError::ObjectNumberInUse);
         }
@@ -488,6 +490,15 @@ impl Device {
             self.count_dropped(dropped);
         }
         events
+    }
+
+    /// The empty role is the root block's alone (AES70-1-2024 8.3.1).
+    fn check_role(role: &str) -> Result<(), AddError> {
+        if role.is_empty() {
+            Err(AddError::EmptyRole)
+        } else {
+            Ok(())
+        }
     }
 
     fn check_parent(&self, parent: Handle<Block>) -> Result<(), AddError> {
