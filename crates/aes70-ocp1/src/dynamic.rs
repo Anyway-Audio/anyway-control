@@ -34,7 +34,7 @@ pub enum Value {
     ClassId(Vec<u16>),
     /// A list, 32-bit list or array.
     List(Vec<Value>),
-    /// A 2-D list or array, as rows.
+    /// A 2-D value: the rows of an `Array2D`, or the columns of a `List2D`.
     Grid(Vec<Vec<Value>>),
     /// A map or multimap, its entries in wire order.
     Map(Vec<(Value, Value)>),
@@ -90,7 +90,14 @@ pub fn decode_value(desc: &TypeDesc, r: &mut Reader<'_>) -> Result<Value, Decode
             let n = usize::try_from(*n).map_err(|_| DecodeError::UnexpectedEnd)?;
             Value::List(decode_list(item, r, n)?)
         }
-        TypeDesc::List(item) | TypeDesc::Array1D(item) => {
+        TypeDesc::Array1D(item) => {
+            let mut items = Vec::new();
+            while r.remaining() > 0 {
+                items.push(r.item(|r| decode_value(item, r))?);
+            }
+            Value::List(items)
+        }
+        TypeDesc::List(item) => {
             let count = usize::from(u16::decode(r)?);
             Value::List(decode_list(item, r, count)?)
         }
@@ -98,7 +105,18 @@ pub fn decode_value(desc: &TypeDesc, r: &mut Reader<'_>) -> Result<Value, Decode
             let count = count_from_u32(r)?;
             Value::List(decode_list(item, r, count)?)
         }
-        TypeDesc::List2D(item) | TypeDesc::Array2D(item) => {
+        TypeDesc::List2D(item) => {
+            let columns = usize::from(u16::decode(r)?);
+            let mut grid: Vec<Vec<Value>> = reserve(columns, r.remaining());
+            for _ in 0..columns {
+                grid.push(r.item(|r| {
+                    let count = usize::from(u16::decode(r)?);
+                    decode_list(item, r, count)
+                })?);
+            }
+            Value::Grid(grid)
+        }
+        TypeDesc::Array2D(item) => {
             let (rows, columns) = grid_shape(r)?;
             let mut grid: Vec<Vec<Value>> = reserve(rows, r.remaining());
             for _ in 0..rows {
@@ -114,7 +132,7 @@ pub fn decode_value(desc: &TypeDesc, r: &mut Reader<'_>) -> Result<Value, Decode
             }
             Value::Map(entries)
         }
-        TypeDesc::Variant(first, second) => match u8::decode(r)? {
+        TypeDesc::Variant(first, second) => match u16::decode(r)? {
             0 => Value::Variant(0, Box::new(decode_value(first, r)?)),
             1 => Value::Variant(1, Box::new(decode_value(second, r)?)),
             n => return Err(DecodeError::BadVariantIndex(n)),
@@ -155,6 +173,25 @@ pub fn skip_value(desc: &TypeDesc, r: &mut Reader<'_>) -> Result<(), DecodeError
 /// the description (including an enum value the enum does not allow, or an
 /// array of the wrong length) is `Untyped`, as is any `AnyValue`.
 pub fn encode_value(desc: &TypeDesc, value: &Value, out: &mut Vec<u8>) -> Result<(), EncodeError> {
+    // An unsized array has no count: it may not be an item of a list, array,
+    // map or 2-D value, nor a field before the last of a struct.
+    let unsized_desc = |d: &TypeDesc| matches!(d, TypeDesc::Array1D(_));
+    let unsized_items = match desc {
+        TypeDesc::Array(item, _)
+        | TypeDesc::List(item)
+        | TypeDesc::List32(item)
+        | TypeDesc::List2D(item)
+        | TypeDesc::Array2D(item) => unsized_desc(item),
+        TypeDesc::Map(k, v) | TypeDesc::MultiMap(k, v) => unsized_desc(k) || unsized_desc(v),
+        TypeDesc::Struct(s) => s
+            .fields
+            .split_last()
+            .is_some_and(|(_, rest)| rest.iter().any(|f| unsized_desc(&f.ty))),
+        _ => false,
+    };
+    if unsized_items {
+        return Err(EncodeError::UnsizedArrayNotLast);
+    }
     match (desc, value) {
         (TypeDesc::Bool, Value::Bool(v)) => v.encode(out),
         (TypeDesc::U8, Value::U8(v)) => v.encode(out),
@@ -193,7 +230,8 @@ pub fn encode_value(desc: &TypeDesc, value: &Value, out: &mut Vec<u8>) -> Result
             }
             encode_list(item, items, out)
         }
-        (TypeDesc::List(item) | TypeDesc::Array1D(item), Value::List(items)) => {
+        (TypeDesc::Array1D(item), Value::List(items)) => encode_list(item, items, out),
+        (TypeDesc::List(item), Value::List(items)) => {
             count16("list", items.len())?.encode(out)?;
             encode_list(item, items, out)
         }
@@ -201,7 +239,13 @@ pub fn encode_value(desc: &TypeDesc, value: &Value, out: &mut Vec<u8>) -> Result
             count32("list32", items.len())?.encode(out)?;
             encode_list(item, items, out)
         }
-        (TypeDesc::List2D(item), Value::Grid(rows)) => encode_grid("list2d", item, rows, out),
+        (TypeDesc::List2D(item), Value::Grid(columns)) => {
+            count16("list2d", columns.len())?.encode(out)?;
+            columns.iter().try_for_each(|column| {
+                count16("list2d", column.len())?.encode(out)?;
+                encode_list(item, column, out)
+            })
+        }
         (TypeDesc::Array2D(item), Value::Grid(rows)) => encode_grid("array2d", item, rows, out),
         (TypeDesc::Map(key, val), Value::Map(entries)) => {
             encode_entries("map", key, val, entries, out)
@@ -215,7 +259,7 @@ pub fn encode_value(desc: &TypeDesc, value: &Value, out: &mut Vec<u8>) -> Result
                 1 => second,
                 _ => return Err(EncodeError::Untyped),
             };
-            out.push(*index);
+            u16::from(*index).encode(out)?;
             encode_value(arm, v, out)
         }
         (TypeDesc::Enum(e), Value::Enum(v)) => {

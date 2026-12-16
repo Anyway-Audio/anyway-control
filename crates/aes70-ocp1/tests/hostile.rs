@@ -415,7 +415,7 @@ fn mutated_pdus_and_values_never_panic() {
 /// the wire must not size an allocation, typed or dynamic.
 #[test]
 fn hostile_counts_allocate_little() {
-    use aes70_model::{OcaList2D, OcaList32, OcaMediaStreamEndpoint};
+    use aes70_model::{OcaArray2D, OcaList32, OcaMediaStreamEndpoint};
     use aes70_ocp1::from_bytes;
 
     // A 16-bit count of ffff of a large struct, then 64 KiB of junk on which
@@ -428,7 +428,7 @@ fn hostile_counts_allocate_little() {
     // The review's input: a list of 16640 grids of 65535 rows and no columns
     // (66,562 bytes), which once allocated about 535 MB.
     let mut grids = (16640u16).to_be_bytes().to_vec();
-    (0..16640).for_each(|_| grids.extend(hex("ffff 0000")));
+    (0..16640).for_each(|_| grids.extend(hex("0000 ffff")));
 
     let (r, s) = measure(|| from_bytes::<Vec<OcaMediaStreamEndpoint>>(&list16));
     assert!(r.is_err());
@@ -436,13 +436,13 @@ fn hostile_counts_allocate_little() {
     let (r, s) = measure(|| from_bytes::<OcaList32<OcaMediaStreamEndpoint>>(&list32));
     assert!(r.is_err());
     assert_bounded("typed list32 of OcaMediaStreamEndpoint", list32.len(), s);
-    let (r, s) = measure(|| from_bytes::<Vec<OcaList2D<u8>>>(&grids));
+    let (r, s) = measure(|| from_bytes::<Vec<OcaArray2D<u8>>>(&grids));
     assert_small("typed list of 16640 zero-column grids", s);
     assert_eq!(r, Err(DecodeError::RowsWithoutColumns));
 
     let endpoint: &'static TypeDesc =
         Box::leak(Box::new(type_desc("OcaMediaStreamEndpoint").unwrap()));
-    static GRID: TypeDesc = TypeDesc::List2D(&TypeDesc::U8);
+    static GRID: TypeDesc = TypeDesc::Array2D(&TypeDesc::U8);
     for (what, desc, bytes) in [
         (
             "dynamic list16 of OcaMediaStreamEndpoint",

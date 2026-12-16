@@ -113,7 +113,7 @@ pub struct TableLimits {
     /// The most devices held (default 256); a new one past it is refused
     /// with [`SeenError::Full`].
     pub max_devices: usize,
-    /// The most ways held per device (default 16: the five service types
+    /// The most ways held per device (default 16: the four service types
     /// on three interfaces, and one to spare); a new one past it is
     /// refused with [`SeenError::Full`].
     pub max_ways: usize,

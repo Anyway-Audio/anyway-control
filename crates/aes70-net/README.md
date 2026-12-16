@@ -18,7 +18,7 @@ This crate is early: expect its API to change between alpha releases.
 |---|---|---|
 | `device` | `aes70_net::device` | `Server`, `ServerBuilder`, `DeviceHandle`, `serve_tcp`: a device served over TCP and any byte stream |
 | `controller` | `aes70_net::controller` | `Client`, `connect_tcp`, `connect_stream`: a controller connected over TCP and any byte stream; `mirror_tcp`, `mirror`, `MirrorHandle`, `MirrorOptions`: the live mirror over either, with reconnection |
-| `websocket` (with `device`) | `aes70_net::ws` | `WsStream` (made with `WsStream::from_raw`): a WebSocket, its handshake done, as a byte stream for `DeviceHandle::accept_stream`; `SUBPROTOCOL`, `MAX_MESSAGE_BYTES`, `TEXT_CLOSE_CODE` |
+| `websocket` (with `device`) | `aes70_net::ws` | `WsStream` (made with `WsStream::from_raw`): a WebSocket, its handshake done, as a byte stream for `DeviceHandle::accept_stream`; `SUBPROTOCOL`, `MAX_MESSAGE_BYTES`, `TEXT_CLOSE_CODE`, `BAD_DATA_CLOSE_CODE`; `DeviceHandle::accept_ws_stream` |
 | `unstable-tungstenite` (with `websocket`) | `aes70_net::ws` | `WsStream::new`, `WsStream::into_inner`, `config` and the re-export `ws::tokio_tungstenite`: tungstenite's own types, exempt from semver (they change when this crate moves to another tokio-tungstenite) |
 | `websocket` with `controller` | `aes70_net::controller` | `connect_ws`, `mirror_ws`, `check_ws_url`, `WsConnectError`, `WsUrlError`, `WS_CONNECT_TIMEOUT`, `WS_MAX_RESPONSE_HEAD_BYTES`, `MAX_URL_BYTES`: a controller and the live mirror over a WebSocket to a device's web listener (`ws://host[:port][/path]`) |
 | `web` (with `websocket`) | `aes70_net::web` | `WebOptions`, `File`; `ServerBuilder::web` and `web_or`, `ListenerKind::WebSocket`: a web listener serving a page's files and the WebSocket upgrade on one HTTP port, to pages from the local network only |
@@ -585,6 +585,16 @@ reads.
 
 Not yet released; the version is still `0.1.0-alpha.5`.
 
+- WebSocket close codes now follow AES70-3-2024 8.4.3.4.4. Breaking
+  (value): `ws::TEXT_CLOSE_CODE` is 1011 (was 1003). New
+  `ws::BAD_DATA_CLOSE_CODE` (1007): a session that ends for malformed
+  OCP.1 data (bytes that do not frame, a PDU that does not decode)
+  closes the WebSocket with it (was 1000), on the web listener, on a
+  stream given to the new `DeviceHandle::accept_ws_stream`, and on the
+  controller's WebSocket connections (`connect_ws`, `mirror_ws`).
+  `accept_stream` cannot tell a `WsStream` from other streams and still
+  closes it with 1000. The text-message rule leaves the Provisional list.
+
 - With features `controller` and `websocket`: `controller::connect_ws`,
   `mirror_ws` and `check_ws_url` for `ws://host[:port][/path]` URLs, the
   errors `WsUrlError` and `WsConnectError`, and the bounds
@@ -714,6 +724,5 @@ AES70-3 (its text is not in hand):
 - a controller connection's stream is shut down in a task of its own, given up to 5 s, unless it failed; at most 256 such shutdowns run at once in the whole process, across every tokio runtime in it, and a stream closed past that is dropped without a shutdown; a shutdown task on a runtime that is not being driven holds its place until that runtime runs it to its end or is dropped
 - a stream that gives Interrupted 1024 times in a row, with no byte read or written between, is taken as failed (the device ends its session; the controller closes with CloseReason::Transport) and dropped without a shutdown; a controller-side shutdown stops retrying Interrupted after 1024
 - over WebSocket the payloads of the binary messages, in order, are one byte stream of OCP.1 PDUs: a message may hold several PDUs or part of one, and an empty message adds nothing; ws::WsStream sends the device's bytes as binary messages of at most 64 KiB, cut wherever that falls
-- a text message on an OCP.1 WebSocket closes the connection with close code 1003 (ws::TEXT_CLOSE_CODE)
 - the WebSocket subprotocol of OCP.1 is AES70-OCP.1 (ws::SUBPROTOCOL): the web listener echoes it when the client offers it, accepts a client that offers no subprotocol, and refuses with 400 one that offers others but not it
 - the WebSocket client (controller::connect_ws, mirror_ws) offers the subprotocol AES70-OCP.1 and refuses a server that does not echo it, sends no Origin, and sends Host as the URL's host and port (no port for 80): the device's web listener refuses a Host that is not on the local network with 403

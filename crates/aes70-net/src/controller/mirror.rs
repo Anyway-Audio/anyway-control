@@ -298,7 +298,10 @@ pub fn mirror_tcp(addr: String, options: MirrorOptions) -> MirrorHandle {
 }
 
 /// As [`mirror`], each attempt's wire made by `connect`; with the task.
-fn start<C, F>(connect: C, options: MirrorOptions) -> (MirrorHandle, tokio::task::JoinHandle<()>)
+pub(super) fn start<C, F>(
+    connect: C,
+    options: MirrorOptions,
+) -> (MirrorHandle, tokio::task::JoinHandle<()>)
 where
     C: Fn() -> F + Send + 'static,
     F: Future<Output = io::Result<Wire>> + Send + 'static,

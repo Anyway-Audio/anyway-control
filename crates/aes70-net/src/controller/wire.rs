@@ -6,7 +6,8 @@
 //! variant on purpose: it is where a datagram link would go, and nothing
 //! outside this file matches on it.
 
-use aes70_controller::Connection;
+use crate::bad_data::BadData;
+use aes70_controller::{CloseReason, Connection};
 use core::future::poll_fn;
 use core::pin::Pin;
 use core::task::{Context, Poll};
@@ -75,6 +76,9 @@ pub(crate) enum Wire {
 /// A byte stream, with the batch being written to it and the read buffer.
 pub(crate) struct Stream {
     stream: Box<dyn ByteStream>,
+    /// Raised when the connection closes for a malformed PDU, for a
+    /// WebSocket to close with 1007.
+    bad_data: Option<BadData>,
     /// One batch taken from the connection; `out[sent..]` is still to write.
     out: Vec<u8>,
     sent: usize,
@@ -91,6 +95,19 @@ pub(crate) struct Stream {
 }
 
 impl Wire {
+    /// A WebSocket as the wire: a connection that closes for a malformed
+    /// PDU closes it with 1007.
+    #[cfg(feature = "websocket")]
+    pub(crate) fn ws<S>(ws: crate::ws::WsStream<S>) -> Wire
+    where
+        S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+    {
+        let bad_data = Some(ws.bad_data());
+        match Wire::stream(ws) {
+            Wire::Stream(stream) => Wire::Stream(Stream { bad_data, ..stream }),
+        }
+    }
+
     /// A connected byte stream as the wire.
     pub(crate) fn stream<S>(stream: S) -> Wire
     where
@@ -98,6 +115,7 @@ impl Wire {
     {
         Wire::Stream(Stream {
             stream: Box::new(stream),
+            bad_data: None,
             out: Vec::new(),
             sent: 0,
             flushing: false,
@@ -162,11 +180,14 @@ impl Wire {
     /// (so that a TLS stream, say, can send its close) in a task of its own,
     /// given up to 5 s, then dropped; a failed one is dropped at once, and
     /// so is one closed while 256 others are being shut down.
-    pub(crate) fn close(self) {
+    pub(crate) fn close(self, reason: &CloseReason) {
         match self {
             Wire::Stream(s) => {
                 if s.failed {
                     return;
+                }
+                if let (CloseReason::BadPdu(_), Some(bad_data)) = (reason, &s.bad_data) {
+                    bad_data.raise();
                 }
                 let Some(seat) = ShutdownSeat::take() else {
                     return;

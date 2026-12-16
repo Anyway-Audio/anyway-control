@@ -154,29 +154,29 @@ fn list32_of_field_less_structs_zero_and_one_still_decode() {
     );
 }
 
-static GRID_U8: TypeDesc = TypeDesc::List2D(&TypeDesc::U8);
+static GRID_U8: TypeDesc = TypeDesc::Array2D(&TypeDesc::U8);
 
 #[test]
 fn zero_column_grids_have_at_most_one_row() {
     assert_eq!(
-        decode_value(&GRID_U8, &mut Reader::new(&hex("0001 0000"))),
+        decode_value(&GRID_U8, &mut Reader::new(&hex("0000 0001"))),
         Ok(Value::Grid(vec![vec![]]))
     );
     assert_eq!(
-        decode_value(&GRID_U8, &mut Reader::new(&hex("0000 0005"))),
+        decode_value(&GRID_U8, &mut Reader::new(&hex("0005 0000"))),
         Ok(Value::Grid(vec![]))
     );
     assert_eq!(
-        decode_value(&GRID_U8, &mut Reader::new(&hex("ffff 0000"))),
+        decode_value(&GRID_U8, &mut Reader::new(&hex("0000 ffff"))),
         Err(DecodeError::RowsWithoutColumns)
     );
     assert_eq!(
-        decode_value(&GRID_U8, &mut Reader::new(&hex("0003 0000 0007"))),
+        decode_value(&GRID_U8, &mut Reader::new(&hex("0000 0003 0007"))),
         Err(DecodeError::RowsWithoutColumns)
     );
     // The review's input: 16640 grids of 65535 rows and no columns.
     let mut nested = (16640u16).to_be_bytes().to_vec();
-    (0..16640).for_each(|_| nested.extend(hex("ffff 0000")));
+    (0..16640).for_each(|_| nested.extend(hex("0000 ffff")));
     assert_eq!(
         decode_value(&TypeDesc::List(&GRID_U8), &mut Reader::new(&nested)),
         Err(DecodeError::RowsWithoutColumns)
@@ -186,16 +186,31 @@ fn zero_column_grids_have_at_most_one_row() {
         encode_value(&GRID_U8, &Value::Grid(vec![vec![]; 2]), &mut out),
         Err(EncodeError::RowsWithoutColumns)
     );
-    assert_eq!(
-        encode_value(
-            &TypeDesc::Array2D(&TypeDesc::U8),
-            &Value::Grid(vec![vec![]; 3]),
-            &mut out
-        ),
-        Err(EncodeError::RowsWithoutColumns)
-    );
     encode_value(&GRID_U8, &Value::Grid(vec![vec![]]), &mut out).unwrap();
-    assert_eq!(out, hex("0001 0000"));
+    assert_eq!(out, hex("0000 0001"));
+}
+
+static LIST2D_U8: TypeDesc = TypeDesc::List2D(&TypeDesc::U8);
+
+/// AES70-3-2024 Table 2 (6.3.2.3): a list of column lists; `Value::Grid`
+/// holds the columns for a `List2D`.
+#[test]
+fn list2d_is_a_list_of_column_lists() {
+    let columns = Value::Grid(vec![
+        vec![Value::U8(1), Value::U8(2), Value::U8(3)],
+        vec![Value::U8(4)],
+    ]);
+    let mut out = Vec::new();
+    encode_value(&LIST2D_U8, &columns, &mut out).unwrap();
+    assert_eq!(out, hex("0002 0003 010203 0001 04"));
+    assert_eq!(
+        decode_value(&LIST2D_U8, &mut Reader::new(&out)),
+        Ok(columns)
+    );
+    assert_eq!(
+        decode_value(&LIST2D_U8, &mut Reader::new(&hex("0003 0000 0000 0000"))),
+        Ok(Value::Grid(vec![vec![]; 3]))
+    );
 }
 
 static OPAQUE: TypeDesc = TypeDesc::Opaque("ConstructionParameters");
@@ -255,15 +270,17 @@ fn opaque_may_be_empty_but_a_later_item_may_not_start_at_the_end() {
 fn padded_2d_grid_and_map_of_zero_byte_items_fail_fast() {
     let mut grid = hex("ffff fffe");
     grid.extend(vec![0u8; 65536]);
-    for desc in [
-        TypeDesc::List2D(&EMPTY_DESC),
-        TypeDesc::Array2D(&EMPTY_DESC),
-    ] {
-        assert_eq!(
-            decode_value(&desc, &mut Reader::new(&grid)),
-            Err(DecodeError::TooManyEmptyItems)
-        );
-    }
+    assert_eq!(
+        decode_value(&TypeDesc::Array2D(&EMPTY_DESC), &mut Reader::new(&grid)),
+        Err(DecodeError::TooManyEmptyItems)
+    );
+    assert_eq!(
+        decode_value(
+            &TypeDesc::List2D(&EMPTY_DESC),
+            &mut Reader::new(&hex("0001 ffff"))
+        ),
+        Err(DecodeError::TooManyEmptyItems)
+    );
     let mut map = hex("ffff");
     map.extend(vec![0u8; 1024]);
     for desc in [
@@ -335,4 +352,75 @@ fn hostile_counts_through_decode_value() {
             "{desc:?} {bytes}"
         );
     }
+}
+
+#[test]
+fn variant_selector_is_16_bits() {
+    static VARIANT: TypeDesc = TypeDesc::Variant(&TypeDesc::U8, &TypeDesc::U16);
+    let mut out = Vec::new();
+    encode_value(
+        &VARIANT,
+        &Value::Variant(1, Box::new(Value::U16(7))),
+        &mut out,
+    )
+    .unwrap();
+    assert_eq!(out, hex("0001 0007"));
+    assert_eq!(
+        decode_value(&VARIANT, &mut Reader::new(&hex("0001 0007"))),
+        Ok(Value::Variant(1, Box::new(Value::U16(7))))
+    );
+    assert_eq!(
+        decode_value(&VARIANT, &mut Reader::new(&hex("0100 00"))),
+        Err(DecodeError::BadVariantIndex(0x0100))
+    );
+}
+
+#[test]
+fn array1d_has_no_count() {
+    static ARRAY1D: TypeDesc = TypeDesc::Array1D(&TypeDesc::U16);
+    let value = Value::List(vec![Value::U16(1), Value::U16(2)]);
+    let mut out = Vec::new();
+    encode_value(&ARRAY1D, &value, &mut out).unwrap();
+    assert_eq!(out, hex("0001 0002"));
+    assert_eq!(decode_value(&ARRAY1D, &mut Reader::new(&out)), Ok(value));
+    assert_eq!(
+        decode_value(&ARRAY1D, &mut Reader::new(&hex("0001 00"))),
+        Err(DecodeError::UnexpectedEnd)
+    );
+}
+
+#[test]
+fn unsized_array1d_is_written_only_last() {
+    static ARRAY1D: TypeDesc = TypeDesc::Array1D(&TypeDesc::U8);
+    let list = TypeDesc::List(&ARRAY1D);
+    let two = Value::List(vec![
+        Value::List(vec![Value::U8(1)]),
+        Value::List(vec![Value::U8(2)]),
+    ]);
+    let mut out = Vec::new();
+    assert_eq!(
+        encode_value(&list, &two, &mut out),
+        Err(EncodeError::UnsizedArrayNotLast)
+    );
+    static FIELDS: [aes70_model::FieldDesc; 2] = [
+        aes70_model::FieldDesc {
+            name: "A",
+            ty: TypeDesc::Array1D(&TypeDesc::U8),
+        },
+        aes70_model::FieldDesc {
+            name: "B",
+            ty: TypeDesc::U8,
+        },
+    ];
+    static STRUCT: StructDesc = StructDesc {
+        name: "S",
+        fields: &FIELDS,
+    };
+    let desc = TypeDesc::Struct(&STRUCT);
+    let value = Value::Struct(vec![Value::List(vec![Value::U8(1)]), Value::U8(2)]);
+    let mut out = Vec::new();
+    assert_eq!(
+        encode_value(&desc, &value, &mut out),
+        Err(EncodeError::UnsizedArrayNotLast)
+    );
 }

@@ -353,6 +353,23 @@ fn keep_alive_resent_only_when_idle_and_any_pdu_is_life() {
     assert_eq!(conn.closed(), Some(&CloseReason::KeepAliveLost));
 }
 
+/// A keep-alive of interval 0 from the device is not malformed: the
+/// connection stays open and the PDU is life, as any PDU is.
+#[test]
+fn keep_alive_of_zero_from_the_device_does_not_close() {
+    let mut conn = Connection::new(quiet_ms(1000), 0);
+    let mut script = Script::new();
+    script.read(&mut conn);
+    for zero in [
+        &[0x3b, 0, 1, 0, 0, 0, 11, 4, 0, 1, 0, 0][..],
+        &[0x3b, 0, 1, 0, 0, 0, 13, 4, 0, 1, 0, 0, 0, 0][..],
+    ] {
+        conn.receive(zero, 2500);
+        conn.handle_timeout(3000);
+        assert_eq!(conn.closed(), None);
+    }
+}
+
 /// Default limits but a keep-alive of `ms` and a long command timeout.
 fn quiet_ms(ms: u32) -> Limits {
     let mut limits = Limits::default();

@@ -154,6 +154,7 @@ fn main() {
     value(
         "OcaList2D<OcaUint8>",
         &OcaList2D(vec![vec![1u8, 2, 3], vec![4, 5, 6]]),
-        Some("00020003010203040506"),
+        // Column count, then each column as a counted list (AES70-3-2024 Table 2).
+        Some("000200030102030003040506"),
     );
 }

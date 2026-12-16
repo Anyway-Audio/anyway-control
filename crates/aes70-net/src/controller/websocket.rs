@@ -57,7 +57,9 @@
 //! connection then ends at once (`CloseReason::Transport`), not at the
 //! handshake.
 
-use super::{connect_stream, mirror, Client, MirrorHandle, MirrorOptions};
+use super::mirror::start;
+use super::wire::Wire;
+use super::{connect_wire, Client, MirrorHandle, MirrorOptions};
 use crate::ws::{client_config, WsStream, SUBPROTOCOL};
 use aes70_controller::Limits;
 use core::fmt;
@@ -591,7 +593,7 @@ pub fn check_ws_url(url: &str) -> Result<(), WsUrlError> {
 pub async fn connect_ws(url: &str, limits: Limits) -> Result<Client, WsConnectError> {
     let url = WsUrl::parse(url)?;
     let ws = open(&url).await?;
-    Ok(connect_stream(ws, limits))
+    Ok(connect_wire(Wire::ws(ws), limits))
 }
 
 /// [`mirror_tcp`](super::mirror_tcp) over WebSocket: the live mirror of
@@ -610,13 +612,14 @@ pub async fn connect_ws(url: &str, limits: Limits) -> Result<Client, WsConnectEr
 /// Outside a tokio runtime, as `tokio::spawn` does.
 pub fn mirror_ws(url: &str, options: MirrorOptions) -> Result<MirrorHandle, WsUrlError> {
     let url = WsUrl::parse(url)?;
-    Ok(mirror(
+    let (handle, _task) = start(
         move || {
             let url = url.clone();
-            async move { open(&url).await.map_err(io::Error::from) }
+            async move { open(&url).await.map(Wire::ws).map_err(io::Error::from) }
         },
         options,
-    ))
+    );
+    Ok(handle)
 }
 
 #[cfg(test)]

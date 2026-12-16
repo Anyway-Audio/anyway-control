@@ -475,6 +475,40 @@ async fn a_hostile_server_sends_too_much() {
     }
 }
 
+/// A server that sends bytes that are not OCP.1: the client closes the
+/// connection with 1007 (AES70-3-2024 8.4.3.4.4).
+#[tokio::test]
+async fn a_malformed_pdu_from_the_server_closes_with_1007() {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let addr = hand_made(move |stream| async move {
+        let mut ws = tokio_tungstenite::accept_hdr_async(stream, |_: &Request, mut r: Response| {
+            r.headers_mut().insert(
+                "sec-websocket-protocol",
+                HeaderValue::from_static(SUBPROTOCOL),
+            );
+            Ok(r)
+        })
+        .await
+        .unwrap();
+        let _ = ws.send(Message::Binary(vec![0u8; 16].into())).await;
+        let mut code = None;
+        while let Some(Ok(message)) = ws.next().await {
+            if let Message::Close(frame) = message {
+                code = frame.map(|f| u16::from(f.code));
+                break;
+            }
+        }
+        let _ = tx.send(code);
+    })
+    .await;
+    let client = soon("connect", connect_ws(&ws_url(addr), Limits::default()))
+        .await
+        .unwrap();
+    let reason = soon("closed", client.closed()).await;
+    assert!(matches!(reason, CloseReason::BadPdu(_)), "{reason:?}");
+    assert_eq!(soon("the close", rx).await.unwrap(), Some(1007));
+}
+
 /// A response head that never ends: the connect fails at 16 KiB, with a
 /// readable error, and the socket is dropped.
 #[tokio::test]

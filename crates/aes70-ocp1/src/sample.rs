@@ -82,9 +82,10 @@ fn sampleable(desc: &TypeDesc, at_end: bool) -> bool {
         TypeDesc::Array(item, _)
         | TypeDesc::List(item)
         | TypeDesc::List32(item)
-        | TypeDesc::Array1D(item)
         | TypeDesc::List2D(item)
         | TypeDesc::Array2D(item) => sampleable(item, false),
+        // No count: the array takes the rest of the bytes.
+        TypeDesc::Array1D(item) => at_end && sampleable(item, false),
         TypeDesc::Map(key, value) | TypeDesc::MultiMap(key, value) => {
             sampleable(key, false) && sampleable(value, false)
         }
@@ -153,9 +154,13 @@ fn write(desc: &TypeDesc, rng: &mut Rng, out: &mut Vec<u8>) {
                 write(item, rng, out);
             }
         }
-        TypeDesc::List(item) | TypeDesc::Array1D(item) => {
+        TypeDesc::List(item) => {
             let n = rng.count();
             push_u16(n, out);
+            (0..n).for_each(|_| write(item, rng, out));
+        }
+        TypeDesc::Array1D(item) => {
+            let n = rng.count();
             (0..n).for_each(|_| write(item, rng, out));
         }
         TypeDesc::List32(item) => {
@@ -163,7 +168,16 @@ fn write(desc: &TypeDesc, rng: &mut Rng, out: &mut Vec<u8>) {
             push_u32(n, out);
             (0..n).for_each(|_| write(item, rng, out));
         }
-        TypeDesc::List2D(item) | TypeDesc::Array2D(item) => {
+        TypeDesc::List2D(item) => {
+            let columns = rng.count();
+            push_u16(columns, out);
+            for _ in 0..columns {
+                let n = rng.count();
+                push_u16(n, out);
+                (0..n).for_each(|_| write(item, rng, out));
+            }
+        }
+        TypeDesc::Array2D(item) => {
             let mut rows = rng.count();
             // With no rows the column count is zero, as the encoder writes it.
             let columns = if rows == 0 { 0 } else { rng.count() };
@@ -172,8 +186,8 @@ fn write(desc: &TypeDesc, rng: &mut Rng, out: &mut Vec<u8>) {
             if columns == 0 {
                 rows = rows.min(1);
             }
-            push_u16(rows, out);
             push_u16(columns, out);
+            push_u16(rows, out);
             (0..rows * columns).for_each(|_| write(item, rng, out));
         }
         TypeDesc::Map(key, value) | TypeDesc::MultiMap(key, value) => {
@@ -185,8 +199,8 @@ fn write(desc: &TypeDesc, rng: &mut Rng, out: &mut Vec<u8>) {
             }
         }
         TypeDesc::Variant(first, second) => {
-            let index = rng.below(2) as u8;
-            out.push(index);
+            let index = rng.below(2) as u16;
+            push_u16(usize::from(index), out);
             write(if index == 0 { first } else { second }, rng, out);
         }
         TypeDesc::Enum(e) => {

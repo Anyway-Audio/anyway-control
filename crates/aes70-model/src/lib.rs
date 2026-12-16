@@ -12,6 +12,12 @@ pub use generated::classes::*;
 pub use generated::desc::*;
 pub use generated::types::*;
 
+/// The AES70 version number a device reports: what its device manager
+/// answers to `GetOcaVersion` and what discovery announces as `protovers`
+/// (AES70-3-2024 8.5.5, Table 5). One constant, so the two cannot differ.
+/// Provisional: the model gives no number for its edition.
+pub const OCA_VERSION: u16 = 3;
+
 /// The object number of the root block, which every device has.
 pub const ROOT_BLOCK_ONO: u32 = 100;
 
@@ -52,7 +58,8 @@ pub struct OcaBitstring(pub alloc::vec::Vec<bool>);
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct OcaArray1D<T>(pub alloc::vec::Vec<T>);
 
-/// A two-dimensional list (`OcaList2D<T>`), as rows.
+/// A two-dimensional list (`OcaList2D<T>`): a list of lists, the outer list
+/// being the columns (each inner list is one column and may differ in length).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct OcaList2D<T>(pub alloc::vec::Vec<alloc::vec::Vec<T>>);
 

@@ -17,7 +17,8 @@
 //! | bitstring | array of booleans |
 //! | class ID | array of numbers |
 //! | list, array | array |
-//! | 2-D list, 2-D array | array of rows (arrays) |
+//! | 2-D list | array of columns (arrays, which may differ in length) |
+//! | 2-D array | array of rows (arrays) |
 //! | map, multimap | array of `[key, value]` pairs; read also as an object when the key is a string |
 //! | variant | `{"variant": 0 or 1, "value": ...}` |
 //! | struct | object by the model's field names (`{"ONo": 4097, ...}`); without a description, an array in wire order |
