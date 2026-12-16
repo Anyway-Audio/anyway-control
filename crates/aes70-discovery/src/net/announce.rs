@@ -476,7 +476,7 @@ fn plan<E: Engine>(engine: &E, listeners: &[Listener]) -> (Vec<Plan>, Vec<Skippe
                     (all, _) => *all = None,
                 }
             }
-            // ENGINE LIMIT (paradiso-dns 0.1.0-alpha.2): one registration
+            // ENGINE LIMIT (paradiso-dns 0.1.0-beta.1): one registration
             // per instance name and type, whatever the interfaces. When it
             // allows the same name and type on interface sets that do not
             // overlap, a listener here whose interfaces are disjoint from

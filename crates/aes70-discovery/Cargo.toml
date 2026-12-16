@@ -17,7 +17,7 @@ publish = false
 [dependencies]
 # The mDNS engine of the network side (feature net): MPL-2.0, Rust 1.85,
 # with socket2, if-addrs and libc under its std feature.
-paradiso-dns = { version = "=0.1.0-alpha.2", features = ["std"], optional = true }
+paradiso-dns = { version = "=0.1.0-beta.1", features = ["std"], optional = true }
 # The async face of the network side: tokio's channels and TcpStream, as
 # aes70-net uses them.
 tokio = { version = "1.44", default-features = false, features = ["net", "sync"], optional = true }
@@ -42,7 +42,7 @@ server-web = ["server", "aes70-net/web"]
 [dev-dependencies]
 # Its test-hooks feature: Mdns::start_for_test, a driver on loopback only,
 # on a group and port of the test's own (tests/net_loopback.rs).
-paradiso-dns = { version = "=0.1.0-alpha.2", features = ["std", "test-hooks"] }
+paradiso-dns = { version = "=0.1.0-beta.1", features = ["std", "test-hooks"] }
 # The connector under the live mirror (tests/net.rs).
 aes70-net = { path = "../aes70-net", features = ["controller"] }
 tokio = { version = "1.44", default-features = false, features = ["io-util", "macros", "net", "rt", "rt-multi-thread", "time", "test-util"] }
