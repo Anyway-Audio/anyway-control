@@ -329,14 +329,27 @@ fn padded_2d_grid_of_zero_byte_items_fails_fast() {
     );
 }
 
+/// AES70-3-2024 Table 2 (6.3.2.3): an unsized array has no count of its own;
+/// it takes the bytes to the end of the value it is in.
 #[test]
-fn array1d_is_a_counted_list() {
+fn array1d_has_no_count() {
     let a = OcaArray1D(vec![1u16, 2]);
-    assert_eq!(to_bytes(&a).unwrap(), hex("0002 0001 0002"));
-    assert_eq!(from_bytes::<OcaArray1D<u16>>(&hex("0002 0001 0002")), Ok(a));
+    assert_eq!(to_bytes(&a).unwrap(), hex("0001 0002"));
+    assert_eq!(from_bytes::<OcaArray1D<u16>>(&hex("0001 0002")), Ok(a));
+    assert_eq!(to_bytes(&OcaArray1D::<u16>(vec![])).unwrap(), hex(""));
     assert_eq!(
-        from_bytes::<OcaArray1D<u16>>(&hex("ffff 0001")),
+        from_bytes::<OcaArray1D<u16>>(&hex("")),
+        Ok(OcaArray1D(vec![]))
+    );
+    // A half item at the end is a truncation.
+    assert_eq!(
+        from_bytes::<OcaArray1D<u16>>(&hex("0001 00")),
         Err(DecodeError::UnexpectedEnd)
+    );
+    // Items that take no bytes cannot be counted from the input.
+    assert_eq!(
+        from_bytes::<OcaArray1D<ZeroBytes>>(&hex("")),
+        Ok(OcaArray1D(vec![]))
     );
 }
 

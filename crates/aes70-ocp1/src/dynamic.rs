@@ -90,7 +90,14 @@ pub fn decode_value(desc: &TypeDesc, r: &mut Reader<'_>) -> Result<Value, Decode
             let n = usize::try_from(*n).map_err(|_| DecodeError::UnexpectedEnd)?;
             Value::List(decode_list(item, r, n)?)
         }
-        TypeDesc::List(item) | TypeDesc::Array1D(item) => {
+        TypeDesc::Array1D(item) => {
+            let mut items = Vec::new();
+            while r.remaining() > 0 {
+                items.push(r.item(|r| decode_value(item, r))?);
+            }
+            Value::List(items)
+        }
+        TypeDesc::List(item) => {
             let count = usize::from(u16::decode(r)?);
             Value::List(decode_list(item, r, count)?)
         }
@@ -204,7 +211,8 @@ pub fn encode_value(desc: &TypeDesc, value: &Value, out: &mut Vec<u8>) -> Result
             }
             encode_list(item, items, out)
         }
-        (TypeDesc::List(item) | TypeDesc::Array1D(item), Value::List(items)) => {
+        (TypeDesc::Array1D(item), Value::List(items)) => encode_list(item, items, out),
+        (TypeDesc::List(item), Value::List(items)) => {
             count16("list", items.len())?.encode(out)?;
             encode_list(item, items, out)
         }

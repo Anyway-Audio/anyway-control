@@ -374,3 +374,17 @@ fn variant_selector_is_16_bits() {
         Err(DecodeError::BadVariantIndex(0x0100))
     );
 }
+
+#[test]
+fn array1d_has_no_count() {
+    static ARRAY1D: TypeDesc = TypeDesc::Array1D(&TypeDesc::U16);
+    let value = Value::List(vec![Value::U16(1), Value::U16(2)]);
+    let mut out = Vec::new();
+    encode_value(&ARRAY1D, &value, &mut out).unwrap();
+    assert_eq!(out, hex("0001 0002"));
+    assert_eq!(decode_value(&ARRAY1D, &mut Reader::new(&out)), Ok(value));
+    assert_eq!(
+        decode_value(&ARRAY1D, &mut Reader::new(&hex("0001 00"))),
+        Err(DecodeError::UnexpectedEnd)
+    );
+}

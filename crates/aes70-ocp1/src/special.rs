@@ -91,15 +91,21 @@ impl<T: Decode> Decode for OcaList32<T> {
     }
 }
 
+/// An unsized array has no count on the wire (AES70-3-2024 Table 2): the
+/// items run to the end of the data, so decoding takes everything left.
 impl<T: Encode> Encode for OcaArray1D<T> {
     fn encode(&self, out: &mut Vec<u8>) -> Result<(), EncodeError> {
-        self.0.encode(out)
+        self.0.iter().try_for_each(|item| item.encode(out))
     }
 }
 
 impl<T: Decode> Decode for OcaArray1D<T> {
     fn decode(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
-        Vec::<T>::decode(r).map(OcaArray1D)
+        let mut items = Vec::new();
+        while r.remaining() > 0 {
+            items.push(r.item(T::decode)?);
+        }
+        Ok(OcaArray1D(items))
     }
 }
 
