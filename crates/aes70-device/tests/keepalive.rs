@@ -206,7 +206,13 @@ fn any_received_pdu_is_activity() {
     // A response from the controller is ignored, but is activity.
     p.now = 4999;
     let mut response = Vec::new();
-    encode_pdu(&Pdu::Responses(vec![]), &mut response).unwrap();
+    let one = aes70_ocp1::Response {
+        handle: 1,
+        status: 0,
+        param_count: 0,
+        params: &[],
+    };
+    encode_pdu(&Pdu::Responses(vec![one]), &mut response).unwrap();
     p.send_raw(&mut dev, &response);
     dev.handle_timeout(7998);
     assert!(dev.is_open(p.session()));
@@ -387,4 +393,17 @@ fn device_keepalive_decodes() {
         decode_pdu(&pdus[0]).unwrap().pdu,
         Pdu::KeepAlive(KeepAlive::Seconds(3))
     );
+}
+
+/// AES70-3-2024 6.2.1.2: a PDU holds at least one message. A command PDU of
+/// none is malformed: the session closes, and no response PDU is queued.
+#[test]
+fn a_command_pdu_of_no_messages_closes_the_session_with_no_response() {
+    for kind in [0u8, 1] {
+        let mut dev = device();
+        let p = Peer::connect(&mut dev);
+        dev.receive(p.session(), &[0x3b, 0, 1, 0, 0, 0, 9, kind, 0, 0], 0);
+        assert!(!dev.is_open(p.session()), "type {kind}");
+        assert!(queued(&p, &mut dev).is_empty(), "type {kind}");
+    }
 }

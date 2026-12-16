@@ -273,6 +273,10 @@ pub fn decode_pdu(bytes: &[u8]) -> Result<Decoded<'_>, DecodeError> {
         return Err(DecodeError::BadPduType(kind));
     }
     let count = u16::decode(&mut r)?;
+    // The keep-alive PDU has its own form, checked below.
+    if count == 0 && kind != 4 {
+        return Err(DecodeError::NoMessages);
+    }
 
     let pdu = match kind {
         0 | 1 => Pdu::Commands {
@@ -389,6 +393,9 @@ fn write_pdu(pdu: &Pdu<'_>, out: &mut Vec<u8>) -> Result<(), EncodeError> {
         Pdu::KeepAlive(_) => (4, 1),
         Pdu::Notifications2(m) => (5, m.len()),
     };
+    if count == 0 {
+        return Err(EncodeError::NoMessages);
+    }
     let start = out.len();
     SYNC.encode(out)?;
     PROTOCOL_VERSION.encode(out)?;
@@ -457,7 +464,8 @@ fn write_pdu(pdu: &Pdu<'_>, out: &mut Vec<u8>) -> Result<(), EncodeError> {
 }
 
 /// Appends one PDU (protocol version 1) to `out`. On error `out` is left as it was.
-/// A keep-alive of zero is `EncodeError::BadKeepAlive`, as `decode_pdu` rejects it.
+/// A PDU of no messages is `EncodeError::NoMessages`, as `decode_pdu` refuses it; a
+/// keep-alive of zero is `EncodeError::BadKeepAlive` (the device never sends one).
 pub fn encode_pdu(pdu: &Pdu<'_>, out: &mut Vec<u8>) -> Result<(), EncodeError> {
     let start = out.len();
     let result = write_pdu(pdu, out);
