@@ -230,7 +230,11 @@ fn property_changed_raw() {
 fn provisional_list() {
     assert_eq!(
         PROVISIONAL,
-        ["notification exception data", "extra parameters ignored"]
+        [
+            "OcaArray1D",
+            "notification exception data",
+            "extra parameters ignored"
+        ]
     );
 }
 
@@ -363,5 +367,33 @@ fn truncated_bitstring_and_class_id_fail() {
     assert_eq!(
         from_bytes::<OcaClassID>(&hex("0003 0001")),
         Err(DecodeError::UnexpectedEnd)
+    );
+}
+
+/// The standard gives an unsized array no count and does not say how a
+/// reader finds its length, so this crate writes one only as the last value
+/// of its parameter list (the reader takes the rest).
+#[test]
+fn unsized_array1d_is_written_only_last() {
+    let a = OcaArray1D(vec![1u8, 2]);
+    let mut out = Vec::new();
+    assert_eq!(
+        (a.clone(), 7u8).encode_params(&mut out),
+        Err(EncodeError::UnsizedArrayNotLast)
+    );
+    let mut out = Vec::new();
+    (7u8, a.clone()).encode_params(&mut out).unwrap();
+    assert_eq!(out, [7, 1, 2]);
+    let mut out = Vec::new();
+    (a.clone(),).encode_params(&mut out).unwrap();
+    assert_eq!(out, [1, 2]);
+    // Inside a list the reader could not tell where each one ends.
+    assert_eq!(
+        to_bytes(&vec![a.clone(), a.clone()]),
+        Err(EncodeError::UnsizedArrayNotLast)
+    );
+    assert_eq!(
+        to_bytes(&[a.clone(), a]),
+        Err(EncodeError::UnsizedArrayNotLast)
     );
 }

@@ -103,7 +103,7 @@ first below (AES70-3-2024 conformance); and one new crate.
   `Value::Grid` of a `List2D` hold columns; `DecodeError::BadVariantIndex`
   carries a `u16`. A PDU of no messages is refused
   (`DecodeError::NoMessages`, `EncodeError::NoMessages`); a keep-alive of
-  zero decodes. `PROVISIONAL` is down to two entries. See its README.
+  zero decodes. `PROVISIONAL` is down to three entries. See its README.
 - Breaking, `aes70-net`: `ws::TEXT_CLOSE_CODE` is 1011 (was 1003); a
   malformed OCP.1 message closes a WebSocket with 1007
   (`ws::BAD_DATA_CLOSE_CODE`); new `DeviceHandle::accept_ws_stream`. New in

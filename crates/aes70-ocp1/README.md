@@ -70,13 +70,14 @@ assert_eq!((gain, min, max), (-6.0, -80.0, 12.0));
 The standard's text was read for these (Table 2 of 6.3.2.3, and the clauses named). Clause numbers only; the text is not reproduced.
 
 - Confirmed: `OcaLongBlob` (u32 length then the bytes) and `OcaList32` (u32 count, unsigned, then the items), Table 2.
-- Corrected, as of 0.1.0-alpha.6 (Table 2): `OcaVariant` has a 16-bit selector (it was one byte); `OcaArray2D` writes the column count, then the row count, then the items row by row (it wrote rows first); `OcaList2D` is a list of lists with the column list outermost, each column a counted list (it was two counts and a flat body); an unsized `OcaArray1D` has no count of its own and takes the rest of the data (it had a u16 count).
+- Corrected, as of 0.1.0-alpha.6 (Table 2): `OcaVariant` has a 16-bit selector (it was one byte); `OcaArray2D` writes the column count, then the row count, then the items row by row (it wrote rows first); `OcaList2D` is a list of lists with the column list outermost, each column a counted list (it was two counts and a flat body); an unsized `OcaArray1D` has no count of its own (it had a u16 count; see the Provisional list for its length rule).
 - Also, 6.2.1.2: a PDU holds at least one message; a keep-alive of zero is not specified (see above).
 
 ## Provisional encodings
 
-`aes70_ocp1::PROVISIONAL` lists these. They are not settled by the text of the standard that was read; do not rely on either.
+`aes70_ocp1::PROVISIONAL` lists these. They are not settled by the text of the standard that was read; do not rely on them.
 
+- `OcaArray1D` (unsized): no count on the wire, as the type table gives it; how a reader finds its length is not in the standard, so the rule is this crate's own: it is written only as the last value of a parameter list (`EncodeError::UnsizedArrayNotLast` otherwise, also inside a list, array, map or before the last field of a described struct) and read as everything left.
 - Notification exception data: exception kind u8, try-again boolean, then a blob. The field order and types are confirmed by 6.2.4.7; the width of the exception-kind enum on the wire is not in AES70-3 (it is in the external model), so `kind` stays a raw `u8`.
 - Extra parameters ignored: more parameters than the method declares are skipped rather than rejected. AES70-3 6.2.2.5 binds only the sender; no receiver rule was found.
 
@@ -101,7 +102,7 @@ Not yet released. Breaking, on the wire: the `OcaVariant`, `OcaArray2D`,
 API: `DecodeError::BadVariantIndex` carries a `u16` (was `u8`); `OcaList2D`
 and `Value::Grid` of a `List2D` hold the columns (they held rows). New:
 `DecodeError::NoMessages`, `EncodeError::NoMessages`; `decode_pdu` accepts
-a keep-alive of zero. `PROVISIONAL` has two entries (was eight).
+a keep-alive of zero. `PROVISIONAL` has three entries (was eight). New: `EncodeError::UnsizedArrayNotLast`, `Encode::is_unsized_array`.
 
 ## Changes in 0.1.0-alpha.5
 

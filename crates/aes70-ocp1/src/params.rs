@@ -43,6 +43,11 @@ macro_rules! tuple_params {
             const COUNT: u8 = [$(stringify!($T)),+].len() as u8;
 
             fn encode_params(&self, out: &mut Vec<u8>) -> Result<(), EncodeError> {
+                // An unsized array has no count: only the last may be one.
+                let unsized_at = [$(self.$i.is_unsized_array()),+];
+                if unsized_at[..unsized_at.len() - 1].contains(&true) {
+                    return Err(EncodeError::UnsizedArrayNotLast);
+                }
                 $(self.$i.encode(out)?;)+
                 Ok(())
             }

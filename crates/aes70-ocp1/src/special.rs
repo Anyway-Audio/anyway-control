@@ -79,6 +79,9 @@ impl Decode for OcaLongBlob {
 
 impl<T: Encode> Encode for OcaList32<T> {
     fn encode(&self, out: &mut Vec<u8>) -> Result<(), EncodeError> {
+        if self.0.iter().any(Encode::is_unsized_array) {
+            return Err(EncodeError::UnsizedArrayNotLast);
+        }
         count32("list32", self.0.len())?.encode(out)?;
         self.0.iter().try_for_each(|item| item.encode(out))
     }
@@ -96,6 +99,10 @@ impl<T: Decode> Decode for OcaList32<T> {
 impl<T: Encode> Encode for OcaArray1D<T> {
     fn encode(&self, out: &mut Vec<u8>) -> Result<(), EncodeError> {
         self.0.iter().try_for_each(|item| item.encode(out))
+    }
+
+    fn is_unsized_array(&self) -> bool {
+        true
     }
 }
 

@@ -173,6 +173,25 @@ pub fn skip_value(desc: &TypeDesc, r: &mut Reader<'_>) -> Result<(), DecodeError
 /// the description (including an enum value the enum does not allow, or an
 /// array of the wrong length) is `Untyped`, as is any `AnyValue`.
 pub fn encode_value(desc: &TypeDesc, value: &Value, out: &mut Vec<u8>) -> Result<(), EncodeError> {
+    // An unsized array has no count: it may not be an item of a list, array,
+    // map or 2-D value, nor a field before the last of a struct.
+    let unsized_desc = |d: &TypeDesc| matches!(d, TypeDesc::Array1D(_));
+    let unsized_items = match desc {
+        TypeDesc::Array(item, _)
+        | TypeDesc::List(item)
+        | TypeDesc::List32(item)
+        | TypeDesc::List2D(item)
+        | TypeDesc::Array2D(item) => unsized_desc(item),
+        TypeDesc::Map(k, v) | TypeDesc::MultiMap(k, v) => unsized_desc(k) || unsized_desc(v),
+        TypeDesc::Struct(s) => s
+            .fields
+            .split_last()
+            .is_some_and(|(_, rest)| rest.iter().any(|f| unsized_desc(&f.ty))),
+        _ => false,
+    };
+    if unsized_items {
+        return Err(EncodeError::UnsizedArrayNotLast);
+    }
     match (desc, value) {
         (TypeDesc::Bool, Value::Bool(v)) => v.encode(out),
         (TypeDesc::U8, Value::U8(v)) => v.encode(out),

@@ -388,3 +388,39 @@ fn array1d_has_no_count() {
         Err(DecodeError::UnexpectedEnd)
     );
 }
+
+#[test]
+fn unsized_array1d_is_written_only_last() {
+    static ARRAY1D: TypeDesc = TypeDesc::Array1D(&TypeDesc::U8);
+    let list = TypeDesc::List(&ARRAY1D);
+    let two = Value::List(vec![
+        Value::List(vec![Value::U8(1)]),
+        Value::List(vec![Value::U8(2)]),
+    ]);
+    let mut out = Vec::new();
+    assert_eq!(
+        encode_value(&list, &two, &mut out),
+        Err(EncodeError::UnsizedArrayNotLast)
+    );
+    static FIELDS: [aes70_model::FieldDesc; 2] = [
+        aes70_model::FieldDesc {
+            name: "A",
+            ty: TypeDesc::Array1D(&TypeDesc::U8),
+        },
+        aes70_model::FieldDesc {
+            name: "B",
+            ty: TypeDesc::U8,
+        },
+    ];
+    static STRUCT: StructDesc = StructDesc {
+        name: "S",
+        fields: &FIELDS,
+    };
+    let desc = TypeDesc::Struct(&STRUCT);
+    let value = Value::Struct(vec![Value::List(vec![Value::U8(1)]), Value::U8(2)]);
+    let mut out = Vec::new();
+    assert_eq!(
+        encode_value(&desc, &value, &mut out),
+        Err(EncodeError::UnsizedArrayNotLast)
+    );
+}

@@ -88,6 +88,10 @@ pub enum EncodeError {
     RowsWithoutColumns,
     /// A command, response or notification PDU with no messages.
     NoMessages,
+    /// An unsized `OcaArray1D` that is not the last value of its parameter
+    /// list: it has no count on the wire, so a reader could not tell where
+    /// it ends.
+    UnsizedArrayNotLast,
 }
 
 impl fmt::Display for EncodeError {
@@ -98,6 +102,9 @@ impl fmt::Display for EncodeError {
             EncodeError::Untyped => f.write_str("the value does not match its type description"),
             EncodeError::BadKeepAlive => f.write_str("keep-alive interval of zero"),
             EncodeError::NoMessages => f.write_str("a PDU must hold at least one message"),
+            EncodeError::UnsizedArrayNotLast => {
+                f.write_str("an unsized array has no count and must be the last parameter")
+            }
             EncodeError::RowsWithoutColumns => {
                 f.write_str("a 2-D value has more than one row but no columns")
             }
