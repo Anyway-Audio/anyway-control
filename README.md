@@ -15,11 +15,14 @@ It is one of three open projects that fit together:
   Subscriptions live in the device, come back by themselves after a power
   cut or a pulled cable, and are set over AES70.
 
-Licensed under the [Mozilla Public License 2.0](LICENSE) from `0.1.0-alpha.3` on
-(earlier releases were MIT or Apache-2.0). In short: you may use these crates
-in any product, open or closed; if you change the files of this project, you
-publish those changes under the same licence; and a product that ships them
-tells its users so and where to get the source. See "Licence" below.
+Licensed under the [GNU Affero General Public License, version 3 or
+later](LICENSE) (AGPL-3.0-or-later) from the next release on, the first after
+`0.1.0-alpha.6`. Releases already published keep their licence: MPL-2.0 from
+`0.1.0-alpha.3` to `0.1.0-alpha.6`, MIT or Apache-2.0 before that. In short:
+a product that ships these crates, or serves a changed version of them over
+a network, shares its source under the same licence; commercial licences are
+offered for products that cannot ([COMMERCIAL.md](COMMERCIAL.md)). See
+"Licence" below.
 
 The library is six crates, all alpha releases at `0.1.0-alpha.6`: `aes70-model`,
 `aes70-ocp1`, `aes70-device`, `aes70-controller`, `aes70-net` and `aes70-web`
@@ -181,6 +184,20 @@ This writes the model crate's `src/generated/`, and the `src/generated.rs` of `a
 
 Not released yet. The first steps of secure control: who may connect, and
 read-only sessions.
+
+- **Changed (licence):** from this release on, every crate is licensed
+  under AGPL-3.0-or-later (the GNU Affero General Public License, version 3
+  or later), not MPL-2.0. Versions already published keep the licence they
+  were published under (MPL-2.0 from `0.1.0-alpha.3` to `0.1.0-alpha.6`);
+  nothing changes for them. What the AGPL asks: "Licence" below.
+  Commercial licences, under conditions that keep AES70 control open:
+  `COMMERCIAL.md`. New: `CLA.md` (a contributor licence agreement, signed
+  by adding a GitHub login to `CLA-SIGNATURES`, checked by a new CI job,
+  "CLA signatures"), `TRADEMARKS.md` (what "Primo Mobile compatible"
+  requires). Every source file's header, the generated ones included, is
+  now `SPDX-License-Identifier: AGPL-3.0-or-later` and a copyright line,
+  checked by the new `scripts/check-licence-notice.sh` (part of
+  `scripts/check.sh`).
 
 - `aes70-net`, **behaviour change**: the device server's listeners accept
   only loopback peers and peers on the local subnet the connection arrived
@@ -659,17 +676,47 @@ development tools the project is built with.
 
 ## Licence
 
-Copyright (c) 2026 Chase Fiore and the Primo Mobile contributors.
+Copyright (C) 2026 Chase Fiore.
 
-This project is licensed under the Mozilla Public License, version 2.0; the
-text is in [LICENSE](LICENSE). The summary at the top of this file is not the
-licence and does not replace it.
+**From the next release on** (the first release after `0.1.0-alpha.6`, for every crate of this repository), this project is licensed under
+the GNU Affero General Public License, version 3, or (at your option) any
+later version: AGPL-3.0-or-later. The text is in [LICENSE](LICENSE).
+
+**Releases already published keep the licence they were published under.**
+Every version on crates.io up to and including `0.1.0-alpha.6` is under the
+Mozilla Public License 2.0 (from `0.1.0-alpha.3`), and those up to
+`0.1.0-alpha.2` under MIT or Apache-2.0. This change does not alter or
+withdraw those licences: anyone may keep using, changing and shipping those
+versions under them.
+
+In short, and not as a replacement for the licence (nor legal advice), what
+AGPL-3.0-or-later asks of you:
+
+- **Running it** for any purpose, commercial included, asks nothing of you;
+  neither does changing it for your own private use.
+- **If you ship it**, changed or not, on its own or inside a product (an
+  application, a device's firmware), you pass on the same freedoms: the
+  people you give it to get the licence text and the complete source code
+  of the work based on this project, your changes included, under the same
+  licence. A program built with these crates is usually such a work. On a
+  device sold to consumers, that includes what they need to install a
+  changed version.
+- **If you change it and let people use it over a network** (a device's
+  AES70 control or web page, a hosted service), you offer those people the
+  source code of your changed version as well, even if you never ship a
+  copy to them.
+
+If your product cannot meet these terms, a commercial licence may be
+available, under conditions that keep the network open: see
+[COMMERCIAL.md](COMMERCIAL.md). The project's names are covered by
+[TRADEMARKS.md](TRADEMARKS.md).
 
 Why this licence: the aim is control software for networked audio that any
 manufacturer can build into a product and that stays open and independent of
-any one company's platform. The MPL lets a product keep its own code closed
-while keeping this library, and every improvement made to it, available to
-everyone.
+any one company's platform. The AGPL keeps this library, and every
+improvement made to it, open to everyone who receives it or uses it over a
+network.
 
-Contributions are accepted under the same licence; see
+Contributions are accepted under the [Contributor Licence Agreement](CLA.md)
+and the Developer Certificate of Origin; see
 [CONTRIBUTING.md](CONTRIBUTING.md).

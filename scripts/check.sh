@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
-# This Source Code Form is subject to the terms of the Mozilla Public
-# License, v. 2.0. If a copy of the MPL was not distributed with this
-# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 Chase Fiore
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 if ! command -v cargo >/dev/null 2>&1 && [ -f "$HOME/.cargo/env" ]; then
@@ -18,6 +17,8 @@ skip() {
     echo "SKIP: $1"
 }
 cargo fmt --all --check
+# Every source file starts with the licence header (CONTRIBUTING.md).
+scripts/check-licence-notice.sh
 # No test, example or doctest can start multicast DNS on this machine's
 # network unasked (see the script).
 scripts/no-real-mdns.sh

@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
-# This Source Code Form is subject to the terms of the Mozilla Public
-# License, v. 2.0. If a copy of the MPL was not distributed with this
-# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 Chase Fiore
 """Interop check of aes70-ocp1 against AES70py (MIT), run as a program.
 
 Reads the lines printed by `cargo run -p aes70-ocp1 --example vectors` on stdin:

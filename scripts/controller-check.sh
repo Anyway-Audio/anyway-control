@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
-# This Source Code Form is subject to the terms of the Mozilla Public
-# License, v. 2.0. If a copy of the MPL was not distributed with this
-# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 Chase Fiore
 # Checks the `oca` tool (tools/oca) against the virtual-amp example of
 # aes70-net: info, tree, get, set, watch and call, one OK or FAIL line
 # each. Not part of scripts/check.sh.

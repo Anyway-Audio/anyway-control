@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
-# This Source Code Form is subject to the terms of the Mozilla Public
-# License, v. 2.0. If a copy of the MPL was not distributed with this
-# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 Chase Fiore
 #
 # A static check of a web page's files against what the web listener's
 # Content-Security-Policy allows (aes70_net::web::CONTENT_SECURITY_POLICY)
@@ -13,9 +12,8 @@
 #
 # Every *.html, *.css, *.mjs and *.js in each DIR (not below it):
 # - in every file: no URL with a scheme (http:, https:, data:, blob:, ftp:,
-#   javascript:, file:) and no protocol-relative "//host" in src or href;
-#   the one exception is the MPL notice's https://mozilla.org/MPL/2.0/,
-#   removed before the check;
+#   javascript:, file:) and no protocol-relative "//host" in src or href
+#   (the licence header is an SPDX identifier, with no URL);
 # - HTML: no <style> element, no style= attribute, no on*= attribute, no
 #   <script> but <script type="module" src="..."></script> with nothing
 #   inside, no <base>, <iframe>, <object>, <embed>, <img>, <meta http-equiv>;
@@ -28,7 +26,6 @@
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
-MPL='https://mozilla.org/MPL/2.0/'
 failed=0
 
 breach() {
@@ -45,9 +42,8 @@ has() {
 
 check_file() {
     local f="$1" text joined
-    # The text with the MPL notice's URL taken out, and on one line (tags may
-    # span lines).
-    text="$(sed "s#$MPL##g" "$f")"
+    # The text, and the text on one line (tags may span lines).
+    text="$(cat "$f")"
     joined="$(printf '%s' "$text" | tr '\n\r\t' '   ')"
     if has "$text" '(^|[^[:alnum:]_.+-])(https?|data|blob|ftp|javascript|file):'; then
         breach "$f" "a URL with a scheme (only the page's own files may be used)"
@@ -149,9 +145,9 @@ self_test() {
     expect a.js 'fetch("data:text/plain,x")'
     # And what must pass.
     rm -f "$t"/*
-    printf '%s\n' "// You can obtain one at $MPL" 'el.style.transform = "scaleX(1)"; const ws = `ws://${location.host}/`; ev.data;' >"$t/ok.mjs"
+    printf '%s\n' "// SPDX-License-Identifier: AGPL-3.0-or-later" 'el.style.transform = "scaleX(1)"; const ws = `ws://${location.host}/`; ev.data;' >"$t/ok.mjs"
     printf '%s\n' '<!doctype html><script type="module" src="ok.mjs"></script><p class="x">metadata: a</p>' >"$t/ok.html"
-    printf '%s\n' "/* $MPL */" '.a { transform: scaleX(1); }' >"$t/ok.css"
+    printf '%s\n' "/* SPDX-License-Identifier: AGPL-3.0-or-later */" '.a { transform: scaleX(1); }' >"$t/ok.css"
     local said
     if said="$( (for f in "$t"/*; do check_file "$f"; done) 2>&1 >/dev/null)" && [ -z "$said" ]; then
         echo "ok: allowed files pass"

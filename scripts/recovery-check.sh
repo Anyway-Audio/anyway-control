@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
-# This Source Code Form is subject to the terms of the Mozilla Public
-# License, v. 2.0. If a copy of the MPL was not distributed with this
-# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 Chase Fiore
 # Recovery on loopback (gate M-B-19, the device process's restart): two
 # `oca watch` controllers, one over TCP and one over WebSocket (aes70-net's
 # mirror, which is aes70-controller's live mirror), watch "Ch 1/Gain" of the

@@ -5,24 +5,45 @@ controllers, and new features.
 
 ## Licence of contributions
 
-This project is licensed under the Mozilla Public License, version 2.0
-([LICENSE](LICENSE)). By contributing you agree that your contribution is
-licensed under the same terms.
+This project is licensed under the GNU Affero General Public License,
+version 3 or later (AGPL-3.0-or-later; [LICENSE](LICENSE)), from the next
+release on. Releases already published keep their licence (MPL-2.0 from `0.1.0-alpha.3` to `0.1.0-alpha.6`). See the README's "Licence".
 
-Every source file starts with the MPL notice:
+Two things go with every contribution:
 
-    This Source Code Form is subject to the terms of the Mozilla Public
-    License, v. 2.0. If a copy of the MPL was not distributed with this
-    file, You can obtain one at https://mozilla.org/MPL/2.0/.
+1. **The Contributor Licence Agreement ([CLA.md](CLA.md)), once.** It lets
+   the maintainer offer your contribution under the AGPL and, for the
+   commercial licences ([COMMERCIAL.md](COMMERCIAL.md)), under other terms
+   too, and it carries a patent licence. You keep the copyright in your
+   work. To sign it, add your GitHub login on a line of its own to
+   [CLA-SIGNATURES](CLA-SIGNATURES) in a commit of your first pull request,
+   a commit you author yourself. CI's "CLA signatures" job fails a pull
+   request with a commit whose author is not in that file (the maintainer's
+   and Dependabot's commits excepted); commits must be authored with an
+   email address linked to your GitHub account (the
+   `users.noreply.github.com` address will do) so that CI can tell whose
+   they are.
+2. **A `Signed-off-by` line on every commit** (the DCO, next section).
 
-New files need it too. Generated files get it from the generator.
+Every source file starts with the licence header, in the file's comment
+style:
+
+    SPDX-License-Identifier: AGPL-3.0-or-later
+    Copyright (C) 2026 Chase Fiore
+
+New files need it too (`scripts/check-licence-notice.sh` checks the first
+ten lines). Generated files get it from the generator. In a file you create, you may name yourself as the
+copyright holder on the `Copyright` line, or add a line of your own beside
+it.
 
 ## Sign your commits off
 
 Each commit must carry a `Signed-off-by` line (`git commit -s`). With it you
 certify the Developer Certificate of Origin, version 1.1
 (https://developercertificate.org/): that you wrote the change or otherwise
-have the right to submit it under this project's licence.
+have the right to submit it under this project's licence. The DCO and the
+CLA work together: the sign-off says where each change came from; the CLA
+says what the project may do with it.
 
 ## Sources
 

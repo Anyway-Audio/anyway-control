@@ -382,4 +382,6 @@ rule; the port range; where `path` is defined; the secure WebSocket type.
 
 ## Licence
 
-Mozilla Public License 2.0 (the `LICENSE` file), as the rest of Primo Mobile.
+GNU Affero General Public License, version 3 or later (AGPL-3.0-or-later;
+the `LICENSE` file), as the rest of Primo Mobile, from the release after
+`0.1.0-alpha.6`; see the repository's README, "Licence".
