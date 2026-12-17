@@ -534,6 +534,12 @@ fn table<'c>(cx: &'c mut Context<'_>) -> Result<(SessionId, &'c mut Subscription
 }
 
 /// Delivery over the calling session is all that is supported.
+///
+/// Read-only sessions rely on this: `crate::is_read` opens every add and
+/// remove subscription method to them on the ground that notifications
+/// go over the session itself (secure control design, §4.2). A transport
+/// that adds Lightweight (UDP) delivery, or another destination, must
+/// refuse it to read-only sessions here, or they become a reflector.
 fn same_session(
     mode: OcaNotificationDeliveryMode,
     destination: &OcaNetworkAddress,

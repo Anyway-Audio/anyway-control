@@ -108,6 +108,27 @@ Without the model file, the checks and tests that need it print `SKIP: reference
 
 This writes the model crate's `src/generated/`, and the `src/generated.rs` of `aes70-ocp1`, `aes70-device` and `aes70-controller`. Add `--check` to compare without writing: it exits 3 and lists the stale files if the committed files differ. The second line of `generated/mod.rs` is the SHA-256 of the model file the code was generated from, so `--check` also reports a different model file as stale.
 
+## Changes since 0.1.0-alpha.6
+
+Not released yet. The first steps of secure control: who may connect, and
+read-only sessions.
+
+- `aes70-net`, **behaviour change**: the device server's listeners accept
+  only loopback peers and peers on the local subnet the connection arrived
+  on (`PeerFilter::LocalSubnets`, the new default); `PeerFilter::Any`
+  restores the old behaviour. Refusals are counted and reported. New
+  dependency of its feature `device`: `if-addrs` (MIT OR BSD-3-Clause,
+  already in the workspace).
+- `aes70-device`: per-session access levels (`Access::Full`,
+  `Access::ReadOnly`); a read-only session is answered `PermissionDenied`
+  for every method that is not a read (deny by default), and read-only
+  sessions get at most half of the session table. Sessions are full
+  unless the server's access policy says otherwise
+  (`ServerBuilder::access_policy`, `network_access` in `aes70-net`), so
+  nothing changes by default.
+
+See the `aes70-device` and `aes70-net` READMEs.
+
 ## Changes in 0.1.0-alpha.6
 
 Released 2026-12-16. Every crate is `0.1.0-alpha.6` and the five library

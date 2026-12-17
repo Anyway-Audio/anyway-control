@@ -78,6 +78,24 @@ pub struct Limits {
     /// three-interval timeout run as announced, and while seats are free
     /// nobody is evicted.
     pub max_trusted_keep_alive_ms: u64,
+    /// Read-only sessions open at once ([`Access::ReadOnly`](crate::Access)),
+    /// at most; `None` (the default) means half of `max_sessions`, rounded
+    /// down. So read-only peers can never take every seat: a read-only
+    /// newcomer past it may take only the place of a read-only session
+    /// under the idle rule of `min_idle_evict_ms`, and is refused
+    /// otherwise; see [`Device::connect_with`](crate::Device::connect_with).
+    pub max_read_only_sessions: Option<usize>,
+}
+
+impl Limits {
+    /// The bound on read-only sessions in force:
+    /// `max_read_only_sessions`, or half of `max_sessions` when it is
+    /// `None`. Never more than `max_sessions`.
+    pub fn read_only_seats(&self) -> usize {
+        self.max_read_only_sessions
+            .unwrap_or(self.max_sessions / 2)
+            .min(self.max_sessions)
+    }
 }
 
 impl Default for Limits {
@@ -89,6 +107,7 @@ impl Default for Limits {
             max_queued_bytes: 1 << 20,
             min_idle_evict_ms: 30_000,
             max_trusted_keep_alive_ms: 60_000,
+            max_read_only_sessions: None,
         }
     }
 }

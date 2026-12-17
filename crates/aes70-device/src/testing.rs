@@ -35,8 +35,17 @@ impl Peer {
     ///
     /// When the device refuses the session.
     pub fn connect(dev: &mut Device) -> Peer {
+        Peer::connect_with(dev, crate::Access::Full)
+    }
+
+    /// Opens a session on `dev` with `access`.
+    ///
+    /// # Panics
+    ///
+    /// When the device refuses the session.
+    pub fn connect_with(dev: &mut Device, access: crate::Access) -> Peer {
         let session = dev
-            .connect(0)
+            .connect_with(0, access)
             .expect("the device refused the session")
             .session;
         Peer {

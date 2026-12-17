@@ -17,6 +17,11 @@ pub mod controller;
 #[cfg(feature = "device")]
 pub mod device;
 
+// The peer filter and the access policy of the device server (feature
+// `device`); its items are re-exported by `device`.
+#[cfg(feature = "device")]
+mod peer;
+
 // OCP.1 over WebSocket (feature `websocket`): its doc is the module's own.
 #[cfg(feature = "websocket")]
 pub mod ws;
@@ -30,7 +35,8 @@ pub mod web;
 /// settled. These are the mirror supervisor's (`controller::mirror`,
 /// `controller::mirror_tcp`, `controller::MirrorHandle`), the streams'
 /// (shutdowns and `Interrupted`, both modules) and OCP.1 over WebSocket's
-/// (`ws`, `web`, and the client in `controller`), which rest on other implementations' reading of AES70-3;
+/// (`ws`, `web`, and the client in `controller`), which rest on other implementations' reading of AES70-3,
+/// and the peer filter's and access policy's (`device`), which are Primo's own;
 /// the rules of the
 /// cores themselves are in `aes70_device::PROVISIONAL` and
 /// `aes70_controller::PROVISIONAL`. The README lists the same entries.
@@ -46,4 +52,7 @@ pub const PROVISIONAL: &[&str] = &[
     "over WebSocket the payloads of the binary messages, in order, are one byte stream of OCP.1 PDUs: a message may hold several PDUs or part of one, and an empty message adds nothing; ws::WsStream sends the device's bytes as binary messages of at most 64 KiB, cut wherever that falls",
     "the WebSocket subprotocol of OCP.1 is AES70-OCP.1 (ws::SUBPROTOCOL): the web listener echoes it when the client offers it, accepts a client that offers no subprotocol, and refuses with 400 one that offers others but not it",
     "the WebSocket client (controller::connect_ws, mirror_ws) offers the subprotocol AES70-OCP.1 and refuses a server that does not echo it, sends no Origin, and sends Host as the URL's host and port (no port for 80): the device's web listener refuses a Host that is not on the local network with 403",
+    "the peer filter is checked as a connection is accepted, before anything is read from it or written to it, and a refused connection is dropped at once; PeerFilter::LocalSubnets (the default) accepts loopback peers, link-local peers on a connection to a link-local address of the same family, and peers in an interface prefix that also holds the connection's local address; the interfaces are read again at most once a second, and prefixes shorter than /8 (IPv4) or /16 (IPv6) are ignored",
+    "refused connections are reported at most once every 10 s, each report carrying how many were refused since the previous one without a report; the default report is one line on standard error",
+    "streams handed to DeviceHandle::accept_stream are not filtered and get Access::Full (accept_stream_with sets their access); the access policy is asked once per accepted session, as it opens (for a WebSocket, once its handshake is done); the default policy gives Access::Full",
 ];
