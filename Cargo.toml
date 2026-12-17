@@ -10,7 +10,7 @@ edition = "2021"
 # (1.85, the version tokio 1.54 declares) and aes70-gen set their own, higher
 # ones.
 rust-version = "1.81"
-license = "MPL-2.0"
+license = "AGPL-3.0-or-later"
 version = "0.1.0-alpha.6"
 repository = "https://github.com/TheChaseFiore/primo-mobile"
 keywords = ["aes70", "oca", "audio", "control", "ocp1"]

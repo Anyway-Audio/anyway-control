@@ -1,6 +1,5 @@
-/* This Source Code Form is subject to the terms of the Mozilla Public
- * License, v. 2.0. If a copy of the MPL was not distributed with this
- * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+/* SPDX-License-Identifier: AGPL-3.0-or-later
+ * Copyright (C) 2026 Chase Fiore */
 
 /* The virtual amplifier's control page. System fonts only; no image, no
  * font and nothing else is loaded. The meter's scale is fixed at -60 to
@@ -195,6 +194,17 @@ button.small {
   padding: var(--space-2) var(--space-3);
   border-left: 3px solid var(--accent);
   background: var(--panel);
+}
+
+/* The link to the source, as the AGPL asks of a page served over a network. */
+.source {
+  font-size: 0.75rem;
+  color: var(--muted);
+  margin-top: var(--space-4);
+}
+
+.source a {
+  color: inherit;
 }
 
 .empty {

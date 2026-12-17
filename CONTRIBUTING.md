@@ -3,26 +3,62 @@
 Contributions are welcome: bug reports, fixes, tests against real devices and
 controllers, and new features.
 
+For now, though, **outside code contributions (fixes, features) are on
+hold** until the CLA is final: it is a draft, pending legal review. Issues,
+discussions, bug reports and test results are welcome now. The rest of this
+file describes how code contributions will work.
+
 ## Licence of contributions
 
-This project is licensed under the Mozilla Public License, version 2.0
-([LICENSE](LICENSE)). By contributing you agree that your contribution is
-licensed under the same terms.
+This project is licensed under the GNU Affero General Public License,
+version 3 or later (AGPL-3.0-or-later; [LICENSE](LICENSE)), from the next
+release on. Releases already published keep their licence (MPL-2.0 from
+`0.1.0-alpha.3` to `0.1.0-alpha.6`), and so does the main-branch source
+before this change (up to commit `afe1eb3`). See the README's "Licence".
 
-Every source file starts with the MPL notice:
+Two things go with every contribution:
 
-    This Source Code Form is subject to the terms of the Mozilla Public
-    License, v. 2.0. If a copy of the MPL was not distributed with this
-    file, You can obtain one at https://mozilla.org/MPL/2.0/.
+1. **The Contributor Licence Agreement ([CLA.md](CLA.md)), once.** It lets
+   the maintainer offer your contribution under the AGPL and, for the
+   commercial licences ([COMMERCIAL.md](COMMERCIAL.md)), under other terms
+   too, and it carries a patent licence. You keep the copyright in your
+   work. To sign it, add a line to [CLA-SIGNATURES](CLA-SIGNATURES) in a
+   commit of your first pull request, a commit you author yourself: your
+   GitHub login, the CLA version (it is at the top of CLA.md) and the date,
+   e.g. `octocat 0.1 2027-01-15`. You sign the text of that version as
+   published on the main branch, identified by the SHA-256 that
+   CLA-SIGNATURES records for it, not any text a pull request proposes.
+   Author your commits with an email address linked to your GitHub account
+   (the `users.noreply.github.com` address will do).
 
-New files need it too. Generated files get it from the generator.
+   CI's "CLA signatures" job is a reminder and a record, not proof of
+   identity. A pull request opened by the maintainer or by Dependabot is
+   exempt; in any other, it fails unless whoever opened it and the author
+   of every commit are in CLA-SIGNATURES. GitHub names a commit's author
+   from its email address, which anyone can set, so a maintainer confirms
+   that a login added to CLA-SIGNATURES is that person's own, in a commit
+   they authored, before merging.
+2. **A `Signed-off-by` line on every commit** (the DCO, next section).
+
+Every source file starts with the licence header, in the file's comment
+style:
+
+    SPDX-License-Identifier: AGPL-3.0-or-later
+    Copyright (C) 2026 Chase Fiore
+
+New files need it too (`scripts/check-licence-notice.sh` checks the first
+ten lines). Generated files get it from the generator. In a file you create,
+you may name yourself as the copyright holder on the `Copyright` line, or
+add a line of your own beside it.
 
 ## Sign your commits off
 
 Each commit must carry a `Signed-off-by` line (`git commit -s`). With it you
 certify the Developer Certificate of Origin, version 1.1
 (https://developercertificate.org/): that you wrote the change or otherwise
-have the right to submit it under this project's licence.
+have the right to submit it under this project's licence. The DCO and the
+CLA work together: the sign-off says where each change came from; the CLA
+says what the project may do with it.
 
 ## Sources
 
