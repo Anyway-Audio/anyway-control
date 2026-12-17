@@ -30,9 +30,12 @@ pub enum Access {
     Full,
 }
 
-/// The methods of `OcaBlock` that search its members: reads, though their
-/// names do not start with `Get`.
+/// The methods of `OcaBlock` that search its members, and
+/// `FetchCurrentParameterData`, which uploads the block's parameter values
+/// to the controller (AES70-2-2024 Annex E, clause E.7): reads, though
+/// their names do not start with `Get`.
 const BLOCK_READS: &[&str] = &[
+    "FetchCurrentParameterData",
     "FindObjectsByRole",
     "FindObjectsByRoleRecursive",
     "FindObjectsByLabelRecursive",
@@ -78,7 +81,7 @@ const LOG_READS: &[&str] = &[
 /// Whether `method`, called on an object of class `class`, only reads: its
 /// model name (the current name for the ID, searched in `class` then its
 /// ancestors) starts with `Get`, or it is one of the search methods of
-/// `OcaBlock`, the own-session subscription methods of
+/// `OcaBlock` or its `FetchCurrentParameterData`, the own-session subscription methods of
 /// `OcaSubscriptionManager` or the record retrieval methods of `OcaLog`.
 /// A method ID the class does not define is not a read.
 ///

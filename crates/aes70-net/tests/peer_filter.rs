@@ -286,3 +286,108 @@ async fn ten_thousand_refusals_leave_memory_at_baseline() {
     let mut served = connect_from(SECOND, addr).await;
     assert_eq!(ask_name(&mut served).await, Some(OcaStatus::OK));
 }
+
+/// Set in the environment of this test binary when it runs inside the
+/// network namespace that `default_filter_in_a_user_network_namespace`
+/// makes.
+const NETNS_INNER: &str = "AES70_NET_PEER_FILTER_NETNS";
+
+/// The default filter (`LocalSubnets`) end to end, on real interface
+/// prefixes read by `if-addrs`, without root: the test binary runs itself
+/// again in an unprivileged user and network namespace (`unshare -rn`)
+/// holding a dummy interface with 192.0.2.1/24 and 192.0.2.2/24,
+/// 198.51.100.1/24 and 203.0.113.5/32 (documentation ranges; nothing
+/// outside the namespace is touched). There, on an IPv4 and a dual-stack
+/// listener:
+///
+/// - 192.0.2.2 to 192.0.2.1 (one subnet) is served;
+/// - 198.51.100.1 to 192.0.2.1 (a local subnet, but not the one the
+///   connection arrived on) is closed with nothing read or written;
+/// - 203.0.113.5 to 192.0.2.1 (in no prefix holding 192.0.2.1) likewise;
+/// - loopback is served.
+///
+/// Linux only. SKIP (and pass) where user namespaces, `unshare`, `ip` or
+/// the dummy interface type are not available; the line says which.
+#[test]
+fn default_filter_in_a_user_network_namespace() {
+    if std::env::var_os(NETNS_INNER).is_some() {
+        inside_the_namespace();
+        println!("NETNS-INNER-PASSED");
+        return;
+    }
+    if !cfg!(target_os = "linux") {
+        eprintln!("SKIP: network namespaces are Linux only");
+        return;
+    }
+    let script = "ip link set lo up \
+        && ip link add d0 type dummy \
+        && ip link set d0 up \
+        && ip addr add 192.0.2.1/24 dev d0 \
+        && ip addr add 192.0.2.2/24 dev d0 \
+        && ip addr add 198.51.100.1/24 dev d0 \
+        && ip addr add 203.0.113.5/32 dev d0 \
+        && echo NETNS-SETUP-OK \
+        && exec \"$0\" --exact default_filter_in_a_user_network_namespace \
+           --nocapture --test-threads=1";
+    let exe = std::env::current_exe().unwrap();
+    let out = match std::process::Command::new("unshare")
+        .args(["-rn", "sh", "-c", script])
+        .arg(&exe)
+        .env(NETNS_INNER, "1")
+        .output()
+    {
+        Ok(out) => out,
+        Err(e) => {
+            eprintln!("SKIP: unshare could not be run: {e}");
+            return;
+        }
+    };
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    if !stdout.contains("NETNS-SETUP-OK") {
+        eprintln!(
+            "SKIP: no unprivileged network namespace with a dummy interface here: {}",
+            stderr.trim()
+        );
+        return;
+    }
+    assert!(
+        out.status.success() && stdout.contains("NETNS-INNER-PASSED"),
+        "inside the namespace:\n{stdout}\n{stderr}"
+    );
+}
+
+/// The part of `default_filter_in_a_user_network_namespace` run inside
+/// the namespace.
+fn inside_the_namespace() {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    rt.block_on(async {
+        let ip = |s: &str| -> IpAddr { s.parse().unwrap() };
+        for listen in [ip("0.0.0.0"), ip("::")] {
+            // No peer_filter call: the default, LocalSubnets.
+            let builder = Server::builder(device()).tcp(SocketAddr::new(listen, 0));
+            let (addr, handle, reports) = start(builder).await;
+            let at = |s: &str| SocketAddr::new(ip(s), addr.port());
+            let mut same = connect_from(ip("192.0.2.2"), at("192.0.2.1")).await;
+            assert_eq!(ask_name(&mut same).await, Some(OcaStatus::OK), "{listen}");
+            for from in ["198.51.100.1", "203.0.113.5"] {
+                let mut other = connect_from(ip(from), at("192.0.2.1")).await;
+                let _ = other.write_all(&get_device_name()).await;
+                assert!(
+                    read_to_close(&mut other).await.is_empty(),
+                    "{listen} {from}"
+                );
+            }
+            let mut lo = connect_from(LOCALHOST, at("127.0.0.1")).await;
+            assert_eq!(ask_name(&mut lo).await, Some(OcaStatus::OK), "{listen}");
+            assert_eq!(handle.refused_connections(), 2, "{listen}");
+            let reports = reports.lock().unwrap().clone();
+            assert_eq!(reports.len(), 1, "{listen}");
+            assert_eq!(reports[0].peer.ip().to_canonical(), ip("198.51.100.1"));
+            assert_eq!(handle.with(|d| d.sessions_open()).await, Some(2));
+        }
+    });
+}

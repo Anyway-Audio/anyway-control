@@ -185,7 +185,9 @@ pub enum PeerFilter {
     LocalSubnets,
     /// Peers in any of these prefixes, and no others (add
     /// [`IpPrefix::LOOPBACK_V4`] and [`IpPrefix::LOOPBACK_V6`] for this
-    /// machine).
+    /// machine). An IPv4 peer on a dual-stack listener counts as its IPv4
+    /// address, so an IPv6 prefix (even `::/0`) never holds it: list IPv4
+    /// prefixes for IPv4 peers.
     Prefixes(Vec<IpPrefix>),
 }
 

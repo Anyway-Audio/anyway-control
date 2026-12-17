@@ -234,8 +234,12 @@ impl ServerBuilder {
     /// connection from ...`). Called in the server's task, so it must
     /// return quickly; at most once every 10 s, the report carrying how many
     /// refusals since the last one went unreported (the count of every
-    /// refusal is [`DeviceHandle::refused_connections`]). `|_| {}` reports
-    /// nothing.
+    /// refusal is [`DeviceHandle::refused_connections`]). Those unreported
+    /// are carried only by a later report: after a burst followed by
+    /// silence, only the counter has them. `|_| {}` reports nothing. The
+    /// default line is written in the server's task: standard error that
+    /// blocks (a full pipe nobody reads) stalls the server, at most once
+    /// every 10 s.
     pub fn on_refused(mut self, report: impl FnMut(&Refused) + Send + 'static) -> Self {
         self.reporter = Box::new(report);
         self
@@ -259,7 +263,11 @@ impl ServerBuilder {
     /// The access policy that gives loopback peers (this machine)
     /// [`Access::Full`] and every other peer `network`: with
     /// [`Access::ReadOnly`], a device the network may read but only this
-    /// machine may change.
+    /// machine may change. A remote peer that arrives through a proxy or
+    /// forward on this machine (a container runtime's userland proxy, an
+    /// SSH `-L` forward, a reverse proxy) comes from loopback and gets full
+    /// access; a local program that connects to one of the machine's
+    /// network addresses gets `network`.
     pub fn network_access(self, network: Access) -> Self {
         self.access_policy(move |peer| {
             if peer.addr.is_loopback() {

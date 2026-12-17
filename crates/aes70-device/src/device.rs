@@ -281,10 +281,11 @@ impl Device {
     /// counts as one without. A session with a heartbeat within that
     /// length is never evicted: its own timeout ends it, so it can hold its
     /// seat for up to three of its own intervals (3 minutes by default)
-    /// without sending anything. When nobody may be evicted that way, a
-    /// read-only session (the longest silent) gives way to the full
-    /// newcomer, whatever its heartbeat. `None` when the table is full and
-    /// nobody may be evicted. (Provisional.)
+    /// without sending anything. While any read-only session is open, the
+    /// full newcomer takes a read-only session's place instead, never a
+    /// full one's: the idle read-only session silent longest, else the
+    /// read-only session silent longest, whatever its heartbeat. `None`
+    /// when the table is full and nobody may be evicted. (Provisional.)
     pub fn connect(&mut self, now: u64) -> Option<Admitted> {
         self.connect_with(now, Access::Full)
     }
@@ -316,13 +317,22 @@ impl Device {
         if read_only && read_only_open >= self.limits.read_only_seats() {
             evicted = Some(self.idle_session(now, true)?);
         } else if self.sessions.len() >= self.limits.max_sessions {
-            // PROVISIONAL: the idle rule for a full table, then a
-            // read-only session gives way to a full newcomer.
-            evicted = match self.idle_session(now, read_only) {
-                Some(s) => Some(s),
-                None if !read_only => Some(self.quietest_read_only()?),
-                None => return None,
-            };
+            // PROVISIONAL: a read-only newcomer may take only an idle
+            // read-only seat. A full newcomer takes a read-only seat first
+            // (an idle one, else the one silent longest), and a full
+            // session's seat only when no read-only session is open, by
+            // the idle rule.
+            evicted = Some(if read_only {
+                self.idle_session(now, true)?
+            } else {
+                match self.idle_session(now, true) {
+                    Some(s) => s,
+                    None => match self.quietest_read_only() {
+                        Some(s) => s,
+                        None => self.idle_session(now, false)?,
+                    },
+                }
+            });
         }
         if let Some(oldest) = evicted {
             // Closing it can close others too (a queue its lock release

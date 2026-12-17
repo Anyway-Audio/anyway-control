@@ -103,9 +103,12 @@ before reading or writing a byte: `ServerBuilder::peer_filter` takes a
   peer and that local address). Link-local peers (169.254.0.0/16,
   fe80::/10) reaching a link-local address are accepted as well. The
   interfaces are read with `if-addrs` (`getifaddrs` on Linux and macOS,
-  `GetAdaptersAddresses` on Windows), again at most once a second; the
-  rule is tested on Linux, and on macOS and Windows only as far as CI
-  builds it (UNVERIFIED there).
+  `GetAdaptersAddresses` on Windows), again at most once a second. The
+  default is tested end to end on Linux, without root, in an unprivileged
+  user and network namespace with a dummy interface
+  (`tests/peer_filter.rs`; skipped where such namespaces are not
+  allowed); on macOS and Windows only as far as CI builds it (UNVERIFIED
+  there).
 - `PeerFilter::Loopback`: this machine only.
 - `PeerFilter::Prefixes(vec![...])`: exactly the `IpPrefix`es given
   (`IpPrefix::new`, `IpPrefix::from_netmask`, `IpPrefix::local_subnets`).
@@ -129,7 +132,17 @@ searches and subscriptions answer as usual, and every other method answers
 `PermissionDenied` (status 15) with the session left open (see
 "Read-only sessions" in the `aes70-device` README). Read-only sessions
 hold at most half of the session table by default, so they cannot keep a
-full controller out. `DeviceHandle::accept_stream_with` hands over a
+full controller out.
+
+Loopback means this machine to both the filter and `network_access`: a
+remote peer arriving through a proxy or forward on the device's machine (a
+container runtime's userland proxy, an SSH `-L` forward, a reverse proxy)
+comes from 127.0.0.1 and is accepted with full access, and a local program
+that connects to one of the machine's network addresses is treated as the
+network. An IPv4 peer on a dual-stack listener counts as its IPv4 address,
+so `Prefixes` needs IPv4 prefixes for it (`::/0` does not hold it). A
+refusal report counts the refusals since the previous report, so the tail
+of a burst followed by silence is only in `refused_connections`. `DeviceHandle::accept_stream_with` hands over a
 stream with the access you choose.
 
 ```rust

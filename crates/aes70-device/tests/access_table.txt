@@ -81,7 +81,7 @@ OcaBlockFactory.UndefineProtoControlObject write
 OcaBlockFactory.UndefineProtoDataset write
 OcaBlockFactory.UndefineProtoPort write
 OcaBlockFactory.UndefineProtoSignalPath write
-OcaBlock.FetchCurrentParameterData write
+OcaBlock.FetchCurrentParameterData read
 OcaBlock.FindActionObjectsByLabelRecursive read
 OcaBlock.FindActionObjectsByRolePath read
 OcaBlock.FindActionObjectsByRole read

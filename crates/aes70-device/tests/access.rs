@@ -132,7 +132,7 @@ fn raw_call(
 /// inputs on an `Echo` of the class from a read-only session: exactly the
 /// methods outside the read set answer `PermissionDenied`, and for those
 /// nothing ran (the `Echo` recorded no call, no lock was set); the reads
-/// answer as from a full session. The same calls from a full session never
+/// answer with the status a full session gets. The same calls from a full session never
 /// answer `PermissionDenied`.
 #[test]
 fn read_only_session_on_every_method_of_every_class() {
@@ -155,26 +155,25 @@ fn read_only_session_on_every_method_of_every_class() {
                     continue;
                 };
                 let before = dev.with(echo, |e, _| e.calls.len());
-                let (status, _) = raw_call(&mut dev, &mut ro, 20000, m.id, count, &params);
+                let (ro_status, _) = raw_call(&mut dev, &mut ro, 20000, m.id, count, &params);
                 let after = dev.with(echo, |e, _| e.calls.len());
+                let locked = dev.tree().lock(20000);
+                let (status, _) = raw_call(&mut dev, &mut full, 20000, m.id, count, &params);
+                assert_ne!(status, OcaStatus::PermissionDenied, "{site}: full session");
                 if is_read(class, m.id) {
-                    assert_ne!(status, OcaStatus::PermissionDenied, "{site}");
+                    // Answered as the full session is (the Echo draws its
+                    // values afresh each call, so the status compares).
+                    assert_eq!(ro_status, status, "{site}");
                     if m.id.level > 1 {
                         assert_eq!(after, before + 1, "{site}: not run");
                     }
                     allowed += 1;
                 } else {
-                    assert_eq!(status, OcaStatus::PermissionDenied, "{site}");
+                    assert_eq!(ro_status, OcaStatus::PermissionDenied, "{site}");
                     assert_eq!(after, before, "{site}: ran");
-                    assert_eq!(
-                        dev.tree().lock(20000),
-                        (OcaLockState::NoLock, None),
-                        "{site}"
-                    );
+                    assert_eq!(locked, (OcaLockState::NoLock, None), "{site}");
                     denied += 1;
                 }
-                let (status, _) = raw_call(&mut dev, &mut full, 20000, m.id, count, &params);
-                assert_ne!(status, OcaStatus::PermissionDenied, "{site}: full session");
                 // A full session's lock would hide the next read-only
                 // answer behind Locked: undo it.
                 let _ = raw_call(&mut dev, &mut full, 20000, oca_root::UNLOCK, 0, &[]);
@@ -386,14 +385,14 @@ fn read_only_cannot_lock_or_silence_but_is_notified() {
         aes70_model::OcaNotificationDeliveryMode::Lightweight,
         aes70_model::OcaNetworkAddress::default(),
     );
-    assert_ne!(
+    assert_eq!(
         ro.call::<_, ()>(
             &mut dev,
             sm,
             oca_subscription_manager::ADD_SUBSCRIPTION2,
             &lightweight
         ),
-        Ok(())
+        Err(OcaStatus::NotImplemented)
     );
     assert_eq!(
         ro.call::<_, ()>(&mut dev, gain.ono(), oca_gain::SET_GAIN, &(-3.0f32,)),
@@ -616,4 +615,51 @@ fn zero_read_only_seats() {
     assert!(dev.connect_with(0, Access::ReadOnly).is_none());
     let s = dev.connect(0).unwrap().session;
     assert_eq!(dev.access(s), Some(Access::Full));
+}
+
+/// The reviewer's case: one idle full session (no heartbeat), every other
+/// seat a fresh read-only session with a trusted heartbeat, read-only
+/// share raised to the whole table. A full newcomer takes a read-only
+/// session's seat (the one silent longest), not the idle full session's.
+#[test]
+fn full_newcomer_evicts_read_only_before_an_idle_full_session() {
+    let mut limits = Limits::default();
+    limits.max_read_only_sessions = Some(limits.max_sessions);
+    let mut dev = Device::new(DeviceInfo::default(), limits);
+    let paired = dev.connect(0).unwrap().session;
+    let mut ro = Vec::new();
+    for i in 0..15 {
+        let mut p = Peer::connect_with(&mut dev, Access::ReadOnly);
+        p.now = 40_000 + i;
+        p.keep_alive(&mut dev, KeepAlive::Seconds(10));
+        ro.push(p);
+    }
+    // The full session has been silent 40 s: the idle rule alone would
+    // take it.
+    let admitted = dev.connect(40_100).unwrap();
+    assert_eq!(admitted.evicted, Some(ro[0].session()));
+    assert!(dev.is_open(paired));
+    // With no read-only session open, the idle rule over full sessions
+    // stands as before.
+    let mut dev = Device::new(DeviceInfo::default(), Limits::default());
+    let idle = dev.connect(0).unwrap().session;
+    for _ in 1..16 {
+        dev.connect(35_000).unwrap();
+    }
+    assert_eq!(dev.connect(35_000).unwrap().evicted, Some(idle));
+}
+
+/// `set_access` may lower a session past the read-only share: it is never
+/// refused or evicted for it; newcomers are.
+#[test]
+fn lowering_past_the_share_is_allowed() {
+    let mut dev = Device::new(DeviceInfo::default(), Limits::default());
+    for _ in 0..8 {
+        dev.connect_with(0, Access::ReadOnly).unwrap();
+    }
+    let s = dev.connect(0).unwrap().session;
+    assert!(dev.set_access(s, Access::ReadOnly));
+    assert_eq!(dev.read_only_sessions_open(), 9);
+    assert!(dev.connect_with(0, Access::ReadOnly).is_none());
+    assert!(dev.is_open(s));
 }
