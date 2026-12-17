@@ -14,7 +14,8 @@
 # Exit status: 0 no MISMATCH (LIBRARY-FAULT lines do not fail the run; or the
 #              reference checkout is absent),
 #              1 a mismatch, the example did not build, or it did not start,
-#              3 no Python >= 3.12 found, or `promise` could not be installed
+#              3 no Python >= 3.12 found, AES70py absent with AES70_REQUIRE_AES70PY=1,
+#              or `promise` could not be installed
 #              (nothing was checked).
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
@@ -22,13 +23,17 @@ if ! command -v cargo >/dev/null 2>&1 && [ -f "$HOME/.cargo/env" ]; then
     . "$HOME/.cargo/env"
 fi
 
-if [ ! -d reference/aes70py/src/aes70 ]; then
-    echo "SKIP: reference/aes70py absent; nothing was checked"
-    exit 0
+# AES70py is read from reference/aes70py (a checkout, not committed) when
+# that exists, else from the Python's own site-packages (pip install
+# aes70py==1.2, as CI does). With neither, the check is skipped, or fails
+# with AES70_REQUIRE_AES70PY=1 (which CI sets).
+aes70py_path=""
+if [ -d reference/aes70py/src/aes70 ]; then
+    aes70py_path=reference/aes70py/src
 fi
 
 py=""
-for cand in python3.14 python3.13 python3.12 python3 python; do
+for cand in ${AES70_PYTHON:-} python3.14 python3.13 python3.12 python3 python; do
     if command -v "$cand" >/dev/null 2>&1 &&
         "$cand" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 12) else 1)' >/dev/null 2>&1; then
         py="$cand"
@@ -38,6 +43,15 @@ done
 if [ -z "$py" ]; then
     echo "SKIP: no Python >= 3.12 (AES70py needs it); device check NOT RUN" >&2
     exit 3
+fi
+
+if [ -z "$aes70py_path" ] && ! "$py" -c 'import aes70' >/dev/null 2>&1; then
+    if [ "${AES70_REQUIRE_AES70PY:-0}" = 1 ]; then
+        echo "error: AES70py is not installed (pip install aes70py==1.2) and reference/aes70py is absent; device check NOT RUN" >&2
+        exit 3
+    fi
+    echo "SKIP: reference/aes70py absent and AES70py not installed; nothing was checked"
+    exit 0
 fi
 # The version pinned is the one this script was checked with.
 promise_version=2.3
@@ -92,7 +106,7 @@ trap 'stop_amp; rm -f "$out"' EXIT
 trap 'exit 130' INT TERM
 
 # By address, without --announce: no multicast DNS on this machine's network.
-"$amp" --port 0 >"$out" 2>&1 &
+"$amp" --bind 127.0.0.1 --port 0 >"$out" 2>&1 &
 amp_pid=$!
 port=""
 for _ in $(seq 1 100); do
@@ -111,7 +125,7 @@ fi
 echo "virtual-amp listening on port $port"
 
 status=0
-PYTHONPATH=reference/aes70py/src "$py" scripts/device-check-aes70py.py "$port" || status=$?
+PYTHONPATH="$aes70py_path" "$py" scripts/device-check-aes70py.py "$port" || status=$?
 stop_amp
 echo "virtual-amp said: $(tr '\n' ' ' <"$out")"
 exit "$status"

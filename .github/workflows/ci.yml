@@ -65,6 +65,13 @@ jobs:
           # Nor may a toolchain check (1.81.0 to 1.85.0, the wasm target).
           AES70_REQUIRE_TOOLCHAINS: "1"
         run: scripts/check.sh
+      # Gate M-B-19, loopback part: two oca controllers (TCP and WebSocket)
+      # watch virtual-amp, whose process is killed and started again on the
+      # same ports; each must say the connection is lost, come back with the
+      # new device's value and get a later change. (The page's own recovery
+      # is part of scripts/check.sh, in scripts/web-node-test.sh.)
+      - name: Controllers recover after the device process restarts
+        run: scripts/recovery-check.sh
       # The wasm size budget (gate M-B-11): aes70-web's module after
       # wasm-bindgen, gzipped -9, at most 200,000 bytes. Measured 186,601
       # on 2026-12-17 (wasm-bindgen 0.2.130, stable Rust of that day), so
@@ -142,6 +149,37 @@ jobs:
             || { echo "::error::aes70-discovery net_loopback failed on macOS loopback (lo0, TTL 0): see the output above"; exit 1; }
           cargo test -p oca --features test-hooks --test discovery_loopback -- --ignored --nocapture \
             || { echo "::error::oca discovery_loopback failed on macOS loopback (lo0, TTL 0): see the output above"; exit 1; }
+
+  # Gates M-B-02 and M-B-05: AES70py (MIT, from PyPI, pinned) as the
+  # independent peer. interop.sh checks the wire codec's bytes against it;
+  # device-check.sh drives virtual-amp with it over TCP on 127.0.0.1. Both
+  # run in a virtual environment of this job; AES70_REQUIRE_AES70PY makes
+  # a missing AES70py an error, not a skip. A MISMATCH fails the job;
+  # LIBRARY-FAULT lines (defects in AES70py, listed by the script) do not.
+  aes70py:
+    name: AES70py (interop and device check)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable branch
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - name: AES70py 1.2 in a virtual environment
+        run: |
+          python3 -m venv "$RUNNER_TEMP/aes70py-venv"
+          "$RUNNER_TEMP/aes70py-venv/bin/python" -m pip install --disable-pip-version-check aes70py==1.2
+          "$RUNNER_TEMP/aes70py-venv/bin/python" --version
+      - name: Wire codec against AES70py (scripts/interop.sh)
+        env:
+          AES70_PYTHON: ${{ runner.temp }}/aes70py-venv/bin/python
+          AES70_REQUIRE_AES70PY: "1"
+        run: scripts/interop.sh
+      - name: virtual-amp driven by AES70py (scripts/device-check.sh)
+        env:
+          AES70_PYTHON: ${{ runner.temp }}/aes70py-venv/bin/python
+          AES70_REQUIRE_AES70PY: "1"
+        run: scripts/device-check.sh
 
   sign-off:
     name: Commits are signed off
