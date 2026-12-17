@@ -2,6 +2,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
+use crate::Access;
 use aes70_ocp1::{encode_pdu, Framer, KeepAlive, Pdu};
 use alloc::vec::Vec;
 
@@ -11,6 +12,8 @@ use alloc::vec::Vec;
 pub(crate) struct Session {
     pub(crate) framer: Framer,
     pub(crate) out: Vec<u8>,
+    /// What the session may do.
+    pub(crate) access: Access,
     /// The controller's last keep-alive interval; `None` until it sends one,
     /// or after it sent one of zero.
     heartbeat: Option<KeepAlive>,
@@ -41,12 +44,13 @@ pub(crate) enum Due {
 }
 
 impl Session {
-    /// A session opened at `now` whose PDUs may be at most `max_pdu_len`
+    /// A session opened at `now` with `access`, whose PDUs may be at most `max_pdu_len`
     /// bytes long.
-    pub(crate) fn new(max_pdu_len: usize, now: u64) -> Session {
+    pub(crate) fn new(max_pdu_len: usize, now: u64, access: Access) -> Session {
         Session {
             framer: Framer::new(max_pdu_len),
             out: Vec::new(),
+            access,
             heartbeat: None,
             last_received: now,
             last_sent: now,

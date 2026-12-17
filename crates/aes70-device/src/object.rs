@@ -2,7 +2,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-use crate::Context;
+use crate::{Access, Context};
 use aes70_model::{ClassInfo, MethodId, OcaStatus};
 use aes70_ocp1::{Decode, EncodeError, Reader};
 use alloc::vec::Vec;
@@ -29,6 +29,19 @@ pub trait Object: core::any::Any + Send {
 
     /// The object as `Any`, to reach its concrete type.
     fn as_any_mut(&mut self) -> &mut dyn core::any::Any;
+
+    /// The least access a session needs to call `method` on this object:
+    /// a session below it is answered `PermissionDenied` before the lock
+    /// check and before [`Object::dispatch`] runs. The default is the rule
+    /// of [`crate::is_read`] for the object's class ([`crate::method_access`]):
+    /// reads need [`Access::ReadOnly`], everything else [`Access::Full`].
+    /// An extension class overrides it to open a method that is not a read
+    /// to read-only sessions (or to close a read); keep the default for any
+    /// method it does not mean to change, so that a method it does not know
+    /// stays closed.
+    fn method_access(&self, method: MethodId) -> Access {
+        crate::method_access(self.class(), method)
+    }
 }
 
 /// The dispatch function of class trait `C`, given as `dyn C`: every

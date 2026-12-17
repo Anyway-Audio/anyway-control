@@ -8,8 +8,8 @@ use crate::object::{inputs, inputs_end, outputs};
 use crate::session::{Due, QueueError, Session};
 use crate::subscriptions::Subscriptions;
 use crate::{
-    AddError, Block, Context, DeviceInfo, DeviceManager, Handle, Limits, Object, RaisedEvent,
-    SessionId, SubscriptionManager, Tree,
+    Access, AddError, Block, Context, DeviceInfo, DeviceManager, Handle, Limits, Object,
+    RaisedEvent, SessionId, SubscriptionManager, Tree,
 };
 use aes70_model::{
     object_numbers, oca_root, MethodId, OcaClassID, OcaClassIdentification, OcaLockState,
@@ -268,7 +268,8 @@ impl Device {
         }
     }
 
-    /// Opens a session at `now`.
+    /// Opens a session at `now` with [`Access::Full`]: as
+    /// [`Device::connect_with`]`(now, Access::Full)`.
     ///
     /// With fewer than `Limits::max_sessions` open it is always admitted,
     /// and nobody is evicted. With the table full, the session without a
@@ -280,31 +281,53 @@ impl Device {
     /// counts as one without. A session with a heartbeat within that
     /// length is never evicted: its own timeout ends it, so it can hold its
     /// seat for up to three of its own intervals (3 minutes by default)
-    /// without sending anything. `None` when the table is full and nobody
-    /// may be evicted. (Provisional.)
+    /// without sending anything. When nobody may be evicted that way, a
+    /// read-only session (the longest silent) gives way to the full
+    /// newcomer, whatever its heartbeat. `None` when the table is full and
+    /// nobody may be evicted. (Provisional.)
     pub fn connect(&mut self, now: u64) -> Option<Admitted> {
+        self.connect_with(now, Access::Full)
+    }
+
+    /// Opens a session at `now` that may do what `access` allows: a
+    /// [`Access::ReadOnly`] session is answered `PermissionDenied` for every
+    /// method its target object does not open to it
+    /// ([`Object::method_access`], by default [`crate::is_read`]).
+    ///
+    /// A full session is admitted as [`Device::connect`] says. A read-only
+    /// one is under two more rules, so that read-only peers cannot keep
+    /// full ones out (Provisional):
+    ///
+    /// - with [`Limits::read_only_seats`] read-only sessions open already,
+    ///   it may take only the place of one of them, under the idle rule
+    ///   (no trusted heartbeat, silent at least `min_idle_evict_ms`), and is
+    ///   refused otherwise;
+    /// - with the table full, it may take only the place of a read-only
+    ///   session, under the same rule: never a full one.
+    pub fn connect_with(&mut self, now: u64, access: Access) -> Option<Admitted> {
         let now = self.advance(now);
+        let read_only = access < Access::Full;
         let mut evicted = None;
-        if self.sessions.len() >= self.limits.max_sessions {
-            // PROVISIONAL: the idle rule for a full table.
-            let (&oldest, session) = self
-                .sessions
-                .iter()
-                // A heartbeat longer than trusted shields nobody.
-                .filter(|(_, session)| {
-                    session
-                        .heartbeat_ms()
-                        .is_none_or(|ms| ms > self.limits.max_trusted_keep_alive_ms)
-                })
-                // min_by_key keeps the first of equals: the lowest id.
-                .min_by_key(|(_, session)| session.last_received())?;
-            if now.saturating_sub(session.last_received()) < self.limits.min_idle_evict_ms {
-                return None;
-            }
+        let read_only_open = self
+            .sessions
+            .values()
+            .filter(|session| session.access < Access::Full)
+            .count();
+        if read_only && read_only_open >= self.limits.read_only_seats() {
+            evicted = Some(self.idle_session(now, true)?);
+        } else if self.sessions.len() >= self.limits.max_sessions {
+            // PROVISIONAL: the idle rule for a full table, then a
+            // read-only session gives way to a full newcomer.
+            evicted = match self.idle_session(now, read_only) {
+                Some(s) => Some(s),
+                None if !read_only => Some(self.quietest_read_only()?),
+                None => return None,
+            };
+        }
+        if let Some(oldest) = evicted {
             // Closing it can close others too (a queue its lock release
             // overflows): they are told by `is_open`, as after any close.
             self.close(oldest);
-            evicted = Some(oldest);
         }
         // Fewer sessions are open than there are ids, so this ends.
         let mut id = SessionId(self.next_session);
@@ -316,11 +339,85 @@ impl Device {
             self.bad_pdu = None;
         }
         self.sessions
-            .insert(id, Session::new(self.limits.max_pdu_len, now));
+            .insert(id, Session::new(self.limits.max_pdu_len, now, access));
         Some(Admitted {
             session: id,
             evicted,
         })
+    }
+
+    /// The session the idle rule may evict at `now` (read-only ones only
+    /// when `read_only`): without a trusted heartbeat, silent longest
+    /// (lowest id on a tie), and silent at least `min_idle_evict_ms`.
+    fn idle_session(&self, now: u64, read_only: bool) -> Option<SessionId> {
+        let (&oldest, session) = self
+            .sessions
+            .iter()
+            .filter(|(_, session)| !read_only || session.access < Access::Full)
+            // A heartbeat longer than trusted shields nobody.
+            .filter(|(_, session)| {
+                session
+                    .heartbeat_ms()
+                    .is_none_or(|ms| ms > self.limits.max_trusted_keep_alive_ms)
+            })
+            // min_by_key keeps the first of equals: the lowest id.
+            .min_by_key(|(_, session)| session.last_received())?;
+        if now.saturating_sub(session.last_received()) < self.limits.min_idle_evict_ms {
+            return None;
+        }
+        Some(oldest)
+    }
+
+    /// The read-only session silent longest (lowest id on a tie), whatever
+    /// its heartbeat.
+    fn quietest_read_only(&self) -> Option<SessionId> {
+        self.sessions
+            .iter()
+            .filter(|(_, session)| session.access < Access::Full)
+            .min_by_key(|(_, session)| session.last_received())
+            .map(|(&s, _)| s)
+    }
+
+    /// What session `s` may do; `None` once it is closed.
+    pub fn access(&self, s: SessionId) -> Option<Access> {
+        self.sessions.get(&s).map(|session| session.access)
+    }
+
+    /// How many read-only sessions are open.
+    pub fn read_only_sessions_open(&self) -> usize {
+        self.sessions
+            .values()
+            .filter(|session| session.access < Access::Full)
+            .count()
+    }
+
+    /// Changes what open session `s` may do, from its next command on
+    /// (a pairing approved, say). Whether the session is open.
+    ///
+    /// Lowering a session to [`Access::ReadOnly`] also ends what only a
+    /// full session could have set: its locks are released (and their end
+    /// announced), and notifications it turned off are turned on again, as
+    /// when it closes. Its subscriptions stay. The bound of
+    /// [`Limits::read_only_seats`] applies to newcomers only: a session
+    /// lowered here is never refused or evicted for it.
+    pub fn set_access(&mut self, s: SessionId, access: Access) -> bool {
+        let Some(session) = self.sessions.get_mut(&s) else {
+            return false;
+        };
+        let was = core::mem::replace(&mut session.access, access);
+        if access < Access::Full && was == Access::Full {
+            let mut events = Vec::new();
+            if self.subscriptions.disabler() == Some(s) {
+                if let Some(object_list) = self.subscriptions.enable() {
+                    events.extend(synchronize_state(object_list));
+                }
+            }
+            for ono in self.tree.locks_mut().release_session(s) {
+                lock_changed(&self.tree, ono, OcaLockState::NoLock, &mut events);
+            }
+            self.deliver(&events);
+        }
+        true
     }
 
     /// Takes bytes received on session `s`. Each whole PDU is handled in
@@ -744,6 +841,18 @@ impl Device {
         out: &mut Vec<u8>,
     ) -> Result<u8, OcaStatus> {
         let class = self.tree.class(c.target).ok_or(OcaStatus::BadONo)?;
+        // Access first (deny by default), so that a read-only session
+        // learns nothing from Locked and no object code runs for it.
+        let access = self.sessions.get(&s).map_or(Access::ReadOnly, |x| x.access);
+        if access < Access::Full {
+            let needed = self
+                .objects
+                .get(&c.target)
+                .map_or(Access::Full, |o| o.method_access(c.method));
+            if access < needed {
+                return Err(OcaStatus::PermissionDenied);
+            }
+        }
         self.tree.locks().check(c.target, class, s, c.method)?;
         if c.method.level == 1 {
             return self.root_method(s, c, events, out);

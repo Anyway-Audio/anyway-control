@@ -541,7 +541,7 @@ mod tests {
         let mut t = Subscriptions::new(PER_SESSION as usize);
         let mut sessions = BTreeMap::new();
         let open = |sessions: &mut BTreeMap<SessionId, Session>, id: u32| {
-            sessions.insert(SessionId(id), Session::new(1 << 20, 0));
+            sessions.insert(SessionId(id), Session::new(1 << 20, 0, crate::Access::Full));
             SessionId(id)
         };
         // Sessions 0..15: property-change subscriptions none of which

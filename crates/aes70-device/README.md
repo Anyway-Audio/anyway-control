@@ -202,6 +202,45 @@ assert_eq!(device.with(dm, |m, cx| m.get_device_name(cx)), Ok("Stage Left".into(
 assert_eq!(saved.try_recv().as_deref(), Ok("Stage Left"));
 ```
 
+## Read-only sessions
+
+Each session has an access level, `Access::Full` or `Access::ReadOnly`.
+`Device::connect(now)` opens a full session, as always;
+`Device::connect_with(now, Access::ReadOnly)` opens a read-only one, and
+`Device::set_access` raises or lowers a session while it is open (a
+pairing approved, a controller demoted). A read-only session is answered
+`PermissionDenied` (status 15) for every method that is not a read, the
+session staying open; the check comes before the lock check and before any
+object code runs, so it covers the root methods, the managers, the
+ready-made objects and your own alike. Local code (`Device::with`, hooks
+with no session) is never checked.
+
+The rule is deny by default (`aes70_device::is_read`): a read is a method
+whose model name starts with `Get`, one of `OcaBlock`'s `Find` methods,
+`OcaSubscriptionManager`'s add and remove subscription methods (the
+caller's own subscriptions; notifications go over the session itself
+only), or `OcaLog`'s record retrieval. Everything else is a write,
+including every lock method, `DisableNotifications` and
+`ReEnableNotifications` (they act on the whole device), and any method a
+later model adds. An object of an extension class can open or close a
+method with `Object::method_access` (by default the rule above).
+`tests/access_table.txt` lists every method of every class as read or
+write, and `tests/access.rs` fails when the rule and the list differ, so a
+new method is classified on purpose.
+
+Read-only sessions hold at most `Limits::read_only_seats()` seats
+(`Limits::max_read_only_sessions`; by default half of `max_sessions`): a
+read-only newcomer past it, or one arriving at a full table, may only take
+the place of an idle read-only session, never a full one. A full newcomer
+at a full table with nobody idle takes the place of the read-only session
+silent longest. So read-only peers cannot keep a full controller out.
+
+AES70-1-2024 (clause 25, Note 2) leaves access control to the application;
+`PermissionDenied` is the model's own status. Who is read-only is the
+server's choice: `aes70-net` asks an access policy for each connection
+(`ServerBuilder::access_policy`, `network_access`); by default every
+session is full, so nothing changes for a device that sets nothing.
+
 ## What is in the crate
 
 - `Device`: the object tree and the controllers' sessions, with no networking
@@ -221,6 +260,8 @@ assert_eq!(saved.try_recv().as_deref(), Ok("Stage Left"));
   you add are lockable, and so are the root block and the managers.
   `Device::set_lockable` changes that. A lock on
   the device manager (object 1) locks the whole device for other sessions.
+- Access levels: `Access`, `Device::connect_with`, `Device::set_access`,
+  `is_read`, `Object::method_access` (see "Read-only sessions").
 - `controls`: ready-made `Gain`, `Mute`, `Polarity`, `Delay`, `Switch`,
   `LevelSensor` and the basic actuators and sensors (`BooleanActuator`,
   `Int8Actuator` ... `Float64Sensor`, `StringActuator`, `BitstringSensor`,
@@ -281,7 +322,8 @@ in each string setting.
   serves, as the `virtual-amp` example does.
 - No UDP and no WebSocket: OCP.1 over TCP, or any byte stream, only (in
   `aes70-net`).
-- No TLS and no secure sessions.
+- No TLS and no secure sessions; a read-only access level per session
+  ("Read-only sessions"), not yet tied to any identity.
 - Not checked against the text of the standard: it follows the class model and
   the wire-format notes. Where they leave a rule open, the crate makes a
   choice and lists it in `PROVISIONAL` (below); those are the rules that may
@@ -298,12 +340,31 @@ in each string setting.
   not decode answers `ParameterError`), `ProcessingFailed`,
   `PartiallySucceeded` (the model has the subscription lists answer `OK`
   with a status per item), `Timeout` (no method here has a timeout),
-  `PermissionDenied` (no access control), `OutOfMemory`, `Busy` and
+  `OutOfMemory`, `Busy` and
   `ProtocolVersionError` (any non-zero protocol version is accepted). The
   model gives each only a one-line meaning, not the cases, so none is
   guessed. `BufferOverflow` also answers a session's subscription limit.
 - Classes other than the ready-made ones answer `NotImplemented` until you
   implement them.
+
+## Changes since 0.1.0-alpha.6
+
+Not released yet. Additions only: nothing changes for a device that
+opens its sessions with `Device::connect`.
+
+- Access levels per session (see "Read-only sessions"): `Access`
+  (`Full`, `ReadOnly`; `#[non_exhaustive]`), `Device::connect_with`,
+  `Device::set_access`, `Device::access`, `Device::read_only_sessions_open`,
+  `is_read` and `method_access`, and a defaulted trait method
+  `Object::method_access` (a type that also implements another trait
+  with a method of that name must name the trait at the call). A read-only session is answered `PermissionDenied` (15) for
+  every method that is not a read. Provisional.
+- New `Limits::max_read_only_sessions` (default `None`: half of
+  `max_sessions`) and `Limits::read_only_seats()`; `Limits` is
+  `#[non_exhaustive]`, so the field breaks no caller. A full newcomer at a
+  full table with nobody idle now takes the place of a read-only session;
+  with only full sessions, as before. Provisional.
+- `testing::Peer::connect_with` (feature `test-support`).
 
 ## Changes in 0.1.0-alpha.6
 
@@ -591,3 +652,8 @@ nor the wire-format notes settle, one line each:
 - a block with more than 65535 members raises nothing when its member list is announced; that counts as one dropped event
 - when max_sessions sessions are open, a new one takes the place of the session without a heartbeat that has been silent longest, if that is at least min_idle_evict_ms; otherwise it is refused
 - a session whose keep-alive interval is longer than Limits::max_trusted_keep_alive_ms (default 60_000 ms) counts as one without a heartbeat for that rule, its heartbeat and its own timeout running as announced: a well-behaved controller with a longer interval (two minutes, say) loses its seat to a newcomer in a full table once it is the longest silent of those sessions and has been silent at least min_idle_evict_ms; raise max_trusted_keep_alive_ms to keep such controllers
+- a read-only session (Access::ReadOnly) is answered PermissionDenied, before the lock check and before any object code runs, for every method that is not a read; a read is a method whose model name (the current name for the ID as called) starts with Get, OcaBlock's Find methods, OcaSubscriptionManager's Add and Remove subscription methods (every form) and OcaLog's OpenRetrievalSession, RetrieveRecords and CloseRetrievalSession; every other method, a method the class does not define included, is a write (AES70-1-2024 clause 25 leaves access control to the application)
+- an object can open a method to read-only sessions, or close one, through Object::method_access; every ready-made object keeps the rule of is_read
+- read-only sessions hold at most Limits::read_only_seats of the session table (max_read_only_sessions, by default half of max_sessions rounded down); a read-only newcomer past it, or one arriving at a full table, may take the place of a read-only session only, under the idle rule, and is refused otherwise
+- with the session table full and nobody to evict by the idle rule, a full newcomer takes the place of the read-only session silent longest (lowest id on a tie), whatever its heartbeat
+- Device::set_access lowering a session to read-only releases its locks (announcing their end) and turns notifications it turned off on again; its subscriptions stay
