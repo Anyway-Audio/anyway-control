@@ -3,89 +3,6 @@
 version = 4
 
 [[package]]
-name = "aes70-controller"
-version = "0.1.0-alpha.6"
-dependencies = [
- "aes70-controller",
- "aes70-device",
- "aes70-model",
- "aes70-ocp1",
-]
-
-[[package]]
-name = "aes70-device"
-version = "0.1.0-alpha.6"
-dependencies = [
- "aes70-device",
- "aes70-model",
- "aes70-ocp1",
-]
-
-[[package]]
-name = "aes70-discovery"
-version = "0.1.0-alpha.6"
-dependencies = [
- "aes70-device",
- "aes70-model",
- "aes70-net",
- "paradiso-dns",
- "tokio",
-]
-
-[[package]]
-name = "aes70-gen"
-version = "0.1.0-alpha.6"
-dependencies = [
- "clap",
- "encoding_rs",
- "prettyplease",
- "proc-macro2",
- "quote",
- "roxmltree",
- "serde",
- "sha2",
- "syn",
- "toml",
-]
-
-[[package]]
-name = "aes70-model"
-version = "0.1.0-alpha.6"
-
-[[package]]
-name = "aes70-net"
-version = "0.1.0-alpha.6"
-dependencies = [
- "aes70-controller",
- "aes70-device",
- "aes70-discovery",
- "futures-core",
- "futures-sink",
- "futures-util",
- "httparse",
- "if-addrs",
- "tokio",
- "tokio-tungstenite",
-]
-
-[[package]]
-name = "aes70-ocp1"
-version = "0.1.0-alpha.6"
-dependencies = [
- "aes70-model",
- "aes70-ocp1",
-]
-
-[[package]]
-name = "aes70-web"
-version = "0.1.0-alpha.6"
-dependencies = [
- "aes70-controller",
- "aes70-device",
- "wasm-bindgen",
-]
-
-[[package]]
 name = "anstream"
 version = "1.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -133,6 +50,103 @@ dependencies = [
  "anstyle",
  "once_cell_polyfill",
  "windows-sys 0.101.0",
+]
+
+[[package]]
+name = "anyway-control-cli"
+version = "0.1.0-alpha.7"
+dependencies = [
+ "anyway-control-client",
+ "anyway-control-device",
+ "anyway-control-discovery",
+ "anyway-control-net",
+ "clap",
+ "paradiso-dns",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
+name = "anyway-control-client"
+version = "0.1.0-alpha.7"
+dependencies = [
+ "anyway-control-client",
+ "anyway-control-device",
+ "anyway-control-model",
+ "anyway-control-ocp1",
+]
+
+[[package]]
+name = "anyway-control-device"
+version = "0.1.0-alpha.7"
+dependencies = [
+ "anyway-control-device",
+ "anyway-control-model",
+ "anyway-control-ocp1",
+]
+
+[[package]]
+name = "anyway-control-discovery"
+version = "0.1.0-alpha.7"
+dependencies = [
+ "anyway-control-device",
+ "anyway-control-model",
+ "anyway-control-net",
+ "paradiso-dns",
+ "tokio",
+]
+
+[[package]]
+name = "anyway-control-gen"
+version = "0.1.0-alpha.7"
+dependencies = [
+ "clap",
+ "encoding_rs",
+ "prettyplease",
+ "proc-macro2",
+ "quote",
+ "roxmltree",
+ "serde",
+ "sha2",
+ "syn",
+ "toml",
+]
+
+[[package]]
+name = "anyway-control-model"
+version = "0.1.0-alpha.7"
+
+[[package]]
+name = "anyway-control-net"
+version = "0.1.0-alpha.7"
+dependencies = [
+ "anyway-control-client",
+ "anyway-control-device",
+ "anyway-control-discovery",
+ "futures-core",
+ "futures-sink",
+ "futures-util",
+ "httparse",
+ "if-addrs",
+ "tokio",
+ "tokio-tungstenite",
+]
+
+[[package]]
+name = "anyway-control-ocp1"
+version = "0.1.0-alpha.7"
+dependencies = [
+ "anyway-control-model",
+ "anyway-control-ocp1",
+]
+
+[[package]]
+name = "anyway-control-web"
+version = "0.1.0-alpha.7"
+dependencies = [
+ "anyway-control-client",
+ "anyway-control-device",
+ "wasm-bindgen",
 ]
 
 [[package]]
@@ -442,20 +456,6 @@ name = "multiversion_no_op"
 version = "1.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "743fb55ba31b18fb1ecef6bdc9aa2743314978ac084044301a7eee33fb99a20d"
-
-[[package]]
-name = "oca"
-version = "0.1.0-alpha.6"
-dependencies = [
- "aes70-controller",
- "aes70-device",
- "aes70-discovery",
- "aes70-net",
- "clap",
- "paradiso-dns",
- "serde_json",
- "tokio",
-]
 
 [[package]]
 name = "once_cell_polyfill"

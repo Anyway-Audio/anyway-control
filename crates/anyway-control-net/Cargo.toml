@@ -1,0 +1,68 @@
+[package]
+name = "anyway-control-net"
+description = "AES70 (OCA; formerly aes70-net) over the network with tokio: serves an anyway-control-device over TCP or any byte stream from one server with several listeners, connects an anyway-control-client the same way, and runs the live mirror with reconnection."
+edition.workspace = true
+rust-version = "1.85"            # tokio 1.54 declares it
+license.workspace = true
+version.workspace = true
+repository.workspace = true
+homepage.workspace = true
+keywords.workspace = true
+categories = ["multimedia::audio", "network-programming"]
+publish = true
+# Reads the manifests of the other crates and the workspace, which a package does not hold.
+exclude = ["tests/versions.rs"]
+
+[dependencies]
+anyway-control-client = { path = "../anyway-control-client", version = "=0.1.0-alpha.7", optional = true }
+anyway-control-device = { path = "../anyway-control-device", version = "=0.1.0-alpha.7", optional = true }
+tokio = { version = "1.44", default-features = false, features = ["net", "rt", "sync", "time"], optional = true }
+# The WebSocket protocol (features websocket and web): MIT, Rust 1.85.
+# handshake only: no client connect, no TLS. futures-core and
+# futures-sink are already in its tree; they name the Stream and Sink
+# traits its WebSocketStream implements.
+tokio-tungstenite = { version = "=0.30.0", default-features = false, features = ["handshake"], optional = true }
+futures-core = { version = "=0.3.34", default-features = false, optional = true }
+futures-sink = { version = "=0.3.34", default-features = false, optional = true }
+# Reads the request head (feature web); already in tungstenite's tree.
+httparse = { version = "=1.10.1", optional = true }
+# The peer filter's interface prefixes (feature device,
+# PeerFilter::LocalSubnets): the machine's addresses and netmasks on Linux,
+# macOS and Windows. MIT OR BSD-3-Clause; already in the workspace through
+# paradiso-dns (anyway-control-discovery's feature net). Without its feature
+# link-local, so as not to change paradiso-dns's interface list.
+if-addrs = { version = "=0.13.4", optional = true }
+
+[features]
+default = []
+controller = ["dep:anyway-control-client", "dep:tokio"]  # module controller
+device = ["dep:anyway-control-device", "dep:tokio", "dep:if-addrs"]  # module device
+websocket = ["device", "dep:tokio-tungstenite", "dep:futures-core", "dep:futures-sink"]  # module ws
+web = ["websocket", "dep:httparse", "tokio/io-util"]  # module web; ServerBuilder::web
+# WsStream::new, WsStream::into_inner, ws::config and the re-export
+# ws::tokio_tungstenite: tungstenite's types in this crate's API, exempt from
+# semver (they change when tokio-tungstenite does).
+unstable-tungstenite = ["websocket"]
+
+[dev-dependencies]
+anyway-control-client = { path = "../anyway-control-client", version = "=0.1.0-alpha.7" }
+anyway-control-device = { path = "../anyway-control-device", version = "=0.1.0-alpha.7", features = ["test-support"] }
+tokio = { version = "1.44", default-features = false, features = ["io-util", "macros", "net", "rt", "rt-multi-thread", "signal", "sync", "test-util", "time"] }
+# The browser's side in the WebSocket tests.
+tokio-tungstenite = { version = "=0.30.0", default-features = false, features = ["handshake"] }
+futures-util = { version = "=0.3.34", default-features = false, features = ["sink"] }
+# The virtual-amp example announces itself by DNS-SD (announce_server).
+# A path only, so not in the package: anyway-control-discovery is not published
+# (and its feature server-web would turn on this crate's web in every
+# test build, so the example announces its TCP listener only).
+anyway-control-discovery = { path = "../anyway-control-discovery", features = ["server"] }
+
+[package.metadata.docs.rs]
+all-features = true
+
+[[example]]
+name = "virtual-amp"
+required-features = ["device"]
+# Its tests (with feature web): the web listener serves the control page as
+# the example starts it.
+test = true

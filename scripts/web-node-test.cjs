@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 Chase Fiore
 
-// Drives aes70-web's wasm Engine from Node against a real device over
+// Drives anyway-control-web's wasm Engine from Node against a real device over
 // WebSocket, with Node's built-in WebSocket (global since Node 22.0.0):
 //   node scripts/web-node-test.cjs <pkg dir (wasm-bindgen --target nodejs)> <ws url>
 // Node is the page's script here: it opens a WebSocket when the engine asks
@@ -15,7 +15,7 @@
 const path = require("node:path");
 const { performance } = require("node:perf_hooks");
 const [pkgDir, url] = process.argv.slice(2);
-const { Engine } = require(path.resolve(pkgDir, "aes70_web.js"));
+const { Engine } = require(path.resolve(pkgDir, "anyway_control_web.js"));
 
 const now = () => performance.now();
 const fail = (msg) => {
@@ -119,9 +119,9 @@ const { engine, changes, drive, until, changeOf } = page;
   await until("gain -6 dB seen", () => changeOf((c) => c.type === "property" && c.ono === gain && c.value === -6));
 
   // The control page's assumptions about this device, with its own module
-  // (crates/aes70-net/examples/virtual-amp-page/page.mjs): the strips it
+  // (crates/anyway-control-net/examples/virtual-amp-page/page.mjs): the strips it
   // finds, the values it reads, the text of a refused write.
-  const pageModule = path.resolve(__dirname, "../crates/aes70-net/examples/virtual-amp-page/page.mjs");
+  const pageModule = path.resolve(__dirname, "../crates/anyway-control-net/examples/virtual-amp-page/page.mjs");
   const ui = await import(require("node:url").pathToFileURL(pageModule).href);
   const found = ui.stripsFrom(engine.objects());
   const want = ["Ch 1", "Ch 2"].map((name) => ({

@@ -5,15 +5,15 @@
 # Fails if a test, an example or a doctest could start multicast DNS on
 # this machine's network without being asked. Run by scripts/check.sh.
 #
-# 1. The tests run the `oca` program only through tools/oca/tests/support/oca.rs
-#    (which sets OCA_NO_MDNS, in a test-hooks build that has no real
-#    driver): CARGO_BIN_EXE_oca nowhere else, and no Command::new in oca's
+# 1. The tests run the `anyway-control` program only through tools/anyway-control-cli/tests/support/anyway_control.rs
+#    (which sets ANYWAY_CONTROL_NO_MDNS, in a test-hooks build that has no real
+#    driver): CARGO_BIN_EXE_anyway-control nowhere else, and no Command::new in anyway-control's
 #    tests or sources elsewhere.
 # 2. A real driver is started (ParadisoEngine::start, Mdns::start) only in
 #    the files allowed below, each gated:
-#    - crates/aes70-discovery/src/net/paradiso.rs: the function itself;
-#    - tools/oca/src/engine.rs: compiled out of the test-hooks build;
-#    - crates/aes70-net/examples/virtual-amp.rs: only with --announce
+#    - crates/anyway-control-discovery/src/net/paradiso.rs: the function itself;
+#    - tools/anyway-control-cli/src/engine.rs: compiled out of the test-hooks build;
+#    - crates/anyway-control-net/examples/virtual-amp.rs: only with --announce
 #      (its test announces_only_when_asked_and_never_from_loopback checks
 #      the default is off).
 #    Anywhere, a doc code block (Rust doc comments, READMEs) that starts
@@ -28,15 +28,15 @@ bad() {
     fail=1
 }
 
-helper=tools/oca/tests/support/oca.rs
+helper=tools/anyway-control-cli/tests/support/anyway_control.rs
 
 for f in $(git ls-files '*.rs'); do
     [ "$f" = "$helper" ] && continue
-    if grep -q 'CARGO_BIN_EXE_oca' "$f"; then
-        bad "$f runs the oca program other than through $helper"
+    if grep -Eq 'CARGO_BIN_EXE_anyway-control([^-[:alnum:]_]|$)' "$f"; then
+        bad "$f runs the anyway-control program other than through $helper"
     fi
 done
-for f in $(git ls-files 'tools/oca/*.rs'); do
+for f in $(git ls-files 'tools/anyway-control-cli/*.rs'); do
     [ "$f" = "$helper" ] && continue
     if grep -q 'Command::new' "$f"; then
         bad "$f spawns a process other than through $helper"
@@ -45,7 +45,7 @@ done
 
 allowed() {
     case "$1" in
-        crates/aes70-discovery/src/net/paradiso.rs | tools/oca/src/engine.rs | crates/aes70-net/examples/virtual-amp.rs) return 0 ;;
+        crates/anyway-control-discovery/src/net/paradiso.rs | tools/anyway-control-cli/src/engine.rs | crates/anyway-control-net/examples/virtual-amp.rs) return 0 ;;
         *) return 1 ;;
     esac
 }

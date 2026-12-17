@@ -2,9 +2,9 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 Chase Fiore
 #
-# Builds aes70-web's module for Node (wasm-bindgen --target nodejs: a
+# Builds anyway-control-web's module for Node (wasm-bindgen --target nodejs: a
 # CommonJS package that Node loads with require(), no flags and no bundler),
-# starts aes70-net's virtual-amp example with its web listener on 127.0.0.1
+# starts anyway-control-net's virtual-amp example with its web listener on 127.0.0.1
 # at a free port (TCP on 127.0.0.1 too), and runs scripts/web-node-test.cjs
 # against it: the wasm Engine connects over WebSocket with Node's own global
 # WebSocket (on by default since Node 22.0.0), syncs, watches, writes,
@@ -34,7 +34,7 @@ fi
 web_build nodejs || exit 0
 dir="${CARGO_TARGET_DIR:-target}"
 # The feature set of scripts/check.sh's test build: nothing to recompile.
-cargo build -q -p aes70-net --all-features --example virtual-amp
+cargo build -q -p anyway-control-net --all-features --example virtual-amp
 ampbin="$dir/debug/examples/virtual-amp"
 log="$(mktemp)"
 # Loopback, without --announce: no multicast DNS on this machine's network.

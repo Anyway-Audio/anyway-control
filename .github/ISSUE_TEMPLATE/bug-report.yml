@@ -2,7 +2,7 @@
 # Copyright (C) 2026 Chase Fiore
 
 name: Bug report
-description: Something in the library or in `oca` does not work as its docs say.
+description: Something in the library or in `anyway-control` does not work as its docs say.
 labels: ["bug"]
 body:
   - type: markdown
@@ -18,7 +18,7 @@ body:
     attributes:
       label: Version or commit
       description: "The crate version from Cargo.lock, or `git rev-parse --short HEAD` if built from this repository."
-      placeholder: aes70-device 0.1.0-alpha.6, or commit 1a2b3c4
+      placeholder: anyway-control-device 0.1.0-alpha.7, or commit 1a2b3c4
     validations:
       required: true
   - type: input
@@ -34,15 +34,15 @@ body:
     attributes:
       label: Crate or tool
       options:
-        - aes70-model
-        - aes70-ocp1
-        - aes70-device
-        - aes70-controller
-        - aes70-net
-        - aes70-web (the module or the control page)
-        - aes70-discovery
-        - oca (command-line controller)
-        - aes70-gen (generator)
+        - anyway-control-model
+        - anyway-control-ocp1
+        - anyway-control-device
+        - anyway-control-client
+        - anyway-control-net
+        - anyway-control-web (the module or the control page)
+        - anyway-control-discovery
+        - anyway-control-cli (command-line controller)
+        - anyway-control-gen (generator)
         - Other (say below)
     validations:
       required: true
@@ -57,7 +57,7 @@ body:
     id: browser
     attributes:
       label: Browser
-      description: Only for the control page or `aes70-web` in a browser; its name and version.
+      description: Only for the control page or `anyway-control-web` in a browser; its name and version.
     validations:
       required: false
   - type: textarea

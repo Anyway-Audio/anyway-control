@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 Chase Fiore
 #
-# Builds aes70-web's WebAssembly module (feature wasm, profile
+# Builds anyway-control-web's WebAssembly module (feature wasm, profile
 # wasm-release), runs wasm-bindgen on it, and prints the module's size raw
 # and gzipped (-9), before and after wasm-bindgen; brotli -q 11 and
 # wasm-opt -Oz figures too when those tools are installed.
@@ -11,10 +11,10 @@
 #
 # Needs the target wasm32-unknown-unknown and the wasm-bindgen CLI of the
 # exact version in Cargo.lock: $WASM_BINDGEN, else
-# $HOME/.cache/primo-wasm-tools/bin/wasm-bindgen, else the one on PATH.
+# $HOME/.cache/anyway-control-wasm-tools/bin/wasm-bindgen (or the old $HOME/.cache/primo-wasm-tools), else the one on PATH.
 # Install it with
-#   cargo install --locked --root "$HOME/.cache/primo-wasm-tools" wasm-bindgen-cli --version <version>
-# Leaves the package in $CARGO_TARGET_DIR/aes70-web-pkg/<target>. Exits 0
+#   cargo install --locked --root "$HOME/.cache/anyway-control-wasm-tools" wasm-bindgen-cli --version <version>
+# Leaves the package in $CARGO_TARGET_DIR/anyway-control-web-pkg/<target>. Exits 0
 # with a SKIP line when the target or the CLI is missing.
 #
 # Fails (exit 1) when the module after wasm-bindgen is more than
@@ -31,7 +31,7 @@ if [ "${1:-}" = "--target" ]; then
 fi
 web_build "$target" || exit 0
 src="$WEB_RUSTC_WASM"
-bg="$WEB_PKG/aes70_web_bg.wasm"
+bg="$WEB_PKG/anyway_control_web_bg.wasm"
 size() { stat -c %s "$1" 2>/dev/null || stat -f %z "$1"; }
 gz() { gzip -9c "$1" | wc -c | tr -d ' '; }
 printf '%-28s %10s %10s\n' module raw gzip-9
@@ -45,7 +45,7 @@ fi
 # wasm-opt -Oz (binaryen 133) made the module 9 % smaller raw but 10 %
 # larger gzipped: shown for comparison, not used.
 if command -v wasm-opt >/dev/null 2>&1; then
-    opt="$WEB_PKG/aes70_web_bg.opt.wasm"
+    opt="$WEB_PKG/anyway_control_web_bg.opt.wasm"
     wasm-opt -Oz --enable-bulk-memory --enable-nontrapping-float-to-int -o "$opt" "$bg"
     printf '%-28s %10d %10d\n' "wasm-opt -Oz (not used)" "$(size "$opt")" "$(gz "$opt")"
     rm -f "$opt"

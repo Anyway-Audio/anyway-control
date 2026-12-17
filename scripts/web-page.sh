@@ -4,16 +4,16 @@
 #
 # Builds the virtual amplifier's control page into one directory, for
 #   virtual-amp --web ADDR --page DIR
-# (aes70-net's example; see crates/aes70-net/examples/virtual-amp-page):
-# aes70-web's module and its wasm-bindgen glue for the browser
+# (anyway-control-net's example; see crates/anyway-control-net/examples/virtual-amp-page):
+# anyway-control-web's module and its wasm-bindgen glue for the browser
 # (--target web, as scripts/web-size.sh builds them), the page's own
 # index.html, page.css and page.mjs, and a gzip -9 copy of each beside it
 # (name.gz), which the listener sends to a browser that takes gzip. Runs
 # scripts/web-page-check.sh on the result and prints each file's size,
 # raw and gzipped, and the totals.
 #
-#   scripts/web-page.sh [DIR]   (default: $CARGO_TARGET_DIR/aes70-web-page,
-#                                else target/aes70-web-page)
+#   scripts/web-page.sh [DIR]   (default: $CARGO_TARGET_DIR/anyway-control-web-page,
+#                                else target/anyway-control-web-page)
 #
 # DIR holds the build and nothing else: it is created when absent; one
 # that exists must hold only the ten names this writes (the five files and
@@ -35,7 +35,7 @@ set -euo pipefail
 here="$PWD"
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 root="$(pwd -P)"
-NAMES=(index.html page.css page.mjs aes70_web.js aes70_web_bg.wasm)
+NAMES=(index.html page.css page.mjs anyway_control_web.js anyway_control_web_bg.wasm)
 # Whether this is a git checkout (a source tarball is not): only then is a
 # DIR inside it checked against what git ignores.
 if git -C "$root" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
@@ -134,7 +134,7 @@ install_page() {
     mkdir -p -- "$dir"
     for n in "${NAMES[@]}"; do rm -f -- "$dir/$n" "$dir/$n.gz"; done
     cp -- "$page/index.html" "$page/page.css" "$page/page.mjs" "$dir/"
-    cp -- "$pkg/aes70_web.js" "$pkg/aes70_web_bg.wasm" "$dir/"
+    cp -- "$pkg/anyway_control_web.js" "$pkg/anyway_control_web_bg.wasm" "$dir/"
     for n in "${NAMES[@]}"; do
         # -n: no name or time in the header, so the same input gives the same bytes.
         gzip -9 -n -c "$dir/$n" >"$dir/$n.gz"
@@ -200,11 +200,11 @@ self_test() {
     # Inside the repository: its own sources and its root refused, an
     # ignored path accepted; outside a git checkout, not checked.
     if [ "$in_git" = yes ]; then
-        said="$(refuse "$root/crates/aes70-net/examples/virtual-amp-page" 2>&1)" && bad "the page's sources accepted"
+        said="$(refuse "$root/crates/anyway-control-net/examples/virtual-amp-page" 2>&1)" && bad "the page's sources accepted"
         case "$said" in *"git does not ignore"*) ;; *) bad "the repository refusal: $said" ;; esac
         refuse "$root" 2>/dev/null && bad "the repository accepted"
         refuse "$root/scripts/page-out" 2>/dev/null && bad "an unignored path in the repository accepted"
-        refuse "$root/target/aes70-web-page-self-test-$$" 2>/dev/null || bad "an ignored path in the repository refused"
+        refuse "$root/target/anyway-control-web-page-self-test-$$" 2>/dev/null || bad "an ignored path in the repository refused"
     else
         echo "note: not a git checkout: the repository cases not tested"
     fi
@@ -220,7 +220,7 @@ if [ "${1:-}" = --self-test ]; then
     self_test
     exit 0
 fi
-out="${1:-${CARGO_TARGET_DIR:-$root/target}/aes70-web-page}"
+out="${1:-${CARGO_TARGET_DIR:-$root/target}/anyway-control-web-page}"
 case "$out" in
     /*) ;;
     *) out="$here/$out" ;;
@@ -231,7 +231,7 @@ if [ "$in_git" = no ]; then
     echo "note: $root is not a git checkout: DIR is not checked against what git ignores"
 fi
 . scripts/web-common.sh
-src=crates/aes70-net/examples/virtual-amp-page
+src=crates/anyway-control-net/examples/virtual-amp-page
 refuse "$out"
 if ! web_build web; then
     echo "the control page was not built"
@@ -261,4 +261,4 @@ printf '%-22s %10d %10d\n' "page (html, css, mjs)" "$page_raw" "$page_gz"
 printf '%-22s %10d %10d\n' "all five" "$total_raw" "$total_gz"
 scripts/web-page-check.sh "$out"
 echo "page built in $out (wasm-bindgen $WEB_BINDGEN_VERSION); serve it with"
-echo "  cargo run -p aes70-net --features web --example virtual-amp -- --bind IP --web IP:PORT --page $out"
+echo "  cargo run -p anyway-control-net --features web --example virtual-amp -- --bind IP --web IP:PORT --page $out"

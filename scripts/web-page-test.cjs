@@ -3,7 +3,7 @@
 
 // The pure part of the virtual amplifier's control page, under Node:
 //   node scripts/web-page-test.cjs
-// It imports the page's own module (crates/aes70-net/examples/
+// It imports the page's own module (crates/anyway-control-net/examples/
 // virtual-amp-page/page.mjs), whose browser part runs only where there is
 // a `document`, and checks its exports: the view-only rule, the number
 // formats, the meter's scale (against page.css's zone stops and ticks),
@@ -15,7 +15,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { pathToFileURL } = require("node:url");
 
-const dir = path.resolve(__dirname, "../crates/aes70-net/examples/virtual-amp-page");
+const dir = path.resolve(__dirname, "../crates/anyway-control-net/examples/virtual-amp-page");
 let checks = 0;
 const fail = (msg) => {
   console.error(`FAIL: ${msg}`);

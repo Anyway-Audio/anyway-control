@@ -1,0 +1,979 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 Chase Fiore
+
+use crate::base::cut_text;
+use crate::locks::{lock_changed, lock_method};
+use crate::object::{inputs, inputs_end, outputs};
+use crate::session::{Due, QueueError, Session};
+use crate::subscriptions::Subscriptions;
+use crate::{
+    Access, AddError, Block, Context, DeviceInfo, DeviceManager, Handle, Limits, Object,
+    RaisedEvent, SessionId, SubscriptionManager, Tree,
+};
+use alloc::boxed::Box;
+use alloc::collections::{BTreeMap, BTreeSet};
+use alloc::string::{String, ToString};
+use alloc::vec::Vec;
+use anyway_control_model::{
+    object_numbers, oca_root, MethodId, OcaClassID, OcaClassIdentification, OcaLockState,
+    OcaStatus, FIRST_FREE_ONO, ROOT_BLOCK_ONO,
+};
+use anyway_control_ocp1::{decode_pdu, Command, Encode, KeepAlive, Pdu, Response, MIN_PDU_LEN};
+use core::fmt;
+
+/// The managers' fixed object numbers.
+#[allow(deprecated)]
+const MANAGER_NUMBERS: &[u32] = &[
+    object_numbers::DEVICE_MANAGER,
+    object_numbers::SECURITY_MANAGER,
+    object_numbers::FIRMWARE_MANAGER,
+    object_numbers::SUBSCRIPTION_MANAGER,
+    object_numbers::POWER_MANAGER,
+    object_numbers::NETWORK_MANAGER,
+    object_numbers::MEDIA_CLOCK_MANAGER,
+    object_numbers::LIBRARY_MANAGER,
+    object_numbers::AUDIO_PROCESSING_MANAGER,
+    object_numbers::DEVICE_TIME_MANAGER,
+    object_numbers::TASK_MANAGER,
+    object_numbers::CODING_MANAGER,
+    object_numbers::DIAGNOSTIC_MANAGER,
+    object_numbers::LOCK_MANAGER,
+];
+
+/// A response message without its parameters: size, handle, status, count.
+const RESPONSE_FIXED: usize = 10;
+
+/// One command's answer: handle, status, output count and outputs.
+type Answer = (u32, OcaStatus, u8, Vec<u8>);
+
+/// The bytes an event held for delivery takes: its data and itself.
+fn event_bytes(event: &RaisedEvent) -> usize {
+    core::mem::size_of::<RaisedEvent>().saturating_add(event.data.len())
+}
+
+/// Role of the root block: empty, the value A1 8.3.1 reserves for it.
+/// Provisional.
+const ROOT_ROLE: &str = "";
+/// Role (and name in `GetManagers`) of the device manager. Provisional.
+const DEVICE_MANAGER_ROLE: &str = "DeviceManager";
+/// Role (and name in `GetManagers`) of the subscription manager. Provisional.
+const SUBSCRIPTION_MANAGER_ROLE: &str = "SubscriptionManager";
+
+/// What [`Device::connect`] did.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Admitted {
+    /// The new session.
+    pub session: SessionId,
+    /// The session closed to make room for it; its transport is to be closed.
+    pub evicted: Option<SessionId>,
+}
+
+/// An AES70 device: its objects, and the sessions of the controllers
+/// talking to it. Bytes and time go in, bytes come out; it does no
+/// networking of its own. Time is a monotonic count of milliseconds given by
+/// the caller; a time earlier than one given before counts as the latest one
+/// given (no time passed).
+pub struct Device {
+    limits: Limits,
+    tree: Tree,
+    objects: BTreeMap<u32, Box<dyn Object>>,
+    sessions: BTreeMap<SessionId, Session>,
+    subscriptions: Subscriptions,
+    next_session: u32,
+    next_ono: u32,
+    dropped_events: u64,
+    /// Blocks whose member list changed while a session wanted to know and
+    /// has not been announced yet: announced, one notification per block
+    /// with the list as it is then, before the device next queues anything
+    /// for a session or hands out its bytes.
+    stale_members: BTreeSet<u32>,
+    /// The session most recently closed for malformed data, until asked
+    /// about.
+    bad_pdu: Option<SessionId>,
+    /// The latest time given by the caller, in ms.
+    clock: u64,
+}
+
+impl fmt::Debug for Device {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Device")
+            .field("limits", &self.limits)
+            .field("tree", &self.tree)
+            .field("sessions", &self.sessions.len())
+            .finish_non_exhaustive()
+    }
+}
+
+impl Device {
+    /// A device holding the root block (object 100), the device manager
+    /// (object 1), described by `info`, and the subscription manager (object
+    /// 4).
+    pub fn new(info: DeviceInfo, limits: Limits) -> Device {
+        let mut device = Device {
+            subscriptions: Subscriptions::new(limits.max_subscriptions_per_session),
+            limits,
+            tree: Tree::new(),
+            objects: BTreeMap::new(),
+            sessions: BTreeMap::new(),
+            next_session: 0,
+            next_ono: FIRST_FREE_ONO,
+            dropped_events: 0,
+            stale_members: BTreeSet::new(),
+            bad_pdu: None,
+            clock: 0,
+        };
+        device.place(ROOT_BLOCK_ONO, ROOT_ROLE, None, Box::new(Block::new()));
+        device.place(
+            object_numbers::DEVICE_MANAGER,
+            DEVICE_MANAGER_ROLE,
+            None,
+            Box::new(DeviceManager::new(info)),
+        );
+        device.place(
+            object_numbers::SUBSCRIPTION_MANAGER,
+            SUBSCRIPTION_MANAGER_ROLE,
+            None,
+            Box::new(SubscriptionManager::new()),
+        );
+        device
+    }
+
+    /// The root block.
+    pub fn root(&self) -> Handle<Block> {
+        Handle::new(ROOT_BLOCK_ONO)
+    }
+
+    /// The device manager.
+    pub fn device_manager(&self) -> Handle<DeviceManager> {
+        Handle::new(object_numbers::DEVICE_MANAGER)
+    }
+
+    /// The object tree.
+    pub fn tree(&self) -> &Tree {
+        &self.tree
+    }
+
+    /// Events dropped so far, device-wide, because their data could not be
+    /// encoded; see [`Context::dropped_events`].
+    pub fn dropped_events(&self) -> u64 {
+        self.dropped_events
+    }
+
+    /// Adds `object` as the last member of block `parent`, with role
+    /// `role`, at the lowest free object number from [`FIRST_FREE_ONO`] up.
+    ///
+    /// Sessions subscribed to the block are told its new member list once
+    /// for all the adds since they were last told, at the device's next call
+    /// that can queue output: [`Device::transmit`], [`Device::receive`]
+    /// (before each PDU), [`Device::handle_timeout`], [`Device::with`],
+    /// [`Device::disconnect`] or a session closing, and
+    /// [`Device::set_lockable`] when it ends a lock. So many adds in a row
+    /// cost one notification carrying the final list. A subscriber whose
+    /// queue that notification overflows is closed then, not during the add.
+    pub fn add<T: Object>(
+        &mut self,
+        parent: Handle<Block>,
+        role: &str,
+        object: T,
+    ) -> Result<Handle<T>, AddError> {
+        self.check_parent(parent)?;
+        Self::check_role(role)?;
+        let mut ono = self.next_ono;
+        while self.tree.contains(ono) {
+            ono = ono.checked_add(1).ok_or(AddError::ObjectNumberInUse)?;
+        }
+        self.place(ono, role, Some(parent.ono()), Box::new(object));
+        self.next_ono = ono.saturating_add(1);
+        self.announce_members(parent.ono());
+        Ok(Handle::new(ono))
+    }
+
+    /// Adds `object` at object number `ono`, as [`Device::add`] does.
+    /// Numbers below [`FIRST_FREE_ONO`] are reserved, except that a manager
+    /// class may be added at a manager's fixed number; a manager is then a
+    /// member of no block (`parent` is checked but not recorded).
+    pub fn add_at<T: Object>(
+        &mut self,
+        parent: Handle<Block>,
+        ono: u32,
+        role: &str,
+        object: T,
+    ) -> Result<Handle<T>, AddError> {
+        self.check_parent(parent)?;
+        Self::check_role(role)?;
+        if self.tree.contains(ono) {
+            return Err(AddError::ObjectNumberInUse);
+        }
+        let parent = if ono >= FIRST_FREE_ONO {
+            Some(parent.ono())
+        } else if MANAGER_NUMBERS.contains(&ono)
+            && object.class().is_a(&anyway_control_model::OCA_MANAGER)
+        {
+            None
+        } else {
+            return Err(AddError::ReservedObjectNumber);
+        };
+        self.place(ono, role, parent, Box::new(object));
+        if let Some(block) = parent {
+            self.announce_members(block);
+        }
+        Ok(Handle::new(ono))
+    }
+
+    /// Runs `f` on the object behind `h` with a context for local code (no
+    /// session). Events it raises are handled as a command's would be. It
+    /// takes no time of its own: it uses the latest time the caller gave.
+    /// No lock blocks local code.
+    ///
+    /// # Panics
+    ///
+    /// If `h` comes from another device and this one has no object of type
+    /// `T` at its number.
+    pub fn with<T: Object, R>(
+        &mut self,
+        h: Handle<T>,
+        f: impl FnOnce(&mut T, &mut Context<'_>) -> R,
+    ) -> R {
+        let mut events = Vec::new();
+        let object = self
+            .objects
+            .get_mut(&h.ono())
+            .and_then(|o| (**o).as_any_mut().downcast_mut::<T>())
+            .expect("the handle belongs to another device");
+        let mut cx = Context::new(
+            h.ono(),
+            None,
+            &self.tree,
+            &mut events,
+            Some(&mut self.subscriptions),
+        );
+        let result = f(object, &mut cx);
+        let dropped = cx.dropped_events();
+        self.count_dropped(dropped);
+        self.deliver(&events);
+        result
+    }
+
+    /// Sets whether object `ono` can be locked. Objects are lockable when
+    /// added. Making a locked object not lockable ends its lock. No effect
+    /// on an object that does not exist.
+    pub fn set_lockable(&mut self, ono: u32, lockable: bool) {
+        if !self.tree.set_lockable(ono, lockable) || lockable {
+            return;
+        }
+        if self.tree.locks_mut().release(ono) {
+            let mut events = Vec::new();
+            lock_changed(&self.tree, ono, OcaLockState::NoLock, &mut events);
+            self.deliver(&events);
+        }
+    }
+
+    /// Opens a session at `now` with [`Access::Full`]: as
+    /// [`Device::connect_with`]`(now, Access::Full)`.
+    ///
+    /// With fewer than `Limits::max_sessions` open it is always admitted,
+    /// and nobody is evicted. With the table full, the session without a
+    /// heartbeat that has been silent longest (lowest id on a tie) is closed
+    /// to make room, as [`Device::disconnect`] would close it, if it has
+    /// been silent at least `Limits::min_idle_evict_ms`; it is
+    /// [`Admitted::evicted`], and its transport is to be closed. A session
+    /// whose heartbeat is longer than `Limits::max_trusted_keep_alive_ms`
+    /// counts as one without. A session with a heartbeat within that
+    /// length is never evicted: its own timeout ends it, so it can hold its
+    /// seat for up to three of its own intervals (3 minutes by default)
+    /// without sending anything. While any read-only session is open, the
+    /// full newcomer takes a read-only session's place instead, never a
+    /// full one's: the idle read-only session silent longest, else the
+    /// read-only session silent longest, whatever its heartbeat. `None`
+    /// when the table is full and nobody may be evicted. (Provisional.)
+    pub fn connect(&mut self, now: u64) -> Option<Admitted> {
+        self.connect_with(now, Access::Full)
+    }
+
+    /// Opens a session at `now` that may do what `access` allows: a
+    /// [`Access::ReadOnly`] session is answered `PermissionDenied` for every
+    /// method its target object does not open to it
+    /// ([`Object::method_access`], by default [`crate::is_read`]).
+    ///
+    /// A full session is admitted as [`Device::connect`] says. A read-only
+    /// one is under two more rules, so that read-only peers cannot keep
+    /// full ones out (Provisional):
+    ///
+    /// - with [`Limits::read_only_seats`] read-only sessions open already,
+    ///   it may take only the place of one of them, under the idle rule
+    ///   (no trusted heartbeat, silent at least `min_idle_evict_ms`), and is
+    ///   refused otherwise;
+    /// - with the table full, it may take only the place of a read-only
+    ///   session, under the same rule: never a full one.
+    pub fn connect_with(&mut self, now: u64, access: Access) -> Option<Admitted> {
+        let now = self.advance(now);
+        let read_only = access < Access::Full;
+        let mut evicted = None;
+        let read_only_open = self
+            .sessions
+            .values()
+            .filter(|session| session.access < Access::Full)
+            .count();
+        if read_only && read_only_open >= self.limits.read_only_seats() {
+            evicted = Some(self.idle_session(now, true)?);
+        } else if self.sessions.len() >= self.limits.max_sessions {
+            // PROVISIONAL: a read-only newcomer may take only an idle
+            // read-only seat. A full newcomer takes a read-only seat first
+            // (an idle one, else the one silent longest), and a full
+            // session's seat only when no read-only session is open, by
+            // the idle rule.
+            evicted = Some(if read_only {
+                self.idle_session(now, true)?
+            } else {
+                match self.idle_session(now, true) {
+                    Some(s) => s,
+                    None => match self.quietest_read_only() {
+                        Some(s) => s,
+                        None => self.idle_session(now, false)?,
+                    },
+                }
+            });
+        }
+        if let Some(oldest) = evicted {
+            // Closing it can close others too (a queue its lock release
+            // overflows): they are told by `is_open`, as after any close.
+            self.close(oldest);
+        }
+        // Fewer sessions are open than there are ids, so this ends.
+        let mut id = SessionId(self.next_session);
+        while self.sessions.contains_key(&id) {
+            id = SessionId(id.0.wrapping_add(1));
+        }
+        self.next_session = id.0.wrapping_add(1);
+        if self.bad_pdu == Some(id) {
+            self.bad_pdu = None;
+        }
+        self.sessions
+            .insert(id, Session::new(self.limits.max_pdu_len, now, access));
+        Some(Admitted {
+            session: id,
+            evicted,
+        })
+    }
+
+    /// The session the idle rule may evict at `now` (read-only ones only
+    /// when `read_only`): without a trusted heartbeat, silent longest
+    /// (lowest id on a tie), and silent at least `min_idle_evict_ms`.
+    fn idle_session(&self, now: u64, read_only: bool) -> Option<SessionId> {
+        let (&oldest, session) = self
+            .sessions
+            .iter()
+            .filter(|(_, session)| !read_only || session.access < Access::Full)
+            // A heartbeat longer than trusted shields nobody.
+            .filter(|(_, session)| {
+                session
+                    .heartbeat_ms()
+                    .is_none_or(|ms| ms > self.limits.max_trusted_keep_alive_ms)
+            })
+            // min_by_key keeps the first of equals: the lowest id.
+            .min_by_key(|(_, session)| session.last_received())?;
+        if now.saturating_sub(session.last_received()) < self.limits.min_idle_evict_ms {
+            return None;
+        }
+        Some(oldest)
+    }
+
+    /// The read-only session silent longest (lowest id on a tie), whatever
+    /// its heartbeat.
+    fn quietest_read_only(&self) -> Option<SessionId> {
+        self.sessions
+            .iter()
+            .filter(|(_, session)| session.access < Access::Full)
+            .min_by_key(|(_, session)| session.last_received())
+            .map(|(&s, _)| s)
+    }
+
+    /// What session `s` may do; `None` once it is closed.
+    pub fn access(&self, s: SessionId) -> Option<Access> {
+        self.sessions.get(&s).map(|session| session.access)
+    }
+
+    /// How many read-only sessions are open.
+    pub fn read_only_sessions_open(&self) -> usize {
+        self.sessions
+            .values()
+            .filter(|session| session.access < Access::Full)
+            .count()
+    }
+
+    /// Changes what open session `s` may do, from its next command on
+    /// (a pairing approved, say). Whether the session is open.
+    ///
+    /// Lowering a session to [`Access::ReadOnly`] also ends what only a
+    /// full session could have set: its locks are released (and their end
+    /// announced), and notifications it turned off are turned on again, as
+    /// when it closes. Its subscriptions stay. The bound of
+    /// [`Limits::read_only_seats`] applies to newcomers only: a session
+    /// lowered here is never refused or evicted for it.
+    pub fn set_access(&mut self, s: SessionId, access: Access) -> bool {
+        let Some(session) = self.sessions.get_mut(&s) else {
+            return false;
+        };
+        let was = core::mem::replace(&mut session.access, access);
+        if access < Access::Full && was == Access::Full {
+            let mut events = Vec::new();
+            if self.subscriptions.disabler() == Some(s) {
+                if let Some(object_list) = self.subscriptions.enable() {
+                    events.extend(synchronize_state(object_list));
+                }
+            }
+            for ono in self.tree.locks_mut().release_session(s) {
+                lock_changed(&self.tree, ono, OcaLockState::NoLock, &mut events);
+            }
+            self.deliver(&events);
+        }
+        true
+    }
+
+    /// Takes bytes received on session `s`. Each whole PDU is handled in
+    /// turn; bytes that do not frame, or a PDU that does not decode, close
+    /// the session. Every whole PDU counts as activity on the session.
+    pub fn receive(&mut self, s: SessionId, bytes: &[u8], now: u64) {
+        let now = self.advance(now);
+        let Some(session) = self.sessions.get_mut(&s) else {
+            return;
+        };
+        session.framer.push(bytes);
+        loop {
+            let Some(session) = self.sessions.get_mut(&s) else {
+                return;
+            };
+            match session.framer.next_pdu() {
+                Ok(Some(pdu)) => {
+                    session.received(now);
+                    // Member changes made before this PDU are announced
+                    // before its answers.
+                    self.deliver(&[]);
+                    if !self.sessions.contains_key(&s) {
+                        return;
+                    }
+                    if self.handle_pdu(s, &pdu).is_err() {
+                        self.close_bad_pdu(s);
+                        return;
+                    }
+                }
+                Ok(None) => return,
+                Err(_) => {
+                    self.close_bad_pdu(s);
+                    return;
+                }
+            }
+        }
+    }
+
+    /// Appends the bytes queued for session `s` to `out` and forgets them,
+    /// after queueing, for every subscribed session, the member lists of
+    /// blocks changed since they were last announced (see [`Device::add`]).
+    /// That can close any session whose queue it overflows, `s` or another:
+    /// check [`Device::is_open`] after it.
+    pub fn transmit(&mut self, s: SessionId, out: &mut Vec<u8>) {
+        self.deliver(&[]);
+        if let Some(session) = self.sessions.get_mut(&s) {
+            out.append(&mut session.out);
+        }
+    }
+
+    /// The earliest time at which [`Device::handle_timeout`] has something
+    /// to do; `None` when no session has a heartbeat.
+    ///
+    /// A session has one once its controller sends a keep-alive: the device
+    /// then queues a keep-alive of its own after one interval with nothing
+    /// queued for the session, and closes the session after three intervals
+    /// with nothing received.
+    pub fn next_timeout(&self) -> Option<u64> {
+        self.sessions.values().filter_map(Session::next_due).min()
+    }
+
+    /// Does what is due at `now`: queues keep-alives and closes sessions
+    /// that have been silent for three intervals. A keep-alive that would
+    /// take a session's queue past `Limits::max_queued_bytes` closes it.
+    pub fn handle_timeout(&mut self, now: u64) {
+        let now = self.advance(now);
+        self.deliver(&[]);
+        let limit = self.limits.max_queued_bytes;
+        let mut closing = Vec::new();
+        for (&s, session) in &mut self.sessions {
+            match session.tick(now) {
+                Due::Nothing => {}
+                Due::Close => closing.push(s),
+                Due::KeepAlive(k) => {
+                    if session.queue(&Pdu::KeepAlive(k), limit, now).is_err() {
+                        closing.push(s);
+                    }
+                }
+            }
+        }
+        for s in closing {
+            self.close(s);
+        }
+    }
+
+    /// How many subscriptions session `s` holds (none once it is closed).
+    #[cfg(feature = "test-support")]
+    pub fn subscriptions_held(&self, s: SessionId) -> usize {
+        self.subscriptions.held(s)
+    }
+
+    /// How many sessions are open.
+    pub fn sessions_open(&self) -> usize {
+        self.sessions.len()
+    }
+
+    /// Whether session `s` is open.
+    pub fn is_open(&self, s: SessionId) -> bool {
+        self.sessions.contains_key(&s)
+    }
+
+    /// Ends session `s`, dropping what was queued for it and its
+    /// subscriptions.
+    pub fn disconnect(&mut self, s: SessionId) {
+        self.close(s);
+    }
+
+    /// Whether session `s` was the latest to be closed for malformed OCP.1
+    /// data (bytes that do not frame, or a PDU that does not decode), once:
+    /// it forgets the answer when it gives it. Ask right after
+    /// [`Device::receive`]; the transport layer can then say why it closed (a
+    /// WebSocket closes with 1007, AES70-3-2024 8.4.3.4.4). `false` for a
+    /// session that is open or was closed otherwise.
+    pub fn take_bad_pdu(&mut self, s: SessionId) -> bool {
+        if self.bad_pdu == Some(s) {
+            self.bad_pdu = None;
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Ends session `s` as `receive` does for malformed data.
+    fn close_bad_pdu(&mut self, s: SessionId) {
+        if self.sessions.contains_key(&s) {
+            self.bad_pdu = Some(s);
+        }
+        self.close(s);
+    }
+
+    /// Records an object; the caller has checked the number and parent.
+    /// Every object starts lockable: the model says all concrete managers
+    /// are, and A2 B.3.1 lets only read-only objects answer False.
+    fn place(&mut self, ono: u32, role: &str, parent: Option<u32>, object: Box<dyn Object>) {
+        self.tree
+            .insert(ono, object.class(), cut_text(role.to_string()), parent);
+        self.objects.insert(ono, object);
+    }
+
+    /// Marks block `block`'s member list to be announced, when a session
+    /// wants to know; nothing is kept or built otherwise.
+    fn announce_members(&mut self, block: u32) {
+        if self
+            .subscriptions
+            .wants_change(block, anyway_control_model::oca_block::PROP_ACTION_OBJECTS)
+        {
+            self.stale_members.insert(block);
+        }
+    }
+
+    /// The member list changes of the blocks marked by
+    /// [`Device::announce_members`], in block number order, each the list as
+    /// it is now (see [`crate::block::members_changed`]); the marks are
+    /// cleared.
+    fn member_events(&mut self) -> Vec<RaisedEvent> {
+        let mut events = Vec::new();
+        for block in core::mem::take(&mut self.stale_members) {
+            let mut cx = Context::new(
+                block,
+                None,
+                &self.tree,
+                &mut events,
+                Some(&mut self.subscriptions),
+            );
+            crate::block::members_changed(&mut cx);
+            let dropped = cx.dropped_events();
+            self.count_dropped(dropped);
+        }
+        events
+    }
+
+    /// The empty role is the root block's alone (AES70-1-2024 8.3.1).
+    fn check_role(role: &str) -> Result<(), AddError> {
+        if role.is_empty() {
+            Err(AddError::EmptyRole)
+        } else {
+            Ok(())
+        }
+    }
+
+    fn check_parent(&self, parent: Handle<Block>) -> Result<(), AddError> {
+        let class = self
+            .tree
+            .class(parent.ono())
+            .ok_or(AddError::UnknownParent)?;
+        if !class.is_a(&anyway_control_model::OCA_BLOCK) {
+            return Err(AddError::NotABlock);
+        }
+        Ok(())
+    }
+
+    /// Ends session `s` and frees what it held: its queue, its
+    /// subscriptions and its locks. The end of each lock is announced; a
+    /// session that announcement would take past `Limits::max_queued_bytes`
+    /// is closed in turn.
+    fn close(&mut self, s: SessionId) {
+        let mut closing = alloc::vec![s];
+        while let Some(s) = closing.pop() {
+            self.sessions.remove(&s);
+            let was_disabler = self.subscriptions.disabler() == Some(s);
+            self.subscriptions.remove_session(s);
+            let mut events = Vec::new();
+            if was_disabler {
+                // Its notifications-off ends with it, as ReEnableNotifications
+                // would end it.
+                if let Some(object_list) = self.subscriptions.enable() {
+                    events.extend(synchronize_state(object_list));
+                }
+            }
+            for ono in self.tree.locks_mut().release_session(s) {
+                lock_changed(&self.tree, ono, OcaLockState::NoLock, &mut events);
+            }
+            closing.extend(self.queue_events(&events));
+        }
+    }
+
+    /// Takes the caller's time; one earlier than the latest given counts as
+    /// the latest (no time passed).
+    fn advance(&mut self, now: u64) -> u64 {
+        self.clock = self.clock.max(now);
+        self.clock
+    }
+
+    fn count_dropped(&mut self, dropped: u32) {
+        self.dropped_events = self.dropped_events.saturating_add(u64::from(dropped));
+    }
+
+    /// Queues notifications of the pending member list changes, then of
+    /// `events`, for their subscribers; a session whose queue they would
+    /// take past `Limits::max_queued_bytes` is closed.
+    fn deliver(&mut self, events: &[RaisedEvent]) {
+        for s in self.queue_events(events) {
+            self.close(s);
+        }
+    }
+
+    /// Queues notifications as [`Device::deliver`] does, the pending member
+    /// list changes first; the sessions to close, left open.
+    fn queue_events(&mut self, events: &[RaisedEvent]) -> Vec<SessionId> {
+        let mut members = self.member_events();
+        let events = if members.is_empty() {
+            events
+        } else {
+            members.extend_from_slice(events);
+            &members
+        };
+        if events.is_empty() {
+            return Vec::new();
+        }
+        let (full, dropped) = self.subscriptions.deliver(
+            events,
+            &mut self.sessions,
+            self.limits.max_queued_bytes,
+            self.clock,
+        );
+        self.count_dropped(dropped);
+        full
+    }
+
+    /// Handles one whole PDU from session `s`; `Err` when it does not decode.
+    fn handle_pdu(&mut self, s: SessionId, bytes: &[u8]) -> Result<(), ()> {
+        // A type the protocol does not define is ignored (Provisional).
+        if bytes.get(7).is_some_and(|&kind| kind > 5) {
+            return Ok(());
+        }
+        let decoded = decode_pdu(bytes).map_err(|_| ())?;
+        match decoded.pdu {
+            Pdu::Commands {
+                response_required,
+                messages,
+            } => self.run_commands(s, response_required, &messages),
+            Pdu::KeepAlive(k) => {
+                // An interval of zero has no meaning in AES70-3-2024; the
+                // session is left without a heartbeat (Provisional).
+                let heartbeat = match k {
+                    KeepAlive::Seconds(0) | KeepAlive::Millis(0) => None,
+                    k => Some(k),
+                };
+                if let Some(session) = self.sessions.get_mut(&s) {
+                    session.set_heartbeat(heartbeat);
+                }
+            }
+            // Responses and notifications from a controller are ignored
+            // (Provisional).
+            Pdu::Responses(_) | Pdu::Notifications1(_) | Pdu::Notifications2(_) => {}
+        }
+        Ok(())
+    }
+
+    /// Executes `commands` in order; when a response is required, queues
+    /// one response PDU answering all of them. Should that PDU, with what is
+    /// already queued for the session, pass `Limits::max_queued_bytes`, the
+    /// remaining commands are not executed and the session is closed. Events
+    /// raised are delivered after the responses are queued, and before the
+    /// session is closed, so that the end of its locks is announced last.
+    ///
+    /// Should the events raised and not yet delivered pass
+    /// `Limits::max_queued_bytes` (counting their data and their own size),
+    /// they are delivered early: the responses so far are queued as a
+    /// response PDU of their own, then the events, and the rest of the PDU
+    /// runs on, answered in a later response PDU. An early delivery that
+    /// closes the session stops the PDU.
+    fn run_commands(&mut self, s: SessionId, response_required: bool, commands: &[Command<'_>]) {
+        let limit = self.limits.max_queued_bytes;
+        let mut events = Vec::new();
+        // The bytes held by `events`.
+        let mut pending: usize = 0;
+        let mut answers: Vec<Answer> = Vec::new();
+        let mut flushed = false;
+        // The size the response PDU would have, against the room left.
+        let mut room = self.room(s);
+        let mut total = MIN_PDU_LEN;
+        for c in commands {
+            let raised = events.len();
+            let mut out = Vec::new();
+            let result = self.execute(s, c, &mut events, &mut out);
+            pending = events
+                .get(raised..)
+                .unwrap_or_default()
+                .iter()
+                .fold(pending, |n, e| n.saturating_add(event_bytes(e)));
+            if response_required {
+                let answer = match result {
+                    Ok(count) => (c.handle, OcaStatus::OK, count, out),
+                    Err(status) => (c.handle, status, 0, Vec::new()),
+                };
+                total = total.saturating_add(RESPONSE_FIXED.saturating_add(answer.3.len()));
+                if total > room {
+                    // The responses would not fit: the events still go out,
+                    // then the session is closed.
+                    drop(answers);
+                    self.deliver(&events);
+                    self.close(s);
+                    return;
+                }
+                answers.push(answer);
+            }
+            if pending > limit {
+                let answered = response_required.then_some(answers.as_slice());
+                if !self.settle(s, answered, &mut events) {
+                    return;
+                }
+                answers.clear();
+                flushed = true;
+                pending = 0;
+                room = self.room(s);
+                total = MIN_PDU_LEN;
+            }
+        }
+        // After an early delivery, a PDU whose last command was answered
+        // then has no response PDU left to queue.
+        let answered =
+            (response_required && !(flushed && answers.is_empty())).then_some(answers.as_slice());
+        self.settle(s, answered, &mut events);
+    }
+
+    /// How many more bytes may be queued for session `s`; 0 when it is
+    /// closed.
+    fn room(&self, s: SessionId) -> usize {
+        self.sessions
+            .get(&s)
+            .map_or(0, |session| session.room(self.limits.max_queued_bytes))
+    }
+
+    /// Queues `answers`, when given, as one response PDU for session `s`,
+    /// then delivers `events` (leaving it empty); a response PDU that does
+    /// not fit closes the session once the events are delivered. Whether
+    /// session `s` is still open.
+    fn settle(
+        &mut self,
+        s: SessionId,
+        answers: Option<&[Answer]>,
+        events: &mut Vec<RaisedEvent>,
+    ) -> bool {
+        let fits = match answers {
+            Some(answers) => self.queue_responses(s, answers),
+            None => true,
+        };
+        let raised = core::mem::take(events);
+        self.deliver(&raised);
+        if !fits {
+            self.close(s);
+        }
+        self.sessions.contains_key(&s)
+    }
+
+    /// Queues one response PDU for session `s`. Should it not encode, every
+    /// command is answered `DeviceError` instead; `false` when that does not
+    /// encode or fit either, and the session is to be closed.
+    fn queue_responses(&mut self, s: SessionId, answers: &[Answer]) -> bool {
+        let limit = self.limits.max_queued_bytes;
+        let Some(session) = self.sessions.get_mut(&s) else {
+            return true;
+        };
+        let responses = answers
+            .iter()
+            .map(|(handle, status, count, params)| Response {
+                handle: *handle,
+                status: *status as u8,
+                param_count: *count,
+                params,
+            })
+            .collect();
+        let now = self.clock;
+        let queued = match session.queue(&Pdu::Responses(responses), limit, now) {
+            Err(QueueError::Encode) => {
+                session.queue(&Pdu::Responses(failed_answers(answers)), limit, now)
+            }
+            other => other,
+        };
+        queued.is_ok()
+    }
+
+    /// Executes one command from session `s`: `Ok(n)` with `n` output
+    /// parameters written to `out`, or the failure status.
+    fn execute(
+        &mut self,
+        s: SessionId,
+        c: &Command<'_>,
+        events: &mut Vec<RaisedEvent>,
+        out: &mut Vec<u8>,
+    ) -> Result<u8, OcaStatus> {
+        let class = self.tree.class(c.target).ok_or(OcaStatus::BadONo)?;
+        // Access first (deny by default), so that a read-only session
+        // learns nothing from Locked and no object code runs for it.
+        let access = self.sessions.get(&s).map_or(Access::ReadOnly, |x| x.access);
+        if access < Access::Full {
+            let needed = self
+                .objects
+                .get(&c.target)
+                .map_or(Access::Full, |o| o.method_access(c.method));
+            if access < needed {
+                return Err(OcaStatus::PermissionDenied);
+            }
+        }
+        self.tree.locks().check(c.target, class, s, c.method)?;
+        if c.method.level == 1 {
+            return self.root_method(s, c, events, out);
+        }
+        let object = self.objects.get_mut(&c.target).ok_or(OcaStatus::BadONo)?;
+        let mut cx = Context::new(
+            c.target,
+            Some(s),
+            &self.tree,
+            events,
+            Some(&mut self.subscriptions),
+        );
+        let result = object.dispatch(&mut cx, c.method, c.param_count, c.params, out);
+        let dropped = cx.dropped_events();
+        self.count_dropped(dropped);
+        result
+    }
+
+    /// Answers an `OcaRoot` (level 1) method from session `s` from the
+    /// tree, which holds the locks. None of them takes inputs; the parameter
+    /// rules are those of the generated dispatch.
+    fn root_method(
+        &mut self,
+        s: SessionId,
+        c: &Command<'_>,
+        events: &mut Vec<RaisedEvent>,
+        out: &mut Vec<u8>,
+    ) -> Result<u8, OcaStatus> {
+        const KNOWN: [MethodId; 7] = [
+            oca_root::GET_CLASS_IDENTIFICATION,
+            oca_root::GET_LOCKABLE,
+            oca_root::SET_LOCK_NO_READ_WRITE,
+            oca_root::UNLOCK,
+            oca_root::GET_ROLE,
+            oca_root::SET_LOCK_NO_WRITE,
+            oca_root::GET_LOCK_STATE,
+        ];
+        if !KNOWN.contains(&c.method) {
+            return Err(OcaStatus::BadMethod);
+        }
+        let r = inputs(c.param_count, c.params, 0)?;
+        inputs_end(&r, c.param_count, 0)?;
+        let ono = c.target;
+        let class = self.tree.class(ono).ok_or(OcaStatus::BadONo)?;
+        match c.method {
+            oca_root::GET_CLASS_IDENTIFICATION => outputs(out, 1, |o| {
+                OcaClassIdentification {
+                    class_id: OcaClassID::from(class.class_id),
+                    class_version: class.version,
+                }
+                .encode(o)
+            }),
+            oca_root::GET_LOCKABLE => {
+                let lockable = self.tree.lockable(ono).unwrap_or(false);
+                outputs(out, 1, |o| lockable.encode(o))
+            }
+            oca_root::GET_ROLE => {
+                let role = String::from(self.tree.role(ono).unwrap_or_default());
+                outputs(out, 1, |o| role.encode(o))
+            }
+            oca_root::GET_LOCK_STATE => {
+                let (state, _) = self.tree.lock(ono);
+                outputs(out, 1, |o| state.encode(o))
+            }
+            // 1.3, 1.4, 1.6.
+            _ => lock_method(&mut self.tree, ono, s, c.method, events).map(|()| 0),
+        }
+    }
+}
+
+/// Every command of `answers` answered `DeviceError`, with no outputs.
+fn failed_answers(answers: &[Answer]) -> Vec<Response<'static>> {
+    answers
+        .iter()
+        .map(|(handle, ..)| Response {
+            handle: *handle,
+            status: OcaStatus::DeviceError as u8,
+            param_count: 0,
+            params: &[],
+        })
+        .collect()
+}
+
+/// The `SynchronizeState` event of the subscription manager for
+/// `object_list`, as `ReEnableNotifications` raises it; `None` when it does
+/// not encode.
+fn synchronize_state(object_list: Vec<u32>) -> Option<RaisedEvent> {
+    let data = anyway_control_ocp1::to_bytes(&anyway_control_model::OcaObjectListEventData {
+        object_list,
+    })
+    .ok()?;
+    Some(RaisedEvent {
+        emitter: object_numbers::SUBSCRIPTION_MANAGER,
+        event: anyway_control_model::oca_subscription_manager::EVENT_SYNCHRONIZE_STATE,
+        data,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Adds to a block no session watches mark nothing to announce.
+    #[test]
+    fn unwatched_adds_keep_nothing() {
+        let mut dev = Device::new(DeviceInfo::default(), Limits::default());
+        let root = dev.root();
+        for _ in 0..1000 {
+            dev.add(root, "m", Block::new()).unwrap();
+        }
+        assert!(dev.stale_members.is_empty());
+    }
+}

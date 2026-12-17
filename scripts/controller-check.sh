@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 Chase Fiore
-# Checks the `oca` tool (tools/oca) against the virtual-amp example of
-# aes70-net: info, tree, get, set, watch and call, one OK or FAIL line
+# Checks the `anyway-control` tool (tools/anyway-control-cli) against the virtual-amp example of
+# anyway-control-net: info, tree, get, set, watch and call, one OK or FAIL line
 # each. Not part of scripts/check.sh.
 #
 #   scripts/controller-check.sh [--outside]
@@ -50,14 +50,14 @@ built() {
 }
 
 # One cargo command at a time.
-amp="$(built virtual-amp -p aes70-net --features device --example virtual-amp)" || amp=""
+amp="$(built virtual-amp -p anyway-control-net --features device --example virtual-amp)" || amp=""
 if [ -z "$amp" ]; then
     echo "error: the virtual-amp example did not build (see the compiler output above); nothing was checked" >&2
     exit 1
 fi
-oca="$(built oca -p oca --bin oca)" || oca=""
-if [ -z "$oca" ]; then
-    echo "error: oca did not build (see the compiler output above); nothing was checked" >&2
+cli="$(built anyway-control -p anyway-control-cli --bin anyway-control)" || cli=""
+if [ -z "$cli" ]; then
+    echo "error: anyway-control did not build (see the compiler output above); nothing was checked" >&2
     exit 1
 fi
 
@@ -101,21 +101,21 @@ fi
 echo "virtual-amp listening on port $port"
 amp_at="127.0.0.1:$port"
 
-# Runs oca with the arguments after $1, its output in $work/out and
+# Runs anyway-control with the arguments after $1, its output in $work/out and
 # $work/err; sets `code` to its exit status.
 run_oca() {
     code=0
-    "$oca" "$@" >"$work/out" 2>"$work/err" || code=$?
+    "$cli" "$@" >"$work/out" 2>"$work/err" || code=$?
 }
 
-# The last lines oca printed, indented, for a FAIL line.
+# The last lines anyway-control printed, indented, for a FAIL line.
 show() {
     tail -n 5 "$work/out" | sed 's/^/        out: /'
     tail -n 5 "$work/err" | sed 's/^/        err: /'
 }
 
 failed=0
-# check <label> <line> <oca arguments...>: OK when oca exits 0 and prints
+# check <label> <line> <anyway-control arguments...>: OK when anyway-control exits 0 and prints
 # a line matching the extended regular expression <line> in full.
 check() {
     local label="$1" line="$2"

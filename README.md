@@ -1,17 +1,21 @@
-# Primo Mobile
+# Anyway Control
 
-AES70 (OCA) device control in Rust: an open implementation of AES70-2024, the
-AES standard for controlling and monitoring networked audio devices. Early
-days; see "What exists today".
+Anyway Control is the control part of Anyway Audio: AES70 (OCA) device
+control in Rust, an open implementation of AES70-2024, the AES standard for
+controlling and monitoring networked audio devices. Early days; see "What
+exists today". Home page: <https://anyway.audio>.
 
-The name: in Dante's *Paradiso* the Primo Mobile is the ninth sphere, which has
-no light of its own and sets every other sphere in motion.
+Anyway Control was called Primo Mobile until 0.1.0-alpha.6 (see "Renamed"
+under "Changes since 0.1.0-alpha.6"). The AES70 and OCA names stay: they are
+the standard's.
 
 It is one of three open projects that fit together:
 
-- [Paradiso](https://github.com/TheChaseFiore/paradiso): AES67, the audio.
-- **Primo Mobile** (this one): AES70 (OCA), the control.
-- [Cielo](https://github.com/TheChaseFiore/cielo): patching, built on both.
+- [Anyway Stream](https://github.com/Anyway-Audio/anyway-stream) (called
+  Paradiso until it is renamed there): AES67, the audio.
+- **Anyway Control** (this one): AES70 (OCA), the control.
+- [Anyway Route](https://github.com/Anyway-Audio/anyway-route) (called Cielo
+  until it is renamed there): patching, built on both.
   Subscriptions live in the device, come back by themselves after a power
   cut or a pulled cable, and are set over AES70.
 
@@ -24,8 +28,8 @@ a network, shares its source under the same licence; commercial licences are
 offered for products that cannot ([COMMERCIAL.md](COMMERCIAL.md)). See
 "Licence" below.
 
-The library is six crates, all alpha releases at `0.1.0-alpha.6`: `aes70-model`,
-`aes70-ocp1`, `aes70-device`, `aes70-controller`, `aes70-net` and `aes70-web`
+The library is six crates, all alpha releases at `0.1.0-alpha.7` (AGPL-3.0-or-later; the first release under these names, once published: `0.1.0-alpha.6` was published as the `aes70-*` crates, under MPL-2.0): `anyway-control-model`,
+`anyway-control-ocp1`, `anyway-control-device`, `anyway-control-client`, `anyway-control-net` and `anyway-control-web`
 (new in this release). Expect them to
 change as the rest of the library is built. Each crate pins the others to the exact same
 version. See "Changes in 0.1.0-alpha.6" (it breaks the API and the wire
@@ -38,34 +42,36 @@ Alliance or the Audio Engineering Society.
 ## Install
 
 The crates are alpha releases; name the version, as a pre-release is not
-picked by a plain requirement:
+picked by a plain requirement. These commands work once `0.1.0-alpha.7` is
+published under the new names (until then the crates are the `aes70-*`
+`0.1.0-alpha.6`):
 
-    cargo add aes70-model@=0.1.0-alpha.6 aes70-ocp1@=0.1.0-alpha.6
-    cargo add aes70-device@=0.1.0-alpha.6 aes70-controller@=0.1.0-alpha.6
-    cargo add aes70-net@=0.1.0-alpha.6 --features device,controller
-    cargo add aes70-web@=0.1.0-alpha.6
+    cargo add anyway-control-model@=0.1.0-alpha.7 anyway-control-ocp1@=0.1.0-alpha.7
+    cargo add anyway-control-device@=0.1.0-alpha.7 anyway-control-client@=0.1.0-alpha.7
+    cargo add anyway-control-net@=0.1.0-alpha.7 --features device,controller
+    cargo add anyway-control-web@=0.1.0-alpha.7
 
 ## What exists today
 
-- `tools/aes70-gen`: a generator that reads the official class model and writes Rust source.
-- `crates/aes70-model`: the generated crate. It is `no_std` (with `alloc`), has no dependencies, and holds the AES70 data types and the class ID tables.
-- `crates/aes70-ocp1`: the OCP.1 wire protocol. It is `no_std` (with `alloc`) and depends only on `aes70-model`. It encodes and decodes every data type, builds and parses PDUs of all message types, and cuts a byte stream into PDUs. A few encodings rest on thin sources and are listed as Provisional in its README.
-- `crates/aes70-device`: the device side. Its core is `no_std` (with `alloc`): one generated trait per class for a device maker to implement, a `Device` holding the object tree and the controllers' sessions (subscriptions, keep-alives, locks), and ready-made blocks, managers and controls (gain, mute, level sensor and more). It has no networking: `aes70-net` serves a device over TCP. The `virtual-amp` example of `aes70-net` is a two-channel amplifier. See its README for what is missing.
-- `crates/aes70-controller`: the controller side. Its core is `no_std` (with `alloc`): a `Connection` that sends commands to one device, matches the answers and holds the subscriptions, with no networking of its own; a generated typed call, proxy and notification reader for every class; generic access by name with dynamic values; and a live mirror of a device's tree and watched values with a feed of changes. It has no networking: `aes70-net` connects it over TCP, the mirror reconnecting by itself. See its README.
-- `crates/aes70-net`: the network adapters, on tokio. With feature `controller` it connects a controller and runs the live mirror over TCP or any byte stream. With feature `device` it serves a device over TCP from one server with any number of listeners, and over any connected byte stream handed to it (a TLS stream, a pipe); it holds no rule of the standard of its own (its only rules are the mirror supervisor's reconnection and write queue, listed as Provisional in its README). See its README.
-- `crates/aes70-web`: the controller in a web page. A `Session` wraps the controller core for one device with no I/O and no clock (bytes in and out, milliseconds in, the next deadline out): the connection, the live mirror, requests, subscriptions, reconnection with backoff, keep-alive lapses. An `Engine` puts it behind a JSON API for JavaScript, and with feature `wasm` it is a WebAssembly module exporting `Engine`. The page's WebSocket glue is not in it yet. See its README.
-- `crates/aes70-discovery`: discovery over DNS-SD. Its rules are `no_std` (with `alloc`), with no dependency but `aes70-model`: AES70's service types and their spellings, the TXT record a device announces and the lenient reading of a received one, instance names cut to 63 bytes and renamed `Name (2)`, one record per device across its service types and interfaces, and the choice of the way to connect (TCP, then WebSocket). With feature `net` (Rust 1.85) it announces a device (one service per listener, on the listener's interface, renamed together on a conflict, goodbye on drop; feature `server` reads an `aes70-net` server's listeners and follows its device name), browses, finds a device by name (or lists every host claiming it) and gives a connector that finds it again at each attempt, over the mDNS engine of `paradiso-dns`; IPv4 only, run so far against a simulated engine and on loopback only. Several rules are Provisional (see its README). Not published.
-- `tools/oca`: `oca`, a command-line controller built on it (`info`, `tree`, `get`, `set`, `call`, `watch`, and `browse`, the devices announced on the network; a device is given by address or by name); built from this repository (`cargo run -p oca -- ...`), not published. See its README.
+- `tools/anyway-control-gen`: a generator that reads the official class model and writes Rust source.
+- `crates/anyway-control-model`: the generated crate. It is `no_std` (with `alloc`), has no dependencies, and holds the AES70 data types and the class ID tables.
+- `crates/anyway-control-ocp1`: the OCP.1 wire protocol. It is `no_std` (with `alloc`) and depends only on `anyway-control-model`. It encodes and decodes every data type, builds and parses PDUs of all message types, and cuts a byte stream into PDUs. A few encodings rest on thin sources and are listed as Provisional in its README.
+- `crates/anyway-control-device`: the device side. Its core is `no_std` (with `alloc`): one generated trait per class for a device maker to implement, a `Device` holding the object tree and the controllers' sessions (subscriptions, keep-alives, locks), and ready-made blocks, managers and controls (gain, mute, level sensor and more). It has no networking: `anyway-control-net` serves a device over TCP. The `virtual-amp` example of `anyway-control-net` is a two-channel amplifier. See its README for what is missing.
+- `crates/anyway-control-client`: the controller side. Its core is `no_std` (with `alloc`): a `Connection` that sends commands to one device, matches the answers and holds the subscriptions, with no networking of its own; a generated typed call, proxy and notification reader for every class; generic access by name with dynamic values; and a live mirror of a device's tree and watched values with a feed of changes. It has no networking: `anyway-control-net` connects it over TCP, the mirror reconnecting by itself. See its README.
+- `crates/anyway-control-net`: the network adapters, on tokio. With feature `controller` it connects a controller and runs the live mirror over TCP or any byte stream. With feature `device` it serves a device over TCP from one server with any number of listeners, and over any connected byte stream handed to it (a TLS stream, a pipe); it holds no rule of the standard of its own (its only rules are the mirror supervisor's reconnection and write queue, listed as Provisional in its README). See its README.
+- `crates/anyway-control-web`: the controller in a web page. A `Session` wraps the controller core for one device with no I/O and no clock (bytes in and out, milliseconds in, the next deadline out): the connection, the live mirror, requests, subscriptions, reconnection with backoff, keep-alive lapses. An `Engine` puts it behind a JSON API for JavaScript, and with feature `wasm` it is a WebAssembly module exporting `Engine`. The page's WebSocket glue is not in it yet. See its README.
+- `crates/anyway-control-discovery`: discovery over DNS-SD. Its rules are `no_std` (with `alloc`), with no dependency but `anyway-control-model`: AES70's service types and their spellings, the TXT record a device announces and the lenient reading of a received one, instance names cut to 63 bytes and renamed `Name (2)`, one record per device across its service types and interfaces, and the choice of the way to connect (TCP, then WebSocket). With feature `net` (Rust 1.85) it announces a device (one service per listener, on the listener's interface, renamed together on a conflict, goodbye on drop; feature `server` reads an `anyway-control-net` server's listeners and follows its device name), browses, finds a device by name (or lists every host claiming it) and gives a connector that finds it again at each attempt, over the mDNS engine of `paradiso-dns`; IPv4 only, run so far against a simulated engine and on loopback only. Several rules are Provisional (see its README). Not published.
+- `tools/anyway-control-cli`: `anyway-control`, a command-line controller built on it (`info`, `tree`, `get`, `set`, `call`, `watch`, and `browse`, the devices announced on the network; a device is given by address or by name); built from this repository (`cargo run -p anyway-control-cli -- ...`), not published. See its README.
 
 Both sides speak OCP.1 over TCP, or over a byte stream you supply (a TLS
 stream, a pipe): no UDP, no TLS of its own. Announcement and discovery
-(mDNS / DNS-SD) are in `aes70-discovery` with feature `net`: the
-`virtual-amp` example announces itself with it, and `oca browse` and `oca`
+(mDNS / DNS-SD) are in `anyway-control-discovery` with feature `net`: the
+`virtual-amp` example announces itself with it, and `anyway-control browse` and `anyway-control`
 by name find devices with it (run so far on loopback only, and against a
 simulated engine). Nothing here has been checked
 against the text of the standard, a real device or the AES70 compliance tool.
 The device side has been driven by one outside controller, AES70py
-(`scripts/device-check.sh`); the controller side, through `oca`, has read
+(`scripts/device-check.sh`); the controller side, through `anyway-control`, has read
 the public AES70 test devices (`scripts/controller-check.sh --outside`).
 
 ## Trust and security
@@ -73,7 +79,7 @@ the public AES70 test devices (`scripts/controller-check.sh --outside`).
 **Anyone who can reach a device's listener can control it.** There is no
 login and no encryption: AES70's secure sessions are not implemented and the
 crates have no TLS of their own (a TLS stream can be handed to a server).
-Any AES70 controller, `oca`, or any web page that may open the WebSocket
+Any AES70 controller, `anyway-control`, or any web page that may open the WebSocket
 (`Origin` policy `SameHost` by default, so only the device's own page) can
 read and write every control the device exposes.
 
@@ -104,8 +110,8 @@ gear:
 - **A hardware AES70 device.** Our controller has read the public AES70 test
   devices (`scripts/controller-check.sh --outside`, 2026-12-17) and our
   device has been driven by AES70py (`scripts/device-check.sh`), and that is
-  all. No maker's device has been tried, either side. Send `oca info` and
-  `oca tree` output, and what a set did.
+  all. No maker's device has been tried, either side. Send `anyway-control info` and
+  `anyway-control tree` output, and what a set did.
 - **The AES70 compliance tool.** Not owned, and its terms are not known to
   us. `virtual-amp` has not been run against it.
 - **A second independent controller**, a maker's app. Only AES70py has
@@ -121,7 +127,7 @@ gear:
   on loopback and against a simulated engine only, never beside the system's
   own responders (`avahi-browse`, `dns-sd`), nor over Wi-Fi.
 - **Recovery after a link goes down and up.** After the device's process is
-  killed and started again, the page and the controller (`oca`, over TCP and
+  killed and started again, the page and the controller (`anyway-control`, over TCP and
   over WebSocket) say the connection is lost, come back with the new
   device's values and get later changes (`scripts/recovery-check.sh`, and
   the page's test in `scripts/web-node-test.sh`; loopback only). A controller
@@ -136,39 +142,39 @@ gear:
 
 ## Layout
 
-- `tools/aes70-gen/`: the generator, its tests, and `overrides.toml`.
-- `tools/oca/`: `oca`, a command-line controller (`oca info`, `oca tree`, `oca get`, `oca set`, `oca call`, `oca watch`, `oca browse`); not published.
-- `crates/aes70-model/`: the generated model crate; the files in `src/generated/` are never edited by hand.
-- `crates/aes70-ocp1/`: the wire protocol crate; `src/generated.rs` is written by the generator and never edited by hand.
-- `crates/aes70-device/`: the device-side crate; `src/generated.rs` is written by the generator and never edited by hand.
-- `crates/aes70-controller/`: the controller-side crate; `src/generated.rs` is written by the generator and never edited by hand.
-- `crates/aes70-net/`: the tokio network adapters (device server over TCP and any byte stream); no generated code.
-- `crates/aes70-web/`: the browser crate (session, JSON API, wasm exports); no generated code.
-- `crates/aes70-discovery/`: the DNS-SD rules (service types, TXT, instance names, device table, picker), and with feature `net` announce, browse, find and connector over `paradiso-dns`; no generated code.
+- `tools/anyway-control-gen/`: the generator, its tests, and `overrides.toml`.
+- `tools/anyway-control-cli/`: `anyway-control`, a command-line controller (`anyway-control info`, `anyway-control tree`, `anyway-control get`, `anyway-control set`, `anyway-control call`, `anyway-control watch`, `anyway-control browse`); not published.
+- `crates/anyway-control-model/`: the generated model crate; the files in `src/generated/` are never edited by hand.
+- `crates/anyway-control-ocp1/`: the wire protocol crate; `src/generated.rs` is written by the generator and never edited by hand.
+- `crates/anyway-control-device/`: the device-side crate; `src/generated.rs` is written by the generator and never edited by hand.
+- `crates/anyway-control-client/`: the controller-side crate; `src/generated.rs` is written by the generator and never edited by hand.
+- `crates/anyway-control-net/`: the tokio network adapters (device server over TCP and any byte stream); no generated code.
+- `crates/anyway-control-web/`: the browser crate (session, JSON API, wasm exports); no generated code.
+- `crates/anyway-control-discovery/`: the DNS-SD rules (service types, TXT, instance names, device table, picker), and with feature `net` announce, browse, find and connector over `paradiso-dns`; no generated code.
 - `scripts/check.sh`: the full check.
 - `scripts/interop.sh`: checks the wire protocol against AES70py (needs `reference/aes70py` or `pip install aes70py==1.2`, and Python 3.12 or newer; not part of the full check; CI runs it).
-- `scripts/no-real-mdns.sh`: fails if a test runs `oca` other than through `tools/oca/tests/support/oca.rs`, or if code outside three gated places, or a doc code block that runs, can start a real multicast DNS driver (part of the full check).
+- `scripts/no-real-mdns.sh`: fails if a test runs `anyway-control` other than through `tools/anyway-control-cli/tests/support/anyway_control.rs`, or if code outside three gated places, or a doc code block that runs, can start a real multicast DNS driver (part of the full check).
 - `scripts/device-check.sh`: starts the `virtual-amp` example on 127.0.0.1 and drives it with AES70py as the controller (same needs; not part of the full check; CI runs it).
-- `scripts/controller-check.sh`: starts the `virtual-amp` example and runs every `oca` command against it; `--outside` adds read-only runs against the public AES70 test devices (not part of the full check).
-- `scripts/recovery-check.sh`: kills the `virtual-amp` process while two `oca watch` controllers (TCP and WebSocket) watch it, starts a new one on the same ports, and checks that each says the connection is lost, comes back with the new device's value and gets a later change (loopback; run by CI, not part of the full check).
-- `scripts/web-size.sh`: builds `aes70-web`'s WebAssembly module in release, prints its size raw and gzipped and fails over 200,000 bytes gzipped (needs the wasm-bindgen CLI of `Cargo.lock`'s version; run by CI, not part of the full check).
+- `scripts/controller-check.sh`: starts the `virtual-amp` example and runs every `anyway-control` command against it; `--outside` adds read-only runs against the public AES70 test devices (not part of the full check).
+- `scripts/recovery-check.sh`: kills the `virtual-amp` process while two `anyway-control watch` controllers (TCP and WebSocket) watch it, starts a new one on the same ports, and checks that each says the connection is lost, comes back with the new device's value and gets a later change (loopback; run by CI, not part of the full check).
+- `scripts/web-size.sh`: builds `anyway-control-web`'s WebAssembly module in release, prints its size raw and gzipped and fails over 200,000 bytes gzipped (needs the wasm-bindgen CLI of `Cargo.lock`'s version; run by CI, not part of the full check).
 - `scripts/msrv.sh`: each library crate on the `rust-version` it declares (part of the full check; CI fails if a toolchain is missing).
-- `scripts/semver-report.sh`: `cargo semver-checks` against the last release on crates.io; blocking from the second beta (the first beta, whose baseline is an alpha, only reports) for the frozen crates `aes70-model`, `aes70-ocp1`, `aes70-device` and `aes70-controller` (`aes70-net` and `aes70-web` only report); CI runs it.
+- `scripts/semver-report.sh`: `cargo semver-checks` against the last release on crates.io; blocking from the second beta (the first beta, whose baseline is an alpha, only reports) for the frozen crates `anyway-control-model`, `anyway-control-ocp1`, `anyway-control-device` and `anyway-control-client` (`anyway-control-net` and `anyway-control-web` only report); CI runs it.
 - `scripts/web-node-test.sh`: builds that module for Node, starts the `virtual-amp` example with its web listener on 127.0.0.1 and drives the module against it over WebSocket from Node 22, with Node's own `WebSocket` (needs Node 22 or newer and the wasm-bindgen CLI of `Cargo.lock`'s version; part of the full check).
-- `scripts/web-page.sh`: builds the `virtual-amp` example's control page (the module and its glue for the browser, the page's own files, gzipped copies) into one directory for `virtual-amp --web ADDR --page DIR`, and prints its sizes; it writes only its ten file names and refuses a directory holding anything else, a symbolic link, or a path in the repository git does not ignore (`--self-test` tests those rules); see `crates/aes70-net/examples/virtual-amp-page/README.md` (part of the full check, through `scripts/web-node-test.sh`).
+- `scripts/web-page.sh`: builds the `virtual-amp` example's control page (the module and its glue for the browser, the page's own files, gzipped copies) into one directory for `virtual-amp --web ADDR --page DIR`, and prints its sizes; it writes only its ten file names and refuses a directory holding anything else, a symbolic link, or a path in the repository git does not ignore (`--self-test` tests those rules); see `crates/anyway-control-net/examples/virtual-amp-page/README.md` (part of the full check, through `scripts/web-node-test.sh`).
 - `scripts/web-page-test.sh`: the control page without a browser: the build script's self-test, a static check of its files against the web listener's Content-Security-Policy (`scripts/web-page-check.sh`) and its pure logic under Node (part of the full check).
-- `scripts/web-tools.sh`: installs that wasm-bindgen CLI into `~/.cache/primo-wasm-tools` (CI runs it before the check).
+- `scripts/web-tools.sh`: installs that wasm-bindgen CLI into `~/.cache/anyway-control-wasm-tools` (CI runs it before the check).
 - `reference/`: the official model file and reference checkouts (not committed).
 
 ## Check
 
     scripts/check.sh
 
-This runs formatting, clippy, the tests, the generator in `--check` mode (skipped when the model file is absent), the documentation (with `-D warnings`), a build of `aes70-model`, `aes70-ocp1`, `aes70-device` and `aes70-controller` for `thumbv7em-none-eabihf`, and the same four and `aes70-web` for `wasm32-unknown-unknown`, `aes70-device` and `aes70-controller` with and without their `std` feature and `aes70-web` with and without `wasm` (skipped, with a `SKIP` line, when that target is not installed: `rustup target add wasm32-unknown-unknown`).
+This runs formatting, clippy, the tests, the generator in `--check` mode (skipped when the model file is absent), the documentation (with `-D warnings`), a build of `anyway-control-model`, `anyway-control-ocp1`, `anyway-control-device` and `anyway-control-client` for `thumbv7em-none-eabihf`, and the same four and `anyway-control-web` for `wasm32-unknown-unknown`, `anyway-control-device` and `anyway-control-client` with and without their `std` feature and `anyway-control-web` with and without `wasm` (skipped, with a `SKIP` line, when that target is not installed: `rustup target add wasm32-unknown-unknown`).
 
-For `aes70-web` the check runs clippy (with `wasm`), the documentation, a check with Rust 1.83.0, the `wasm32-unknown-unknown` builds above, and `scripts/web-node-test.sh`: the wasm module, built for Node, against `virtual-amp`'s web listener over WebSocket, then the control page's script, in a stand-in DOM under Node (not a browser), against the same device (about 15 s with the build cached). `scripts/web-page-test.sh` checks the page's files statically (no inline script or style, no URL to anywhere else) and tests its pure logic under Node. That test prints a `SKIP` line with the reason, as the checks above do, when Node, the `wasm32-unknown-unknown` target or the wasm-bindgen CLI is missing (`scripts/web-tools.sh` installs the CLI); with `AES70_REQUIRE_WEB=1`, which CI sets, a missing tool fails the check. A Node older than 22 (the first with `WebSocket` on by default) fails it always. `scripts/controller-check.sh` is run by hand and is not in CI; `scripts/interop.sh` and `scripts/device-check.sh` run in CI's `aes70py` job (AES70py 1.2 from PyPI), and `scripts/web-size.sh` in the Linux job.
+For `anyway-control-web` the check runs clippy (with `wasm`), the documentation, a check with Rust 1.83.0, the `wasm32-unknown-unknown` builds above, and `scripts/web-node-test.sh`: the wasm module, built for Node, against `virtual-amp`'s web listener over WebSocket, then the control page's script, in a stand-in DOM under Node (not a browser), against the same device (about 15 s with the build cached). `scripts/web-page-test.sh` checks the page's files statically (no inline script or style, no URL to anywhere else) and tests its pure logic under Node. That test prints a `SKIP` line with the reason, as the checks above do, when Node, the `wasm32-unknown-unknown` target or the wasm-bindgen CLI is missing (`scripts/web-tools.sh` installs the CLI); with `AES70_REQUIRE_WEB=1`, which CI sets, a missing tool fails the check. A Node older than 22 (the first with `WebSocket` on by default) fails it always. `scripts/controller-check.sh` is run by hand and is not in CI; `scripts/interop.sh` and `scripts/device-check.sh` run in CI's `aes70py` job (AES70py 1.2 from PyPI), and `scripts/web-size.sh` in the Linux job.
 
-The check also builds each crate with the Rust of its `rust-version` (1.81.0 for `aes70-model`, `aes70-ocp1` and `aes70-discovery`, 1.82.0 for `aes70-device`, 1.83.0 for `aes70-controller` and `aes70-web`, 1.85.0 for `aes70-net` and `aes70-discovery` with feature `net`) when that toolchain is installed (`rustup toolchain install 1.85.0 --profile minimal`), and prints a `SKIP` line otherwise; with `AES70_REQUIRE_TOOLCHAINS=1`, which CI sets, a missing toolchain or `wasm32-unknown-unknown` target fails the check.
+The check also builds each crate with the Rust of its `rust-version` (1.81.0 for `anyway-control-model`, `anyway-control-ocp1` and `anyway-control-discovery`, 1.82.0 for `anyway-control-device`, 1.83.0 for `anyway-control-client` and `anyway-control-web`, 1.85.0 for `anyway-control-net` and `anyway-control-discovery` with feature `net`) when that toolchain is installed (`rustup toolchain install 1.85.0 --profile minimal`), and prints a `SKIP` line otherwise; with `AES70_REQUIRE_TOOLCHAINS=1`, which CI sets, a missing toolchain or `wasm32-unknown-unknown` target fails the check.
 
 Without the model file, the checks and tests that need it print `SKIP: reference model absent` and pass. Set `AES70_REQUIRE_MODEL=1` to make its absence a failure instead, in `scripts/check.sh` and in every test that reads the model:
 
@@ -176,14 +182,61 @@ Without the model file, the checks and tests that need it print `SKIP: reference
 
 ## Regenerate
 
-    cargo run -p aes70-gen -- --xmi reference/AES70-2-2024-AnnexA.xmi --out crates/aes70-model/src/generated --ocp1-out crates/aes70-ocp1/src --device-out crates/aes70-device/src --controller-out crates/aes70-controller/src
+    cargo run -p anyway-control-gen -- --xmi reference/AES70-2-2024-AnnexA.xmi --out crates/anyway-control-model/src/generated --ocp1-out crates/anyway-control-ocp1/src --device-out crates/anyway-control-device/src --controller-out crates/anyway-control-client/src
 
-This writes the model crate's `src/generated/`, and the `src/generated.rs` of `aes70-ocp1`, `aes70-device` and `aes70-controller`. Add `--check` to compare without writing: it exits 3 and lists the stale files if the committed files differ. The second line of `generated/mod.rs` is the SHA-256 of the model file the code was generated from, so `--check` also reports a different model file as stale.
+This writes the model crate's `src/generated/`, and the `src/generated.rs` of `anyway-control-ocp1`, `anyway-control-device` and `anyway-control-client`. Add `--check` to compare without writing: it exits 3 and lists the stale files if the committed files differ. The second line of `generated/mod.rs` is the SHA-256 of the model file the code was generated from, so `--check` also reports a different model file as stale.
 
 ## Changes since 0.1.0-alpha.6
 
 Not released yet. The first steps of secure control: who may connect, and
 read-only sessions.
+
+- **Renamed:** the project is Anyway Control (it was Primo Mobile), and its
+  repository is `Anyway-Audio/anyway-control`. Every crate has a new name;
+  the code, the version line (the new crates start at `0.1.0-alpha.7`, the next number after the old `aes70-*` `0.1.0-alpha.6`) and the public API are
+  the same, so the new crate is a straight rename of the old one. The old
+  `aes70-*` crates stay on crates.io as they are (no yank); a later release
+  of each will only point to the new name. Keywords keep `aes70`, `oca` and
+  `ocp1`, so a search for the standard still finds them.
+
+  | Was | Is |
+  |---|---|
+  | `aes70-model` | `anyway-control-model` |
+  | `aes70-ocp1` | `anyway-control-ocp1` |
+  | `aes70-device` | `anyway-control-device` |
+  | `aes70-controller` | `anyway-control-client` |
+  | `aes70-net` | `anyway-control-net` |
+  | `aes70-web` | `anyway-control-web` |
+  | `aes70-discovery` (not published) | `anyway-control-discovery` |
+  | `aes70-gen` (not published) | `anyway-control-gen` |
+  | `oca` (`tools/oca`, not published) | `anyway-control-cli` (`tools/anyway-control-cli`) |
+
+  In Rust code, `aes70_net` is now `anyway_control_net`, and so on (the
+  controller's library name is `anyway_control_client`). The history below,
+  for releases up to `0.1.0-alpha.6`, keeps the names of the time.
+  `anyway-control-discovery` and the command-line tool still depend on
+  `paradiso-dns`, which keeps its name until Anyway Stream is renamed.
+
+- **Changed (the command line, announced strings, variables):**
+  - The command-line tool's program is `anyway-control`, not `oca`, so that
+    `anyway control ...` works through the git-style dispatch of the
+    `anyway` command (it runs `anyway-<subcommand>` from the `PATH`). There
+    is no `oca` alias. Its messages on stderr start with `anyway-control:`
+    where they started with `oca:`.
+  - Environment variables of the tool: `ANYWAY_CONTROL_NO_MDNS`,
+    `ANYWAY_CONTROL_MDNS_TEST_FAKE` and `ANYWAY_CONTROL_MDNS_TEST_NETWORK`.
+    The old names (`OCA_NO_MDNS`, `OCA_MDNS_TEST_FAKE`,
+    `OCA_MDNS_TEST_NETWORK`) are still read when the new one is not set,
+    with a note on stderr, and will be dropped in a later release. The
+    `AES70_*` variables of the test scripts are named after the standard and
+    are unchanged.
+  - The `virtual-amp` example announces itself with manufacturer
+    "Anyway Audio" (it was "Primo Mobile"). DNS-SD service types
+    (`_oca._tcp`, `_ocaws._tcp`), the WebSocket path and subprotocol, and
+    everything else on the wire are the standard's and are unchanged.
+  - The wasm-bindgen CLI is installed into
+    `~/.cache/anyway-control-wasm-tools` (the scripts still find
+    `~/.cache/primo-wasm-tools`).
 
 - **Changed (licence):** from this release on, every crate is licensed
   under AGPL-3.0-or-later (the GNU Affero General Public License, version 3
@@ -201,21 +254,21 @@ read-only sessions.
   "Source (AGPL)" link to this repository; `scripts/web-page-check.sh`
   allows exactly that one link.
 
-- `aes70-net`, **behaviour change**: the device server's listeners accept
+- `anyway-control-net`, **behaviour change**: the device server's listeners accept
   only loopback peers and peers on the local subnet the connection arrived
   on (`PeerFilter::LocalSubnets`, the new default); `PeerFilter::Any`
   restores the old behaviour. Refusals are counted and reported. New
   dependency of its feature `device`: `if-addrs` (MIT OR BSD-3-Clause,
   already in the workspace).
-- `aes70-device`: per-session access levels (`Access::Full`,
+- `anyway-control-device`: per-session access levels (`Access::Full`,
   `Access::ReadOnly`); a read-only session is answered `PermissionDenied`
   for every method that is not a read (deny by default), and read-only
   sessions get at most half of the session table. Sessions are full
   unless the server's access policy says otherwise
-  (`ServerBuilder::access_policy`, `network_access` in `aes70-net`), so
+  (`ServerBuilder::access_policy`, `network_access` in `anyway-control-net`), so
   nothing changes by default.
 
-See the `aes70-device` and `aes70-net` READMEs.
+See the `anyway-control-device` and `anyway-control-net` READMEs.
 
 ## Changes in 0.1.0-alpha.6
 
@@ -664,9 +717,9 @@ The model is AES70-2-2024 Annex A, the standard's class structure as an XMI file
 
 The generated code takes the standard's names, ID numbers and method signatures from that model. It does not copy the model's descriptive text.
 
-`tools/aes70-gen/overrides.toml` records every correction to the official model, each with its reason. Entries marked Provisional are best readings of the model that still need checking against the text of the standard. Its header lists every override kind and what the generator checks for each.
+`tools/anyway-control-gen/overrides.toml` records every correction to the official model, each with its reason. Entries marked Provisional are best readings of the model that still need checking against the text of the standard. Its header lists every override kind and what the generator checks for each.
 
-The class tables link each property to the method that reads it (`getter`) and the one that writes it (`setter`). The rule: the getter is the class's current method `Get` + the property's name, with no inputs and an output of the property's type (outputs of that type named `min…` / `max…` are its limits); the setter is `Set` + the property's name, with exactly one input of the property's type. Types are compared after replacing each typedef by its target (inside generic arguments too), so a typedef and its target link. An old (alias) property name takes the links of its current name. Where a method has another name, an `[[accessor]]` override names it (`getter = ""` or `setter = ""` forces none; `value_output` picks the getter's value output and skips its type check). Properties left without a getter are pinned in `crates/aes70-model/tests/unlinked_properties.txt`; the generator prints the counts.
+The class tables link each property to the method that reads it (`getter`) and the one that writes it (`setter`). The rule: the getter is the class's current method `Get` + the property's name, with no inputs and an output of the property's type (outputs of that type named `min…` / `max…` are its limits); the setter is `Set` + the property's name, with exactly one input of the property's type. Types are compared after replacing each typedef by its target (inside generic arguments too), so a typedef and its target link. An old (alias) property name takes the links of its current name. Where a method has another name, an `[[accessor]]` override names it (`getter = ""` or `setter = ""` forces none; `value_output` picks the getter's value output and skips its type check). Properties left without a getter are pinned in `crates/anyway-control-model/tests/unlinked_properties.txt`; the generator prints the counts.
 
 ## Sponsoring
 
@@ -717,7 +770,7 @@ That openness comes only from the conditions of a commercial licence
 ([COMMERCIAL.md](COMMERCIAL.md)) and of the "compatible" label
 ([TRADEMARKS.md](TRADEMARKS.md)).
 
-Serving `aes70-web`'s WebAssembly module (or the `virtual-amp` control
+Serving `anyway-control-web`'s WebAssembly module (or the `virtual-amp` control
 page) to browsers ships it to them, so the source is owed even for an
 unchanged module; the page links to it. Whether a separate JavaScript user
 interface that uses the module only through its JSON facade is a work based

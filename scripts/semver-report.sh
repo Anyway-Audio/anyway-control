@@ -15,16 +15,16 @@
 # checks".
 #
 # Frozen crates (gate M-B-09's proposal; edit the list to change it):
-#   aes70-model, aes70-ocp1, aes70-device, aes70-controller
-# Reported only: aes70-net (its tokio-tungstenite types are exempt) and
-# aes70-web. Not checked: aes70-discovery, oca and aes70-gen (not
+#   anyway-control-model, anyway-control-ocp1, anyway-control-device, anyway-control-client
+# Reported only: anyway-control-net (its tokio-tungstenite types are exempt) and
+# anyway-control-web. Not checked: anyway-control-discovery, anyway-control-cli and anyway-control-gen (not
 # published), and the `test-support` features (no stability promise).
 #
 # Needs cargo-semver-checks on the PATH (CI installs a pinned version: see
 # .github/workflows/ci.yml) and network access to crates.io.
 
 set -uo pipefail
-frozen=" aes70-model aes70-ocp1 aes70-device aes70-controller "
+frozen=" anyway-control-model anyway-control-ocp1 anyway-control-device anyway-control-client "
 root=$(git rev-parse --show-toplevel 2>/dev/null || pwd)
 cd "$root"
 
@@ -61,9 +61,62 @@ blocks() {
   return 0
 }
 
+# The rename from aes70-* (transition). Until a crate has a release under
+# its new name on crates.io, its baseline is the latest release of the old
+# crate, with [package] name rewritten to the new name: cargo-semver-checks
+# finds the baseline package by the current package's name, and takes the
+# library name from the manifest (the package name and, as cargo package
+# writes it into the tarball, the [lib] name), so the rewrite is enough for a crate that
+# depends on no renamed sibling (--baseline-root; --baseline-rev does not
+# work across a rename). A crate that depends on renamed siblings still
+# resolves the old sibling names from crates.io, so the types it re-exports
+# have other paths in the baseline: a break reported for that reason is a
+# false one, which is why this report does not block while the baseline is
+# an alpha. Delete this map, and old_baseline, after the first release of
+# the new names; check() then asks crates.io for the new name itself.
+declare -A old_name=(
+  [anyway-control-model]=aes70-model
+  [anyway-control-ocp1]=aes70-ocp1
+  [anyway-control-device]=aes70-device
+  [anyway-control-client]=aes70-controller
+  [anyway-control-net]=aes70-net
+  [anyway-control-web]=aes70-web
+)
+baseline_dirs=()
+trap 'rm -rf "${baseline_dirs[@]}"' EXIT
+
+# Whether crate $1 has a release on crates.io.
+on_crates_io() {
+  curl -fsS -o /dev/null -A "anyway-control-ci semver-report" "https://crates.io/api/v1/crates/$1" 2>/dev/null
+}
+
+# Prints the directory of the renamed baseline of crate $1 (old name $2).
+old_baseline() {
+  local crate=$1 old=$2 version dir
+  version=$(curl -fsS -A "anyway-control-ci semver-report" "https://crates.io/api/v1/crates/$old" |
+    python3 -c 'import json,sys; print(json.load(sys.stdin)["crate"]["max_version"])') || return 1
+  dir=$(mktemp -d) || return 1
+  baseline_dirs+=("$dir")
+  curl -fsSL -A "anyway-control-ci semver-report" "https://crates.io/api/v1/crates/$old/$version/download" |
+    tar -xz -C "$dir" --strip-components=1 || return 1
+  grep -q "^name = \"$old\"\$" "$dir/Cargo.toml" || return 1
+  # The package name, and the library name that cargo package writes out
+  # in full (name = "aes70_model").
+  sed -i -e "s/^name = \"$old\"\$/name = \"$crate\"/" \
+    -e "s/^name = \"${old//-/_}\"\$/name = \"${crate//-/_}\"/" "$dir/Cargo.toml"
+  printf '%s\n' "$dir"
+}
+
 check() { # $1 = crate, rest = arguments for cargo semver-checks
-  local crate=$1 out status baseline
+  local crate=$1 out status baseline root
   shift
+  if [ -n "${old_name[$crate]:-}" ] && ! on_crates_io "$crate"; then
+    if root=$(old_baseline "$crate" "${old_name[$crate]}"); then
+      set -- "$@" --baseline-root "$root"
+    else
+      echo "::warning title=semver-checks::$crate: no baseline (not on crates.io under its new name, and the old crate ${old_name[$crate]} could not be prepared)"
+    fi
+  fi
   out=$(mktemp)
   echo "::group::$crate $*"
   cargo semver-checks --package "$crate" --release-type minor "$@" 2>&1 | tee "$out"
@@ -93,12 +146,12 @@ check() { # $1 = crate, rest = arguments for cargo semver-checks
 }
 
 # With the features a user gets.
-check aes70-model --default-features
-check aes70-ocp1 --default-features
-check aes70-device --default-features --features std
-check aes70-controller --default-features --features std
-check aes70-net --default-features --features controller,device,websocket,web
-check aes70-web --default-features
+check anyway-control-model --default-features
+check anyway-control-ocp1 --default-features
+check anyway-control-device --default-features --features std
+check anyway-control-client --default-features --features std
+check anyway-control-net --default-features --features controller,device,websocket,web
+check anyway-control-web --default-features
 
 {
   echo "## Semver report"

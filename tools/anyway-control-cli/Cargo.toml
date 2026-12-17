@@ -1,0 +1,58 @@
+[package]
+name = "anyway-control-cli"
+description = "Anyway Control command line: an AES70 (OCA) controller: reads a device's identity and object tree, gets and sets properties, calls methods"
+edition.workspace = true
+# anyway-control-net needs 1.85 (tokio); clap 4.6 needs no more.
+rust-version = "1.85"
+license.workspace = true
+version.workspace = true
+publish = false
+
+# The program is `anyway-control` (it was `oca`), so that `anyway control ...`
+# works through the `anyway` command's git-style dispatch (it runs
+# `anyway-<subcommand>` from the PATH).
+[[bin]]
+name = "anyway-control"
+path = "src/main.rs"
+
+[dependencies]
+anyway-control-client = { path = "../../crates/anyway-control-client" }
+# `anyway-control browse`, and a device argument that is a name: DNS-SD over paradiso-dns.
+anyway-control-discovery = { path = "../../crates/anyway-control-discovery", features = ["net"] }
+# Only for feature test-hooks (its Mdns::start_for_test); the same crate
+# anyway-control-discovery uses.
+paradiso-dns = { version = "=0.1.0-beta.1", features = ["std"], optional = true }
+anyway-control-net = { path = "../../crates/anyway-control-net", features = ["controller", "websocket"] }
+clap = { version = "4.6.10", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", default-features = false, features = ["macros", "net", "rt", "time"] }
+
+[features]
+# The build the tests run: no real multicast DNS driver is compiled in.
+# ANYWAY_CONTROL_MDNS_TEST_FAKE puts anyway-control on anyway-control-discovery's simulated engine,
+# ANYWAY_CONTROL_MDNS_TEST_NETWORK=<group>:<port> on paradiso-dns's loopback-only
+# test driver; neither set, a name fails (exit 2). Not for use otherwise.
+test-hooks = ["dep:paradiso-dns", "paradiso-dns/test-hooks"]
+
+[dev-dependencies]
+# The amplifier the loopback test announces (announce_server).
+anyway-control-discovery = { path = "../../crates/anyway-control-discovery", features = ["server"] }
+anyway-control-device = { path = "../../crates/anyway-control-device" }
+anyway-control-net = { path = "../../crates/anyway-control-net", features = ["controller", "device", "web"] }
+serde_json = "1"
+tokio = { version = "1", default-features = false, features = ["net", "rt", "time"] }
+
+# Every test that runs the program needs the test-hooks build, which
+# has no path to a real multicast DNS driver (src/engine.rs); check.sh
+# and CI run them with --features test-hooks.
+[[test]]
+name = "cli"
+required-features = ["test-hooks"]
+
+[[test]]
+name = "watch"
+required-features = ["test-hooks"]
+
+[[test]]
+name = "discovery_loopback"
+required-features = ["test-hooks"]

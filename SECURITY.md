@@ -4,7 +4,7 @@
 
 Report it privately, through GitHub's private vulnerability reporting: the
 **Report a vulnerability** button on this repository's **Security** tab
-(https://github.com/TheChaseFiore/primo-mobile/security/advisories/new).
+(https://github.com/Anyway-Audio/anyway-control/security/advisories/new).
 Please do not open a public issue, pull request or discussion for it. If
 the button is missing, open a public issue that says only that you have
 something to report privately, with no detail.
@@ -17,16 +17,16 @@ your own network's addresses and host names first.
 
 - Every parser fed by the network: OCP.1 messages, the WebSocket and HTTP
   handling of the web listener, and the DNS-SD records of
-  `aes70-discovery`, in `aes70-ocp1`, `aes70-device`, `aes70-controller`,
-  `aes70-net`, `aes70-web` and `aes70-discovery`.
+  `anyway-control-discovery`, in `anyway-control-ocp1`, `anyway-control-device`, `anyway-control-client`,
+  `anyway-control-net`, `anyway-control-web` and `anyway-control-discovery`.
 - Anything reachable from the network while a device built on these
-  crates, or `oca`, runs: a panic, a hang, unbounded memory or CPU,
+  crates, or `anyway-control`, runs: a panic, a hang, unbounded memory or CPU,
   reading or writing outside a buffer.
 
 Out of scope: what a device built on these crates allows anyone on the
 network to do. There is no TLS of its own, no login and no secure
 sessions: anyone who can reach such a device can control it with any
-client (another browser, `oca`, any AES70 controller). By default a
+client (another browser, `anyway-control`, any AES70 controller). By default a
 server accepts only this machine and the local subnet, which keeps out
 other networks and not a neighbour (a source address can be forged). The
 README's "Trust and security" says the same. Reports that a limit does not hold
@@ -35,7 +35,7 @@ are in scope.
 
 ## Supported versions
 
-Primo Mobile is alpha: the published crates are `0.1.0-alpha.6`. Only the
+Anyway Control is alpha: the crates are published as `aes70-*` `0.1.0-alpha.6` and, from the first release under the new names, as `anyway-control-*` `0.1.0-alpha.7`. Only the
 latest published version of each crate, and `main`, receive fixes; there
 are no backports.
 

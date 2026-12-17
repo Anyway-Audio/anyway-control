@@ -4,21 +4,22 @@ members = ["crates/*", "tools/*"]
 
 [workspace.package]
 edition = "2021"
-# aes70-model and aes70-ocp1 build on this version (scripts/check.sh checks
+# anyway-control-model and anyway-control-ocp1 build on this version (scripts/check.sh checks
 # them with 1.81.0 when it is installed; core::error::Error needs 1.81).
-# aes70-device (1.82), aes70-controller (1.83, for its generated code), aes70-net
-# (1.85, the version tokio 1.54 declares) and aes70-gen set their own, higher
+# anyway-control-device (1.82), anyway-control-client (1.83, for its generated code), anyway-control-net
+# (1.85, the version tokio 1.54 declares) and anyway-control-gen set their own, higher
 # ones.
 rust-version = "1.81"
 license = "AGPL-3.0-or-later"
-version = "0.1.0-alpha.6"
-repository = "https://github.com/TheChaseFiore/primo-mobile"
+version = "0.1.0-alpha.7"
+repository = "https://github.com/Anyway-Audio/anyway-control"
+homepage = "https://anyway.audio"
 keywords = ["aes70", "oca", "audio", "control", "ocp1"]
 categories = ["multimedia::audio", "no-std"]
 # Each crate opts in to crates.io when it is ready.
 publish = false
 
-# The WebAssembly module of aes70-web (scripts/web-size.sh,
+# The WebAssembly module of anyway-control-web (scripts/web-size.sh,
 # scripts/web-node-test.sh): small over fast. opt-level z gave 182,526 bytes
 # gzipped against 189,747 for s (wasm-bindgen 0.2.130, rustc 1.100.1).
 [profile.wasm-release]
