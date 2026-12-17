@@ -1,0 +1,15 @@
+# AES70py for CI (gates M-B-02, M-B-05), installed with
+#   pip install --require-hashes --no-deps -r scripts/aes70py-requirements.txt
+# Hashes (sha256) from the PyPI JSON API, 2026-12-17. --no-deps: AES70py also
+# declares websocket-client and zeroconf, which the two scripts' code paths
+# (OCP.1 codec, TCP connection) do not import; promise needs six.
+# promise 2.3 has only a source distribution; pip builds it (its build tools
+# are not hashed).
+aes70py==1.2 \
+    --hash=sha256:08735378428af09632b12c287bbc31a515caa6dc04699c6f17842a53ba7e543d \
+    --hash=sha256:06f9190e27721acecc5ab642bca75de002a20fb0fa9f873c8280574ec23456ae
+promise==2.3 \
+    --hash=sha256:dfd18337c523ba4b6a58801c164c1904a9d4d1b1747c7d5dbf45b693a49d93d0
+six==1.17.0 \
+    --hash=sha256:4721f391ed90541fddacab5acf947aa0d3dc7d27b2e1e8eda2be8970586c3274 \
+    --hash=sha256:ff70335d468e7eb6ec65b95b99d3a2836546063f63acc5171de367e834932a81

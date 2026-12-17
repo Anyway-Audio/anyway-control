@@ -5,6 +5,7 @@
 // Runs the control page's browser part under Node against a real device,
 // in a stand-in DOM made here from the page's own index.html:
 //   node scripts/web-page-dom-test.cjs <page dir (scripts/web-page.sh)> <host:port> <desktop|phone>
+//   node scripts/web-page-dom-test.cjs <page dir> <host:port> restart <pid of virtual-amp> <virtual-amp executable>
 // NOT a browser: there is no layout, no CSS, no Content-Security-Policy, no
 // rendering, and the stand-in elements only hold what the page sets on
 // them. What it shows: the page's script runs without an error, finds the
@@ -16,19 +17,26 @@
 // control. The glue's wasm is fetched from the page directory by a stand-in
 // fetch for file: URLs. Only 127.0.0.1 is used. Exits 0 when every check
 // passes.
+//
+// The mode restart (gate M-B-19) is another run: the device's process is
+// killed with SIGKILL (no goodbye on the wire) and a new one started on the
+// same web address, its gain back at 0 dB. The page must say "Connection
+// lost" with its controls disabled and its strips stale, then "Connected"
+// with the new device's values (not the dead one's), its meters moving
+// again (the subscriptions made again) and its controls writing.
 "use strict";
 const fs = require("node:fs");
 const path = require("node:path");
 const { pathToFileURL, fileURLToPath } = require("node:url");
-const [pageDir, host, mode] = process.argv.slice(2);
+const [pageDir, host, mode, ampPid, ampBin] = process.argv.slice(2);
 const fail = (msg) => {
   console.error(`FAIL (${mode}): ${msg}`);
   process.exit(1);
 };
-if (!pageDir || !/^127\.0\.0\.1:[0-9]+$/.test(host || "") || !["desktop", "phone"].includes(mode)) {
-  fail("usage: web-page-dom-test.cjs <page dir> 127.0.0.1:<port> <desktop|phone>");
+if (!pageDir || !/^127\.0\.0\.1:[0-9]+$/.test(host || "") || !["desktop", "phone", "restart"].includes(mode) || (mode === "restart" && !(/^[0-9]+$/.test(ampPid || "") && ampBin))) {
+  fail("usage: web-page-dom-test.cjs <page dir> 127.0.0.1:<port> <desktop|phone> | restart <amp pid> <virtual-amp>");
 }
-const deadline = setTimeout(() => fail("timed out after 30 s"), 30_000);
+const deadline = setTimeout(() => fail("timed out"), mode === "restart" ? 90_000 : 30_000);
 
 // --- a stand-in DOM, from index.html
 
@@ -261,6 +269,46 @@ const linkText = () => byId("link-text").textContent;
   }
   if (nameOf(part(0, ".gain")) !== "Ch 1 gain") fail(`the slider is named "${nameOf(part(0, ".gain"))}"`);
   console.log(`ok (${mode}): ${names.length} controls, each named once, with its channel`);
+
+  if (mode === "restart") {
+    const gain = part(0, ".gain");
+    gain.value = "-7";
+    gain.dispatch("input");
+    gain.dispatch("change");
+    await until("gain -7 dB set", () => part(0, ".gain-readout").textContent === "−7.0 dB");
+    // The device's process dies without a word.
+    process.kill(Number(ampPid), "SIGKILL");
+    await until("connection lost shown", () => linkText() === "Connection lost" && !byId("retry-now").hidden);
+    if (!part(0, ".gain").disabled) fail("a control enabled while the connection is lost");
+    if (!part(0, ".mute").disabled) fail("the mute enabled while the connection is lost");
+    if (!strips()[0].classes.has("stale") || !strips()[1].classes.has("stale")) fail("a strip not stale while lost");
+    // A new device process on the same address, its gain at 0 dB.
+    const { spawn } = require("node:child_process");
+    const child = spawn(ampBin, ["--bind", "127.0.0.1", "--port", "0", "--web", host], { stdio: "ignore" });
+    let childGone = null;
+    child.on("exit", (code, sig) => (childGone = `${code ?? sig}`));
+    process.on("exit", () => child.kill("SIGKILL"));
+    await until("connected again", () => childGone !== null || (linkText() === "Connected" && byId("retry-now").hidden), 45_000);
+    if (childGone !== null) fail(`the new virtual-amp ended (${childGone}): its address was not free`);
+    await until("the new device's gain (0 dB), not the dead one's (-7 dB)", () => part(0, ".gain-readout").textContent === "0.0 dB" && part(0, ".gain").value === "0");
+    if (strips()[0].classes.has("stale")) fail("a strip stale after the reconnection");
+    if (part(0, ".gain").disabled || part(0, ".mute").disabled) fail("a control still disabled after the reconnection");
+    // The subscriptions are made again: the meter moves.
+    const seen = new Set();
+    await until("the meter moves again", () => {
+      seen.add(part(0, ".level-readout").textContent);
+      return seen.size >= 4;
+    });
+    // And a write reaches the new device and comes back.
+    gain.value = "-3";
+    gain.dispatch("input");
+    gain.dispatch("change");
+    await until("gain -3 dB set on the new device", () => part(0, ".gain-readout").textContent === "−3.0 dB");
+    if (errors.length) fail(errors[0].stack);
+    clearTimeout(deadline);
+    console.log(`PASS (${mode})`);
+    process.exit(0);
+  }
 
   if (phone) {
     if (byId("view-only").hidden) fail("the view-only line is hidden on a phone");

@@ -65,6 +65,72 @@ The device side has been driven by one outside controller, AES70py
 (`scripts/device-check.sh`); the controller side, through `oca`, has read
 the public AES70 test devices (`scripts/controller-check.sh --outside`).
 
+## Trust and security
+
+**Anyone who can reach a device's listener can control it.** There is no
+login and no encryption: AES70's secure sessions are not implemented and the
+crates have no TLS of their own (a TLS stream can be handed to a server).
+Any AES70 controller, `oca`, or any web page that may open the WebSocket
+(`Origin` policy `SameHost` by default, so only the device's own page) can
+read and write every control the device exposes.
+
+- By default a server accepts only this machine and peers on the local
+  subnet (`PeerFilter::LocalSubnets`). That keeps out other networks, not a
+  neighbour: it trusts the source address, which a host on the same network
+  can forge. `PeerFilter::Any` removes even that.
+- A server can give every peer but this machine read-only sessions
+  (`network_access(Access::ReadOnly)`); nothing does by default.
+  "This machine" means loopback: a remote peer arriving through a proxy or
+  forward on the device's machine (a container's userland proxy, an SSH
+  `-L` forward, a reverse proxy) comes from 127.0.0.1 and gets full access,
+  and so does any local program.
+- The control page's rule that phones are view-only is a rule of the page's
+  layout, not security: any other client on the network can still write.
+- Run a device only on a network whose users you trust, and keep it off the
+  internet.
+
+To report a security fault privately, see [SECURITY.md](SECURITY.md)
+(GitHub's private vulnerability reporting); do not open a public issue.
+
+## Help wanted
+
+Things this project could not try, so nothing here is checked against them.
+Each is a gate the 1.0 release needs, and each is open to anyone who has the
+gear:
+
+- **A hardware AES70 device.** Our controller has read the public AES70 test
+  devices (`scripts/controller-check.sh --outside`, 2026-12-17) and our
+  device has been driven by AES70py (`scripts/device-check.sh`), and that is
+  all. No maker's device has been tried, either side. Send `oca info` and
+  `oca tree` output, and what a set did.
+- **The AES70 compliance tool.** Not owned, and its terms are not known to
+  us. `virtual-amp` has not been run against it.
+- **A second independent controller**, a maker's app. Only AES70py has
+  driven our device.
+- **Browsers and phones.** The control page was run in headless Firefox on
+  loopback and in a stand-in DOM under Node. It has not been run in a
+  desktop browser by a person, in Chrome, Safari, on an iPhone or on
+  Android. Send the browser, its version, and which of the page's checks
+  failed.
+- **Windows.** CI builds and tests on Linux and macOS only; nothing has run
+  on Windows.
+- **Discovery on a real network.** Announcement and browsing by DNS-SD ran
+  on loopback and against a simulated engine only, never beside the system's
+  own responders (`avahi-browse`, `dns-sd`), nor over Wi-Fi.
+- **Recovery after a link goes down and up.** After the device's process is
+  killed and started again, the page and the controller (`oca`, over TCP and
+  over WebSocket) say the connection is lost, come back with the new
+  device's values and get later changes (`scripts/recovery-check.sh`, and
+  the page's test in `scripts/web-node-test.sh`; loopback only). A controller
+  machine's network link going down and up needs a real link and has not
+  been tried.
+- **The WebSocket listener across a real LAN.** Its hostile-input tests ran
+  on loopback only.
+- **The 8-hour endurance run** (`virtual-amp` with one controller over TCP
+  and one over WebSocket, no subscription dropped, memory flat after the
+  first hour). No completed run is recorded here; none has been made across
+  a real LAN.
+
 ## Layout
 
 - `tools/aes70-gen/`: the generator, its tests, and `overrides.toml`.
@@ -77,10 +143,11 @@ the public AES70 test devices (`scripts/controller-check.sh --outside`).
 - `crates/aes70-web/`: the browser crate (session, JSON API, wasm exports); no generated code.
 - `crates/aes70-discovery/`: the DNS-SD rules (service types, TXT, instance names, device table, picker), and with feature `net` announce, browse, find and connector over `paradiso-dns`; no generated code.
 - `scripts/check.sh`: the full check.
-- `scripts/interop.sh`: checks the wire protocol against AES70py (needs `reference/aes70py` and Python 3.12 or newer; not part of the full check).
+- `scripts/interop.sh`: checks the wire protocol against AES70py (needs `reference/aes70py` or `pip install aes70py==1.2`, and Python 3.12 or newer; not part of the full check; CI runs it).
 - `scripts/no-real-mdns.sh`: fails if a test runs `oca` other than through `tools/oca/tests/support/oca.rs`, or if code outside three gated places, or a doc code block that runs, can start a real multicast DNS driver (part of the full check).
-- `scripts/device-check.sh`: starts the `virtual-amp` example and drives it with AES70py as the controller (same needs; not part of the full check).
+- `scripts/device-check.sh`: starts the `virtual-amp` example on 127.0.0.1 and drives it with AES70py as the controller (same needs; not part of the full check; CI runs it).
 - `scripts/controller-check.sh`: starts the `virtual-amp` example and runs every `oca` command against it; `--outside` adds read-only runs against the public AES70 test devices (not part of the full check).
+- `scripts/recovery-check.sh`: kills the `virtual-amp` process while two `oca watch` controllers (TCP and WebSocket) watch it, starts a new one on the same ports, and checks that each says the connection is lost, comes back with the new device's value and gets a later change (loopback; run by CI, not part of the full check).
 - `scripts/web-size.sh`: builds `aes70-web`'s WebAssembly module in release, prints its size raw and gzipped and fails over 200,000 bytes gzipped (needs the wasm-bindgen CLI of `Cargo.lock`'s version; run by CI, not part of the full check).
 - `scripts/msrv.sh`: each library crate on the `rust-version` it declares (part of the full check; CI fails if a toolchain is missing).
 - `scripts/semver-report.sh`: `cargo semver-checks` against the last release on crates.io; blocking from the second beta (the first beta, whose baseline is an alpha, only reports) for the frozen crates `aes70-model`, `aes70-ocp1`, `aes70-device` and `aes70-controller` (`aes70-net` and `aes70-web` only report); CI runs it.
@@ -96,7 +163,7 @@ the public AES70 test devices (`scripts/controller-check.sh --outside`).
 
 This runs formatting, clippy, the tests, the generator in `--check` mode (skipped when the model file is absent), the documentation (with `-D warnings`), a build of `aes70-model`, `aes70-ocp1`, `aes70-device` and `aes70-controller` for `thumbv7em-none-eabihf`, and the same four and `aes70-web` for `wasm32-unknown-unknown`, `aes70-device` and `aes70-controller` with and without their `std` feature and `aes70-web` with and without `wasm` (skipped, with a `SKIP` line, when that target is not installed: `rustup target add wasm32-unknown-unknown`).
 
-For `aes70-web` the check runs clippy (with `wasm`), the documentation, a check with Rust 1.83.0, the `wasm32-unknown-unknown` builds above, and `scripts/web-node-test.sh`: the wasm module, built for Node, against `virtual-amp`'s web listener over WebSocket, then the control page's script, in a stand-in DOM under Node (not a browser), against the same device (about 15 s with the build cached). `scripts/web-page-test.sh` checks the page's files statically (no inline script or style, no URL to anywhere else) and tests its pure logic under Node. That test prints a `SKIP` line with the reason, as the checks above do, when Node, the `wasm32-unknown-unknown` target or the wasm-bindgen CLI is missing (`scripts/web-tools.sh` installs the CLI); with `AES70_REQUIRE_WEB=1`, which CI sets, a missing tool fails the check. A Node older than 22 (the first with `WebSocket` on by default) fails it always. `scripts/interop.sh`, `scripts/device-check.sh`, `scripts/controller-check.sh` and `scripts/web-size.sh` are run by hand, and none of them is in CI.
+For `aes70-web` the check runs clippy (with `wasm`), the documentation, a check with Rust 1.83.0, the `wasm32-unknown-unknown` builds above, and `scripts/web-node-test.sh`: the wasm module, built for Node, against `virtual-amp`'s web listener over WebSocket, then the control page's script, in a stand-in DOM under Node (not a browser), against the same device (about 15 s with the build cached). `scripts/web-page-test.sh` checks the page's files statically (no inline script or style, no URL to anywhere else) and tests its pure logic under Node. That test prints a `SKIP` line with the reason, as the checks above do, when Node, the `wasm32-unknown-unknown` target or the wasm-bindgen CLI is missing (`scripts/web-tools.sh` installs the CLI); with `AES70_REQUIRE_WEB=1`, which CI sets, a missing tool fails the check. A Node older than 22 (the first with `WebSocket` on by default) fails it always. `scripts/controller-check.sh` is run by hand and is not in CI; `scripts/interop.sh` and `scripts/device-check.sh` run in CI's `aes70py` job (AES70py 1.2 from PyPI), and `scripts/web-size.sh` in the Linux job.
 
 The check also builds each crate with the Rust of its `rust-version` (1.81.0 for `aes70-model`, `aes70-ocp1` and `aes70-discovery`, 1.82.0 for `aes70-device`, 1.83.0 for `aes70-controller` and `aes70-web`, 1.85.0 for `aes70-net` and `aes70-discovery` with feature `net`) when that toolchain is installed (`rustup toolchain install 1.85.0 --profile minimal`), and prints a `SKIP` line otherwise; with `AES70_REQUIRE_TOOLCHAINS=1`, which CI sets, a missing toolchain or `wasm32-unknown-unknown` target fails the check.
 
