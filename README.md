@@ -197,7 +197,9 @@ read-only sessions.
   requires). Every source file's header, the generated ones included, is
   now `SPDX-License-Identifier: AGPL-3.0-or-later` and a copyright line,
   checked by the new `scripts/check-licence-notice.sh` (part of
-  `scripts/check.sh`).
+  `scripts/check.sh`). The `virtual-amp` example's control page has a small
+  "Source (AGPL)" link to this repository; `scripts/web-page-check.sh`
+  allows exactly that one link.
 
 - `aes70-net`, **behaviour change**: the device server's listeners accept
   only loopback peers and peers on the local subnet the connection arrived
@@ -685,9 +687,10 @@ later version: AGPL-3.0-or-later. The text is in [LICENSE](LICENSE).
 **Releases already published keep the licence they were published under.**
 Every version on crates.io up to and including `0.1.0-alpha.6` is under the
 Mozilla Public License 2.0 (from `0.1.0-alpha.3`), and those up to
-`0.1.0-alpha.2` under MIT or Apache-2.0. This change does not alter or
-withdraw those licences: anyone may keep using, changing and shipping those
-versions under them.
+`0.1.0-alpha.2` under MIT or Apache-2.0. The source on the main branch before
+this change (up to commit `afe1eb3`) is under MPL-2.0 too. This change does
+not alter or withdraw those licences: anyone may keep using, changing and
+shipping those versions under them.
 
 In short, and not as a replacement for the licence (nor legal advice), what
 AGPL-3.0-or-later asks of you:

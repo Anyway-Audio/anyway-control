@@ -13,7 +13,10 @@
 # Every *.html, *.css, *.mjs and *.js in each DIR (not below it):
 # - in every file: no URL with a scheme (http:, https:, data:, blob:, ftp:,
 #   javascript:, file:) and no protocol-relative "//host" in src or href
-#   (the licence header is an SPDX identifier, with no URL);
+#   (the licence header is an SPDX identifier, with no URL); the one
+#   exception, in HTML only, is the link to the source that the AGPL asks
+#   for, exactly href="https://github.com/TheChaseFiore/primo-mobile",
+#   removed before the check;
 # - HTML: no <style> element, no style= attribute, no on*= attribute, no
 #   <script> but <script type="module" src="..."></script> with nothing
 #   inside, no <base>, <iframe>, <object>, <embed>, <img>, <meta http-equiv>;
@@ -26,6 +29,8 @@
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
+# The one URL allowed, as an HTML attribute, exactly.
+SOURCE_LINK='href="https://github.com/TheChaseFiore/primo-mobile"'
 failed=0
 
 breach() {
@@ -42,8 +47,12 @@ has() {
 
 check_file() {
     local f="$1" text joined
-    # The text, and the text on one line (tags may span lines).
-    text="$(cat "$f")"
+    # The text (in HTML, with the source link taken out), and the text on
+    # one line (tags may span lines).
+    case "$f" in
+        *.html) text="$(cat "$f")"; text="${text//"$SOURCE_LINK"/}" ;;
+        *) text="$(cat "$f")" ;;
+    esac
     joined="$(printf '%s' "$text" | tr '\n\r\t' '   ')"
     if has "$text" '(^|[^[:alnum:]_.+-])(https?|data|blob|ftp|javascript|file):'; then
         breach "$f" "a URL with a scheme (only the page's own files may be used)"
@@ -117,6 +126,10 @@ self_test() {
         fi
     }
     expect a.html '<p style="color: red">x</p>'
+    expect a.html '<a href="https://github.com/TheChaseFiore/primo-mobile/x">s</a>'
+    expect a.html '<a href="https://github.com/TheChaseFiore/primo-mobileX">s</a>'
+    expect a.html '<a href="https://githubXcom/TheChaseFiore/primo-mobile">s</a>'
+    expect a.mjs 'const s = "href=\"https://github.com/TheChaseFiore/primo-mobile\"";'
     expect a.html '<p
   style = "x">'
     expect a.html '<style>p{}</style>'
@@ -146,7 +159,7 @@ self_test() {
     # And what must pass.
     rm -f "$t"/*
     printf '%s\n' "// SPDX-License-Identifier: AGPL-3.0-or-later" 'el.style.transform = "scaleX(1)"; const ws = `ws://${location.host}/`; ev.data;' >"$t/ok.mjs"
-    printf '%s\n' '<!doctype html><script type="module" src="ok.mjs"></script><p class="x">metadata: a</p>' >"$t/ok.html"
+    printf '%s\n' '<!doctype html><script type="module" src="ok.mjs"></script><p class="x">metadata: a</p><footer><a href="https://github.com/TheChaseFiore/primo-mobile">Source (AGPL)</a></footer>' >"$t/ok.html"
     printf '%s\n' "/* SPDX-License-Identifier: AGPL-3.0-or-later */" '.a { transform: scaleX(1); }' >"$t/ok.css"
     local said
     if said="$( (for f in "$t"/*; do check_file "$f"; done) 2>&1 >/dev/null)" && [ -z "$said" ]; then

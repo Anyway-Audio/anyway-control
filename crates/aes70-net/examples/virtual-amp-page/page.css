@@ -196,6 +196,17 @@ button.small {
   background: var(--panel);
 }
 
+/* The link to the source, as the AGPL asks of a page served over a network. */
+.source {
+  font-size: 0.75rem;
+  color: var(--muted);
+  margin-top: var(--space-4);
+}
+
+.source a {
+  color: inherit;
+}
+
 .empty {
   color: var(--muted);
   font-size: 0.875rem;
