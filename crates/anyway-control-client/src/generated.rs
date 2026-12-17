@@ -30,7 +30,9 @@ pub mod calls {
         /// Method 2.4 (`GetPath`).
         pub fn get_path(
             ono: u32,
-        ) -> Call<(anyway_control_model::OcaRolePath, anyway_control_model::OcaONoPath)> {
+        ) -> Call<
+            (anyway_control_model::OcaRolePath, anyway_control_model::OcaONoPath),
+        > {
             Call::new(ono, MethodId { level: 2, index: 4 }, &(), Params::decode_params)
         }
     }
@@ -90,7 +92,9 @@ pub mod calls {
             )
         }
         /// Method 2.8 (`GetState`).
-        pub fn get_state(ono: u32) -> Call<anyway_control_model::OcaApplicationNetworkState> {
+        pub fn get_state(
+            ono: u32,
+        ) -> Call<anyway_control_model::OcaApplicationNetworkState> {
             Call::new(ono, MethodId { level: 2, index: 8 }, &(), one)
         }
         /// Method 2.9 (`GetErrorCode`).
@@ -112,7 +116,9 @@ pub mod calls {
         /// Method 2.11 (`GetPath`).
         pub fn get_path(
             ono: u32,
-        ) -> Call<(anyway_control_model::OcaRolePath, anyway_control_model::OcaONoPath)> {
+        ) -> Call<
+            (anyway_control_model::OcaRolePath, anyway_control_model::OcaONoPath),
+        > {
             Call::new(ono, MethodId { level: 2, index: 11 }, &(), Params::decode_params)
         }
     }
@@ -123,7 +129,10 @@ pub mod calls {
             Call::new(ono, MethodId { level: 5, index: 1 }, &(), one)
         }
         /// Method 5.2 (`SetLaw`).
-        pub fn set_law(ono: u32, law: anyway_control_model::OcaLevelMeterLaw) -> Call<()> {
+        pub fn set_law(
+            ono: u32,
+            law: anyway_control_model::OcaLevelMeterLaw,
+        ) -> Call<()> {
             Call::new(
                 ono,
                 MethodId { level: 5, index: 2 },
@@ -166,7 +175,10 @@ pub mod calls {
             Call::new(ono, MethodId { level: 5, index: 4 }, &(), one)
         }
         /// Method 5.5 (`SetSetting`).
-        pub fn set_setting(ono: u32, setting: anyway_control_model::OcaBitstring) -> Call<()> {
+        pub fn set_setting(
+            ono: u32,
+            setting: anyway_control_model::OcaBitstring,
+        ) -> Call<()> {
             Call::new(
                 ono,
                 MethodId { level: 5, index: 5 },
@@ -221,7 +233,10 @@ pub mod calls {
             Call::new(ono, MethodId { level: 3, index: 3 }, &(factory_o_no,), one)
         }
         /// Method 3.4 (`DeleteMember`).
-        pub fn delete_member(ono: u32, object_number: anyway_control_model::OcaONo) -> Call<()> {
+        pub fn delete_member(
+            ono: u32,
+            object_number: anyway_control_model::OcaONo,
+        ) -> Call<()> {
             Call::new(
                 ono,
                 MethodId { level: 3, index: 4 },
@@ -249,7 +264,10 @@ pub mod calls {
             Call::new(ono, MethodId { level: 3, index: 7 }, &(path,), one)
         }
         /// Method 3.8 (`DeleteSignalPath`).
-        pub fn delete_signal_path(ono: u32, index: anyway_control_model::OcaID16) -> Call<()> {
+        pub fn delete_signal_path(
+            ono: u32,
+            index: anyway_control_model::OcaID16,
+        ) -> Call<()> {
             Call::new(
                 ono,
                 MethodId { level: 3, index: 8 },
@@ -261,7 +279,10 @@ pub mod calls {
         pub fn get_signal_paths(
             ono: u32,
         ) -> Call<
-            anyway_control_model::OcaMap<anyway_control_model::OcaID16, anyway_control_model::OcaSignalPath>,
+            anyway_control_model::OcaMap<
+                anyway_control_model::OcaID16,
+                anyway_control_model::OcaSignalPath,
+            >,
         > {
             Call::new(ono, MethodId { level: 3, index: 9 }, &(), one)
         }
@@ -269,7 +290,10 @@ pub mod calls {
         pub fn get_signal_paths_recursive(
             ono: u32,
         ) -> Call<
-            anyway_control_model::OcaMap<anyway_control_model::OcaID16, anyway_control_model::OcaSignalPath>,
+            anyway_control_model::OcaMap<
+                anyway_control_model::OcaID16,
+                anyway_control_model::OcaSignalPath,
+            >,
         > {
             Call::new(ono, MethodId { level: 3, index: 10 }, &(), one)
         }
@@ -282,7 +306,9 @@ pub mod calls {
         }
         /// Method 3.12 (`ApplyParamSet`).
         #[deprecated(note = "deprecated in AES70-2024")]
-        pub fn apply_param_set(ono: u32) -> Call<anyway_control_model::OcaLibVolIdentifier> {
+        pub fn apply_param_set(
+            ono: u32,
+        ) -> Call<anyway_control_model::OcaLibVolIdentifier> {
             Call::new(ono, MethodId { level: 3, index: 12 }, &(), one)
         }
         /// Method 3.13 (`GetCurrentParamSetData`).
@@ -306,13 +332,20 @@ pub mod calls {
             )
         }
         /// Method 3.15 (`GetGlobalType`).
-        pub fn get_global_type(ono: u32) -> Call<anyway_control_model::OcaGlobalTypeIdentifier> {
+        pub fn get_global_type(
+            ono: u32,
+        ) -> Call<anyway_control_model::OcaGlobalTypeIdentifier> {
             Call::new(ono, MethodId { level: 3, index: 15 }, &(), one)
         }
         /// Method 3.16 (`GetONoMap`).
         pub fn get_o_no_map(
             ono: u32,
-        ) -> Call<anyway_control_model::OcaMap<anyway_control_model::OcaProtoONo, anyway_control_model::OcaONo>> {
+        ) -> Call<
+            anyway_control_model::OcaMap<
+                anyway_control_model::OcaProtoONo,
+                anyway_control_model::OcaONo,
+            >,
+        > {
             Call::new(ono, MethodId { level: 3, index: 16 }, &(), one)
         }
         /// Method 3.17 (`FindActionObjectsByRole`).
@@ -386,7 +419,10 @@ pub mod calls {
             Call::new(ono, MethodId { level: 3, index: 22 }, &(), one)
         }
         /// Method 3.23 (`ApplyParamDataset`).
-        pub fn apply_param_dataset(ono: u32, o_no: anyway_control_model::OcaONo) -> Call<()> {
+        pub fn apply_param_dataset(
+            ono: u32,
+            o_no: anyway_control_model::OcaONo,
+        ) -> Call<()> {
             Call::new(
                 ono,
                 MethodId { level: 3, index: 23 },
@@ -407,11 +443,15 @@ pub mod calls {
             )
         }
         /// Method 3.25 (`FetchCurrentParameterData`).
-        pub fn fetch_current_parameter_data(ono: u32) -> Call<anyway_control_model::OcaLongBlob> {
+        pub fn fetch_current_parameter_data(
+            ono: u32,
+        ) -> Call<anyway_control_model::OcaLongBlob> {
             Call::new(ono, MethodId { level: 3, index: 25 }, &(), one)
         }
         /// Method 3.26 (`ApplyParameterData`).
-        pub fn apply_parameter_data(ono: u32) -> Call<anyway_control_model::OcaLongBlob> {
+        pub fn apply_parameter_data(
+            ono: u32,
+        ) -> Call<anyway_control_model::OcaLongBlob> {
             Call::new(ono, MethodId { level: 3, index: 26 }, &(), one)
         }
         /// Method 3.27 (`ConstructDataset`).
@@ -515,7 +555,9 @@ pub mod calls {
             )
         }
         /// Method 3.3 (`GetProtoPorts`).
-        pub fn get_proto_ports(ono: u32) -> Call<Vec<anyway_control_model::OcaProtoPort>> {
+        pub fn get_proto_ports(
+            ono: u32,
+        ) -> Call<Vec<anyway_control_model::OcaProtoPort>> {
             Call::new(ono, MethodId { level: 3, index: 3 }, &(), one)
         }
         /// Method 3.4 (`DefineProtoControlObject`).
@@ -570,19 +612,26 @@ pub mod calls {
             Call::new(ono, MethodId { level: 3, index: 8 }, &(path,), one)
         }
         /// Method 3.9 (`UndefineProtoSignalPath`).
-        pub fn undefine_proto_signal_path(ono: u32) -> Call<anyway_control_model::OcaUint16> {
+        pub fn undefine_proto_signal_path(
+            ono: u32,
+        ) -> Call<anyway_control_model::OcaUint16> {
             Call::new(ono, MethodId { level: 3, index: 9 }, &(), one)
         }
         /// Method 3.10 (`GetProtoSignalPaths`).
         pub fn get_proto_signal_paths(
             ono: u32,
         ) -> Call<
-            anyway_control_model::OcaMap<anyway_control_model::OcaUint16, anyway_control_model::OcaProtoSignalPath>,
+            anyway_control_model::OcaMap<
+                anyway_control_model::OcaUint16,
+                anyway_control_model::OcaProtoSignalPath,
+            >,
         > {
             Call::new(ono, MethodId { level: 3, index: 10 }, &(), one)
         }
         /// Method 3.11 (`GetGlobalType`).
-        pub fn get_global_type(ono: u32) -> Call<anyway_control_model::OcaGlobalTypeIdentifier> {
+        pub fn get_global_type(
+            ono: u32,
+        ) -> Call<anyway_control_model::OcaGlobalTypeIdentifier> {
             Call::new(ono, MethodId { level: 3, index: 11 }, &(), one)
         }
         /// Method 3.12 (`SetGlobalType`).
@@ -626,7 +675,12 @@ pub mod calls {
         /// Method 3.15 (`GetProtoClockMap`).
         pub fn get_proto_clock_map(
             ono: u32,
-        ) -> Call<anyway_control_model::OcaMap<anyway_control_model::OcaPortID, anyway_control_model::OcaONo>> {
+        ) -> Call<
+            anyway_control_model::OcaMap<
+                anyway_control_model::OcaPortID,
+                anyway_control_model::OcaONo,
+            >,
+        > {
             Call::new(ono, MethodId { level: 3, index: 15 }, &(), one)
         }
         /// Method 3.16 (`DefineProtoDataset`).
@@ -671,7 +725,9 @@ pub mod calls {
     pub mod oca_block_factory_agent {
         use crate::proxy::support::*;
         /// Method 3.1 (`GetGlobalType`).
-        pub fn get_global_type(ono: u32) -> Call<anyway_control_model::OcaGlobalTypeIdentifier> {
+        pub fn get_global_type(
+            ono: u32,
+        ) -> Call<anyway_control_model::OcaGlobalTypeIdentifier> {
             Call::new(ono, MethodId { level: 3, index: 1 }, &(), one)
         }
         /// Method 3.2 (`SetGlobalType`).
@@ -744,7 +800,9 @@ pub mod calls {
             )
         }
         /// Method 3.9 (`GetProtoBlockPorts`).
-        pub fn get_proto_block_ports(ono: u32) -> Call<Vec<anyway_control_model::OcaProtoPort>> {
+        pub fn get_proto_block_ports(
+            ono: u32,
+        ) -> Call<Vec<anyway_control_model::OcaProtoPort>> {
             Call::new(ono, MethodId { level: 3, index: 9 }, &(), one)
         }
         /// Method 3.10 (`SetProtoBlockPorts`).
@@ -783,7 +841,10 @@ pub mod calls {
         pub fn get_proto_signal_paths(
             ono: u32,
         ) -> Call<
-            anyway_control_model::OcaMap<anyway_control_model::OcaUint16, anyway_control_model::OcaProtoSignalPath>,
+            anyway_control_model::OcaMap<
+                anyway_control_model::OcaUint16,
+                anyway_control_model::OcaProtoSignalPath,
+            >,
         > {
             Call::new(ono, MethodId { level: 3, index: 13 }, &(), one)
         }
@@ -810,7 +871,9 @@ pub mod calls {
             Call::new(ono, MethodId { level: 3, index: 15 }, &(path,), one)
         }
         /// Method 3.16 (`DeleteProtoSignalPath`).
-        pub fn delete_proto_signal_path(ono: u32) -> Call<anyway_control_model::OcaUint16> {
+        pub fn delete_proto_signal_path(
+            ono: u32,
+        ) -> Call<anyway_control_model::OcaUint16> {
             Call::new(ono, MethodId { level: 3, index: 16 }, &(), one)
         }
         /// Method 3.17 (`GetProtoBlockPortClockMap`).
@@ -872,7 +935,10 @@ pub mod calls {
             Call::new(ono, MethodId { level: 5, index: 1 }, &(), one)
         }
         /// Method 5.2 (`SetSetting`).
-        pub fn set_setting(ono: u32, setting: anyway_control_model::OcaBoolean) -> Call<()> {
+        pub fn set_setting(
+            ono: u32,
+            setting: anyway_control_model::OcaBoolean,
+        ) -> Call<()> {
             Call::new(
                 ono,
                 MethodId { level: 5, index: 2 },
@@ -965,7 +1031,10 @@ pub mod calls {
             )
         }
         /// Method 4.6 (`DeleteCommand`).
-        pub fn delete_command(ono: u32, index: anyway_control_model::OcaUint16) -> Call<()> {
+        pub fn delete_command(
+            ono: u32,
+            index: anyway_control_model::OcaUint16,
+        ) -> Call<()> {
             Call::new(
                 ono,
                 MethodId { level: 4, index: 6 },
@@ -986,7 +1055,9 @@ pub mod calls {
         pub fn execute(
             ono: u32,
             commands: anyway_control_model::OcaList32<anyway_control_model::OcaCommand>,
-        ) -> Call<anyway_control_model::OcaList32<anyway_control_model::OcaCommandResult>> {
+        ) -> Call<
+            anyway_control_model::OcaList32<anyway_control_model::OcaCommandResult>,
+        > {
             Call::new(ono, MethodId { level: 3, index: 1 }, &(commands,), one)
         }
     }
@@ -1002,7 +1073,9 @@ pub mod calls {
     pub mod oca_counter_notifier {
         use crate::proxy::support::*;
         /// Method 3.1 (`GetLastUpdate`).
-        pub fn get_last_update(ono: u32) -> Call<Vec<anyway_control_model::OcaCounterUpdate>> {
+        pub fn get_last_update(
+            ono: u32,
+        ) -> Call<Vec<anyway_control_model::OcaCounterUpdate>> {
             Call::new(ono, MethodId { level: 3, index: 1 }, &(), one)
         }
         /// Method 3.2 (`GetFilterParameters`).
@@ -1095,7 +1168,11 @@ pub mod calls {
         pub fn get_reading(
             ono: u32,
         ) -> Call<
-            (anyway_control_model::OcaCurrent, anyway_control_model::OcaCurrent, anyway_control_model::OcaCurrent),
+            (
+                anyway_control_model::OcaCurrent,
+                anyway_control_model::OcaCurrent,
+                anyway_control_model::OcaCurrent,
+            ),
         > {
             Call::new(ono, MethodId { level: 4, index: 1 }, &(), Params::decode_params)
         }
@@ -1106,7 +1183,9 @@ pub mod calls {
         pub fn open_read(
             ono: u32,
             requested_lock_state: anyway_control_model::OcaLockState,
-        ) -> Call<(anyway_control_model::OcaUint64, anyway_control_model::OcaIOSessionHandle)> {
+        ) -> Call<
+            (anyway_control_model::OcaUint64, anyway_control_model::OcaIOSessionHandle),
+        > {
             Call::new(
                 ono,
                 MethodId { level: 2, index: 1 },
@@ -1118,7 +1197,9 @@ pub mod calls {
         pub fn open_write(
             ono: u32,
             requested_lock_state: anyway_control_model::OcaLockState,
-        ) -> Call<(anyway_control_model::OcaUint64, anyway_control_model::OcaIOSessionHandle)> {
+        ) -> Call<
+            (anyway_control_model::OcaUint64, anyway_control_model::OcaIOSessionHandle),
+        > {
             Call::new(
                 ono,
                 MethodId { level: 2, index: 2 },
@@ -1127,7 +1208,10 @@ pub mod calls {
             )
         }
         /// Method 2.3 (`Close`).
-        pub fn close(ono: u32, handle: anyway_control_model::OcaIOSessionHandle) -> Call<()> {
+        pub fn close(
+            ono: u32,
+            handle: anyway_control_model::OcaIOSessionHandle,
+        ) -> Call<()> {
             Call::new(
                 ono,
                 MethodId { level: 2, index: 3 },
@@ -1141,7 +1225,9 @@ pub mod calls {
             handle: anyway_control_model::OcaIOSessionHandle,
             position: anyway_control_model::OcaUint64,
             part_size: anyway_control_model::OcaUint64,
-        ) -> Call<(anyway_control_model::OcaBoolean, anyway_control_model::OcaLongBlob)> {
+        ) -> Call<
+            (anyway_control_model::OcaBoolean, anyway_control_model::OcaLongBlob),
+        > {
             Call::new(
                 ono,
                 MethodId { level: 2, index: 4 },
@@ -1164,7 +1250,10 @@ pub mod calls {
             )
         }
         /// Method 2.6 (`Clear`).
-        pub fn clear(ono: u32, handle: anyway_control_model::OcaIOSessionHandle) -> Call<()> {
+        pub fn clear(
+            ono: u32,
+            handle: anyway_control_model::OcaIOSessionHandle,
+        ) -> Call<()> {
             Call::new(
                 ono,
                 MethodId { level: 2, index: 6 },
@@ -1207,7 +1296,10 @@ pub mod calls {
             Call::new(ono, MethodId { level: 2, index: 12 }, &(), one)
         }
         /// Method 2.13 (`SetReadOnly`).
-        pub fn set_read_only(ono: u32, read_only: anyway_control_model::OcaBoolean) -> Call<()> {
+        pub fn set_read_only(
+            ono: u32,
+            read_only: anyway_control_model::OcaBoolean,
+        ) -> Call<()> {
             Call::new(
                 ono,
                 MethodId { level: 2, index: 13 },
@@ -1216,7 +1308,9 @@ pub mod calls {
             )
         }
         /// Method 2.14 (`GetLastModificationTime`).
-        pub fn get_last_modification_time(ono: u32) -> Call<anyway_control_model::OcaTime> {
+        pub fn get_last_modification_time(
+            ono: u32,
+        ) -> Call<anyway_control_model::OcaTime> {
             Call::new(ono, MethodId { level: 2, index: 14 }, &(), one)
         }
         /// Method 2.15 (`GetDatasetSizes`).
@@ -1275,7 +1369,10 @@ pub mod calls {
             Call::new(ono, MethodId { level: 5, index: 1 }, &(), Params::decode_params)
         }
         /// Method 5.2 (`SetDelayValue`).
-        pub fn set_delay_value(ono: u32, value: anyway_control_model::OcaDelayValue) -> Call<()> {
+        pub fn set_delay_value(
+            ono: u32,
+            value: anyway_control_model::OcaDelayValue,
+        ) -> Call<()> {
             Call::new(
                 ono,
                 MethodId { level: 5, index: 2 },
@@ -1311,7 +1408,10 @@ pub mod calls {
             Call::new(ono, MethodId { level: 3, index: 4 }, &(), one)
         }
         /// Method 3.5 (`SetDeviceName`).
-        pub fn set_device_name(ono: u32, name: anyway_control_model::OcaString) -> Call<()> {
+        pub fn set_device_name(
+            ono: u32,
+            name: anyway_control_model::OcaString,
+        ) -> Call<()> {
             Call::new(
                 ono,
                 MethodId { level: 3, index: 5 },
@@ -1331,7 +1431,10 @@ pub mod calls {
             Call::new(ono, MethodId { level: 3, index: 7 }, &(), one)
         }
         /// Method 3.8 (`SetDeviceRole`).
-        pub fn set_device_role(ono: u32, role: anyway_control_model::OcaString) -> Call<()> {
+        pub fn set_device_role(
+            ono: u32,
+            role: anyway_control_model::OcaString,
+        ) -> Call<()> {
             Call::new(
                 ono,
                 MethodId { level: 3, index: 8 },
@@ -1340,7 +1443,9 @@ pub mod calls {
             )
         }
         /// Method 3.9 (`GetUserInventoryCode`).
-        pub fn get_user_inventory_code(ono: u32) -> Call<anyway_control_model::OcaString> {
+        pub fn get_user_inventory_code(
+            ono: u32,
+        ) -> Call<anyway_control_model::OcaString> {
             Call::new(ono, MethodId { level: 3, index: 9 }, &(), one)
         }
         /// Method 3.10 (`SetUserInventoryCode`).
@@ -1362,7 +1467,10 @@ pub mod calls {
         }
         /// Method 3.12 (`SetEnabled`).
         #[deprecated(note = "deprecated in AES70-2024")]
-        pub fn set_enabled(ono: u32, enabled: anyway_control_model::OcaBoolean) -> Call<()> {
+        pub fn set_enabled(
+            ono: u32,
+            enabled: anyway_control_model::OcaBoolean,
+        ) -> Call<()> {
             Call::new(
                 ono,
                 MethodId { level: 3, index: 12 },
@@ -1410,16 +1518,22 @@ pub mod calls {
             )
         }
         /// Method 3.19 (`GetManagers`).
-        pub fn get_managers(ono: u32) -> Call<Vec<anyway_control_model::OcaManagerDescriptor>> {
+        pub fn get_managers(
+            ono: u32,
+        ) -> Call<Vec<anyway_control_model::OcaManagerDescriptor>> {
             Call::new(ono, MethodId { level: 3, index: 19 }, &(), one)
         }
         /// Method 3.20 (`GetDeviceRevisionID`).
         #[deprecated(note = "deprecated in AES70-2024")]
-        pub fn get_device_revision_id(ono: u32) -> Call<anyway_control_model::OcaString> {
+        pub fn get_device_revision_id(
+            ono: u32,
+        ) -> Call<anyway_control_model::OcaString> {
             Call::new(ono, MethodId { level: 3, index: 20 }, &(), one)
         }
         /// Method 3.21 (`GetManufacturer`).
-        pub fn get_manufacturer(ono: u32) -> Call<anyway_control_model::OcaManufacturer> {
+        pub fn get_manufacturer(
+            ono: u32,
+        ) -> Call<anyway_control_model::OcaManufacturer> {
             Call::new(ono, MethodId { level: 3, index: 21 }, &(), one)
         }
         /// Method 3.22 (`GetProduct`).
@@ -1489,7 +1603,9 @@ pub mod calls {
             Call::new(ono, MethodId { level: 3, index: 3 }, &(), one)
         }
         /// Method 3.4 (`GetCurrentDeviceTimeSource`).
-        pub fn get_current_device_time_source(ono: u32) -> Call<anyway_control_model::OcaONo> {
+        pub fn get_current_device_time_source(
+            ono: u32,
+        ) -> Call<anyway_control_model::OcaONo> {
             Call::new(ono, MethodId { level: 3, index: 4 }, &(), one)
         }
         /// Method 3.5 (`SetCurrentDeviceTimeSource`).
@@ -1509,7 +1625,10 @@ pub mod calls {
             Call::new(ono, MethodId { level: 3, index: 6 }, &(), one)
         }
         /// Method 3.7 (`SetDeviceTime`).
-        pub fn set_device_time(ono: u32, device_time: anyway_control_model::OcaTime) -> Call<()> {
+        pub fn set_device_time(
+            ono: u32,
+            device_time: anyway_control_model::OcaTime,
+        ) -> Call<()> {
             Call::new(
                 ono,
                 MethodId { level: 3, index: 7 },
@@ -1530,7 +1649,9 @@ pub mod calls {
             Call::new(ono, MethodId { level: 4, index: 2 }, &(), one)
         }
         /// Method 4.3 (`GetFunction`).
-        pub fn get_function(ono: u32) -> Call<anyway_control_model::OcaDynamicsFunction> {
+        pub fn get_function(
+            ono: u32,
+        ) -> Call<anyway_control_model::OcaDynamicsFunction> {
             Call::new(ono, MethodId { level: 4, index: 3 }, &(), one)
         }
         /// Method 4.4 (`SetFunction`).
@@ -1549,7 +1670,11 @@ pub mod calls {
         pub fn get_ratio(
             ono: u32,
         ) -> Call<
-            (anyway_control_model::OcaFloat32, anyway_control_model::OcaFloat32, anyway_control_model::OcaFloat32),
+            (
+                anyway_control_model::OcaFloat32,
+                anyway_control_model::OcaFloat32,
+                anyway_control_model::OcaFloat32,
+            ),
         > {
             Call::new(ono, MethodId { level: 4, index: 5 }, &(), Params::decode_params)
         }
@@ -1565,11 +1690,20 @@ pub mod calls {
         /// Method 4.7 (`GetThreshold`).
         pub fn get_threshold(
             ono: u32,
-        ) -> Call<(anyway_control_model::OcaDBr, anyway_control_model::OcaDBz, anyway_control_model::OcaDBz)> {
+        ) -> Call<
+            (
+                anyway_control_model::OcaDBr,
+                anyway_control_model::OcaDBz,
+                anyway_control_model::OcaDBz,
+            ),
+        > {
             Call::new(ono, MethodId { level: 4, index: 7 }, &(), Params::decode_params)
         }
         /// Method 4.8 (`SetThreshold`).
-        pub fn set_threshold(ono: u32, threshold: anyway_control_model::OcaDBr) -> Call<()> {
+        pub fn set_threshold(
+            ono: u32,
+            threshold: anyway_control_model::OcaDBr,
+        ) -> Call<()> {
             Call::new(
                 ono,
                 MethodId { level: 4, index: 8 },
@@ -1596,7 +1730,9 @@ pub mod calls {
             )
         }
         /// Method 4.11 (`GetDetectorLaw`).
-        pub fn get_detector_law(ono: u32) -> Call<anyway_control_model::OcaLevelDetectionLaw> {
+        pub fn get_detector_law(
+            ono: u32,
+        ) -> Call<anyway_control_model::OcaLevelDetectionLaw> {
             Call::new(ono, MethodId { level: 4, index: 11 }, &(), one)
         }
         /// Method 4.12 (`SetDetectorLaw`).
@@ -1672,7 +1808,10 @@ pub mod calls {
             Call::new(ono, MethodId { level: 4, index: 17 }, &(), Params::decode_params)
         }
         /// Method 4.18 (`SetHoldTime`).
-        pub fn set_hold_time(ono: u32, time: anyway_control_model::OcaTimeInterval) -> Call<()> {
+        pub fn set_hold_time(
+            ono: u32,
+            time: anyway_control_model::OcaTimeInterval,
+        ) -> Call<()> {
             Call::new(
                 ono,
                 MethodId { level: 4, index: 18 },
@@ -1683,11 +1822,20 @@ pub mod calls {
         /// Method 4.19 (`GetDynamicGainFloor`).
         pub fn get_dynamic_gain_floor(
             ono: u32,
-        ) -> Call<(anyway_control_model::OcaDB, anyway_control_model::OcaDB, anyway_control_model::OcaDB)> {
+        ) -> Call<
+            (
+                anyway_control_model::OcaDB,
+                anyway_control_model::OcaDB,
+                anyway_control_model::OcaDB,
+            ),
+        > {
             Call::new(ono, MethodId { level: 4, index: 19 }, &(), Params::decode_params)
         }
         /// Method 4.20 (`SetDynamicGainFloor`).
-        pub fn set_dynamic_gain_floor(ono: u32, limit: anyway_control_model::OcaDB) -> Call<()> {
+        pub fn set_dynamic_gain_floor(
+            ono: u32,
+            limit: anyway_control_model::OcaDB,
+        ) -> Call<()> {
             Call::new(
                 ono,
                 MethodId { level: 4, index: 20 },
@@ -1698,7 +1846,13 @@ pub mod calls {
         /// Method 4.21 (`GetDynamicGainCeiling`).
         pub fn get_dynamic_gain_ceiling(
             ono: u32,
-        ) -> Call<(anyway_control_model::OcaDB, anyway_control_model::OcaDB, anyway_control_model::OcaDB)> {
+        ) -> Call<
+            (
+                anyway_control_model::OcaDB,
+                anyway_control_model::OcaDB,
+                anyway_control_model::OcaDB,
+            ),
+        > {
             Call::new(ono, MethodId { level: 4, index: 21 }, &(), Params::decode_params)
         }
         /// Method 4.22 (`SetDynamicGainCeiling`).
@@ -1717,7 +1871,11 @@ pub mod calls {
         pub fn get_knee_parameter(
             ono: u32,
         ) -> Call<
-            (anyway_control_model::OcaFloat32, anyway_control_model::OcaFloat32, anyway_control_model::OcaFloat32),
+            (
+                anyway_control_model::OcaFloat32,
+                anyway_control_model::OcaFloat32,
+                anyway_control_model::OcaFloat32,
+            ),
         > {
             Call::new(ono, MethodId { level: 4, index: 23 }, &(), Params::decode_params)
         }
@@ -1737,7 +1895,11 @@ pub mod calls {
         pub fn get_slope(
             ono: u32,
         ) -> Call<
-            (anyway_control_model::OcaFloat32, anyway_control_model::OcaFloat32, anyway_control_model::OcaFloat32),
+            (
+                anyway_control_model::OcaFloat32,
+                anyway_control_model::OcaFloat32,
+                anyway_control_model::OcaFloat32,
+            ),
         > {
             Call::new(ono, MethodId { level: 4, index: 25 }, &(), Params::decode_params)
         }
@@ -1793,12 +1955,19 @@ pub mod calls {
         pub fn get_n_segments(
             ono: u32,
         ) -> Call<
-            (anyway_control_model::OcaUint8, anyway_control_model::OcaUint8, anyway_control_model::OcaUint8),
+            (
+                anyway_control_model::OcaUint8,
+                anyway_control_model::OcaUint8,
+                anyway_control_model::OcaUint8,
+            ),
         > {
             Call::new(ono, MethodId { level: 4, index: 1 }, &(), Params::decode_params)
         }
         /// Method 4.2 (`SetNSegments`).
-        pub fn set_n_segments(ono: u32, slope: anyway_control_model::OcaUint8) -> Call<()> {
+        pub fn set_n_segments(
+            ono: u32,
+            slope: anyway_control_model::OcaUint8,
+        ) -> Call<()> {
             Call::new(
                 ono,
                 MethodId { level: 4, index: 2 },
@@ -1810,7 +1979,13 @@ pub mod calls {
         #[deprecated(note = "deprecated in AES70-2024")]
         pub fn get_threshold(
             ono: u32,
-        ) -> Call<(anyway_control_model::OcaDBr, anyway_control_model::OcaDBz, anyway_control_model::OcaDBz)> {
+        ) -> Call<
+            (
+                anyway_control_model::OcaDBr,
+                anyway_control_model::OcaDBz,
+                anyway_control_model::OcaDBz,
+            ),
+        > {
             Call::new(ono, MethodId { level: 4, index: 3 }, &(), Params::decode_params)
         }
         /// Method 4.4 (`SetThresholds`).
@@ -1838,7 +2013,10 @@ pub mod calls {
             Call::new(ono, MethodId { level: 4, index: 5 }, &(), Params::decode_params)
         }
         /// Method 4.6 (`SetSlopes`).
-        pub fn set_slopes(ono: u32, slope: Vec<anyway_control_model::OcaFloat32>) -> Call<()> {
+        pub fn set_slopes(
+            ono: u32,
+            slope: Vec<anyway_control_model::OcaFloat32>,
+        ) -> Call<()> {
             Call::new(
                 ono,
                 MethodId { level: 4, index: 6 },
@@ -1873,11 +2051,20 @@ pub mod calls {
         /// Method 4.9 (`GetDynamicGainCeiling`).
         pub fn get_dynamic_gain_ceiling(
             ono: u32,
-        ) -> Call<(anyway_control_model::OcaDB, anyway_control_model::OcaDB, anyway_control_model::OcaDB)> {
+        ) -> Call<
+            (
+                anyway_control_model::OcaDB,
+                anyway_control_model::OcaDB,
+                anyway_control_model::OcaDB,
+            ),
+        > {
             Call::new(ono, MethodId { level: 4, index: 9 }, &(), Params::decode_params)
         }
         /// Method 4.10 (`SetDynamicGainCeiling`).
-        pub fn set_dynamic_gain_ceiling(ono: u32, gain: anyway_control_model::OcaDB) -> Call<()> {
+        pub fn set_dynamic_gain_ceiling(
+            ono: u32,
+            gain: anyway_control_model::OcaDB,
+        ) -> Call<()> {
             Call::new(
                 ono,
                 MethodId { level: 4, index: 10 },
@@ -1888,11 +2075,20 @@ pub mod calls {
         /// Method 4.11 (`GetDynamicGainFloor`).
         pub fn get_dynamic_gain_floor(
             ono: u32,
-        ) -> Call<(anyway_control_model::OcaDB, anyway_control_model::OcaDB, anyway_control_model::OcaDB)> {
+        ) -> Call<
+            (
+                anyway_control_model::OcaDB,
+                anyway_control_model::OcaDB,
+                anyway_control_model::OcaDB,
+            ),
+        > {
             Call::new(ono, MethodId { level: 4, index: 11 }, &(), Params::decode_params)
         }
         /// Method 4.12 (`SetDynamicGainFloor`).
-        pub fn set_dynamic_gain_floor(ono: u32, gain: anyway_control_model::OcaDB) -> Call<()> {
+        pub fn set_dynamic_gain_floor(
+            ono: u32,
+            gain: anyway_control_model::OcaDB,
+        ) -> Call<()> {
             Call::new(
                 ono,
                 MethodId { level: 4, index: 12 },
@@ -1929,7 +2125,13 @@ pub mod calls {
         /// Method 4.14 (`GetThresholds`).
         pub fn get_thresholds(
             ono: u32,
-        ) -> Call<(Vec<anyway_control_model::OcaDBr>, anyway_control_model::OcaDBz, anyway_control_model::OcaDBz)> {
+        ) -> Call<
+            (
+                Vec<anyway_control_model::OcaDBr>,
+                anyway_control_model::OcaDBz,
+                anyway_control_model::OcaDBz,
+            ),
+        > {
             Call::new(ono, MethodId { level: 4, index: 14 }, &(), Params::decode_params)
         }
     }
@@ -1940,7 +2142,10 @@ pub mod calls {
             Call::new(ono, MethodId { level: 4, index: 1 }, &(), one)
         }
         /// Method 4.2 (`SetLaw`).
-        pub fn set_law(ono: u32, law: anyway_control_model::OcaLevelDetectionLaw) -> Call<()> {
+        pub fn set_law(
+            ono: u32,
+            law: anyway_control_model::OcaLevelDetectionLaw,
+        ) -> Call<()> {
             Call::new(
                 ono,
                 MethodId { level: 4, index: 2 },
@@ -2009,7 +2214,10 @@ pub mod calls {
             Call::new(ono, MethodId { level: 4, index: 7 }, &(), Params::decode_params)
         }
         /// Method 4.8 (`SetHoldTime`).
-        pub fn set_hold_time(ono: u32, time: anyway_control_model::OcaTimeInterval) -> Call<()> {
+        pub fn set_hold_time(
+            ono: u32,
+            time: anyway_control_model::OcaTimeInterval,
+        ) -> Call<()> {
             Call::new(
                 ono,
                 MethodId { level: 4, index: 8 },
@@ -2085,7 +2293,10 @@ pub mod calls {
             Call::new(ono, MethodId { level: 4, index: 3 }, &(), Params::decode_params)
         }
         /// Method 4.4 (`SetSampleRate`).
-        pub fn set_sample_rate(ono: u32, rate: anyway_control_model::OcaFrequency) -> Call<()> {
+        pub fn set_sample_rate(
+            ono: u32,
+            rate: anyway_control_model::OcaFrequency,
+        ) -> Call<()> {
             Call::new(
                 ono,
                 MethodId { level: 4, index: 4 },
@@ -2145,7 +2356,9 @@ pub mod calls {
             )
         }
         /// Method 4.5 (`GetShape`).
-        pub fn get_shape(ono: u32) -> Call<anyway_control_model::OcaClassicalFilterShape> {
+        pub fn get_shape(
+            ono: u32,
+        ) -> Call<anyway_control_model::OcaClassicalFilterShape> {
             Call::new(ono, MethodId { level: 4, index: 5 }, &(), one)
         }
         /// Method 4.6 (`SetShape`).
@@ -2164,7 +2377,11 @@ pub mod calls {
         pub fn get_order(
             ono: u32,
         ) -> Call<
-            (anyway_control_model::OcaUint16, anyway_control_model::OcaUint16, anyway_control_model::OcaUint16),
+            (
+                anyway_control_model::OcaUint16,
+                anyway_control_model::OcaUint16,
+                anyway_control_model::OcaUint16,
+            ),
         > {
             Call::new(ono, MethodId { level: 4, index: 7 }, &(), Params::decode_params)
         }
@@ -2181,12 +2398,19 @@ pub mod calls {
         pub fn get_parameter(
             ono: u32,
         ) -> Call<
-            (anyway_control_model::OcaFloat32, anyway_control_model::OcaFloat32, anyway_control_model::OcaFloat32),
+            (
+                anyway_control_model::OcaFloat32,
+                anyway_control_model::OcaFloat32,
+                anyway_control_model::OcaFloat32,
+            ),
         > {
             Call::new(ono, MethodId { level: 4, index: 9 }, &(), Params::decode_params)
         }
         /// Method 4.10 (`SetParameter`).
-        pub fn set_parameter(ono: u32, parameter: anyway_control_model::OcaFloat32) -> Call<()> {
+        pub fn set_parameter(
+            ono: u32,
+            parameter: anyway_control_model::OcaFloat32,
+        ) -> Call<()> {
             Call::new(
                 ono,
                 MethodId { level: 4, index: 10 },
@@ -2218,12 +2442,18 @@ pub mod calls {
         pub fn get_length(
             ono: u32,
         ) -> Call<
-            (anyway_control_model::OcaUint32, anyway_control_model::OcaUint32, anyway_control_model::OcaUint32),
+            (
+                anyway_control_model::OcaUint32,
+                anyway_control_model::OcaUint32,
+                anyway_control_model::OcaUint32,
+            ),
         > {
             Call::new(ono, MethodId { level: 4, index: 1 }, &(), Params::decode_params)
         }
         /// Method 4.2 (`GetCoefficients`).
-        pub fn get_coefficients(ono: u32) -> Call<Vec<anyway_control_model::OcaFloat32>> {
+        pub fn get_coefficients(
+            ono: u32,
+        ) -> Call<Vec<anyway_control_model::OcaFloat32>> {
             Call::new(ono, MethodId { level: 4, index: 2 }, &(), one)
         }
         /// Method 4.3 (`SetCoefficients`).
@@ -2251,7 +2481,10 @@ pub mod calls {
             Call::new(ono, MethodId { level: 4, index: 4 }, &(), Params::decode_params)
         }
         /// Method 4.5 (`SetSampleRate`).
-        pub fn set_sample_rate(ono: u32, rate: anyway_control_model::OcaFrequency) -> Call<()> {
+        pub fn set_sample_rate(
+            ono: u32,
+            rate: anyway_control_model::OcaFrequency,
+        ) -> Call<()> {
             Call::new(
                 ono,
                 MethodId { level: 4, index: 5 },
@@ -2306,7 +2539,11 @@ pub mod calls {
         pub fn get_width_parameter(
             ono: u32,
         ) -> Call<
-            (anyway_control_model::OcaFloat32, anyway_control_model::OcaFloat32, anyway_control_model::OcaFloat32),
+            (
+                anyway_control_model::OcaFloat32,
+                anyway_control_model::OcaFloat32,
+                anyway_control_model::OcaFloat32,
+            ),
         > {
             Call::new(ono, MethodId { level: 4, index: 5 }, &(), Params::decode_params)
         }
@@ -2325,7 +2562,13 @@ pub mod calls {
         /// Method 4.7 (`GetInbandGain`).
         pub fn get_inband_gain(
             ono: u32,
-        ) -> Call<(anyway_control_model::OcaDB, anyway_control_model::OcaDB, anyway_control_model::OcaDB)> {
+        ) -> Call<
+            (
+                anyway_control_model::OcaDB,
+                anyway_control_model::OcaDB,
+                anyway_control_model::OcaDB,
+            ),
+        > {
             Call::new(ono, MethodId { level: 4, index: 7 }, &(), Params::decode_params)
         }
         /// Method 4.8 (`SetInbandGain`).
@@ -2341,7 +2584,11 @@ pub mod calls {
         pub fn get_shape_parameter(
             ono: u32,
         ) -> Call<
-            (anyway_control_model::OcaFloat32, anyway_control_model::OcaFloat32, anyway_control_model::OcaFloat32),
+            (
+                anyway_control_model::OcaFloat32,
+                anyway_control_model::OcaFloat32,
+                anyway_control_model::OcaFloat32,
+            ),
         > {
             Call::new(ono, MethodId { level: 4, index: 9 }, &(), Params::decode_params)
         }
@@ -2387,7 +2634,12 @@ pub mod calls {
         /// Method 4.1 (`GetCoefficients`).
         pub fn get_coefficients(
             ono: u32,
-        ) -> Call<(Vec<anyway_control_model::OcaFloat32>, Vec<anyway_control_model::OcaFloat32>)> {
+        ) -> Call<
+            (
+                Vec<anyway_control_model::OcaFloat32>,
+                Vec<anyway_control_model::OcaFloat32>,
+            ),
+        > {
             Call::new(ono, MethodId { level: 4, index: 1 }, &(), Params::decode_params)
         }
         /// Method 4.2 (`SetCoefficients`).
@@ -2416,7 +2668,10 @@ pub mod calls {
             Call::new(ono, MethodId { level: 4, index: 3 }, &(), Params::decode_params)
         }
         /// Method 4.4 (`SetSampleRate`).
-        pub fn set_sample_rate(ono: u32, rate: anyway_control_model::OcaFrequency) -> Call<()> {
+        pub fn set_sample_rate(
+            ono: u32,
+            rate: anyway_control_model::OcaFrequency,
+        ) -> Call<()> {
             Call::new(
                 ono,
                 MethodId { level: 4, index: 4 },
@@ -2432,7 +2687,9 @@ pub mod calls {
     pub mod oca_firmware_manager {
         use crate::proxy::support::*;
         /// Method 3.1 (`GetComponentVersions`).
-        pub fn get_component_versions(ono: u32) -> Call<Vec<anyway_control_model::OcaVersion>> {
+        pub fn get_component_versions(
+            ono: u32,
+        ) -> Call<Vec<anyway_control_model::OcaVersion>> {
             Call::new(ono, MethodId { level: 3, index: 1 }, &(), one)
         }
         /// Method 3.2 (`StartUpdateProcess`).
@@ -2465,7 +2722,10 @@ pub mod calls {
             )
         }
         /// Method 3.5 (`VerifyImage`).
-        pub fn verify_image(ono: u32, verify_data: anyway_control_model::OcaBlob) -> Call<()> {
+        pub fn verify_image(
+            ono: u32,
+            verify_data: anyway_control_model::OcaBlob,
+        ) -> Call<()> {
             Call::new(
                 ono,
                 MethodId { level: 3, index: 5 },
@@ -2502,12 +2762,19 @@ pub mod calls {
         pub fn get_setting(
             ono: u32,
         ) -> Call<
-            (anyway_control_model::OcaFloat32, anyway_control_model::OcaFloat32, anyway_control_model::OcaFloat32),
+            (
+                anyway_control_model::OcaFloat32,
+                anyway_control_model::OcaFloat32,
+                anyway_control_model::OcaFloat32,
+            ),
         > {
             Call::new(ono, MethodId { level: 5, index: 1 }, &(), Params::decode_params)
         }
         /// Method 5.2 (`SetSetting`).
-        pub fn set_setting(ono: u32, setting: anyway_control_model::OcaFloat32) -> Call<()> {
+        pub fn set_setting(
+            ono: u32,
+            setting: anyway_control_model::OcaFloat32,
+        ) -> Call<()> {
             Call::new(
                 ono,
                 MethodId { level: 5, index: 2 },
@@ -2522,7 +2789,11 @@ pub mod calls {
         pub fn get_reading(
             ono: u32,
         ) -> Call<
-            (anyway_control_model::OcaFloat32, anyway_control_model::OcaFloat32, anyway_control_model::OcaFloat32),
+            (
+                anyway_control_model::OcaFloat32,
+                anyway_control_model::OcaFloat32,
+                anyway_control_model::OcaFloat32,
+            ),
         > {
             Call::new(ono, MethodId { level: 5, index: 1 }, &(), Params::decode_params)
         }
@@ -2533,12 +2804,19 @@ pub mod calls {
         pub fn get_setting(
             ono: u32,
         ) -> Call<
-            (anyway_control_model::OcaFloat64, anyway_control_model::OcaFloat64, anyway_control_model::OcaFloat64),
+            (
+                anyway_control_model::OcaFloat64,
+                anyway_control_model::OcaFloat64,
+                anyway_control_model::OcaFloat64,
+            ),
         > {
             Call::new(ono, MethodId { level: 5, index: 1 }, &(), Params::decode_params)
         }
         /// Method 5.2 (`SetSetting`).
-        pub fn set_setting(ono: u32, setting: anyway_control_model::OcaFloat64) -> Call<()> {
+        pub fn set_setting(
+            ono: u32,
+            setting: anyway_control_model::OcaFloat64,
+        ) -> Call<()> {
             Call::new(
                 ono,
                 MethodId { level: 5, index: 2 },
@@ -2553,7 +2831,11 @@ pub mod calls {
         pub fn get_reading(
             ono: u32,
         ) -> Call<
-            (anyway_control_model::OcaFloat64, anyway_control_model::OcaFloat64, anyway_control_model::OcaFloat64),
+            (
+                anyway_control_model::OcaFloat64,
+                anyway_control_model::OcaFloat64,
+                anyway_control_model::OcaFloat64,
+            ),
         > {
             Call::new(ono, MethodId { level: 5, index: 1 }, &(), Params::decode_params)
         }
@@ -2605,7 +2887,13 @@ pub mod calls {
         /// Method 4.1 (`GetGain`).
         pub fn get_gain(
             ono: u32,
-        ) -> Call<(anyway_control_model::OcaDB, anyway_control_model::OcaDB, anyway_control_model::OcaDB)> {
+        ) -> Call<
+            (
+                anyway_control_model::OcaDB,
+                anyway_control_model::OcaDB,
+                anyway_control_model::OcaDB,
+            ),
+        > {
             Call::new(ono, MethodId { level: 4, index: 1 }, &(), Params::decode_params)
         }
         /// Method 4.2 (`SetGain`).
@@ -2623,7 +2911,13 @@ pub mod calls {
         /// Method 4.1 (`GetReading`).
         pub fn get_reading(
             ono: u32,
-        ) -> Call<(anyway_control_model::OcaDB, anyway_control_model::OcaDB, anyway_control_model::OcaDB)> {
+        ) -> Call<
+            (
+                anyway_control_model::OcaDB,
+                anyway_control_model::OcaDB,
+                anyway_control_model::OcaDB,
+            ),
+        > {
             Call::new(ono, MethodId { level: 4, index: 1 }, &(), Params::decode_params)
         }
     }
@@ -2634,7 +2928,10 @@ pub mod calls {
             Call::new(ono, MethodId { level: 3, index: 1 }, &(), one)
         }
         /// Method 3.2 (`SetMembers`).
-        pub fn set_members(ono: u32, members: Vec<anyway_control_model::OcaONo>) -> Call<()> {
+        pub fn set_members(
+            ono: u32,
+            members: Vec<anyway_control_model::OcaONo>,
+        ) -> Call<()> {
             Call::new(
                 ono,
                 MethodId { level: 3, index: 2 },
@@ -2652,7 +2949,10 @@ pub mod calls {
             )
         }
         /// Method 3.4 (`RemoveMember`).
-        pub fn remove_member(ono: u32, member: anyway_control_model::OcaONo) -> Call<()> {
+        pub fn remove_member(
+            ono: u32,
+            member: anyway_control_model::OcaONo,
+        ) -> Call<()> {
             Call::new(
                 ono,
                 MethodId { level: 3, index: 4 },
@@ -2661,7 +2961,9 @@ pub mod calls {
             )
         }
         /// Method 3.5 (`GetGroupControllerONo`).
-        pub fn get_group_controller_o_no(ono: u32) -> Call<anyway_control_model::OcaONo> {
+        pub fn get_group_controller_o_no(
+            ono: u32,
+        ) -> Call<anyway_control_model::OcaONo> {
             Call::new(ono, MethodId { level: 3, index: 5 }, &(), one)
         }
         /// Method 3.6 (`SetGroupControllerONo`).
@@ -2681,7 +2983,10 @@ pub mod calls {
             Call::new(ono, MethodId { level: 3, index: 7 }, &(), one)
         }
         /// Method 3.8 (`SetAggregationRule`).
-        pub fn set_aggregation_rule(ono: u32, rule: anyway_control_model::OcaString) -> Call<()> {
+        pub fn set_aggregation_rule(
+            ono: u32,
+            rule: anyway_control_model::OcaString,
+        ) -> Call<()> {
             Call::new(
                 ono,
                 MethodId { level: 3, index: 8 },
@@ -2694,7 +2999,10 @@ pub mod calls {
             Call::new(ono, MethodId { level: 3, index: 9 }, &(), one)
         }
         /// Method 3.10 (`SetSaturationRule`).
-        pub fn set_saturation_rule(ono: u32, rule: anyway_control_model::OcaString) -> Call<()> {
+        pub fn set_saturation_rule(
+            ono: u32,
+            rule: anyway_control_model::OcaString,
+        ) -> Call<()> {
             Call::new(
                 ono,
                 MethodId { level: 3, index: 10 },
@@ -2718,7 +3026,10 @@ pub mod calls {
             )
         }
         /// Method 3.2 (`DeleteGroup`).
-        pub fn delete_group(ono: u32, index: anyway_control_model::OcaUint16) -> Call<()> {
+        pub fn delete_group(
+            ono: u32,
+            index: anyway_control_model::OcaUint16,
+        ) -> Call<()> {
             Call::new(
                 ono,
                 MethodId { level: 3, index: 2 },
@@ -2731,7 +3042,9 @@ pub mod calls {
             Call::new(ono, MethodId { level: 3, index: 3 }, &(), one)
         }
         /// Method 3.4 (`GetGroupList`).
-        pub fn get_group_list(ono: u32) -> Call<Vec<anyway_control_model::OcaGrouperGroup>> {
+        pub fn get_group_list(
+            ono: u32,
+        ) -> Call<Vec<anyway_control_model::OcaGrouperGroup>> {
             Call::new(ono, MethodId { level: 3, index: 4 }, &(), one)
         }
         /// Method 3.5 (`AddCitizen`).
@@ -2742,7 +3055,10 @@ pub mod calls {
             Call::new(ono, MethodId { level: 3, index: 5 }, &(citizen,), one)
         }
         /// Method 3.6 (`DeleteCitizen`).
-        pub fn delete_citizen(ono: u32, index: anyway_control_model::OcaUint16) -> Call<()> {
+        pub fn delete_citizen(
+            ono: u32,
+            index: anyway_control_model::OcaUint16,
+        ) -> Call<()> {
             Call::new(
                 ono,
                 MethodId { level: 3, index: 6 },
@@ -2755,7 +3071,9 @@ pub mod calls {
             Call::new(ono, MethodId { level: 3, index: 7 }, &(), one)
         }
         /// Method 3.8 (`GetCitizenList`).
-        pub fn get_citizen_list(ono: u32) -> Call<Vec<anyway_control_model::OcaGrouperCitizen>> {
+        pub fn get_citizen_list(
+            ono: u32,
+        ) -> Call<Vec<anyway_control_model::OcaGrouperCitizen>> {
             Call::new(ono, MethodId { level: 3, index: 8 }, &(), one)
         }
         /// Method 3.9 (`GetEnrollment`).
@@ -2786,7 +3104,9 @@ pub mod calls {
             Call::new(ono, MethodId { level: 3, index: 11 }, &(index,), one)
         }
         /// Method 3.12 (`GetActuatorOrSensor`).
-        pub fn get_actuator_or_sensor(ono: u32) -> Call<anyway_control_model::OcaBoolean> {
+        pub fn get_actuator_or_sensor(
+            ono: u32,
+        ) -> Call<anyway_control_model::OcaBoolean> {
             Call::new(ono, MethodId { level: 3, index: 12 }, &(), one)
         }
         /// Method 3.13 (`SetActuatorOrSensor`).
@@ -2806,7 +3126,10 @@ pub mod calls {
             Call::new(ono, MethodId { level: 3, index: 14 }, &(), one)
         }
         /// Method 3.15 (`SetMode`).
-        pub fn set_mode(ono: u32, mode: anyway_control_model::OcaGrouperMode) -> Call<()> {
+        pub fn set_mode(
+            ono: u32,
+            mode: anyway_control_model::OcaGrouperMode,
+        ) -> Call<()> {
             Call::new(
                 ono,
                 MethodId { level: 3, index: 15 },
@@ -2822,7 +3145,10 @@ pub mod calls {
             Call::new(ono, MethodId { level: 4, index: 1 }, &(), one)
         }
         /// Method 4.2 (`SetActive`).
-        pub fn set_active(ono: u32, active: anyway_control_model::OcaBoolean) -> Call<()> {
+        pub fn set_active(
+            ono: u32,
+            active: anyway_control_model::OcaBoolean,
+        ) -> Call<()> {
             Call::new(
                 ono,
                 MethodId { level: 4, index: 2 },
@@ -2853,12 +3179,19 @@ pub mod calls {
         pub fn get_setting(
             ono: u32,
         ) -> Call<
-            (anyway_control_model::OcaInt16, anyway_control_model::OcaInt16, anyway_control_model::OcaInt16),
+            (
+                anyway_control_model::OcaInt16,
+                anyway_control_model::OcaInt16,
+                anyway_control_model::OcaInt16,
+            ),
         > {
             Call::new(ono, MethodId { level: 5, index: 1 }, &(), Params::decode_params)
         }
         /// Method 5.2 (`SetSetting`).
-        pub fn set_setting(ono: u32, setting: anyway_control_model::OcaInt16) -> Call<()> {
+        pub fn set_setting(
+            ono: u32,
+            setting: anyway_control_model::OcaInt16,
+        ) -> Call<()> {
             Call::new(
                 ono,
                 MethodId { level: 5, index: 2 },
@@ -2873,7 +3206,11 @@ pub mod calls {
         pub fn get_reading(
             ono: u32,
         ) -> Call<
-            (anyway_control_model::OcaInt16, anyway_control_model::OcaInt16, anyway_control_model::OcaInt16),
+            (
+                anyway_control_model::OcaInt16,
+                anyway_control_model::OcaInt16,
+                anyway_control_model::OcaInt16,
+            ),
         > {
             Call::new(ono, MethodId { level: 5, index: 1 }, &(), Params::decode_params)
         }
@@ -2884,12 +3221,19 @@ pub mod calls {
         pub fn get_setting(
             ono: u32,
         ) -> Call<
-            (anyway_control_model::OcaInt32, anyway_control_model::OcaInt32, anyway_control_model::OcaInt32),
+            (
+                anyway_control_model::OcaInt32,
+                anyway_control_model::OcaInt32,
+                anyway_control_model::OcaInt32,
+            ),
         > {
             Call::new(ono, MethodId { level: 5, index: 1 }, &(), Params::decode_params)
         }
         /// Method 5.2 (`SetSetting`).
-        pub fn set_setting(ono: u32, setting: anyway_control_model::OcaInt32) -> Call<()> {
+        pub fn set_setting(
+            ono: u32,
+            setting: anyway_control_model::OcaInt32,
+        ) -> Call<()> {
             Call::new(
                 ono,
                 MethodId { level: 5, index: 2 },
@@ -2904,7 +3248,11 @@ pub mod calls {
         pub fn get_reading(
             ono: u32,
         ) -> Call<
-            (anyway_control_model::OcaInt32, anyway_control_model::OcaInt32, anyway_control_model::OcaInt32),
+            (
+                anyway_control_model::OcaInt32,
+                anyway_control_model::OcaInt32,
+                anyway_control_model::OcaInt32,
+            ),
         > {
             Call::new(ono, MethodId { level: 5, index: 1 }, &(), Params::decode_params)
         }
@@ -2915,7 +3263,11 @@ pub mod calls {
         pub fn get_setting(
             ono: u32,
         ) -> Call<
-            (anyway_control_model::OcaInt64, anyway_control_model::OcaInt64, anyway_control_model::OcaInt64),
+            (
+                anyway_control_model::OcaInt64,
+                anyway_control_model::OcaInt64,
+                anyway_control_model::OcaInt64,
+            ),
         > {
             Call::new(ono, MethodId { level: 5, index: 1 }, &(), Params::decode_params)
         }
@@ -2935,7 +3287,11 @@ pub mod calls {
         pub fn get_reading(
             ono: u32,
         ) -> Call<
-            (anyway_control_model::OcaInt64, anyway_control_model::OcaInt64, anyway_control_model::OcaInt64),
+            (
+                anyway_control_model::OcaInt64,
+                anyway_control_model::OcaInt64,
+                anyway_control_model::OcaInt64,
+            ),
         > {
             Call::new(ono, MethodId { level: 5, index: 1 }, &(), Params::decode_params)
         }
@@ -2945,11 +3301,20 @@ pub mod calls {
         /// Method 5.1 (`GetSetting`).
         pub fn get_setting(
             ono: u32,
-        ) -> Call<(anyway_control_model::OcaInt8, anyway_control_model::OcaInt8, anyway_control_model::OcaInt8)> {
+        ) -> Call<
+            (
+                anyway_control_model::OcaInt8,
+                anyway_control_model::OcaInt8,
+                anyway_control_model::OcaInt8,
+            ),
+        > {
             Call::new(ono, MethodId { level: 5, index: 1 }, &(), Params::decode_params)
         }
         /// Method 5.2 (`SetSetting`).
-        pub fn set_setting(ono: u32, setting: anyway_control_model::OcaInt8) -> Call<()> {
+        pub fn set_setting(
+            ono: u32,
+            setting: anyway_control_model::OcaInt8,
+        ) -> Call<()> {
             Call::new(
                 ono,
                 MethodId { level: 5, index: 2 },
@@ -2963,7 +3328,13 @@ pub mod calls {
         /// Method 5.1 (`GetReading`).
         pub fn get_reading(
             ono: u32,
-        ) -> Call<(anyway_control_model::OcaInt8, anyway_control_model::OcaInt8, anyway_control_model::OcaInt8)> {
+        ) -> Call<
+            (
+                anyway_control_model::OcaInt8,
+                anyway_control_model::OcaInt8,
+                anyway_control_model::OcaInt8,
+            ),
+        > {
             Call::new(ono, MethodId { level: 5, index: 1 }, &(), Params::decode_params)
         }
     }
@@ -2974,7 +3345,10 @@ pub mod calls {
             Call::new(ono, MethodId { level: 5, index: 1 }, &(), one)
         }
         /// Method 5.2 (`SetValue`).
-        pub fn set_value(ono: u32, setting: anyway_control_model::OcaJsonValue) -> Call<()> {
+        pub fn set_value(
+            ono: u32,
+            setting: anyway_control_model::OcaJsonValue,
+        ) -> Call<()> {
             Call::new(
                 ono,
                 MethodId { level: 5, index: 2 },
@@ -3012,7 +3386,13 @@ pub mod calls {
         /// Method 4.1 (`GetReading`).
         pub fn get_reading(
             ono: u32,
-        ) -> Call<(anyway_control_model::OcaDB, anyway_control_model::OcaDB, anyway_control_model::OcaDB)> {
+        ) -> Call<
+            (
+                anyway_control_model::OcaDB,
+                anyway_control_model::OcaDB,
+                anyway_control_model::OcaDB,
+            ),
+        > {
             Call::new(ono, MethodId { level: 4, index: 1 }, &(), Params::decode_params)
         }
     }
@@ -3039,7 +3419,10 @@ pub mod calls {
             )
         }
         /// Method 3.3 (`DeleteVolume`).
-        pub fn delete_volume(ono: u32, id: anyway_control_model::OcaLibVolID) -> Call<()> {
+        pub fn delete_volume(
+            ono: u32,
+            id: anyway_control_model::OcaLibVolID,
+        ) -> Call<()> {
             Call::new(
                 ono,
                 MethodId { level: 3, index: 3 },
@@ -3062,7 +3445,10 @@ pub mod calls {
         pub fn get_volumes(
             ono: u32,
         ) -> Call<
-            anyway_control_model::OcaMap<anyway_control_model::OcaLibVolID, anyway_control_model::OcaLibVol>,
+            anyway_control_model::OcaMap<
+                anyway_control_model::OcaLibVolID,
+                anyway_control_model::OcaLibVol,
+            >,
         > {
             Call::new(ono, MethodId { level: 3, index: 6 }, &(), one)
         }
@@ -3071,7 +3457,10 @@ pub mod calls {
             Call::new(ono, MethodId { level: 3, index: 7 }, &(), one)
         }
         /// Method 3.8 (`SetAccess`).
-        pub fn set_access(ono: u32, access: anyway_control_model::OcaLibAccess) -> Call<()> {
+        pub fn set_access(
+            ono: u32,
+            access: anyway_control_model::OcaLibAccess,
+        ) -> Call<()> {
             Call::new(
                 ono,
                 MethodId { level: 3, index: 8 },
@@ -3113,11 +3502,16 @@ pub mod calls {
             Call::new(ono, MethodId { level: 3, index: 4 }, &(type_,), one)
         }
         /// Method 3.5 (`GetCurrentPatch`).
-        pub fn get_current_patch(ono: u32) -> Call<anyway_control_model::OcaLibVolIdentifier> {
+        pub fn get_current_patch(
+            ono: u32,
+        ) -> Call<anyway_control_model::OcaLibVolIdentifier> {
             Call::new(ono, MethodId { level: 3, index: 5 }, &(), one)
         }
         /// Method 3.6 (`ApplyPatch`).
-        pub fn apply_patch(ono: u32, id: anyway_control_model::OcaLibVolIdentifier) -> Call<()> {
+        pub fn apply_patch(
+            ono: u32,
+            id: anyway_control_model::OcaLibVolIdentifier,
+        ) -> Call<()> {
             Call::new(
                 ono,
                 MethodId { level: 3, index: 6 },
@@ -3155,7 +3549,10 @@ pub mod calls {
     pub mod oca_log {
         use crate::proxy::support::*;
         /// Method 3.1 (`AddLogRecord`).
-        pub fn add_log_record(ono: u32, entry: anyway_control_model::OcaLogRecord) -> Call<()> {
+        pub fn add_log_record(
+            ono: u32,
+            entry: anyway_control_model::OcaLogRecord,
+        ) -> Call<()> {
             Call::new(
                 ono,
                 MethodId { level: 3, index: 1 },
@@ -3227,7 +3624,10 @@ pub mod calls {
             Call::new(ono, MethodId { level: 3, index: 7 }, &(), one)
         }
         /// Method 3.8 (`SetEnabled`).
-        pub fn set_enabled(ono: u32, enabled: anyway_control_model::OcaBoolean) -> Call<()> {
+        pub fn set_enabled(
+            ono: u32,
+            enabled: anyway_control_model::OcaBoolean,
+        ) -> Call<()> {
             Call::new(
                 ono,
                 MethodId { level: 3, index: 8 },
@@ -3243,7 +3643,12 @@ pub mod calls {
         #[deprecated(note = "deprecated in AES70-2024")]
         pub fn get_current_xy(
             ono: u32,
-        ) -> Call<(anyway_control_model::OcaMatrixCoordinate, anyway_control_model::OcaMatrixCoordinate)> {
+        ) -> Call<
+            (
+                anyway_control_model::OcaMatrixCoordinate,
+                anyway_control_model::OcaMatrixCoordinate,
+            ),
+        > {
             Call::new(ono, MethodId { level: 3, index: 1 }, &(), Params::decode_params)
         }
         /// Method 3.2 (`SetCurrentXY`).
@@ -3348,7 +3753,10 @@ pub mod calls {
             Call::new(ono, MethodId { level: 3, index: 11 }, &(), one)
         }
         /// Method 3.12 (`SetPortsPerRow`).
-        pub fn set_ports_per_row(ono: u32, ports: anyway_control_model::OcaUint8) -> Call<()> {
+        pub fn set_ports_per_row(
+            ono: u32,
+            ports: anyway_control_model::OcaUint8,
+        ) -> Call<()> {
             Call::new(
                 ono,
                 MethodId { level: 3, index: 12 },
@@ -3361,7 +3769,10 @@ pub mod calls {
             Call::new(ono, MethodId { level: 3, index: 13 }, &(), one)
         }
         /// Method 3.14 (`SetPortsPerColumn`).
-        pub fn set_ports_per_column(ono: u32, ports: anyway_control_model::OcaUint8) -> Call<()> {
+        pub fn set_ports_per_column(
+            ono: u32,
+            ports: anyway_control_model::OcaUint8,
+        ) -> Call<()> {
             Call::new(
                 ono,
                 MethodId { level: 3, index: 14 },
@@ -3391,7 +3802,9 @@ pub mod calls {
         /// Method 3.17 (`ExecuteMethod`).
         pub fn execute_method(
             ono: u32,
-            target_members: anyway_control_model::OcaList32<anyway_control_model::OcaMatrixCoordinates>,
+            target_members: anyway_control_model::OcaList32<
+                anyway_control_model::OcaMatrixCoordinates,
+            >,
             target_method: anyway_control_model::OcaMethodID,
             in_data: Vec<anyway_control_model::OcaLongBlob>,
         ) -> Call<Vec<anyway_control_model::OcaCommandResult>> {
@@ -3405,8 +3818,12 @@ pub mod calls {
         /// Method 3.18 (`ExecuteCommands`).
         pub fn execute_commands(
             ono: u32,
-            commands: anyway_control_model::OcaList32<anyway_control_model::OcaMatrixCommand>,
-        ) -> Call<anyway_control_model::OcaList32<anyway_control_model::OcaCommandResult>> {
+            commands: anyway_control_model::OcaList32<
+                anyway_control_model::OcaMatrixCommand,
+            >,
+        ) -> Call<
+            anyway_control_model::OcaList32<anyway_control_model::OcaCommandResult>,
+        > {
             Call::new(ono, MethodId { level: 3, index: 18 }, &(commands,), one)
         }
     }
@@ -3417,7 +3834,10 @@ pub mod calls {
             Call::new(ono, MethodId { level: 3, index: 1 }, &(), one)
         }
         /// Method 3.2 (`SetType`).
-        pub fn set_type(ono: u32, type_: anyway_control_model::OcaMediaClockType) -> Call<()> {
+        pub fn set_type(
+            ono: u32,
+            type_: anyway_control_model::OcaMediaClockType,
+        ) -> Call<()> {
             Call::new(
                 ono,
                 MethodId { level: 3, index: 2 },
@@ -3449,7 +3869,10 @@ pub mod calls {
             Call::new(ono, MethodId { level: 3, index: 6 }, &(), one)
         }
         /// Method 3.7 (`SetRate`).
-        pub fn set_rate(ono: u32, rate: anyway_control_model::OcaMediaClockRate) -> Call<()> {
+        pub fn set_rate(
+            ono: u32,
+            rate: anyway_control_model::OcaMediaClockRate,
+        ) -> Call<()> {
             Call::new(
                 ono,
                 MethodId { level: 3, index: 7 },
@@ -3489,7 +3912,9 @@ pub mod calls {
         /// Method 3.3 (`GetCurrentRate`).
         pub fn get_current_rate(
             ono: u32,
-        ) -> Call<(anyway_control_model::OcaMediaClockRate, anyway_control_model::OcaONo)> {
+        ) -> Call<
+            (anyway_control_model::OcaMediaClockRate, anyway_control_model::OcaONo),
+        > {
             Call::new(ono, MethodId { level: 3, index: 3 }, &(), Params::decode_params)
         }
         /// Method 3.4 (`SetCurrentRate`).
@@ -3522,7 +3947,10 @@ pub mod calls {
         pub fn get_supported_rates(
             ono: u32,
         ) -> Call<
-            anyway_control_model::OcaMap<anyway_control_model::OcaONo, Vec<anyway_control_model::OcaMediaClockRate>>,
+            anyway_control_model::OcaMap<
+                anyway_control_model::OcaONo,
+                Vec<anyway_control_model::OcaMediaClockRate>,
+            >,
         > {
             Call::new(ono, MethodId { level: 3, index: 7 }, &(), one)
         }
@@ -3583,7 +4011,9 @@ pub mod calls {
             Call::new(ono, MethodId { level: 4, index: 6 }, &(), Params::decode_params)
         }
         /// Method 4.7 (`GetState`).
-        pub fn get_state(ono: u32) -> Call<anyway_control_model::OcaMediaRecorderPlayerState> {
+        pub fn get_state(
+            ono: u32,
+        ) -> Call<anyway_control_model::OcaMediaRecorderPlayerState> {
             Call::new(ono, MethodId { level: 4, index: 7 }, &(), one)
         }
         /// Method 4.8 (`GetTrackCount`).
@@ -3621,7 +4051,9 @@ pub mod calls {
             )
         }
         /// Method 4.12 (`GetPlayOption`).
-        pub fn get_play_option(ono: u32) -> Call<anyway_control_model::OcaMediaPlayOption> {
+        pub fn get_play_option(
+            ono: u32,
+        ) -> Call<anyway_control_model::OcaMediaPlayOption> {
             Call::new(ono, MethodId { level: 4, index: 12 }, &(), one)
         }
         /// Method 4.13 (`SetPlayOption`).
@@ -3637,7 +4069,9 @@ pub mod calls {
             )
         }
         /// Method 4.14 (`GetPosition`).
-        pub fn get_position(ono: u32) -> Call<anyway_control_model::OcaMediaVolumePosition> {
+        pub fn get_position(
+            ono: u32,
+        ) -> Call<anyway_control_model::OcaMediaVolumePosition> {
             Call::new(ono, MethodId { level: 4, index: 14 }, &(), one)
         }
         /// Method 4.15 (`SetPosition`).
@@ -3656,7 +4090,10 @@ pub mod calls {
         pub fn get_window_range(
             ono: u32,
         ) -> Call<
-            (anyway_control_model::OcaMediaVolumePosition, anyway_control_model::OcaMediaVolumePosition),
+            (
+                anyway_control_model::OcaMediaVolumePosition,
+                anyway_control_model::OcaMediaVolumePosition,
+            ),
         > {
             Call::new(ono, MethodId { level: 4, index: 16 }, &(), Params::decode_params)
         }
@@ -3782,11 +4219,15 @@ pub mod calls {
             Call::new(ono, MethodId { level: 3, index: 11 }, &(), Params::decode_params)
         }
         /// Method 3.12 (`GetMaxPortsPerChannel`).
-        pub fn get_max_ports_per_channel(ono: u32) -> Call<anyway_control_model::OcaUint16> {
+        pub fn get_max_ports_per_channel(
+            ono: u32,
+        ) -> Call<anyway_control_model::OcaUint16> {
             Call::new(ono, MethodId { level: 3, index: 12 }, &(), one)
         }
         /// Method 3.13 (`GetMaxChannelsPerEndpoint`).
-        pub fn get_max_channels_per_endpoint(ono: u32) -> Call<anyway_control_model::OcaUint16> {
+        pub fn get_max_channels_per_endpoint(
+            ono: u32,
+        ) -> Call<anyway_control_model::OcaUint16> {
             Call::new(ono, MethodId { level: 3, index: 13 }, &(), one)
         }
         /// Method 3.14 (`SetAlignmentLevelLimits`).
@@ -3978,7 +4419,9 @@ pub mod calls {
         pub fn get_endpoint_time_source(
             ono: u32,
             id: anyway_control_model::OcaMediaStreamEndpointID,
-        ) -> Call<(anyway_control_model::OcaTimeReferenceType, anyway_control_model::OcaString)> {
+        ) -> Call<
+            (anyway_control_model::OcaTimeReferenceType, anyway_control_model::OcaString),
+        > {
             Call::new(
                 ono,
                 MethodId { level: 3, index: 32 },
@@ -4123,15 +4566,21 @@ pub mod calls {
             )
         }
         /// Method 3.5 (`GetMaxSourceConnectors`).
-        pub fn get_max_source_connectors(ono: u32) -> Call<anyway_control_model::OcaUint16> {
+        pub fn get_max_source_connectors(
+            ono: u32,
+        ) -> Call<anyway_control_model::OcaUint16> {
             Call::new(ono, MethodId { level: 3, index: 5 }, &(), one)
         }
         /// Method 3.6 (`GetMaxSinkConnectors`).
-        pub fn get_max_sink_connectors(ono: u32) -> Call<anyway_control_model::OcaUint16> {
+        pub fn get_max_sink_connectors(
+            ono: u32,
+        ) -> Call<anyway_control_model::OcaUint16> {
             Call::new(ono, MethodId { level: 3, index: 6 }, &(), one)
         }
         /// Method 3.7 (`GetMaxPinsPerConnector`).
-        pub fn get_max_pins_per_connector(ono: u32) -> Call<anyway_control_model::OcaUint16> {
+        pub fn get_max_pins_per_connector(
+            ono: u32,
+        ) -> Call<anyway_control_model::OcaUint16> {
             Call::new(ono, MethodId { level: 3, index: 7 }, &(), one)
         }
         /// Method 3.8 (`GetMaxPortsPerPin`).
@@ -4315,13 +4764,25 @@ pub mod calls {
         /// Method 3.25 (`GetAlignmentLevel`).
         pub fn get_alignment_level(
             ono: u32,
-        ) -> Call<(anyway_control_model::OcaDBFS, anyway_control_model::OcaDBFS, anyway_control_model::OcaDBFS)> {
+        ) -> Call<
+            (
+                anyway_control_model::OcaDBFS,
+                anyway_control_model::OcaDBFS,
+                anyway_control_model::OcaDBFS,
+            ),
+        > {
             Call::new(ono, MethodId { level: 3, index: 25 }, &(), Params::decode_params)
         }
         /// Method 3.26 (`GetAlignmentGain`).
         pub fn get_alignment_gain(
             ono: u32,
-        ) -> Call<(anyway_control_model::OcaDB, anyway_control_model::OcaDB, anyway_control_model::OcaDB)> {
+        ) -> Call<
+            (
+                anyway_control_model::OcaDB,
+                anyway_control_model::OcaDB,
+                anyway_control_model::OcaDB,
+            ),
+        > {
             Call::new(ono, MethodId { level: 3, index: 26 }, &(), Params::decode_params)
         }
     }
@@ -4499,7 +4960,9 @@ pub mod calls {
             )
         }
         /// Method 3.17 (`GetAdaptationData`).
-        pub fn get_adaptation_data(ono: u32) -> Call<anyway_control_model::OcaAdaptationData> {
+        pub fn get_adaptation_data(
+            ono: u32,
+        ) -> Call<anyway_control_model::OcaAdaptationData> {
             Call::new(ono, MethodId { level: 3, index: 17 }, &(), one)
         }
         /// Method 3.18 (`SetAdaptationData`).
@@ -4522,7 +4985,10 @@ pub mod calls {
             Call::new(ono, MethodId { level: 4, index: 1 }, &(), one)
         }
         /// Method 4.2 (`SetState`).
-        pub fn set_state(ono: u32, state: anyway_control_model::OcaMuteState) -> Call<()> {
+        pub fn set_state(
+            ono: u32,
+            state: anyway_control_model::OcaMuteState,
+        ) -> Call<()> {
             Call::new(
                 ono,
                 MethodId { level: 4, index: 2 },
@@ -4534,7 +5000,9 @@ pub mod calls {
     pub mod oca_network {
         use crate::proxy::support::*;
         /// Method 3.1 (`GetLinkType`).
-        pub fn get_link_type(ono: u32) -> Call<anyway_control_model::OcaNetworkLinkType> {
+        pub fn get_link_type(
+            ono: u32,
+        ) -> Call<anyway_control_model::OcaNetworkLinkType> {
             Call::new(ono, MethodId { level: 3, index: 1 }, &(), one)
         }
         /// Method 3.2 (`GetIDAdvertised`).
@@ -4572,7 +5040,9 @@ pub mod calls {
             Call::new(ono, MethodId { level: 3, index: 6 }, &(), one)
         }
         /// Method 3.7 (`GetStatistics`).
-        pub fn get_statistics(ono: u32) -> Call<anyway_control_model::OcaNetworkStatistics> {
+        pub fn get_statistics(
+            ono: u32,
+        ) -> Call<anyway_control_model::OcaNetworkStatistics> {
             Call::new(ono, MethodId { level: 3, index: 7 }, &(), one)
         }
         /// Method 3.8 (`ResetStatistics`).
@@ -4632,7 +5102,9 @@ pub mod calls {
         /// Method 2.4 (`GetPath`).
         pub fn get_path(
             ono: u32,
-        ) -> Call<(anyway_control_model::OcaRolePath, anyway_control_model::OcaONoPath)> {
+        ) -> Call<
+            (anyway_control_model::OcaRolePath, anyway_control_model::OcaONoPath),
+        > {
             Call::new(ono, MethodId { level: 2, index: 4 }, &(), Params::decode_params)
         }
         /// Method 2.5 (`GetNetworkInterfaceAssignments`).
@@ -4654,11 +5126,15 @@ pub mod calls {
             )
         }
         /// Method 2.7 (`GetAdaptationIdentifier`).
-        pub fn get_adaptation_identifier(ono: u32) -> Call<anyway_control_model::OcaString> {
+        pub fn get_adaptation_identifier(
+            ono: u32,
+        ) -> Call<anyway_control_model::OcaString> {
             Call::new(ono, MethodId { level: 2, index: 7 }, &(), one)
         }
         /// Method 2.8 (`GetAdaptationData`).
-        pub fn get_adaptation_data(ono: u32) -> Call<anyway_control_model::OcaAdaptationData> {
+        pub fn get_adaptation_data(
+            ono: u32,
+        ) -> Call<anyway_control_model::OcaAdaptationData> {
             Call::new(ono, MethodId { level: 2, index: 8 }, &(), one)
         }
         /// Method 2.9 (`SetAdaptationData`).
@@ -4737,7 +5213,9 @@ pub mod calls {
         /// Method 2.4 (`GetPath`).
         pub fn get_path(
             ono: u32,
-        ) -> Call<(anyway_control_model::OcaRolePath, anyway_control_model::OcaONoPath)> {
+        ) -> Call<
+            (anyway_control_model::OcaRolePath, anyway_control_model::OcaONoPath),
+        > {
             Call::new(ono, MethodId { level: 2, index: 4 }, &(), Params::decode_params)
         }
         /// Method 2.5 (`GetEnabled`).
@@ -4745,7 +5223,10 @@ pub mod calls {
             Call::new(ono, MethodId { level: 2, index: 5 }, &(), one)
         }
         /// Method 2.6 (`SetEnabled`).
-        pub fn set_enabled(ono: u32, enabled: anyway_control_model::OcaBoolean) -> Call<()> {
+        pub fn set_enabled(
+            ono: u32,
+            enabled: anyway_control_model::OcaBoolean,
+        ) -> Call<()> {
             Call::new(
                 ono,
                 MethodId { level: 2, index: 6 },
@@ -4754,7 +5235,9 @@ pub mod calls {
             )
         }
         /// Method 2.7 (`GetSystemIoInterfaceName`).
-        pub fn get_system_io_interface_name(ono: u32) -> Call<anyway_control_model::OcaString> {
+        pub fn get_system_io_interface_name(
+            ono: u32,
+        ) -> Call<anyway_control_model::OcaString> {
             Call::new(ono, MethodId { level: 2, index: 7 }, &(), one)
         }
         /// Method 2.8 (`SetSystemIoInterfaceName`).
@@ -4787,7 +5270,10 @@ pub mod calls {
             Call::new(ono, MethodId { level: 2, index: 11 }, &(), one)
         }
         /// Method 2.12 (`SetPrecedence`).
-        pub fn set_precedence(ono: u32, precedence: anyway_control_model::OcaUint8) -> Call<()> {
+        pub fn set_precedence(
+            ono: u32,
+            precedence: anyway_control_model::OcaUint8,
+        ) -> Call<()> {
             Call::new(
                 ono,
                 MethodId { level: 2, index: 12 },
@@ -4796,15 +5282,21 @@ pub mod calls {
             )
         }
         /// Method 2.13 (`GetAdaptationIdentifier`).
-        pub fn get_adaptation_identifier(ono: u32) -> Call<anyway_control_model::OcaString> {
+        pub fn get_adaptation_identifier(
+            ono: u32,
+        ) -> Call<anyway_control_model::OcaString> {
             Call::new(ono, MethodId { level: 2, index: 13 }, &(), one)
         }
         /// Method 2.14 (`GetActiveNetworkSettings`).
-        pub fn get_active_network_settings(ono: u32) -> Call<anyway_control_model::OcaBlob> {
+        pub fn get_active_network_settings(
+            ono: u32,
+        ) -> Call<anyway_control_model::OcaBlob> {
             Call::new(ono, MethodId { level: 2, index: 14 }, &(), one)
         }
         /// Method 2.15 (`GetTargetNetworkSettings`).
-        pub fn get_target_network_settings(ono: u32) -> Call<anyway_control_model::OcaBlob> {
+        pub fn get_target_network_settings(
+            ono: u32,
+        ) -> Call<anyway_control_model::OcaBlob> {
             Call::new(ono, MethodId { level: 2, index: 15 }, &(), one)
         }
         /// Method 2.16 (`SetTargetNetworkSettings`).
@@ -4820,11 +5312,15 @@ pub mod calls {
             )
         }
         /// Method 2.17 (`GetNetworkSettingsPending`).
-        pub fn get_network_settings_pending(ono: u32) -> Call<anyway_control_model::OcaBoolean> {
+        pub fn get_network_settings_pending(
+            ono: u32,
+        ) -> Call<anyway_control_model::OcaBoolean> {
             Call::new(ono, MethodId { level: 2, index: 17 }, &(), one)
         }
         /// Method 2.18 (`GetStatus`).
-        pub fn get_status(ono: u32) -> Call<anyway_control_model::OcaNetworkInterfaceStatus> {
+        pub fn get_status(
+            ono: u32,
+        ) -> Call<anyway_control_model::OcaNetworkInterfaceStatus> {
             Call::new(ono, MethodId { level: 2, index: 18 }, &(), one)
         }
         /// Method 2.19 (`GetErrorCode`).
@@ -4899,20 +5395,28 @@ pub mod calls {
         }
         /// Method 3.3 (`GetControlNetworks`).
         #[deprecated(note = "deprecated in AES70-2024")]
-        pub fn get_control_networks(ono: u32) -> Call<Vec<anyway_control_model::OcaONo>> {
+        pub fn get_control_networks(
+            ono: u32,
+        ) -> Call<Vec<anyway_control_model::OcaONo>> {
             Call::new(ono, MethodId { level: 3, index: 3 }, &(), one)
         }
         /// Method 3.4 (`GetMediaTransportNetworks`).
         #[deprecated(note = "deprecated in AES70-2024")]
-        pub fn get_media_transport_networks(ono: u32) -> Call<Vec<anyway_control_model::OcaONo>> {
+        pub fn get_media_transport_networks(
+            ono: u32,
+        ) -> Call<Vec<anyway_control_model::OcaONo>> {
             Call::new(ono, MethodId { level: 3, index: 4 }, &(), one)
         }
         /// Method 3.5 (`GetNetworkInterfaces`).
-        pub fn get_network_interfaces(ono: u32) -> Call<Vec<anyway_control_model::OcaONo>> {
+        pub fn get_network_interfaces(
+            ono: u32,
+        ) -> Call<Vec<anyway_control_model::OcaONo>> {
             Call::new(ono, MethodId { level: 3, index: 5 }, &(), one)
         }
         /// Method 3.6 (`GetNetworkApplications`).
-        pub fn get_network_applications(ono: u32) -> Call<Vec<anyway_control_model::OcaONo>> {
+        pub fn get_network_applications(
+            ono: u32,
+        ) -> Call<Vec<anyway_control_model::OcaONo>> {
             Call::new(ono, MethodId { level: 3, index: 6 }, &(), one)
         }
     }
@@ -5010,7 +5514,9 @@ pub mod calls {
             Call::new(ono, MethodId { level: 3, index: 10 }, &(), one)
         }
         /// Method 3.11 (`GetStatus`).
-        pub fn get_status(ono: u32) -> Call<anyway_control_model::OcaNetworkSignalChannelStatus> {
+        pub fn get_status(
+            ono: u32,
+        ) -> Call<anyway_control_model::OcaNetworkSignalChannelStatus> {
             Call::new(ono, MethodId { level: 3, index: 11 }, &(), one)
         }
     }
@@ -5025,7 +5531,9 @@ pub mod calls {
             Call::new(ono, MethodId { level: 3, index: 2 }, &(), one)
         }
         /// Method 3.3 (`GetObservedProperty`).
-        pub fn get_observed_property(ono: u32) -> Call<anyway_control_model::OcaProperty> {
+        pub fn get_observed_property(
+            ono: u32,
+        ) -> Call<anyway_control_model::OcaProperty> {
             Call::new(ono, MethodId { level: 3, index: 3 }, &(), one)
         }
         /// Method 3.4 (`SetObservedProperty`).
@@ -5045,7 +5553,10 @@ pub mod calls {
             Call::new(ono, MethodId { level: 3, index: 5 }, &(), one)
         }
         /// Method 3.6 (`SetThreshold`).
-        pub fn set_threshold(ono: u32, threshold: anyway_control_model::OcaFloat64) -> Call<()> {
+        pub fn set_threshold(
+            ono: u32,
+            threshold: anyway_control_model::OcaFloat64,
+        ) -> Call<()> {
             Call::new(
                 ono,
                 MethodId { level: 3, index: 6 },
@@ -5054,7 +5565,9 @@ pub mod calls {
             )
         }
         /// Method 3.7 (`GetOperator`).
-        pub fn get_operator(ono: u32) -> Call<anyway_control_model::OcaRelationalOperator> {
+        pub fn get_operator(
+            ono: u32,
+        ) -> Call<anyway_control_model::OcaRelationalOperator> {
             Call::new(ono, MethodId { level: 3, index: 7 }, &(), one)
         }
         /// Method 3.8 (`SetOperator`).
@@ -5074,7 +5587,10 @@ pub mod calls {
             Call::new(ono, MethodId { level: 3, index: 9 }, &(), one)
         }
         /// Method 3.10 (`SetTwoWay`).
-        pub fn set_two_way(ono: u32, two_way: anyway_control_model::OcaBoolean) -> Call<()> {
+        pub fn set_two_way(
+            ono: u32,
+            two_way: anyway_control_model::OcaBoolean,
+        ) -> Call<()> {
             Call::new(
                 ono,
                 MethodId { level: 3, index: 10 },
@@ -5103,7 +5619,10 @@ pub mod calls {
             Call::new(ono, MethodId { level: 3, index: 13 }, &(), one)
         }
         /// Method 3.14 (`SetPeriod`).
-        pub fn set_period(ono: u32, period: anyway_control_model::OcaTimeInterval) -> Call<()> {
+        pub fn set_period(
+            ono: u32,
+            period: anyway_control_model::OcaTimeInterval,
+        ) -> Call<()> {
             Call::new(
                 ono,
                 MethodId { level: 3, index: 14 },
@@ -5115,7 +5634,9 @@ pub mod calls {
     pub mod oca_numeric_observer_list {
         use crate::proxy::support::*;
         /// Method 3.1 (`GetLastObservation`).
-        pub fn get_last_observation(ono: u32) -> Call<Vec<anyway_control_model::OcaFloat64>> {
+        pub fn get_last_observation(
+            ono: u32,
+        ) -> Call<Vec<anyway_control_model::OcaFloat64>> {
             Call::new(ono, MethodId { level: 3, index: 1 }, &(), one)
         }
         /// Method 3.2 (`GetState`).
@@ -5123,7 +5644,9 @@ pub mod calls {
             Call::new(ono, MethodId { level: 3, index: 2 }, &(), one)
         }
         /// Method 3.3 (`GetObservedProperties`).
-        pub fn get_observed_properties(ono: u32) -> Call<Vec<anyway_control_model::OcaProperty>> {
+        pub fn get_observed_properties(
+            ono: u32,
+        ) -> Call<Vec<anyway_control_model::OcaProperty>> {
             Call::new(ono, MethodId { level: 3, index: 3 }, &(), one)
         }
         /// Method 3.4 (`SetObservedProperties`).
@@ -5143,7 +5666,10 @@ pub mod calls {
             Call::new(ono, MethodId { level: 3, index: 5 }, &(), one)
         }
         /// Method 3.6 (`SetThreshold`).
-        pub fn set_threshold(ono: u32, threshold: anyway_control_model::OcaFloat64) -> Call<()> {
+        pub fn set_threshold(
+            ono: u32,
+            threshold: anyway_control_model::OcaFloat64,
+        ) -> Call<()> {
             Call::new(
                 ono,
                 MethodId { level: 3, index: 6 },
@@ -5152,7 +5678,9 @@ pub mod calls {
             )
         }
         /// Method 3.7 (`GetOperator`).
-        pub fn get_operator(ono: u32) -> Call<anyway_control_model::OcaRelationalOperator> {
+        pub fn get_operator(
+            ono: u32,
+        ) -> Call<anyway_control_model::OcaRelationalOperator> {
             Call::new(ono, MethodId { level: 3, index: 7 }, &(), one)
         }
         /// Method 3.8 (`SetOperator`).
@@ -5172,7 +5700,10 @@ pub mod calls {
             Call::new(ono, MethodId { level: 3, index: 9 }, &(), one)
         }
         /// Method 3.10 (`SetTwoWay`).
-        pub fn set_two_way(ono: u32, two_way: anyway_control_model::OcaBoolean) -> Call<()> {
+        pub fn set_two_way(
+            ono: u32,
+            two_way: anyway_control_model::OcaBoolean,
+        ) -> Call<()> {
             Call::new(
                 ono,
                 MethodId { level: 3, index: 10 },
@@ -5201,7 +5732,10 @@ pub mod calls {
             Call::new(ono, MethodId { level: 3, index: 13 }, &(), one)
         }
         /// Method 3.14 (`SetPeriod`).
-        pub fn set_period(ono: u32, period: anyway_control_model::OcaTimeInterval) -> Call<()> {
+        pub fn set_period(
+            ono: u32,
+            period: anyway_control_model::OcaTimeInterval,
+        ) -> Call<()> {
             Call::new(
                 ono,
                 MethodId { level: 3, index: 14 },
@@ -5216,12 +5750,19 @@ pub mod calls {
         pub fn get_position(
             ono: u32,
         ) -> Call<
-            (anyway_control_model::OcaFloat32, anyway_control_model::OcaFloat32, anyway_control_model::OcaFloat32),
+            (
+                anyway_control_model::OcaFloat32,
+                anyway_control_model::OcaFloat32,
+                anyway_control_model::OcaFloat32,
+            ),
         > {
             Call::new(ono, MethodId { level: 4, index: 1 }, &(), Params::decode_params)
         }
         /// Method 4.2 (`SetPosition`).
-        pub fn set_position(ono: u32, position: anyway_control_model::OcaFloat32) -> Call<()> {
+        pub fn set_position(
+            ono: u32,
+            position: anyway_control_model::OcaFloat32,
+        ) -> Call<()> {
             Call::new(
                 ono,
                 MethodId { level: 4, index: 2 },
@@ -5232,11 +5773,20 @@ pub mod calls {
         /// Method 4.3 (`GetMidpointGain`).
         pub fn get_midpoint_gain(
             ono: u32,
-        ) -> Call<(anyway_control_model::OcaDB, anyway_control_model::OcaDB, anyway_control_model::OcaDB)> {
+        ) -> Call<
+            (
+                anyway_control_model::OcaDB,
+                anyway_control_model::OcaDB,
+                anyway_control_model::OcaDB,
+            ),
+        > {
             Call::new(ono, MethodId { level: 4, index: 3 }, &(), Params::decode_params)
         }
         /// Method 4.4 (`SetMidpointGain`).
-        pub fn set_midpoint_gain(ono: u32, gain: anyway_control_model::OcaDB) -> Call<()> {
+        pub fn set_midpoint_gain(
+            ono: u32,
+            gain: anyway_control_model::OcaDB,
+        ) -> Call<()> {
             Call::new(
                 ono,
                 MethodId { level: 4, index: 4 },
@@ -5291,7 +5841,10 @@ pub mod calls {
             Call::new(ono, MethodId { level: 4, index: 1 }, &(), one)
         }
         /// Method 4.2 (`SetState`).
-        pub fn set_state(ono: u32, state: anyway_control_model::OcaPolarityState) -> Call<()> {
+        pub fn set_state(
+            ono: u32,
+            state: anyway_control_model::OcaPolarityState,
+        ) -> Call<()> {
             Call::new(
                 ono,
                 MethodId { level: 4, index: 2 },
@@ -5323,7 +5876,9 @@ pub mod calls {
             Call::new(ono, MethodId { level: 3, index: 3 }, &(), one)
         }
         /// Method 3.4 (`GetActivePowerSupplies`).
-        pub fn get_active_power_supplies(ono: u32) -> Call<Vec<anyway_control_model::OcaONo>> {
+        pub fn get_active_power_supplies(
+            ono: u32,
+        ) -> Call<Vec<anyway_control_model::OcaONo>> {
             Call::new(ono, MethodId { level: 3, index: 4 }, &(), one)
         }
         /// Method 3.5 (`ExchangePowerSupply`).
@@ -5380,7 +5935,10 @@ pub mod calls {
             Call::new(ono, MethodId { level: 3, index: 3 }, &(), one)
         }
         /// Method 3.4 (`SetState`).
-        pub fn set_state(ono: u32, state: anyway_control_model::OcaPowerSupplyState) -> Call<()> {
+        pub fn set_state(
+            ono: u32,
+            state: anyway_control_model::OcaPowerSupplyState,
+        ) -> Call<()> {
             Call::new(
                 ono,
                 MethodId { level: 3, index: 4 },
@@ -5393,7 +5951,9 @@ pub mod calls {
             Call::new(ono, MethodId { level: 3, index: 5 }, &(), one)
         }
         /// Method 3.6 (`GetLoadFractionAvailable`).
-        pub fn get_load_fraction_available(ono: u32) -> Call<anyway_control_model::OcaFloat32> {
+        pub fn get_load_fraction_available(
+            ono: u32,
+        ) -> Call<anyway_control_model::OcaFloat32> {
             Call::new(ono, MethodId { level: 3, index: 6 }, &(), one)
         }
         /// Method 3.7 (`GetStorageFractionAvailable`).
@@ -5403,7 +5963,9 @@ pub mod calls {
             Call::new(ono, MethodId { level: 3, index: 7 }, &(), one)
         }
         /// Method 3.8 (`GetLocation`).
-        pub fn get_location(ono: u32) -> Call<anyway_control_model::OcaPowerSupplyLocation> {
+        pub fn get_location(
+            ono: u32,
+        ) -> Call<anyway_control_model::OcaPowerSupplyLocation> {
             Call::new(ono, MethodId { level: 3, index: 8 }, &(), one)
         }
     }
@@ -5431,7 +5993,10 @@ pub mod calls {
     pub mod oca_ramper {
         use crate::proxy::support::*;
         /// Method 3.1 (`Control`).
-        pub fn control(ono: u32, command: anyway_control_model::OcaRamperCommand) -> Call<()> {
+        pub fn control(
+            ono: u32,
+            command: anyway_control_model::OcaRamperCommand,
+        ) -> Call<()> {
             Call::new(
                 ono,
                 MethodId { level: 3, index: 1 },
@@ -5466,7 +6031,10 @@ pub mod calls {
         }
         /// Method 3.6 (`SetTimeMode`).
         #[deprecated(note = "deprecated in AES70-2024")]
-        pub fn set_time_mode(ono: u32, time_mode: anyway_control_model::OcaTimeMode) -> Call<()> {
+        pub fn set_time_mode(
+            ono: u32,
+            time_mode: anyway_control_model::OcaTimeMode,
+        ) -> Call<()> {
             Call::new(
                 ono,
                 MethodId { level: 3, index: 6 },
@@ -5481,7 +6049,10 @@ pub mod calls {
         }
         /// Method 3.8 (`SetStartTime`).
         #[deprecated(note = "deprecated in AES70-2024")]
-        pub fn set_start_time(ono: u32, time_mode: anyway_control_model::OcaTimeNTP) -> Call<()> {
+        pub fn set_start_time(
+            ono: u32,
+            time_mode: anyway_control_model::OcaTimeNTP,
+        ) -> Call<()> {
             Call::new(
                 ono,
                 MethodId { level: 3, index: 8 },
@@ -5549,7 +6120,10 @@ pub mod calls {
             Call::new(ono, MethodId { level: 3, index: 15 }, &(), one)
         }
         /// Method 3.16 (`SetStartWhen`).
-        pub fn set_start_when(ono: u32, when: anyway_control_model::OcaWhen) -> Call<()> {
+        pub fn set_start_when(
+            ono: u32,
+            when: anyway_control_model::OcaWhen,
+        ) -> Call<()> {
             Call::new(
                 ono,
                 MethodId { level: 3, index: 16 },
@@ -5594,7 +6168,9 @@ pub mod calls {
     pub mod oca_sampling_rate_converter {
         use crate::proxy::support::*;
         /// Method 4.1 (`GetType`).
-        pub fn get_type(ono: u32) -> Call<anyway_control_model::OcaSamplingRateConverterType> {
+        pub fn get_type(
+            ono: u32,
+        ) -> Call<anyway_control_model::OcaSamplingRateConverterType> {
             Call::new(ono, MethodId { level: 4, index: 1 }, &(), one)
         }
     }
@@ -5650,7 +6226,9 @@ pub mod calls {
     pub mod oca_sensor {
         use crate::proxy::support::*;
         /// Method 3.1 (`GetReadingState`).
-        pub fn get_reading_state(ono: u32) -> Call<anyway_control_model::OcaSensorReadingState> {
+        pub fn get_reading_state(
+            ono: u32,
+        ) -> Call<anyway_control_model::OcaSensorReadingState> {
             Call::new(ono, MethodId { level: 3, index: 1 }, &(), one)
         }
     }
@@ -5707,7 +6285,13 @@ pub mod calls {
         /// Method 4.5 (`GetLevel`).
         pub fn get_level(
             ono: u32,
-        ) -> Call<(anyway_control_model::OcaDBz, anyway_control_model::OcaDBz, anyway_control_model::OcaDBz)> {
+        ) -> Call<
+            (
+                anyway_control_model::OcaDBz,
+                anyway_control_model::OcaDBz,
+                anyway_control_model::OcaDBz,
+            ),
+        > {
             Call::new(ono, MethodId { level: 4, index: 5 }, &(), Params::decode_params)
         }
         /// Method 4.6 (`SetLevel`).
@@ -5840,7 +6424,11 @@ pub mod calls {
         pub fn get_state(
             ono: u32,
         ) -> Call<
-            (anyway_control_model::OcaUint16, anyway_control_model::OcaUint16, anyway_control_model::OcaUint16),
+            (
+                anyway_control_model::OcaUint16,
+                anyway_control_model::OcaUint16,
+                anyway_control_model::OcaUint16,
+            ),
         > {
             Call::new(ono, MethodId { level: 4, index: 1 }, &(), Params::decode_params)
         }
@@ -5868,7 +6456,10 @@ pub mod calls {
             Call::new(ono, MethodId { level: 3, index: 1 }, &(), one)
         }
         /// Method 3.2 (`SetOwnerNetwork`).
-        pub fn set_owner_network(ono: u32, network: anyway_control_model::OcaONo) -> Call<()> {
+        pub fn set_owner_network(
+            ono: u32,
+            network: anyway_control_model::OcaONo,
+        ) -> Call<()> {
             Call::new(
                 ono,
                 MethodId { level: 3, index: 2 },
@@ -5877,7 +6468,9 @@ pub mod calls {
             )
         }
         /// Method 3.3 (`GetIDAdvertised`).
-        pub fn get_id_advertised(ono: u32) -> Call<anyway_control_model::OcaStreamConnectorID> {
+        pub fn get_id_advertised(
+            ono: u32,
+        ) -> Call<anyway_control_model::OcaStreamConnectorID> {
             Call::new(ono, MethodId { level: 3, index: 3 }, &(), one)
         }
         /// Method 3.4 (`SetIDAdvertised`).
@@ -5944,7 +6537,10 @@ pub mod calls {
         pub fn get_streams(
             ono: u32,
         ) -> Call<
-            anyway_control_model::OcaMap<anyway_control_model::OcaStreamIndex, anyway_control_model::OcaStream>,
+            anyway_control_model::OcaMap<
+                anyway_control_model::OcaStreamIndex,
+                anyway_control_model::OcaStream,
+            >,
         > {
             Call::new(ono, MethodId { level: 3, index: 9 }, &(), one)
         }
@@ -5960,18 +6556,24 @@ pub mod calls {
             Call::new(ono, MethodId { level: 3, index: 10 }, &(), one)
         }
         /// Method 3.11 (`GetStatus`).
-        pub fn get_status(ono: u32) -> Call<anyway_control_model::OcaStreamConnectorStatus> {
+        pub fn get_status(
+            ono: u32,
+        ) -> Call<anyway_control_model::OcaStreamConnectorStatus> {
             Call::new(ono, MethodId { level: 3, index: 11 }, &(), one)
         }
     }
     pub mod oca_stream_network {
         use crate::proxy::support::*;
         /// Method 3.1 (`GetLinkType`).
-        pub fn get_link_type(ono: u32) -> Call<anyway_control_model::OcaNetworkLinkType> {
+        pub fn get_link_type(
+            ono: u32,
+        ) -> Call<anyway_control_model::OcaNetworkLinkType> {
             Call::new(ono, MethodId { level: 3, index: 1 }, &(), one)
         }
         /// Method 3.2 (`GetIDAdvertised`).
-        pub fn get_id_advertised(ono: u32) -> Call<anyway_control_model::OcaNetworkNodeID> {
+        pub fn get_id_advertised(
+            ono: u32,
+        ) -> Call<anyway_control_model::OcaNetworkNodeID> {
             Call::new(ono, MethodId { level: 3, index: 2 }, &(), one)
         }
         /// Method 3.3 (`SetIDAdvertised`).
@@ -6003,7 +6605,9 @@ pub mod calls {
             Call::new(ono, MethodId { level: 3, index: 6 }, &(), one)
         }
         /// Method 3.7 (`GetStatistics`).
-        pub fn get_statistics(ono: u32) -> Call<anyway_control_model::OcaNetworkStatistics> {
+        pub fn get_statistics(
+            ono: u32,
+        ) -> Call<anyway_control_model::OcaNetworkStatistics> {
             Call::new(ono, MethodId { level: 3, index: 7 }, &(), one)
         }
         /// Method 3.8 (`ResetStatistics`).
@@ -6029,7 +6633,9 @@ pub mod calls {
             )
         }
         /// Method 3.11 (`GetStreamConnectorsSource`).
-        pub fn get_stream_connectors_source(ono: u32) -> Call<Vec<anyway_control_model::OcaONo>> {
+        pub fn get_stream_connectors_source(
+            ono: u32,
+        ) -> Call<Vec<anyway_control_model::OcaONo>> {
             Call::new(ono, MethodId { level: 3, index: 11 }, &(), one)
         }
         /// Method 3.12 (`SetStreamConnectorsSource`).
@@ -6045,7 +6651,9 @@ pub mod calls {
             )
         }
         /// Method 3.13 (`GetStreamConnectorsSink`).
-        pub fn get_stream_connectors_sink(ono: u32) -> Call<Vec<anyway_control_model::OcaONo>> {
+        pub fn get_stream_connectors_sink(
+            ono: u32,
+        ) -> Call<Vec<anyway_control_model::OcaONo>> {
             Call::new(ono, MethodId { level: 3, index: 13 }, &(), one)
         }
         /// Method 3.14 (`SetStreamConnectorsSink`).
@@ -6061,7 +6669,9 @@ pub mod calls {
             )
         }
         /// Method 3.15 (`GetSignalChannelsSource`).
-        pub fn get_signal_channels_source(ono: u32) -> Call<Vec<anyway_control_model::OcaONo>> {
+        pub fn get_signal_channels_source(
+            ono: u32,
+        ) -> Call<Vec<anyway_control_model::OcaONo>> {
             Call::new(ono, MethodId { level: 3, index: 15 }, &(), one)
         }
         /// Method 3.16 (`SetSignalChannelsSource`).
@@ -6077,7 +6687,9 @@ pub mod calls {
             )
         }
         /// Method 3.17 (`GetSignalChannelsSink`).
-        pub fn get_signal_channels_sink(ono: u32) -> Call<Vec<anyway_control_model::OcaONo>> {
+        pub fn get_signal_channels_sink(
+            ono: u32,
+        ) -> Call<Vec<anyway_control_model::OcaONo>> {
             Call::new(ono, MethodId { level: 3, index: 17 }, &(), one)
         }
         /// Method 3.18 (`SetSignalChannelsSink`).
@@ -6108,7 +6720,10 @@ pub mod calls {
             Call::new(ono, MethodId { level: 5, index: 1 }, &(), one)
         }
         /// Method 5.2 (`SetSetting`).
-        pub fn set_setting(ono: u32, setting: anyway_control_model::OcaString) -> Call<()> {
+        pub fn set_setting(
+            ono: u32,
+            setting: anyway_control_model::OcaString,
+        ) -> Call<()> {
             Call::new(
                 ono,
                 MethodId { level: 5, index: 2 },
@@ -6132,7 +6747,10 @@ pub mod calls {
             Call::new(ono, MethodId { level: 5, index: 2 }, &(), one)
         }
         /// Method 5.3 (`SetMaxLen`).
-        pub fn set_max_len(ono: u32, max_len: anyway_control_model::OcaUint16) -> Call<()> {
+        pub fn set_max_len(
+            ono: u32,
+            max_len: anyway_control_model::OcaUint16,
+        ) -> Call<()> {
             Call::new(
                 ono,
                 MethodId { level: 5, index: 3 },
@@ -6379,12 +6997,19 @@ pub mod calls {
         pub fn get_position(
             ono: u32,
         ) -> Call<
-            (anyway_control_model::OcaUint16, anyway_control_model::OcaUint16, anyway_control_model::OcaUint16),
+            (
+                anyway_control_model::OcaUint16,
+                anyway_control_model::OcaUint16,
+                anyway_control_model::OcaUint16,
+            ),
         > {
             Call::new(ono, MethodId { level: 4, index: 1 }, &(), Params::decode_params)
         }
         /// Method 4.2 (`SetPosition`).
-        pub fn set_position(ono: u32, position: anyway_control_model::OcaUint16) -> Call<()> {
+        pub fn set_position(
+            ono: u32,
+            position: anyway_control_model::OcaUint16,
+        ) -> Call<()> {
             Call::new(
                 ono,
                 MethodId { level: 4, index: 2 },
@@ -6413,7 +7038,9 @@ pub mod calls {
             )
         }
         /// Method 4.5 (`GetPositionNames`).
-        pub fn get_position_names(ono: u32) -> Call<Vec<anyway_control_model::OcaString>> {
+        pub fn get_position_names(
+            ono: u32,
+        ) -> Call<Vec<anyway_control_model::OcaString>> {
             Call::new(ono, MethodId { level: 4, index: 5 }, &(), one)
         }
         /// Method 4.6 (`SetPositionNames`).
@@ -6518,7 +7145,10 @@ pub mod calls {
             Call::new(ono, MethodId { level: 3, index: 7 }, &(), one)
         }
         /// Method 3.8 (`SetBlocked`).
-        pub fn set_blocked(ono: u32, blocked: anyway_control_model::OcaBoolean) -> Call<()> {
+        pub fn set_blocked(
+            ono: u32,
+            blocked: anyway_control_model::OcaBoolean,
+        ) -> Call<()> {
             Call::new(
                 ono,
                 MethodId { level: 3, index: 8 },
@@ -6537,7 +7167,9 @@ pub mod calls {
             Call::new(ono, MethodId { level: 3, index: 10 }, &(), one)
         }
         /// Method 3.11 (`GetExecutionParameters`).
-        pub fn get_execution_parameters(ono: u32) -> Call<anyway_control_model::OcaBlob> {
+        pub fn get_execution_parameters(
+            ono: u32,
+        ) -> Call<anyway_control_model::OcaBlob> {
             Call::new(ono, MethodId { level: 3, index: 11 }, &(), one)
         }
         /// Method 3.12 (`GetRunMode`).
@@ -6622,7 +7254,12 @@ pub mod calls {
         /// Method 3.9 (`GetTasks`).
         pub fn get_tasks(
             ono: u32,
-        ) -> Call<anyway_control_model::OcaMap<anyway_control_model::OcaTaskID, anyway_control_model::OcaTask>> {
+        ) -> Call<
+            anyway_control_model::OcaMap<
+                anyway_control_model::OcaTaskID,
+                anyway_control_model::OcaTask,
+            >,
+        > {
             Call::new(ono, MethodId { level: 3, index: 9 }, &(), one)
         }
         /// Method 3.10 (`GetTask`).
@@ -6682,7 +7319,9 @@ pub mod calls {
             Call::new(ono, MethodId { level: 3, index: 6 }, &(), one)
         }
         /// Method 3.7 (`GetJobQueue`).
-        pub fn get_job_queue(ono: u32) -> Call<Vec<anyway_control_model::OcaJobQueueItem>> {
+        pub fn get_job_queue(
+            ono: u32,
+        ) -> Call<Vec<anyway_control_model::OcaJobQueueItem>> {
             Call::new(ono, MethodId { level: 3, index: 7 }, &(), one)
         }
         /// Method 3.8 (`GetJob`).
@@ -6829,7 +7468,9 @@ pub mod calls {
         }
         /// Method 3.6 (`GetReferenceType`).
         #[deprecated(note = "deprecated in AES70-2024")]
-        pub fn get_reference_type(ono: u32) -> Call<anyway_control_model::OcaTimeReferenceType> {
+        pub fn get_reference_type(
+            ono: u32,
+        ) -> Call<anyway_control_model::OcaTimeReferenceType> {
             Call::new(ono, MethodId { level: 3, index: 6 }, &(), one)
         }
         /// Method 3.7 (`SetReferenceType`).
@@ -6850,7 +7491,10 @@ pub mod calls {
             Call::new(ono, MethodId { level: 3, index: 8 }, &(), one)
         }
         /// Method 3.9 (`SetReferenceID`).
-        pub fn set_reference_id(ono: u32, id: anyway_control_model::OcaString) -> Call<()> {
+        pub fn set_reference_id(
+            ono: u32,
+            id: anyway_control_model::OcaString,
+        ) -> Call<()> {
             Call::new(
                 ono,
                 MethodId { level: 3, index: 9 },
@@ -6859,7 +7503,9 @@ pub mod calls {
             )
         }
         /// Method 3.10 (`GetSyncStatus`).
-        pub fn get_sync_status(ono: u32) -> Call<anyway_control_model::OcaTimeSourceSyncStatus> {
+        pub fn get_sync_status(
+            ono: u32,
+        ) -> Call<anyway_control_model::OcaTimeSourceSyncStatus> {
             Call::new(ono, MethodId { level: 3, index: 10 }, &(), one)
         }
         /// Method 3.11 (`Reset`).
@@ -6891,12 +7537,19 @@ pub mod calls {
         pub fn get_setting(
             ono: u32,
         ) -> Call<
-            (anyway_control_model::OcaUint16, anyway_control_model::OcaUint16, anyway_control_model::OcaUint16),
+            (
+                anyway_control_model::OcaUint16,
+                anyway_control_model::OcaUint16,
+                anyway_control_model::OcaUint16,
+            ),
         > {
             Call::new(ono, MethodId { level: 5, index: 1 }, &(), Params::decode_params)
         }
         /// Method 5.2 (`SetSetting`).
-        pub fn set_setting(ono: u32, setting: anyway_control_model::OcaUint16) -> Call<()> {
+        pub fn set_setting(
+            ono: u32,
+            setting: anyway_control_model::OcaUint16,
+        ) -> Call<()> {
             Call::new(
                 ono,
                 MethodId { level: 5, index: 2 },
@@ -6911,7 +7564,11 @@ pub mod calls {
         pub fn get_reading(
             ono: u32,
         ) -> Call<
-            (anyway_control_model::OcaUint16, anyway_control_model::OcaUint16, anyway_control_model::OcaUint16),
+            (
+                anyway_control_model::OcaUint16,
+                anyway_control_model::OcaUint16,
+                anyway_control_model::OcaUint16,
+            ),
         > {
             Call::new(ono, MethodId { level: 5, index: 1 }, &(), Params::decode_params)
         }
@@ -6922,12 +7579,19 @@ pub mod calls {
         pub fn get_setting(
             ono: u32,
         ) -> Call<
-            (anyway_control_model::OcaUint32, anyway_control_model::OcaUint32, anyway_control_model::OcaUint32),
+            (
+                anyway_control_model::OcaUint32,
+                anyway_control_model::OcaUint32,
+                anyway_control_model::OcaUint32,
+            ),
         > {
             Call::new(ono, MethodId { level: 5, index: 1 }, &(), Params::decode_params)
         }
         /// Method 5.2 (`SetSetting`).
-        pub fn set_setting(ono: u32, setting: anyway_control_model::OcaUint32) -> Call<()> {
+        pub fn set_setting(
+            ono: u32,
+            setting: anyway_control_model::OcaUint32,
+        ) -> Call<()> {
             Call::new(
                 ono,
                 MethodId { level: 5, index: 2 },
@@ -6942,7 +7606,11 @@ pub mod calls {
         pub fn get_reading(
             ono: u32,
         ) -> Call<
-            (anyway_control_model::OcaUint32, anyway_control_model::OcaUint32, anyway_control_model::OcaUint32),
+            (
+                anyway_control_model::OcaUint32,
+                anyway_control_model::OcaUint32,
+                anyway_control_model::OcaUint32,
+            ),
         > {
             Call::new(ono, MethodId { level: 5, index: 1 }, &(), Params::decode_params)
         }
@@ -6953,12 +7621,19 @@ pub mod calls {
         pub fn get_setting(
             ono: u32,
         ) -> Call<
-            (anyway_control_model::OcaUint64, anyway_control_model::OcaUint64, anyway_control_model::OcaUint64),
+            (
+                anyway_control_model::OcaUint64,
+                anyway_control_model::OcaUint64,
+                anyway_control_model::OcaUint64,
+            ),
         > {
             Call::new(ono, MethodId { level: 5, index: 1 }, &(), Params::decode_params)
         }
         /// Method 5.2 (`SetSetting`).
-        pub fn set_setting(ono: u32, setting: anyway_control_model::OcaUint64) -> Call<()> {
+        pub fn set_setting(
+            ono: u32,
+            setting: anyway_control_model::OcaUint64,
+        ) -> Call<()> {
             Call::new(
                 ono,
                 MethodId { level: 5, index: 2 },
@@ -6973,7 +7648,11 @@ pub mod calls {
         pub fn get_reading(
             ono: u32,
         ) -> Call<
-            (anyway_control_model::OcaUint64, anyway_control_model::OcaUint64, anyway_control_model::OcaUint64),
+            (
+                anyway_control_model::OcaUint64,
+                anyway_control_model::OcaUint64,
+                anyway_control_model::OcaUint64,
+            ),
         > {
             Call::new(ono, MethodId { level: 5, index: 1 }, &(), Params::decode_params)
         }
@@ -6984,12 +7663,19 @@ pub mod calls {
         pub fn get_setting(
             ono: u32,
         ) -> Call<
-            (anyway_control_model::OcaUint8, anyway_control_model::OcaUint8, anyway_control_model::OcaUint8),
+            (
+                anyway_control_model::OcaUint8,
+                anyway_control_model::OcaUint8,
+                anyway_control_model::OcaUint8,
+            ),
         > {
             Call::new(ono, MethodId { level: 5, index: 1 }, &(), Params::decode_params)
         }
         /// Method 5.2 (`SetSetting`).
-        pub fn set_setting(ono: u32, setting: anyway_control_model::OcaUint8) -> Call<()> {
+        pub fn set_setting(
+            ono: u32,
+            setting: anyway_control_model::OcaUint8,
+        ) -> Call<()> {
             Call::new(
                 ono,
                 MethodId { level: 5, index: 2 },
@@ -7004,7 +7690,11 @@ pub mod calls {
         pub fn get_reading(
             ono: u32,
         ) -> Call<
-            (anyway_control_model::OcaUint8, anyway_control_model::OcaUint8, anyway_control_model::OcaUint8),
+            (
+                anyway_control_model::OcaUint8,
+                anyway_control_model::OcaUint8,
+                anyway_control_model::OcaUint8,
+            ),
         > {
             Call::new(ono, MethodId { level: 5, index: 1 }, &(), Params::decode_params)
         }
@@ -7015,7 +7705,11 @@ pub mod calls {
         pub fn get_reading(
             ono: u32,
         ) -> Call<
-            (anyway_control_model::OcaVoltage, anyway_control_model::OcaVoltage, anyway_control_model::OcaVoltage),
+            (
+                anyway_control_model::OcaVoltage,
+                anyway_control_model::OcaVoltage,
+                anyway_control_model::OcaVoltage,
+            ),
         > {
             Call::new(ono, MethodId { level: 4, index: 1 }, &(), Params::decode_params)
         }
@@ -7027,7 +7721,10 @@ pub mod calls {
             Call::new(ono, MethodId { level: 2, index: 1 }, &(), one)
         }
         /// Method 2.2 (`SetEnabled`).
-        pub fn set_enabled(ono: u32, enabled: anyway_control_model::OcaBoolean) -> Call<()> {
+        pub fn set_enabled(
+            ono: u32,
+            enabled: anyway_control_model::OcaBoolean,
+        ) -> Call<()> {
             Call::new(
                 ono,
                 MethodId { level: 2, index: 2 },
@@ -7098,7 +7795,10 @@ pub mod calls {
             Call::new(ono, MethodId { level: 2, index: 11 }, &(), one)
         }
         /// Method 2.12 (`SetLatency`).
-        pub fn set_latency(ono: u32, latency: anyway_control_model::OcaTimeInterval) -> Call<()> {
+        pub fn set_latency(
+            ono: u32,
+            latency: anyway_control_model::OcaTimeInterval,
+        ) -> Call<()> {
             Call::new(
                 ono,
                 MethodId { level: 2, index: 12 },
@@ -7109,7 +7809,9 @@ pub mod calls {
         /// Method 2.13 (`GetPath`).
         pub fn get_path(
             ono: u32,
-        ) -> Call<(anyway_control_model::OcaRolePath, anyway_control_model::OcaONoPath)> {
+        ) -> Call<
+            (anyway_control_model::OcaRolePath, anyway_control_model::OcaONoPath),
+        > {
             Call::new(ono, MethodId { level: 2, index: 13 }, &(), Params::decode_params)
         }
         /// Method 2.14 (`GetPortClockMap`).
@@ -7224,7 +7926,10 @@ impl<C: Caller> OcaAgentProxy<C> {
         self.caller().call(calls::oca_agent::get_label(self.ono())).await
     }
     /// Method 2.2 (`SetLabel`).
-    pub async fn set_label(&self, label: anyway_control_model::OcaString) -> Result<(), Error> {
+    pub async fn set_label(
+        &self,
+        label: anyway_control_model::OcaString,
+    ) -> Result<(), Error> {
         self.caller().call(calls::oca_agent::set_label(self.ono(), label)).await
     }
     /// Method 2.3 (`GetOwner`).
@@ -7234,7 +7939,10 @@ impl<C: Caller> OcaAgentProxy<C> {
     /// Method 2.4 (`GetPath`).
     pub async fn get_path(
         &self,
-    ) -> Result<(anyway_control_model::OcaRolePath, anyway_control_model::OcaONoPath), Error> {
+    ) -> Result<
+        (anyway_control_model::OcaRolePath, anyway_control_model::OcaONoPath),
+        Error,
+    > {
         self.caller().call(calls::oca_agent::get_path(self.ono())).await
     }
 }
@@ -7268,7 +7976,10 @@ impl<C: Caller> OcaApplicationNetworkProxy<C> {
         self.caller().call(calls::oca_application_network::get_label(self.ono())).await
     }
     /// Method 2.2 (`SetLabel`).
-    pub async fn set_label(&self, label: anyway_control_model::OcaString) -> Result<(), Error> {
+    pub async fn set_label(
+        &self,
+        label: anyway_control_model::OcaString,
+    ) -> Result<(), Error> {
         self.caller()
             .call(calls::oca_application_network::set_label(self.ono(), label))
             .await
@@ -7323,7 +8034,9 @@ impl<C: Caller> OcaApplicationNetworkProxy<C> {
         self.caller().call(calls::oca_application_network::get_state(self.ono())).await
     }
     /// Method 2.9 (`GetErrorCode`).
-    pub async fn get_error_code(&self) -> Result<anyway_control_model::OcaUint16, Error> {
+    pub async fn get_error_code(
+        &self,
+    ) -> Result<anyway_control_model::OcaUint16, Error> {
         self.caller()
             .call(calls::oca_application_network::get_error_code(self.ono()))
             .await
@@ -7340,7 +8053,10 @@ impl<C: Caller> OcaApplicationNetworkProxy<C> {
     /// Method 2.11 (`GetPath`).
     pub async fn get_path(
         &self,
-    ) -> Result<(anyway_control_model::OcaRolePath, anyway_control_model::OcaONoPath), Error> {
+    ) -> Result<
+        (anyway_control_model::OcaRolePath, anyway_control_model::OcaONoPath),
+        Error,
+    > {
         self.caller().call(calls::oca_application_network::get_path(self.ono())).await
     }
 }
@@ -7369,7 +8085,9 @@ impl<C> core::ops::Deref for OcaAudioLevelSensorProxy<C> {
 }
 impl<C: Caller> OcaAudioLevelSensorProxy<C> {
     /// Method 5.1 (`GetLaw`).
-    pub async fn get_law(&self) -> Result<anyway_control_model::OcaLevelMeterLaw, Error> {
+    pub async fn get_law(
+        &self,
+    ) -> Result<anyway_control_model::OcaLevelMeterLaw, Error> {
         self.caller().call(calls::oca_audio_level_sensor::get_law(self.ono())).await
     }
     /// Method 5.2 (`SetLaw`).
@@ -7497,7 +8215,9 @@ impl<C: Caller> OcaBitstringActuatorProxy<C> {
             .await
     }
     /// Method 5.4 (`GetSetting`).
-    pub async fn get_setting(&self) -> Result<anyway_control_model::OcaBitstring, Error> {
+    pub async fn get_setting(
+        &self,
+    ) -> Result<anyway_control_model::OcaBitstring, Error> {
         self.caller().call(calls::oca_bitstring_actuator::get_setting(self.ono())).await
     }
     /// Method 5.5 (`SetSetting`).
@@ -7548,7 +8268,9 @@ impl<C: Caller> OcaBitstringSensorProxy<C> {
             .await
     }
     /// Method 5.3 (`GetReading`).
-    pub async fn get_reading(&self) -> Result<anyway_control_model::OcaBitstring, Error> {
+    pub async fn get_reading(
+        &self,
+    ) -> Result<anyway_control_model::OcaBitstring, Error> {
         self.caller().call(calls::oca_bitstring_sensor::get_reading(self.ono())).await
     }
 }
@@ -7649,7 +8371,10 @@ impl<C: Caller> OcaBlockProxy<C> {
     pub async fn get_signal_paths(
         &self,
     ) -> Result<
-        anyway_control_model::OcaMap<anyway_control_model::OcaID16, anyway_control_model::OcaSignalPath>,
+        anyway_control_model::OcaMap<
+            anyway_control_model::OcaID16,
+            anyway_control_model::OcaSignalPath,
+        >,
         Error,
     > {
         self.caller().call(calls::oca_block::get_signal_paths(self.ono())).await
@@ -7658,7 +8383,10 @@ impl<C: Caller> OcaBlockProxy<C> {
     pub async fn get_signal_paths_recursive(
         &self,
     ) -> Result<
-        anyway_control_model::OcaMap<anyway_control_model::OcaID16, anyway_control_model::OcaSignalPath>,
+        anyway_control_model::OcaMap<
+            anyway_control_model::OcaID16,
+            anyway_control_model::OcaSignalPath,
+        >,
         Error,
     > {
         self.caller()
@@ -7710,7 +8438,10 @@ impl<C: Caller> OcaBlockProxy<C> {
     pub async fn get_o_no_map(
         &self,
     ) -> Result<
-        anyway_control_model::OcaMap<anyway_control_model::OcaProtoONo, anyway_control_model::OcaONo>,
+        anyway_control_model::OcaMap<
+            anyway_control_model::OcaProtoONo,
+            anyway_control_model::OcaONo,
+        >,
         Error,
     > {
         self.caller().call(calls::oca_block::get_o_no_map(self.ono())).await
@@ -7830,7 +8561,9 @@ impl<C: Caller> OcaBlockProxy<C> {
             .await
     }
     /// Method 3.26 (`ApplyParameterData`).
-    pub async fn apply_parameter_data(&self) -> Result<anyway_control_model::OcaLongBlob, Error> {
+    pub async fn apply_parameter_data(
+        &self,
+    ) -> Result<anyway_control_model::OcaLongBlob, Error> {
         self.caller().call(calls::oca_block::apply_parameter_data(self.ono())).await
     }
     /// Method 3.27 (`ConstructDataset`).
@@ -7930,7 +8663,9 @@ impl<C: Caller> OcaBlockProxy<C> {
             .await
     }
     /// Method 3.33 (`GetBlockFactoryONo`).
-    pub async fn get_block_factory_o_no(&self) -> Result<anyway_control_model::OcaONo, Error> {
+    pub async fn get_block_factory_o_no(
+        &self,
+    ) -> Result<anyway_control_model::OcaONo, Error> {
         self.caller().call(calls::oca_block::get_block_factory_o_no(self.ono())).await
     }
 }
@@ -8066,7 +8801,10 @@ impl<C: Caller> OcaBlockFactoryProxy<C> {
     pub async fn get_proto_signal_paths(
         &self,
     ) -> Result<
-        anyway_control_model::OcaMap<anyway_control_model::OcaUint16, anyway_control_model::OcaProtoSignalPath>,
+        anyway_control_model::OcaMap<
+            anyway_control_model::OcaUint16,
+            anyway_control_model::OcaProtoSignalPath,
+        >,
         Error,
     > {
         self.caller()
@@ -8124,7 +8862,10 @@ impl<C: Caller> OcaBlockFactoryProxy<C> {
     pub async fn get_proto_clock_map(
         &self,
     ) -> Result<
-        anyway_control_model::OcaMap<anyway_control_model::OcaPortID, anyway_control_model::OcaONo>,
+        anyway_control_model::OcaMap<
+            anyway_control_model::OcaPortID,
+            anyway_control_model::OcaONo,
+        >,
         Error,
     > {
         self.caller()
@@ -8353,7 +9094,10 @@ impl<C: Caller> OcaBlockFactoryAgentProxy<C> {
     pub async fn get_proto_signal_paths(
         &self,
     ) -> Result<
-        anyway_control_model::OcaMap<anyway_control_model::OcaUint16, anyway_control_model::OcaProtoSignalPath>,
+        anyway_control_model::OcaMap<
+            anyway_control_model::OcaUint16,
+            anyway_control_model::OcaProtoSignalPath,
+        >,
         Error,
     > {
         self.caller()
@@ -8558,7 +9302,10 @@ impl<C: Caller> OcaCodingManagerProxy<C> {
     pub async fn get_available_encoding_schemes(
         &self,
     ) -> Result<
-        anyway_control_model::OcaMap<anyway_control_model::OcaMediaCodingSchemeID, anyway_control_model::OcaString>,
+        anyway_control_model::OcaMap<
+            anyway_control_model::OcaMediaCodingSchemeID,
+            anyway_control_model::OcaString,
+        >,
         Error,
     > {
         self.caller()
@@ -8569,7 +9316,10 @@ impl<C: Caller> OcaCodingManagerProxy<C> {
     pub async fn get_available_decoding_schemes(
         &self,
     ) -> Result<
-        anyway_control_model::OcaMap<anyway_control_model::OcaMediaCodingSchemeID, anyway_control_model::OcaString>,
+        anyway_control_model::OcaMap<
+            anyway_control_model::OcaMediaCodingSchemeID,
+            anyway_control_model::OcaString,
+        >,
         Error,
     > {
         self.caller()
@@ -8602,7 +9352,9 @@ impl<C> core::ops::Deref for OcaCommandSetProxy<C> {
 }
 impl<C: Caller> OcaCommandSetProxy<C> {
     /// Method 4.1 (`GetCommands`).
-    pub async fn get_commands(&self) -> Result<Vec<anyway_control_model::OcaCommand>, Error> {
+    pub async fn get_commands(
+        &self,
+    ) -> Result<Vec<anyway_control_model::OcaCommand>, Error> {
         self.caller().call(calls::oca_command_set::get_commands(self.ono())).await
     }
     /// Method 4.2 (`SetCommands`).
@@ -8685,7 +9437,10 @@ impl<C: Caller> OcaCommandSetAgentProxy<C> {
     pub async fn execute(
         &self,
         commands: anyway_control_model::OcaList32<anyway_control_model::OcaCommand>,
-    ) -> Result<anyway_control_model::OcaList32<anyway_control_model::OcaCommandResult>, Error> {
+    ) -> Result<
+        anyway_control_model::OcaList32<anyway_control_model::OcaCommandResult>,
+        Error,
+    > {
         self.caller()
             .call(calls::oca_command_set_agent::execute(self.ono(), commands))
             .await
@@ -8805,7 +9560,9 @@ impl<C> core::ops::Deref for OcaCounterSetAgentProxy<C> {
 }
 impl<C: Caller> OcaCounterSetAgentProxy<C> {
     /// Method 3.1 (`GetCounterSet`).
-    pub async fn get_counter_set(&self) -> Result<anyway_control_model::OcaCounterSet, Error> {
+    pub async fn get_counter_set(
+        &self,
+    ) -> Result<anyway_control_model::OcaCounterSet, Error> {
         self.caller()
             .call(calls::oca_counter_set_agent::get_counter_set(self.ono()))
             .await
@@ -8867,7 +9624,10 @@ impl<C: Caller> OcaCounterSetAgentProxy<C> {
             .await
     }
     /// Method 3.7 (`ResetCounter`).
-    pub async fn reset_counter(&self, id: anyway_control_model::OcaID16) -> Result<(), Error> {
+    pub async fn reset_counter(
+        &self,
+        id: anyway_control_model::OcaID16,
+    ) -> Result<(), Error> {
         self.caller()
             .call(calls::oca_counter_set_agent::reset_counter(self.ono(), id))
             .await
@@ -8901,7 +9661,11 @@ impl<C: Caller> OcaCurrentSensorProxy<C> {
     pub async fn get_reading(
         &self,
     ) -> Result<
-        (anyway_control_model::OcaCurrent, anyway_control_model::OcaCurrent, anyway_control_model::OcaCurrent),
+        (
+            anyway_control_model::OcaCurrent,
+            anyway_control_model::OcaCurrent,
+            anyway_control_model::OcaCurrent,
+        ),
         Error,
     > {
         self.caller().call(calls::oca_current_sensor::get_reading(self.ono())).await
@@ -8935,7 +9699,10 @@ impl<C: Caller> OcaDatasetProxy<C> {
     pub async fn open_read(
         &self,
         requested_lock_state: anyway_control_model::OcaLockState,
-    ) -> Result<(anyway_control_model::OcaUint64, anyway_control_model::OcaIOSessionHandle), Error> {
+    ) -> Result<
+        (anyway_control_model::OcaUint64, anyway_control_model::OcaIOSessionHandle),
+        Error,
+    > {
         self.caller()
             .call(calls::oca_dataset::open_read(self.ono(), requested_lock_state))
             .await
@@ -8944,7 +9711,10 @@ impl<C: Caller> OcaDatasetProxy<C> {
     pub async fn open_write(
         &self,
         requested_lock_state: anyway_control_model::OcaLockState,
-    ) -> Result<(anyway_control_model::OcaUint64, anyway_control_model::OcaIOSessionHandle), Error> {
+    ) -> Result<
+        (anyway_control_model::OcaUint64, anyway_control_model::OcaIOSessionHandle),
+        Error,
+    > {
         self.caller()
             .call(calls::oca_dataset::open_write(self.ono(), requested_lock_state))
             .await
@@ -8962,7 +9732,10 @@ impl<C: Caller> OcaDatasetProxy<C> {
         handle: anyway_control_model::OcaIOSessionHandle,
         position: anyway_control_model::OcaUint64,
         part_size: anyway_control_model::OcaUint64,
-    ) -> Result<(anyway_control_model::OcaBoolean, anyway_control_model::OcaLongBlob), Error> {
+    ) -> Result<
+        (anyway_control_model::OcaBoolean, anyway_control_model::OcaLongBlob),
+        Error,
+    > {
         self.caller()
             .call(calls::oca_dataset::read(self.ono(), handle, position, part_size))
             .await
@@ -8994,7 +9767,10 @@ impl<C: Caller> OcaDatasetProxy<C> {
         self.caller().call(calls::oca_dataset::get_name(self.ono())).await
     }
     /// Method 2.9 (`SetName`).
-    pub async fn set_name(&self, name: anyway_control_model::OcaString) -> Result<(), Error> {
+    pub async fn set_name(
+        &self,
+        name: anyway_control_model::OcaString,
+    ) -> Result<(), Error> {
         self.caller().call(calls::oca_dataset::set_name(self.ono(), name)).await
     }
     /// Method 2.10 (`GetType`).
@@ -9002,11 +9778,16 @@ impl<C: Caller> OcaDatasetProxy<C> {
         self.caller().call(calls::oca_dataset::get_type(self.ono())).await
     }
     /// Method 2.11 (`SetType`).
-    pub async fn set_type(&self, type_: anyway_control_model::OcaString) -> Result<(), Error> {
+    pub async fn set_type(
+        &self,
+        type_: anyway_control_model::OcaString,
+    ) -> Result<(), Error> {
         self.caller().call(calls::oca_dataset::set_type(self.ono(), type_)).await
     }
     /// Method 2.12 (`GetReadOnly`).
-    pub async fn get_read_only(&self) -> Result<anyway_control_model::OcaBoolean, Error> {
+    pub async fn get_read_only(
+        &self,
+    ) -> Result<anyway_control_model::OcaBoolean, Error> {
         self.caller().call(calls::oca_dataset::get_read_only(self.ono())).await
     }
     /// Method 2.13 (`SetReadOnly`).
@@ -9029,7 +9810,10 @@ impl<C: Caller> OcaDatasetProxy<C> {
     /// Method 2.15 (`GetDatasetSizes`).
     pub async fn get_dataset_sizes(
         &self,
-    ) -> Result<(anyway_control_model::OcaUint64, anyway_control_model::OcaUint64), Error> {
+    ) -> Result<
+        (anyway_control_model::OcaUint64, anyway_control_model::OcaUint64),
+        Error,
+    > {
         self.caller().call(calls::oca_dataset::get_dataset_sizes(self.ono())).await
     }
 }
@@ -9191,22 +9975,30 @@ impl<C> core::ops::Deref for OcaDeviceManagerProxy<C> {
 }
 impl<C: Caller> OcaDeviceManagerProxy<C> {
     /// Method 3.1 (`GetOcaVersion`).
-    pub async fn get_oca_version(&self) -> Result<anyway_control_model::OcaUint16, Error> {
+    pub async fn get_oca_version(
+        &self,
+    ) -> Result<anyway_control_model::OcaUint16, Error> {
         self.caller().call(calls::oca_device_manager::get_oca_version(self.ono())).await
     }
     /// Method 3.2 (`GetModelGUID`).
     #[deprecated(note = "deprecated in AES70-2024")]
-    pub async fn get_model_guid(&self) -> Result<anyway_control_model::OcaModelGUID, Error> {
+    pub async fn get_model_guid(
+        &self,
+    ) -> Result<anyway_control_model::OcaModelGUID, Error> {
         self.caller().call(calls::oca_device_manager::get_model_guid(self.ono())).await
     }
     /// Method 3.3 (`GetSerialNumber`).
-    pub async fn get_serial_number(&self) -> Result<anyway_control_model::OcaString, Error> {
+    pub async fn get_serial_number(
+        &self,
+    ) -> Result<anyway_control_model::OcaString, Error> {
         self.caller()
             .call(calls::oca_device_manager::get_serial_number(self.ono()))
             .await
     }
     /// Method 3.4 (`GetDeviceName`).
-    pub async fn get_device_name(&self) -> Result<anyway_control_model::OcaString, Error> {
+    pub async fn get_device_name(
+        &self,
+    ) -> Result<anyway_control_model::OcaString, Error> {
         self.caller().call(calls::oca_device_manager::get_device_name(self.ono())).await
     }
     /// Method 3.5 (`SetDeviceName`).
@@ -9228,7 +10020,9 @@ impl<C: Caller> OcaDeviceManagerProxy<C> {
             .await
     }
     /// Method 3.7 (`GetDeviceRole`).
-    pub async fn get_device_role(&self) -> Result<anyway_control_model::OcaString, Error> {
+    pub async fn get_device_role(
+        &self,
+    ) -> Result<anyway_control_model::OcaString, Error> {
         self.caller().call(calls::oca_device_manager::get_device_role(self.ono())).await
     }
     /// Method 3.8 (`SetDeviceRole`).
@@ -9274,7 +10068,9 @@ impl<C: Caller> OcaDeviceManagerProxy<C> {
     }
     /// Method 3.13 (`GetState`).
     #[deprecated(note = "deprecated in AES70-2024")]
-    pub async fn get_state(&self) -> Result<anyway_control_model::OcaDeviceState, Error> {
+    pub async fn get_state(
+        &self,
+    ) -> Result<anyway_control_model::OcaDeviceState, Error> {
         self.caller().call(calls::oca_device_manager::get_state(self.ono())).await
     }
     /// Method 3.14 (`SetResetKey`).
@@ -9288,7 +10084,9 @@ impl<C: Caller> OcaDeviceManagerProxy<C> {
             .await
     }
     /// Method 3.15 (`GetResetCause`).
-    pub async fn get_reset_cause(&self) -> Result<anyway_control_model::OcaResetCause, Error> {
+    pub async fn get_reset_cause(
+        &self,
+    ) -> Result<anyway_control_model::OcaResetCause, Error> {
         self.caller().call(calls::oca_device_manager::get_reset_cause(self.ono())).await
     }
     /// Method 3.16 (`ClearResetCause`).
@@ -9302,7 +10100,10 @@ impl<C: Caller> OcaDeviceManagerProxy<C> {
         self.caller().call(calls::oca_device_manager::get_message(self.ono())).await
     }
     /// Method 3.18 (`SetMessage`).
-    pub async fn set_message(&self, text: anyway_control_model::OcaString) -> Result<(), Error> {
+    pub async fn set_message(
+        &self,
+        text: anyway_control_model::OcaString,
+    ) -> Result<(), Error> {
         self.caller()
             .call(calls::oca_device_manager::set_message(self.ono(), text))
             .await
@@ -9315,13 +10116,17 @@ impl<C: Caller> OcaDeviceManagerProxy<C> {
     }
     /// Method 3.20 (`GetDeviceRevisionID`).
     #[deprecated(note = "deprecated in AES70-2024")]
-    pub async fn get_device_revision_id(&self) -> Result<anyway_control_model::OcaString, Error> {
+    pub async fn get_device_revision_id(
+        &self,
+    ) -> Result<anyway_control_model::OcaString, Error> {
         self.caller()
             .call(calls::oca_device_manager::get_device_revision_id(self.ono()))
             .await
     }
     /// Method 3.21 (`GetManufacturer`).
-    pub async fn get_manufacturer(&self) -> Result<anyway_control_model::OcaManufacturer, Error> {
+    pub async fn get_manufacturer(
+        &self,
+    ) -> Result<anyway_control_model::OcaManufacturer, Error> {
         self.caller().call(calls::oca_device_manager::get_manufacturer(self.ono())).await
     }
     /// Method 3.22 (`GetProduct`).
@@ -9337,7 +10142,9 @@ impl<C: Caller> OcaDeviceManagerProxy<C> {
             .await
     }
     /// Method 3.24 (`GetLoggingEnabled`).
-    pub async fn get_logging_enabled(&self) -> Result<anyway_control_model::OcaBoolean, Error> {
+    pub async fn get_logging_enabled(
+        &self,
+    ) -> Result<anyway_control_model::OcaBoolean, Error> {
         self.caller()
             .call(calls::oca_device_manager::get_logging_enabled(self.ono()))
             .await
@@ -9362,7 +10169,10 @@ impl<C: Caller> OcaDeviceManagerProxy<C> {
             .await
     }
     /// Method 3.27 (`ApplyPatch`).
-    pub async fn apply_patch(&self, o_no: anyway_control_model::OcaONo) -> Result<(), Error> {
+    pub async fn apply_patch(
+        &self,
+        o_no: anyway_control_model::OcaONo,
+    ) -> Result<(), Error> {
         self.caller()
             .call(calls::oca_device_manager::apply_patch(self.ono(), o_no))
             .await
@@ -9394,7 +10204,9 @@ impl<C> core::ops::Deref for OcaDeviceTimeManagerProxy<C> {
 impl<C: Caller> OcaDeviceTimeManagerProxy<C> {
     /// Method 3.1 (`GetDeviceTimeNTP`).
     #[deprecated(note = "deprecated in AES70-2024")]
-    pub async fn get_device_time_ntp(&self) -> Result<anyway_control_model::OcaTimeNTP, Error> {
+    pub async fn get_device_time_ntp(
+        &self,
+    ) -> Result<anyway_control_model::OcaTimeNTP, Error> {
         self.caller()
             .call(calls::oca_device_time_manager::get_device_time_ntp(self.ono()))
             .await
@@ -9415,7 +10227,9 @@ impl<C: Caller> OcaDeviceTimeManagerProxy<C> {
             .await
     }
     /// Method 3.3 (`GetTimeSources`).
-    pub async fn get_time_sources(&self) -> Result<Vec<anyway_control_model::OcaONo>, Error> {
+    pub async fn get_time_sources(
+        &self,
+    ) -> Result<Vec<anyway_control_model::OcaONo>, Error> {
         self.caller()
             .call(calls::oca_device_time_manager::get_time_sources(self.ono()))
             .await
@@ -9512,7 +10326,9 @@ impl<C> core::ops::Deref for OcaDynamicsProxy<C> {
 }
 impl<C: Caller> OcaDynamicsProxy<C> {
     /// Method 4.1 (`GetTriggered`).
-    pub async fn get_triggered(&self) -> Result<anyway_control_model::OcaBoolean, Error> {
+    pub async fn get_triggered(
+        &self,
+    ) -> Result<anyway_control_model::OcaBoolean, Error> {
         self.caller().call(calls::oca_dynamics::get_triggered(self.ono())).await
     }
     /// Method 4.2 (`GetDynamicGain`).
@@ -9520,7 +10336,9 @@ impl<C: Caller> OcaDynamicsProxy<C> {
         self.caller().call(calls::oca_dynamics::get_dynamic_gain(self.ono())).await
     }
     /// Method 4.3 (`GetFunction`).
-    pub async fn get_function(&self) -> Result<anyway_control_model::OcaDynamicsFunction, Error> {
+    pub async fn get_function(
+        &self,
+    ) -> Result<anyway_control_model::OcaDynamicsFunction, Error> {
         self.caller().call(calls::oca_dynamics::get_function(self.ono())).await
     }
     /// Method 4.4 (`SetFunction`).
@@ -9534,19 +10352,33 @@ impl<C: Caller> OcaDynamicsProxy<C> {
     pub async fn get_ratio(
         &self,
     ) -> Result<
-        (anyway_control_model::OcaFloat32, anyway_control_model::OcaFloat32, anyway_control_model::OcaFloat32),
+        (
+            anyway_control_model::OcaFloat32,
+            anyway_control_model::OcaFloat32,
+            anyway_control_model::OcaFloat32,
+        ),
         Error,
     > {
         self.caller().call(calls::oca_dynamics::get_ratio(self.ono())).await
     }
     /// Method 4.6 (`SetRatio`).
-    pub async fn set_ratio(&self, ratio: anyway_control_model::OcaFloat32) -> Result<(), Error> {
+    pub async fn set_ratio(
+        &self,
+        ratio: anyway_control_model::OcaFloat32,
+    ) -> Result<(), Error> {
         self.caller().call(calls::oca_dynamics::set_ratio(self.ono(), ratio)).await
     }
     /// Method 4.7 (`GetThreshold`).
     pub async fn get_threshold(
         &self,
-    ) -> Result<(anyway_control_model::OcaDBr, anyway_control_model::OcaDBz, anyway_control_model::OcaDBz), Error> {
+    ) -> Result<
+        (
+            anyway_control_model::OcaDBr,
+            anyway_control_model::OcaDBz,
+            anyway_control_model::OcaDBz,
+        ),
+        Error,
+    > {
         self.caller().call(calls::oca_dynamics::get_threshold(self.ono())).await
     }
     /// Method 4.8 (`SetThreshold`).
@@ -9653,7 +10485,14 @@ impl<C: Caller> OcaDynamicsProxy<C> {
     /// Method 4.19 (`GetDynamicGainFloor`).
     pub async fn get_dynamic_gain_floor(
         &self,
-    ) -> Result<(anyway_control_model::OcaDB, anyway_control_model::OcaDB, anyway_control_model::OcaDB), Error> {
+    ) -> Result<
+        (
+            anyway_control_model::OcaDB,
+            anyway_control_model::OcaDB,
+            anyway_control_model::OcaDB,
+        ),
+        Error,
+    > {
         self.caller().call(calls::oca_dynamics::get_dynamic_gain_floor(self.ono())).await
     }
     /// Method 4.20 (`SetDynamicGainFloor`).
@@ -9668,7 +10507,14 @@ impl<C: Caller> OcaDynamicsProxy<C> {
     /// Method 4.21 (`GetDynamicGainCeiling`).
     pub async fn get_dynamic_gain_ceiling(
         &self,
-    ) -> Result<(anyway_control_model::OcaDB, anyway_control_model::OcaDB, anyway_control_model::OcaDB), Error> {
+    ) -> Result<
+        (
+            anyway_control_model::OcaDB,
+            anyway_control_model::OcaDB,
+            anyway_control_model::OcaDB,
+        ),
+        Error,
+    > {
         self.caller()
             .call(calls::oca_dynamics::get_dynamic_gain_ceiling(self.ono()))
             .await
@@ -9686,7 +10532,11 @@ impl<C: Caller> OcaDynamicsProxy<C> {
     pub async fn get_knee_parameter(
         &self,
     ) -> Result<
-        (anyway_control_model::OcaFloat32, anyway_control_model::OcaFloat32, anyway_control_model::OcaFloat32),
+        (
+            anyway_control_model::OcaFloat32,
+            anyway_control_model::OcaFloat32,
+            anyway_control_model::OcaFloat32,
+        ),
         Error,
     > {
         self.caller().call(calls::oca_dynamics::get_knee_parameter(self.ono())).await
@@ -9704,13 +10554,20 @@ impl<C: Caller> OcaDynamicsProxy<C> {
     pub async fn get_slope(
         &self,
     ) -> Result<
-        (anyway_control_model::OcaFloat32, anyway_control_model::OcaFloat32, anyway_control_model::OcaFloat32),
+        (
+            anyway_control_model::OcaFloat32,
+            anyway_control_model::OcaFloat32,
+            anyway_control_model::OcaFloat32,
+        ),
         Error,
     > {
         self.caller().call(calls::oca_dynamics::get_slope(self.ono())).await
     }
     /// Method 4.26 (`SetSlope`).
-    pub async fn set_slope(&self, slope: anyway_control_model::OcaFloat32) -> Result<(), Error> {
+    pub async fn set_slope(
+        &self,
+        slope: anyway_control_model::OcaFloat32,
+    ) -> Result<(), Error> {
         self.caller().call(calls::oca_dynamics::set_slope(self.ono(), slope)).await
     }
     /// Method 4.27 (`SetMultiple`).
@@ -9778,7 +10635,11 @@ impl<C: Caller> OcaDynamicsCurveProxy<C> {
     pub async fn get_n_segments(
         &self,
     ) -> Result<
-        (anyway_control_model::OcaUint8, anyway_control_model::OcaUint8, anyway_control_model::OcaUint8),
+        (
+            anyway_control_model::OcaUint8,
+            anyway_control_model::OcaUint8,
+            anyway_control_model::OcaUint8,
+        ),
         Error,
     > {
         self.caller().call(calls::oca_dynamics_curve::get_n_segments(self.ono())).await
@@ -9796,7 +10657,14 @@ impl<C: Caller> OcaDynamicsCurveProxy<C> {
     #[deprecated(note = "deprecated in AES70-2024")]
     pub async fn get_threshold(
         &self,
-    ) -> Result<(anyway_control_model::OcaDBr, anyway_control_model::OcaDBz, anyway_control_model::OcaDBz), Error> {
+    ) -> Result<
+        (
+            anyway_control_model::OcaDBr,
+            anyway_control_model::OcaDBz,
+            anyway_control_model::OcaDBz,
+        ),
+        Error,
+    > {
         self.caller().call(calls::oca_dynamics_curve::get_threshold(self.ono())).await
     }
     /// Method 4.4 (`SetThresholds`).
@@ -9857,7 +10725,14 @@ impl<C: Caller> OcaDynamicsCurveProxy<C> {
     /// Method 4.9 (`GetDynamicGainCeiling`).
     pub async fn get_dynamic_gain_ceiling(
         &self,
-    ) -> Result<(anyway_control_model::OcaDB, anyway_control_model::OcaDB, anyway_control_model::OcaDB), Error> {
+    ) -> Result<
+        (
+            anyway_control_model::OcaDB,
+            anyway_control_model::OcaDB,
+            anyway_control_model::OcaDB,
+        ),
+        Error,
+    > {
         self.caller()
             .call(calls::oca_dynamics_curve::get_dynamic_gain_ceiling(self.ono()))
             .await
@@ -9874,7 +10749,14 @@ impl<C: Caller> OcaDynamicsCurveProxy<C> {
     /// Method 4.11 (`GetDynamicGainFloor`).
     pub async fn get_dynamic_gain_floor(
         &self,
-    ) -> Result<(anyway_control_model::OcaDB, anyway_control_model::OcaDB, anyway_control_model::OcaDB), Error> {
+    ) -> Result<
+        (
+            anyway_control_model::OcaDB,
+            anyway_control_model::OcaDB,
+            anyway_control_model::OcaDB,
+        ),
+        Error,
+    > {
         self.caller()
             .call(calls::oca_dynamics_curve::get_dynamic_gain_floor(self.ono()))
             .await
@@ -9918,7 +10800,11 @@ impl<C: Caller> OcaDynamicsCurveProxy<C> {
     pub async fn get_thresholds(
         &self,
     ) -> Result<
-        (Vec<anyway_control_model::OcaDBr>, anyway_control_model::OcaDBz, anyway_control_model::OcaDBz),
+        (
+            Vec<anyway_control_model::OcaDBr>,
+            anyway_control_model::OcaDBz,
+            anyway_control_model::OcaDBz,
+        ),
         Error,
     > {
         self.caller().call(calls::oca_dynamics_curve::get_thresholds(self.ono())).await
@@ -9949,7 +10835,9 @@ impl<C> core::ops::Deref for OcaDynamicsDetectorProxy<C> {
 }
 impl<C: Caller> OcaDynamicsDetectorProxy<C> {
     /// Method 4.1 (`GetLaw`).
-    pub async fn get_law(&self) -> Result<anyway_control_model::OcaLevelDetectionLaw, Error> {
+    pub async fn get_law(
+        &self,
+    ) -> Result<anyway_control_model::OcaLevelDetectionLaw, Error> {
         self.caller().call(calls::oca_dynamics_detector::get_law(self.ono())).await
     }
     /// Method 4.2 (`SetLaw`).
@@ -10163,13 +11051,17 @@ impl<C: Caller> OcaFilterArbitraryCurveProxy<C> {
             .await
     }
     /// Method 4.5 (`GetTFMinLength`).
-    pub async fn get_tf_min_length(&self) -> Result<anyway_control_model::OcaUint16, Error> {
+    pub async fn get_tf_min_length(
+        &self,
+    ) -> Result<anyway_control_model::OcaUint16, Error> {
         self.caller()
             .call(calls::oca_filter_arbitrary_curve::get_tf_min_length(self.ono()))
             .await
     }
     /// Method 4.6 (`GetTFMaxLength`).
-    pub async fn get_tf_max_length(&self) -> Result<anyway_control_model::OcaUint16, Error> {
+    pub async fn get_tf_max_length(
+        &self,
+    ) -> Result<anyway_control_model::OcaUint16, Error> {
         self.caller()
             .call(calls::oca_filter_arbitrary_curve::get_tf_max_length(self.ono()))
             .await
@@ -10222,7 +11114,9 @@ impl<C: Caller> OcaFilterClassicalProxy<C> {
             .await
     }
     /// Method 4.3 (`GetPassband`).
-    pub async fn get_passband(&self) -> Result<anyway_control_model::OcaFilterPassband, Error> {
+    pub async fn get_passband(
+        &self,
+    ) -> Result<anyway_control_model::OcaFilterPassband, Error> {
         self.caller().call(calls::oca_filter_classical::get_passband(self.ono())).await
     }
     /// Method 4.4 (`SetPassband`).
@@ -10253,13 +11147,20 @@ impl<C: Caller> OcaFilterClassicalProxy<C> {
     pub async fn get_order(
         &self,
     ) -> Result<
-        (anyway_control_model::OcaUint16, anyway_control_model::OcaUint16, anyway_control_model::OcaUint16),
+        (
+            anyway_control_model::OcaUint16,
+            anyway_control_model::OcaUint16,
+            anyway_control_model::OcaUint16,
+        ),
         Error,
     > {
         self.caller().call(calls::oca_filter_classical::get_order(self.ono())).await
     }
     /// Method 4.8 (`SetOrder`).
-    pub async fn set_order(&self, order: anyway_control_model::OcaUint16) -> Result<(), Error> {
+    pub async fn set_order(
+        &self,
+        order: anyway_control_model::OcaUint16,
+    ) -> Result<(), Error> {
         self.caller()
             .call(calls::oca_filter_classical::set_order(self.ono(), order))
             .await
@@ -10268,7 +11169,11 @@ impl<C: Caller> OcaFilterClassicalProxy<C> {
     pub async fn get_parameter(
         &self,
     ) -> Result<
-        (anyway_control_model::OcaFloat32, anyway_control_model::OcaFloat32, anyway_control_model::OcaFloat32),
+        (
+            anyway_control_model::OcaFloat32,
+            anyway_control_model::OcaFloat32,
+            anyway_control_model::OcaFloat32,
+        ),
         Error,
     > {
         self.caller().call(calls::oca_filter_classical::get_parameter(self.ono())).await
@@ -10335,13 +11240,19 @@ impl<C: Caller> OcaFilterFIRProxy<C> {
     pub async fn get_length(
         &self,
     ) -> Result<
-        (anyway_control_model::OcaUint32, anyway_control_model::OcaUint32, anyway_control_model::OcaUint32),
+        (
+            anyway_control_model::OcaUint32,
+            anyway_control_model::OcaUint32,
+            anyway_control_model::OcaUint32,
+        ),
         Error,
     > {
         self.caller().call(calls::oca_filter_fir::get_length(self.ono())).await
     }
     /// Method 4.2 (`GetCoefficients`).
-    pub async fn get_coefficients(&self) -> Result<Vec<anyway_control_model::OcaFloat32>, Error> {
+    pub async fn get_coefficients(
+        &self,
+    ) -> Result<Vec<anyway_control_model::OcaFloat32>, Error> {
         self.caller().call(calls::oca_filter_fir::get_coefficients(self.ono())).await
     }
     /// Method 4.3 (`SetCoefficients`).
@@ -10423,7 +11334,9 @@ impl<C: Caller> OcaFilterParametricProxy<C> {
             .await
     }
     /// Method 4.3 (`GetShape`).
-    pub async fn get_shape(&self) -> Result<anyway_control_model::OcaParametricEQShape, Error> {
+    pub async fn get_shape(
+        &self,
+    ) -> Result<anyway_control_model::OcaParametricEQShape, Error> {
         self.caller().call(calls::oca_filter_parametric::get_shape(self.ono())).await
     }
     /// Method 4.4 (`SetShape`).
@@ -10439,7 +11352,11 @@ impl<C: Caller> OcaFilterParametricProxy<C> {
     pub async fn get_width_parameter(
         &self,
     ) -> Result<
-        (anyway_control_model::OcaFloat32, anyway_control_model::OcaFloat32, anyway_control_model::OcaFloat32),
+        (
+            anyway_control_model::OcaFloat32,
+            anyway_control_model::OcaFloat32,
+            anyway_control_model::OcaFloat32,
+        ),
         Error,
     > {
         self.caller()
@@ -10458,13 +11375,23 @@ impl<C: Caller> OcaFilterParametricProxy<C> {
     /// Method 4.7 (`GetInbandGain`).
     pub async fn get_inband_gain(
         &self,
-    ) -> Result<(anyway_control_model::OcaDB, anyway_control_model::OcaDB, anyway_control_model::OcaDB), Error> {
+    ) -> Result<
+        (
+            anyway_control_model::OcaDB,
+            anyway_control_model::OcaDB,
+            anyway_control_model::OcaDB,
+        ),
+        Error,
+    > {
         self.caller()
             .call(calls::oca_filter_parametric::get_inband_gain(self.ono()))
             .await
     }
     /// Method 4.8 (`SetInbandGain`).
-    pub async fn set_inband_gain(&self, gain: anyway_control_model::OcaDB) -> Result<(), Error> {
+    pub async fn set_inband_gain(
+        &self,
+        gain: anyway_control_model::OcaDB,
+    ) -> Result<(), Error> {
         self.caller()
             .call(calls::oca_filter_parametric::set_inband_gain(self.ono(), gain))
             .await
@@ -10473,7 +11400,11 @@ impl<C: Caller> OcaFilterParametricProxy<C> {
     pub async fn get_shape_parameter(
         &self,
     ) -> Result<
-        (anyway_control_model::OcaFloat32, anyway_control_model::OcaFloat32, anyway_control_model::OcaFloat32),
+        (
+            anyway_control_model::OcaFloat32,
+            anyway_control_model::OcaFloat32,
+            anyway_control_model::OcaFloat32,
+        ),
         Error,
     > {
         self.caller()
@@ -10541,7 +11472,10 @@ impl<C: Caller> OcaFilterPolynomialProxy<C> {
     /// Method 4.1 (`GetCoefficients`).
     pub async fn get_coefficients(
         &self,
-    ) -> Result<(Vec<anyway_control_model::OcaFloat32>, Vec<anyway_control_model::OcaFloat32>), Error> {
+    ) -> Result<
+        (Vec<anyway_control_model::OcaFloat32>, Vec<anyway_control_model::OcaFloat32>),
+        Error,
+    > {
         self.caller()
             .call(calls::oca_filter_polynomial::get_coefficients(self.ono()))
             .await
@@ -10717,7 +11651,11 @@ impl<C: Caller> OcaFloat32ActuatorProxy<C> {
     pub async fn get_setting(
         &self,
     ) -> Result<
-        (anyway_control_model::OcaFloat32, anyway_control_model::OcaFloat32, anyway_control_model::OcaFloat32),
+        (
+            anyway_control_model::OcaFloat32,
+            anyway_control_model::OcaFloat32,
+            anyway_control_model::OcaFloat32,
+        ),
         Error,
     > {
         self.caller().call(calls::oca_float32_actuator::get_setting(self.ono())).await
@@ -10760,7 +11698,11 @@ impl<C: Caller> OcaFloat32SensorProxy<C> {
     pub async fn get_reading(
         &self,
     ) -> Result<
-        (anyway_control_model::OcaFloat32, anyway_control_model::OcaFloat32, anyway_control_model::OcaFloat32),
+        (
+            anyway_control_model::OcaFloat32,
+            anyway_control_model::OcaFloat32,
+            anyway_control_model::OcaFloat32,
+        ),
         Error,
     > {
         self.caller().call(calls::oca_float32_sensor::get_reading(self.ono())).await
@@ -10794,7 +11736,11 @@ impl<C: Caller> OcaFloat64ActuatorProxy<C> {
     pub async fn get_setting(
         &self,
     ) -> Result<
-        (anyway_control_model::OcaFloat64, anyway_control_model::OcaFloat64, anyway_control_model::OcaFloat64),
+        (
+            anyway_control_model::OcaFloat64,
+            anyway_control_model::OcaFloat64,
+            anyway_control_model::OcaFloat64,
+        ),
         Error,
     > {
         self.caller().call(calls::oca_float64_actuator::get_setting(self.ono())).await
@@ -10837,7 +11783,11 @@ impl<C: Caller> OcaFloat64SensorProxy<C> {
     pub async fn get_reading(
         &self,
     ) -> Result<
-        (anyway_control_model::OcaFloat64, anyway_control_model::OcaFloat64, anyway_control_model::OcaFloat64),
+        (
+            anyway_control_model::OcaFloat64,
+            anyway_control_model::OcaFloat64,
+            anyway_control_model::OcaFloat64,
+        ),
         Error,
     > {
         self.caller().call(calls::oca_float64_sensor::get_reading(self.ono())).await
@@ -10957,11 +11907,21 @@ impl<C: Caller> OcaGainProxy<C> {
     /// Method 4.1 (`GetGain`).
     pub async fn get_gain(
         &self,
-    ) -> Result<(anyway_control_model::OcaDB, anyway_control_model::OcaDB, anyway_control_model::OcaDB), Error> {
+    ) -> Result<
+        (
+            anyway_control_model::OcaDB,
+            anyway_control_model::OcaDB,
+            anyway_control_model::OcaDB,
+        ),
+        Error,
+    > {
         self.caller().call(calls::oca_gain::get_gain(self.ono())).await
     }
     /// Method 4.2 (`SetGain`).
-    pub async fn set_gain(&self, gain: anyway_control_model::OcaDB) -> Result<(), Error> {
+    pub async fn set_gain(
+        &self,
+        gain: anyway_control_model::OcaDB,
+    ) -> Result<(), Error> {
         self.caller().call(calls::oca_gain::set_gain(self.ono(), gain)).await
     }
 }
@@ -10992,7 +11952,14 @@ impl<C: Caller> OcaGainSensorProxy<C> {
     /// Method 4.1 (`GetReading`).
     pub async fn get_reading(
         &self,
-    ) -> Result<(anyway_control_model::OcaDB, anyway_control_model::OcaDB, anyway_control_model::OcaDB), Error> {
+    ) -> Result<
+        (
+            anyway_control_model::OcaDB,
+            anyway_control_model::OcaDB,
+            anyway_control_model::OcaDB,
+        ),
+        Error,
+    > {
         self.caller().call(calls::oca_gain_sensor::get_reading(self.ono())).await
     }
 }
@@ -11032,15 +11999,23 @@ impl<C: Caller> OcaGroupProxy<C> {
         self.caller().call(calls::oca_group::set_members(self.ono(), members)).await
     }
     /// Method 3.3 (`AddMember`).
-    pub async fn add_member(&self, member: anyway_control_model::OcaONo) -> Result<(), Error> {
+    pub async fn add_member(
+        &self,
+        member: anyway_control_model::OcaONo,
+    ) -> Result<(), Error> {
         self.caller().call(calls::oca_group::add_member(self.ono(), member)).await
     }
     /// Method 3.4 (`RemoveMember`).
-    pub async fn remove_member(&self, member: anyway_control_model::OcaONo) -> Result<(), Error> {
+    pub async fn remove_member(
+        &self,
+        member: anyway_control_model::OcaONo,
+    ) -> Result<(), Error> {
         self.caller().call(calls::oca_group::remove_member(self.ono(), member)).await
     }
     /// Method 3.5 (`GetGroupControllerONo`).
-    pub async fn get_group_controller_o_no(&self) -> Result<anyway_control_model::OcaONo, Error> {
+    pub async fn get_group_controller_o_no(
+        &self,
+    ) -> Result<anyway_control_model::OcaONo, Error> {
         self.caller().call(calls::oca_group::get_group_controller_o_no(self.ono())).await
     }
     /// Method 3.6 (`SetGroupControllerONo`).
@@ -11053,7 +12028,9 @@ impl<C: Caller> OcaGroupProxy<C> {
             .await
     }
     /// Method 3.7 (`GetAggregationRule`).
-    pub async fn get_aggregation_rule(&self) -> Result<anyway_control_model::OcaString, Error> {
+    pub async fn get_aggregation_rule(
+        &self,
+    ) -> Result<anyway_control_model::OcaString, Error> {
         self.caller().call(calls::oca_group::get_aggregation_rule(self.ono())).await
     }
     /// Method 3.8 (`SetAggregationRule`).
@@ -11066,7 +12043,9 @@ impl<C: Caller> OcaGroupProxy<C> {
             .await
     }
     /// Method 3.9 (`GetSaturationRule`).
-    pub async fn get_saturation_rule(&self) -> Result<anyway_control_model::OcaString, Error> {
+    pub async fn get_saturation_rule(
+        &self,
+    ) -> Result<anyway_control_model::OcaString, Error> {
         self.caller().call(calls::oca_group::get_saturation_rule(self.ono())).await
     }
     /// Method 3.10 (`SetSaturationRule`).
@@ -11117,7 +12096,9 @@ impl<C: Caller> OcaGrouperProxy<C> {
         self.caller().call(calls::oca_grouper::delete_group(self.ono(), index)).await
     }
     /// Method 3.3 (`GetGroupCount`).
-    pub async fn get_group_count(&self) -> Result<anyway_control_model::OcaUint16, Error> {
+    pub async fn get_group_count(
+        &self,
+    ) -> Result<anyway_control_model::OcaUint16, Error> {
         self.caller().call(calls::oca_grouper::get_group_count(self.ono())).await
     }
     /// Method 3.4 (`GetGroupList`).
@@ -11141,7 +12122,9 @@ impl<C: Caller> OcaGrouperProxy<C> {
         self.caller().call(calls::oca_grouper::delete_citizen(self.ono(), index)).await
     }
     /// Method 3.7 (`GetCitizenCount`).
-    pub async fn get_citizen_count(&self) -> Result<anyway_control_model::OcaUint16, Error> {
+    pub async fn get_citizen_count(
+        &self,
+    ) -> Result<anyway_control_model::OcaUint16, Error> {
         self.caller().call(calls::oca_grouper::get_citizen_count(self.ono())).await
     }
     /// Method 3.8 (`GetCitizenList`).
@@ -11339,7 +12322,11 @@ impl<C: Caller> OcaInt16ActuatorProxy<C> {
     pub async fn get_setting(
         &self,
     ) -> Result<
-        (anyway_control_model::OcaInt16, anyway_control_model::OcaInt16, anyway_control_model::OcaInt16),
+        (
+            anyway_control_model::OcaInt16,
+            anyway_control_model::OcaInt16,
+            anyway_control_model::OcaInt16,
+        ),
         Error,
     > {
         self.caller().call(calls::oca_int16_actuator::get_setting(self.ono())).await
@@ -11382,7 +12369,11 @@ impl<C: Caller> OcaInt16SensorProxy<C> {
     pub async fn get_reading(
         &self,
     ) -> Result<
-        (anyway_control_model::OcaInt16, anyway_control_model::OcaInt16, anyway_control_model::OcaInt16),
+        (
+            anyway_control_model::OcaInt16,
+            anyway_control_model::OcaInt16,
+            anyway_control_model::OcaInt16,
+        ),
         Error,
     > {
         self.caller().call(calls::oca_int16_sensor::get_reading(self.ono())).await
@@ -11416,7 +12407,11 @@ impl<C: Caller> OcaInt32ActuatorProxy<C> {
     pub async fn get_setting(
         &self,
     ) -> Result<
-        (anyway_control_model::OcaInt32, anyway_control_model::OcaInt32, anyway_control_model::OcaInt32),
+        (
+            anyway_control_model::OcaInt32,
+            anyway_control_model::OcaInt32,
+            anyway_control_model::OcaInt32,
+        ),
         Error,
     > {
         self.caller().call(calls::oca_int32_actuator::get_setting(self.ono())).await
@@ -11459,7 +12454,11 @@ impl<C: Caller> OcaInt32SensorProxy<C> {
     pub async fn get_reading(
         &self,
     ) -> Result<
-        (anyway_control_model::OcaInt32, anyway_control_model::OcaInt32, anyway_control_model::OcaInt32),
+        (
+            anyway_control_model::OcaInt32,
+            anyway_control_model::OcaInt32,
+            anyway_control_model::OcaInt32,
+        ),
         Error,
     > {
         self.caller().call(calls::oca_int32_sensor::get_reading(self.ono())).await
@@ -11493,13 +12492,20 @@ impl<C: Caller> OcaInt64ActuatorProxy<C> {
     pub async fn get_setting(
         &self,
     ) -> Result<
-        (anyway_control_model::OcaInt64, anyway_control_model::OcaInt64, anyway_control_model::OcaInt64),
+        (
+            anyway_control_model::OcaInt64,
+            anyway_control_model::OcaInt64,
+            anyway_control_model::OcaInt64,
+        ),
         Error,
     > {
         self.caller().call(calls::oca_int64_actuator::get_setting(self.ono())).await
     }
     /// Method 5.2 (`SetSetting`).
-    pub async fn set_setting(&self, value: anyway_control_model::OcaInt64) -> Result<(), Error> {
+    pub async fn set_setting(
+        &self,
+        value: anyway_control_model::OcaInt64,
+    ) -> Result<(), Error> {
         self.caller()
             .call(calls::oca_int64_actuator::set_setting(self.ono(), value))
             .await
@@ -11533,7 +12539,11 @@ impl<C: Caller> OcaInt64SensorProxy<C> {
     pub async fn get_reading(
         &self,
     ) -> Result<
-        (anyway_control_model::OcaInt64, anyway_control_model::OcaInt64, anyway_control_model::OcaInt64),
+        (
+            anyway_control_model::OcaInt64,
+            anyway_control_model::OcaInt64,
+            anyway_control_model::OcaInt64,
+        ),
         Error,
     > {
         self.caller().call(calls::oca_int64_sensor::get_reading(self.ono())).await
@@ -11567,13 +12577,20 @@ impl<C: Caller> OcaInt8ActuatorProxy<C> {
     pub async fn get_setting(
         &self,
     ) -> Result<
-        (anyway_control_model::OcaInt8, anyway_control_model::OcaInt8, anyway_control_model::OcaInt8),
+        (
+            anyway_control_model::OcaInt8,
+            anyway_control_model::OcaInt8,
+            anyway_control_model::OcaInt8,
+        ),
         Error,
     > {
         self.caller().call(calls::oca_int8_actuator::get_setting(self.ono())).await
     }
     /// Method 5.2 (`SetSetting`).
-    pub async fn set_setting(&self, setting: anyway_control_model::OcaInt8) -> Result<(), Error> {
+    pub async fn set_setting(
+        &self,
+        setting: anyway_control_model::OcaInt8,
+    ) -> Result<(), Error> {
         self.caller()
             .call(calls::oca_int8_actuator::set_setting(self.ono(), setting))
             .await
@@ -11607,7 +12624,11 @@ impl<C: Caller> OcaInt8SensorProxy<C> {
     pub async fn get_reading(
         &self,
     ) -> Result<
-        (anyway_control_model::OcaInt8, anyway_control_model::OcaInt8, anyway_control_model::OcaInt8),
+        (
+            anyway_control_model::OcaInt8,
+            anyway_control_model::OcaInt8,
+            anyway_control_model::OcaInt8,
+        ),
         Error,
     > {
         self.caller().call(calls::oca_int8_sensor::get_reading(self.ono())).await
@@ -11688,7 +12709,10 @@ impl<C: Caller> OcaJsonSensorProxy<C> {
         self.caller().call(calls::oca_json_sensor::get_max_len(self.ono())).await
     }
     /// Method 5.3 (`SetMaxLen`).
-    pub async fn set_max_len(&self, len: anyway_control_model::OcaUint16) -> Result<(), Error> {
+    pub async fn set_max_len(
+        &self,
+        len: anyway_control_model::OcaUint16,
+    ) -> Result<(), Error> {
         self.caller().call(calls::oca_json_sensor::set_max_len(self.ono(), len)).await
     }
 }
@@ -11719,7 +12743,14 @@ impl<C: Caller> OcaLevelSensorProxy<C> {
     /// Method 4.1 (`GetReading`).
     pub async fn get_reading(
         &self,
-    ) -> Result<(anyway_control_model::OcaDB, anyway_control_model::OcaDB, anyway_control_model::OcaDB), Error> {
+    ) -> Result<
+        (
+            anyway_control_model::OcaDB,
+            anyway_control_model::OcaDB,
+            anyway_control_model::OcaDB,
+        ),
+        Error,
+    > {
         self.caller().call(calls::oca_level_sensor::get_reading(self.ono())).await
     }
 }
@@ -11780,14 +12811,19 @@ impl<C: Caller> OcaLibraryProxy<C> {
         self.caller().call(calls::oca_library::get_volume(self.ono(), id)).await
     }
     /// Method 3.5 (`GetVolumeCount`).
-    pub async fn get_volume_count(&self) -> Result<anyway_control_model::OcaUint16, Error> {
+    pub async fn get_volume_count(
+        &self,
+    ) -> Result<anyway_control_model::OcaUint16, Error> {
         self.caller().call(calls::oca_library::get_volume_count(self.ono())).await
     }
     /// Method 3.6 (`GetVolumes`).
     pub async fn get_volumes(
         &self,
     ) -> Result<
-        anyway_control_model::OcaMap<anyway_control_model::OcaLibVolID, anyway_control_model::OcaLibVol>,
+        anyway_control_model::OcaMap<
+            anyway_control_model::OcaLibVolID,
+            anyway_control_model::OcaLibVol,
+        >,
         Error,
     > {
         self.caller().call(calls::oca_library::get_volumes(self.ono())).await
@@ -11839,7 +12875,10 @@ impl<C: Caller> OcaLibraryManagerProxy<C> {
             .await
     }
     /// Method 3.2 (`DeleteLibrary`).
-    pub async fn delete_library(&self, id: anyway_control_model::OcaONo) -> Result<(), Error> {
+    pub async fn delete_library(
+        &self,
+        id: anyway_control_model::OcaONo,
+    ) -> Result<(), Error> {
         self.caller()
             .call(calls::oca_library_manager::delete_library(self.ono(), id))
             .await
@@ -11914,7 +12953,10 @@ impl<C: Caller> OcaLockManagerProxy<C> {
             .await
     }
     /// Method 3.2 (`AbortWaits`).
-    pub async fn abort_waits(&self, o_no: anyway_control_model::OcaONo) -> Result<(), Error> {
+    pub async fn abort_waits(
+        &self,
+        o_no: anyway_control_model::OcaONo,
+    ) -> Result<(), Error> {
         self.caller().call(calls::oca_lock_manager::abort_waits(self.ono(), o_no)).await
     }
 }
@@ -12074,7 +13116,10 @@ impl<C: Caller> OcaMatrixProxy<C> {
     pub async fn get_current_xy(
         &self,
     ) -> Result<
-        (anyway_control_model::OcaMatrixCoordinate, anyway_control_model::OcaMatrixCoordinate),
+        (
+            anyway_control_model::OcaMatrixCoordinate,
+            anyway_control_model::OcaMatrixCoordinate,
+        ),
         Error,
     > {
         self.caller().call(calls::oca_matrix::get_current_xy(self.ono())).await
@@ -12151,11 +13196,16 @@ impl<C: Caller> OcaMatrixProxy<C> {
     }
     /// Method 3.10 (`SetProxy`).
     #[deprecated(note = "deprecated in AES70-2024")]
-    pub async fn set_proxy(&self, o_no: anyway_control_model::OcaONo) -> Result<(), Error> {
+    pub async fn set_proxy(
+        &self,
+        o_no: anyway_control_model::OcaONo,
+    ) -> Result<(), Error> {
         self.caller().call(calls::oca_matrix::set_proxy(self.ono(), o_no)).await
     }
     /// Method 3.11 (`GetPortsPerRow`).
-    pub async fn get_ports_per_row(&self) -> Result<anyway_control_model::OcaUint8, Error> {
+    pub async fn get_ports_per_row(
+        &self,
+    ) -> Result<anyway_control_model::OcaUint8, Error> {
         self.caller().call(calls::oca_matrix::get_ports_per_row(self.ono())).await
     }
     /// Method 3.12 (`SetPortsPerRow`).
@@ -12166,7 +13216,9 @@ impl<C: Caller> OcaMatrixProxy<C> {
         self.caller().call(calls::oca_matrix::set_ports_per_row(self.ono(), ports)).await
     }
     /// Method 3.13 (`GetPortsPerColumn`).
-    pub async fn get_ports_per_column(&self) -> Result<anyway_control_model::OcaUint8, Error> {
+    pub async fn get_ports_per_column(
+        &self,
+    ) -> Result<anyway_control_model::OcaUint8, Error> {
         self.caller().call(calls::oca_matrix::get_ports_per_column(self.ono())).await
     }
     /// Method 3.14 (`SetPortsPerColumn`).
@@ -12197,7 +13249,9 @@ impl<C: Caller> OcaMatrixProxy<C> {
     /// Method 3.17 (`ExecuteMethod`).
     pub async fn execute_method(
         &self,
-        target_members: anyway_control_model::OcaList32<anyway_control_model::OcaMatrixCoordinates>,
+        target_members: anyway_control_model::OcaList32<
+            anyway_control_model::OcaMatrixCoordinates,
+        >,
         target_method: anyway_control_model::OcaMethodID,
         in_data: Vec<anyway_control_model::OcaLongBlob>,
     ) -> Result<Vec<anyway_control_model::OcaCommandResult>, Error> {
@@ -12216,7 +13270,10 @@ impl<C: Caller> OcaMatrixProxy<C> {
     pub async fn execute_commands(
         &self,
         commands: anyway_control_model::OcaList32<anyway_control_model::OcaMatrixCommand>,
-    ) -> Result<anyway_control_model::OcaList32<anyway_control_model::OcaCommandResult>, Error> {
+    ) -> Result<
+        anyway_control_model::OcaList32<anyway_control_model::OcaCommandResult>,
+        Error,
+    > {
         self.caller()
             .call(calls::oca_matrix::execute_commands(self.ono(), commands))
             .await
@@ -12248,7 +13305,9 @@ impl<C> core::ops::Deref for OcaMediaClockProxy<C> {
 }
 impl<C: Caller> OcaMediaClockProxy<C> {
     /// Method 3.1 (`GetType`).
-    pub async fn get_type(&self) -> Result<anyway_control_model::OcaMediaClockType, Error> {
+    pub async fn get_type(
+        &self,
+    ) -> Result<anyway_control_model::OcaMediaClockType, Error> {
         self.caller().call(calls::oca_media_clock::get_type(self.ono())).await
     }
     /// Method 3.2 (`SetType`).
@@ -12263,7 +13322,10 @@ impl<C: Caller> OcaMediaClockProxy<C> {
         self.caller().call(calls::oca_media_clock::get_domain_id(self.ono())).await
     }
     /// Method 3.4 (`SetDomainID`).
-    pub async fn set_domain_id(&self, id: anyway_control_model::OcaUint16) -> Result<(), Error> {
+    pub async fn set_domain_id(
+        &self,
+        id: anyway_control_model::OcaUint16,
+    ) -> Result<(), Error> {
         self.caller().call(calls::oca_media_clock::set_domain_id(self.ono(), id)).await
     }
     /// Method 3.5 (`GetSupportedRates`).
@@ -12273,7 +13335,9 @@ impl<C: Caller> OcaMediaClockProxy<C> {
         self.caller().call(calls::oca_media_clock::get_supported_rates(self.ono())).await
     }
     /// Method 3.6 (`GetRate`).
-    pub async fn get_rate(&self) -> Result<anyway_control_model::OcaMediaClockRate, Error> {
+    pub async fn get_rate(
+        &self,
+    ) -> Result<anyway_control_model::OcaMediaClockRate, Error> {
         self.caller().call(calls::oca_media_clock::get_rate(self.ono())).await
     }
     /// Method 3.7 (`SetRate`).
@@ -12336,7 +13400,10 @@ impl<C: Caller> OcaMediaClock3Proxy<C> {
     /// Method 3.3 (`GetCurrentRate`).
     pub async fn get_current_rate(
         &self,
-    ) -> Result<(anyway_control_model::OcaMediaClockRate, anyway_control_model::OcaONo), Error> {
+    ) -> Result<
+        (anyway_control_model::OcaMediaClockRate, anyway_control_model::OcaONo),
+        Error,
+    > {
         self.caller().call(calls::oca_media_clock3::get_current_rate(self.ono())).await
     }
     /// Method 3.4 (`SetCurrentRate`).
@@ -12360,14 +13427,20 @@ impl<C: Caller> OcaMediaClock3Proxy<C> {
         self.caller().call(calls::oca_media_clock3::get_offset(self.ono())).await
     }
     /// Method 3.6 (`SetOffset`).
-    pub async fn set_offset(&self, offset: anyway_control_model::OcaTime) -> Result<(), Error> {
+    pub async fn set_offset(
+        &self,
+        offset: anyway_control_model::OcaTime,
+    ) -> Result<(), Error> {
         self.caller().call(calls::oca_media_clock3::set_offset(self.ono(), offset)).await
     }
     /// Method 3.7 (`GetSupportedRates`).
     pub async fn get_supported_rates(
         &self,
     ) -> Result<
-        anyway_control_model::OcaMap<anyway_control_model::OcaONo, Vec<anyway_control_model::OcaMediaClockRate>>,
+        anyway_control_model::OcaMap<
+            anyway_control_model::OcaONo,
+            Vec<anyway_control_model::OcaMediaClockRate>,
+        >,
         Error,
     > {
         self.caller()
@@ -12491,7 +13564,9 @@ impl<C: Caller> OcaMediaRecorderPlayerProxy<C> {
         self.caller().call(calls::oca_media_recorder_player::get_state(self.ono())).await
     }
     /// Method 4.8 (`GetTrackCount`).
-    pub async fn get_track_count(&self) -> Result<anyway_control_model::OcaUint16, Error> {
+    pub async fn get_track_count(
+        &self,
+    ) -> Result<anyway_control_model::OcaUint16, Error> {
         self.caller()
             .call(calls::oca_media_recorder_player::get_track_count(self.ono()))
             .await
@@ -12570,7 +13645,10 @@ impl<C: Caller> OcaMediaRecorderPlayerProxy<C> {
     pub async fn get_window_range(
         &self,
     ) -> Result<
-        (anyway_control_model::OcaMediaVolumePosition, anyway_control_model::OcaMediaVolumePosition),
+        (
+            anyway_control_model::OcaMediaVolumePosition,
+            anyway_control_model::OcaMediaVolumePosition,
+        ),
         Error,
     > {
         self.caller()
@@ -12631,7 +13709,10 @@ impl<C: Caller> OcaMediaTransportApplicationProxy<C> {
             .await
     }
     /// Method 3.2 (`DeletePort`).
-    pub async fn delete_port(&self, id: anyway_control_model::OcaPortID) -> Result<(), Error> {
+    pub async fn delete_port(
+        &self,
+        id: anyway_control_model::OcaPortID,
+    ) -> Result<(), Error> {
         self.caller()
             .call(calls::oca_media_transport_application::delete_port(self.ono(), id))
             .await
@@ -12676,7 +13757,10 @@ impl<C: Caller> OcaMediaTransportApplicationProxy<C> {
     pub async fn get_port_clock_map(
         &self,
     ) -> Result<
-        anyway_control_model::OcaMap<anyway_control_model::OcaPortID, anyway_control_model::OcaPortClockMapEntry>,
+        anyway_control_model::OcaMap<
+            anyway_control_model::OcaPortID,
+            anyway_control_model::OcaPortClockMapEntry,
+        >,
         Error,
     > {
         self.caller()
@@ -12747,7 +13831,10 @@ impl<C: Caller> OcaMediaTransportApplicationProxy<C> {
     /// Method 3.11 (`GetMaxEndpointCounts`).
     pub async fn get_max_endpoint_counts(
         &self,
-    ) -> Result<(anyway_control_model::OcaUint16, anyway_control_model::OcaUint16), Error> {
+    ) -> Result<
+        (anyway_control_model::OcaUint16, anyway_control_model::OcaUint16),
+        Error,
+    > {
         self.caller()
             .call(
                 calls::oca_media_transport_application::get_max_endpoint_counts(
@@ -12863,7 +13950,10 @@ impl<C: Caller> OcaMediaTransportApplicationProxy<C> {
     /// Method 3.20 (`GetAlignmentLevelLimits`).
     pub async fn get_alignment_level_limits(
         &self,
-    ) -> Result<anyway_control_model::OcaInterval<anyway_control_model::OcaDBFS>, Error> {
+    ) -> Result<
+        anyway_control_model::OcaInterval<anyway_control_model::OcaDBFS>,
+        Error,
+    > {
         self.caller()
             .call(
                 calls::oca_media_transport_application::get_alignment_level_limits(
@@ -13033,7 +14123,10 @@ impl<C: Caller> OcaMediaTransportApplicationProxy<C> {
     pub async fn get_endpoint_time_source(
         &self,
         id: anyway_control_model::OcaMediaStreamEndpointID,
-    ) -> Result<(anyway_control_model::OcaTimeReferenceType, anyway_control_model::OcaString), Error> {
+    ) -> Result<
+        (anyway_control_model::OcaTimeReferenceType, anyway_control_model::OcaString),
+        Error,
+    > {
         self.caller()
             .call(
                 calls::oca_media_transport_application::get_endpoint_time_source(
@@ -13283,7 +14376,9 @@ impl<C: Caller> OcaMediaTransportNetworkProxy<C> {
             .await
     }
     /// Method 3.8 (`GetMaxPortsPerPin`).
-    pub async fn get_max_ports_per_pin(&self) -> Result<anyway_control_model::OcaUint16, Error> {
+    pub async fn get_max_ports_per_pin(
+        &self,
+    ) -> Result<anyway_control_model::OcaUint16, Error> {
         self.caller()
             .call(calls::oca_media_transport_network::get_max_ports_per_pin(self.ono()))
             .await
@@ -13511,7 +14606,11 @@ impl<C: Caller> OcaMediaTransportNetworkProxy<C> {
     pub async fn get_alignment_level(
         &self,
     ) -> Result<
-        (anyway_control_model::OcaDBFS, anyway_control_model::OcaDBFS, anyway_control_model::OcaDBFS),
+        (
+            anyway_control_model::OcaDBFS,
+            anyway_control_model::OcaDBFS,
+            anyway_control_model::OcaDBFS,
+        ),
         Error,
     > {
         self.caller()
@@ -13521,7 +14620,14 @@ impl<C: Caller> OcaMediaTransportNetworkProxy<C> {
     /// Method 3.26 (`GetAlignmentGain`).
     pub async fn get_alignment_gain(
         &self,
-    ) -> Result<(anyway_control_model::OcaDB, anyway_control_model::OcaDB, anyway_control_model::OcaDB), Error> {
+    ) -> Result<
+        (
+            anyway_control_model::OcaDB,
+            anyway_control_model::OcaDB,
+            anyway_control_model::OcaDB,
+        ),
+        Error,
+    > {
         self.caller()
             .call(calls::oca_media_transport_network::get_alignment_gain(self.ono()))
             .await
@@ -13552,7 +14658,9 @@ impl<C> core::ops::Deref for OcaMediaTransportSessionAgentProxy<C> {
 }
 impl<C: Caller> OcaMediaTransportSessionAgentProxy<C> {
     /// Method 3.1 (`GetSessionType`).
-    pub async fn get_session_type(&self) -> Result<anyway_control_model::OcaString, Error> {
+    pub async fn get_session_type(
+        &self,
+    ) -> Result<anyway_control_model::OcaString, Error> {
         self.caller()
             .call(calls::oca_media_transport_session_agent::get_session_type(self.ono()))
             .await
@@ -13853,7 +14961,9 @@ impl<C> core::ops::Deref for OcaNetworkProxy<C> {
 }
 impl<C: Caller> OcaNetworkProxy<C> {
     /// Method 3.1 (`GetLinkType`).
-    pub async fn get_link_type(&self) -> Result<anyway_control_model::OcaNetworkLinkType, Error> {
+    pub async fn get_link_type(
+        &self,
+    ) -> Result<anyway_control_model::OcaNetworkLinkType, Error> {
         self.caller().call(calls::oca_network::get_link_type(self.ono())).await
     }
     /// Method 3.2 (`GetIDAdvertised`).
@@ -13882,7 +14992,9 @@ impl<C: Caller> OcaNetworkProxy<C> {
         self.caller().call(calls::oca_network::get_media_protocol(self.ono())).await
     }
     /// Method 3.6 (`GetStatus`).
-    pub async fn get_status(&self) -> Result<anyway_control_model::OcaNetworkStatus, Error> {
+    pub async fn get_status(
+        &self,
+    ) -> Result<anyway_control_model::OcaNetworkStatus, Error> {
         self.caller().call(calls::oca_network::get_status(self.ono())).await
     }
     /// Method 3.7 (`GetStatistics`).
@@ -13911,7 +15023,9 @@ impl<C: Caller> OcaNetworkProxy<C> {
             .await
     }
     /// Method 3.11 (`GetMediaPorts`).
-    pub async fn get_media_ports(&self) -> Result<Vec<anyway_control_model::OcaONo>, Error> {
+    pub async fn get_media_ports(
+        &self,
+    ) -> Result<Vec<anyway_control_model::OcaONo>, Error> {
         self.caller().call(calls::oca_network::get_media_ports(self.ono())).await
     }
     /// Method 3.12 (`Startup`).
@@ -13952,7 +15066,10 @@ impl<C: Caller> OcaNetworkApplicationProxy<C> {
         self.caller().call(calls::oca_network_application::get_label(self.ono())).await
     }
     /// Method 2.2 (`SetLabel`).
-    pub async fn set_label(&self, label: anyway_control_model::OcaString) -> Result<(), Error> {
+    pub async fn set_label(
+        &self,
+        label: anyway_control_model::OcaString,
+    ) -> Result<(), Error> {
         self.caller()
             .call(calls::oca_network_application::set_label(self.ono(), label))
             .await
@@ -13964,7 +15081,10 @@ impl<C: Caller> OcaNetworkApplicationProxy<C> {
     /// Method 2.4 (`GetPath`).
     pub async fn get_path(
         &self,
-    ) -> Result<(anyway_control_model::OcaRolePath, anyway_control_model::OcaONoPath), Error> {
+    ) -> Result<
+        (anyway_control_model::OcaRolePath, anyway_control_model::OcaONoPath),
+        Error,
+    > {
         self.caller().call(calls::oca_network_application::get_path(self.ono())).await
     }
     /// Method 2.5 (`GetNetworkInterfaceAssignments`).
@@ -14019,7 +15139,9 @@ impl<C: Caller> OcaNetworkApplicationProxy<C> {
             .await
     }
     /// Method 2.10 (`GetCounterSet`).
-    pub async fn get_counter_set(&self) -> Result<anyway_control_model::OcaCounterSet, Error> {
+    pub async fn get_counter_set(
+        &self,
+    ) -> Result<anyway_control_model::OcaCounterSet, Error> {
         self.caller()
             .call(calls::oca_network_application::get_counter_set(self.ono()))
             .await
@@ -14101,7 +15223,10 @@ impl<C: Caller> OcaNetworkInterfaceProxy<C> {
         self.caller().call(calls::oca_network_interface::get_label(self.ono())).await
     }
     /// Method 2.2 (`SetLabel`).
-    pub async fn set_label(&self, label: anyway_control_model::OcaString) -> Result<(), Error> {
+    pub async fn set_label(
+        &self,
+        label: anyway_control_model::OcaString,
+    ) -> Result<(), Error> {
         self.caller()
             .call(calls::oca_network_interface::set_label(self.ono(), label))
             .await
@@ -14113,7 +15238,10 @@ impl<C: Caller> OcaNetworkInterfaceProxy<C> {
     /// Method 2.4 (`GetPath`).
     pub async fn get_path(
         &self,
-    ) -> Result<(anyway_control_model::OcaRolePath, anyway_control_model::OcaONoPath), Error> {
+    ) -> Result<
+        (anyway_control_model::OcaRolePath, anyway_control_model::OcaONoPath),
+        Error,
+    > {
         self.caller().call(calls::oca_network_interface::get_path(self.ono())).await
     }
     /// Method 2.5 (`GetEnabled`).
@@ -14156,7 +15284,10 @@ impl<C: Caller> OcaNetworkInterfaceProxy<C> {
         self.caller().call(calls::oca_network_interface::get_group_id(self.ono())).await
     }
     /// Method 2.10 (`SetGroupID`).
-    pub async fn set_group_id(&self, id: anyway_control_model::OcaUint16) -> Result<(), Error> {
+    pub async fn set_group_id(
+        &self,
+        id: anyway_control_model::OcaUint16,
+    ) -> Result<(), Error> {
         self.caller()
             .call(calls::oca_network_interface::set_group_id(self.ono(), id))
             .await
@@ -14229,13 +15360,17 @@ impl<C: Caller> OcaNetworkInterfaceProxy<C> {
         self.caller().call(calls::oca_network_interface::get_status(self.ono())).await
     }
     /// Method 2.19 (`GetErrorCode`).
-    pub async fn get_error_code(&self) -> Result<anyway_control_model::OcaUint16, Error> {
+    pub async fn get_error_code(
+        &self,
+    ) -> Result<anyway_control_model::OcaUint16, Error> {
         self.caller()
             .call(calls::oca_network_interface::get_error_code(self.ono()))
             .await
     }
     /// Method 2.20 (`GetCounterSet`).
-    pub async fn get_counter_set(&self) -> Result<anyway_control_model::OcaCounterSet, Error> {
+    pub async fn get_counter_set(
+        &self,
+    ) -> Result<anyway_control_model::OcaCounterSet, Error> {
         self.caller()
             .call(calls::oca_network_interface::get_counter_set(self.ono()))
             .await
@@ -14323,19 +15458,25 @@ impl<C> core::ops::Deref for OcaNetworkManagerProxy<C> {
 impl<C: Caller> OcaNetworkManagerProxy<C> {
     /// Method 3.1 (`GetNetworks`).
     #[deprecated(note = "deprecated in AES70-2024")]
-    pub async fn get_networks(&self) -> Result<Vec<anyway_control_model::OcaONo>, Error> {
+    pub async fn get_networks(
+        &self,
+    ) -> Result<Vec<anyway_control_model::OcaONo>, Error> {
         self.caller().call(calls::oca_network_manager::get_networks(self.ono())).await
     }
     /// Method 3.2 (`GetStreamNetworks`).
     #[deprecated(note = "deprecated in AES70-2024")]
-    pub async fn get_stream_networks(&self) -> Result<Vec<anyway_control_model::OcaONo>, Error> {
+    pub async fn get_stream_networks(
+        &self,
+    ) -> Result<Vec<anyway_control_model::OcaONo>, Error> {
         self.caller()
             .call(calls::oca_network_manager::get_stream_networks(self.ono()))
             .await
     }
     /// Method 3.3 (`GetControlNetworks`).
     #[deprecated(note = "deprecated in AES70-2024")]
-    pub async fn get_control_networks(&self) -> Result<Vec<anyway_control_model::OcaONo>, Error> {
+    pub async fn get_control_networks(
+        &self,
+    ) -> Result<Vec<anyway_control_model::OcaONo>, Error> {
         self.caller()
             .call(calls::oca_network_manager::get_control_networks(self.ono()))
             .await
@@ -14420,7 +15561,10 @@ impl<C: Caller> OcaNetworkSignalChannelProxy<C> {
             .await
     }
     /// Method 3.4 (`SetNetwork`).
-    pub async fn set_network(&self, network: anyway_control_model::OcaONo) -> Result<(), Error> {
+    pub async fn set_network(
+        &self,
+        network: anyway_control_model::OcaONo,
+    ) -> Result<(), Error> {
         self.caller()
             .call(calls::oca_network_signal_channel::set_network(self.ono(), network))
             .await
@@ -14533,13 +15677,17 @@ impl<C> core::ops::Deref for OcaNumericObserverProxy<C> {
 }
 impl<C: Caller> OcaNumericObserverProxy<C> {
     /// Method 3.1 (`GetLastObservation`).
-    pub async fn get_last_observation(&self) -> Result<anyway_control_model::OcaFloat64, Error> {
+    pub async fn get_last_observation(
+        &self,
+    ) -> Result<anyway_control_model::OcaFloat64, Error> {
         self.caller()
             .call(calls::oca_numeric_observer::get_last_observation(self.ono()))
             .await
     }
     /// Method 3.2 (`GetState`).
-    pub async fn get_state(&self) -> Result<anyway_control_model::OcaObserverState, Error> {
+    pub async fn get_state(
+        &self,
+    ) -> Result<anyway_control_model::OcaObserverState, Error> {
         self.caller().call(calls::oca_numeric_observer::get_state(self.ono())).await
     }
     /// Method 3.3 (`GetObservedProperty`).
@@ -14562,7 +15710,9 @@ impl<C: Caller> OcaNumericObserverProxy<C> {
             .await
     }
     /// Method 3.5 (`GetThreshold`).
-    pub async fn get_threshold(&self) -> Result<anyway_control_model::OcaFloat64, Error> {
+    pub async fn get_threshold(
+        &self,
+    ) -> Result<anyway_control_model::OcaFloat64, Error> {
         self.caller().call(calls::oca_numeric_observer::get_threshold(self.ono())).await
     }
     /// Method 3.6 (`SetThreshold`).
@@ -14603,7 +15753,9 @@ impl<C: Caller> OcaNumericObserverProxy<C> {
             .await
     }
     /// Method 3.11 (`GetHysteresis`).
-    pub async fn get_hysteresis(&self) -> Result<anyway_control_model::OcaFloat64, Error> {
+    pub async fn get_hysteresis(
+        &self,
+    ) -> Result<anyway_control_model::OcaFloat64, Error> {
         self.caller().call(calls::oca_numeric_observer::get_hysteresis(self.ono())).await
     }
     /// Method 3.12 (`SetHysteresis`).
@@ -14616,7 +15768,9 @@ impl<C: Caller> OcaNumericObserverProxy<C> {
             .await
     }
     /// Method 3.13 (`GetPeriod`).
-    pub async fn get_period(&self) -> Result<anyway_control_model::OcaTimeInterval, Error> {
+    pub async fn get_period(
+        &self,
+    ) -> Result<anyway_control_model::OcaTimeInterval, Error> {
         self.caller().call(calls::oca_numeric_observer::get_period(self.ono())).await
     }
     /// Method 3.14 (`SetPeriod`).
@@ -14662,7 +15816,9 @@ impl<C: Caller> OcaNumericObserverListProxy<C> {
             .await
     }
     /// Method 3.2 (`GetState`).
-    pub async fn get_state(&self) -> Result<anyway_control_model::OcaObserverState, Error> {
+    pub async fn get_state(
+        &self,
+    ) -> Result<anyway_control_model::OcaObserverState, Error> {
         self.caller().call(calls::oca_numeric_observer_list::get_state(self.ono())).await
     }
     /// Method 3.3 (`GetObservedProperties`).
@@ -14688,7 +15844,9 @@ impl<C: Caller> OcaNumericObserverListProxy<C> {
             .await
     }
     /// Method 3.5 (`GetThreshold`).
-    pub async fn get_threshold(&self) -> Result<anyway_control_model::OcaFloat64, Error> {
+    pub async fn get_threshold(
+        &self,
+    ) -> Result<anyway_control_model::OcaFloat64, Error> {
         self.caller()
             .call(calls::oca_numeric_observer_list::get_threshold(self.ono()))
             .await
@@ -14735,7 +15893,9 @@ impl<C: Caller> OcaNumericObserverListProxy<C> {
             .await
     }
     /// Method 3.11 (`GetHysteresis`).
-    pub async fn get_hysteresis(&self) -> Result<anyway_control_model::OcaFloat64, Error> {
+    pub async fn get_hysteresis(
+        &self,
+    ) -> Result<anyway_control_model::OcaFloat64, Error> {
         self.caller()
             .call(calls::oca_numeric_observer_list::get_hysteresis(self.ono()))
             .await
@@ -14752,7 +15912,9 @@ impl<C: Caller> OcaNumericObserverListProxy<C> {
             .await
     }
     /// Method 3.13 (`GetPeriod`).
-    pub async fn get_period(&self) -> Result<anyway_control_model::OcaTimeInterval, Error> {
+    pub async fn get_period(
+        &self,
+    ) -> Result<anyway_control_model::OcaTimeInterval, Error> {
         self.caller()
             .call(calls::oca_numeric_observer_list::get_period(self.ono()))
             .await
@@ -14795,7 +15957,11 @@ impl<C: Caller> OcaPanBalanceProxy<C> {
     pub async fn get_position(
         &self,
     ) -> Result<
-        (anyway_control_model::OcaFloat32, anyway_control_model::OcaFloat32, anyway_control_model::OcaFloat32),
+        (
+            anyway_control_model::OcaFloat32,
+            anyway_control_model::OcaFloat32,
+            anyway_control_model::OcaFloat32,
+        ),
         Error,
     > {
         self.caller().call(calls::oca_pan_balance::get_position(self.ono())).await
@@ -14812,7 +15978,14 @@ impl<C: Caller> OcaPanBalanceProxy<C> {
     /// Method 4.3 (`GetMidpointGain`).
     pub async fn get_midpoint_gain(
         &self,
-    ) -> Result<(anyway_control_model::OcaDB, anyway_control_model::OcaDB, anyway_control_model::OcaDB), Error> {
+    ) -> Result<
+        (
+            anyway_control_model::OcaDB,
+            anyway_control_model::OcaDB,
+            anyway_control_model::OcaDB,
+        ),
+        Error,
+    > {
         self.caller().call(calls::oca_pan_balance::get_midpoint_gain(self.ono())).await
     }
     /// Method 4.4 (`SetMidpointGain`).
@@ -14924,7 +16097,9 @@ impl<C> core::ops::Deref for OcaPolarityProxy<C> {
 }
 impl<C: Caller> OcaPolarityProxy<C> {
     /// Method 4.1 (`GetState`).
-    pub async fn get_state(&self) -> Result<anyway_control_model::OcaPolarityState, Error> {
+    pub async fn get_state(
+        &self,
+    ) -> Result<anyway_control_model::OcaPolarityState, Error> {
         self.caller().call(calls::oca_polarity::get_state(self.ono())).await
     }
     /// Method 4.2 (`SetState`).
@@ -14973,7 +16148,9 @@ impl<C: Caller> OcaPowerManagerProxy<C> {
             .await
     }
     /// Method 3.3 (`GetPowerSupplies`).
-    pub async fn get_power_supplies(&self) -> Result<Vec<anyway_control_model::OcaONo>, Error> {
+    pub async fn get_power_supplies(
+        &self,
+    ) -> Result<Vec<anyway_control_model::OcaONo>, Error> {
         self.caller()
             .call(calls::oca_power_manager::get_power_supplies(self.ono()))
             .await
@@ -15005,11 +16182,15 @@ impl<C: Caller> OcaPowerManagerProxy<C> {
             .await
     }
     /// Method 3.6 (`GetAutoState`).
-    pub async fn get_auto_state(&self) -> Result<anyway_control_model::OcaBoolean, Error> {
+    pub async fn get_auto_state(
+        &self,
+    ) -> Result<anyway_control_model::OcaBoolean, Error> {
         self.caller().call(calls::oca_power_manager::get_auto_state(self.ono())).await
     }
     /// Method 3.7 (`GetTargetState`).
-    pub async fn get_target_state(&self) -> Result<anyway_control_model::OcaPowerState, Error> {
+    pub async fn get_target_state(
+        &self,
+    ) -> Result<anyway_control_model::OcaPowerState, Error> {
         self.caller().call(calls::oca_power_manager::get_target_state(self.ono())).await
     }
 }
@@ -15077,15 +16258,21 @@ impl<C> core::ops::Deref for OcaPowerSupplyProxy<C> {
 }
 impl<C: Caller> OcaPowerSupplyProxy<C> {
     /// Method 3.1 (`GetType`).
-    pub async fn get_type(&self) -> Result<anyway_control_model::OcaPowerSupplyType, Error> {
+    pub async fn get_type(
+        &self,
+    ) -> Result<anyway_control_model::OcaPowerSupplyType, Error> {
         self.caller().call(calls::oca_power_supply::get_type(self.ono())).await
     }
     /// Method 3.2 (`GetModelInfo`).
-    pub async fn get_model_info(&self) -> Result<anyway_control_model::OcaString, Error> {
+    pub async fn get_model_info(
+        &self,
+    ) -> Result<anyway_control_model::OcaString, Error> {
         self.caller().call(calls::oca_power_supply::get_model_info(self.ono())).await
     }
     /// Method 3.3 (`GetState`).
-    pub async fn get_state(&self) -> Result<anyway_control_model::OcaPowerSupplyState, Error> {
+    pub async fn get_state(
+        &self,
+    ) -> Result<anyway_control_model::OcaPowerSupplyState, Error> {
         self.caller().call(calls::oca_power_supply::get_state(self.ono())).await
     }
     /// Method 3.4 (`SetState`).
@@ -15194,11 +16381,15 @@ impl<C: Caller> OcaRamperProxy<C> {
         self.caller().call(calls::oca_ramper::control(self.ono(), command)).await
     }
     /// Method 3.2 (`GetState`).
-    pub async fn get_state(&self) -> Result<anyway_control_model::OcaRamperState, Error> {
+    pub async fn get_state(
+        &self,
+    ) -> Result<anyway_control_model::OcaRamperState, Error> {
         self.caller().call(calls::oca_ramper::get_state(self.ono())).await
     }
     /// Method 3.3 (`GetRampedProperty`).
-    pub async fn get_ramped_property(&self) -> Result<anyway_control_model::OcaProperty, Error> {
+    pub async fn get_ramped_property(
+        &self,
+    ) -> Result<anyway_control_model::OcaProperty, Error> {
         self.caller().call(calls::oca_ramper::get_ramped_property(self.ono())).await
     }
     /// Method 3.4 (`SetRampedProperty`).
@@ -15212,7 +16403,9 @@ impl<C: Caller> OcaRamperProxy<C> {
     }
     /// Method 3.5 (`GetTimeMode`).
     #[deprecated(note = "deprecated in AES70-2024")]
-    pub async fn get_time_mode(&self) -> Result<anyway_control_model::OcaTimeMode, Error> {
+    pub async fn get_time_mode(
+        &self,
+    ) -> Result<anyway_control_model::OcaTimeMode, Error> {
         self.caller().call(calls::oca_ramper::get_time_mode(self.ono())).await
     }
     /// Method 3.6 (`SetTimeMode`).
@@ -15225,7 +16418,9 @@ impl<C: Caller> OcaRamperProxy<C> {
     }
     /// Method 3.7 (`GetStartTime`).
     #[deprecated(note = "deprecated in AES70-2024")]
-    pub async fn get_start_time(&self) -> Result<anyway_control_model::OcaTimeNTP, Error> {
+    pub async fn get_start_time(
+        &self,
+    ) -> Result<anyway_control_model::OcaTimeNTP, Error> {
         self.caller().call(calls::oca_ramper::get_start_time(self.ono())).await
     }
     /// Method 3.8 (`SetStartTime`).
@@ -15278,7 +16473,10 @@ impl<C: Caller> OcaRamperProxy<C> {
         self.caller().call(calls::oca_ramper::get_goal(self.ono())).await
     }
     /// Method 3.14 (`SetGoal`).
-    pub async fn set_goal(&self, goal: anyway_control_model::OcaFloat64) -> Result<(), Error> {
+    pub async fn set_goal(
+        &self,
+        goal: anyway_control_model::OcaFloat64,
+    ) -> Result<(), Error> {
         self.caller().call(calls::oca_ramper::set_goal(self.ono(), goal)).await
     }
     /// Method 3.15 (`GetStartWhen`).
@@ -15286,7 +16484,10 @@ impl<C: Caller> OcaRamperProxy<C> {
         self.caller().call(calls::oca_ramper::get_start_when(self.ono())).await
     }
     /// Method 3.16 (`SetStartWhen`).
-    pub async fn set_start_when(&self, when: anyway_control_model::OcaWhen) -> Result<(), Error> {
+    pub async fn set_start_when(
+        &self,
+        when: anyway_control_model::OcaWhen,
+    ) -> Result<(), Error> {
         self.caller().call(calls::oca_ramper::set_start_when(self.ono(), when)).await
     }
 }
@@ -15340,7 +16541,9 @@ impl<C: Caller> OcaRootProxy<C> {
         self.caller().call(calls::oca_root::set_lock_no_write(self.ono())).await
     }
     /// Method 1.7 (`GetLockState`).
-    pub async fn get_lock_state(&self) -> Result<anyway_control_model::OcaLockState, Error> {
+    pub async fn get_lock_state(
+        &self,
+    ) -> Result<anyway_control_model::OcaLockState, Error> {
         self.caller().call(calls::oca_root::get_lock_state(self.ono())).await
     }
 }
@@ -15559,17 +16762,29 @@ impl<C: Caller> OcaSignalGeneratorProxy<C> {
     /// Method 4.5 (`GetLevel`).
     pub async fn get_level(
         &self,
-    ) -> Result<(anyway_control_model::OcaDBz, anyway_control_model::OcaDBz, anyway_control_model::OcaDBz), Error> {
+    ) -> Result<
+        (
+            anyway_control_model::OcaDBz,
+            anyway_control_model::OcaDBz,
+            anyway_control_model::OcaDBz,
+        ),
+        Error,
+    > {
         self.caller().call(calls::oca_signal_generator::get_level(self.ono())).await
     }
     /// Method 4.6 (`SetLevel`).
-    pub async fn set_level(&self, level: anyway_control_model::OcaDBz) -> Result<(), Error> {
+    pub async fn set_level(
+        &self,
+        level: anyway_control_model::OcaDBz,
+    ) -> Result<(), Error> {
         self.caller()
             .call(calls::oca_signal_generator::set_level(self.ono(), level))
             .await
     }
     /// Method 4.7 (`GetWaveform`).
-    pub async fn get_waveform(&self) -> Result<anyway_control_model::OcaWaveformType, Error> {
+    pub async fn get_waveform(
+        &self,
+    ) -> Result<anyway_control_model::OcaWaveformType, Error> {
         self.caller().call(calls::oca_signal_generator::get_waveform(self.ono())).await
     }
     /// Method 4.8 (`SetWaveform`).
@@ -15582,7 +16797,9 @@ impl<C: Caller> OcaSignalGeneratorProxy<C> {
             .await
     }
     /// Method 4.9 (`GetSweepType`).
-    pub async fn get_sweep_type(&self) -> Result<anyway_control_model::OcaSweepType, Error> {
+    pub async fn get_sweep_type(
+        &self,
+    ) -> Result<anyway_control_model::OcaSweepType, Error> {
         self.caller().call(calls::oca_signal_generator::get_sweep_type(self.ono())).await
     }
     /// Method 4.10 (`SetSweepType`).
@@ -15617,7 +16834,9 @@ impl<C: Caller> OcaSignalGeneratorProxy<C> {
             .await
     }
     /// Method 4.13 (`GetSweepRepeat`).
-    pub async fn get_sweep_repeat(&self) -> Result<anyway_control_model::OcaBoolean, Error> {
+    pub async fn get_sweep_repeat(
+        &self,
+    ) -> Result<anyway_control_model::OcaBoolean, Error> {
         self.caller()
             .call(calls::oca_signal_generator::get_sweep_repeat(self.ono()))
             .await
@@ -15634,7 +16853,9 @@ impl<C: Caller> OcaSignalGeneratorProxy<C> {
             .await
     }
     /// Method 4.15 (`GetGenerating`).
-    pub async fn get_generating(&self) -> Result<anyway_control_model::OcaBoolean, Error> {
+    pub async fn get_generating(
+        &self,
+    ) -> Result<anyway_control_model::OcaBoolean, Error> {
         self.caller().call(calls::oca_signal_generator::get_generating(self.ono())).await
     }
     /// Method 4.16 (`Start`).
@@ -15748,13 +16969,19 @@ impl<C: Caller> OcaStateSensorProxy<C> {
     pub async fn get_state(
         &self,
     ) -> Result<
-        (anyway_control_model::OcaUint16, anyway_control_model::OcaUint16, anyway_control_model::OcaUint16),
+        (
+            anyway_control_model::OcaUint16,
+            anyway_control_model::OcaUint16,
+            anyway_control_model::OcaUint16,
+        ),
         Error,
     > {
         self.caller().call(calls::oca_state_sensor::get_state(self.ono())).await
     }
     /// Method 4.2 (`GetStateNames`).
-    pub async fn get_state_names(&self) -> Result<Vec<anyway_control_model::OcaString>, Error> {
+    pub async fn get_state_names(
+        &self,
+    ) -> Result<Vec<anyway_control_model::OcaString>, Error> {
         self.caller().call(calls::oca_state_sensor::get_state_names(self.ono())).await
     }
     /// Method 4.3 (`SetStateNames`).
@@ -15793,7 +17020,9 @@ impl<C> core::ops::Deref for OcaStreamConnectorProxy<C> {
 }
 impl<C: Caller> OcaStreamConnectorProxy<C> {
     /// Method 3.1 (`GetOwnerNetwork`).
-    pub async fn get_owner_network(&self) -> Result<anyway_control_model::OcaONo, Error> {
+    pub async fn get_owner_network(
+        &self,
+    ) -> Result<anyway_control_model::OcaONo, Error> {
         self.caller()
             .call(calls::oca_stream_connector::get_owner_network(self.ono()))
             .await
@@ -15876,7 +17105,10 @@ impl<C: Caller> OcaStreamConnectorProxy<C> {
     pub async fn get_streams(
         &self,
     ) -> Result<
-        anyway_control_model::OcaMap<anyway_control_model::OcaStreamIndex, anyway_control_model::OcaStream>,
+        anyway_control_model::OcaMap<
+            anyway_control_model::OcaStreamIndex,
+            anyway_control_model::OcaStream,
+        >,
         Error,
     > {
         self.caller().call(calls::oca_stream_connector::get_streams(self.ono())).await
@@ -15926,7 +17158,9 @@ impl<C> core::ops::Deref for OcaStreamNetworkProxy<C> {
 }
 impl<C: Caller> OcaStreamNetworkProxy<C> {
     /// Method 3.1 (`GetLinkType`).
-    pub async fn get_link_type(&self) -> Result<anyway_control_model::OcaNetworkLinkType, Error> {
+    pub async fn get_link_type(
+        &self,
+    ) -> Result<anyway_control_model::OcaNetworkLinkType, Error> {
         self.caller().call(calls::oca_stream_network::get_link_type(self.ono())).await
     }
     /// Method 3.2 (`GetIDAdvertised`).
@@ -15963,7 +17197,9 @@ impl<C: Caller> OcaStreamNetworkProxy<C> {
             .await
     }
     /// Method 3.6 (`GetStatus`).
-    pub async fn get_status(&self) -> Result<anyway_control_model::OcaNetworkStatus, Error> {
+    pub async fn get_status(
+        &self,
+    ) -> Result<anyway_control_model::OcaNetworkStatus, Error> {
         self.caller().call(calls::oca_stream_network::get_status(self.ono())).await
     }
     /// Method 3.7 (`GetStatistics`).
@@ -16513,7 +17749,11 @@ impl<C: Caller> OcaSwitchProxy<C> {
     pub async fn get_position(
         &self,
     ) -> Result<
-        (anyway_control_model::OcaUint16, anyway_control_model::OcaUint16, anyway_control_model::OcaUint16),
+        (
+            anyway_control_model::OcaUint16,
+            anyway_control_model::OcaUint16,
+            anyway_control_model::OcaUint16,
+        ),
         Error,
     > {
         self.caller().call(calls::oca_switch::get_position(self.ono())).await
@@ -16692,17 +17932,23 @@ impl<C: Caller> OcaTaskAgentProxy<C> {
             .await
     }
     /// Method 3.10 (`GetExecutableONo`).
-    pub async fn get_executable_o_no(&self) -> Result<anyway_control_model::OcaONo, Error> {
+    pub async fn get_executable_o_no(
+        &self,
+    ) -> Result<anyway_control_model::OcaONo, Error> {
         self.caller().call(calls::oca_task_agent::get_executable_o_no(self.ono())).await
     }
     /// Method 3.11 (`GetExecutionParameters`).
-    pub async fn get_execution_parameters(&self) -> Result<anyway_control_model::OcaBlob, Error> {
+    pub async fn get_execution_parameters(
+        &self,
+    ) -> Result<anyway_control_model::OcaBlob, Error> {
         self.caller()
             .call(calls::oca_task_agent::get_execution_parameters(self.ono()))
             .await
     }
     /// Method 3.12 (`GetRunMode`).
-    pub async fn get_run_mode(&self) -> Result<anyway_control_model::OcaProgramRunMode, Error> {
+    pub async fn get_run_mode(
+        &self,
+    ) -> Result<anyway_control_model::OcaProgramRunMode, Error> {
         self.caller().call(calls::oca_task_agent::get_run_mode(self.ono())).await
     }
 }
@@ -16732,7 +17978,10 @@ impl<C> core::ops::Deref for OcaTaskManagerProxy<C> {
 }
 impl<C: Caller> OcaTaskManagerProxy<C> {
     /// Method 3.1 (`Enable`).
-    pub async fn enable(&self, enable: anyway_control_model::OcaBoolean) -> Result<(), Error> {
+    pub async fn enable(
+        &self,
+        enable: anyway_control_model::OcaBoolean,
+    ) -> Result<(), Error> {
         self.caller().call(calls::oca_task_manager::enable(self.ono(), enable)).await
     }
     /// Method 3.2 (`ControlAllTasks`).
@@ -16788,11 +18037,15 @@ impl<C: Caller> OcaTaskManagerProxy<C> {
             .await
     }
     /// Method 3.5 (`GetState`).
-    pub async fn get_state(&self) -> Result<anyway_control_model::OcaTaskManagerState, Error> {
+    pub async fn get_state(
+        &self,
+    ) -> Result<anyway_control_model::OcaTaskManagerState, Error> {
         self.caller().call(calls::oca_task_manager::get_state(self.ono())).await
     }
     /// Method 3.6 (`GetTaskStatuses`).
-    pub async fn get_task_statuses(&self) -> Result<anyway_control_model::OcaTaskStatus, Error> {
+    pub async fn get_task_statuses(
+        &self,
+    ) -> Result<anyway_control_model::OcaTaskStatus, Error> {
         self.caller().call(calls::oca_task_manager::get_task_statuses(self.ono())).await
     }
     /// Method 3.7 (`GetTaskStatus`).
@@ -16815,7 +18068,10 @@ impl<C: Caller> OcaTaskManagerProxy<C> {
     pub async fn get_tasks(
         &self,
     ) -> Result<
-        anyway_control_model::OcaMap<anyway_control_model::OcaTaskID, anyway_control_model::OcaTask>,
+        anyway_control_model::OcaMap<
+            anyway_control_model::OcaTaskID,
+            anyway_control_model::OcaTask,
+        >,
         Error,
     > {
         self.caller().call(calls::oca_task_manager::get_tasks(self.ono())).await
@@ -16836,7 +18092,10 @@ impl<C: Caller> OcaTaskManagerProxy<C> {
         self.caller().call(calls::oca_task_manager::set_task(self.ono(), id, task)).await
     }
     /// Method 3.12 (`DeleteTask`).
-    pub async fn delete_task(&self, id: anyway_control_model::OcaTaskID) -> Result<(), Error> {
+    pub async fn delete_task(
+        &self,
+        id: anyway_control_model::OcaTaskID,
+    ) -> Result<(), Error> {
         self.caller().call(calls::oca_task_manager::delete_task(self.ono(), id)).await
     }
 }
@@ -16881,11 +18140,15 @@ impl<C: Caller> OcaTaskSchedulerProxy<C> {
         self.caller().call(calls::oca_task_scheduler::action_drain(self.ono())).await
     }
     /// Method 3.5 (`GetState`).
-    pub async fn get_state(&self) -> Result<anyway_control_model::OcaTaskSchedulerState, Error> {
+    pub async fn get_state(
+        &self,
+    ) -> Result<anyway_control_model::OcaTaskSchedulerState, Error> {
         self.caller().call(calls::oca_task_scheduler::get_state(self.ono())).await
     }
     /// Method 3.6 (`GetTaskAgents`).
-    pub async fn get_task_agents(&self) -> Result<Vec<anyway_control_model::OcaONo>, Error> {
+    pub async fn get_task_agents(
+        &self,
+    ) -> Result<Vec<anyway_control_model::OcaONo>, Error> {
         self.caller().call(calls::oca_task_scheduler::get_task_agents(self.ono())).await
     }
     /// Method 3.7 (`GetJobQueue`).
@@ -16919,7 +18182,10 @@ impl<C: Caller> OcaTaskSchedulerProxy<C> {
         self.caller().call(calls::oca_task_scheduler::add_job(self.ono(), item)).await
     }
     /// Method 3.11 (`DeleteJob`).
-    pub async fn delete_job(&self, id: anyway_control_model::OcaID32) -> Result<(), Error> {
+    pub async fn delete_job(
+        &self,
+        id: anyway_control_model::OcaID32,
+    ) -> Result<(), Error> {
         self.caller().call(calls::oca_task_scheduler::delete_job(self.ono(), id)).await
     }
     /// Method 3.12 (`ClearJobQueue`).
@@ -17148,7 +18414,9 @@ impl<C: Caller> OcaTimeSourceProxy<C> {
             .await
     }
     /// Method 3.8 (`GetReferenceID`).
-    pub async fn get_reference_id(&self) -> Result<anyway_control_model::OcaString, Error> {
+    pub async fn get_reference_id(
+        &self,
+    ) -> Result<anyway_control_model::OcaString, Error> {
         self.caller().call(calls::oca_time_source::get_reference_id(self.ono())).await
     }
     /// Method 3.9 (`SetReferenceID`).
@@ -17218,7 +18486,11 @@ impl<C: Caller> OcaUint16ActuatorProxy<C> {
     pub async fn get_setting(
         &self,
     ) -> Result<
-        (anyway_control_model::OcaUint16, anyway_control_model::OcaUint16, anyway_control_model::OcaUint16),
+        (
+            anyway_control_model::OcaUint16,
+            anyway_control_model::OcaUint16,
+            anyway_control_model::OcaUint16,
+        ),
         Error,
     > {
         self.caller().call(calls::oca_uint16_actuator::get_setting(self.ono())).await
@@ -17261,7 +18533,11 @@ impl<C: Caller> OcaUint16SensorProxy<C> {
     pub async fn get_reading(
         &self,
     ) -> Result<
-        (anyway_control_model::OcaUint16, anyway_control_model::OcaUint16, anyway_control_model::OcaUint16),
+        (
+            anyway_control_model::OcaUint16,
+            anyway_control_model::OcaUint16,
+            anyway_control_model::OcaUint16,
+        ),
         Error,
     > {
         self.caller().call(calls::oca_uint16_sensor::get_reading(self.ono())).await
@@ -17295,7 +18571,11 @@ impl<C: Caller> OcaUint32ActuatorProxy<C> {
     pub async fn get_setting(
         &self,
     ) -> Result<
-        (anyway_control_model::OcaUint32, anyway_control_model::OcaUint32, anyway_control_model::OcaUint32),
+        (
+            anyway_control_model::OcaUint32,
+            anyway_control_model::OcaUint32,
+            anyway_control_model::OcaUint32,
+        ),
         Error,
     > {
         self.caller().call(calls::oca_uint32_actuator::get_setting(self.ono())).await
@@ -17338,7 +18618,11 @@ impl<C: Caller> OcaUint32SensorProxy<C> {
     pub async fn get_reading(
         &self,
     ) -> Result<
-        (anyway_control_model::OcaUint32, anyway_control_model::OcaUint32, anyway_control_model::OcaUint32),
+        (
+            anyway_control_model::OcaUint32,
+            anyway_control_model::OcaUint32,
+            anyway_control_model::OcaUint32,
+        ),
         Error,
     > {
         self.caller().call(calls::oca_uint32_sensor::get_reading(self.ono())).await
@@ -17372,7 +18656,11 @@ impl<C: Caller> OcaUint64ActuatorProxy<C> {
     pub async fn get_setting(
         &self,
     ) -> Result<
-        (anyway_control_model::OcaUint64, anyway_control_model::OcaUint64, anyway_control_model::OcaUint64),
+        (
+            anyway_control_model::OcaUint64,
+            anyway_control_model::OcaUint64,
+            anyway_control_model::OcaUint64,
+        ),
         Error,
     > {
         self.caller().call(calls::oca_uint64_actuator::get_setting(self.ono())).await
@@ -17415,7 +18703,11 @@ impl<C: Caller> OcaUint64SensorProxy<C> {
     pub async fn get_reading(
         &self,
     ) -> Result<
-        (anyway_control_model::OcaUint64, anyway_control_model::OcaUint64, anyway_control_model::OcaUint64),
+        (
+            anyway_control_model::OcaUint64,
+            anyway_control_model::OcaUint64,
+            anyway_control_model::OcaUint64,
+        ),
         Error,
     > {
         self.caller().call(calls::oca_uint64_sensor::get_reading(self.ono())).await
@@ -17449,7 +18741,11 @@ impl<C: Caller> OcaUint8ActuatorProxy<C> {
     pub async fn get_setting(
         &self,
     ) -> Result<
-        (anyway_control_model::OcaUint8, anyway_control_model::OcaUint8, anyway_control_model::OcaUint8),
+        (
+            anyway_control_model::OcaUint8,
+            anyway_control_model::OcaUint8,
+            anyway_control_model::OcaUint8,
+        ),
         Error,
     > {
         self.caller().call(calls::oca_uint8_actuator::get_setting(self.ono())).await
@@ -17492,7 +18788,11 @@ impl<C: Caller> OcaUint8SensorProxy<C> {
     pub async fn get_reading(
         &self,
     ) -> Result<
-        (anyway_control_model::OcaUint8, anyway_control_model::OcaUint8, anyway_control_model::OcaUint8),
+        (
+            anyway_control_model::OcaUint8,
+            anyway_control_model::OcaUint8,
+            anyway_control_model::OcaUint8,
+        ),
         Error,
     > {
         self.caller().call(calls::oca_uint8_sensor::get_reading(self.ono())).await
@@ -17526,7 +18826,11 @@ impl<C: Caller> OcaVoltageSensorProxy<C> {
     pub async fn get_reading(
         &self,
     ) -> Result<
-        (anyway_control_model::OcaVoltage, anyway_control_model::OcaVoltage, anyway_control_model::OcaVoltage),
+        (
+            anyway_control_model::OcaVoltage,
+            anyway_control_model::OcaVoltage,
+            anyway_control_model::OcaVoltage,
+        ),
         Error,
     > {
         self.caller().call(calls::oca_voltage_sensor::get_reading(self.ono())).await
@@ -17576,7 +18880,10 @@ impl<C: Caller> OcaWorkerProxy<C> {
         self.caller().call(calls::oca_worker::add_port(self.ono(), name, mode)).await
     }
     /// Method 2.4 (`DeletePort`).
-    pub async fn delete_port(&self, id: anyway_control_model::OcaPortID) -> Result<(), Error> {
+    pub async fn delete_port(
+        &self,
+        id: anyway_control_model::OcaPortID,
+    ) -> Result<(), Error> {
         self.caller().call(calls::oca_worker::delete_port(self.ono(), id)).await
     }
     /// Method 2.5 (`GetPorts`).
@@ -17603,7 +18910,10 @@ impl<C: Caller> OcaWorkerProxy<C> {
         self.caller().call(calls::oca_worker::get_label(self.ono())).await
     }
     /// Method 2.9 (`SetLabel`).
-    pub async fn set_label(&self, label: anyway_control_model::OcaString) -> Result<(), Error> {
+    pub async fn set_label(
+        &self,
+        label: anyway_control_model::OcaString,
+    ) -> Result<(), Error> {
         self.caller().call(calls::oca_worker::set_label(self.ono(), label)).await
     }
     /// Method 2.10 (`GetOwner`).
@@ -17611,7 +18921,9 @@ impl<C: Caller> OcaWorkerProxy<C> {
         self.caller().call(calls::oca_worker::get_owner(self.ono())).await
     }
     /// Method 2.11 (`GetLatency`).
-    pub async fn get_latency(&self) -> Result<anyway_control_model::OcaTimeInterval, Error> {
+    pub async fn get_latency(
+        &self,
+    ) -> Result<anyway_control_model::OcaTimeInterval, Error> {
         self.caller().call(calls::oca_worker::get_latency(self.ono())).await
     }
     /// Method 2.12 (`SetLatency`).
@@ -17624,14 +18936,20 @@ impl<C: Caller> OcaWorkerProxy<C> {
     /// Method 2.13 (`GetPath`).
     pub async fn get_path(
         &self,
-    ) -> Result<(anyway_control_model::OcaRolePath, anyway_control_model::OcaONoPath), Error> {
+    ) -> Result<
+        (anyway_control_model::OcaRolePath, anyway_control_model::OcaONoPath),
+        Error,
+    > {
         self.caller().call(calls::oca_worker::get_path(self.ono())).await
     }
     /// Method 2.14 (`GetPortClockMap`).
     pub async fn get_port_clock_map(
         &self,
     ) -> Result<
-        anyway_control_model::OcaMap<anyway_control_model::OcaPortID, anyway_control_model::OcaPortClockMapEntry>,
+        anyway_control_model::OcaMap<
+            anyway_control_model::OcaPortID,
+            anyway_control_model::OcaPortClockMapEntry,
+        >,
         Error,
     > {
         self.caller().call(calls::oca_worker::get_port_clock_map(self.ono())).await
@@ -17714,21 +19032,28 @@ pub mod events {
         /// The new value of property 2.3 (`ServiceID`) when `n` is a property-changed event (1.1) for that property ID, else `None` (also when its data names no property).
         pub fn service_id_changed(
             n: &Notification,
-        ) -> Option<Result<anyway_control_model::OcaApplicationNetworkServiceID, DecodeError>> {
+        ) -> Option<
+            Result<anyway_control_model::OcaApplicationNetworkServiceID, DecodeError>,
+        > {
             changed(n, PropertyId { level: 2, index: 3 })
         }
         /// The new value of property 2.4 (`SystemInterfaces`) when `n` is a property-changed event (1.1) for that property ID, else `None` (also when its data names no property).
         pub fn system_interfaces_changed(
             n: &Notification,
         ) -> Option<
-            Result<Vec<anyway_control_model::OcaNetworkSystemInterfaceDescriptor>, DecodeError>,
+            Result<
+                Vec<anyway_control_model::OcaNetworkSystemInterfaceDescriptor>,
+                DecodeError,
+            >,
         > {
             changed(n, PropertyId { level: 2, index: 4 })
         }
         /// The new value of property 2.5 (`State`) when `n` is a property-changed event (1.1) for that property ID, else `None` (also when its data names no property).
         pub fn state_changed(
             n: &Notification,
-        ) -> Option<Result<anyway_control_model::OcaApplicationNetworkState, DecodeError>> {
+        ) -> Option<
+            Result<anyway_control_model::OcaApplicationNetworkState, DecodeError>,
+        > {
             changed(n, PropertyId { level: 2, index: 5 })
         }
         /// The new value of property 2.6 (`ErrorCode`) when `n` is a property-changed event (1.1) for that property ID, else `None` (also when its data names no property).
@@ -17780,7 +19105,9 @@ pub mod events {
         /// The new value of property 3.2 (`ActionObjects`) when `n` is a property-changed event (1.1) for that property ID, else `None` (also when its data names no property).
         pub fn action_objects_changed(
             n: &Notification,
-        ) -> Option<Result<Vec<anyway_control_model::OcaObjectIdentification>, DecodeError>> {
+        ) -> Option<
+            Result<Vec<anyway_control_model::OcaObjectIdentification>, DecodeError>,
+        > {
             changed(n, PropertyId { level: 3, index: 2 })
         }
         /// The new value of property 3.3 (`SignalPaths`) when `n` is a property-changed event (1.1) for that property ID, else `None` (also when its data names no property).
@@ -17788,7 +19115,10 @@ pub mod events {
             n: &Notification,
         ) -> Option<
             Result<
-                anyway_control_model::OcaMap<anyway_control_model::OcaID16, anyway_control_model::OcaSignalPath>,
+                anyway_control_model::OcaMap<
+                    anyway_control_model::OcaID16,
+                    anyway_control_model::OcaSignalPath,
+                >,
                 DecodeError,
             >,
         > {
@@ -17812,7 +19142,10 @@ pub mod events {
             n: &Notification,
         ) -> Option<
             Result<
-                anyway_control_model::OcaMap<anyway_control_model::OcaProtoONo, anyway_control_model::OcaONo>,
+                anyway_control_model::OcaMap<
+                    anyway_control_model::OcaProtoONo,
+                    anyway_control_model::OcaONo,
+                >,
                 DecodeError,
             >,
         > {
@@ -17821,7 +19154,9 @@ pub mod events {
         /// The new value of property 3.7 (`DatasetObjects`) when `n` is a property-changed event (1.1) for that property ID, else `None` (also when its data names no property).
         pub fn dataset_objects_changed(
             n: &Notification,
-        ) -> Option<Result<Vec<anyway_control_model::OcaObjectIdentification>, DecodeError>> {
+        ) -> Option<
+            Result<Vec<anyway_control_model::OcaObjectIdentification>, DecodeError>,
+        > {
             changed(n, PropertyId { level: 3, index: 7 })
         }
         /// The new value of property 3.8 (`Configurability`) when `n` is a property-changed event (1.1) for that property ID, else `None` (also when its data names no property).
@@ -18025,7 +19360,9 @@ pub mod events {
         /// The new value of property 3.1 (`Protocol`) when `n` is a property-changed event (1.1) for that property ID, else `None` (also when its data names no property).
         pub fn protocol_changed(
             n: &Notification,
-        ) -> Option<Result<anyway_control_model::OcaNetworkControlProtocol, DecodeError>> {
+        ) -> Option<
+            Result<anyway_control_model::OcaNetworkControlProtocol, DecodeError>,
+        > {
             changed(n, PropertyId { level: 3, index: 1 })
         }
     }
@@ -18052,14 +19389,19 @@ pub mod events {
         /// The data of `n` when it is event 3.1 (`CounterUpdate`), else `None` (also for an exception notification, whose data is exception data).
         pub fn counter_update(
             n: &Notification,
-        ) -> Option<Result<anyway_control_model::OcaCounterUpdateEventData, DecodeError>> {
+        ) -> Option<
+            Result<anyway_control_model::OcaCounterUpdateEventData, DecodeError>,
+        > {
             event(n, COUNTER_UPDATE)
         }
         impl<C: Subscriber> crate::generated::OcaCounterNotifierProxy<C> {
             /// Subscribes to event 3.1 (`CounterUpdate`) of this object, typed: `Subscriber::subscribe_event` with `events::oca_counter_notifier::COUNTER_UPDATE_EVENT`; what it gives is the client's `Typed` subscription.
             pub async fn subscribe_counter_update(
                 &self,
-            ) -> Result<C::Typed<anyway_control_model::OcaCounterUpdateEventData>, Error> {
+            ) -> Result<
+                C::Typed<anyway_control_model::OcaCounterUpdateEventData>,
+                Error,
+            > {
                 Subscriber::subscribe_event(
                         self.caller(),
                         self.ono(),
@@ -18234,7 +19576,9 @@ pub mod events {
         /// The new value of property 3.13 (`Managers`) when `n` is a property-changed event (1.1) for that property ID, else `None` (also when its data names no property).
         pub fn managers_changed(
             n: &Notification,
-        ) -> Option<Result<Vec<anyway_control_model::OcaManagerDescriptor>, DecodeError>> {
+        ) -> Option<
+            Result<Vec<anyway_control_model::OcaManagerDescriptor>, DecodeError>,
+        > {
             changed(n, PropertyId { level: 3, index: 13 })
         }
         /// The new value of property 3.14 (`DeviceRevisionID`) when `n` is a property-changed event (1.1) for that property ID, else `None` (also when its data names no property).
@@ -18259,7 +19603,9 @@ pub mod events {
         /// The new value of property 3.17 (`OperationalState`) when `n` is a property-changed event (1.1) for that property ID, else `None` (also when its data names no property).
         pub fn operational_state_changed(
             n: &Notification,
-        ) -> Option<Result<anyway_control_model::OcaDeviceOperationalState, DecodeError>> {
+        ) -> Option<
+            Result<anyway_control_model::OcaDeviceOperationalState, DecodeError>,
+        > {
             changed(n, PropertyId { level: 3, index: 17 })
         }
         /// The new value of property 3.18 (`LoggingEnabled`) when `n` is a property-changed event (1.1) for that property ID, else `None` (also when its data names no property).
@@ -18705,18 +20051,27 @@ pub mod events {
         /// Event 3.1 (`GroupException`) of `OcaGroup` with its reader, for code generic over events; only for objects of `OcaGroup` or a subclass.
         pub const GROUP_EXCEPTION_EVENT: TypedEvent<
             anyway_control_model::OcaGroupExceptionEventData,
-        > = TypedEvent::new(&anyway_control_model::OCA_GROUP, GROUP_EXCEPTION, group_exception);
+        > = TypedEvent::new(
+            &anyway_control_model::OCA_GROUP,
+            GROUP_EXCEPTION,
+            group_exception,
+        );
         /// The data of `n` when it is event 3.1 (`GroupException`), else `None` (also for an exception notification, whose data is exception data).
         pub fn group_exception(
             n: &Notification,
-        ) -> Option<Result<anyway_control_model::OcaGroupExceptionEventData, DecodeError>> {
+        ) -> Option<
+            Result<anyway_control_model::OcaGroupExceptionEventData, DecodeError>,
+        > {
             event(n, GROUP_EXCEPTION)
         }
         impl<C: Subscriber> crate::generated::OcaGroupProxy<C> {
             /// Subscribes to event 3.1 (`GroupException`) of this object, typed: `Subscriber::subscribe_event` with `events::oca_group::GROUP_EXCEPTION_EVENT`; what it gives is the client's `Typed` subscription.
             pub async fn subscribe_group_exception(
                 &self,
-            ) -> Result<C::Typed<anyway_control_model::OcaGroupExceptionEventData>, Error> {
+            ) -> Result<
+                C::Typed<anyway_control_model::OcaGroupExceptionEventData>,
+                Error,
+            > {
                 Subscriber::subscribe_event(
                         self.caller(),
                         self.ono(),
@@ -18749,7 +20104,9 @@ pub mod events {
         /// The new value of property 3.4 (`Enrollments`) when `n` is a property-changed event (1.1) for that property ID, else `None` (also when its data names no property).
         pub fn enrollments_changed(
             n: &Notification,
-        ) -> Option<Result<Vec<anyway_control_model::OcaGrouperEnrollment>, DecodeError>> {
+        ) -> Option<
+            Result<Vec<anyway_control_model::OcaGrouperEnrollment>, DecodeError>,
+        > {
             changed(n, PropertyId { level: 3, index: 4 })
         }
         /// The new value of property 3.5 (`Mode`) when `n` is a property-changed event (1.1) for that property ID, else `None` (also when its data names no property).
@@ -18763,18 +20120,27 @@ pub mod events {
         /// Event 3.1 (`StatusChange`) of `OcaGrouper` with its reader, for code generic over events; only for objects of `OcaGrouper` or a subclass.
         pub const STATUS_CHANGE_EVENT: TypedEvent<
             anyway_control_model::OcaGrouperStatusChangeEventData,
-        > = TypedEvent::new(&anyway_control_model::OCA_GROUPER, STATUS_CHANGE, status_change);
+        > = TypedEvent::new(
+            &anyway_control_model::OCA_GROUPER,
+            STATUS_CHANGE,
+            status_change,
+        );
         /// The data of `n` when it is event 3.1 (`StatusChange`), else `None` (also for an exception notification, whose data is exception data).
         pub fn status_change(
             n: &Notification,
-        ) -> Option<Result<anyway_control_model::OcaGrouperStatusChangeEventData, DecodeError>> {
+        ) -> Option<
+            Result<anyway_control_model::OcaGrouperStatusChangeEventData, DecodeError>,
+        > {
             event(n, STATUS_CHANGE)
         }
         impl<C: Subscriber> crate::generated::OcaGrouperProxy<C> {
             /// Subscribes to event 3.1 (`StatusChange`) of this object, typed: `Subscriber::subscribe_event` with `events::oca_grouper::STATUS_CHANGE_EVENT`; what it gives is the client's `Typed` subscription.
             pub async fn subscribe_status_change(
                 &self,
-            ) -> Result<C::Typed<anyway_control_model::OcaGrouperStatusChangeEventData>, Error> {
+            ) -> Result<
+                C::Typed<anyway_control_model::OcaGrouperStatusChangeEventData>,
+                Error,
+            > {
                 Subscriber::subscribe_event(
                         self.caller(),
                         self.ono(),
@@ -18966,14 +20332,19 @@ pub mod events {
         /// The data of `n` when it is event 3.1 (`OcaLibVolChanged`), else `None` (also for an exception notification, whose data is exception data).
         pub fn oca_lib_vol_changed(
             n: &Notification,
-        ) -> Option<Result<anyway_control_model::OcaLibVolChangedEventData, DecodeError>> {
+        ) -> Option<
+            Result<anyway_control_model::OcaLibVolChangedEventData, DecodeError>,
+        > {
             event(n, OCA_LIB_VOL_CHANGED)
         }
         impl<C: Subscriber> crate::generated::OcaLibraryProxy<C> {
             /// Subscribes to event 3.1 (`OcaLibVolChanged`) of this object, typed: `Subscriber::subscribe_event` with `events::oca_library::OCA_LIB_VOL_CHANGED_EVENT`; what it gives is the client's `Typed` subscription.
             pub async fn subscribe_oca_lib_vol_changed(
                 &self,
-            ) -> Result<C::Typed<anyway_control_model::OcaLibVolChangedEventData>, Error> {
+            ) -> Result<
+                C::Typed<anyway_control_model::OcaLibVolChangedEventData>,
+                Error,
+            > {
                 Subscriber::subscribe_event(
                         self.caller(),
                         self.ono(),
@@ -18988,7 +20359,9 @@ pub mod events {
         /// The new value of property 3.1 (`Libraries`) when `n` is a property-changed event (1.1) for that property ID, else `None` (also when its data names no property).
         pub fn libraries_changed(
             n: &Notification,
-        ) -> Option<Result<Vec<anyway_control_model::OcaLibraryIdentifier>, DecodeError>> {
+        ) -> Option<
+            Result<Vec<anyway_control_model::OcaLibraryIdentifier>, DecodeError>,
+        > {
             changed(n, PropertyId { level: 3, index: 1 })
         }
         /// The new value of property 3.2 (`CurrentPatch`) when `n` is a property-changed event (1.1) for that property ID, else `None` (also when its data names no property).
@@ -19046,7 +20419,12 @@ pub mod events {
         /// The new value of property 3.5 (`Members`) when `n` is a property-changed event (1.1) for that property ID, else `None` (also when its data names no property).
         pub fn members_changed(
             n: &Notification,
-        ) -> Option<Result<anyway_control_model::OcaArray2D<anyway_control_model::OcaONo>, DecodeError>> {
+        ) -> Option<
+            Result<
+                anyway_control_model::OcaArray2D<anyway_control_model::OcaONo>,
+                DecodeError,
+            >,
+        > {
             changed(n, PropertyId { level: 3, index: 5 })
         }
         /// The new value of property 3.6 (`Proxy`) when `n` is a property-changed event (1.1) for that property ID, else `None` (also when its data names no property).
@@ -19107,7 +20485,9 @@ pub mod events {
         /// The new value of property 3.1 (`Availability`) when `n` is a property-changed event (1.1) for that property ID, else `None` (also when its data names no property).
         pub fn availability_changed(
             n: &Notification,
-        ) -> Option<Result<anyway_control_model::OcaMediaClockAvailability, DecodeError>> {
+        ) -> Option<
+            Result<anyway_control_model::OcaMediaClockAvailability, DecodeError>,
+        > {
             changed(n, PropertyId { level: 3, index: 1 })
         }
         /// The new value of property 3.2 (`TimeSourceONo`) when `n` is a property-changed event (1.1) for that property ID, else `None` (also when its data names no property).
@@ -19171,7 +20551,9 @@ pub mod events {
         /// The new value of property 4.1 (`State`) when `n` is a property-changed event (1.1) for that property ID, else `None` (also when its data names no property).
         pub fn state_changed(
             n: &Notification,
-        ) -> Option<Result<anyway_control_model::OcaMediaRecorderPlayerState, DecodeError>> {
+        ) -> Option<
+            Result<anyway_control_model::OcaMediaRecorderPlayerState, DecodeError>,
+        > {
             changed(n, PropertyId { level: 4, index: 1 })
         }
         /// The new value of property 4.2 (`TrackCount`) when `n` is a property-changed event (1.1) for that property ID, else `None` (also when its data names no property).
@@ -19183,7 +20565,9 @@ pub mod events {
         /// The new value of property 4.3 (`TrackFunctions`) when `n` is a property-changed event (1.1) for that property ID, else `None` (also when its data names no property).
         pub fn track_functions_changed(
             n: &Notification,
-        ) -> Option<Result<Vec<anyway_control_model::OcaMediaTrackFunction>, DecodeError>> {
+        ) -> Option<
+            Result<Vec<anyway_control_model::OcaMediaTrackFunction>, DecodeError>,
+        > {
             changed(n, PropertyId { level: 4, index: 3 })
         }
         /// The new value of property 4.4 (`PlayOption`) when `n` is a property-changed event (1.1) for that property ID, else `None` (also when its data names no property).
@@ -19277,14 +20661,19 @@ pub mod events {
         pub fn alignment_level_limits_changed(
             n: &Notification,
         ) -> Option<
-            Result<anyway_control_model::OcaInterval<anyway_control_model::OcaDBFS>, DecodeError>,
+            Result<
+                anyway_control_model::OcaInterval<anyway_control_model::OcaDBFS>,
+                DecodeError,
+            >,
         > {
             changed(n, PropertyId { level: 3, index: 9 })
         }
         /// The new value of property 3.10 (`Endpoints`) when `n` is a property-changed event (1.1) for that property ID, else `None` (also when its data names no property).
         pub fn endpoints_changed(
             n: &Notification,
-        ) -> Option<Result<Vec<anyway_control_model::OcaMediaStreamEndpoint>, DecodeError>> {
+        ) -> Option<
+            Result<Vec<anyway_control_model::OcaMediaStreamEndpoint>, DecodeError>,
+        > {
             changed(n, PropertyId { level: 3, index: 10 })
         }
         /// The new value of property 3.11 (`EndpointStatuses`) when `n` is a property-changed event (1.1) for that property ID, else `None` (also when its data names no property).
@@ -19306,7 +20695,10 @@ pub mod events {
             n: &Notification,
         ) -> Option<
             Result<
-                anyway_control_model::OcaMap<anyway_control_model::OcaID16, anyway_control_model::OcaCounterSet>,
+                anyway_control_model::OcaMap<
+                    anyway_control_model::OcaID16,
+                    anyway_control_model::OcaCounterSet,
+                >,
                 DecodeError,
             >,
         > {
@@ -19383,7 +20775,10 @@ pub mod events {
         pub fn source_connector_changed(
             n: &Notification,
         ) -> Option<
-            Result<anyway_control_model::OcaMediaSourceConnectorChangedEventData, DecodeError>,
+            Result<
+                anyway_control_model::OcaMediaSourceConnectorChangedEventData,
+                DecodeError,
+            >,
         > {
             event(n, SOURCE_CONNECTOR_CHANGED)
         }
@@ -19401,7 +20796,10 @@ pub mod events {
         pub fn sink_connector_changed(
             n: &Notification,
         ) -> Option<
-            Result<anyway_control_model::OcaMediaSinkConnectorChangedEventData, DecodeError>,
+            Result<
+                anyway_control_model::OcaMediaSinkConnectorChangedEventData,
+                DecodeError,
+            >,
         > {
             event(n, SINK_CONNECTOR_CHANGED)
         }
@@ -19419,7 +20817,10 @@ pub mod events {
         pub fn connector_status_changed(
             n: &Notification,
         ) -> Option<
-            Result<anyway_control_model::OcaMediaConnectorStatusChangedEventData, DecodeError>,
+            Result<
+                anyway_control_model::OcaMediaConnectorStatusChangedEventData,
+                DecodeError,
+            >,
         > {
             event(n, CONNECTOR_STATUS_CHANGED)
         }
@@ -19479,7 +20880,9 @@ pub mod events {
         /// The new value of property 3.2 (`Sessions`) when `n` is a property-changed event (1.1) for that property ID, else `None` (also when its data names no property).
         pub fn sessions_changed(
             n: &Notification,
-        ) -> Option<Result<Vec<anyway_control_model::OcaMediaTransportSession>, DecodeError>> {
+        ) -> Option<
+            Result<Vec<anyway_control_model::OcaMediaTransportSession>, DecodeError>,
+        > {
             changed(n, PropertyId { level: 3, index: 2 })
         }
         /// The new value of property 3.3 (`SessionStatuses`) when `n` is a property-changed event (1.1) for that property ID, else `None` (also when its data names no property).
@@ -19523,13 +20926,17 @@ pub mod events {
         /// The new value of property 3.2 (`IDAdvertised`) when `n` is a property-changed event (1.1) for that property ID, else `None` (also when its data names no property).
         pub fn id_advertised_changed(
             n: &Notification,
-        ) -> Option<Result<anyway_control_model::OcaApplicationNetworkServiceID, DecodeError>> {
+        ) -> Option<
+            Result<anyway_control_model::OcaApplicationNetworkServiceID, DecodeError>,
+        > {
             changed(n, PropertyId { level: 3, index: 2 })
         }
         /// The new value of property 3.3 (`ControlProtocol`) when `n` is a property-changed event (1.1) for that property ID, else `None` (also when its data names no property).
         pub fn control_protocol_changed(
             n: &Notification,
-        ) -> Option<Result<anyway_control_model::OcaNetworkControlProtocol, DecodeError>> {
+        ) -> Option<
+            Result<anyway_control_model::OcaNetworkControlProtocol, DecodeError>,
+        > {
             changed(n, PropertyId { level: 3, index: 3 })
         }
         /// The new value of property 3.4 (`MediaProtocol`) when `n` is a property-changed event (1.1) for that property ID, else `None` (also when its data names no property).
@@ -19547,7 +20954,9 @@ pub mod events {
         /// The new value of property 3.6 (`SystemInterfaces`) when `n` is a property-changed event (1.1) for that property ID, else `None` (also when its data names no property).
         pub fn system_interfaces_changed(
             n: &Notification,
-        ) -> Option<Result<Vec<anyway_control_model::OcaNetworkSystemInterfaceID>, DecodeError>> {
+        ) -> Option<
+            Result<Vec<anyway_control_model::OcaNetworkSystemInterfaceID>, DecodeError>,
+        > {
             changed(n, PropertyId { level: 3, index: 6 })
         }
         /// The new value of property 3.7 (`MediaPorts`) when `n` is a property-changed event (1.1) for that property ID, else `None` (also when its data names no property).
@@ -19669,7 +21078,9 @@ pub mod events {
         /// The new value of property 2.11 (`Status`) when `n` is a property-changed event (1.1) for that property ID, else `None` (also when its data names no property).
         pub fn status_changed(
             n: &Notification,
-        ) -> Option<Result<anyway_control_model::OcaNetworkInterfaceStatus, DecodeError>> {
+        ) -> Option<
+            Result<anyway_control_model::OcaNetworkInterfaceStatus, DecodeError>,
+        > {
             changed(n, PropertyId { level: 2, index: 11 })
         }
         /// The new value of property 2.12 (`ErrorCode`) when `n` is a property-changed event (1.1) for that property ID, else `None` (also when its data names no property).
@@ -19733,7 +21144,9 @@ pub mod events {
         /// The new value of property 3.1 (`IDAdvertised`) when `n` is a property-changed event (1.1) for that property ID, else `None` (also when its data names no property).
         pub fn id_advertised_changed(
             n: &Notification,
-        ) -> Option<Result<anyway_control_model::OcaNetworkSignalChannelID, DecodeError>> {
+        ) -> Option<
+            Result<anyway_control_model::OcaNetworkSignalChannelID, DecodeError>,
+        > {
             changed(n, PropertyId { level: 3, index: 1 })
         }
         /// The new value of property 3.2 (`Network`) when `n` is a property-changed event (1.1) for that property ID, else `None` (also when its data names no property).
@@ -19759,19 +21172,25 @@ pub mod events {
         /// The new value of property 3.4 (`RemoteChannelID`) when `n` is a property-changed event (1.1) for that property ID, else `None` (also when its data names no property).
         pub fn remote_channel_id_changed(
             n: &Notification,
-        ) -> Option<Result<anyway_control_model::OcaNetworkSignalChannelID, DecodeError>> {
+        ) -> Option<
+            Result<anyway_control_model::OcaNetworkSignalChannelID, DecodeError>,
+        > {
             changed(n, PropertyId { level: 3, index: 4 })
         }
         /// The new value of property 3.5 (`SourceOrSink`) when `n` is a property-changed event (1.1) for that property ID, else `None` (also when its data names no property).
         pub fn source_or_sink_changed(
             n: &Notification,
-        ) -> Option<Result<anyway_control_model::OcaNetworkMediaSourceOrSink, DecodeError>> {
+        ) -> Option<
+            Result<anyway_control_model::OcaNetworkMediaSourceOrSink, DecodeError>,
+        > {
             changed(n, PropertyId { level: 3, index: 5 })
         }
         /// The new value of property 3.6 (`Status`) when `n` is a property-changed event (1.1) for that property ID, else `None` (also when its data names no property).
         pub fn status_changed(
             n: &Notification,
-        ) -> Option<Result<anyway_control_model::OcaNetworkSignalChannelStatus, DecodeError>> {
+        ) -> Option<
+            Result<anyway_control_model::OcaNetworkSignalChannelStatus, DecodeError>,
+        > {
             changed(n, PropertyId { level: 3, index: 6 })
         }
     }
@@ -19822,7 +21241,9 @@ pub mod events {
         /// Event 3.1 (`Observation`).
         pub const OBSERVATION: EventId = EventId { level: 3, index: 1 };
         /// Event 3.1 (`Observation`) of `OcaNumericObserver` with its reader, for code generic over events; only for objects of `OcaNumericObserver` or a subclass.
-        pub const OBSERVATION_EVENT: TypedEvent<anyway_control_model::OcaObservationEventData> = TypedEvent::new(
+        pub const OBSERVATION_EVENT: TypedEvent<
+            anyway_control_model::OcaObservationEventData,
+        > = TypedEvent::new(
             &anyway_control_model::OCA_NUMERIC_OBSERVER,
             OBSERVATION,
             observation,
@@ -19900,14 +21321,19 @@ pub mod events {
         /// The data of `n` when it is event 3.1 (`Observation`), else `None` (also for an exception notification, whose data is exception data).
         pub fn observation(
             n: &Notification,
-        ) -> Option<Result<anyway_control_model::OcaObservationListEventData, DecodeError>> {
+        ) -> Option<
+            Result<anyway_control_model::OcaObservationListEventData, DecodeError>,
+        > {
             event(n, OBSERVATION)
         }
         impl<C: Subscriber> crate::generated::OcaNumericObserverListProxy<C> {
             /// Subscribes to event 3.1 (`Observation`) of this object, typed: `Subscriber::subscribe_event` with `events::oca_numeric_observer_list::OBSERVATION_EVENT`; what it gives is the client's `Typed` subscription.
             pub async fn subscribe_observation(
                 &self,
-            ) -> Result<C::Typed<anyway_control_model::OcaObservationListEventData>, Error> {
+            ) -> Result<
+                C::Typed<anyway_control_model::OcaObservationListEventData>,
+                Error,
+            > {
                 Subscriber::subscribe_event(self.caller(), self.ono(), OBSERVATION_EVENT)
                     .await
             }
@@ -19933,13 +21359,17 @@ pub mod events {
         /// The new value of property 3.1 (`CoordinateSystem`) when `n` is a property-changed event (1.1) for that property ID, else `None` (also when its data names no property).
         pub fn coordinate_system_changed(
             n: &Notification,
-        ) -> Option<Result<anyway_control_model::OcaPositionCoordinateSystem, DecodeError>> {
+        ) -> Option<
+            Result<anyway_control_model::OcaPositionCoordinateSystem, DecodeError>,
+        > {
             changed(n, PropertyId { level: 3, index: 1 })
         }
         /// The new value of property 3.2 (`PositionDescriptorFieldFlags`) when `n` is a property-changed event (1.1) for that property ID, else `None` (also when its data names no property).
         pub fn position_descriptor_field_flags_changed(
             n: &Notification,
-        ) -> Option<Result<anyway_control_model::OcaPositionDescriptorFieldFlags, DecodeError>> {
+        ) -> Option<
+            Result<anyway_control_model::OcaPositionDescriptorFieldFlags, DecodeError>,
+        > {
             changed(n, PropertyId { level: 3, index: 2 })
         }
         /// The new value of property 3.3 (`PositionDescriptor`) when `n` is a property-changed event (1.1) for that property ID, else `None` (also when its data names no property).
@@ -20097,7 +21527,9 @@ pub mod events {
         /// The new value of property 3.6 (`InterpolationLaw`) when `n` is a property-changed event (1.1) for that property ID, else `None` (also when its data names no property).
         pub fn interpolation_law_changed(
             n: &Notification,
-        ) -> Option<Result<anyway_control_model::OcaRamperInterpolationLaw, DecodeError>> {
+        ) -> Option<
+            Result<anyway_control_model::OcaRamperInterpolationLaw, DecodeError>,
+        > {
             changed(n, PropertyId { level: 3, index: 6 })
         }
         /// The new value of property 3.7 (`Goal`) when `n` is a property-changed event (1.1) for that property ID, else `None` (also when its data names no property).
@@ -20153,7 +21585,9 @@ pub mod events {
         /// The new value of property 4.1 (`Type`) when `n` is a property-changed event (1.1) for that property ID, else `None` (also when its data names no property).
         pub fn type_changed(
             n: &Notification,
-        ) -> Option<Result<anyway_control_model::OcaSamplingRateConverterType, DecodeError>> {
+        ) -> Option<
+            Result<anyway_control_model::OcaSamplingRateConverterType, DecodeError>,
+        > {
             changed(n, PropertyId { level: 4, index: 1 })
         }
     }
@@ -20260,7 +21694,9 @@ pub mod events {
         /// The new value of property 3.3 (`SourceOrSink`) when `n` is a property-changed event (1.1) for that property ID, else `None` (also when its data names no property).
         pub fn source_or_sink_changed(
             n: &Notification,
-        ) -> Option<Result<anyway_control_model::OcaNetworkMediaSourceOrSink, DecodeError>> {
+        ) -> Option<
+            Result<anyway_control_model::OcaNetworkMediaSourceOrSink, DecodeError>,
+        > {
             changed(n, PropertyId { level: 3, index: 3 })
         }
         /// The new value of property 3.5 (`Pins`) when `n` is a property-changed event (1.1) for that property ID, else `None` (also when its data names no property).
@@ -20280,7 +21716,9 @@ pub mod events {
         /// The new value of property 3.6 (`Status`) when `n` is a property-changed event (1.1) for that property ID, else `None` (also when its data names no property).
         pub fn status_changed(
             n: &Notification,
-        ) -> Option<Result<anyway_control_model::OcaStreamConnectorStatus, DecodeError>> {
+        ) -> Option<
+            Result<anyway_control_model::OcaStreamConnectorStatus, DecodeError>,
+        > {
             changed(n, PropertyId { level: 3, index: 6 })
         }
     }
@@ -20301,7 +21739,9 @@ pub mod events {
         /// The new value of property 3.3 (`ControlProtocol`) when `n` is a property-changed event (1.1) for that property ID, else `None` (also when its data names no property).
         pub fn control_protocol_changed(
             n: &Notification,
-        ) -> Option<Result<anyway_control_model::OcaNetworkControlProtocol, DecodeError>> {
+        ) -> Option<
+            Result<anyway_control_model::OcaNetworkControlProtocol, DecodeError>,
+        > {
             changed(n, PropertyId { level: 3, index: 3 })
         }
         /// The new value of property 3.4 (`MediaProtocol`) when `n` is a property-changed event (1.1) for that property ID, else `None` (also when its data names no property).
@@ -20319,7 +21759,9 @@ pub mod events {
         /// The new value of property 3.6 (`SystemInterfaces`) when `n` is a property-changed event (1.1) for that property ID, else `None` (also when its data names no property).
         pub fn system_interfaces_changed(
             n: &Notification,
-        ) -> Option<Result<Vec<anyway_control_model::OcaNetworkSystemInterfaceID>, DecodeError>> {
+        ) -> Option<
+            Result<Vec<anyway_control_model::OcaNetworkSystemInterfaceID>, DecodeError>,
+        > {
             changed(n, PropertyId { level: 3, index: 6 })
         }
         /// The new value of property 3.7 (`StreamConnectorsSource`) when `n` is a property-changed event (1.1) for that property ID, else `None` (also when its data names no property).
@@ -20388,7 +21830,9 @@ pub mod events {
         /// The new value of property 3.1 (`State`) when `n` is a property-changed event (1.1) for that property ID, else `None` (also when its data names no property).
         pub fn state_changed(
             n: &Notification,
-        ) -> Option<Result<anyway_control_model::OcaSubscriptionManagerState, DecodeError>> {
+        ) -> Option<
+            Result<anyway_control_model::OcaSubscriptionManagerState, DecodeError>,
+        > {
             changed(n, PropertyId { level: 3, index: 1 })
         }
         /// Event 3.1 (`NotificationsDisabled`).
@@ -20522,7 +21966,10 @@ pub mod events {
         pub fn execution_terminated(
             n: &Notification,
         ) -> Option<
-            Result<anyway_control_model::OcaTaskExecutionTerminatedEventData, DecodeError>,
+            Result<
+                anyway_control_model::OcaTaskExecutionTerminatedEventData,
+                DecodeError,
+            >,
         > {
             event(n, EXECUTION_TERMINATED)
         }
@@ -20556,7 +22003,10 @@ pub mod events {
             n: &Notification,
         ) -> Option<
             Result<
-                anyway_control_model::OcaMap<anyway_control_model::OcaTaskID, anyway_control_model::OcaTask>,
+                anyway_control_model::OcaMap<
+                    anyway_control_model::OcaTaskID,
+                    anyway_control_model::OcaTask,
+                >,
                 DecodeError,
             >,
         > {
@@ -20575,14 +22025,19 @@ pub mod events {
         /// The data of `n` when it is event 3.1 (`TaskStateChanged`), else `None` (also for an exception notification, whose data is exception data).
         pub fn task_state_changed(
             n: &Notification,
-        ) -> Option<Result<anyway_control_model::OcaTaskStatusChangedEventData, DecodeError>> {
+        ) -> Option<
+            Result<anyway_control_model::OcaTaskStatusChangedEventData, DecodeError>,
+        > {
             event(n, TASK_STATE_CHANGED)
         }
         impl<C: Subscriber> crate::generated::OcaTaskManagerProxy<C> {
             /// Subscribes to event 3.1 (`TaskStateChanged`) of this object, typed: `Subscriber::subscribe_event` with `events::oca_task_manager::TASK_STATE_CHANGED_EVENT`; what it gives is the client's `Typed` subscription.
             pub async fn subscribe_task_state_changed(
                 &self,
-            ) -> Result<C::Typed<anyway_control_model::OcaTaskStatusChangedEventData>, Error> {
+            ) -> Result<
+                C::Typed<anyway_control_model::OcaTaskStatusChangedEventData>,
+                Error,
+            > {
                 Subscriber::subscribe_event(
                         self.caller(),
                         self.ono(),
@@ -20615,7 +22070,9 @@ pub mod events {
         /// Event 3.1 (`JobDisposed`).
         pub const JOB_DISPOSED: EventId = EventId { level: 3, index: 1 };
         /// Event 3.1 (`JobDisposed`) of `OcaTaskScheduler` with its reader, for code generic over events; only for objects of `OcaTaskScheduler` or a subclass.
-        pub const JOB_DISPOSED_EVENT: TypedEvent<anyway_control_model::OcaJobDisposedEventData> = TypedEvent::new(
+        pub const JOB_DISPOSED_EVENT: TypedEvent<
+            anyway_control_model::OcaJobDisposedEventData,
+        > = TypedEvent::new(
             &anyway_control_model::OCA_TASK_SCHEDULER,
             JOB_DISPOSED,
             job_disposed,
@@ -20672,13 +22129,17 @@ pub mod events {
         /// The new value of property 3.1 (`Availability`) when `n` is a property-changed event (1.1) for that property ID, else `None` (also when its data names no property).
         pub fn availability_changed(
             n: &Notification,
-        ) -> Option<Result<anyway_control_model::OcaTimeSourceAvailability, DecodeError>> {
+        ) -> Option<
+            Result<anyway_control_model::OcaTimeSourceAvailability, DecodeError>,
+        > {
             changed(n, PropertyId { level: 3, index: 1 })
         }
         /// The new value of property 3.2 (`TimeDeliveryMechanism`) when `n` is a property-changed event (1.1) for that property ID, else `None` (also when its data names no property).
         pub fn time_delivery_mechanism_changed(
             n: &Notification,
-        ) -> Option<Result<anyway_control_model::OcaTimeDeliveryMechanism, DecodeError>> {
+        ) -> Option<
+            Result<anyway_control_model::OcaTimeDeliveryMechanism, DecodeError>,
+        > {
             changed(n, PropertyId { level: 3, index: 2 })
         }
         /// The new value of property 3.3 (`ReferenceSDPDescription`) when `n` is a property-changed event (1.1) for that property ID, else `None` (also when its data names no property).
@@ -20989,7 +22450,10 @@ pub static ALL_CALLS: &[crate::proxy::CallCase] = &[
         name: "OcaAgent.SetLabel",
         build: |ono, r| Ok(
             crate::proxy::answer_bytes(
-                calls::oca_agent::set_label(ono, anyway_control_ocp1::Decode::decode(r)?),
+                calls::oca_agent::set_label(
+                    ono,
+                    anyway_control_ocp1::Decode::decode(r)?,
+                ),
                 anyway_control_ocp1::Params::encode_params,
             ),
         ),
@@ -21321,7 +22785,10 @@ pub static ALL_CALLS: &[crate::proxy::CallCase] = &[
         name: "OcaBlock.DeleteMember",
         build: |ono, r| Ok(
             crate::proxy::answer_bytes(
-                calls::oca_block::delete_member(ono, anyway_control_ocp1::Decode::decode(r)?),
+                calls::oca_block::delete_member(
+                    ono,
+                    anyway_control_ocp1::Decode::decode(r)?,
+                ),
                 anyway_control_ocp1::Params::encode_params,
             ),
         ),
@@ -21354,7 +22821,10 @@ pub static ALL_CALLS: &[crate::proxy::CallCase] = &[
         name: "OcaBlock.AddSignalPath",
         build: |ono, r| Ok(
             crate::proxy::answer_bytes(
-                calls::oca_block::add_signal_path(ono, anyway_control_ocp1::Decode::decode(r)?),
+                calls::oca_block::add_signal_path(
+                    ono,
+                    anyway_control_ocp1::Decode::decode(r)?,
+                ),
                 anyway_control_ocp1::Encode::encode,
             ),
         ),
@@ -22297,7 +23767,10 @@ pub static ALL_CALLS: &[crate::proxy::CallCase] = &[
         name: "OcaCommandSet.GetCommand",
         build: |ono, r| Ok(
             crate::proxy::answer_bytes(
-                calls::oca_command_set::get_command(ono, anyway_control_ocp1::Decode::decode(r)?),
+                calls::oca_command_set::get_command(
+                    ono,
+                    anyway_control_ocp1::Decode::decode(r)?,
+                ),
                 anyway_control_ocp1::Encode::encode,
             ),
         ),
@@ -22529,7 +24002,10 @@ pub static ALL_CALLS: &[crate::proxy::CallCase] = &[
         name: "OcaDataset.OpenRead",
         build: |ono, r| Ok(
             crate::proxy::answer_bytes(
-                calls::oca_dataset::open_read(ono, anyway_control_ocp1::Decode::decode(r)?),
+                calls::oca_dataset::open_read(
+                    ono,
+                    anyway_control_ocp1::Decode::decode(r)?,
+                ),
                 anyway_control_ocp1::Params::encode_params,
             ),
         ),
@@ -22540,7 +24016,10 @@ pub static ALL_CALLS: &[crate::proxy::CallCase] = &[
         name: "OcaDataset.OpenWrite",
         build: |ono, r| Ok(
             crate::proxy::answer_bytes(
-                calls::oca_dataset::open_write(ono, anyway_control_ocp1::Decode::decode(r)?),
+                calls::oca_dataset::open_write(
+                    ono,
+                    anyway_control_ocp1::Decode::decode(r)?,
+                ),
                 anyway_control_ocp1::Params::encode_params,
             ),
         ),
@@ -22627,7 +24106,10 @@ pub static ALL_CALLS: &[crate::proxy::CallCase] = &[
         name: "OcaDataset.SetName",
         build: |ono, r| Ok(
             crate::proxy::answer_bytes(
-                calls::oca_dataset::set_name(ono, anyway_control_ocp1::Decode::decode(r)?),
+                calls::oca_dataset::set_name(
+                    ono,
+                    anyway_control_ocp1::Decode::decode(r)?,
+                ),
                 anyway_control_ocp1::Params::encode_params,
             ),
         ),
@@ -22649,7 +24131,10 @@ pub static ALL_CALLS: &[crate::proxy::CallCase] = &[
         name: "OcaDataset.SetType",
         build: |ono, r| Ok(
             crate::proxy::answer_bytes(
-                calls::oca_dataset::set_type(ono, anyway_control_ocp1::Decode::decode(r)?),
+                calls::oca_dataset::set_type(
+                    ono,
+                    anyway_control_ocp1::Decode::decode(r)?,
+                ),
                 anyway_control_ocp1::Params::encode_params,
             ),
         ),
@@ -22671,7 +24156,10 @@ pub static ALL_CALLS: &[crate::proxy::CallCase] = &[
         name: "OcaDataset.SetReadOnly",
         build: |ono, r| Ok(
             crate::proxy::answer_bytes(
-                calls::oca_dataset::set_read_only(ono, anyway_control_ocp1::Decode::decode(r)?),
+                calls::oca_dataset::set_read_only(
+                    ono,
+                    anyway_control_ocp1::Decode::decode(r)?,
+                ),
                 anyway_control_ocp1::Params::encode_params,
             ),
         ),
@@ -22726,7 +24214,10 @@ pub static ALL_CALLS: &[crate::proxy::CallCase] = &[
         name: "OcaDelay.SetDelayTime",
         build: |ono, r| Ok(
             crate::proxy::answer_bytes(
-                calls::oca_delay::set_delay_time(ono, anyway_control_ocp1::Decode::decode(r)?),
+                calls::oca_delay::set_delay_time(
+                    ono,
+                    anyway_control_ocp1::Decode::decode(r)?,
+                ),
                 anyway_control_ocp1::Params::encode_params,
             ),
         ),
@@ -23217,7 +24708,10 @@ pub static ALL_CALLS: &[crate::proxy::CallCase] = &[
         name: "OcaDynamics.SetFunction",
         build: |ono, r| Ok(
             crate::proxy::answer_bytes(
-                calls::oca_dynamics::set_function(ono, anyway_control_ocp1::Decode::decode(r)?),
+                calls::oca_dynamics::set_function(
+                    ono,
+                    anyway_control_ocp1::Decode::decode(r)?,
+                ),
                 anyway_control_ocp1::Params::encode_params,
             ),
         ),
@@ -23239,7 +24733,10 @@ pub static ALL_CALLS: &[crate::proxy::CallCase] = &[
         name: "OcaDynamics.SetRatio",
         build: |ono, r| Ok(
             crate::proxy::answer_bytes(
-                calls::oca_dynamics::set_ratio(ono, anyway_control_ocp1::Decode::decode(r)?),
+                calls::oca_dynamics::set_ratio(
+                    ono,
+                    anyway_control_ocp1::Decode::decode(r)?,
+                ),
                 anyway_control_ocp1::Params::encode_params,
             ),
         ),
@@ -23261,7 +24758,10 @@ pub static ALL_CALLS: &[crate::proxy::CallCase] = &[
         name: "OcaDynamics.SetThreshold",
         build: |ono, r| Ok(
             crate::proxy::answer_bytes(
-                calls::oca_dynamics::set_threshold(ono, anyway_control_ocp1::Decode::decode(r)?),
+                calls::oca_dynamics::set_threshold(
+                    ono,
+                    anyway_control_ocp1::Decode::decode(r)?,
+                ),
                 anyway_control_ocp1::Params::encode_params,
             ),
         ),
@@ -23383,7 +24883,10 @@ pub static ALL_CALLS: &[crate::proxy::CallCase] = &[
         name: "OcaDynamics.SetHoldTime",
         build: |ono, r| Ok(
             crate::proxy::answer_bytes(
-                calls::oca_dynamics::set_hold_time(ono, anyway_control_ocp1::Decode::decode(r)?),
+                calls::oca_dynamics::set_hold_time(
+                    ono,
+                    anyway_control_ocp1::Decode::decode(r)?,
+                ),
                 anyway_control_ocp1::Params::encode_params,
             ),
         ),
@@ -23480,7 +24983,10 @@ pub static ALL_CALLS: &[crate::proxy::CallCase] = &[
         name: "OcaDynamics.SetSlope",
         build: |ono, r| Ok(
             crate::proxy::answer_bytes(
-                calls::oca_dynamics::set_slope(ono, anyway_control_ocp1::Decode::decode(r)?),
+                calls::oca_dynamics::set_slope(
+                    ono,
+                    anyway_control_ocp1::Decode::decode(r)?,
+                ),
                 anyway_control_ocp1::Params::encode_params,
             ),
         ),
@@ -24570,7 +26076,10 @@ pub static ALL_CALLS: &[crate::proxy::CallCase] = &[
         name: "OcaGroup.SetMembers",
         build: |ono, r| Ok(
             crate::proxy::answer_bytes(
-                calls::oca_group::set_members(ono, anyway_control_ocp1::Decode::decode(r)?),
+                calls::oca_group::set_members(
+                    ono,
+                    anyway_control_ocp1::Decode::decode(r)?,
+                ),
                 anyway_control_ocp1::Params::encode_params,
             ),
         ),
@@ -24581,7 +26090,10 @@ pub static ALL_CALLS: &[crate::proxy::CallCase] = &[
         name: "OcaGroup.AddMember",
         build: |ono, r| Ok(
             crate::proxy::answer_bytes(
-                calls::oca_group::add_member(ono, anyway_control_ocp1::Decode::decode(r)?),
+                calls::oca_group::add_member(
+                    ono,
+                    anyway_control_ocp1::Decode::decode(r)?,
+                ),
                 anyway_control_ocp1::Params::encode_params,
             ),
         ),
@@ -24592,7 +26104,10 @@ pub static ALL_CALLS: &[crate::proxy::CallCase] = &[
         name: "OcaGroup.RemoveMember",
         build: |ono, r| Ok(
             crate::proxy::answer_bytes(
-                calls::oca_group::remove_member(ono, anyway_control_ocp1::Decode::decode(r)?),
+                calls::oca_group::remove_member(
+                    ono,
+                    anyway_control_ocp1::Decode::decode(r)?,
+                ),
                 anyway_control_ocp1::Params::encode_params,
             ),
         ),
@@ -24678,7 +26193,10 @@ pub static ALL_CALLS: &[crate::proxy::CallCase] = &[
         name: "OcaGrouper.AddGroup",
         build: |ono, r| Ok(
             crate::proxy::answer_bytes(
-                calls::oca_grouper::add_group(ono, anyway_control_ocp1::Decode::decode(r)?),
+                calls::oca_grouper::add_group(
+                    ono,
+                    anyway_control_ocp1::Decode::decode(r)?,
+                ),
                 anyway_control_ocp1::Params::encode_params,
             ),
         ),
@@ -24689,7 +26207,10 @@ pub static ALL_CALLS: &[crate::proxy::CallCase] = &[
         name: "OcaGrouper.DeleteGroup",
         build: |ono, r| Ok(
             crate::proxy::answer_bytes(
-                calls::oca_grouper::delete_group(ono, anyway_control_ocp1::Decode::decode(r)?),
+                calls::oca_grouper::delete_group(
+                    ono,
+                    anyway_control_ocp1::Decode::decode(r)?,
+                ),
                 anyway_control_ocp1::Params::encode_params,
             ),
         ),
@@ -24722,7 +26243,10 @@ pub static ALL_CALLS: &[crate::proxy::CallCase] = &[
         name: "OcaGrouper.AddCitizen",
         build: |ono, r| Ok(
             crate::proxy::answer_bytes(
-                calls::oca_grouper::add_citizen(ono, anyway_control_ocp1::Decode::decode(r)?),
+                calls::oca_grouper::add_citizen(
+                    ono,
+                    anyway_control_ocp1::Decode::decode(r)?,
+                ),
                 anyway_control_ocp1::Encode::encode,
             ),
         ),
@@ -24733,7 +26257,10 @@ pub static ALL_CALLS: &[crate::proxy::CallCase] = &[
         name: "OcaGrouper.DeleteCitizen",
         build: |ono, r| Ok(
             crate::proxy::answer_bytes(
-                calls::oca_grouper::delete_citizen(ono, anyway_control_ocp1::Decode::decode(r)?),
+                calls::oca_grouper::delete_citizen(
+                    ono,
+                    anyway_control_ocp1::Decode::decode(r)?,
+                ),
                 anyway_control_ocp1::Params::encode_params,
             ),
         ),
@@ -24766,7 +26293,10 @@ pub static ALL_CALLS: &[crate::proxy::CallCase] = &[
         name: "OcaGrouper.GetEnrollment",
         build: |ono, r| Ok(
             crate::proxy::answer_bytes(
-                calls::oca_grouper::get_enrollment(ono, anyway_control_ocp1::Decode::decode(r)?),
+                calls::oca_grouper::get_enrollment(
+                    ono,
+                    anyway_control_ocp1::Decode::decode(r)?,
+                ),
                 anyway_control_ocp1::Encode::encode,
             ),
         ),
@@ -24842,7 +26372,10 @@ pub static ALL_CALLS: &[crate::proxy::CallCase] = &[
         name: "OcaGrouper.SetMode",
         build: |ono, r| Ok(
             crate::proxy::answer_bytes(
-                calls::oca_grouper::set_mode(ono, anyway_control_ocp1::Decode::decode(r)?),
+                calls::oca_grouper::set_mode(
+                    ono,
+                    anyway_control_ocp1::Decode::decode(r)?,
+                ),
                 anyway_control_ocp1::Params::encode_params,
             ),
         ),
@@ -25044,7 +26577,10 @@ pub static ALL_CALLS: &[crate::proxy::CallCase] = &[
         name: "OcaJsonActuator.SetValue",
         build: |ono, r| Ok(
             crate::proxy::answer_bytes(
-                calls::oca_json_actuator::set_value(ono, anyway_control_ocp1::Decode::decode(r)?),
+                calls::oca_json_actuator::set_value(
+                    ono,
+                    anyway_control_ocp1::Decode::decode(r)?,
+                ),
                 anyway_control_ocp1::Params::encode_params,
             ),
         ),
@@ -25088,7 +26624,10 @@ pub static ALL_CALLS: &[crate::proxy::CallCase] = &[
         name: "OcaJsonSensor.SetMaxLen",
         build: |ono, r| Ok(
             crate::proxy::answer_bytes(
-                calls::oca_json_sensor::set_max_len(ono, anyway_control_ocp1::Decode::decode(r)?),
+                calls::oca_json_sensor::set_max_len(
+                    ono,
+                    anyway_control_ocp1::Decode::decode(r)?,
+                ),
                 anyway_control_ocp1::Params::encode_params,
             ),
         ),
@@ -25110,7 +26649,10 @@ pub static ALL_CALLS: &[crate::proxy::CallCase] = &[
         name: "OcaLibrary.AddVolume",
         build: |ono, r| Ok(
             crate::proxy::answer_bytes(
-                calls::oca_library::add_volume(ono, anyway_control_ocp1::Decode::decode(r)?),
+                calls::oca_library::add_volume(
+                    ono,
+                    anyway_control_ocp1::Decode::decode(r)?,
+                ),
                 anyway_control_ocp1::Encode::encode,
             ),
         ),
@@ -25136,7 +26678,10 @@ pub static ALL_CALLS: &[crate::proxy::CallCase] = &[
         name: "OcaLibrary.DeleteVolume",
         build: |ono, r| Ok(
             crate::proxy::answer_bytes(
-                calls::oca_library::delete_volume(ono, anyway_control_ocp1::Decode::decode(r)?),
+                calls::oca_library::delete_volume(
+                    ono,
+                    anyway_control_ocp1::Decode::decode(r)?,
+                ),
                 anyway_control_ocp1::Params::encode_params,
             ),
         ),
@@ -25147,7 +26692,10 @@ pub static ALL_CALLS: &[crate::proxy::CallCase] = &[
         name: "OcaLibrary.GetVolume",
         build: |ono, r| Ok(
             crate::proxy::answer_bytes(
-                calls::oca_library::get_volume(ono, anyway_control_ocp1::Decode::decode(r)?),
+                calls::oca_library::get_volume(
+                    ono,
+                    anyway_control_ocp1::Decode::decode(r)?,
+                ),
                 anyway_control_ocp1::Encode::encode,
             ),
         ),
@@ -25191,7 +26739,10 @@ pub static ALL_CALLS: &[crate::proxy::CallCase] = &[
         name: "OcaLibrary.SetAccess",
         build: |ono, r| Ok(
             crate::proxy::answer_bytes(
-                calls::oca_library::set_access(ono, anyway_control_ocp1::Decode::decode(r)?),
+                calls::oca_library::set_access(
+                    ono,
+                    anyway_control_ocp1::Decode::decode(r)?,
+                ),
                 anyway_control_ocp1::Params::encode_params,
             ),
         ),
@@ -25313,7 +26864,10 @@ pub static ALL_CALLS: &[crate::proxy::CallCase] = &[
         name: "OcaLog.AddLogRecord",
         build: |ono, r| Ok(
             crate::proxy::answer_bytes(
-                calls::oca_log::add_log_record(ono, anyway_control_ocp1::Decode::decode(r)?),
+                calls::oca_log::add_log_record(
+                    ono,
+                    anyway_control_ocp1::Decode::decode(r)?,
+                ),
                 anyway_control_ocp1::Params::encode_params,
             ),
         ),
@@ -25406,7 +26960,10 @@ pub static ALL_CALLS: &[crate::proxy::CallCase] = &[
         name: "OcaLog.SetEnabled",
         build: |ono, r| Ok(
             crate::proxy::answer_bytes(
-                calls::oca_log::set_enabled(ono, anyway_control_ocp1::Decode::decode(r)?),
+                calls::oca_log::set_enabled(
+                    ono,
+                    anyway_control_ocp1::Decode::decode(r)?,
+                ),
                 anyway_control_ocp1::Params::encode_params,
             ),
         ),
@@ -25480,7 +27037,10 @@ pub static ALL_CALLS: &[crate::proxy::CallCase] = &[
         name: "OcaMatrix.SetMembers",
         build: |ono, r| Ok(
             crate::proxy::answer_bytes(
-                calls::oca_matrix::set_members(ono, anyway_control_ocp1::Decode::decode(r)?),
+                calls::oca_matrix::set_members(
+                    ono,
+                    anyway_control_ocp1::Decode::decode(r)?,
+                ),
                 anyway_control_ocp1::Params::encode_params,
             ),
         ),
@@ -25533,7 +27093,10 @@ pub static ALL_CALLS: &[crate::proxy::CallCase] = &[
         name: "OcaMatrix.SetProxy",
         build: |ono, r| Ok(
             crate::proxy::answer_bytes(
-                calls::oca_matrix::set_proxy(ono, anyway_control_ocp1::Decode::decode(r)?),
+                calls::oca_matrix::set_proxy(
+                    ono,
+                    anyway_control_ocp1::Decode::decode(r)?,
+                ),
                 anyway_control_ocp1::Params::encode_params,
             ),
         ),
@@ -25636,7 +27199,10 @@ pub static ALL_CALLS: &[crate::proxy::CallCase] = &[
         name: "OcaMatrix.ExecuteCommands",
         build: |ono, r| Ok(
             crate::proxy::answer_bytes(
-                calls::oca_matrix::execute_commands(ono, anyway_control_ocp1::Decode::decode(r)?),
+                calls::oca_matrix::execute_commands(
+                    ono,
+                    anyway_control_ocp1::Decode::decode(r)?,
+                ),
                 anyway_control_ocp1::Encode::encode,
             ),
         ),
@@ -25658,7 +27224,10 @@ pub static ALL_CALLS: &[crate::proxy::CallCase] = &[
         name: "OcaMediaClock.SetType",
         build: |ono, r| Ok(
             crate::proxy::answer_bytes(
-                calls::oca_media_clock::set_type(ono, anyway_control_ocp1::Decode::decode(r)?),
+                calls::oca_media_clock::set_type(
+                    ono,
+                    anyway_control_ocp1::Decode::decode(r)?,
+                ),
                 anyway_control_ocp1::Params::encode_params,
             ),
         ),
@@ -25716,7 +27285,10 @@ pub static ALL_CALLS: &[crate::proxy::CallCase] = &[
         name: "OcaMediaClock.SetRate",
         build: |ono, r| Ok(
             crate::proxy::answer_bytes(
-                calls::oca_media_clock::set_rate(ono, anyway_control_ocp1::Decode::decode(r)?),
+                calls::oca_media_clock::set_rate(
+                    ono,
+                    anyway_control_ocp1::Decode::decode(r)?,
+                ),
                 anyway_control_ocp1::Params::encode_params,
             ),
         ),
@@ -25800,7 +27372,10 @@ pub static ALL_CALLS: &[crate::proxy::CallCase] = &[
         name: "OcaMediaClock3.SetOffset",
         build: |ono, r| Ok(
             crate::proxy::answer_bytes(
-                calls::oca_media_clock3::set_offset(ono, anyway_control_ocp1::Decode::decode(r)?),
+                calls::oca_media_clock3::set_offset(
+                    ono,
+                    anyway_control_ocp1::Decode::decode(r)?,
+                ),
                 anyway_control_ocp1::Params::encode_params,
             ),
         ),
@@ -28522,7 +30097,10 @@ pub static ALL_CALLS: &[crate::proxy::CallCase] = &[
         name: "OcaPolarity.SetState",
         build: |ono, r| Ok(
             crate::proxy::answer_bytes(
-                calls::oca_polarity::set_state(ono, anyway_control_ocp1::Decode::decode(r)?),
+                calls::oca_polarity::set_state(
+                    ono,
+                    anyway_control_ocp1::Decode::decode(r)?,
+                ),
                 anyway_control_ocp1::Params::encode_params,
             ),
         ),
@@ -28662,7 +30240,10 @@ pub static ALL_CALLS: &[crate::proxy::CallCase] = &[
         name: "OcaPowerSupply.SetState",
         build: |ono, r| Ok(
             crate::proxy::answer_bytes(
-                calls::oca_power_supply::set_state(ono, anyway_control_ocp1::Decode::decode(r)?),
+                calls::oca_power_supply::set_state(
+                    ono,
+                    anyway_control_ocp1::Decode::decode(r)?,
+                ),
                 anyway_control_ocp1::Params::encode_params,
             ),
         ),
@@ -28800,7 +30381,10 @@ pub static ALL_CALLS: &[crate::proxy::CallCase] = &[
         name: "OcaRamper.SetTimeMode",
         build: |ono, r| Ok(
             crate::proxy::answer_bytes(
-                calls::oca_ramper::set_time_mode(ono, anyway_control_ocp1::Decode::decode(r)?),
+                calls::oca_ramper::set_time_mode(
+                    ono,
+                    anyway_control_ocp1::Decode::decode(r)?,
+                ),
                 anyway_control_ocp1::Params::encode_params,
             ),
         ),
@@ -28822,7 +30406,10 @@ pub static ALL_CALLS: &[crate::proxy::CallCase] = &[
         name: "OcaRamper.SetStartTime",
         build: |ono, r| Ok(
             crate::proxy::answer_bytes(
-                calls::oca_ramper::set_start_time(ono, anyway_control_ocp1::Decode::decode(r)?),
+                calls::oca_ramper::set_start_time(
+                    ono,
+                    anyway_control_ocp1::Decode::decode(r)?,
+                ),
                 anyway_control_ocp1::Params::encode_params,
             ),
         ),
@@ -28844,7 +30431,10 @@ pub static ALL_CALLS: &[crate::proxy::CallCase] = &[
         name: "OcaRamper.SetDuration",
         build: |ono, r| Ok(
             crate::proxy::answer_bytes(
-                calls::oca_ramper::set_duration(ono, anyway_control_ocp1::Decode::decode(r)?),
+                calls::oca_ramper::set_duration(
+                    ono,
+                    anyway_control_ocp1::Decode::decode(r)?,
+                ),
                 anyway_control_ocp1::Params::encode_params,
             ),
         ),
@@ -28891,7 +30481,10 @@ pub static ALL_CALLS: &[crate::proxy::CallCase] = &[
         name: "OcaRamper.SetGoal",
         build: |ono, r| Ok(
             crate::proxy::answer_bytes(
-                calls::oca_ramper::set_goal(ono, anyway_control_ocp1::Decode::decode(r)?),
+                calls::oca_ramper::set_goal(
+                    ono,
+                    anyway_control_ocp1::Decode::decode(r)?,
+                ),
                 anyway_control_ocp1::Params::encode_params,
             ),
         ),
@@ -28913,7 +30506,10 @@ pub static ALL_CALLS: &[crate::proxy::CallCase] = &[
         name: "OcaRamper.SetStartWhen",
         build: |ono, r| Ok(
             crate::proxy::answer_bytes(
-                calls::oca_ramper::set_start_when(ono, anyway_control_ocp1::Decode::decode(r)?),
+                calls::oca_ramper::set_start_when(
+                    ono,
+                    anyway_control_ocp1::Decode::decode(r)?,
+                ),
                 anyway_control_ocp1::Params::encode_params,
             ),
         ),
@@ -30043,7 +31639,10 @@ pub static ALL_CALLS: &[crate::proxy::CallCase] = &[
         name: "OcaSwitch.SetPosition",
         build: |ono, r| Ok(
             crate::proxy::answer_bytes(
-                calls::oca_switch::set_position(ono, anyway_control_ocp1::Decode::decode(r)?),
+                calls::oca_switch::set_position(
+                    ono,
+                    anyway_control_ocp1::Decode::decode(r)?,
+                ),
                 anyway_control_ocp1::Params::encode_params,
             ),
         ),
@@ -30249,7 +31848,10 @@ pub static ALL_CALLS: &[crate::proxy::CallCase] = &[
         name: "OcaTaskAgent.SetBlocked",
         build: |ono, r| Ok(
             crate::proxy::answer_bytes(
-                calls::oca_task_agent::set_blocked(ono, anyway_control_ocp1::Decode::decode(r)?),
+                calls::oca_task_agent::set_blocked(
+                    ono,
+                    anyway_control_ocp1::Decode::decode(r)?,
+                ),
                 anyway_control_ocp1::Params::encode_params,
             ),
         ),
@@ -30304,7 +31906,10 @@ pub static ALL_CALLS: &[crate::proxy::CallCase] = &[
         name: "OcaTaskManager.Enable",
         build: |ono, r| Ok(
             crate::proxy::answer_bytes(
-                calls::oca_task_manager::enable(ono, anyway_control_ocp1::Decode::decode(r)?),
+                calls::oca_task_manager::enable(
+                    ono,
+                    anyway_control_ocp1::Decode::decode(r)?,
+                ),
                 anyway_control_ocp1::Params::encode_params,
             ),
         ),
@@ -30398,7 +32003,10 @@ pub static ALL_CALLS: &[crate::proxy::CallCase] = &[
         name: "OcaTaskManager.AddTask",
         build: |ono, r| Ok(
             crate::proxy::answer_bytes(
-                calls::oca_task_manager::add_task(ono, anyway_control_ocp1::Decode::decode(r)?),
+                calls::oca_task_manager::add_task(
+                    ono,
+                    anyway_control_ocp1::Decode::decode(r)?,
+                ),
                 anyway_control_ocp1::Encode::encode,
             ),
         ),
@@ -30420,7 +32028,10 @@ pub static ALL_CALLS: &[crate::proxy::CallCase] = &[
         name: "OcaTaskManager.GetTask",
         build: |ono, r| Ok(
             crate::proxy::answer_bytes(
-                calls::oca_task_manager::get_task(ono, anyway_control_ocp1::Decode::decode(r)?),
+                calls::oca_task_manager::get_task(
+                    ono,
+                    anyway_control_ocp1::Decode::decode(r)?,
+                ),
                 anyway_control_ocp1::Encode::encode,
             ),
         ),
@@ -30537,7 +32148,10 @@ pub static ALL_CALLS: &[crate::proxy::CallCase] = &[
         name: "OcaTaskScheduler.GetJob",
         build: |ono, r| Ok(
             crate::proxy::answer_bytes(
-                calls::oca_task_scheduler::get_job(ono, anyway_control_ocp1::Decode::decode(r)?),
+                calls::oca_task_scheduler::get_job(
+                    ono,
+                    anyway_control_ocp1::Decode::decode(r)?,
+                ),
                 anyway_control_ocp1::Encode::encode,
             ),
         ),
@@ -30563,7 +32177,10 @@ pub static ALL_CALLS: &[crate::proxy::CallCase] = &[
         name: "OcaTaskScheduler.AddJob",
         build: |ono, r| Ok(
             crate::proxy::answer_bytes(
-                calls::oca_task_scheduler::add_job(ono, anyway_control_ocp1::Decode::decode(r)?),
+                calls::oca_task_scheduler::add_job(
+                    ono,
+                    anyway_control_ocp1::Decode::decode(r)?,
+                ),
                 anyway_control_ocp1::Encode::encode,
             ),
         ),
@@ -30970,7 +32587,10 @@ pub static ALL_CALLS: &[crate::proxy::CallCase] = &[
         name: "OcaWorker.SetEnabled",
         build: |ono, r| Ok(
             crate::proxy::answer_bytes(
-                calls::oca_worker::set_enabled(ono, anyway_control_ocp1::Decode::decode(r)?),
+                calls::oca_worker::set_enabled(
+                    ono,
+                    anyway_control_ocp1::Decode::decode(r)?,
+                ),
                 anyway_control_ocp1::Params::encode_params,
             ),
         ),
@@ -30996,7 +32616,10 @@ pub static ALL_CALLS: &[crate::proxy::CallCase] = &[
         name: "OcaWorker.DeletePort",
         build: |ono, r| Ok(
             crate::proxy::answer_bytes(
-                calls::oca_worker::delete_port(ono, anyway_control_ocp1::Decode::decode(r)?),
+                calls::oca_worker::delete_port(
+                    ono,
+                    anyway_control_ocp1::Decode::decode(r)?,
+                ),
                 anyway_control_ocp1::Params::encode_params,
             ),
         ),
@@ -31018,7 +32641,10 @@ pub static ALL_CALLS: &[crate::proxy::CallCase] = &[
         name: "OcaWorker.GetPortName",
         build: |ono, r| Ok(
             crate::proxy::answer_bytes(
-                calls::oca_worker::get_port_name(ono, anyway_control_ocp1::Decode::decode(r)?),
+                calls::oca_worker::get_port_name(
+                    ono,
+                    anyway_control_ocp1::Decode::decode(r)?,
+                ),
                 anyway_control_ocp1::Encode::encode,
             ),
         ),
@@ -31055,7 +32681,10 @@ pub static ALL_CALLS: &[crate::proxy::CallCase] = &[
         name: "OcaWorker.SetLabel",
         build: |ono, r| Ok(
             crate::proxy::answer_bytes(
-                calls::oca_worker::set_label(ono, anyway_control_ocp1::Decode::decode(r)?),
+                calls::oca_worker::set_label(
+                    ono,
+                    anyway_control_ocp1::Decode::decode(r)?,
+                ),
                 anyway_control_ocp1::Params::encode_params,
             ),
         ),
@@ -31088,7 +32717,10 @@ pub static ALL_CALLS: &[crate::proxy::CallCase] = &[
         name: "OcaWorker.SetLatency",
         build: |ono, r| Ok(
             crate::proxy::answer_bytes(
-                calls::oca_worker::set_latency(ono, anyway_control_ocp1::Decode::decode(r)?),
+                calls::oca_worker::set_latency(
+                    ono,
+                    anyway_control_ocp1::Decode::decode(r)?,
+                ),
                 anyway_control_ocp1::Params::encode_params,
             ),
         ),

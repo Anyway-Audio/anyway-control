@@ -3,7 +3,7 @@
 
 //! Who a device is, read from its device manager (object 1) without any
 //! networking: the calls to send, and how their answers make an
-//! [`Identity`]. The live mirror and the `oca` tool both read it this way.
+//! [`Identity`]. The live mirror and the `anyway-control` tool both read it this way.
 
 use crate::generated::calls::oca_device_manager as dm;
 use crate::{Call, Error};

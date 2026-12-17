@@ -48,7 +48,7 @@ jobs:
           # The wasm-bindgen CLI built below, kept with the build cache
           # (its version follows Cargo.lock, which is in the cache key).
           key: web-tools
-          cache-directories: ~/.cache/primo-wasm-tools
+          cache-directories: ~/.cache/anyway-control-wasm-tools
       # The Node test needs the wasm-bindgen CLI of Cargo.lock's version.
       - name: wasm-bindgen CLI, the version of Cargo.lock
         run: scripts/web-tools.sh
@@ -64,7 +64,7 @@ jobs:
           # Nor may a toolchain check (1.81.0 to 1.85.0, the wasm target).
           AES70_REQUIRE_TOOLCHAINS: "1"
         run: scripts/check.sh
-      # Gate M-B-19, loopback part: two oca controllers (TCP and WebSocket)
+      # Gate M-B-19, loopback part: two anyway-control controllers (TCP and WebSocket)
       # watch virtual-amp, whose process is killed and started again on the
       # same ports; each must say the connection is lost, come back with the
       # new device's value and get a later change. (The page's own recovery
@@ -83,7 +83,7 @@ jobs:
         run: scripts/web-size.sh
       # Multicast DNS on loopback only, as the Stream repository's CI runs paradiso-dns's
       # driver_loopback: anyway-control-discovery's announcer and browser, then
-      # virtual amplifiers and oca browse / oca by name in two processes,
+      # virtual amplifiers and anyway-control browse / anyway-control by name in two processes,
       # every driver through paradiso-dns's test hook (Mdns::start_for_test:
       # the loopback interface only, 239.255.70.1 to .4 and ports 47701 to
       # 47704 of the tests' own, never 224.0.0.251 or 5353, multicast time
@@ -116,7 +116,7 @@ jobs:
           # The wasm-bindgen CLI built below, kept with the build cache
           # (its version follows Cargo.lock, which is in the cache key).
           key: web-tools
-          cache-directories: ~/.cache/primo-wasm-tools
+          cache-directories: ~/.cache/anyway-control-wasm-tools
       # The Node test needs the wasm-bindgen CLI of Cargo.lock's version.
       - name: wasm-bindgen CLI, the version of Cargo.lock
         run: scripts/web-tools.sh

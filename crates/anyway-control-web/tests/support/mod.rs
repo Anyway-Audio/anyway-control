@@ -25,7 +25,7 @@ pub fn amp(name: &str) -> (Device, Vec<Channel>) {
     let mut info = DeviceInfo::default();
     info.name = name.into();
     info.model = "Bench Amp".into();
-    info.manufacturer = "Primo Mobile".into();
+    info.manufacturer = "Anyway Audio".into();
     info.serial = "0001".into();
     info.version = "1.0".into();
     let mut dev = Device::new(info, anyway_control_device::Limits::default());

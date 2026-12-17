@@ -21,7 +21,7 @@ fn versions_agree() {
     let pin = format!("version = \"={workspace_version}\"");
     let mut pins = 0;
     for line in include_str!("../Cargo.toml").lines().map(str::trim) {
-        if line.starts_with('#') || !line.starts_with("aes70-") {
+        if line.starts_with('#') || !line.starts_with("anyway-control-") {
             continue;
         }
         assert!(line.contains(&pin), "{line} must carry {pin}");

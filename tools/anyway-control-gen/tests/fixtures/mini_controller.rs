@@ -14,7 +14,10 @@ pub mod calls {
             Call::new(ono, MethodId { level: 2, index: 1 }, &(), one)
         }
         /// Method 2.2 (`SetState`).
-        pub fn set_state(ono: u32, state: anyway_control_model::OcaMuteState) -> Call<()> {
+        pub fn set_state(
+            ono: u32,
+            state: anyway_control_model::OcaMuteState,
+        ) -> Call<()> {
             Call::new(
                 ono,
                 MethodId { level: 2, index: 2 },

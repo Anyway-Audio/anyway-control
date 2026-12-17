@@ -29,7 +29,7 @@ fn sync_builds_the_tree() {
         Identity {
             name: "Virtual Amp".into(),
             model: "Virtual Amp".into(),
-            manufacturer: "Primo Mobile".into(),
+            manufacturer: "Anyway Audio".into(),
             serial: "0001".into(),
             version: "1.0".into(),
         }

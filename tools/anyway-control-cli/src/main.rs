@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 Chase Fiore
 
-//! `oca`: a command-line AES70 controller.
+//! `anyway-control`: a command-line AES70 controller.
 //!
-//! `oca info <device>` prints the device's identity and how many
-//! objects its tree holds; `oca tree <device>` prints the tree; a device
+//! `anyway-control info <device>` prints the device's identity and how many
+//! objects its tree holds; `anyway-control tree <device>` prints the tree; a device
 //! is `host:port`, `tcp://host:port`, `ws://host[:port][/path]`, or a
-//! device's name, found by DNS-SD (`oca browse` lists them);
-//! `oca get`, `oca set` and `oca call` read, write and call on one object;
-//! `oca watch` prints values and their changes as they come.
+//! device's name, found by DNS-SD (`anyway-control browse` lists them);
+//! `anyway-control get`, `anyway-control set` and `anyway-control call` read, write and call on one object;
+//! `anyway-control watch` prints values and their changes as they come.
 //! Exit codes: 0 ok, 1 the device answered with an error (or no object
 //! matches), 2 could not connect or lost the connection (or no outcome
 //! within `--timeout`, or a device's name not found or claimed by several
@@ -48,13 +48,13 @@ use walk::{walk, Walk, WalkError, WalkLimits};
 
 /// A command-line AES70 (OCA) controller.
 #[derive(Parser)]
-#[command(version)]
+#[command(name = "anyway-control", version)]
 struct Cli {
     #[command(subcommand)]
     command: Command,
     /// Never use multicast DNS: a device given by name fails (exit 2)
     /// instead of being looked for, and `browse` fails. As does setting
-    /// OCA_NO_MDNS.
+    /// ANYWAY_CONTROL_NO_MDNS (or its old name, OCA_NO_MDNS).
     #[arg(long, global = true)]
     no_mdns: bool,
 }
@@ -142,7 +142,7 @@ struct CallMethod {
 #[derive(clap::Args)]
 struct Target {
     /// The device, as host:port, tcp://host:port or ws://host[:port][/path],
-    /// or its name as `oca browse` lists it (found by DNS-SD).
+    /// or its name as `anyway-control browse` lists it (found by DNS-SD).
     device: DeviceArg,
     /// Read the device argument as a name, whatever it looks like (a name
     /// with ":" or "/" in it, or one that looks like an address).
@@ -317,7 +317,7 @@ async fn tree(
 /// What the walk left out, on stderr.
 fn notes(walked: &Walk) {
     for note in &walked.notes {
-        eprintln!("oca: {note}");
+        eprintln!("anyway-control: {note}");
     }
 }
 
@@ -443,7 +443,7 @@ async fn set(args: &Set, client: &Client) -> Result<String, Failure> {
         Ok(reading) => (reading, true),
         Err(why) => {
             eprintln!(
-                "oca: #{ono} {}: set, but it could not be read back ({why}); printing the value sent",
+                "anyway-control: #{ono} {}: set, but it could not be read back ({why}); printing the value sent",
                 p.name
             );
             let sent = Reading {
@@ -606,7 +606,7 @@ async fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         Err(f) => {
-            eprintln!("oca: {}", f.message);
+            eprintln!("anyway-control: {}", f.message);
             ExitCode::from(f.code)
         }
     }

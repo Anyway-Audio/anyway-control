@@ -394,11 +394,18 @@ mod tests {
         // argument is then read as a name, never as an address.
         use clap::Parser;
         for args in [
-            &["oca", "info", "--instance", "Amp: Left"][..],
-            &["oca", "tree", "Amp: Left", "--instance"][..],
-            &["oca", "get", "--instance", "Amp: Left", "Ch 1/Gain", "Gain"][..],
+            &["anyway-control", "info", "--instance", "Amp: Left"][..],
+            &["anyway-control", "tree", "Amp: Left", "--instance"][..],
             &[
-                "oca",
+                "anyway-control",
+                "get",
+                "--instance",
+                "Amp: Left",
+                "Ch 1/Gain",
+                "Gain",
+            ][..],
+            &[
+                "anyway-control",
                 "set",
                 "--instance",
                 "Amp: Left",
@@ -407,7 +414,7 @@ mod tests {
                 "-6",
             ][..],
             &[
-                "oca",
+                "anyway-control",
                 "call",
                 "--instance",
                 "Amp: Left",
@@ -432,7 +439,7 @@ mod tests {
         }
         // Without it, the same argument is bad usage (exit 64), before
         // anything touches the network.
-        let cli = crate::Cli::try_parse_from(["oca", "info", "Amp: Left"]).unwrap();
+        let cli = crate::Cli::try_parse_from(["anyway-control", "info", "Amp: Left"]).unwrap();
         let crate::Command::Info(t) = &cli.command else {
             unreachable!()
         };

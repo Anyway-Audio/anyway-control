@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 Chase Fiore
 
-//! What `oca` prints: text, one item per line, or JSON.
+//! What `anyway-control` prints: text, one item per line, or JSON.
 
 use crate::identity::Identity;
 use crate::text::format_value;
@@ -467,8 +467,8 @@ mod tests {
             "h\\u{1b}[2J\\u{9b}\\u{202e}\\\\\\u{e9}\\u{7f}:1"
         );
         assert_eq!(
-            escape_arg_lines("error: '--x\u{1b}'\n\nUsage: oca\r\n"),
-            "error: '--x\\u{1b}'\n\nUsage: oca\\u{d}\n"
+            escape_arg_lines("error: '--x\u{1b}'\n\nUsage: anyway-control\r\n"),
+            "error: '--x\\u{1b}'\n\nUsage: anyway-control\\u{d}\n"
         );
     }
 

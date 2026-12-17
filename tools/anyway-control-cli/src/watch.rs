@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 Chase Fiore
 
-//! `oca watch`: the starting value of each watched property, then a line
+//! `anyway-control watch`: the starting value of each watched property, then a line
 //! per change, from the controller's live mirror over TCP.
 
 use crate::device_arg::{Device, DeviceArg, Read};
@@ -30,7 +30,7 @@ mod tests;
 #[derive(clap::Args)]
 pub struct Watch {
     /// The device, as host:port, tcp://host:port or ws://host[:port][/path],
-    /// or its name as `oca browse` lists it (found by DNS-SD, and found
+    /// or its name as `anyway-control browse` lists it (found by DNS-SD, and found
     /// again at each reconnection).
     device: DeviceArg,
     /// Read the device argument as a name, whatever it looks like.
@@ -79,7 +79,7 @@ fn target(object: Option<&str>) -> Target {
 
 /// How `ono` is printed, given the mirror's [`Mirror::role_paths`]:
 /// `/` for the root block, its role path when that path, given back to
-/// `oca`, names `ono` again (a path oca would read as an object number
+/// `anyway-control`, names `ono` again (a path anyway-control would read as an object number
 /// does not), and `#<number>` otherwise: same-role siblings and what is
 /// under them, a role not known, a manager.
 fn printed_path(paths: &BTreeMap<u32, String>, ono: u32) -> String {
@@ -349,7 +349,7 @@ fn print(line: &str) -> bool {
     writeln!(out, "{line}").and_then(|()| out.flush()).is_ok()
 }
 
-/// Runs `oca watch`: `Ok` when it stops by `--count`, `--timeout` once
+/// Runs `anyway-control watch`: `Ok` when it stops by `--count`, `--timeout` once
 /// connected, or a closed stdout.
 pub async fn watch(args: &Watch, no_mdns: bool) -> Result<(), Failure> {
     let deadline = args.timeout.map(|t| Instant::now() + t);

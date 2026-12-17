@@ -24,7 +24,7 @@
 //! `anyway_control_discovery::net::announce_server` and paradiso-dns), under its
 //! device name, "Virtual Amp", renamed "Virtual Amp (2)" and so on when
 //! another device on the network holds that name, and prints `announced
-//! as "<name>"` once the name is won; `oca browse` lists it. Without
+//! as "<name>"` once the name is won; `anyway-control browse` lists it. Without
 //! `--announce` (the default: no example announces without being asked),
 //! or when `--bind` is a loopback or IPv6 address (the announcement is
 //! IPv4 only and leaves loopback out), no multicast DNS is started at all.
@@ -33,7 +33,7 @@
 //! With `--web ADDR` (an address and port, as `127.0.0.1:0`; needs the
 //! feature `web`: `--features web`) it also runs a web listener there:
 //! the WebSocket upgrade to OCP.1 at `/`, for controllers such as
-//! `oca ws://127.0.0.1:PORT/` and the control page, and prints
+//! `anyway-control ws://127.0.0.1:PORT/` and the control page, and prints
 //! `web listening on <port>`. The listener's rules about `Host` and
 //! `Origin` are the library's defaults (see `anyway_control_net::web`): the page
 //! must be loaded from this listener to control the device.
@@ -245,7 +245,11 @@ mod page {
         ("/page.css", "page.css", CSS),
         ("/page.mjs", "page.mjs", JS),
         ("/anyway_control_web.js", "anyway_control_web.js", JS),
-        ("/aes70_web_bg.wasm", "aes70_web_bg.wasm", WASM),
+        (
+            "/anyway_control_web_bg.wasm",
+            "anyway_control_web_bg.wasm",
+            WASM,
+        ),
     ];
 
     /// A file of the page larger than this is refused (the module is about
@@ -358,7 +362,7 @@ mod page {
 fn virtual_amp() -> (Device, Vec<Channel>) {
     let mut info = DeviceInfo::default();
     info.model = "Virtual Amp".into();
-    info.manufacturer = "Primo Mobile".into();
+    info.manufacturer = "Anyway Audio".into();
     info.serial = "0001".into();
     info.name = "Virtual Amp".into();
     info.version = env!("CARGO_PKG_VERSION").into();
@@ -519,8 +523,8 @@ mod tests {
             b"export default async function init() {}\n",
         )
         .unwrap();
-        std::fs::write(dir.join("aes70_web_bg.wasm"), b"\0asm\x01\0\0\0").unwrap();
-        for name in ["page.mjs", "aes70_web_bg.wasm"] {
+        std::fs::write(dir.join("anyway_control_web_bg.wasm"), b"\0asm\x01\0\0\0").unwrap();
+        for name in ["page.mjs", "anyway_control_web_bg.wasm"] {
             let plain = std::fs::read(dir.join(name)).unwrap();
             std::fs::write(dir.join(format!("{name}.gz")), gzip_stored(&plain)).unwrap();
         }
@@ -604,7 +608,7 @@ mod tests {
             .filter(|f| f.gzip)
             .map(|f| f.path)
             .collect();
-        assert_eq!(gz, ["/aes70_web_bg.wasm"]);
+        assert_eq!(gz, ["/anyway_control_web_bg.wasm"]);
         let d = dir.to_str().unwrap();
         let o = args(&[
             "--bind",
@@ -714,7 +718,7 @@ mod tests {
             d,
         ]);
         let web = start(&o).await;
-        let gzipped = ["page.mjs", "aes70_web_bg.wasm"];
+        let gzipped = ["page.mjs", "anyway_control_web_bg.wasm"];
         for (path, name, ty) in page::FILES {
             let plain = std::fs::read(dir.join(name)).unwrap();
             let has_gz = gzipped.contains(&name);
@@ -748,15 +752,15 @@ mod tests {
         // The types the browser needs: a module script, the WebAssembly.
         assert!(page::FILES.contains(&("/page.mjs", "page.mjs", "text/javascript; charset=utf-8")));
         assert!(page::FILES.contains(&(
-            "/aes70_web_bg.wasm",
-            "aes70_web_bg.wasm",
+            "/anyway_control_web_bg.wasm",
+            "anyway_control_web_bg.wasm",
             "application/wasm"
         )));
         for path in [
             "/secret.txt",
             "/sub/index.html",
             "/page.mjs.gz",
-            "/aes70_web_bg.wasm.gz",
+            "/anyway_control_web_bg.wasm.gz",
             "/../Cargo.toml",
             "/%2e%2e/Cargo.toml",
             "/./index.html",
@@ -800,7 +804,7 @@ mod tests {
         for path in [
             "/page.mjs",
             "/anyway_control_web.js",
-            "/aes70_web_bg.wasm",
+            "/anyway_control_web_bg.wasm",
             "/help.html",
         ] {
             let (status, _, _) = get(web, "GET", path, "").await;
@@ -811,7 +815,7 @@ mod tests {
     #[tokio::test]
     async fn a_page_directory_missing_a_file_is_refused() {
         let dir = page_dir("missing");
-        std::fs::remove_file(dir.join("aes70_web_bg.wasm")).unwrap();
+        std::fs::remove_file(dir.join("anyway_control_web_bg.wasm")).unwrap();
         let d = dir.to_str().unwrap();
         let o = args(&[
             "--bind",
@@ -826,9 +830,9 @@ mod tests {
         let Err(e) = serve(virtual_amp().0, &o).await else {
             panic!("served without the module");
         };
-        assert!(e.contains("aes70_web_bg.wasm"), "{e}");
+        assert!(e.contains("anyway_control_web_bg.wasm"), "{e}");
         // A directory where a file should be.
-        std::fs::create_dir(dir.join("aes70_web_bg.wasm")).unwrap();
+        std::fs::create_dir(dir.join("anyway_control_web_bg.wasm")).unwrap();
         let Err(e) = serve(virtual_amp().0, &o).await else {
             panic!("served with a directory for the module");
         };

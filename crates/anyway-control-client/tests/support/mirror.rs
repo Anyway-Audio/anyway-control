@@ -37,7 +37,7 @@ pub struct Channel {
 pub fn amp_info() -> DeviceInfo {
     let mut info = DeviceInfo::default();
     info.model = "Virtual Amp".into();
-    info.manufacturer = "Primo Mobile".into();
+    info.manufacturer = "Anyway Audio".into();
     info.serial = "0001".into();
     info.name = "Virtual Amp".into();
     info.version = "1.0".into();

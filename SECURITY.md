@@ -20,13 +20,13 @@ your own network's addresses and host names first.
   `anyway-control-discovery`, in `anyway-control-ocp1`, `anyway-control-device`, `anyway-control-client`,
   `anyway-control-net`, `anyway-control-web` and `anyway-control-discovery`.
 - Anything reachable from the network while a device built on these
-  crates, or `oca`, runs: a panic, a hang, unbounded memory or CPU,
+  crates, or `anyway-control`, runs: a panic, a hang, unbounded memory or CPU,
   reading or writing outside a buffer.
 
 Out of scope: what a device built on these crates allows anyone on the
 network to do. There is no TLS of its own, no login and no secure
 sessions: anyone who can reach such a device can control it with any
-client (another browser, `oca`, any AES70 controller). By default a
+client (another browser, `anyway-control`, any AES70 controller). By default a
 server accepts only this machine and the local subnet, which keeps out
 other networks and not a neighbour (a source address can be forged). The
 README's "Trust and security" says the same. Reports that a limit does not hold

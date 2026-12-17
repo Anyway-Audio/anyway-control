@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Chase Fiore
 
 //! One rule for role paths, used by [`crate::mirror::Mirror::find`] and by
-//! the `oca` tool: a path is roles from the root block down, joined by `/`
+//! the `anyway-control` tool: a path is roles from the root block down, joined by `/`
 //! (`"Ch 1/Gain"`), the root's own role left out.
 //!
 //! Segment by segment, among the members of the object reached so far:

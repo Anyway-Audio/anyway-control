@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 Chase Fiore
 
-//! Values as text, by the type the model gives: what `oca` prints, and
+//! Values as text, by the type the model gives: what `anyway-control` prints, and
 //! what it reads from the command line.
 //!
 //! Integers are decimal; floats take the shortest form that reads back

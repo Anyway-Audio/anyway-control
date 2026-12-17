@@ -8,14 +8,16 @@ license.workspace = true
 version.workspace = true
 publish = false
 
-# The program keeps its name `oca` until the behaviour commit renames it.
+# The program is `anyway-control` (it was `oca`), so that `anyway control ...`
+# works through the `anyway` command's git-style dispatch (it runs
+# `anyway-<subcommand>` from the PATH).
 [[bin]]
-name = "oca"
+name = "anyway-control"
 path = "src/main.rs"
 
 [dependencies]
 anyway-control-client = { path = "../../crates/anyway-control-client" }
-# oca browse, and a device argument that is a name: DNS-SD over paradiso-dns.
+# `anyway-control browse`, and a device argument that is a name: DNS-SD over paradiso-dns.
 anyway-control-discovery = { path = "../../crates/anyway-control-discovery", features = ["net"] }
 # Only for feature test-hooks (its Mdns::start_for_test); the same crate
 # anyway-control-discovery uses.
@@ -27,8 +29,8 @@ tokio = { version = "1", default-features = false, features = ["macros", "net", 
 
 [features]
 # The build the tests run: no real multicast DNS driver is compiled in.
-# OCA_MDNS_TEST_FAKE puts oca on anyway-control-discovery's simulated engine,
-# OCA_MDNS_TEST_NETWORK=<group>:<port> on paradiso-dns's loopback-only
+# ANYWAY_CONTROL_MDNS_TEST_FAKE puts anyway-control on anyway-control-discovery's simulated engine,
+# ANYWAY_CONTROL_MDNS_TEST_NETWORK=<group>:<port> on paradiso-dns's loopback-only
 # test driver; neither set, a name fails (exit 2). Not for use otherwise.
 test-hooks = ["dep:paradiso-dns", "paradiso-dns/test-hooks"]
 

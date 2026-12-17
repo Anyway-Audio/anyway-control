@@ -86,7 +86,7 @@ fn m(level: u16, index: u16) -> MethodId {
 fn info() -> DeviceInfo {
     let mut info = DeviceInfo::default();
     info.model = "Virtual Amp".into();
-    info.manufacturer = "Primo Mobile".into();
+    info.manufacturer = "Anyway Audio".into();
     info.serial = "0001".into();
     info.name = "Amp 1".into();
     info.version = "0.1".into();
@@ -736,7 +736,7 @@ fn device_manager_answers() {
     );
     let (manufacturer,): (anyway_control_model::OcaManufacturer,) =
         p.call(&mut dev, 1, m(3, 21), &()).unwrap();
-    assert_eq!(manufacturer.name, "Primo Mobile");
+    assert_eq!(manufacturer.name, "Anyway Audio");
     let (product,): (anyway_control_model::OcaProduct,) =
         p.call(&mut dev, 1, m(3, 22), &()).unwrap();
     assert_eq!(

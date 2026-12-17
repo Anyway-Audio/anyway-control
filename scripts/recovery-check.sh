@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 Chase Fiore
 # Recovery on loopback (gate M-B-19, the device process's restart): two
-# `oca watch` controllers, one over TCP and one over WebSocket (anyway-control-net's
+# `anyway-control watch` controllers, one over TCP and one over WebSocket (anyway-control-net's
 # mirror, which is anyway-control-client's live mirror), watch "Ch 1/Gain" of the
 # virtual-amp example. The example's process is then killed with SIGKILL
 # (no goodbye on the wire) and started again, on the same ports, a new
@@ -30,9 +30,9 @@ built() {
         sed -n 's/.*"executable":"\([^"]*\/'"$name"'\)".*/\1/p' | tail -n 1
 }
 amp="$(built virtual-amp -p anyway-control-net --features web --example virtual-amp)" || amp=""
-oca="$(built oca -p anyway-control-cli --bin oca)" || oca=""
-if [ -z "$amp" ] || [ -z "$oca" ]; then
-    echo "error: virtual-amp or oca did not build (see the compiler output above); nothing was checked" >&2
+cli="$(built anyway-control -p anyway-control-cli --bin anyway-control)" || cli=""
+if [ -z "$amp" ] || [ -z "$cli" ]; then
+    echo "error: virtual-amp or anyway-control did not build (see the compiler output above); nothing was checked" >&2
     exit 1
 fi
 
@@ -107,14 +107,14 @@ start_amp() {
 start_amp 0 127.0.0.1:0
 echo "virtual-amp (pid $amp_pid) on tcp 127.0.0.1:$tcp_port, web 127.0.0.1:$web_port"
 
-"$oca" watch "127.0.0.1:$tcp_port" "Ch 1/Gain" >"$work/tcp" 2>"$work/tcp.err" &
+"$cli" watch "127.0.0.1:$tcp_port" "Ch 1/Gain" >"$work/tcp" 2>"$work/tcp.err" &
 tcp_pid=$!
-"$oca" watch "ws://127.0.0.1:$web_port/" "Ch 1/Gain" >"$work/ws" 2>"$work/ws.err" &
+"$cli" watch "ws://127.0.0.1:$web_port/" "Ch 1/Gain" >"$work/ws" 2>"$work/ws.err" &
 ws_pid=$!
 expect "tcp controller live, gain 0 dB" "$work/tcp" '^Ch 1/Gain\.Gain = 0$' 20
 expect "ws controller live, gain 0 dB" "$work/ws" '^Ch 1/Gain\.Gain = 0$' 20
 
-"$oca" set "127.0.0.1:$tcp_port" "Ch 1/Gain" Gain -6 >/dev/null
+"$cli" set "127.0.0.1:$tcp_port" "Ch 1/Gain" Gain -6 >/dev/null
 expect "tcp controller sees -6 dB" "$work/tcp" '^Ch 1/Gain\.Gain = -6$' 10
 expect "ws controller sees -6 dB" "$work/ws" '^Ch 1/Gain\.Gain = -6$' 10
 
@@ -158,7 +158,7 @@ for f in tcp ws; do
 done
 
 # The subscription is made again: a change on the new device arrives.
-"$oca" set "127.0.0.1:$tcp_port" "Ch 1/Gain" Gain -9 >/dev/null
+"$cli" set "127.0.0.1:$tcp_port" "Ch 1/Gain" Gain -9 >/dev/null
 expect "tcp controller gets a change after the restart" "$work/tcp" '^Ch 1/Gain\.Gain = -9$' 10
 expect "ws controller gets a change after the restart" "$work/ws" '^Ch 1/Gain\.Gain = -9$' 10
 

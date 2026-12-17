@@ -47,7 +47,7 @@ fn mini_controller_shapes() {
     for want in [
         // One output is the bare type; no output is ().
         "pub fn get_state(ono: u32) -> Call<anyway_control_model::OcaMuteState> { Call::new(ono, MethodId { level: 2, index: 1 }, &(), one) }",
-        "pub fn set_state(ono: u32, state: anyway_control_model::OcaMuteState) -> Call<()> {",
+        "pub fn set_state( ono: u32, state: anyway_control_model::OcaMuteState, ) -> Call<()> {",
         // Inherited methods through Deref; the root holds the caller.
         "impl<C> core::ops::Deref for OcaMuteProxy<C> { type Target = OcaRootProxy<C>;",
         "pub struct OcaRootProxy<C> { caller: C, ono: u32, }",

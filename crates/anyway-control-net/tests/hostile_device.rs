@@ -102,7 +102,7 @@ struct Channel {
 fn amp() -> (Device, Vec<Channel>) {
     let mut info = DeviceInfo::default();
     info.model = "Virtual Amp".into();
-    info.manufacturer = "Primo Mobile".into();
+    info.manufacturer = "Anyway Audio".into();
     info.serial = "0001".into();
     info.name = DEVICE_NAME.into();
     info.version = "0.1".into();

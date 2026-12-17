@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 Chase Fiore
 
-//! `oca watch` against devices served in this test process on 127.0.0.1.
+//! `anyway-control watch` against devices served in this test process on 127.0.0.1.
 
-#[path = "support/oca.rs"]
+#[path = "support/anyway_control.rs"]
 mod run;
 mod support;
 
@@ -96,12 +96,12 @@ fn set_gain(handle: &DeviceHandle, gain: Handle<Gain>, value: f32) {
     assert_eq!(set, Some(Ok(())));
 }
 
-fn oca(args: &[&str]) -> Output {
-    run::oca_command().args(args).output().unwrap()
+fn anyway_control(args: &[&str]) -> Output {
+    run::anyway_control_command().args(args).output().unwrap()
 }
 
 fn spawn(args: &[&str]) -> Child {
-    run::oca_command()
+    run::anyway_control_command()
         .args(args)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -200,7 +200,7 @@ fn watch_json_prints_objects() {
 #[test]
 fn watch_all_shows_the_meter_moving() {
     let (addr, _dev, _gains) = amp(true);
-    let out = oca(&[
+    let out = anyway_control(&[
         "watch",
         &addr.to_string(),
         "--count",
@@ -256,7 +256,7 @@ fn closed_stdout_ends_watch_with_0() {
 fn watch_until_timeout_exits_0_once_connected() {
     let (addr, _dev, _gains) = amp(false);
     let started = Instant::now();
-    let out = oca(&["watch", &addr.to_string(), "Ch 2/Mute", "--timeout", "1"]);
+    let out = anyway_control(&["watch", &addr.to_string(), "Ch 2/Mute", "--timeout", "1"]);
     assert_eq!(out.status.code(), Some(0), "{out:?}");
     assert!(started.elapsed() >= Duration::from_secs(1));
     assert_eq!(
@@ -275,13 +275,13 @@ fn watch_unreachable_exits_2() {
         .port();
     let addr = format!("127.0.0.1:{port}");
     let started = Instant::now();
-    let out = oca(&["watch", &addr]);
+    let out = anyway_control(&["watch", &addr]);
     assert_eq!(out.status.code(), Some(2), "{out:?}");
     assert!(out.stdout.is_empty(), "{out:?}");
     assert!(String::from_utf8(out.stderr).unwrap().contains(&addr));
     assert!(started.elapsed() < Duration::from_secs(5));
     // With --retry it keeps trying, until the timeout.
-    let out = oca(&["watch", &addr, "--retry", "--timeout", "0.5"]);
+    let out = anyway_control(&["watch", &addr, "--retry", "--timeout", "0.5"]);
     assert_eq!(out.status.code(), Some(2), "{out:?}");
     assert!(out.stdout.is_empty(), "{out:?}");
 }
@@ -289,7 +289,7 @@ fn watch_unreachable_exits_2() {
 #[test]
 fn watch_unknown_or_ambiguous_path_exits_1() {
     let (addr, _dev, _gains) = amp(false);
-    let out = oca(&["watch", &addr.to_string(), "Ch 3/Gain", "--timeout", "20"]);
+    let out = anyway_control(&["watch", &addr.to_string(), "Ch 3/Gain", "--timeout", "20"]);
     assert_eq!(out.status.code(), Some(1), "{out:?}");
     assert!(
         String::from_utf8(out.stderr)
@@ -304,7 +304,7 @@ fn watch_unknown_or_ambiguous_path_exits_1() {
         .role(4097, "A")
         .serve()
         .to_string();
-    let out = oca(&["watch", &addr, "A", "--timeout", "20"]);
+    let out = anyway_control(&["watch", &addr, "A", "--timeout", "20"]);
     assert_eq!(out.status.code(), Some(1), "{out:?}");
     let stderr = String::from_utf8(out.stderr).unwrap();
     assert!(stderr.contains("#4096, #4097"), "{stderr}");
@@ -318,7 +318,7 @@ fn watch_unknown_or_ambiguous_path_exits_1() {
         .role(4098, "X")
         .serve()
         .to_string();
-    let out = oca(&["watch", &addr, "A/X", "--timeout", "20"]);
+    let out = anyway_control(&["watch", &addr, "A/X", "--timeout", "20"]);
     assert_eq!(out.status.code(), Some(1), "{out:?}");
     let stderr = String::from_utf8(out.stderr).unwrap();
     assert!(
@@ -337,7 +337,7 @@ fn watch_escapes_device_strings() {
         .answer(4096, GET_GAIN, &(-3.0f32, -10.0f32, 10.0f32))
         .serve()
         .to_string();
-    let out = oca(&["watch", &addr, "#4096", "--timeout", "1"]);
+    let out = anyway_control(&["watch", &addr, "#4096", "--timeout", "1"]);
     assert_eq!(out.status.code(), Some(0), "{out:?}");
     let text = String::from_utf8(out.stdout).unwrap();
     assert!(text.contains("Evil\\n\\u{1b}[31m.Gain = -3\n"), "{text}");
@@ -358,7 +358,7 @@ fn watch_prints_unreadable_values() {
         )
         .serve()
         .to_string();
-    let out = oca(&["watch", &addr, "G", "--timeout", "1"]);
+    let out = anyway_control(&["watch", &addr, "G", "--timeout", "1"]);
     assert_eq!(out.status.code(), Some(0), "{out:?}");
     let text = String::from_utf8(out.stdout).unwrap();
     assert!(
@@ -366,7 +366,7 @@ fn watch_prints_unreadable_values() {
         "{text}"
     );
     assert!(text.contains("\nG.Gain = -3\n"), "{text}");
-    let out = oca(&["watch", "--json", &addr, "G", "--timeout", "1"]);
+    let out = anyway_control(&["watch", "--json", &addr, "G", "--timeout", "1"]);
     let text = String::from_utf8(out.stdout).unwrap();
     let label = text
         .lines()

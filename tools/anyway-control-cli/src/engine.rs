@@ -1,16 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 Chase Fiore
 
-//! The multicast DNS engine `oca` runs on, and the one rule of when it
+//! The multicast DNS engine `anyway-control` runs on, and the one rule of when it
 //! may start.
 //!
 //! A normal build has one way to reach the network: [`start_engine`]
-//! calling `ParadisoEngine::start`, unless `--no-mdns` or `OCA_NO_MDNS`
+//! calling `ParadisoEngine::start`, unless `--no-mdns` or `ANYWAY_CONTROL_NO_MDNS`
 //! says no. A build with feature `test-hooks` (the one every test of
-//! `oca` that runs the program uses) has none: that call is not compiled
-//! in. Such a build runs on a simulated engine (`OCA_MDNS_TEST_FAKE`)
+//! `anyway-control` that runs the program uses) has none: that call is not compiled
+//! in. Such a build runs on a simulated engine (`ANYWAY_CONTROL_MDNS_TEST_FAKE`)
 //! or on paradiso-dns's loopback-only test driver
-//! (`OCA_MDNS_TEST_NETWORK`), and refuses otherwise.
+//! (`ANYWAY_CONTROL_MDNS_TEST_NETWORK`), and refuses otherwise.
 
 use crate::Failure;
 use anyway_control_discovery::net::{
@@ -131,14 +131,44 @@ fn off(why: &str) -> Failure {
     }
 }
 
+/// The names of the environment variables [`start_engine`] reads: the
+/// current one first, then the one it had under the old name of this
+/// program (`oca`), still read for one release.
+pub const NO_MDNS: (&str, &str) = ("ANYWAY_CONTROL_NO_MDNS", "OCA_NO_MDNS");
+#[cfg(feature = "test-hooks")]
+pub const TEST_FAKE: (&str, &str) = ("ANYWAY_CONTROL_MDNS_TEST_FAKE", "OCA_MDNS_TEST_FAKE");
+#[cfg(feature = "test-hooks")]
+pub const TEST_NETWORK: (&str, &str) =
+    ("ANYWAY_CONTROL_MDNS_TEST_NETWORK", "OCA_MDNS_TEST_NETWORK");
+
+/// The variable `names` (current, old) is set to, and the name it was
+/// found under: the current name wins; the old one is read when the current
+/// one is not set, with a note on stderr that it is renamed.
+fn read_env(
+    env: &dyn Fn(&str) -> Option<String>,
+    names: (&'static str, &'static str),
+) -> Option<(&'static str, String)> {
+    if let Some(v) = env(names.0) {
+        return Some((names.0, v));
+    }
+    let v = env(names.1)?;
+    eprintln!(
+        "anyway-control: warning: {} is renamed {}; the old name is still read",
+        names.1, names.0
+    );
+    Some((names.1, v))
+}
+
 /// The engine, if one may start. `env` reads the environment (a
 /// parameter, so that the tests can give one).
 ///
-/// - `no_mdns` (`--no-mdns`) or `OCA_NO_MDNS` set: none, exit 2.
+/// - `no_mdns` (`--no-mdns`) or `ANYWAY_CONTROL_NO_MDNS` (or its old name
+///   `OCA_NO_MDNS`) set: none, exit 2.
 /// - A normal build: paradiso-dns's driver on every IPv4 interface that
 ///   can multicast.
-/// - A `test-hooks` build: `OCA_MDNS_TEST_FAKE` (see [`simulated`]) or
-///   `OCA_MDNS_TEST_NETWORK=<group>:<port>` (paradiso-dns's
+/// - A `test-hooks` build: `ANYWAY_CONTROL_MDNS_TEST_FAKE` (see [`simulated`]) or
+///   `ANYWAY_CONTROL_MDNS_TEST_NETWORK=<group>:<port>` (each also under its
+///   old name, `OCA_MDNS_TEST_FAKE`, `OCA_MDNS_TEST_NETWORK`) (paradiso-dns's
 ///   `Mdns::start_for_test`: loopback only, refusing 224.0.0.251 and
 ///   5353); else none, exit 2. It has no path to a real driver.
 pub fn start_engine(
@@ -148,20 +178,21 @@ pub fn start_engine(
     if no_mdns {
         return Err(off("--no-mdns"));
     }
-    if env("OCA_NO_MDNS").is_some() {
-        return Err(off("OCA_NO_MDNS"));
+    if let Some((name, _)) = read_env(env, NO_MDNS) {
+        return Err(off(name));
     }
     #[cfg(feature = "test-hooks")]
     {
-        if let Some(spec) = env("OCA_MDNS_TEST_FAKE") {
-            return simulated(&spec).map(OcaEngine::Simulated);
+        if let Some((name, spec)) = read_env(env, TEST_FAKE) {
+            return simulated(name, &spec).map(OcaEngine::Simulated);
         }
-        if let Some(network) = env("OCA_MDNS_TEST_NETWORK") {
-            return loopback(&network).map(OcaEngine::Paradiso);
+        if let Some((name, network)) = read_env(env, TEST_NETWORK) {
+            return loopback(name, &network).map(OcaEngine::Paradiso);
         }
-        Err(off(
-            "a test-hooks build, without OCA_MDNS_TEST_FAKE or OCA_MDNS_TEST_NETWORK",
-        ))
+        Err(off(&format!(
+            "a test-hooks build, without {} or {}",
+            TEST_FAKE.0, TEST_NETWORK.0
+        )))
     }
     #[cfg(not(feature = "test-hooks"))]
     {
@@ -189,9 +220,9 @@ fn bad_hook(name: &str, text: &str) -> Failure {
 
 /// paradiso-dns's test driver: loopback only, on `<group>:<port>`.
 #[cfg(feature = "test-hooks")]
-fn loopback(text: &str) -> Result<ParadisoEngine, Failure> {
+fn loopback(var: &str, text: &str) -> Result<ParadisoEngine, Failure> {
     use anyway_control_discovery::net::paradiso_dns::driver::{Mdns, MdnsConfig, TestNetwork};
-    let bad = || bad_hook("OCA_MDNS_TEST_NETWORK", text);
+    let bad = || bad_hook(var, text);
     let (group, port) = text.split_once(':').ok_or_else(bad)?;
     let network = TestNetwork {
         group: group.parse().map_err(|_| bad())?,
@@ -210,10 +241,10 @@ fn loopback(text: &str) -> Result<ParadisoEngine, Failure> {
 /// after a browse starts: `instance,host,a.b.c.d,port[,interface]`,
 /// separated by `;` (interface 2 when left out; 3 is the other link).
 #[cfg(feature = "test-hooks")]
-pub fn simulated(spec: &str) -> Result<Fake, Failure> {
+pub fn simulated(var: &str, spec: &str) -> Result<Fake, Failure> {
     use anyway_control_discovery::net::Resolved;
     use anyway_control_discovery::Txt;
-    let bad = || bad_hook("OCA_MDNS_TEST_FAKE", spec);
+    let bad = || bad_hook(var, spec);
     let fake = Fake::two_links();
     let txt = Txt::for_service(Transport::Tcp, None)
         .map_err(|_| bad())?
@@ -248,15 +279,44 @@ mod tests {
         None
     }
 
-    /// `--no-mdns` and `OCA_NO_MDNS` start nothing, in every build.
+    /// `--no-mdns` and `ANYWAY_CONTROL_NO_MDNS` (and its old name) start
+    /// nothing, in every build.
     #[test]
     fn no_mdns_starts_nothing() {
         let f = start_engine(true, &none).err().unwrap();
         assert_eq!(f.code, 2);
         assert!(f.message.contains("--no-mdns"), "{}", f.message);
-        let set = |name: &str| (name == "OCA_NO_MDNS").then(|| "1".to_string());
+        let set = |name: &str| (name == "ANYWAY_CONTROL_NO_MDNS").then(|| "1".to_string());
         let f = start_engine(false, &set).err().unwrap();
+        assert!(
+            f.message.contains("ANYWAY_CONTROL_NO_MDNS"),
+            "{}",
+            f.message
+        );
+        let old = |name: &str| (name == "OCA_NO_MDNS").then(|| "1".to_string());
+        let f = start_engine(false, &old).err().unwrap();
         assert!(f.message.contains("OCA_NO_MDNS"), "{}", f.message);
+    }
+
+    /// The current name is read first, and the old one when it is the only
+    /// one set.
+    #[test]
+    fn the_current_name_wins_over_the_old_one() {
+        let both = |name: &str| match name {
+            "ANYWAY_CONTROL_X" => Some("new".to_string()),
+            "OCA_X" => Some("old".to_string()),
+            _ => None,
+        };
+        assert_eq!(
+            read_env(&both, ("ANYWAY_CONTROL_X", "OCA_X")),
+            Some(("ANYWAY_CONTROL_X", "new".to_string()))
+        );
+        let old_only = |name: &str| (name == "OCA_X").then(|| "old".to_string());
+        assert_eq!(
+            read_env(&old_only, ("ANYWAY_CONTROL_X", "OCA_X")),
+            Some(("OCA_X", "old".to_string()))
+        );
+        assert_eq!(read_env(&none, ("ANYWAY_CONTROL_X", "OCA_X")), None);
     }
 
     /// The build the program's tests run has no path to a real driver:
@@ -270,13 +330,22 @@ mod tests {
         assert!(f.message.contains("test-hooks build"), "{}", f.message);
         // Asked for the simulated engine, that is what it gets.
         let fake = |name: &str| {
-            (name == "OCA_MDNS_TEST_FAKE").then(|| "Amp 1,amp-1.local,192.0.2.10,65000".into())
+            (name == "ANYWAY_CONTROL_MDNS_TEST_FAKE")
+                .then(|| "Amp 1,amp-1.local,192.0.2.10,65000".into())
         };
         assert!(matches!(
             start_engine(false, &fake),
             Ok(OcaEngine::Simulated(_))
         ));
-        let malformed = |name: &str| (name == "OCA_MDNS_TEST_FAKE").then(|| "x".into());
+        // The old name still works.
+        let old = |name: &str| {
+            (name == "OCA_MDNS_TEST_FAKE").then(|| "Amp 1,amp-1.local,192.0.2.10,65000".into())
+        };
+        assert!(matches!(
+            start_engine(false, &old),
+            Ok(OcaEngine::Simulated(_))
+        ));
+        let malformed = |name: &str| (name == "ANYWAY_CONTROL_MDNS_TEST_FAKE").then(|| "x".into());
         assert_eq!(start_engine(false, &malformed).err().unwrap().code, 64);
     }
 }

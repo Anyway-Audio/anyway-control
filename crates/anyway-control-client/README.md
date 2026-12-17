@@ -7,7 +7,7 @@ wire protocol), which it re-exports as `anyway_control_client::model` and
 `anyway_control_client::ocp1`.
 
 This crate is early: read "What is not there"
-before relying on it. The `oca` command-line tool in `tools/anyway-control-cli` is built
+before relying on it. The `anyway-control` command-line tool in `tools/anyway-control-cli` is built
 on it.
 
 ## Four layers
@@ -364,10 +364,10 @@ measures a mirror of about 100,000 objects against `max_total_bytes`.
 
 - No discovery (mDNS / DNS-SD) in this crate: the device's address is
   given. `anyway-control-discovery` (not published; feature `net`) finds one by
-  name, as `oca` does.
+  name, as `anyway-control` does.
 - No networking at all in this crate: TCP and any byte stream are in
   `anyway-control-net`; no UDP, no WebSocket, no TLS.
-- Checked against `anyway-control-device` and, read-only with `oca`, the public
+- Checked against `anyway-control-device` and, read-only with `anyway-control`, the public
   AES70 test devices (`scripts/controller-check.sh --outside`); not against
   the text of the standard or the AES70 compliance tool.
 

@@ -69,7 +69,10 @@ pub trait OcaApplicationNetwork: OcaRoot {
     fn get_service_id(
         &mut self,
         cx: &mut Context<'_>,
-    ) -> Result<anyway_control_model::OcaApplicationNetworkServiceID, anyway_control_model::OcaStatus> {
+    ) -> Result<
+        anyway_control_model::OcaApplicationNetworkServiceID,
+        anyway_control_model::OcaStatus,
+    > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
     }
     /// Method 2.5 (`SetServiceID`).
@@ -102,7 +105,10 @@ pub trait OcaApplicationNetwork: OcaRoot {
     fn get_state(
         &mut self,
         cx: &mut Context<'_>,
-    ) -> Result<anyway_control_model::OcaApplicationNetworkState, anyway_control_model::OcaStatus> {
+    ) -> Result<
+        anyway_control_model::OcaApplicationNetworkState,
+        anyway_control_model::OcaStatus,
+    > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
     }
     /// Method 2.9 (`GetErrorCode`).
@@ -136,7 +142,10 @@ pub trait OcaAudioLevelSensor: OcaLevelSensor {
     fn get_law(
         &mut self,
         cx: &mut Context<'_>,
-    ) -> Result<anyway_control_model::OcaLevelMeterLaw, anyway_control_model::OcaStatus> {
+    ) -> Result<
+        anyway_control_model::OcaLevelMeterLaw,
+        anyway_control_model::OcaStatus,
+    > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
     }
     /// Method 5.2 (`SetLaw`).
@@ -254,14 +263,20 @@ pub trait OcaBlock: OcaWorker {
     fn get_action_objects(
         &mut self,
         cx: &mut Context<'_>,
-    ) -> Result<Vec<anyway_control_model::OcaObjectIdentification>, anyway_control_model::OcaStatus> {
+    ) -> Result<
+        Vec<anyway_control_model::OcaObjectIdentification>,
+        anyway_control_model::OcaStatus,
+    > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
     }
     /// Method 3.6 (`GetActionObjectsRecursive`).
     fn get_action_objects_recursive(
         &mut self,
         cx: &mut Context<'_>,
-    ) -> Result<Vec<anyway_control_model::OcaBlockMember>, anyway_control_model::OcaStatus> {
+    ) -> Result<
+        Vec<anyway_control_model::OcaBlockMember>,
+        anyway_control_model::OcaStatus,
+    > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
     }
     /// Method 3.7 (`AddSignalPath`).
@@ -285,7 +300,10 @@ pub trait OcaBlock: OcaWorker {
         &mut self,
         cx: &mut Context<'_>,
     ) -> Result<
-        anyway_control_model::OcaMap<anyway_control_model::OcaID16, anyway_control_model::OcaSignalPath>,
+        anyway_control_model::OcaMap<
+            anyway_control_model::OcaID16,
+            anyway_control_model::OcaSignalPath,
+        >,
         anyway_control_model::OcaStatus,
     > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
@@ -295,7 +313,10 @@ pub trait OcaBlock: OcaWorker {
         &mut self,
         cx: &mut Context<'_>,
     ) -> Result<
-        anyway_control_model::OcaMap<anyway_control_model::OcaID16, anyway_control_model::OcaSignalPath>,
+        anyway_control_model::OcaMap<
+            anyway_control_model::OcaID16,
+            anyway_control_model::OcaSignalPath,
+        >,
         anyway_control_model::OcaStatus,
     > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
@@ -305,7 +326,10 @@ pub trait OcaBlock: OcaWorker {
     fn get_most_recent_param_set_identifier(
         &mut self,
         cx: &mut Context<'_>,
-    ) -> Result<anyway_control_model::OcaLibVolIdentifier, anyway_control_model::OcaStatus> {
+    ) -> Result<
+        anyway_control_model::OcaLibVolIdentifier,
+        anyway_control_model::OcaStatus,
+    > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
     }
     /// Method 3.12 (`ApplyParamSet`).
@@ -313,7 +337,10 @@ pub trait OcaBlock: OcaWorker {
     fn apply_param_set(
         &mut self,
         cx: &mut Context<'_>,
-    ) -> Result<anyway_control_model::OcaLibVolIdentifier, anyway_control_model::OcaStatus> {
+    ) -> Result<
+        anyway_control_model::OcaLibVolIdentifier,
+        anyway_control_model::OcaStatus,
+    > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
     }
     /// Method 3.13 (`GetCurrentParamSetData`).
@@ -321,7 +348,10 @@ pub trait OcaBlock: OcaWorker {
     fn get_current_param_set_data(
         &mut self,
         cx: &mut Context<'_>,
-    ) -> Result<anyway_control_model::OcaLibVolData_ParamSet, anyway_control_model::OcaStatus> {
+    ) -> Result<
+        anyway_control_model::OcaLibVolData_ParamSet,
+        anyway_control_model::OcaStatus,
+    > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
     }
     /// Method 3.14 (`StoreCurrentParamSetData`).
@@ -337,7 +367,10 @@ pub trait OcaBlock: OcaWorker {
     fn get_global_type(
         &mut self,
         cx: &mut Context<'_>,
-    ) -> Result<anyway_control_model::OcaGlobalTypeIdentifier, anyway_control_model::OcaStatus> {
+    ) -> Result<
+        anyway_control_model::OcaGlobalTypeIdentifier,
+        anyway_control_model::OcaStatus,
+    > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
     }
     /// Method 3.16 (`GetONoMap`).
@@ -345,7 +378,10 @@ pub trait OcaBlock: OcaWorker {
         &mut self,
         cx: &mut Context<'_>,
     ) -> Result<
-        anyway_control_model::OcaMap<anyway_control_model::OcaProtoONo, anyway_control_model::OcaONo>,
+        anyway_control_model::OcaMap<
+            anyway_control_model::OcaProtoONo,
+            anyway_control_model::OcaONo,
+        >,
         anyway_control_model::OcaStatus,
     > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
@@ -358,7 +394,10 @@ pub trait OcaBlock: OcaWorker {
         name_comparison_type: anyway_control_model::OcaStringComparisonType,
         search_class_id: anyway_control_model::OcaClassID,
         result_flags: anyway_control_model::OcaActionObjectSearchResultFlags,
-    ) -> Result<Vec<anyway_control_model::OcaActionObjectSearchResult>, anyway_control_model::OcaStatus> {
+    ) -> Result<
+        Vec<anyway_control_model::OcaActionObjectSearchResult>,
+        anyway_control_model::OcaStatus,
+    > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
     }
     /// Method 3.18 (`FindActionObjectsByRoleRecursive`).
@@ -369,7 +408,10 @@ pub trait OcaBlock: OcaWorker {
         name_comparison_type: anyway_control_model::OcaStringComparisonType,
         search_class_id: anyway_control_model::OcaClassID,
         result_flags: anyway_control_model::OcaActionObjectSearchResultFlags,
-    ) -> Result<Vec<anyway_control_model::OcaActionObjectSearchResult>, anyway_control_model::OcaStatus> {
+    ) -> Result<
+        Vec<anyway_control_model::OcaActionObjectSearchResult>,
+        anyway_control_model::OcaStatus,
+    > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
     }
     /// Method 3.19 (`FindActionObjectsByLabelRecursive`).
@@ -380,7 +422,10 @@ pub trait OcaBlock: OcaWorker {
         name_comparison_type: anyway_control_model::OcaStringComparisonType,
         search_class_id: anyway_control_model::OcaClassID,
         result_flags: anyway_control_model::OcaActionObjectSearchResultFlags,
-    ) -> Result<Vec<anyway_control_model::OcaActionObjectSearchResult>, anyway_control_model::OcaStatus> {
+    ) -> Result<
+        Vec<anyway_control_model::OcaActionObjectSearchResult>,
+        anyway_control_model::OcaStatus,
+    > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
     }
     /// Method 3.20 (`FindActionObjectsByRolePath`).
@@ -389,14 +434,20 @@ pub trait OcaBlock: OcaWorker {
         cx: &mut Context<'_>,
         search_path: anyway_control_model::OcaRolePath,
         result_flags: anyway_control_model::OcaActionObjectSearchResultFlags,
-    ) -> Result<Vec<anyway_control_model::OcaActionObjectSearchResult>, anyway_control_model::OcaStatus> {
+    ) -> Result<
+        Vec<anyway_control_model::OcaActionObjectSearchResult>,
+        anyway_control_model::OcaStatus,
+    > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
     }
     /// Method 3.21 (`GetConfigurability`).
     fn get_configurability(
         &mut self,
         cx: &mut Context<'_>,
-    ) -> Result<anyway_control_model::OcaBlockConfigurability, anyway_control_model::OcaStatus> {
+    ) -> Result<
+        anyway_control_model::OcaBlockConfigurability,
+        anyway_control_model::OcaStatus,
+    > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
     }
     /// Method 3.22 (`GetMostRecentParamDatasetONo`).
@@ -463,14 +514,20 @@ pub trait OcaBlock: OcaWorker {
     fn get_dataset_objects(
         &mut self,
         cx: &mut Context<'_>,
-    ) -> Result<Vec<anyway_control_model::OcaObjectIdentification>, anyway_control_model::OcaStatus> {
+    ) -> Result<
+        Vec<anyway_control_model::OcaObjectIdentification>,
+        anyway_control_model::OcaStatus,
+    > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
     }
     /// Method 3.30 (`GetDatasetObjectsRecursive`).
     fn get_dataset_objects_recursive(
         &mut self,
         cx: &mut Context<'_>,
-    ) -> Result<Vec<anyway_control_model::OcaBlockMember>, anyway_control_model::OcaStatus> {
+    ) -> Result<
+        Vec<anyway_control_model::OcaBlockMember>,
+        anyway_control_model::OcaStatus,
+    > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
     }
     /// Method 3.31 (`FindDatasets`).
@@ -481,7 +538,10 @@ pub trait OcaBlock: OcaWorker {
         name_comparison_type: anyway_control_model::OcaStringComparisonType,
         type_: anyway_control_model::OcaMimeType,
         type_comparison_type: anyway_control_model::OcaStringComparisonType,
-    ) -> Result<Vec<anyway_control_model::OcaDatasetSearchResult>, anyway_control_model::OcaStatus> {
+    ) -> Result<
+        Vec<anyway_control_model::OcaDatasetSearchResult>,
+        anyway_control_model::OcaStatus,
+    > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
     }
     /// Method 3.32 (`FindDatasetsRecursive`).
@@ -492,7 +552,10 @@ pub trait OcaBlock: OcaWorker {
         name_comparison_type: anyway_control_model::OcaStringComparisonType,
         type_: anyway_control_model::OcaMimeType,
         type_comparison_type: anyway_control_model::OcaStringComparisonType,
-    ) -> Result<Vec<anyway_control_model::OcaDatasetSearchResult>, anyway_control_model::OcaStatus> {
+    ) -> Result<
+        Vec<anyway_control_model::OcaDatasetSearchResult>,
+        anyway_control_model::OcaStatus,
+    > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
     }
     /// Method 3.33 (`GetBlockFactoryONo`).
@@ -526,7 +589,10 @@ pub trait OcaBlockFactory: OcaWorker {
     fn get_proto_ports(
         &mut self,
         cx: &mut Context<'_>,
-    ) -> Result<Vec<anyway_control_model::OcaProtoPort>, anyway_control_model::OcaStatus> {
+    ) -> Result<
+        Vec<anyway_control_model::OcaProtoPort>,
+        anyway_control_model::OcaStatus,
+    > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
     }
     /// Method 3.4 (`DefineProtoControlObject`).
@@ -562,7 +628,10 @@ pub trait OcaBlockFactory: OcaWorker {
     fn get_proto_control_objects(
         &mut self,
         cx: &mut Context<'_>,
-    ) -> Result<Vec<anyway_control_model::OcaProtoObjectIdentification>, anyway_control_model::OcaStatus> {
+    ) -> Result<
+        Vec<anyway_control_model::OcaProtoObjectIdentification>,
+        anyway_control_model::OcaStatus,
+    > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
     }
     /// Method 3.8 (`DefineProtoSignalPath`).
@@ -585,7 +654,10 @@ pub trait OcaBlockFactory: OcaWorker {
         &mut self,
         cx: &mut Context<'_>,
     ) -> Result<
-        anyway_control_model::OcaMap<anyway_control_model::OcaUint16, anyway_control_model::OcaProtoSignalPath>,
+        anyway_control_model::OcaMap<
+            anyway_control_model::OcaUint16,
+            anyway_control_model::OcaProtoSignalPath,
+        >,
         anyway_control_model::OcaStatus,
     > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
@@ -594,7 +666,10 @@ pub trait OcaBlockFactory: OcaWorker {
     fn get_global_type(
         &mut self,
         cx: &mut Context<'_>,
-    ) -> Result<anyway_control_model::OcaGlobalTypeIdentifier, anyway_control_model::OcaStatus> {
+    ) -> Result<
+        anyway_control_model::OcaGlobalTypeIdentifier,
+        anyway_control_model::OcaStatus,
+    > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
     }
     /// Method 3.12 (`SetGlobalType`).
@@ -628,7 +703,10 @@ pub trait OcaBlockFactory: OcaWorker {
         &mut self,
         cx: &mut Context<'_>,
     ) -> Result<
-        anyway_control_model::OcaMap<anyway_control_model::OcaPortID, anyway_control_model::OcaONo>,
+        anyway_control_model::OcaMap<
+            anyway_control_model::OcaPortID,
+            anyway_control_model::OcaONo,
+        >,
         anyway_control_model::OcaStatus,
     > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
@@ -668,7 +746,10 @@ pub trait OcaBlockFactoryAgent: OcaAgent {
     fn get_global_type(
         &mut self,
         cx: &mut Context<'_>,
-    ) -> Result<anyway_control_model::OcaGlobalTypeIdentifier, anyway_control_model::OcaStatus> {
+    ) -> Result<
+        anyway_control_model::OcaGlobalTypeIdentifier,
+        anyway_control_model::OcaStatus,
+    > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
     }
     /// Method 3.2 (`SetGlobalType`).
@@ -700,7 +781,10 @@ pub trait OcaBlockFactoryAgent: OcaAgent {
     fn get_proto_action_objects(
         &mut self,
         cx: &mut Context<'_>,
-    ) -> Result<Vec<anyway_control_model::OcaProtoObjectIdentification>, anyway_control_model::OcaStatus> {
+    ) -> Result<
+        Vec<anyway_control_model::OcaProtoObjectIdentification>,
+        anyway_control_model::OcaStatus,
+    > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
     }
     /// Method 3.6 (`AddProtoDatasetObject`).
@@ -716,7 +800,10 @@ pub trait OcaBlockFactoryAgent: OcaAgent {
     fn get_proto_dataset_objects(
         &mut self,
         cx: &mut Context<'_>,
-    ) -> Result<Vec<anyway_control_model::OcaProtoObjectIdentification>, anyway_control_model::OcaStatus> {
+    ) -> Result<
+        Vec<anyway_control_model::OcaProtoObjectIdentification>,
+        anyway_control_model::OcaStatus,
+    > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
     }
     /// Method 3.8 (`DeleteProtoMember`).
@@ -731,7 +818,10 @@ pub trait OcaBlockFactoryAgent: OcaAgent {
     fn get_proto_block_ports(
         &mut self,
         cx: &mut Context<'_>,
-    ) -> Result<Vec<anyway_control_model::OcaProtoPort>, anyway_control_model::OcaStatus> {
+    ) -> Result<
+        Vec<anyway_control_model::OcaProtoPort>,
+        anyway_control_model::OcaStatus,
+    > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
     }
     /// Method 3.10 (`SetProtoBlockPorts`).
@@ -764,7 +854,10 @@ pub trait OcaBlockFactoryAgent: OcaAgent {
         &mut self,
         cx: &mut Context<'_>,
     ) -> Result<
-        anyway_control_model::OcaMap<anyway_control_model::OcaUint16, anyway_control_model::OcaProtoSignalPath>,
+        anyway_control_model::OcaMap<
+            anyway_control_model::OcaUint16,
+            anyway_control_model::OcaProtoSignalPath,
+        >,
         anyway_control_model::OcaStatus,
     > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
@@ -870,7 +963,10 @@ pub trait OcaCodingManager: OcaManager {
         &mut self,
         cx: &mut Context<'_>,
     ) -> Result<
-        anyway_control_model::OcaMap<anyway_control_model::OcaMediaCodingSchemeID, anyway_control_model::OcaString>,
+        anyway_control_model::OcaMap<
+            anyway_control_model::OcaMediaCodingSchemeID,
+            anyway_control_model::OcaString,
+        >,
         anyway_control_model::OcaStatus,
     > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
@@ -880,7 +976,10 @@ pub trait OcaCodingManager: OcaManager {
         &mut self,
         cx: &mut Context<'_>,
     ) -> Result<
-        anyway_control_model::OcaMap<anyway_control_model::OcaMediaCodingSchemeID, anyway_control_model::OcaString>,
+        anyway_control_model::OcaMap<
+            anyway_control_model::OcaMediaCodingSchemeID,
+            anyway_control_model::OcaString,
+        >,
         anyway_control_model::OcaStatus,
     > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
@@ -965,7 +1064,10 @@ pub trait OcaControlNetwork: OcaApplicationNetwork {
     fn get_control_protocol(
         &mut self,
         cx: &mut Context<'_>,
-    ) -> Result<anyway_control_model::OcaNetworkControlProtocol, anyway_control_model::OcaStatus> {
+    ) -> Result<
+        anyway_control_model::OcaNetworkControlProtocol,
+        anyway_control_model::OcaStatus,
+    > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
     }
 }
@@ -974,7 +1076,10 @@ pub trait OcaCounterNotifier: OcaAgent {
     fn get_last_update(
         &mut self,
         cx: &mut Context<'_>,
-    ) -> Result<Vec<anyway_control_model::OcaCounterUpdate>, anyway_control_model::OcaStatus> {
+    ) -> Result<
+        Vec<anyway_control_model::OcaCounterUpdate>,
+        anyway_control_model::OcaStatus,
+    > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
     }
     /// Method 3.2 (`GetFilterParameters`).
@@ -1060,7 +1165,11 @@ pub trait OcaCurrentSensor: OcaSensor {
         &mut self,
         cx: &mut Context<'_>,
     ) -> Result<
-        (anyway_control_model::OcaCurrent, anyway_control_model::OcaCurrent, anyway_control_model::OcaCurrent),
+        (
+            anyway_control_model::OcaCurrent,
+            anyway_control_model::OcaCurrent,
+            anyway_control_model::OcaCurrent,
+        ),
         anyway_control_model::OcaStatus,
     > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
@@ -1307,7 +1416,10 @@ pub trait OcaDeviceManager: OcaManager {
     fn get_model_description(
         &mut self,
         cx: &mut Context<'_>,
-    ) -> Result<anyway_control_model::OcaModelDescription, anyway_control_model::OcaStatus> {
+    ) -> Result<
+        anyway_control_model::OcaModelDescription,
+        anyway_control_model::OcaStatus,
+    > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
     }
     /// Method 3.7 (`GetDeviceRole`).
@@ -1407,7 +1519,10 @@ pub trait OcaDeviceManager: OcaManager {
     fn get_managers(
         &mut self,
         cx: &mut Context<'_>,
-    ) -> Result<Vec<anyway_control_model::OcaManagerDescriptor>, anyway_control_model::OcaStatus> {
+    ) -> Result<
+        Vec<anyway_control_model::OcaManagerDescriptor>,
+        anyway_control_model::OcaStatus,
+    > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
     }
     /// Method 3.20 (`GetDeviceRevisionID`).
@@ -1436,7 +1551,10 @@ pub trait OcaDeviceManager: OcaManager {
     fn get_operational_state(
         &mut self,
         cx: &mut Context<'_>,
-    ) -> Result<anyway_control_model::OcaDeviceOperationalState, anyway_control_model::OcaStatus> {
+    ) -> Result<
+        anyway_control_model::OcaDeviceOperationalState,
+        anyway_control_model::OcaStatus,
+    > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
     }
     /// Method 3.24 (`GetLoggingEnabled`).
@@ -1546,7 +1664,10 @@ pub trait OcaDynamics: OcaActuator {
     fn get_function(
         &mut self,
         cx: &mut Context<'_>,
-    ) -> Result<anyway_control_model::OcaDynamicsFunction, anyway_control_model::OcaStatus> {
+    ) -> Result<
+        anyway_control_model::OcaDynamicsFunction,
+        anyway_control_model::OcaStatus,
+    > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
     }
     /// Method 4.4 (`SetFunction`).
@@ -1562,7 +1683,11 @@ pub trait OcaDynamics: OcaActuator {
         &mut self,
         cx: &mut Context<'_>,
     ) -> Result<
-        (anyway_control_model::OcaFloat32, anyway_control_model::OcaFloat32, anyway_control_model::OcaFloat32),
+        (
+            anyway_control_model::OcaFloat32,
+            anyway_control_model::OcaFloat32,
+            anyway_control_model::OcaFloat32,
+        ),
         anyway_control_model::OcaStatus,
     > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
@@ -1580,7 +1705,11 @@ pub trait OcaDynamics: OcaActuator {
         &mut self,
         cx: &mut Context<'_>,
     ) -> Result<
-        (anyway_control_model::OcaDBr, anyway_control_model::OcaDBz, anyway_control_model::OcaDBz),
+        (
+            anyway_control_model::OcaDBr,
+            anyway_control_model::OcaDBz,
+            anyway_control_model::OcaDBz,
+        ),
         anyway_control_model::OcaStatus,
     > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
@@ -1597,7 +1726,10 @@ pub trait OcaDynamics: OcaActuator {
     fn get_threshold_presentation_units(
         &mut self,
         cx: &mut Context<'_>,
-    ) -> Result<anyway_control_model::OcaPresentationUnit, anyway_control_model::OcaStatus> {
+    ) -> Result<
+        anyway_control_model::OcaPresentationUnit,
+        anyway_control_model::OcaStatus,
+    > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
     }
     /// Method 4.10 (`SetThresholdPresentationUnits`).
@@ -1612,7 +1744,10 @@ pub trait OcaDynamics: OcaActuator {
     fn get_detector_law(
         &mut self,
         cx: &mut Context<'_>,
-    ) -> Result<anyway_control_model::OcaLevelDetectionLaw, anyway_control_model::OcaStatus> {
+    ) -> Result<
+        anyway_control_model::OcaLevelDetectionLaw,
+        anyway_control_model::OcaStatus,
+    > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
     }
     /// Method 4.12 (`SetDetectorLaw`).
@@ -1694,7 +1829,11 @@ pub trait OcaDynamics: OcaActuator {
         &mut self,
         cx: &mut Context<'_>,
     ) -> Result<
-        (anyway_control_model::OcaDB, anyway_control_model::OcaDB, anyway_control_model::OcaDB),
+        (
+            anyway_control_model::OcaDB,
+            anyway_control_model::OcaDB,
+            anyway_control_model::OcaDB,
+        ),
         anyway_control_model::OcaStatus,
     > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
@@ -1712,7 +1851,11 @@ pub trait OcaDynamics: OcaActuator {
         &mut self,
         cx: &mut Context<'_>,
     ) -> Result<
-        (anyway_control_model::OcaDB, anyway_control_model::OcaDB, anyway_control_model::OcaDB),
+        (
+            anyway_control_model::OcaDB,
+            anyway_control_model::OcaDB,
+            anyway_control_model::OcaDB,
+        ),
         anyway_control_model::OcaStatus,
     > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
@@ -1730,7 +1873,11 @@ pub trait OcaDynamics: OcaActuator {
         &mut self,
         cx: &mut Context<'_>,
     ) -> Result<
-        (anyway_control_model::OcaFloat32, anyway_control_model::OcaFloat32, anyway_control_model::OcaFloat32),
+        (
+            anyway_control_model::OcaFloat32,
+            anyway_control_model::OcaFloat32,
+            anyway_control_model::OcaFloat32,
+        ),
         anyway_control_model::OcaStatus,
     > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
@@ -1748,7 +1895,11 @@ pub trait OcaDynamics: OcaActuator {
         &mut self,
         cx: &mut Context<'_>,
     ) -> Result<
-        (anyway_control_model::OcaFloat32, anyway_control_model::OcaFloat32, anyway_control_model::OcaFloat32),
+        (
+            anyway_control_model::OcaFloat32,
+            anyway_control_model::OcaFloat32,
+            anyway_control_model::OcaFloat32,
+        ),
         anyway_control_model::OcaStatus,
     > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
@@ -1787,7 +1938,11 @@ pub trait OcaDynamicsCurve: OcaActuator {
         &mut self,
         cx: &mut Context<'_>,
     ) -> Result<
-        (anyway_control_model::OcaUint8, anyway_control_model::OcaUint8, anyway_control_model::OcaUint8),
+        (
+            anyway_control_model::OcaUint8,
+            anyway_control_model::OcaUint8,
+            anyway_control_model::OcaUint8,
+        ),
         anyway_control_model::OcaStatus,
     > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
@@ -1806,7 +1961,11 @@ pub trait OcaDynamicsCurve: OcaActuator {
         &mut self,
         cx: &mut Context<'_>,
     ) -> Result<
-        (anyway_control_model::OcaDBr, anyway_control_model::OcaDBz, anyway_control_model::OcaDBz),
+        (
+            anyway_control_model::OcaDBr,
+            anyway_control_model::OcaDBz,
+            anyway_control_model::OcaDBz,
+        ),
         anyway_control_model::OcaStatus,
     > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
@@ -1868,7 +2027,11 @@ pub trait OcaDynamicsCurve: OcaActuator {
         &mut self,
         cx: &mut Context<'_>,
     ) -> Result<
-        (anyway_control_model::OcaDB, anyway_control_model::OcaDB, anyway_control_model::OcaDB),
+        (
+            anyway_control_model::OcaDB,
+            anyway_control_model::OcaDB,
+            anyway_control_model::OcaDB,
+        ),
         anyway_control_model::OcaStatus,
     > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
@@ -1886,7 +2049,11 @@ pub trait OcaDynamicsCurve: OcaActuator {
         &mut self,
         cx: &mut Context<'_>,
     ) -> Result<
-        (anyway_control_model::OcaDB, anyway_control_model::OcaDB, anyway_control_model::OcaDB),
+        (
+            anyway_control_model::OcaDB,
+            anyway_control_model::OcaDB,
+            anyway_control_model::OcaDB,
+        ),
         anyway_control_model::OcaStatus,
     > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
@@ -1918,7 +2085,11 @@ pub trait OcaDynamicsCurve: OcaActuator {
         &mut self,
         cx: &mut Context<'_>,
     ) -> Result<
-        (Vec<anyway_control_model::OcaDBr>, anyway_control_model::OcaDBz, anyway_control_model::OcaDBz),
+        (
+            Vec<anyway_control_model::OcaDBr>,
+            anyway_control_model::OcaDBz,
+            anyway_control_model::OcaDBz,
+        ),
         anyway_control_model::OcaStatus,
     > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
@@ -1929,7 +2100,10 @@ pub trait OcaDynamicsDetector: OcaActuator {
     fn get_law(
         &mut self,
         cx: &mut Context<'_>,
-    ) -> Result<anyway_control_model::OcaLevelDetectionLaw, anyway_control_model::OcaStatus> {
+    ) -> Result<
+        anyway_control_model::OcaLevelDetectionLaw,
+        anyway_control_model::OcaStatus,
+    > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
     }
     /// Method 4.2 (`SetLaw`).
@@ -2036,7 +2210,10 @@ pub trait OcaFilterArbitraryCurve: OcaActuator {
     fn get_transfer_function(
         &mut self,
         cx: &mut Context<'_>,
-    ) -> Result<anyway_control_model::OcaTransferFunction, anyway_control_model::OcaStatus> {
+    ) -> Result<
+        anyway_control_model::OcaTransferFunction,
+        anyway_control_model::OcaStatus,
+    > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
     }
     /// Method 4.2 (`SetTransferFunction`).
@@ -2113,7 +2290,10 @@ pub trait OcaFilterClassical: OcaActuator {
     fn get_passband(
         &mut self,
         cx: &mut Context<'_>,
-    ) -> Result<anyway_control_model::OcaFilterPassband, anyway_control_model::OcaStatus> {
+    ) -> Result<
+        anyway_control_model::OcaFilterPassband,
+        anyway_control_model::OcaStatus,
+    > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
     }
     /// Method 4.4 (`SetPassband`).
@@ -2128,7 +2308,10 @@ pub trait OcaFilterClassical: OcaActuator {
     fn get_shape(
         &mut self,
         cx: &mut Context<'_>,
-    ) -> Result<anyway_control_model::OcaClassicalFilterShape, anyway_control_model::OcaStatus> {
+    ) -> Result<
+        anyway_control_model::OcaClassicalFilterShape,
+        anyway_control_model::OcaStatus,
+    > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
     }
     /// Method 4.6 (`SetShape`).
@@ -2144,7 +2327,11 @@ pub trait OcaFilterClassical: OcaActuator {
         &mut self,
         cx: &mut Context<'_>,
     ) -> Result<
-        (anyway_control_model::OcaUint16, anyway_control_model::OcaUint16, anyway_control_model::OcaUint16),
+        (
+            anyway_control_model::OcaUint16,
+            anyway_control_model::OcaUint16,
+            anyway_control_model::OcaUint16,
+        ),
         anyway_control_model::OcaStatus,
     > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
@@ -2162,7 +2349,11 @@ pub trait OcaFilterClassical: OcaActuator {
         &mut self,
         cx: &mut Context<'_>,
     ) -> Result<
-        (anyway_control_model::OcaFloat32, anyway_control_model::OcaFloat32, anyway_control_model::OcaFloat32),
+        (
+            anyway_control_model::OcaFloat32,
+            anyway_control_model::OcaFloat32,
+            anyway_control_model::OcaFloat32,
+        ),
         anyway_control_model::OcaStatus,
     > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
@@ -2195,7 +2386,11 @@ pub trait OcaFilterFIR: OcaActuator {
         &mut self,
         cx: &mut Context<'_>,
     ) -> Result<
-        (anyway_control_model::OcaUint32, anyway_control_model::OcaUint32, anyway_control_model::OcaUint32),
+        (
+            anyway_control_model::OcaUint32,
+            anyway_control_model::OcaUint32,
+            anyway_control_model::OcaUint32,
+        ),
         anyway_control_model::OcaStatus,
     > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
@@ -2265,7 +2460,10 @@ pub trait OcaFilterParametric: OcaActuator {
     fn get_shape(
         &mut self,
         cx: &mut Context<'_>,
-    ) -> Result<anyway_control_model::OcaParametricEQShape, anyway_control_model::OcaStatus> {
+    ) -> Result<
+        anyway_control_model::OcaParametricEQShape,
+        anyway_control_model::OcaStatus,
+    > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
     }
     /// Method 4.4 (`SetShape`).
@@ -2281,7 +2479,11 @@ pub trait OcaFilterParametric: OcaActuator {
         &mut self,
         cx: &mut Context<'_>,
     ) -> Result<
-        (anyway_control_model::OcaFloat32, anyway_control_model::OcaFloat32, anyway_control_model::OcaFloat32),
+        (
+            anyway_control_model::OcaFloat32,
+            anyway_control_model::OcaFloat32,
+            anyway_control_model::OcaFloat32,
+        ),
         anyway_control_model::OcaStatus,
     > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
@@ -2299,7 +2501,11 @@ pub trait OcaFilterParametric: OcaActuator {
         &mut self,
         cx: &mut Context<'_>,
     ) -> Result<
-        (anyway_control_model::OcaDB, anyway_control_model::OcaDB, anyway_control_model::OcaDB),
+        (
+            anyway_control_model::OcaDB,
+            anyway_control_model::OcaDB,
+            anyway_control_model::OcaDB,
+        ),
         anyway_control_model::OcaStatus,
     > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
@@ -2317,7 +2523,11 @@ pub trait OcaFilterParametric: OcaActuator {
         &mut self,
         cx: &mut Context<'_>,
     ) -> Result<
-        (anyway_control_model::OcaFloat32, anyway_control_model::OcaFloat32, anyway_control_model::OcaFloat32),
+        (
+            anyway_control_model::OcaFloat32,
+            anyway_control_model::OcaFloat32,
+            anyway_control_model::OcaFloat32,
+        ),
         anyway_control_model::OcaStatus,
     > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
@@ -2465,7 +2675,11 @@ pub trait OcaFloat32Actuator: OcaBasicActuator {
         &mut self,
         cx: &mut Context<'_>,
     ) -> Result<
-        (anyway_control_model::OcaFloat32, anyway_control_model::OcaFloat32, anyway_control_model::OcaFloat32),
+        (
+            anyway_control_model::OcaFloat32,
+            anyway_control_model::OcaFloat32,
+            anyway_control_model::OcaFloat32,
+        ),
         anyway_control_model::OcaStatus,
     > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
@@ -2485,7 +2699,11 @@ pub trait OcaFloat32Sensor: OcaBasicSensor {
         &mut self,
         cx: &mut Context<'_>,
     ) -> Result<
-        (anyway_control_model::OcaFloat32, anyway_control_model::OcaFloat32, anyway_control_model::OcaFloat32),
+        (
+            anyway_control_model::OcaFloat32,
+            anyway_control_model::OcaFloat32,
+            anyway_control_model::OcaFloat32,
+        ),
         anyway_control_model::OcaStatus,
     > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
@@ -2497,7 +2715,11 @@ pub trait OcaFloat64Actuator: OcaBasicActuator {
         &mut self,
         cx: &mut Context<'_>,
     ) -> Result<
-        (anyway_control_model::OcaFloat64, anyway_control_model::OcaFloat64, anyway_control_model::OcaFloat64),
+        (
+            anyway_control_model::OcaFloat64,
+            anyway_control_model::OcaFloat64,
+            anyway_control_model::OcaFloat64,
+        ),
         anyway_control_model::OcaStatus,
     > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
@@ -2517,7 +2739,11 @@ pub trait OcaFloat64Sensor: OcaBasicSensor {
         &mut self,
         cx: &mut Context<'_>,
     ) -> Result<
-        (anyway_control_model::OcaFloat64, anyway_control_model::OcaFloat64, anyway_control_model::OcaFloat64),
+        (
+            anyway_control_model::OcaFloat64,
+            anyway_control_model::OcaFloat64,
+            anyway_control_model::OcaFloat64,
+        ),
         anyway_control_model::OcaStatus,
     > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
@@ -2569,7 +2795,11 @@ pub trait OcaGain: OcaActuator {
         &mut self,
         cx: &mut Context<'_>,
     ) -> Result<
-        (anyway_control_model::OcaDB, anyway_control_model::OcaDB, anyway_control_model::OcaDB),
+        (
+            anyway_control_model::OcaDB,
+            anyway_control_model::OcaDB,
+            anyway_control_model::OcaDB,
+        ),
         anyway_control_model::OcaStatus,
     > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
@@ -2589,7 +2819,11 @@ pub trait OcaGainSensor: OcaSensor {
         &mut self,
         cx: &mut Context<'_>,
     ) -> Result<
-        (anyway_control_model::OcaDB, anyway_control_model::OcaDB, anyway_control_model::OcaDB),
+        (
+            anyway_control_model::OcaDB,
+            anyway_control_model::OcaDB,
+            anyway_control_model::OcaDB,
+        ),
         anyway_control_model::OcaStatus,
     > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
@@ -2680,7 +2914,10 @@ pub trait OcaGrouper: OcaAgent {
         &mut self,
         cx: &mut Context<'_>,
         name: anyway_control_model::OcaString,
-    ) -> Result<(anyway_control_model::OcaUint16, anyway_control_model::OcaONo), anyway_control_model::OcaStatus> {
+    ) -> Result<
+        (anyway_control_model::OcaUint16, anyway_control_model::OcaONo),
+        anyway_control_model::OcaStatus,
+    > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
     }
     /// Method 3.2 (`DeleteGroup`).
@@ -2702,7 +2939,10 @@ pub trait OcaGrouper: OcaAgent {
     fn get_group_list(
         &mut self,
         cx: &mut Context<'_>,
-    ) -> Result<Vec<anyway_control_model::OcaGrouperGroup>, anyway_control_model::OcaStatus> {
+    ) -> Result<
+        Vec<anyway_control_model::OcaGrouperGroup>,
+        anyway_control_model::OcaStatus,
+    > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
     }
     /// Method 3.5 (`AddCitizen`).
@@ -2732,7 +2972,10 @@ pub trait OcaGrouper: OcaAgent {
     fn get_citizen_list(
         &mut self,
         cx: &mut Context<'_>,
-    ) -> Result<Vec<anyway_control_model::OcaGrouperCitizen>, anyway_control_model::OcaStatus> {
+    ) -> Result<
+        Vec<anyway_control_model::OcaGrouperCitizen>,
+        anyway_control_model::OcaStatus,
+    > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
     }
     /// Method 3.9 (`GetEnrollment`).
@@ -2757,7 +3000,10 @@ pub trait OcaGrouper: OcaAgent {
         &mut self,
         cx: &mut Context<'_>,
         index: anyway_control_model::OcaUint16,
-    ) -> Result<Vec<anyway_control_model::OcaGrouperCitizen>, anyway_control_model::OcaStatus> {
+    ) -> Result<
+        Vec<anyway_control_model::OcaGrouperCitizen>,
+        anyway_control_model::OcaStatus,
+    > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
     }
     /// Method 3.12 (`GetActuatorOrSensor`).
@@ -2831,7 +3077,11 @@ pub trait OcaInt16Actuator: OcaBasicActuator {
         &mut self,
         cx: &mut Context<'_>,
     ) -> Result<
-        (anyway_control_model::OcaInt16, anyway_control_model::OcaInt16, anyway_control_model::OcaInt16),
+        (
+            anyway_control_model::OcaInt16,
+            anyway_control_model::OcaInt16,
+            anyway_control_model::OcaInt16,
+        ),
         anyway_control_model::OcaStatus,
     > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
@@ -2851,7 +3101,11 @@ pub trait OcaInt16Sensor: OcaBasicSensor {
         &mut self,
         cx: &mut Context<'_>,
     ) -> Result<
-        (anyway_control_model::OcaInt16, anyway_control_model::OcaInt16, anyway_control_model::OcaInt16),
+        (
+            anyway_control_model::OcaInt16,
+            anyway_control_model::OcaInt16,
+            anyway_control_model::OcaInt16,
+        ),
         anyway_control_model::OcaStatus,
     > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
@@ -2863,7 +3117,11 @@ pub trait OcaInt32Actuator: OcaBasicActuator {
         &mut self,
         cx: &mut Context<'_>,
     ) -> Result<
-        (anyway_control_model::OcaInt32, anyway_control_model::OcaInt32, anyway_control_model::OcaInt32),
+        (
+            anyway_control_model::OcaInt32,
+            anyway_control_model::OcaInt32,
+            anyway_control_model::OcaInt32,
+        ),
         anyway_control_model::OcaStatus,
     > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
@@ -2883,7 +3141,11 @@ pub trait OcaInt32Sensor: OcaBasicSensor {
         &mut self,
         cx: &mut Context<'_>,
     ) -> Result<
-        (anyway_control_model::OcaInt32, anyway_control_model::OcaInt32, anyway_control_model::OcaInt32),
+        (
+            anyway_control_model::OcaInt32,
+            anyway_control_model::OcaInt32,
+            anyway_control_model::OcaInt32,
+        ),
         anyway_control_model::OcaStatus,
     > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
@@ -2895,7 +3157,11 @@ pub trait OcaInt64Actuator: OcaBasicActuator {
         &mut self,
         cx: &mut Context<'_>,
     ) -> Result<
-        (anyway_control_model::OcaInt64, anyway_control_model::OcaInt64, anyway_control_model::OcaInt64),
+        (
+            anyway_control_model::OcaInt64,
+            anyway_control_model::OcaInt64,
+            anyway_control_model::OcaInt64,
+        ),
         anyway_control_model::OcaStatus,
     > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
@@ -2915,7 +3181,11 @@ pub trait OcaInt64Sensor: OcaBasicSensor {
         &mut self,
         cx: &mut Context<'_>,
     ) -> Result<
-        (anyway_control_model::OcaInt64, anyway_control_model::OcaInt64, anyway_control_model::OcaInt64),
+        (
+            anyway_control_model::OcaInt64,
+            anyway_control_model::OcaInt64,
+            anyway_control_model::OcaInt64,
+        ),
         anyway_control_model::OcaStatus,
     > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
@@ -2927,7 +3197,11 @@ pub trait OcaInt8Actuator: OcaBasicActuator {
         &mut self,
         cx: &mut Context<'_>,
     ) -> Result<
-        (anyway_control_model::OcaInt8, anyway_control_model::OcaInt8, anyway_control_model::OcaInt8),
+        (
+            anyway_control_model::OcaInt8,
+            anyway_control_model::OcaInt8,
+            anyway_control_model::OcaInt8,
+        ),
         anyway_control_model::OcaStatus,
     > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
@@ -2947,7 +3221,11 @@ pub trait OcaInt8Sensor: OcaBasicSensor {
         &mut self,
         cx: &mut Context<'_>,
     ) -> Result<
-        (anyway_control_model::OcaInt8, anyway_control_model::OcaInt8, anyway_control_model::OcaInt8),
+        (
+            anyway_control_model::OcaInt8,
+            anyway_control_model::OcaInt8,
+            anyway_control_model::OcaInt8,
+        ),
         anyway_control_model::OcaStatus,
     > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
@@ -3007,7 +3285,11 @@ pub trait OcaLevelSensor: OcaSensor {
         &mut self,
         cx: &mut Context<'_>,
     ) -> Result<
-        (anyway_control_model::OcaDB, anyway_control_model::OcaDB, anyway_control_model::OcaDB),
+        (
+            anyway_control_model::OcaDB,
+            anyway_control_model::OcaDB,
+            anyway_control_model::OcaDB,
+        ),
         anyway_control_model::OcaStatus,
     > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
@@ -3060,7 +3342,10 @@ pub trait OcaLibrary: OcaAgent {
         &mut self,
         cx: &mut Context<'_>,
     ) -> Result<
-        anyway_control_model::OcaMap<anyway_control_model::OcaLibVolID, anyway_control_model::OcaLibVol>,
+        anyway_control_model::OcaMap<
+            anyway_control_model::OcaLibVolID,
+            anyway_control_model::OcaLibVol,
+        >,
         anyway_control_model::OcaStatus,
     > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
@@ -3088,7 +3373,10 @@ pub trait OcaLibraryManager: OcaManager {
         &mut self,
         cx: &mut Context<'_>,
         type_: anyway_control_model::OcaLibVolType,
-    ) -> Result<anyway_control_model::OcaLibraryIdentifier, anyway_control_model::OcaStatus> {
+    ) -> Result<
+        anyway_control_model::OcaLibraryIdentifier,
+        anyway_control_model::OcaStatus,
+    > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
     }
     /// Method 3.2 (`DeleteLibrary`).
@@ -3112,14 +3400,20 @@ pub trait OcaLibraryManager: OcaManager {
         &mut self,
         cx: &mut Context<'_>,
         type_: anyway_control_model::OcaLibVolType,
-    ) -> Result<Vec<anyway_control_model::OcaLibraryIdentifier>, anyway_control_model::OcaStatus> {
+    ) -> Result<
+        Vec<anyway_control_model::OcaLibraryIdentifier>,
+        anyway_control_model::OcaStatus,
+    > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
     }
     /// Method 3.5 (`GetCurrentPatch`).
     fn get_current_patch(
         &mut self,
         cx: &mut Context<'_>,
-    ) -> Result<anyway_control_model::OcaLibVolIdentifier, anyway_control_model::OcaStatus> {
+    ) -> Result<
+        anyway_control_model::OcaLibVolIdentifier,
+        anyway_control_model::OcaStatus,
+    > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
     }
     /// Method 3.6 (`ApplyPatch`).
@@ -3164,7 +3458,10 @@ pub trait OcaLog: OcaDataset {
     fn get_severity_threshold(
         &mut self,
         cx: &mut Context<'_>,
-    ) -> Result<anyway_control_model::OcaLogSeverityLevel, anyway_control_model::OcaStatus> {
+    ) -> Result<
+        anyway_control_model::OcaLogSeverityLevel,
+        anyway_control_model::OcaStatus,
+    > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
     }
     /// Method 3.3 (`SetSeverityThreshold`).
@@ -3181,7 +3478,10 @@ pub trait OcaLog: OcaDataset {
         cx: &mut Context<'_>,
         lock_type: anyway_control_model::OcaLockState,
         filter: anyway_control_model::OcaLogFilter,
-    ) -> Result<anyway_control_model::OcaIOSessionHandle, anyway_control_model::OcaStatus> {
+    ) -> Result<
+        anyway_control_model::OcaIOSessionHandle,
+        anyway_control_model::OcaStatus,
+    > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
     }
     /// Method 3.5 (`CloseRetrievalSession`).
@@ -3234,7 +3534,10 @@ pub trait OcaMatrix: OcaWorker {
         &mut self,
         cx: &mut Context<'_>,
     ) -> Result<
-        (anyway_control_model::OcaMatrixCoordinate, anyway_control_model::OcaMatrixCoordinate),
+        (
+            anyway_control_model::OcaMatrixCoordinate,
+            anyway_control_model::OcaMatrixCoordinate,
+        ),
         anyway_control_model::OcaStatus,
     > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
@@ -3279,7 +3582,10 @@ pub trait OcaMatrix: OcaWorker {
     fn get_members(
         &mut self,
         cx: &mut Context<'_>,
-    ) -> Result<anyway_control_model::OcaArray2D<anyway_control_model::OcaONo>, anyway_control_model::OcaStatus> {
+    ) -> Result<
+        anyway_control_model::OcaArray2D<anyway_control_model::OcaONo>,
+        anyway_control_model::OcaStatus,
+    > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
     }
     /// Method 3.6 (`SetMembers`).
@@ -3378,10 +3684,15 @@ pub trait OcaMatrix: OcaWorker {
     fn execute_method(
         &mut self,
         cx: &mut Context<'_>,
-        target_members: anyway_control_model::OcaList32<anyway_control_model::OcaMatrixCoordinates>,
+        target_members: anyway_control_model::OcaList32<
+            anyway_control_model::OcaMatrixCoordinates,
+        >,
         target_method: anyway_control_model::OcaMethodID,
         in_data: Vec<anyway_control_model::OcaLongBlob>,
-    ) -> Result<Vec<anyway_control_model::OcaCommandResult>, anyway_control_model::OcaStatus> {
+    ) -> Result<
+        Vec<anyway_control_model::OcaCommandResult>,
+        anyway_control_model::OcaStatus,
+    > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
     }
     /// Method 3.18 (`ExecuteCommands`).
@@ -3402,7 +3713,10 @@ pub trait OcaMediaClock: OcaAgent {
     fn get_type(
         &mut self,
         cx: &mut Context<'_>,
-    ) -> Result<anyway_control_model::OcaMediaClockType, anyway_control_model::OcaStatus> {
+    ) -> Result<
+        anyway_control_model::OcaMediaClockType,
+        anyway_control_model::OcaStatus,
+    > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
     }
     /// Method 3.2 (`SetType`).
@@ -3432,14 +3746,20 @@ pub trait OcaMediaClock: OcaAgent {
     fn get_supported_rates(
         &mut self,
         cx: &mut Context<'_>,
-    ) -> Result<Vec<anyway_control_model::OcaMediaClockRate>, anyway_control_model::OcaStatus> {
+    ) -> Result<
+        Vec<anyway_control_model::OcaMediaClockRate>,
+        anyway_control_model::OcaStatus,
+    > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
     }
     /// Method 3.6 (`GetRate`).
     fn get_rate(
         &mut self,
         cx: &mut Context<'_>,
-    ) -> Result<anyway_control_model::OcaMediaClockRate, anyway_control_model::OcaStatus> {
+    ) -> Result<
+        anyway_control_model::OcaMediaClockRate,
+        anyway_control_model::OcaStatus,
+    > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
     }
     /// Method 3.7 (`SetRate`).
@@ -3456,7 +3776,10 @@ pub trait OcaMediaClock: OcaAgent {
     fn get_lock_state_media_clock(
         &mut self,
         cx: &mut Context<'_>,
-    ) -> Result<anyway_control_model::OcaMediaClockLockState, anyway_control_model::OcaStatus> {
+    ) -> Result<
+        anyway_control_model::OcaMediaClockLockState,
+        anyway_control_model::OcaStatus,
+    > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
     }
 }
@@ -3465,7 +3788,10 @@ pub trait OcaMediaClock3: OcaAgent {
     fn get_availability(
         &mut self,
         cx: &mut Context<'_>,
-    ) -> Result<anyway_control_model::OcaMediaClockAvailability, anyway_control_model::OcaStatus> {
+    ) -> Result<
+        anyway_control_model::OcaMediaClockAvailability,
+        anyway_control_model::OcaStatus,
+    > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
     }
     /// Method 3.2 (`SetAvailability`).
@@ -3515,7 +3841,10 @@ pub trait OcaMediaClock3: OcaAgent {
         &mut self,
         cx: &mut Context<'_>,
     ) -> Result<
-        anyway_control_model::OcaMap<anyway_control_model::OcaONo, Vec<anyway_control_model::OcaMediaClockRate>>,
+        anyway_control_model::OcaMap<
+            anyway_control_model::OcaONo,
+            Vec<anyway_control_model::OcaMediaClockRate>,
+        >,
         anyway_control_model::OcaStatus,
     > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
@@ -3535,7 +3864,10 @@ pub trait OcaMediaClockManager: OcaManager {
     fn get_media_clock_types_supported(
         &mut self,
         cx: &mut Context<'_>,
-    ) -> Result<Vec<anyway_control_model::OcaMediaClockType>, anyway_control_model::OcaStatus> {
+    ) -> Result<
+        Vec<anyway_control_model::OcaMediaClockType>,
+        anyway_control_model::OcaStatus,
+    > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
     }
     /// Method 3.3 (`GetClock3s`).
@@ -3558,30 +3890,48 @@ pub trait OcaMediaRecorderPlayer: OcaDatasetWorker {
         Err(anyway_control_model::OcaStatus::NotImplemented)
     }
     /// Method 4.2 (`Close`).
-    fn close(&mut self, cx: &mut Context<'_>) -> Result<(), anyway_control_model::OcaStatus> {
+    fn close(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<(), anyway_control_model::OcaStatus> {
         Err(anyway_control_model::OcaStatus::NotImplemented)
     }
     /// Method 4.3 (`Record`).
-    fn record(&mut self, cx: &mut Context<'_>) -> Result<(), anyway_control_model::OcaStatus> {
+    fn record(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<(), anyway_control_model::OcaStatus> {
         Err(anyway_control_model::OcaStatus::NotImplemented)
     }
     /// Method 4.4 (`Play`).
-    fn play(&mut self, cx: &mut Context<'_>) -> Result<(), anyway_control_model::OcaStatus> {
+    fn play(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<(), anyway_control_model::OcaStatus> {
         Err(anyway_control_model::OcaStatus::NotImplemented)
     }
     /// Method 4.5 (`Stop`).
-    fn stop(&mut self, cx: &mut Context<'_>) -> Result<(), anyway_control_model::OcaStatus> {
+    fn stop(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<(), anyway_control_model::OcaStatus> {
         Err(anyway_control_model::OcaStatus::NotImplemented)
     }
     /// Method 4.6 (`Reset`).
-    fn reset(&mut self, cx: &mut Context<'_>) -> Result<(), anyway_control_model::OcaStatus> {
+    fn reset(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<(), anyway_control_model::OcaStatus> {
         Err(anyway_control_model::OcaStatus::NotImplemented)
     }
     /// Method 4.7 (`GetState`).
     fn get_state(
         &mut self,
         cx: &mut Context<'_>,
-    ) -> Result<anyway_control_model::OcaMediaRecorderPlayerState, anyway_control_model::OcaStatus> {
+    ) -> Result<
+        anyway_control_model::OcaMediaRecorderPlayerState,
+        anyway_control_model::OcaStatus,
+    > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
     }
     /// Method 4.8 (`GetTrackCount`).
@@ -3603,7 +3953,10 @@ pub trait OcaMediaRecorderPlayer: OcaDatasetWorker {
     fn get_track_functions(
         &mut self,
         cx: &mut Context<'_>,
-    ) -> Result<Vec<anyway_control_model::OcaMediaTrackFunction>, anyway_control_model::OcaStatus> {
+    ) -> Result<
+        Vec<anyway_control_model::OcaMediaTrackFunction>,
+        anyway_control_model::OcaStatus,
+    > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
     }
     /// Method 4.11 (`SetTrackFunctions`).
@@ -3618,7 +3971,10 @@ pub trait OcaMediaRecorderPlayer: OcaDatasetWorker {
     fn get_play_option(
         &mut self,
         cx: &mut Context<'_>,
-    ) -> Result<anyway_control_model::OcaMediaPlayOption, anyway_control_model::OcaStatus> {
+    ) -> Result<
+        anyway_control_model::OcaMediaPlayOption,
+        anyway_control_model::OcaStatus,
+    > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
     }
     /// Method 4.13 (`SetPlayOption`).
@@ -3633,7 +3989,10 @@ pub trait OcaMediaRecorderPlayer: OcaDatasetWorker {
     fn get_position(
         &mut self,
         cx: &mut Context<'_>,
-    ) -> Result<anyway_control_model::OcaMediaVolumePosition, anyway_control_model::OcaStatus> {
+    ) -> Result<
+        anyway_control_model::OcaMediaVolumePosition,
+        anyway_control_model::OcaStatus,
+    > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
     }
     /// Method 4.15 (`SetPosition`).
@@ -3649,7 +4008,10 @@ pub trait OcaMediaRecorderPlayer: OcaDatasetWorker {
         &mut self,
         cx: &mut Context<'_>,
     ) -> Result<
-        (anyway_control_model::OcaMediaVolumePosition, anyway_control_model::OcaMediaVolumePosition),
+        (
+            anyway_control_model::OcaMediaVolumePosition,
+            anyway_control_model::OcaMediaVolumePosition,
+        ),
         anyway_control_model::OcaStatus,
     > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
@@ -3711,7 +4073,10 @@ pub trait OcaMediaTransportApplication: OcaNetworkApplication {
         &mut self,
         cx: &mut Context<'_>,
     ) -> Result<
-        anyway_control_model::OcaMap<anyway_control_model::OcaPortID, anyway_control_model::OcaPortClockMapEntry>,
+        anyway_control_model::OcaMap<
+            anyway_control_model::OcaPortID,
+            anyway_control_model::OcaPortClockMapEntry,
+        >,
         anyway_control_model::OcaStatus,
     > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
@@ -3749,7 +4114,10 @@ pub trait OcaMediaTransportApplication: OcaNetworkApplication {
         &mut self,
         cx: &mut Context<'_>,
         id: anyway_control_model::OcaPortID,
-    ) -> Result<anyway_control_model::OcaPortClockMapEntry, anyway_control_model::OcaStatus> {
+    ) -> Result<
+        anyway_control_model::OcaPortClockMapEntry,
+        anyway_control_model::OcaStatus,
+    > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
     }
     /// Method 3.11 (`GetMaxEndpointCounts`).
@@ -3788,7 +4156,10 @@ pub trait OcaMediaTransportApplication: OcaNetworkApplication {
     fn get_media_stream_mode_capabilities(
         &mut self,
         cx: &mut Context<'_>,
-    ) -> Result<Vec<anyway_control_model::OcaMediaStreamModeCapability>, anyway_control_model::OcaStatus> {
+    ) -> Result<
+        Vec<anyway_control_model::OcaMediaStreamModeCapability>,
+        anyway_control_model::OcaStatus,
+    > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
     }
     /// Method 3.16 (`SetMediaStreamModeCapabilities`).
@@ -3804,14 +4175,20 @@ pub trait OcaMediaTransportApplication: OcaNetworkApplication {
         &mut self,
         cx: &mut Context<'_>,
         capability_id: anyway_control_model::OcaID16,
-    ) -> Result<anyway_control_model::OcaMediaStreamModeCapability, anyway_control_model::OcaStatus> {
+    ) -> Result<
+        anyway_control_model::OcaMediaStreamModeCapability,
+        anyway_control_model::OcaStatus,
+    > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
     }
     /// Method 3.18 (`GetTransportTimingParameters`).
     fn get_transport_timing_parameters(
         &mut self,
         cx: &mut Context<'_>,
-    ) -> Result<anyway_control_model::OcaMediaTransportTimingParameters, anyway_control_model::OcaStatus> {
+    ) -> Result<
+        anyway_control_model::OcaMediaTransportTimingParameters,
+        anyway_control_model::OcaStatus,
+    > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
     }
     /// Method 3.19 (`SetTransportTimingParameters`).
@@ -3826,14 +4203,20 @@ pub trait OcaMediaTransportApplication: OcaNetworkApplication {
     fn get_alignment_level_limits(
         &mut self,
         cx: &mut Context<'_>,
-    ) -> Result<anyway_control_model::OcaInterval<anyway_control_model::OcaDBFS>, anyway_control_model::OcaStatus> {
+    ) -> Result<
+        anyway_control_model::OcaInterval<anyway_control_model::OcaDBFS>,
+        anyway_control_model::OcaStatus,
+    > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
     }
     /// Method 3.21 (`GetEndpoints`).
     fn get_endpoints(
         &mut self,
         cx: &mut Context<'_>,
-    ) -> Result<Vec<anyway_control_model::OcaMediaStreamEndpoint>, anyway_control_model::OcaStatus> {
+    ) -> Result<
+        Vec<anyway_control_model::OcaMediaStreamEndpoint>,
+        anyway_control_model::OcaStatus,
+    > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
     }
     /// Method 3.22 (`GetEndpoint`).
@@ -3841,7 +4224,10 @@ pub trait OcaMediaTransportApplication: OcaNetworkApplication {
         &mut self,
         cx: &mut Context<'_>,
         id: anyway_control_model::OcaMediaStreamEndpointID,
-    ) -> Result<anyway_control_model::OcaMediaStreamEndpoint, anyway_control_model::OcaStatus> {
+    ) -> Result<
+        anyway_control_model::OcaMediaStreamEndpoint,
+        anyway_control_model::OcaStatus,
+    > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
     }
     /// Method 3.23 (`GetEndpointStatuses`).
@@ -3862,7 +4248,10 @@ pub trait OcaMediaTransportApplication: OcaNetworkApplication {
         &mut self,
         cx: &mut Context<'_>,
         id: anyway_control_model::OcaMediaStreamEndpointID,
-    ) -> Result<anyway_control_model::OcaMediaStreamEndpointStatus, anyway_control_model::OcaStatus> {
+    ) -> Result<
+        anyway_control_model::OcaMediaStreamEndpointStatus,
+        anyway_control_model::OcaStatus,
+    > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
     }
     /// Method 3.25 (`AddEndpoint`).
@@ -3871,7 +4260,10 @@ pub trait OcaMediaTransportApplication: OcaNetworkApplication {
         cx: &mut Context<'_>,
         endpoint: anyway_control_model::OcaMediaStreamEndpoint,
         initial_status: anyway_control_model::OcaMediaStreamEndpointState,
-    ) -> Result<anyway_control_model::OcaMediaStreamEndpoint, anyway_control_model::OcaStatus> {
+    ) -> Result<
+        anyway_control_model::OcaMediaStreamEndpoint,
+        anyway_control_model::OcaStatus,
+    > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
     }
     /// Method 3.26 (`DeleteEndpoint`).
@@ -4031,7 +4423,10 @@ pub trait OcaMediaTransportNetwork: OcaApplicationNetwork {
     fn get_media_protocol(
         &mut self,
         cx: &mut Context<'_>,
-    ) -> Result<anyway_control_model::OcaNetworkMediaProtocol, anyway_control_model::OcaStatus> {
+    ) -> Result<
+        anyway_control_model::OcaNetworkMediaProtocol,
+        anyway_control_model::OcaStatus,
+    > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
     }
     /// Method 3.2 (`GetPorts`).
@@ -4090,7 +4485,10 @@ pub trait OcaMediaTransportNetwork: OcaApplicationNetwork {
     fn get_source_connectors(
         &mut self,
         cx: &mut Context<'_>,
-    ) -> Result<Vec<anyway_control_model::OcaMediaSourceConnector>, anyway_control_model::OcaStatus> {
+    ) -> Result<
+        Vec<anyway_control_model::OcaMediaSourceConnector>,
+        anyway_control_model::OcaStatus,
+    > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
     }
     /// Method 3.10 (`GetSourceConnector`).
@@ -4098,14 +4496,20 @@ pub trait OcaMediaTransportNetwork: OcaApplicationNetwork {
         &mut self,
         cx: &mut Context<'_>,
         id: anyway_control_model::OcaMediaConnectorID,
-    ) -> Result<anyway_control_model::OcaMediaSourceConnector, anyway_control_model::OcaStatus> {
+    ) -> Result<
+        anyway_control_model::OcaMediaSourceConnector,
+        anyway_control_model::OcaStatus,
+    > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
     }
     /// Method 3.11 (`GetSinkConnectors`).
     fn get_sink_connectors(
         &mut self,
         cx: &mut Context<'_>,
-    ) -> Result<Vec<anyway_control_model::OcaMediaSinkConnector>, anyway_control_model::OcaStatus> {
+    ) -> Result<
+        Vec<anyway_control_model::OcaMediaSinkConnector>,
+        anyway_control_model::OcaStatus,
+    > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
     }
     /// Method 3.12 (`GetSinkConnector`).
@@ -4113,14 +4517,20 @@ pub trait OcaMediaTransportNetwork: OcaApplicationNetwork {
         &mut self,
         cx: &mut Context<'_>,
         id: anyway_control_model::OcaMediaConnectorID,
-    ) -> Result<anyway_control_model::OcaMediaSinkConnector, anyway_control_model::OcaStatus> {
+    ) -> Result<
+        anyway_control_model::OcaMediaSinkConnector,
+        anyway_control_model::OcaStatus,
+    > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
     }
     /// Method 3.13 (`GetConnectorsStatuses`).
     fn get_connectors_statuses(
         &mut self,
         cx: &mut Context<'_>,
-    ) -> Result<Vec<anyway_control_model::OcaMediaConnectorStatus>, anyway_control_model::OcaStatus> {
+    ) -> Result<
+        Vec<anyway_control_model::OcaMediaConnectorStatus>,
+        anyway_control_model::OcaStatus,
+    > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
     }
     /// Method 3.14 (`GetConnectorStatus`).
@@ -4128,7 +4538,10 @@ pub trait OcaMediaTransportNetwork: OcaApplicationNetwork {
         &mut self,
         cx: &mut Context<'_>,
         connector_id: anyway_control_model::OcaMediaConnectorID,
-    ) -> Result<anyway_control_model::OcaMediaConnectorStatus, anyway_control_model::OcaStatus> {
+    ) -> Result<
+        anyway_control_model::OcaMediaConnectorStatus,
+        anyway_control_model::OcaStatus,
+    > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
     }
     /// Method 3.15 (`AddSourceConnector`).
@@ -4146,7 +4559,10 @@ pub trait OcaMediaTransportNetwork: OcaApplicationNetwork {
         cx: &mut Context<'_>,
         initial_status: anyway_control_model::OcaMediaConnectorStatus,
         connector: anyway_control_model::OcaMediaSinkConnector,
-    ) -> Result<anyway_control_model::OcaMediaSinkConnector, anyway_control_model::OcaStatus> {
+    ) -> Result<
+        anyway_control_model::OcaMediaSinkConnector,
+        anyway_control_model::OcaStatus,
+    > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
     }
     /// Method 3.17 (`ControlConnector`).
@@ -4231,7 +4647,11 @@ pub trait OcaMediaTransportNetwork: OcaApplicationNetwork {
         &mut self,
         cx: &mut Context<'_>,
     ) -> Result<
-        (anyway_control_model::OcaDBFS, anyway_control_model::OcaDBFS, anyway_control_model::OcaDBFS),
+        (
+            anyway_control_model::OcaDBFS,
+            anyway_control_model::OcaDBFS,
+            anyway_control_model::OcaDBFS,
+        ),
         anyway_control_model::OcaStatus,
     > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
@@ -4241,7 +4661,11 @@ pub trait OcaMediaTransportNetwork: OcaApplicationNetwork {
         &mut self,
         cx: &mut Context<'_>,
     ) -> Result<
-        (anyway_control_model::OcaDB, anyway_control_model::OcaDB, anyway_control_model::OcaDB),
+        (
+            anyway_control_model::OcaDB,
+            anyway_control_model::OcaDB,
+            anyway_control_model::OcaDB,
+        ),
         anyway_control_model::OcaStatus,
     > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
@@ -4259,7 +4683,10 @@ pub trait OcaMediaTransportSessionAgent: OcaAgent {
     fn get_sessions(
         &mut self,
         cx: &mut Context<'_>,
-    ) -> Result<Vec<anyway_control_model::OcaMediaTransportSession>, anyway_control_model::OcaStatus> {
+    ) -> Result<
+        Vec<anyway_control_model::OcaMediaTransportSession>,
+        anyway_control_model::OcaStatus,
+    > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
     }
     /// Method 3.3 (`GetSession`).
@@ -4267,7 +4694,10 @@ pub trait OcaMediaTransportSessionAgent: OcaAgent {
         &mut self,
         cx: &mut Context<'_>,
         id: anyway_control_model::OcaMediaTransportSessionID,
-    ) -> Result<anyway_control_model::OcaMediaTransportSession, anyway_control_model::OcaStatus> {
+    ) -> Result<
+        anyway_control_model::OcaMediaTransportSession,
+        anyway_control_model::OcaStatus,
+    > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
     }
     /// Method 3.4 (`AddSession`).
@@ -4275,7 +4705,10 @@ pub trait OcaMediaTransportSessionAgent: OcaAgent {
         &mut self,
         cx: &mut Context<'_>,
         session: anyway_control_model::OcaMediaTransportSession,
-    ) -> Result<anyway_control_model::OcaMediaTransportSession, anyway_control_model::OcaStatus> {
+    ) -> Result<
+        anyway_control_model::OcaMediaTransportSession,
+        anyway_control_model::OcaStatus,
+    > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
     }
     /// Method 3.5 (`ConfigureSession`).
@@ -4348,7 +4781,10 @@ pub trait OcaMediaTransportSessionAgent: OcaAgent {
         &mut self,
         cx: &mut Context<'_>,
         id: anyway_control_model::OcaMediaTransportSessionID,
-    ) -> Result<anyway_control_model::OcaMediaTransportSessionStatus, anyway_control_model::OcaStatus> {
+    ) -> Result<
+        anyway_control_model::OcaMediaTransportSessionStatus,
+        anyway_control_model::OcaStatus,
+    > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
     }
     /// Method 3.13 (`AddConnection`).
@@ -4395,7 +4831,10 @@ pub trait OcaMediaTransportSessionAgent: OcaAgent {
     fn get_adaptation_data(
         &mut self,
         cx: &mut Context<'_>,
-    ) -> Result<anyway_control_model::OcaAdaptationData, anyway_control_model::OcaStatus> {
+    ) -> Result<
+        anyway_control_model::OcaAdaptationData,
+        anyway_control_model::OcaStatus,
+    > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
     }
     /// Method 3.18 (`SetAdaptationData`).
@@ -4430,14 +4869,20 @@ pub trait OcaNetwork: OcaAgent {
     fn get_link_type(
         &mut self,
         cx: &mut Context<'_>,
-    ) -> Result<anyway_control_model::OcaNetworkLinkType, anyway_control_model::OcaStatus> {
+    ) -> Result<
+        anyway_control_model::OcaNetworkLinkType,
+        anyway_control_model::OcaStatus,
+    > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
     }
     /// Method 3.2 (`GetIDAdvertised`).
     fn get_id_advertised(
         &mut self,
         cx: &mut Context<'_>,
-    ) -> Result<anyway_control_model::OcaApplicationNetworkServiceID, anyway_control_model::OcaStatus> {
+    ) -> Result<
+        anyway_control_model::OcaApplicationNetworkServiceID,
+        anyway_control_model::OcaStatus,
+    > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
     }
     /// Method 3.3 (`SetIDAdvertised`).
@@ -4452,28 +4897,40 @@ pub trait OcaNetwork: OcaAgent {
     fn get_control_protocol(
         &mut self,
         cx: &mut Context<'_>,
-    ) -> Result<anyway_control_model::OcaNetworkControlProtocol, anyway_control_model::OcaStatus> {
+    ) -> Result<
+        anyway_control_model::OcaNetworkControlProtocol,
+        anyway_control_model::OcaStatus,
+    > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
     }
     /// Method 3.5 (`GetMediaProtocol`).
     fn get_media_protocol(
         &mut self,
         cx: &mut Context<'_>,
-    ) -> Result<anyway_control_model::OcaNetworkMediaProtocol, anyway_control_model::OcaStatus> {
+    ) -> Result<
+        anyway_control_model::OcaNetworkMediaProtocol,
+        anyway_control_model::OcaStatus,
+    > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
     }
     /// Method 3.6 (`GetStatus`).
     fn get_status(
         &mut self,
         cx: &mut Context<'_>,
-    ) -> Result<anyway_control_model::OcaNetworkStatus, anyway_control_model::OcaStatus> {
+    ) -> Result<
+        anyway_control_model::OcaNetworkStatus,
+        anyway_control_model::OcaStatus,
+    > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
     }
     /// Method 3.7 (`GetStatistics`).
     fn get_statistics(
         &mut self,
         cx: &mut Context<'_>,
-    ) -> Result<anyway_control_model::OcaNetworkStatistics, anyway_control_model::OcaStatus> {
+    ) -> Result<
+        anyway_control_model::OcaNetworkStatistics,
+        anyway_control_model::OcaStatus,
+    > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
     }
     /// Method 3.8 (`ResetStatistics`).
@@ -4487,7 +4944,10 @@ pub trait OcaNetwork: OcaAgent {
     fn get_system_interfaces(
         &mut self,
         cx: &mut Context<'_>,
-    ) -> Result<Vec<anyway_control_model::OcaNetworkSystemInterfaceID>, anyway_control_model::OcaStatus> {
+    ) -> Result<
+        Vec<anyway_control_model::OcaNetworkSystemInterfaceID>,
+        anyway_control_model::OcaStatus,
+    > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
     }
     /// Method 3.10 (`SetSystemInterfaces`).
@@ -4506,11 +4966,17 @@ pub trait OcaNetwork: OcaAgent {
         Err(anyway_control_model::OcaStatus::NotImplemented)
     }
     /// Method 3.12 (`Startup`).
-    fn startup(&mut self, cx: &mut Context<'_>) -> Result<(), anyway_control_model::OcaStatus> {
+    fn startup(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<(), anyway_control_model::OcaStatus> {
         Err(anyway_control_model::OcaStatus::NotImplemented)
     }
     /// Method 3.13 (`Shutdown`).
-    fn shutdown(&mut self, cx: &mut Context<'_>) -> Result<(), anyway_control_model::OcaStatus> {
+    fn shutdown(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<(), anyway_control_model::OcaStatus> {
         Err(anyway_control_model::OcaStatus::NotImplemented)
     }
 }
@@ -4576,7 +5042,10 @@ pub trait OcaNetworkApplication: OcaRoot {
     fn get_adaptation_data(
         &mut self,
         cx: &mut Context<'_>,
-    ) -> Result<anyway_control_model::OcaAdaptationData, anyway_control_model::OcaStatus> {
+    ) -> Result<
+        anyway_control_model::OcaAdaptationData,
+        anyway_control_model::OcaStatus,
+    > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
     }
     /// Method 2.9 (`SetAdaptationData`).
@@ -4761,7 +5230,10 @@ pub trait OcaNetworkInterface: OcaRoot {
     fn get_status(
         &mut self,
         cx: &mut Context<'_>,
-    ) -> Result<anyway_control_model::OcaNetworkInterfaceStatus, anyway_control_model::OcaStatus> {
+    ) -> Result<
+        anyway_control_model::OcaNetworkInterfaceStatus,
+        anyway_control_model::OcaStatus,
+    > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
     }
     /// Method 2.19 (`GetErrorCode`).
@@ -4874,7 +5346,10 @@ pub trait OcaNetworkSignalChannel: OcaWorker {
     fn get_id_advertised(
         &mut self,
         cx: &mut Context<'_>,
-    ) -> Result<anyway_control_model::OcaNetworkSignalChannelID, anyway_control_model::OcaStatus> {
+    ) -> Result<
+        anyway_control_model::OcaNetworkSignalChannelID,
+        anyway_control_model::OcaStatus,
+    > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
     }
     /// Method 3.2 (`SetIDAdvertised`).
@@ -4934,7 +5409,10 @@ pub trait OcaNetworkSignalChannel: OcaWorker {
     fn get_remote_channel_id(
         &mut self,
         cx: &mut Context<'_>,
-    ) -> Result<anyway_control_model::OcaNetworkSignalChannelID, anyway_control_model::OcaStatus> {
+    ) -> Result<
+        anyway_control_model::OcaNetworkSignalChannelID,
+        anyway_control_model::OcaStatus,
+    > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
     }
     /// Method 3.9 (`SetRemoteChannelID`).
@@ -4949,14 +5427,20 @@ pub trait OcaNetworkSignalChannel: OcaWorker {
     fn get_source_or_sink(
         &mut self,
         cx: &mut Context<'_>,
-    ) -> Result<anyway_control_model::OcaNetworkMediaSourceOrSink, anyway_control_model::OcaStatus> {
+    ) -> Result<
+        anyway_control_model::OcaNetworkMediaSourceOrSink,
+        anyway_control_model::OcaStatus,
+    > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
     }
     /// Method 3.11 (`GetStatus`).
     fn get_status(
         &mut self,
         cx: &mut Context<'_>,
-    ) -> Result<anyway_control_model::OcaNetworkSignalChannelStatus, anyway_control_model::OcaStatus> {
+    ) -> Result<
+        anyway_control_model::OcaNetworkSignalChannelStatus,
+        anyway_control_model::OcaStatus,
+    > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
     }
 }
@@ -4972,7 +5456,10 @@ pub trait OcaNumericObserver: OcaAgent {
     fn get_state(
         &mut self,
         cx: &mut Context<'_>,
-    ) -> Result<anyway_control_model::OcaObserverState, anyway_control_model::OcaStatus> {
+    ) -> Result<
+        anyway_control_model::OcaObserverState,
+        anyway_control_model::OcaStatus,
+    > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
     }
     /// Method 3.3 (`GetObservedProperty`).
@@ -5009,7 +5496,10 @@ pub trait OcaNumericObserver: OcaAgent {
     fn get_operator(
         &mut self,
         cx: &mut Context<'_>,
-    ) -> Result<anyway_control_model::OcaRelationalOperator, anyway_control_model::OcaStatus> {
+    ) -> Result<
+        anyway_control_model::OcaRelationalOperator,
+        anyway_control_model::OcaStatus,
+    > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
     }
     /// Method 3.8 (`SetOperator`).
@@ -5078,14 +5568,20 @@ pub trait OcaNumericObserverList: OcaAgent {
     fn get_state(
         &mut self,
         cx: &mut Context<'_>,
-    ) -> Result<anyway_control_model::OcaObserverState, anyway_control_model::OcaStatus> {
+    ) -> Result<
+        anyway_control_model::OcaObserverState,
+        anyway_control_model::OcaStatus,
+    > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
     }
     /// Method 3.3 (`GetObservedProperties`).
     fn get_observed_properties(
         &mut self,
         cx: &mut Context<'_>,
-    ) -> Result<Vec<anyway_control_model::OcaProperty>, anyway_control_model::OcaStatus> {
+    ) -> Result<
+        Vec<anyway_control_model::OcaProperty>,
+        anyway_control_model::OcaStatus,
+    > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
     }
     /// Method 3.4 (`SetObservedProperties`).
@@ -5115,7 +5611,10 @@ pub trait OcaNumericObserverList: OcaAgent {
     fn get_operator(
         &mut self,
         cx: &mut Context<'_>,
-    ) -> Result<anyway_control_model::OcaRelationalOperator, anyway_control_model::OcaStatus> {
+    ) -> Result<
+        anyway_control_model::OcaRelationalOperator,
+        anyway_control_model::OcaStatus,
+    > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
     }
     /// Method 3.8 (`SetOperator`).
@@ -5178,7 +5677,11 @@ pub trait OcaPanBalance: OcaActuator {
         &mut self,
         cx: &mut Context<'_>,
     ) -> Result<
-        (anyway_control_model::OcaFloat32, anyway_control_model::OcaFloat32, anyway_control_model::OcaFloat32),
+        (
+            anyway_control_model::OcaFloat32,
+            anyway_control_model::OcaFloat32,
+            anyway_control_model::OcaFloat32,
+        ),
         anyway_control_model::OcaStatus,
     > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
@@ -5196,7 +5699,11 @@ pub trait OcaPanBalance: OcaActuator {
         &mut self,
         cx: &mut Context<'_>,
     ) -> Result<
-        (anyway_control_model::OcaDB, anyway_control_model::OcaDB, anyway_control_model::OcaDB),
+        (
+            anyway_control_model::OcaDB,
+            anyway_control_model::OcaDB,
+            anyway_control_model::OcaDB,
+        ),
         anyway_control_model::OcaStatus,
     > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
@@ -5215,14 +5722,20 @@ pub trait OcaPhysicalPosition: OcaAgent {
     fn get_coordinate_system(
         &mut self,
         cx: &mut Context<'_>,
-    ) -> Result<anyway_control_model::OcaPositionCoordinateSystem, anyway_control_model::OcaStatus> {
+    ) -> Result<
+        anyway_control_model::OcaPositionCoordinateSystem,
+        anyway_control_model::OcaStatus,
+    > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
     }
     /// Method 3.2 (`GetPositionDescriptorFieldFlags`).
     fn get_position_descriptor_field_flags(
         &mut self,
         cx: &mut Context<'_>,
-    ) -> Result<anyway_control_model::OcaPositionDescriptorFieldFlags, anyway_control_model::OcaStatus> {
+    ) -> Result<
+        anyway_control_model::OcaPositionDescriptorFieldFlags,
+        anyway_control_model::OcaStatus,
+    > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
     }
     /// Method 3.3 (`GetPositionDescriptor`).
@@ -5253,7 +5766,10 @@ pub trait OcaPolarity: OcaActuator {
     fn get_state(
         &mut self,
         cx: &mut Context<'_>,
-    ) -> Result<anyway_control_model::OcaPolarityState, anyway_control_model::OcaStatus> {
+    ) -> Result<
+        anyway_control_model::OcaPolarityState,
+        anyway_control_model::OcaStatus,
+    > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
     }
     /// Method 4.2 (`SetState`).
@@ -5342,7 +5858,10 @@ pub trait OcaPowerSupply: OcaAgent {
     fn get_type(
         &mut self,
         cx: &mut Context<'_>,
-    ) -> Result<anyway_control_model::OcaPowerSupplyType, anyway_control_model::OcaStatus> {
+    ) -> Result<
+        anyway_control_model::OcaPowerSupplyType,
+        anyway_control_model::OcaStatus,
+    > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
     }
     /// Method 3.2 (`GetModelInfo`).
@@ -5356,7 +5875,10 @@ pub trait OcaPowerSupply: OcaAgent {
     fn get_state(
         &mut self,
         cx: &mut Context<'_>,
-    ) -> Result<anyway_control_model::OcaPowerSupplyState, anyway_control_model::OcaStatus> {
+    ) -> Result<
+        anyway_control_model::OcaPowerSupplyState,
+        anyway_control_model::OcaStatus,
+    > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
     }
     /// Method 3.4 (`SetState`).
@@ -5392,7 +5914,10 @@ pub trait OcaPowerSupply: OcaAgent {
     fn get_location(
         &mut self,
         cx: &mut Context<'_>,
-    ) -> Result<anyway_control_model::OcaPowerSupplyLocation, anyway_control_model::OcaStatus> {
+    ) -> Result<
+        anyway_control_model::OcaPowerSupplyLocation,
+        anyway_control_model::OcaStatus,
+    > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
     }
 }
@@ -5401,7 +5926,10 @@ pub trait OcaProgram: OcaDataset {
     fn get_supported_run_modes(
         &mut self,
         cx: &mut Context<'_>,
-    ) -> Result<Vec<anyway_control_model::OcaProgramRunMode>, anyway_control_model::OcaStatus> {
+    ) -> Result<
+        Vec<anyway_control_model::OcaProgramRunMode>,
+        anyway_control_model::OcaStatus,
+    > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
     }
     /// Method 3.2 (`SetSupportedRunModes`).
@@ -5504,7 +6032,10 @@ pub trait OcaRamper: OcaAgent {
     fn get_interpolation_law(
         &mut self,
         cx: &mut Context<'_>,
-    ) -> Result<anyway_control_model::OcaRamperInterpolationLaw, anyway_control_model::OcaStatus> {
+    ) -> Result<
+        anyway_control_model::OcaRamperInterpolationLaw,
+        anyway_control_model::OcaStatus,
+    > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
     }
     /// Method 3.12 (`SetInterpolationLaw`).
@@ -5551,7 +6082,10 @@ pub trait OcaRoot {
     fn get_class_identification(
         &mut self,
         cx: &mut Context<'_>,
-    ) -> Result<anyway_control_model::OcaClassIdentification, anyway_control_model::OcaStatus> {
+    ) -> Result<
+        anyway_control_model::OcaClassIdentification,
+        anyway_control_model::OcaStatus,
+    > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
     }
     /// Method 1.2 (`GetLockable`).
@@ -5569,7 +6103,10 @@ pub trait OcaRoot {
         Err(anyway_control_model::OcaStatus::NotImplemented)
     }
     /// Method 1.4 (`Unlock`).
-    fn unlock(&mut self, cx: &mut Context<'_>) -> Result<(), anyway_control_model::OcaStatus> {
+    fn unlock(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<(), anyway_control_model::OcaStatus> {
         Err(anyway_control_model::OcaStatus::NotImplemented)
     }
     /// Method 1.5 (`GetRole`).
@@ -5599,7 +6136,10 @@ pub trait OcaSamplingRateConverter: OcaActuator {
     fn get_type(
         &mut self,
         cx: &mut Context<'_>,
-    ) -> Result<anyway_control_model::OcaSamplingRateConverterType, anyway_control_model::OcaStatus> {
+    ) -> Result<
+        anyway_control_model::OcaSamplingRateConverterType,
+        anyway_control_model::OcaStatus,
+    > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
     }
 }
@@ -5650,7 +6190,10 @@ pub trait OcaSensor: OcaWorker {
     fn get_reading_state(
         &mut self,
         cx: &mut Context<'_>,
-    ) -> Result<anyway_control_model::OcaSensorReadingState, anyway_control_model::OcaStatus> {
+    ) -> Result<
+        anyway_control_model::OcaSensorReadingState,
+        anyway_control_model::OcaStatus,
+    > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
     }
 }
@@ -5704,7 +6247,11 @@ pub trait OcaSignalGenerator: OcaActuator {
         &mut self,
         cx: &mut Context<'_>,
     ) -> Result<
-        (anyway_control_model::OcaDBz, anyway_control_model::OcaDBz, anyway_control_model::OcaDBz),
+        (
+            anyway_control_model::OcaDBz,
+            anyway_control_model::OcaDBz,
+            anyway_control_model::OcaDBz,
+        ),
         anyway_control_model::OcaStatus,
     > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
@@ -5792,11 +6339,17 @@ pub trait OcaSignalGenerator: OcaActuator {
         Err(anyway_control_model::OcaStatus::NotImplemented)
     }
     /// Method 4.16 (`Start`).
-    fn start(&mut self, cx: &mut Context<'_>) -> Result<(), anyway_control_model::OcaStatus> {
+    fn start(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<(), anyway_control_model::OcaStatus> {
         Err(anyway_control_model::OcaStatus::NotImplemented)
     }
     /// Method 4.17 (`Stop`).
-    fn stop(&mut self, cx: &mut Context<'_>) -> Result<(), anyway_control_model::OcaStatus> {
+    fn stop(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<(), anyway_control_model::OcaStatus> {
         Err(anyway_control_model::OcaStatus::NotImplemented)
     }
     /// Method 4.18 (`SetMultiple`).
@@ -5823,7 +6376,11 @@ pub trait OcaStateSensor: OcaSensor {
         &mut self,
         cx: &mut Context<'_>,
     ) -> Result<
-        (anyway_control_model::OcaUint16, anyway_control_model::OcaUint16, anyway_control_model::OcaUint16),
+        (
+            anyway_control_model::OcaUint16,
+            anyway_control_model::OcaUint16,
+            anyway_control_model::OcaUint16,
+        ),
         anyway_control_model::OcaStatus,
     > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
@@ -5865,7 +6422,10 @@ pub trait OcaStreamConnector: OcaAgent {
     fn get_id_advertised(
         &mut self,
         cx: &mut Context<'_>,
-    ) -> Result<anyway_control_model::OcaStreamConnectorID, anyway_control_model::OcaStatus> {
+    ) -> Result<
+        anyway_control_model::OcaStreamConnectorID,
+        anyway_control_model::OcaStatus,
+    > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
     }
     /// Method 3.4 (`SetIDAdvertised`).
@@ -5880,7 +6440,10 @@ pub trait OcaStreamConnector: OcaAgent {
     fn get_source_or_sink(
         &mut self,
         cx: &mut Context<'_>,
-    ) -> Result<anyway_control_model::OcaNetworkMediaSourceOrSink, anyway_control_model::OcaStatus> {
+    ) -> Result<
+        anyway_control_model::OcaNetworkMediaSourceOrSink,
+        anyway_control_model::OcaStatus,
+    > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
     }
     /// Method 3.6 (`SetSourceOrSink`).
@@ -5916,7 +6479,10 @@ pub trait OcaStreamConnector: OcaAgent {
         &mut self,
         cx: &mut Context<'_>,
     ) -> Result<
-        anyway_control_model::OcaMap<anyway_control_model::OcaStreamIndex, anyway_control_model::OcaStream>,
+        anyway_control_model::OcaMap<
+            anyway_control_model::OcaStreamIndex,
+            anyway_control_model::OcaStream,
+        >,
         anyway_control_model::OcaStatus,
     > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
@@ -5938,7 +6504,10 @@ pub trait OcaStreamConnector: OcaAgent {
     fn get_status(
         &mut self,
         cx: &mut Context<'_>,
-    ) -> Result<anyway_control_model::OcaStreamConnectorStatus, anyway_control_model::OcaStatus> {
+    ) -> Result<
+        anyway_control_model::OcaStreamConnectorStatus,
+        anyway_control_model::OcaStatus,
+    > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
     }
 }
@@ -5948,14 +6517,20 @@ pub trait OcaStreamNetwork: OcaAgent {
     fn get_link_type(
         &mut self,
         cx: &mut Context<'_>,
-    ) -> Result<anyway_control_model::OcaNetworkLinkType, anyway_control_model::OcaStatus> {
+    ) -> Result<
+        anyway_control_model::OcaNetworkLinkType,
+        anyway_control_model::OcaStatus,
+    > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
     }
     /// Method 3.2 (`GetIDAdvertised`).
     fn get_id_advertised(
         &mut self,
         cx: &mut Context<'_>,
-    ) -> Result<anyway_control_model::OcaNetworkNodeID, anyway_control_model::OcaStatus> {
+    ) -> Result<
+        anyway_control_model::OcaNetworkNodeID,
+        anyway_control_model::OcaStatus,
+    > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
     }
     /// Method 3.3 (`SetIDAdvertised`).
@@ -5970,28 +6545,40 @@ pub trait OcaStreamNetwork: OcaAgent {
     fn get_control_protocol(
         &mut self,
         cx: &mut Context<'_>,
-    ) -> Result<anyway_control_model::OcaNetworkControlProtocol, anyway_control_model::OcaStatus> {
+    ) -> Result<
+        anyway_control_model::OcaNetworkControlProtocol,
+        anyway_control_model::OcaStatus,
+    > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
     }
     /// Method 3.5 (`GetMediaProtocol`).
     fn get_media_protocol(
         &mut self,
         cx: &mut Context<'_>,
-    ) -> Result<anyway_control_model::OcaNetworkMediaProtocol, anyway_control_model::OcaStatus> {
+    ) -> Result<
+        anyway_control_model::OcaNetworkMediaProtocol,
+        anyway_control_model::OcaStatus,
+    > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
     }
     /// Method 3.6 (`GetStatus`).
     fn get_status(
         &mut self,
         cx: &mut Context<'_>,
-    ) -> Result<anyway_control_model::OcaNetworkStatus, anyway_control_model::OcaStatus> {
+    ) -> Result<
+        anyway_control_model::OcaNetworkStatus,
+        anyway_control_model::OcaStatus,
+    > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
     }
     /// Method 3.7 (`GetStatistics`).
     fn get_statistics(
         &mut self,
         cx: &mut Context<'_>,
-    ) -> Result<anyway_control_model::OcaNetworkStatistics, anyway_control_model::OcaStatus> {
+    ) -> Result<
+        anyway_control_model::OcaNetworkStatistics,
+        anyway_control_model::OcaStatus,
+    > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
     }
     /// Method 3.8 (`ResetStatistics`).
@@ -6005,7 +6592,10 @@ pub trait OcaStreamNetwork: OcaAgent {
     fn get_system_interfaces(
         &mut self,
         cx: &mut Context<'_>,
-    ) -> Result<Vec<anyway_control_model::OcaNetworkSystemInterfaceID>, anyway_control_model::OcaStatus> {
+    ) -> Result<
+        Vec<anyway_control_model::OcaNetworkSystemInterfaceID>,
+        anyway_control_model::OcaStatus,
+    > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
     }
     /// Method 3.10 (`SetSystemInterfaces`).
@@ -6077,11 +6667,17 @@ pub trait OcaStreamNetwork: OcaAgent {
         Err(anyway_control_model::OcaStatus::NotImplemented)
     }
     /// Method 3.19 (`Startup`).
-    fn startup(&mut self, cx: &mut Context<'_>) -> Result<(), anyway_control_model::OcaStatus> {
+    fn startup(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<(), anyway_control_model::OcaStatus> {
         Err(anyway_control_model::OcaStatus::NotImplemented)
     }
     /// Method 3.20 (`Shutdown`).
-    fn shutdown(&mut self, cx: &mut Context<'_>) -> Result<(), anyway_control_model::OcaStatus> {
+    fn shutdown(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<(), anyway_control_model::OcaStatus> {
         Err(anyway_control_model::OcaStatus::NotImplemented)
     }
 }
@@ -6296,7 +6892,11 @@ pub trait OcaSwitch: OcaActuator {
         &mut self,
         cx: &mut Context<'_>,
     ) -> Result<
-        (anyway_control_model::OcaUint16, anyway_control_model::OcaUint16, anyway_control_model::OcaUint16),
+        (
+            anyway_control_model::OcaUint16,
+            anyway_control_model::OcaUint16,
+            anyway_control_model::OcaUint16,
+        ),
         anyway_control_model::OcaStatus,
     > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
@@ -6442,7 +7042,10 @@ pub trait OcaTaskAgent: OcaAgent {
     fn get_operational_state(
         &mut self,
         cx: &mut Context<'_>,
-    ) -> Result<anyway_control_model::OcaTaskOperationalState, anyway_control_model::OcaStatus> {
+    ) -> Result<
+        anyway_control_model::OcaTaskOperationalState,
+        anyway_control_model::OcaStatus,
+    > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
     }
     /// Method 3.10 (`GetExecutableONo`).
@@ -6463,7 +7066,10 @@ pub trait OcaTaskAgent: OcaAgent {
     fn get_run_mode(
         &mut self,
         cx: &mut Context<'_>,
-    ) -> Result<anyway_control_model::OcaProgramRunMode, anyway_control_model::OcaStatus> {
+    ) -> Result<
+        anyway_control_model::OcaProgramRunMode,
+        anyway_control_model::OcaStatus,
+    > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
     }
 }
@@ -6510,7 +7116,10 @@ pub trait OcaTaskManager: OcaManager {
     fn get_state(
         &mut self,
         cx: &mut Context<'_>,
-    ) -> Result<anyway_control_model::OcaTaskManagerState, anyway_control_model::OcaStatus> {
+    ) -> Result<
+        anyway_control_model::OcaTaskManagerState,
+        anyway_control_model::OcaStatus,
+    > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
     }
     /// Method 3.6 (`GetTaskStatuses`).
@@ -6541,7 +7150,10 @@ pub trait OcaTaskManager: OcaManager {
         &mut self,
         cx: &mut Context<'_>,
     ) -> Result<
-        anyway_control_model::OcaMap<anyway_control_model::OcaTaskID, anyway_control_model::OcaTask>,
+        anyway_control_model::OcaMap<
+            anyway_control_model::OcaTaskID,
+            anyway_control_model::OcaTask,
+        >,
         anyway_control_model::OcaStatus,
     > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
@@ -6605,7 +7217,10 @@ pub trait OcaTaskScheduler: OcaAgent {
     fn get_state(
         &mut self,
         cx: &mut Context<'_>,
-    ) -> Result<anyway_control_model::OcaTaskSchedulerState, anyway_control_model::OcaStatus> {
+    ) -> Result<
+        anyway_control_model::OcaTaskSchedulerState,
+        anyway_control_model::OcaStatus,
+    > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
     }
     /// Method 3.6 (`GetTaskAgents`).
@@ -6619,7 +7234,10 @@ pub trait OcaTaskScheduler: OcaAgent {
     fn get_job_queue(
         &mut self,
         cx: &mut Context<'_>,
-    ) -> Result<Vec<anyway_control_model::OcaJobQueueItem>, anyway_control_model::OcaStatus> {
+    ) -> Result<
+        Vec<anyway_control_model::OcaJobQueueItem>,
+        anyway_control_model::OcaStatus,
+    > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
     }
     /// Method 3.8 (`GetJob`).
@@ -6724,14 +7342,20 @@ pub trait OcaTimeSource: OcaAgent {
     fn get_availability(
         &mut self,
         cx: &mut Context<'_>,
-    ) -> Result<anyway_control_model::OcaTimeSourceAvailability, anyway_control_model::OcaStatus> {
+    ) -> Result<
+        anyway_control_model::OcaTimeSourceAvailability,
+        anyway_control_model::OcaStatus,
+    > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
     }
     /// Method 3.2 (`GetTimeDeliveryMechanism`).
     fn get_time_delivery_mechanism(
         &mut self,
         cx: &mut Context<'_>,
-    ) -> Result<anyway_control_model::OcaTimeDeliveryMechanism, anyway_control_model::OcaStatus> {
+    ) -> Result<
+        anyway_control_model::OcaTimeDeliveryMechanism,
+        anyway_control_model::OcaStatus,
+    > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
     }
     /// Method 3.3 (`SetTimeDeliveryMechanism`).
@@ -6762,7 +7386,10 @@ pub trait OcaTimeSource: OcaAgent {
     fn get_reference_type(
         &mut self,
         cx: &mut Context<'_>,
-    ) -> Result<anyway_control_model::OcaTimeReferenceType, anyway_control_model::OcaStatus> {
+    ) -> Result<
+        anyway_control_model::OcaTimeReferenceType,
+        anyway_control_model::OcaStatus,
+    > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
     }
     /// Method 3.7 (`SetReferenceType`).
@@ -6793,18 +7420,27 @@ pub trait OcaTimeSource: OcaAgent {
     fn get_sync_status(
         &mut self,
         cx: &mut Context<'_>,
-    ) -> Result<anyway_control_model::OcaTimeSourceSyncStatus, anyway_control_model::OcaStatus> {
+    ) -> Result<
+        anyway_control_model::OcaTimeSourceSyncStatus,
+        anyway_control_model::OcaStatus,
+    > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
     }
     /// Method 3.11 (`Reset`).
-    fn reset(&mut self, cx: &mut Context<'_>) -> Result<(), anyway_control_model::OcaStatus> {
+    fn reset(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Result<(), anyway_control_model::OcaStatus> {
         Err(anyway_control_model::OcaStatus::NotImplemented)
     }
     /// Method 3.12 (`GetTimeDeliveryParameters`).
     fn get_time_delivery_parameters(
         &mut self,
         cx: &mut Context<'_>,
-    ) -> Result<anyway_control_model::OcaParameterRecord, anyway_control_model::OcaStatus> {
+    ) -> Result<
+        anyway_control_model::OcaParameterRecord,
+        anyway_control_model::OcaStatus,
+    > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
     }
     /// Method 3.13 (`SetTimeDeliveryParameters`).
@@ -6822,7 +7458,11 @@ pub trait OcaUint16Actuator: OcaBasicActuator {
         &mut self,
         cx: &mut Context<'_>,
     ) -> Result<
-        (anyway_control_model::OcaUint16, anyway_control_model::OcaUint16, anyway_control_model::OcaUint16),
+        (
+            anyway_control_model::OcaUint16,
+            anyway_control_model::OcaUint16,
+            anyway_control_model::OcaUint16,
+        ),
         anyway_control_model::OcaStatus,
     > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
@@ -6842,7 +7482,11 @@ pub trait OcaUint16Sensor: OcaBasicSensor {
         &mut self,
         cx: &mut Context<'_>,
     ) -> Result<
-        (anyway_control_model::OcaUint16, anyway_control_model::OcaUint16, anyway_control_model::OcaUint16),
+        (
+            anyway_control_model::OcaUint16,
+            anyway_control_model::OcaUint16,
+            anyway_control_model::OcaUint16,
+        ),
         anyway_control_model::OcaStatus,
     > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
@@ -6854,7 +7498,11 @@ pub trait OcaUint32Actuator: OcaBasicActuator {
         &mut self,
         cx: &mut Context<'_>,
     ) -> Result<
-        (anyway_control_model::OcaUint32, anyway_control_model::OcaUint32, anyway_control_model::OcaUint32),
+        (
+            anyway_control_model::OcaUint32,
+            anyway_control_model::OcaUint32,
+            anyway_control_model::OcaUint32,
+        ),
         anyway_control_model::OcaStatus,
     > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
@@ -6874,7 +7522,11 @@ pub trait OcaUint32Sensor: OcaBasicSensor {
         &mut self,
         cx: &mut Context<'_>,
     ) -> Result<
-        (anyway_control_model::OcaUint32, anyway_control_model::OcaUint32, anyway_control_model::OcaUint32),
+        (
+            anyway_control_model::OcaUint32,
+            anyway_control_model::OcaUint32,
+            anyway_control_model::OcaUint32,
+        ),
         anyway_control_model::OcaStatus,
     > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
@@ -6886,7 +7538,11 @@ pub trait OcaUint64Actuator: OcaBasicActuator {
         &mut self,
         cx: &mut Context<'_>,
     ) -> Result<
-        (anyway_control_model::OcaUint64, anyway_control_model::OcaUint64, anyway_control_model::OcaUint64),
+        (
+            anyway_control_model::OcaUint64,
+            anyway_control_model::OcaUint64,
+            anyway_control_model::OcaUint64,
+        ),
         anyway_control_model::OcaStatus,
     > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
@@ -6906,7 +7562,11 @@ pub trait OcaUint64Sensor: OcaBasicSensor {
         &mut self,
         cx: &mut Context<'_>,
     ) -> Result<
-        (anyway_control_model::OcaUint64, anyway_control_model::OcaUint64, anyway_control_model::OcaUint64),
+        (
+            anyway_control_model::OcaUint64,
+            anyway_control_model::OcaUint64,
+            anyway_control_model::OcaUint64,
+        ),
         anyway_control_model::OcaStatus,
     > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
@@ -6918,7 +7578,11 @@ pub trait OcaUint8Actuator: OcaBasicActuator {
         &mut self,
         cx: &mut Context<'_>,
     ) -> Result<
-        (anyway_control_model::OcaUint8, anyway_control_model::OcaUint8, anyway_control_model::OcaUint8),
+        (
+            anyway_control_model::OcaUint8,
+            anyway_control_model::OcaUint8,
+            anyway_control_model::OcaUint8,
+        ),
         anyway_control_model::OcaStatus,
     > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
@@ -6938,7 +7602,11 @@ pub trait OcaUint8Sensor: OcaBasicSensor {
         &mut self,
         cx: &mut Context<'_>,
     ) -> Result<
-        (anyway_control_model::OcaUint8, anyway_control_model::OcaUint8, anyway_control_model::OcaUint8),
+        (
+            anyway_control_model::OcaUint8,
+            anyway_control_model::OcaUint8,
+            anyway_control_model::OcaUint8,
+        ),
         anyway_control_model::OcaStatus,
     > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
@@ -6950,7 +7618,11 @@ pub trait OcaVoltageSensor: OcaSensor {
         &mut self,
         cx: &mut Context<'_>,
     ) -> Result<
-        (anyway_control_model::OcaVoltage, anyway_control_model::OcaVoltage, anyway_control_model::OcaVoltage),
+        (
+            anyway_control_model::OcaVoltage,
+            anyway_control_model::OcaVoltage,
+            anyway_control_model::OcaVoltage,
+        ),
         anyway_control_model::OcaStatus,
     > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
@@ -7065,7 +7737,10 @@ pub trait OcaWorker: OcaRoot {
         &mut self,
         cx: &mut Context<'_>,
     ) -> Result<
-        anyway_control_model::OcaMap<anyway_control_model::OcaPortID, anyway_control_model::OcaPortClockMapEntry>,
+        anyway_control_model::OcaMap<
+            anyway_control_model::OcaPortID,
+            anyway_control_model::OcaPortClockMapEntry,
+        >,
         anyway_control_model::OcaStatus,
     > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
@@ -7086,7 +7761,10 @@ pub trait OcaWorker: OcaRoot {
         &mut self,
         cx: &mut Context<'_>,
         id: anyway_control_model::OcaPortID,
-    ) -> Result<anyway_control_model::OcaPortClockMapEntry, anyway_control_model::OcaStatus> {
+    ) -> Result<
+        anyway_control_model::OcaPortClockMapEntry,
+        anyway_control_model::OcaStatus,
+    > {
         Err(anyway_control_model::OcaStatus::NotImplemented)
     }
     /// Method 2.17 (`SetPortClockMapEntry`).
@@ -7149,7 +7827,11 @@ pub fn dispatch_oca_agent<T: OcaAgent + ?Sized>(
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaAgent>::get_label(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 2 => {
                     let mut r = inputs(param_count, params, 1)?;
@@ -7162,7 +7844,11 @@ pub fn dispatch_oca_agent<T: OcaAgent + ?Sized>(
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaAgent>::get_owner(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 4 => {
                     let r = inputs(param_count, params, 0)?;
@@ -7213,7 +7899,11 @@ pub fn dispatch_oca_application_network<T: OcaApplicationNetwork + ?Sized>(
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaApplicationNetwork>::get_label(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 2 => {
                     let mut r = inputs(param_count, params, 1)?;
@@ -7226,13 +7916,21 @@ pub fn dispatch_oca_application_network<T: OcaApplicationNetwork + ?Sized>(
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaApplicationNetwork>::get_owner(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 4 => {
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaApplicationNetwork>::get_service_id(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 5 => {
                     let mut r = inputs(param_count, params, 1)?;
@@ -7250,7 +7948,11 @@ pub fn dispatch_oca_application_network<T: OcaApplicationNetwork + ?Sized>(
                         obj,
                         cx,
                     )?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 7 => {
                     let mut r = inputs(param_count, params, 1)?;
@@ -7269,13 +7971,21 @@ pub fn dispatch_oca_application_network<T: OcaApplicationNetwork + ?Sized>(
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaApplicationNetwork>::get_state(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 9 => {
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaApplicationNetwork>::get_error_code(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 10 => {
                     let mut r = inputs(param_count, params, 1)?;
@@ -7335,7 +8045,11 @@ pub fn dispatch_oca_audio_level_sensor<T: OcaAudioLevelSensor + ?Sized>(
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaAudioLevelSensor>::get_law(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 2 => {
                     let mut r = inputs(param_count, params, 1)?;
@@ -7458,7 +8172,11 @@ pub fn dispatch_oca_bitstring_actuator<T: OcaBitstringActuator + ?Sized>(
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaBitstringActuator>::get_nr_bits(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 2 => {
                     let mut r = inputs(param_count, params, 1)?;
@@ -7469,7 +8187,11 @@ pub fn dispatch_oca_bitstring_actuator<T: OcaBitstringActuator + ?Sized>(
                         cx,
                         arg_bit_nr,
                     )?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 3 => {
                     let mut r = inputs(param_count, params, 2)?;
@@ -7488,7 +8210,11 @@ pub fn dispatch_oca_bitstring_actuator<T: OcaBitstringActuator + ?Sized>(
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaBitstringActuator>::get_setting(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 5 => {
                     let mut r = inputs(param_count, params, 1)?;
@@ -7532,20 +8258,32 @@ pub fn dispatch_oca_bitstring_sensor<T: OcaBitstringSensor + ?Sized>(
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaBitstringSensor>::get_nr_bits(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 2 => {
                     let mut r = inputs(param_count, params, 1)?;
                     let arg_bit_nr: anyway_control_model::OcaUint16 = input(&mut r)?;
                     inputs_end(&r, param_count, 1)?;
                     let value = <T as OcaBitstringSensor>::get_bit(obj, cx, arg_bit_nr)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 3 => {
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaBitstringSensor>::get_reading(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 _ => Err(OcaStatus::BadMethod),
             }
@@ -7582,7 +8320,11 @@ pub fn dispatch_oca_block<T: OcaBlock + ?Sized>(
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaBlock>::get_type(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 2 => {
                     let mut r = inputs(param_count, params, 2)?;
@@ -7597,7 +8339,11 @@ pub fn dispatch_oca_block<T: OcaBlock + ?Sized>(
                         arg_class_id,
                         arg_construction_parameters,
                     )?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 3 => {
                     let mut r = inputs(param_count, params, 1)?;
@@ -7608,7 +8354,11 @@ pub fn dispatch_oca_block<T: OcaBlock + ?Sized>(
                         cx,
                         arg_factory_o_no,
                     )?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 4 => {
                     let mut r = inputs(param_count, params, 1)?;
@@ -7621,20 +8371,32 @@ pub fn dispatch_oca_block<T: OcaBlock + ?Sized>(
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaBlock>::get_action_objects(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 6 => {
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaBlock>::get_action_objects_recursive(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 7 => {
                     let mut r = inputs(param_count, params, 1)?;
                     let arg_path: anyway_control_model::OcaSignalPath = input(&mut r)?;
                     inputs_end(&r, param_count, 1)?;
                     let value = <T as OcaBlock>::add_signal_path(obj, cx, arg_path)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 8 => {
                     let mut r = inputs(param_count, params, 1)?;
@@ -7647,13 +8409,21 @@ pub fn dispatch_oca_block<T: OcaBlock + ?Sized>(
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaBlock>::get_signal_paths(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 10 => {
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaBlock>::get_signal_paths_recursive(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 11 => {
                     let r = inputs(param_count, params, 0)?;
@@ -7662,19 +8432,31 @@ pub fn dispatch_oca_block<T: OcaBlock + ?Sized>(
                         obj,
                         cx,
                     )?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 12 => {
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaBlock>::apply_param_set(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 13 => {
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaBlock>::get_current_param_set_data(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 14 => {
                     let mut r = inputs(param_count, params, 1)?;
@@ -7693,21 +8475,33 @@ pub fn dispatch_oca_block<T: OcaBlock + ?Sized>(
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaBlock>::get_global_type(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 16 => {
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaBlock>::get_o_no_map(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 17 => {
                     let mut r = inputs(param_count, params, 4)?;
-                    let arg_search_name: anyway_control_model::OcaString = input(&mut r)?;
+                    let arg_search_name: anyway_control_model::OcaString = input(
+                        &mut r,
+                    )?;
                     let arg_name_comparison_type: anyway_control_model::OcaStringComparisonType = input(
                         &mut r,
                     )?;
-                    let arg_search_class_id: anyway_control_model::OcaClassID = input(&mut r)?;
+                    let arg_search_class_id: anyway_control_model::OcaClassID = input(
+                        &mut r,
+                    )?;
                     let arg_result_flags: anyway_control_model::OcaActionObjectSearchResultFlags = input(
                         &mut r,
                     )?;
@@ -7720,15 +8514,23 @@ pub fn dispatch_oca_block<T: OcaBlock + ?Sized>(
                         arg_search_class_id,
                         arg_result_flags,
                     )?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 18 => {
                     let mut r = inputs(param_count, params, 4)?;
-                    let arg_search_name: anyway_control_model::OcaString = input(&mut r)?;
+                    let arg_search_name: anyway_control_model::OcaString = input(
+                        &mut r,
+                    )?;
                     let arg_name_comparison_type: anyway_control_model::OcaStringComparisonType = input(
                         &mut r,
                     )?;
-                    let arg_search_class_id: anyway_control_model::OcaClassID = input(&mut r)?;
+                    let arg_search_class_id: anyway_control_model::OcaClassID = input(
+                        &mut r,
+                    )?;
                     let arg_result_flags: anyway_control_model::OcaActionObjectSearchResultFlags = input(
                         &mut r,
                     )?;
@@ -7741,15 +8543,23 @@ pub fn dispatch_oca_block<T: OcaBlock + ?Sized>(
                         arg_search_class_id,
                         arg_result_flags,
                     )?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 19 => {
                     let mut r = inputs(param_count, params, 4)?;
-                    let arg_search_name: anyway_control_model::OcaString = input(&mut r)?;
+                    let arg_search_name: anyway_control_model::OcaString = input(
+                        &mut r,
+                    )?;
                     let arg_name_comparison_type: anyway_control_model::OcaStringComparisonType = input(
                         &mut r,
                     )?;
-                    let arg_search_class_id: anyway_control_model::OcaClassID = input(&mut r)?;
+                    let arg_search_class_id: anyway_control_model::OcaClassID = input(
+                        &mut r,
+                    )?;
                     let arg_result_flags: anyway_control_model::OcaActionObjectSearchResultFlags = input(
                         &mut r,
                     )?;
@@ -7762,11 +8572,17 @@ pub fn dispatch_oca_block<T: OcaBlock + ?Sized>(
                         arg_search_class_id,
                         arg_result_flags,
                     )?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 20 => {
                     let mut r = inputs(param_count, params, 2)?;
-                    let arg_search_path: anyway_control_model::OcaRolePath = input(&mut r)?;
+                    let arg_search_path: anyway_control_model::OcaRolePath = input(
+                        &mut r,
+                    )?;
                     let arg_result_flags: anyway_control_model::OcaActionObjectSearchResultFlags = input(
                         &mut r,
                     )?;
@@ -7777,13 +8593,21 @@ pub fn dispatch_oca_block<T: OcaBlock + ?Sized>(
                         arg_search_path,
                         arg_result_flags,
                     )?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 21 => {
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaBlock>::get_configurability(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 22 => {
                     let r = inputs(param_count, params, 0)?;
@@ -7792,7 +8616,11 @@ pub fn dispatch_oca_block<T: OcaBlock + ?Sized>(
                         obj,
                         cx,
                     )?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 23 => {
                     let mut r = inputs(param_count, params, 1)?;
@@ -7812,13 +8640,21 @@ pub fn dispatch_oca_block<T: OcaBlock + ?Sized>(
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaBlock>::fetch_current_parameter_data(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 26 => {
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaBlock>::apply_parameter_data(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 27 => {
                     let mut r = inputs(param_count, params, 5)?;
@@ -7826,7 +8662,9 @@ pub fn dispatch_oca_block<T: OcaBlock + ?Sized>(
                     let arg_name: anyway_control_model::OcaString = input(&mut r)?;
                     let arg_type_: anyway_control_model::OcaMimeType = input(&mut r)?;
                     let arg_max_size: anyway_control_model::OcaUint64 = input(&mut r)?;
-                    let arg_initial_contents: anyway_control_model::OcaLongBlob = input(&mut r)?;
+                    let arg_initial_contents: anyway_control_model::OcaLongBlob = input(
+                        &mut r,
+                    )?;
                     inputs_end(&r, param_count, 5)?;
                     let value = <T as OcaBlock>::construct_dataset(
                         obj,
@@ -7837,14 +8675,22 @@ pub fn dispatch_oca_block<T: OcaBlock + ?Sized>(
                         arg_max_size,
                         arg_initial_contents,
                     )?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 28 => {
                     let mut r = inputs(param_count, params, 4)?;
                     let arg_old_o_no: anyway_control_model::OcaONo = input(&mut r)?;
-                    let arg_target_block_o_no: anyway_control_model::OcaONo = input(&mut r)?;
+                    let arg_target_block_o_no: anyway_control_model::OcaONo = input(
+                        &mut r,
+                    )?;
                     let arg_new_name: anyway_control_model::OcaString = input(&mut r)?;
-                    let arg_new_max_size: anyway_control_model::OcaUint64 = input(&mut r)?;
+                    let arg_new_max_size: anyway_control_model::OcaUint64 = input(
+                        &mut r,
+                    )?;
                     inputs_end(&r, param_count, 4)?;
                     let value = <T as OcaBlock>::duplicate_dataset(
                         obj,
@@ -7854,19 +8700,31 @@ pub fn dispatch_oca_block<T: OcaBlock + ?Sized>(
                         arg_new_name,
                         arg_new_max_size,
                     )?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 29 => {
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaBlock>::get_dataset_objects(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 30 => {
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaBlock>::get_dataset_objects_recursive(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 31 => {
                     let mut r = inputs(param_count, params, 4)?;
@@ -7887,7 +8745,11 @@ pub fn dispatch_oca_block<T: OcaBlock + ?Sized>(
                         arg_type_,
                         arg_type_comparison_type,
                     )?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 32 => {
                     let mut r = inputs(param_count, params, 4)?;
@@ -7908,13 +8770,21 @@ pub fn dispatch_oca_block<T: OcaBlock + ?Sized>(
                         arg_type_,
                         arg_type_comparison_type,
                     )?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 33 => {
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaBlock>::get_block_factory_o_no(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 _ => Err(OcaStatus::BadMethod),
             }
@@ -7950,7 +8820,9 @@ pub fn dispatch_oca_block_factory<T: OcaBlockFactory + ?Sized>(
                 1 => {
                     let mut r = inputs(param_count, params, 2)?;
                     let arg_name: anyway_control_model::OcaString = input(&mut r)?;
-                    let arg_portmode: anyway_control_model::OcaIODirection = input(&mut r)?;
+                    let arg_portmode: anyway_control_model::OcaIODirection = input(
+                        &mut r,
+                    )?;
                     inputs_end(&r, param_count, 2)?;
                     let value = <T as OcaBlockFactory>::define_proto_port(
                         obj,
@@ -7958,11 +8830,17 @@ pub fn dispatch_oca_block_factory<T: OcaBlockFactory + ?Sized>(
                         arg_name,
                         arg_portmode,
                     )?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 2 => {
                     let mut r = inputs(param_count, params, 1)?;
-                    let arg_proto_port_id: anyway_control_model::OcaPortID = input(&mut r)?;
+                    let arg_proto_port_id: anyway_control_model::OcaPortID = input(
+                        &mut r,
+                    )?;
                     inputs_end(&r, param_count, 1)?;
                     <T as OcaBlockFactory>::undefine_proto_port(
                         obj,
@@ -7975,7 +8853,11 @@ pub fn dispatch_oca_block_factory<T: OcaBlockFactory + ?Sized>(
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaBlockFactory>::get_proto_ports(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 4 => {
                     let mut r = inputs(param_count, params, 2)?;
@@ -7992,7 +8874,11 @@ pub fn dispatch_oca_block_factory<T: OcaBlockFactory + ?Sized>(
                         rest_count,
                         rest,
                     )?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 5 => {
                     let mut r = inputs(param_count, params, 1)?;
@@ -8003,7 +8889,11 @@ pub fn dispatch_oca_block_factory<T: OcaBlockFactory + ?Sized>(
                         cx,
                         arg_factory_o_no,
                     )?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 6 => {
                     let mut r = inputs(param_count, params, 1)?;
@@ -8025,18 +8915,28 @@ pub fn dispatch_oca_block_factory<T: OcaBlockFactory + ?Sized>(
                         obj,
                         cx,
                     )?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 8 => {
                     let mut r = inputs(param_count, params, 1)?;
-                    let arg_path: anyway_control_model::OcaProtoSignalPath = input(&mut r)?;
+                    let arg_path: anyway_control_model::OcaProtoSignalPath = input(
+                        &mut r,
+                    )?;
                     inputs_end(&r, param_count, 1)?;
                     let value = <T as OcaBlockFactory>::define_proto_signal_path(
                         obj,
                         cx,
                         arg_path,
                     )?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 9 => {
                     let r = inputs(param_count, params, 0)?;
@@ -8045,19 +8945,31 @@ pub fn dispatch_oca_block_factory<T: OcaBlockFactory + ?Sized>(
                         obj,
                         cx,
                     )?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 10 => {
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaBlockFactory>::get_proto_signal_paths(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 11 => {
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaBlockFactory>::get_global_type(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 12 => {
                     let mut r = inputs(param_count, params, 1)?;
@@ -8098,7 +9010,11 @@ pub fn dispatch_oca_block_factory<T: OcaBlockFactory + ?Sized>(
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaBlockFactory>::get_proto_clock_map(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 16 => {
                     let mut r = inputs(param_count, params, 2)?;
@@ -8115,7 +9031,11 @@ pub fn dispatch_oca_block_factory<T: OcaBlockFactory + ?Sized>(
                         rest_count,
                         rest,
                     )?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 17 => {
                     let mut r = inputs(param_count, params, 1)?;
@@ -8139,7 +9059,11 @@ pub fn dispatch_oca_block_factory<T: OcaBlockFactory + ?Sized>(
                         cx,
                         arg_factory_o_no,
                     )?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 _ => Err(OcaStatus::BadMethod),
             }
@@ -8176,7 +9100,11 @@ pub fn dispatch_oca_block_factory_agent<T: OcaBlockFactoryAgent + ?Sized>(
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaBlockFactoryAgent>::get_global_type(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 2 => {
                     let mut r = inputs(param_count, params, 1)?;
@@ -8206,7 +9134,11 @@ pub fn dispatch_oca_block_factory_agent<T: OcaBlockFactoryAgent + ?Sized>(
                         arg_class_identification,
                         arg_construction_parameters,
                     )?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 4 => {
                     let mut r = inputs(param_count, params, 1)?;
@@ -8217,7 +9149,11 @@ pub fn dispatch_oca_block_factory_agent<T: OcaBlockFactoryAgent + ?Sized>(
                         cx,
                         arg_factory_o_no,
                     )?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 5 => {
                     let r = inputs(param_count, params, 0)?;
@@ -8226,7 +9162,11 @@ pub fn dispatch_oca_block_factory_agent<T: OcaBlockFactoryAgent + ?Sized>(
                         obj,
                         cx,
                     )?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 6 => {
                     let mut r = inputs(param_count, params, 2)?;
@@ -8243,7 +9183,11 @@ pub fn dispatch_oca_block_factory_agent<T: OcaBlockFactoryAgent + ?Sized>(
                         arg_class_identification,
                         arg_construction_parameters,
                     )?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 7 => {
                     let r = inputs(param_count, params, 0)?;
@@ -8252,7 +9196,11 @@ pub fn dispatch_oca_block_factory_agent<T: OcaBlockFactoryAgent + ?Sized>(
                         obj,
                         cx,
                     )?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 8 => {
                     let mut r = inputs(param_count, params, 1)?;
@@ -8274,11 +9222,17 @@ pub fn dispatch_oca_block_factory_agent<T: OcaBlockFactoryAgent + ?Sized>(
                         obj,
                         cx,
                     )?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 10 => {
                     let mut r = inputs(param_count, params, 1)?;
-                    let arg_ports: Vec<anyway_control_model::OcaProtoPort> = input(&mut r)?;
+                    let arg_ports: Vec<anyway_control_model::OcaProtoPort> = input(
+                        &mut r,
+                    )?;
                     inputs_end(&r, param_count, 1)?;
                     <T as OcaBlockFactoryAgent>::set_proto_block_ports(
                         obj,
@@ -8290,7 +9244,9 @@ pub fn dispatch_oca_block_factory_agent<T: OcaBlockFactoryAgent + ?Sized>(
                 11 => {
                     let mut r = inputs(param_count, params, 2)?;
                     let arg_name: anyway_control_model::OcaString = input(&mut r)?;
-                    let arg_port_mode: anyway_control_model::OcaIODirection = input(&mut r)?;
+                    let arg_port_mode: anyway_control_model::OcaIODirection = input(
+                        &mut r,
+                    )?;
                     inputs_end(&r, param_count, 2)?;
                     let value = <T as OcaBlockFactoryAgent>::set_proto_block_port(
                         obj,
@@ -8298,11 +9254,17 @@ pub fn dispatch_oca_block_factory_agent<T: OcaBlockFactoryAgent + ?Sized>(
                         arg_name,
                         arg_port_mode,
                     )?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 12 => {
                     let mut r = inputs(param_count, params, 1)?;
-                    let arg_proto_port_id: anyway_control_model::OcaPortID = input(&mut r)?;
+                    let arg_proto_port_id: anyway_control_model::OcaPortID = input(
+                        &mut r,
+                    )?;
                     inputs_end(&r, param_count, 1)?;
                     <T as OcaBlockFactoryAgent>::delete_proto_block_port(
                         obj,
@@ -8318,7 +9280,11 @@ pub fn dispatch_oca_block_factory_agent<T: OcaBlockFactoryAgent + ?Sized>(
                         obj,
                         cx,
                     )?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 14 => {
                     let mut r = inputs(param_count, params, 1)?;
@@ -8336,14 +9302,20 @@ pub fn dispatch_oca_block_factory_agent<T: OcaBlockFactoryAgent + ?Sized>(
                 }
                 15 => {
                     let mut r = inputs(param_count, params, 1)?;
-                    let arg_path: anyway_control_model::OcaProtoSignalPath = input(&mut r)?;
+                    let arg_path: anyway_control_model::OcaProtoSignalPath = input(
+                        &mut r,
+                    )?;
                     inputs_end(&r, param_count, 1)?;
                     let value = <T as OcaBlockFactoryAgent>::set_proto_signal_path(
                         obj,
                         cx,
                         arg_path,
                     )?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 16 => {
                     let r = inputs(param_count, params, 0)?;
@@ -8352,7 +9324,11 @@ pub fn dispatch_oca_block_factory_agent<T: OcaBlockFactoryAgent + ?Sized>(
                         obj,
                         cx,
                     )?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 17 => {
                     let r = inputs(param_count, params, 0)?;
@@ -8361,7 +9337,11 @@ pub fn dispatch_oca_block_factory_agent<T: OcaBlockFactoryAgent + ?Sized>(
                         obj,
                         cx,
                     )?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 18 => {
                     let mut r = inputs(param_count, params, 1)?;
@@ -8438,7 +9418,11 @@ pub fn dispatch_oca_boolean_actuator<T: OcaBooleanActuator + ?Sized>(
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaBooleanActuator>::get_setting(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 2 => {
                     let mut r = inputs(param_count, params, 1)?;
@@ -8482,7 +9466,11 @@ pub fn dispatch_oca_boolean_sensor<T: OcaBooleanSensor + ?Sized>(
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaBooleanSensor>::get_reading(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 _ => Err(OcaStatus::BadMethod),
             }
@@ -8522,7 +9510,11 @@ pub fn dispatch_oca_coding_manager<T: OcaCodingManager + ?Sized>(
                         obj,
                         cx,
                     )?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 2 => {
                     let r = inputs(param_count, params, 0)?;
@@ -8531,7 +9523,11 @@ pub fn dispatch_oca_coding_manager<T: OcaCodingManager + ?Sized>(
                         obj,
                         cx,
                     )?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 _ => Err(OcaStatus::BadMethod),
             }
@@ -8568,11 +9564,17 @@ pub fn dispatch_oca_command_set<T: OcaCommandSet + ?Sized>(
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaCommandSet>::get_commands(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 2 => {
                     let mut r = inputs(param_count, params, 1)?;
-                    let arg_commands: Vec<anyway_control_model::OcaCommand> = input(&mut r)?;
+                    let arg_commands: Vec<anyway_control_model::OcaCommand> = input(
+                        &mut r,
+                    )?;
                     inputs_end(&r, param_count, 1)?;
                     <T as OcaCommandSet>::set_commands(obj, cx, arg_commands)?;
                     Ok(0)
@@ -8582,7 +9584,11 @@ pub fn dispatch_oca_command_set<T: OcaCommandSet + ?Sized>(
                     let arg_index: anyway_control_model::OcaUint16 = input(&mut r)?;
                     inputs_end(&r, param_count, 1)?;
                     let value = <T as OcaCommandSet>::get_command(obj, cx, arg_index)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 4 => {
                     let mut r = inputs(param_count, params, 2)?;
@@ -8651,16 +9657,20 @@ pub fn dispatch_oca_command_set_agent<T: OcaCommandSetAgent + ?Sized>(
             match method.index {
                 1 => {
                     let mut r = inputs(param_count, params, 1)?;
-                    let arg_commands: anyway_control_model::OcaList32<anyway_control_model::OcaCommand> = input(
-                        &mut r,
-                    )?;
+                    let arg_commands: anyway_control_model::OcaList32<
+                        anyway_control_model::OcaCommand,
+                    > = input(&mut r)?;
                     inputs_end(&r, param_count, 1)?;
                     let value = <T as OcaCommandSetAgent>::execute(
                         obj,
                         cx,
                         arg_commands,
                     )?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 _ => Err(OcaStatus::BadMethod),
             }
@@ -8697,7 +9707,11 @@ pub fn dispatch_oca_control_network<T: OcaControlNetwork + ?Sized>(
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaControlNetwork>::get_control_protocol(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 _ => Err(OcaStatus::BadMethod),
             }
@@ -8736,7 +9750,11 @@ pub fn dispatch_oca_counter_notifier<T: OcaCounterNotifier + ?Sized>(
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaCounterNotifier>::get_last_update(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 2 => {
                     let r = inputs(param_count, params, 0)?;
@@ -8745,7 +9763,11 @@ pub fn dispatch_oca_counter_notifier<T: OcaCounterNotifier + ?Sized>(
                         obj,
                         cx,
                     )?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 3 => {
                     let mut r = inputs(param_count, params, 1)?;
@@ -8795,11 +9817,17 @@ pub fn dispatch_oca_counter_set_agent<T: OcaCounterSetAgent + ?Sized>(
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaCounterSetAgent>::get_counter_set(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 2 => {
                     let mut r = inputs(param_count, params, 1)?;
-                    let arg_counter_set: anyway_control_model::OcaCounterSet = input(&mut r)?;
+                    let arg_counter_set: anyway_control_model::OcaCounterSet = input(
+                        &mut r,
+                    )?;
                     inputs_end(&r, param_count, 1)?;
                     <T as OcaCounterSetAgent>::set_counter_set(
                         obj,
@@ -8813,7 +9841,11 @@ pub fn dispatch_oca_counter_set_agent<T: OcaCounterSetAgent + ?Sized>(
                     let arg_id: anyway_control_model::OcaID16 = input(&mut r)?;
                     inputs_end(&r, param_count, 1)?;
                     let value = <T as OcaCounterSetAgent>::get_counter(obj, cx, arg_id)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 4 => {
                     let mut r = inputs(param_count, params, 2)?;
@@ -8975,14 +10007,18 @@ pub fn dispatch_oca_dataset<T: OcaDataset + ?Sized>(
                 }
                 3 => {
                     let mut r = inputs(param_count, params, 1)?;
-                    let arg_handle: anyway_control_model::OcaIOSessionHandle = input(&mut r)?;
+                    let arg_handle: anyway_control_model::OcaIOSessionHandle = input(
+                        &mut r,
+                    )?;
                     inputs_end(&r, param_count, 1)?;
                     <T as OcaDataset>::close(obj, cx, arg_handle)?;
                     Ok(0)
                 }
                 4 => {
                     let mut r = inputs(param_count, params, 3)?;
-                    let arg_handle: anyway_control_model::OcaIOSessionHandle = input(&mut r)?;
+                    let arg_handle: anyway_control_model::OcaIOSessionHandle = input(
+                        &mut r,
+                    )?;
                     let arg_position: anyway_control_model::OcaUint64 = input(&mut r)?;
                     let arg_part_size: anyway_control_model::OcaUint64 = input(&mut r)?;
                     inputs_end(&r, param_count, 3)?;
@@ -9005,7 +10041,9 @@ pub fn dispatch_oca_dataset<T: OcaDataset + ?Sized>(
                 }
                 5 => {
                     let mut r = inputs(param_count, params, 3)?;
-                    let arg_handle: anyway_control_model::OcaIOSessionHandle = input(&mut r)?;
+                    let arg_handle: anyway_control_model::OcaIOSessionHandle = input(
+                        &mut r,
+                    )?;
                     let arg_position: anyway_control_model::OcaUint64 = input(&mut r)?;
                     let arg_part: anyway_control_model::OcaLongBlob = input(&mut r)?;
                     inputs_end(&r, param_count, 3)?;
@@ -9020,7 +10058,9 @@ pub fn dispatch_oca_dataset<T: OcaDataset + ?Sized>(
                 }
                 6 => {
                     let mut r = inputs(param_count, params, 1)?;
-                    let arg_handle: anyway_control_model::OcaIOSessionHandle = input(&mut r)?;
+                    let arg_handle: anyway_control_model::OcaIOSessionHandle = input(
+                        &mut r,
+                    )?;
                     inputs_end(&r, param_count, 1)?;
                     <T as OcaDataset>::clear(obj, cx, arg_handle)?;
                     Ok(0)
@@ -9029,13 +10069,21 @@ pub fn dispatch_oca_dataset<T: OcaDataset + ?Sized>(
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaDataset>::get_owner(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 8 => {
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaDataset>::get_name(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 9 => {
                     let mut r = inputs(param_count, params, 1)?;
@@ -9048,7 +10096,11 @@ pub fn dispatch_oca_dataset<T: OcaDataset + ?Sized>(
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaDataset>::get_type(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 11 => {
                     let mut r = inputs(param_count, params, 1)?;
@@ -9061,7 +10113,11 @@ pub fn dispatch_oca_dataset<T: OcaDataset + ?Sized>(
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaDataset>::get_read_only(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 13 => {
                     let mut r = inputs(param_count, params, 1)?;
@@ -9074,7 +10130,11 @@ pub fn dispatch_oca_dataset<T: OcaDataset + ?Sized>(
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaDataset>::get_last_modification_time(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 15 => {
                     let r = inputs(param_count, params, 0)?;
@@ -9125,7 +10185,11 @@ pub fn dispatch_oca_dataset_worker<T: OcaDatasetWorker + ?Sized>(
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaDatasetWorker>::get_dataset_o_no(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 _ => Err(OcaStatus::BadMethod),
             }
@@ -9175,7 +10239,9 @@ pub fn dispatch_oca_delay<T: OcaDelay + ?Sized>(
                 }
                 2 => {
                     let mut r = inputs(param_count, params, 1)?;
-                    let arg_delay_time: anyway_control_model::OcaTimeInterval = input(&mut r)?;
+                    let arg_delay_time: anyway_control_model::OcaTimeInterval = input(
+                        &mut r,
+                    )?;
                     inputs_end(&r, param_count, 1)?;
                     <T as OcaDelay>::set_delay_time(obj, cx, arg_delay_time)?;
                     Ok(0)
@@ -9242,7 +10308,11 @@ pub fn dispatch_oca_delay_extended<T: OcaDelayExtended + ?Sized>(
                         cx,
                         arg_uo_m,
                     )?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 _ => Err(OcaStatus::BadMethod),
             }
@@ -9279,25 +10349,41 @@ pub fn dispatch_oca_device_manager<T: OcaDeviceManager + ?Sized>(
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaDeviceManager>::get_oca_version(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 2 => {
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaDeviceManager>::get_model_guid(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 3 => {
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaDeviceManager>::get_serial_number(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 4 => {
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaDeviceManager>::get_device_name(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 5 => {
                     let mut r = inputs(param_count, params, 1)?;
@@ -9310,13 +10396,21 @@ pub fn dispatch_oca_device_manager<T: OcaDeviceManager + ?Sized>(
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaDeviceManager>::get_model_description(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 7 => {
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaDeviceManager>::get_device_role(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 8 => {
                     let mut r = inputs(param_count, params, 1)?;
@@ -9332,7 +10426,11 @@ pub fn dispatch_oca_device_manager<T: OcaDeviceManager + ?Sized>(
                         obj,
                         cx,
                     )?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 10 => {
                     let mut r = inputs(param_count, params, 1)?;
@@ -9345,7 +10443,11 @@ pub fn dispatch_oca_device_manager<T: OcaDeviceManager + ?Sized>(
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaDeviceManager>::get_enabled(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 12 => {
                     let mut r = inputs(param_count, params, 1)?;
@@ -9358,12 +10460,18 @@ pub fn dispatch_oca_device_manager<T: OcaDeviceManager + ?Sized>(
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaDeviceManager>::get_state(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 14 => {
                     let mut r = inputs(param_count, params, 2)?;
                     let arg_key: [u8; 16] = input(&mut r)?;
-                    let arg_address: anyway_control_model::OcaNetworkAddress = input(&mut r)?;
+                    let arg_address: anyway_control_model::OcaNetworkAddress = input(
+                        &mut r,
+                    )?;
                     inputs_end(&r, param_count, 2)?;
                     <T as OcaDeviceManager>::set_reset_key(
                         obj,
@@ -9377,7 +10485,11 @@ pub fn dispatch_oca_device_manager<T: OcaDeviceManager + ?Sized>(
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaDeviceManager>::get_reset_cause(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 16 => {
                     let r = inputs(param_count, params, 0)?;
@@ -9389,7 +10501,11 @@ pub fn dispatch_oca_device_manager<T: OcaDeviceManager + ?Sized>(
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaDeviceManager>::get_message(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 18 => {
                     let mut r = inputs(param_count, params, 1)?;
@@ -9402,7 +10518,11 @@ pub fn dispatch_oca_device_manager<T: OcaDeviceManager + ?Sized>(
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaDeviceManager>::get_managers(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 20 => {
                     let r = inputs(param_count, params, 0)?;
@@ -9411,31 +10531,51 @@ pub fn dispatch_oca_device_manager<T: OcaDeviceManager + ?Sized>(
                         obj,
                         cx,
                     )?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 21 => {
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaDeviceManager>::get_manufacturer(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 22 => {
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaDeviceManager>::get_product(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 23 => {
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaDeviceManager>::get_operational_state(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 24 => {
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaDeviceManager>::get_logging_enabled(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 25 => {
                     let mut r = inputs(param_count, params, 1)?;
@@ -9451,7 +10591,11 @@ pub fn dispatch_oca_device_manager<T: OcaDeviceManager + ?Sized>(
                         obj,
                         cx,
                     )?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 27 => {
                     let mut r = inputs(param_count, params, 1)?;
@@ -9498,11 +10642,17 @@ pub fn dispatch_oca_device_time_manager<T: OcaDeviceTimeManager + ?Sized>(
                         obj,
                         cx,
                     )?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 2 => {
                     let mut r = inputs(param_count, params, 1)?;
-                    let arg_device_time: anyway_control_model::OcaTimeNTP = input(&mut r)?;
+                    let arg_device_time: anyway_control_model::OcaTimeNTP = input(
+                        &mut r,
+                    )?;
                     inputs_end(&r, param_count, 1)?;
                     <T as OcaDeviceTimeManager>::set_device_time_ntp(
                         obj,
@@ -9515,7 +10665,11 @@ pub fn dispatch_oca_device_time_manager<T: OcaDeviceTimeManager + ?Sized>(
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaDeviceTimeManager>::get_time_sources(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 4 => {
                     let r = inputs(param_count, params, 0)?;
@@ -9524,11 +10678,17 @@ pub fn dispatch_oca_device_time_manager<T: OcaDeviceTimeManager + ?Sized>(
                         obj,
                         cx,
                     )?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 5 => {
                     let mut r = inputs(param_count, params, 1)?;
-                    let arg_time_source_o_no: anyway_control_model::OcaONo = input(&mut r)?;
+                    let arg_time_source_o_no: anyway_control_model::OcaONo = input(
+                        &mut r,
+                    )?;
                     inputs_end(&r, param_count, 1)?;
                     <T as OcaDeviceTimeManager>::set_current_device_time_source(
                         obj,
@@ -9541,7 +10701,11 @@ pub fn dispatch_oca_device_time_manager<T: OcaDeviceTimeManager + ?Sized>(
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaDeviceTimeManager>::get_device_time(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 7 => {
                     let mut r = inputs(param_count, params, 1)?;
@@ -9615,23 +10779,37 @@ pub fn dispatch_oca_dynamics<T: OcaDynamics + ?Sized>(
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaDynamics>::get_triggered(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 2 => {
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaDynamics>::get_dynamic_gain(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 3 => {
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaDynamics>::get_function(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 4 => {
                     let mut r = inputs(param_count, params, 1)?;
-                    let arg_func: anyway_control_model::OcaDynamicsFunction = input(&mut r)?;
+                    let arg_func: anyway_control_model::OcaDynamicsFunction = input(
+                        &mut r,
+                    )?;
                     inputs_end(&r, param_count, 1)?;
                     <T as OcaDynamics>::set_function(obj, cx, arg_func)?;
                     Ok(0)
@@ -9687,11 +10865,17 @@ pub fn dispatch_oca_dynamics<T: OcaDynamics + ?Sized>(
                         obj,
                         cx,
                     )?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 10 => {
                     let mut r = inputs(param_count, params, 1)?;
-                    let arg_units: anyway_control_model::OcaPresentationUnit = input(&mut r)?;
+                    let arg_units: anyway_control_model::OcaPresentationUnit = input(
+                        &mut r,
+                    )?;
                     inputs_end(&r, param_count, 1)?;
                     <T as OcaDynamics>::set_threshold_presentation_units(
                         obj,
@@ -9704,11 +10888,17 @@ pub fn dispatch_oca_dynamics<T: OcaDynamics + ?Sized>(
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaDynamics>::get_detector_law(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 12 => {
                     let mut r = inputs(param_count, params, 1)?;
-                    let arg_law: anyway_control_model::OcaLevelDetectionLaw = input(&mut r)?;
+                    let arg_law: anyway_control_model::OcaLevelDetectionLaw = input(
+                        &mut r,
+                    )?;
                     inputs_end(&r, param_count, 1)?;
                     <T as OcaDynamics>::set_detector_law(obj, cx, arg_law)?;
                     Ok(0)
@@ -9869,8 +11059,12 @@ pub fn dispatch_oca_dynamics<T: OcaDynamics + ?Sized>(
                 }
                 27 => {
                     let mut r = inputs(param_count, params, 12)?;
-                    let arg_mask: anyway_control_model::OcaParameterMask = input(&mut r)?;
-                    let arg_function: anyway_control_model::OcaDynamicsFunction = input(&mut r)?;
+                    let arg_mask: anyway_control_model::OcaParameterMask = input(
+                        &mut r,
+                    )?;
+                    let arg_function: anyway_control_model::OcaDynamicsFunction = input(
+                        &mut r,
+                    )?;
                     let arg_threshold: anyway_control_model::OcaDBr = input(&mut r)?;
                     let arg_threshold_presentation_units: anyway_control_model::OcaPresentationUnit = input(
                         &mut r,
@@ -9878,12 +11072,24 @@ pub fn dispatch_oca_dynamics<T: OcaDynamics + ?Sized>(
                     let arg_detector_law: anyway_control_model::OcaLevelDetectionLaw = input(
                         &mut r,
                     )?;
-                    let arg_attack_time: anyway_control_model::OcaTimeInterval = input(&mut r)?;
-                    let arg_release_time: anyway_control_model::OcaTimeInterval = input(&mut r)?;
-                    let arg_hold_time: anyway_control_model::OcaTimeInterval = input(&mut r)?;
-                    let arg_dynamic_gain_ceiling: anyway_control_model::OcaDB = input(&mut r)?;
-                    let arg_dynamic_gain_floor: anyway_control_model::OcaDB = input(&mut r)?;
-                    let arg_knee_parameter: anyway_control_model::OcaFloat32 = input(&mut r)?;
+                    let arg_attack_time: anyway_control_model::OcaTimeInterval = input(
+                        &mut r,
+                    )?;
+                    let arg_release_time: anyway_control_model::OcaTimeInterval = input(
+                        &mut r,
+                    )?;
+                    let arg_hold_time: anyway_control_model::OcaTimeInterval = input(
+                        &mut r,
+                    )?;
+                    let arg_dynamic_gain_ceiling: anyway_control_model::OcaDB = input(
+                        &mut r,
+                    )?;
+                    let arg_dynamic_gain_floor: anyway_control_model::OcaDB = input(
+                        &mut r,
+                    )?;
+                    let arg_knee_parameter: anyway_control_model::OcaFloat32 = input(
+                        &mut r,
+                    )?;
                     let arg_slope: anyway_control_model::OcaFloat32 = input(&mut r)?;
                     inputs_end(&r, param_count, 12)?;
                     <T as OcaDynamics>::set_multiple(
@@ -9974,7 +11180,9 @@ pub fn dispatch_oca_dynamics_curve<T: OcaDynamicsCurve + ?Sized>(
                 }
                 4 => {
                     let mut r = inputs(param_count, params, 1)?;
-                    let arg_threshold: Vec<anyway_control_model::OcaDBr> = input(&mut r)?;
+                    let arg_threshold: Vec<anyway_control_model::OcaDBr> = input(
+                        &mut r,
+                    )?;
                     inputs_end(&r, param_count, 1)?;
                     <T as OcaDynamicsCurve>::set_thresholds(obj, cx, arg_threshold)?;
                     Ok(0)
@@ -9996,7 +11204,9 @@ pub fn dispatch_oca_dynamics_curve<T: OcaDynamicsCurve + ?Sized>(
                 }
                 6 => {
                     let mut r = inputs(param_count, params, 1)?;
-                    let arg_slope: Vec<anyway_control_model::OcaFloat32> = input(&mut r)?;
+                    let arg_slope: Vec<anyway_control_model::OcaFloat32> = input(
+                        &mut r,
+                    )?;
                     inputs_end(&r, param_count, 1)?;
                     <T as OcaDynamicsCurve>::set_slopes(obj, cx, arg_slope)?;
                     Ok(0)
@@ -10018,7 +11228,9 @@ pub fn dispatch_oca_dynamics_curve<T: OcaDynamicsCurve + ?Sized>(
                 }
                 8 => {
                     let mut r = inputs(param_count, params, 1)?;
-                    let arg_parameters: Vec<anyway_control_model::OcaFloat32> = input(&mut r)?;
+                    let arg_parameters: Vec<anyway_control_model::OcaFloat32> = input(
+                        &mut r,
+                    )?;
                     inputs_end(&r, param_count, 1)?;
                     <T as OcaDynamicsCurve>::set_knee_parameters(
                         obj,
@@ -10083,15 +11295,25 @@ pub fn dispatch_oca_dynamics_curve<T: OcaDynamicsCurve + ?Sized>(
                 }
                 13 => {
                     let mut r = inputs(param_count, params, 7)?;
-                    let arg_mask: anyway_control_model::OcaParameterMask = input(&mut r)?;
+                    let arg_mask: anyway_control_model::OcaParameterMask = input(
+                        &mut r,
+                    )?;
                     let arg_n_segments: anyway_control_model::OcaUint8 = input(&mut r)?;
-                    let arg_thresholds: Vec<anyway_control_model::OcaDBr> = input(&mut r)?;
-                    let arg_slope: Vec<anyway_control_model::OcaFloat32> = input(&mut r)?;
+                    let arg_thresholds: Vec<anyway_control_model::OcaDBr> = input(
+                        &mut r,
+                    )?;
+                    let arg_slope: Vec<anyway_control_model::OcaFloat32> = input(
+                        &mut r,
+                    )?;
                     let arg_knee_parameter: Vec<anyway_control_model::OcaFloat32> = input(
                         &mut r,
                     )?;
-                    let arg_dynamic_gain_floor: anyway_control_model::OcaDB = input(&mut r)?;
-                    let arg_dynamic_gain_ceiling: anyway_control_model::OcaDB = input(&mut r)?;
+                    let arg_dynamic_gain_floor: anyway_control_model::OcaDB = input(
+                        &mut r,
+                    )?;
+                    let arg_dynamic_gain_ceiling: anyway_control_model::OcaDB = input(
+                        &mut r,
+                    )?;
                     inputs_end(&r, param_count, 7)?;
                     <T as OcaDynamicsCurve>::set_multiple(
                         obj,
@@ -10156,11 +11378,17 @@ pub fn dispatch_oca_dynamics_detector<T: OcaDynamicsDetector + ?Sized>(
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaDynamicsDetector>::get_law(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 2 => {
                     let mut r = inputs(param_count, params, 1)?;
-                    let arg_law: anyway_control_model::OcaLevelDetectionLaw = input(&mut r)?;
+                    let arg_law: anyway_control_model::OcaLevelDetectionLaw = input(
+                        &mut r,
+                    )?;
                     inputs_end(&r, param_count, 1)?;
                     <T as OcaDynamicsDetector>::set_law(obj, cx, arg_law)?;
                     Ok(0)
@@ -10233,11 +11461,21 @@ pub fn dispatch_oca_dynamics_detector<T: OcaDynamicsDetector + ?Sized>(
                 }
                 9 => {
                     let mut r = inputs(param_count, params, 5)?;
-                    let arg_mask: anyway_control_model::OcaParameterMask = input(&mut r)?;
-                    let arg_law: anyway_control_model::OcaLevelDetectionLaw = input(&mut r)?;
-                    let arg_attack_time: anyway_control_model::OcaTimeInterval = input(&mut r)?;
-                    let arg_release_time: anyway_control_model::OcaTimeInterval = input(&mut r)?;
-                    let arg_hold_time: anyway_control_model::OcaTimeInterval = input(&mut r)?;
+                    let arg_mask: anyway_control_model::OcaParameterMask = input(
+                        &mut r,
+                    )?;
+                    let arg_law: anyway_control_model::OcaLevelDetectionLaw = input(
+                        &mut r,
+                    )?;
+                    let arg_attack_time: anyway_control_model::OcaTimeInterval = input(
+                        &mut r,
+                    )?;
+                    let arg_release_time: anyway_control_model::OcaTimeInterval = input(
+                        &mut r,
+                    )?;
+                    let arg_hold_time: anyway_control_model::OcaTimeInterval = input(
+                        &mut r,
+                    )?;
                     inputs_end(&r, param_count, 5)?;
                     <T as OcaDynamicsDetector>::set_multiple(
                         obj,
@@ -10284,7 +11522,9 @@ pub fn dispatch_oca_event_handler<T: OcaEventHandler + ?Sized>(
                 1 => {
                     let mut r = inputs(param_count, params, 2)?;
                     let arg_context: anyway_control_model::OcaBlob = input(&mut r)?;
-                    let arg_event_data: anyway_control_model::OcaEmptyEventData = input(&mut r)?;
+                    let arg_event_data: anyway_control_model::OcaEmptyEventData = input(
+                        &mut r,
+                    )?;
                     inputs_end(&r, param_count, 2)?;
                     <T as OcaEventHandler>::on_event(
                         obj,
@@ -10332,13 +11572,21 @@ pub fn dispatch_oca_filter_arbitrary_curve<T: OcaFilterArbitraryCurve + ?Sized>(
                         obj,
                         cx,
                     )?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 2 => {
                     let mut r = inputs(param_count, params, 3)?;
-                    let arg_frequency: Vec<anyway_control_model::OcaFrequency> = input(&mut r)?;
+                    let arg_frequency: Vec<anyway_control_model::OcaFrequency> = input(
+                        &mut r,
+                    )?;
                     let arg_amplitude: Vec<anyway_control_model::OcaDB> = input(&mut r)?;
-                    let arg_phase: Vec<anyway_control_model::OcaFloat32> = input(&mut r)?;
+                    let arg_phase: Vec<anyway_control_model::OcaFloat32> = input(
+                        &mut r,
+                    )?;
                     inputs_end(&r, param_count, 3)?;
                     <T as OcaFilterArbitraryCurve>::set_transfer_function(
                         obj,
@@ -10381,7 +11629,11 @@ pub fn dispatch_oca_filter_arbitrary_curve<T: OcaFilterArbitraryCurve + ?Sized>(
                         obj,
                         cx,
                     )?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 6 => {
                     let r = inputs(param_count, params, 0)?;
@@ -10390,7 +11642,11 @@ pub fn dispatch_oca_filter_arbitrary_curve<T: OcaFilterArbitraryCurve + ?Sized>(
                         obj,
                         cx,
                     )?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 _ => Err(OcaStatus::BadMethod),
             }
@@ -10441,7 +11697,9 @@ pub fn dispatch_oca_filter_classical<T: OcaFilterClassical + ?Sized>(
                 }
                 2 => {
                     let mut r = inputs(param_count, params, 1)?;
-                    let arg_frequency: anyway_control_model::OcaFrequency = input(&mut r)?;
+                    let arg_frequency: anyway_control_model::OcaFrequency = input(
+                        &mut r,
+                    )?;
                     inputs_end(&r, param_count, 1)?;
                     <T as OcaFilterClassical>::set_frequency(obj, cx, arg_frequency)?;
                     Ok(0)
@@ -10450,11 +11708,17 @@ pub fn dispatch_oca_filter_classical<T: OcaFilterClassical + ?Sized>(
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaFilterClassical>::get_passband(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 4 => {
                     let mut r = inputs(param_count, params, 1)?;
-                    let arg_passband: anyway_control_model::OcaFilterPassband = input(&mut r)?;
+                    let arg_passband: anyway_control_model::OcaFilterPassband = input(
+                        &mut r,
+                    )?;
                     inputs_end(&r, param_count, 1)?;
                     <T as OcaFilterClassical>::set_passband(obj, cx, arg_passband)?;
                     Ok(0)
@@ -10463,11 +11727,17 @@ pub fn dispatch_oca_filter_classical<T: OcaFilterClassical + ?Sized>(
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaFilterClassical>::get_shape(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 6 => {
                     let mut r = inputs(param_count, params, 1)?;
-                    let arg_shape: anyway_control_model::OcaClassicalFilterShape = input(&mut r)?;
+                    let arg_shape: anyway_control_model::OcaClassicalFilterShape = input(
+                        &mut r,
+                    )?;
                     inputs_end(&r, param_count, 1)?;
                     <T as OcaFilterClassical>::set_shape(obj, cx, arg_shape)?;
                     Ok(0)
@@ -10518,10 +11788,18 @@ pub fn dispatch_oca_filter_classical<T: OcaFilterClassical + ?Sized>(
                 }
                 11 => {
                     let mut r = inputs(param_count, params, 6)?;
-                    let arg_mask: anyway_control_model::OcaParameterMask = input(&mut r)?;
-                    let arg_frequency: anyway_control_model::OcaFrequency = input(&mut r)?;
-                    let arg_passband: anyway_control_model::OcaFilterPassband = input(&mut r)?;
-                    let arg_shape: anyway_control_model::OcaClassicalFilterShape = input(&mut r)?;
+                    let arg_mask: anyway_control_model::OcaParameterMask = input(
+                        &mut r,
+                    )?;
+                    let arg_frequency: anyway_control_model::OcaFrequency = input(
+                        &mut r,
+                    )?;
+                    let arg_passband: anyway_control_model::OcaFilterPassband = input(
+                        &mut r,
+                    )?;
+                    let arg_shape: anyway_control_model::OcaClassicalFilterShape = input(
+                        &mut r,
+                    )?;
                     let arg_order: anyway_control_model::OcaUint16 = input(&mut r)?;
                     let arg_parameter: anyway_control_model::OcaFloat32 = input(&mut r)?;
                     inputs_end(&r, param_count, 6)?;
@@ -10587,11 +11865,17 @@ pub fn dispatch_oca_filter_fir<T: OcaFilterFIR + ?Sized>(
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaFilterFIR>::get_coefficients(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 3 => {
                     let mut r = inputs(param_count, params, 1)?;
-                    let arg_coefficients: Vec<anyway_control_model::OcaFloat32> = input(&mut r)?;
+                    let arg_coefficients: Vec<anyway_control_model::OcaFloat32> = input(
+                        &mut r,
+                    )?;
                     inputs_end(&r, param_count, 1)?;
                     <T as OcaFilterFIR>::set_coefficients(obj, cx, arg_coefficients)?;
                     Ok(0)
@@ -10666,7 +11950,9 @@ pub fn dispatch_oca_filter_parametric<T: OcaFilterParametric + ?Sized>(
                 }
                 2 => {
                     let mut r = inputs(param_count, params, 1)?;
-                    let arg_frequency: anyway_control_model::OcaFrequency = input(&mut r)?;
+                    let arg_frequency: anyway_control_model::OcaFrequency = input(
+                        &mut r,
+                    )?;
                     inputs_end(&r, param_count, 1)?;
                     <T as OcaFilterParametric>::set_frequency(obj, cx, arg_frequency)?;
                     Ok(0)
@@ -10675,11 +11961,17 @@ pub fn dispatch_oca_filter_parametric<T: OcaFilterParametric + ?Sized>(
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaFilterParametric>::get_shape(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 4 => {
                     let mut r = inputs(param_count, params, 1)?;
-                    let arg_type_: anyway_control_model::OcaParametricEQShape = input(&mut r)?;
+                    let arg_type_: anyway_control_model::OcaParametricEQShape = input(
+                        &mut r,
+                    )?;
                     inputs_end(&r, param_count, 1)?;
                     <T as OcaFilterParametric>::set_shape(obj, cx, arg_type_)?;
                     Ok(0)
@@ -10758,12 +12050,22 @@ pub fn dispatch_oca_filter_parametric<T: OcaFilterParametric + ?Sized>(
                 }
                 11 => {
                     let mut r = inputs(param_count, params, 6)?;
-                    let arg_mask: anyway_control_model::OcaParameterMask = input(&mut r)?;
-                    let arg_frequency: anyway_control_model::OcaFrequency = input(&mut r)?;
-                    let arg_shape: anyway_control_model::OcaParametricEQShape = input(&mut r)?;
-                    let arg_width_parameter: anyway_control_model::OcaFloat32 = input(&mut r)?;
+                    let arg_mask: anyway_control_model::OcaParameterMask = input(
+                        &mut r,
+                    )?;
+                    let arg_frequency: anyway_control_model::OcaFrequency = input(
+                        &mut r,
+                    )?;
+                    let arg_shape: anyway_control_model::OcaParametricEQShape = input(
+                        &mut r,
+                    )?;
+                    let arg_width_parameter: anyway_control_model::OcaFloat32 = input(
+                        &mut r,
+                    )?;
                     let arg_in_band_gain: anyway_control_model::OcaDB = input(&mut r)?;
-                    let arg_shape_parameter: anyway_control_model::OcaFloat32 = input(&mut r)?;
+                    let arg_shape_parameter: anyway_control_model::OcaFloat32 = input(
+                        &mut r,
+                    )?;
                     inputs_end(&r, param_count, 6)?;
                     <T as OcaFilterParametric>::set_multiple(
                         obj,
@@ -10856,7 +12158,11 @@ pub fn dispatch_oca_filter_polynomial<T: OcaFilterPolynomial + ?Sized>(
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaFilterPolynomial>::get_max_order(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 _ => Err(OcaStatus::BadMethod),
             }
@@ -10896,7 +12202,11 @@ pub fn dispatch_oca_firmware_manager<T: OcaFirmwareManager + ?Sized>(
                         obj,
                         cx,
                     )?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 2 => {
                     let r = inputs(param_count, params, 0)?;
@@ -10906,7 +12216,9 @@ pub fn dispatch_oca_firmware_manager<T: OcaFirmwareManager + ?Sized>(
                 }
                 3 => {
                     let mut r = inputs(param_count, params, 1)?;
-                    let arg_component: anyway_control_model::OcaComponent = input(&mut r)?;
+                    let arg_component: anyway_control_model::OcaComponent = input(
+                        &mut r,
+                    )?;
                     inputs_end(&r, param_count, 1)?;
                     <T as OcaFirmwareManager>::begin_active_image_update(
                         obj,
@@ -10943,11 +12255,15 @@ pub fn dispatch_oca_firmware_manager<T: OcaFirmwareManager + ?Sized>(
                 }
                 7 => {
                     let mut r = inputs(param_count, params, 3)?;
-                    let arg_component: anyway_control_model::OcaComponent = input(&mut r)?;
+                    let arg_component: anyway_control_model::OcaComponent = input(
+                        &mut r,
+                    )?;
                     let arg_server_address: anyway_control_model::OcaNetworkAddress = input(
                         &mut r,
                     )?;
-                    let arg_update_file_name: anyway_control_model::OcaString = input(&mut r)?;
+                    let arg_update_file_name: anyway_control_model::OcaString = input(
+                        &mut r,
+                    )?;
                     inputs_end(&r, param_count, 3)?;
                     <T as OcaFirmwareManager>::begin_passive_component_update(
                         obj,
@@ -11210,7 +12526,9 @@ pub fn dispatch_oca_frequency_actuator<T: OcaFrequencyActuator + ?Sized>(
                 }
                 2 => {
                     let mut r = inputs(param_count, params, 1)?;
-                    let arg_frequency: anyway_control_model::OcaFrequency = input(&mut r)?;
+                    let arg_frequency: anyway_control_model::OcaFrequency = input(
+                        &mut r,
+                    )?;
                     inputs_end(&r, param_count, 1)?;
                     <T as OcaFrequencyActuator>::set_frequency(obj, cx, arg_frequency)?;
                     Ok(0)
@@ -11395,7 +12713,11 @@ pub fn dispatch_oca_group<T: OcaGroup + ?Sized>(
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaGroup>::get_members(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 2 => {
                     let mut r = inputs(param_count, params, 1)?;
@@ -11422,7 +12744,11 @@ pub fn dispatch_oca_group<T: OcaGroup + ?Sized>(
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaGroup>::get_group_controller_o_no(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 6 => {
                     let mut r = inputs(param_count, params, 1)?;
@@ -11435,7 +12761,11 @@ pub fn dispatch_oca_group<T: OcaGroup + ?Sized>(
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaGroup>::get_aggregation_rule(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 8 => {
                     let mut r = inputs(param_count, params, 1)?;
@@ -11448,7 +12778,11 @@ pub fn dispatch_oca_group<T: OcaGroup + ?Sized>(
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaGroup>::get_saturation_rule(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 10 => {
                     let mut r = inputs(param_count, params, 1)?;
@@ -11514,20 +12848,34 @@ pub fn dispatch_oca_grouper<T: OcaGrouper + ?Sized>(
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaGrouper>::get_group_count(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 4 => {
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaGrouper>::get_group_list(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 5 => {
                     let mut r = inputs(param_count, params, 1)?;
-                    let arg_citizen: anyway_control_model::OcaGrouperCitizen = input(&mut r)?;
+                    let arg_citizen: anyway_control_model::OcaGrouperCitizen = input(
+                        &mut r,
+                    )?;
                     inputs_end(&r, param_count, 1)?;
                     let value = <T as OcaGrouper>::add_citizen(obj, cx, arg_citizen)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 6 => {
                     let mut r = inputs(param_count, params, 1)?;
@@ -11540,13 +12888,21 @@ pub fn dispatch_oca_grouper<T: OcaGrouper + ?Sized>(
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaGrouper>::get_citizen_count(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 8 => {
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaGrouper>::get_citizen_list(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 9 => {
                     let mut r = inputs(param_count, params, 1)?;
@@ -11559,7 +12915,11 @@ pub fn dispatch_oca_grouper<T: OcaGrouper + ?Sized>(
                         cx,
                         arg_enrollment,
                     )?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 10 => {
                     let mut r = inputs(param_count, params, 2)?;
@@ -11585,17 +12945,27 @@ pub fn dispatch_oca_grouper<T: OcaGrouper + ?Sized>(
                         cx,
                         arg_index,
                     )?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 12 => {
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaGrouper>::get_actuator_or_sensor(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 13 => {
                     let mut r = inputs(param_count, params, 1)?;
-                    let arg_actuator_or_sensor: anyway_control_model::OcaBoolean = input(&mut r)?;
+                    let arg_actuator_or_sensor: anyway_control_model::OcaBoolean = input(
+                        &mut r,
+                    )?;
                     inputs_end(&r, param_count, 1)?;
                     <T as OcaGrouper>::set_actuator_or_sensor(
                         obj,
@@ -11608,7 +12978,11 @@ pub fn dispatch_oca_grouper<T: OcaGrouper + ?Sized>(
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaGrouper>::get_mode(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 15 => {
                     let mut r = inputs(param_count, params, 1)?;
@@ -11652,7 +13026,11 @@ pub fn dispatch_oca_identification_actuator<T: OcaIdentificationActuator + ?Size
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaIdentificationActuator>::get_active(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 2 => {
                     let mut r = inputs(param_count, params, 1)?;
@@ -12166,7 +13544,11 @@ pub fn dispatch_oca_json_actuator<T: OcaJsonActuator + ?Sized>(
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaJsonActuator>::get_value(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 2 => {
                     let mut r = inputs(param_count, params, 1)?;
@@ -12179,7 +13561,11 @@ pub fn dispatch_oca_json_actuator<T: OcaJsonActuator + ?Sized>(
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaJsonActuator>::get_max_len(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 _ => Err(OcaStatus::BadMethod),
             }
@@ -12216,13 +13602,21 @@ pub fn dispatch_oca_json_sensor<T: OcaJsonSensor + ?Sized>(
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaJsonSensor>::get_value(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 2 => {
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaJsonSensor>::get_max_len(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 3 => {
                     let mut r = inputs(param_count, params, 1)?;
@@ -12313,7 +13707,11 @@ pub fn dispatch_oca_library<T: OcaLibrary + ?Sized>(
                     let arg_volume: anyway_control_model::OcaLibVol = input(&mut r)?;
                     inputs_end(&r, param_count, 1)?;
                     let value = <T as OcaLibrary>::add_volume(obj, cx, arg_volume)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 2 => {
                     let mut r = inputs(param_count, params, 2)?;
@@ -12335,25 +13733,41 @@ pub fn dispatch_oca_library<T: OcaLibrary + ?Sized>(
                     let arg_id: anyway_control_model::OcaLibVolID = input(&mut r)?;
                     inputs_end(&r, param_count, 1)?;
                     let value = <T as OcaLibrary>::get_volume(obj, cx, arg_id)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 5 => {
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaLibrary>::get_volume_count(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 6 => {
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaLibrary>::get_volumes(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 7 => {
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaLibrary>::get_access(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 8 => {
                     let mut r = inputs(param_count, params, 1)?;
@@ -12402,7 +13816,11 @@ pub fn dispatch_oca_library_manager<T: OcaLibraryManager + ?Sized>(
                         cx,
                         arg_type_,
                     )?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 2 => {
                     let mut r = inputs(param_count, params, 1)?;
@@ -12420,7 +13838,11 @@ pub fn dispatch_oca_library_manager<T: OcaLibraryManager + ?Sized>(
                         cx,
                         arg_type_,
                     )?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 4 => {
                     let mut r = inputs(param_count, params, 1)?;
@@ -12431,17 +13853,27 @@ pub fn dispatch_oca_library_manager<T: OcaLibraryManager + ?Sized>(
                         cx,
                         arg_type_,
                     )?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 5 => {
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaLibraryManager>::get_current_patch(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 6 => {
                     let mut r = inputs(param_count, params, 1)?;
-                    let arg_id: anyway_control_model::OcaLibVolIdentifier = input(&mut r)?;
+                    let arg_id: anyway_control_model::OcaLibVolIdentifier = input(
+                        &mut r,
+                    )?;
                     inputs_end(&r, param_count, 1)?;
                     <T as OcaLibraryManager>::apply_patch(obj, cx, arg_id)?;
                     Ok(0)
@@ -12481,7 +13913,9 @@ pub fn dispatch_oca_lock_manager<T: OcaLockManager + ?Sized>(
                     let mut r = inputs(param_count, params, 3)?;
                     let arg_target: anyway_control_model::OcaONo = input(&mut r)?;
                     let arg_type_: anyway_control_model::OcaLockState = input(&mut r)?;
-                    let arg_timeout: anyway_control_model::OcaTimeInterval = input(&mut r)?;
+                    let arg_timeout: anyway_control_model::OcaTimeInterval = input(
+                        &mut r,
+                    )?;
                     inputs_end(&r, param_count, 3)?;
                     <T as OcaLockManager>::lock_wait(
                         obj,
@@ -12541,18 +13975,26 @@ pub fn dispatch_oca_log<T: OcaLog + ?Sized>(
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaLog>::get_severity_threshold(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 3 => {
                     let mut r = inputs(param_count, params, 1)?;
-                    let arg_severity: anyway_control_model::OcaLogSeverityLevel = input(&mut r)?;
+                    let arg_severity: anyway_control_model::OcaLogSeverityLevel = input(
+                        &mut r,
+                    )?;
                     inputs_end(&r, param_count, 1)?;
                     <T as OcaLog>::set_severity_threshold(obj, cx, arg_severity)?;
                     Ok(0)
                 }
                 4 => {
                     let mut r = inputs(param_count, params, 2)?;
-                    let arg_lock_type: anyway_control_model::OcaLockState = input(&mut r)?;
+                    let arg_lock_type: anyway_control_model::OcaLockState = input(
+                        &mut r,
+                    )?;
                     let arg_filter: anyway_control_model::OcaLogFilter = input(&mut r)?;
                     inputs_end(&r, param_count, 2)?;
                     let value = <T as OcaLog>::open_retrieval_session(
@@ -12561,21 +14003,33 @@ pub fn dispatch_oca_log<T: OcaLog + ?Sized>(
                         arg_lock_type,
                         arg_filter,
                     )?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 5 => {
                     let mut r = inputs(param_count, params, 1)?;
-                    let arg_handle: anyway_control_model::OcaIOSessionHandle = input(&mut r)?;
+                    let arg_handle: anyway_control_model::OcaIOSessionHandle = input(
+                        &mut r,
+                    )?;
                     inputs_end(&r, param_count, 1)?;
                     <T as OcaLog>::close_retrieval_session(obj, cx, arg_handle)?;
                     Ok(0)
                 }
                 6 => {
                     let mut r = inputs(param_count, params, 4)?;
-                    let arg_handle: anyway_control_model::OcaIOSessionHandle = input(&mut r)?;
-                    let arg_rec_start_no: anyway_control_model::OcaUint64 = input(&mut r)?;
+                    let arg_handle: anyway_control_model::OcaIOSessionHandle = input(
+                        &mut r,
+                    )?;
+                    let arg_rec_start_no: anyway_control_model::OcaUint64 = input(
+                        &mut r,
+                    )?;
                     let arg_rec_count: anyway_control_model::OcaUint16 = input(&mut r)?;
-                    let arg_max_data_length: anyway_control_model::OcaUint64 = input(&mut r)?;
+                    let arg_max_data_length: anyway_control_model::OcaUint64 = input(
+                        &mut r,
+                    )?;
                     inputs_end(&r, param_count, 4)?;
                     let value = <T as OcaLog>::retrieve_records(
                         obj,
@@ -12600,7 +14054,11 @@ pub fn dispatch_oca_log<T: OcaLog + ?Sized>(
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaLog>::get_enabled(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 8 => {
                     let mut r = inputs(param_count, params, 1)?;
@@ -12682,8 +14140,12 @@ pub fn dispatch_oca_matrix<T: OcaMatrix + ?Sized>(
                 }
                 2 => {
                     let mut r = inputs(param_count, params, 2)?;
-                    let arg_x: anyway_control_model::OcaMatrixCoordinate = input(&mut r)?;
-                    let arg_y: anyway_control_model::OcaMatrixCoordinate = input(&mut r)?;
+                    let arg_x: anyway_control_model::OcaMatrixCoordinate = input(
+                        &mut r,
+                    )?;
+                    let arg_y: anyway_control_model::OcaMatrixCoordinate = input(
+                        &mut r,
+                    )?;
                     inputs_end(&r, param_count, 2)?;
                     <T as OcaMatrix>::set_current_xy(obj, cx, arg_x, arg_y)?;
                     Ok(0)
@@ -12708,8 +14170,12 @@ pub fn dispatch_oca_matrix<T: OcaMatrix + ?Sized>(
                 }
                 4 => {
                     let mut r = inputs(param_count, params, 2)?;
-                    let arg_x_size: anyway_control_model::OcaMatrixCoordinate = input(&mut r)?;
-                    let arg_y_size: anyway_control_model::OcaMatrixCoordinate = input(&mut r)?;
+                    let arg_x_size: anyway_control_model::OcaMatrixCoordinate = input(
+                        &mut r,
+                    )?;
+                    let arg_y_size: anyway_control_model::OcaMatrixCoordinate = input(
+                        &mut r,
+                    )?;
                     inputs_end(&r, param_count, 2)?;
                     <T as OcaMatrix>::set_size(obj, cx, arg_x_size, arg_y_size)?;
                     Ok(0)
@@ -12718,29 +14184,45 @@ pub fn dispatch_oca_matrix<T: OcaMatrix + ?Sized>(
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaMatrix>::get_members(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 6 => {
                     let mut r = inputs(param_count, params, 1)?;
-                    let arg_members: anyway_control_model::OcaArray2D<anyway_control_model::OcaONo> = input(
-                        &mut r,
-                    )?;
+                    let arg_members: anyway_control_model::OcaArray2D<
+                        anyway_control_model::OcaONo,
+                    > = input(&mut r)?;
                     inputs_end(&r, param_count, 1)?;
                     <T as OcaMatrix>::set_members(obj, cx, arg_members)?;
                     Ok(0)
                 }
                 7 => {
                     let mut r = inputs(param_count, params, 2)?;
-                    let arg_x: anyway_control_model::OcaMatrixCoordinate = input(&mut r)?;
-                    let arg_y: anyway_control_model::OcaMatrixCoordinate = input(&mut r)?;
+                    let arg_x: anyway_control_model::OcaMatrixCoordinate = input(
+                        &mut r,
+                    )?;
+                    let arg_y: anyway_control_model::OcaMatrixCoordinate = input(
+                        &mut r,
+                    )?;
                     inputs_end(&r, param_count, 2)?;
                     let value = <T as OcaMatrix>::get_member(obj, cx, arg_x, arg_y)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 8 => {
                     let mut r = inputs(param_count, params, 3)?;
-                    let arg_x: anyway_control_model::OcaMatrixCoordinate = input(&mut r)?;
-                    let arg_y: anyway_control_model::OcaMatrixCoordinate = input(&mut r)?;
+                    let arg_x: anyway_control_model::OcaMatrixCoordinate = input(
+                        &mut r,
+                    )?;
+                    let arg_y: anyway_control_model::OcaMatrixCoordinate = input(
+                        &mut r,
+                    )?;
                     let arg_member_o_no: anyway_control_model::OcaONo = input(&mut r)?;
                     inputs_end(&r, param_count, 3)?;
                     <T as OcaMatrix>::set_member(
@@ -12756,7 +14238,11 @@ pub fn dispatch_oca_matrix<T: OcaMatrix + ?Sized>(
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaMatrix>::get_proxy(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 10 => {
                     let mut r = inputs(param_count, params, 1)?;
@@ -12769,7 +14255,11 @@ pub fn dispatch_oca_matrix<T: OcaMatrix + ?Sized>(
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaMatrix>::get_ports_per_row(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 12 => {
                     let mut r = inputs(param_count, params, 1)?;
@@ -12782,7 +14272,11 @@ pub fn dispatch_oca_matrix<T: OcaMatrix + ?Sized>(
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaMatrix>::get_ports_per_column(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 14 => {
                     let mut r = inputs(param_count, params, 1)?;
@@ -12793,8 +14287,12 @@ pub fn dispatch_oca_matrix<T: OcaMatrix + ?Sized>(
                 }
                 15 => {
                     let mut r = inputs(param_count, params, 2)?;
-                    let arg_x: anyway_control_model::OcaMatrixCoordinate = input(&mut r)?;
-                    let arg_y: anyway_control_model::OcaMatrixCoordinate = input(&mut r)?;
+                    let arg_x: anyway_control_model::OcaMatrixCoordinate = input(
+                        &mut r,
+                    )?;
+                    let arg_y: anyway_control_model::OcaMatrixCoordinate = input(
+                        &mut r,
+                    )?;
                     inputs_end(&r, param_count, 2)?;
                     <T as OcaMatrix>::set_current_xy_lock(obj, cx, arg_x, arg_y)?;
                     Ok(0)
@@ -12810,8 +14308,12 @@ pub fn dispatch_oca_matrix<T: OcaMatrix + ?Sized>(
                     let arg_target_members: anyway_control_model::OcaList32<
                         anyway_control_model::OcaMatrixCoordinates,
                     > = input(&mut r)?;
-                    let arg_target_method: anyway_control_model::OcaMethodID = input(&mut r)?;
-                    let arg_in_data: Vec<anyway_control_model::OcaLongBlob> = input(&mut r)?;
+                    let arg_target_method: anyway_control_model::OcaMethodID = input(
+                        &mut r,
+                    )?;
+                    let arg_in_data: Vec<anyway_control_model::OcaLongBlob> = input(
+                        &mut r,
+                    )?;
                     inputs_end(&r, param_count, 3)?;
                     let value = <T as OcaMatrix>::execute_method(
                         obj,
@@ -12820,7 +14322,11 @@ pub fn dispatch_oca_matrix<T: OcaMatrix + ?Sized>(
                         arg_target_method,
                         arg_in_data,
                     )?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 18 => {
                     let mut r = inputs(param_count, params, 1)?;
@@ -12833,7 +14339,11 @@ pub fn dispatch_oca_matrix<T: OcaMatrix + ?Sized>(
                         cx,
                         arg_commands,
                     )?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 _ => Err(OcaStatus::BadMethod),
             }
@@ -12870,11 +14380,17 @@ pub fn dispatch_oca_media_clock<T: OcaMediaClock + ?Sized>(
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaMediaClock>::get_type(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 2 => {
                     let mut r = inputs(param_count, params, 1)?;
-                    let arg_type_: anyway_control_model::OcaMediaClockType = input(&mut r)?;
+                    let arg_type_: anyway_control_model::OcaMediaClockType = input(
+                        &mut r,
+                    )?;
                     inputs_end(&r, param_count, 1)?;
                     <T as OcaMediaClock>::set_type(obj, cx, arg_type_)?;
                     Ok(0)
@@ -12883,7 +14399,11 @@ pub fn dispatch_oca_media_clock<T: OcaMediaClock + ?Sized>(
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaMediaClock>::get_domain_id(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 4 => {
                     let mut r = inputs(param_count, params, 1)?;
@@ -12896,17 +14416,27 @@ pub fn dispatch_oca_media_clock<T: OcaMediaClock + ?Sized>(
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaMediaClock>::get_supported_rates(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 6 => {
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaMediaClock>::get_rate(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 7 => {
                     let mut r = inputs(param_count, params, 1)?;
-                    let arg_rate: anyway_control_model::OcaMediaClockRate = input(&mut r)?;
+                    let arg_rate: anyway_control_model::OcaMediaClockRate = input(
+                        &mut r,
+                    )?;
                     inputs_end(&r, param_count, 1)?;
                     <T as OcaMediaClock>::set_rate(obj, cx, arg_rate)?;
                     Ok(0)
@@ -12918,7 +14448,11 @@ pub fn dispatch_oca_media_clock<T: OcaMediaClock + ?Sized>(
                         obj,
                         cx,
                     )?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 _ => Err(OcaStatus::BadMethod),
             }
@@ -12955,7 +14489,11 @@ pub fn dispatch_oca_media_clock3<T: OcaMediaClock3 + ?Sized>(
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaMediaClock3>::get_availability(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 2 => {
                     let mut r = inputs(param_count, params, 1)?;
@@ -12982,8 +14520,12 @@ pub fn dispatch_oca_media_clock3<T: OcaMediaClock3 + ?Sized>(
                 }
                 4 => {
                     let mut r = inputs(param_count, params, 2)?;
-                    let arg_rate: anyway_control_model::OcaMediaClockRate = input(&mut r)?;
-                    let arg_time_source_o_no: anyway_control_model::OcaONo = input(&mut r)?;
+                    let arg_rate: anyway_control_model::OcaMediaClockRate = input(
+                        &mut r,
+                    )?;
+                    let arg_time_source_o_no: anyway_control_model::OcaONo = input(
+                        &mut r,
+                    )?;
                     inputs_end(&r, param_count, 2)?;
                     <T as OcaMediaClock3>::set_current_rate(
                         obj,
@@ -12997,7 +14539,11 @@ pub fn dispatch_oca_media_clock3<T: OcaMediaClock3 + ?Sized>(
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaMediaClock3>::get_offset(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 6 => {
                     let mut r = inputs(param_count, params, 1)?;
@@ -13010,7 +14556,11 @@ pub fn dispatch_oca_media_clock3<T: OcaMediaClock3 + ?Sized>(
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaMediaClock3>::get_supported_rates(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 _ => Err(OcaStatus::BadMethod),
             }
@@ -13047,7 +14597,11 @@ pub fn dispatch_oca_media_clock_manager<T: OcaMediaClockManager + ?Sized>(
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaMediaClockManager>::get_clocks(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 2 => {
                     let r = inputs(param_count, params, 0)?;
@@ -13056,13 +14610,21 @@ pub fn dispatch_oca_media_clock_manager<T: OcaMediaClockManager + ?Sized>(
                         obj,
                         cx,
                     )?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 3 => {
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaMediaClockManager>::get_clock3s(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 _ => Err(OcaStatus::BadMethod),
             }
@@ -13101,7 +14663,9 @@ pub fn dispatch_oca_media_recorder_player<T: OcaMediaRecorderPlayer + ?Sized>(
                     let arg_access_mode: anyway_control_model::OcaMediaAccessMode = input(
                         &mut r,
                     )?;
-                    let arg_lock_state: anyway_control_model::OcaLockState = input(&mut r)?;
+                    let arg_lock_state: anyway_control_model::OcaLockState = input(
+                        &mut r,
+                    )?;
                     inputs_end(&r, param_count, 3)?;
                     <T as OcaMediaRecorderPlayer>::open(
                         obj,
@@ -13146,17 +14710,27 @@ pub fn dispatch_oca_media_recorder_player<T: OcaMediaRecorderPlayer + ?Sized>(
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaMediaRecorderPlayer>::get_state(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 8 => {
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaMediaRecorderPlayer>::get_track_count(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 9 => {
                     let mut r = inputs(param_count, params, 1)?;
-                    let arg_track_count: anyway_control_model::OcaUint16 = input(&mut r)?;
+                    let arg_track_count: anyway_control_model::OcaUint16 = input(
+                        &mut r,
+                    )?;
                     inputs_end(&r, param_count, 1)?;
                     <T as OcaMediaRecorderPlayer>::set_track_count(
                         obj,
@@ -13172,13 +14746,17 @@ pub fn dispatch_oca_media_recorder_player<T: OcaMediaRecorderPlayer + ?Sized>(
                         obj,
                         cx,
                     )?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 11 => {
                     let mut r = inputs(param_count, params, 1)?;
-                    let arg_functions: Vec<anyway_control_model::OcaMediaTrackFunction> = input(
-                        &mut r,
-                    )?;
+                    let arg_functions: Vec<
+                        anyway_control_model::OcaMediaTrackFunction,
+                    > = input(&mut r)?;
                     inputs_end(&r, param_count, 1)?;
                     <T as OcaMediaRecorderPlayer>::set_track_functions(
                         obj,
@@ -13191,11 +14769,17 @@ pub fn dispatch_oca_media_recorder_player<T: OcaMediaRecorderPlayer + ?Sized>(
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaMediaRecorderPlayer>::get_play_option(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 13 => {
                     let mut r = inputs(param_count, params, 1)?;
-                    let arg_option: anyway_control_model::OcaMediaPlayOption = input(&mut r)?;
+                    let arg_option: anyway_control_model::OcaMediaPlayOption = input(
+                        &mut r,
+                    )?;
                     inputs_end(&r, param_count, 1)?;
                     <T as OcaMediaRecorderPlayer>::set_play_option(obj, cx, arg_option)?;
                     Ok(0)
@@ -13204,7 +14788,11 @@ pub fn dispatch_oca_media_recorder_player<T: OcaMediaRecorderPlayer + ?Sized>(
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaMediaRecorderPlayer>::get_position(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 15 => {
                     let mut r = inputs(param_count, params, 1)?;
@@ -13294,7 +14882,11 @@ pub fn dispatch_oca_media_transport_application<
                         arg_name,
                         arg_mode,
                     )?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 2 => {
                     let mut r = inputs(param_count, params, 1)?;
@@ -13307,7 +14899,11 @@ pub fn dispatch_oca_media_transport_application<
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaMediaTransportApplication>::get_ports(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 4 => {
                     let mut r = inputs(param_count, params, 1)?;
@@ -13318,7 +14914,11 @@ pub fn dispatch_oca_media_transport_application<
                         cx,
                         arg_port_id,
                     )?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 5 => {
                     let mut r = inputs(param_count, params, 2)?;
@@ -13340,7 +14940,11 @@ pub fn dispatch_oca_media_transport_application<
                         obj,
                         cx,
                     )?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 7 => {
                     let mut r = inputs(param_count, params, 1)?;
@@ -13359,7 +14963,9 @@ pub fn dispatch_oca_media_transport_application<
                 8 => {
                     let mut r = inputs(param_count, params, 2)?;
                     let arg_id: anyway_control_model::OcaPortID = input(&mut r)?;
-                    let arg_entry: anyway_control_model::OcaPortClockMapEntry = input(&mut r)?;
+                    let arg_entry: anyway_control_model::OcaPortClockMapEntry = input(
+                        &mut r,
+                    )?;
                     inputs_end(&r, param_count, 2)?;
                     <T as OcaMediaTransportApplication>::set_port_clock_map_entry(
                         obj,
@@ -13389,7 +14995,11 @@ pub fn dispatch_oca_media_transport_application<
                         cx,
                         arg_id,
                     )?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 11 => {
                     let r = inputs(param_count, params, 0)?;
@@ -13415,7 +15025,11 @@ pub fn dispatch_oca_media_transport_application<
                         obj,
                         cx,
                     )?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 13 => {
                     let r = inputs(param_count, params, 0)?;
@@ -13424,13 +15038,17 @@ pub fn dispatch_oca_media_transport_application<
                         obj,
                         cx,
                     )?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 14 => {
                     let mut r = inputs(param_count, params, 1)?;
-                    let arg_limits: anyway_control_model::OcaInterval<anyway_control_model::OcaDBFS> = input(
-                        &mut r,
-                    )?;
+                    let arg_limits: anyway_control_model::OcaInterval<
+                        anyway_control_model::OcaDBFS,
+                    > = input(&mut r)?;
                     inputs_end(&r, param_count, 1)?;
                     <T as OcaMediaTransportApplication>::set_alignment_level_limits(
                         obj,
@@ -13446,7 +15064,11 @@ pub fn dispatch_oca_media_transport_application<
                         obj,
                         cx,
                     )?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 16 => {
                     let mut r = inputs(param_count, params, 1)?;
@@ -13463,14 +15085,20 @@ pub fn dispatch_oca_media_transport_application<
                 }
                 17 => {
                     let mut r = inputs(param_count, params, 1)?;
-                    let arg_capability_id: anyway_control_model::OcaID16 = input(&mut r)?;
+                    let arg_capability_id: anyway_control_model::OcaID16 = input(
+                        &mut r,
+                    )?;
                     inputs_end(&r, param_count, 1)?;
                     let value = <T as OcaMediaTransportApplication>::get_media_stream_mode_capability(
                         obj,
                         cx,
                         arg_capability_id,
                     )?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 18 => {
                     let r = inputs(param_count, params, 0)?;
@@ -13479,7 +15107,11 @@ pub fn dispatch_oca_media_transport_application<
                         obj,
                         cx,
                     )?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 19 => {
                     let mut r = inputs(param_count, params, 1)?;
@@ -13501,7 +15133,11 @@ pub fn dispatch_oca_media_transport_application<
                         obj,
                         cx,
                     )?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 21 => {
                     let r = inputs(param_count, params, 0)?;
@@ -13510,18 +15146,28 @@ pub fn dispatch_oca_media_transport_application<
                         obj,
                         cx,
                     )?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 22 => {
                     let mut r = inputs(param_count, params, 1)?;
-                    let arg_id: anyway_control_model::OcaMediaStreamEndpointID = input(&mut r)?;
+                    let arg_id: anyway_control_model::OcaMediaStreamEndpointID = input(
+                        &mut r,
+                    )?;
                     inputs_end(&r, param_count, 1)?;
                     let value = <T as OcaMediaTransportApplication>::get_endpoint(
                         obj,
                         cx,
                         arg_id,
                     )?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 23 => {
                     let r = inputs(param_count, params, 0)?;
@@ -13530,18 +15176,28 @@ pub fn dispatch_oca_media_transport_application<
                         obj,
                         cx,
                     )?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 24 => {
                     let mut r = inputs(param_count, params, 1)?;
-                    let arg_id: anyway_control_model::OcaMediaStreamEndpointID = input(&mut r)?;
+                    let arg_id: anyway_control_model::OcaMediaStreamEndpointID = input(
+                        &mut r,
+                    )?;
                     inputs_end(&r, param_count, 1)?;
                     let value = <T as OcaMediaTransportApplication>::get_endpoint_status(
                         obj,
                         cx,
                         arg_id,
                     )?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 25 => {
                     let mut r = inputs(param_count, params, 2)?;
@@ -13558,11 +15214,17 @@ pub fn dispatch_oca_media_transport_application<
                         arg_endpoint,
                         arg_initial_status,
                     )?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 26 => {
                     let mut r = inputs(param_count, params, 1)?;
-                    let arg_id: anyway_control_model::OcaMediaStreamEndpointID = input(&mut r)?;
+                    let arg_id: anyway_control_model::OcaMediaStreamEndpointID = input(
+                        &mut r,
+                    )?;
                     inputs_end(&r, param_count, 1)?;
                     <T as OcaMediaTransportApplication>::delete_endpoint(
                         obj,
@@ -13655,7 +15317,9 @@ pub fn dispatch_oca_media_transport_application<
                 }
                 32 => {
                     let mut r = inputs(param_count, params, 1)?;
-                    let arg_id: anyway_control_model::OcaMediaStreamEndpointID = input(&mut r)?;
+                    let arg_id: anyway_control_model::OcaMediaStreamEndpointID = input(
+                        &mut r,
+                    )?;
                     inputs_end(&r, param_count, 1)?;
                     let value = <T as OcaMediaTransportApplication>::get_endpoint_time_source(
                         obj,
@@ -13677,7 +15341,9 @@ pub fn dispatch_oca_media_transport_application<
                     let arg_endpoint_id: anyway_control_model::OcaMediaStreamEndpointID = input(
                         &mut r,
                     )?;
-                    let arg_data: anyway_control_model::OcaAdaptationData = input(&mut r)?;
+                    let arg_data: anyway_control_model::OcaAdaptationData = input(
+                        &mut r,
+                    )?;
                     inputs_end(&r, param_count, 2)?;
                     <T as OcaMediaTransportApplication>::set_endpoint_adaptation_data(
                         obj,
@@ -13694,7 +15360,11 @@ pub fn dispatch_oca_media_transport_application<
                         obj,
                         cx,
                     )?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 35 => {
                     let mut r = inputs(param_count, params, 1)?;
@@ -13707,7 +15377,11 @@ pub fn dispatch_oca_media_transport_application<
                         cx,
                         arg_endpoint_id,
                     )?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 36 => {
                     let mut r = inputs(param_count, params, 2)?;
@@ -13722,7 +15396,11 @@ pub fn dispatch_oca_media_transport_application<
                         arg_endpoint_id,
                         arg_counter_id,
                     )?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 37 => {
                     let mut r = inputs(param_count, params, 3)?;
@@ -13780,7 +15458,11 @@ pub fn dispatch_oca_media_transport_application<
                         obj,
                         cx,
                     )?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 41 => {
                     let mut r = inputs(param_count, params, 1)?;
@@ -13842,13 +15524,21 @@ pub fn dispatch_oca_media_transport_network<T: OcaMediaTransportNetwork + ?Sized
                         obj,
                         cx,
                     )?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 2 => {
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaMediaTransportNetwork>::get_ports(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 3 => {
                     let mut r = inputs(param_count, params, 1)?;
@@ -13859,7 +15549,11 @@ pub fn dispatch_oca_media_transport_network<T: OcaMediaTransportNetwork + ?Sized
                         cx,
                         arg_port_id,
                     )?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 4 => {
                     let mut r = inputs(param_count, params, 2)?;
@@ -13881,7 +15575,11 @@ pub fn dispatch_oca_media_transport_network<T: OcaMediaTransportNetwork + ?Sized
                         obj,
                         cx,
                     )?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 6 => {
                     let r = inputs(param_count, params, 0)?;
@@ -13890,7 +15588,11 @@ pub fn dispatch_oca_media_transport_network<T: OcaMediaTransportNetwork + ?Sized
                         obj,
                         cx,
                     )?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 7 => {
                     let r = inputs(param_count, params, 0)?;
@@ -13899,7 +15601,11 @@ pub fn dispatch_oca_media_transport_network<T: OcaMediaTransportNetwork + ?Sized
                         obj,
                         cx,
                     )?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 8 => {
                     let r = inputs(param_count, params, 0)?;
@@ -13908,7 +15614,11 @@ pub fn dispatch_oca_media_transport_network<T: OcaMediaTransportNetwork + ?Sized
                         obj,
                         cx,
                     )?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 9 => {
                     let r = inputs(param_count, params, 0)?;
@@ -13917,18 +15627,28 @@ pub fn dispatch_oca_media_transport_network<T: OcaMediaTransportNetwork + ?Sized
                         obj,
                         cx,
                     )?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 10 => {
                     let mut r = inputs(param_count, params, 1)?;
-                    let arg_id: anyway_control_model::OcaMediaConnectorID = input(&mut r)?;
+                    let arg_id: anyway_control_model::OcaMediaConnectorID = input(
+                        &mut r,
+                    )?;
                     inputs_end(&r, param_count, 1)?;
                     let value = <T as OcaMediaTransportNetwork>::get_source_connector(
                         obj,
                         cx,
                         arg_id,
                     )?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 11 => {
                     let r = inputs(param_count, params, 0)?;
@@ -13937,18 +15657,28 @@ pub fn dispatch_oca_media_transport_network<T: OcaMediaTransportNetwork + ?Sized
                         obj,
                         cx,
                     )?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 12 => {
                     let mut r = inputs(param_count, params, 1)?;
-                    let arg_id: anyway_control_model::OcaMediaConnectorID = input(&mut r)?;
+                    let arg_id: anyway_control_model::OcaMediaConnectorID = input(
+                        &mut r,
+                    )?;
                     inputs_end(&r, param_count, 1)?;
                     let value = <T as OcaMediaTransportNetwork>::get_sink_connector(
                         obj,
                         cx,
                         arg_id,
                     )?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 13 => {
                     let r = inputs(param_count, params, 0)?;
@@ -13957,7 +15687,11 @@ pub fn dispatch_oca_media_transport_network<T: OcaMediaTransportNetwork + ?Sized
                         obj,
                         cx,
                     )?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 14 => {
                     let mut r = inputs(param_count, params, 1)?;
@@ -13970,7 +15704,11 @@ pub fn dispatch_oca_media_transport_network<T: OcaMediaTransportNetwork + ?Sized
                         cx,
                         arg_connector_id,
                     )?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 15 => {
                     let mut r = inputs(param_count, params, 2)?;
@@ -14004,7 +15742,11 @@ pub fn dispatch_oca_media_transport_network<T: OcaMediaTransportNetwork + ?Sized
                         arg_initial_status,
                         arg_connector,
                     )?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 17 => {
                     let mut r = inputs(param_count, params, 2)?;
@@ -14064,7 +15806,9 @@ pub fn dispatch_oca_media_transport_network<T: OcaMediaTransportNetwork + ?Sized
                     let arg_connector_id: anyway_control_model::OcaMediaConnectorID = input(
                         &mut r,
                     )?;
-                    let arg_connection: anyway_control_model::OcaMediaConnection = input(&mut r)?;
+                    let arg_connection: anyway_control_model::OcaMediaConnection = input(
+                        &mut r,
+                    )?;
                     inputs_end(&r, param_count, 2)?;
                     <T as OcaMediaTransportNetwork>::set_connector_connection(
                         obj,
@@ -14079,7 +15823,9 @@ pub fn dispatch_oca_media_transport_network<T: OcaMediaTransportNetwork + ?Sized
                     let arg_connector_id: anyway_control_model::OcaMediaConnectorID = input(
                         &mut r,
                     )?;
-                    let arg_coding: anyway_control_model::OcaMediaCoding = input(&mut r)?;
+                    let arg_coding: anyway_control_model::OcaMediaCoding = input(
+                        &mut r,
+                    )?;
                     inputs_end(&r, param_count, 2)?;
                     <T as OcaMediaTransportNetwork>::set_connector_coding(
                         obj,
@@ -14121,7 +15867,9 @@ pub fn dispatch_oca_media_transport_network<T: OcaMediaTransportNetwork + ?Sized
                 }
                 24 => {
                     let mut r = inputs(param_count, params, 1)?;
-                    let arg_id: anyway_control_model::OcaMediaConnectorID = input(&mut r)?;
+                    let arg_id: anyway_control_model::OcaMediaConnectorID = input(
+                        &mut r,
+                    )?;
                     inputs_end(&r, param_count, 1)?;
                     <T as OcaMediaTransportNetwork>::delete_connector(obj, cx, arg_id)?;
                     Ok(0)
@@ -14205,7 +15953,11 @@ pub fn dispatch_oca_media_transport_session_agent<
                         obj,
                         cx,
                     )?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 2 => {
                     let r = inputs(param_count, params, 0)?;
@@ -14214,18 +15966,28 @@ pub fn dispatch_oca_media_transport_session_agent<
                         obj,
                         cx,
                     )?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 3 => {
                     let mut r = inputs(param_count, params, 1)?;
-                    let arg_id: anyway_control_model::OcaMediaTransportSessionID = input(&mut r)?;
+                    let arg_id: anyway_control_model::OcaMediaTransportSessionID = input(
+                        &mut r,
+                    )?;
                     inputs_end(&r, param_count, 1)?;
                     let value = <T as OcaMediaTransportSessionAgent>::get_session(
                         obj,
                         cx,
                         arg_id,
                     )?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 4 => {
                     let mut r = inputs(param_count, params, 1)?;
@@ -14238,7 +16000,11 @@ pub fn dispatch_oca_media_transport_session_agent<
                         cx,
                         arg_session,
                     )?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 5 => {
                     let mut r = inputs(param_count, params, 4)?;
@@ -14247,7 +16013,9 @@ pub fn dispatch_oca_media_transport_session_agent<
                     )?;
                     let arg_i_dexternal: anyway_control_model::OcaBlob = input(&mut r)?;
                     let arg_user_label: anyway_control_model::OcaString = input(&mut r)?;
-                    let arg_adaptation_data: anyway_control_model::OcaBlob = input(&mut r)?;
+                    let arg_adaptation_data: anyway_control_model::OcaBlob = input(
+                        &mut r,
+                    )?;
                     inputs_end(&r, param_count, 4)?;
                     <T as OcaMediaTransportSessionAgent>::configure_session(
                         obj,
@@ -14261,7 +16029,9 @@ pub fn dispatch_oca_media_transport_session_agent<
                 }
                 6 => {
                     let mut r = inputs(param_count, params, 1)?;
-                    let arg_id: anyway_control_model::OcaMediaTransportSessionID = input(&mut r)?;
+                    let arg_id: anyway_control_model::OcaMediaTransportSessionID = input(
+                        &mut r,
+                    )?;
                     inputs_end(&r, param_count, 1)?;
                     <T as OcaMediaTransportSessionAgent>::delete_session(
                         obj,
@@ -14272,7 +16042,9 @@ pub fn dispatch_oca_media_transport_session_agent<
                 }
                 7 => {
                     let mut r = inputs(param_count, params, 1)?;
-                    let arg_id: anyway_control_model::OcaMediaTransportSessionID = input(&mut r)?;
+                    let arg_id: anyway_control_model::OcaMediaTransportSessionID = input(
+                        &mut r,
+                    )?;
                     inputs_end(&r, param_count, 1)?;
                     <T as OcaMediaTransportSessionAgent>::reset_session(
                         obj,
@@ -14283,7 +16055,9 @@ pub fn dispatch_oca_media_transport_session_agent<
                 }
                 8 => {
                     let mut r = inputs(param_count, params, 2)?;
-                    let arg_id: anyway_control_model::OcaMediaTransportSessionID = input(&mut r)?;
+                    let arg_id: anyway_control_model::OcaMediaTransportSessionID = input(
+                        &mut r,
+                    )?;
                     let arg_active: anyway_control_model::OcaBoolean = input(&mut r)?;
                     inputs_end(&r, param_count, 2)?;
                     <T as OcaMediaTransportSessionAgent>::set_streaming_enabled(
@@ -14296,7 +16070,9 @@ pub fn dispatch_oca_media_transport_session_agent<
                 }
                 9 => {
                     let mut r = inputs(param_count, params, 1)?;
-                    let arg_id: anyway_control_model::OcaMediaTransportSessionID = input(&mut r)?;
+                    let arg_id: anyway_control_model::OcaMediaTransportSessionID = input(
+                        &mut r,
+                    )?;
                     inputs_end(&r, param_count, 1)?;
                     <T as OcaMediaTransportSessionAgent>::start_streaming(
                         obj,
@@ -14307,7 +16083,9 @@ pub fn dispatch_oca_media_transport_session_agent<
                 }
                 10 => {
                     let mut r = inputs(param_count, params, 1)?;
-                    let arg_id: anyway_control_model::OcaMediaTransportSessionID = input(&mut r)?;
+                    let arg_id: anyway_control_model::OcaMediaTransportSessionID = input(
+                        &mut r,
+                    )?;
                     inputs_end(&r, param_count, 1)?;
                     <T as OcaMediaTransportSessionAgent>::stop_streaming(
                         obj,
@@ -14323,18 +16101,28 @@ pub fn dispatch_oca_media_transport_session_agent<
                         obj,
                         cx,
                     )?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 12 => {
                     let mut r = inputs(param_count, params, 1)?;
-                    let arg_id: anyway_control_model::OcaMediaTransportSessionID = input(&mut r)?;
+                    let arg_id: anyway_control_model::OcaMediaTransportSessionID = input(
+                        &mut r,
+                    )?;
                     inputs_end(&r, param_count, 1)?;
                     let value = <T as OcaMediaTransportSessionAgent>::get_session_status(
                         obj,
                         cx,
                         arg_id,
                     )?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 13 => {
                     let mut r = inputs(param_count, params, 2)?;
@@ -14351,7 +16139,11 @@ pub fn dispatch_oca_media_transport_session_agent<
                         arg_session_id,
                         arg_connection,
                     )?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 14 => {
                     let mut r = inputs(param_count, params, 4)?;
@@ -14364,7 +16156,9 @@ pub fn dispatch_oca_media_transport_session_agent<
                     let arg_local_endpoint_id: anyway_control_model::OcaMediaStreamEndpointID = input(
                         &mut r,
                     )?;
-                    let arg_remote_endpoint_id: anyway_control_model::OcaBlob = input(&mut r)?;
+                    let arg_remote_endpoint_id: anyway_control_model::OcaBlob = input(
+                        &mut r,
+                    )?;
                     inputs_end(&r, param_count, 4)?;
                     <T as OcaMediaTransportSessionAgent>::configure_connection(
                         obj,
@@ -14413,11 +16207,17 @@ pub fn dispatch_oca_media_transport_session_agent<
                         obj,
                         cx,
                     )?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 18 => {
                     let mut r = inputs(param_count, params, 1)?;
-                    let arg_data: anyway_control_model::OcaAdaptationData = input(&mut r)?;
+                    let arg_data: anyway_control_model::OcaAdaptationData = input(
+                        &mut r,
+                    )?;
                     inputs_end(&r, param_count, 1)?;
                     <T as OcaMediaTransportSessionAgent>::set_adaptation_data(
                         obj,
@@ -14470,7 +16270,11 @@ pub fn dispatch_oca_mute<T: OcaMute + ?Sized>(
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaMute>::get_state(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 2 => {
                     let mut r = inputs(param_count, params, 1)?;
@@ -14514,13 +16318,21 @@ pub fn dispatch_oca_network<T: OcaNetwork + ?Sized>(
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaNetwork>::get_link_type(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 2 => {
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaNetwork>::get_id_advertised(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 3 => {
                     let mut r = inputs(param_count, params, 1)?;
@@ -14535,25 +16347,41 @@ pub fn dispatch_oca_network<T: OcaNetwork + ?Sized>(
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaNetwork>::get_control_protocol(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 5 => {
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaNetwork>::get_media_protocol(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 6 => {
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaNetwork>::get_status(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 7 => {
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaNetwork>::get_statistics(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 8 => {
                     let r = inputs(param_count, params, 0)?;
@@ -14565,13 +16393,17 @@ pub fn dispatch_oca_network<T: OcaNetwork + ?Sized>(
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaNetwork>::get_system_interfaces(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 10 => {
                     let mut r = inputs(param_count, params, 1)?;
-                    let arg_interfaces: Vec<anyway_control_model::OcaNetworkSystemInterfaceID> = input(
-                        &mut r,
-                    )?;
+                    let arg_interfaces: Vec<
+                        anyway_control_model::OcaNetworkSystemInterfaceID,
+                    > = input(&mut r)?;
                     inputs_end(&r, param_count, 1)?;
                     <T as OcaNetwork>::set_system_interfaces(obj, cx, arg_interfaces)?;
                     Ok(0)
@@ -14580,7 +16412,11 @@ pub fn dispatch_oca_network<T: OcaNetwork + ?Sized>(
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaNetwork>::get_media_ports(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 12 => {
                     let r = inputs(param_count, params, 0)?;
@@ -14629,7 +16465,11 @@ pub fn dispatch_oca_network_application<T: OcaNetworkApplication + ?Sized>(
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaNetworkApplication>::get_label(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 2 => {
                     let mut r = inputs(param_count, params, 1)?;
@@ -14642,7 +16482,11 @@ pub fn dispatch_oca_network_application<T: OcaNetworkApplication + ?Sized>(
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaNetworkApplication>::get_owner(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 4 => {
                     let r = inputs(param_count, params, 0)?;
@@ -14665,7 +16509,11 @@ pub fn dispatch_oca_network_application<T: OcaNetworkApplication + ?Sized>(
                         obj,
                         cx,
                     )?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 6 => {
                     let mut r = inputs(param_count, params, 1)?;
@@ -14687,7 +16535,11 @@ pub fn dispatch_oca_network_application<T: OcaNetworkApplication + ?Sized>(
                         obj,
                         cx,
                     )?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 8 => {
                     let r = inputs(param_count, params, 0)?;
@@ -14696,11 +16548,17 @@ pub fn dispatch_oca_network_application<T: OcaNetworkApplication + ?Sized>(
                         obj,
                         cx,
                     )?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 9 => {
                     let mut r = inputs(param_count, params, 1)?;
-                    let arg_data: anyway_control_model::OcaAdaptationData = input(&mut r)?;
+                    let arg_data: anyway_control_model::OcaAdaptationData = input(
+                        &mut r,
+                    )?;
                     inputs_end(&r, param_count, 1)?;
                     <T as OcaNetworkApplication>::set_adaptation_data(
                         obj,
@@ -14713,7 +16571,11 @@ pub fn dispatch_oca_network_application<T: OcaNetworkApplication + ?Sized>(
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaNetworkApplication>::get_counter_set(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 11 => {
                     let mut r = inputs(param_count, params, 1)?;
@@ -14724,7 +16586,11 @@ pub fn dispatch_oca_network_application<T: OcaNetworkApplication + ?Sized>(
                         cx,
                         arg_counter_id,
                     )?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 12 => {
                     let mut r = inputs(param_count, params, 2)?;
@@ -14793,7 +16659,11 @@ pub fn dispatch_oca_network_interface<T: OcaNetworkInterface + ?Sized>(
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaNetworkInterface>::get_label(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 2 => {
                     let mut r = inputs(param_count, params, 1)?;
@@ -14806,7 +16676,11 @@ pub fn dispatch_oca_network_interface<T: OcaNetworkInterface + ?Sized>(
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaNetworkInterface>::get_owner(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 4 => {
                     let r = inputs(param_count, params, 0)?;
@@ -14826,7 +16700,11 @@ pub fn dispatch_oca_network_interface<T: OcaNetworkInterface + ?Sized>(
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaNetworkInterface>::get_enabled(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 6 => {
                     let mut r = inputs(param_count, params, 1)?;
@@ -14842,7 +16720,11 @@ pub fn dispatch_oca_network_interface<T: OcaNetworkInterface + ?Sized>(
                         obj,
                         cx,
                     )?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 8 => {
                     let mut r = inputs(param_count, params, 1)?;
@@ -14859,7 +16741,11 @@ pub fn dispatch_oca_network_interface<T: OcaNetworkInterface + ?Sized>(
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaNetworkInterface>::get_group_id(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 10 => {
                     let mut r = inputs(param_count, params, 1)?;
@@ -14872,7 +16758,11 @@ pub fn dispatch_oca_network_interface<T: OcaNetworkInterface + ?Sized>(
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaNetworkInterface>::get_precedence(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 12 => {
                     let mut r = inputs(param_count, params, 1)?;
@@ -14888,7 +16778,11 @@ pub fn dispatch_oca_network_interface<T: OcaNetworkInterface + ?Sized>(
                         obj,
                         cx,
                     )?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 14 => {
                     let r = inputs(param_count, params, 0)?;
@@ -14897,7 +16791,11 @@ pub fn dispatch_oca_network_interface<T: OcaNetworkInterface + ?Sized>(
                         obj,
                         cx,
                     )?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 15 => {
                     let r = inputs(param_count, params, 0)?;
@@ -14906,7 +16804,11 @@ pub fn dispatch_oca_network_interface<T: OcaNetworkInterface + ?Sized>(
                         obj,
                         cx,
                     )?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 16 => {
                     let mut r = inputs(param_count, params, 1)?;
@@ -14926,25 +16828,41 @@ pub fn dispatch_oca_network_interface<T: OcaNetworkInterface + ?Sized>(
                         obj,
                         cx,
                     )?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 18 => {
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaNetworkInterface>::get_status(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 19 => {
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaNetworkInterface>::get_error_code(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 20 => {
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaNetworkInterface>::get_counter_set(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 21 => {
                     let mut r = inputs(param_count, params, 1)?;
@@ -14955,7 +16873,11 @@ pub fn dispatch_oca_network_interface<T: OcaNetworkInterface + ?Sized>(
                         cx,
                         arg_counter_id,
                     )?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 22 => {
                     let mut r = inputs(param_count, params, 2)?;
@@ -15033,19 +16955,31 @@ pub fn dispatch_oca_network_manager<T: OcaNetworkManager + ?Sized>(
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaNetworkManager>::get_networks(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 2 => {
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaNetworkManager>::get_stream_networks(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 3 => {
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaNetworkManager>::get_control_networks(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 4 => {
                     let r = inputs(param_count, params, 0)?;
@@ -15054,7 +16988,11 @@ pub fn dispatch_oca_network_manager<T: OcaNetworkManager + ?Sized>(
                         obj,
                         cx,
                     )?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 5 => {
                     let r = inputs(param_count, params, 0)?;
@@ -15063,7 +17001,11 @@ pub fn dispatch_oca_network_manager<T: OcaNetworkManager + ?Sized>(
                         obj,
                         cx,
                     )?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 6 => {
                     let r = inputs(param_count, params, 0)?;
@@ -15072,7 +17014,11 @@ pub fn dispatch_oca_network_manager<T: OcaNetworkManager + ?Sized>(
                         obj,
                         cx,
                     )?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 _ => Err(OcaStatus::BadMethod),
             }
@@ -15112,7 +17058,11 @@ pub fn dispatch_oca_network_signal_channel<T: OcaNetworkSignalChannel + ?Sized>(
                         obj,
                         cx,
                     )?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 2 => {
                     let mut r = inputs(param_count, params, 1)?;
@@ -15131,7 +17081,11 @@ pub fn dispatch_oca_network_signal_channel<T: OcaNetworkSignalChannel + ?Sized>(
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaNetworkSignalChannel>::get_network(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 4 => {
                     let mut r = inputs(param_count, params, 1)?;
@@ -15147,7 +17101,11 @@ pub fn dispatch_oca_network_signal_channel<T: OcaNetworkSignalChannel + ?Sized>(
                         obj,
                         cx,
                     )?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 6 => {
                     let mut r = inputs(param_count, params, 2)?;
@@ -15182,7 +17140,11 @@ pub fn dispatch_oca_network_signal_channel<T: OcaNetworkSignalChannel + ?Sized>(
                         obj,
                         cx,
                     )?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 9 => {
                     let mut r = inputs(param_count, params, 1)?;
@@ -15204,13 +17166,21 @@ pub fn dispatch_oca_network_signal_channel<T: OcaNetworkSignalChannel + ?Sized>(
                         obj,
                         cx,
                     )?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 11 => {
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaNetworkSignalChannel>::get_status(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 _ => Err(OcaStatus::BadMethod),
             }
@@ -15251,13 +17221,21 @@ pub fn dispatch_oca_numeric_observer<T: OcaNumericObserver + ?Sized>(
                         obj,
                         cx,
                     )?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 2 => {
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaNumericObserver>::get_state(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 3 => {
                     let r = inputs(param_count, params, 0)?;
@@ -15266,7 +17244,11 @@ pub fn dispatch_oca_numeric_observer<T: OcaNumericObserver + ?Sized>(
                         obj,
                         cx,
                     )?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 4 => {
                     let mut r = inputs(param_count, params, 1)?;
@@ -15283,7 +17265,11 @@ pub fn dispatch_oca_numeric_observer<T: OcaNumericObserver + ?Sized>(
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaNumericObserver>::get_threshold(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 6 => {
                     let mut r = inputs(param_count, params, 1)?;
@@ -15296,7 +17282,11 @@ pub fn dispatch_oca_numeric_observer<T: OcaNumericObserver + ?Sized>(
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaNumericObserver>::get_operator(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 8 => {
                     let mut r = inputs(param_count, params, 1)?;
@@ -15311,7 +17301,11 @@ pub fn dispatch_oca_numeric_observer<T: OcaNumericObserver + ?Sized>(
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaNumericObserver>::get_two_way(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 10 => {
                     let mut r = inputs(param_count, params, 1)?;
@@ -15324,11 +17318,17 @@ pub fn dispatch_oca_numeric_observer<T: OcaNumericObserver + ?Sized>(
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaNumericObserver>::get_hysteresis(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 12 => {
                     let mut r = inputs(param_count, params, 1)?;
-                    let arg_hysteresis: anyway_control_model::OcaFloat64 = input(&mut r)?;
+                    let arg_hysteresis: anyway_control_model::OcaFloat64 = input(
+                        &mut r,
+                    )?;
                     inputs_end(&r, param_count, 1)?;
                     <T as OcaNumericObserver>::set_hysteresis(obj, cx, arg_hysteresis)?;
                     Ok(0)
@@ -15337,11 +17337,17 @@ pub fn dispatch_oca_numeric_observer<T: OcaNumericObserver + ?Sized>(
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaNumericObserver>::get_period(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 14 => {
                     let mut r = inputs(param_count, params, 1)?;
-                    let arg_period: anyway_control_model::OcaTimeInterval = input(&mut r)?;
+                    let arg_period: anyway_control_model::OcaTimeInterval = input(
+                        &mut r,
+                    )?;
                     inputs_end(&r, param_count, 1)?;
                     <T as OcaNumericObserver>::set_period(obj, cx, arg_period)?;
                     Ok(0)
@@ -15384,13 +17390,21 @@ pub fn dispatch_oca_numeric_observer_list<T: OcaNumericObserverList + ?Sized>(
                         obj,
                         cx,
                     )?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 2 => {
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaNumericObserverList>::get_state(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 3 => {
                     let r = inputs(param_count, params, 0)?;
@@ -15399,11 +17413,17 @@ pub fn dispatch_oca_numeric_observer_list<T: OcaNumericObserverList + ?Sized>(
                         obj,
                         cx,
                     )?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 4 => {
                     let mut r = inputs(param_count, params, 1)?;
-                    let arg_property: Vec<anyway_control_model::OcaProperty> = input(&mut r)?;
+                    let arg_property: Vec<anyway_control_model::OcaProperty> = input(
+                        &mut r,
+                    )?;
                     inputs_end(&r, param_count, 1)?;
                     <T as OcaNumericObserverList>::set_observed_properties(
                         obj,
@@ -15416,7 +17436,11 @@ pub fn dispatch_oca_numeric_observer_list<T: OcaNumericObserverList + ?Sized>(
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaNumericObserverList>::get_threshold(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 6 => {
                     let mut r = inputs(param_count, params, 1)?;
@@ -15433,7 +17457,11 @@ pub fn dispatch_oca_numeric_observer_list<T: OcaNumericObserverList + ?Sized>(
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaNumericObserverList>::get_operator(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 8 => {
                     let mut r = inputs(param_count, params, 1)?;
@@ -15448,7 +17476,11 @@ pub fn dispatch_oca_numeric_observer_list<T: OcaNumericObserverList + ?Sized>(
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaNumericObserverList>::get_two_way(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 10 => {
                     let mut r = inputs(param_count, params, 1)?;
@@ -15461,11 +17493,17 @@ pub fn dispatch_oca_numeric_observer_list<T: OcaNumericObserverList + ?Sized>(
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaNumericObserverList>::get_hysteresis(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 12 => {
                     let mut r = inputs(param_count, params, 1)?;
-                    let arg_hysteresis: anyway_control_model::OcaFloat64 = input(&mut r)?;
+                    let arg_hysteresis: anyway_control_model::OcaFloat64 = input(
+                        &mut r,
+                    )?;
                     inputs_end(&r, param_count, 1)?;
                     <T as OcaNumericObserverList>::set_hysteresis(
                         obj,
@@ -15478,11 +17516,17 @@ pub fn dispatch_oca_numeric_observer_list<T: OcaNumericObserverList + ?Sized>(
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaNumericObserverList>::get_period(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 14 => {
                     let mut r = inputs(param_count, params, 1)?;
-                    let arg_period: anyway_control_model::OcaTimeInterval = input(&mut r)?;
+                    let arg_period: anyway_control_model::OcaTimeInterval = input(
+                        &mut r,
+                    )?;
                     inputs_end(&r, param_count, 1)?;
                     <T as OcaNumericObserverList>::set_period(obj, cx, arg_period)?;
                     Ok(0)
@@ -15601,7 +17645,11 @@ pub fn dispatch_oca_physical_position<T: OcaPhysicalPosition + ?Sized>(
                         obj,
                         cx,
                     )?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 2 => {
                     let r = inputs(param_count, params, 0)?;
@@ -15610,7 +17658,11 @@ pub fn dispatch_oca_physical_position<T: OcaPhysicalPosition + ?Sized>(
                         obj,
                         cx,
                     )?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 3 => {
                     let r = inputs(param_count, params, 0)?;
@@ -15678,11 +17730,17 @@ pub fn dispatch_oca_polarity<T: OcaPolarity + ?Sized>(
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaPolarity>::get_state(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 2 => {
                     let mut r = inputs(param_count, params, 1)?;
-                    let arg_state: anyway_control_model::OcaPolarityState = input(&mut r)?;
+                    let arg_state: anyway_control_model::OcaPolarityState = input(
+                        &mut r,
+                    )?;
                     inputs_end(&r, param_count, 1)?;
                     <T as OcaPolarity>::set_state(obj, cx, arg_state)?;
                     Ok(0)
@@ -15722,7 +17780,11 @@ pub fn dispatch_oca_power_manager<T: OcaPowerManager + ?Sized>(
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaPowerManager>::get_state(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 2 => {
                     let mut r = inputs(param_count, params, 1)?;
@@ -15735,7 +17797,11 @@ pub fn dispatch_oca_power_manager<T: OcaPowerManager + ?Sized>(
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaPowerManager>::get_power_supplies(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 4 => {
                     let r = inputs(param_count, params, 0)?;
@@ -15744,13 +17810,19 @@ pub fn dispatch_oca_power_manager<T: OcaPowerManager + ?Sized>(
                         obj,
                         cx,
                     )?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 5 => {
                     let mut r = inputs(param_count, params, 3)?;
                     let arg_old_psu: anyway_control_model::OcaONo = input(&mut r)?;
                     let arg_new_psu: anyway_control_model::OcaONo = input(&mut r)?;
-                    let arg_power_off_old: anyway_control_model::OcaBoolean = input(&mut r)?;
+                    let arg_power_off_old: anyway_control_model::OcaBoolean = input(
+                        &mut r,
+                    )?;
                     inputs_end(&r, param_count, 3)?;
                     <T as OcaPowerManager>::exchange_power_supply(
                         obj,
@@ -15765,13 +17837,21 @@ pub fn dispatch_oca_power_manager<T: OcaPowerManager + ?Sized>(
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaPowerManager>::get_auto_state(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 7 => {
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaPowerManager>::get_target_state(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 _ => Err(OcaStatus::BadMethod),
             }
@@ -15855,23 +17935,37 @@ pub fn dispatch_oca_power_supply<T: OcaPowerSupply + ?Sized>(
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaPowerSupply>::get_type(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 2 => {
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaPowerSupply>::get_model_info(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 3 => {
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaPowerSupply>::get_state(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 4 => {
                     let mut r = inputs(param_count, params, 1)?;
-                    let arg_state: anyway_control_model::OcaPowerSupplyState = input(&mut r)?;
+                    let arg_state: anyway_control_model::OcaPowerSupplyState = input(
+                        &mut r,
+                    )?;
                     inputs_end(&r, param_count, 1)?;
                     <T as OcaPowerSupply>::set_state(obj, cx, arg_state)?;
                     Ok(0)
@@ -15880,7 +17974,11 @@ pub fn dispatch_oca_power_supply<T: OcaPowerSupply + ?Sized>(
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaPowerSupply>::get_charging(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 6 => {
                     let r = inputs(param_count, params, 0)?;
@@ -15889,7 +17987,11 @@ pub fn dispatch_oca_power_supply<T: OcaPowerSupply + ?Sized>(
                         obj,
                         cx,
                     )?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 7 => {
                     let r = inputs(param_count, params, 0)?;
@@ -15898,13 +18000,21 @@ pub fn dispatch_oca_power_supply<T: OcaPowerSupply + ?Sized>(
                         obj,
                         cx,
                     )?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 8 => {
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaPowerSupply>::get_location(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 _ => Err(OcaStatus::BadMethod),
             }
@@ -15941,7 +18051,11 @@ pub fn dispatch_oca_program<T: OcaProgram + ?Sized>(
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaProgram>::get_supported_run_modes(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 2 => {
                     let mut r = inputs(param_count, params, 1)?;
@@ -15985,7 +18099,9 @@ pub fn dispatch_oca_ramper<T: OcaRamper + ?Sized>(
             match method.index {
                 1 => {
                     let mut r = inputs(param_count, params, 1)?;
-                    let arg_command: anyway_control_model::OcaRamperCommand = input(&mut r)?;
+                    let arg_command: anyway_control_model::OcaRamperCommand = input(
+                        &mut r,
+                    )?;
                     inputs_end(&r, param_count, 1)?;
                     <T as OcaRamper>::control(obj, cx, arg_command)?;
                     Ok(0)
@@ -15994,13 +18110,21 @@ pub fn dispatch_oca_ramper<T: OcaRamper + ?Sized>(
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaRamper>::get_state(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 3 => {
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaRamper>::get_ramped_property(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 4 => {
                     let mut r = inputs(param_count, params, 1)?;
@@ -16013,11 +18137,17 @@ pub fn dispatch_oca_ramper<T: OcaRamper + ?Sized>(
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaRamper>::get_time_mode(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 6 => {
                     let mut r = inputs(param_count, params, 1)?;
-                    let arg_time_mode: anyway_control_model::OcaTimeMode = input(&mut r)?;
+                    let arg_time_mode: anyway_control_model::OcaTimeMode = input(
+                        &mut r,
+                    )?;
                     inputs_end(&r, param_count, 1)?;
                     <T as OcaRamper>::set_time_mode(obj, cx, arg_time_mode)?;
                     Ok(0)
@@ -16026,7 +18156,11 @@ pub fn dispatch_oca_ramper<T: OcaRamper + ?Sized>(
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaRamper>::get_start_time(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 8 => {
                     let mut r = inputs(param_count, params, 1)?;
@@ -16052,7 +18186,9 @@ pub fn dispatch_oca_ramper<T: OcaRamper + ?Sized>(
                 }
                 10 => {
                     let mut r = inputs(param_count, params, 1)?;
-                    let arg_duration: anyway_control_model::OcaTimeInterval = input(&mut r)?;
+                    let arg_duration: anyway_control_model::OcaTimeInterval = input(
+                        &mut r,
+                    )?;
                     inputs_end(&r, param_count, 1)?;
                     <T as OcaRamper>::set_duration(obj, cx, arg_duration)?;
                     Ok(0)
@@ -16061,11 +18197,17 @@ pub fn dispatch_oca_ramper<T: OcaRamper + ?Sized>(
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaRamper>::get_interpolation_law(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 12 => {
                     let mut r = inputs(param_count, params, 1)?;
-                    let arg_law: anyway_control_model::OcaRamperInterpolationLaw = input(&mut r)?;
+                    let arg_law: anyway_control_model::OcaRamperInterpolationLaw = input(
+                        &mut r,
+                    )?;
                     inputs_end(&r, param_count, 1)?;
                     <T as OcaRamper>::set_interpolation_law(obj, cx, arg_law)?;
                     Ok(0)
@@ -16074,7 +18216,11 @@ pub fn dispatch_oca_ramper<T: OcaRamper + ?Sized>(
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaRamper>::get_goal(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 14 => {
                     let mut r = inputs(param_count, params, 1)?;
@@ -16087,7 +18233,11 @@ pub fn dispatch_oca_ramper<T: OcaRamper + ?Sized>(
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaRamper>::get_start_when(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 16 => {
                     let mut r = inputs(param_count, params, 1)?;
@@ -16131,13 +18281,21 @@ pub fn dispatch_oca_root<T: OcaRoot + ?Sized>(
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaRoot>::get_class_identification(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 2 => {
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaRoot>::get_lockable(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 3 => {
                     let r = inputs(param_count, params, 0)?;
@@ -16155,7 +18313,11 @@ pub fn dispatch_oca_root<T: OcaRoot + ?Sized>(
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaRoot>::get_role(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 6 => {
                     let r = inputs(param_count, params, 0)?;
@@ -16167,7 +18329,11 @@ pub fn dispatch_oca_root<T: OcaRoot + ?Sized>(
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaRoot>::get_lock_state(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 _ => Err(OcaStatus::BadMethod),
             }
@@ -16203,7 +18369,11 @@ pub fn dispatch_oca_sampling_rate_converter<T: OcaSamplingRateConverter + ?Sized
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaSamplingRateConverter>::get_type(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 _ => Err(OcaStatus::BadMethod),
             }
@@ -16321,7 +18491,11 @@ pub fn dispatch_oca_sensor<T: OcaSensor + ?Sized>(
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaSensor>::get_reading_state(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 _ => Err(OcaStatus::BadMethod),
             }
@@ -16371,7 +18545,9 @@ pub fn dispatch_oca_signal_generator<T: OcaSignalGenerator + ?Sized>(
                 }
                 2 => {
                     let mut r = inputs(param_count, params, 1)?;
-                    let arg_frequency: anyway_control_model::OcaFrequency = input(&mut r)?;
+                    let arg_frequency: anyway_control_model::OcaFrequency = input(
+                        &mut r,
+                    )?;
                     inputs_end(&r, param_count, 1)?;
                     <T as OcaSignalGenerator>::set_frequency1(obj, cx, arg_frequency)?;
                     Ok(0)
@@ -16393,7 +18569,9 @@ pub fn dispatch_oca_signal_generator<T: OcaSignalGenerator + ?Sized>(
                 }
                 4 => {
                     let mut r = inputs(param_count, params, 1)?;
-                    let arg_frequency: anyway_control_model::OcaFrequency = input(&mut r)?;
+                    let arg_frequency: anyway_control_model::OcaFrequency = input(
+                        &mut r,
+                    )?;
                     inputs_end(&r, param_count, 1)?;
                     <T as OcaSignalGenerator>::set_frequency2(obj, cx, arg_frequency)?;
                     Ok(0)
@@ -16424,11 +18602,17 @@ pub fn dispatch_oca_signal_generator<T: OcaSignalGenerator + ?Sized>(
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaSignalGenerator>::get_waveform(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 8 => {
                     let mut r = inputs(param_count, params, 1)?;
-                    let arg_waveform: anyway_control_model::OcaWaveformType = input(&mut r)?;
+                    let arg_waveform: anyway_control_model::OcaWaveformType = input(
+                        &mut r,
+                    )?;
                     inputs_end(&r, param_count, 1)?;
                     <T as OcaSignalGenerator>::set_waveform(obj, cx, arg_waveform)?;
                     Ok(0)
@@ -16437,11 +18621,17 @@ pub fn dispatch_oca_signal_generator<T: OcaSignalGenerator + ?Sized>(
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaSignalGenerator>::get_sweep_type(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 10 => {
                     let mut r = inputs(param_count, params, 1)?;
-                    let arg_sweep_type: anyway_control_model::OcaSweepType = input(&mut r)?;
+                    let arg_sweep_type: anyway_control_model::OcaSweepType = input(
+                        &mut r,
+                    )?;
                     inputs_end(&r, param_count, 1)?;
                     <T as OcaSignalGenerator>::set_sweep_type(obj, cx, arg_sweep_type)?;
                     Ok(0)
@@ -16463,7 +18653,9 @@ pub fn dispatch_oca_signal_generator<T: OcaSignalGenerator + ?Sized>(
                 }
                 12 => {
                     let mut r = inputs(param_count, params, 1)?;
-                    let arg_sweep_time: anyway_control_model::OcaTimeInterval = input(&mut r)?;
+                    let arg_sweep_time: anyway_control_model::OcaTimeInterval = input(
+                        &mut r,
+                    )?;
                     inputs_end(&r, param_count, 1)?;
                     <T as OcaSignalGenerator>::set_sweep_time(obj, cx, arg_sweep_time)?;
                     Ok(0)
@@ -16472,11 +18664,17 @@ pub fn dispatch_oca_signal_generator<T: OcaSignalGenerator + ?Sized>(
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaSignalGenerator>::get_sweep_repeat(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 14 => {
                     let mut r = inputs(param_count, params, 1)?;
-                    let arg_sweep_repeat: anyway_control_model::OcaBoolean = input(&mut r)?;
+                    let arg_sweep_repeat: anyway_control_model::OcaBoolean = input(
+                        &mut r,
+                    )?;
                     inputs_end(&r, param_count, 1)?;
                     <T as OcaSignalGenerator>::set_sweep_repeat(
                         obj,
@@ -16489,7 +18687,11 @@ pub fn dispatch_oca_signal_generator<T: OcaSignalGenerator + ?Sized>(
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaSignalGenerator>::get_generating(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 16 => {
                     let r = inputs(param_count, params, 0)?;
@@ -16505,14 +18707,28 @@ pub fn dispatch_oca_signal_generator<T: OcaSignalGenerator + ?Sized>(
                 }
                 18 => {
                     let mut r = inputs(param_count, params, 8)?;
-                    let arg_mask: anyway_control_model::OcaParameterMask = input(&mut r)?;
-                    let arg_frequency1: anyway_control_model::OcaFrequency = input(&mut r)?;
-                    let arg_frequency2: anyway_control_model::OcaFrequency = input(&mut r)?;
+                    let arg_mask: anyway_control_model::OcaParameterMask = input(
+                        &mut r,
+                    )?;
+                    let arg_frequency1: anyway_control_model::OcaFrequency = input(
+                        &mut r,
+                    )?;
+                    let arg_frequency2: anyway_control_model::OcaFrequency = input(
+                        &mut r,
+                    )?;
                     let arg_level: anyway_control_model::OcaDBz = input(&mut r)?;
-                    let arg_waveform: anyway_control_model::OcaWaveformType = input(&mut r)?;
-                    let arg_sweep_type: anyway_control_model::OcaSweepType = input(&mut r)?;
-                    let arg_sweep_time: anyway_control_model::OcaTimeInterval = input(&mut r)?;
-                    let arg_sweep_repeat: anyway_control_model::OcaBoolean = input(&mut r)?;
+                    let arg_waveform: anyway_control_model::OcaWaveformType = input(
+                        &mut r,
+                    )?;
+                    let arg_sweep_type: anyway_control_model::OcaSweepType = input(
+                        &mut r,
+                    )?;
+                    let arg_sweep_time: anyway_control_model::OcaTimeInterval = input(
+                        &mut r,
+                    )?;
+                    let arg_sweep_repeat: anyway_control_model::OcaBoolean = input(
+                        &mut r,
+                    )?;
                     inputs_end(&r, param_count, 8)?;
                     <T as OcaSignalGenerator>::set_multiple(
                         obj,
@@ -16630,7 +18846,11 @@ pub fn dispatch_oca_state_sensor<T: OcaStateSensor + ?Sized>(
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaStateSensor>::get_state_names(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 3 => {
                     let mut r = inputs(param_count, params, 1)?;
@@ -16674,7 +18894,11 @@ pub fn dispatch_oca_stream_connector<T: OcaStreamConnector + ?Sized>(
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaStreamConnector>::get_owner_network(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 2 => {
                     let mut r = inputs(param_count, params, 1)?;
@@ -16687,7 +18911,11 @@ pub fn dispatch_oca_stream_connector<T: OcaStreamConnector + ?Sized>(
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaStreamConnector>::get_id_advertised(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 4 => {
                     let mut r = inputs(param_count, params, 1)?;
@@ -16706,7 +18934,11 @@ pub fn dispatch_oca_stream_connector<T: OcaStreamConnector + ?Sized>(
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaStreamConnector>::get_source_or_sink(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 6 => {
                     let mut r = inputs(param_count, params, 1)?;
@@ -16732,11 +18964,17 @@ pub fn dispatch_oca_stream_connector<T: OcaStreamConnector + ?Sized>(
                         rest_count,
                         rest,
                     )?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 8 => {
                     let mut r = inputs(param_count, params, 1)?;
-                    let arg_stream_id: anyway_control_model::OcaStreamIndex = input(&mut r)?;
+                    let arg_stream_id: anyway_control_model::OcaStreamIndex = input(
+                        &mut r,
+                    )?;
                     inputs_end(&r, param_count, 1)?;
                     <T as OcaStreamConnector>::disconnect_stream(
                         obj,
@@ -16749,19 +18987,31 @@ pub fn dispatch_oca_stream_connector<T: OcaStreamConnector + ?Sized>(
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaStreamConnector>::get_streams(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 10 => {
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaStreamConnector>::get_pins(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 11 => {
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaStreamConnector>::get_status(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 _ => Err(OcaStatus::BadMethod),
             }
@@ -16798,17 +19048,27 @@ pub fn dispatch_oca_stream_network<T: OcaStreamNetwork + ?Sized>(
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaStreamNetwork>::get_link_type(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 2 => {
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaStreamNetwork>::get_id_advertised(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 3 => {
                     let mut r = inputs(param_count, params, 1)?;
-                    let arg_name: anyway_control_model::OcaNetworkNodeID = input(&mut r)?;
+                    let arg_name: anyway_control_model::OcaNetworkNodeID = input(
+                        &mut r,
+                    )?;
                     inputs_end(&r, param_count, 1)?;
                     <T as OcaStreamNetwork>::set_id_advertised(obj, cx, arg_name)?;
                     Ok(0)
@@ -16817,25 +19077,41 @@ pub fn dispatch_oca_stream_network<T: OcaStreamNetwork + ?Sized>(
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaStreamNetwork>::get_control_protocol(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 5 => {
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaStreamNetwork>::get_media_protocol(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 6 => {
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaStreamNetwork>::get_status(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 7 => {
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaStreamNetwork>::get_statistics(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 8 => {
                     let r = inputs(param_count, params, 0)?;
@@ -16847,13 +19123,17 @@ pub fn dispatch_oca_stream_network<T: OcaStreamNetwork + ?Sized>(
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaStreamNetwork>::get_system_interfaces(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 10 => {
                     let mut r = inputs(param_count, params, 1)?;
-                    let arg_interfaces: Vec<anyway_control_model::OcaNetworkSystemInterfaceID> = input(
-                        &mut r,
-                    )?;
+                    let arg_interfaces: Vec<
+                        anyway_control_model::OcaNetworkSystemInterfaceID,
+                    > = input(&mut r)?;
                     inputs_end(&r, param_count, 1)?;
                     <T as OcaStreamNetwork>::set_system_interfaces(
                         obj,
@@ -16869,11 +19149,17 @@ pub fn dispatch_oca_stream_network<T: OcaStreamNetwork + ?Sized>(
                         obj,
                         cx,
                     )?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 12 => {
                     let mut r = inputs(param_count, params, 1)?;
-                    let arg_stream_connectors: Vec<anyway_control_model::OcaONo> = input(&mut r)?;
+                    let arg_stream_connectors: Vec<anyway_control_model::OcaONo> = input(
+                        &mut r,
+                    )?;
                     inputs_end(&r, param_count, 1)?;
                     <T as OcaStreamNetwork>::set_stream_connectors_source(
                         obj,
@@ -16889,11 +19175,17 @@ pub fn dispatch_oca_stream_network<T: OcaStreamNetwork + ?Sized>(
                         obj,
                         cx,
                     )?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 14 => {
                     let mut r = inputs(param_count, params, 1)?;
-                    let arg_stream_connectors: Vec<anyway_control_model::OcaONo> = input(&mut r)?;
+                    let arg_stream_connectors: Vec<anyway_control_model::OcaONo> = input(
+                        &mut r,
+                    )?;
                     inputs_end(&r, param_count, 1)?;
                     <T as OcaStreamNetwork>::set_stream_connectors_sink(
                         obj,
@@ -16909,11 +19201,17 @@ pub fn dispatch_oca_stream_network<T: OcaStreamNetwork + ?Sized>(
                         obj,
                         cx,
                     )?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 16 => {
                     let mut r = inputs(param_count, params, 1)?;
-                    let arg_signal_channels: Vec<anyway_control_model::OcaONo> = input(&mut r)?;
+                    let arg_signal_channels: Vec<anyway_control_model::OcaONo> = input(
+                        &mut r,
+                    )?;
                     inputs_end(&r, param_count, 1)?;
                     <T as OcaStreamNetwork>::set_signal_channels_source(
                         obj,
@@ -16929,11 +19227,17 @@ pub fn dispatch_oca_stream_network<T: OcaStreamNetwork + ?Sized>(
                         obj,
                         cx,
                     )?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 18 => {
                     let mut r = inputs(param_count, params, 1)?;
-                    let arg_signal_channels: Vec<anyway_control_model::OcaONo> = input(&mut r)?;
+                    let arg_signal_channels: Vec<anyway_control_model::OcaONo> = input(
+                        &mut r,
+                    )?;
                     inputs_end(&r, param_count, 1)?;
                     <T as OcaStreamNetwork>::set_signal_channels_sink(
                         obj,
@@ -16989,7 +19293,11 @@ pub fn dispatch_oca_string_actuator<T: OcaStringActuator + ?Sized>(
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaStringActuator>::get_setting(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 2 => {
                     let mut r = inputs(param_count, params, 1)?;
@@ -17002,7 +19310,11 @@ pub fn dispatch_oca_string_actuator<T: OcaStringActuator + ?Sized>(
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaStringActuator>::get_max_len(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 _ => Err(OcaStatus::BadMethod),
             }
@@ -17039,13 +19351,21 @@ pub fn dispatch_oca_string_sensor<T: OcaStringSensor + ?Sized>(
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaStringSensor>::get_reading(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 2 => {
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaStringSensor>::get_max_len(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 3 => {
                     let mut r = inputs(param_count, params, 1)?;
@@ -17089,7 +19409,9 @@ pub fn dispatch_oca_subscription_manager<T: OcaSubscriptionManager + ?Sized>(
                     let mut r = inputs(param_count, params, 5)?;
                     let arg_event: anyway_control_model::OcaEvent = input(&mut r)?;
                     let arg_subscriber: anyway_control_model::OcaMethod = input(&mut r)?;
-                    let arg_subscriber_context: anyway_control_model::OcaBlob = input(&mut r)?;
+                    let arg_subscriber_context: anyway_control_model::OcaBlob = input(
+                        &mut r,
+                    )?;
                     let arg_notification_delivery_mode: anyway_control_model::OcaNotificationDeliveryMode = input(
                         &mut r,
                     )?;
@@ -17136,9 +19458,13 @@ pub fn dispatch_oca_subscription_manager<T: OcaSubscriptionManager + ?Sized>(
                 5 => {
                     let mut r = inputs(param_count, params, 6)?;
                     let arg_emitter: anyway_control_model::OcaONo = input(&mut r)?;
-                    let arg_property: anyway_control_model::OcaPropertyID = input(&mut r)?;
+                    let arg_property: anyway_control_model::OcaPropertyID = input(
+                        &mut r,
+                    )?;
                     let arg_subscriber: anyway_control_model::OcaMethod = input(&mut r)?;
-                    let arg_subscriber_context: anyway_control_model::OcaBlob = input(&mut r)?;
+                    let arg_subscriber_context: anyway_control_model::OcaBlob = input(
+                        &mut r,
+                    )?;
                     let arg_notification_delivery_mode: anyway_control_model::OcaNotificationDeliveryMode = input(
                         &mut r,
                     )?;
@@ -17161,7 +19487,9 @@ pub fn dispatch_oca_subscription_manager<T: OcaSubscriptionManager + ?Sized>(
                 6 => {
                     let mut r = inputs(param_count, params, 3)?;
                     let arg_emitter: anyway_control_model::OcaONo = input(&mut r)?;
-                    let arg_property: anyway_control_model::OcaPropertyID = input(&mut r)?;
+                    let arg_property: anyway_control_model::OcaPropertyID = input(
+                        &mut r,
+                    )?;
                     let arg_subscriber: anyway_control_model::OcaMethod = input(&mut r)?;
                     inputs_end(&r, param_count, 3)?;
                     <T as OcaSubscriptionManager>::remove_property_change_subscription(
@@ -17180,7 +19508,11 @@ pub fn dispatch_oca_subscription_manager<T: OcaSubscriptionManager + ?Sized>(
                         obj,
                         cx,
                     )?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 8 => {
                     let mut r = inputs(param_count, params, 3)?;
@@ -17223,7 +19555,9 @@ pub fn dispatch_oca_subscription_manager<T: OcaSubscriptionManager + ?Sized>(
                 10 => {
                     let mut r = inputs(param_count, params, 4)?;
                     let arg_emitter: anyway_control_model::OcaONo = input(&mut r)?;
-                    let arg_property: anyway_control_model::OcaPropertyID = input(&mut r)?;
+                    let arg_property: anyway_control_model::OcaPropertyID = input(
+                        &mut r,
+                    )?;
                     let arg_notification_delivery_mode: anyway_control_model::OcaNotificationDeliveryMode = input(
                         &mut r,
                     )?;
@@ -17244,7 +19578,9 @@ pub fn dispatch_oca_subscription_manager<T: OcaSubscriptionManager + ?Sized>(
                 11 => {
                     let mut r = inputs(param_count, params, 4)?;
                     let arg_emitter: anyway_control_model::OcaONo = input(&mut r)?;
-                    let arg_property: anyway_control_model::OcaPropertyID = input(&mut r)?;
+                    let arg_property: anyway_control_model::OcaPropertyID = input(
+                        &mut r,
+                    )?;
                     let arg_notification_delivery_mode: anyway_control_model::OcaNotificationDeliveryMode = input(
                         &mut r,
                     )?;
@@ -17279,7 +19615,11 @@ pub fn dispatch_oca_subscription_manager<T: OcaSubscriptionManager + ?Sized>(
                         arg_notification_delivery_mode,
                         arg_destination_information,
                     )?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 13 => {
                     let mut r = inputs(param_count, params, 3)?;
@@ -17303,7 +19643,9 @@ pub fn dispatch_oca_subscription_manager<T: OcaSubscriptionManager + ?Sized>(
                 14 => {
                     let mut r = inputs(param_count, params, 4)?;
                     let arg_emitters: Vec<anyway_control_model::OcaONo> = input(&mut r)?;
-                    let arg_properties: Vec<anyway_control_model::OcaPropertyID> = input(&mut r)?;
+                    let arg_properties: Vec<anyway_control_model::OcaPropertyID> = input(
+                        &mut r,
+                    )?;
                     let arg_notification_delivery_mode: anyway_control_model::OcaNotificationDeliveryMode = input(
                         &mut r,
                     )?;
@@ -17319,12 +19661,18 @@ pub fn dispatch_oca_subscription_manager<T: OcaSubscriptionManager + ?Sized>(
                         arg_notification_delivery_mode,
                         arg_destination_information,
                     )?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 15 => {
                     let mut r = inputs(param_count, params, 4)?;
                     let arg_emitters: Vec<anyway_control_model::OcaONo> = input(&mut r)?;
-                    let arg_properties: Vec<anyway_control_model::OcaPropertyID> = input(&mut r)?;
+                    let arg_properties: Vec<anyway_control_model::OcaPropertyID> = input(
+                        &mut r,
+                    )?;
                     let arg_notification_delivery_mode: anyway_control_model::OcaNotificationDeliveryMode = input(
                         &mut r,
                     )?;
@@ -17427,7 +19775,11 @@ pub fn dispatch_oca_switch<T: OcaSwitch + ?Sized>(
                     let arg_index: anyway_control_model::OcaUint16 = input(&mut r)?;
                     inputs_end(&r, param_count, 1)?;
                     let value = <T as OcaSwitch>::get_position_name(obj, cx, arg_index)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 4 => {
                     let mut r = inputs(param_count, params, 2)?;
@@ -17441,7 +19793,11 @@ pub fn dispatch_oca_switch<T: OcaSwitch + ?Sized>(
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaSwitch>::get_position_names(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 6 => {
                     let mut r = inputs(param_count, params, 1)?;
@@ -17459,7 +19815,11 @@ pub fn dispatch_oca_switch<T: OcaSwitch + ?Sized>(
                         cx,
                         arg_index,
                     )?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 8 => {
                     let mut r = inputs(param_count, params, 2)?;
@@ -17478,11 +19838,17 @@ pub fn dispatch_oca_switch<T: OcaSwitch + ?Sized>(
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaSwitch>::get_position_enable_flags(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 10 => {
                     let mut r = inputs(param_count, params, 1)?;
-                    let arg_flags: Vec<anyway_control_model::OcaBoolean> = input(&mut r)?;
+                    let arg_flags: Vec<anyway_control_model::OcaBoolean> = input(
+                        &mut r,
+                    )?;
                     inputs_end(&r, param_count, 1)?;
                     <T as OcaSwitch>::set_position_enable_flags(obj, cx, arg_flags)?;
                     Ok(0)
@@ -17521,8 +19887,12 @@ pub fn dispatch_oca_task_agent<T: OcaTaskAgent + ?Sized>(
                 1 => {
                     let mut r = inputs(param_count, params, 3)?;
                     let arg_program: anyway_control_model::OcaONo = input(&mut r)?;
-                    let arg_execution_parameters: anyway_control_model::OcaBlob = input(&mut r)?;
-                    let arg_run_mode: anyway_control_model::OcaProgramRunMode = input(&mut r)?;
+                    let arg_execution_parameters: anyway_control_model::OcaBlob = input(
+                        &mut r,
+                    )?;
+                    let arg_run_mode: anyway_control_model::OcaProgramRunMode = input(
+                        &mut r,
+                    )?;
                     inputs_end(&r, param_count, 3)?;
                     <T as OcaTaskAgent>::action_prepare(
                         obj,
@@ -17536,8 +19906,12 @@ pub fn dispatch_oca_task_agent<T: OcaTaskAgent + ?Sized>(
                 2 => {
                     let mut r = inputs(param_count, params, 3)?;
                     let arg_program: anyway_control_model::OcaONo = input(&mut r)?;
-                    let arg_execution_parameters: anyway_control_model::OcaBlob = input(&mut r)?;
-                    let arg_run_mode: anyway_control_model::OcaProgramRunMode = input(&mut r)?;
+                    let arg_execution_parameters: anyway_control_model::OcaBlob = input(
+                        &mut r,
+                    )?;
+                    let arg_run_mode: anyway_control_model::OcaProgramRunMode = input(
+                        &mut r,
+                    )?;
                     inputs_end(&r, param_count, 3)?;
                     <T as OcaTaskAgent>::action_run(
                         obj,
@@ -17576,7 +19950,11 @@ pub fn dispatch_oca_task_agent<T: OcaTaskAgent + ?Sized>(
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaTaskAgent>::get_blocked(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 8 => {
                     let mut r = inputs(param_count, params, 1)?;
@@ -17589,25 +19967,41 @@ pub fn dispatch_oca_task_agent<T: OcaTaskAgent + ?Sized>(
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaTaskAgent>::get_operational_state(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 10 => {
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaTaskAgent>::get_executable_o_no(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 11 => {
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaTaskAgent>::get_execution_parameters(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 12 => {
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaTaskAgent>::get_run_mode(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 _ => Err(OcaStatus::BadMethod),
             }
@@ -17649,7 +20043,9 @@ pub fn dispatch_oca_task_manager<T: OcaTaskManager + ?Sized>(
                 }
                 2 => {
                     let mut r = inputs(param_count, params, 2)?;
-                    let arg_command: anyway_control_model::OcaTaskCommand = input(&mut r)?;
+                    let arg_command: anyway_control_model::OcaTaskCommand = input(
+                        &mut r,
+                    )?;
                     let arg_application_task_parameter: anyway_control_model::OcaBlob = input(
                         &mut r,
                     )?;
@@ -17665,7 +20061,9 @@ pub fn dispatch_oca_task_manager<T: OcaTaskManager + ?Sized>(
                 3 => {
                     let mut r = inputs(param_count, params, 3)?;
                     let arg_group_id: anyway_control_model::OcaID16 = input(&mut r)?;
-                    let arg_command: anyway_control_model::OcaTaskCommand = input(&mut r)?;
+                    let arg_command: anyway_control_model::OcaTaskCommand = input(
+                        &mut r,
+                    )?;
                     let arg_application_task_parameter: anyway_control_model::OcaBlob = input(
                         &mut r,
                     )?;
@@ -17682,7 +20080,9 @@ pub fn dispatch_oca_task_manager<T: OcaTaskManager + ?Sized>(
                 4 => {
                     let mut r = inputs(param_count, params, 3)?;
                     let arg_task_id: anyway_control_model::OcaTaskID = input(&mut r)?;
-                    let arg_command: anyway_control_model::OcaTaskCommand = input(&mut r)?;
+                    let arg_command: anyway_control_model::OcaTaskCommand = input(
+                        &mut r,
+                    )?;
                     let arg_application_task_parameter: anyway_control_model::OcaBlob = input(
                         &mut r,
                     )?;
@@ -17700,13 +20100,21 @@ pub fn dispatch_oca_task_manager<T: OcaTaskManager + ?Sized>(
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaTaskManager>::get_state(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 6 => {
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaTaskManager>::get_task_statuses(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 7 => {
                     let mut r = inputs(param_count, params, 1)?;
@@ -17717,27 +20125,43 @@ pub fn dispatch_oca_task_manager<T: OcaTaskManager + ?Sized>(
                         cx,
                         arg_task_id,
                     )?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 8 => {
                     let mut r = inputs(param_count, params, 1)?;
                     let arg_task: anyway_control_model::OcaTask = input(&mut r)?;
                     inputs_end(&r, param_count, 1)?;
                     let value = <T as OcaTaskManager>::add_task(obj, cx, arg_task)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 9 => {
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaTaskManager>::get_tasks(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 10 => {
                     let mut r = inputs(param_count, params, 1)?;
                     let arg_id: anyway_control_model::OcaTaskID = input(&mut r)?;
                     inputs_end(&r, param_count, 1)?;
                     let value = <T as OcaTaskManager>::get_task(obj, cx, arg_id)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 11 => {
                     let mut r = inputs(param_count, params, 2)?;
@@ -17813,26 +20237,42 @@ pub fn dispatch_oca_task_scheduler<T: OcaTaskScheduler + ?Sized>(
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaTaskScheduler>::get_state(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 6 => {
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaTaskScheduler>::get_task_agents(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 7 => {
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaTaskScheduler>::get_job_queue(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 8 => {
                     let mut r = inputs(param_count, params, 1)?;
                     let arg_id: anyway_control_model::OcaID32 = input(&mut r)?;
                     inputs_end(&r, param_count, 1)?;
                     let value = <T as OcaTaskScheduler>::get_job(obj, cx, arg_id)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 9 => {
                     let mut r = inputs(param_count, params, 2)?;
@@ -17847,7 +20287,11 @@ pub fn dispatch_oca_task_scheduler<T: OcaTaskScheduler + ?Sized>(
                     let arg_item: anyway_control_model::OcaJobQueueItem = input(&mut r)?;
                     inputs_end(&r, param_count, 1)?;
                     let value = <T as OcaTaskScheduler>::add_job(obj, cx, arg_item)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 11 => {
                     let mut r = inputs(param_count, params, 1)?;
@@ -17910,7 +20354,9 @@ pub fn dispatch_oca_temperature_actuator<T: OcaTemperatureActuator + ?Sized>(
                 }
                 2 => {
                     let mut r = inputs(param_count, params, 1)?;
-                    let arg_temperature: anyway_control_model::OcaTemperature = input(&mut r)?;
+                    let arg_temperature: anyway_control_model::OcaTemperature = input(
+                        &mut r,
+                    )?;
                     inputs_end(&r, param_count, 1)?;
                     <T as OcaTemperatureActuator>::set_temperature(
                         obj,
@@ -18047,7 +20493,11 @@ pub fn dispatch_oca_time_source<T: OcaTimeSource + ?Sized>(
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaTimeSource>::get_availability(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 2 => {
                     let r = inputs(param_count, params, 0)?;
@@ -18056,7 +20506,11 @@ pub fn dispatch_oca_time_source<T: OcaTimeSource + ?Sized>(
                         obj,
                         cx,
                     )?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 3 => {
                     let mut r = inputs(param_count, params, 1)?;
@@ -18078,11 +20532,17 @@ pub fn dispatch_oca_time_source<T: OcaTimeSource + ?Sized>(
                         obj,
                         cx,
                     )?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 5 => {
                     let mut r = inputs(param_count, params, 1)?;
-                    let arg_parameters: anyway_control_model::OcaSDPString = input(&mut r)?;
+                    let arg_parameters: anyway_control_model::OcaSDPString = input(
+                        &mut r,
+                    )?;
                     inputs_end(&r, param_count, 1)?;
                     <T as OcaTimeSource>::set_reference_sdp_description(
                         obj,
@@ -18095,7 +20555,11 @@ pub fn dispatch_oca_time_source<T: OcaTimeSource + ?Sized>(
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaTimeSource>::get_reference_type(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 7 => {
                     let mut r = inputs(param_count, params, 1)?;
@@ -18114,7 +20578,11 @@ pub fn dispatch_oca_time_source<T: OcaTimeSource + ?Sized>(
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaTimeSource>::get_reference_id(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 9 => {
                     let mut r = inputs(param_count, params, 1)?;
@@ -18127,7 +20595,11 @@ pub fn dispatch_oca_time_source<T: OcaTimeSource + ?Sized>(
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaTimeSource>::get_sync_status(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 11 => {
                     let r = inputs(param_count, params, 0)?;
@@ -18142,11 +20614,17 @@ pub fn dispatch_oca_time_source<T: OcaTimeSource + ?Sized>(
                         obj,
                         cx,
                     )?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 13 => {
                     let mut r = inputs(param_count, params, 1)?;
-                    let arg_record: anyway_control_model::OcaParameterRecord = input(&mut r)?;
+                    let arg_record: anyway_control_model::OcaParameterRecord = input(
+                        &mut r,
+                    )?;
                     inputs_end(&r, param_count, 1)?;
                     <T as OcaTimeSource>::set_time_delivery_parameters(
                         obj,
@@ -18632,7 +21110,11 @@ pub fn dispatch_oca_worker<T: OcaWorker + ?Sized>(
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaWorker>::get_enabled(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 2 => {
                     let mut r = inputs(param_count, params, 1)?;
@@ -18647,7 +21129,11 @@ pub fn dispatch_oca_worker<T: OcaWorker + ?Sized>(
                     let arg_mode: anyway_control_model::OcaIODirection = input(&mut r)?;
                     inputs_end(&r, param_count, 2)?;
                     let value = <T as OcaWorker>::add_port(obj, cx, arg_name, arg_mode)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 4 => {
                     let mut r = inputs(param_count, params, 1)?;
@@ -18660,14 +21146,22 @@ pub fn dispatch_oca_worker<T: OcaWorker + ?Sized>(
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaWorker>::get_ports(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 6 => {
                     let mut r = inputs(param_count, params, 1)?;
                     let arg_port_id: anyway_control_model::OcaPortID = input(&mut r)?;
                     inputs_end(&r, param_count, 1)?;
                     let value = <T as OcaWorker>::get_port_name(obj, cx, arg_port_id)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 7 => {
                     let mut r = inputs(param_count, params, 2)?;
@@ -18681,7 +21175,11 @@ pub fn dispatch_oca_worker<T: OcaWorker + ?Sized>(
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaWorker>::get_label(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 9 => {
                     let mut r = inputs(param_count, params, 1)?;
@@ -18694,17 +21192,27 @@ pub fn dispatch_oca_worker<T: OcaWorker + ?Sized>(
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaWorker>::get_owner(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 11 => {
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaWorker>::get_latency(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 12 => {
                     let mut r = inputs(param_count, params, 1)?;
-                    let arg_latency: anyway_control_model::OcaTimeInterval = input(&mut r)?;
+                    let arg_latency: anyway_control_model::OcaTimeInterval = input(
+                        &mut r,
+                    )?;
                     inputs_end(&r, param_count, 1)?;
                     <T as OcaWorker>::set_latency(obj, cx, arg_latency)?;
                     Ok(0)
@@ -18727,7 +21235,11 @@ pub fn dispatch_oca_worker<T: OcaWorker + ?Sized>(
                     let r = inputs(param_count, params, 0)?;
                     inputs_end(&r, param_count, 0)?;
                     let value = <T as OcaWorker>::get_port_clock_map(obj, cx)?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 15 => {
                     let mut r = inputs(param_count, params, 1)?;
@@ -18748,12 +21260,18 @@ pub fn dispatch_oca_worker<T: OcaWorker + ?Sized>(
                         cx,
                         arg_id,
                     )?;
-                    outputs(out, 1, |out| anyway_control_ocp1::Encode::encode(&value, out))
+                    outputs(
+                        out,
+                        1,
+                        |out| anyway_control_ocp1::Encode::encode(&value, out),
+                    )
                 }
                 17 => {
                     let mut r = inputs(param_count, params, 2)?;
                     let arg_port_id: anyway_control_model::OcaPortID = input(&mut r)?;
-                    let arg_entry: anyway_control_model::OcaPortClockMapEntry = input(&mut r)?;
+                    let arg_entry: anyway_control_model::OcaPortClockMapEntry = input(
+                        &mut r,
+                    )?;
                     inputs_end(&r, param_count, 2)?;
                     <T as OcaWorker>::set_port_clock_map_entry(
                         obj,
@@ -19653,12 +22171,15 @@ impl OcaWorker for crate::testing::Echo {
     fn get_path(
         &mut self,
         cx: &mut Context<'_>,
-    ) -> Result<(anyway_control_model::OcaRolePath, anyway_control_model::OcaONoPath), OcaStatus> {
+    ) -> Result<
+        (anyway_control_model::OcaRolePath, anyway_control_model::OcaONoPath),
+        OcaStatus,
+    > {
         let mut a = self.answer(MethodId { level: 2, index: 13 }, &[], None)?;
-        let value: (anyway_control_model::OcaRolePath, anyway_control_model::OcaONoPath) = (
-            a.output()?,
-            a.output()?,
-        );
+        let value: (
+            anyway_control_model::OcaRolePath,
+            anyway_control_model::OcaONoPath,
+        ) = (a.output()?, a.output()?);
         a.done();
         Ok(value)
     }
@@ -19666,7 +22187,10 @@ impl OcaWorker for crate::testing::Echo {
         &mut self,
         cx: &mut Context<'_>,
     ) -> Result<
-        anyway_control_model::OcaMap<anyway_control_model::OcaPortID, anyway_control_model::OcaPortClockMapEntry>,
+        anyway_control_model::OcaMap<
+            anyway_control_model::OcaPortID,
+            anyway_control_model::OcaPortClockMapEntry,
+        >,
         OcaStatus,
     > {
         let mut a = self.answer(MethodId { level: 2, index: 14 }, &[], None)?;
@@ -19755,15 +22279,19 @@ impl OcaInt8Actuator for crate::testing::Echo {
         &mut self,
         cx: &mut Context<'_>,
     ) -> Result<
-        (anyway_control_model::OcaInt8, anyway_control_model::OcaInt8, anyway_control_model::OcaInt8),
+        (
+            anyway_control_model::OcaInt8,
+            anyway_control_model::OcaInt8,
+            anyway_control_model::OcaInt8,
+        ),
         OcaStatus,
     > {
         let mut a = self.answer(MethodId { level: 5, index: 1 }, &[], None)?;
-        let value: (anyway_control_model::OcaInt8, anyway_control_model::OcaInt8, anyway_control_model::OcaInt8) = (
-            a.output()?,
-            a.output()?,
-            a.output()?,
-        );
+        let value: (
+            anyway_control_model::OcaInt8,
+            anyway_control_model::OcaInt8,
+            anyway_control_model::OcaInt8,
+        ) = (a.output()?, a.output()?, a.output()?);
         a.done();
         Ok(value)
     }
@@ -19784,7 +22312,11 @@ impl OcaInt16Actuator for crate::testing::Echo {
         &mut self,
         cx: &mut Context<'_>,
     ) -> Result<
-        (anyway_control_model::OcaInt16, anyway_control_model::OcaInt16, anyway_control_model::OcaInt16),
+        (
+            anyway_control_model::OcaInt16,
+            anyway_control_model::OcaInt16,
+            anyway_control_model::OcaInt16,
+        ),
         OcaStatus,
     > {
         let mut a = self.answer(MethodId { level: 5, index: 1 }, &[], None)?;
@@ -19813,7 +22345,11 @@ impl OcaInt32Actuator for crate::testing::Echo {
         &mut self,
         cx: &mut Context<'_>,
     ) -> Result<
-        (anyway_control_model::OcaInt32, anyway_control_model::OcaInt32, anyway_control_model::OcaInt32),
+        (
+            anyway_control_model::OcaInt32,
+            anyway_control_model::OcaInt32,
+            anyway_control_model::OcaInt32,
+        ),
         OcaStatus,
     > {
         let mut a = self.answer(MethodId { level: 5, index: 1 }, &[], None)?;
@@ -19842,7 +22378,11 @@ impl OcaInt64Actuator for crate::testing::Echo {
         &mut self,
         cx: &mut Context<'_>,
     ) -> Result<
-        (anyway_control_model::OcaInt64, anyway_control_model::OcaInt64, anyway_control_model::OcaInt64),
+        (
+            anyway_control_model::OcaInt64,
+            anyway_control_model::OcaInt64,
+            anyway_control_model::OcaInt64,
+        ),
         OcaStatus,
     > {
         let mut a = self.answer(MethodId { level: 5, index: 1 }, &[], None)?;
@@ -19871,7 +22411,11 @@ impl OcaUint8Actuator for crate::testing::Echo {
         &mut self,
         cx: &mut Context<'_>,
     ) -> Result<
-        (anyway_control_model::OcaUint8, anyway_control_model::OcaUint8, anyway_control_model::OcaUint8),
+        (
+            anyway_control_model::OcaUint8,
+            anyway_control_model::OcaUint8,
+            anyway_control_model::OcaUint8,
+        ),
         OcaStatus,
     > {
         let mut a = self.answer(MethodId { level: 5, index: 1 }, &[], None)?;
@@ -19900,7 +22444,11 @@ impl OcaUint16Actuator for crate::testing::Echo {
         &mut self,
         cx: &mut Context<'_>,
     ) -> Result<
-        (anyway_control_model::OcaUint16, anyway_control_model::OcaUint16, anyway_control_model::OcaUint16),
+        (
+            anyway_control_model::OcaUint16,
+            anyway_control_model::OcaUint16,
+            anyway_control_model::OcaUint16,
+        ),
         OcaStatus,
     > {
         let mut a = self.answer(MethodId { level: 5, index: 1 }, &[], None)?;
@@ -19929,7 +22477,11 @@ impl OcaUint32Actuator for crate::testing::Echo {
         &mut self,
         cx: &mut Context<'_>,
     ) -> Result<
-        (anyway_control_model::OcaUint32, anyway_control_model::OcaUint32, anyway_control_model::OcaUint32),
+        (
+            anyway_control_model::OcaUint32,
+            anyway_control_model::OcaUint32,
+            anyway_control_model::OcaUint32,
+        ),
         OcaStatus,
     > {
         let mut a = self.answer(MethodId { level: 5, index: 1 }, &[], None)?;
@@ -19958,7 +22510,11 @@ impl OcaUint64Actuator for crate::testing::Echo {
         &mut self,
         cx: &mut Context<'_>,
     ) -> Result<
-        (anyway_control_model::OcaUint64, anyway_control_model::OcaUint64, anyway_control_model::OcaUint64),
+        (
+            anyway_control_model::OcaUint64,
+            anyway_control_model::OcaUint64,
+            anyway_control_model::OcaUint64,
+        ),
         OcaStatus,
     > {
         let mut a = self.answer(MethodId { level: 5, index: 1 }, &[], None)?;
@@ -19987,7 +22543,11 @@ impl OcaFloat32Actuator for crate::testing::Echo {
         &mut self,
         cx: &mut Context<'_>,
     ) -> Result<
-        (anyway_control_model::OcaFloat32, anyway_control_model::OcaFloat32, anyway_control_model::OcaFloat32),
+        (
+            anyway_control_model::OcaFloat32,
+            anyway_control_model::OcaFloat32,
+            anyway_control_model::OcaFloat32,
+        ),
         OcaStatus,
     > {
         let mut a = self.answer(MethodId { level: 5, index: 1 }, &[], None)?;
@@ -20016,7 +22576,11 @@ impl OcaFloat64Actuator for crate::testing::Echo {
         &mut self,
         cx: &mut Context<'_>,
     ) -> Result<
-        (anyway_control_model::OcaFloat64, anyway_control_model::OcaFloat64, anyway_control_model::OcaFloat64),
+        (
+            anyway_control_model::OcaFloat64,
+            anyway_control_model::OcaFloat64,
+            anyway_control_model::OcaFloat64,
+        ),
         OcaStatus,
     > {
         let mut a = self.answer(MethodId { level: 5, index: 1 }, &[], None)?;
@@ -20202,7 +22766,11 @@ impl OcaSwitch for crate::testing::Echo {
         &mut self,
         cx: &mut Context<'_>,
     ) -> Result<
-        (anyway_control_model::OcaUint16, anyway_control_model::OcaUint16, anyway_control_model::OcaUint16),
+        (
+            anyway_control_model::OcaUint16,
+            anyway_control_model::OcaUint16,
+            anyway_control_model::OcaUint16,
+        ),
         OcaStatus,
     > {
         let mut a = self.answer(MethodId { level: 4, index: 1 }, &[], None)?;
@@ -20305,15 +22873,19 @@ impl OcaGain for crate::testing::Echo {
         &mut self,
         cx: &mut Context<'_>,
     ) -> Result<
-        (anyway_control_model::OcaDB, anyway_control_model::OcaDB, anyway_control_model::OcaDB),
+        (
+            anyway_control_model::OcaDB,
+            anyway_control_model::OcaDB,
+            anyway_control_model::OcaDB,
+        ),
         OcaStatus,
     > {
         let mut a = self.answer(MethodId { level: 4, index: 1 }, &[], None)?;
-        let value: (anyway_control_model::OcaDB, anyway_control_model::OcaDB, anyway_control_model::OcaDB) = (
-            a.output()?,
-            a.output()?,
-            a.output()?,
-        );
+        let value: (
+            anyway_control_model::OcaDB,
+            anyway_control_model::OcaDB,
+            anyway_control_model::OcaDB,
+        ) = (a.output()?, a.output()?, a.output()?);
         a.done();
         Ok(value)
     }
@@ -20334,7 +22906,11 @@ impl OcaPanBalance for crate::testing::Echo {
         &mut self,
         cx: &mut Context<'_>,
     ) -> Result<
-        (anyway_control_model::OcaFloat32, anyway_control_model::OcaFloat32, anyway_control_model::OcaFloat32),
+        (
+            anyway_control_model::OcaFloat32,
+            anyway_control_model::OcaFloat32,
+            anyway_control_model::OcaFloat32,
+        ),
         OcaStatus,
     > {
         let mut a = self.answer(MethodId { level: 4, index: 1 }, &[], None)?;
@@ -20358,15 +22934,19 @@ impl OcaPanBalance for crate::testing::Echo {
         &mut self,
         cx: &mut Context<'_>,
     ) -> Result<
-        (anyway_control_model::OcaDB, anyway_control_model::OcaDB, anyway_control_model::OcaDB),
+        (
+            anyway_control_model::OcaDB,
+            anyway_control_model::OcaDB,
+            anyway_control_model::OcaDB,
+        ),
         OcaStatus,
     > {
         let mut a = self.answer(MethodId { level: 4, index: 3 }, &[], None)?;
-        let value: (anyway_control_model::OcaDB, anyway_control_model::OcaDB, anyway_control_model::OcaDB) = (
-            a.output()?,
-            a.output()?,
-            a.output()?,
-        );
+        let value: (
+            anyway_control_model::OcaDB,
+            anyway_control_model::OcaDB,
+            anyway_control_model::OcaDB,
+        ) = (a.output()?, a.output()?, a.output()?);
         a.done();
         Ok(value)
     }
@@ -20558,7 +23138,11 @@ impl OcaFilterClassical for crate::testing::Echo {
         &mut self,
         cx: &mut Context<'_>,
     ) -> Result<
-        (anyway_control_model::OcaUint16, anyway_control_model::OcaUint16, anyway_control_model::OcaUint16),
+        (
+            anyway_control_model::OcaUint16,
+            anyway_control_model::OcaUint16,
+            anyway_control_model::OcaUint16,
+        ),
         OcaStatus,
     > {
         let mut a = self.answer(MethodId { level: 4, index: 7 }, &[], None)?;
@@ -20582,7 +23166,11 @@ impl OcaFilterClassical for crate::testing::Echo {
         &mut self,
         cx: &mut Context<'_>,
     ) -> Result<
-        (anyway_control_model::OcaFloat32, anyway_control_model::OcaFloat32, anyway_control_model::OcaFloat32),
+        (
+            anyway_control_model::OcaFloat32,
+            anyway_control_model::OcaFloat32,
+            anyway_control_model::OcaFloat32,
+        ),
         OcaStatus,
     > {
         let mut a = self.answer(MethodId { level: 4, index: 9 }, &[], None)?;
@@ -20681,7 +23269,11 @@ impl OcaFilterParametric for crate::testing::Echo {
         &mut self,
         cx: &mut Context<'_>,
     ) -> Result<
-        (anyway_control_model::OcaFloat32, anyway_control_model::OcaFloat32, anyway_control_model::OcaFloat32),
+        (
+            anyway_control_model::OcaFloat32,
+            anyway_control_model::OcaFloat32,
+            anyway_control_model::OcaFloat32,
+        ),
         OcaStatus,
     > {
         let mut a = self.answer(MethodId { level: 4, index: 5 }, &[], None)?;
@@ -20705,15 +23297,19 @@ impl OcaFilterParametric for crate::testing::Echo {
         &mut self,
         cx: &mut Context<'_>,
     ) -> Result<
-        (anyway_control_model::OcaDB, anyway_control_model::OcaDB, anyway_control_model::OcaDB),
+        (
+            anyway_control_model::OcaDB,
+            anyway_control_model::OcaDB,
+            anyway_control_model::OcaDB,
+        ),
         OcaStatus,
     > {
         let mut a = self.answer(MethodId { level: 4, index: 7 }, &[], None)?;
-        let value: (anyway_control_model::OcaDB, anyway_control_model::OcaDB, anyway_control_model::OcaDB) = (
-            a.output()?,
-            a.output()?,
-            a.output()?,
-        );
+        let value: (
+            anyway_control_model::OcaDB,
+            anyway_control_model::OcaDB,
+            anyway_control_model::OcaDB,
+        ) = (a.output()?, a.output()?, a.output()?);
         a.done();
         Ok(value)
     }
@@ -20729,7 +23325,11 @@ impl OcaFilterParametric for crate::testing::Echo {
         &mut self,
         cx: &mut Context<'_>,
     ) -> Result<
-        (anyway_control_model::OcaFloat32, anyway_control_model::OcaFloat32, anyway_control_model::OcaFloat32),
+        (
+            anyway_control_model::OcaFloat32,
+            anyway_control_model::OcaFloat32,
+            anyway_control_model::OcaFloat32,
+        ),
         OcaStatus,
     > {
         let mut a = self.answer(MethodId { level: 4, index: 9 }, &[], None)?;
@@ -20787,10 +23387,10 @@ impl OcaFilterPolynomial for crate::testing::Echo {
         OcaStatus,
     > {
         let mut a = self.answer(MethodId { level: 4, index: 1 }, &[], None)?;
-        let value: (Vec<anyway_control_model::OcaFloat32>, Vec<anyway_control_model::OcaFloat32>) = (
-            a.output()?,
-            a.output()?,
-        );
+        let value: (
+            Vec<anyway_control_model::OcaFloat32>,
+            Vec<anyway_control_model::OcaFloat32>,
+        ) = (a.output()?, a.output()?);
         a.done();
         Ok(value)
     }
@@ -20849,7 +23449,11 @@ impl OcaFilterFIR for crate::testing::Echo {
         &mut self,
         cx: &mut Context<'_>,
     ) -> Result<
-        (anyway_control_model::OcaUint32, anyway_control_model::OcaUint32, anyway_control_model::OcaUint32),
+        (
+            anyway_control_model::OcaUint32,
+            anyway_control_model::OcaUint32,
+            anyway_control_model::OcaUint32,
+        ),
         OcaStatus,
     > {
         let mut a = self.answer(MethodId { level: 4, index: 1 }, &[], None)?;
@@ -21025,7 +23629,11 @@ impl OcaDynamics for crate::testing::Echo {
         &mut self,
         cx: &mut Context<'_>,
     ) -> Result<
-        (anyway_control_model::OcaFloat32, anyway_control_model::OcaFloat32, anyway_control_model::OcaFloat32),
+        (
+            anyway_control_model::OcaFloat32,
+            anyway_control_model::OcaFloat32,
+            anyway_control_model::OcaFloat32,
+        ),
         OcaStatus,
     > {
         let mut a = self.answer(MethodId { level: 4, index: 5 }, &[], None)?;
@@ -21049,15 +23657,19 @@ impl OcaDynamics for crate::testing::Echo {
         &mut self,
         cx: &mut Context<'_>,
     ) -> Result<
-        (anyway_control_model::OcaDBr, anyway_control_model::OcaDBz, anyway_control_model::OcaDBz),
+        (
+            anyway_control_model::OcaDBr,
+            anyway_control_model::OcaDBz,
+            anyway_control_model::OcaDBz,
+        ),
         OcaStatus,
     > {
         let mut a = self.answer(MethodId { level: 4, index: 7 }, &[], None)?;
-        let value: (anyway_control_model::OcaDBr, anyway_control_model::OcaDBz, anyway_control_model::OcaDBz) = (
-            a.output()?,
-            a.output()?,
-            a.output()?,
-        );
+        let value: (
+            anyway_control_model::OcaDBr,
+            anyway_control_model::OcaDBz,
+            anyway_control_model::OcaDBz,
+        ) = (a.output()?, a.output()?, a.output()?);
         a.done();
         Ok(value)
     }
@@ -21191,15 +23803,19 @@ impl OcaDynamics for crate::testing::Echo {
         &mut self,
         cx: &mut Context<'_>,
     ) -> Result<
-        (anyway_control_model::OcaDB, anyway_control_model::OcaDB, anyway_control_model::OcaDB),
+        (
+            anyway_control_model::OcaDB,
+            anyway_control_model::OcaDB,
+            anyway_control_model::OcaDB,
+        ),
         OcaStatus,
     > {
         let mut a = self.answer(MethodId { level: 4, index: 19 }, &[], None)?;
-        let value: (anyway_control_model::OcaDB, anyway_control_model::OcaDB, anyway_control_model::OcaDB) = (
-            a.output()?,
-            a.output()?,
-            a.output()?,
-        );
+        let value: (
+            anyway_control_model::OcaDB,
+            anyway_control_model::OcaDB,
+            anyway_control_model::OcaDB,
+        ) = (a.output()?, a.output()?, a.output()?);
         a.done();
         Ok(value)
     }
@@ -21215,15 +23831,19 @@ impl OcaDynamics for crate::testing::Echo {
         &mut self,
         cx: &mut Context<'_>,
     ) -> Result<
-        (anyway_control_model::OcaDB, anyway_control_model::OcaDB, anyway_control_model::OcaDB),
+        (
+            anyway_control_model::OcaDB,
+            anyway_control_model::OcaDB,
+            anyway_control_model::OcaDB,
+        ),
         OcaStatus,
     > {
         let mut a = self.answer(MethodId { level: 4, index: 21 }, &[], None)?;
-        let value: (anyway_control_model::OcaDB, anyway_control_model::OcaDB, anyway_control_model::OcaDB) = (
-            a.output()?,
-            a.output()?,
-            a.output()?,
-        );
+        let value: (
+            anyway_control_model::OcaDB,
+            anyway_control_model::OcaDB,
+            anyway_control_model::OcaDB,
+        ) = (a.output()?, a.output()?, a.output()?);
         a.done();
         Ok(value)
     }
@@ -21239,7 +23859,11 @@ impl OcaDynamics for crate::testing::Echo {
         &mut self,
         cx: &mut Context<'_>,
     ) -> Result<
-        (anyway_control_model::OcaFloat32, anyway_control_model::OcaFloat32, anyway_control_model::OcaFloat32),
+        (
+            anyway_control_model::OcaFloat32,
+            anyway_control_model::OcaFloat32,
+            anyway_control_model::OcaFloat32,
+        ),
         OcaStatus,
     > {
         let mut a = self.answer(MethodId { level: 4, index: 23 }, &[], None)?;
@@ -21263,7 +23887,11 @@ impl OcaDynamics for crate::testing::Echo {
         &mut self,
         cx: &mut Context<'_>,
     ) -> Result<
-        (anyway_control_model::OcaFloat32, anyway_control_model::OcaFloat32, anyway_control_model::OcaFloat32),
+        (
+            anyway_control_model::OcaFloat32,
+            anyway_control_model::OcaFloat32,
+            anyway_control_model::OcaFloat32,
+        ),
         OcaStatus,
     > {
         let mut a = self.answer(MethodId { level: 4, index: 25 }, &[], None)?;
@@ -21458,7 +24086,11 @@ impl OcaDynamicsCurve for crate::testing::Echo {
         &mut self,
         cx: &mut Context<'_>,
     ) -> Result<
-        (anyway_control_model::OcaUint8, anyway_control_model::OcaUint8, anyway_control_model::OcaUint8),
+        (
+            anyway_control_model::OcaUint8,
+            anyway_control_model::OcaUint8,
+            anyway_control_model::OcaUint8,
+        ),
         OcaStatus,
     > {
         let mut a = self.answer(MethodId { level: 4, index: 1 }, &[], None)?;
@@ -21482,15 +24114,19 @@ impl OcaDynamicsCurve for crate::testing::Echo {
         &mut self,
         cx: &mut Context<'_>,
     ) -> Result<
-        (anyway_control_model::OcaDBr, anyway_control_model::OcaDBz, anyway_control_model::OcaDBz),
+        (
+            anyway_control_model::OcaDBr,
+            anyway_control_model::OcaDBz,
+            anyway_control_model::OcaDBz,
+        ),
         OcaStatus,
     > {
         let mut a = self.answer(MethodId { level: 4, index: 3 }, &[], None)?;
-        let value: (anyway_control_model::OcaDBr, anyway_control_model::OcaDBz, anyway_control_model::OcaDBz) = (
-            a.output()?,
-            a.output()?,
-            a.output()?,
-        );
+        let value: (
+            anyway_control_model::OcaDBr,
+            anyway_control_model::OcaDBz,
+            anyway_control_model::OcaDBz,
+        ) = (a.output()?, a.output()?, a.output()?);
         a.done();
         Ok(value)
     }
@@ -21562,15 +24198,19 @@ impl OcaDynamicsCurve for crate::testing::Echo {
         &mut self,
         cx: &mut Context<'_>,
     ) -> Result<
-        (anyway_control_model::OcaDB, anyway_control_model::OcaDB, anyway_control_model::OcaDB),
+        (
+            anyway_control_model::OcaDB,
+            anyway_control_model::OcaDB,
+            anyway_control_model::OcaDB,
+        ),
         OcaStatus,
     > {
         let mut a = self.answer(MethodId { level: 4, index: 9 }, &[], None)?;
-        let value: (anyway_control_model::OcaDB, anyway_control_model::OcaDB, anyway_control_model::OcaDB) = (
-            a.output()?,
-            a.output()?,
-            a.output()?,
-        );
+        let value: (
+            anyway_control_model::OcaDB,
+            anyway_control_model::OcaDB,
+            anyway_control_model::OcaDB,
+        ) = (a.output()?, a.output()?, a.output()?);
         a.done();
         Ok(value)
     }
@@ -21586,15 +24226,19 @@ impl OcaDynamicsCurve for crate::testing::Echo {
         &mut self,
         cx: &mut Context<'_>,
     ) -> Result<
-        (anyway_control_model::OcaDB, anyway_control_model::OcaDB, anyway_control_model::OcaDB),
+        (
+            anyway_control_model::OcaDB,
+            anyway_control_model::OcaDB,
+            anyway_control_model::OcaDB,
+        ),
         OcaStatus,
     > {
         let mut a = self.answer(MethodId { level: 4, index: 11 }, &[], None)?;
-        let value: (anyway_control_model::OcaDB, anyway_control_model::OcaDB, anyway_control_model::OcaDB) = (
-            a.output()?,
-            a.output()?,
-            a.output()?,
-        );
+        let value: (
+            anyway_control_model::OcaDB,
+            anyway_control_model::OcaDB,
+            anyway_control_model::OcaDB,
+        ) = (a.output()?, a.output()?, a.output()?);
         a.done();
         Ok(value)
     }
@@ -21637,7 +24281,11 @@ impl OcaDynamicsCurve for crate::testing::Echo {
         &mut self,
         cx: &mut Context<'_>,
     ) -> Result<
-        (Vec<anyway_control_model::OcaDBr>, anyway_control_model::OcaDBz, anyway_control_model::OcaDBz),
+        (
+            Vec<anyway_control_model::OcaDBr>,
+            anyway_control_model::OcaDBz,
+            anyway_control_model::OcaDBz,
+        ),
         OcaStatus,
     > {
         let mut a = self.answer(MethodId { level: 4, index: 14 }, &[], None)?;
@@ -21714,15 +24362,19 @@ impl OcaSignalGenerator for crate::testing::Echo {
         &mut self,
         cx: &mut Context<'_>,
     ) -> Result<
-        (anyway_control_model::OcaDBz, anyway_control_model::OcaDBz, anyway_control_model::OcaDBz),
+        (
+            anyway_control_model::OcaDBz,
+            anyway_control_model::OcaDBz,
+            anyway_control_model::OcaDBz,
+        ),
         OcaStatus,
     > {
         let mut a = self.answer(MethodId { level: 4, index: 5 }, &[], None)?;
-        let value: (anyway_control_model::OcaDBz, anyway_control_model::OcaDBz, anyway_control_model::OcaDBz) = (
-            a.output()?,
-            a.output()?,
-            a.output()?,
-        );
+        let value: (
+            anyway_control_model::OcaDBz,
+            anyway_control_model::OcaDBz,
+            anyway_control_model::OcaDBz,
+        ) = (a.output()?, a.output()?, a.output()?);
         a.done();
         Ok(value)
     }
@@ -21982,15 +24634,19 @@ impl OcaInt8Sensor for crate::testing::Echo {
         &mut self,
         cx: &mut Context<'_>,
     ) -> Result<
-        (anyway_control_model::OcaInt8, anyway_control_model::OcaInt8, anyway_control_model::OcaInt8),
+        (
+            anyway_control_model::OcaInt8,
+            anyway_control_model::OcaInt8,
+            anyway_control_model::OcaInt8,
+        ),
         OcaStatus,
     > {
         let mut a = self.answer(MethodId { level: 5, index: 1 }, &[], None)?;
-        let value: (anyway_control_model::OcaInt8, anyway_control_model::OcaInt8, anyway_control_model::OcaInt8) = (
-            a.output()?,
-            a.output()?,
-            a.output()?,
-        );
+        let value: (
+            anyway_control_model::OcaInt8,
+            anyway_control_model::OcaInt8,
+            anyway_control_model::OcaInt8,
+        ) = (a.output()?, a.output()?, a.output()?);
         a.done();
         Ok(value)
     }
@@ -22003,7 +24659,11 @@ impl OcaInt16Sensor for crate::testing::Echo {
         &mut self,
         cx: &mut Context<'_>,
     ) -> Result<
-        (anyway_control_model::OcaInt16, anyway_control_model::OcaInt16, anyway_control_model::OcaInt16),
+        (
+            anyway_control_model::OcaInt16,
+            anyway_control_model::OcaInt16,
+            anyway_control_model::OcaInt16,
+        ),
         OcaStatus,
     > {
         let mut a = self.answer(MethodId { level: 5, index: 1 }, &[], None)?;
@@ -22024,7 +24684,11 @@ impl OcaInt32Sensor for crate::testing::Echo {
         &mut self,
         cx: &mut Context<'_>,
     ) -> Result<
-        (anyway_control_model::OcaInt32, anyway_control_model::OcaInt32, anyway_control_model::OcaInt32),
+        (
+            anyway_control_model::OcaInt32,
+            anyway_control_model::OcaInt32,
+            anyway_control_model::OcaInt32,
+        ),
         OcaStatus,
     > {
         let mut a = self.answer(MethodId { level: 5, index: 1 }, &[], None)?;
@@ -22045,7 +24709,11 @@ impl OcaInt64Sensor for crate::testing::Echo {
         &mut self,
         cx: &mut Context<'_>,
     ) -> Result<
-        (anyway_control_model::OcaInt64, anyway_control_model::OcaInt64, anyway_control_model::OcaInt64),
+        (
+            anyway_control_model::OcaInt64,
+            anyway_control_model::OcaInt64,
+            anyway_control_model::OcaInt64,
+        ),
         OcaStatus,
     > {
         let mut a = self.answer(MethodId { level: 5, index: 1 }, &[], None)?;
@@ -22066,7 +24734,11 @@ impl OcaUint8Sensor for crate::testing::Echo {
         &mut self,
         cx: &mut Context<'_>,
     ) -> Result<
-        (anyway_control_model::OcaUint8, anyway_control_model::OcaUint8, anyway_control_model::OcaUint8),
+        (
+            anyway_control_model::OcaUint8,
+            anyway_control_model::OcaUint8,
+            anyway_control_model::OcaUint8,
+        ),
         OcaStatus,
     > {
         let mut a = self.answer(MethodId { level: 5, index: 1 }, &[], None)?;
@@ -22087,7 +24759,11 @@ impl OcaUint16Sensor for crate::testing::Echo {
         &mut self,
         cx: &mut Context<'_>,
     ) -> Result<
-        (anyway_control_model::OcaUint16, anyway_control_model::OcaUint16, anyway_control_model::OcaUint16),
+        (
+            anyway_control_model::OcaUint16,
+            anyway_control_model::OcaUint16,
+            anyway_control_model::OcaUint16,
+        ),
         OcaStatus,
     > {
         let mut a = self.answer(MethodId { level: 5, index: 1 }, &[], None)?;
@@ -22108,7 +24784,11 @@ impl OcaUint32Sensor for crate::testing::Echo {
         &mut self,
         cx: &mut Context<'_>,
     ) -> Result<
-        (anyway_control_model::OcaUint32, anyway_control_model::OcaUint32, anyway_control_model::OcaUint32),
+        (
+            anyway_control_model::OcaUint32,
+            anyway_control_model::OcaUint32,
+            anyway_control_model::OcaUint32,
+        ),
         OcaStatus,
     > {
         let mut a = self.answer(MethodId { level: 5, index: 1 }, &[], None)?;
@@ -22129,7 +24809,11 @@ impl OcaUint64Sensor for crate::testing::Echo {
         &mut self,
         cx: &mut Context<'_>,
     ) -> Result<
-        (anyway_control_model::OcaUint64, anyway_control_model::OcaUint64, anyway_control_model::OcaUint64),
+        (
+            anyway_control_model::OcaUint64,
+            anyway_control_model::OcaUint64,
+            anyway_control_model::OcaUint64,
+        ),
         OcaStatus,
     > {
         let mut a = self.answer(MethodId { level: 5, index: 1 }, &[], None)?;
@@ -22150,7 +24834,11 @@ impl OcaFloat32Sensor for crate::testing::Echo {
         &mut self,
         cx: &mut Context<'_>,
     ) -> Result<
-        (anyway_control_model::OcaFloat32, anyway_control_model::OcaFloat32, anyway_control_model::OcaFloat32),
+        (
+            anyway_control_model::OcaFloat32,
+            anyway_control_model::OcaFloat32,
+            anyway_control_model::OcaFloat32,
+        ),
         OcaStatus,
     > {
         let mut a = self.answer(MethodId { level: 5, index: 1 }, &[], None)?;
@@ -22171,7 +24859,11 @@ impl OcaFloat64Sensor for crate::testing::Echo {
         &mut self,
         cx: &mut Context<'_>,
     ) -> Result<
-        (anyway_control_model::OcaFloat64, anyway_control_model::OcaFloat64, anyway_control_model::OcaFloat64),
+        (
+            anyway_control_model::OcaFloat64,
+            anyway_control_model::OcaFloat64,
+            anyway_control_model::OcaFloat64,
+        ),
         OcaStatus,
     > {
         let mut a = self.answer(MethodId { level: 5, index: 1 }, &[], None)?;
@@ -22287,15 +24979,19 @@ impl OcaLevelSensor for crate::testing::Echo {
         &mut self,
         cx: &mut Context<'_>,
     ) -> Result<
-        (anyway_control_model::OcaDB, anyway_control_model::OcaDB, anyway_control_model::OcaDB),
+        (
+            anyway_control_model::OcaDB,
+            anyway_control_model::OcaDB,
+            anyway_control_model::OcaDB,
+        ),
         OcaStatus,
     > {
         let mut a = self.answer(MethodId { level: 4, index: 1 }, &[], None)?;
-        let value: (anyway_control_model::OcaDB, anyway_control_model::OcaDB, anyway_control_model::OcaDB) = (
-            a.output()?,
-            a.output()?,
-            a.output()?,
-        );
+        let value: (
+            anyway_control_model::OcaDB,
+            anyway_control_model::OcaDB,
+            anyway_control_model::OcaDB,
+        ) = (a.output()?, a.output()?, a.output()?);
         a.done();
         Ok(value)
     }
@@ -22409,7 +25105,11 @@ impl OcaVoltageSensor for crate::testing::Echo {
         &mut self,
         cx: &mut Context<'_>,
     ) -> Result<
-        (anyway_control_model::OcaVoltage, anyway_control_model::OcaVoltage, anyway_control_model::OcaVoltage),
+        (
+            anyway_control_model::OcaVoltage,
+            anyway_control_model::OcaVoltage,
+            anyway_control_model::OcaVoltage,
+        ),
         OcaStatus,
     > {
         let mut a = self.answer(MethodId { level: 4, index: 1 }, &[], None)?;
@@ -22430,7 +25130,11 @@ impl OcaCurrentSensor for crate::testing::Echo {
         &mut self,
         cx: &mut Context<'_>,
     ) -> Result<
-        (anyway_control_model::OcaCurrent, anyway_control_model::OcaCurrent, anyway_control_model::OcaCurrent),
+        (
+            anyway_control_model::OcaCurrent,
+            anyway_control_model::OcaCurrent,
+            anyway_control_model::OcaCurrent,
+        ),
         OcaStatus,
     > {
         let mut a = self.answer(MethodId { level: 4, index: 1 }, &[], None)?;
@@ -22476,15 +25180,19 @@ impl OcaGainSensor for crate::testing::Echo {
         &mut self,
         cx: &mut Context<'_>,
     ) -> Result<
-        (anyway_control_model::OcaDB, anyway_control_model::OcaDB, anyway_control_model::OcaDB),
+        (
+            anyway_control_model::OcaDB,
+            anyway_control_model::OcaDB,
+            anyway_control_model::OcaDB,
+        ),
         OcaStatus,
     > {
         let mut a = self.answer(MethodId { level: 4, index: 1 }, &[], None)?;
-        let value: (anyway_control_model::OcaDB, anyway_control_model::OcaDB, anyway_control_model::OcaDB) = (
-            a.output()?,
-            a.output()?,
-            a.output()?,
-        );
+        let value: (
+            anyway_control_model::OcaDB,
+            anyway_control_model::OcaDB,
+            anyway_control_model::OcaDB,
+        ) = (a.output()?, a.output()?, a.output()?);
         a.done();
         Ok(value)
     }
@@ -22524,7 +25232,11 @@ impl OcaStateSensor for crate::testing::Echo {
         &mut self,
         cx: &mut Context<'_>,
     ) -> Result<
-        (anyway_control_model::OcaUint16, anyway_control_model::OcaUint16, anyway_control_model::OcaUint16),
+        (
+            anyway_control_model::OcaUint16,
+            anyway_control_model::OcaUint16,
+            anyway_control_model::OcaUint16,
+        ),
         OcaStatus,
     > {
         let mut a = self.answer(MethodId { level: 4, index: 1 }, &[], None)?;
@@ -22643,7 +25355,10 @@ impl OcaBlock for crate::testing::Echo {
         &mut self,
         cx: &mut Context<'_>,
     ) -> Result<
-        anyway_control_model::OcaMap<anyway_control_model::OcaID16, anyway_control_model::OcaSignalPath>,
+        anyway_control_model::OcaMap<
+            anyway_control_model::OcaID16,
+            anyway_control_model::OcaSignalPath,
+        >,
         OcaStatus,
     > {
         let mut a = self.answer(MethodId { level: 3, index: 9 }, &[], None)?;
@@ -22658,7 +25373,10 @@ impl OcaBlock for crate::testing::Echo {
         &mut self,
         cx: &mut Context<'_>,
     ) -> Result<
-        anyway_control_model::OcaMap<anyway_control_model::OcaID16, anyway_control_model::OcaSignalPath>,
+        anyway_control_model::OcaMap<
+            anyway_control_model::OcaID16,
+            anyway_control_model::OcaSignalPath,
+        >,
         OcaStatus,
     > {
         let mut a = self.answer(MethodId { level: 3, index: 10 }, &[], None)?;
@@ -22717,12 +25435,17 @@ impl OcaBlock for crate::testing::Echo {
         &mut self,
         cx: &mut Context<'_>,
     ) -> Result<
-        anyway_control_model::OcaMap<anyway_control_model::OcaProtoONo, anyway_control_model::OcaONo>,
+        anyway_control_model::OcaMap<
+            anyway_control_model::OcaProtoONo,
+            anyway_control_model::OcaONo,
+        >,
         OcaStatus,
     > {
         let mut a = self.answer(MethodId { level: 3, index: 16 }, &[], None)?;
-        let value: anyway_control_model::OcaMap<anyway_control_model::OcaProtoONo, anyway_control_model::OcaONo> = a
-            .output()?;
+        let value: anyway_control_model::OcaMap<
+            anyway_control_model::OcaProtoONo,
+            anyway_control_model::OcaONo,
+        > = a.output()?;
         a.done();
         Ok(value)
     }
@@ -23088,7 +25811,10 @@ impl OcaBlockFactory for crate::testing::Echo {
         &mut self,
         cx: &mut Context<'_>,
     ) -> Result<
-        anyway_control_model::OcaMap<anyway_control_model::OcaUint16, anyway_control_model::OcaProtoSignalPath>,
+        anyway_control_model::OcaMap<
+            anyway_control_model::OcaUint16,
+            anyway_control_model::OcaProtoSignalPath,
+        >,
         OcaStatus,
     > {
         let mut a = self.answer(MethodId { level: 3, index: 10 }, &[], None)?;
@@ -23148,12 +25874,17 @@ impl OcaBlockFactory for crate::testing::Echo {
         &mut self,
         cx: &mut Context<'_>,
     ) -> Result<
-        anyway_control_model::OcaMap<anyway_control_model::OcaPortID, anyway_control_model::OcaONo>,
+        anyway_control_model::OcaMap<
+            anyway_control_model::OcaPortID,
+            anyway_control_model::OcaONo,
+        >,
         OcaStatus,
     > {
         let mut a = self.answer(MethodId { level: 3, index: 15 }, &[], None)?;
-        let value: anyway_control_model::OcaMap<anyway_control_model::OcaPortID, anyway_control_model::OcaONo> = a
-            .output()?;
+        let value: anyway_control_model::OcaMap<
+            anyway_control_model::OcaPortID,
+            anyway_control_model::OcaONo,
+        > = a.output()?;
         a.done();
         Ok(value)
     }
@@ -23203,7 +25934,10 @@ impl OcaMatrix for crate::testing::Echo {
         &mut self,
         cx: &mut Context<'_>,
     ) -> Result<
-        (anyway_control_model::OcaMatrixCoordinate, anyway_control_model::OcaMatrixCoordinate),
+        (
+            anyway_control_model::OcaMatrixCoordinate,
+            anyway_control_model::OcaMatrixCoordinate,
+        ),
         OcaStatus,
     > {
         let mut a = self.answer(MethodId { level: 3, index: 1 }, &[], None)?;
@@ -23269,9 +26003,13 @@ impl OcaMatrix for crate::testing::Echo {
     fn get_members(
         &mut self,
         cx: &mut Context<'_>,
-    ) -> Result<anyway_control_model::OcaArray2D<anyway_control_model::OcaONo>, OcaStatus> {
+    ) -> Result<
+        anyway_control_model::OcaArray2D<anyway_control_model::OcaONo>,
+        OcaStatus,
+    > {
         let mut a = self.answer(MethodId { level: 3, index: 5 }, &[], None)?;
-        let value: anyway_control_model::OcaArray2D<anyway_control_model::OcaONo> = a.output()?;
+        let value: anyway_control_model::OcaArray2D<anyway_control_model::OcaONo> = a
+            .output()?;
         a.done();
         Ok(value)
     }
@@ -23377,7 +26115,9 @@ impl OcaMatrix for crate::testing::Echo {
     fn execute_method(
         &mut self,
         cx: &mut Context<'_>,
-        arg_target_members: anyway_control_model::OcaList32<anyway_control_model::OcaMatrixCoordinates>,
+        arg_target_members: anyway_control_model::OcaList32<
+            anyway_control_model::OcaMatrixCoordinates,
+        >,
         arg_target_method: anyway_control_model::OcaMethodID,
         arg_in_data: Vec<anyway_control_model::OcaLongBlob>,
     ) -> Result<Vec<anyway_control_model::OcaCommandResult>, OcaStatus> {
@@ -23394,11 +26134,18 @@ impl OcaMatrix for crate::testing::Echo {
     fn execute_commands(
         &mut self,
         cx: &mut Context<'_>,
-        arg_commands: anyway_control_model::OcaList32<anyway_control_model::OcaMatrixCommand>,
-    ) -> Result<anyway_control_model::OcaList32<anyway_control_model::OcaCommandResult>, OcaStatus> {
+        arg_commands: anyway_control_model::OcaList32<
+            anyway_control_model::OcaMatrixCommand,
+        >,
+    ) -> Result<
+        anyway_control_model::OcaList32<anyway_control_model::OcaCommandResult>,
+        OcaStatus,
+    > {
         let mut a = self
             .answer(MethodId { level: 3, index: 18 }, &[&arg_commands], None)?;
-        let value: anyway_control_model::OcaList32<anyway_control_model::OcaCommandResult> = a.output()?;
+        let value: anyway_control_model::OcaList32<
+            anyway_control_model::OcaCommandResult,
+        > = a.output()?;
         a.done();
         Ok(value)
     }
@@ -23653,7 +26400,10 @@ impl OcaMediaRecorderPlayer for crate::testing::Echo {
         &mut self,
         cx: &mut Context<'_>,
     ) -> Result<
-        (anyway_control_model::OcaMediaVolumePosition, anyway_control_model::OcaMediaVolumePosition),
+        (
+            anyway_control_model::OcaMediaVolumePosition,
+            anyway_control_model::OcaMediaVolumePosition,
+        ),
         OcaStatus,
     > {
         let mut a = self.answer(MethodId { level: 4, index: 16 }, &[], None)?;
@@ -23712,12 +26462,15 @@ impl OcaAgent for crate::testing::Echo {
     fn get_path(
         &mut self,
         cx: &mut Context<'_>,
-    ) -> Result<(anyway_control_model::OcaRolePath, anyway_control_model::OcaONoPath), OcaStatus> {
+    ) -> Result<
+        (anyway_control_model::OcaRolePath, anyway_control_model::OcaONoPath),
+        OcaStatus,
+    > {
         let mut a = self.answer(MethodId { level: 2, index: 4 }, &[], None)?;
-        let value: (anyway_control_model::OcaRolePath, anyway_control_model::OcaONoPath) = (
-            a.output()?,
-            a.output()?,
-        );
+        let value: (
+            anyway_control_model::OcaRolePath,
+            anyway_control_model::OcaONoPath,
+        ) = (a.output()?, a.output()?);
         a.done();
         Ok(value)
     }
@@ -23835,7 +26588,10 @@ impl OcaGrouper for crate::testing::Echo {
         &mut self,
         cx: &mut Context<'_>,
         arg_name: anyway_control_model::OcaString,
-    ) -> Result<(anyway_control_model::OcaUint16, anyway_control_model::OcaONo), OcaStatus> {
+    ) -> Result<
+        (anyway_control_model::OcaUint16, anyway_control_model::OcaONo),
+        OcaStatus,
+    > {
         let mut a = self.answer(MethodId { level: 3, index: 1 }, &[&arg_name], None)?;
         let value: (anyway_control_model::OcaUint16, anyway_control_model::OcaONo) = (
             a.output()?,
@@ -24309,7 +27065,10 @@ impl OcaLibrary for crate::testing::Echo {
         &mut self,
         cx: &mut Context<'_>,
     ) -> Result<
-        anyway_control_model::OcaMap<anyway_control_model::OcaLibVolID, anyway_control_model::OcaLibVol>,
+        anyway_control_model::OcaMap<
+            anyway_control_model::OcaLibVolID,
+            anyway_control_model::OcaLibVol,
+        >,
         OcaStatus,
     > {
         let mut a = self.answer(MethodId { level: 3, index: 6 }, &[], None)?;
@@ -24880,7 +27639,10 @@ impl OcaStreamConnector for crate::testing::Echo {
         &mut self,
         cx: &mut Context<'_>,
     ) -> Result<
-        anyway_control_model::OcaMap<anyway_control_model::OcaStreamIndex, anyway_control_model::OcaStream>,
+        anyway_control_model::OcaMap<
+            anyway_control_model::OcaStreamIndex,
+            anyway_control_model::OcaStream,
+        >,
         OcaStatus,
     > {
         let mut a = self.answer(MethodId { level: 3, index: 9 }, &[], None)?;
@@ -25137,12 +27899,15 @@ impl OcaMediaClock3 for crate::testing::Echo {
     fn get_current_rate(
         &mut self,
         cx: &mut Context<'_>,
-    ) -> Result<(anyway_control_model::OcaMediaClockRate, anyway_control_model::OcaONo), OcaStatus> {
+    ) -> Result<
+        (anyway_control_model::OcaMediaClockRate, anyway_control_model::OcaONo),
+        OcaStatus,
+    > {
         let mut a = self.answer(MethodId { level: 3, index: 3 }, &[], None)?;
-        let value: (anyway_control_model::OcaMediaClockRate, anyway_control_model::OcaONo) = (
-            a.output()?,
-            a.output()?,
-        );
+        let value: (
+            anyway_control_model::OcaMediaClockRate,
+            anyway_control_model::OcaONo,
+        ) = (a.output()?, a.output()?);
         a.done();
         Ok(value)
     }
@@ -25181,7 +27946,10 @@ impl OcaMediaClock3 for crate::testing::Echo {
         &mut self,
         cx: &mut Context<'_>,
     ) -> Result<
-        anyway_control_model::OcaMap<anyway_control_model::OcaONo, Vec<anyway_control_model::OcaMediaClockRate>>,
+        anyway_control_model::OcaMap<
+            anyway_control_model::OcaONo,
+            Vec<anyway_control_model::OcaMediaClockRate>,
+        >,
         OcaStatus,
     > {
         let mut a = self.answer(MethodId { level: 3, index: 7 }, &[], None)?;
@@ -25376,7 +28144,8 @@ impl OcaCounterNotifier for crate::testing::Echo {
         cx: &mut Context<'_>,
     ) -> Result<anyway_control_model::OcaCounterNotifierFilterParameters, OcaStatus> {
         let mut a = self.answer(MethodId { level: 3, index: 2 }, &[], None)?;
-        let value: anyway_control_model::OcaCounterNotifierFilterParameters = a.output()?;
+        let value: anyway_control_model::OcaCounterNotifierFilterParameters = a
+            .output()?;
         a.done();
         Ok(value)
     }
@@ -25598,7 +28367,8 @@ impl OcaMediaTransportSessionAgent for crate::testing::Echo {
                 &[&arg_session_id, &arg_connection],
                 None,
             )?;
-        let value: anyway_control_model::OcaMediaTransportSessionConnection = a.output()?;
+        let value: anyway_control_model::OcaMediaTransportSessionConnection = a
+            .output()?;
         a.done();
         Ok(value)
     }
@@ -25800,7 +28570,10 @@ impl OcaBlockFactoryAgent for crate::testing::Echo {
         &mut self,
         cx: &mut Context<'_>,
     ) -> Result<
-        anyway_control_model::OcaMap<anyway_control_model::OcaUint16, anyway_control_model::OcaProtoSignalPath>,
+        anyway_control_model::OcaMap<
+            anyway_control_model::OcaUint16,
+            anyway_control_model::OcaProtoSignalPath,
+        >,
         OcaStatus,
     > {
         let mut a = self.answer(MethodId { level: 3, index: 13 }, &[], None)?;
@@ -25991,10 +28764,15 @@ impl OcaCommandSetAgent for crate::testing::Echo {
         &mut self,
         cx: &mut Context<'_>,
         arg_commands: anyway_control_model::OcaList32<anyway_control_model::OcaCommand>,
-    ) -> Result<anyway_control_model::OcaList32<anyway_control_model::OcaCommandResult>, OcaStatus> {
+    ) -> Result<
+        anyway_control_model::OcaList32<anyway_control_model::OcaCommandResult>,
+        OcaStatus,
+    > {
         let mut a = self
             .answer(MethodId { level: 3, index: 1 }, &[&arg_commands], None)?;
-        let value: anyway_control_model::OcaList32<anyway_control_model::OcaCommandResult> = a.output()?;
+        let value: anyway_control_model::OcaList32<
+            anyway_control_model::OcaCommandResult,
+        > = a.output()?;
         a.done();
         Ok(value)
     }
@@ -27019,12 +29797,17 @@ impl OcaTaskManager for crate::testing::Echo {
         &mut self,
         cx: &mut Context<'_>,
     ) -> Result<
-        anyway_control_model::OcaMap<anyway_control_model::OcaTaskID, anyway_control_model::OcaTask>,
+        anyway_control_model::OcaMap<
+            anyway_control_model::OcaTaskID,
+            anyway_control_model::OcaTask,
+        >,
         OcaStatus,
     > {
         let mut a = self.answer(MethodId { level: 3, index: 9 }, &[], None)?;
-        let value: anyway_control_model::OcaMap<anyway_control_model::OcaTaskID, anyway_control_model::OcaTask> = a
-            .output()?;
+        let value: anyway_control_model::OcaMap<
+            anyway_control_model::OcaTaskID,
+            anyway_control_model::OcaTask,
+        > = a.output()?;
         a.done();
         Ok(value)
     }
@@ -27065,7 +29848,10 @@ impl OcaCodingManager for crate::testing::Echo {
         &mut self,
         cx: &mut Context<'_>,
     ) -> Result<
-        anyway_control_model::OcaMap<anyway_control_model::OcaMediaCodingSchemeID, anyway_control_model::OcaString>,
+        anyway_control_model::OcaMap<
+            anyway_control_model::OcaMediaCodingSchemeID,
+            anyway_control_model::OcaString,
+        >,
         OcaStatus,
     > {
         let mut a = self.answer(MethodId { level: 3, index: 1 }, &[], None)?;
@@ -27080,7 +29866,10 @@ impl OcaCodingManager for crate::testing::Echo {
         &mut self,
         cx: &mut Context<'_>,
     ) -> Result<
-        anyway_control_model::OcaMap<anyway_control_model::OcaMediaCodingSchemeID, anyway_control_model::OcaString>,
+        anyway_control_model::OcaMap<
+            anyway_control_model::OcaMediaCodingSchemeID,
+            anyway_control_model::OcaString,
+        >,
         OcaStatus,
     > {
         let mut a = self.answer(MethodId { level: 3, index: 2 }, &[], None)?;
@@ -27174,9 +29963,13 @@ impl OcaApplicationNetwork for crate::testing::Echo {
     fn get_system_interfaces(
         &mut self,
         cx: &mut Context<'_>,
-    ) -> Result<Vec<anyway_control_model::OcaNetworkSystemInterfaceDescriptor>, OcaStatus> {
+    ) -> Result<
+        Vec<anyway_control_model::OcaNetworkSystemInterfaceDescriptor>,
+        OcaStatus,
+    > {
         let mut a = self.answer(MethodId { level: 2, index: 6 }, &[], None)?;
-        let value: Vec<anyway_control_model::OcaNetworkSystemInterfaceDescriptor> = a.output()?;
+        let value: Vec<anyway_control_model::OcaNetworkSystemInterfaceDescriptor> = a
+            .output()?;
         a.done();
         Ok(value)
     }
@@ -27217,12 +30010,15 @@ impl OcaApplicationNetwork for crate::testing::Echo {
     fn get_path(
         &mut self,
         cx: &mut Context<'_>,
-    ) -> Result<(anyway_control_model::OcaRolePath, anyway_control_model::OcaONoPath), OcaStatus> {
+    ) -> Result<
+        (anyway_control_model::OcaRolePath, anyway_control_model::OcaONoPath),
+        OcaStatus,
+    > {
         let mut a = self.answer(MethodId { level: 2, index: 11 }, &[], None)?;
-        let value: (anyway_control_model::OcaRolePath, anyway_control_model::OcaONoPath) = (
-            a.output()?,
-            a.output()?,
-        );
+        let value: (
+            anyway_control_model::OcaRolePath,
+            anyway_control_model::OcaONoPath,
+        ) = (a.output()?, a.output()?);
         a.done();
         Ok(value)
     }
@@ -27523,15 +30319,19 @@ impl OcaMediaTransportNetwork for crate::testing::Echo {
         &mut self,
         cx: &mut Context<'_>,
     ) -> Result<
-        (anyway_control_model::OcaDBFS, anyway_control_model::OcaDBFS, anyway_control_model::OcaDBFS),
+        (
+            anyway_control_model::OcaDBFS,
+            anyway_control_model::OcaDBFS,
+            anyway_control_model::OcaDBFS,
+        ),
         OcaStatus,
     > {
         let mut a = self.answer(MethodId { level: 3, index: 25 }, &[], None)?;
-        let value: (anyway_control_model::OcaDBFS, anyway_control_model::OcaDBFS, anyway_control_model::OcaDBFS) = (
-            a.output()?,
-            a.output()?,
-            a.output()?,
-        );
+        let value: (
+            anyway_control_model::OcaDBFS,
+            anyway_control_model::OcaDBFS,
+            anyway_control_model::OcaDBFS,
+        ) = (a.output()?, a.output()?, a.output()?);
         a.done();
         Ok(value)
     }
@@ -27539,15 +30339,19 @@ impl OcaMediaTransportNetwork for crate::testing::Echo {
         &mut self,
         cx: &mut Context<'_>,
     ) -> Result<
-        (anyway_control_model::OcaDB, anyway_control_model::OcaDB, anyway_control_model::OcaDB),
+        (
+            anyway_control_model::OcaDB,
+            anyway_control_model::OcaDB,
+            anyway_control_model::OcaDB,
+        ),
         OcaStatus,
     > {
         let mut a = self.answer(MethodId { level: 3, index: 26 }, &[], None)?;
-        let value: (anyway_control_model::OcaDB, anyway_control_model::OcaDB, anyway_control_model::OcaDB) = (
-            a.output()?,
-            a.output()?,
-            a.output()?,
-        );
+        let value: (
+            anyway_control_model::OcaDB,
+            anyway_control_model::OcaDB,
+            anyway_control_model::OcaDB,
+        ) = (a.output()?, a.output()?, a.output()?);
         a.done();
         Ok(value)
     }
@@ -27560,17 +30364,20 @@ impl OcaDataset for crate::testing::Echo {
         &mut self,
         cx: &mut Context<'_>,
         arg_requested_lock_state: anyway_control_model::OcaLockState,
-    ) -> Result<(anyway_control_model::OcaUint64, anyway_control_model::OcaIOSessionHandle), OcaStatus> {
+    ) -> Result<
+        (anyway_control_model::OcaUint64, anyway_control_model::OcaIOSessionHandle),
+        OcaStatus,
+    > {
         let mut a = self
             .answer(
                 MethodId { level: 2, index: 1 },
                 &[&arg_requested_lock_state],
                 None,
             )?;
-        let value: (anyway_control_model::OcaUint64, anyway_control_model::OcaIOSessionHandle) = (
-            a.output()?,
-            a.output()?,
-        );
+        let value: (
+            anyway_control_model::OcaUint64,
+            anyway_control_model::OcaIOSessionHandle,
+        ) = (a.output()?, a.output()?);
         a.done();
         Ok(value)
     }
@@ -27578,17 +30385,20 @@ impl OcaDataset for crate::testing::Echo {
         &mut self,
         cx: &mut Context<'_>,
         arg_requested_lock_state: anyway_control_model::OcaLockState,
-    ) -> Result<(anyway_control_model::OcaUint64, anyway_control_model::OcaIOSessionHandle), OcaStatus> {
+    ) -> Result<
+        (anyway_control_model::OcaUint64, anyway_control_model::OcaIOSessionHandle),
+        OcaStatus,
+    > {
         let mut a = self
             .answer(
                 MethodId { level: 2, index: 2 },
                 &[&arg_requested_lock_state],
                 None,
             )?;
-        let value: (anyway_control_model::OcaUint64, anyway_control_model::OcaIOSessionHandle) = (
-            a.output()?,
-            a.output()?,
-        );
+        let value: (
+            anyway_control_model::OcaUint64,
+            anyway_control_model::OcaIOSessionHandle,
+        ) = (a.output()?, a.output()?);
         a.done();
         Ok(value)
     }
@@ -27606,17 +30416,20 @@ impl OcaDataset for crate::testing::Echo {
         arg_handle: anyway_control_model::OcaIOSessionHandle,
         arg_position: anyway_control_model::OcaUint64,
         arg_part_size: anyway_control_model::OcaUint64,
-    ) -> Result<(anyway_control_model::OcaBoolean, anyway_control_model::OcaLongBlob), OcaStatus> {
+    ) -> Result<
+        (anyway_control_model::OcaBoolean, anyway_control_model::OcaLongBlob),
+        OcaStatus,
+    > {
         let mut a = self
             .answer(
                 MethodId { level: 2, index: 4 },
                 &[&arg_handle, &arg_position, &arg_part_size],
                 None,
             )?;
-        let value: (anyway_control_model::OcaBoolean, anyway_control_model::OcaLongBlob) = (
-            a.output()?,
-            a.output()?,
-        );
+        let value: (
+            anyway_control_model::OcaBoolean,
+            anyway_control_model::OcaLongBlob,
+        ) = (a.output()?, a.output()?);
         a.done();
         Ok(value)
     }
@@ -27715,7 +30528,10 @@ impl OcaDataset for crate::testing::Echo {
     fn get_dataset_sizes(
         &mut self,
         cx: &mut Context<'_>,
-    ) -> Result<(anyway_control_model::OcaUint64, anyway_control_model::OcaUint64), OcaStatus> {
+    ) -> Result<
+        (anyway_control_model::OcaUint64, anyway_control_model::OcaUint64),
+        OcaStatus,
+    > {
         let mut a = self.answer(MethodId { level: 2, index: 15 }, &[], None)?;
         let value: (anyway_control_model::OcaUint64, anyway_control_model::OcaUint64) = (
             a.output()?,
@@ -27944,12 +30760,15 @@ impl OcaNetworkInterface for crate::testing::Echo {
     fn get_path(
         &mut self,
         cx: &mut Context<'_>,
-    ) -> Result<(anyway_control_model::OcaRolePath, anyway_control_model::OcaONoPath), OcaStatus> {
+    ) -> Result<
+        (anyway_control_model::OcaRolePath, anyway_control_model::OcaONoPath),
+        OcaStatus,
+    > {
         let mut a = self.answer(MethodId { level: 2, index: 4 }, &[], None)?;
-        let value: (anyway_control_model::OcaRolePath, anyway_control_model::OcaONoPath) = (
-            a.output()?,
-            a.output()?,
-        );
+        let value: (
+            anyway_control_model::OcaRolePath,
+            anyway_control_model::OcaONoPath,
+        ) = (a.output()?, a.output()?);
         a.done();
         Ok(value)
     }
@@ -28177,12 +30996,15 @@ impl OcaNetworkApplication for crate::testing::Echo {
     fn get_path(
         &mut self,
         cx: &mut Context<'_>,
-    ) -> Result<(anyway_control_model::OcaRolePath, anyway_control_model::OcaONoPath), OcaStatus> {
+    ) -> Result<
+        (anyway_control_model::OcaRolePath, anyway_control_model::OcaONoPath),
+        OcaStatus,
+    > {
         let mut a = self.answer(MethodId { level: 2, index: 4 }, &[], None)?;
-        let value: (anyway_control_model::OcaRolePath, anyway_control_model::OcaONoPath) = (
-            a.output()?,
-            a.output()?,
-        );
+        let value: (
+            anyway_control_model::OcaRolePath,
+            anyway_control_model::OcaONoPath,
+        ) = (a.output()?, a.output()?);
         a.done();
         Ok(value)
     }
@@ -28191,7 +31013,8 @@ impl OcaNetworkApplication for crate::testing::Echo {
         cx: &mut Context<'_>,
     ) -> Result<Vec<anyway_control_model::OcaNetworkInterfaceAssignment>, OcaStatus> {
         let mut a = self.answer(MethodId { level: 2, index: 5 }, &[], None)?;
-        let value: Vec<anyway_control_model::OcaNetworkInterfaceAssignment> = a.output()?;
+        let value: Vec<anyway_control_model::OcaNetworkInterfaceAssignment> = a
+            .output()?;
         a.done();
         Ok(value)
     }
@@ -28339,7 +31162,10 @@ impl OcaMediaTransportApplication for crate::testing::Echo {
         &mut self,
         cx: &mut Context<'_>,
     ) -> Result<
-        anyway_control_model::OcaMap<anyway_control_model::OcaPortID, anyway_control_model::OcaPortClockMapEntry>,
+        anyway_control_model::OcaMap<
+            anyway_control_model::OcaPortID,
+            anyway_control_model::OcaPortClockMapEntry,
+        >,
         OcaStatus,
     > {
         let mut a = self.answer(MethodId { level: 3, index: 6 }, &[], None)?;
@@ -28392,7 +31218,10 @@ impl OcaMediaTransportApplication for crate::testing::Echo {
     fn get_max_endpoint_counts(
         &mut self,
         cx: &mut Context<'_>,
-    ) -> Result<(anyway_control_model::OcaUint16, anyway_control_model::OcaUint16), OcaStatus> {
+    ) -> Result<
+        (anyway_control_model::OcaUint16, anyway_control_model::OcaUint16),
+        OcaStatus,
+    > {
         let mut a = self.answer(MethodId { level: 3, index: 11 }, &[], None)?;
         let value: (anyway_control_model::OcaUint16, anyway_control_model::OcaUint16) = (
             a.output()?,
@@ -28476,9 +31305,13 @@ impl OcaMediaTransportApplication for crate::testing::Echo {
     fn get_alignment_level_limits(
         &mut self,
         cx: &mut Context<'_>,
-    ) -> Result<anyway_control_model::OcaInterval<anyway_control_model::OcaDBFS>, OcaStatus> {
+    ) -> Result<
+        anyway_control_model::OcaInterval<anyway_control_model::OcaDBFS>,
+        OcaStatus,
+    > {
         let mut a = self.answer(MethodId { level: 3, index: 20 }, &[], None)?;
-        let value: anyway_control_model::OcaInterval<anyway_control_model::OcaDBFS> = a.output()?;
+        let value: anyway_control_model::OcaInterval<anyway_control_model::OcaDBFS> = a
+            .output()?;
         a.done();
         Ok(value)
     }
@@ -28630,12 +31463,15 @@ impl OcaMediaTransportApplication for crate::testing::Echo {
         &mut self,
         cx: &mut Context<'_>,
         arg_id: anyway_control_model::OcaMediaStreamEndpointID,
-    ) -> Result<(anyway_control_model::OcaTimeReferenceType, anyway_control_model::OcaString), OcaStatus> {
+    ) -> Result<
+        (anyway_control_model::OcaTimeReferenceType, anyway_control_model::OcaString),
+        OcaStatus,
+    > {
         let mut a = self.answer(MethodId { level: 3, index: 32 }, &[&arg_id], None)?;
-        let value: (anyway_control_model::OcaTimeReferenceType, anyway_control_model::OcaString) = (
-            a.output()?,
-            a.output()?,
-        );
+        let value: (
+            anyway_control_model::OcaTimeReferenceType,
+            anyway_control_model::OcaString,
+        ) = (a.output()?, a.output()?);
         a.done();
         Ok(value)
     }

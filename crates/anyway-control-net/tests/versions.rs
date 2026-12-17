@@ -51,7 +51,7 @@ fn versions_agree() {
     let mut pins = 0;
     for (name, manifest) in manifests {
         for line in manifest.lines().map(str::trim) {
-            if line.starts_with('#') || !line.starts_with("aes70-") {
+            if line.starts_with('#') || !line.starts_with("anyway-control-") {
                 continue;
             }
             if line.contains("version") {

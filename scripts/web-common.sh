@@ -41,7 +41,10 @@ web_build() {
     want="$(web_lock_version)"
     bindgen="${WASM_BINDGEN:-}"
     if [ -z "$bindgen" ]; then
-        if [ -x "$HOME/.cache/primo-wasm-tools/bin/wasm-bindgen" ]; then
+        if [ -x "$HOME/.cache/anyway-control-wasm-tools/bin/wasm-bindgen" ]; then
+            bindgen="$HOME/.cache/anyway-control-wasm-tools/bin/wasm-bindgen"
+        elif [ -x "$HOME/.cache/primo-wasm-tools/bin/wasm-bindgen" ]; then
+            # The directory's name before the rename; still read.
             bindgen="$HOME/.cache/primo-wasm-tools/bin/wasm-bindgen"
         elif command -v wasm-bindgen >/dev/null 2>&1; then
             bindgen="$(command -v wasm-bindgen)"

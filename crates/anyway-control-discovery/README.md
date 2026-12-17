@@ -28,7 +28,7 @@ AES70-3-2024); they are listed under "Provisional rules" below and in
   Avahi): the `net` feature runs its own responder beside it.
 - Names are not put in Unicode normal form C (RFC 6763 §4.1.3 recommends
   it; that needs tables this crate does not carry).
-- No `oca browse` yet, and `virtual-amp` does not announce itself yet:
+- No `anyway-control browse` yet, and `virtual-amp` does not announce itself yet:
   they come next, on this crate.
 
 ## What it does
@@ -276,8 +276,8 @@ Tested:
   port 5353). Found, the second renamed `(2)` with its device name kept,
   each lost on drop; a driver shut down ends a browse with `Stopped`. CI
   runs it on Linux and macOS (on GitHub's macOS runners not yet known to
-  work), with oca's `tests/discovery_loopback.rs` (virtual amplifiers
-  announced by `announce_server`, `oca browse` and `oca` by name in
+  work), with anyway-control's `tests/discovery_loopback.rs` (virtual amplifiers
+  announced by `announce_server`, `anyway-control browse` and `anyway-control` by name in
   another process).
 - The idle announcement: no look while settled with a waking engine
   (300 ms watched), only every `IDLE_TICK` without; an engine stopped

@@ -31,7 +31,7 @@ it in a browser, and how it behaves on a phone, are for the check below.
 | `help.html` | Served at `/` when the example has no `--page`: says how to build the page |
 
 `anyway_control_web.js` (the wasm-bindgen glue, `--target web`) and
-`aes70_web_bg.wasm` (the module) are generated: `scripts/web-page.sh`
+`anyway_control_web_bg.wasm` (the module) are generated: `scripts/web-page.sh`
 builds them, with copies of the three page files and gzipped forms of all
 five, into one git-ignored directory (`target/anyway-control-web-page` by default,
 under `CARGO_TARGET_DIR` when set). The script writes only those ten
@@ -62,7 +62,7 @@ Sizes (wasm-bindgen 0.2.130, rustc 1.100.1, `gzip -9 -n`), as
 | `page.mjs` | 26,865 | 8,925 |
 | the page's own three | 38,148 | 12,879 |
 | `anyway_control_web.js` | 21,266 | 4,299 |
-| `aes70_web_bg.wasm` | 564,209 | 186,117 |
+| `anyway_control_web_bg.wasm` | 564,209 | 186,117 |
 | all five | 623,623 | 203,295 |
 
 ## What the page does
@@ -95,7 +95,7 @@ Sizes (wasm-bindgen 0.2.130, rustc 1.100.1, `gzip -9 -n`), as
   the one written (a re-read after the tab was hidden, another
   controller's) does not end it; it ends on its own value, its refusal, or
   after 3 s (a device that clamps).
-- Values changed by another controller (another page, `oca`) follow live:
+- Values changed by another controller (another page, `anyway-control`) follow live:
   the page watches every object it shows.
 - The link state, always shown: "Connecting", "Connected, reading the
   device", "Connected", "Connection lost" with "retrying in N s" and a
@@ -130,7 +130,7 @@ allow control on a phone in this version.
 
 This is a rule of the page's interface, from screen and input heuristics,
 **not security**: anyone on the network can control the device with any
-client (another browser, `oca`, any AES70 controller), and a phone can
+client (another browser, `anyway-control`, any AES70 controller), and a phone can
 too, with another program.
 
 ## The owner's check (a phone and a laptop)
@@ -164,7 +164,7 @@ What to look at:
 
 1. The page loads with no error in the browser's console (on a laptop:
    the developer tools; an error naming the Content-Security-Policy is the
-   one to report), and the head shows "Virtual Amp", "Primo Mobile Virtual
+   one to report), and the head shows "Virtual Amp", "Anyway Audio Virtual
    Amp", the version, and a green lamp with "Connected".
 2. Two strips, "Ch 1" and "Ch 2", whose meters move smoothly (a slow
    swing over 4 s, the two channels a quarter of it apart), with the level as text; the

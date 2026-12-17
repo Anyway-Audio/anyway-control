@@ -1,16 +1,20 @@
-# oca
+# anyway-control-cli
 
-A command-line AES70 (OCA) controller, built on `anyway-control-client`: it
+`anyway-control`, the Anyway Control command line (it was `oca`): an AES70
+(OCA) controller, built on `anyway-control-client`. It
 reads a device's identity and object tree, gets and sets properties, calls
 methods and watches values change, over OCP.1 on TCP or on a WebSocket; it
 lists the devices announced on the local network (DNS-SD) and reaches one
 by its name.
 
-It is built from this repository and not published (`publish = false`;
-the name `oca` on crates.io belongs to another project, so do not
-`cargo install oca`):
+The program is named `anyway-control` so that the `anyway` command of Anyway
+Stream can run it: for a subcommand it does not know, `anyway` runs
+`anyway-<subcommand>` from the `PATH` (git-style dispatch), so
+`anyway control info ...` and `anyway-control info ...` do the same. The
+package is not published (`publish = false`); it is built from this
+repository:
 
-    cargo build -p anyway-control-cli            # target/debug/oca
+    cargo build -p anyway-control-cli            # target/debug/anyway-control
     cargo run -p anyway-control-cli -- info 127.0.0.1:65000
 
 To try it, start the two-channel virtual amplifier of `anyway-control-device` in
@@ -34,7 +38,7 @@ With `--announce` it also announces itself by DNS-SD on the local network
   device's private or loopback address or a `.local` name; a public name
   is refused with 403. `wss://` is a usage error (this client has no TLS),
   as is `udp://` (exit 64): nothing is sent.
-- Or the device's name, as `oca browse` lists it (`"Virtual Amp"`), found
+- Or the device's name, as `anyway-control browse` lists it (`"Virtual Amp"`), found
   by DNS-SD (below). A name is looked for only when the argument cannot
   be an address or a host name: it has no scheme, colon or slash, and
   has a character no host name has (a space, `_`, `(`, a letter outside
@@ -44,14 +48,14 @@ With `--announce` it also announces itself by DNS-SD on the local network
   never a multicast query; so is a malformed address. `--instance` reads
   the argument as a name whatever it looks like (`--instance Amp1`,
   `--instance "Rack 1/Amp: Left"`). `--no-mdns` (any command, or
-  `OCA_NO_MDNS` set) never uses multicast DNS: a name then fails with
+  `ANYWAY_CONTROL_NO_MDNS` set; the old name `OCA_NO_MDNS` is still read) never uses multicast DNS: a name then fails with
   exit 2 at once, and so does `browse`. The name is
   looked for for at most 3 s (half of `--timeout` when that is shorter),
   in any ASCII case; once seen, 250 ms more for other hosts claiming it.
   Not found is exit 2 with the names seen, one per line; claimed by
   several hosts is exit 2 with each host and its addresses (give one of
   them instead); found, it is connected to by TCP, else WebSocket, and
-  messages name it as `"Virtual Amp" (192.0.2.10:65000)`. `oca watch`
+  messages name it as `"Virtual Amp" (192.0.2.10:65000)`. `anyway-control watch`
   finds it again, on the same host, at each reconnection. Every command
   takes every form.
 - An object is a role path from the root block, roles joined by `/`
@@ -59,7 +63,7 @@ With `--announce` it also announces itself by DNS-SD on the local network
   matches so, in any case; `/` is the root block; `4097` or `#4097` is an
   object number. A path matching nothing fails with exit 1, and so does one
   where any segment matches more than one object (the message names their
-  object numbers). `oca watch` resolves paths by the same rule, the one of
+  object numbers). `anyway-control watch` resolves paths by the same rule, the one of
   `anyway_control_client::role_path`.
 - A property or method is named as the model names it, in any case
   (`gain`, `SetGain`). Where a class and an ancestor both have one of
@@ -84,7 +88,7 @@ Every command takes `--json`. `info`, `tree`, `get`, `set` and `call` take
 `--timeout <seconds>` (default 5): give up after that long, connecting
 included; `watch`'s is below.
 
-### `oca browse`
+### `anyway-control browse`
 
 Listens on the local network for `--timeout` seconds (default 3) and
 lists the AES70 devices announced there (DNS-SD over multicast DNS, every
@@ -99,11 +103,11 @@ argument takes it, with the host the device names:
       tcp://192.0.2.10:65000  amp-1.local
       ws://192.0.2.10:65080/  amp-1.local
 
-A way `oca` cannot use is listed with its service type (`_oca._udp
-192.0.2.10:65001 (not used by oca)`). With `--json`, one object
+A way `anyway-control` cannot use is listed with its service type (`_oca._udp
+192.0.2.10:65001 (not used by anyway-control)`). With `--json`, one object
 `{version, devices}`: `version` is 1 (raised when a field changes
 meaning or goes, not when one is added); `devices` holds one object per
-device, `{instance, device, ways}`, `device` the way `oca` would
+device, `{instance, device, ways}`, `device` the way `anyway-control` would
 connect to by that name (`"tcp://192.0.2.10:65000"`), null when several
 hosts claim the name or no way can be used; each way `{type, host,
 interface, port, addresses, path}` (`path` null but for `_ocaws._tcp`).
@@ -111,13 +115,13 @@ Nothing seen is exit 0 with no output and a note on stderr. A device that
 says goodbye before the end is not listed. What it prints is what is on
 the network when it runs: addresses and host names of other machines.
 
-### `oca info <device>`
+### `anyway-control info <device>`
 
 The identity, one `name: value` line each, and how many objects the tree
 holds:
 
     model: Virtual Amp
-    manufacturer: Primo Mobile
+    manufacturer: Anyway Audio
     serial: 0001
     device name: Virtual Amp
     version: 0.1.0-alpha.6
@@ -129,7 +133,7 @@ come from `GetProduct`, the manufacturer from `GetManufacturer`; for a
 device that refuses those, from the deprecated `GetModelDescription`. A
 field the device does not give is empty.
 
-### `oca tree <device>`
+### `anyway-control tree <device>`
 
 The object tree from the root block down, one `<role>  <class>  #<number>`
 line per object, members indented two spaces under their block; an
@@ -152,12 +156,12 @@ A label never fails and never delays the tree: the labels are read after
 the tree, one more command per object, only within the time left of
 `--timeout` (less a tenth, at most 0.25 s, to print). Those not read by
 then, or after a label read went unanswered or the connection closed, are
-left out, with a note on stderr (`oca: 2 of 3 labels not read within the
+left out, with a note on stderr (`anyway-control: 2 of 3 labels not read within the
 time`); the exit code stays 0. A refused label is left out with no note.
 `--no-labels` reads none; `info` reads none. What the walk had to leave out (an object it could not read, a tree past its
-limits) is noted on stderr as `oca: ...`.
+limits) is noted on stderr as `anyway-control: ...`.
 
-### `oca get <device> <object> [property]`
+### `anyway-control get <device> <object> [property]`
 
 Without a property, every property that has a getter, one line each, the
 limits after a value when the getter gives them, and `! <why>` for one
@@ -172,22 +176,22 @@ With a property, its value alone (`0`). With `--json`: for one property
 `{ono, class, properties}`, each property `{name, value, ...}` or
 `{name, error}`.
 
-### `oca set <device> <object> <property> <value>`
+### `anyway-control set <device> <object> <property> <value>`
 
 Writes the property, then reads it back and prints the value the device
-holds (it may differ from the one sent, clamped say): `oca set ... "Ch
+holds (it may differ from the one sent, clamped say): `anyway-control set ... "Ch
 1/Mute" State Muted` prints `Muted`. When the read-back is refused the
 value sent is printed and a note goes to stderr (`"read_back": false` in
 JSON). With `--json`, as `get` of one property.
 
-### `oca call <device> <object> <method> [inputs...]`
+### `anyway-control call <device> <object> <method> [inputs...]`
 
 Calls the method with its inputs, in order, and prints its outputs one per
 line (`GetGain` of a gain at -6 dB: `-6`, `-80`, `12`); with `--json`
 an array. A method whose last input has no fixed layout cannot be called
 from the command line.
 
-### `oca watch <device> [object]`
+### `anyway-control watch <device> [object]`
 
 The value of each property of the object (every object when left out),
 then a line for each change, as `<role path>.<Property> = <value>`:
@@ -196,13 +200,13 @@ then a line for each change, as `<role path>.<Property> = <value>`:
     Ch 1/Level.Reading = -26.476189
 
 `<path>.<Property> unreadable (<why>)` for a property that cannot be
-read. The path is printed only when, given back to `oca`, it names the
-same object; otherwise the object prints as `#<number>`, which `oca`
+read. The path is printed only when, given back to `anyway-control`, it names the
+same object; otherwise the object prints as `#<number>`, which `anyway-control`
 accepts back as input: an object with a sibling of the same role (two
 `Sensors/Level Meter` print as `#4109` and `#4110`), or below such a
-sibling, one with a role holding `/` or a role `oca` would read as an
+sibling, one with a role holding `/` or a role `anyway-control` would read as an
 object number (`4097`), one whose role is not known, and a manager. The
-root block prints as `/`. `oca tree` shows every object's number beside
+root block prints as `/`. `anyway-control tree` shows every object's number beside
 its role. How an object prints can change during a watch: when a sibling
 with the same role is added, its later lines print `#<number>`, and its
 path again once the sibling is gone. Notes come
@@ -315,10 +319,10 @@ public AES70 test devices `eu.aes70x.net:65000` and
 `usa.aes70x.net:65000`. Do not send `set` or `call` to devices that are
 not yours.
 
-`oca browse` and names are tested against `anyway-control-discovery`'s simulated
+`anyway-control browse` and names are tested against `anyway-control-discovery`'s simulated
 engine (no sockets, `src/discover_tests.rs`), and on loopback only by
 `tests/discovery_loopback.rs`: virtual amplifiers announced in the test's
-process, `oca browse` and `oca` by name in another, every multicast DNS
+process, `anyway-control browse` and `anyway-control` by name in another, every multicast DNS
 driver on a group and port of the test's own (never 224.0.0.251 or
 5353), multicast time to live 0. Built with feature `test-hooks` and run
 with `AES70_MDNS_TESTS=1` (CI runs it on Linux and macOS):

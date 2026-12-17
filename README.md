@@ -59,17 +59,17 @@ picked by a plain requirement:
 - `crates/anyway-control-net`: the network adapters, on tokio. With feature `controller` it connects a controller and runs the live mirror over TCP or any byte stream. With feature `device` it serves a device over TCP from one server with any number of listeners, and over any connected byte stream handed to it (a TLS stream, a pipe); it holds no rule of the standard of its own (its only rules are the mirror supervisor's reconnection and write queue, listed as Provisional in its README). See its README.
 - `crates/anyway-control-web`: the controller in a web page. A `Session` wraps the controller core for one device with no I/O and no clock (bytes in and out, milliseconds in, the next deadline out): the connection, the live mirror, requests, subscriptions, reconnection with backoff, keep-alive lapses. An `Engine` puts it behind a JSON API for JavaScript, and with feature `wasm` it is a WebAssembly module exporting `Engine`. The page's WebSocket glue is not in it yet. See its README.
 - `crates/anyway-control-discovery`: discovery over DNS-SD. Its rules are `no_std` (with `alloc`), with no dependency but `anyway-control-model`: AES70's service types and their spellings, the TXT record a device announces and the lenient reading of a received one, instance names cut to 63 bytes and renamed `Name (2)`, one record per device across its service types and interfaces, and the choice of the way to connect (TCP, then WebSocket). With feature `net` (Rust 1.85) it announces a device (one service per listener, on the listener's interface, renamed together on a conflict, goodbye on drop; feature `server` reads an `anyway-control-net` server's listeners and follows its device name), browses, finds a device by name (or lists every host claiming it) and gives a connector that finds it again at each attempt, over the mDNS engine of `paradiso-dns`; IPv4 only, run so far against a simulated engine and on loopback only. Several rules are Provisional (see its README). Not published.
-- `tools/anyway-control-cli`: `oca`, a command-line controller built on it (`info`, `tree`, `get`, `set`, `call`, `watch`, and `browse`, the devices announced on the network; a device is given by address or by name); built from this repository (`cargo run -p anyway-control-cli -- ...`), not published. See its README.
+- `tools/anyway-control-cli`: `anyway-control`, a command-line controller built on it (`info`, `tree`, `get`, `set`, `call`, `watch`, and `browse`, the devices announced on the network; a device is given by address or by name); built from this repository (`cargo run -p anyway-control-cli -- ...`), not published. See its README.
 
 Both sides speak OCP.1 over TCP, or over a byte stream you supply (a TLS
 stream, a pipe): no UDP, no TLS of its own. Announcement and discovery
 (mDNS / DNS-SD) are in `anyway-control-discovery` with feature `net`: the
-`virtual-amp` example announces itself with it, and `oca browse` and `oca`
+`virtual-amp` example announces itself with it, and `anyway-control browse` and `anyway-control`
 by name find devices with it (run so far on loopback only, and against a
 simulated engine). Nothing here has been checked
 against the text of the standard, a real device or the AES70 compliance tool.
 The device side has been driven by one outside controller, AES70py
-(`scripts/device-check.sh`); the controller side, through `oca`, has read
+(`scripts/device-check.sh`); the controller side, through `anyway-control`, has read
 the public AES70 test devices (`scripts/controller-check.sh --outside`).
 
 ## Trust and security
@@ -77,7 +77,7 @@ the public AES70 test devices (`scripts/controller-check.sh --outside`).
 **Anyone who can reach a device's listener can control it.** There is no
 login and no encryption: AES70's secure sessions are not implemented and the
 crates have no TLS of their own (a TLS stream can be handed to a server).
-Any AES70 controller, `oca`, or any web page that may open the WebSocket
+Any AES70 controller, `anyway-control`, or any web page that may open the WebSocket
 (`Origin` policy `SameHost` by default, so only the device's own page) can
 read and write every control the device exposes.
 
@@ -108,8 +108,8 @@ gear:
 - **A hardware AES70 device.** Our controller has read the public AES70 test
   devices (`scripts/controller-check.sh --outside`, 2026-12-17) and our
   device has been driven by AES70py (`scripts/device-check.sh`), and that is
-  all. No maker's device has been tried, either side. Send `oca info` and
-  `oca tree` output, and what a set did.
+  all. No maker's device has been tried, either side. Send `anyway-control info` and
+  `anyway-control tree` output, and what a set did.
 - **The AES70 compliance tool.** Not owned, and its terms are not known to
   us. `virtual-amp` has not been run against it.
 - **A second independent controller**, a maker's app. Only AES70py has
@@ -125,7 +125,7 @@ gear:
   on loopback and against a simulated engine only, never beside the system's
   own responders (`avahi-browse`, `dns-sd`), nor over Wi-Fi.
 - **Recovery after a link goes down and up.** After the device's process is
-  killed and started again, the page and the controller (`oca`, over TCP and
+  killed and started again, the page and the controller (`anyway-control`, over TCP and
   over WebSocket) say the connection is lost, come back with the new
   device's values and get later changes (`scripts/recovery-check.sh`, and
   the page's test in `scripts/web-node-test.sh`; loopback only). A controller
@@ -141,7 +141,7 @@ gear:
 ## Layout
 
 - `tools/anyway-control-gen/`: the generator, its tests, and `overrides.toml`.
-- `tools/anyway-control-cli/`: `oca`, a command-line controller (`oca info`, `oca tree`, `oca get`, `oca set`, `oca call`, `oca watch`, `oca browse`); not published.
+- `tools/anyway-control-cli/`: `anyway-control`, a command-line controller (`anyway-control info`, `anyway-control tree`, `anyway-control get`, `anyway-control set`, `anyway-control call`, `anyway-control watch`, `anyway-control browse`); not published.
 - `crates/anyway-control-model/`: the generated model crate; the files in `src/generated/` are never edited by hand.
 - `crates/anyway-control-ocp1/`: the wire protocol crate; `src/generated.rs` is written by the generator and never edited by hand.
 - `crates/anyway-control-device/`: the device-side crate; `src/generated.rs` is written by the generator and never edited by hand.
@@ -151,17 +151,17 @@ gear:
 - `crates/anyway-control-discovery/`: the DNS-SD rules (service types, TXT, instance names, device table, picker), and with feature `net` announce, browse, find and connector over `paradiso-dns`; no generated code.
 - `scripts/check.sh`: the full check.
 - `scripts/interop.sh`: checks the wire protocol against AES70py (needs `reference/aes70py` or `pip install aes70py==1.2`, and Python 3.12 or newer; not part of the full check; CI runs it).
-- `scripts/no-real-mdns.sh`: fails if a test runs `oca` other than through `tools/anyway-control-cli/tests/support/oca.rs`, or if code outside three gated places, or a doc code block that runs, can start a real multicast DNS driver (part of the full check).
+- `scripts/no-real-mdns.sh`: fails if a test runs `anyway-control` other than through `tools/anyway-control-cli/tests/support/anyway_control.rs`, or if code outside three gated places, or a doc code block that runs, can start a real multicast DNS driver (part of the full check).
 - `scripts/device-check.sh`: starts the `virtual-amp` example on 127.0.0.1 and drives it with AES70py as the controller (same needs; not part of the full check; CI runs it).
-- `scripts/controller-check.sh`: starts the `virtual-amp` example and runs every `oca` command against it; `--outside` adds read-only runs against the public AES70 test devices (not part of the full check).
-- `scripts/recovery-check.sh`: kills the `virtual-amp` process while two `oca watch` controllers (TCP and WebSocket) watch it, starts a new one on the same ports, and checks that each says the connection is lost, comes back with the new device's value and gets a later change (loopback; run by CI, not part of the full check).
+- `scripts/controller-check.sh`: starts the `virtual-amp` example and runs every `anyway-control` command against it; `--outside` adds read-only runs against the public AES70 test devices (not part of the full check).
+- `scripts/recovery-check.sh`: kills the `virtual-amp` process while two `anyway-control watch` controllers (TCP and WebSocket) watch it, starts a new one on the same ports, and checks that each says the connection is lost, comes back with the new device's value and gets a later change (loopback; run by CI, not part of the full check).
 - `scripts/web-size.sh`: builds `anyway-control-web`'s WebAssembly module in release, prints its size raw and gzipped and fails over 200,000 bytes gzipped (needs the wasm-bindgen CLI of `Cargo.lock`'s version; run by CI, not part of the full check).
 - `scripts/msrv.sh`: each library crate on the `rust-version` it declares (part of the full check; CI fails if a toolchain is missing).
 - `scripts/semver-report.sh`: `cargo semver-checks` against the last release on crates.io; blocking from the second beta (the first beta, whose baseline is an alpha, only reports) for the frozen crates `anyway-control-model`, `anyway-control-ocp1`, `anyway-control-device` and `anyway-control-client` (`anyway-control-net` and `anyway-control-web` only report); CI runs it.
 - `scripts/web-node-test.sh`: builds that module for Node, starts the `virtual-amp` example with its web listener on 127.0.0.1 and drives the module against it over WebSocket from Node 22, with Node's own `WebSocket` (needs Node 22 or newer and the wasm-bindgen CLI of `Cargo.lock`'s version; part of the full check).
 - `scripts/web-page.sh`: builds the `virtual-amp` example's control page (the module and its glue for the browser, the page's own files, gzipped copies) into one directory for `virtual-amp --web ADDR --page DIR`, and prints its sizes; it writes only its ten file names and refuses a directory holding anything else, a symbolic link, or a path in the repository git does not ignore (`--self-test` tests those rules); see `crates/anyway-control-net/examples/virtual-amp-page/README.md` (part of the full check, through `scripts/web-node-test.sh`).
 - `scripts/web-page-test.sh`: the control page without a browser: the build script's self-test, a static check of its files against the web listener's Content-Security-Policy (`scripts/web-page-check.sh`) and its pure logic under Node (part of the full check).
-- `scripts/web-tools.sh`: installs that wasm-bindgen CLI into `~/.cache/primo-wasm-tools` (CI runs it before the check).
+- `scripts/web-tools.sh`: installs that wasm-bindgen CLI into `~/.cache/anyway-control-wasm-tools` (CI runs it before the check).
 - `reference/`: the official model file and reference checkouts (not committed).
 
 ## Check
@@ -194,7 +194,7 @@ read-only sessions.
   the code, the version line (`0.1.0-alpha.6` and on) and the public API are
   the same, so the new crate is a straight rename of the old one. The old
   `aes70-*` crates stay on crates.io as they are (no yank); a later release
-  of each will only point to the new name. Keywords keep `aes70`, `oca` and
+  of each will only point to the new name. Keywords keep `aes70`, `anyway-control` and
   `ocp1`, so a search for the standard still finds them.
 
   | Was | Is |
@@ -214,6 +214,27 @@ read-only sessions.
   for releases up to `0.1.0-alpha.6`, keeps the names of the time.
   `anyway-control-discovery` and the command-line tool still depend on
   `paradiso-dns`, which keeps its name until Anyway Stream is renamed.
+
+- **Changed (the command line, announced strings, variables):**
+  - The command-line tool's program is `anyway-control`, not `oca`, so that
+    `anyway control ...` works through the git-style dispatch of the
+    `anyway` command (it runs `anyway-<subcommand>` from the `PATH`). There
+    is no `oca` alias. Its messages on stderr start with `anyway-control:`
+    where they started with `oca:`.
+  - Environment variables of the tool: `ANYWAY_CONTROL_NO_MDNS`,
+    `ANYWAY_CONTROL_MDNS_TEST_FAKE` and `ANYWAY_CONTROL_MDNS_TEST_NETWORK`.
+    The old names (`OCA_NO_MDNS`, `OCA_MDNS_TEST_FAKE`,
+    `OCA_MDNS_TEST_NETWORK`) are still read when the new one is not set,
+    with a note on stderr, and will be dropped in a later release. The
+    `AES70_*` variables of the test scripts are named after the standard and
+    are unchanged.
+  - The `virtual-amp` example announces itself with manufacturer
+    "Anyway Audio" (it was "Primo Mobile"). DNS-SD service types
+    (`_oca._tcp`, `_ocaws._tcp`), the WebSocket path and subprotocol, and
+    everything else on the wire are the standard's and are unchanged.
+  - The wasm-bindgen CLI is installed into
+    `~/.cache/anyway-control-wasm-tools` (the scripts still find
+    `~/.cache/primo-wasm-tools`).
 
 - **Changed (licence):** from this release on, every crate is licensed
   under AGPL-3.0-or-later (the GNU Affero General Public License, version 3

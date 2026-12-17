@@ -2,10 +2,10 @@
 // Copyright (C) 2026 Chase Fiore
 
 //! Finding devices by DNS-SD (`anyway-control-discovery`'s network side over
-//! paradiso-dns): `oca browse`, and a device argument that is a name.
+//! paradiso-dns): `anyway-control browse`, and a device argument that is a name.
 //!
 //! Generic over the engine, so that the tests run against the simulated
-//! one of `anyway-control-discovery` (no sockets, simulated time); `oca` itself
+//! one of `anyway-control-discovery` (no sockets, simulated time); `anyway-control` itself
 //! runs on the engine of [`crate::engine::start_engine`].
 
 use crate::device_arg::Device;
@@ -70,7 +70,7 @@ pub fn browse_blocking<E: Engine>(
     Ok(devices)
 }
 
-/// `oca browse`, on `engine`: what it prints (a note on stderr when
+/// `anyway-control browse`, on `engine`: what it prints (a note on stderr when
 /// nothing was seen).
 pub async fn browse<E: Engine>(engine: &E, args: &Browse) -> Result<String, Failure> {
     let engine = engine.clone();
@@ -83,7 +83,7 @@ pub async fn browse<E: Engine>(engine: &E, args: &Browse) -> Result<String, Fail
         })??;
     if devices.is_empty() {
         eprintln!(
-            "oca: no AES70 device seen within {} s",
+            "anyway-control: no AES70 device seen within {} s",
             args.timeout.as_secs_f64()
         );
     }
@@ -94,7 +94,7 @@ pub async fn browse<E: Engine>(engine: &E, args: &Browse) -> Result<String, Fail
     })
 }
 
-/// How a candidate is given back to `oca`: `tcp://address:port`, or
+/// How a candidate is given back to `anyway-control`: `tcp://address:port`, or
 /// `ws://address:port/path`.
 pub fn candidate_url(c: &Candidate) -> String {
     match c.transport {
@@ -117,7 +117,7 @@ pub fn candidate_device(c: &Candidate, name: &str) -> Device {
     device.found_as(name)
 }
 
-/// What a way offers, one entry per address: the URL `oca` takes for a
+/// What a way offers, one entry per address: the URL `anyway-control` takes for a
 /// TCP or WebSocket way, else the service type and `address:port`.
 fn way_lines(record: &DeviceRecord) -> Vec<(String, String)> {
     let mut out = Vec::new();
@@ -157,7 +157,11 @@ fn way_lines(record: &DeviceRecord) -> Vec<(String, String)> {
                 (Transport::WebSocket, false) => {
                     format!("_ocaws._tcp {a}:{} (bad path)", way.port())
                 }
-                (t, _) => format!("{} {a}:{} (not used by oca)", t.service_type(), way.port()),
+                (t, _) => format!(
+                    "{} {a}:{} (not used by anyway-control)",
+                    t.service_type(),
+                    way.port()
+                ),
             };
             out.push((shown, host.clone()));
         }
@@ -183,13 +187,13 @@ pub fn browse_text(devices: &[DeviceRecord]) -> String {
     out
 }
 
-/// The version of `oca browse --json`'s layout: raised when a field
+/// The version of `anyway-control browse --json`'s layout: raised when a field
 /// changes meaning or goes; a new field does not raise it.
 pub const BROWSE_JSON_VERSION: u32 = 1;
 
 /// `{version, devices: [{instance, device, ways: [{type, host, interface,
 /// port, addresses, path}]}]}`: `version` is [`BROWSE_JSON_VERSION`];
-/// `device` is what `oca` would connect to by this name (the
+/// `device` is what `anyway-control` would connect to by this name (the
 /// best way, as `tcp://...` or `ws://...`), null when hosts differ or
 /// nothing can be used; `path` is null but for WebSocket.
 pub fn browse_json(devices: &[DeviceRecord]) -> Value {
@@ -303,7 +307,7 @@ pub fn find_failure(name: &str, wait: Duration, e: &FindError) -> Failure {
             m
         }
         FindError::NoWay(n) => format!(
-            "{name} was found, but offers no way oca can use: {}",
+            "{name} was found, but offers no way anyway-control can use: {}",
             anyway_control_discovery::PickError::NoWay(n.clone())
         ),
         FindError::Engine(e) => format!("cannot look for {name}: {e}"),

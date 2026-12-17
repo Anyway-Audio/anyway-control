@@ -108,8 +108,8 @@ mod tests {
         rx.recv().unwrap()
     }
 
-    /// The same device, walked as `oca get` walks it and mirrored as
-    /// `oca watch` mirrors it: every path resolves to the same object or
+    /// The same device, walked as `anyway-control get` walks it and mirrored as
+    /// `anyway-control watch` mirrors it: every path resolves to the same object or
     /// the same error.
     #[tokio::test]
     async fn oca_and_the_mirror_agree_on_the_same_tree() {

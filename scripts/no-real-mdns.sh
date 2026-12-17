@@ -5,9 +5,9 @@
 # Fails if a test, an example or a doctest could start multicast DNS on
 # this machine's network without being asked. Run by scripts/check.sh.
 #
-# 1. The tests run the `oca` program only through tools/anyway-control-cli/tests/support/oca.rs
-#    (which sets OCA_NO_MDNS, in a test-hooks build that has no real
-#    driver): CARGO_BIN_EXE_oca nowhere else, and no Command::new in oca's
+# 1. The tests run the `anyway-control` program only through tools/anyway-control-cli/tests/support/anyway_control.rs
+#    (which sets ANYWAY_CONTROL_NO_MDNS, in a test-hooks build that has no real
+#    driver): CARGO_BIN_EXE_anyway-control nowhere else, and no Command::new in anyway-control's
 #    tests or sources elsewhere.
 # 2. A real driver is started (ParadisoEngine::start, Mdns::start) only in
 #    the files allowed below, each gated:
@@ -28,12 +28,12 @@ bad() {
     fail=1
 }
 
-helper=tools/anyway-control-cli/tests/support/oca.rs
+helper=tools/anyway-control-cli/tests/support/anyway_control.rs
 
 for f in $(git ls-files '*.rs'); do
     [ "$f" = "$helper" ] && continue
-    if grep -q 'CARGO_BIN_EXE_oca' "$f"; then
-        bad "$f runs the oca program other than through $helper"
+    if grep -Eq 'CARGO_BIN_EXE_anyway-control([^-[:alnum:]_]|$)' "$f"; then
+        bad "$f runs the anyway-control program other than through $helper"
     fi
 done
 for f in $(git ls-files 'tools/anyway-control-cli/*.rs'); do

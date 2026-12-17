@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 Chase Fiore
 
-//! `oca browse` and names, against anyway-control-discovery's simulated engine:
+//! `anyway-control browse` and names, against anyway-control-discovery's simulated engine:
 //! no sockets, simulated time. Documentation addresses (192.0.2.x) and
 //! example names only.
 

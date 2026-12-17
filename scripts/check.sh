@@ -33,7 +33,7 @@ cargo clippy -p anyway-control-discovery --all-targets --all-features -- -D warn
 cargo clippy -p anyway-control-discovery --all-targets --features net -- -D warnings
 # server without server-web: anyway-control-net with device only (no web).
 cargo clippy -p anyway-control-discovery --all-targets --features server -- -D warnings
-# oca's test hook (tests/discovery_loopback.rs, which CI runs on its own).
+# anyway-control's test hook (tests/discovery_loopback.rs, which CI runs on its own).
 cargo clippy -p anyway-control-cli --all-targets --features test-hooks -- -D warnings
 cargo test --workspace
 # Each crate alone, with only its own features and dev-dependencies: in
@@ -44,11 +44,11 @@ for crate in anyway-control-model anyway-control-ocp1 anyway-control-device anyw
     cargo check -p "$crate" --tests
 done
 cargo check -p anyway-control-cli --tests --features test-hooks
-# oca's tests that run the program need its test-hooks build (no real
+# anyway-control's tests that run the program need its test-hooks build (no real
 # multicast DNS driver in it), so the workspace run above skips them:
 # named here, so that they cannot silently stop running (cargo fails on a
 # --test it cannot build). The loopback one is ignored (CI runs it).
-cargo test -p anyway-control-cli --features test-hooks --bin oca --test cli --test watch --test discovery_loopback
+cargo test -p anyway-control-cli --features test-hooks --bin anyway-control --test cli --test watch --test discovery_loopback
 # With the doc tests: the crate README's examples.
 cargo test -p anyway-control-net --all-features
 # Against a simulated engine, no sockets; the loopback test is ignored

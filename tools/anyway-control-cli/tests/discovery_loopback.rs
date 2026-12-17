@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 Chase Fiore
 
-//! `oca browse` and `oca` by name on real sockets, over loopback: virtual
+//! `anyway-control browse` and `anyway-control` by name on real sockets, over loopback: virtual
 //! amplifiers (built as the `virtual-amp` example builds its device, and
 //! announced as it announces itself, through `announce_server`) in this
-//! process, `oca` in another.
+//! process, `anyway-control` in another.
 //!
 //! Ignored by default, built only with feature `test-hooks`, and each
 //! test does nothing unless `AES70_MDNS_TESTS=1`:
@@ -14,8 +14,8 @@
 //! With `AES70_MDNS_TESTS=1` it fails, never skips, if the drivers cannot
 //! hear each other.
 //!
-//! Never on a real network: every driver, the amplifiers' and `oca`'s
-//! (`OCA_MDNS_TEST_NETWORK`), is started by
+//! Never on a real network: every driver, the amplifiers' and `anyway-control`'s
+//! (`ANYWAY_CONTROL_MDNS_TEST_NETWORK`), is started by
 //! `paradiso_dns::driver::Mdns::start_for_test`, which uses the loopback
 //! interface only, a group (239.255.70.x, x = 3 and 4 here; 1 and 2 are
 //! anyway-control-discovery's net_loopback) and a port (47700 + x) of this test's
@@ -38,7 +38,7 @@ use anyway_control_discovery::net::{
 use anyway_control_net::device::Server;
 use tokio::sync::watch;
 
-#[path = "support/oca.rs"]
+#[path = "support/anyway_control.rs"]
 mod run;
 
 fn enabled() -> bool {
@@ -80,7 +80,7 @@ fn amp(engine: ParadisoEngine) -> (u16, watch::Receiver<AnnouncementState>) {
         runtime.block_on(async move {
             let mut info = DeviceInfo::default();
             info.model = "Virtual Amp".into();
-            info.manufacturer = "Primo Mobile".into();
+            info.manufacturer = "Anyway Audio".into();
             info.serial = "0001".into();
             info.name = "Virtual Amp".into();
             let mut device = Device::new(info, Limits::default());
@@ -125,9 +125,9 @@ fn live_name(state: &watch::Receiver<AnnouncementState>) -> String {
     panic!("not live: {:?}", state.borrow());
 }
 
-/// `oca` with its multicast DNS on this test's group and port, loopback
+/// `anyway-control` with its multicast DNS on this test's group and port, loopback
 /// only.
-fn oca(test: u8, args: &[&str]) -> Output {
+fn anyway_control(test: u8, args: &[&str]) -> Output {
     let n = network(test);
     run::on_loopback(n.group, n.port)
         .args(args)
@@ -140,7 +140,7 @@ fn text(bytes: &[u8]) -> String {
 }
 
 fn browse_json(test: u8) -> Vec<serde_json::Value> {
-    let out = oca(test, &["browse", "--json", "--timeout", "3"]);
+    let out = anyway_control(test, &["browse", "--json", "--timeout", "3"]);
     assert_eq!(out.status.code(), Some(0), "{out:?}");
     let v: serde_json::Value = serde_json::from_str(&text(&out.stdout)).unwrap();
     assert_eq!(v["version"], 1);
@@ -166,7 +166,7 @@ fn oca_browse_sees_virtual_amp() {
     assert_eq!(amp["ways"][0]["type"], "_oca._tcp");
     assert_eq!(amp["ways"][0]["host"], "amp-1.local");
 
-    let out = oca(TEST, &["browse", "--timeout", "3"]);
+    let out = anyway_control(TEST, &["browse", "--timeout", "3"]);
     assert_eq!(out.status.code(), Some(0), "{out:?}");
     assert!(
         text(&out.stdout).contains(&format!(
@@ -176,19 +176,19 @@ fn oca_browse_sees_virtual_amp() {
     );
 
     // By name, as every command takes it.
-    let out = oca(TEST, &["info", "Virtual Amp"]);
+    let out = anyway_control(TEST, &["info", "Virtual Amp"]);
     assert_eq!(out.status.code(), Some(0), "{out:?}");
     assert!(
         text(&out.stdout).contains("device name: Virtual Amp\n"),
         "{out:?}"
     );
-    let out = oca(
+    let out = anyway_control(
         TEST,
         &["get", "--instance", "Virtual Amp", "Ch 1/Gain", "Gain"],
     );
     assert_eq!(text(&out.stdout), "0\n", "{out:?}");
     // watch too, found again at each reconnection (here, the first).
-    let out = oca(
+    let out = anyway_control(
         TEST,
         &["watch", "Virtual Amp", "Ch 1/Gain", "--timeout", "4"],
     );
@@ -198,7 +198,7 @@ fn oca_browse_sees_virtual_amp() {
         "{out:?}"
     );
     // A name nobody holds: exit 2, the names seen listed.
-    let out = oca(TEST, &["info", "Stage Left Amp"]);
+    let out = anyway_control(TEST, &["info", "Stage Left Amp"]);
     assert_eq!(out.status.code(), Some(2), "{out:?}");
     assert!(text(&out.stderr).contains("\"Virtual Amp\""), "{out:?}");
 }
@@ -234,7 +234,7 @@ fn second_amp_renamed() {
 
     // Each by its announced name.
     for name in ["Virtual Amp", "Virtual Amp (2)"] {
-        let out = oca(TEST, &["tree", "--no-labels", name]);
+        let out = anyway_control(TEST, &["tree", "--no-labels", name]);
         assert_eq!(out.status.code(), Some(0), "{name}: {out:?}");
         assert!(
             text(&out.stdout).starts_with("(no role)  OcaBlock"),

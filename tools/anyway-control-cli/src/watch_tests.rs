@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Chase Fiore
 
 //! `Run` fed change lists over a mirror kept, in memory, on a real device:
-//! the notes `oca watch` prints, and what it prints after them.
+//! the notes `anyway-control watch` prints, and what it prints after them.
 
 use super::*;
 use anyway_control_client::generic;
@@ -269,7 +269,7 @@ fn a_value_that_becomes_unreadable_is_printed_so() {
     );
 }
 
-/// The object a printed path names, as `oca watch` and `oca get` would
+/// The object a printed path names, as `anyway-control watch` and `anyway-control get` would
 /// read it back.
 fn read_back(m: &Mirror, printed: &str) -> Result<u32, String> {
     match target(Some(printed)) {
@@ -300,7 +300,7 @@ fn same_role_siblings_print_as_object_numbers() {
     let in_a = dev.add(ch_a, "Mute", Mute::new("", false)).unwrap();
     let ch_b = dev.add(root, "Ch", Block::new()).unwrap();
     let in_b = dev.add(ch_b, "Mute", Mute::new("", false)).unwrap();
-    // A role oca would read as an object number.
+    // A role anyway-control would read as an object number.
     let numeric = dev.add(root, "4097", Mute::new("", false)).unwrap();
     let mut rig = Rig::on(dev, gain, MirrorLimits::default());
     let mut run = all();
@@ -449,7 +449,7 @@ fn labels_arriving_with_value_changes_do_not_rebuild_paths() {
 }
 
 /// The mirror's task ending (only by a panic, reconnecting being on)
-/// ends `oca watch` with exit 2 instead of a wait for good.
+/// ends `anyway-control watch` with exit 2 instead of a wait for good.
 #[test]
 fn the_mirror_task_ending_fails() {
     let mut rig = Rig::new(MirrorLimits::default());

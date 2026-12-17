@@ -2496,7 +2496,8 @@ impl crate::Decode for anyway_control_model::OcaPropertyChangeType {
             })
     }
 }
-impl<DT: crate::Encode> crate::Encode for anyway_control_model::OcaPropertyChangedEventData<DT> {
+impl<DT: crate::Encode> crate::Encode
+for anyway_control_model::OcaPropertyChangedEventData<DT> {
     fn encode(&self, out: &mut alloc::vec::Vec<u8>) -> Result<(), crate::EncodeError> {
         crate::Encode::encode(&self.property_id, out)?;
         crate::Encode::encode(&self.property_value, out)?;
@@ -2504,7 +2505,8 @@ impl<DT: crate::Encode> crate::Encode for anyway_control_model::OcaPropertyChang
         Ok(())
     }
 }
-impl<DT: crate::Decode> crate::Decode for anyway_control_model::OcaPropertyChangedEventData<DT> {
+impl<DT: crate::Decode> crate::Decode
+for anyway_control_model::OcaPropertyChangedEventData<DT> {
     fn decode(r: &mut crate::Reader<'_>) -> Result<Self, crate::DecodeError> {
         Ok(Self {
             property_id: crate::Decode::decode(r)?,
@@ -3337,9 +3339,14 @@ pub static ALL_TYPES: &[(
     ),
     (
         "OcaActionObjectSearchResultFlags",
-        crate::sample::round_trip::<anyway_control_model::OcaActionObjectSearchResultFlags>,
+        crate::sample::round_trip::<
+            anyway_control_model::OcaActionObjectSearchResultFlags,
+        >,
     ),
-    ("OcaAdaptationData", crate::sample::round_trip::<anyway_control_model::OcaAdaptationData>),
+    (
+        "OcaAdaptationData",
+        crate::sample::round_trip::<anyway_control_model::OcaAdaptationData>,
+    ),
     (
         "OcaAdaptationIdentifier",
         crate::sample::round_trip::<anyway_control_model::OcaAdaptationIdentifier>,
@@ -3356,7 +3363,10 @@ pub static ALL_TYPES: &[(
         "OcaApplicationNetworkState",
         crate::sample::round_trip::<anyway_control_model::OcaApplicationNetworkState>,
     ),
-    ("OcaBaseDataType", crate::sample::round_trip::<anyway_control_model::OcaBaseDataType>),
+    (
+        "OcaBaseDataType",
+        crate::sample::round_trip::<anyway_control_model::OcaBaseDataType>,
+    ),
     ("OcaBit", crate::sample::round_trip::<anyway_control_model::OcaBit>),
     ("OcaBitSet16", crate::sample::round_trip::<anyway_control_model::OcaBitSet16>),
     ("OcaBitstring", crate::sample::round_trip::<anyway_control_model::OcaBitstring>),
@@ -3365,7 +3375,10 @@ pub static ALL_TYPES: &[(
         "OcaBlockConfigurability",
         crate::sample::round_trip::<anyway_control_model::OcaBlockConfigurability>,
     ),
-    ("OcaBlockMember", crate::sample::round_trip::<anyway_control_model::OcaBlockMember>),
+    (
+        "OcaBlockMember",
+        crate::sample::round_trip::<anyway_control_model::OcaBlockMember>,
+    ),
     ("OcaBoolean", crate::sample::round_trip::<anyway_control_model::OcaBoolean>),
     (
         "OcaClassAuthorityID",
@@ -3385,7 +3398,10 @@ pub static ALL_TYPES: &[(
         crate::sample::round_trip::<anyway_control_model::OcaClassicalFilterShape>,
     ),
     ("OcaCommand", crate::sample::round_trip::<anyway_control_model::OcaCommand>),
-    ("OcaCommandResult", crate::sample::round_trip::<anyway_control_model::OcaCommandResult>),
+    (
+        "OcaCommandResult",
+        crate::sample::round_trip::<anyway_control_model::OcaCommandResult>,
+    ),
     (
         "OcaCommandSetResult",
         crate::sample::round_trip::<anyway_control_model::OcaCommandSetResult>,
@@ -3398,11 +3414,19 @@ pub static ALL_TYPES: &[(
     ("OcaCounter", crate::sample::round_trip::<anyway_control_model::OcaCounter>),
     (
         "OcaCounterNotifierFilterParameters",
-        crate::sample::round_trip::<anyway_control_model::OcaCounterNotifierFilterParameters>,
+        crate::sample::round_trip::<
+            anyway_control_model::OcaCounterNotifierFilterParameters,
+        >,
     ),
     ("OcaCounterSet", crate::sample::round_trip::<anyway_control_model::OcaCounterSet>),
-    ("OcaCounterSetID", crate::sample::round_trip::<anyway_control_model::OcaCounterSetID>),
-    ("OcaCounterUpdate", crate::sample::round_trip::<anyway_control_model::OcaCounterUpdate>),
+    (
+        "OcaCounterSetID",
+        crate::sample::round_trip::<anyway_control_model::OcaCounterSetID>,
+    ),
+    (
+        "OcaCounterUpdate",
+        crate::sample::round_trip::<anyway_control_model::OcaCounterUpdate>,
+    ),
     (
         "OcaCounterUpdateEventData",
         crate::sample::round_trip::<anyway_control_model::OcaCounterUpdateEventData>,
@@ -3428,41 +3452,70 @@ pub static ALL_TYPES: &[(
         "OcaDeviceOperationalState",
         crate::sample::round_trip::<anyway_control_model::OcaDeviceOperationalState>,
     ),
-    ("OcaDeviceState", crate::sample::round_trip::<anyway_control_model::OcaDeviceState>),
+    (
+        "OcaDeviceState",
+        crate::sample::round_trip::<anyway_control_model::OcaDeviceState>,
+    ),
     (
         "OcaDynamicsFunction",
         crate::sample::round_trip::<anyway_control_model::OcaDynamicsFunction>,
     ),
-    ("OcaEmptyEventData", crate::sample::round_trip::<anyway_control_model::OcaEmptyEventData>),
+    (
+        "OcaEmptyEventData",
+        crate::sample::round_trip::<anyway_control_model::OcaEmptyEventData>,
+    ),
     ("OcaEnumItem", crate::sample::round_trip::<anyway_control_model::OcaEnumItem>),
     ("OcaEnumItem16", crate::sample::round_trip::<anyway_control_model::OcaEnumItem16>),
     ("OcaEvent", crate::sample::round_trip::<anyway_control_model::OcaEvent>),
     ("OcaEventID", crate::sample::round_trip::<anyway_control_model::OcaEventID>),
-    ("OcaExecutableType", crate::sample::round_trip::<anyway_control_model::OcaExecutableType>),
-    ("OcaFilterPassband", crate::sample::round_trip::<anyway_control_model::OcaFilterPassband>),
+    (
+        "OcaExecutableType",
+        crate::sample::round_trip::<anyway_control_model::OcaExecutableType>,
+    ),
+    (
+        "OcaFilterPassband",
+        crate::sample::round_trip::<anyway_control_model::OcaFilterPassband>,
+    ),
     ("OcaFloat32", crate::sample::round_trip::<anyway_control_model::OcaFloat32>),
     ("OcaFloat64", crate::sample::round_trip::<anyway_control_model::OcaFloat64>),
     ("OcaFrequency", crate::sample::round_trip::<anyway_control_model::OcaFrequency>),
-    ("OcaGenericEndState", crate::sample::round_trip::<anyway_control_model::OcaGenericEndState>),
+    (
+        "OcaGenericEndState",
+        crate::sample::round_trip::<anyway_control_model::OcaGenericEndState>,
+    ),
     (
         "OcaGlobalTypeIdentifier",
         crate::sample::round_trip::<anyway_control_model::OcaGlobalTypeIdentifier>,
     ),
-    ("OcaGroupException", crate::sample::round_trip::<anyway_control_model::OcaGroupException>),
+    (
+        "OcaGroupException",
+        crate::sample::round_trip::<anyway_control_model::OcaGroupException>,
+    ),
     (
         "OcaGroupExceptionEventData",
         crate::sample::round_trip::<anyway_control_model::OcaGroupExceptionEventData>,
     ),
-    ("OcaGrouperCitizen", crate::sample::round_trip::<anyway_control_model::OcaGrouperCitizen>),
+    (
+        "OcaGrouperCitizen",
+        crate::sample::round_trip::<anyway_control_model::OcaGrouperCitizen>,
+    ),
     (
         "OcaGrouperEnrollment",
         crate::sample::round_trip::<anyway_control_model::OcaGrouperEnrollment>,
     ),
-    ("OcaGrouperGroup", crate::sample::round_trip::<anyway_control_model::OcaGrouperGroup>),
-    ("OcaGrouperMode", crate::sample::round_trip::<anyway_control_model::OcaGrouperMode>),
+    (
+        "OcaGrouperGroup",
+        crate::sample::round_trip::<anyway_control_model::OcaGrouperGroup>,
+    ),
+    (
+        "OcaGrouperMode",
+        crate::sample::round_trip::<anyway_control_model::OcaGrouperMode>,
+    ),
     (
         "OcaGrouperStatusChangeEventData",
-        crate::sample::round_trip::<anyway_control_model::OcaGrouperStatusChangeEventData>,
+        crate::sample::round_trip::<
+            anyway_control_model::OcaGrouperStatusChangeEventData,
+        >,
     ),
     (
         "OcaGrouperStatusChangeType",
@@ -3470,26 +3523,44 @@ pub static ALL_TYPES: &[(
     ),
     ("OcaID16", crate::sample::round_trip::<anyway_control_model::OcaID16>),
     ("OcaID32", crate::sample::round_trip::<anyway_control_model::OcaID32>),
-    ("OcaIODirection", crate::sample::round_trip::<anyway_control_model::OcaIODirection>),
-    ("OcaIOSessionHandle", crate::sample::round_trip::<anyway_control_model::OcaIOSessionHandle>),
+    (
+        "OcaIODirection",
+        crate::sample::round_trip::<anyway_control_model::OcaIODirection>,
+    ),
+    (
+        "OcaIOSessionHandle",
+        crate::sample::round_trip::<anyway_control_model::OcaIOSessionHandle>,
+    ),
     ("OcaImpedance", crate::sample::round_trip::<anyway_control_model::OcaImpedance>),
     ("OcaInt16", crate::sample::round_trip::<anyway_control_model::OcaInt16>),
     ("OcaInt32", crate::sample::round_trip::<anyway_control_model::OcaInt32>),
     ("OcaInt64", crate::sample::round_trip::<anyway_control_model::OcaInt64>),
     ("OcaInt8", crate::sample::round_trip::<anyway_control_model::OcaInt8>),
-    ("OcaIntervalBounds", crate::sample::round_trip::<anyway_control_model::OcaIntervalBounds>),
+    (
+        "OcaIntervalBounds",
+        crate::sample::round_trip::<anyway_control_model::OcaIntervalBounds>,
+    ),
     (
         "OcaJobDisposedEventData",
         crate::sample::round_trip::<anyway_control_model::OcaJobDisposedEventData>,
     ),
-    ("OcaJobDisposition", crate::sample::round_trip::<anyway_control_model::OcaJobDisposition>),
-    ("OcaJobQueueItem", crate::sample::round_trip::<anyway_control_model::OcaJobQueueItem>),
+    (
+        "OcaJobDisposition",
+        crate::sample::round_trip::<anyway_control_model::OcaJobDisposition>,
+    ),
+    (
+        "OcaJobQueueItem",
+        crate::sample::round_trip::<anyway_control_model::OcaJobQueueItem>,
+    ),
     ("OcaJsonValue", crate::sample::round_trip::<anyway_control_model::OcaJsonValue>),
     (
         "OcaLevelDetectionLaw",
         crate::sample::round_trip::<anyway_control_model::OcaLevelDetectionLaw>,
     ),
-    ("OcaLevelMeterLaw", crate::sample::round_trip::<anyway_control_model::OcaLevelMeterLaw>),
+    (
+        "OcaLevelMeterLaw",
+        crate::sample::round_trip::<anyway_control_model::OcaLevelMeterLaw>,
+    ),
     ("OcaLibAccess", crate::sample::round_trip::<anyway_control_model::OcaLibAccess>),
     (
         "OcaLibParamSetAssignment",
@@ -3518,7 +3589,10 @@ pub static ALL_TYPES: &[(
         "OcaLibVolIdentifier",
         crate::sample::round_trip::<anyway_control_model::OcaLibVolIdentifier>,
     ),
-    ("OcaLibVolMetadata", crate::sample::round_trip::<anyway_control_model::OcaLibVolMetadata>),
+    (
+        "OcaLibVolMetadata",
+        crate::sample::round_trip::<anyway_control_model::OcaLibVolMetadata>,
+    ),
     (
         "OcaLibVolStandardTypeID",
         crate::sample::round_trip::<anyway_control_model::OcaLibVolStandardTypeID>,
@@ -3540,8 +3614,14 @@ pub static ALL_TYPES: &[(
         "OcaManagerDescriptor",
         crate::sample::round_trip::<anyway_control_model::OcaManagerDescriptor>,
     ),
-    ("OcaManufacturer", crate::sample::round_trip::<anyway_control_model::OcaManufacturer>),
-    ("OcaMatrixCommand", crate::sample::round_trip::<anyway_control_model::OcaMatrixCommand>),
+    (
+        "OcaManufacturer",
+        crate::sample::round_trip::<anyway_control_model::OcaManufacturer>,
+    ),
+    (
+        "OcaMatrixCommand",
+        crate::sample::round_trip::<anyway_control_model::OcaMatrixCommand>,
+    ),
     (
         "OcaMatrixCoordinate",
         crate::sample::round_trip::<anyway_control_model::OcaMatrixCoordinate>,
@@ -3550,7 +3630,10 @@ pub static ALL_TYPES: &[(
         "OcaMatrixCoordinates",
         crate::sample::round_trip::<anyway_control_model::OcaMatrixCoordinates>,
     ),
-    ("OcaMediaAccessMode", crate::sample::round_trip::<anyway_control_model::OcaMediaAccessMode>),
+    (
+        "OcaMediaAccessMode",
+        crate::sample::round_trip::<anyway_control_model::OcaMediaAccessMode>,
+    ),
     (
         "OcaMediaClockAvailability",
         crate::sample::round_trip::<anyway_control_model::OcaMediaClockAvailability>,
@@ -3559,14 +3642,26 @@ pub static ALL_TYPES: &[(
         "OcaMediaClockLockState",
         crate::sample::round_trip::<anyway_control_model::OcaMediaClockLockState>,
     ),
-    ("OcaMediaClockRate", crate::sample::round_trip::<anyway_control_model::OcaMediaClockRate>),
-    ("OcaMediaClockType", crate::sample::round_trip::<anyway_control_model::OcaMediaClockType>),
-    ("OcaMediaCoding", crate::sample::round_trip::<anyway_control_model::OcaMediaCoding>),
+    (
+        "OcaMediaClockRate",
+        crate::sample::round_trip::<anyway_control_model::OcaMediaClockRate>,
+    ),
+    (
+        "OcaMediaClockType",
+        crate::sample::round_trip::<anyway_control_model::OcaMediaClockType>,
+    ),
+    (
+        "OcaMediaCoding",
+        crate::sample::round_trip::<anyway_control_model::OcaMediaCoding>,
+    ),
     (
         "OcaMediaCodingSchemeID",
         crate::sample::round_trip::<anyway_control_model::OcaMediaCodingSchemeID>,
     ),
-    ("OcaMediaConnection", crate::sample::round_trip::<anyway_control_model::OcaMediaConnection>),
+    (
+        "OcaMediaConnection",
+        crate::sample::round_trip::<anyway_control_model::OcaMediaConnection>,
+    ),
     (
         "OcaMediaConnectorCommand",
         crate::sample::round_trip::<anyway_control_model::OcaMediaConnectorCommand>,
@@ -3589,13 +3684,18 @@ pub static ALL_TYPES: &[(
     ),
     (
         "OcaMediaConnectorStatusChangedEventData",
-        crate::sample::round_trip::<anyway_control_model::OcaMediaConnectorStatusChangedEventData>,
+        crate::sample::round_trip::<
+            anyway_control_model::OcaMediaConnectorStatusChangedEventData,
+        >,
     ),
     (
         "OcaMediaFrameFormat",
         crate::sample::round_trip::<anyway_control_model::OcaMediaFrameFormat>,
     ),
-    ("OcaMediaPlayOption", crate::sample::round_trip::<anyway_control_model::OcaMediaPlayOption>),
+    (
+        "OcaMediaPlayOption",
+        crate::sample::round_trip::<anyway_control_model::OcaMediaPlayOption>,
+    ),
     (
         "OcaMediaRecorderPlayerState",
         crate::sample::round_trip::<anyway_control_model::OcaMediaRecorderPlayerState>,
@@ -3606,7 +3706,9 @@ pub static ALL_TYPES: &[(
     ),
     (
         "OcaMediaSinkConnectorChangedEventData",
-        crate::sample::round_trip::<anyway_control_model::OcaMediaSinkConnectorChangedEventData>,
+        crate::sample::round_trip::<
+            anyway_control_model::OcaMediaSinkConnectorChangedEventData,
+        >,
     ),
     (
         "OcaMediaSourceConnector",
@@ -3614,7 +3716,9 @@ pub static ALL_TYPES: &[(
     ),
     (
         "OcaMediaSourceConnectorChangedEventData",
-        crate::sample::round_trip::<anyway_control_model::OcaMediaSourceConnectorChangedEventData>,
+        crate::sample::round_trip::<
+            anyway_control_model::OcaMediaSourceConnectorChangedEventData,
+        >,
     ),
     (
         "OcaMediaStreamCastMode",
@@ -3640,14 +3744,19 @@ pub static ALL_TYPES: &[(
         "OcaMediaStreamEndpointStatus",
         crate::sample::round_trip::<anyway_control_model::OcaMediaStreamEndpointStatus>,
     ),
-    ("OcaMediaStreamMode", crate::sample::round_trip::<anyway_control_model::OcaMediaStreamMode>),
+    (
+        "OcaMediaStreamMode",
+        crate::sample::round_trip::<anyway_control_model::OcaMediaStreamMode>,
+    ),
     (
         "OcaMediaStreamModeCapability",
         crate::sample::round_trip::<anyway_control_model::OcaMediaStreamModeCapability>,
     ),
     (
         "OcaMediaStreamModeCapabilityDirection",
-        crate::sample::round_trip::<anyway_control_model::OcaMediaStreamModeCapabilityDirection>,
+        crate::sample::round_trip::<
+            anyway_control_model::OcaMediaStreamModeCapabilityDirection,
+        >,
     ),
     (
         "OcaMediaStreamParameters",
@@ -3663,15 +3772,21 @@ pub static ALL_TYPES: &[(
     ),
     (
         "OcaMediaTransportSessionConnection",
-        crate::sample::round_trip::<anyway_control_model::OcaMediaTransportSessionConnection>,
+        crate::sample::round_trip::<
+            anyway_control_model::OcaMediaTransportSessionConnection,
+        >,
     ),
     (
         "OcaMediaTransportSessionConnectionID",
-        crate::sample::round_trip::<anyway_control_model::OcaMediaTransportSessionConnectionID>,
+        crate::sample::round_trip::<
+            anyway_control_model::OcaMediaTransportSessionConnectionID,
+        >,
     ),
     (
         "OcaMediaTransportSessionConnectionState",
-        crate::sample::round_trip::<anyway_control_model::OcaMediaTransportSessionConnectionState>,
+        crate::sample::round_trip::<
+            anyway_control_model::OcaMediaTransportSessionConnectionState,
+        >,
     ),
     (
         "OcaMediaTransportSessionID",
@@ -3687,7 +3802,9 @@ pub static ALL_TYPES: &[(
     ),
     (
         "OcaMediaTransportTimingParameters",
-        crate::sample::round_trip::<anyway_control_model::OcaMediaTransportTimingParameters>,
+        crate::sample::round_trip::<
+            anyway_control_model::OcaMediaTransportTimingParameters,
+        >,
     ),
     (
         "OcaMediaVolumePosition",
@@ -3706,7 +3823,10 @@ pub static ALL_TYPES: &[(
     ),
     ("OcaModelGUID", crate::sample::round_trip::<anyway_control_model::OcaModelGUID>),
     ("OcaMuteState", crate::sample::round_trip::<anyway_control_model::OcaMuteState>),
-    ("OcaNetworkAddress", crate::sample::round_trip::<anyway_control_model::OcaNetworkAddress>),
+    (
+        "OcaNetworkAddress",
+        crate::sample::round_trip::<anyway_control_model::OcaNetworkAddress>,
+    ),
     (
         "OcaNetworkAdvertisingMechanism",
         crate::sample::round_trip::<anyway_control_model::OcaNetworkAdvertisingMechanism>,
@@ -3719,7 +3839,10 @@ pub static ALL_TYPES: &[(
         "OcaNetworkControlProtocol",
         crate::sample::round_trip::<anyway_control_model::OcaNetworkControlProtocol>,
     ),
-    ("OcaNetworkHostID", crate::sample::round_trip::<anyway_control_model::OcaNetworkHostID>),
+    (
+        "OcaNetworkHostID",
+        crate::sample::round_trip::<anyway_control_model::OcaNetworkHostID>,
+    ),
     (
         "OcaNetworkInterfaceAssignment",
         crate::sample::round_trip::<anyway_control_model::OcaNetworkInterfaceAssignment>,
@@ -3736,7 +3859,10 @@ pub static ALL_TYPES: &[(
         "OcaNetworkInterfaceStatus",
         crate::sample::round_trip::<anyway_control_model::OcaNetworkInterfaceStatus>,
     ),
-    ("OcaNetworkLinkType", crate::sample::round_trip::<anyway_control_model::OcaNetworkLinkType>),
+    (
+        "OcaNetworkLinkType",
+        crate::sample::round_trip::<anyway_control_model::OcaNetworkLinkType>,
+    ),
     (
         "OcaNetworkMediaProtocol",
         crate::sample::round_trip::<anyway_control_model::OcaNetworkMediaProtocol>,
@@ -3745,7 +3871,10 @@ pub static ALL_TYPES: &[(
         "OcaNetworkMediaSourceOrSink",
         crate::sample::round_trip::<anyway_control_model::OcaNetworkMediaSourceOrSink>,
     ),
-    ("OcaNetworkNodeID", crate::sample::round_trip::<anyway_control_model::OcaNetworkNodeID>),
+    (
+        "OcaNetworkNodeID",
+        crate::sample::round_trip::<anyway_control_model::OcaNetworkNodeID>,
+    ),
     (
         "OcaNetworkSignalChannelID",
         crate::sample::round_trip::<anyway_control_model::OcaNetworkSignalChannelID>,
@@ -3758,10 +3887,15 @@ pub static ALL_TYPES: &[(
         "OcaNetworkStatistics",
         crate::sample::round_trip::<anyway_control_model::OcaNetworkStatistics>,
     ),
-    ("OcaNetworkStatus", crate::sample::round_trip::<anyway_control_model::OcaNetworkStatus>),
+    (
+        "OcaNetworkStatus",
+        crate::sample::round_trip::<anyway_control_model::OcaNetworkStatus>,
+    ),
     (
         "OcaNetworkSystemInterfaceDescriptor",
-        crate::sample::round_trip::<anyway_control_model::OcaNetworkSystemInterfaceDescriptor>,
+        crate::sample::round_trip::<
+            anyway_control_model::OcaNetworkSystemInterfaceDescriptor,
+        >,
     ),
     (
         "OcaNetworkSystemInterfaceID",
@@ -3798,10 +3932,22 @@ pub static ALL_TYPES: &[(
         "OcaObservationListEventData",
         crate::sample::round_trip::<anyway_control_model::OcaObservationListEventData>,
     ),
-    ("OcaObserverState", crate::sample::round_trip::<anyway_control_model::OcaObserverState>),
-    ("OcaOrganizationID", crate::sample::round_trip::<anyway_control_model::OcaOrganizationID>),
-    ("OcaParameterMask", crate::sample::round_trip::<anyway_control_model::OcaParameterMask>),
-    ("OcaParameterRecord", crate::sample::round_trip::<anyway_control_model::OcaParameterRecord>),
+    (
+        "OcaObserverState",
+        crate::sample::round_trip::<anyway_control_model::OcaObserverState>,
+    ),
+    (
+        "OcaOrganizationID",
+        crate::sample::round_trip::<anyway_control_model::OcaOrganizationID>,
+    ),
+    (
+        "OcaParameterMask",
+        crate::sample::round_trip::<anyway_control_model::OcaParameterMask>,
+    ),
+    (
+        "OcaParameterRecord",
+        crate::sample::round_trip::<anyway_control_model::OcaParameterRecord>,
+    ),
     (
         "OcaParametricEQShape",
         crate::sample::round_trip::<anyway_control_model::OcaParametricEQShape>,
@@ -3811,7 +3957,10 @@ pub static ALL_TYPES: &[(
         "OcaPilotToneDetectorSpec",
         crate::sample::round_trip::<anyway_control_model::OcaPilotToneDetectorSpec>,
     ),
-    ("OcaPolarityState", crate::sample::round_trip::<anyway_control_model::OcaPolarityState>),
+    (
+        "OcaPolarityState",
+        crate::sample::round_trip::<anyway_control_model::OcaPolarityState>,
+    ),
     ("OcaPort", crate::sample::round_trip::<anyway_control_model::OcaPort>),
     (
         "OcaPortClockMapEntry",
@@ -3832,7 +3981,9 @@ pub static ALL_TYPES: &[(
     ),
     (
         "OcaPositionDescriptorFieldFlags",
-        crate::sample::round_trip::<anyway_control_model::OcaPositionDescriptorFieldFlags>,
+        crate::sample::round_trip::<
+            anyway_control_model::OcaPositionDescriptorFieldFlags,
+        >,
     ),
     ("OcaPowerState", crate::sample::round_trip::<anyway_control_model::OcaPowerState>),
     (
@@ -3843,14 +3994,23 @@ pub static ALL_TYPES: &[(
         "OcaPowerSupplyState",
         crate::sample::round_trip::<anyway_control_model::OcaPowerSupplyState>,
     ),
-    ("OcaPowerSupplyType", crate::sample::round_trip::<anyway_control_model::OcaPowerSupplyType>),
+    (
+        "OcaPowerSupplyType",
+        crate::sample::round_trip::<anyway_control_model::OcaPowerSupplyType>,
+    ),
     (
         "OcaPresentationUnit",
         crate::sample::round_trip::<anyway_control_model::OcaPresentationUnit>,
     ),
     ("OcaProduct", crate::sample::round_trip::<anyway_control_model::OcaProduct>),
-    ("OcaProgramResult", crate::sample::round_trip::<anyway_control_model::OcaProgramResult>),
-    ("OcaProgramRunMode", crate::sample::round_trip::<anyway_control_model::OcaProgramRunMode>),
+    (
+        "OcaProgramResult",
+        crate::sample::round_trip::<anyway_control_model::OcaProgramResult>,
+    ),
+    (
+        "OcaProgramRunMode",
+        crate::sample::round_trip::<anyway_control_model::OcaProgramRunMode>,
+    ),
     ("OcaProperty", crate::sample::round_trip::<anyway_control_model::OcaProperty>),
     (
         "OcaPropertyChangeType",
@@ -3861,7 +4021,10 @@ pub static ALL_TYPES: &[(
         crate::sample::round_trip::<anyway_control_model::OcaPropertyDescriptor>,
     ),
     ("OcaPropertyID", crate::sample::round_trip::<anyway_control_model::OcaPropertyID>),
-    ("OcaProtoMember", crate::sample::round_trip::<anyway_control_model::OcaProtoMember>),
+    (
+        "OcaProtoMember",
+        crate::sample::round_trip::<anyway_control_model::OcaProtoMember>,
+    ),
     ("OcaProtoONo", crate::sample::round_trip::<anyway_control_model::OcaProtoONo>),
     (
         "OcaProtoObjectIdentification",
@@ -3872,14 +4035,26 @@ pub static ALL_TYPES: &[(
         "OcaProtoPortClockMapEntry",
         crate::sample::round_trip::<anyway_control_model::OcaProtoPortClockMapEntry>,
     ),
-    ("OcaProtoPortID", crate::sample::round_trip::<anyway_control_model::OcaProtoPortID>),
-    ("OcaProtoSignalPath", crate::sample::round_trip::<anyway_control_model::OcaProtoSignalPath>),
-    ("OcaRamperCommand", crate::sample::round_trip::<anyway_control_model::OcaRamperCommand>),
+    (
+        "OcaProtoPortID",
+        crate::sample::round_trip::<anyway_control_model::OcaProtoPortID>,
+    ),
+    (
+        "OcaProtoSignalPath",
+        crate::sample::round_trip::<anyway_control_model::OcaProtoSignalPath>,
+    ),
+    (
+        "OcaRamperCommand",
+        crate::sample::round_trip::<anyway_control_model::OcaRamperCommand>,
+    ),
     (
         "OcaRamperInterpolationLaw",
         crate::sample::round_trip::<anyway_control_model::OcaRamperInterpolationLaw>,
     ),
-    ("OcaRamperState", crate::sample::round_trip::<anyway_control_model::OcaRamperState>),
+    (
+        "OcaRamperState",
+        crate::sample::round_trip::<anyway_control_model::OcaRamperState>,
+    ),
     (
         "OcaRelationalOperator",
         crate::sample::round_trip::<anyway_control_model::OcaRelationalOperator>,
@@ -3891,7 +4066,10 @@ pub static ALL_TYPES: &[(
         "OcaSamplingRateConverterType",
         crate::sample::round_trip::<anyway_control_model::OcaSamplingRateConverterType>,
     ),
-    ("OcaSecurityType", crate::sample::round_trip::<anyway_control_model::OcaSecurityType>),
+    (
+        "OcaSecurityType",
+        crate::sample::round_trip::<anyway_control_model::OcaSecurityType>,
+    ),
     (
         "OcaSensorReadingState",
         crate::sample::round_trip::<anyway_control_model::OcaSensorReadingState>,
@@ -3905,7 +4083,9 @@ pub static ALL_TYPES: &[(
     ),
     (
         "OcaStreamConnectorIdentification",
-        crate::sample::round_trip::<anyway_control_model::OcaStreamConnectorIdentification>,
+        crate::sample::round_trip::<
+            anyway_control_model::OcaStreamConnectorIdentification,
+        >,
     ),
     (
         "OcaStreamConnectorPinIndex",
@@ -3916,12 +4096,18 @@ pub static ALL_TYPES: &[(
         crate::sample::round_trip::<anyway_control_model::OcaStreamConnectorStatus>,
     ),
     ("OcaStreamID", crate::sample::round_trip::<anyway_control_model::OcaStreamID>),
-    ("OcaStreamIndex", crate::sample::round_trip::<anyway_control_model::OcaStreamIndex>),
+    (
+        "OcaStreamIndex",
+        crate::sample::round_trip::<anyway_control_model::OcaStreamIndex>,
+    ),
     (
         "OcaStreamParameters",
         crate::sample::round_trip::<anyway_control_model::OcaStreamParameters>,
     ),
-    ("OcaStreamStatus", crate::sample::round_trip::<anyway_control_model::OcaStreamStatus>),
+    (
+        "OcaStreamStatus",
+        crate::sample::round_trip::<anyway_control_model::OcaStreamStatus>,
+    ),
     ("OcaStreamType", crate::sample::round_trip::<anyway_control_model::OcaStreamType>),
     ("OcaString", crate::sample::round_trip::<anyway_control_model::OcaString>),
     (
@@ -3934,10 +4120,15 @@ pub static ALL_TYPES: &[(
     ),
     ("OcaSweepType", crate::sample::round_trip::<anyway_control_model::OcaSweepType>),
     ("OcaTask", crate::sample::round_trip::<anyway_control_model::OcaTask>),
-    ("OcaTaskCommand", crate::sample::round_trip::<anyway_control_model::OcaTaskCommand>),
+    (
+        "OcaTaskCommand",
+        crate::sample::round_trip::<anyway_control_model::OcaTaskCommand>,
+    ),
     (
         "OcaTaskExecutionTerminatedEventData",
-        crate::sample::round_trip::<anyway_control_model::OcaTaskExecutionTerminatedEventData>,
+        crate::sample::round_trip::<
+            anyway_control_model::OcaTaskExecutionTerminatedEventData,
+        >,
     ),
     (
         "OcaTaskGenericState",
@@ -3966,7 +4157,10 @@ pub static ALL_TYPES: &[(
         "OcaTaskStatusChangedEventData2",
         crate::sample::round_trip::<anyway_control_model::OcaTaskStatusChangedEventData2>,
     ),
-    ("OcaTemperature", crate::sample::round_trip::<anyway_control_model::OcaTemperature>),
+    (
+        "OcaTemperature",
+        crate::sample::round_trip::<anyway_control_model::OcaTemperature>,
+    ),
     ("OcaTime", crate::sample::round_trip::<anyway_control_model::OcaTime>),
     (
         "OcaTimeDeliveryMechanism",
@@ -3978,11 +4172,17 @@ pub static ALL_TYPES: &[(
             anyway_control_model::OcaTimeDeliveryParameters_StreamEndpoint,
         >,
     ),
-    ("OcaTimeInterval", crate::sample::round_trip::<anyway_control_model::OcaTimeInterval>),
+    (
+        "OcaTimeInterval",
+        crate::sample::round_trip::<anyway_control_model::OcaTimeInterval>,
+    ),
     ("OcaTimeMode", crate::sample::round_trip::<anyway_control_model::OcaTimeMode>),
     ("OcaTimeNTP", crate::sample::round_trip::<anyway_control_model::OcaTimeNTP>),
     ("OcaTimeOfDay", crate::sample::round_trip::<anyway_control_model::OcaTimeOfDay>),
-    ("OcaTimeProtocol", crate::sample::round_trip::<anyway_control_model::OcaTimeProtocol>),
+    (
+        "OcaTimeProtocol",
+        crate::sample::round_trip::<anyway_control_model::OcaTimeProtocol>,
+    ),
     (
         "OcaTimeReferenceType",
         crate::sample::round_trip::<anyway_control_model::OcaTimeReferenceType>,
@@ -4005,10 +4205,16 @@ pub static ALL_TYPES: &[(
     ("OcaUint32", crate::sample::round_trip::<anyway_control_model::OcaUint32>),
     ("OcaUint64", crate::sample::round_trip::<anyway_control_model::OcaUint64>),
     ("OcaUint8", crate::sample::round_trip::<anyway_control_model::OcaUint8>),
-    ("OcaUnitOfMeasure", crate::sample::round_trip::<anyway_control_model::OcaUnitOfMeasure>),
+    (
+        "OcaUnitOfMeasure",
+        crate::sample::round_trip::<anyway_control_model::OcaUnitOfMeasure>,
+    ),
     ("OcaVersion", crate::sample::round_trip::<anyway_control_model::OcaVersion>),
     ("OcaVoltage", crate::sample::round_trip::<anyway_control_model::OcaVoltage>),
-    ("OcaWaveformType", crate::sample::round_trip::<anyway_control_model::OcaWaveformType>),
+    (
+        "OcaWaveformType",
+        crate::sample::round_trip::<anyway_control_model::OcaWaveformType>,
+    ),
     ("OcaWhen", crate::sample::round_trip::<anyway_control_model::OcaWhen>),
     (
         "OcaWhenPhysicalAbsolute",

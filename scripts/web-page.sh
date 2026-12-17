@@ -35,7 +35,7 @@ set -euo pipefail
 here="$PWD"
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 root="$(pwd -P)"
-NAMES=(index.html page.css page.mjs anyway_control_web.js aes70_web_bg.wasm)
+NAMES=(index.html page.css page.mjs anyway_control_web.js anyway_control_web_bg.wasm)
 # Whether this is a git checkout (a source tarball is not): only then is a
 # DIR inside it checked against what git ignores.
 if git -C "$root" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
@@ -134,7 +134,7 @@ install_page() {
     mkdir -p -- "$dir"
     for n in "${NAMES[@]}"; do rm -f -- "$dir/$n" "$dir/$n.gz"; done
     cp -- "$page/index.html" "$page/page.css" "$page/page.mjs" "$dir/"
-    cp -- "$pkg/anyway_control_web.js" "$pkg/aes70_web_bg.wasm" "$dir/"
+    cp -- "$pkg/anyway_control_web.js" "$pkg/anyway_control_web_bg.wasm" "$dir/"
     for n in "${NAMES[@]}"; do
         # -n: no name or time in the header, so the same input gives the same bytes.
         gzip -9 -n -c "$dir/$n" >"$dir/$n.gz"
