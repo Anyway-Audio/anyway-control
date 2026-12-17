@@ -36,9 +36,10 @@ web_build nodejs || exit 0
 dir="${CARGO_TARGET_DIR:-target}"
 # The feature set of scripts/check.sh's test build: nothing to recompile.
 cargo build -q -p aes70-net --all-features --example virtual-amp
+ampbin="$dir/debug/examples/virtual-amp"
 log="$(mktemp)"
 # Loopback, without --announce: no multicast DNS on this machine's network.
-"$dir/debug/examples/virtual-amp" --bind 127.0.0.1 --port 0 --web 127.0.0.1:0 >"$log" 2>&1 &
+"$ampbin" --bind 127.0.0.1 --port 0 --web 127.0.0.1:0 >"$log" 2>&1 &
 amp=$!
 trap 'kill "$amp" 2>/dev/null || true; wait "$amp" 2>/dev/null || true; rm -f "$log"' EXIT
 port=""
@@ -99,3 +100,11 @@ for mode in desktop phone; do
         exit 1
     fi
 done
+# Recovery (gate M-B-19): the device's process is killed with SIGKILL during
+# the page's run and a new one started on the same address; the page says
+# the connection is lost, then shows the new device's values. This ends the
+# test: the device it started is gone.
+if ! node scripts/web-page-dom-test.cjs "$page/built" "127.0.0.1:$port" restart "$amp" "$ampbin"; then
+    echo "error: the page did not recover after the device's process restarted" >&2
+    exit 1
+fi
