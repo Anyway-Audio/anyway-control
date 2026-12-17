@@ -83,7 +83,8 @@ cargo build -p aes70-controller --target thumbv7em-none-eabihf
 cargo build -p aes70-discovery --target thumbv7em-none-eabihf
 # The browser's AES70 client is these cores compiled to WebAssembly: they
 # must keep building for wasm32-unknown-unknown, with and without std.
-if rustup target list --installed 2>/dev/null | grep -qx 'wasm32-unknown-unknown'; then
+wasm_targets="$(rustup target list --installed 2>/dev/null || true)"
+if grep -qx 'wasm32-unknown-unknown' <<<"$wasm_targets"; then
     cargo build -p aes70-model --target wasm32-unknown-unknown
     cargo build -p aes70-ocp1 --target wasm32-unknown-unknown
     cargo build -p aes70-device --target wasm32-unknown-unknown

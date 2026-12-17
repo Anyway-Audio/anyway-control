@@ -81,9 +81,11 @@ skip() {
     fi
     echo "SKIP: $1"
 }
+# Captured first: under pipefail, `grep -q` ending a pipe early can fail it.
+installed="$(rustup toolchain list 2>/dev/null || true)"
 for row in "${table[@]}"; do
     IFS='|' read -r crate toolchain _ args <<<"$row"
-    if ! rustup toolchain list 2>/dev/null | grep -q "^$toolchain"; then
+    if ! grep -q "^$toolchain" <<<"$installed"; then
         skip "Rust $toolchain not installed; $crate ${args:-(default features)} not checked on it"
         continue
     fi
