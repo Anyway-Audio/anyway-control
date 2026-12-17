@@ -1,6 +1,7 @@
 # Trademark policy
 
-> **Draft, pending legal review.** Nothing here is legal advice; where this page and a signed agreement or the licence differ, those govern.
+> **Draft, pending legal review.** Nothing here is legal advice; where this
+> page and a signed agreement or the licence differ, those govern.
 
 The code of Primo Mobile is free software under its licence (see
 [LICENSE](LICENSE)). That licence covers copyright; it gives no right to the

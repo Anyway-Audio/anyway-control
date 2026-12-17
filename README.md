@@ -680,9 +680,10 @@ development tools the project is built with.
 
 Copyright (C) 2026 Chase Fiore.
 
-**From the next release on** (the first release after `0.1.0-alpha.6`, for every crate of this repository), this project is licensed under
-the GNU Affero General Public License, version 3, or (at your option) any
-later version: AGPL-3.0-or-later. The text is in [LICENSE](LICENSE).
+**From the next release on** (the first release after `0.1.0-alpha.6`, for
+every crate of this repository), this project is licensed under the GNU
+Affero General Public License, version 3, or (at your option) any later
+version: AGPL-3.0-or-later. The text is in [LICENSE](LICENSE).
 
 **Releases already published keep the licence they were published under.**
 Every version on crates.io up to and including `0.1.0-alpha.6` is under the
