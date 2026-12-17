@@ -25,11 +25,17 @@ futures-core = { version = "=0.3.34", default-features = false, optional = true 
 futures-sink = { version = "=0.3.34", default-features = false, optional = true }
 # Reads the request head (feature web); already in tungstenite's tree.
 httparse = { version = "=1.10.1", optional = true }
+# The peer filter's interface prefixes (feature device,
+# PeerFilter::LocalSubnets): the machine's addresses and netmasks on Linux,
+# macOS and Windows. MIT OR BSD-3-Clause; already in the workspace through
+# paradiso-dns (aes70-discovery's feature net). Without its feature
+# link-local, so as not to change paradiso-dns's interface list.
+if-addrs = { version = "=0.13.4", optional = true }
 
 [features]
 default = []
 controller = ["dep:aes70-controller", "dep:tokio"]  # module controller
-device = ["dep:aes70-device", "dep:tokio"]  # module device
+device = ["dep:aes70-device", "dep:tokio", "dep:if-addrs"]  # module device
 websocket = ["device", "dep:tokio-tungstenite", "dep:futures-core", "dep:futures-sink"]  # module ws
 web = ["websocket", "dep:httparse", "tokio/io-util"]  # module web; ServerBuilder::web
 # WsStream::new, WsStream::into_inner, ws::config and the re-export

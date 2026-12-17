@@ -39,13 +39,17 @@
 //! listener; a connection accepted past that is closed at once.
 
 use crate::bad_data::BadData;
+use crate::peer::{report_to_stderr, Gate, Policy, Reporter};
+pub use crate::peer::{IpPrefix, PeerFilter, PeerInfo, Refused};
 #[cfg(feature = "web")]
 use crate::web::WebOptions;
-use aes70_device::{Device, SessionId};
+use aes70_device::{Access, Device, SessionId};
 use std::future::{poll_fn, Future};
 use std::io;
-use std::net::{Ipv4Addr, SocketAddr};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::pin::Pin;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
 use std::task::{Context, Poll};
 use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
@@ -81,8 +85,14 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> ByteStream for S {}
 enum Job {
     /// Code to run on the device.
     Run(Box<dyn FnOnce(&mut Device) + Send>),
-    /// A stream to serve as one session; the server says it took it.
-    Stream(Box<dyn ByteStream>, oneshot::Sender<()>, Option<BadData>),
+    /// A stream to serve as one session with this access; the server says
+    /// it took it.
+    Stream(
+        Box<dyn ByteStream>,
+        oneshot::Sender<()>,
+        Option<BadData>,
+        Access,
+    ),
 }
 
 /// What a listener of a [`Server`] speaks.
@@ -119,6 +129,9 @@ enum Wanted {
 pub struct ServerBuilder {
     device: Device,
     wanted: Vec<Wanted>,
+    filter: PeerFilter,
+    reporter: Reporter,
+    policy: Option<Policy>,
 }
 
 impl core::fmt::Debug for ServerBuilder {
@@ -126,6 +139,7 @@ impl core::fmt::Debug for ServerBuilder {
         f.debug_struct("ServerBuilder")
             .field("device", &self.device)
             .field("listeners", &self.wanted.len())
+            .field("filter", &self.filter)
             .finish_non_exhaustive()
     }
 }
@@ -136,6 +150,8 @@ pub struct Server {
     bound: Vec<Bound>,
     device: Device,
     jobs: mpsc::Receiver<Job>,
+    gate: Gate,
+    policy: Option<Policy>,
 }
 
 impl core::fmt::Debug for Server {
@@ -152,6 +168,7 @@ impl core::fmt::Debug for Server {
 #[derive(Clone, Debug)]
 pub struct DeviceHandle {
     jobs: mpsc::Sender<Job>,
+    refused: Arc<AtomicU64>,
 }
 
 /// Binds `addr` for `device`: [`Server::builder`] with one TCP
@@ -199,13 +216,73 @@ impl ServerBuilder {
         self
     }
 
+    /// Sets who may connect to the listeners (default
+    /// [`PeerFilter::LocalSubnets`]: loopback and the local subnet the
+    /// connection arrived on). Checked at accept, before a byte is read or
+    /// written, on TCP and web listeners; a refused connection is closed at
+    /// once, counted ([`DeviceHandle::refused_connections`]) and reported
+    /// ([`ServerBuilder::on_refused`]). [`PeerFilter::Any`] accepts
+    /// everyone, as every server did before the filter existed. Streams
+    /// given to [`DeviceHandle::accept_stream`] are not filtered.
+    pub fn peer_filter(mut self, filter: PeerFilter) -> Self {
+        self.filter = filter;
+        self
+    }
+
+    /// Sets what a refused connection is reported to, instead of the
+    /// default, one line on standard error (`aes70-net: refused a
+    /// connection from ...`). Called in the server's task, so it must
+    /// return quickly; at most once every 10 s, the report carrying how many
+    /// refusals since the last one went unreported (the count of every
+    /// refusal is [`DeviceHandle::refused_connections`]). `|_| {}` reports
+    /// nothing.
+    pub fn on_refused(mut self, report: impl FnMut(&Refused) + Send + 'static) -> Self {
+        self.reporter = Box::new(report);
+        self
+    }
+
+    /// Sets what each accepted connection's session may do, from its peer
+    /// (address and listener), asked once as its session opens (for a
+    /// WebSocket, once its handshake is done). The default gives every
+    /// session [`Access::Full`]. A read-only session is answered
+    /// `PermissionDenied` for every method that is not a read (see
+    /// `aes70_device::is_read`), and has its own share of the session table
+    /// (`Limits::max_read_only_sessions`). Called in the server's task:
+    /// it must return quickly. Streams given to
+    /// [`DeviceHandle::accept_stream`] are not asked about
+    /// ([`DeviceHandle::accept_stream_with`] says their access).
+    pub fn access_policy(mut self, policy: impl Fn(&PeerInfo) -> Access + Send + 'static) -> Self {
+        self.policy = Some(Box::new(policy));
+        self
+    }
+
+    /// The access policy that gives loopback peers (this machine)
+    /// [`Access::Full`] and every other peer `network`: with
+    /// [`Access::ReadOnly`], a device the network may read but only this
+    /// machine may change.
+    pub fn network_access(self, network: Access) -> Self {
+        self.access_policy(move |peer| {
+            if peer.addr.is_loopback() {
+                Access::Full
+            } else {
+                network
+            }
+        })
+    }
+
     /// Binds everything asked for, in the order given. The first failure
     /// is returned and nothing stays bound; the device goes with the
     /// builder, so a retry (on another port, say) needs a new one. A server with no listener is
     /// allowed: it serves only what [`DeviceHandle::accept_stream`] gives
     /// it. Nothing is accepted until [`Server::run`] runs.
     pub async fn start(self) -> io::Result<(Server, DeviceHandle)> {
-        let ServerBuilder { device, wanted } = self;
+        let ServerBuilder {
+            device,
+            wanted,
+            filter,
+            reporter,
+            policy,
+        } = self;
         let mut listeners = Vec::with_capacity(wanted.len());
         let mut bound = Vec::with_capacity(wanted.len());
         for w in wanted {
@@ -236,14 +313,17 @@ impl ServerBuilder {
             listeners.push((listener, web));
         }
         let (tx, rx) = mpsc::channel(JOB_QUEUE);
+        let refused = Arc::new(AtomicU64::new(0));
         Ok((
             Server {
                 listeners,
                 bound,
                 device,
                 jobs: rx,
+                gate: Gate::new(filter, reporter, Arc::clone(&refused)),
+                policy,
             },
-            DeviceHandle { jobs: tx },
+            DeviceHandle { jobs: tx, refused },
         ))
     }
 }
@@ -292,10 +372,20 @@ impl DeviceHandle {
     where
         S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
     {
+        self.accept_stream_with(stream, Access::Full).await
+    }
+
+    /// As [`DeviceHandle::accept_stream`], the session getting `access`
+    /// (`accept_stream` gives [`Access::Full`]): the access policy is not
+    /// asked, as the stream has no address the server knows.
+    pub async fn accept_stream_with<S>(&self, stream: S, access: Access) -> bool
+    where
+        S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+    {
         let (tx, rx) = oneshot::channel();
         if self
             .jobs
-            .send(Job::Stream(Box::new(stream), tx, None))
+            .send(Job::Stream(Box::new(stream), tx, None, access))
             .await
             .is_err()
         {
@@ -318,13 +408,20 @@ impl DeviceHandle {
         let bad_data = Some(stream.bad_data());
         if self
             .jobs
-            .send(Job::Stream(Box::new(stream), tx, bad_data))
+            .send(Job::Stream(Box::new(stream), tx, bad_data, Access::Full))
             .await
             .is_err()
         {
             return false;
         }
         rx.await.is_ok()
+    }
+
+    /// How many connections the peer filter has refused since the server
+    /// started ([`ServerBuilder::peer_filter`]); readable before, during
+    /// and after [`Server::run`].
+    pub fn refused_connections(&self) -> u64 {
+        self.refused.load(Ordering::Relaxed)
     }
 }
 
@@ -533,6 +630,8 @@ type Web = Option<core::convert::Infallible>;
 /// One TCP listener and its pause after an accept error.
 struct Listener {
     listener: TcpListener,
+    /// What it is, as bound.
+    bound: Bound,
     pause: Pin<Box<Sleep>>,
     paused: bool,
     /// For a web listener, its options and its connections not yet
@@ -577,6 +676,8 @@ struct State {
     device: Device,
     listeners: Vec<Listener>,
     jobs: Option<mpsc::Receiver<Job>>,
+    gate: Gate,
+    policy: Option<Policy>,
     connections: Vec<Connection>,
     /// Streams of ended sessions, oldest first, being shut down.
     closing: Vec<Closing>,
@@ -599,23 +700,37 @@ fn admit(
     closing: &mut Vec<Closing>,
     stream: Box<dyn ByteStream>,
     bad_data: Option<BadData>,
+    access: Access,
     now: u64,
 ) {
-    match seat(device, connections, closing, now) {
+    match seat(device, connections, closing, access, now) {
         Some(session) => connections.push(Connection::new(session, stream, bad_data)),
         None => retire(closing, stream),
     }
 }
 
-/// A session for a newcomer, the connection of a session evicted for it
+/// What a session from `addr` on `listener` may do, by `policy` (none:
+/// full).
+fn access_of(policy: &Option<Policy>, addr: IpAddr, listener: Bound) -> Access {
+    match policy {
+        None => Access::Full,
+        Some(policy) => policy(&PeerInfo {
+            addr: addr.to_canonical(),
+            listener,
+        }),
+    }
+}
+
+/// A session for a newcomer with `access`, the connection of a session evicted for it
 /// shut down now; `None` past the session limit with nobody to evict.
 fn seat(
     device: &mut Device,
     connections: &mut Vec<Connection>,
     closing: &mut Vec<Closing>,
+    access: Access,
     now: u64,
 ) -> Option<SessionId> {
-    let admitted = device.connect(now)?;
+    let admitted = device.connect_with(now, access)?;
     if let Some(evicted) = admitted.evicted {
         if let Some(i) = connections.iter().position(|c| c.session == evicted) {
             let c = connections.remove(i);
@@ -667,6 +782,12 @@ impl State {
             match l.listener.poll_accept(cx) {
                 Poll::Ready(Ok((stream, from))) => {
                     progressed = true;
+                    // Before anything is read or written: a refused
+                    // connection is closed (dropped) at once.
+                    if !self.gate.admit(from, stream.local_addr().ok(), l.bound) {
+                        drop(stream);
+                        continue;
+                    }
                     // Without it the session still works, only slower.
                     let _ = stream.set_nodelay(true);
                     #[cfg(feature = "web")]
@@ -674,14 +795,14 @@ impl State {
                         pool.offer(stream, from);
                         continue;
                     }
-                    #[cfg(not(feature = "web"))]
-                    let _ = from;
+                    let access = access_of(&self.policy, from.ip(), l.bound);
                     admit(
                         &mut self.device,
                         &mut self.connections,
                         &mut self.closing,
                         Box::new(stream),
                         None,
+                        access,
                         now,
                     );
                 }
@@ -707,17 +828,30 @@ impl State {
             let Some(pool) = &mut l.web else {
                 continue;
             };
-            let (device, connections, closing) =
-                (&mut self.device, &mut self.connections, &mut self.closing);
-            progressed |= pool.poll(cx, |mut ws| match seat(device, connections, closing, now) {
-                Some(session) => {
-                    let bad_data = Some(ws.bad_data());
-                    connections.push(Connection::new(session, Box::new(ws), bad_data))
-                }
-                // No seat: closed with 1013, try again later.
-                None => {
-                    ws.refuse();
-                    retire(closing, Box::new(ws));
+            let (device, connections, closing, policy) = (
+                &mut self.device,
+                &mut self.connections,
+                &mut self.closing,
+                &self.policy,
+            );
+            let bound = l.bound;
+            progressed |= pool.poll(cx, |mut ws, from| {
+                match seat(
+                    device,
+                    connections,
+                    closing,
+                    access_of(policy, from, bound),
+                    now,
+                ) {
+                    Some(session) => {
+                        let bad_data = Some(ws.bad_data());
+                        connections.push(Connection::new(session, Box::new(ws), bad_data))
+                    }
+                    // No seat: closed with 1013, try again later.
+                    None => {
+                        ws.refuse();
+                        retire(closing, Box::new(ws));
+                    }
                 }
             });
         }
@@ -733,7 +867,7 @@ impl State {
                     progressed = true;
                     job(&mut self.device);
                 }
-                Poll::Ready(Some(Job::Stream(stream, taken, bad_data))) => {
+                Poll::Ready(Some(Job::Stream(stream, taken, bad_data, access))) => {
                     progressed = true;
                     // The caller may have stopped waiting; the stream is
                     // served anyway.
@@ -744,6 +878,7 @@ impl State {
                         &mut self.closing,
                         stream,
                         bad_data,
+                        access,
                         now,
                     );
                 }
@@ -807,6 +942,9 @@ impl Server {
         ServerBuilder {
             device,
             wanted: Vec::new(),
+            filter: PeerFilter::default(),
+            reporter: report_to_stderr(),
+            policy: None,
         }
     }
 
@@ -844,20 +982,24 @@ impl Server {
     pub async fn run(self) -> io::Result<()> {
         let Server {
             listeners,
+            bound,
             device,
             jobs,
-            ..
+            gate,
+            policy,
         } = self;
         let start = Instant::now();
         let mut state = State {
             device,
             listeners: listeners
                 .into_iter()
-                .map(|(listener, web)| {
+                .zip(bound)
+                .map(|((listener, web), bound)| {
                     #[cfg(not(feature = "web"))]
                     let _: Web = web;
                     Listener {
                         listener,
+                        bound,
                         pause: Box::pin(sleep_until(start)),
                         paused: false,
                         #[cfg(feature = "web")]
@@ -866,6 +1008,8 @@ impl Server {
                 })
                 .collect(),
             jobs: Some(jobs),
+            gate,
+            policy,
             connections: Vec::new(),
             closing: Vec::new(),
             closing_timer: Box::pin(sleep_until(start)),

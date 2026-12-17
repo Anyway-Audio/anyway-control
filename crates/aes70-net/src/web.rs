@@ -708,12 +708,13 @@ impl Pool {
         self.answering.retain(|_, n| Arc::strong_count(n) > 1);
     }
 
-    /// Polls every connection, giving each upgraded one to `upgraded`, and
+    /// Polls every connection, giving each upgraded one to `upgraded` with
+    /// its peer's address, and
     /// places the waiting one when a place frees. Whether anything ended.
     pub(crate) fn poll(
         &mut self,
         cx: &mut Context<'_>,
-        mut upgraded: impl FnMut(Upgraded),
+        mut upgraded: impl FnMut(Upgraded, IpAddr),
     ) -> bool {
         let mut progressed = false;
         loop {
@@ -723,9 +724,10 @@ impl Pool {
                     Poll::Pending => i += 1,
                     Poll::Ready(ws) => {
                         progressed = true;
+                        let source = slot.source;
                         drop(self.slots.remove(i));
                         if let Some(ws) = ws {
-                            upgraded(ws);
+                            upgraded(ws, source);
                         }
                     }
                 }

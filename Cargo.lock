@@ -63,6 +63,7 @@ dependencies = [
  "futures-sink",
  "futures-util",
  "httparse",
+ "if-addrs",
  "tokio",
  "tokio-tungstenite",
 ]

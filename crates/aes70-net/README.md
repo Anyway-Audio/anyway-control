@@ -16,7 +16,7 @@ This crate is early: expect its API to change between alpha releases.
 
 | Feature | Module | What it brings |
 |---|---|---|
-| `device` | `aes70_net::device` | `Server`, `ServerBuilder`, `DeviceHandle`, `serve_tcp`: a device served over TCP and any byte stream |
+| `device` | `aes70_net::device` | `Server`, `ServerBuilder`, `DeviceHandle`, `serve_tcp`: a device served over TCP and any byte stream; `PeerFilter`, `IpPrefix`, `Refused`, `PeerInfo`: who may connect and what each session may do |
 | `controller` | `aes70_net::controller` | `Client`, `connect_tcp`, `connect_stream`: a controller connected over TCP and any byte stream; `mirror_tcp`, `mirror`, `MirrorHandle`, `MirrorOptions`: the live mirror over either, with reconnection |
 | `websocket` (with `device`) | `aes70_net::ws` | `WsStream` (made with `WsStream::from_raw`): a WebSocket, its handshake done, as a byte stream for `DeviceHandle::accept_stream`; `SUBPROTOCOL`, `MAX_MESSAGE_BYTES`, `TEXT_CLOSE_CODE`, `BAD_DATA_CLOSE_CODE`; `DeviceHandle::accept_ws_stream` |
 | `unstable-tungstenite` (with `websocket`) | `aes70_net::ws` | `WsStream::new`, `WsStream::into_inner`, `config` and the re-export `ws::tokio_tungstenite`: tungstenite's own types, exempt from semver (they change when this crate moves to another tokio-tungstenite) |
@@ -25,7 +25,9 @@ This crate is early: expect its API to change between alpha releases.
 
 No feature is on by default. Each feature brings in tokio (`net`,
 `rt`, `sync`, `time`); with no feature the crate is empty but for
-`PROVISIONAL`. `websocket` also brings in `tokio-tungstenite` 0.30.0
+`PROVISIONAL`. `device` also brings in `if-addrs` 0.13.4 (MIT OR
+BSD-3-Clause), which reads the machine's interface addresses and netmasks
+for the peer filter; it is already in the workspace through `paradiso-dns`. `websocket` also brings in `tokio-tungstenite` 0.30.0
 (handshake only: no connect helper, no TLS), 32 packages more than `device`
 alone (`cargo tree -e normal`); `web` adds no package beyond those
 (`httparse`, already among them, is named directly).
@@ -82,6 +84,73 @@ let (server, _handle) = Server::builder(device).tcp(v4).tcp(v6).start().await?;
 assert_eq!(server.bound().len(), 2);
 assert!(server.bound().iter().all(|b| b.kind == ListenerKind::Tcp));
 tokio::spawn(server.run());
+# Ok(())
+# })
+# }
+# #[cfg(not(feature = "device"))]
+# fn main() {}
+```
+
+## Who may connect, and what they may do
+
+Every listener of a server checks each connection as it is accepted,
+before reading or writing a byte: `ServerBuilder::peer_filter` takes a
+`PeerFilter`.
+
+- `PeerFilter::LocalSubnets`, the default: loopback peers (this machine),
+  and peers on the subnet of the address the connection arrived at (some
+  interface holds a prefix, its address and netmask, containing both the
+  peer and that local address). Link-local peers (169.254.0.0/16,
+  fe80::/10) reaching a link-local address are accepted as well. The
+  interfaces are read with `if-addrs` (`getifaddrs` on Linux and macOS,
+  `GetAdaptersAddresses` on Windows), again at most once a second; the
+  rule is tested on Linux, and on macOS and Windows only as far as CI
+  builds it (UNVERIFIED there).
+- `PeerFilter::Loopback`: this machine only.
+- `PeerFilter::Prefixes(vec![...])`: exactly the `IpPrefix`es given
+  (`IpPrefix::new`, `IpPrefix::from_netmask`, `IpPrefix::local_subnets`).
+- `PeerFilter::Any`: everybody, as before the filter existed. Use it for a
+  device that must be reached across routers or a VPN.
+
+A refused connection is closed at once, counted
+(`DeviceHandle::refused_connections`) and reported: by default one line on
+standard error, at most one every 10 s, carrying how many more were
+refused meanwhile; `ServerBuilder::on_refused` takes the reports instead
+(`|_| {}` drops them). Streams handed to `DeviceHandle::accept_stream`
+have no address and are not filtered. The filter trusts the source
+address, which a host on the same network can forge: it keeps out the
+rest of the world, not a neighbour.
+
+Each admitted session also gets an access level from the access policy
+(`ServerBuilder::access_policy`, asked with the peer's address and the
+listener; by default every session is full). `network_access(Access::ReadOnly)`
+gives loopback peers full control and everyone else read-only: reads,
+searches and subscriptions answer as usual, and every other method answers
+`PermissionDenied` (status 15) with the session left open (see
+"Read-only sessions" in the `aes70-device` README). Read-only sessions
+hold at most half of the session table by default, so they cannot keep a
+full controller out. `DeviceHandle::accept_stream_with` hands over a
+stream with the access you choose.
+
+```rust
+# #[cfg(feature = "device")]
+# fn main() -> std::io::Result<()> {
+use aes70_device::{Access, Device, DeviceInfo, Limits};
+use aes70_net::device::{PeerFilter, Server};
+
+# tokio::runtime::Builder::new_current_thread().enable_all().build()?.block_on(async {
+let device = Device::new(DeviceInfo::default(), Limits::default());
+let (server, handle) = Server::builder(device)
+    .tcp("127.0.0.1:0".parse().unwrap())
+    // The default: loopback, and the subnet each connection arrives on.
+    .peer_filter(PeerFilter::LocalSubnets)
+    // This machine keeps full control; the network may only read.
+    .network_access(Access::ReadOnly)
+    .on_refused(|refused| eprintln!("amp: {refused}"))
+    .start()
+    .await?;
+tokio::spawn(server.run());
+assert_eq!(handle.refused_connections(), 0);
 # Ok(())
 # })
 # }
@@ -493,6 +562,10 @@ and images in files of its own: no inline script, no `<style>` element or
   turn (over TCP its peer sees end-of-file) and serves the newcomer. A session with a
   heartbeat of at most `Limits::max_trusted_keep_alive_ms` (default 60 s) is
   never the one evicted; a longer heartbeat counts as none.
+- A connection the peer filter refuses is dropped as it is accepted: it
+  holds nothing, and `tests/peer_filter.rs` finds the process's live heap
+  exactly at its baseline after 10,000 refused connections. Reports of
+  refusals are at most one every 10 s.
 - An accept error about one incoming connection is skipped; running out of
   file descriptors or memory pauses that listener for 100 ms; a listener
   that is unusable ends `Server::run` with its error.
@@ -580,6 +653,25 @@ reads.
   a WebSocket closed with 1013; the
   `location.host` rule under `SameHost`; a page under the default CSP,
   its WebAssembly included.
+
+## Changes since 0.1.0-alpha.6
+
+Not released yet. One change of behaviour, the first entry; the rest are
+additions.
+
+- **Behaviour change:** a server's listeners now refuse connections from
+  outside loopback and the local subnet the connection arrived on
+  (`PeerFilter::LocalSubnets`, the new default; see "Who may connect, and
+  what they may do"). A device that must be reached across routers or a
+  VPN sets `ServerBuilder::peer_filter(PeerFilter::Any)`, which accepts
+  everybody as before. Each refusal is counted
+  (`DeviceHandle::refused_connections`) and reported, by default one line
+  on standard error at most every 10 s (`ServerBuilder::on_refused`).
+  New `PeerFilter`, `IpPrefix` (with `local_subnets`, from `if-addrs`,
+  a new dependency of feature `device`) and `Refused`. Provisional.
+- Access levels: `ServerBuilder::access_policy` and `network_access`,
+  `PeerInfo`, and `DeviceHandle::accept_stream_with`; the default policy
+  gives every session full access, as before. Provisional.
 
 ## Changes in 0.1.0-alpha.6
 
@@ -726,3 +818,6 @@ AES70-3 (its text is not in hand):
 - over WebSocket the payloads of the binary messages, in order, are one byte stream of OCP.1 PDUs: a message may hold several PDUs or part of one, and an empty message adds nothing; ws::WsStream sends the device's bytes as binary messages of at most 64 KiB, cut wherever that falls
 - the WebSocket subprotocol of OCP.1 is AES70-OCP.1 (ws::SUBPROTOCOL): the web listener echoes it when the client offers it, accepts a client that offers no subprotocol, and refuses with 400 one that offers others but not it
 - the WebSocket client (controller::connect_ws, mirror_ws) offers the subprotocol AES70-OCP.1 and refuses a server that does not echo it, sends no Origin, and sends Host as the URL's host and port (no port for 80): the device's web listener refuses a Host that is not on the local network with 403
+- the peer filter is checked as a connection is accepted, before anything is read from it or written to it, and a refused connection is dropped at once; PeerFilter::LocalSubnets (the default) accepts loopback peers, link-local peers on a connection to a link-local address of the same family, and peers in an interface prefix that also holds the connection's local address; the interfaces are read again at most once a second, and prefixes shorter than /8 (IPv4) or /16 (IPv6) are ignored
+- refused connections are reported at most once every 10 s, each report carrying how many were refused since the previous one without a report; the default report is one line on standard error
+- streams handed to DeviceHandle::accept_stream are not filtered and get Access::Full (accept_stream_with sets their access); the access policy is asked once per accepted session, as it opens (for a WebSocket, once its handshake is done); the default policy gives Access::Full
