@@ -35,7 +35,7 @@ are in scope.
 
 ## Supported versions
 
-Anyway Control is alpha: the published crates are `0.1.0-alpha.6`. Only the
+Anyway Control is alpha: the crates are published as `aes70-*` `0.1.0-alpha.6` and, from the first release under the new names, as `anyway-control-*` `0.1.0-alpha.7`. Only the
 latest published version of each crate, and `main`, receive fixes; there
 are no backports.
 

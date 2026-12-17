@@ -24,7 +24,7 @@ use anyway_control_device::{Block, Device, DeviceInfo, Limits};
 // set fields.
 let mut info = DeviceInfo::default();
 info.model = "Virtual Amp".into();
-info.manufacturer = "Anyway Audio".into();
+info.manufacturer = "Example Audio".into();
 info.name = "Amp 1".into();
 let mut device = Device::new(info, Limits::default());
 let mut gains = Vec::new();

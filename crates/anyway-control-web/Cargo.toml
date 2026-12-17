@@ -1,6 +1,6 @@
 [package]
 name = "anyway-control-web"
-description = "AES70 in the browser: a networking-free, clock-free session over anyway-control-client for one device (connection, live mirror, requests, subscriptions, reconnection, keep-alive lapses), a JSON facade for JavaScript, and with feature wasm its wasm-bindgen exports."
+description = "AES70 (OCA; formerly aes70-web) in the browser: a networking-free, clock-free session over anyway-control-client for one device (connection, live mirror, requests, subscriptions, reconnection, keep-alive lapses), a JSON facade for JavaScript, and with feature wasm its wasm-bindgen exports."
 edition.workspace = true
 # 1.83: anyway-control-client's; wasm-bindgen 0.2.130 declares 1.81. Checked with
 # cargo +1.83.0 by scripts/check.sh when that toolchain is installed.
@@ -21,7 +21,7 @@ exclude = ["tests/versions.rs"]
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-anyway-control-client = { path = "../anyway-control-client", version = "=0.1.0-alpha.6" }
+anyway-control-client = { path = "../anyway-control-client", version = "=0.1.0-alpha.7" }
 # The JavaScript exports. A caret requirement, not an exact pin: a user
 # building their own module picks the wasm-bindgen of their own lock file
 # and CLI, and an exact pin here would force every such user onto
@@ -39,8 +39,8 @@ wasm = ["dep:wasm-bindgen"]
 
 [dev-dependencies]
 # test-support: the sample values of every model type (tests/values.rs).
-anyway-control-client = { path = "../anyway-control-client", version = "=0.1.0-alpha.6", features = ["test-support"] }
-anyway-control-device = { path = "../anyway-control-device", version = "=0.1.0-alpha.6" }
+anyway-control-client = { path = "../anyway-control-client", version = "=0.1.0-alpha.7", features = ["test-support"] }
+anyway-control-device = { path = "../anyway-control-device", version = "=0.1.0-alpha.7" }
 
 [package.metadata.docs.rs]
 all-features = true

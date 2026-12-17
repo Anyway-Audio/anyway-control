@@ -1,6 +1,6 @@
 [package]
 name = "anyway-control-client"
-description = "AES70 controller side: a networking-free connection core that sends commands to one device, matches its answers and takes its notifications, typed proxies for every class, generic access by class table, a live mirror of a device with a change feed; the tokio adapters are in anyway-control-net. no_std."
+description = "AES70 (OCA; formerly aes70-controller) controller side: a networking-free connection core that sends commands to one device, matches its answers and takes its notifications, typed proxies for every class, generic access by class table, a live mirror of a device with a change feed; the tokio adapters are in anyway-control-net. no_std."
 edition.workspace = true
 # 1.83: the generated code refers to statics of anyway-control-model in constants
 # (stable since 1.83); Option::is_none_or needs 1.82.
@@ -14,8 +14,8 @@ categories.workspace = true
 publish = true
 
 [dependencies]
-anyway-control-model = { path = "../anyway-control-model", version = "=0.1.0-alpha.6" }
-anyway-control-ocp1 = { path = "../anyway-control-ocp1", version = "=0.1.0-alpha.6" }
+anyway-control-model = { path = "../anyway-control-model", version = "=0.1.0-alpha.7" }
+anyway-control-ocp1 = { path = "../anyway-control-ocp1", version = "=0.1.0-alpha.7" }
 
 [features]
 # Exposes `generated::ALL_CALLS`, every method as data.
@@ -25,7 +25,7 @@ std = []
 
 [dev-dependencies]
 anyway-control-client = { path = ".", features = ["test-support"] }
-anyway-control-device = { path = "../anyway-control-device", version = "=0.1.0-alpha.6", features = ["test-support"] }
+anyway-control-device = { path = "../anyway-control-device", version = "=0.1.0-alpha.7", features = ["test-support"] }
 
 [package.metadata.docs.rs]
 all-features = true

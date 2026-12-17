@@ -28,7 +28,7 @@ a network, shares its source under the same licence; commercial licences are
 offered for products that cannot ([COMMERCIAL.md](COMMERCIAL.md)). See
 "Licence" below.
 
-The library is six crates, all alpha releases at `0.1.0-alpha.6`: `anyway-control-model`,
+The library is six crates, all alpha releases at `0.1.0-alpha.7` (AGPL-3.0-or-later; the first release under these names, once published: `0.1.0-alpha.6` was published as the `aes70-*` crates, under MPL-2.0): `anyway-control-model`,
 `anyway-control-ocp1`, `anyway-control-device`, `anyway-control-client`, `anyway-control-net` and `anyway-control-web`
 (new in this release). Expect them to
 change as the rest of the library is built. Each crate pins the others to the exact same
@@ -42,12 +42,14 @@ Alliance or the Audio Engineering Society.
 ## Install
 
 The crates are alpha releases; name the version, as a pre-release is not
-picked by a plain requirement:
+picked by a plain requirement. These commands work once `0.1.0-alpha.7` is
+published under the new names (until then the crates are the `aes70-*`
+`0.1.0-alpha.6`):
 
-    cargo add anyway-control-model@=0.1.0-alpha.6 anyway-control-ocp1@=0.1.0-alpha.6
-    cargo add anyway-control-device@=0.1.0-alpha.6 anyway-control-client@=0.1.0-alpha.6
-    cargo add anyway-control-net@=0.1.0-alpha.6 --features device,controller
-    cargo add anyway-control-web@=0.1.0-alpha.6
+    cargo add anyway-control-model@=0.1.0-alpha.7 anyway-control-ocp1@=0.1.0-alpha.7
+    cargo add anyway-control-device@=0.1.0-alpha.7 anyway-control-client@=0.1.0-alpha.7
+    cargo add anyway-control-net@=0.1.0-alpha.7 --features device,controller
+    cargo add anyway-control-web@=0.1.0-alpha.7
 
 ## What exists today
 
@@ -191,10 +193,10 @@ read-only sessions.
 
 - **Renamed:** the project is Anyway Control (it was Primo Mobile), and its
   repository is `Anyway-Audio/anyway-control`. Every crate has a new name;
-  the code, the version line (`0.1.0-alpha.6` and on) and the public API are
+  the code, the version line (the new crates start at `0.1.0-alpha.7`, the next number after the old `aes70-*` `0.1.0-alpha.6`) and the public API are
   the same, so the new crate is a straight rename of the old one. The old
   `aes70-*` crates stay on crates.io as they are (no yank); a later release
-  of each will only point to the new name. Keywords keep `aes70`, `anyway-control` and
+  of each will only point to the new name. Keywords keep `aes70`, `oca` and
   `ocp1`, so a search for the standard still finds them.
 
   | Was | Is |
