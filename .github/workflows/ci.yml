@@ -207,10 +207,12 @@ jobs:
             exit 1
           fi
 
-  # A reminder and a record, not proof of identity: each author of a pull
-  # request's commits should have signed the Contributor Licence Agreement
-  # (CLA.md) by adding a line to CLA-SIGNATURES; the maintainer and
-  # Dependabot are exempt. GitHub's API names each commit's author from its
+  # A reminder and a record, not proof of identity: whoever opened a pull
+  # request, and each author of its commits, should have signed the
+  # Contributor Licence Agreement (CLA.md) by adding a line to
+  # CLA-SIGNATURES. Only pull requests opened by the maintainer or by
+  # Dependabot (GitHub's record of the opener, not a commit's email
+  # address) are exempt. GitHub's API names each commit's author from its
   # email address, which anyone can set, so a maintainer confirms each new
   # signature (CONTRIBUTING.md). The check script comes from the base branch,
   # so a pull request cannot change it; CLA-SIGNATURES comes from the pull
@@ -236,6 +238,7 @@ jobs:
           REPO: ${{ github.repository }}
           PR: ${{ github.event.pull_request.number }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          CLA_PR_OPENER: ${{ github.event.pull_request.user.login }}
         run: |
           if [ ! -f scripts/check-cla.sh ]; then
             echo "::notice::the base branch has no scripts/check-cla.sh yet; nothing to check"
@@ -250,7 +253,9 @@ jobs:
             exit 1
           fi
           git show refs/remotes/pr/head:CLA-SIGNATURES > "$RUNNER_TEMP/cla-signatures"
-          CLA_SIGNATURES="$RUNNER_TEMP/cla-signatures" bash scripts/check-cla.sh < "$RUNNER_TEMP/authors.tsv"
+          CLA_SIGNATURES="$RUNNER_TEMP/cla-signatures" \
+            CLA_BASE_SIGNATURES="$GITHUB_WORKSPACE/CLA-SIGNATURES" \
+            bash scripts/check-cla.sh < "$RUNNER_TEMP/authors.tsv"
 
   # cargo-semver-checks against the last version of each published library
   # crate on crates.io (scripts/semver-report.sh says which and why).

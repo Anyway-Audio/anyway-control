@@ -25,17 +25,18 @@ Two things go with every contribution:
    work. To sign it, add a line to [CLA-SIGNATURES](CLA-SIGNATURES) in a
    commit of your first pull request, a commit you author yourself: your
    GitHub login, the CLA version (it is at the top of CLA.md) and the date,
-   e.g. `octocat 0.1 2027-01-15`. You sign that version as published on the
-   main branch at its tag (`cla-v0.1` for 0.1), not any text a pull request
-   proposes. Author your commits with an email address linked to your
+   e.g. `octocat 0.1 2027-01-15`. You sign the text of that version as
+   published on the main branch, identified by the SHA-256 that
+   CLA-SIGNATURES records for it, not any text a pull request proposes. Author your commits with an email address linked to your
    GitHub account (the `users.noreply.github.com` address will do).
 
    CI's "CLA signatures" job is a reminder and a record, not proof of
-   identity. It fails a pull request with a commit whose author is not in
-   CLA-SIGNATURES (the maintainer's and Dependabot's commits excepted), but
-   GitHub names a commit's author from its email address, which anyone can
-   set. So a maintainer confirms that a login added to CLA-SIGNATURES is
-   that person's own, in a commit they authored, before merging.
+   identity. A pull request opened by the maintainer or by Dependabot is
+   exempt; in any other, it fails unless whoever opened it and the author
+   of every commit are in CLA-SIGNATURES. GitHub names a commit's author
+   from its email address, which anyone can set, so a maintainer confirms
+   that a login added to CLA-SIGNATURES is that person's own, in a commit
+   they authored, before merging.
 2. **A `Signed-off-by` line on every commit** (the DCO, next section).
 
 Every source file starts with the licence header, in the file's comment
@@ -45,9 +46,9 @@ style:
     Copyright (C) 2026 Chase Fiore
 
 New files need it too (`scripts/check-licence-notice.sh` checks the first
-ten lines). Generated files get it from the generator. In a file you create, you may name yourself as the
-copyright holder on the `Copyright` line, or add a line of your own beside
-it.
+ten lines). Generated files get it from the generator. In a file you create,
+you may name yourself as the copyright holder on the `Copyright` line, or
+add a line of your own beside it.
 
 ## Sign your commits off
 
