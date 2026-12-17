@@ -24,9 +24,12 @@ your own network's addresses and host names first.
   reading or writing outside a buffer.
 
 Out of scope: what a device built on these crates allows anyone on the
-network to do. There is no TLS of its own and no secure sessions: anyone
-on the network can control such a device with any client (another
-browser, `oca`, any AES70 controller). Reports that a limit does not hold
+network to do. There is no TLS of its own, no login and no secure
+sessions: anyone who can reach such a device can control it with any
+client (another browser, `oca`, any AES70 controller). By default a
+server accepts only this machine and the local subnet, which keeps out
+other networks and not a neighbour (a source address can be forged). The
+README's "Trust and security" says the same. Reports that a limit does not hold
 (a table that grows without limit, a connection that cannot be closed)
 are in scope.
 
