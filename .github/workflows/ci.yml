@@ -71,7 +71,7 @@ jobs:
       # is part of scripts/check.sh, in scripts/web-node-test.sh.)
       - name: Controllers recover after the device process restarts
         run: scripts/recovery-check.sh
-      # The wasm size budget (gate M-B-11): aes70-web's module after
+      # The wasm size budget (gate M-B-11): anyway-control-web's module after
       # wasm-bindgen, gzipped -9, at most 200,000 bytes. Measured 186,601
       # on 2026-12-17 (wasm-bindgen 0.2.130, stable Rust of that day), so
       # the budget leaves 13,399 bytes (7.2 %) for the toolchain's drift.
@@ -81,8 +81,8 @@ jobs:
         env:
           AES70_REQUIRE_WEB: "1"
         run: scripts/web-size.sh
-      # Multicast DNS on loopback only, as Paradiso's CI runs paradiso-dns's
-      # driver_loopback: aes70-discovery's announcer and browser, then
+      # Multicast DNS on loopback only, as the Stream repository's CI runs paradiso-dns's
+      # driver_loopback: anyway-control-discovery's announcer and browser, then
       # virtual amplifiers and oca browse / oca by name in two processes,
       # every driver through paradiso-dns's test hook (Mdns::start_for_test:
       # the loopback interface only, 239.255.70.1 to .4 and ports 47701 to
@@ -93,8 +93,8 @@ jobs:
         env:
           AES70_MDNS_TESTS: "1"
         run: |
-          cargo test -p aes70-discovery --features net --test net_loopback -- --ignored --nocapture
-          cargo test -p oca --features test-hooks --test discovery_loopback -- --ignored --nocapture
+          cargo test -p anyway-control-discovery --features net --test net_loopback -- --ignored --nocapture
+          cargo test -p anyway-control-cli --features test-hooks --test discovery_loopback -- --ignored --nocapture
 
   macos:
     name: macOS
@@ -134,9 +134,9 @@ jobs:
         run: scripts/check.sh
       # The same multicast DNS tests on loopback as the Linux job (lo0 only,
       # 239.255.70.1 to .4, ports 47701 to 47704, never 224.0.0.251 or
-      # 5353, time to live 0), as Paradiso's macOS job runs paradiso-dns's
+      # 5353, time to live 0), as the Stream repository's macOS job runs paradiso-dns's
       # driver_loopback. Not yet known to work on GitHub's macOS runners
-      # (Paradiso's own run is the first evidence; they refuse multicast on
+      # (the Stream repository's own run is the first evidence; they refuse multicast on
       # a real interface): if it fails, the job fails, and says so.
       - name: Multicast DNS on loopback
         # Also after an earlier step failed (the job stays failed); not if cancelled.
@@ -144,10 +144,10 @@ jobs:
         env:
           AES70_MDNS_TESTS: "1"
         run: |
-          cargo test -p aes70-discovery --features net --test net_loopback -- --ignored --nocapture \
-            || { echo "::error::aes70-discovery net_loopback failed on macOS loopback (lo0, TTL 0): see the output above"; exit 1; }
-          cargo test -p oca --features test-hooks --test discovery_loopback -- --ignored --nocapture \
-            || { echo "::error::oca discovery_loopback failed on macOS loopback (lo0, TTL 0): see the output above"; exit 1; }
+          cargo test -p anyway-control-discovery --features net --test net_loopback -- --ignored --nocapture \
+            || { echo "::error::anyway-control-discovery net_loopback failed on macOS loopback (lo0, TTL 0): see the output above"; exit 1; }
+          cargo test -p anyway-control-cli --features test-hooks --test discovery_loopback -- --ignored --nocapture \
+            || { echo "::error::anyway-control-cli discovery_loopback failed on macOS loopback (lo0, TTL 0): see the output above"; exit 1; }
 
   # Gates M-B-02 and M-B-05: AES70py (MIT, from PyPI, pinned) as the
   # independent peer. interop.sh checks the wire codec's bytes against it;
@@ -266,11 +266,11 @@ jobs:
 
   # cargo-semver-checks against the last version of each published library
   # crate on crates.io (scripts/semver-report.sh says which and why).
-  # BLOCKING for the frozen crates (aes70-model, aes70-ocp1, aes70-device,
-  # aes70-controller) once the crate's version is a beta or later and so is
+  # BLOCKING for the frozen crates (anyway-control-model, anyway-control-ocp1, anyway-control-device,
+  # anyway-control-client) once the crate's version is a beta or later and so is
   # its baseline's (the latest on crates.io): between alphas, and for the
   # first beta (whose baseline is an alpha), any change is allowed, so a
-  # break found is a warning. aes70-net and aes70-web only report. A check
+  # break found is a warning. anyway-control-net and anyway-control-web only report. A check
   # that could not run (the tool, a build, crates.io) fails the job, so a
   # broken tool is never read as "nothing found".
   semver:

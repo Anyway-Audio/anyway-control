@@ -1,0 +1,66 @@
+[package]
+name = "anyway-control-discovery"
+description = "AES70 (OCA) discovery over DNS-SD: the rules (service types and their spellings, the TXT record, instance names and their renaming, one record per device across its services, the choice of how to connect), no_std; and with feature net, announcing, browsing, finding by name and a connector, over paradiso-dns."
+edition.workspace = true
+# The workspace's (1.81, for core::error::Error), without features. Checked
+# with cargo +1.81.0 by scripts/check.sh. The feature net needs 1.85
+# (paradiso-dns's rust-version), checked with cargo +1.85.0.
+rust-version.workspace = true
+license.workspace = true
+version.workspace = true
+repository.workspace = true
+homepage.workspace = true
+keywords = ["aes70", "oca", "dns-sd", "mdns", "discovery"]
+categories = ["multimedia::audio", "network-programming", "no-std"]
+# Not on crates.io until the owner says so (its network side is new).
+publish = false
+
+[dependencies]
+# PROTOVERS is anyway_control_model::OCA_VERSION, which the device manager answers
+# too, so the two cannot differ.
+anyway-control-model = { path = "../anyway-control-model", version = "=0.1.0-alpha.6" }
+# The mDNS engine of the network side (feature net): MPL-2.0 at this
+# version (Paradiso's later releases are AGPL-3.0-or-later), Rust 1.85,
+# with socket2, if-addrs and libc under its std feature.
+paradiso-dns = { version = "=0.1.0-beta.1", features = ["std"], optional = true }
+# The async face of the network side: tokio's channels and TcpStream, as
+# anyway-control-net uses them.
+tokio = { version = "1.44", default-features = false, features = ["net", "sync"], optional = true }
+# announce_server (feature server): the device server and its device.
+anyway-control-net = { path = "../anyway-control-net", features = ["device"], optional = true }
+anyway-control-device = { path = "../anyway-control-device", optional = true }
+
+[features]
+default = []
+# The network side: announce, browse, find, connector (module net). Needs
+# Rust 1.85 (paradiso-dns's and tokio's rust-version) and std; without it
+# the crate is the rules alone, no_std, on 1.81.
+net = ["dep:paradiso-dns", "dep:tokio"]
+# net::announce_server: announces an anyway-control-net Server and follows its
+# device name. Rust 1.85, as anyway-control-net.
+server = ["net", "dep:anyway-control-net", "dep:anyway-control-device", "tokio/rt", "tokio/time", "tokio/macros"]
+# announce_server announces the server's web listeners too (_ocaws._tcp):
+# turns on anyway-control-net's feature web. Without it a web listener is not
+# announced (anyway-control-net's ListenerKind::WebSocket exists only with web).
+server-web = ["server", "anyway-control-net/web"]
+
+[dev-dependencies]
+# Its test-hooks feature: Mdns::start_for_test, a driver on loopback only,
+# on a group and port of the test's own (tests/net_loopback.rs).
+paradiso-dns = { version = "=0.1.0-beta.1", features = ["std", "test-hooks"] }
+# The connector under the live mirror (tests/net.rs).
+anyway-control-net = { path = "../anyway-control-net", features = ["controller"] }
+tokio = { version = "1.44", default-features = false, features = ["io-util", "macros", "net", "rt", "rt-multi-thread", "time", "test-util"] }
+anyway-control-device = { path = "../anyway-control-device", features = ["test-support"] }
+
+[[test]]
+name = "net"
+required-features = ["net"]
+
+[[test]]
+name = "net_loopback"
+required-features = ["net"]
+
+[[test]]
+name = "net_server"
+required-features = ["server"]

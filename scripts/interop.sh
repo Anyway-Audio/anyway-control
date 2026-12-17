@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 Chase Fiore
-# Interop check of aes70-ocp1 against AES70py (MIT: reference/aes70py, not committed, or pip install aes70py==1.2).
+# Interop check of anyway-control-ocp1 against AES70py (MIT: reference/aes70py, not committed, or pip install aes70py==1.2).
 # Not part of scripts/check.sh. Needs Python 3.12 or newer; installs nothing.
 #
 # Exit status: 0 no MISMATCH (lines may still be UNCHECKED or LIBRARY-FAULT, which
@@ -46,5 +46,5 @@ if [ -z "$aes70py_path" ] && ! "$py" -c 'import aes70' >/dev/null 2>&1; then
     exit 0
 fi
 
-vectors="$(cargo run -q -p aes70-ocp1 --example vectors)"
+vectors="$(cargo run -q -p anyway-control-ocp1 --example vectors)"
 printf '%s\n' "$vectors" | PYTHONPATH="$aes70py_path" "$py" scripts/interop-aes70py.py

@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 Chase Fiore
 #
-# Builds aes70-web's WebAssembly module (feature wasm, profile
+# Builds anyway-control-web's WebAssembly module (feature wasm, profile
 # wasm-release), runs wasm-bindgen on it, and prints the module's size raw
 # and gzipped (-9), before and after wasm-bindgen; brotli -q 11 and
 # wasm-opt -Oz figures too when those tools are installed.
@@ -14,7 +14,7 @@
 # $HOME/.cache/primo-wasm-tools/bin/wasm-bindgen, else the one on PATH.
 # Install it with
 #   cargo install --locked --root "$HOME/.cache/primo-wasm-tools" wasm-bindgen-cli --version <version>
-# Leaves the package in $CARGO_TARGET_DIR/aes70-web-pkg/<target>. Exits 0
+# Leaves the package in $CARGO_TARGET_DIR/anyway-control-web-pkg/<target>. Exits 0
 # with a SKIP line when the target or the CLI is missing.
 #
 # Fails (exit 1) when the module after wasm-bindgen is more than

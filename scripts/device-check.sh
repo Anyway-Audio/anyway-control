@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 Chase Fiore
-# Checks the virtual-amp example of aes70-net with AES70py (MIT, in
+# Checks the virtual-amp example of anyway-control-net with AES70py (MIT, in
 # reference/aes70py, not committed) as the controller. Not part of
 # scripts/check.sh. Needs Python 3.12 or newer. AES70py needs the package
 # `promise`: when the Python found cannot import it, version 2.3 is installed
@@ -70,7 +70,7 @@ fi
 # the example itself (not cargo) and can be stopped.
 # Compiler messages are rendered to stderr, so a build error is visible.
 build_status=0
-amp="$(cargo build -q -p aes70-net --features device --example virtual-amp \
+amp="$(cargo build -q -p anyway-control-net --features device --example virtual-amp \
     --message-format=json-render-diagnostics |
     "$py" -c '
 import json, sys

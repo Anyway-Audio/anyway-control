@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 Chase Fiore
-# Checks the `oca` tool (tools/oca) against the virtual-amp example of
-# aes70-net: info, tree, get, set, watch and call, one OK or FAIL line
+# Checks the `oca` tool (tools/anyway-control-cli) against the virtual-amp example of
+# anyway-control-net: info, tree, get, set, watch and call, one OK or FAIL line
 # each. Not part of scripts/check.sh.
 #
 #   scripts/controller-check.sh [--outside]
@@ -50,12 +50,12 @@ built() {
 }
 
 # One cargo command at a time.
-amp="$(built virtual-amp -p aes70-net --features device --example virtual-amp)" || amp=""
+amp="$(built virtual-amp -p anyway-control-net --features device --example virtual-amp)" || amp=""
 if [ -z "$amp" ]; then
     echo "error: the virtual-amp example did not build (see the compiler output above); nothing was checked" >&2
     exit 1
 fi
-oca="$(built oca -p oca --bin oca)" || oca=""
+oca="$(built oca -p anyway-control-cli --bin oca)" || oca=""
 if [ -z "$oca" ]; then
     echo "error: oca did not build (see the compiler output above); nothing was checked" >&2
     exit 1

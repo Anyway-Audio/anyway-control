@@ -2,7 +2,7 @@
 # Copyright (C) 2026 Chase Fiore
 #
 # Sourced by scripts/web-size.sh and scripts/web-node-test.sh: builds
-# aes70-web's module and runs wasm-bindgen on it.
+# anyway-control-web's module and runs wasm-bindgen on it.
 
 if ! command -v cargo >/dev/null 2>&1 && [ -f "$HOME/.cargo/env" ]; then
     . "$HOME/.cargo/env"
@@ -57,9 +57,9 @@ web_build() {
         exit 1
     fi
     local dir="${CARGO_TARGET_DIR:-target}"
-    cargo build -q -p aes70-web --features wasm --profile wasm-release --target wasm32-unknown-unknown
-    WEB_RUSTC_WASM="$dir/wasm32-unknown-unknown/wasm-release/aes70_web.wasm"
-    WEB_PKG="$dir/aes70-web-pkg/$target"
+    cargo build -q -p anyway-control-web --features wasm --profile wasm-release --target wasm32-unknown-unknown
+    WEB_RUSTC_WASM="$dir/wasm32-unknown-unknown/wasm-release/anyway_control_web.wasm"
+    WEB_PKG="$dir/anyway-control-web-pkg/$target"
     WEB_BINDGEN_VERSION="$have"
     rm -rf "$WEB_PKG"
     "$bindgen" --target "$target" --remove-name-section --remove-producers-section \

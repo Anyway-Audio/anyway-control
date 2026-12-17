@@ -3,7 +3,7 @@
 # Copyright (C) 2026 Chase Fiore
 #
 # A static check of a web page's files against what the web listener's
-# Content-Security-Policy allows (aes70_net::web::CONTENT_SECURITY_POLICY)
+# Content-Security-Policy allows (anyway_control_net::web::CONTENT_SECURITY_POLICY)
 # and what the page promises (nothing loaded from anywhere else):
 #
 #   scripts/web-page-check.sh [DIR ...]   (default: the virtual amplifier's
@@ -15,7 +15,7 @@
 #   javascript:, file:) and no protocol-relative "//host" in src or href
 #   (the licence header is an SPDX identifier, with no URL); the one
 #   exception, in HTML only, is the link to the source that the AGPL asks
-#   for, exactly href="https://github.com/TheChaseFiore/primo-mobile",
+#   for, exactly href="https://github.com/Anyway-Audio/anyway-control",
 #   removed before the check;
 # - HTML: no <style> element, no style= attribute, no on*= attribute, no
 #   <script> but <script type="module" src="..."></script> with nothing
@@ -30,7 +30,7 @@ set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
 # The one URL allowed, as an HTML attribute, exactly.
-SOURCE_LINK='href="https://github.com/TheChaseFiore/primo-mobile"'
+SOURCE_LINK='href="https://github.com/Anyway-Audio/anyway-control"'
 failed=0
 
 breach() {
@@ -126,10 +126,10 @@ self_test() {
         fi
     }
     expect a.html '<p style="color: red">x</p>'
-    expect a.html '<a href="https://github.com/TheChaseFiore/primo-mobile/x">s</a>'
-    expect a.html '<a href="https://github.com/TheChaseFiore/primo-mobileX">s</a>'
-    expect a.html '<a href="https://githubXcom/TheChaseFiore/primo-mobile">s</a>'
-    expect a.mjs 'const s = "href=\"https://github.com/TheChaseFiore/primo-mobile\"";'
+    expect a.html '<a href="https://github.com/Anyway-Audio/anyway-control/x">s</a>'
+    expect a.html '<a href="https://github.com/Anyway-Audio/anyway-controlX">s</a>'
+    expect a.html '<a href="https://githubXcom/Anyway-Audio/anyway-control">s</a>'
+    expect a.mjs 'const s = "href=\"https://github.com/Anyway-Audio/anyway-control\"";'
     expect a.html '<p
   style = "x">'
     expect a.html '<style>p{}</style>'
@@ -159,7 +159,7 @@ self_test() {
     # And what must pass.
     rm -f "$t"/*
     printf '%s\n' "// SPDX-License-Identifier: AGPL-3.0-or-later" 'el.style.transform = "scaleX(1)"; const ws = `ws://${location.host}/`; ev.data;' >"$t/ok.mjs"
-    printf '%s\n' '<!doctype html><script type="module" src="ok.mjs"></script><p class="x">metadata: a</p><footer><a href="https://github.com/TheChaseFiore/primo-mobile">Source (AGPL)</a></footer>' >"$t/ok.html"
+    printf '%s\n' '<!doctype html><script type="module" src="ok.mjs"></script><p class="x">metadata: a</p><footer><a href="https://github.com/Anyway-Audio/anyway-control">Source (AGPL)</a></footer>' >"$t/ok.html"
     printf '%s\n' "/* SPDX-License-Identifier: AGPL-3.0-or-later */" '.a { transform: scaleX(1); }' >"$t/ok.css"
     local said
     if said="$( (for f in "$t"/*; do check_file "$f"; done) 2>&1 >/dev/null)" && [ -z "$said" ]; then
@@ -176,7 +176,7 @@ if [ "${1:-}" = "--self-test" ]; then
     exit 1
 fi
 if [ "$#" -eq 0 ]; then
-    set -- crates/aes70-net/examples/virtual-amp-page
+    set -- crates/anyway-control-net/examples/virtual-amp-page
 fi
 for dir in "$@"; do
     check_dir "$dir"

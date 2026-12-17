@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 Chase Fiore
-"""Interop check of aes70-ocp1 against AES70py (MIT), run as a program.
+"""Interop check of anyway-control-ocp1 against AES70py (MIT), run as a program.
 
-Reads the lines printed by `cargo run -p aes70-ocp1 --example vectors` on stdin:
+Reads the lines printed by `cargo run -p anyway-control-ocp1 --example vectors` on stdin:
 kind, name and hex, separated by tabs. AES70py must be importable (see
 scripts/interop.sh, which sets PYTHONPATH and checks the Python version).
 Nothing of AES70py is copied here; the script only imports the installed package.

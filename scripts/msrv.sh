@@ -18,7 +18,7 @@
 # version is not the crate's declared one and not marked "extra", is an
 # error, so a rust-version cannot be raised in a Cargo.toml and go
 # unchecked. An "extra" entry checks a feature that needs a newer Rust than
-# the crate declares (aes70-discovery's network side, aes70-net's).
+# the crate declares (anyway-control-discovery's network side, anyway-control-net's).
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 if ! command -v cargo >/dev/null 2>&1 && [ -f "$HOME/.cargo/env" ]; then
@@ -27,15 +27,15 @@ fi
 
 # crate | toolchain | extra? | cargo arguments
 table=(
-    "aes70-model|1.81.0||"
-    "aes70-ocp1|1.81.0||--all-features"
-    "aes70-device|1.82.0||--all-features"
-    "aes70-controller|1.83.0||--all-features"
-    "aes70-web|1.83.0||--all-features"
-    "aes70-net|1.85.0||--all-features"
-    "aes70-discovery|1.81.0||"
-    "aes70-discovery|1.85.0|extra|--all-features"
-    "aes70-discovery|1.85.0|extra|--features net"
+    "anyway-control-model|1.81.0||"
+    "anyway-control-ocp1|1.81.0||--all-features"
+    "anyway-control-device|1.82.0||--all-features"
+    "anyway-control-client|1.83.0||--all-features"
+    "anyway-control-web|1.83.0||--all-features"
+    "anyway-control-net|1.85.0||--all-features"
+    "anyway-control-discovery|1.81.0||"
+    "anyway-control-discovery|1.85.0|extra|--all-features"
+    "anyway-control-discovery|1.85.0|extra|--features net"
 )
 
 if [ "${1:-}" = "--list" ]; then
@@ -65,7 +65,7 @@ for row in "${table[@]}"; do
 done
 while read -r crate version; do
     # Programs built from this repository, not libraries (not published).
-    case $crate in oca | aes70-gen) continue ;; esac
+    case $crate in anyway-control-cli | anyway-control-gen) continue ;; esac
     if ! printf '%s\n' "${table[@]}" | grep -q "^$crate|$version||"; then
         echo "error: $crate declares rust-version $version and scripts/msrv.sh has no entry for it" >&2
         bad=1

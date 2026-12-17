@@ -78,11 +78,11 @@ A pull request runs it on Linux and on macOS, without the model file.
 
 `scripts/semver-report.sh` runs `cargo semver-checks` on each published
 library crate against its latest version on crates.io. The frozen crates are
-`aes70-model`, `aes70-ocp1`, `aes70-device` and `aes70-controller`: from the
+`anyway-control-model`, `anyway-control-ocp1`, `anyway-control-device` and `anyway-control-client`: from the
 second beta on, a breaking change in one of them fails CI. Before that,
 between alphas and for the first beta (whose baseline is an alpha), any change
-is allowed and a break found is a warning; `aes70-net` and
-`aes70-web` only report. Every break goes in the README's change list marked
+is allowed and a break found is a warning; `anyway-control-net` and
+`anyway-control-web` only report. Every break goes in the README's change list marked
 "Breaking". CI installs the tool; you need not.
 
 ## Rust versions and the size of the web module
@@ -90,6 +90,6 @@ is allowed and a break found is a warning; `aes70-net` and
 `scripts/msrv.sh` (part of the full check) checks each library crate on the
 `rust-version` it declares; CI fails if a toolchain is missing. If you raise
 a `rust-version`, the script says so until its table is changed.
-`scripts/web-size.sh` fails when `aes70-web`'s module is over 200,000 bytes
+`scripts/web-size.sh` fails when `anyway-control-web`'s module is over 200,000 bytes
 gzipped; CI runs it. The budget is the project's ruling: 200 KB, measured
 186,601 bytes on 2026-12-17; it can be changed later (160 KB is the other option).

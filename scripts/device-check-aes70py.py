@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 Chase Fiore
-"""Checks the virtual-amp example of aes70-net with AES70py (MIT) as the controller.
+"""Checks the virtual-amp example of anyway-control-net with AES70py (MIT) as the controller.
 
 Usage: device-check-aes70py.py PORT [HOST]   (HOST defaults to 127.0.0.1)
 
@@ -30,7 +30,7 @@ from aes70.types.ocamutestate import OcaMuteState
 
 OK, FAULT, MISMATCH = "OK", "LIBRARY-FAULT", "MISMATCH"
 
-# What the example serves (crates/aes70-net/examples/virtual-amp.rs).
+# What the example serves (crates/anyway-control-net/examples/virtual-amp.rs).
 DEVICE_NAME = "Virtual Amp"
 CHANNEL_ROLES = ["Ch 1", "Ch 2"]
 ROOT_BLOCK_ONO = 100

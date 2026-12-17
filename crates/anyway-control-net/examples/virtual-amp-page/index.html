@@ -1,0 +1,66 @@
+<!doctype html>
+<!--
+  SPDX-License-Identifier: AGPL-3.0-or-later
+  Copyright (C) 2026 Chase Fiore
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Virtual Amp</title>
+<link rel="stylesheet" href="page.css">
+<script type="module" src="page.mjs"></script>
+</head>
+<body>
+<header class="panel-head">
+  <div class="ident">
+    <h1 id="device-name">Connecting</h1>
+    <p class="ident-detail"><span id="device-model">&nbsp;</span> <span id="device-version" class="version"></span></p>
+  </div>
+  <div class="link" id="link" data-state="connecting">
+    <span class="lamp" aria-hidden="true"></span>
+    <span class="link-text" id="link-text" role="status" aria-live="polite">Connecting</span>
+    <span class="link-retry" id="link-retry"></span>
+    <button type="button" id="retry-now" class="small" hidden>Retry now</button>
+  </div>
+</header>
+<p class="view-only" id="view-only" hidden>View only: this looks like a phone, so the controls are turned off here. Use a laptop or desktop to change settings.</p>
+<main>
+  <section aria-label="Channels">
+    <ul class="strips" id="strips"></ul>
+    <p class="empty" id="empty">Waiting for the device.</p>
+  </section>
+</main>
+<noscript><p class="notice">This page needs JavaScript and WebAssembly.</p></noscript>
+<template id="strip-template">
+  <li class="strip">
+    <div class="strip-head">
+      <h2 class="strip-name"></h2>
+      <button type="button" class="mute" aria-pressed="false">Mute</button>
+    </div>
+    <div class="meter-row">
+      <div class="meter" role="meter" aria-valuemin="-60" aria-valuemax="20">
+        <div class="meter-scale"></div>
+        <div class="meter-dark"></div>
+        <div class="meter-peak"></div>
+        <div class="meter-zero"></div>
+      </div>
+      <span class="readout level-readout">&nbsp;</span>
+    </div>
+    <ol class="ticks" aria-hidden="true">
+      <li class="t48">&minus;48</li><li class="t36">&minus;36</li><li class="t24">&minus;24</li><li class="t12">&minus;12</li><li class="t0">0</li><li class="tp12">+12</li>
+    </ol>
+    <div class="gain-row">
+      <label class="gain-label">Gain</label>
+      <button type="button" class="nudge nudge-down" aria-label="Gain down 1 dB">&minus;</button>
+      <input type="range" class="gain" min="-80" max="12" step="0.5" value="0">
+      <button type="button" class="nudge nudge-up" aria-label="Gain up 1 dB">+</button>
+      <output class="readout gain-readout">&nbsp;</output>
+    </div>
+    <p class="strip-error" role="alert"></p>
+  </li>
+</template>
+<footer class="source"><a href="https://github.com/Anyway-Audio/anyway-control">Source (AGPL)</a></footer>
+</body>
+</html>

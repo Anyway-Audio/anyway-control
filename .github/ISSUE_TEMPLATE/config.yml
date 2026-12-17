@@ -4,5 +4,5 @@
 blank_issues_enabled: true
 contact_links:
   - name: Security vulnerability
-    url: https://github.com/TheChaseFiore/primo-mobile/security/advisories/new
+    url: https://github.com/Anyway-Audio/anyway-control/security/advisories/new
     about: Report it privately (see SECURITY.md), never in a public issue.

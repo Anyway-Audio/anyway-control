@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 Chase Fiore
 # Recovery on loopback (gate M-B-19, the device process's restart): two
-# `oca watch` controllers, one over TCP and one over WebSocket (aes70-net's
-# mirror, which is aes70-controller's live mirror), watch "Ch 1/Gain" of the
+# `oca watch` controllers, one over TCP and one over WebSocket (anyway-control-net's
+# mirror, which is anyway-control-client's live mirror), watch "Ch 1/Gain" of the
 # virtual-amp example. The example's process is then killed with SIGKILL
 # (no goodbye on the wire) and started again, on the same ports, a new
 # device whose gain is 0 dB again. Each controller must
@@ -29,8 +29,8 @@ built() {
     cargo build -q "$@" --message-format=json-render-diagnostics |
         sed -n 's/.*"executable":"\([^"]*\/'"$name"'\)".*/\1/p' | tail -n 1
 }
-amp="$(built virtual-amp -p aes70-net --features web --example virtual-amp)" || amp=""
-oca="$(built oca -p oca --bin oca)" || oca=""
+amp="$(built virtual-amp -p anyway-control-net --features web --example virtual-amp)" || amp=""
+oca="$(built oca -p anyway-control-cli --bin oca)" || oca=""
 if [ -z "$amp" ] || [ -z "$oca" ]; then
     echo "error: virtual-amp or oca did not build (see the compiler output above); nothing was checked" >&2
     exit 1

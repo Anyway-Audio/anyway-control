@@ -1,0 +1,1067 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 Chase Fiore
+
+//! Serves a [`Device`](anyway_control_device::Device) to controllers over OCP.1, with tokio (feature
+//! `device`): on any number of TCP listeners, and on any connected byte
+//! stream handed over with [`DeviceHandle::accept_stream`](crate::device::DeviceHandle::accept_stream) (a TLS stream,
+//! a pipe, a WebSocket shim).
+//!
+//! One task, the one running [`Server::run`](crate::device::Server::run), owns the device, every
+//! listener and every connection: it accepts, reads, writes and keeps time
+//! itself, so the device needs no lock. Local code reaches the device
+//! through a [`DeviceHandle`](crate::device::DeviceHandle). Every listener and every handed-over stream
+//! feeds the one session table of the device.
+//!
+//! A session that has set a keep-alive interval of at most
+//! `Limits::max_trusted_keep_alive_ms` (default 60 s) is never evicted by
+//! the idle rule of a full session table; one that set a longer interval
+//! counts as having none (see `Device::connect`).
+//!
+//! A connection is read and written through `AsyncRead::poll_read` and
+//! `AsyncWrite::poll_write` only (a batch fully written is followed by
+//! `poll_flush`), so a stream that moves one byte at a time, with
+//! `Pending` between, is served like a socket.
+//!
+//! The adapter holds, per connection, at most one batch of what the device
+//! queued (taken only once the previous one is written and flushed), so a
+//! peer that does not read leaves its bytes queued in the device, where
+//! `Limits::max_queued_bytes` bounds them and closes the session.
+//!
+//! With feature `web`, a listener added with
+//! [`ServerBuilder::web`](crate::device::ServerBuilder::web) serves a page's
+//! files and the WebSocket upgrade on one HTTP port (see `web`); each
+//! WebSocket, once its handshake is done, is a session like any other, in
+//! the same session table and under the same bounds (a
+//! [`WsStream`](crate::ws::WsStream) adds at most one message of 64 KiB and
+//! its read buffers to what a TCP connection holds). The handshakes run in
+//! the server's task, at most `WebOptions::max_handshakes` (8) at once per
+//! listener; a connection accepted past that is closed at once.
+
+use crate::bad_data::BadData;
+use crate::peer::{report_to_stderr, Gate, Policy, Reporter};
+pub use crate::peer::{IpPrefix, PeerFilter, PeerInfo, Refused};
+#[cfg(feature = "web")]
+use crate::web::WebOptions;
+use anyway_control_device::{Access, Device, SessionId};
+use std::future::{poll_fn, Future};
+use std::io;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::pin::Pin;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
+use std::task::{Context, Poll};
+use std::time::Duration;
+use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
+use tokio::net::{TcpListener, ToSocketAddrs};
+use tokio::sync::{mpsc, oneshot};
+use tokio::time::{sleep_until, Instant, Sleep};
+
+/// Bytes read from a connection at a time.
+const READ_CHUNK: usize = 64 * 1024;
+
+/// Calls from [`DeviceHandle`]s waiting for the server: as many as one
+/// turn runs, so that calls queued together are run together.
+const JOB_QUEUE: usize = JOBS_PER_TURN;
+
+/// Jobs run in one turn of the server's loop, at most, before it writes
+/// and reads its connections again: every job already queued runs before
+/// the output is taken (so adds from many `with` calls queued together
+/// share one member announcement), and a flood of jobs still leaves the
+/// connections a turn every this many.
+const JOBS_PER_TURN: usize = 256;
+
+/// How long a listener stops accepting after an accept error that is
+/// neither about one incoming connection nor fatal to the listener (running
+/// out of file descriptors or memory, say).
+const ACCEPT_PAUSE: Duration = Duration::from_millis(100);
+
+/// A connected byte stream the server can serve.
+trait ByteStream: AsyncRead + AsyncWrite + Unpin + Send {}
+
+impl<S: AsyncRead + AsyncWrite + Unpin + Send> ByteStream for S {}
+
+/// What a [`DeviceHandle`] asks of the server.
+enum Job {
+    /// Code to run on the device.
+    Run(Box<dyn FnOnce(&mut Device) + Send>),
+    /// A stream to serve as one session with this access; the server says
+    /// it took it.
+    Stream(
+        Box<dyn ByteStream>,
+        oneshot::Sender<()>,
+        Option<BadData>,
+        Access,
+    ),
+}
+
+/// What a listener of a [`Server`] speaks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum ListenerKind {
+    /// OCP.1 over TCP.
+    Tcp,
+    /// HTTP: a page's files, and OCP.1 over WebSocket (feature `web`).
+    #[cfg(feature = "web")]
+    WebSocket,
+}
+
+/// One listener of a [`Server`], as bound.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Bound {
+    /// What it speaks.
+    pub kind: ListenerKind,
+    /// Its address, with the port the system chose when port 0 was asked.
+    pub addr: SocketAddr,
+}
+
+/// A listener to bind, as the builder was given it.
+enum Wanted {
+    Tcp(SocketAddr),
+    TcpListener(TcpListener),
+    /// A web listener at the first address, else at the second.
+    #[cfg(feature = "web")]
+    Web(SocketAddr, Option<SocketAddr>, Box<WebOptions>),
+}
+
+/// What a [`Server`] is to bind; [`ServerBuilder::start`] binds it.
+pub struct ServerBuilder {
+    device: Device,
+    wanted: Vec<Wanted>,
+    filter: PeerFilter,
+    reporter: Reporter,
+    policy: Option<Policy>,
+}
+
+impl core::fmt::Debug for ServerBuilder {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("ServerBuilder")
+            .field("device", &self.device)
+            .field("listeners", &self.wanted.len())
+            .field("filter", &self.filter)
+            .finish_non_exhaustive()
+    }
+}
+
+/// A device with its listeners bound; [`Server::run`] serves it.
+pub struct Server {
+    listeners: Vec<(TcpListener, Web)>,
+    bound: Vec<Bound>,
+    device: Device,
+    jobs: mpsc::Receiver<Job>,
+    gate: Gate,
+    policy: Option<Policy>,
+}
+
+impl core::fmt::Debug for Server {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("Server")
+            .field("bound", &self.bound)
+            .field("device", &self.device)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Runs code on the device served by a [`Server`], in the server's task,
+/// and hands it streams to serve.
+#[derive(Clone, Debug)]
+pub struct DeviceHandle {
+    jobs: mpsc::Sender<Job>,
+    refused: Arc<AtomicU64>,
+}
+
+/// Binds `addr` for `device`: [`Server::builder`] with one TCP
+/// listener. Nothing is accepted until [`Server::run`] runs.
+pub async fn serve_tcp(
+    device: Device,
+    addr: impl ToSocketAddrs,
+) -> io::Result<(Server, DeviceHandle)> {
+    let listener = TcpListener::bind(addr).await?;
+    Server::builder(device).tcp_listener(listener).start().await
+}
+
+impl ServerBuilder {
+    /// Adds a TCP listener to bind at `addr` (port 0: the system chooses).
+    pub fn tcp(mut self, addr: SocketAddr) -> Self {
+        self.wanted.push(Wanted::Tcp(addr));
+        self
+    }
+
+    /// Adds a TCP listener already bound.
+    pub fn tcp_listener(mut self, listener: TcpListener) -> Self {
+        self.wanted.push(Wanted::TcpListener(listener));
+        self
+    }
+
+    /// Adds a web listener to bind at `addr` (feature `web`): HTTP, serving
+    /// the files of `options` and the WebSocket upgrade to OCP.1, to pages
+    /// of the local network only (see `web`). [`Server::bound`] gives its
+    /// port as [`ListenerKind::WebSocket`].
+    #[cfg(feature = "web")]
+    pub fn web(mut self, addr: SocketAddr, options: WebOptions) -> Self {
+        self.wanted.push(Wanted::Web(addr, None, Box::new(options)));
+        self
+    }
+
+    /// As [`ServerBuilder::web`], at `addr`, or at `fallback` when `addr`
+    /// cannot be bound (port 80 refused to a program without the right to
+    /// it, say, or taken): [`Server::bound`] tells which, and the caller
+    /// prints it. Only a failure to bind `fallback` fails
+    /// [`ServerBuilder::start`].
+    #[cfg(feature = "web")]
+    pub fn web_or(mut self, addr: SocketAddr, fallback: SocketAddr, options: WebOptions) -> Self {
+        self.wanted
+            .push(Wanted::Web(addr, Some(fallback), Box::new(options)));
+        self
+    }
+
+    /// Sets who may connect to the listeners (default
+    /// [`PeerFilter::LocalSubnets`]: loopback and the local subnet the
+    /// connection arrived on). Checked at accept, before a byte is read or
+    /// written, on TCP and web listeners; a refused connection is closed at
+    /// once, counted ([`DeviceHandle::refused_connections`]) and reported
+    /// ([`ServerBuilder::on_refused`]). [`PeerFilter::Any`] accepts
+    /// everyone, as every server did before the filter existed. Streams
+    /// given to [`DeviceHandle::accept_stream`] are not filtered.
+    pub fn peer_filter(mut self, filter: PeerFilter) -> Self {
+        self.filter = filter;
+        self
+    }
+
+    /// Sets what a refused connection is reported to, instead of the
+    /// default, one line on standard error (`anyway-control-net: refused a
+    /// connection from ...`). Called in the server's task, so it must
+    /// return quickly; at most once every 10 s, the report carrying how many
+    /// refusals since the last one went unreported (the count of every
+    /// refusal is [`DeviceHandle::refused_connections`]). Those unreported
+    /// are carried only by a later report: after a burst followed by
+    /// silence, only the counter has them. `|_| {}` reports nothing. The
+    /// default line is written in the server's task: standard error that
+    /// blocks (a full pipe nobody reads) stalls the server, at most once
+    /// every 10 s.
+    pub fn on_refused(mut self, report: impl FnMut(&Refused) + Send + 'static) -> Self {
+        self.reporter = Box::new(report);
+        self
+    }
+
+    /// Sets what each accepted connection's session may do, from its peer
+    /// (address and listener), asked once as its session opens (for a
+    /// WebSocket, once its handshake is done). The default gives every
+    /// session [`Access::Full`]. A read-only session is answered
+    /// `PermissionDenied` for every method that is not a read (see
+    /// `anyway_control_device::is_read`), and has its own share of the session table
+    /// (`Limits::max_read_only_sessions`). Called in the server's task:
+    /// it must return quickly. Streams given to
+    /// [`DeviceHandle::accept_stream`] are not asked about
+    /// ([`DeviceHandle::accept_stream_with`] says their access).
+    pub fn access_policy(mut self, policy: impl Fn(&PeerInfo) -> Access + Send + 'static) -> Self {
+        self.policy = Some(Box::new(policy));
+        self
+    }
+
+    /// The access policy that gives loopback peers (this machine)
+    /// [`Access::Full`] and every other peer `network`: with
+    /// [`Access::ReadOnly`], a device the network may read but only this
+    /// machine may change. A remote peer that arrives through a proxy or
+    /// forward on this machine (a container runtime's userland proxy, an
+    /// SSH `-L` forward, a reverse proxy) comes from loopback and gets full
+    /// access; a local program that connects to one of the machine's
+    /// network addresses gets `network`.
+    pub fn network_access(self, network: Access) -> Self {
+        self.access_policy(move |peer| {
+            if peer.addr.is_loopback() {
+                Access::Full
+            } else {
+                network
+            }
+        })
+    }
+
+    /// Binds everything asked for, in the order given. The first failure
+    /// is returned and nothing stays bound; the device goes with the
+    /// builder, so a retry (on another port, say) needs a new one. A server with no listener is
+    /// allowed: it serves only what [`DeviceHandle::accept_stream`] gives
+    /// it. Nothing is accepted until [`Server::run`] runs.
+    pub async fn start(self) -> io::Result<(Server, DeviceHandle)> {
+        let ServerBuilder {
+            device,
+            wanted,
+            filter,
+            reporter,
+            policy,
+        } = self;
+        let mut listeners = Vec::with_capacity(wanted.len());
+        let mut bound = Vec::with_capacity(wanted.len());
+        for w in wanted {
+            // On an error the listeners bound so far are dropped: closed.
+            let (listener, web) = match w {
+                Wanted::Tcp(addr) => (TcpListener::bind(addr).await?, None),
+                Wanted::TcpListener(listener) => (listener, None),
+                #[cfg(feature = "web")]
+                Wanted::Web(addr, fallback, options) => {
+                    let listener = match (TcpListener::bind(addr).await, fallback) {
+                        (Ok(l), _) => l,
+                        (Err(_), Some(fallback)) => TcpListener::bind(fallback).await?,
+                        (Err(e), None) => return Err(e),
+                    };
+                    (listener, Some(*options))
+                }
+            };
+            bound.push(Bound {
+                kind: match &web {
+                    None => ListenerKind::Tcp,
+                    #[cfg(feature = "web")]
+                    Some(_) => ListenerKind::WebSocket,
+                    #[cfg(not(feature = "web"))]
+                    Some(never) => match *never {},
+                },
+                addr: listener.local_addr()?,
+            });
+            listeners.push((listener, web));
+        }
+        let (tx, rx) = mpsc::channel(JOB_QUEUE);
+        let refused = Arc::new(AtomicU64::new(0));
+        Ok((
+            Server {
+                listeners,
+                bound,
+                device,
+                jobs: rx,
+                gate: Gate::new(filter, reporter, Arc::clone(&refused)),
+                policy,
+            },
+            DeviceHandle { jobs: tx, refused },
+        ))
+    }
+}
+
+impl DeviceHandle {
+    /// Runs `f` on the device in the server's task, between the server's
+    /// other work, and returns what it returns; `None` once the server has
+    /// stopped. What `f` makes the device queue (notifications, say) is
+    /// sent as any other output. Calls already queued together run
+    /// together (up to 256 a turn) before the output is taken, so their
+    /// adds to a watched block are announced once; calls each awaited before
+    /// the next is made are announced one by one.
+    ///
+    /// `f` runs inside the poll of [`Server::run`] and is not caught: if it
+    /// panics, the panic unwinds out of `Server::run`, which ends it and
+    /// every session with it (the connections and listeners it owns are
+    /// dropped).
+    ///
+    /// It waits until [`Server::run`] is being polled: called before the
+    /// server runs (or from the task that is to run it, before it does), it
+    /// waits for good.
+    pub async fn with<R: Send + 'static>(
+        &self,
+        f: impl FnOnce(&mut Device) -> R + Send + 'static,
+    ) -> Option<R> {
+        let (tx, rx) = oneshot::channel();
+        let job = Job::Run(Box::new(move |device| {
+            // The caller may have stopped waiting; the work is done anyway.
+            let _ = tx.send(f(device));
+        }));
+        self.jobs.send(job).await.ok()?;
+        rx.await.ok()
+    }
+
+    /// Gives the server a connected byte stream to serve as one session (a
+    /// TLS stream, a pipe, a WebSocket shim), as it serves an accepted TCP
+    /// connection. True once the server has taken it; false once the
+    /// server has stopped (the stream is then dropped). A stream the device
+    /// has no session for (`Device::connect` is `None`: the table is full
+    /// and nobody may be evicted) is dropped, closed at once, and still
+    /// counts as taken.
+    ///
+    /// Like [`DeviceHandle::with`], it waits until [`Server::run`] is being
+    /// polled.
+    pub async fn accept_stream<S>(&self, stream: S) -> bool
+    where
+        S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+    {
+        self.accept_stream_with(stream, Access::Full).await
+    }
+
+    /// As [`DeviceHandle::accept_stream`], the session getting `access`
+    /// (`accept_stream` gives [`Access::Full`]): the access policy is not
+    /// asked, as the stream has no address the server knows.
+    pub async fn accept_stream_with<S>(&self, stream: S, access: Access) -> bool
+    where
+        S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+    {
+        let (tx, rx) = oneshot::channel();
+        if self
+            .jobs
+            .send(Job::Stream(Box::new(stream), tx, None, access))
+            .await
+            .is_err()
+        {
+            return false;
+        }
+        rx.await.is_ok()
+    }
+
+    /// As [`DeviceHandle::accept_stream`], for a [`WsStream`](crate::ws::WsStream)
+    /// (feature `websocket`): a session that ends for malformed OCP.1 data
+    /// closes the WebSocket with 1007 ([`BAD_DATA_CLOSE_CODE`](crate::ws::BAD_DATA_CLOSE_CODE))
+    /// instead of 1000, as AES70-3-2024 8.4.3.4.4 requires. `accept_stream`
+    /// cannot tell a `WsStream` from any other stream and closes it with 1000.
+    #[cfg(feature = "websocket")]
+    pub async fn accept_ws_stream<S>(&self, stream: crate::ws::WsStream<S>) -> bool
+    where
+        S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+    {
+        let (tx, rx) = oneshot::channel();
+        let bad_data = Some(stream.bad_data());
+        if self
+            .jobs
+            .send(Job::Stream(Box::new(stream), tx, bad_data, Access::Full))
+            .await
+            .is_err()
+        {
+            return false;
+        }
+        rx.await.is_ok()
+    }
+
+    /// How many connections the peer filter has refused since the server
+    /// started ([`ServerBuilder::peer_filter`]); readable before, during
+    /// and after [`Server::run`].
+    pub fn refused_connections(&self) -> u64 {
+        self.refused.load(Ordering::Relaxed)
+    }
+}
+
+/// One controller's connection and its session on the device.
+struct Connection {
+    session: SessionId,
+    stream: Box<dyn ByteStream>,
+    /// Told when the session ends for malformed data (WebSocket only).
+    bad_data: Option<BadData>,
+    /// One batch taken from the device; `out[sent..]` is still to write.
+    out: Vec<u8>,
+    sent: usize,
+    /// The batch is written and `poll_flush` has not yet finished.
+    flushing: bool,
+    open: bool,
+    /// The stream failed: it is dropped without being shut down.
+    failed: bool,
+    /// `Interrupted` results in a row, with no byte read or written.
+    interrupted: u32,
+}
+
+impl Connection {
+    fn new(
+        session: SessionId,
+        stream: Box<dyn ByteStream>,
+        bad_data: Option<BadData>,
+    ) -> Connection {
+        Connection {
+            session,
+            stream,
+            bad_data,
+            out: Vec::new(),
+            sent: 0,
+            flushing: false,
+            open: true,
+            failed: false,
+            interrupted: 0,
+        }
+    }
+
+    /// Writes what is pending, taking the device's next batch once the last
+    /// one is written and flushed, until the stream is not ready or the
+    /// device has nothing more; notices a session the device closed.
+    /// Returns whether it closed the session.
+    fn poll_flush(&mut self, cx: &mut Context<'_>, device: &mut Device) -> bool {
+        loop {
+            if !self.open {
+                return false;
+            }
+            if !device.is_open(self.session) {
+                self.open = false;
+                return false;
+            }
+            if self.sent < self.out.len() {
+                match Pin::new(&mut self.stream).poll_write(cx, &self.out[self.sent..]) {
+                    Poll::Ready(Ok(0)) => return self.fail(device),
+                    // A stream that says it wrote more than it was given is
+                    // taken as having written all of it.
+                    Poll::Ready(Ok(n)) => {
+                        self.interrupted = 0;
+                        self.sent = self.sent.saturating_add(n).min(self.out.len());
+                        if self.sent == self.out.len() {
+                            self.flushing = true;
+                        }
+                    }
+                    Poll::Ready(Err(e)) if e.kind() == io::ErrorKind::Interrupted => {
+                        return self.interrupted(cx, device)
+                    }
+                    Poll::Ready(Err(_)) => return self.fail(device),
+                    Poll::Pending => return false,
+                }
+                continue;
+            }
+            if self.flushing {
+                match Pin::new(&mut self.stream).poll_flush(cx) {
+                    Poll::Ready(Ok(())) => {
+                        self.interrupted = 0;
+                        self.flushing = false;
+                    }
+                    Poll::Ready(Err(e)) if e.kind() == io::ErrorKind::Interrupted => {
+                        return self.interrupted(cx, device)
+                    }
+                    Poll::Ready(Err(_)) => return self.fail(device),
+                    Poll::Pending => return false,
+                }
+                continue;
+            }
+            self.out.clear();
+            self.sent = 0;
+            // Taking the batch announces pending member changes first,
+            // which can close this session (or another).
+            device.transmit(self.session, &mut self.out);
+            if !device.is_open(self.session) {
+                self.open = false;
+                return false;
+            }
+            if self.out.is_empty() {
+                return false;
+            }
+        }
+    }
+
+    /// Reads once, up to `buf.len()` bytes, into the device. Returns
+    /// whether anything happened (bytes, end of stream or an error).
+    fn poll_read(
+        &mut self,
+        cx: &mut Context<'_>,
+        device: &mut Device,
+        buf: &mut [u8],
+        now: u64,
+    ) -> bool {
+        if !self.open {
+            return false;
+        }
+        let mut read = ReadBuf::new(buf);
+        match Pin::new(&mut self.stream).poll_read(cx, &mut read) {
+            Poll::Ready(Ok(())) => {
+                self.interrupted = 0;
+                let bytes = read.filled();
+                if bytes.is_empty() {
+                    // The peer ended its side: ours is shut down in turn.
+                    device.disconnect(self.session);
+                    self.open = false;
+                } else {
+                    device.receive(self.session, bytes, now);
+                    if !device.is_open(self.session) && device.take_bad_pdu(self.session) {
+                        if let Some(signal) = &self.bad_data {
+                            signal.raise();
+                        }
+                    }
+                }
+                true
+            }
+            Poll::Ready(Err(e)) if e.kind() == io::ErrorKind::Interrupted => {
+                self.interrupted(cx, device)
+            }
+            Poll::Ready(Err(_)) => self.fail(device),
+            Poll::Pending => false,
+        }
+    }
+
+    /// The stream failed: ends the session; the stream is dropped without
+    /// being shut down. Returns true.
+    fn fail(&mut self, device: &mut Device) -> bool {
+        device.disconnect(self.session);
+        self.open = false;
+        self.failed = true;
+        true
+    }
+
+    /// An `Interrupted` error from the stream: tried again on a later turn,
+    /// as if the stream were not ready, with the task woken so that it
+    /// comes. Not retried at once, so that a stream interrupted for ever
+    /// cannot hold the task inside one poll; and not for ever: past
+    /// [`MAX_INTERRUPTED`] in a row with no byte read or written, the
+    /// stream is taken as failed (which returns true). Otherwise returns
+    /// false (nothing happened).
+    fn interrupted(&mut self, cx: &mut Context<'_>, device: &mut Device) -> bool {
+        self.interrupted = self.interrupted.saturating_add(1);
+        if self.interrupted > MAX_INTERRUPTED {
+            return self.fail(device);
+        }
+        cx.waker().wake_by_ref();
+        false
+    }
+}
+
+/// `Interrupted` results in a row, with no byte read or written, after
+/// which a stream is taken as failed: retrying it at once for ever would
+/// keep the server's task busy for good.
+const MAX_INTERRUPTED: u32 = 1024;
+
+/// A stream whose session has ended, being shut down (so that a TLS
+/// stream, say, can send its close) before it is dropped.
+struct Closing {
+    stream: Box<dyn ByteStream>,
+    /// Dropped at this time if its shutdown has not finished.
+    until: Instant,
+}
+
+/// How long a stream may take to shut down before it is dropped anyway.
+const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Streams shutting down at once, at most: past it the oldest is dropped
+/// without waiting.
+const MAX_CLOSING: usize = 256;
+
+/// Puts a stream whose session has ended on the closing list.
+fn retire(closing: &mut Vec<Closing>, stream: Box<dyn ByteStream>) {
+    if closing.len() >= MAX_CLOSING {
+        closing.remove(0);
+    }
+    closing.push(Closing {
+        stream,
+        until: Instant::now() + SHUTDOWN_TIMEOUT,
+    });
+}
+
+/// What a listener serves beside OCP.1 over TCP: `None` for that, the web
+/// options for a web listener.
+#[cfg(feature = "web")]
+type Web = Option<WebOptions>;
+#[cfg(not(feature = "web"))]
+type Web = Option<core::convert::Infallible>;
+
+/// One TCP listener and its pause after an accept error.
+struct Listener {
+    listener: TcpListener,
+    /// What it is, as bound.
+    bound: Bound,
+    pause: Pin<Box<Sleep>>,
+    paused: bool,
+    /// For a web listener, its options and its connections not yet
+    /// sessions.
+    #[cfg(feature = "web")]
+    web: Option<crate::web::Pool>,
+}
+
+/// Milliseconds since `start`, the device's clock.
+fn millis_since(start: Instant) -> u64 {
+    u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX)
+}
+
+/// What the server does after an accept error.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum AcceptError {
+    /// It concerns one incoming connection only: accept the next at once.
+    Skip,
+    /// The listener itself is unusable (it is not a listening socket, or
+    /// the system does not support accepting on it): `run` returns it.
+    Fatal,
+    /// Anything else, such as running out of file descriptors or memory:
+    /// stop accepting on that listener for [`ACCEPT_PAUSE`], serving the
+    /// open connections meanwhile, then try again.
+    Pause,
+}
+
+fn accept_error(e: &io::Error) -> AcceptError {
+    match e.kind() {
+        io::ErrorKind::ConnectionAborted
+        | io::ErrorKind::ConnectionReset
+        | io::ErrorKind::ConnectionRefused
+        | io::ErrorKind::Interrupted
+        | io::ErrorKind::WouldBlock => AcceptError::Skip,
+        io::ErrorKind::InvalidInput | io::ErrorKind::Unsupported => AcceptError::Fatal,
+        _ => AcceptError::Pause,
+    }
+}
+
+/// Everything the server's task owns while it runs.
+struct State {
+    device: Device,
+    listeners: Vec<Listener>,
+    jobs: Option<mpsc::Receiver<Job>>,
+    gate: Gate,
+    policy: Option<Policy>,
+    connections: Vec<Connection>,
+    /// Streams of ended sessions, oldest first, being shut down.
+    closing: Vec<Closing>,
+    /// Wakes the task when the oldest closing stream's time is up.
+    closing_timer: Pin<Box<Sleep>>,
+    closing_timer_at: Option<Instant>,
+    buf: Vec<u8>,
+    start: Instant,
+    timer: Pin<Box<Sleep>>,
+    /// The deadline `timer` is set to, when one is.
+    timer_at: Option<Instant>,
+}
+
+/// Gives a stream a session, as for every accepted connection: past the
+/// session limit (nobody to evict) it is shut down and dropped at once; a
+/// session evicted for it has its connection's stream shut down now.
+fn admit(
+    device: &mut Device,
+    connections: &mut Vec<Connection>,
+    closing: &mut Vec<Closing>,
+    stream: Box<dyn ByteStream>,
+    bad_data: Option<BadData>,
+    access: Access,
+    now: u64,
+) {
+    match seat(device, connections, closing, access, now) {
+        Some(session) => connections.push(Connection::new(session, stream, bad_data)),
+        None => retire(closing, stream),
+    }
+}
+
+/// What a session from `addr` on `listener` may do, by `policy` (none:
+/// full).
+fn access_of(policy: &Option<Policy>, addr: IpAddr, listener: Bound) -> Access {
+    match policy {
+        None => Access::Full,
+        Some(policy) => policy(&PeerInfo {
+            addr: addr.to_canonical(),
+            listener,
+        }),
+    }
+}
+
+/// A session for a newcomer with `access`, the connection of a session evicted for it
+/// shut down now; `None` past the session limit with nobody to evict.
+fn seat(
+    device: &mut Device,
+    connections: &mut Vec<Connection>,
+    closing: &mut Vec<Closing>,
+    access: Access,
+    now: u64,
+) -> Option<SessionId> {
+    let admitted = device.connect_with(now, access)?;
+    if let Some(evicted) = admitted.evicted {
+        if let Some(i) = connections.iter().position(|c| c.session == evicted) {
+            let c = connections.remove(i);
+            retire(closing, c.stream);
+        }
+    }
+    Some(admitted.session)
+}
+
+impl State {
+    /// One turn: writes what can be written, then polls every source and
+    /// handles what is ready. `Ready` when anything happened (the loop
+    /// turns again at once), `Pending` with a waker registered on every
+    /// source otherwise; `Ready(Err)` for a fatal accept error.
+    fn poll_turn(&mut self, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        let mut progressed = false;
+        for c in &mut self.connections {
+            progressed |= c.poll_flush(cx, &mut self.device);
+        }
+        // A flush can close a session flushed before it in this pass.
+        let mut i = 0;
+        while let Some(c) = self.connections.get(i) {
+            if c.open && self.device.is_open(c.session) {
+                i += 1;
+                continue;
+            }
+            let c = self.connections.remove(i);
+            if !c.failed {
+                retire(&mut self.closing, c.stream);
+            }
+        }
+
+        let now = millis_since(self.start);
+        for l in &mut self.listeners {
+            if l.paused {
+                if l.pause.as_mut().poll(cx).is_pending() {
+                    continue;
+                }
+                l.paused = false;
+                progressed = true;
+            }
+            // A web listener whose places are all held by connections
+            // being answered takes nothing more: the system's backlog
+            // queues them.
+            #[cfg(feature = "web")]
+            if l.web.as_ref().is_some_and(|w| !w.accepting()) {
+                continue;
+            }
+            match l.listener.poll_accept(cx) {
+                Poll::Ready(Ok((stream, from))) => {
+                    progressed = true;
+                    // Before anything is read or written: a refused
+                    // connection is closed (dropped) at once.
+                    if !self.gate.admit(from, stream.local_addr().ok(), l.bound) {
+                        drop(stream);
+                        continue;
+                    }
+                    // Without it the session still works, only slower.
+                    let _ = stream.set_nodelay(true);
+                    #[cfg(feature = "web")]
+                    if let Some(pool) = &mut l.web {
+                        pool.offer(stream, from);
+                        continue;
+                    }
+                    let access = access_of(&self.policy, from.ip(), l.bound);
+                    admit(
+                        &mut self.device,
+                        &mut self.connections,
+                        &mut self.closing,
+                        Box::new(stream),
+                        None,
+                        access,
+                        now,
+                    );
+                }
+                Poll::Ready(Err(e)) => {
+                    progressed = true;
+                    match accept_error(&e) {
+                        AcceptError::Skip => {}
+                        AcceptError::Fatal => return Poll::Ready(Err(e)),
+                        AcceptError::Pause => {
+                            l.pause.as_mut().reset(Instant::now() + ACCEPT_PAUSE);
+                            l.paused = true;
+                        }
+                    }
+                }
+                Poll::Pending => {}
+            }
+        }
+
+        // Web connections: answered, or handed over as sessions. Polled
+        // after the accepts, so that a new one registers its wakers now.
+        #[cfg(feature = "web")]
+        for l in &mut self.listeners {
+            let Some(pool) = &mut l.web else {
+                continue;
+            };
+            let (device, connections, closing, policy) = (
+                &mut self.device,
+                &mut self.connections,
+                &mut self.closing,
+                &self.policy,
+            );
+            let bound = l.bound;
+            progressed |= pool.poll(cx, |mut ws, from| {
+                match seat(
+                    device,
+                    connections,
+                    closing,
+                    access_of(policy, from, bound),
+                    now,
+                ) {
+                    Some(session) => {
+                        let bad_data = Some(ws.bad_data());
+                        connections.push(Connection::new(session, Box::new(ws), bad_data))
+                    }
+                    // No seat: closed with 1013, try again later.
+                    None => {
+                        ws.refuse();
+                        retire(closing, Box::new(ws));
+                    }
+                }
+            });
+        }
+
+        // Every job already queued, up to the bound: the output is taken
+        // only after them.
+        for _ in 0..JOBS_PER_TURN {
+            let Some(jobs) = self.jobs.as_mut() else {
+                break;
+            };
+            match jobs.poll_recv(cx) {
+                Poll::Ready(Some(Job::Run(job))) => {
+                    progressed = true;
+                    job(&mut self.device);
+                }
+                Poll::Ready(Some(Job::Stream(stream, taken, bad_data, access))) => {
+                    progressed = true;
+                    // The caller may have stopped waiting; the stream is
+                    // served anyway.
+                    let _ = taken.send(());
+                    admit(
+                        &mut self.device,
+                        &mut self.connections,
+                        &mut self.closing,
+                        stream,
+                        bad_data,
+                        access,
+                        now,
+                    );
+                }
+                // Every handle is gone; the device is served on.
+                Poll::Ready(None) => {
+                    progressed = true;
+                    self.jobs = None;
+                }
+                Poll::Pending => break,
+            }
+        }
+
+        let deadline = self
+            .device
+            .next_timeout()
+            .and_then(|ms| self.start.checked_add(Duration::from_millis(ms)));
+        if let Some(deadline) = deadline {
+            if self.timer_at != Some(deadline) {
+                self.timer.as_mut().reset(deadline);
+                self.timer_at = Some(deadline);
+            }
+            if self.timer.as_mut().poll(cx).is_ready() {
+                progressed = true;
+                // The time now, not the turn's start: the deadline has
+                // passed by this clock.
+                self.device.handle_timeout(millis_since(self.start));
+            }
+        }
+
+        // Streams shutting down: dropped once their shutdown ends (well or
+        // not) or their time is up.
+        let at = Instant::now();
+        self.closing
+            .retain_mut(|c| c.until > at && Pin::new(&mut c.stream).poll_shutdown(cx).is_pending());
+        if let Some(first) = self.closing.first() {
+            if self.closing_timer_at != Some(first.until) {
+                self.closing_timer.as_mut().reset(first.until);
+                self.closing_timer_at = Some(first.until);
+            }
+            if self.closing_timer.as_mut().poll(cx).is_ready() {
+                progressed = true;
+            }
+        }
+
+        for c in &mut self.connections {
+            progressed |= c.poll_read(cx, &mut self.device, &mut self.buf, now);
+        }
+
+        if progressed {
+            Poll::Ready(Ok(()))
+        } else {
+            Poll::Pending
+        }
+    }
+}
+
+impl Server {
+    /// A server for `device`, with the listeners to be added to the
+    /// builder.
+    pub fn builder(device: Device) -> ServerBuilder {
+        ServerBuilder {
+            device,
+            wanted: Vec::new(),
+            filter: PeerFilter::default(),
+            reporter: report_to_stderr(),
+            policy: None,
+        }
+    }
+
+    /// Every listener, in the order the builder was given them, with the
+    /// ports the system chose.
+    pub fn bound(&self) -> &[Bound] {
+        &self.bound
+    }
+
+    /// The first listener's address (with the port chosen when the address
+    /// gave port 0); 0.0.0.0:0 when the server has none.
+    pub fn local_addr(&self) -> SocketAddr {
+        self.bound
+            .first()
+            .map(|b| b.addr)
+            .unwrap_or_else(|| SocketAddr::from((Ipv4Addr::UNSPECIFIED, 0)))
+    }
+
+    /// Serves the device until a listener itself is unusable (an accept
+    /// error of kind `InvalidInput` or `Unsupported`, which is returned).
+    /// An accept error about one incoming connection (aborted, reset,
+    /// refused, interrupted) is skipped; any other (running out of file
+    /// descriptors or memory, say) stops that listener accepting for 100 ms,
+    /// the open connections still served, and is not reported. Each
+    /// connection, accepted (`TCP_NODELAY` on) or handed over with
+    /// [`DeviceHandle::accept_stream`], gets a session; one the device has
+    /// no session for (past `Limits::max_sessions`, nobody to evict) is
+    /// closed at once, and a session evicted to make room has its
+    /// connection closed. The connection is closed when the device closes
+    /// the session (its stream shut down with `poll_shutdown`, given up to
+    /// 5 s, then dropped; a stream that failed is dropped at once), and the session when the peer ends the stream (a read
+    /// of 0 bytes) or the stream fails. Keep-alives and session time-outs
+    /// are handled when due, with or without traffic; the device's clock
+    /// counts milliseconds from the start of `run`.
+    pub async fn run(self) -> io::Result<()> {
+        let Server {
+            listeners,
+            bound,
+            device,
+            jobs,
+            gate,
+            policy,
+        } = self;
+        let start = Instant::now();
+        let mut state = State {
+            device,
+            listeners: listeners
+                .into_iter()
+                .zip(bound)
+                .map(|((listener, web), bound)| {
+                    #[cfg(not(feature = "web"))]
+                    let _: Web = web;
+                    Listener {
+                        listener,
+                        bound,
+                        pause: Box::pin(sleep_until(start)),
+                        paused: false,
+                        #[cfg(feature = "web")]
+                        web: web.map(crate::web::Pool::new),
+                    }
+                })
+                .collect(),
+            jobs: Some(jobs),
+            gate,
+            policy,
+            connections: Vec::new(),
+            closing: Vec::new(),
+            closing_timer: Box::pin(sleep_until(start)),
+            closing_timer_at: None,
+            buf: vec![0u8; READ_CHUNK],
+            start,
+            timer: Box::pin(sleep_until(start)),
+            timer_at: None,
+        };
+        loop {
+            poll_fn(|cx| state.poll_turn(cx)).await?;
+            // A turn that did something returns at once; a stream that is
+            // always ready (one that takes no part in tokio's work budget,
+            // as a user's stream need not) would keep the task in the loop
+            // for good. One unit of budget per turn makes the task yield to
+            // the runtime once the budget is spent.
+            tokio::task::coop::consume_budget().await;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn accept_errors_are_sorted() {
+        for kind in [
+            io::ErrorKind::ConnectionAborted,
+            io::ErrorKind::ConnectionReset,
+            io::ErrorKind::Interrupted,
+        ] {
+            assert_eq!(accept_error(&kind.into()), AcceptError::Skip, "{kind:?}");
+        }
+        for kind in [io::ErrorKind::InvalidInput, io::ErrorKind::Unsupported] {
+            assert_eq!(accept_error(&kind.into()), AcceptError::Fatal, "{kind:?}");
+        }
+        for kind in [io::ErrorKind::OutOfMemory, io::ErrorKind::Other] {
+            assert_eq!(accept_error(&kind.into()), AcceptError::Pause, "{kind:?}");
+        }
+        // EMFILE and ENFILE: out of file descriptors.
+        #[cfg(unix)]
+        for errno in [24, 23] {
+            let e = io::Error::from_raw_os_error(errno);
+            assert_eq!(accept_error(&e), AcceptError::Pause, "{e}");
+        }
+    }
+}

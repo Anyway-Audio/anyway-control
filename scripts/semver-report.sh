@@ -15,16 +15,16 @@
 # checks".
 #
 # Frozen crates (gate M-B-09's proposal; edit the list to change it):
-#   aes70-model, aes70-ocp1, aes70-device, aes70-controller
-# Reported only: aes70-net (its tokio-tungstenite types are exempt) and
-# aes70-web. Not checked: aes70-discovery, oca and aes70-gen (not
+#   anyway-control-model, anyway-control-ocp1, anyway-control-device, anyway-control-client
+# Reported only: anyway-control-net (its tokio-tungstenite types are exempt) and
+# anyway-control-web. Not checked: anyway-control-discovery, anyway-control-cli and anyway-control-gen (not
 # published), and the `test-support` features (no stability promise).
 #
 # Needs cargo-semver-checks on the PATH (CI installs a pinned version: see
 # .github/workflows/ci.yml) and network access to crates.io.
 
 set -uo pipefail
-frozen=" aes70-model aes70-ocp1 aes70-device aes70-controller "
+frozen=" anyway-control-model anyway-control-ocp1 anyway-control-device anyway-control-client "
 root=$(git rev-parse --show-toplevel 2>/dev/null || pwd)
 cd "$root"
 
@@ -93,12 +93,12 @@ check() { # $1 = crate, rest = arguments for cargo semver-checks
 }
 
 # With the features a user gets.
-check aes70-model --default-features
-check aes70-ocp1 --default-features
-check aes70-device --default-features --features std
-check aes70-controller --default-features --features std
-check aes70-net --default-features --features controller,device,websocket,web
-check aes70-web --default-features
+check anyway-control-model --default-features
+check anyway-control-ocp1 --default-features
+check anyway-control-device --default-features --features std
+check anyway-control-client --default-features --features std
+check anyway-control-net --default-features --features controller,device,websocket,web
+check anyway-control-web --default-features
 
 {
   echo "## Semver report"
