@@ -19,8 +19,10 @@
 # with a SKIP line when the target or the CLI is missing.
 #
 # Fails (exit 1) when the module after wasm-bindgen is more than
-# 200,000 bytes gzipped (-9): the budget for this stage, set by the
-# project; $WEB_GZIP_BUDGET overrides it.
+# 200,000 bytes gzipped (-9): the budget, 200 KB, the project's decision.
+# Measured 186,601 bytes (567,330 raw) on 2026-12-17 with wasm-bindgen
+# 0.2.130, so the margin is 13,399 bytes, 7.2 %. $WEB_GZIP_BUDGET overrides
+# it. CI runs this script (AES70_REQUIRE_WEB=1: a missing tool fails it).
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 . scripts/web-common.sh
