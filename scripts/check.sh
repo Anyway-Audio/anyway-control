@@ -64,30 +64,10 @@ cargo check -p aes70-net --no-default-features --features websocket
 cargo check -p aes70-net --no-default-features --features web
 cargo check -p aes70-net --no-default-features --features websocket,unstable-tungstenite
 cargo test -p aes70-net --no-default-features --features web,controller
-if rustup toolchain list 2>/dev/null | grep -q '^1\.81\.0'; then
-    cargo +1.81.0 check -p aes70-model -p aes70-ocp1 -p aes70-discovery
-else
-    skip "Rust 1.81.0 not installed; aes70-model, aes70-ocp1 and aes70-discovery not checked on their rust-version"
-fi
-if rustup toolchain list 2>/dev/null | grep -q '^1\.82\.0'; then
-    cargo +1.82.0 check -p aes70-device
-else
-    skip "Rust 1.82.0 not installed; aes70-device not checked on its rust-version"
-fi
-if rustup toolchain list 2>/dev/null | grep -q '^1\.83\.0'; then
-    cargo +1.83.0 check -p aes70-controller
-    cargo +1.83.0 check -p aes70-web --features wasm
-else
-    skip "Rust 1.83.0 not installed; aes70-controller and aes70-web not checked on their rust-version"
-fi
-if rustup toolchain list 2>/dev/null | grep -q '^1\.85\.0'; then
-    cargo +1.85.0 check -p aes70-net --all-features
-    # Its network side needs 1.85, not the crate's 1.81: never built on 1.81.0.
-    cargo +1.85.0 check -p aes70-discovery --features net
-    cargo +1.85.0 check -p aes70-discovery --all-features
-else
-    skip "Rust 1.85.0 not installed; aes70-net and aes70-discovery's feature net not checked on their rust-version"
-fi
+# Each library crate on the rust-version it declares, with all its
+# features (the table and its checks against Cargo.toml are in the script).
+# A missing toolchain is a SKIP, and an error with AES70_REQUIRE_TOOLCHAINS=1.
+scripts/msrv.sh
 if [ -f reference/AES70-2-2024-AnnexA.xmi ]; then
     cargo run -q -p aes70-gen -- --xmi reference/AES70-2-2024-AnnexA.xmi --out crates/aes70-model/src/generated --ocp1-out crates/aes70-ocp1/src --device-out crates/aes70-device/src --controller-out crates/aes70-controller/src --check
 elif [ "${AES70_REQUIRE_MODEL:-}" = "1" ]; then
@@ -103,7 +83,8 @@ cargo build -p aes70-controller --target thumbv7em-none-eabihf
 cargo build -p aes70-discovery --target thumbv7em-none-eabihf
 # The browser's AES70 client is these cores compiled to WebAssembly: they
 # must keep building for wasm32-unknown-unknown, with and without std.
-if rustup target list --installed 2>/dev/null | grep -qx 'wasm32-unknown-unknown'; then
+wasm_targets="$(rustup target list --installed 2>/dev/null || true)"
+if grep -qx 'wasm32-unknown-unknown' <<<"$wasm_targets"; then
     cargo build -p aes70-model --target wasm32-unknown-unknown
     cargo build -p aes70-ocp1 --target wasm32-unknown-unknown
     cargo build -p aes70-device --target wasm32-unknown-unknown

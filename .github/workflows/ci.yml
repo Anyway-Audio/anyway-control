@@ -34,17 +34,16 @@ jobs:
           toolchain: stable
           components: rustfmt, clippy
           targets: thumbv7em-none-eabihf, wasm32-unknown-unknown
-      # The script checks aes70-model, aes70-ocp1 and aes70-discovery on
-      # 1.81.0, aes70-device on 1.82.0, aes70-controller and aes70-web on
-      # 1.83.0, and aes70-net and aes70-discovery's feature net on 1.85.0,
-      # their rust-versions; here a missing one fails the check
-      # (AES70_REQUIRE_TOOLCHAINS below).
-      - name: Rust 1.81.0, the rust-version of aes70-model and aes70-ocp1
-        run: rustup toolchain install 1.81.0 --profile minimal
-      - name: Rust 1.82.0 and 1.83.0, the rust-versions of aes70-device, aes70-controller and aes70-web
-        run: rustup toolchain install 1.82.0 1.83.0 --profile minimal
-      - name: Rust 1.85.0, the rust-version of aes70-net and of aes70-discovery's feature net
-        run: rustup toolchain install 1.85.0 --profile minimal
+      # scripts/check.sh runs scripts/msrv.sh: each library crate on the
+      # rust-version it declares, every feature on (1.81.0 to 1.85.0 at
+      # present; the script lists them and checks its table against the
+      # Cargo.toml files). Here a missing toolchain fails the check
+      # (AES70_REQUIRE_TOOLCHAINS below): no MSRV check is skipped.
+      - name: The Rust versions of the crates (scripts/msrv.sh --list)
+        run: |
+          for toolchain in $(scripts/msrv.sh --list); do
+            rustup toolchain install "$toolchain" --profile minimal
+          done
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           # The wasm-bindgen CLI built below, kept with the build cache
@@ -66,6 +65,16 @@ jobs:
           # Nor may a toolchain check (1.81.0 to 1.85.0, the wasm target).
           AES70_REQUIRE_TOOLCHAINS: "1"
         run: scripts/check.sh
+      # The wasm size budget (gate M-B-11): aes70-web's module after
+      # wasm-bindgen, gzipped -9, at most 200,000 bytes. Measured 186,601
+      # on 2026-12-17 (wasm-bindgen 0.2.130, stable Rust of that day), so
+      # the budget leaves 13,399 bytes (7.2 %) for the toolchain's drift.
+      # A missing tool is an error here, not a skip. Linux only: the figure
+      # is one number, and gzip differs by system.
+      - name: wasm size budget
+        env:
+          AES70_REQUIRE_WEB: "1"
+        run: scripts/web-size.sh
       # Multicast DNS on loopback only, as Paradiso's CI runs paradiso-dns's
       # driver_loopback: aes70-discovery's announcer and browser, then
       # virtual amplifiers and oca browse / oca by name in two processes,
@@ -91,12 +100,11 @@ jobs:
           toolchain: stable
           components: rustfmt, clippy
           targets: thumbv7em-none-eabihf, wasm32-unknown-unknown
-      - name: Rust 1.81.0, the rust-version of aes70-model and aes70-ocp1
-        run: rustup toolchain install 1.81.0 --profile minimal
-      - name: Rust 1.82.0 and 1.83.0, the rust-versions of aes70-device, aes70-controller and aes70-web
-        run: rustup toolchain install 1.82.0 1.83.0 --profile minimal
-      - name: Rust 1.85.0, the rust-version of aes70-net and of aes70-discovery's feature net
-        run: rustup toolchain install 1.85.0 --profile minimal
+      - name: The Rust versions of the crates (scripts/msrv.sh --list)
+        run: |
+          for toolchain in $(scripts/msrv.sh --list); do
+            rustup toolchain install "$toolchain" --profile minimal
+          done
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           # The wasm-bindgen CLI built below, kept with the build cache
@@ -159,3 +167,26 @@ jobs:
             echo "Sign commits off with 'git commit -s' (see CONTRIBUTING.md)."
             exit 1
           fi
+
+  # cargo-semver-checks against the last version of each published library
+  # crate on crates.io (scripts/semver-report.sh says which and why).
+  # BLOCKING for the frozen crates (aes70-model, aes70-ocp1, aes70-device,
+  # aes70-controller) once the crate's version is a beta or later and so is
+  # its baseline's (the latest on crates.io): between alphas, and for the
+  # first beta (whose baseline is an alpha), any change is allowed, so a
+  # break found is a warning. aes70-net and aes70-web only report. A check
+  # that could not run (the tool, a build, crates.io) fails the job, so a
+  # broken tool is never read as "nothing found".
+  semver:
+    name: Semver (blocking for the frozen crates from beta)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable branch
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - name: cargo-semver-checks 0.52.0
+        run: cargo install --locked cargo-semver-checks@0.52.0
+      - name: Breaking changes against crates.io
+        run: scripts/semver-report.sh

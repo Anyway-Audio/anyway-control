@@ -31,7 +31,10 @@ web_skip() {
 # target or the CLI is missing; exits on a build failure.
 web_build() {
     local target="$1"
-    if ! rustup target list --installed 2>/dev/null | grep -qx 'wasm32-unknown-unknown'; then
+    # Captured first: under pipefail, `grep -q` ending a pipe early can fail it.
+    local targets
+    targets="$(rustup target list --installed 2>/dev/null || true)"
+    if ! grep -qx 'wasm32-unknown-unknown' <<<"$targets"; then
         web_skip "target wasm32-unknown-unknown not installed (rustup target add wasm32-unknown-unknown)"
         return 1
     fi
