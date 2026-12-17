@@ -60,6 +60,16 @@ wait_for() {
     return 1
 }
 
+# Like wait_for, but only in the lines after the first $2 lines of file $1.
+wait_for_after() {
+    local file="$1" skip="$2" pattern="$3" secs="$4"
+    for _ in $(seq 1 $((secs * 10))); do
+        tail -n +"$((skip + 1))" "$file" 2>/dev/null | grep -qE -- "$pattern" && return 0
+        sleep 0.1
+    done
+    return 1
+}
+
 failed=0
 ok() { echo "OK   $1"; }
 bad() {
@@ -119,7 +129,9 @@ if grep -q '^# reconnected$' "$work/tcp" "$work/ws"; then
     bad "a controller reconnected while no device ran"
 fi
 
-# A new device process, the same ports, its gain 0 dB.
+# A new device process, the same ports, its gain 0 dB. Lines before this
+# point (the old device's 0 and -6 dB) do not count for what follows.
+tcp_before="$(wc -l <"$work/tcp")" ws_before="$(wc -l <"$work/ws")"
 old_tcp="$tcp_port" old_web="$web_port"
 start_amp "$old_tcp" "127.0.0.1:$old_web"
 if [ "$tcp_port" != "$old_tcp" ] || [ "$web_port" != "$old_web" ]; then
@@ -128,11 +140,16 @@ fi
 echo "virtual-amp restarted (pid $amp_pid)"
 expect "tcp controller reconnects" "$work/tcp" '^# reconnected$' 40
 expect "ws controller reconnects" "$work/ws" '^# reconnected$' 40
-# The last line about the gain must be the new device's 0 dB, not the dead
+# A fresh 0 dB line after the restart: the new device's value, not the dead
 # device's -6 dB shown as live.
-expect "tcp controller shows the new device's 0 dB" "$work/tcp" '^Ch 1/Gain\.Gain = 0$' 10
-expect "ws controller shows the new device's 0 dB" "$work/ws" '^Ch 1/Gain\.Gain = 0$' 10
 for f in tcp ws; do
+    before="$tcp_before"
+    [ "$f" = ws ] && before="$ws_before"
+    if wait_for_after "$work/$f" "$before" '^Ch 1/Gain\.Gain = 0$' 10; then
+        ok "$f controller shows the new device's 0 dB after the restart"
+    else
+        bad "$f controller did not show 0 dB after the restart"
+    fi
     last="$(grep '^Ch 1/Gain\.Gain = ' "$work/$f" | tail -n 1)"
     if [ "$last" = 'Ch 1/Gain.Gain = 0' ]; then
         ok "$f controller's last gain line is 0 dB"

@@ -157,18 +157,20 @@ jobs:
   # a missing AES70py an error, not a skip. A MISMATCH fails the job;
   # LIBRARY-FAULT lines (defects in AES70py, listed by the script) do not.
   aes70py:
-    name: AES70py (interop and device check)
+    name: AES70py
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable branch
         with:
           toolchain: stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-      - name: AES70py 1.2 in a virtual environment
+      - name: AES70py 1.2, promise and six, by hash, in a virtual environment
         run: |
           python3 -m venv "$RUNNER_TEMP/aes70py-venv"
-          "$RUNNER_TEMP/aes70py-venv/bin/python" -m pip install --disable-pip-version-check aes70py==1.2
+          "$RUNNER_TEMP/aes70py-venv/bin/python" -m pip install --disable-pip-version-check --require-hashes --no-deps -r scripts/aes70py-requirements.txt
           "$RUNNER_TEMP/aes70py-venv/bin/python" --version
       - name: Wire codec against AES70py (scripts/interop.sh)
         env:

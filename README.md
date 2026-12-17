@@ -80,6 +80,10 @@ read and write every control the device exposes.
   can forge. `PeerFilter::Any` removes even that.
 - A server can give every peer but this machine read-only sessions
   (`network_access(Access::ReadOnly)`); nothing does by default.
+  "This machine" means loopback: a remote peer arriving through a proxy or
+  forward on the device's machine (a container's userland proxy, an SSH
+  `-L` forward, a reverse proxy) comes from 127.0.0.1 and gets full access,
+  and so does any local program.
 - The control page's rule that phones are view-only is a rule of the page's
   layout, not security: any other client on the network can still write.
 - Run a device only on a network whose users you trust, and keep it off the
