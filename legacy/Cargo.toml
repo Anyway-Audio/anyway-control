@@ -1,0 +1,5 @@
+# The last releases of the old aes70-* crates (see README.md). A workspace of
+# its own, excluded from the root workspace.
+[workspace]
+resolver = "2"
+members = ["aes70-*", "smoke"]
