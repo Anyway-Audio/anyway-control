@@ -779,4 +779,10 @@ async fn an_origin_list_changed_while_serving() {
     list.set([a]).unwrap();
     assert_eq!(upgrade_status(web, a).await, 101);
     assert_eq!(upgrade_status(web, b).await, 403);
+    // As from DNS-SD: an SRV target with its dot, and a bad record that
+    // neither blocks the update nor keeps a stale entry.
+    let refused = list.set_lossy(["engine-2.local.:65080", "https://x.local"]);
+    assert_eq!(refused.len(), 1);
+    assert_eq!(upgrade_status(web, b).await, 101);
+    assert_eq!(upgrade_status(web, a).await, 403);
 }

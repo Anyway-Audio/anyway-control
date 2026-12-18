@@ -1098,7 +1098,13 @@ fn an_origin_list_refuses_what_is_not_an_http_origin() {
         "http://10.0.0.7:65536",
         "http://127.1",
         "http://0x7f.0.0.1",
-        "http://engine.local.",
+        "http://engine.local..",
+        "http://engine.local..:65080",
+        ".",
+        "http://.:80",
+        "[fd00::7].:80",
+        "http://bücher.local:65080",
+        "http://engine-é.local",
         "http://[fe80::1%25eth0]:80",
         "http://[::ffff:10.0.0.1]",
         "http://",
@@ -1231,4 +1237,165 @@ async fn the_upgrade_reads_the_origin_list() {
          Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\nOrigin: {b}\r\n\r\n"
     );
     assert_eq!(exchange(rebound.as_bytes(), options).await.0.status, 403);
+}
+
+/// One trailing dot of a name (an SRV target's) is dropped on input; an
+/// `Origin` with one is still refused.
+#[test]
+fn an_origin_list_drops_one_trailing_dot() {
+    let list = OriginList::new();
+    for given in [
+        "engine-2.local.:65080",
+        "http://engine-2.local.:65080",
+        "http://Engine-2.Local.:65080",
+    ] {
+        assert_eq!(list.insert(given).map(|_| ()), Ok(()), "{given}");
+    }
+    list.insert("engine-3.local.").unwrap();
+    list.insert("10.0.0.7.:65080").unwrap();
+    assert_eq!(
+        list.to_vec(),
+        [
+            "http://10.0.0.7:65080",
+            "http://engine-2.local:65080",
+            "http://engine-3.local:80",
+        ]
+    );
+    let options = WebOptions::default().listed(list);
+    let host = "127.0.0.1:65080";
+    assert!(origin_allowed(
+        "http://engine-2.local:65080",
+        host,
+        &options
+    ));
+    assert!(!origin_allowed(
+        "http://engine-2.local.:65080",
+        host,
+        &options
+    ));
+    assert!(!origin_allowed("http://engine-3.local.", host, &options));
+}
+
+/// Names are ASCII: an internationalised name is refused, its punycode
+/// form (what a browser sends) is taken and matched.
+#[test]
+fn an_origin_list_takes_punycode_not_unicode() {
+    let list = OriginList::new();
+    let e = list.insert("http://bücher.local:65080").unwrap_err();
+    assert!(!e.list_full());
+    assert_eq!(e.text(), "http://bücher.local:65080");
+    list.insert("http://xn--bcher-kva.local:65080").unwrap();
+    let options = WebOptions::default().listed(list);
+    let host = "127.0.0.1:65080";
+    assert!(origin_allowed(
+        "http://xn--bcher-kva.local:65080",
+        host,
+        &options
+    ));
+    assert!(!origin_allowed("http://bücher.local:65080", host, &options));
+    assert!(!origin_allowed(
+        "http://xn--bcher-kvb.local:65080",
+        host,
+        &options
+    ));
+}
+
+/// The Origin side under `Listed` with a list: a port not written is 80,
+/// the scheme in capitals is refused, null is allow_null_origin's alone.
+#[test]
+fn listed_origins_and_the_edges_of_the_origin_rule() {
+    let list = OriginList::new();
+    list.set(["engine-3.local:80", "http://10.0.0.7:65080"])
+        .unwrap();
+    let mut options = WebOptions::default().listed(list.clone());
+    let host = "127.0.0.1:65080";
+    assert!(origin_allowed("http://engine-3.local", host, &options));
+    assert!(origin_allowed("http://engine-3.local:80", host, &options));
+    assert!(!origin_allowed("HTTP://10.0.0.7:65080", host, &options));
+    assert!(!origin_allowed("Http://engine-3.local", host, &options));
+    assert!(!origin_allowed("null", host, &options));
+    assert!(list.insert("null").is_err());
+    options.allow_null_origin = true;
+    assert!(origin_allowed("null", host, &options));
+    assert!(origin_allowed("http://10.0.0.7:65080", host, &options));
+    assert!(!origin_allowed("http://10.0.0.8:65080", host, &options));
+}
+
+/// set_lossy sets every valid entry at once and returns the refused ones;
+/// engines that left are gone even when a record is bad.
+#[test]
+fn set_lossy_keeps_the_valid_and_returns_the_rest() {
+    let list = OriginList::new();
+    list.set(["http://10.0.0.1:65080", "http://gone.local:65080"])
+        .unwrap();
+    let refused = list.set_lossy([
+        "http://10.0.0.7:65080",
+        "https://bad.local",
+        "engine-2.local.:65080",
+        "http://bücher.local",
+        "http://10.0.0.7:65080",
+    ]);
+    let texts: Vec<&str> = refused.iter().map(|r| r.text()).collect();
+    assert_eq!(texts, ["https://bad.local", "http://bücher.local"]);
+    assert!(refused.iter().all(|r| !r.list_full()));
+    assert_eq!(
+        list.to_vec(),
+        ["http://10.0.0.7:65080", "http://engine-2.local:65080"]
+    );
+    assert!(list.set_lossy(["nonsense/"]).len() == 1);
+    assert!(list.is_empty());
+}
+
+/// A bound on the list: insert and set refuse past it, set_lossy keeps the
+/// first ones.
+#[test]
+fn an_origin_list_with_a_limit() {
+    assert_eq!(OriginList::new().limit(), None);
+    let list = OriginList::with_limit(2);
+    assert_eq!(list.limit(), Some(2));
+    list.insert("a.local:1").unwrap();
+    list.insert("b.local:1").unwrap();
+    let e = list.insert("c.local:1").unwrap_err();
+    assert!(e.list_full());
+    assert!(e.to_string().contains("full"), "{e}");
+    assert_eq!(list.insert("http://A.local:1"), Ok(false));
+    let e = list
+        .set(["x.local:1", "y.local:1", "x.local:1", "z.local:1"])
+        .unwrap_err();
+    assert!(e.list_full());
+    assert_eq!(e.text(), "z.local:1");
+    assert_eq!(list.to_vec(), ["http://a.local:1", "http://b.local:1"]);
+    let refused = list.set_lossy(["bad/", "x.local:1", "y.local:1", "z.local:1"]);
+    let texts: Vec<(&str, bool)> = refused.iter().map(|r| (r.text(), r.list_full())).collect();
+    assert_eq!(texts, [("bad/", false), ("z.local:1", true)]);
+    assert_eq!(list.to_vec(), ["http://x.local:1", "http://y.local:1"]);
+    assert!(list.remove("x.local:1"));
+    list.insert("z.local:1").unwrap();
+    // A clone shares the bound.
+    assert!(list.clone().insert("w.local:1").unwrap_err().list_full());
+    assert!(OriginList::with_limit(0).insert("a.local").is_err());
+}
+
+/// allow_origin's fixed origins are compared normalised, as the list's.
+#[test]
+fn allowed_origins_are_compared_normalised() {
+    let mut options = WebOptions::default()
+        .allow_origin("[FD00:0::7]:80")
+        .allow_origin("engine.local")
+        .allow_origin("http://other.local.:65080")
+        .allow_origin("not an origin");
+    options.origin_policy = OriginPolicy::Listed;
+    let host = "127.0.0.1:65080";
+    for (origin, want) in [
+        ("http://[fd00::7]", true),
+        ("http://[fd00::7]:80", true),
+        ("http://engine.local", true),
+        ("http://engine.local:80", true),
+        ("http://other.local:65080", true),
+        ("http://engine.local:8080", false),
+        ("http://[fd00::8]", false),
+        ("http://not an origin", false),
+    ] {
+        assert_eq!(origin_allowed(origin, host, &options), want, "{origin}");
+    }
 }

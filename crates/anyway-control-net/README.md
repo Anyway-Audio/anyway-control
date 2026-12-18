@@ -527,20 +527,45 @@ the `Host` and is refused.
 An `OriginList` is a handle to one shared list, cheap to clone: give one
 clone to `WebOptions::listed` (which also sets `OriginPolicy::Listed`) and
 keep another to change it with `insert`, `remove`, `set` (the whole list
-at once, all or nothing) and `clear`. It takes `http://host[:port]` or
-`host[:port]`, the port 80 when not written, read by the strict rules
-below and stored normalised as `http://host:port` (`Engine-2.Local` is
-`engine-2.local`, `[fd00:0::7]` is `[fd00::7]`); `https`, `ws`, `null`, a
-path or user information is refused with `BadOrigin`. An `Origin` matches
-an entry when it reads to the same host and port: no wildcard, no
-sub-domain. Each upgrade reads the list as it checks its `Origin`, so a
-change applies to every upgrade after it. A session already open is not
-closed when its origin is removed (the origin is checked at the upgrade
-only); stop and start the server to end such sessions. The engine's own
-page needs no entry, whatever port the listener got: under `Listed` the
-request's own `Host` is accepted as under `SameHost`. To accept the own
-page under another name as well, insert that origin after `start`, with
-the port from `Server::bound`.
+at once, all or nothing), `set_lossy` (the whole list at once, from the
+valid entries; the refused ones are returned) and `clear`. It takes
+`http://host[:port]` or `host[:port]`, the port 80 when not written, drops
+one trailing dot of a name (an SRV target such as `engine-2.local.`; an
+`Origin` with a dot is still refused), reads the host by the strict rules
+below and stores it normalised as `http://host:port` (`Engine-2.Local` is
+`engine-2.local`, `[fd00:0::7]` is `[fd00::7]`). `https`, `ws`, `null`, a
+path, user information, or a name that is not ASCII is refused with
+`BadOrigin`: there is no IDNA conversion here, so convert an
+internationalised name to its punycode form (`xn--…`, what a browser
+sends) first. An `Origin` matches an entry when it reads to the same host
+and port: no wildcard, no sub-domain. The fixed origins of
+`WebOptions::allow_origin` are compared in the same normalised form.
+
+Feed the list from DNS-SD with `set_lossy`, once per change, built from
+the whole set of engines found (both forms of each: its address and its
+`.local` name): one bad record then neither blocks the update nor leaves
+engines that have left in the list, and an upgrade never sees part of
+the old list and part of the new (as `clear` followed by `insert` would
+show). The entries come from the network: make the list with
+`OriginList::with_limit(n)` (past `n`, `insert` and `set` refuse and
+`set_lossy` keeps the first `n`), or cap what you feed it; `new()` has no
+bound. The list is only as trustworthy as what feeds it: DNS-SD is not
+authenticated, so any host of the local network that announces itself as
+an engine gets its page listed. The `Origin` check keeps out pages of
+remote web sites and unannounced local pages, not hosts of the local
+network, which can connect without a browser and send no `Origin`.
+
+Each upgrade reads the list as it checks its `Origin`, so a change applies
+to every upgrade after it. A session already open is not closed when its
+origin is removed: the origin is checked at the upgrade only and a session
+keeps no record of it, so there is no way to close the sessions of one
+origin. Every session ends only with the server, by aborting the task that
+runs `Server::run`; that drops the `Device` and its state, and a new
+listener may get another port (port 0, or `web_or`'s fallback). The
+engine's own page needs no entry, whatever port the listener got: under
+`Listed` the request's own `Host` is accepted as under `SameHost`. To
+accept the own page under another name as well, insert that origin after
+`start`, with the port from `Server::bound`.
 
 ```rust
 # #[cfg(feature = "web")]
@@ -559,9 +584,8 @@ let (server, _handle) = Server::builder(device)
 let port = server.bound()[0].addr.port();
 tokio::spawn(server.run());
 // Later, whenever the engines found change: both forms of each engine.
-engines
-    .set(["http://192.168.1.20:65080", "http://engine-2.local:65080"])
-    .expect("http origins");
+let refused = engines.set_lossy(["http://192.168.1.20:65080", "engine-2.local.:65080"]);
+assert!(refused.is_empty());
 // This engine's page by name, beside its own Host (accepted already).
 engines.insert(&format!("amp-1.local:{port}")).expect("an http origin");
 assert!(engines.contains("http://Engine-2.local:65080"));
@@ -721,18 +745,26 @@ reads.
 Not released yet. Additions only.
 
 - `web::OriginList`: the origins `OriginPolicy::Listed` accepts, changeable
-  while the server runs (`insert`, `remove`, `set`, `clear`, `contains`,
-  `len`, `is_empty`, `to_vec`), with `BadOrigin` for a text that is not an
-  `http` origin. New field `WebOptions::origin_list` (an empty list by
-  default) and `WebOptions::listed(list)`, which sets `Listed` and the
-  list. Read at each upgrade; open sessions are not closed when their
-  origin is removed. `allow_origin` and `allowed_origins` work as before,
-  beside the list.
+  while the server runs (`new`, `with_limit`, `limit`, `insert`, `remove`,
+  `set`, `set_lossy`, `clear`, `contains`, `len`, `is_empty`, `to_vec`),
+  with `BadOrigin` (`text`, `list_full`) for an origin refused. New field
+  `WebOptions::origin_list` (an empty list by default) and
+  `WebOptions::listed(list)`, which sets `Listed` and the list. Read at
+  each upgrade; open sessions are not closed when their origin is removed.
+- `allow_origin`'s fixed origins are now compared normalised, as the
+  list's: `engine.local` (no port) means port 80 and matches
+  `http://engine.local`, `[FD00:0::7]:80` matches `http://[fd00::7]`, and
+  `http://` before the host is taken. Entries that matched before still
+  match; entries that could never match (no port, IPv6 written longer)
+  now do.
 
-## Changes since 0.1.0-alpha.6
+## Changes in 0.1.0-alpha.8
 
-Not released yet. One change of behaviour, the first entry; the rest are
-additions.
+None to this crate's code or API (the workspace version only).
+
+## Changes in 0.1.0-alpha.7
+
+One change of behaviour, the first entry; the rest are additions.
 
 - **Behaviour change:** a server's listeners now refuse connections from
   outside loopback and the local subnet the connection arrived on

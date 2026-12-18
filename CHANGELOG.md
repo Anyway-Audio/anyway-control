@@ -12,18 +12,26 @@ note were written under the old names and stay as written.
 - `anyway-control-net` (feature `web`): an allowed-origins list that can
   change while the server runs. `web::OriginList` is a handle to one shared
   list, cheap to clone, with `insert`, `remove`, `set` (all or nothing),
-  `clear`, `contains`, `len`, `is_empty` and `to_vec`; `web::BadOrigin` is
-  its error for a text that is not an `http` origin. Origins are stored
-  normalised (`http://host:port`, port 80 when not written, host read by
-  the listener's strict rules) and matched exactly. `WebOptions::listed`
+  `set_lossy` (the valid entries at once, the refused returned), `clear`,
+  `contains`, `len`, `is_empty`, `to_vec`, and an optional bound
+  (`with_limit`, `limit`); `web::BadOrigin` is its error. Origins are
+  stored normalised (`http://host:port`, port 80 when not written, one
+  trailing dot of a name dropped, host read by the listener's strict
+  rules; ASCII names only, so internationalised names go in as punycode)
+  and matched exactly. `WebOptions::listed`
   sets `OriginPolicy::Listed` with a list; the new field
   `WebOptions::origin_list` holds it (an empty list by default). Each
   WebSocket upgrade reads the list; sessions already open are not closed
-  when their origin is removed. Additive: `allow_origin`,
-  `allowed_origins` and every other constructor work as before; the `Host`
-  rule and the peer filter are unchanged.
+  when their origin is removed. The list is only as trustworthy as what
+  feeds it (DNS-SD is not authenticated). Additive: `allow_origin` and
+  every other constructor work as before; the `Host` rule and the peer
+  filter are unchanged.
+- `anyway-control-net`: `allow_origin`'s fixed origins are compared in the
+  same normalised form as the list's. Every entry that matched before
+  still matches; entries that could never match (written without a port,
+  or an IPv6 literal written longer) now match their origin.
 
-## Unreleased: 0.1.0-alpha.8, `anyway-control-discovery` published
+## 0.1.0-alpha.8, `anyway-control-discovery` published
 
 - `anyway-control-discovery` is published on crates.io (it had
   `publish = false`) so that Anyway Route can announce itself by mDNS with
