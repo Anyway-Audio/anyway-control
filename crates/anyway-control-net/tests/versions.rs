@@ -6,9 +6,8 @@
 //! `Cargo.toml` leaves the file out of the package (`exclude`); it runs in
 //! the repository.
 
-/// The published crates (the five, and anyway-control-web, first published with
-/// 0.1.0-alpha.6; anyway-control-discovery is read too, though not yet published)
-/// are one release: every dependency on a sibling that
+/// The published crates (the five, anyway-control-web and anyway-control-discovery,
+/// published from 0.1.0-alpha.8) are one release: every dependency on a sibling that
 /// carries a version carries exactly the workspace version.
 #[test]
 fn versions_agree() {
@@ -60,7 +59,7 @@ fn versions_agree() {
             }
         }
     }
-    // ocp1 1, device 2, controller 3, net 4, web 3, discovery 1; the model
-    // has none.
-    assert_eq!(pins, 14, "every sibling dependency of the published crates");
+    // ocp1 1, device 2, controller 3, net 4, web 3, discovery 3 (model, and net and device
+    // for its server feature); the model has none.
+    assert_eq!(pins, 16, "every sibling dependency of the published crates");
 }
