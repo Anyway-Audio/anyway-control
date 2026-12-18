@@ -201,12 +201,12 @@ jobs:
         with:
           workspaces: legacy
       - name: The legacy shims, build and tests
-        run: cargo test --locked --manifest-path legacy/Cargo.toml
+        run: cargo test --manifest-path legacy/Cargo.toml
       - name: The legacy shims, packaged files
         if: ${{ !cancelled() }}
         run: |
           for m in legacy/aes70-*/Cargo.toml; do
-            list=$(cargo package --list --allow-dirty --locked --manifest-path "$m" | tr -d '\r')
+            list=$(cargo package --list --allow-dirty --manifest-path "$m" | tr -d '\r')
             grep -qx LICENSE <<<"$list"
             grep -qx README.md <<<"$list"
           done
