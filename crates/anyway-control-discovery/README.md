@@ -14,7 +14,7 @@ connector that finds it again at each attempt, over the mDNS engine of
 [`anyway-dns`](https://crates.io/crates/anyway-dns) (its socket
 driver). See "The network side" below.
 
-It is an alpha, not published (`publish = false`). Several of its rules
+It is an alpha. Several of its rules
 rest on sources this project has not read yet (the discovery clause of
 AES70-3-2024); they are listed under "Provisional rules" below and in
 `PROVISIONAL`.

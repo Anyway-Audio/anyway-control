@@ -22,9 +22,9 @@ a network, shares its source under the same licence; commercial licences are
 offered for products that cannot ([COMMERCIAL.md](COMMERCIAL.md)). See
 "Licence" below.
 
-The library is six crates, all alpha releases at `0.1.0-alpha.7` (AGPL-3.0-or-later; the first release under these names, once published: `0.1.0-alpha.6` was published as the `aes70-*` crates, under MPL-2.0): `anyway-control-model`,
-`anyway-control-ocp1`, `anyway-control-device`, `anyway-control-client`, `anyway-control-net` and `anyway-control-web`
-(new in this release). Expect them to
+The library is seven crates, all alpha releases at `0.1.0-alpha.8` (AGPL-3.0-or-later; the first release under these names, once published: `0.1.0-alpha.6` was published as the `aes70-*` crates, under MPL-2.0): `anyway-control-model`,
+`anyway-control-ocp1`, `anyway-control-device`, `anyway-control-client`, `anyway-control-net`, `anyway-control-discovery` and `anyway-control-web`
+(`0.1.0-alpha.7` was the first release under the `anyway-control-*` names, for all but `anyway-control-discovery`, which is new in `0.1.0-alpha.8`). Expect them to
 change as the rest of the library is built. Each crate pins the others to the exact same
 version. See "Changes in 0.1.0-alpha.6" (it breaks the API and the wire
 encodings of `0.1.0-alpha.5`), "Changes in 0.1.0-alpha.5", "Changes in 0.1.0-alpha.4", "Changes in 0.1.0-alpha.3" and
@@ -36,13 +36,13 @@ Alliance or the Audio Engineering Society.
 ## Install
 
 The crates are alpha releases; name the version, as a pre-release is not
-picked by a plain requirement. These commands work once `0.1.0-alpha.7` is
-published under the new names:
+picked by a plain requirement. These commands install `0.1.0-alpha.8`:
 
-    cargo add anyway-control-model@=0.1.0-alpha.7 anyway-control-ocp1@=0.1.0-alpha.7
-    cargo add anyway-control-device@=0.1.0-alpha.7 anyway-control-client@=0.1.0-alpha.7
-    cargo add anyway-control-net@=0.1.0-alpha.7 --features device,controller
-    cargo add anyway-control-web@=0.1.0-alpha.7
+    cargo add anyway-control-model@=0.1.0-alpha.8 anyway-control-ocp1@=0.1.0-alpha.8
+    cargo add anyway-control-device@=0.1.0-alpha.8 anyway-control-client@=0.1.0-alpha.8
+    cargo add anyway-control-net@=0.1.0-alpha.8 --features device,controller
+    cargo add anyway-control-discovery@=0.1.0-alpha.8 --features net
+    cargo add anyway-control-web@=0.1.0-alpha.8
 
 ## What exists today
 
@@ -53,7 +53,7 @@ published under the new names:
 - `crates/anyway-control-client`: the controller side. Its core is `no_std` (with `alloc`): a `Connection` that sends commands to one device, matches the answers and holds the subscriptions, with no networking of its own; a generated typed call, proxy and notification reader for every class; generic access by name with dynamic values; and a live mirror of a device's tree and watched values with a feed of changes. It has no networking: `anyway-control-net` connects it over TCP, the mirror reconnecting by itself. See its README.
 - `crates/anyway-control-net`: the network adapters, on tokio. With feature `controller` it connects a controller and runs the live mirror over TCP or any byte stream. With feature `device` it serves a device over TCP from one server with any number of listeners, and over any connected byte stream handed to it (a TLS stream, a pipe); it holds no rule of the standard of its own (its only rules are the mirror supervisor's reconnection and write queue, listed as Provisional in its README). See its README.
 - `crates/anyway-control-web`: the controller in a web page. A `Session` wraps the controller core for one device with no I/O and no clock (bytes in and out, milliseconds in, the next deadline out): the connection, the live mirror, requests, subscriptions, reconnection with backoff, keep-alive lapses. An `Engine` puts it behind a JSON API for JavaScript, and with feature `wasm` it is a WebAssembly module exporting `Engine`. The page's WebSocket glue is not in it yet. See its README.
-- `crates/anyway-control-discovery`: discovery over DNS-SD. Its rules are `no_std` (with `alloc`), with no dependency but `anyway-control-model`: AES70's service types and their spellings, the TXT record a device announces and the lenient reading of a received one, instance names cut to 63 bytes and renamed `Name (2)`, one record per device across its service types and interfaces, and the choice of the way to connect (TCP, then WebSocket). With feature `net` (Rust 1.85) it announces a device (one service per listener, on the listener's interface, renamed together on a conflict, goodbye on drop; feature `server` reads an `anyway-control-net` server's listeners and follows its device name), browses, finds a device by name (or lists every host claiming it) and gives a connector that finds it again at each attempt, over the mDNS engine of `anyway-dns`; IPv4 only, run so far against a simulated engine and on loopback only. Several rules are Provisional (see its README). Not published.
+- `crates/anyway-control-discovery`: discovery over DNS-SD. Its rules are `no_std` (with `alloc`), with no dependency but `anyway-control-model`: AES70's service types and their spellings, the TXT record a device announces and the lenient reading of a received one, instance names cut to 63 bytes and renamed `Name (2)`, one record per device across its service types and interfaces, and the choice of the way to connect (TCP, then WebSocket). With feature `net` (Rust 1.85) it announces a device (one service per listener, on the listener's interface, renamed together on a conflict, goodbye on drop; feature `server` reads an `anyway-control-net` server's listeners and follows its device name), browses, finds a device by name (or lists every host claiming it) and gives a connector that finds it again at each attempt, over the mDNS engine of `anyway-dns`; IPv4 only, run so far against a simulated engine and on loopback only. Several rules are Provisional (see its README). Published from `0.1.0-alpha.8`.
 - `tools/anyway-control-cli`: `anyway-control`, a command-line controller built on it (`info`, `tree`, `get`, `set`, `call`, `watch`, and `browse`, the devices announced on the network; a device is given by address or by name); built from this repository (`cargo run -p anyway-control-cli -- ...`), not published. See its README.
 
 Both sides speak OCP.1 over TCP, or over a byte stream you supply (a TLS

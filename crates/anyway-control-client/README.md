@@ -363,7 +363,7 @@ measures a mirror of about 100,000 objects against `max_total_bytes`.
 ## What is not there
 
 - No discovery (mDNS / DNS-SD) in this crate: the device's address is
-  given. `anyway-control-discovery` (not published; feature `net`) finds one by
+  given. `anyway-control-discovery` (feature `net`) finds one by
   name, as `anyway-control` does.
 - No networking at all in this crate: TCP and any byte stream are in
   `anyway-control-net`; no UDP, no WebSocket, no TLS.

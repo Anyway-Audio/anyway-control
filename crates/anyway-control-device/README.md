@@ -323,7 +323,7 @@ in each string setting.
 ## What is not there yet
 
 - No network announcement (mDNS / DNS-SD) in this crate: `anyway-control-discovery`
-  (not published; feature `server`) announces a device that `anyway-control-net`
+  (feature `server`) announces a device that `anyway-control-net`
   serves, as the `virtual-amp` example does.
 - No UDP and no WebSocket: OCP.1 over TCP, or any byte stream, only (in
   `anyway-control-net`).
