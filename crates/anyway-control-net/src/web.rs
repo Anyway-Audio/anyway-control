@@ -411,7 +411,7 @@ impl WebOptions {
     /// `host[:port]` or `http://host[:port]` (`192.0.2.7:65080`,
     /// `engine-2.local`), the port 80 when not written; stored in lower
     /// case, and compared as [`OriginList`] compares (normalised: case,
-    /// IPv6 written longer or shorter, one trailing dot of a name). Fixed
+    /// IPv6 written longer or shorter, one trailing dot of a name or IPv4 literal). Fixed
     /// once the listener starts: use an [`OriginList`] for origins that
     /// change.
     pub fn allow_origin(mut self, origin: &str) -> WebOptions {
@@ -440,7 +440,7 @@ impl WebOptions {
 /// **What it holds.** `http` origins, normalised: written
 /// `http://host[:port]` (as a browser sends `Origin`) or `host[:port]`
 /// (as [`WebOptions::allow_origin`] takes them), the port 80 when not
-/// written. One trailing dot of a name is dropped (`engine-2.local.`, as
+/// written. One trailing dot of a name or IPv4 literal is dropped (`engine-2.local.`, as
 /// DNS-SD gives an SRV target, is `engine-2.local`); a browser never sends
 /// one, and an `Origin` with one is still refused. The host is then read by
 /// the strict rules of the module (lower-cased; an IPv6 literal in
@@ -466,6 +466,10 @@ impl WebOptions {
 /// `insert` shows upgrades a partial list between the two). Entries come
 /// from the network: bound the list with [`OriginList::with_limit`] (the
 /// default, [`OriginList::new`], has no bound), or cap what you feed it.
+/// Under a limit, put the entries you know first (the engine's own names,
+/// fixed peers), since [`OriginList::set_lossy`] keeps the first ones, and
+/// log the refusals whose [`BadOrigin::list_full`] is true: a full list
+/// leaves engines out of it silently otherwise.
 ///
 /// **What it can prove.** The list is only as trustworthy as what feeds
 /// it. DNS-SD is not authenticated: any host on the local network that
@@ -710,7 +714,7 @@ fn list_key(origin: &str) -> Option<String> {
     if rest.is_empty() || rest.contains("://") {
         return None;
     }
-    // One trailing dot of a name (an SRV target's) dropped.
+    // One trailing dot of a name or IPv4 literal (an SRV target's) dropped.
     let rest = if rest.starts_with('[') {
         std::borrow::Cow::Borrowed(rest)
     } else {

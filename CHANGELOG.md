@@ -16,7 +16,7 @@ note were written under the old names and stay as written.
   `contains`, `len`, `is_empty`, `to_vec`, and an optional bound
   (`with_limit`, `limit`); `web::BadOrigin` is its error. Origins are
   stored normalised (`http://host:port`, port 80 when not written, one
-  trailing dot of a name dropped, host read by the listener's strict
+  trailing dot of a name or IPv4 literal dropped, host read by the listener's strict
   rules; ASCII names only, so internationalised names go in as punycode)
   and matched exactly. `WebOptions::listed`
   sets `OriginPolicy::Listed` with a list; the new field

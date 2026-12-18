@@ -1239,7 +1239,7 @@ async fn the_upgrade_reads_the_origin_list() {
     assert_eq!(exchange(rebound.as_bytes(), options).await.0.status, 403);
 }
 
-/// One trailing dot of a name (an SRV target's) is dropped on input; an
+/// One trailing dot of a name or IPv4 literal (an SRV target's) is dropped on input; an
 /// `Origin` with one is still refused.
 #[test]
 fn an_origin_list_drops_one_trailing_dot() {

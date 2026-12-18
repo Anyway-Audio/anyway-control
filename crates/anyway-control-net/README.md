@@ -530,7 +530,7 @@ keep another to change it with `insert`, `remove`, `set` (the whole list
 at once, all or nothing), `set_lossy` (the whole list at once, from the
 valid entries; the refused ones are returned) and `clear`. It takes
 `http://host[:port]` or `host[:port]`, the port 80 when not written, drops
-one trailing dot of a name (an SRV target such as `engine-2.local.`; an
+one trailing dot of a name or IPv4 literal (an SRV target such as `engine-2.local.`; an
 `Origin` with a dot is still refused), reads the host by the strict rules
 below and stores it normalised as `http://host:port` (`Engine-2.Local` is
 `engine-2.local`, `[fd00:0::7]` is `[fd00::7]`). `https`, `ws`, `null`, a
@@ -549,7 +549,8 @@ the old list and part of the new (as `clear` followed by `insert` would
 show). The entries come from the network: make the list with
 `OriginList::with_limit(n)` (past `n`, `insert` and `set` refuse and
 `set_lossy` keeps the first `n`), or cap what you feed it; `new()` has no
-bound. The list is only as trustworthy as what feeds it: DNS-SD is not
+bound. Under a limit, put the entries you know first and log the refusals
+whose `list_full()` is true, or a full list leaves engines out silently. The list is only as trustworthy as what feeds it: DNS-SD is not
 authenticated, so any host of the local network that announces itself as
 an engine gets its page listed. The `Origin` check keeps out pages of
 remote web sites and unannounced local pages, not hosts of the local
@@ -742,7 +743,9 @@ reads.
 
 ## Changes since 0.1.0-alpha.8
 
-Not released yet. Additions only.
+Not released yet. One change of behaviour, the second entry
+(`allow_origin`'s fixed origins are compared normalised); the rest are
+additions.
 
 - `web::OriginList`: the origins `OriginPolicy::Listed` accepts, changeable
   while the server runs (`new`, `with_limit`, `limit`, `insert`, `remove`,
