@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 Chase Fiore
 
-//! The real engine: a thin adapter over `paradiso_dns::driver::Mdns`.
+//! The real engine: a thin adapter over `anyway_dns::driver::Mdns`.
 
 use std::io;
 use std::net::Ipv4Addr;
@@ -9,10 +9,10 @@ use std::string::{String, ToString};
 use std::time::{Duration, Instant};
 use std::vec::Vec;
 
-use paradiso_dns::browser::{BrowseEvent, ServiceInfo};
-use paradiso_dns::driver::{list_interfaces, BrowseHandle, Mdns, MdnsConfig, Registration};
-use paradiso_dns::responder::ServiceSpec;
-use paradiso_dns::sd::{IfIndex, ServiceType};
+use anyway_dns::browser::{BrowseEvent, ServiceInfo};
+use anyway_dns::driver::{list_interfaces, BrowseHandle, Mdns, MdnsConfig, Registration};
+use anyway_dns::responder::ServiceSpec;
+use anyway_dns::sd::{IfIndex, ServiceType};
 
 use super::engine::{
     Engine, EngineBrowse, EngineError, EngineEvent, EngineRegistration, Interface, Resolved,
@@ -20,26 +20,26 @@ use super::engine::{
 };
 use crate::Transport;
 
-/// The mDNS engine of `paradiso-dns`: one driver thread and one socket
+/// The mDNS engine of `anyway-dns`: one driver thread and one socket
 /// (port 5353, beside the system's responder; see that crate's README),
 /// its responder and its browses. Cloning shares the driver; it stops
 /// with the last clone, its registrations and its browses.
 ///
 /// **Dropping the last handle blocks** the thread that drops it while the
 /// driver sends its goodbyes and joins its thread: about 300 ms measured
-/// by paradiso-dns, at most `paradiso_dns::driver::SHUTDOWN_LIMIT`
+/// by anyway-dns, at most `anyway_dns::driver::SHUTDOWN_LIMIT`
 /// (1.5 s). The async types of this module ([`Announcement`](super::Announcement),
 /// [`DeviceBrowser`](super::DeviceBrowser), [`Connector`](super::Connector),
 /// [`find`](super::find)) hold their clones on threads of their own, so
 /// that drop never lands on a runtime thread; in async code, drop your own
 /// last clone off the runtime too (`tokio::task::spawn_blocking`).
 #[derive(Clone, Debug)]
-pub struct ParadisoEngine {
+pub struct AnywayEngine {
     mdns: Mdns,
     origin: Instant,
 }
 
-impl ParadisoEngine {
+impl AnywayEngine {
     /// Starts a driver with `config` (`MdnsConfig::default()`: every
     /// IPv4 interface that is up and can multicast, without loopback).
     ///
@@ -47,14 +47,14 @@ impl ParadisoEngine {
     ///
     /// As `Mdns::start`: the socket cannot be opened or bound, or the
     /// configuration cannot work.
-    pub fn start(config: MdnsConfig) -> io::Result<ParadisoEngine> {
-        Mdns::start(config).map(ParadisoEngine::new)
+    pub fn start(config: MdnsConfig) -> io::Result<AnywayEngine> {
+        Mdns::start(config).map(AnywayEngine::new)
     }
 
     /// Wraps a driver already started (shared with other users of it, a
     /// RAVENNA browse say).
-    pub fn new(mdns: Mdns) -> ParadisoEngine {
-        ParadisoEngine {
+    pub fn new(mdns: Mdns) -> AnywayEngine {
+        AnywayEngine {
             mdns,
             origin: Instant::now(),
         }
@@ -70,9 +70,9 @@ fn refused(e: impl ToString) -> EngineError {
     EngineError::Refused(e.to_string())
 }
 
-fn driver_error(e: paradiso_dns::driver::MdnsError) -> EngineError {
+fn driver_error(e: anyway_dns::driver::MdnsError) -> EngineError {
     match e {
-        paradiso_dns::driver::MdnsError::Stopped => EngineError::Stopped,
+        anyway_dns::driver::MdnsError::Stopped => EngineError::Stopped,
         other => refused(other),
     }
 }
@@ -81,9 +81,9 @@ fn service_type(t: Transport) -> Result<ServiceType, EngineError> {
     ServiceType::new(t.service_type(), "local").map_err(refused)
 }
 
-impl Engine for ParadisoEngine {
-    type Registration = ParadisoRegistration;
-    type Browse = ParadisoBrowse;
+impl Engine for AnywayEngine {
+    type Registration = AnywayRegistration;
+    type Browse = AnywayBrowse;
 
     /// The interfaces the driver uses now, with the loopback flag from
     /// the system's list (else an address in 127.0.0.0/8).
@@ -102,26 +102,26 @@ impl Engine for ParadisoEngine {
             .collect())
     }
 
-    fn register(&self, ad: ServiceAd) -> Result<ParadisoRegistration, EngineError> {
+    fn register(&self, ad: ServiceAd) -> Result<AnywayRegistration, EngineError> {
         // The instance is one label, as it is: ServiceSpec takes free text
         // and the responder makes it one label (Name::instance), so a dot
         // or a backslash in it is never read as a separator or an escape.
         let mut spec = ServiceSpec::new(ad.instance, service_type(ad.transport)?, ad.port);
-        spec.txt = paradiso_dns::Txt::new(&ad.txt).map_err(refused)?;
+        spec.txt = anyway_dns::Txt::new(&ad.txt).map_err(refused)?;
         spec.interfaces = ad
             .interfaces
             .map(|list| list.into_iter().map(IfIndex).collect());
         let registration = self.mdns.register(spec).map_err(driver_error)?;
-        Ok(ParadisoRegistration(registration))
+        Ok(AnywayRegistration(registration))
     }
 
-    fn browse(&self, types: &[Transport]) -> Result<ParadisoBrowse, EngineError> {
+    fn browse(&self, types: &[Transport]) -> Result<AnywayBrowse, EngineError> {
         let types = types
             .iter()
             .map(|&t| service_type(t))
             .collect::<Result<Vec<_>, _>>()?;
         let handle = self.mdns.browse(types).map_err(driver_error)?;
-        Ok(ParadisoBrowse {
+        Ok(AnywayBrowse {
             handle,
             mdns: self.mdns.clone(),
         })
@@ -135,18 +135,18 @@ impl Engine for ParadisoEngine {
     /// `Mdns::stats` says so.
     fn check(&self) -> Result<(), EngineError> {
         match self.mdns.stats() {
-            Err(paradiso_dns::driver::MdnsError::Stopped) => Err(EngineError::Stopped),
+            Err(anyway_dns::driver::MdnsError::Stopped) => Err(EngineError::Stopped),
             _ => Ok(()),
         }
     }
 }
 
-/// A service registered with [`ParadisoEngine`]; dropped, its goodbye
+/// A service registered with [`AnywayEngine`]; dropped, its goodbye
 /// goes out.
 #[derive(Debug)]
-pub struct ParadisoRegistration(Registration);
+pub struct AnywayRegistration(Registration);
 
-impl EngineRegistration for ParadisoRegistration {
+impl EngineRegistration for AnywayRegistration {
     fn instance(&self) -> String {
         // The events are not needed: the driver keeps the name and the
         // live flag current. Emptied so they do not sit in the channel.
@@ -158,22 +158,22 @@ impl EngineRegistration for ParadisoRegistration {
         self.0.is_live()
     }
 
-    // No `wake_on_change`: paradiso-dns 0.1.0-beta.1 hands a
+    // No `wake_on_change`: anyway-dns 0.1.0-beta.2 hands a
     // registration's events to a channel of its own, which only a thread
     // blocked on it would hear, and none can also wait for the
     // announcement's commands. The announcement looks for itself
     // (`ANNOUNCE_TICK` while probing, `IDLE_TICK` after).
 }
 
-/// A browse of [`ParadisoEngine`]; dropped, it stops.
+/// A browse of [`AnywayEngine`]; dropped, it stops.
 #[derive(Debug)]
-pub struct ParadisoBrowse {
+pub struct AnywayBrowse {
     handle: BrowseHandle,
     /// To tell a closed channel from a wait that ran out.
     mdns: Mdns,
 }
 
-impl EngineBrowse for ParadisoBrowse {
+impl EngineBrowse for AnywayBrowse {
     fn recv(&mut self, wait: Duration) -> Result<Option<EngineEvent>, EngineError> {
         let end = deadline(Instant::now(), wait);
         loop {
@@ -256,7 +256,7 @@ fn convert(event: BrowseEvent) -> Option<EngineEvent> {
 
 #[cfg(test)]
 mod tests {
-    use paradiso_dns::Name;
+    use anyway_dns::Name;
 
     use super::*;
 

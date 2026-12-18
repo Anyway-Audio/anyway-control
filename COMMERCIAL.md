@@ -18,7 +18,7 @@ Mobile's own code can be offered this way.
 
 **A commercial licence for Primo Mobile covers Primo Mobile's own code
 only.** It does not cover Paradiso, Cielo, or any other code Primo Mobile
-uses (it uses Paradiso's `paradiso-dns` for discovery): each of those has
+uses (it uses Anyway Stream's `anyway-dns` for discovery): each of those has
 its own licence, and its own commercial exception where one is offered,
 agreed separately.
 

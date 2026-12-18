@@ -66,7 +66,7 @@ pub enum DeviceEvent {
 /// It holds no queue of its own: [`BlockingBrowser::next`] takes one
 /// engine event at a time and returns the change it made, so a slow
 /// consumer leaves events waiting in the engine, whose queue is bounded
-/// (for [`ParadisoEngine`](super::ParadisoEngine): the driver's
+/// (for [`AnywayEngine`](super::AnywayEngine): the driver's
 /// `event_capacity` channel, and the browser's bounded, coalescing
 /// queue behind it). The table is bounded by [`TableLimits`].
 pub struct BlockingBrowser<E: Engine> {

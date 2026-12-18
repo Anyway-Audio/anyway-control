@@ -13,6 +13,20 @@ Not on crates.io yet (the plan, not a fact read from the registry:
 UNVERIFIED until the owner has published). It is the next release after the
 `aes70-*` crates' last version, `0.1.0-alpha.6`, not a re-publish of it.
 
+### Removed and changed
+
+- The old `aes70-*` names were retired and removed from crates.io, so no
+  last release of them is published: `legacy/` (the one-line re-export
+  crates meant for that) and its CI job "Legacy shims (not required)" are
+  deleted, and `scripts/semver-report.sh` no longer builds a baseline from
+  the old names.
+- `anyway-control-discovery` and `anyway-control-cli` depend on `anyway-dns`
+  `=0.1.0-beta.2` (AGPL-3.0-or-later) instead of `paradiso-dns`
+  `=0.1.0-beta.1`. In `anyway-control-discovery` (not published) the
+  engine types are now `AnywayEngine`, `AnywayBrowse` and
+  `AnywayRegistration` (were `Paradiso*`), and `net::paradiso_dns` is
+  `net::anyway_dns`; no alias is kept, as the crate is not on crates.io.
+
 ### Renamed
 
 | Old (crates.io, 0.1.0-alpha.6) | New (0.1.0-alpha.7) | Library name |

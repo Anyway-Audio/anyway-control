@@ -21,7 +21,7 @@
 //!
 //! With `--announce` it announces its TCP listener by DNS-SD (`_oca._tcp`, multicast DNS on
 //! every IPv4 interface that can multicast, through
-//! `anyway_control_discovery::net::announce_server` and paradiso-dns), under its
+//! `anyway_control_discovery::net::announce_server` and anyway-dns), under its
 //! device name, "Virtual Amp", renamed "Virtual Amp (2)" and so on when
 //! another device on the network holds that name, and prints `announced
 //! as "<name>"` once the name is won; `anyway-control browse` lists it. Without
@@ -55,7 +55,7 @@
 use anyway_control_device::controls::{Gain, LevelSensor, Mute};
 use anyway_control_device::{Block, Device, DeviceInfo, Handle, Limits};
 use anyway_control_discovery::net::{
-    announce_server, Announcement, AnnouncementEnd, AnnouncementState, ParadisoEngine,
+    announce_server, Announcement, AnnouncementEnd, AnnouncementState, AnywayEngine,
     ServerAnnounceOptions,
 };
 use anyway_control_net::device::{serve_tcp, DeviceHandle, Server};
@@ -181,7 +181,7 @@ fn announce(
     o: &Options,
     server: &Server,
     handle: &DeviceHandle,
-) -> Option<(ParadisoEngine, Announcement)> {
+) -> Option<(AnywayEngine, Announcement)> {
     if !o.announce {
         return None;
     }
@@ -189,7 +189,7 @@ fn announce(
         println!("not announced: {} is not announced by DNS-SD", o.bind);
         return None;
     }
-    let engine = match ParadisoEngine::start(Default::default()) {
+    let engine = match AnywayEngine::start(Default::default()) {
         Ok(engine) => engine,
         Err(e) => {
             eprintln!("virtual-amp: warning: not announced: cannot start multicast DNS: {e}");

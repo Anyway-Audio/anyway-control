@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Chase Fiore
 
 //! What the network side needs of an mDNS engine, as a small trait: the
-//! real one is [`ParadisoEngine`](super::ParadisoEngine); tests use a
+//! real one is [`AnywayEngine`](super::AnywayEngine); tests use a
 //! simulated one, with no sockets and simulated time.
 
 use std::fmt;
@@ -163,7 +163,7 @@ impl std::error::Error for EngineError {}
 /// An mDNS engine: registers services and browses. Cloning shares it.
 ///
 /// Time is the engine's own ([`Engine::now`]): real for
-/// [`ParadisoEngine`](super::ParadisoEngine), simulated in a test
+/// [`AnywayEngine`](super::AnywayEngine), simulated in a test
 /// engine, so that the waits of [`find`](super::find) and
 /// [`DeviceBrowser::next`](super::DeviceBrowser::next) are simulated too.
 pub trait Engine: Clone + Send + Sync + 'static {

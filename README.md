@@ -7,7 +7,8 @@ exists today". Home page: <https://anyway.audio>.
 
 Anyway Control was called Primo Mobile until 0.1.0-alpha.6 (see "Renamed"
 under "Changes since 0.1.0-alpha.6"). The AES70 and OCA names stay: they are
-the standard's.
+the standard's. The old `aes70-*` crate names were retired and removed from
+crates.io; use the `anyway-control-*` crates.
 
 It is one of three open projects that fit together:
 
@@ -43,8 +44,7 @@ Alliance or the Audio Engineering Society.
 
 The crates are alpha releases; name the version, as a pre-release is not
 picked by a plain requirement. These commands work once `0.1.0-alpha.7` is
-published under the new names (until then the crates are the `aes70-*`
-`0.1.0-alpha.6`):
+published under the new names:
 
     cargo add anyway-control-model@=0.1.0-alpha.7 anyway-control-ocp1@=0.1.0-alpha.7
     cargo add anyway-control-device@=0.1.0-alpha.7 anyway-control-client@=0.1.0-alpha.7
@@ -60,7 +60,7 @@ published under the new names (until then the crates are the `aes70-*`
 - `crates/anyway-control-client`: the controller side. Its core is `no_std` (with `alloc`): a `Connection` that sends commands to one device, matches the answers and holds the subscriptions, with no networking of its own; a generated typed call, proxy and notification reader for every class; generic access by name with dynamic values; and a live mirror of a device's tree and watched values with a feed of changes. It has no networking: `anyway-control-net` connects it over TCP, the mirror reconnecting by itself. See its README.
 - `crates/anyway-control-net`: the network adapters, on tokio. With feature `controller` it connects a controller and runs the live mirror over TCP or any byte stream. With feature `device` it serves a device over TCP from one server with any number of listeners, and over any connected byte stream handed to it (a TLS stream, a pipe); it holds no rule of the standard of its own (its only rules are the mirror supervisor's reconnection and write queue, listed as Provisional in its README). See its README.
 - `crates/anyway-control-web`: the controller in a web page. A `Session` wraps the controller core for one device with no I/O and no clock (bytes in and out, milliseconds in, the next deadline out): the connection, the live mirror, requests, subscriptions, reconnection with backoff, keep-alive lapses. An `Engine` puts it behind a JSON API for JavaScript, and with feature `wasm` it is a WebAssembly module exporting `Engine`. The page's WebSocket glue is not in it yet. See its README.
-- `crates/anyway-control-discovery`: discovery over DNS-SD. Its rules are `no_std` (with `alloc`), with no dependency but `anyway-control-model`: AES70's service types and their spellings, the TXT record a device announces and the lenient reading of a received one, instance names cut to 63 bytes and renamed `Name (2)`, one record per device across its service types and interfaces, and the choice of the way to connect (TCP, then WebSocket). With feature `net` (Rust 1.85) it announces a device (one service per listener, on the listener's interface, renamed together on a conflict, goodbye on drop; feature `server` reads an `anyway-control-net` server's listeners and follows its device name), browses, finds a device by name (or lists every host claiming it) and gives a connector that finds it again at each attempt, over the mDNS engine of `paradiso-dns`; IPv4 only, run so far against a simulated engine and on loopback only. Several rules are Provisional (see its README). Not published.
+- `crates/anyway-control-discovery`: discovery over DNS-SD. Its rules are `no_std` (with `alloc`), with no dependency but `anyway-control-model`: AES70's service types and their spellings, the TXT record a device announces and the lenient reading of a received one, instance names cut to 63 bytes and renamed `Name (2)`, one record per device across its service types and interfaces, and the choice of the way to connect (TCP, then WebSocket). With feature `net` (Rust 1.85) it announces a device (one service per listener, on the listener's interface, renamed together on a conflict, goodbye on drop; feature `server` reads an `anyway-control-net` server's listeners and follows its device name), browses, finds a device by name (or lists every host claiming it) and gives a connector that finds it again at each attempt, over the mDNS engine of `anyway-dns`; IPv4 only, run so far against a simulated engine and on loopback only. Several rules are Provisional (see its README). Not published.
 - `tools/anyway-control-cli`: `anyway-control`, a command-line controller built on it (`info`, `tree`, `get`, `set`, `call`, `watch`, and `browse`, the devices announced on the network; a device is given by address or by name); built from this repository (`cargo run -p anyway-control-cli -- ...`), not published. See its README.
 
 Both sides speak OCP.1 over TCP, or over a byte stream you supply (a TLS
@@ -150,7 +150,7 @@ gear:
 - `crates/anyway-control-client/`: the controller-side crate; `src/generated.rs` is written by the generator and never edited by hand.
 - `crates/anyway-control-net/`: the tokio network adapters (device server over TCP and any byte stream); no generated code.
 - `crates/anyway-control-web/`: the browser crate (session, JSON API, wasm exports); no generated code.
-- `crates/anyway-control-discovery/`: the DNS-SD rules (service types, TXT, instance names, device table, picker), and with feature `net` announce, browse, find and connector over `paradiso-dns`; no generated code.
+- `crates/anyway-control-discovery/`: the DNS-SD rules (service types, TXT, instance names, device table, picker), and with feature `net` announce, browse, find and connector over `anyway-dns`; no generated code.
 - `scripts/check.sh`: the full check.
 - `scripts/interop.sh`: checks the wire protocol against AES70py (needs `reference/aes70py` or `pip install aes70py==1.2`, and Python 3.12 or newer; not part of the full check; CI runs it).
 - `scripts/no-real-mdns.sh`: fails if a test runs `anyway-control` other than through `tools/anyway-control-cli/tests/support/anyway_control.rs`, or if code outside three gated places, or a doc code block that runs, can start a real multicast DNS driver (part of the full check).
@@ -214,8 +214,8 @@ read-only sessions.
   In Rust code, `aes70_net` is now `anyway_control_net`, and so on (the
   controller's library name is `anyway_control_client`). The history below,
   for releases up to `0.1.0-alpha.6`, keeps the names of the time.
-  `anyway-control-discovery` and the command-line tool still depend on
-  `paradiso-dns`, which keeps its name until Anyway Stream is renamed.
+  `anyway-control-discovery` and the command-line tool depend on
+  `anyway-dns` (`=0.1.0-beta.2`), the DNS crate of Anyway Stream.
 
 - **Changed (the command line, announced strings, variables):**
   - The command-line tool's program is `anyway-control`, not `oca`, so that

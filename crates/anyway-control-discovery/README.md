@@ -11,7 +11,7 @@ has no dependencies but `anyway-control-model` (for `PROTOVERS`), and does no I/
 With the feature `net` it also has the network side (module `net`):
 announcing a device, browsing for devices, finding one by name, and a
 connector that finds it again at each attempt, over the mDNS engine of
-[`paradiso-dns`](https://crates.io/crates/paradiso-dns) (its socket
+[`anyway-dns`](https://crates.io/crates/anyway-dns) (its socket
 driver). See "The network side" below.
 
 It is an alpha, not published (`publish = false`). Several of its rules
@@ -108,8 +108,8 @@ assert_eq!((way.transport, way.address, way.port), (Transport::Tcp, addresses[0]
 
 Everything runs on `net::Engine`, a small blocking trait over an mDNS
 responder and browser (register, browse, list interfaces, a clock). The
-real engine is `net::ParadisoEngine`, a thin adapter over
-`paradiso_dns::driver::Mdns` (re-exported as `net::paradiso_dns`); the
+real engine is `net::AnywayEngine`, a thin adapter over
+`anyway_dns::driver::Mdns` (re-exported as `net::anyway_dns`); the
 tests implement the trait with simulated time and no sockets.
 
 The public face is async, on tokio as `anyway-control-net` is: `Announcement`,
@@ -117,17 +117,17 @@ The public face is async, on tokio as `anyway-control-net` is: `Announcement`,
 thread of their own, which owns the engine's clone, and talk to it over
 tokio's channels. No call blocks a runtime thread and none needs
 `spawn_blocking`. Threads rather than tasks because the engine's calls
-block (paradiso-dns answers each command through its driver thread) and
+block (anyway-dns answers each command through its driver thread) and
 so may dropping its last handle. The blocking core stays public at no
 cost: `Announcer`, `BlockingBrowser`, `find_blocking`.
 
 ```rust,no_run
 # async fn run() -> Result<(), Box<dyn std::error::Error>> {
 # #[cfg(feature = "net")] {
-use anyway_control_discovery::net::paradiso_dns::driver::MdnsConfig;
-use anyway_control_discovery::net::{find, Announcement, Connector, FindOptions, Listener, ParadisoEngine};
+use anyway_control_discovery::net::anyway_dns::driver::MdnsConfig;
+use anyway_control_discovery::net::{find, Announcement, Connector, FindOptions, Listener, AnywayEngine};
 
-let engine = ParadisoEngine::start(MdnsConfig::default())?;
+let engine = AnywayEngine::start(MdnsConfig::default())?;
 
 // A device: one service per listener, driving itself; goodbye on drop.
 let listeners = [Listener::tcp("0.0.0.0:65000".parse()?)];
@@ -158,7 +158,7 @@ let stream = connector.connect().await?; // or mirror(move || connector.connect(
     yet), a type other than TCP and WebSocket, a bad path, an address on
     no interface the engine uses, a second port for a type, or the
     engine's refusal.
-  - **One port per type** (a limit of paradiso-dns 0.1.0-beta.1: one
+  - **One port per type** (a limit of anyway-dns 0.1.0-beta.1: one
     registration per instance name and type, whatever the interfaces).
     Two TCP listeners on different ports, say each on its own address
     after asking for port 0, give one service: the first listener's, on
@@ -169,7 +169,7 @@ let stream = connector.connect().await?; // or mirror(move || connector.connect(
     sleeps until a command or the engine's wake
     (`EngineRegistration::wake_on_change`: the engine calls it when a
     registration's name or live state changes, or it stops). An engine
-    that gives none, as `ParadisoEngine` (paradiso-dns 0.1.0-beta.1 has
+    that gives none, as `AnywayEngine` (anyway-dns 0.1.0-beta.1 has
     no way to wait on a registration's events and a command channel at
     once), is looked at every `ANNOUNCE_TICK` (50 ms) until every service
     is live under one name, then every `IDLE_TICK` (5 s); that is the
@@ -177,7 +177,7 @@ let stream = connector.connect().await?; // or mirror(move || connector.connect(
     it moves every service of the device to
     `numbered_instance(name, n)`, counting, so that they stay under one
     name; the device name is not changed. Where the engine renamed by
-    another rule (paradiso-dns reads a number off a name already ending in
+    another rule (anyway-dns reads a number off a name already ending in
     ` (N)`), this crate's name is registered instead. Nothing depends on
     the caller.
   - `set_device_name` and `set_names` follow the device name: a
@@ -185,7 +185,7 @@ let stream = connector.connect().await?; // or mirror(move || connector.connect(
     again, numbering from the start.
   - It ends when closed or dropped, when the engine stops underneath it
     (`Engine::check`, asked at each wake: within `IDLE_TICK` for
-    `ParadisoEngine`), or when its thread panics (the panic is contained
+    `AnywayEngine`), or when its thread panics (the panic is contained
     and the services withdrawn as it unwinds): the state then says
     `stopped`, and `ended` says why (`AnnouncementEnd::Closed`,
     `Engine(EngineError::Stopped)`, `Panicked(text)`).
@@ -214,12 +214,12 @@ let stream = connector.connect().await?; // or mirror(move || connector.connect(
   bounded by `TableLimits`; `next().await` returns the next change,
   `DeviceEvent::Found`, `Updated` or `Lost`.
   - A way lost by goodbye, by its records' expiry or by its interface
-    going is removed alike (paradiso-dns reports all three as lost).
+    going is removed alike (anyway-dns reports all three as lost).
   - Interfaces the engine calls loopback are marked so
     (`Seen::with_loopback_interface`): elsewhere a loopback address is
     dropped.
   - Bounded: its channel holds `BROWSE_QUEUE` (16) events; past it the
-    thread waits, and the engine's own queue holds the rest (paradiso-dns:
+    thread waits, and the engine's own queue holds the rest (anyway-dns:
     a channel of `MdnsConfig::event_capacity`, 64 by default, then its
     browser's bounded, coalescing queue).
   - An engine that stops ends it: `Err(EngineError::Stopped)`, for good.
@@ -242,13 +242,13 @@ let stream = connector.connect().await?; // or mirror(move || connector.connect(
   `anyway_control_net::controller::mirror`, as is. A WebSocket-only device is
   `Unsupported` there; `resolve` gives its path.
 
-Dropping the last handle of a `ParadisoEngine` blocks the thread that
+Dropping the last handle of a `AnywayEngine` blocks the thread that
 drops it while the driver sends its goodbyes and joins its thread (about
-300 ms, at most 1.5 s, paradiso-dns's `SHUTDOWN_LIMIT`). The async types
+300 ms, at most 1.5 s, anyway-dns's `SHUTDOWN_LIMIT`). The async types
 hold their clones on their own threads, so that never happens on a
 runtime thread; drop your own last clone off the runtime too.
 
-What the engine does on the network is `paradiso-dns`'s (its README):
+What the engine does on the network is `anyway-dns`'s (its README):
 one socket on port 5353 with `SO_REUSEADDR` and `SO_REUSEPORT` beside the
 system's responder, bound to the group on Linux, the probing, renaming,
 announcing and goodbyes of RFC 6762, IPv4 only, every queue bounded.
@@ -270,7 +270,7 @@ Tested:
 - On real sockets over loopback only (`tests/net_loopback.rs`, ignored,
   run with `AES70_MDNS_TESTS=1 cargo test -p anyway-control-discovery --features
   net --test net_loopback -- --ignored`): two announcers of one name and a
-  browser in one process, through paradiso-dns's test hook (its
+  browser in one process, through anyway-dns's test hook (its
   `test-hooks` feature, a dev-dependency here: a private group and port on
   the loopback interface, multicast time to live 0, never 224.0.0.251 or
   port 5353). Found, the second renamed `(2)` with its device name kept,
@@ -289,7 +289,7 @@ systemd-resolved) on the same machine, on a real network, against another
 implementation (`dns-sd`, `avahi-browse`, AES70 Explorer, the compliance
 tool), on macOS's sockets (until CI's macOS job has run it), or with more
 than the loopback interface.
-paradiso-dns's README lists what of that it has not run either.
+anyway-dns's README lists what of that it has not run either.
 
 ### Limits of the network side
 
@@ -299,7 +299,7 @@ paradiso-dns's README lists what of that it has not run either.
 - The interfaces are listed again, to learn of one not seen before, at
   most once a second.
 - One instance name per device; one port per service type.
-- One wait in `ParadisoEngine` lasts at most a day (`Instant` cannot hold
+- One wait in `AnywayEngine` lasts at most a day (`Instant` cannot hold
   every `Duration`); a longer one returns with nothing, as the trait
   allows.
 
@@ -309,7 +309,7 @@ paradiso-dns's README lists what of that it has not run either.
 `scripts/check.sh` checks it with Rust 1.81.0 and builds it for
 `thumbv7em-none-eabihf` and `wasm32-unknown-unknown`.
 
-The features `net` and `server` need Rust 1.85 (paradiso-dns's, tokio's
+The features `net` and `server` need Rust 1.85 (anyway-dns's, tokio's
 and anyway-control-net's `rust-version`) and `std`: `scripts/check.sh` checks them
 with Rust 1.85.0, never with 1.81.0.
 
@@ -336,26 +336,26 @@ What a browser and responder feeding this crate must do, as this crate's
 rules cannot, and how the `net` feature does it:
 
 - pass instance names unescaped (the first label as text, not with `\.`
-  or `\032` escapes): paradiso-dns's `ServiceInfo::instance` is the
+  or `\032` escapes): anyway-dns's `ServiceInfo::instance` is the
   label as text, and a name registered is one label as given
   (`Name::instance`), dots and backslashes included;
 - convert each TXT record to its strings as bytes, without length bytes:
   `Txt::strings`;
 - filter addresses to those of the interface the answer came in on:
-  paradiso-dns reports the host's addresses on that interface;
+  anyway-dns reports the host's addresses on that interface;
 - mark loopback interfaces (`Seen::with_loopback_interface`): from the
   engine's interface list (the system's flag);
 - pass interface ids, the same id for the same interface every time: the
   system's interface index;
 - call `DeviceTable::lost` when a record expires, not only on a goodbye:
-  paradiso-dns reports expiry as lost;
-- bound the browser itself (its cache and queues): paradiso-dns's
+  anyway-dns reports expiry as lost;
+- bound the browser itself (its cache and queues): anyway-dns's
   `BrowseLimits` and event channel; `DeviceBrowser` adds no queue;
 - keep the device name as the base for `numbered_instance`, counting
   attempts, rather than numbering an already numbered name:
   `Announcement`'s thread (`Announcer::poll`);
 - rate-limit renames (RFC 6762 §8.1 TO VERIFY: after 15 conflicts in 10 s):
-  paradiso-dns's responder does;
+  anyway-dns's responder does;
 - put network dependencies behind a feature, so that a raised
   rust-version they bring does not touch the rules: `net`.
 
