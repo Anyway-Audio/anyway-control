@@ -6,7 +6,7 @@
 //! channels. No call here blocks a runtime thread, and no engine clone is
 //! dropped on one.
 //!
-//! Threads, not tasks: the engine's calls block (paradiso-dns answers
+//! Threads, not tasks: the engine's calls block (anyway-dns answers
 //! each command through its driver thread, and a browse waits in
 //! `recv_timeout`), and so does dropping its last handle (up to 1.5 s).
 //! A thread of our own runs them whether or not a runtime is present,
@@ -117,7 +117,7 @@ pub(crate) enum Command {
 ///
 /// The thread sleeps until a command, or the engine's wake when its
 /// registrations take one; with an engine that gives none (such as
-/// [`ParadisoEngine`](super::ParadisoEngine)) it looks every
+/// [`AnywayEngine`](super::AnywayEngine)) it looks every
 /// [`ANNOUNCE_TICK`] until every service is live under one name, then
 /// every [`IDLE_TICK`]. It also asks the engine whether it runs
 /// ([`Engine::check`]) each time it wakes: an engine stopped underneath
@@ -532,7 +532,7 @@ struct Request {
 /// only await. Cloning shares the thread; it ends with the last clone.
 ///
 /// ```no_run
-/// # async fn run(engine: anyway_control_discovery::net::ParadisoEngine) {
+/// # async fn run(engine: anyway_control_discovery::net::AnywayEngine) {
 /// use anyway_control_discovery::net::Connector;
 /// use anyway_control_net::controller::{mirror, MirrorOptions};
 ///

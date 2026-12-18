@@ -13,7 +13,7 @@
 //!   old name, `OCA_NO_MDNS`, which the program still reads).
 //!
 //! [`on_simulated_network`] and [`on_loopback`] turn the second layer off
-//! for one command, for the simulated engine or paradiso-dns's
+//! for one command, for the simulated engine or anyway-dns's
 //! loopback-only test driver.
 
 #![allow(dead_code)]
@@ -43,7 +43,7 @@ pub fn on_simulated_network(spec: &str) -> Command {
     c
 }
 
-/// `anyway-control` on paradiso-dns's test driver: loopback only, on this group
+/// `anyway-control` on anyway-dns's test driver: loopback only, on this group
 /// and port.
 pub fn on_loopback(group: Ipv4Addr, port: u16) -> Command {
     let mut c = anyway_control_command();

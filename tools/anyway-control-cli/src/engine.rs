@@ -5,17 +5,17 @@
 //! may start.
 //!
 //! A normal build has one way to reach the network: [`start_engine`]
-//! calling `ParadisoEngine::start`, unless `--no-mdns` or `ANYWAY_CONTROL_NO_MDNS`
+//! calling `AnywayEngine::start`, unless `--no-mdns` or `ANYWAY_CONTROL_NO_MDNS`
 //! says no. A build with feature `test-hooks` (the one every test of
 //! `anyway-control` that runs the program uses) has none: that call is not compiled
 //! in. Such a build runs on a simulated engine (`ANYWAY_CONTROL_MDNS_TEST_FAKE`)
-//! or on paradiso-dns's loopback-only test driver
+//! or on anyway-dns's loopback-only test driver
 //! (`ANYWAY_CONTROL_MDNS_TEST_NETWORK`), and refuses otherwise.
 
 use crate::Failure;
 use anyway_control_discovery::net::{
-    Engine, EngineBrowse, EngineError, EngineEvent, EngineRegistration, Interface, ParadisoBrowse,
-    ParadisoEngine, ParadisoRegistration, ServiceAd, Wake,
+    AnywayBrowse, AnywayEngine, AnywayRegistration, Engine, EngineBrowse, EngineError, EngineEvent,
+    EngineRegistration, Interface, ServiceAd, Wake,
 };
 use anyway_control_discovery::Transport;
 use std::time::Duration;
@@ -23,22 +23,22 @@ use std::time::Duration;
 #[cfg(feature = "test-hooks")]
 use crate::fake::{Fake, FakeBrowse, FakeRegistration};
 
-/// paradiso-dns's driver, or (feature `test-hooks`) the simulated engine.
+/// anyway-dns's driver, or (feature `test-hooks`) the simulated engine.
 #[derive(Clone)]
 pub enum OcaEngine {
-    Paradiso(ParadisoEngine),
+    Anyway(AnywayEngine),
     #[cfg(feature = "test-hooks")]
     Simulated(Fake),
 }
 
 pub enum OcaRegistration {
-    Paradiso(ParadisoRegistration),
+    Anyway(AnywayRegistration),
     #[cfg(feature = "test-hooks")]
     Simulated(FakeRegistration),
 }
 
 pub enum OcaBrowse {
-    Paradiso(ParadisoBrowse),
+    Anyway(AnywayBrowse),
     #[cfg(feature = "test-hooks")]
     Simulated(FakeBrowse),
 }
@@ -46,7 +46,7 @@ pub enum OcaBrowse {
 impl EngineRegistration for OcaRegistration {
     fn instance(&self) -> String {
         match self {
-            OcaRegistration::Paradiso(r) => r.instance(),
+            OcaRegistration::Anyway(r) => r.instance(),
             #[cfg(feature = "test-hooks")]
             OcaRegistration::Simulated(r) => r.instance(),
         }
@@ -54,7 +54,7 @@ impl EngineRegistration for OcaRegistration {
 
     fn is_live(&self) -> bool {
         match self {
-            OcaRegistration::Paradiso(r) => r.is_live(),
+            OcaRegistration::Anyway(r) => r.is_live(),
             #[cfg(feature = "test-hooks")]
             OcaRegistration::Simulated(r) => r.is_live(),
         }
@@ -62,7 +62,7 @@ impl EngineRegistration for OcaRegistration {
 
     fn wake_on_change(&mut self, wake: Wake) -> bool {
         match self {
-            OcaRegistration::Paradiso(r) => r.wake_on_change(wake),
+            OcaRegistration::Anyway(r) => r.wake_on_change(wake),
             #[cfg(feature = "test-hooks")]
             OcaRegistration::Simulated(r) => r.wake_on_change(wake),
         }
@@ -72,7 +72,7 @@ impl EngineRegistration for OcaRegistration {
 impl EngineBrowse for OcaBrowse {
     fn recv(&mut self, wait: Duration) -> Result<Option<EngineEvent>, EngineError> {
         match self {
-            OcaBrowse::Paradiso(b) => b.recv(wait),
+            OcaBrowse::Anyway(b) => b.recv(wait),
             #[cfg(feature = "test-hooks")]
             OcaBrowse::Simulated(b) => b.recv(wait),
         }
@@ -85,7 +85,7 @@ impl Engine for OcaEngine {
 
     fn interfaces(&self) -> Result<Vec<Interface>, EngineError> {
         match self {
-            OcaEngine::Paradiso(e) => e.interfaces(),
+            OcaEngine::Anyway(e) => e.interfaces(),
             #[cfg(feature = "test-hooks")]
             OcaEngine::Simulated(e) => e.interfaces(),
         }
@@ -93,7 +93,7 @@ impl Engine for OcaEngine {
 
     fn register(&self, ad: ServiceAd) -> Result<OcaRegistration, EngineError> {
         match self {
-            OcaEngine::Paradiso(e) => e.register(ad).map(OcaRegistration::Paradiso),
+            OcaEngine::Anyway(e) => e.register(ad).map(OcaRegistration::Anyway),
             #[cfg(feature = "test-hooks")]
             OcaEngine::Simulated(e) => e.register(ad).map(OcaRegistration::Simulated),
         }
@@ -101,7 +101,7 @@ impl Engine for OcaEngine {
 
     fn browse(&self, types: &[Transport]) -> Result<OcaBrowse, EngineError> {
         match self {
-            OcaEngine::Paradiso(e) => e.browse(types).map(OcaBrowse::Paradiso),
+            OcaEngine::Anyway(e) => e.browse(types).map(OcaBrowse::Anyway),
             #[cfg(feature = "test-hooks")]
             OcaEngine::Simulated(e) => e.browse(types).map(OcaBrowse::Simulated),
         }
@@ -109,7 +109,7 @@ impl Engine for OcaEngine {
 
     fn now(&self) -> Duration {
         match self {
-            OcaEngine::Paradiso(e) => e.now(),
+            OcaEngine::Anyway(e) => e.now(),
             #[cfg(feature = "test-hooks")]
             OcaEngine::Simulated(e) => e.now(),
         }
@@ -117,7 +117,7 @@ impl Engine for OcaEngine {
 
     fn check(&self) -> Result<(), EngineError> {
         match self {
-            OcaEngine::Paradiso(e) => e.check(),
+            OcaEngine::Anyway(e) => e.check(),
             #[cfg(feature = "test-hooks")]
             OcaEngine::Simulated(e) => e.check(),
         }
@@ -164,11 +164,11 @@ fn read_env(
 ///
 /// - `no_mdns` (`--no-mdns`) or `ANYWAY_CONTROL_NO_MDNS` (or its old name
 ///   `OCA_NO_MDNS`) set: none, exit 2.
-/// - A normal build: paradiso-dns's driver on every IPv4 interface that
+/// - A normal build: anyway-dns's driver on every IPv4 interface that
 ///   can multicast.
 /// - A `test-hooks` build: `ANYWAY_CONTROL_MDNS_TEST_FAKE` (see [`simulated`]) or
 ///   `ANYWAY_CONTROL_MDNS_TEST_NETWORK=<group>:<port>` (each also under its
-///   old name, `OCA_MDNS_TEST_FAKE`, `OCA_MDNS_TEST_NETWORK`) (paradiso-dns's
+///   old name, `OCA_MDNS_TEST_FAKE`, `OCA_MDNS_TEST_NETWORK`) (anyway-dns's
 ///   `Mdns::start_for_test`: loopback only, refusing 224.0.0.251 and
 ///   5353); else none, exit 2. It has no path to a real driver.
 pub fn start_engine(
@@ -187,7 +187,7 @@ pub fn start_engine(
             return simulated(name, &spec).map(OcaEngine::Simulated);
         }
         if let Some((name, network)) = read_env(env, TEST_NETWORK) {
-            return loopback(name, &network).map(OcaEngine::Paradiso);
+            return loopback(name, &network).map(OcaEngine::Anyway);
         }
         Err(off(&format!(
             "a test-hooks build, without {} or {}",
@@ -196,8 +196,8 @@ pub fn start_engine(
     }
     #[cfg(not(feature = "test-hooks"))]
     {
-        ParadisoEngine::start(Default::default())
-            .map(OcaEngine::Paradiso)
+        AnywayEngine::start(Default::default())
+            .map(OcaEngine::Anyway)
             .map_err(|e| Failure {
                 code: 2,
                 message: format!("cannot start multicast DNS: {e}"),
@@ -218,10 +218,10 @@ fn bad_hook(name: &str, text: &str) -> Failure {
     }
 }
 
-/// paradiso-dns's test driver: loopback only, on `<group>:<port>`.
+/// anyway-dns's test driver: loopback only, on `<group>:<port>`.
 #[cfg(feature = "test-hooks")]
-fn loopback(var: &str, text: &str) -> Result<ParadisoEngine, Failure> {
-    use anyway_control_discovery::net::paradiso_dns::driver::{Mdns, MdnsConfig, TestNetwork};
+fn loopback(var: &str, text: &str) -> Result<AnywayEngine, Failure> {
+    use anyway_control_discovery::net::anyway_dns::driver::{Mdns, MdnsConfig, TestNetwork};
     let bad = || bad_hook(var, text);
     let (group, port) = text.split_once(':').ok_or_else(bad)?;
     let network = TestNetwork {
@@ -229,7 +229,7 @@ fn loopback(var: &str, text: &str) -> Result<ParadisoEngine, Failure> {
         port: port.parse().map_err(|_| bad())?,
     };
     Mdns::start_for_test(MdnsConfig::default(), network)
-        .map(ParadisoEngine::new)
+        .map(AnywayEngine::new)
         .map_err(|e| Failure {
             code: 2,
             message: format!("cannot start the loopback test driver: {e}"),
@@ -320,7 +320,7 @@ mod tests {
     }
 
     /// The build the program's tests run has no path to a real driver:
-    /// with nothing set, it refuses (and `ParadisoEngine::start` is not
+    /// with nothing set, it refuses (and `AnywayEngine::start` is not
     /// compiled into it at all).
     #[cfg(feature = "test-hooks")]
     #[test]

@@ -17,11 +17,11 @@ path = "src/main.rs"
 
 [dependencies]
 anyway-control-client = { path = "../../crates/anyway-control-client" }
-# `anyway-control browse`, and a device argument that is a name: DNS-SD over paradiso-dns.
+# `anyway-control browse`, and a device argument that is a name: DNS-SD over anyway-dns.
 anyway-control-discovery = { path = "../../crates/anyway-control-discovery", features = ["net"] }
 # Only for feature test-hooks (its Mdns::start_for_test); the same crate
 # anyway-control-discovery uses.
-paradiso-dns = { version = "=0.1.0-beta.1", features = ["std"], optional = true }
+anyway-dns = { version = "=0.1.0-beta.2", features = ["std"], optional = true }
 anyway-control-net = { path = "../../crates/anyway-control-net", features = ["controller", "websocket"] }
 clap = { version = "4.6.10", features = ["derive"] }
 serde_json = "1"
@@ -30,9 +30,9 @@ tokio = { version = "1", default-features = false, features = ["macros", "net", 
 [features]
 # The build the tests run: no real multicast DNS driver is compiled in.
 # ANYWAY_CONTROL_MDNS_TEST_FAKE puts anyway-control on anyway-control-discovery's simulated engine,
-# ANYWAY_CONTROL_MDNS_TEST_NETWORK=<group>:<port> on paradiso-dns's loopback-only
+# ANYWAY_CONTROL_MDNS_TEST_NETWORK=<group>:<port> on anyway-dns's loopback-only
 # test driver; neither set, a name fails (exit 2). Not for use otherwise.
-test-hooks = ["dep:paradiso-dns", "paradiso-dns/test-hooks"]
+test-hooks = ["dep:anyway-dns", "anyway-dns/test-hooks"]
 
 [dev-dependencies]
 # The amplifier the loopback test announces (announce_server).

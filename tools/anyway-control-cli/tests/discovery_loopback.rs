@@ -16,7 +16,7 @@
 //!
 //! Never on a real network: every driver, the amplifiers' and `anyway-control`'s
 //! (`ANYWAY_CONTROL_MDNS_TEST_NETWORK`), is started by
-//! `paradiso_dns::driver::Mdns::start_for_test`, which uses the loopback
+//! `anyway_dns::driver::Mdns::start_for_test`, which uses the loopback
 //! interface only, a group (239.255.70.x, x = 3 and 4 here; 1 and 2 are
 //! anyway-control-discovery's net_loopback) and a port (47700 + x) of this test's
 //! own instead of 224.0.0.251 and 5353 (it refuses those), a multicast
@@ -30,10 +30,10 @@ use std::time::{Duration, Instant};
 
 use anyway_control_device::controls::{Gain, LevelSensor, Mute};
 use anyway_control_device::{Block, Device, DeviceInfo, Limits};
-use anyway_control_discovery::net::paradiso_dns::driver::{Mdns, MdnsConfig, TestNetwork};
-use anyway_control_discovery::net::paradiso_dns::Name;
+use anyway_control_discovery::net::anyway_dns::driver::{Mdns, MdnsConfig, TestNetwork};
+use anyway_control_discovery::net::anyway_dns::Name;
 use anyway_control_discovery::net::{
-    announce_server, AnnouncementState, ParadisoEngine, ServerAnnounceOptions,
+    announce_server, AnnouncementState, AnywayEngine, ServerAnnounceOptions,
 };
 use anyway_control_net::device::Server;
 use tokio::sync::watch;
@@ -56,11 +56,11 @@ fn network(test: u8) -> TestNetwork {
     }
 }
 
-fn engine(test: u8, host: &str, seed: u64) -> ParadisoEngine {
+fn engine(test: u8, host: &str, seed: u64) -> AnywayEngine {
     let mut config = MdnsConfig::default();
     config.host = Some(Name::new(host).unwrap());
     config.seed = Some(seed);
-    ParadisoEngine::new(Mdns::start_for_test(config, network(test)).expect("a test driver starts"))
+    AnywayEngine::new(Mdns::start_for_test(config, network(test)).expect("a test driver starts"))
 }
 
 /// A responder is live about 0.8 s after registering; a rename costs
@@ -70,7 +70,7 @@ const BOUND: Duration = Duration::from_secs(10);
 /// A virtual amplifier named "Virtual Amp" on 127.0.0.1, announced on
 /// `engine`, served by a thread of its own for the rest of the test
 /// process: its TCP port, and its announcement's state.
-fn amp(engine: ParadisoEngine) -> (u16, watch::Receiver<AnnouncementState>) {
+fn amp(engine: AnywayEngine) -> (u16, watch::Receiver<AnnouncementState>) {
     let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || {
         let runtime = tokio::runtime::Builder::new_current_thread()

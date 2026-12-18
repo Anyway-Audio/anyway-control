@@ -854,7 +854,7 @@ fn an_idle_announcement_waits_for_the_engines_events() {
     assert!(start.elapsed() < IDLE_TICK, "{:?}", start.elapsed());
 }
 
-/// An engine that gives no wake (as `ParadisoEngine`): ticks while
+/// An engine that gives no wake (as `AnywayEngine`): ticks while
 /// probing, then only every `IDLE_TICK`.
 #[test]
 fn without_wakes_an_idle_announcement_looks_only_each_idle_tick() {

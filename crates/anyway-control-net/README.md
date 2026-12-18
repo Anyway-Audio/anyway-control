@@ -27,7 +27,7 @@ No feature is on by default. Each feature brings in tokio (`net`,
 `rt`, `sync`, `time`); with no feature the crate is empty but for
 `PROVISIONAL`. `device` also brings in `if-addrs` 0.13.4 (MIT OR
 BSD-3-Clause), which reads the machine's interface addresses and netmasks
-for the peer filter; it is already in the workspace through `paradiso-dns`. `websocket` also brings in `tokio-tungstenite` 0.30.0
+for the peer filter; it is already in the workspace through `anyway-dns`. `websocket` also brings in `tokio-tungstenite` 0.30.0
 (handshake only: no connect helper, no TLS), 32 packages more than `device`
 alone (`cargo tree -e normal`); `web` adds no package beyond those
 (`httparse`, already among them, is named directly).

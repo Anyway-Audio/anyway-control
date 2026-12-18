@@ -9,9 +9,9 @@
 #    (which sets ANYWAY_CONTROL_NO_MDNS, in a test-hooks build that has no real
 #    driver): CARGO_BIN_EXE_anyway-control nowhere else, and no Command::new in anyway-control's
 #    tests or sources elsewhere.
-# 2. A real driver is started (ParadisoEngine::start, Mdns::start) only in
+# 2. A real driver is started (AnywayEngine::start, Mdns::start) only in
 #    the files allowed below, each gated:
-#    - crates/anyway-control-discovery/src/net/paradiso.rs: the function itself;
+#    - crates/anyway-control-discovery/src/net/anyway.rs: the function itself;
 #    - tools/anyway-control-cli/src/engine.rs: compiled out of the test-hooks build;
 #    - crates/anyway-control-net/examples/virtual-amp.rs: only with --announce
 #      (its test announces_only_when_asked_and_never_from_loopback checks
@@ -45,7 +45,7 @@ done
 
 allowed() {
     case "$1" in
-        crates/anyway-control-discovery/src/net/paradiso.rs | tools/anyway-control-cli/src/engine.rs | crates/anyway-control-net/examples/virtual-amp.rs) return 0 ;;
+        crates/anyway-control-discovery/src/net/anyway.rs | tools/anyway-control-cli/src/engine.rs | crates/anyway-control-net/examples/virtual-amp.rs) return 0 ;;
         *) return 1 ;;
     esac
 }
@@ -67,7 +67,7 @@ starts() {
                 }
                 next
             }
-            if (line ~ /(ParadisoEngine::start\(|[^_]Mdns::start\()/) {
+            if (line ~ /(AnywayEngine::start\(|[^_]Mdns::start\()/) {
                 print FNR, inblock, (inblock ? runs : 0)
             }
         }

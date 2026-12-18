@@ -60,8 +60,8 @@ dependencies = [
  "anyway-control-device",
  "anyway-control-discovery",
  "anyway-control-net",
+ "anyway-dns",
  "clap",
- "paradiso-dns",
  "serde_json",
  "tokio",
 ]
@@ -92,7 +92,7 @@ dependencies = [
  "anyway-control-device",
  "anyway-control-model",
  "anyway-control-net",
- "paradiso-dns",
+ "anyway-dns",
  "tokio",
 ]
 
@@ -147,6 +147,18 @@ dependencies = [
  "anyway-control-client",
  "anyway-control-device",
  "wasm-bindgen",
+]
+
+[[package]]
+name = "anyway-dns"
+version = "0.1.0-beta.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e3f1f17d258d1e1edec8c2096c68558a1cde6286cc9835fd563242169ede8991"
+dependencies = [
+ "if-addrs",
+ "libc",
+ "socket2 0.5.10",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -462,17 +474,6 @@ name = "once_cell_polyfill"
 version = "1.70.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "384b8ab6d37215f3c5301a95a4accb5d64aa607f1fcb26a11b5303878451b4fe"
-
-[[package]]
-name = "paradiso-dns"
-version = "0.1.0-beta.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "49e9d0153cac509322b497495d12671b9cc1743ac1bfa892570c4edc3b9ffe12"
-dependencies = [
- "if-addrs",
- "libc",
- "socket2 0.5.10",
-]
 
 [[package]]
 name = "pin-project-lite"

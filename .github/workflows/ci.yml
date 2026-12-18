@@ -81,10 +81,10 @@ jobs:
         env:
           AES70_REQUIRE_WEB: "1"
         run: scripts/web-size.sh
-      # Multicast DNS on loopback only, as the Stream repository's CI runs paradiso-dns's
+      # Multicast DNS on loopback only, as the Stream repository's CI runs anyway-dns's
       # driver_loopback: anyway-control-discovery's announcer and browser, then
       # virtual amplifiers and anyway-control browse / anyway-control by name in two processes,
-      # every driver through paradiso-dns's test hook (Mdns::start_for_test:
+      # every driver through anyway-dns's test hook (Mdns::start_for_test:
       # the loopback interface only, 239.255.70.1 to .4 and ports 47701 to
       # 47704 of the tests' own, never 224.0.0.251 or 5353, multicast time
       # to live 0), about 30 s. With AES70_MDNS_TESTS=1 they fail, not
@@ -134,7 +134,7 @@ jobs:
         run: scripts/check.sh
       # The same multicast DNS tests on loopback as the Linux job (lo0 only,
       # 239.255.70.1 to .4, ports 47701 to 47704, never 224.0.0.251 or
-      # 5353, time to live 0), as the Stream repository's macOS job runs paradiso-dns's
+      # 5353, time to live 0), as the Stream repository's macOS job runs anyway-dns's
       # driver_loopback. Not yet known to work on GitHub's macOS runners
       # (the Stream repository's own run is the first evidence; they refuse multicast on
       # a real interface): if it fails, the job fails, and says so.
@@ -181,35 +181,6 @@ jobs:
           AES70_PYTHON: ${{ runner.temp }}/aes70py-venv/bin/python
           AES70_REQUIRE_AES70PY: "1"
         run: scripts/device-check.sh
-
-  # legacy/ holds the last releases of the old aes70-* names (a workspace of
-  # its own, see legacy/README.md). Checked here, in a Linux job that is
-  # NOT required, so that a version bump of a new crate (which breaks the
-  # shims' exact pins) is noticed without blocking a merge: then delete
-  # legacy/. No required job builds or packages the shims.
-  legacy:
-    name: Legacy shims (not required)
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable branch
-        with:
-          toolchain: stable
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-        with:
-          workspaces: legacy
-      - name: The legacy shims, build and tests
-        run: cargo test --manifest-path legacy/Cargo.toml
-      - name: The legacy shims, packaged files
-        if: ${{ !cancelled() }}
-        run: |
-          for m in legacy/aes70-*/Cargo.toml; do
-            list=$(cargo package --list --allow-dirty --manifest-path "$m" | tr -d '\r')
-            grep -qx LICENSE <<<"$list"
-            grep -qx README.md <<<"$list"
-          done
 
   sign-off:
     name: Commits are signed off

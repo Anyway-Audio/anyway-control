@@ -10,7 +10,7 @@ extern crate alloc;
 extern crate std;
 
 mod instance;
-// The network side needs Rust 1.85 (paradiso-dns's rust-version), above
+// The network side needs Rust 1.85 (anyway-dns's rust-version), above
 // the crate's 1.81: its README and Cargo.toml say so.
 #[cfg(feature = "net")]
 #[clippy::msrv = "1.85"]

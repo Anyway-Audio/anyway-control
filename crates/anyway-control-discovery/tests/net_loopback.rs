@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Chase Fiore
 
 //! The network side on real sockets, over loopback: two announcers and a
-//! browser, three `paradiso-dns` drivers in one process.
+//! browser, three `anyway-dns` drivers in one process.
 //!
 //! Ignored by default, and the test does nothing unless
 //! `AES70_MDNS_TESTS=1`:
@@ -13,7 +13,7 @@
 //! hear each other.
 //!
 //! Never on a real network: every driver is started by
-//! `paradiso_dns::driver::Mdns::start_for_test` (its `test-hooks`
+//! `anyway_dns::driver::Mdns::start_for_test` (its `test-hooks`
 //! feature, a dev-dependency here), which uses the loopback interface
 //! only, a group (239.255.70.x) and a port (47700 + x) of this test's
 //! own instead of 224.0.0.251 and 5353 (it refuses those), a multicast
@@ -24,11 +24,10 @@
 use std::net::Ipv4Addr;
 use std::time::{Duration, Instant};
 
-use anyway_control_discovery::net::paradiso_dns::driver::{Mdns, MdnsConfig, TestNetwork};
-use anyway_control_discovery::net::paradiso_dns::Name;
+use anyway_control_discovery::net::anyway_dns::driver::{Mdns, MdnsConfig, TestNetwork};
+use anyway_control_discovery::net::anyway_dns::Name;
 use anyway_control_discovery::net::{
-    Announcement, BlockingBrowser, BrowseOptions, DeviceEvent, EngineError, Listener,
-    ParadisoEngine,
+    Announcement, AnywayEngine, BlockingBrowser, BrowseOptions, DeviceEvent, EngineError, Listener,
 };
 use anyway_control_discovery::Transport;
 
@@ -42,11 +41,11 @@ fn enabled() -> bool {
 
 const TEST: u8 = 1;
 
-fn engine(host: &str, seed: u64) -> ParadisoEngine {
+fn engine(host: &str, seed: u64) -> AnywayEngine {
     engine_on(TEST, host, seed)
 }
 
-fn engine_on(test: u8, host: &str, seed: u64) -> ParadisoEngine {
+fn engine_on(test: u8, host: &str, seed: u64) -> AnywayEngine {
     let mut config = MdnsConfig::default();
     config.host = Some(Name::new(host).unwrap());
     config.seed = Some(seed);
@@ -54,7 +53,7 @@ fn engine_on(test: u8, host: &str, seed: u64) -> ParadisoEngine {
         group: Ipv4Addr::new(239, 255, 70, test),
         port: 47700 + u16::from(test),
     };
-    ParadisoEngine::new(Mdns::start_for_test(config, network).expect("a test driver starts"))
+    AnywayEngine::new(Mdns::start_for_test(config, network).expect("a test driver starts"))
 }
 
 /// A responder is live about 0.8 s after registering; a rename costs
@@ -75,7 +74,7 @@ fn live(a: &Announcement) {
 
 /// Events until `wanted`, for at most [`BOUND`].
 fn wait_for(
-    b: &mut BlockingBrowser<ParadisoEngine>,
+    b: &mut BlockingBrowser<AnywayEngine>,
     mut wanted: impl FnMut(&DeviceEvent) -> bool,
 ) -> DeviceEvent {
     let start = Instant::now();

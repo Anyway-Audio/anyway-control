@@ -29,8 +29,8 @@ httparse = { version = "=1.10.1", optional = true }
 # The peer filter's interface prefixes (feature device,
 # PeerFilter::LocalSubnets): the machine's addresses and netmasks on Linux,
 # macOS and Windows. MIT OR BSD-3-Clause; already in the workspace through
-# paradiso-dns (anyway-control-discovery's feature net). Without its feature
-# link-local, so as not to change paradiso-dns's interface list.
+# anyway-dns (anyway-control-discovery's feature net). Without its feature
+# link-local, so as not to change anyway-dns's interface list.
 if-addrs = { version = "=0.13.4", optional = true }
 
 [features]

@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Chase Fiore
 
 //! Finding devices by DNS-SD (`anyway-control-discovery`'s network side over
-//! paradiso-dns): `anyway-control browse`, and a device argument that is a name.
+//! anyway-dns): `anyway-control browse`, and a device argument that is a name.
 //!
 //! Generic over the engine, so that the tests run against the simulated
 //! one of `anyway-control-discovery` (no sockets, simulated time); `anyway-control` itself

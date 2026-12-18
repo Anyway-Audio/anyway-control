@@ -6,8 +6,8 @@
 //! each attempt. IPv4 only.
 //!
 //! Everything here runs on an [`Engine`], a small trait over an mDNS
-//! responder and browser. The real one is [`ParadisoEngine`], over the
-//! socket driver of `paradiso-dns`; a test can implement the trait with
+//! responder and browser. The real one is [`AnywayEngine`], over the
+//! socket driver of `anyway-dns`; a test can implement the trait with
 //! simulated time and no sockets.
 //!
 //! * [`Announcement`]: one DNS-SD service per [`Listener`], with the TXT
@@ -23,14 +23,19 @@
 //! * [`Connector`]: [`find`] again at every attempt, with the saved host.
 
 mod announce;
+mod anyway;
 mod browse;
 mod engine;
-mod paradiso;
 #[cfg(feature = "server")]
 mod server;
 mod tasks;
 
 pub use announce::{AnnouncedService, Announcer, Listener, Renamed, SkipReason, Skipped};
+pub use anyway::{AnywayBrowse, AnywayEngine, AnywayRegistration};
+/// The `anyway-dns` crate, for its `driver::MdnsConfig` and the other
+/// types [`AnywayEngine`] is started with. Pinned at an exact beta
+/// version: its API changes with it.
+pub use anyway_dns;
 pub use browse::{
     find_blocking, BlockingBrowser, BrowseOptions, DeviceEvent, FindError, FindOptions, Found,
 };
@@ -38,11 +43,6 @@ pub use engine::{
     Engine, EngineBrowse, EngineError, EngineEvent, EngineRegistration, Interface, Resolved,
     ServiceAd, Wake,
 };
-pub use paradiso::{ParadisoBrowse, ParadisoEngine, ParadisoRegistration};
-/// The `paradiso-dns` crate, for its `driver::MdnsConfig` and the other
-/// types [`ParadisoEngine`] is started with. Pinned at an exact alpha
-/// version: its API changes with it.
-pub use paradiso_dns;
 #[cfg(feature = "server")]
 pub use server::{announce_server, ServerAnnounceOptions};
 pub use tasks::{

@@ -122,7 +122,7 @@ impl Fake {
     }
 
     /// The same engine, its registrations taking no wake (as
-    /// `ParadisoEngine`'s): the announcement looks for itself.
+    /// `AnywayEngine`'s): the announcement looks for itself.
     pub fn without_wakes(self) -> Fake {
         self.0.lock().unwrap().waking = false;
         self
