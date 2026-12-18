@@ -741,9 +741,9 @@ reads.
   `location.host` rule under `SameHost`; a page under the default CSP,
   its WebAssembly included.
 
-## Changes since 0.1.0-alpha.8
+## Changes in 0.1.0-alpha.9
 
-Not released yet. One change of behaviour, the second entry
+One change of behaviour, the second entry
 (`allow_origin`'s fixed origins are compared normalised); the rest are
 additions.
 

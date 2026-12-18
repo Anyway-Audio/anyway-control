@@ -25,7 +25,7 @@ on:
       crates:
         description: >-
           Crates to publish, space separated, each name@version, in publish
-          order (e.g. "anyway-control-model@0.1.0-alpha.8 anyway-control-ocp1@0.1.0-alpha.8").
+          order (e.g. "anyway-control-model@0.1.0-alpha.9 anyway-control-ocp1@0.1.0-alpha.9").
         required: true
         type: string
       trusted_publishing_configured:

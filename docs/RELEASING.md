@@ -12,9 +12,10 @@ Seven crates, in dependency order: `anyway-control-model`,
 (the order of `PUBLISH_ORDER` in `.github/workflows/publish.yml`).
 `anyway-control-gen` and `anyway-control-cli` have `publish = false`.
 `0.1.0-alpha.7` is on crates.io for the first six; `anyway-control-discovery`
-first appears at `0.1.0-alpha.8`, which all seven take (the exact pins).
+first appears at `0.1.0-alpha.8`, which all seven take (the exact pins), and
+all seven are on crates.io at `0.1.0-alpha.8`.
 
-The crates require each other at exact versions (`version = "=0.1.0-alpha.8"`
+The crates require each other at exact versions (`version = "=0.1.0-alpha.9"`
 beside the `path`). To change the version: the `version` of
 `[workspace.package]` in `Cargo.toml`, every `=` pin
 (`git grep -n 'version = "=0.1.0' -- '*/Cargo.toml'`), the version named in
@@ -36,7 +37,7 @@ it.
 
 The six crates that are on crates.io (`anyway-control-model`, `-ocp1`,
 `-device`, `-client`, `-net`, `-web`) are published through `publish.yml`
-(trusted publishing), as `anyway-control-model@0.1.0-alpha.8 ...` in
+(trusted publishing), as `anyway-control-model@0.1.0-alpha.9 ...` in
 publish order. Each needs its trusted publisher first (see below). Run it with
 `dry_run` true first.
 
@@ -78,7 +79,7 @@ each crate to reach the index before it returns is UNVERIFIED; crates.io
 rate-limits new names (recollection: a burst of about five, then roughly one
 per ten minutes; UNVERIFIED); the dry run of a crate needs its dependencies
 on the index, so the dry runs go in the loop, one before each publish.
-Make the release's signed tag `v0.1.0-alpha.8` after the last crate is
+Make the release's signed tag `v0.1.0-alpha.9` after the last crate is
 published.
 
 ## Trusted publisher registration

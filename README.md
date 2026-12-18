@@ -22,7 +22,7 @@ a network, shares its source under the same licence; commercial licences are
 offered for products that cannot ([COMMERCIAL.md](COMMERCIAL.md)). See
 "Licence" below.
 
-The library is seven crates, all alpha releases at `0.1.0-alpha.8` (AGPL-3.0-or-later; the first release under these names, once published: `0.1.0-alpha.6` was published as the `aes70-*` crates, under MPL-2.0): `anyway-control-model`,
+The library is seven crates, all alpha releases at `0.1.0-alpha.9` (AGPL-3.0-or-later; the first release under these names, once published: `0.1.0-alpha.6` was published as the `aes70-*` crates, under MPL-2.0): `anyway-control-model`,
 `anyway-control-ocp1`, `anyway-control-device`, `anyway-control-client`, `anyway-control-net`, `anyway-control-discovery` and `anyway-control-web`
 (`0.1.0-alpha.7` was the first release under the `anyway-control-*` names, for all but `anyway-control-discovery`, which is new in `0.1.0-alpha.8`). Expect them to
 change as the rest of the library is built. Each crate pins the others to the exact same
@@ -36,13 +36,13 @@ Alliance or the Audio Engineering Society.
 ## Install
 
 The crates are alpha releases; name the version, as a pre-release is not
-picked by a plain requirement. These commands install `0.1.0-alpha.8`:
+picked by a plain requirement. These commands install `0.1.0-alpha.9`:
 
-    cargo add anyway-control-model@=0.1.0-alpha.8 anyway-control-ocp1@=0.1.0-alpha.8
-    cargo add anyway-control-device@=0.1.0-alpha.8 anyway-control-client@=0.1.0-alpha.8
-    cargo add anyway-control-net@=0.1.0-alpha.8 --features device,controller
-    cargo add anyway-control-discovery@=0.1.0-alpha.8 --features net
-    cargo add anyway-control-web@=0.1.0-alpha.8
+    cargo add anyway-control-model@=0.1.0-alpha.9 anyway-control-ocp1@=0.1.0-alpha.9
+    cargo add anyway-control-device@=0.1.0-alpha.9 anyway-control-client@=0.1.0-alpha.9
+    cargo add anyway-control-net@=0.1.0-alpha.9 --features device,controller
+    cargo add anyway-control-discovery@=0.1.0-alpha.9 --features net
+    cargo add anyway-control-web@=0.1.0-alpha.9
 
 ## What exists today
 
@@ -179,9 +179,9 @@ Without the model file, the checks and tests that need it print `SKIP: reference
 
 This writes the model crate's `src/generated/`, and the `src/generated.rs` of `anyway-control-ocp1`, `anyway-control-device` and `anyway-control-client`. Add `--check` to compare without writing: it exits 3 and lists the stale files if the committed files differ. The second line of `generated/mod.rs` is the SHA-256 of the model file the code was generated from, so `--check` also reports a different model file as stale.
 
-## Changes since 0.1.0-alpha.6
+## Changes in 0.1.0-alpha.7
 
-Not released yet. The first steps of secure control: who may connect, and
+The first steps of secure control: who may connect, and
 read-only sessions.
 
 - **Renamed:** the project is Anyway Control (it was Primo Mobile), and its

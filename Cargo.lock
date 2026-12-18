@@ -54,7 +54,7 @@ dependencies = [
 
 [[package]]
 name = "anyway-control-cli"
-version = "0.1.0-alpha.8"
+version = "0.1.0-alpha.9"
 dependencies = [
  "anyway-control-client",
  "anyway-control-device",
@@ -68,7 +68,7 @@ dependencies = [
 
 [[package]]
 name = "anyway-control-client"
-version = "0.1.0-alpha.8"
+version = "0.1.0-alpha.9"
 dependencies = [
  "anyway-control-client",
  "anyway-control-device",
@@ -78,7 +78,7 @@ dependencies = [
 
 [[package]]
 name = "anyway-control-device"
-version = "0.1.0-alpha.8"
+version = "0.1.0-alpha.9"
 dependencies = [
  "anyway-control-device",
  "anyway-control-model",
@@ -87,7 +87,7 @@ dependencies = [
 
 [[package]]
 name = "anyway-control-discovery"
-version = "0.1.0-alpha.8"
+version = "0.1.0-alpha.9"
 dependencies = [
  "anyway-control-device",
  "anyway-control-model",
@@ -98,7 +98,7 @@ dependencies = [
 
 [[package]]
 name = "anyway-control-gen"
-version = "0.1.0-alpha.8"
+version = "0.1.0-alpha.9"
 dependencies = [
  "clap",
  "encoding_rs",
@@ -114,11 +114,11 @@ dependencies = [
 
 [[package]]
 name = "anyway-control-model"
-version = "0.1.0-alpha.8"
+version = "0.1.0-alpha.9"
 
 [[package]]
 name = "anyway-control-net"
-version = "0.1.0-alpha.8"
+version = "0.1.0-alpha.9"
 dependencies = [
  "anyway-control-client",
  "anyway-control-device",
@@ -134,7 +134,7 @@ dependencies = [
 
 [[package]]
 name = "anyway-control-ocp1"
-version = "0.1.0-alpha.8"
+version = "0.1.0-alpha.9"
 dependencies = [
  "anyway-control-model",
  "anyway-control-ocp1",
@@ -142,7 +142,7 @@ dependencies = [
 
 [[package]]
 name = "anyway-control-web"
-version = "0.1.0-alpha.8"
+version = "0.1.0-alpha.9"
 dependencies = [
  "anyway-control-client",
  "anyway-control-device",

@@ -7,7 +7,7 @@ release may break the API.
 Primo Mobile was renamed Anyway Control on 2026-12-17. Entries below this
 note were written under the old names and stay as written.
 
-## Unreleased
+## 0.1.0-alpha.9 (2026-12-18)
 
 - `anyway-control-net` (feature `web`): an allowed-origins list that can
   change while the server runs. `web::OriginList` is a handle to one shared
@@ -30,6 +30,9 @@ note were written under the old names and stay as written.
   same normalised form as the list's. Every entry that matched before
   still matches; entries that could never match (written without a port,
   or an IPv6 literal written longer) now match their origin.
+- The other six crates take the workspace version `0.1.0-alpha.9` with no
+  change to their code or API, because every crate pins the others at the
+  exact same version.
 
 ## 0.1.0-alpha.8, `anyway-control-discovery` published
 
