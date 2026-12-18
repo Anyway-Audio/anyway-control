@@ -1,0 +1,18 @@
+[package]
+name = "aes70-device"
+version = "0.1.0-alpha.7"
+edition = "2021"
+license = "AGPL-3.0-or-later"
+description = "DEPRECATED: renamed to anyway-control-device. AES70 (OCA) device side, now `anyway-control-device`."
+repository = "https://github.com/Anyway-Audio/anyway-control"
+homepage = "https://anyway.audio"
+readme = "README.md"
+rust-version = "1.82"
+keywords = ["deprecated", "aes70", "oca"]
+
+[dependencies]
+anyway-control-device = { path = "../../crates/anyway-control-device", version = "=0.1.0-alpha.7" }
+
+[features]
+test-support = ["anyway-control-device/test-support"]
+std = ["anyway-control-device/std"]

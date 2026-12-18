@@ -1,6 +1,8 @@
 [workspace]
 resolver = "2"
 members = ["crates/*", "tools/*"]
+# The last releases of the old aes70-* names: a workspace of their own (legacy/README.md).
+exclude = ["legacy"]
 
 [workspace.package]
 edition = "2021"

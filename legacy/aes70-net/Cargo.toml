@@ -1,0 +1,21 @@
+[package]
+name = "aes70-net"
+version = "0.1.0-alpha.7"
+edition = "2021"
+license = "AGPL-3.0-or-later"
+description = "DEPRECATED: renamed to anyway-control-net. AES70 (OCA) over the network with tokio, now `anyway-control-net`."
+repository = "https://github.com/Anyway-Audio/anyway-control"
+homepage = "https://anyway.audio"
+readme = "README.md"
+rust-version = "1.85"
+keywords = ["deprecated", "aes70", "oca"]
+
+[dependencies]
+anyway-control-net = { path = "../../crates/anyway-control-net", version = "=0.1.0-alpha.7" }
+
+[features]
+controller = ["anyway-control-net/controller"]
+device = ["anyway-control-net/device"]
+websocket = ["anyway-control-net/websocket"]
+web = ["anyway-control-net/web"]
+unstable-tungstenite = ["anyway-control-net/unstable-tungstenite"]
