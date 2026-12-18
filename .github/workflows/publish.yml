@@ -1,0 +1,185 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 Chase Fiore
+
+# Publishing to crates.io by trusted publishing (OIDC), started by hand.
+#
+# Two jobs. `check` has no environment and no id-token. It checks the list:
+# each name is a published crate of this workspace, the list is in publish
+# order, and each version equals its manifest. It also checks the packages.
+# `publish` runs only after `check`, only with dry_run=false, and has the
+# id-token and the environment "release". The environment's rules are what
+# stop a branch from publishing: required reviewers, and deployment
+# branches limited to main. The `github.ref` test below is a second line
+# only, because a branch can edit this file. crates.io's trusted publisher
+# matches the repository, this file's name and the environment.
+#
+# The publish job cannot get a token until the owner has added a trusted
+# publisher to each crate on crates.io (docs/RELEASING.md): owner
+# Anyway-Audio, repository anyway-control, workflow publish.yml,
+# environment release.
+name: Publish
+
+on:
+  workflow_dispatch:
+    inputs:
+      crates:
+        description: >-
+          Crates to publish, space separated, each name@version, in publish
+          order (e.g. "anyway-control-model@0.1.0-alpha.8 anyway-control-ocp1@0.1.0-alpha.8").
+        required: true
+        type: string
+      trusted_publishing_configured:
+        description: 'Set to "yes" only once every listed crate has its trusted publisher on crates.io'
+        required: true
+        type: choice
+        options: ["no", "yes"]
+        default: "no"
+      dry_run:
+        description: "Check the list and the packages only; publish nothing"
+        required: true
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  # The published crates in dependency order. A list may skip crates but
+  # must keep this order.
+  PUBLISH_ORDER: >-
+    anyway-control-model anyway-control-ocp1 anyway-control-device
+    anyway-control-client anyway-control-net anyway-control-web
+
+jobs:
+  check:
+    name: Check the list and the packages
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable branch
+        with:
+          toolchain: stable
+      - name: Check names, order and versions
+        env:
+          CRATES: ${{ inputs.crates }}
+        run: |
+          set -euo pipefail
+          set -f
+          meta=$(cargo metadata --format-version 1 --no-deps --locked)
+          read -r -a order <<<"$PUBLISH_ORDER"
+          last=-1
+          : > publish-list.txt
+          # shellcheck disable=SC2086
+          for item in $CRATES; do
+            name=${item%@*} version=${item#*@}
+            if [ "$name" = "$item" ] || [ -z "$version" ]; then
+              echo "::error::$item: write name@version"; exit 1
+            fi
+            pos=-1
+            for i in "${!order[@]}"; do
+              if [ "${order[$i]}" = "$name" ]; then pos=$i; fi
+            done
+            if [ "$pos" -lt 0 ]; then
+              echo "::error::$name is not a published crate of this repository"; exit 1
+            fi
+            if [ "$pos" -le "$last" ]; then
+              echo "::error::$name is out of publish order (order: $PUBLISH_ORDER)"; exit 1
+            fi
+            last=$pos
+            found=$(jq -r --arg n "$name" '.packages[] | select(.name == $n) | "\(.version) \(.manifest_path)"' <<<"$meta")
+            manifest_version=${found%% *} manifest=${found#* }
+            if [ "$manifest_version" != "$version" ]; then
+              echo "::error::$name: the list says $version, the manifest says $manifest_version"; exit 1
+            fi
+            echo "$name $manifest" >> publish-list.txt
+          done
+          if [ ! -s publish-list.txt ]; then
+            echo "::error::the list is empty"; exit 1
+          fi
+          cat publish-list.txt
+      - name: Check what would be packaged
+        run: |
+          set -euo pipefail
+          # A full `cargo publish --dry-run` needs the crate's dependencies on
+          # crates.io already, so the packages are listed here instead.
+          while read -r name manifest; do
+            echo "== $name"
+            cargo package --list --locked --manifest-path "$manifest" >/dev/null </dev/null
+          done < publish-list.txt
+
+  publish:
+    name: Publish to crates.io
+    needs: check
+    if: >-
+      !inputs.dry_run &&
+      inputs.trusted_publishing_configured == 'yes' &&
+      github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    # Required reviewers and deployment branches (main only) are set on
+    # this environment, by the owner, before the crates.io publishers are.
+    environment: release
+    permissions:
+      contents: read
+      id-token: write # the OIDC token the auth action exchanges
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable branch
+        with:
+          toolchain: stable
+      - name: Check names, order and versions again
+        env:
+          CRATES: ${{ inputs.crates }}
+        run: |
+          set -euo pipefail
+          set -f
+          meta=$(cargo metadata --format-version 1 --no-deps --locked)
+          read -r -a order <<<"$PUBLISH_ORDER"
+          last=-1
+          : > publish-list.txt
+          # shellcheck disable=SC2086
+          for item in $CRATES; do
+            name=${item%@*} version=${item#*@}
+            if [ "$name" = "$item" ] || [ -z "$version" ]; then
+              echo "::error::$item: write name@version"; exit 1
+            fi
+            pos=-1
+            for i in "${!order[@]}"; do
+              if [ "${order[$i]}" = "$name" ]; then pos=$i; fi
+            done
+            if [ "$pos" -lt 0 ]; then
+              echo "::error::$name is not a published crate of this repository"; exit 1
+            fi
+            if [ "$pos" -le "$last" ]; then
+              echo "::error::$name is out of publish order (order: $PUBLISH_ORDER)"; exit 1
+            fi
+            last=$pos
+            found=$(jq -r --arg n "$name" '.packages[] | select(.name == $n) | "\(.version) \(.manifest_path)"' <<<"$meta")
+            manifest_version=${found%% *} manifest=${found#* }
+            if [ "$manifest_version" != "$version" ]; then
+              echo "::error::$name: the list says $version, the manifest says $manifest_version"; exit 1
+            fi
+            echo "$name $manifest" >> publish-list.txt
+          done
+          if [ ! -s publish-list.txt ]; then
+            echo "::error::the list is empty"; exit 1
+          fi
+          cat publish-list.txt
+      - name: Authenticate with crates.io (trusted publishing)
+        id: auth
+        uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
+      - name: Publish, in the order given
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
+        run: |
+          set -euo pipefail
+          while read -r name manifest; do
+            echo "== $name"
+            cargo publish --locked --manifest-path "$manifest" </dev/null
+          done < publish-list.txt
