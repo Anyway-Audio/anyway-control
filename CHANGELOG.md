@@ -7,7 +7,28 @@ release may break the API.
 Primo Mobile was renamed Anyway Control on 2026-12-17. Entries below this
 note were written under the old names and stay as written.
 
-## Unreleased: 0.1.0-alpha.7, the first release under the `anyway-control-*` names
+## Unreleased: 0.1.0-alpha.8, `anyway-control-discovery` published
+
+- `anyway-control-discovery` is published on crates.io (it had
+  `publish = false`) so that Anyway Route can announce itself by mDNS with
+  it. It is new at this release: its first version on crates.io is
+  `0.1.0-alpha.8`, AGPL-3.0-or-later, `no_std` without features; feature
+  `net` (Rust 1.85) is the announcer, browser, finder and connector over
+  `anyway-dns` `=0.1.0-beta.2`, feature `server` announces an
+  `anyway-control-net` server's listeners. Its API is the one of the
+  repository's `0.1.0-alpha.7`, with the names `AnywayEngine`,
+  `AnywayBrowse` and `AnywayRegistration`. It is an alpha: several rules
+  are Provisional (`PROVISIONAL`, its README), and any release may break
+  its API.
+- The other six crates take the workspace version `0.1.0-alpha.8` with no
+  change to their code or API, because every crate pins the others at the
+  exact same version.
+- `scripts/semver-report.sh` checks the discovery crate (a report only) and
+  skips a crate that is not on crates.io yet.
+- `.github/workflows/publish.yml` and `docs/RELEASING.md` list it, after
+  `anyway-control-net` and before `anyway-control-web`.
+
+## 0.1.0-alpha.7, the first release under the `anyway-control-*` names
 
 It is the next release after the `aes70-*` crates' last version,
 `0.1.0-alpha.6`, not a re-publish of it.

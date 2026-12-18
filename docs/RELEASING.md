@@ -6,21 +6,43 @@ agent ever reads or handles a crates.io token.
 
 ## What is published
 
-Six crates, in dependency order: `anyway-control-model`,
+Seven crates, in dependency order: `anyway-control-model`,
 `anyway-control-ocp1`, `anyway-control-device`, `anyway-control-client`,
-`anyway-control-net`, `anyway-control-web`. `anyway-control-discovery`,
+`anyway-control-net`, `anyway-control-discovery`, `anyway-control-web`
+(the order of `PUBLISH_ORDER` in `.github/workflows/publish.yml`).
 `anyway-control-gen` and `anyway-control-cli` have `publish = false`.
+`0.1.0-alpha.7` is on crates.io for the first six; `anyway-control-discovery`
+first appears at `0.1.0-alpha.8`, which all seven take (the exact pins).
 
-The crates require each other at exact versions (`version = "=0.1.0-alpha.7"`
+The crates require each other at exact versions (`version = "=0.1.0-alpha.8"`
 beside the `path`). To change the version: the `version` of
 `[workspace.package]` in `Cargo.toml`, every `=` pin
 (`git grep -n 'version = "=0.1.0' -- '*/Cargo.toml'`), and `Cargo.lock`
 (`cargo update --workspace`), in one commit.
 
 `anyway-control-discovery` and `anyway-control-cli` depend on `anyway-dns`
-`=0.1.0-beta.2` from crates.io. None of the six published crates depends on
-it (it is a dependency of the unpublished `anyway-control-discovery`, and of
-`anyway-control-net` only as a dev-dependency through it, by path).
+`=0.1.0-beta.2` from crates.io. Of the published crates only
+`anyway-control-discovery` depends on it. `anyway-control-discovery`'s
+features `server` and `server-web` depend on `anyway-control-net` and
+`anyway-control-device`, so it is published after them. `anyway-control-net`
+has `anyway-control-discovery` as a dev-dependency by path only, with no
+version, so that it is left out of net's package; do not add a version to
+it.
+
+## A new crate's first publish
+
+Trusted publishing cannot create a crate: crates.io needs the crate to exist
+before a trusted publisher can be added to it. So the first version of a
+crate that is not on crates.io yet (`anyway-control-discovery` at
+`0.1.0-alpha.8`) is published **by hand by the owner with a crates.io token**
+(see "First publish" below: `cargo publish --dry-run -p NAME` first, then
+`cargo publish -p NAME`, in the order above, with the earlier crates of the
+release already on the index). Then the owner adds a trusted publisher to
+the new crate (see "Trusted publisher registration") and revokes the token.
+Only after that can `publish.yml` publish its later versions. Until then, do
+not list that crate in a `publish.yml` run (the `publish` job would fail at
+its turn). `scripts/semver-report.sh` skips a crate that is not on crates.io
+yet, as it has no baseline.
 
 ## First publish of the `anyway-control-*` names
 
@@ -44,7 +66,7 @@ The owner publishes from their own machine with their own crates.io token:
 3. A clean checkout of `main` at the merged release-prep commit
    (`.cargo_vcs_info.json` records the commit). `scripts/check.sh` and
    `scripts/check-licence-notice.sh` pass. `git grep -n 'version = "=0.1.0'
-   -- '*/Cargo.toml'` shows only `0.1.0-alpha.7`.
+   -- '*/Cargo.toml'` shows only `0.1.0-alpha.8`.
 4. In dependency order, one at a time. **Just before each publish, dry-run
    that crate with the same arguments**, and publish only if the dry run
    passes. The block skips a crate whose version is already on crates.io
@@ -55,10 +77,11 @@ The owner publishes from their own machine with their own crates.io token:
 
        (
          set -e
-         v=0.1.0-alpha.7
+         v=0.1.0-alpha.8
          for c in anyway-control-model anyway-control-ocp1 \
                   anyway-control-device anyway-control-client \
-                  anyway-control-net anyway-control-web; do
+                  anyway-control-net anyway-control-discovery \
+                  anyway-control-web; do
            if [ "$(curl -s -o /dev/null -w '%{http_code}' -A 'anyway-release-check' \
                    "https://crates.io/api/v1/crates/$c/$v")" = 200 ]; then
              echo "$c $v already published"; continue
@@ -87,7 +110,7 @@ The owner publishes from their own machine with their own crates.io token:
    (recollection: a burst of about five, then roughly one per ten
    minutes), so the sixth publish may be refused and told to wait.
    UNVERIFIED: not read from crates.io documentation.
-5. Make one signed tag `v0.1.0-alpha.7` after the last crate is published
+5. Make one signed tag `v0.1.0-alpha.8` after the last crate is published
    (it matches the repository's `v*` tag ruleset, which stops it being
    moved or deleted), then revoke the token.
 
@@ -95,8 +118,8 @@ The owner publishes from their own machine with their own crates.io token:
 
 Trusted publishing (crates.io, GitHub OIDC) is per crate and is bound to
 repository owner, repository name, workflow filename and, optionally, an
-environment. It cannot create a crate: each of the six must exist first (the
-steps above). Then, for each of the six, in crates.io "Settings, Trusted
+environment. It cannot create a crate: each crate must exist first (the
+steps above). Then, for each crate (all seven), in crates.io "Settings, Trusted
 Publishing, Add, GitHub":
 
 - repository owner: `Anyway-Audio`

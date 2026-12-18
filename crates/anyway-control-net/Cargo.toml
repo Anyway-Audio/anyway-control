@@ -14,8 +14,8 @@ publish = true
 exclude = ["tests/versions.rs"]
 
 [dependencies]
-anyway-control-client = { path = "../anyway-control-client", version = "=0.1.0-alpha.7", optional = true }
-anyway-control-device = { path = "../anyway-control-device", version = "=0.1.0-alpha.7", optional = true }
+anyway-control-client = { path = "../anyway-control-client", version = "=0.1.0-alpha.8", optional = true }
+anyway-control-device = { path = "../anyway-control-device", version = "=0.1.0-alpha.8", optional = true }
 tokio = { version = "1.44", default-features = false, features = ["net", "rt", "sync", "time"], optional = true }
 # The WebSocket protocol (features websocket and web): MIT, Rust 1.85.
 # handshake only: no client connect, no TLS. futures-core and
@@ -45,14 +45,16 @@ web = ["websocket", "dep:httparse", "tokio/io-util"]  # module web; ServerBuilde
 unstable-tungstenite = ["websocket"]
 
 [dev-dependencies]
-anyway-control-client = { path = "../anyway-control-client", version = "=0.1.0-alpha.7" }
-anyway-control-device = { path = "../anyway-control-device", version = "=0.1.0-alpha.7", features = ["test-support"] }
+anyway-control-client = { path = "../anyway-control-client", version = "=0.1.0-alpha.8" }
+anyway-control-device = { path = "../anyway-control-device", version = "=0.1.0-alpha.8", features = ["test-support"] }
 tokio = { version = "1.44", default-features = false, features = ["io-util", "macros", "net", "rt", "rt-multi-thread", "signal", "sync", "test-util", "time"] }
 # The browser's side in the WebSocket tests.
 tokio-tungstenite = { version = "=0.30.0", default-features = false, features = ["handshake"] }
 futures-util = { version = "=0.3.34", default-features = false, features = ["sink"] }
 # The virtual-amp example announces itself by DNS-SD (announce_server).
-# A path only, so not in the package: anyway-control-discovery is not published
+# A path only, with no version, so not in the package: anyway-control-discovery
+# depends on this crate (feature server) and is published after it, so a
+# version here would need it on crates.io first
 # (and its feature server-web would turn on this crate's web in every
 # test build, so the example announces its TCP listener only).
 anyway-control-discovery = { path = "../anyway-control-discovery", features = ["server"] }

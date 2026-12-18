@@ -17,7 +17,9 @@
 # Frozen crates (gate M-B-09's proposal; edit the list to change it):
 #   anyway-control-model, anyway-control-ocp1, anyway-control-device, anyway-control-client
 # Reported only: anyway-control-net (its tokio-tungstenite types are exempt) and
-# anyway-control-web. Not checked: anyway-control-discovery, anyway-control-cli and anyway-control-gen (not
+# anyway-control-web and anyway-control-discovery. A crate that is not on crates.io yet
+# (its first release) has no baseline: it is skipped with a notice, not a failure
+# (see published_yet). Not checked: anyway-control-cli and anyway-control-gen (not
 # published), and the `test-support` features (no stability promise).
 #
 # Needs cargo-semver-checks on the PATH (CI installs a pinned version: see
@@ -61,6 +63,30 @@ blocks() {
   return 0
 }
 
+# Whether crate $1 exists on crates.io: 0 yes, 1 no (HTTP 404), 2 cannot tell
+# (any other answer, or no network). A new crate has no baseline version to
+# compare with, and cargo semver-checks fails on it.
+published_yet() {
+  local code
+  code=$(curl -s -o /dev/null -w '%{http_code}' -A 'anyway-semver-report' \
+    "https://crates.io/api/v1/crates/$1") || return 2
+  case $code in 200) return 0 ;; 404) return 1 ;; *) return 2 ;; esac
+}
+
+check_if_published() { # $1 = crate, rest = arguments for check
+  local crate=$1 rc
+  published_yet "$crate"
+  rc=$?
+  if [ "$rc" = 1 ]; then
+    echo "semver-report: $crate is not on crates.io yet: no baseline, skipped"
+    echo "::notice title=semver-checks::$crate is new (not on crates.io yet): no baseline to check against"
+    return 0
+  fi
+  # 0: published. 2: cannot tell; run the check, which then reports a failure
+  # to run if there is really no baseline.
+  check "$@"
+}
+
 check() { # $1 = crate, rest = arguments for cargo semver-checks
   local crate=$1 out status baseline
   shift
@@ -99,6 +125,7 @@ check anyway-control-device --default-features --features std
 check anyway-control-client --default-features --features std
 check anyway-control-net --default-features --features controller,device,websocket,web
 check anyway-control-web --default-features
+check_if_published anyway-control-discovery --default-features --features net,server,server-web
 
 {
   echo "## Semver report"

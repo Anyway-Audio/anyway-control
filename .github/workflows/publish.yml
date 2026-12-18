@@ -49,7 +49,8 @@ env:
   # must keep this order.
   PUBLISH_ORDER: >-
     anyway-control-model anyway-control-ocp1 anyway-control-device
-    anyway-control-client anyway-control-net anyway-control-web
+    anyway-control-client anyway-control-net anyway-control-discovery
+    anyway-control-web
 
 jobs:
   check:
