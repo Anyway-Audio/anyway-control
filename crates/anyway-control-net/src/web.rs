@@ -66,7 +66,8 @@
 //! origin that [`WebOptions::origin_policy`] accepts: by default
 //! ([`OriginPolicy::SameHost`]) only the engine's own page, whose origin
 //! is the request's own host and port; [`OriginPolicy::Listed`] adds exact
-//! origins of other engines; [`OriginPolicy::LocalNetwork`] takes any page
+//! origins of other engines (fixed, or in an [`OriginList`] that may change
+//! while the server runs); [`OriginPolicy::LocalNetwork`] takes any page
 //! whose host passes the `Host` rule (wider: see there). `Origin: null` (a
 //! sandboxed frame, a file opened from disk) is refused unless
 //! [`WebOptions::allow_null_origin`]. An `https` origin is refused: a page
@@ -294,7 +295,9 @@ pub enum OriginPolicy {
     SameHost,
     /// The engine's own page, and pages of the origins in
     /// [`WebOptions::allowed_origins`], each an exact `host:port` (for
-    /// other engines, from their peer list).
+    /// other engines, from their peer list), and of those in
+    /// [`WebOptions::origin_list`], which may change while the server runs
+    /// (see [`OriginList`]).
     Listed,
     /// Any page whose host is on the local network by the `Host` rule
     /// (private, link-local and loopback literals, `.local` names,
@@ -322,9 +325,16 @@ pub struct WebOptions {
     /// [`OriginPolicy::SameHost`]).
     pub origin_policy: OriginPolicy,
     /// The origins [`OriginPolicy::Listed`] accepts beside the engine's
-    /// own, each an exact `host:port` in lower case as
-    /// [`WebOptions::allow_origin`] stores it (default none).
+    /// own, fixed, as [`WebOptions::allow_origin`] stores them (default
+    /// none). Each is read as an [`OriginList`] reads its entries and
+    /// compared in that normalised form; one that does not read is never
+    /// matched.
     pub allowed_origins: Vec<String>,
+    /// More origins [`OriginPolicy::Listed`] accepts, read at each upgrade:
+    /// a list that may change while the server runs (default an empty one
+    /// of its own; a clone of these options shares it). See [`OriginList`]
+    /// and [`WebOptions::listed`].
+    pub origin_list: OriginList,
     /// Accept an upgrade with `Origin: null` (default false; a sandboxed
     /// frame on any site sends it), under every policy.
     pub allow_null_origin: bool,
@@ -361,6 +371,7 @@ impl Default for WebOptions {
             allowed_hosts: Vec::new(),
             origin_policy: OriginPolicy::SameHost,
             allowed_origins: Vec::new(),
+            origin_list: OriginList::new(),
             allow_null_origin: false,
             max_head_bytes: MAX_HEAD_BYTES,
             head_timeout: HEAD_TIMEOUT,
@@ -397,11 +408,332 @@ impl WebOptions {
     }
 
     /// Accepts pages of `origin` under [`OriginPolicy::Listed`]: an exact
-    /// `host:port` (`192.0.2.7:65080`, `engine-2.local:80`), the port
-    /// written even when it is 80; stored in lower case.
+    /// `host[:port]` or `http://host[:port]` (`192.0.2.7:65080`,
+    /// `engine-2.local`), the port 80 when not written; stored in lower
+    /// case, and compared as [`OriginList`] compares (normalised: case,
+    /// IPv6 written longer or shorter, one trailing dot of a name or IPv4 literal). Fixed
+    /// once the listener starts: use an [`OriginList`] for origins that
+    /// change.
     pub fn allow_origin(mut self, origin: &str) -> WebOptions {
         self.allowed_origins.push(origin.to_ascii_lowercase());
         self
+    }
+
+    /// Sets [`OriginPolicy::Listed`] and accepts, beside the engine's own
+    /// page, the pages of the origins in `list` as it is at each upgrade.
+    /// Keep a clone of `list` to change it while the server runs.
+    pub fn listed(mut self, list: OriginList) -> WebOptions {
+        self.origin_policy = OriginPolicy::Listed;
+        self.origin_list = list;
+        self
+    }
+}
+
+/// Origins of pages that may open the WebSocket under
+/// [`OriginPolicy::Listed`], changeable while the server runs: a handle to
+/// one shared list, cheap to clone (an `Arc`); every clone sees every
+/// change. Give one clone to [`WebOptions::listed`] (or
+/// [`WebOptions::origin_list`]) and keep another to change the list, for
+/// example from the engines found by DNS-SD. The same list may serve
+/// several web listeners.
+///
+/// **What it holds.** `http` origins, normalised: written
+/// `http://host[:port]` (as a browser sends `Origin`) or `host[:port]`
+/// (as [`WebOptions::allow_origin`] takes them), the port 80 when not
+/// written. One trailing dot of a name or IPv4 literal is dropped (`engine-2.local.`, as
+/// DNS-SD gives an SRV target, is `engine-2.local`); a browser never sends
+/// one, and an `Origin` with one is still refused. The host is then read by
+/// the strict rules of the module (lower-cased; an IPv6 literal in
+/// brackets, compared as an address, so `[fd00:0::7]` is `[fd00::7]`; no
+/// user information, no path, no second trailing dot, no zone, no
+/// IPv4-mapped literal, no IPv4 literal but four plain decimal parts) and
+/// stored as `http://host:port`. Names are ASCII only: a name with other
+/// characters (an internationalised name, which RFC 6762 allows in
+/// DNS-SD) is refused, since this crate has no IDNA conversion; convert it
+/// to its punycode form (`xn--…`, what a browser sends) before inserting
+/// it. Anything else (`https`, `ws`, `null`, a path, even `/`) is refused
+/// with [`BadOrigin`]; `Origin: null` is
+/// [`WebOptions::allow_null_origin`]'s alone. An `Origin` is accepted when
+/// it reads to the same host and port as one in the list: exactly that
+/// origin, no wildcard, no range, no sub-domain. The `Host` rule (against
+/// DNS rebinding) and the peer filter apply to every request as before.
+///
+/// **Feeding it from the network.** Build the whole list from each new set
+/// of engines found and give it to [`OriginList::set_lossy`]: every valid
+/// entry is set at once and the refused ones are returned, so one bad
+/// record neither blocks the update nor leaves engines that have left in
+/// the list ([`OriginList::set`] is all or nothing, and `clear` then
+/// `insert` shows upgrades a partial list between the two). Entries come
+/// from the network: bound the list with [`OriginList::with_limit`] (the
+/// default, [`OriginList::new`], has no bound), or cap what you feed it.
+/// Under a limit, put the entries you know first (the engine's own names,
+/// fixed peers), since [`OriginList::set_lossy`] keeps the first ones, and
+/// log the refusals whose [`BadOrigin::list_full`] is true: a full list
+/// leaves engines out of it silently otherwise.
+///
+/// **What it can prove.** The list is only as trustworthy as what feeds
+/// it. DNS-SD is not authenticated: any host on the local network that
+/// announces itself as an engine gets its page's origin listed. So the
+/// Origin check keeps out pages of remote web sites (and, with the list,
+/// local pages that nobody announced), not hosts of the local network,
+/// which can connect without a browser and send no `Origin` at all.
+///
+/// **When a change applies.** Each WebSocket upgrade reads the list when it
+/// checks its `Origin`; a change applies to every upgrade checked after it.
+/// Sessions already open are not closed when their origin is removed: the
+/// origin is checked once, at the upgrade, and a session holds no record
+/// of it, so there is no way to close the sessions of one origin. Every
+/// session ends only with the server: abort the task running
+/// [`Server::run`](crate::device::Server::run) (or drop its future). That
+/// drops the device with its state (a new server starts from a new
+/// `Device`), and a new listener may get another port (port 0, or the
+/// fallback of `web_or`).
+///
+/// **The engine's own page needs no entry.** Under
+/// [`OriginPolicy::Listed`], as under [`OriginPolicy::SameHost`], a page
+/// whose origin is the request's own `Host` (host and port) is accepted,
+/// whatever port the listener was bound to. To accept its page under
+/// another name (a page loaded by name that dials the engine by address),
+/// insert that origin once the port is known, after
+/// [`ServerBuilder::start`](crate::device::ServerBuilder::start), from
+/// [`Server::bound`](crate::device::Server::bound):
+/// `list.insert(&format!("{name}:{}", bound.addr.port()))`.
+#[derive(Clone, Default)]
+pub struct OriginList {
+    inner: Arc<ListInner>,
+}
+
+#[derive(Default)]
+struct ListInner {
+    /// The most origins held; `None`: no bound.
+    limit: Option<usize>,
+    set: std::sync::RwLock<std::collections::BTreeSet<String>>,
+}
+
+impl std::fmt::Debug for OriginList {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("OriginList").field(&self.to_vec()).finish()
+    }
+}
+
+/// An origin an [`OriginList`] refused: a text it does not take as an
+/// `http` origin, or one more than its limit. The list is unchanged by it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BadOrigin {
+    text: String,
+    full: bool,
+}
+
+impl BadOrigin {
+    /// The text refused, as given.
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+
+    /// Whether it was refused because the list held its limit
+    /// ([`OriginList::with_limit`]) and not for its form.
+    pub fn list_full(&self) -> bool {
+        self.full
+    }
+}
+
+impl std::fmt::Display for BadOrigin {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if self.full {
+            write!(f, "origin list full, origin refused: {:?}", self.text)
+        } else {
+            write!(
+                f,
+                "not an http origin (http://host[:port] or host[:port]): {:?}",
+                self.text
+            )
+        }
+    }
+}
+
+impl std::error::Error for BadOrigin {}
+
+impl OriginList {
+    /// An empty list, with no bound on its size.
+    pub fn new() -> OriginList {
+        OriginList::default()
+    }
+
+    /// An empty list that holds at most `limit` origins: past it,
+    /// [`OriginList::insert`] and [`OriginList::set`] refuse, and
+    /// [`OriginList::set_lossy`] keeps the first `limit` valid ones given.
+    pub fn with_limit(limit: usize) -> OriginList {
+        OriginList {
+            inner: Arc::new(ListInner {
+                limit: Some(limit),
+                set: Default::default(),
+            }),
+        }
+    }
+
+    /// Its bound on the origins it holds, if it has one.
+    pub fn limit(&self) -> Option<usize> {
+        self.inner.limit
+    }
+
+    fn read(&self) -> std::sync::RwLockReadGuard<'_, std::collections::BTreeSet<String>> {
+        // A panic while the lock was held cannot leave the set half-changed
+        // (each change is one call), so a poisoned lock is still sound.
+        self.inner.set.read().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn write(&self) -> std::sync::RwLockWriteGuard<'_, std::collections::BTreeSet<String>> {
+        self.inner.set.write().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn room(&self, len: usize) -> bool {
+        self.inner.limit.is_none_or(|limit| len < limit)
+    }
+
+    /// Adds `origin`: `Ok(true)` when it was not there, `Ok(false)` when it
+    /// was (written in any of its forms), [`BadOrigin`] when it is not an
+    /// `http` origin or the list holds its limit.
+    pub fn insert(&self, origin: &str) -> Result<bool, BadOrigin> {
+        let key = list_key(origin).ok_or_else(|| bad(origin, false))?;
+        let mut set = self.write();
+        if set.contains(&key) {
+            return Ok(false);
+        }
+        if !self.room(set.len()) {
+            return Err(bad(origin, true));
+        }
+        Ok(set.insert(key))
+    }
+
+    /// Removes `origin` (written in any of its forms): whether it was there.
+    pub fn remove(&self, origin: &str) -> bool {
+        list_key(origin).is_some_and(|key| self.write().remove(&key))
+    }
+
+    /// Replaces the whole list with `origins`, at once: an upgrade sees the
+    /// old list or the new one, never part of each. When one of them is not
+    /// an `http` origin, or they are more than the limit, nothing changes
+    /// and the first refused is returned. See [`OriginList::set_lossy`] to
+    /// set the valid ones whatever the others are.
+    pub fn set<I>(&self, origins: I) -> Result<(), BadOrigin>
+    where
+        I: IntoIterator,
+        I::Item: AsRef<str>,
+    {
+        let (new, mut refused) = self.build(origins);
+        if refused.is_empty() {
+            *self.write() = new;
+            Ok(())
+        } else {
+            Err(refused.swap_remove(0))
+        }
+    }
+
+    /// Replaces the whole list, at once, with the valid ones of `origins`
+    /// (the first ones up to the limit), and returns those refused, in the
+    /// order given: an upgrade sees the old list or the new one, never part
+    /// of each. Use it when the origins come from the network (see the type).
+    pub fn set_lossy<I>(&self, origins: I) -> Vec<BadOrigin>
+    where
+        I: IntoIterator,
+        I::Item: AsRef<str>,
+    {
+        let (new, refused) = self.build(origins);
+        *self.write() = new;
+        refused
+    }
+
+    /// The set `origins` make, and those refused.
+    fn build<I>(&self, origins: I) -> (std::collections::BTreeSet<String>, Vec<BadOrigin>)
+    where
+        I: IntoIterator,
+        I::Item: AsRef<str>,
+    {
+        let mut new = std::collections::BTreeSet::new();
+        let mut refused = Vec::new();
+        for origin in origins {
+            let origin = origin.as_ref();
+            match list_key(origin) {
+                None => refused.push(bad(origin, false)),
+                Some(key) if new.contains(&key) => {}
+                Some(_) if !self.room(new.len()) => refused.push(bad(origin, true)),
+                Some(key) => {
+                    new.insert(key);
+                }
+            }
+        }
+        (new, refused)
+    }
+
+    /// Empties the list.
+    pub fn clear(&self) {
+        self.write().clear();
+    }
+
+    /// Whether `origin` (written in any of its forms) is in the list.
+    pub fn contains(&self, origin: &str) -> bool {
+        list_key(origin).is_some_and(|key| self.read().contains(&key))
+    }
+
+    /// How many origins the list holds.
+    pub fn len(&self) -> usize {
+        self.read().len()
+    }
+
+    /// Whether the list is empty.
+    pub fn is_empty(&self) -> bool {
+        self.read().is_empty()
+    }
+
+    /// The origins, each as `http://host:port`, in the order of their text.
+    pub fn to_vec(&self) -> Vec<String> {
+        self.read().iter().cloned().collect()
+    }
+
+    /// Whether an `Origin` already read as `o` is in the list.
+    fn holds(&self, o: &Authority) -> bool {
+        self.read().contains(&canonical(o))
+    }
+}
+
+fn bad(origin: &str, full: bool) -> BadOrigin {
+    BadOrigin {
+        text: origin.to_string(),
+        full,
+    }
+}
+
+/// The stored form of an origin given to an [`OriginList`] (or
+/// [`WebOptions::allow_origin`]), or `None`.
+fn list_key(origin: &str) -> Option<String> {
+    // `null` is no host here: `Origin: null` is WebOptions::allow_null_origin's.
+    if origin.eq_ignore_ascii_case("null") {
+        return None;
+    }
+    let rest = origin.strip_prefix("http://").unwrap_or(origin);
+    if rest.is_empty() || rest.contains("://") {
+        return None;
+    }
+    // One trailing dot of a name or IPv4 literal (an SRV target's) dropped.
+    let rest = if rest.starts_with('[') {
+        std::borrow::Cow::Borrowed(rest)
+    } else {
+        let (host, port) = rest.split_at(rest.find(':').unwrap_or(rest.len()));
+        match host.strip_suffix('.') {
+            Some(host) => std::borrow::Cow::Owned(format!("{host}{port}")),
+            None => std::borrow::Cow::Borrowed(rest),
+        }
+    };
+    authority(&rest).map(|a| canonical(&a))
+}
+
+/// `http://host:port` of an authority read strictly: the host as its parsed
+/// form writes it (an IPv6 literal compressed, in brackets).
+fn canonical(a: &Authority) -> String {
+    match &a.host {
+        Key::V4(ip) => format!("http://{ip}:{}", a.port),
+        Key::V6(ip) => format!("http://[{ip}]:{}", a.port),
+        Key::Name(name) => format!("http://{name}:{}", a.port),
     }
 }
 
@@ -1144,8 +1476,12 @@ fn origin_allowed(origin: &str, host: &str, options: &WebOptions) -> bool {
         OriginPolicy::SameHost => same,
         OriginPolicy::Listed => {
             same || {
-                let text = format!("{}:{}", o.text, o.port);
-                options.allowed_origins.contains(&text)
+                let key = canonical(&o);
+                options
+                    .allowed_origins
+                    .iter()
+                    .any(|a| list_key(a).is_some_and(|a| a == key))
+                    || options.origin_list.holds(&o)
             }
         }
         OriginPolicy::LocalNetwork => host_allowed(rest, &options.allowed_hosts),

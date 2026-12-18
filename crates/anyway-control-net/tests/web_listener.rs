@@ -22,7 +22,7 @@ use anyway_control_device::controls::Gain;
 use anyway_control_device::{Device, DeviceInfo, Handle};
 use anyway_control_net::controller::{connect_stream, Client};
 use anyway_control_net::device::{Bound, DeviceHandle, ListenerKind, Server};
-use anyway_control_net::web::{File, WebOptions};
+use anyway_control_net::web::{File, OriginList, WebOptions};
 use anyway_control_net::ws::{WsStream, SUBPROTOCOL};
 use futures_util::StreamExt;
 use std::future::Future;
@@ -692,4 +692,97 @@ async fn web_or_falls_back_when_the_port_is_taken() {
             .is_err()
     );
     drop(taken);
+}
+
+/// The status of a WebSocket upgrade to `addr` from a page of `origin`
+/// (the head only: an accepted upgrade stays open, and is dropped here).
+async fn upgrade_status(addr: SocketAddr, origin: &str) -> u16 {
+    let mut s = TcpStream::connect(addr).await.unwrap();
+    let request = format!(
+        "GET / HTTP/1.1\r\nHost: {addr}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\
+         Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\
+         Sec-WebSocket-Protocol: {SUBPROTOCOL}\r\nOrigin: {origin}\r\n\r\n"
+    );
+    s.write_all(request.as_bytes()).await.unwrap();
+    let mut head = Vec::new();
+    let mut byte = [0u8; 1];
+    soon("answer head", async {
+        while !head.ends_with(b"\r\n\r\n") {
+            if s.read(&mut byte).await.unwrap() == 0 {
+                break;
+            }
+            head.push(byte[0]);
+        }
+    })
+    .await;
+    let head = String::from_utf8(head).unwrap();
+    head.split(' ')
+        .nth(1)
+        .and_then(|c| c.parse().ok())
+        .unwrap_or(0)
+}
+
+/// An origin list changed while the server runs: an origin listed gets
+/// 101, is refused once removed, one added is accepted; null, https and
+/// look-alike hosts are refused; the engine's own page needs no entry;
+/// a session opened before its origin was removed stays open.
+#[tokio::test]
+async fn an_origin_list_changed_while_serving() {
+    let mut device = Device::new(
+        DeviceInfo::default(),
+        anyway_control_device::Limits::default(),
+    );
+    device
+        .add(device.root(), "Gain", Gain::new("Gain", -80.0..=12.0, 0.0))
+        .unwrap();
+    let list = OriginList::new();
+    list.insert("http://10.0.0.7:65080").unwrap();
+    let (server, handle) = Server::builder(device)
+        .web(loopback(), WebOptions::new(FILES).listed(list.clone()))
+        .start()
+        .await
+        .unwrap();
+    let web = server.bound()[0].addr;
+    tokio::spawn(server.run());
+
+    let a = "http://10.0.0.7:65080";
+    let b = "http://engine-2.local:65080";
+    assert_eq!(upgrade_status(web, &format!("http://{web}")).await, 101);
+    assert_eq!(upgrade_status(web, b).await, 403);
+    // A session from a, kept open across its removal.
+    let ws = websocket(web, a).await;
+    let client: Client = connect_stream(WsStream::new(ws), Limits::default());
+    let manager: OcaDeviceManagerProxy<Client> = client.object(1);
+    soon("name", manager.get_device_name()).await.unwrap();
+
+    assert!(list.remove(a));
+    assert_eq!(upgrade_status(web, a).await, 403);
+    soon("name after removal", manager.get_device_name())
+        .await
+        .unwrap();
+    // The upgrades dropped after their 101 end; the session from a stays.
+    until_sessions(&handle, 1).await;
+
+    list.insert(b).unwrap();
+    assert_eq!(upgrade_status(web, b).await, 101);
+    for refused in [
+        "null",
+        "https://engine-2.local:65080",
+        "http://engine-2.local:65081",
+        "http://engine-2.local.evil.example:65080",
+        "http://evil-engine-2.local:65080",
+        "http://engine-2.local.:65080",
+        "http://engine-2.local:65080@evil.example",
+    ] {
+        assert_eq!(upgrade_status(web, refused).await, 403, "{refused}");
+    }
+    list.set([a]).unwrap();
+    assert_eq!(upgrade_status(web, a).await, 101);
+    assert_eq!(upgrade_status(web, b).await, 403);
+    // As from DNS-SD: an SRV target with its dot, and a bad record that
+    // neither blocks the update nor keeps a stale entry.
+    let refused = list.set_lossy(["engine-2.local.:65080", "https://x.local"]);
+    assert_eq!(refused.len(), 1);
+    assert_eq!(upgrade_status(web, b).await, 101);
+    assert_eq!(upgrade_status(web, a).await, 403);
 }

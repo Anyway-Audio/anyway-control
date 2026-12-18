@@ -352,9 +352,9 @@ in each string setting.
 - Classes other than the ready-made ones answer `NotImplemented` until you
   implement them.
 
-## Changes since 0.1.0-alpha.6
+## Changes in 0.1.0-alpha.7
 
-Not released yet. Additions only: nothing changes for a device that
+Additions only: nothing changes for a device that
 opens its sessions with `Device::connect`.
 
 - Access levels per session (see "Read-only sessions"): `Access`
