@@ -7,6 +7,22 @@ release may break the API.
 Primo Mobile was renamed Anyway Control on 2026-12-17. Entries below this
 note were written under the old names and stay as written.
 
+## Unreleased
+
+- `anyway-control-net` (feature `web`): an allowed-origins list that can
+  change while the server runs. `web::OriginList` is a handle to one shared
+  list, cheap to clone, with `insert`, `remove`, `set` (all or nothing),
+  `clear`, `contains`, `len`, `is_empty` and `to_vec`; `web::BadOrigin` is
+  its error for a text that is not an `http` origin. Origins are stored
+  normalised (`http://host:port`, port 80 when not written, host read by
+  the listener's strict rules) and matched exactly. `WebOptions::listed`
+  sets `OriginPolicy::Listed` with a list; the new field
+  `WebOptions::origin_list` holds it (an empty list by default). Each
+  WebSocket upgrade reads the list; sessions already open are not closed
+  when their origin is removed. Additive: `allow_origin`,
+  `allowed_origins` and every other constructor work as before; the `Host`
+  rule and the peer filter are unchanged.
+
 ## Unreleased: 0.1.0-alpha.8, `anyway-control-discovery` published
 
 - `anyway-control-discovery` is published on crates.io (it had

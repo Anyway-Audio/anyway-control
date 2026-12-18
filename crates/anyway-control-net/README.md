@@ -21,7 +21,7 @@ This crate is early: expect its API to change between alpha releases.
 | `websocket` (with `device`) | `anyway_control_net::ws` | `WsStream` (made with `WsStream::from_raw`): a WebSocket, its handshake done, as a byte stream for `DeviceHandle::accept_stream`; `SUBPROTOCOL`, `MAX_MESSAGE_BYTES`, `TEXT_CLOSE_CODE`, `BAD_DATA_CLOSE_CODE`; `DeviceHandle::accept_ws_stream` |
 | `unstable-tungstenite` (with `websocket`) | `anyway_control_net::ws` | `WsStream::new`, `WsStream::into_inner`, `config` and the re-export `ws::tokio_tungstenite`: tungstenite's own types, exempt from semver (they change when this crate moves to another tokio-tungstenite) |
 | `websocket` with `controller` | `anyway_control_net::controller` | `connect_ws`, `mirror_ws`, `check_ws_url`, `WsConnectError`, `WsUrlError`, `WS_CONNECT_TIMEOUT`, `WS_MAX_RESPONSE_HEAD_BYTES`, `MAX_URL_BYTES`: a controller and the live mirror over a WebSocket to a device's web listener (`ws://host[:port][/path]`) |
-| `web` (with `websocket`) | `anyway_control_net::web` | `WebOptions`, `File`; `ServerBuilder::web` and `web_or`, `ListenerKind::WebSocket`: a web listener serving a page's files and the WebSocket upgrade on one HTTP port, to pages from the local network only |
+| `web` (with `websocket`) | `anyway_control_net::web` | `WebOptions`, `File`, `OriginPolicy`, `OriginList`, `BadOrigin`; `ServerBuilder::web` and `web_or`, `ListenerKind::WebSocket`: a web listener serving a page's files and the WebSocket upgrade on one HTTP port, to pages from the local network only |
 
 No feature is on by default. Each feature brings in tokio (`net`,
 `rt`, `sync`, `time`); with no feature the crate is empty but for
@@ -516,13 +516,62 @@ WebSocket:
 | `OriginPolicy` | Accepts an `Origin` of |
 |---|---|
 | `SameHost` (default) | the engine's own page: the same host and port as the request's `Host` |
-| `Listed` | that, and the exact `host:port` origins given with `WebOptions::allow_origin` (other engines, from their peer list) |
+| `Listed` | that, the exact `host:port` origins given with `WebOptions::allow_origin`, and the origins of an `OriginList` (`WebOptions::listed`), which may change while the server runs (other engines, from their peer list or DNS-SD) |
 | `LocalNetwork` | any `http://` page whose host passes the `Host` rule, any port: wider than "pages served by engines" (a router's or NAS's page qualifies), for reaching an engine from another engine's page before peer lists exist |
 
 Under `SameHost` a page must build its WebSocket URL from `location.host`
 (`"ws://" + location.host + "/"`): a page loaded by name that dials the
 engine by address (or the other way round) sends an `Origin` other than
 the `Host` and is refused.
+
+An `OriginList` is a handle to one shared list, cheap to clone: give one
+clone to `WebOptions::listed` (which also sets `OriginPolicy::Listed`) and
+keep another to change it with `insert`, `remove`, `set` (the whole list
+at once, all or nothing) and `clear`. It takes `http://host[:port]` or
+`host[:port]`, the port 80 when not written, read by the strict rules
+below and stored normalised as `http://host:port` (`Engine-2.Local` is
+`engine-2.local`, `[fd00:0::7]` is `[fd00::7]`); `https`, `ws`, `null`, a
+path or user information is refused with `BadOrigin`. An `Origin` matches
+an entry when it reads to the same host and port: no wildcard, no
+sub-domain. Each upgrade reads the list as it checks its `Origin`, so a
+change applies to every upgrade after it. A session already open is not
+closed when its origin is removed (the origin is checked at the upgrade
+only); stop and start the server to end such sessions. The engine's own
+page needs no entry, whatever port the listener got: under `Listed` the
+request's own `Host` is accepted as under `SameHost`. To accept the own
+page under another name as well, insert that origin after `start`, with
+the port from `Server::bound`.
+
+```rust
+# #[cfg(feature = "web")]
+# fn main() -> std::io::Result<()> {
+use anyway_control_device::{Device, DeviceInfo, Limits};
+use anyway_control_net::device::Server;
+use anyway_control_net::web::{OriginList, WebOptions};
+
+# tokio::runtime::Builder::new_current_thread().enable_all().build()?.block_on(async {
+let engines = OriginList::new();
+let device = Device::new(DeviceInfo::default(), Limits::default());
+let (server, _handle) = Server::builder(device)
+    .web("127.0.0.1:0".parse().unwrap(), WebOptions::new(&[]).listed(engines.clone()))
+    .start()
+    .await?;
+let port = server.bound()[0].addr.port();
+tokio::spawn(server.run());
+// Later, whenever the engines found change: both forms of each engine.
+engines
+    .set(["http://192.168.1.20:65080", "http://engine-2.local:65080"])
+    .expect("http origins");
+// This engine's page by name, beside its own Host (accepted already).
+engines.insert(&format!("amp-1.local:{port}")).expect("an http origin");
+assert!(engines.contains("http://Engine-2.local:65080"));
+assert!(engines.insert("https://engine-3.local").is_err());
+# Ok(())
+# })
+# }
+# #[cfg(not(feature = "web"))]
+# fn main() {}
+```
 
 Under every policy an upgrade with no `Origin` (a program, not a
 browser) is accepted, `Origin` must be `http://` (an `https` page cannot
@@ -666,6 +715,19 @@ reads.
   a WebSocket closed with 1013; the
   `location.host` rule under `SameHost`; a page under the default CSP,
   its WebAssembly included.
+
+## Changes since 0.1.0-alpha.8
+
+Not released yet. Additions only.
+
+- `web::OriginList`: the origins `OriginPolicy::Listed` accepts, changeable
+  while the server runs (`insert`, `remove`, `set`, `clear`, `contains`,
+  `len`, `is_empty`, `to_vec`), with `BadOrigin` for a text that is not an
+  `http` origin. New field `WebOptions::origin_list` (an empty list by
+  default) and `WebOptions::listed(list)`, which sets `Listed` and the
+  list. Read at each upgrade; open sessions are not closed when their
+  origin is removed. `allow_origin` and `allowed_origins` work as before,
+  beside the list.
 
 ## Changes since 0.1.0-alpha.6
 
