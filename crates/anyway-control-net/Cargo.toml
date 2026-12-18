@@ -11,7 +11,7 @@ keywords.workspace = true
 categories = ["multimedia::audio", "network-programming"]
 publish = true
 # Reads the manifests of the other crates and the workspace, which a package does not hold.
-exclude = ["tests/versions.rs"]
+exclude = ["tests/versions.rs", "examples/virtual-amp.rs", "examples/virtual-amp-page"]
 
 [dependencies]
 anyway-control-client = { path = "../anyway-control-client", version = "=0.1.0-alpha.8", optional = true }
