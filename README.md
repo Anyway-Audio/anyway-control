@@ -6,17 +6,16 @@ controlling and monitoring networked audio devices. Early days; see "What
 exists today". Home page: <https://anyway.audio>.
 
 Anyway Control was called Primo Mobile until 0.1.0-alpha.6 (see "Renamed"
-under "Changes since 0.1.0-alpha.6"). The AES70 and OCA names stay: they are
+under "Changes since 0.1.0-alpha.6"); Anyway Stream and Anyway Route were
+Paradiso and Cielo. The AES70 and OCA names stay: they are
 the standard's. The old `aes70-*` crate names were retired and removed from
 crates.io; use the `anyway-control-*` crates.
 
 It is one of three open projects that fit together:
 
-- [Anyway Stream](https://github.com/Anyway-Audio/anyway-stream) (called
-  Paradiso until it is renamed there): AES67, the audio.
+- [Anyway Stream](https://github.com/Anyway-Audio/anyway-stream): AES67, the audio.
 - **Anyway Control** (this one): AES70 (OCA), the control.
-- [Anyway Route](https://github.com/Anyway-Audio/anyway-route) (called Cielo
-  until it is renamed there): patching, built on both.
+- [Anyway Route](https://github.com/Anyway-Audio/anyway-route): patching, built on both.
   Subscriptions live in the device, come back by themselves after a power
   cut or a pulled cable, and are set over AES70.
 
@@ -246,7 +245,7 @@ read-only sessions.
   Commercial licences, under conditions that keep AES70 control open:
   `COMMERCIAL.md`. New: `CLA.md` (a contributor licence agreement, signed
   by adding a GitHub login to `CLA-SIGNATURES`, checked by a new CI job,
-  "CLA signatures"), `TRADEMARKS.md` (what "Primo Mobile compatible"
+  "CLA signatures"), `TRADEMARKS.md` (what "Anyway Control compatible"
   requires). Every source file's header, the generated ones included, is
   now `SPDX-License-Identifier: AGPL-3.0-or-later` and a copyright line,
   checked by the new `scripts/check-licence-notice.sh` (part of

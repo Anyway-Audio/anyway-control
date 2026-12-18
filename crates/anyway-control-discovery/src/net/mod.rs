@@ -33,7 +33,7 @@ mod tasks;
 pub use announce::{AnnouncedService, Announcer, Listener, Renamed, SkipReason, Skipped};
 pub use anyway::{AnywayBrowse, AnywayEngine, AnywayRegistration};
 /// The `anyway-dns` crate, for its `driver::MdnsConfig` and the other
-/// types [`AnywayEngine`] is started with. Pinned at an exact alpha
+/// types [`AnywayEngine`] is started with. Pinned at an exact beta
 /// version: its API changes with it.
 pub use anyway_dns;
 pub use browse::{

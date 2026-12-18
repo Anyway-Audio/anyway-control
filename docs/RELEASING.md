@@ -34,8 +34,7 @@ The owner publishes from their own machine with their own crates.io token:
 1. The crates.io account that publishes has a verified email and is the one
    the crates are to belong to. Whether the GitHub organisation team
    (`github:Anyway-Audio:<team>`) is added as co-owner afterwards (`cargo
-   owner --add`) is the owner's call. `cargo owner --list` for the old
-   crates was not read: UNVERIFIED who owns them.
+   owner --add`) is the owner's call.
 2. One token from crates.io "Account Settings, API Tokens" for the whole
    release: "publish-new" (the `anyway-control-*` names; if the page offers a
    crate-name scope, it is that pattern). It is never pasted

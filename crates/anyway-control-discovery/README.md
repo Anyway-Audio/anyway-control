@@ -158,7 +158,7 @@ let stream = connector.connect().await?; // or mirror(move || connector.connect(
     yet), a type other than TCP and WebSocket, a bad path, an address on
     no interface the engine uses, a second port for a type, or the
     engine's refusal.
-  - **One port per type** (a limit of anyway-dns 0.1.0-beta.1: one
+  - **One port per type** (a limit of anyway-dns 0.1.0-beta.2: one
     registration per instance name and type, whatever the interfaces).
     Two TCP listeners on different ports, say each on its own address
     after asking for port 0, give one service: the first listener's, on
@@ -169,7 +169,7 @@ let stream = connector.connect().await?; // or mirror(move || connector.connect(
     sleeps until a command or the engine's wake
     (`EngineRegistration::wake_on_change`: the engine calls it when a
     registration's name or live state changes, or it stops). An engine
-    that gives none, as `AnywayEngine` (anyway-dns 0.1.0-beta.1 has
+    that gives none, as `AnywayEngine` (anyway-dns 0.1.0-beta.2 has
     no way to wait on a registration's events and a command channel at
     once), is looked at every `ANNOUNCE_TICK` (50 ms) until every service
     is live under one name, then every `IDLE_TICK` (5 s); that is the
@@ -242,7 +242,7 @@ let stream = connector.connect().await?; // or mirror(move || connector.connect(
   `anyway_control_net::controller::mirror`, as is. A WebSocket-only device is
   `Unsupported` there; `resolve` gives its path.
 
-Dropping the last handle of a `AnywayEngine` blocks the thread that
+Dropping the last handle of an `AnywayEngine` blocks the thread that
 drops it while the driver sends its goodbyes and joins its thread (about
 300 ms, at most 1.5 s, anyway-dns's `SHUTDOWN_LIMIT`). The async types
 hold their clones on their own threads, so that never happens on a
