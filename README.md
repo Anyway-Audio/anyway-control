@@ -5,12 +5,6 @@ control in Rust, an open implementation of AES70-2024, the AES standard for
 controlling and monitoring networked audio devices. Early days; see "What
 exists today". Home page: <https://anyway.audio>.
 
-Anyway Control was called Primo Mobile until 0.1.0-alpha.6 (see "Renamed"
-under "Changes since 0.1.0-alpha.6"); Anyway Stream and Anyway Route were
-Paradiso and Cielo. The AES70 and OCA names stay: they are
-the standard's. The old `aes70-*` crate names were retired and removed from
-crates.io; use the `anyway-control-*` crates.
-
 It is one of three open projects that fit together:
 
 - [Anyway Stream](https://github.com/Anyway-Audio/anyway-stream): AES67, the audio.
