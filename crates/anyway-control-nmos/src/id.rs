@@ -149,6 +149,30 @@ impl<'de> Deserialize<'de> for Uuid {
     }
 }
 
+/// The namespace of a node ID derived from an Anyway device ID (`aid`):
+/// `e25efd54-a575-49eb-bb0c-29a6bf29e2b4`, fixed in the register of the
+/// device core (Provisional until 1.0, then never changed). It does not
+/// involve the organisation ID, so registering one changes no NMOS
+/// resource.
+pub const DEVICE_ID_NAMESPACE: Uuid = Uuid([
+    0xe2, 0x5e, 0xfd, 0x54, 0xa5, 0x75, 0x49, 0xeb, 0xbb, 0x0c, 0x29, 0xa6, 0xbf, 0x29, 0xe2, 0xb4,
+]);
+
+/// The namespace of an Anyway hardware device's ID made from its EUI-48:
+/// `3fad98f0-0ef2-4bad-bc2c-067f3ecc10b1` (Provisional until 1.0).
+pub const EUI48_NAMESPACE: Uuid = Uuid([
+    0x3f, 0xad, 0x98, 0xf0, 0x0e, 0xf2, 0x4b, 0xad, 0xbc, 0x2c, 0x06, 0x7f, 0x3e, 0xcc, 0x10, 0xb1,
+]);
+
+impl Uuid {
+    /// The device ID (`aid`) of a hardware device with EUI-48 `mac`: the
+    /// version 5 UUID of the six bytes in [`EUI48_NAMESPACE`], so it needs
+    /// no random source and survives a factory reset.
+    pub fn device_id_from_eui48(mac: [u8; 6]) -> [u8; 16] {
+        Uuid::new_v5(&EUI48_NAMESPACE, &mac).0
+    }
+}
+
 /// Every ID of a node, derived from its node ID with name-based UUIDs, so
 /// nothing but the node ID is stored and the IDs survive restarts,
 /// renames and format changes (IS-04 "Data Model: Identifier Mapping").
@@ -172,6 +196,14 @@ impl IdScheme {
     /// The scheme of the node `node`.
     pub const fn new(node: Uuid) -> IdScheme {
         IdScheme { node }
+    }
+
+    /// The scheme of the node of the Anyway device whose device ID
+    /// (`aid`, its 16 bytes) is `aid`: node ID = the version 5 UUID of the
+    /// 16 bytes in [`DEVICE_ID_NAMESPACE`]. A proxy and the device itself
+    /// derive the same IDs, and nothing but the `aid` is stored.
+    pub fn from_device_id(aid: [u8; 16]) -> IdScheme {
+        IdScheme::new(Uuid::new_v5(&DEVICE_ID_NAMESPACE, &aid))
     }
 
     /// The node ID.
@@ -280,5 +312,37 @@ mod tests {
         let other = IdScheme::new(Uuid::new_v4([8; 16]));
         assert_ne!(other.device(), ids.device());
         assert_ne!(other.sender(send), ids.sender(send));
+    }
+
+    #[test]
+    fn ids_from_a_device_id_are_stable_across_schemes() {
+        let aid = [0x5a; 16];
+        let a = IdScheme::from_device_id(aid);
+        let b = IdScheme::from_device_id(aid);
+        assert_eq!(a, b);
+        assert_eq!(a.node(), Uuid::new_v5(&DEVICE_ID_NAMESPACE, &aid));
+        assert_eq!(a.sender("s1"), b.sender("s1"));
+        assert_eq!(a.receiver(1), b.receiver(1));
+        // A version 5 ID, and another device gives others.
+        assert_eq!(a.node().as_bytes()[6] >> 4, 5);
+        assert_ne!(IdScheme::from_device_id([0x5b; 16]).node(), a.node());
+        // The namespaces are the register's.
+        assert_eq!(
+            DEVICE_ID_NAMESPACE.to_string(),
+            "e25efd54-a575-49eb-bb0c-29a6bf29e2b4"
+        );
+        assert_eq!(
+            EUI48_NAMESPACE.to_string(),
+            "3fad98f0-0ef2-4bad-bc2c-067f3ecc10b1"
+        );
+    }
+
+    #[test]
+    fn a_hardware_device_id_comes_from_its_eui48() {
+        let mac = [0x02, 0x00, 0x5e, 0x10, 0x00, 0x01];
+        let aid = Uuid::device_id_from_eui48(mac);
+        assert_eq!(aid, Uuid::device_id_from_eui48(mac));
+        assert_ne!(aid, Uuid::device_id_from_eui48([0x02, 0, 0x5e, 0x10, 0, 2]));
+        assert_eq!(aid, *Uuid::new_v5(&EUI48_NAMESPACE, &mac).as_bytes());
     }
 }

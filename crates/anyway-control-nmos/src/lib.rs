@@ -15,5 +15,5 @@ pub mod registration;
 mod serde_util;
 pub mod tai;
 
-pub use id::{IdScheme, Uuid, UuidError};
+pub use id::{IdScheme, Uuid, UuidError, DEVICE_ID_NAMESPACE, EUI48_NAMESPACE};
 pub use tai::{TaiTime, TaiTimeError, Version};
