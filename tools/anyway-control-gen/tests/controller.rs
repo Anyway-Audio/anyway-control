@@ -27,6 +27,15 @@ fn flat(src: &str) -> String {
     src.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+/// `src` with no whitespace and no trailing commas, so that a check does not
+/// depend on where the formatter wraps a long line.
+fn squash(src: &str) -> String {
+    src.split_whitespace()
+        .collect::<String>()
+        .replace(",>", ">")
+        .replace(",)", ")")
+}
+
 #[test]
 fn mini_controller_is_stable() {
     let m = mini_model();
@@ -161,10 +170,14 @@ fn real_model_readers() {
     assert!(
         flat(&src).contains("impl<C: Subscriber> crate::generated::OcaCounterNotifierProxy<C> {")
     );
-    assert!(flat(&src).contains("pub async fn subscribe_counter_update( &self, ) -> Result<C::Typed<anyway_control_model::OcaCounterUpdateEventData>, Error>"));
+    assert!(squash(&src).contains(
+        "pubasyncfnsubscribe_counter_update(&self)->Result<C::Typed<anyway_control_model::OcaCounterUpdateEventData>,Error>"
+    ));
     assert!(!src.contains("feature = \"tokio\""));
     assert!(!src.contains("crate::tcp::"));
-    assert!(flat(&src).contains("pub const COUNTER_UPDATE_EVENT: TypedEvent< anyway_control_model::OcaCounterUpdateEventData, > = TypedEvent::new( &anyway_control_model::OCA_COUNTER_NOTIFIER, COUNTER_UPDATE, counter_update, );"));
+    assert!(squash(&src).contains(
+        "pubconstCOUNTER_UPDATE_EVENT:TypedEvent<anyway_control_model::OcaCounterUpdateEventData>=TypedEvent::new(&anyway_control_model::OCA_COUNTER_NOTIFIER,COUNTER_UPDATE,counter_update);"
+    ));
 }
 
 /// A unique scratch directory, removed on drop.
