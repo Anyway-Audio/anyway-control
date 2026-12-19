@@ -17,6 +17,12 @@ mod constraints;
 mod resource;
 mod rtp;
 
+/// Seals [`Leg`] and [`Endpoint`]: only this crate's types implement them,
+/// so methods can be added without a breaking change.
+mod sealed {
+    pub trait Sealed {}
+}
+
 use core::fmt;
 
 use serde::{Deserialize, Serialize};

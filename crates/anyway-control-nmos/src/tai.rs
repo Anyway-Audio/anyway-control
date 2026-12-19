@@ -84,7 +84,10 @@ impl TaiTime {
     /// The next version of a resource whose last version was `self`, for a
     /// change made at `now`: `now` when it is later than `self`, otherwise
     /// one nanosecond after `self`, so a resource's versions only increase
-    /// even when the clock steps back or two changes share an instant.
+    /// even when the clock steps back or two changes share an instant. At
+    /// the last representable time (`u64::MAX` seconds and 999,999,999
+    /// nanoseconds, some 584 billion years on) it can only return the
+    /// same value.
     #[must_use]
     pub fn next_version(self, now: TaiTime) -> TaiTime {
         if now > self {

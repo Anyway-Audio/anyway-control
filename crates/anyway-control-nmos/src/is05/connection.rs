@@ -79,12 +79,19 @@ impl<E: Endpoint> Connection<E> {
     /// active ones), constrained by `constraints`. Refuses `initial` if
     /// its legs do not meet the constraints.
     pub fn new(initial: E, constraints: Constraints) -> Result<Connection<E>, NmosError> {
+        constraints.supported()?;
         constraints.check(initial.legs())?;
         Ok(Connection {
             staged: initial,
             pending: None,
             constraints,
         })
+    }
+
+    /// The number of legs (for
+    /// [`ReceiverPatch::fill_from_transport_file`](super::ReceiverPatch::fill_from_transport_file)).
+    pub fn leg_count(&self) -> usize {
+        self.constraints.legs()
     }
 
     /// The staged parameters.
@@ -128,10 +135,18 @@ impl<E: Endpoint> Connection<E> {
         }
     }
 
+    /// `PATCH /staged` at TAI time `now`, with no check beyond the
+    /// crate's own: [`patch_with`](Self::patch_with) with a validator that
+    /// accepts everything.
+    pub fn patch(&mut self, patch: &E::Patch, now: TaiTime) -> Result<Staging<E>, NmosError> {
+        self.patch_with(patch, now, |_| Ok(()))
+    }
+
     /// `PATCH /staged` at TAI time `now`.
     ///
     /// The whole patch is checked before anything changes; an error
-    /// leaves the resource as it was. In order:
+    /// leaves the staged parameters and any pending activation as they
+    /// were. In order:
     /// 1. A scheduled mode needs a `requested_time` (400).
     /// 2. While an activation is pending, only a patch whose activation
     ///    mode is null may proceed (423 otherwise); it cancels the pending
@@ -140,12 +155,26 @@ impl<E: Endpoint> Connection<E> {
     ///    constraints and schema (400). A transport file needs both keys
     ///    or neither (400).
     /// 4. A relative time that overflows (400).
+    /// 5. `validate`, given the staged parameters as they would be after
+    ///    the patch: the caller's own checks (for Anyway, the face's
+    ///    refusals: blocked groups and ports, a unicast address on a
+    ///    multicast Sender). Its error is the answer.
     ///
     /// Then the keys are staged and the activation, if any, is returned
     /// for the caller to carry out. A scheduled absolute time already past
-    /// is accepted: it is due at once (the clock is already at or beyond
-    /// it, which is when IS-05 says it activates).
-    pub fn patch(&mut self, patch: &E::Patch, now: TaiTime) -> Result<Staging<E>, NmosError> {
+    /// is accepted and due at once (the clock is at or beyond it, which is
+    /// when IS-05 says it activates); its `activation_time` is `now`, the
+    /// time it will actually transition, as the 202 answer asks, and its
+    /// `requested_time` the time asked for.
+    pub fn patch_with<F>(
+        &mut self,
+        patch: &E::Patch,
+        now: TaiTime,
+        validate: F,
+    ) -> Result<Staging<E>, NmosError>
+    where
+        F: FnOnce(&E) -> Result<(), NmosError>,
+    {
         let activation: Option<Activation> = E::patch_activation(patch).copied();
         let mode = activation.and_then(|a| a.mode);
         let cancels = matches!(activation, Some(Activation { mode: None, .. }));
@@ -169,7 +198,7 @@ impl<E: Endpoint> Connection<E> {
             (Some(ActivationMode::ScheduledAbsolute), Some(t)) => Some(Pending {
                 mode: ActivationMode::ScheduledAbsolute,
                 requested_time: t,
-                activation_time: t,
+                activation_time: t.max(now),
             }),
             (Some(ActivationMode::ScheduledRelative), Some(t)) => Some(Pending {
                 mode: ActivationMode::ScheduledRelative,
@@ -180,12 +209,15 @@ impl<E: Endpoint> Connection<E> {
             }),
             _ => None,
         };
+        let mut next = self.staged.clone();
+        next.apply(patch);
+        validate(&next)?;
 
         // Checked: now change.
         if cancels {
             self.pending = None;
         }
-        self.staged.apply(patch);
+        self.staged = next;
         Ok(match (mode, pending) {
             (Some(ActivationMode::Immediate), _) => Staging::Immediate(self.staged.clone()),
             (_, Some(p)) => {
@@ -227,9 +259,19 @@ impl<E: Endpoint> Connection<E> {
     }
 
     /// Replaces the constraints (an interface came or went). A pending
-    /// activation is kept; staged parameters that no longer meet them are
-    /// refused at the next activation by the caller's own checks.
-    pub fn set_constraints(&mut self, constraints: Constraints) {
+    /// activation is kept; the staged parameters are not checked against
+    /// the new constraints (they may have been staged under the old ones),
+    /// so the caller's activation checks them. Refuses constraints with a
+    /// `pattern`, or with a different leg count (the legs are the
+    /// resource's shape: make a new `Connection` for that).
+    pub fn set_constraints(&mut self, constraints: Constraints) -> Result<(), NmosError> {
+        constraints.supported()?;
+        if constraints.legs() != self.constraints.legs() {
+            return Err(NmosError::internal(
+                "new constraints with another leg count",
+            ));
+        }
         self.constraints = constraints;
+        Ok(())
     }
 }

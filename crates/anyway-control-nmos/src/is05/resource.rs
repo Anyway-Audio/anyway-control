@@ -196,22 +196,95 @@ pub struct ReceiverPatch {
     pub transport_params: Option<Vec<ReceiverLeg>>,
 }
 
+/// Reads a `PATCH /staged` body: an object only (serde would also take an
+/// array for a struct), with the error as a 400.
+fn read_patch<T: for<'de> Deserialize<'de>>(v: serde_json::Value) -> Result<T, NmosError> {
+    if !v.is_object() {
+        return Err(NmosError::bad_request(
+            "the staged parameters must be a JSON object",
+        ));
+    }
+    serde_json::from_value(v).map_err(|e| {
+        NmosError::bad_request("the request does not meet the staging schema")
+            .with_debug(e.to_string())
+    })
+}
+
+fn read_patch_bytes<T: for<'de> Deserialize<'de>>(body: &[u8]) -> Result<T, NmosError> {
+    let v: serde_json::Value = serde_json::from_slice(body)
+        .map_err(|e| NmosError::bad_request("the request is not JSON").with_debug(e.to_string()))?;
+    read_patch(v)
+}
+
+impl SenderPatch {
+    /// Reads a body (or a bulk element's `params`); 400 if it is not an
+    /// object meeting `sender-stage-schema.json`.
+    pub fn from_value(v: serde_json::Value) -> Result<SenderPatch, NmosError> {
+        read_patch(v)
+    }
+
+    /// Reads a body from bytes; 400 if it is not JSON, or as
+    /// [`from_value`](Self::from_value).
+    pub fn from_json(body: &[u8]) -> Result<SenderPatch, NmosError> {
+        read_patch_bytes(body)
+    }
+}
+
 impl ReceiverPatch {
-    /// Puts the parameters read from the patch's transport file under the
-    /// patch's own: a key the patch sets wins (IS-05 "Staged Requests
-    /// Precedence"). The caller reads the file (this crate has no SDP
-    /// parser) and calls this before [`Connection::patch`](super::Connection::patch)
-    /// on every `PATCH` that has a transport file with data, as IS-05 asks
-    /// the parameters be refilled each time.
-    pub fn fill_from_transport_file(&mut self, from_file: Vec<ReceiverLeg>) {
+    /// Reads a body (or a bulk element's `params`); 400 if it is not an
+    /// object meeting `receiver-stage-schema.json`.
+    pub fn from_value(v: serde_json::Value) -> Result<ReceiverPatch, NmosError> {
+        read_patch(v)
+    }
+
+    /// Reads a body from bytes; 400 if it is not JSON, or as
+    /// [`from_value`](Self::from_value).
+    pub fn from_json(body: &[u8]) -> Result<ReceiverPatch, NmosError> {
+        read_patch_bytes(body)
+    }
+}
+
+impl ReceiverPatch {
+    /// Puts the parameters read from the patch's transport file in place
+    /// of the staged ones, for a Receiver of `legs` legs, with the patch's
+    /// own `transport_params` on top (IS-05 "Staged Requests Precedence":
+    /// the file and the request's parameters are the whole new
+    /// description, the request's keys winning).
+    ///
+    /// The caller reads the file (this crate has no SDP parser), one leg
+    /// per media path it describes, and calls this before
+    /// [`Connection::patch`](super::Connection::patch) on every `PATCH`
+    /// whose transport file has data (IS-05 asks the parameters be
+    /// refilled each time). Then:
+    /// - In each leg the file covers, the keys the file determines are set
+    ///   whether the file names them or not: `source_ip` and
+    ///   `multicast_ip` absent from the file's leg become null (any-source,
+    ///   or unicast), `rtp_enabled` absent becomes true. So a stale source
+    ///   filter does not survive an any-source file.
+    /// - Legs beyond the file's (a one-path file on a two-leg Receiver)
+    ///   get `rtp_enabled` false (IS-05 "Behaviour - RTP Transport Type",
+    ///   the ST 2022-7 section); their other keys are left as staged.
+    /// - Legs of the file beyond `legs` are dropped; legs of the request
+    ///   beyond `legs` are kept, so the leg count check refuses them.
+    pub fn fill_from_transport_file(&mut self, legs: usize, from_file: Vec<ReceiverLeg>) {
         let explicit = self.transport_params.take().unwrap_or_default();
-        let n = from_file.len().max(explicit.len());
-        let mut legs = from_file;
-        legs.resize_with(n, ReceiverLeg::default);
-        for (leg, ex) in legs.iter_mut().zip(&explicit) {
+        let mut out: Vec<ReceiverLeg> = from_file.into_iter().take(legs).collect();
+        for leg in &mut out {
+            leg.source_ip.get_or_insert(None);
+            leg.multicast_ip.get_or_insert(None);
+            leg.rtp_enabled.get_or_insert(true);
+        }
+        out.resize_with(legs, || ReceiverLeg {
+            rtp_enabled: Some(false),
+            ..ReceiverLeg::default()
+        });
+        for (leg, ex) in out.iter_mut().zip(&explicit) {
             leg.merge(ex);
         }
-        self.transport_params = Some(legs);
+        // A request with more legs than the Receiver keeps them, so the
+        // leg count check refuses it rather than this dropping them.
+        out.extend(explicit.into_iter().skip(legs));
+        self.transport_params = Some(out);
     }
 }
 
@@ -226,8 +299,9 @@ pub struct Response<E> {
 }
 
 /// A Sender's or a Receiver's staged parameters: what the state machine
-/// needs to know of each.
-pub trait Endpoint: Clone + Serialize + for<'de> Deserialize<'de> {
+/// needs to know of each. Sealed: implemented by [`SenderStaged`] and
+/// [`ReceiverStaged`] only.
+pub trait Endpoint: super::sealed::Sealed + Clone + Serialize + for<'de> Deserialize<'de> {
     /// Its leg type.
     type Leg: Leg;
     /// Its `PATCH` body.
@@ -252,6 +326,9 @@ fn merge_legs<L: Leg>(legs: &mut [L], patch: Option<&Vec<L>>) {
         }
     }
 }
+
+impl super::sealed::Sealed for SenderStaged {}
+impl super::sealed::Sealed for ReceiverStaged {}
 
 impl Endpoint for SenderStaged {
     type Leg = SenderLeg;

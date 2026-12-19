@@ -157,6 +157,12 @@ impl<'de> Deserialize<'de> for Uuid {
 /// `source:`, `flow:` or `sender:` followed by the send's own stable
 /// identifier, and `receiver:` followed by the number of the receiver's
 /// first output.
+///
+/// The names are under the node ID, not the Device ID: IS-04 has
+/// Sources, Senders and Receivers owned by a Device, and with one Device
+/// per node (as Anyway's engine has) the result is the same, while the IDs
+/// stay put when the sound device changes. A node with two Devices would
+/// need the Device in the names (two `receiver:1` would collide).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct IdScheme {
     node: Uuid,

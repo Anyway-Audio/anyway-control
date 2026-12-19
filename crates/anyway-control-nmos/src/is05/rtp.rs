@@ -289,8 +289,11 @@ pub struct ReceiverLeg {
     pub ext: BTreeMap<String, Value>,
 }
 
-/// A leg of either side: what staging needs of it.
-pub trait Leg: Clone + Default + Serialize + for<'de> Deserialize<'de> {
+/// A leg of either side: what staging needs of it. Sealed: implemented
+/// by [`SenderLeg`] and [`ReceiverLeg`] only.
+pub trait Leg:
+    super::sealed::Sealed + Clone + Default + Serialize + for<'de> Deserialize<'de>
+{
     /// Sets every key present in `patch`, leaving the others.
     fn merge(&mut self, patch: &Self);
     /// The schema's rules the types alone do not hold: port ranges, FEC
@@ -344,6 +347,9 @@ fn check_block(name: &str, v: Option<u16>) -> Result<(), NmosError> {
         _ => Ok(()),
     }
 }
+
+impl super::sealed::Sealed for SenderLeg {}
+impl super::sealed::Sealed for ReceiverLeg {}
 
 impl Leg for SenderLeg {
     fn merge(&mut self, p: &SenderLeg) {

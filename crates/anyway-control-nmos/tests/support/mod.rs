@@ -193,8 +193,14 @@ pub fn engine() -> Engine {
     let mut senders = vec![];
     for (i, send) in sends.iter().enumerate() {
         let name = format!("Send {}", i + 1);
-        let hint = bcp002::GroupHint::new(bcp002::component(&name), "Audio", bcp002::Scope::Device)
-            .unwrap();
+        // Group hints are immutable: from the send's stable uid, not its
+        // name, which can be renamed.
+        let hint = bcp002::GroupHint::new(
+            format!("Send {}", &send[..8]),
+            "Audio",
+            bcp002::Scope::Device,
+        )
+        .unwrap();
         let mut core = ResourceCore::new(ids.source(send), v, name.clone());
         hint.set_in(&mut core.tags);
         sources.push(Source {
@@ -253,7 +259,7 @@ pub fn engine() -> Engine {
     for first in [1u32, 3] {
         let role = format!("Out {}-{}", first, first + 1);
         let mut core = ResourceCore::new(ids.receiver(first), v, role.clone());
-        bcp002::GroupHint::new("Studio A engine", role, bcp002::Scope::Device)
+        bcp002::GroupHint::new("Outputs", role, bcp002::Scope::Device)
             .unwrap()
             .set_in(&mut core.tags);
         receivers.push(Receiver {

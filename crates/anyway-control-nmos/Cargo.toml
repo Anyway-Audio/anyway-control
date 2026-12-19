@@ -4,7 +4,8 @@ description = "The AMWA NMOS data model with no I/O: IS-04 v1.3 resources (node,
 edition.workspace = true
 # 1.85: sha1 0.11's (the version already in the workspace's lock file).
 # Checked with cargo +1.85.0 by scripts/msrv.sh when that toolchain is
-# installed.
+# installed. That covers the library only: the tests need Rust 1.88, the
+# rust-version of icu_normalizer 2.4 under the boon dev-dependency.
 rust-version = "1.85"
 license.workspace = true
 version.workspace = true

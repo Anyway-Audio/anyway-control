@@ -28,9 +28,9 @@ pub struct Constraint {
     /// The values allowed (at least one, no two equal).
     #[serde(default, rename = "enum", skip_serializing_if = "Option::is_none")]
     pub allowed: Option<Vec<Value>>,
-    /// A regular expression the value must match. Served as given; this
-    /// crate has no regular expression engine, so [`Constraints::check`]
-    /// refuses a resource whose constraints have one rather than ignore it.
+    /// A regular expression the value must match. Read and written (other
+    /// nodes' constraints), but a [`Connection`](super::Connection) refuses
+    /// constraints with one: see [`Constraints::supported`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pattern: Option<String>,
     /// For a person.
@@ -168,6 +168,24 @@ impl Constraints {
         )
     }
 
+    /// Refuses constraints this crate cannot check: a `pattern` (there is
+    /// no regular expression engine here). [`Connection`](super::Connection)
+    /// refuses them when it is made or given new constraints, so a `PATCH`
+    /// never meets one; checks that need more than enum and range go in
+    /// the validator of [`Connection::patch_with`](super::Connection::patch_with).
+    pub fn supported(&self) -> Result<(), NmosError> {
+        for (i, leg) in self.0.iter().enumerate() {
+            for (k, c) in leg {
+                if c.pattern.is_some() {
+                    return Err(NmosError::internal(format!(
+                        "constraints[{i}].{k}: pattern constraints are not supported"
+                    )));
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// The number of legs.
     pub fn legs(&self) -> usize {
         self.0.len()
@@ -192,11 +210,6 @@ impl Constraints {
                         "transport_params[{i}]: {k} is not a parameter of this resource"
                     ))
                 })?;
-                if c.pattern.is_some() {
-                    return Err(NmosError::internal(format!(
-                        "{k}: pattern constraints are not supported"
-                    )));
-                }
                 c.admits(k, v)?;
             }
         }

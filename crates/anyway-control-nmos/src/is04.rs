@@ -532,20 +532,20 @@ mod tests {
 
     #[test]
     fn mac_and_clock_identity_forms() {
-        let m: MacAddress = "74-26-96-db-87-31".parse().unwrap();
-        assert_eq!(m.0, [0x74, 0x26, 0x96, 0xdb, 0x87, 0x31]);
-        assert_eq!(m.to_string(), "74-26-96-db-87-31");
+        let m: MacAddress = "02-00-00-00-00-01".parse().unwrap();
+        assert_eq!(m.0, [0x02, 0, 0, 0, 0, 0x01]);
+        assert_eq!(m.to_string(), "02-00-00-00-00-01");
         for bad in [
-            "74-26-96-DB-87-31",
-            "74:26:96:db:87:31",
-            "74-26-96-db-87",
-            "74-26-96-db-87-31-00",
-            "7-26-96-db-87-31",
+            "02-00-00-00-00-0A",
+            "02:00:00:00:00:01",
+            "02-00-00-00-00",
+            "02-00-00-00-00-01-00",
+            "2-00-00-00-00-01",
         ] {
             assert!(bad.parse::<MacAddress>().is_err(), "{bad}");
         }
-        let g: ClockIdentity = "08-00-11-ff-fe-21-e1-b0".parse().unwrap();
-        assert_eq!(g.to_string(), "08-00-11-ff-fe-21-e1-b0");
+        let g: ClockIdentity = "02-00-00-ff-fe-00-00-01".parse().unwrap();
+        assert_eq!(g.to_string(), "02-00-00-ff-fe-00-00-01");
     }
 
     #[test]

@@ -32,6 +32,11 @@ pub enum Scope {
 
 /// One value of the group hint tag: `<group-name>:<role-in-group>[:<scope>]`.
 ///
+/// Group hints are an immutable property of a resource (the Tags
+/// register), so build them from something that never changes for the
+/// resource, such as a stable identifier or a fixed position, not from a
+/// name a user can edit.
+///
 /// The colon is reserved: no part may hold one, and [`GroupHint::new`]
 /// refuses a part that does (use [`component`] to make a name safe first).
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -62,18 +62,16 @@ impl BulkResult {
 }
 
 /// Reads a bulk request body. The whole body is refused (400) only if it
-/// is not an array of objects with an `id` and `params` and nothing else
-/// (each element's `params` is the element's own to fail). An element
-/// with `params` that is not an object is refused here too, as the schema
-/// requires one.
+/// is not an array of objects with an `id` and `params` and nothing else.
+/// `params` is not looked at here, whatever it holds (an array, a
+/// string): the RAML validates the body "ignoring the content of the
+/// `params` field", which each element reads and fails on its own, so a
+/// bad `params` is that element's 400 in the 200 answer.
 pub fn parse_bulk(body: &[u8]) -> Result<Vec<BulkItem>, NmosError> {
     let items: Vec<BulkItem> = serde_json::from_slice(body).map_err(|e| {
         NmosError::bad_request("the bulk request is not an array of {id, params}")
             .with_debug(e.to_string())
     })?;
-    if items.iter().any(|i| !i.params.is_object()) {
-        return Err(NmosError::bad_request("params must be an object"));
-    }
     Ok(items)
 }
 

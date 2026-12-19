@@ -9,8 +9,9 @@ mod support;
 use std::net::IpAddr;
 
 use anyway_control_nmos::is05::{
-    parse_bulk, ActivationMode, BulkItem, Connection, Constraints, NmosError, Pending, ReceiverLeg,
-    ReceiverPatch, ReceiverStaged, SenderPatch, SenderStaged, Staging, TransportFile,
+    parse_bulk, ActivationMode, BulkItem, Connection, Constraints, IpOrAuto, NmosError, Pending,
+    PortOrAuto, ReceiverLeg, ReceiverPatch, ReceiverStaged, SenderPatch, SenderStaged, Staging,
+    TransportFile,
 };
 use anyway_control_nmos::{TaiTime, Uuid};
 use serde_json::{json, Value};
@@ -170,10 +171,15 @@ fn scheduled_absolute_locks_until_due() {
 #[test]
 fn scheduled_absolute_in_the_past_is_due_at_once() {
     let mut s = sender();
-    let past = t(1_700_000_000, 0);
-    let r = s.patch(&sp(json!({"activation": {"mode": "activate_scheduled_absolute", "requested_time": "1700000000:0"}})), NOW).unwrap();
+    let r = s
+        .patch(&sp(json!({"activation": {"mode": "activate_scheduled_absolute", "requested_time": "1700000000:0"}})), NOW)
+        .unwrap();
     assert_eq!(r.status(), 202);
-    assert_eq!(s.deadline(), Some(past));
+    // It transitions now, and says so; the time asked for is kept.
+    assert_eq!(s.deadline(), Some(NOW));
+    let a = s.staged_response().activation;
+    assert_eq!(a.requested_time, Some(t(1_700_000_000, 0)));
+    assert_eq!(a.activation_time, Some(NOW));
     assert!(s.take_due(NOW).is_some());
 }
 
@@ -353,7 +359,7 @@ fn receiver_transport_file_rules() {
         {"rtp_enabled": false}
     ]))
     .unwrap();
-    p.fill_from_transport_file(from_sdp);
+    p.fill_from_transport_file(r.leg_count(), from_sdp);
     r.patch(&p, NOW).unwrap();
     let body = serde_json::to_value(r.staged_response()).unwrap();
     assert_eq!(
@@ -432,7 +438,6 @@ fn bulk_bodies_refused_whole() {
         json!([{"id": "0a174530-e3cf-11e6-bf01-fe55135034f3"}]),
         json!([{"params": {}}]),
         json!([{"id": "nope", "params": {}}]),
-        json!([{"id": "0a174530-e3cf-11e6-bf01-fe55135034f3", "params": []}]),
         json!([{"id": "0a174530-e3cf-11e6-bf01-fe55135034f3", "params": {}, "x": 1}]),
     ] {
         assert_eq!(
@@ -453,4 +458,179 @@ fn a_connection_refuses_initial_parameters_outside_its_constraints() {
     }))
     .unwrap();
     assert!(Connection::new(staged, Constraints::rtp_sender(&[&[ip("192.0.2.10")]])).is_err());
+}
+
+#[test]
+fn an_any_source_file_clears_a_staged_source_filter() {
+    let mut r = receiver();
+    // Staged for SSM first.
+    let mut p = rp(json!({"transport_file": {"data": "ssm", "type": "application/sdp"}}));
+    let ssm: Vec<ReceiverLeg> = serde_json::from_value(json!([
+        {"multicast_ip": "232.1.2.3", "source_ip": "192.0.2.30", "destination_port": 5004},
+        {"multicast_ip": "232.1.2.4", "source_ip": "198.51.100.30", "destination_port": 5004}
+    ]))
+    .unwrap();
+    p.fill_from_transport_file(r.leg_count(), ssm);
+    r.patch(&p, NOW).unwrap();
+    assert_eq!(
+        r.staged().transport_params[0].source_ip,
+        Some(Some(ip("192.0.2.30")))
+    );
+    assert_eq!(r.staged().transport_params[1].rtp_enabled, Some(true));
+    // Then an any-source file that names no source: the filter goes.
+    let mut p = rp(json!({"transport_file": {"data": "asm", "type": "application/sdp"}}));
+    let asm: Vec<ReceiverLeg> = serde_json::from_value(json!([
+        {"multicast_ip": "239.69.1.2", "destination_port": 5004},
+        {"multicast_ip": "239.69.1.3", "destination_port": 5004}
+    ]))
+    .unwrap();
+    p.fill_from_transport_file(r.leg_count(), asm);
+    r.patch(&p, NOW).unwrap();
+    let body = serde_json::to_value(r.staged_response()).unwrap();
+    assert_eq!(body["transport_params"][0]["source_ip"], Value::Null);
+    assert_eq!(body["transport_params"][1]["source_ip"], Value::Null);
+    assert_eq!(
+        body["transport_params"][0]["multicast_ip"],
+        json!("239.69.1.2")
+    );
+}
+
+#[test]
+fn a_one_path_file_on_a_two_leg_receiver_disables_leg_two() {
+    let mut r = receiver();
+    // Leg 2 enabled first.
+    r.patch(
+        &rp(json!({"transport_params": [{}, {"rtp_enabled": true, "multicast_ip": "239.69.1.9"}]})),
+        NOW,
+    )
+    .unwrap();
+    let mut p = rp(json!({"transport_file": {"data": "one path", "type": "application/sdp"}}));
+    let one: Vec<ReceiverLeg> =
+        serde_json::from_value(json!([{"multicast_ip": "239.69.1.2", "destination_port": 5004}]))
+            .unwrap();
+    p.fill_from_transport_file(r.leg_count(), one);
+    assert_eq!(p.transport_params.as_ref().unwrap().len(), 2);
+    r.patch(&p, NOW).unwrap();
+    let body = serde_json::to_value(r.staged_response()).unwrap();
+    assert_eq!(body["transport_params"][0]["rtp_enabled"], json!(true));
+    assert_eq!(body["transport_params"][1]["rtp_enabled"], json!(false));
+    // A file with more paths than legs: the extra are dropped.
+    let mut p = rp(json!({"transport_file": {"data": "three", "type": "application/sdp"}}));
+    p.fill_from_transport_file(2, vec![ReceiverLeg::default(); 3]);
+    assert_eq!(p.transport_params.as_ref().unwrap().len(), 2);
+    // A request with more legs than the Receiver is still refused.
+    let mut p = rp(json!({
+        "transport_file": {"data": "x", "type": "application/sdp"},
+        "transport_params": [{}, {}, {}]
+    }));
+    p.fill_from_transport_file(r.leg_count(), vec![ReceiverLeg::default()]);
+    assert_eq!(r.patch(&p, NOW).unwrap_err().code, 400);
+}
+
+#[test]
+fn a_failed_cancel_keeps_the_pending_activation() {
+    let mut s = sender();
+    s.patch(
+        &sp(
+            json!({"activation": {"mode": "activate_scheduled_relative", "requested_time": "5:0"}}),
+        ),
+        NOW,
+    )
+    .unwrap();
+    let pending = *s.pending().unwrap();
+    // Cancel plus a stage that fails a check: nothing changes, still locked.
+    let e = s
+        .patch(&sp(json!({"activation": {"mode": null}, "transport_params": [{"source_ip": "192.0.2.99"}]})), NOW)
+        .unwrap_err();
+    assert_eq!(e.code, 400);
+    assert_eq!(s.pending(), Some(&pending));
+    // The validator's refusal: the same.
+    let e = s
+        .patch_with(
+            &sp(json!({"activation": {"mode": null}, "master_enable": true})),
+            NOW,
+            |_| Err(NmosError::bad_request("refused by the face")),
+        )
+        .unwrap_err();
+    assert_eq!(e.error, "refused by the face");
+    assert_eq!(s.pending(), Some(&pending));
+    assert!(!s.staged().master_enable);
+}
+
+#[test]
+fn the_validator_sees_the_merged_parameters_and_its_refusal_changes_nothing() {
+    let mut s = sender();
+    let before = serde_json::to_value(s.staged_response()).unwrap();
+    let mut seen = None;
+    let e = s
+        .patch_with(
+            &sp(json!({"transport_params": [{"destination_ip": "224.0.0.251"}], "activation": {"mode": "activate_immediate"}})),
+            NOW,
+            |merged| {
+                seen = merged.transport_params[0].destination_ip;
+                // The merged staged values: the old port with the new address.
+                assert_eq!(merged.transport_params[0].destination_port, Some(PortOrAuto::Port(5004)));
+                Err(NmosError::bad_request("224.0.0.0/24 is not allowed"))
+            },
+        )
+        .unwrap_err();
+    assert_eq!(e.code, 400);
+    assert_eq!(seen, Some(IpOrAuto::Ip(ip("224.0.0.251"))));
+    assert_eq!(serde_json::to_value(s.staged_response()).unwrap(), before);
+}
+
+#[test]
+fn constraints_with_a_pattern_are_refused_when_given() {
+    let staged = sender().staged().clone();
+    let mut c = Constraints::rtp_sender(&[&[ip("192.0.2.10")]]);
+    c.0[0].get_mut("destination_ip").unwrap().pattern = Some("^239\\.".into());
+    assert_eq!(Connection::new(staged, c.clone()).unwrap_err().code, 500);
+    let mut s = sender();
+    assert!(s.set_constraints(c).is_err());
+}
+
+#[test]
+fn new_constraints_keep_a_pending_activation() {
+    let mut s = sender();
+    s.patch(
+        &sp(
+            json!({"activation": {"mode": "activate_scheduled_relative", "requested_time": "1:0"}}),
+        ),
+        NOW,
+    )
+    .unwrap();
+    s.set_constraints(Constraints::rtp_sender(&[&[ip("198.51.100.10")]]))
+        .unwrap();
+    assert!(s.locked());
+    assert_eq!(
+        s.constraints().0[0]["source_ip"].allowed.as_ref().unwrap()[0],
+        json!("198.51.100.10")
+    );
+    // Another leg count is a new resource, not new constraints.
+    assert!(s
+        .set_constraints(Constraints::rtp_sender(&[
+            &[ip("192.0.2.10")],
+            &[ip("198.51.100.10")]
+        ]))
+        .is_err());
+    assert!(s.take_due(t(1_800_000_001, 250_000_000)).is_some());
+}
+
+#[test]
+fn bulk_params_that_are_not_an_object_fail_only_their_element() {
+    let a: Uuid = "0a174530-e3cf-11e6-bf01-fe55135034f3".parse().unwrap();
+    let body = json!([{"id": a, "params": []}, {"id": a, "params": "x"}, {"id": a, "params": {}}]);
+    let items = parse_bulk(body.to_string().as_bytes()).unwrap();
+    let mut s = sender();
+    let out = BulkItem::run_all(items, |_, params| {
+        let p = SenderPatch::from_value(params)?;
+        s.patch(&p, NOW).map(|r| r.status())
+    });
+    let codes: Vec<u16> = out.iter().map(|r| r.code).collect();
+    assert_eq!(codes, [400, 400, 200]);
+    // Serde alone would take [] for a struct: from_value does not.
+    assert!(serde_json::from_value::<SenderPatch>(json!([])).is_ok());
+    assert_eq!(ReceiverPatch::from_json(b"[]").unwrap_err().code, 400);
+    assert_eq!(ReceiverPatch::from_json(b"{").unwrap_err().code, 400);
+    assert!(ReceiverPatch::from_json(b"{}").is_ok());
 }

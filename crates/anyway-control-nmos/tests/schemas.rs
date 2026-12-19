@@ -9,8 +9,9 @@ use std::net::IpAddr;
 
 use anyway_control_nmos::is04::{Registration, ResourceCore};
 use anyway_control_nmos::is05::{
-    ActivationResponse, BulkResult, Connection, Constraints, IpOrAuto, NmosError, PortOrAuto,
-    ReceiverLeg, ReceiverStaged, Response, SenderAuto, SenderLeg, SenderStaged, TransportFile,
+    ActivationResponse, BulkResult, Connection, Constraints, FecMode, IpOrAuto, NmosError,
+    PortOrAuto, ReceiverAuto, ReceiverLeg, ReceiverStaged, Response, SenderAuto, SenderLeg,
+    SenderStaged, TransportFile,
 };
 use anyway_control_nmos::is09::{Global, Is04Params, PtpParams, SyslogParams};
 use anyway_control_nmos::Uuid;
@@ -221,6 +222,33 @@ fn is05_resources_meet_both_versions_schemas() {
             );
             for leg in &r.staged().transport_params {
                 v.check("receiver_transport_params_rtp.json", leg);
+            }
+            // /active, every auto resolved.
+            let auto = ReceiverAuto {
+                interface_ip: ip("192.0.2.20"),
+                fec_mode: FecMode::TwoD,
+            };
+            let mut legs_with_rtcp = r.staged().transport_params.clone();
+            for l in &mut legs_with_rtcp {
+                l.rtcp_destination_ip = Some(IpOrAuto::Auto);
+                l.rtcp_destination_port = Some(PortOrAuto::Auto);
+                l.destination_port = Some(PortOrAuto::Auto);
+            }
+            let active = Response {
+                params: ReceiverStaged {
+                    transport_params: legs_with_rtcp
+                        .iter()
+                        .map(|l| l.resolve(&auto).unwrap())
+                        .collect(),
+                    ..r.staged().clone()
+                },
+                activation: ActivationResponse::immediate(t(1, 0)),
+            };
+            v.check("receiver-response-schema.json", &active);
+            for leg in &active.params.transport_params {
+                v.check("receiver_transport_params_rtp.json", leg);
+                let j = serde_json::to_value(leg).unwrap();
+                assert!(!j.to_string().contains("auto"), "{j}");
             }
         }
         // A pending activation, as /staged shows it.
