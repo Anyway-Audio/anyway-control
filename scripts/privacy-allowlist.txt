@@ -1,0 +1,176 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 Chase Fiore
+
+# What scripts/privacy-scan.sh may find and pass. One entry per line:
+#   path PATH -- reason                skip the file at PATH (exact path)
+#   match TOKEN GLOB COUNT -- reason   TOKEN occurs exactly COUNT times in
+#                                      the files GLOB matches
+# GLOB is a shell pattern on the path from the repository's top (`*`
+# crosses `/`); TOKEN is written as the scan reports it. A count that is
+# not met exactly, more or fewer, is a finding: a new occurrence of an
+# allowed token fails until its entry is updated. Each entry needs its
+# reason. Prefer a documentation address (192.0.2.0/24, 198.51.100.0/24,
+# 203.0.113.0/24, 2001:db8::/32) or example.com in new text over a new
+# entry here.
+
+# This list: its tokens are the ones allowed.
+path scripts/privacy-allowlist.txt -- this list: its tokens are the ones allowed
+
+# The cases planted for the scan's own test, file by file: a new file in
+# the fixtures folder is scanned until it is listed here.
+path scripts/privacy-scan-fixtures/allow-count-high.txt -- planted case for scripts/test-privacy-scan.sh
+path scripts/privacy-scan-fixtures/allow-match.txt -- planted case for scripts/test-privacy-scan.sh
+path scripts/privacy-scan-fixtures/allow-no-reason.txt -- planted case for scripts/test-privacy-scan.sh
+path scripts/privacy-scan-fixtures/clean/allowed.txt -- planted case for scripts/test-privacy-scan.sh
+path scripts/privacy-scan-fixtures/deny/denylist.txt -- planted case for scripts/test-privacy-scan.sh
+path scripts/privacy-scan-fixtures/deny/planted.txt -- planted case for scripts/test-privacy-scan.sh
+path scripts/privacy-scan-fixtures/found/eui-bytes.txt -- planted case for scripts/test-privacy-scan.sh
+path scripts/privacy-scan-fixtures/found/eui-dash.txt -- planted case for scripts/test-privacy-scan.sh
+path scripts/privacy-scan-fixtures/found/eui-hex.txt -- planted case for scripts/test-privacy-scan.sh
+path scripts/privacy-scan-fixtures/found/eui-ptp4l.txt -- planted case for scripts/test-privacy-scan.sh
+path scripts/privacy-scan-fixtures/found/home-linux.txt -- planted case for scripts/test-privacy-scan.sh
+path scripts/privacy-scan-fixtures/found/home-mac.txt -- planted case for scripts/test-privacy-scan.sh
+path scripts/privacy-scan-fixtures/found/home-windows-escaped.txt -- planted case for scripts/test-privacy-scan.sh
+path scripts/privacy-scan-fixtures/found/home-windows.txt -- planted case for scripts/test-privacy-scan.sh
+path scripts/privacy-scan-fixtures/found/host-home.txt -- planted case for scripts/test-privacy-scan.sh
+path scripts/privacy-scan-fixtures/found/host-internal.txt -- planted case for scripts/test-privacy-scan.sh
+path scripts/privacy-scan-fixtures/found/host-lan.txt -- planted case for scripts/test-privacy-scan.sh
+path scripts/privacy-scan-fixtures/found/host-local.txt -- planted case for scripts/test-privacy-scan.sh
+path scripts/privacy-scan-fixtures/found/ipv4-172.txt -- planted case for scripts/test-privacy-scan.sh
+path scripts/privacy-scan-fixtures/found/ipv4-cgnat.txt -- planted case for scripts/test-privacy-scan.sh
+path scripts/privacy-scan-fixtures/found/ipv4-home.txt -- planted case for scripts/test-privacy-scan.sh
+path scripts/privacy-scan-fixtures/found/ipv4-link-local.txt -- planted case for scripts/test-privacy-scan.sh
+path scripts/privacy-scan-fixtures/found/ipv4-rust.txt -- planted case for scripts/test-privacy-scan.sh
+path scripts/privacy-scan-fixtures/found/ipv4-ten.txt -- planted case for scripts/test-privacy-scan.sh
+path scripts/privacy-scan-fixtures/found/ipv6-link-local.txt -- planted case for scripts/test-privacy-scan.sh
+path scripts/privacy-scan-fixtures/found/ipv6-rust.txt -- planted case for scripts/test-privacy-scan.sh
+path scripts/privacy-scan-fixtures/found/ipv6-ula.txt -- planted case for scripts/test-privacy-scan.sh
+path scripts/privacy-scan-fixtures/found/mac-colon.txt -- planted case for scripts/test-privacy-scan.sh
+path scripts/privacy-scan-fixtures/found/mac-dash.txt -- planted case for scripts/test-privacy-scan.sh
+path scripts/privacy-scan-fixtures/found/mail.txt -- planted case for scripts/test-privacy-scan.sh
+
+# Synthetic addresses and names in the tests and docs of this repository
+# (the listener's Host, Origin and peer rules, discovery, the command-line
+# tool). Real machines' names are for the private deny-list.
+match amp.local crates/anyway-control-discovery/README.md 1 -- example host name in the documentation
+match amp.local crates/anyway-control-discovery/src/net/tasks.rs 1 -- synthetic host name in the unit, rules or loopback tests of discovery
+match amp.local crates/anyway-control-discovery/src/table.rs 3 -- synthetic host name in the unit, rules or loopback tests of discovery
+match amp-a.local crates/anyway-control-discovery/tests/net.rs 3 -- synthetic host name in the unit, rules or loopback tests of discovery
+match amp-b.local crates/anyway-control-discovery/tests/net.rs 5 -- synthetic host name in the unit, rules or loopback tests of discovery
+match amp.local crates/anyway-control-discovery/tests/net.rs 19 -- synthetic host name in the unit, rules or loopback tests of discovery
+match intruder.local crates/anyway-control-discovery/tests/net.rs 4 -- synthetic host name in the unit, rules or loopback tests of discovery
+match other.local crates/anyway-control-discovery/tests/net.rs 1 -- synthetic host name in the unit, rules or loopback tests of discovery
+match amp-a-test.local crates/anyway-control-discovery/tests/net_loopback.rs 3 -- synthetic host name in the unit, rules or loopback tests of discovery
+match amp-b-test.local crates/anyway-control-discovery/tests/net_loopback.rs 1 -- synthetic host name in the unit, rules or loopback tests of discovery
+match browser-test.local crates/anyway-control-discovery/tests/net_loopback.rs 1 -- synthetic host name in the unit, rules or loopback tests of discovery
+match stop-test.local crates/anyway-control-discovery/tests/net_loopback.rs 1 -- synthetic host name in the unit, rules or loopback tests of discovery
+match a.local crates/anyway-control-discovery/tests/rules.rs 3 -- synthetic host name in the unit, rules or loopback tests of discovery
+match amp.local crates/anyway-control-discovery/tests/rules.rs 48 -- synthetic host name in the unit, rules or loopback tests of discovery
+match amp2.local crates/anyway-control-discovery/tests/rules.rs 1 -- synthetic host name in the unit, rules or loopback tests of discovery
+match b.local crates/anyway-control-discovery/tests/rules.rs 2 -- synthetic host name in the unit, rules or loopback tests of discovery
+match other.local crates/anyway-control-discovery/tests/rules.rs 2 -- synthetic host name in the unit, rules or loopback tests of discovery
+match spoof.local crates/anyway-control-discovery/tests/rules.rs 5 -- synthetic host name in the unit, rules or loopback tests of discovery
+match x.local crates/anyway-control-discovery/tests/rules.rs 1 -- synthetic host name in the unit, rules or loopback tests of discovery
+match Ipv6Addr::new(0xfe80 crates/anyway-control-discovery/tests/rules.rs 1 -- synthetic address in the unit, rules or loopback tests of discovery
+match amp-1.local crates/anyway-control-net/README.md 1 -- example host name in the documentation
+match engine-2.local crates/anyway-control-net/README.md 5 -- example host name in the documentation
+match engine-3.local crates/anyway-control-net/README.md 1 -- example host name in the documentation
+match engine.local crates/anyway-control-net/README.md 2 -- example host name in the documentation
+match 192.168.1.20 crates/anyway-control-net/README.md 1 -- example address in the documentation
+match fd00:0::7 crates/anyway-control-net/README.md 2 -- example address in the documentation
+match fd00::7 crates/anyway-control-net/README.md 2 -- example address in the documentation
+match -mdns.local crates/anyway-control-net/examples/virtual-amp-page/README.md 1 -- example host name in the documentation
+match state.local crates/anyway-control-net/examples/virtual-amp-page/page.mjs 1 -- example host name in the documentation
+match -a.local crates/anyway-control-net/src/controller/websocket.rs 1 -- synthetic host name in the tests or docs of the listener's Host, Origin and peer rules (the range is what is tested)
+match a-.local crates/anyway-control-net/src/controller/websocket.rs 1 -- synthetic host name in the tests or docs of the listener's Host, Origin and peer rules (the range is what is tested)
+match a.local crates/anyway-control-net/src/controller/websocket.rs 20 -- synthetic host name in the tests or docs of the listener's Host, Origin and peer rules (the range is what is tested)
+match a_b.local crates/anyway-control-net/src/controller/websocket.rs 3 -- synthetic host name in the tests or docs of the listener's Host, Origin and peer rules (the range is what is tested)
+match amp-1.local crates/anyway-control-net/src/controller/websocket.rs 3 -- synthetic host name in the tests or docs of the listener's Host, Origin and peer rules (the range is what is tested)
+match amp.local crates/anyway-control-net/src/controller/websocket.rs 3 -- synthetic host name in the tests or docs of the listener's Host, Origin and peer rules (the range is what is tested)
+match b.local crates/anyway-control-net/src/controller/websocket.rs 1 -- synthetic host name in the tests or docs of the listener's Host, Origin and peer rules (the range is what is tested)
+match p.local crates/anyway-control-net/src/controller/websocket.rs 1 -- synthetic host name in the tests or docs of the listener's Host, Origin and peer rules (the range is what is tested)
+match 10.0.0.5 crates/anyway-control-net/src/controller/websocket.rs 3 -- synthetic address in the tests or docs of the listener's Host, Origin and peer rules (the range is what is tested)
+match 192.168.1.20 crates/anyway-control-net/src/controller/websocket.rs 3 -- synthetic address in the tests or docs of the listener's Host, Origin and peer rules (the range is what is tested)
+match fd00::1 crates/anyway-control-net/src/controller/websocket.rs 3 -- synthetic address in the tests or docs of the listener's Host, Origin and peer rules (the range is what is tested)
+match fe80::1 crates/anyway-control-net/src/controller/websocket.rs 3 -- synthetic address in the tests or docs of the listener's Host, Origin and peer rules (the range is what is tested)
+match 169.254.10.20 crates/anyway-control-net/src/peer.rs 2 -- synthetic address in the tests or docs of the listener's Host, Origin and peer rules (the range is what is tested)
+match 169.254.3.4 crates/anyway-control-net/src/peer.rs 1 -- synthetic address in the tests or docs of the listener's Host, Origin and peer rules (the range is what is tested)
+match fe80::1 crates/anyway-control-net/src/peer.rs 1 -- synthetic address in the tests or docs of the listener's Host, Origin and peer rules (the range is what is tested)
+match fe80::2 crates/anyway-control-net/src/peer.rs 1 -- synthetic address in the tests or docs of the listener's Host, Origin and peer rules (the range is what is tested)
+match engine-2.local crates/anyway-control-net/src/web.rs 3 -- synthetic host name in the tests or docs of the listener's Host, Origin and peer rules (the range is what is tested)
+match fd00:0::7 crates/anyway-control-net/src/web.rs 1 -- synthetic address in the tests or docs of the listener's Host, Origin and peer rules (the range is what is tested)
+match fd00::7 crates/anyway-control-net/src/web.rs 1 -- synthetic address in the tests or docs of the listener's Host, Origin and peer rules (the range is what is tested)
+match -a.local crates/anyway-control-net/src/web_tests.rs 1 -- synthetic host name in the tests or docs of the listener's Host, Origin and peer rules (the range is what is tested)
+match 1.2.3.4.5.local crates/anyway-control-net/src/web_tests.rs 1 -- synthetic host name in the tests or docs of the listener's Host, Origin and peer rules (the range is what is tested)
+match 127.0.0.1.local crates/anyway-control-net/src/web_tests.rs 1 -- synthetic host name in the tests or docs of the listener's Host, Origin and peer rules (the range is what is tested)
+match a-.local crates/anyway-control-net/src/web_tests.rs 1 -- synthetic host name in the tests or docs of the listener's Host, Origin and peer rules (the range is what is tested)
+match a.b.local crates/anyway-control-net/src/web_tests.rs 1 -- synthetic host name in the tests or docs of the listener's Host, Origin and peer rules (the range is what is tested)
+match a.local crates/anyway-control-net/src/web_tests.rs 4 -- synthetic host name in the tests or docs of the listener's Host, Origin and peer rules (the range is what is tested)
+match a_b.local crates/anyway-control-net/src/web_tests.rs 1 -- synthetic host name in the tests or docs of the listener's Host, Origin and peer rules (the range is what is tested)
+match amp-1.local crates/anyway-control-net/src/web_tests.rs 1 -- synthetic host name in the tests or docs of the listener's Host, Origin and peer rules (the range is what is tested)
+match b.local crates/anyway-control-net/src/web_tests.rs 2 -- synthetic host name in the tests or docs of the listener's Host, Origin and peer rules (the range is what is tested)
+match bad.local crates/anyway-control-net/src/web_tests.rs 2 -- synthetic host name in the tests or docs of the listener's Host, Origin and peer rules (the range is what is tested)
+match c.local crates/anyway-control-net/src/web_tests.rs 1 -- synthetic host name in the tests or docs of the listener's Host, Origin and peer rules (the range is what is tested)
+match cher.local crates/anyway-control-net/src/web_tests.rs 6 -- synthetic host name in the tests or docs of the listener's Host, Origin and peer rules (the range is what is tested)
+match engine-2.local crates/anyway-control-net/src/web_tests.rs 19 -- synthetic host name in the tests or docs of the listener's Host, Origin and peer rules (the range is what is tested)
+match engine-3.local crates/anyway-control-net/src/web_tests.rs 11 -- synthetic host name in the tests or docs of the listener's Host, Origin and peer rules (the range is what is tested)
+match engine-4.local crates/anyway-control-net/src/web_tests.rs 3 -- synthetic host name in the tests or docs of the listener's Host, Origin and peer rules (the range is what is tested)
+match engine.local crates/anyway-control-net/src/web_tests.rs 19 -- synthetic host name in the tests or docs of the listener's Host, Origin and peer rules (the range is what is tested)
+match evil-engine-2.local crates/anyway-control-net/src/web_tests.rs 1 -- synthetic host name in the tests or docs of the listener's Host, Origin and peer rules (the range is what is tested)
+match gone.local crates/anyway-control-net/src/web_tests.rs 1 -- synthetic host name in the tests or docs of the listener's Host, Origin and peer rules (the range is what is tested)
+match other.local crates/anyway-control-net/src/web_tests.rs 4 -- synthetic host name in the tests or docs of the listener's Host, Origin and peer rules (the range is what is tested)
+match w.local crates/anyway-control-net/src/web_tests.rs 1 -- synthetic host name in the tests or docs of the listener's Host, Origin and peer rules (the range is what is tested)
+match x.local crates/anyway-control-net/src/web_tests.rs 8 -- synthetic host name in the tests or docs of the listener's Host, Origin and peer rules (the range is what is tested)
+match xn--bcher-kva.local crates/anyway-control-net/src/web_tests.rs 2 -- synthetic host name in the tests or docs of the listener's Host, Origin and peer rules (the range is what is tested)
+match xn--bcher-kvb.local crates/anyway-control-net/src/web_tests.rs 1 -- synthetic host name in the tests or docs of the listener's Host, Origin and peer rules (the range is what is tested)
+match y.local crates/anyway-control-net/src/web_tests.rs 3 -- synthetic host name in the tests or docs of the listener's Host, Origin and peer rules (the range is what is tested)
+match z.local crates/anyway-control-net/src/web_tests.rs 5 -- synthetic host name in the tests or docs of the listener's Host, Origin and peer rules (the range is what is tested)
+match 10.0.0.1@evil.com crates/anyway-control-net/src/web_tests.rs 3 -- hostile Host value (userinfo before an address) in the test of the listener's Host rule
+match 10.0.0.1 crates/anyway-control-net/src/web_tests.rs 12 -- synthetic address in the tests or docs of the listener's Host, Origin and peer rules (the range is what is tested)
+match 10.0.0.7 crates/anyway-control-net/src/web_tests.rs 48 -- synthetic address in the tests or docs of the listener's Host, Origin and peer rules (the range is what is tested)
+match 10.0.0.70 crates/anyway-control-net/src/web_tests.rs 1 -- synthetic address in the tests or docs of the listener's Host, Origin and peer rules (the range is what is tested)
+match 10.0.0.8 crates/anyway-control-net/src/web_tests.rs 9 -- synthetic address in the tests or docs of the listener's Host, Origin and peer rules (the range is what is tested)
+match 10.0.0.9 crates/anyway-control-net/src/web_tests.rs 5 -- synthetic address in the tests or docs of the listener's Host, Origin and peer rules (the range is what is tested)
+match 10.255.255.255 crates/anyway-control-net/src/web_tests.rs 1 -- synthetic address in the tests or docs of the listener's Host, Origin and peer rules (the range is what is tested)
+match 100.64.0.1 crates/anyway-control-net/src/web_tests.rs 1 -- synthetic address in the tests or docs of the listener's Host, Origin and peer rules (the range is what is tested)
+match 169.254.0.1 crates/anyway-control-net/src/web_tests.rs 1 -- synthetic address in the tests or docs of the listener's Host, Origin and peer rules (the range is what is tested)
+match 172.16.0.1 crates/anyway-control-net/src/web_tests.rs 1 -- synthetic address in the tests or docs of the listener's Host, Origin and peer rules (the range is what is tested)
+match 172.31.255.255 crates/anyway-control-net/src/web_tests.rs 1 -- synthetic address in the tests or docs of the listener's Host, Origin and peer rules (the range is what is tested)
+match 192.168.0.1 crates/anyway-control-net/src/web_tests.rs 2 -- synthetic address in the tests or docs of the listener's Host, Origin and peer rules (the range is what is tested)
+match fc00::1 crates/anyway-control-net/src/web_tests.rs 1 -- synthetic address in the tests or docs of the listener's Host, Origin and peer rules (the range is what is tested)
+match fd00:0:0::7 crates/anyway-control-net/src/web_tests.rs 1 -- synthetic address in the tests or docs of the listener's Host, Origin and peer rules (the range is what is tested)
+match fd00:0::7 crates/anyway-control-net/src/web_tests.rs 2 -- synthetic address in the tests or docs of the listener's Host, Origin and peer rules (the range is what is tested)
+match fd00::0:7 crates/anyway-control-net/src/web_tests.rs 1 -- synthetic address in the tests or docs of the listener's Host, Origin and peer rules (the range is what is tested)
+match fd00::7 crates/anyway-control-net/src/web_tests.rs 6 -- synthetic address in the tests or docs of the listener's Host, Origin and peer rules (the range is what is tested)
+match fd00::7%25eth0 crates/anyway-control-net/src/web_tests.rs 1 -- synthetic address in the tests or docs of the listener's Host, Origin and peer rules (the range is what is tested)
+match fd00::8 crates/anyway-control-net/src/web_tests.rs 1 -- synthetic address in the tests or docs of the listener's Host, Origin and peer rules (the range is what is tested)
+match fd12:3456::1 crates/anyway-control-net/src/web_tests.rs 1 -- synthetic address in the tests or docs of the listener's Host, Origin and peer rules (the range is what is tested)
+match fe80::1 crates/anyway-control-net/src/web_tests.rs 3 -- synthetic address in the tests or docs of the listener's Host, Origin and peer rules (the range is what is tested)
+match fe80::1%25eth0 crates/anyway-control-net/src/web_tests.rs 3 -- synthetic address in the tests or docs of the listener's Host, Origin and peer rules (the range is what is tested)
+match fe80::1%eth0 crates/anyway-control-net/src/web_tests.rs 1 -- synthetic address in the tests or docs of the listener's Host, Origin and peer rules (the range is what is tested)
+match febf::1 crates/anyway-control-net/src/web_tests.rs 1 -- synthetic address in the tests or docs of the listener's Host, Origin and peer rules (the range is what is tested)
+match engine-2.local crates/anyway-control-net/tests/web_listener.rs 7 -- synthetic host name in the tests or docs of the listener's Host, Origin and peer rules (the range is what is tested)
+match evil-engine-2.local crates/anyway-control-net/tests/web_listener.rs 1 -- synthetic host name in the tests or docs of the listener's Host, Origin and peer rules (the range is what is tested)
+match x.local crates/anyway-control-net/tests/web_listener.rs 1 -- synthetic host name in the tests or docs of the listener's Host, Origin and peer rules (the range is what is tested)
+match 10.0.0.7 crates/anyway-control-net/tests/web_listener.rs 2 -- synthetic address in the tests or docs of the listener's Host, Origin and peer rules (the range is what is tested)
+match jane.doe@mailhost.net scripts/test-privacy-scan.sh 1 -- planted case the scan's own test writes and expects
+match 10.20.30.40 scripts/test-privacy-scan.sh 3 -- planted case the scan's own test writes and expects
+match 192.168.1.50 scripts/test-privacy-scan.sh 2 -- planted case the scan's own test writes and expects
+match amp-1.local tools/anyway-control-cli/README.md 2 -- example host name in the documentation
+match amp.local tools/anyway-control-cli/README.md 1 -- example host name in the documentation
+match desk.local tools/anyway-control-cli/README.md 1 -- example host name in the documentation
+match amp-1.local tools/anyway-control-cli/src/device_arg.rs 1 -- synthetic device host name in the command-line tool's tests or help
+match amp.local tools/anyway-control-cli/src/device_arg.rs 5 -- synthetic device host name in the command-line tool's tests or help
+match 10.0.0.5 tools/anyway-control-cli/src/device_arg.rs 4 -- synthetic device address in the command-line tool's tests or help
+match amp-1.local tools/anyway-control-cli/src/discover.rs 1 -- synthetic device host name in the command-line tool's tests or help
+match -1.local tools/anyway-control-cli/src/discover_tests.rs 2 -- synthetic device host name in the command-line tool's tests or help
+match amp-1.local tools/anyway-control-cli/src/discover_tests.rs 8 -- synthetic device host name in the command-line tool's tests or help
+match amp-2.local tools/anyway-control-cli/src/discover_tests.rs 2 -- synthetic device host name in the command-line tool's tests or help
+match desk.local tools/anyway-control-cli/src/discover_tests.rs 2 -- synthetic device host name in the command-line tool's tests or help
+match amp-1.local tools/anyway-control-cli/src/engine.rs 2 -- synthetic device host name in the command-line tool's tests or help
+match amp-1.local tools/anyway-control-cli/tests/cli.rs 7 -- synthetic device host name in the command-line tool's tests or help
+match amp-2.local tools/anyway-control-cli/tests/cli.rs 2 -- synthetic device host name in the command-line tool's tests or help
+match amp.local tools/anyway-control-cli/tests/cli.rs 1 -- synthetic device host name in the command-line tool's tests or help
+match desk.local tools/anyway-control-cli/tests/cli.rs 1 -- synthetic device host name in the command-line tool's tests or help
+match amp-1.local tools/anyway-control-cli/tests/discovery_loopback.rs 4 -- synthetic device host name in the command-line tool's tests or help
+match amp-2.local tools/anyway-control-cli/tests/discovery_loopback.rs 1 -- synthetic device host name in the command-line tool's tests or help
