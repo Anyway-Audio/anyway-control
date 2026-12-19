@@ -61,8 +61,8 @@ impl<E> Staging<E> {
 /// One Sender's or Receiver's staged parameters and pending activation.
 ///
 /// It holds only what IS-05 says is the Connection API's own: the staged
-/// parameters and a pending scheduled activation. The active parameters
-/// are the caller's, read from the device each time.
+/// parameters and a pending scheduled activation. What is active is kept
+/// beside it, by the caller or by [`Api`](crate::api::Api).
 ///
 /// It reads no clock: [`patch`](Self::patch) takes the time of the
 /// request, and the caller asks [`take_due`](Self::take_due) when the time

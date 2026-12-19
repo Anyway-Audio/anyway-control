@@ -1,0 +1,995 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 Chase Fiore
+
+//! The Node API (IS-04 v1.3) and the Connection API (IS-05 v1.1 and v1.2)
+//! as a request handler with no I/O: a request in, a response out.
+//!
+//! The caller owns the listener, the peer and Host checks and the bounds
+//! on requests; it parses each HTTP request into a [`Request`] and writes
+//! the [`HttpResponse`] back. The handler holds the IS-04 resources, each
+//! Sender's and Receiver's [`Connection`] and what each last activated;
+//! it asks the caller, through [`Face`], to check and carry out changes.
+//!
+//! Paths (IS-04 "APIs", "URLs: Approach to Trailing Slashes"): every
+//! resource answers with or without a trailing slash, for every method,
+//! so no request is redirected (`GET` and `HEAD` MUST work both ways; a
+//! `301` is only allowed, and other methods SHOULD NOT get a `3xx`). The
+//! query string is ignored (the Node API has no query parameters). A path
+//! that does not exist answers 404, a method a path does not have 405 with
+//! `Allow`. No 409 arises: every resource is served at every version this
+//! handler serves.
+//!
+//! CORS (IS-04 "APIs: Server Side Implementation Notes"; design: listed
+//! origins only): a response carries `Access-Control-Allow-Origin` only
+//! when the request's `Origin` is allowed by the [`Cors`] policy. A
+//! preflight (`OPTIONS`) from an origin that is not allowed answers 403;
+//! one with no `Origin` answers 200 with `Allow`.
+
+use std::collections::BTreeMap;
+
+use serde::Serialize;
+use serde_json::Value;
+
+use crate::id::Uuid;
+use crate::is04::{
+    self, Device, Flow, Node, Receiver, ReceiverSubscription, Registration, Sender,
+    SenderSubscription, Source,
+};
+use crate::is05::{
+    parse_bulk, ActivationMode, ActivationResponse, ApiVersion, BulkItem, Connection, NmosError,
+    Pending, ReceiverLeg, ReceiverPatch, ReceiverStaged, Response, SenderPatch, SenderStaged,
+    Staging, TransportFile,
+};
+use crate::tai::TaiTime;
+
+/// The IS-05 transport type URN base of every Sender and Receiver here.
+pub const TRANSPORT_TYPE: &str = "urn:x-nmos:transport:rtp";
+
+const NODE_BASE: &[&str] = &[
+    "self/",
+    "sources/",
+    "flows/",
+    "devices/",
+    "senders/",
+    "receivers/",
+];
+const SENDER_BASE: &[&str] = &[
+    "constraints/",
+    "staged/",
+    "active/",
+    "transportfile/",
+    "transporttype/",
+];
+const RECEIVER_BASE: &[&str] = &["constraints/", "staged/", "active/", "transporttype/"];
+const READ: &[&str] = &["GET", "HEAD", "OPTIONS"];
+
+/// One HTTP request, as the caller's parser read it.
+#[derive(Clone, Copy, Debug)]
+pub struct Request<'a> {
+    /// The method, as sent (`GET`, `PATCH`...). Compared exactly, as HTTP
+    /// methods are case-sensitive.
+    pub method: &'a str,
+    /// The request target: the path, with any query string.
+    pub target: &'a str,
+    /// The `Origin` header, if any.
+    pub origin: Option<&'a str>,
+    /// The `Access-Control-Request-Headers` header of a preflight, if any.
+    pub request_headers: Option<&'a str>,
+    /// The body (empty if none).
+    pub body: &'a [u8],
+}
+
+impl<'a> Request<'a> {
+    /// A request with no `Origin` and no body.
+    pub fn new(method: &'a str, target: &'a str) -> Request<'a> {
+        Request {
+            method,
+            target,
+            origin: None,
+            request_headers: None,
+            body: b"",
+        }
+    }
+
+    /// With a body.
+    pub fn with_body(mut self, body: &'a [u8]) -> Request<'a> {
+        self.body = body;
+        self
+    }
+
+    /// With an `Origin` header.
+    pub fn with_origin(mut self, origin: &'a str) -> Request<'a> {
+        self.origin = Some(origin);
+        self
+    }
+}
+
+/// One HTTP response.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HttpResponse {
+    /// The status code.
+    pub status: u16,
+    /// The headers, other than `Content-Length` (the caller's, from the
+    /// body) and the connection headers.
+    pub headers: Vec<(&'static str, String)>,
+    /// The body. For `HEAD` it is the body a `GET` would have: send its
+    /// `Content-Length` and not the body itself (see
+    /// [`send_body`](Self::send_body)).
+    pub body: Vec<u8>,
+    /// False for a `HEAD` request.
+    pub send_body: bool,
+}
+
+impl HttpResponse {
+    fn new(status: u16) -> HttpResponse {
+        HttpResponse {
+            status,
+            headers: Vec::new(),
+            body: Vec::new(),
+            send_body: true,
+        }
+    }
+
+    fn json<T: Serialize + ?Sized>(status: u16, value: &T) -> HttpResponse {
+        let mut r = HttpResponse::new(status);
+        match serde_json::to_vec(value) {
+            Ok(body) => {
+                r.headers.push(("Content-Type", "application/json".into()));
+                r.body = body;
+                r
+            }
+            Err(e) => HttpResponse::error(
+                &NmosError::internal("could not write the answer").with_debug(e.to_string()),
+            ),
+        }
+    }
+
+    fn error(e: &NmosError) -> HttpResponse {
+        let mut r = HttpResponse::new(e.code);
+        r.headers.push(("Content-Type", "application/json".into()));
+        r.body = serde_json::to_vec(e).unwrap_or_default();
+        r
+    }
+
+    /// A header's value, by name (ASCII case ignored).
+    pub fn header(&self, name: &str) -> Option<&str> {
+        self.headers
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case(name))
+            .map(|(_, v)| v.as_str())
+    }
+}
+
+/// Which `Origin`s may read answers from a browser.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Cors {
+    /// These origins only (compared with ASCII case ignored). Empty, the
+    /// default: no browser page may read the API (controllers that are
+    /// not browsers send no `Origin` and are not affected).
+    Listed(Vec<String>),
+    /// Any origin (`Access-Control-Allow-Origin: *`): IS-04's relaxed
+    /// development setting, "possibly not suitable for production". An
+    /// explicit opt-in.
+    Any,
+}
+
+impl Default for Cors {
+    fn default() -> Cors {
+        Cors::Listed(Vec::new())
+    }
+}
+
+impl Cors {
+    fn allows(&self, origin: &str) -> Option<String> {
+        match self {
+            Cors::Any => Some("*".into()),
+            Cors::Listed(list) => list
+                .iter()
+                .any(|o| o.eq_ignore_ascii_case(origin))
+                .then(|| origin.to_string()),
+        }
+    }
+}
+
+/// What a Sender's `/transportfile` answers.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TransportFileAnswer {
+    /// 200 with the SDP itself, `Content-Type: application/sdp`.
+    Sdp(Vec<u8>),
+    /// 307 to where the SDP is served (the IS-04 Sender's `manifest_href`).
+    Redirect(String),
+}
+
+/// The caller's side: the face that checks and applies changes.
+///
+/// Each method gets the Sender's or Receiver's ID. The checks have
+/// defaults that accept everything.
+pub trait Face {
+    /// Checks a Sender's staged parameters as they would be after a
+    /// `PATCH` (blocked groups, a unicast address on a multicast send).
+    /// An error is the answer and nothing is staged.
+    fn check_sender(&mut self, id: Uuid, staged: &SenderStaged) -> Result<(), NmosError> {
+        let _ = (id, staged);
+        Ok(())
+    }
+
+    /// The same for a Receiver.
+    fn check_receiver(&mut self, id: Uuid, staged: &ReceiverStaged) -> Result<(), NmosError> {
+        let _ = (id, staged);
+        Ok(())
+    }
+
+    /// Reads a Receiver's transport file into one leg per media path,
+    /// with the keys the file gives (this crate has no SDP parser). An
+    /// error (400) is the answer.
+    fn read_transport_file(
+        &mut self,
+        id: Uuid,
+        file: &TransportFile,
+    ) -> Result<Vec<ReceiverLeg>, NmosError>;
+
+    /// Applies a Sender's parameters at TAI time `at` and returns them as
+    /// now active, every `auto` resolved (for `/active`). An error is the
+    /// answer to an immediate activation (the staged parameters stay
+    /// staged).
+    fn activate_sender(
+        &mut self,
+        id: Uuid,
+        params: &SenderStaged,
+        at: TaiTime,
+    ) -> Result<SenderStaged, NmosError>;
+
+    /// The same for a Receiver.
+    fn activate_receiver(
+        &mut self,
+        id: Uuid,
+        params: &ReceiverStaged,
+        at: TaiTime,
+    ) -> Result<ReceiverStaged, NmosError>;
+
+    /// A Sender's transport file, or none (404: not configured, or not
+    /// sending if the transport file is kept only while sending).
+    fn sender_transport_file(&self, id: Uuid) -> Option<TransportFileAnswer>;
+}
+
+/// The Node's IS-04 resources, in the order they are listed.
+#[derive(Clone, Debug, PartialEq)]
+pub struct NodeResources {
+    /// The Node (`/self`).
+    pub node: Node,
+    /// Its Devices.
+    pub devices: Vec<Device>,
+    /// Its Sources.
+    pub sources: Vec<Source>,
+    /// Its Flows.
+    pub flows: Vec<Flow>,
+    /// Its Senders.
+    pub senders: Vec<Sender>,
+    /// Its Receivers.
+    pub receivers: Vec<Receiver>,
+}
+
+impl NodeResources {
+    /// Every resource as a registration, in the order a registry needs
+    /// them: Node, Devices, Sources, Flows, Senders, Receivers.
+    pub fn registrations(&self) -> Vec<Registration> {
+        let mut out = vec![Registration::Node(self.node.clone())];
+        out.extend(self.devices.iter().cloned().map(Registration::Device));
+        out.extend(self.sources.iter().cloned().map(Registration::Source));
+        out.extend(self.flows.iter().cloned().map(Registration::Flow));
+        out.extend(self.senders.iter().cloned().map(Registration::Sender));
+        out.extend(self.receivers.iter().cloned().map(Registration::Receiver));
+        out
+    }
+}
+
+struct Side<E: crate::is05::Endpoint> {
+    connection: Connection<E>,
+    active: Response<E>,
+}
+
+/// The Node API and the Connection API of one Node.
+pub struct Api {
+    resources: NodeResources,
+    senders: BTreeMap<Uuid, Side<SenderStaged>>,
+    receivers: BTreeMap<Uuid, Side<ReceiverStaged>>,
+    cors: Cors,
+    changed: Vec<Registration>,
+}
+
+/// An activation that [`Api::poll`] carried out, or that failed.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Activated {
+    /// The Sender's or Receiver's ID.
+    pub id: Uuid,
+    /// The scheduled activation.
+    pub pending: Pending,
+    /// The face's error, if it refused.
+    pub result: Result<(), NmosError>,
+}
+
+impl Api {
+    /// A handler for these resources and CORS policy, with no Connection
+    /// API resources yet (add them with [`add_sender`](Self::add_sender)
+    /// and [`add_receiver`](Self::add_receiver)).
+    pub fn new(resources: NodeResources, cors: Cors) -> Api {
+        Api {
+            resources,
+            senders: BTreeMap::new(),
+            receivers: BTreeMap::new(),
+            cors,
+            changed: Vec::new(),
+        }
+    }
+
+    /// The IS-04 resources.
+    pub fn resources(&self) -> &NodeResources {
+        &self.resources
+    }
+
+    /// The IS-04 resources, to change (bump the `version` of what you
+    /// change, and register it again).
+    pub fn resources_mut(&mut self) -> &mut NodeResources {
+        &mut self.resources
+    }
+
+    /// The CORS policy.
+    pub fn set_cors(&mut self, cors: Cors) {
+        self.cors = cors;
+    }
+
+    /// Serves a Sender on the Connection API: its staging and what is
+    /// active now. Refused (500) if the IS-04 Sender is not among the
+    /// resources.
+    pub fn add_sender(
+        &mut self,
+        id: Uuid,
+        connection: Connection<SenderStaged>,
+        active: SenderStaged,
+    ) -> Result<(), NmosError> {
+        if !self.resources.senders.iter().any(|s| s.core.id == id) {
+            return Err(NmosError::internal(format!("no IS-04 Sender {id}")));
+        }
+        self.senders.insert(
+            id,
+            Side {
+                connection,
+                active: Response {
+                    params: active,
+                    activation: ActivationResponse::NONE,
+                },
+            },
+        );
+        Ok(())
+    }
+
+    /// Serves a Receiver on the Connection API. Refused (500) if the
+    /// IS-04 Receiver is not among the resources.
+    pub fn add_receiver(
+        &mut self,
+        id: Uuid,
+        connection: Connection<ReceiverStaged>,
+        active: ReceiverStaged,
+    ) -> Result<(), NmosError> {
+        if !self.resources.receivers.iter().any(|r| r.core.id == id) {
+            return Err(NmosError::internal(format!("no IS-04 Receiver {id}")));
+        }
+        self.receivers.insert(
+            id,
+            Side {
+                connection,
+                active: Response {
+                    params: active,
+                    activation: ActivationResponse::NONE,
+                },
+            },
+        );
+        Ok(())
+    }
+
+    /// A Sender's staging.
+    pub fn sender(&self, id: Uuid) -> Option<&Connection<SenderStaged>> {
+        self.senders.get(&id).map(|s| &s.connection)
+    }
+
+    /// A Receiver's staging.
+    pub fn receiver(&self, id: Uuid) -> Option<&Connection<ReceiverStaged>> {
+        self.receivers.get(&id).map(|s| &s.connection)
+    }
+
+    /// A Sender's staging, to change (a new interface: new constraints).
+    pub fn sender_mut(&mut self, id: Uuid) -> Option<&mut Connection<SenderStaged>> {
+        self.senders.get_mut(&id).map(|s| &mut s.connection)
+    }
+
+    /// A Receiver's staging, to change.
+    pub fn receiver_mut(&mut self, id: Uuid) -> Option<&mut Connection<ReceiverStaged>> {
+        self.receivers.get_mut(&id).map(|s| &mut s.connection)
+    }
+
+    /// A Sender's `/active`.
+    pub fn sender_active(&self, id: Uuid) -> Option<&Response<SenderStaged>> {
+        self.senders.get(&id).map(|s| &s.active)
+    }
+
+    /// A Receiver's `/active`.
+    pub fn receiver_active(&self, id: Uuid) -> Option<&Response<ReceiverStaged>> {
+        self.receivers.get(&id).map(|s| &s.active)
+    }
+
+    /// Records a change made outside IS-05 (another control face) as a
+    /// Sender's active parameters, at TAI time `now`: `/active` shows
+    /// them (with no activation), and the IS-04 subscription follows.
+    pub fn set_sender_active(&mut self, id: Uuid, params: SenderStaged, now: TaiTime) {
+        if let Some(s) = self.senders.get_mut(&id) {
+            let sub = SenderSubscription {
+                receiver_id: params.receiver_id,
+                active: params.master_enable,
+            };
+            s.active = Response {
+                params,
+                activation: ActivationResponse::NONE,
+            };
+            self.sender_subscription(id, sub, now);
+        }
+    }
+
+    /// The same for a Receiver.
+    pub fn set_receiver_active(&mut self, id: Uuid, params: ReceiverStaged, now: TaiTime) {
+        if let Some(r) = self.receivers.get_mut(&id) {
+            let sub = ReceiverSubscription {
+                sender_id: params.sender_id,
+                active: params.master_enable,
+            };
+            r.active = Response {
+                params,
+                activation: ActivationResponse::NONE,
+            };
+            self.receiver_subscription(id, sub, now);
+        }
+    }
+
+    /// The IS-04 resources the handler changed since the last call, to
+    /// register again (each Sender or Receiver once, newest).
+    pub fn take_changed(&mut self) -> Vec<Registration> {
+        std::mem::take(&mut self.changed)
+    }
+
+    /// The earliest pending activation, for the caller's timer.
+    pub fn next_deadline(&self) -> Option<TaiTime> {
+        let s = self
+            .senders
+            .values()
+            .filter_map(|s| s.connection.deadline());
+        let r = self
+            .receivers
+            .values()
+            .filter_map(|r| r.connection.deadline());
+        s.chain(r).min()
+    }
+
+    /// At TAI time `now`: carries out every scheduled activation that is
+    /// due, through the face, and returns what was done. A refused one is
+    /// still ended (IS-05 has no way to retry it); `/active` keeps what it
+    /// had.
+    pub fn poll(&mut self, now: TaiTime, face: &mut impl Face) -> Vec<Activated> {
+        let mut out = Vec::new();
+        let ids: Vec<Uuid> = self.senders.keys().copied().collect();
+        for id in ids {
+            let due = self
+                .senders
+                .get_mut(&id)
+                .and_then(|s| s.connection.take_due(now));
+            if let Some((params, pending)) = due {
+                let result = self.activate_sender(id, &params, pending, face);
+                out.push(Activated {
+                    id,
+                    pending,
+                    result,
+                });
+            }
+        }
+        let ids: Vec<Uuid> = self.receivers.keys().copied().collect();
+        for id in ids {
+            let due = self
+                .receivers
+                .get_mut(&id)
+                .and_then(|r| r.connection.take_due(now));
+            if let Some((params, pending)) = due {
+                let result = self.activate_receiver(id, &params, pending, face);
+                out.push(Activated {
+                    id,
+                    pending,
+                    result,
+                });
+            }
+        }
+        out
+    }
+
+    /// Answers one request at TAI time `now`.
+    pub fn handle(
+        &mut self,
+        req: &Request<'_>,
+        now: TaiTime,
+        face: &mut impl Face,
+    ) -> HttpResponse {
+        let path = req.target.split(['?', '#']).next().unwrap_or("");
+        let mut r = match segments(path) {
+            Some(seg) => self.route(req, &seg, now, face),
+            None => HttpResponse::error(&NmosError::not_found("no such path")),
+        };
+        if req.method == "HEAD" {
+            r.send_body = false;
+        }
+        if let Some(origin) = req.origin {
+            if let Some(allow) = self.cors.allows(origin) {
+                r.headers.push(("Access-Control-Allow-Origin", allow));
+                r.headers.push((
+                    "Access-Control-Expose-Headers",
+                    "Location, Content-Length".into(),
+                ));
+                r.headers.push(("Vary", "Origin".into()));
+            }
+        }
+        r
+    }
+
+    fn route(
+        &mut self,
+        req: &Request<'_>,
+        seg: &[&str],
+        now: TaiTime,
+        face: &mut impl Face,
+    ) -> HttpResponse {
+        let method = req.method;
+        // Which methods the path has, and the answer to a GET.
+        let (allow, get): (&[&str], Option<HttpResponse>) = match seg {
+            [] => (READ, Some(list(&["x-nmos/"]))),
+            ["x-nmos"] => (READ, Some(list(&["connection/", "node/"]))),
+            ["x-nmos", "node"] => (READ, Some(list(&["v1.3/"]))),
+            ["x-nmos", "node", v, rest @ ..] if *v == is04::API_VERSION => {
+                return self.node_api(req, rest)
+            }
+            ["x-nmos", "connection"] => (READ, Some(list(&["v1.1/", "v1.2/"]))),
+            ["x-nmos", "connection", v, rest @ ..] => match ApiVersion::from_path(v) {
+                Some(_) => return self.connection_api(req, rest, now, face),
+                None => return HttpResponse::error(&NmosError::not_found("no such API version")),
+            },
+            _ => return HttpResponse::error(&NmosError::not_found("no such path")),
+        };
+        self.answer(req, method, allow, get)
+    }
+
+    fn answer(
+        &self,
+        req: &Request<'_>,
+        method: &str,
+        allow: &[&str],
+        get: Option<HttpResponse>,
+    ) -> HttpResponse {
+        match method {
+            "OPTIONS" if allow.contains(&"OPTIONS") => self.preflight(req, allow),
+            "GET" | "HEAD" if allow.contains(&"GET") => get
+                .unwrap_or_else(|| HttpResponse::error(&NmosError::not_found("no such resource"))),
+            _ => method_not_allowed(allow),
+        }
+    }
+
+    fn preflight(&self, req: &Request<'_>, allow: &[&str]) -> HttpResponse {
+        let methods = allow.join(", ");
+        match req.origin {
+            None => {
+                let mut r = HttpResponse::new(200);
+                r.headers.push(("Allow", methods));
+                r
+            }
+            Some(origin) => match self.cors.allows(origin) {
+                // handle() adds Access-Control-Allow-Origin.
+                Some(_) => {
+                    let mut r = HttpResponse::new(200);
+                    r.headers.push(("Allow", methods.clone()));
+                    r.headers.push(("Access-Control-Allow-Methods", methods));
+                    r.headers.push((
+                        "Access-Control-Allow-Headers",
+                        req.request_headers
+                            .unwrap_or("Content-Type, Accept")
+                            .to_string(),
+                    ));
+                    r.headers.push(("Access-Control-Max-Age", "3600".into()));
+                    r
+                }
+                None => {
+                    HttpResponse::error(&NmosError::new(403, "this origin may not use the API"))
+                }
+            },
+        }
+    }
+
+    fn node_api(&mut self, req: &Request<'_>, rest: &[&str]) -> HttpResponse {
+        let res = &self.resources;
+        fn find<'r, T>(items: &'r [T], id: &str, core: impl Fn(&T) -> Uuid) -> Option<&'r T> {
+            let id: Uuid = id.parse().ok()?;
+            items.iter().find(|t| core(t) == id)
+        }
+        let (allow, get): (&[&str], Option<HttpResponse>) = match rest {
+            [] => (READ, Some(list(NODE_BASE))),
+            ["self"] => (READ, Some(HttpResponse::json(200, &res.node))),
+            ["devices"] => (READ, Some(HttpResponse::json(200, &res.devices))),
+            ["sources"] => (READ, Some(HttpResponse::json(200, &res.sources))),
+            ["flows"] => (READ, Some(HttpResponse::json(200, &res.flows))),
+            ["senders"] => (READ, Some(HttpResponse::json(200, &res.senders))),
+            ["receivers"] => (READ, Some(HttpResponse::json(200, &res.receivers))),
+            ["devices", id] => (
+                READ,
+                find(&res.devices, id, |d| d.core.id).map(|d| HttpResponse::json(200, d)),
+            ),
+            ["sources", id] => (
+                READ,
+                find(&res.sources, id, |d| d.core.id).map(|d| HttpResponse::json(200, d)),
+            ),
+            ["flows", id] => (
+                READ,
+                find(&res.flows, id, |d| d.core.id).map(|d| HttpResponse::json(200, d)),
+            ),
+            ["senders", id] => (
+                READ,
+                find(&res.senders, id, |d| d.core.id).map(|d| HttpResponse::json(200, d)),
+            ),
+            ["receivers", id] => (
+                READ,
+                find(&res.receivers, id, |d| d.core.id).map(|d| HttpResponse::json(200, d)),
+            ),
+            ["receivers", id, "target"] => {
+                if find(&res.receivers, id, |d| d.core.id).is_none() {
+                    return HttpResponse::error(&NmosError::not_found("no such Receiver"));
+                }
+                return match req.method {
+                    "OPTIONS" => self.preflight(req, &["PUT", "OPTIONS"]),
+                    // IS-04 v1.3 allows 501 for the deprecated method; IS-05
+                    // is the way to connect.
+                    "PUT" => HttpResponse::error(&NmosError::new(
+                        501,
+                        "the deprecated /target is not implemented: use the IS-05 Connection API",
+                    )),
+                    _ => method_not_allowed(&["PUT", "OPTIONS"]),
+                };
+            }
+            _ => return HttpResponse::error(&NmosError::not_found("no such path")),
+        };
+        self.answer(req, req.method, allow, get)
+    }
+
+    fn connection_api(
+        &mut self,
+        req: &Request<'_>,
+        rest: &[&str],
+        now: TaiTime,
+        face: &mut impl Face,
+    ) -> HttpResponse {
+        const PATCHABLE: &[&str] = &["GET", "HEAD", "PATCH", "OPTIONS"];
+        const BULK: &[&str] = &["POST", "OPTIONS"];
+        let (allow, get): (&[&str], Option<HttpResponse>) = match rest {
+            [] => (READ, Some(list(&["bulk/", "single/"]))),
+            ["single"] | ["bulk"] => (READ, Some(list(&["senders/", "receivers/"]))),
+            ["single", "senders"] => (READ, Some(id_list(self.senders.keys()))),
+            ["single", "receivers"] => (READ, Some(id_list(self.receivers.keys()))),
+            ["single", kind @ ("senders" | "receivers"), id, sub @ ..] => {
+                let Some(id) = id.parse::<Uuid>().ok().filter(|id| match *kind {
+                    "senders" => self.senders.contains_key(id),
+                    _ => self.receivers.contains_key(id),
+                }) else {
+                    return HttpResponse::error(&NmosError::not_found(
+                        "no such Sender or Receiver",
+                    ));
+                };
+                let sender = *kind == "senders";
+                match sub {
+                    [] => (
+                        READ,
+                        Some(list(if sender { SENDER_BASE } else { RECEIVER_BASE })),
+                    ),
+                    ["constraints"] => (
+                        READ,
+                        Some(if sender {
+                            HttpResponse::json(200, self.senders[&id].connection.constraints())
+                        } else {
+                            HttpResponse::json(200, self.receivers[&id].connection.constraints())
+                        }),
+                    ),
+                    ["staged"] => {
+                        if req.method == "PATCH" {
+                            return match self.stage(sender, id, Body::Bytes(req.body), now, face) {
+                                Ok((status, body)) => HttpResponse::json(status, &body),
+                                Err(e) => HttpResponse::error(&e),
+                            };
+                        }
+                        (
+                            PATCHABLE,
+                            Some(if sender {
+                                HttpResponse::json(
+                                    200,
+                                    &self.senders[&id].connection.staged_response(),
+                                )
+                            } else {
+                                HttpResponse::json(
+                                    200,
+                                    &self.receivers[&id].connection.staged_response(),
+                                )
+                            }),
+                        )
+                    }
+                    ["active"] => (
+                        READ,
+                        Some(if sender {
+                            HttpResponse::json(200, &self.senders[&id].active)
+                        } else {
+                            HttpResponse::json(200, &self.receivers[&id].active)
+                        }),
+                    ),
+                    ["transportfile"] if sender => {
+                        (READ, Some(transport_file(face.sender_transport_file(id))))
+                    }
+                    ["transporttype"] => (READ, Some(HttpResponse::json(200, TRANSPORT_TYPE))),
+                    _ => return HttpResponse::error(&NmosError::not_found("no such path")),
+                }
+            }
+            ["bulk", kind @ ("senders" | "receivers")] => {
+                if req.method == "POST" {
+                    let sender = *kind == "senders";
+                    let items = match parse_bulk(req.body) {
+                        Ok(items) => items,
+                        Err(e) => return HttpResponse::error(&e),
+                    };
+                    let results = BulkItem::run_all(items, |id, params| {
+                        self.stage(sender, id, Body::Value(params), now, face)
+                            .map(|(s, _)| s)
+                    });
+                    return HttpResponse::json(200, &results);
+                }
+                (BULK, None)
+            }
+            _ => return HttpResponse::error(&NmosError::not_found("no such path")),
+        };
+        self.answer(req, req.method, allow, get)
+    }
+
+    /// One `PATCH /staged`, single or bulk: the status and the body.
+    fn stage(
+        &mut self,
+        sender: bool,
+        id: Uuid,
+        body: Body<'_>,
+        now: TaiTime,
+        face: &mut impl Face,
+    ) -> Result<(u16, Value), NmosError> {
+        if sender {
+            let patch = match body {
+                Body::Bytes(b) => SenderPatch::from_json(b)?,
+                Body::Value(v) => SenderPatch::from_value(v)?,
+            };
+            let side = self
+                .senders
+                .get_mut(&id)
+                .ok_or_else(|| NmosError::not_found("no such Sender"))?;
+            let staging = side
+                .connection
+                .patch_with(&patch, now, |m| face.check_sender(id, m))?;
+            let status = staging.status();
+            let out = match staging {
+                Staging::Immediate(params) => {
+                    let p = immediate(now);
+                    self.activate_sender(id, &params, p, face)?;
+                    self.senders[&id].connection.immediate_response(now)
+                }
+                _ => side.connection.staged_response(),
+            };
+            Ok((status, to_value(&out)?))
+        } else {
+            let mut patch = match body {
+                Body::Bytes(b) => ReceiverPatch::from_json(b)?,
+                Body::Value(v) => ReceiverPatch::from_value(v)?,
+            };
+            let side = self
+                .receivers
+                .get_mut(&id)
+                .ok_or_else(|| NmosError::not_found("no such Receiver"))?;
+            let cancels = matches!(patch.activation, Some(a) if a.mode.is_none());
+            if side.connection.locked() && !cancels {
+                return Err(NmosError::locked());
+            }
+            if let Some(file) = patch.transport_file.clone().filter(|f| f.data.is_some()) {
+                file.check()?;
+                let legs = face.read_transport_file(id, &file)?;
+                patch.fill_from_transport_file(side.connection.leg_count(), legs);
+            }
+            let staging = side
+                .connection
+                .patch_with(&patch, now, |m| face.check_receiver(id, m))?;
+            let status = staging.status();
+            let out = match staging {
+                Staging::Immediate(params) => {
+                    let p = immediate(now);
+                    self.activate_receiver(id, &params, p, face)?;
+                    self.receivers[&id].connection.immediate_response(now)
+                }
+                _ => side.connection.staged_response(),
+            };
+            Ok((status, to_value(&out)?))
+        }
+    }
+
+    fn activate_sender(
+        &mut self,
+        id: Uuid,
+        params: &SenderStaged,
+        p: Pending,
+        face: &mut impl Face,
+    ) -> Result<(), NmosError> {
+        let active = face.activate_sender(id, params, p.activation_time)?;
+        let sub = SenderSubscription {
+            receiver_id: active.receiver_id,
+            active: active.master_enable,
+        };
+        if let Some(s) = self.senders.get_mut(&id) {
+            s.active = Response {
+                params: active,
+                activation: p.response(),
+            };
+        }
+        self.sender_subscription(id, sub, p.activation_time);
+        Ok(())
+    }
+
+    fn activate_receiver(
+        &mut self,
+        id: Uuid,
+        params: &ReceiverStaged,
+        p: Pending,
+        face: &mut impl Face,
+    ) -> Result<(), NmosError> {
+        let active = face.activate_receiver(id, params, p.activation_time)?;
+        let sub = ReceiverSubscription {
+            sender_id: active.sender_id,
+            active: active.master_enable,
+        };
+        if let Some(r) = self.receivers.get_mut(&id) {
+            r.active = Response {
+                params: active,
+                activation: p.response(),
+            };
+        }
+        self.receiver_subscription(id, sub, p.activation_time);
+        Ok(())
+    }
+
+    /// IS-05 "Interoperability - IS-04": the activated parameters fill the
+    /// IS-04 subscription; a change bumps the version (IS-04 "Behaviour:
+    /// Nodes").
+    fn sender_subscription(&mut self, id: Uuid, sub: SenderSubscription, now: TaiTime) {
+        if let Some(s) = self.resources.senders.iter_mut().find(|s| s.core.id == id) {
+            if s.subscription != sub {
+                s.subscription = sub;
+                s.core.version = s.core.version.next_version(now);
+                let reg = Registration::Sender(s.clone());
+                self.changed.retain(|c| c.core().id != id);
+                self.changed.push(reg);
+            }
+        }
+    }
+
+    fn receiver_subscription(&mut self, id: Uuid, sub: ReceiverSubscription, now: TaiTime) {
+        if let Some(r) = self
+            .resources
+            .receivers
+            .iter_mut()
+            .find(|r| r.core.id == id)
+        {
+            if r.subscription != sub {
+                r.subscription = sub;
+                r.core.version = r.core.version.next_version(now);
+                let reg = Registration::Receiver(r.clone());
+                self.changed.retain(|c| c.core().id != id);
+                self.changed.push(reg);
+            }
+        }
+    }
+}
+
+enum Body<'a> {
+    Bytes(&'a [u8]),
+    Value(Value),
+}
+
+fn immediate(now: TaiTime) -> Pending {
+    Pending {
+        mode: ActivationMode::Immediate,
+        requested_time: now,
+        activation_time: now,
+    }
+}
+
+fn to_value<T: Serialize>(v: &T) -> Result<Value, NmosError> {
+    serde_json::to_value(v)
+        .map_err(|e| NmosError::internal("could not write the answer").with_debug(e.to_string()))
+}
+
+/// The path's segments, with one trailing slash ignored; `None` for an
+/// empty segment (`//`) or a path that does not start with `/`.
+fn segments(path: &str) -> Option<Vec<&str>> {
+    let rest = path.strip_prefix('/')?;
+    let rest = rest.strip_suffix('/').unwrap_or(rest);
+    if rest.is_empty() {
+        return Some(Vec::new());
+    }
+    let seg: Vec<&str> = rest.split('/').collect();
+    if seg.iter().any(|s| s.is_empty()) {
+        return None;
+    }
+    Some(seg)
+}
+
+fn list(items: &[&str]) -> HttpResponse {
+    HttpResponse::json(200, items)
+}
+
+fn id_list<'a>(ids: impl Iterator<Item = &'a Uuid>) -> HttpResponse {
+    let v: Vec<String> = ids.map(|id| format!("{id}/")).collect();
+    HttpResponse::json(200, &v)
+}
+
+fn method_not_allowed(allow: &[&str]) -> HttpResponse {
+    let mut r = HttpResponse::error(&NmosError::new(405, "method not allowed on this path"));
+    r.headers.push(("Allow", allow.join(", ")));
+    r
+}
+
+fn transport_file(answer: Option<TransportFileAnswer>) -> HttpResponse {
+    match answer {
+        Some(TransportFileAnswer::Sdp(sdp)) => {
+            let mut r = HttpResponse::new(200);
+            r.headers.push(("Content-Type", "application/sdp".into()));
+            // IS-05 "Transport Files & Caching".
+            r.headers.push(("Cache-Control", "no-cache".into()));
+            r.body = sdp;
+            r
+        }
+        Some(TransportFileAnswer::Redirect(to)) => {
+            let mut r = HttpResponse::new(307);
+            r.headers.push(("Location", to));
+            r
+        }
+        None => HttpResponse::error(&NmosError::not_found(
+            "no transport file: the Sender is not configured",
+        )),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn segments_ignore_one_trailing_slash() {
+        assert_eq!(segments("/"), Some(vec![]));
+        assert_eq!(segments("/x-nmos/"), Some(vec!["x-nmos"]));
+        assert_eq!(segments("/x-nmos"), Some(vec!["x-nmos"]));
+        assert_eq!(segments("/x-nmos//node"), None);
+        assert_eq!(segments("/x-nmos/node//"), None);
+        assert_eq!(segments("x-nmos"), None);
+        assert_eq!(segments(""), None);
+    }
+
+    #[test]
+    fn cors_policies() {
+        assert_eq!(Cors::default().allows("http://a.example"), None);
+        assert_eq!(Cors::Any.allows("http://a.example").as_deref(), Some("*"));
+        let l = Cors::Listed(vec!["http://a.example".into()]);
+        assert_eq!(
+            l.allows("HTTP://A.example").as_deref(),
+            Some("HTTP://A.example")
+        );
+        assert_eq!(l.allows("http://b.example"), None);
+        assert_eq!(l.allows("null"), None);
+    }
+}
