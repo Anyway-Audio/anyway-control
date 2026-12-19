@@ -6,6 +6,13 @@
 # controller machine who may take its link down (sudo). Not part of
 # scripts/check.sh and not run by CI.
 #
+# Run it at the controller machine's own console, never over a session
+# (ssh, remote desktop) that rides IFACE: taking IFACE down cuts that
+# session. If the script stops while the link is down (Ctrl-C, TERM, a
+# failure), it brings the link back up on its way out with
+# --run-link-commands, and says so; without that flag it tells the operator
+# to bring it up.
+#
 # Recovery after the controller machine's link goes down and up (gate
 # M-B-19, the link half; the device-process half is scripts/recovery-check.sh,
 # on loopback, in CI). Run it on the controller machine against a
@@ -98,9 +105,30 @@ echo "link-recovery-check: device tcp $device:$port, web $device:$web_port; link
 
 work=$(mktemp -d "${TMPDIR:-/tmp}/link-recovery-check.XXXXXX")
 tcp_pid="" ws_pid=""
+# 1 from the moment the link is taken down until it is known to be up again.
+link_is_down=0
+restore_link() {
+  [ "$link_is_down" = 1 ] || return 0
+  if [ "$run_link" = 1 ]; then
+    echo "link-recovery-check: RESTORING THE LINK: the script stopped with $iface down; running: sudo ip link set $iface up"
+    local try
+    for try in 1 2 3; do
+      if sudo ip link set "$iface" up; then
+        link_is_down=0
+        echo "link-recovery-check: LINK RESTORED: $iface is set up again"
+        return 0
+      fi
+      sleep 2
+    done
+    echo "link-recovery-check: COULD NOT RESTORE THE LINK: run 'sudo ip link set $iface up' by hand NOW"
+  else
+    echo "link-recovery-check: THE LINK MAY STILL BE DOWN: the script stopped after asking for $iface to be taken down; bring it up by hand NOW"
+  fi
+}
 cleanup() {
+  restore_link
   for p in "$tcp_pid" "$ws_pid"; do [ -n "$p" ] && kill "$p" 2>/dev/null; done
-  wait 2>/dev/null
+  wait "$tcp_pid" "$ws_pid" 2>/dev/null
   rm -rf "$work"
 }
 trap cleanup EXIT
@@ -112,12 +140,19 @@ bad() { echo "FAIL $1"; failed=1; }
 note() { echo "NOTE $1"; }
 stamp() { date -u +%H:%M:%S; }
 
-# wait_after FILE SKIP PATTERN SECONDS: a line matching PATTERN after the
-# first SKIP lines of FILE, within SECONDS.
+# has_after FILE SKIP PATTERN: a line matching the extended expression
+# PATTERN after the first SKIP lines of FILE. One awk reading the file
+# itself, so no pipe can end in SIGPIPE under pipefail; the pattern goes
+# through the environment, which awk takes without escape processing.
+has_after() {
+  [ -f "$1" ] || return 1
+  PATTERN=$3 awk -v skip="$2" 'NR > skip && $0 ~ ENVIRON["PATTERN"] { found = 1; exit } END { exit !found }' "$1"
+}
+# wait_after FILE SKIP PATTERN SECONDS: has_after within SECONDS.
 wait_after() {
   local i
   for i in $(seq 1 $(($4 * 10))); do
-    tail -n +"$(($2 + 1))" "$1" 2>/dev/null | grep -qE -- "$3" && return 0
+    has_after "$1" "$2" "$3" && return 0
     sleep 0.1
   done
   return 1
@@ -139,11 +174,17 @@ done
 link() { # $1 = down or up
   if [ "$run_link" = 1 ]; then
     echo "$(stamp) sudo ip link set $iface $1"
+    # Down: counted as down from before the command, since it may act and
+    # still fail. Up: down until the command succeeds.
+    [ "$1" = down ] && link_is_down=1
     sudo ip link set "$iface" "$1" || { bad "ip link set $iface $1 failed"; return 1; }
   else
+    [ "$1" = down ] && link_is_down=1
     echo "$(stamp) OPERATOR: take the link $1 now (for example: sudo ip link set $iface $1), then press Enter"
-    read -r _ </dev/tty
+    read -r _ </dev/tty || { bad "no answer from the operator"; return 1; }
   fi
+  [ "$1" = up ] && link_is_down=0
+  return 0
 }
 
 round=0
@@ -168,7 +209,7 @@ for secs in $downs; do
   fi
   for f in tcp ws; do
     before=$tcp_before; [ "$f" = ws ] && before=$ws_before
-    if tail -n +"$((before + 1))" "$work/$f" | grep -q '^# lost connection$'; then
+    if has_after "$work/$f" "$before" '^# lost connection$'; then
       note "$f controller said the connection was lost while the link was down"
     else
       note "$f controller did not say the connection was lost while the link was down"
@@ -187,7 +228,7 @@ for secs in $downs; do
         continue
       fi
       after=$(awk '/^# reconnected$/ {n = NR} END {print n + 0}' "$work/$f")
-      if tail -n +"$((after + 1))" "$work/$f" | grep -qE "$(gain_line "$stale")"; then
+      if has_after "$work/$f" "$after" "$(gain_line "$stale")"; then
         bad "$f controller showed the stale $stale dB after reconnecting"
       fi
       wait_after "$work/$f" "$after" "$(gain_line "$fresh")" 20 \

@@ -93,7 +93,12 @@ upgrade() { # $1 = Origin (empty: none), $2 = Host
   local args=(-H "Connection: Upgrade" -H "Upgrade: websocket" -H "Sec-WebSocket-Version: 13"
     -H "Sec-WebSocket-Key: $key" -H "Sec-WebSocket-Protocol: AES70-OCP.1" -H "Host: $2")
   [ -n "$1" ] && args+=(-H "Origin: $1")
-  # A 101 keeps the connection open: --max-time ends it, and the status is kept.
+  # A 101 keeps the connection open: --max-time ends it (curl exit 28) and
+  # -w still prints the 101 received. Checked with curl 8.21 against a
+  # stand-in server that answers 101 and holds the connection; an older curl
+  # that prints 000 here would fail check 1 wrongly. Check 4 below makes its
+  # own upgrade in Python and reads the 101 itself, so a real 101 is also
+  # confirmed without curl.
   curl -s -o /dev/null -w '%{http_code}' --max-time 3 "${args[@]}" "$base/"
 }
 code=$(upgrade "$base" "$device:$port")
