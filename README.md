@@ -18,9 +18,10 @@ Alliance or the Audio Engineering Society.
 
 Early days: alpha releases, at `0.1.0-alpha.10`. Any release may break the
 API. Each crate pins the others to the exact same version. The library is
-seven published crates (`anyway-control-model`, `-ocp1`, `-device`, `-client`,
-`-net`, `-discovery` and `-web`); `anyway-control-face` (the device core's AES70
-face) and `anyway-control-nmos` (the NMOS data model) are not published yet.
+eight published crates (`anyway-control-model`, `-ocp1`, `-device`, `-client`,
+`-net`, `-discovery`, `-web` and `-face`, the device core's AES70 face);
+`anyway-control-nmos` (the NMOS data
+model) is not published yet.
 Up to `0.1.0-alpha.6` the crates were published as `aes70-*`; those names were
 retired and removed from crates.io. What each crate and tool is:
 [docs/what-exists.md](docs/what-exists.md).

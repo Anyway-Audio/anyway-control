@@ -10,18 +10,19 @@ Eight crates, in dependency order: `anyway-control-model`,
 `anyway-control-ocp1`, `anyway-control-device`, `anyway-control-face`,
 `anyway-control-client`, `anyway-control-net`, `anyway-control-discovery`,
 `anyway-control-web` (the order of `PUBLISH_ORDER` in
-`.github/workflows/publish.yml`). `anyway-control-face` is not on
-crates.io yet: like `anyway-control-discovery`, its first publish is by
-hand, before its trusted publisher is set. Its dev-dependency on
+`.github/workflows/publish.yml`). `anyway-control-face` was published by
+hand, like `anyway-control-discovery` before it, at `0.1.0-alpha.10`; its
+trusted publisher is not added yet (the owner adds it on crates.io, below),
+and until it is, `publish.yml` cannot publish it. Its dev-dependency on
 `anyway-control-nmos` is by path only, so it is left out of the package.
 `anyway-control-gen` and `anyway-control-cli` have `publish = false`.
 `0.1.0-alpha.7` is on crates.io for the first six; `anyway-control-discovery`
 first appears at `0.1.0-alpha.8`, which all seven take (the exact pins), and
-all seven are on crates.io at `0.1.0-alpha.8`, `0.1.0-alpha.9` and
+those seven are on crates.io at `0.1.0-alpha.8`, `0.1.0-alpha.9` and
 `0.1.0-alpha.10`, each with its trusted publisher (`0.1.0-alpha.9` went out
-through `publish.yml`). `anyway-control-face` is not on crates.io yet; its
-first publish is by hand (below).
-`anyway-control-nmos` has no release yet and is not in `PUBLISH_ORDER`.
+through `publish.yml`). All eight are on crates.io at `0.1.0-alpha.10`;
+`anyway-control-face` first appears there.
+`anyway-control-nmos` is not on crates.io, has no release yet and is not in `PUBLISH_ORDER`.
 
 **Stability.** Nothing is frozen until 1.0: every crate may break its API in any beta, and each break is listed in
 CHANGELOG.md, marked "Breaking", with a migration note.
@@ -98,13 +99,13 @@ The seven crates that are on crates.io (`anyway-control-model`, `-ocp1`,
 its trusted publisher first (see below). Run it with `dry_run` true first.
 
 `anyway-control-face` is a new crate and takes the same one-time path as
-`anyway-control-discovery` did (below), at `0.1.0-alpha.10`: the seven are
-published through `publish.yml` first (face needs `anyway-control-model` and
-`anyway-control-device` at `0.1.0-alpha.10` on the index), then the owner
-publishes `anyway-control-face` by hand with a "publish-new" token limited to
-the name `anyway-control-face`, adds its trusted publisher (the same four
-fields as below) and revokes the token. From the next release it is listed
-in `publish.yml` like the others. crates.io's trusted publisher endpoint
+`anyway-control-discovery` did (below), at `0.1.0-alpha.10`: the seven were
+published through `publish.yml` first, then the owner published
+`anyway-control-face` by hand with a "publish-new" token limited to its name.
+Still to do, by the owner on crates.io: add its trusted publisher (the same
+four fields as below) and revoke the token. Until then `publish.yml` cannot
+publish face; from the next release after that it is listed in `publish.yml`
+like the others. crates.io's trusted publisher endpoint
 loads the crate before it accepts a configuration (`load_crate` in
 `src/controllers/trustpub/github_configs/create.rs` of rust-lang/crates.io),
 so there is no publisher for a crate that does not exist yet.
@@ -161,7 +162,7 @@ published.
 Trusted publishing (crates.io, GitHub OIDC) is per crate and is bound to
 repository owner, repository name, workflow filename and, optionally, an
 environment. It cannot create a crate: each crate must exist first (the
-steps above). All seven have theirs: `0.1.0-alpha.9` was published through `publish.yml`. For a new crate, in crates.io "Settings, Trusted Publishing,
+steps above). Seven have theirs (`0.1.0-alpha.9` was published through `publish.yml`); `anyway-control-face` does not yet. For a new crate, in crates.io "Settings, Trusted Publishing,
 Add, GitHub":
 
 - repository owner: `Anyway-Audio`
