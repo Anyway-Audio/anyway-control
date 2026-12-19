@@ -326,9 +326,24 @@ impl Device {
         let read_only = grant.role == Role::Viewer;
         let mut evicted = None;
         let read_only_open = self.read_only_sessions_open();
+        // PROVISIONAL: seats kept for admins, less the admins open, are
+        // not a non-admin's to take.
+        let kept = if grant.role == Role::Admin {
+            0
+        } else {
+            let admins = self
+                .sessions
+                .values()
+                .filter(|s| s.grant.role == Role::Admin)
+                .count();
+            self.limits
+                .admin_seats
+                .min(self.limits.max_sessions)
+                .saturating_sub(admins)
+        };
         if read_only && read_only_open >= self.limits.read_only_seats() {
             evicted = Some(self.idle_session(now, true)?);
-        } else if self.sessions.len() >= self.limits.max_sessions {
+        } else if self.sessions.len() + kept >= self.limits.max_sessions {
             // PROVISIONAL: a read-only newcomer may take only an idle
             // read-only seat. A full newcomer takes a read-only seat first
             // (an idle one, else the one silent longest), and a full
@@ -925,13 +940,19 @@ impl Device {
             return self.root_method(s, c, events, out);
         }
         let object = self.objects.get_mut(&c.target).ok_or(OcaStatus::BadONo)?;
+        let grant = &self
+            .sessions
+            .get(&s)
+            .ok_or(OcaStatus::PermissionDenied)?
+            .grant;
         let mut cx = Context::new(
             c.target,
             Some(s),
             &self.tree,
             events,
             Some(&mut self.subscriptions),
-        );
+        )
+        .with_grant(grant);
         let result = object.dispatch(&mut cx, c.method, c.param_count, c.params, out);
         let dropped = cx.dropped_events();
         self.count_dropped(dropped);
