@@ -1,0 +1,965 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 Chase Fiore
+
+//! The transport object (role `Streams`): the receivers as the input
+//! endpoints of the standard class OcaMediaTransportApplication and the
+//! sends as its output endpoints; the device's output ports (where received
+//! channels play) and input ports (what sends take).
+
+use alloc::collections::BTreeMap;
+use alloc::format;
+use alloc::string::{String, ToString};
+use alloc::vec::Vec;
+
+use anyway_control_device::generated::{
+    OcaMediaTransportApplication, OcaNetworkApplication, OcaRoot,
+};
+use anyway_control_device::model::{
+    oca_media_transport_application as mta, OcaCounter, OcaCounterSet, OcaIODirection, OcaMap,
+    OcaMediaFrameFormat, OcaMediaStreamCastMode, OcaMediaStreamEndpoint,
+    OcaMediaStreamEndpointCommand as Command, OcaMediaStreamEndpointState as EpState,
+    OcaMediaStreamEndpointStatus, OcaMediaStreamMode, OcaMultiMap, OcaPort, OcaPortID,
+    OcaSecurityType, OcaStatus, OCA_MEDIA_TRANSPORT_APPLICATION,
+};
+use anyway_control_device::{impl_object, Context};
+
+use crate::adaptation::{self, Adaptation};
+use crate::change::{Change, ChangeSource};
+use crate::host::{with, Cell, Host};
+use crate::model::{
+    Applied, EndpointId, Fine, MapEntry, NewSender, ReceiverConfig, ReceiverStatus, SendAt,
+    SendFine, SenderConfig, SenderStatus, StreamRef,
+};
+use crate::numbers::{error_halt, flags};
+
+/// The roles of a receiver's counters, IDs 1 to 4.
+pub const COUNTER_ROLES: [&str; 4] = ["Lost packets", "Late packets", "Gaps played", "Resyncs"];
+/// The roles of a send's counters, IDs 1 to 4.
+pub const SEND_COUNTER_ROLES: [&str; 4] =
+    ["Sent packets", "Failed packets", "Resyncs", "Source gaps"];
+
+/// A receiver as the face reads it.
+#[derive(Clone)]
+pub(crate) struct Recv {
+    pub id: EndpointId,
+    pub config: ReceiverConfig,
+    pub status: Option<ReceiverStatus>,
+}
+
+/// A send as the face reads it.
+#[derive(Clone)]
+pub(crate) struct Send {
+    pub id: EndpointId,
+    pub config: SenderConfig,
+    pub status: Option<SenderStatus>,
+}
+
+pub(crate) fn receivers(h: &dyn Host) -> Vec<Recv> {
+    let mut all = Vec::new();
+    h.receivers(&mut |id, config, status| {
+        all.push(Recv {
+            id,
+            config: config.clone(),
+            status: status.cloned(),
+        })
+    });
+    all
+}
+
+pub(crate) fn senders(h: &dyn Host) -> Vec<Send> {
+    let mut all = Vec::new();
+    h.senders(&mut |id, config, status| {
+        all.push(Send {
+            id,
+            config: config.clone(),
+            status: status.cloned(),
+        })
+    });
+    all
+}
+
+fn sender(h: &dyn Host, id: u32) -> Option<Send> {
+    senders(h).into_iter().find(|s| s.id.0 == id)
+}
+
+/// The receiver an endpoint belongs to and which of its paths it is.
+fn find(h: &dyn Host, endpoint: u32) -> Option<(Recv, usize)> {
+    receivers(h).into_iter().find_map(|r| {
+        if r.id.0 == endpoint {
+            Some((r, 0))
+        } else if r
+            .config
+            .second_path
+            .as_ref()
+            .is_some_and(|p| p.endpoint.0 == endpoint)
+        {
+            Some((r, 1))
+        } else {
+            None
+        }
+    })
+}
+
+/// The stream mode of an endpoint with no description.
+pub fn no_stream_mode() -> OcaMediaStreamMode {
+    OcaMediaStreamMode {
+        frame_format: OcaMediaFrameFormat::Undefined,
+        encoding_type: String::new(),
+        sampling_rate: 0.0,
+        channel_count: 0,
+        packet_time: 0.0,
+    }
+}
+
+/// A description's rate and channel count, as the host reads them; the
+/// empty mode when there is none or it does not read.
+fn stream_mode(h: &dyn Host, sdp: Option<&str>) -> OcaMediaStreamMode {
+    match sdp.and_then(|t| h.stream_facts(t)) {
+        Some(f) => OcaMediaStreamMode {
+            sampling_rate: f.sample_rate as f32,
+            channel_count: f.channels,
+            ..no_stream_mode()
+        },
+        None => no_stream_mode(),
+    }
+}
+
+fn output_port(index: u16) -> OcaPortID {
+    OcaPortID {
+        direction: OcaIODirection::Output,
+        index,
+    }
+}
+
+pub(crate) fn input_port(index: u16) -> OcaPortID {
+    OcaPortID {
+        direction: OcaIODirection::Input,
+        index,
+    }
+}
+
+/// The endpoint of path `path` (0 or 1) of a receiver.
+fn endpoint_of(h: &dyn Host, r: &Recv, path: usize) -> OcaMediaStreamEndpoint {
+    let c = &r.config;
+    let (id, sdp) = match (path, &c.second_path) {
+        (1, Some(p)) => (p.endpoint.0, p.sdp.clone()),
+        _ => (r.id.0, c.stream.sdp.clone()),
+    };
+    let mut map: Vec<(u16, OcaPortID)> = c
+        .map
+        .iter()
+        .map(|e| (e.channel, output_port(e.output)))
+        .collect();
+    map.sort_by_key(|(ch, p)| (*ch, p.index));
+    OcaMediaStreamEndpoint {
+        id_internal: id,
+        id_external: c.stream.identity.clone().unwrap_or_default().into_bytes(),
+        direction: OcaIODirection::Input,
+        user_label: c.label.clone(),
+        network_assignment_i_ds: Vec::new(),
+        stream_mode_capability_i_ds: Vec::new(),
+        clock_o_no: 0,
+        channel_map_dynamic: true,
+        channel_map: OcaMultiMap(map),
+        alignment_level: 0.0,
+        current_stream_mode: stream_mode(h, sdp.as_deref()),
+        security_type: OcaSecurityType::None,
+        stream_cast_mode: OcaMediaStreamCastMode::Unknown,
+        adaptation_data: adaptation::write(&Adaptation {
+            name: c.stream.name.clone(),
+            identity: c.stream.identity.clone(),
+            sdp,
+        }),
+        redundant_set_id: c.redundant_set,
+    }
+}
+
+/// Where a send goes, as "a.b.c.d:port".
+pub fn destination(s: &SenderConfig) -> String {
+    format!("{}:{}", s.group, s.port)
+}
+
+/// A send's stream mode: its stored format and its channel count.
+fn send_stream_mode(s: &SenderConfig) -> OcaMediaStreamMode {
+    let f = &s.format;
+    let packet_time = match f.sample_rate {
+        0 => 0.0,
+        rate => (f64::from(f.frames_per_packet) / f64::from(rate)) as f32,
+    };
+    OcaMediaStreamMode {
+        frame_format: OcaMediaFrameFormat::RTP,
+        encoding_type: f.encoding.clone(),
+        sampling_rate: f.sample_rate as f32,
+        channel_count: s.sources.len() as u16,
+        packet_time,
+    }
+}
+
+/// The output endpoint of a send; the description is in its adaptation
+/// data while it is open.
+fn send_endpoint_of(s: &Send) -> OcaMediaStreamEndpoint {
+    let c = &s.config;
+    let map = (1..).zip(&c.sources).map(|(k, &n)| (k, input_port(n)));
+    OcaMediaStreamEndpoint {
+        id_internal: s.id.0,
+        id_external: c.uid.clone().into_bytes(),
+        direction: OcaIODirection::Output,
+        user_label: c.name.clone(),
+        network_assignment_i_ds: Vec::new(),
+        stream_mode_capability_i_ds: Vec::new(),
+        clock_o_no: 0,
+        channel_map_dynamic: true,
+        channel_map: OcaMultiMap(map.collect()),
+        alignment_level: 0.0,
+        current_stream_mode: send_stream_mode(c),
+        security_type: OcaSecurityType::None,
+        stream_cast_mode: OcaMediaStreamCastMode::Multicast,
+        adaptation_data: adaptation::write_send(
+            &c.name,
+            &c.uid,
+            &destination(c),
+            s.status.as_ref().and_then(|st| st.sdp.as_deref()),
+        ),
+        redundant_set_id: 0,
+    }
+}
+
+/// Every path, as input endpoints, then every send, as output endpoints,
+/// in the host's order.
+pub(crate) fn endpoints(h: &dyn Host) -> Vec<OcaMediaStreamEndpoint> {
+    let mut all = Vec::new();
+    for r in receivers(h) {
+        all.push(endpoint_of(h, &r, 0));
+        if r.config.second_path.is_some() {
+            all.push(endpoint_of(h, &r, 1));
+        }
+    }
+    all.extend(senders(h).iter().map(send_endpoint_of));
+    all
+}
+
+/// The standard state for a fine state; a receiver with no state yet
+/// reads as Missing.
+pub fn status_for(fine: Option<Fine>) -> OcaMediaStreamEndpointStatus {
+    let (state, error_code) = match fine.unwrap_or(Fine::Missing) {
+        Fine::Disabled | Fine::NoOutputs => (EpState::NotReady, 0),
+        Fine::Missing | Fine::NoOutputDevice => (EpState::Ready, 0),
+        Fine::Found => (EpState::Connected, 0),
+        Fine::Receiving => (EpState::Running, 0),
+        Fine::Conflict => (EpState::ErrorHalt, error_halt::NAME_CONFLICT),
+        Fine::FormatMismatch => (EpState::ErrorHalt, error_halt::FORMAT),
+    };
+    OcaMediaStreamEndpointStatus { state, error_code }
+}
+
+/// The standard state for a send's fine state; a send with no state yet
+/// reads as Ready.
+pub fn send_status_for(fine: Option<SendFine>) -> OcaMediaStreamEndpointStatus {
+    let (state, error_code) = match fine {
+        Some(SendFine::Disabled) => (EpState::NotReady, 0),
+        Some(SendFine::Opening) => (EpState::Connected, 0),
+        Some(SendFine::Sending) => (EpState::Running, 0),
+        Some(SendFine::Unsupported) => (EpState::ErrorHalt, error_halt::SEND_FORMAT),
+        Some(SendFine::Conflict) => (EpState::ErrorHalt, error_halt::SEND_CONFLICT),
+        Some(SendFine::NameConflict) => (EpState::ErrorHalt, error_halt::SEND_NAME),
+        _ => (EpState::Ready, 0),
+    };
+    OcaMediaStreamEndpointStatus { state, error_code }
+}
+
+/// Each path of two reads as its receiver while it brings the stream;
+/// Ready while it is down and the receiver receives on the other; a second
+/// path NotReady while it is not played.
+fn status_of(r: &Recv, path: usize) -> OcaMediaStreamEndpointStatus {
+    let st = r.status.as_ref();
+    let has = |bit: u16| st.is_some_and(|s| s.flags & bit != 0);
+    let receiving = st.is_some_and(|s| s.fine == Fine::Receiving);
+    match path {
+        1 if has(flags::SECOND_PATH_NOT_PLAYED) => status_for(Some(Fine::Disabled)),
+        0 if has(flags::FIRST_PATH_DOWN) && receiving => status_for(Some(Fine::Missing)),
+        1 if has(flags::SECOND_PATH_DOWN) && receiving => status_for(Some(Fine::Missing)),
+        _ => status_for(st.map(|s| s.fine)),
+    }
+}
+
+pub(crate) fn statuses(h: &dyn Host) -> OcaMap<u32, OcaMediaStreamEndpointStatus> {
+    let mut all = Vec::new();
+    for r in receivers(h) {
+        all.push((r.id.0, status_of(&r, 0)));
+        if let Some(p) = &r.config.second_path {
+            all.push((p.endpoint.0, status_of(&r, 1)));
+        }
+    }
+    for s in senders(h) {
+        all.push((s.id.0, send_status_for(s.status.as_ref().map(|st| st.fine))));
+    }
+    OcaMap(all)
+}
+
+/// A receiver's channel map as the face's, every port checked against the
+/// outputs and every channel against the most a stream may have.
+pub(crate) fn to_map(
+    map: &OcaMultiMap<u16, OcaPortID>,
+    outputs: usize,
+    max_channels: u16,
+) -> Result<Vec<MapEntry>, OcaStatus> {
+    map.0
+        .iter()
+        .map(|(channel, p)| {
+            let known = p.direction == OcaIODirection::Output
+                && p.index >= 1
+                && usize::from(p.index) <= outputs;
+            if !known || !(1..=max_channels).contains(channel) {
+                return Err(OcaStatus::ParameterOutOfRange);
+            }
+            Ok(MapEntry {
+                output: p.index,
+                channel: *channel,
+            })
+        })
+        .collect()
+}
+
+/// A send's channel map as its sources: channels 1 to n, each once, n at
+/// most `max`, each port an input of the device; else ParameterOutOfRange.
+pub(crate) fn sources_of(
+    map: &OcaMultiMap<u16, OcaPortID>,
+    inputs: usize,
+    max: u16,
+) -> Result<Vec<u16>, OcaStatus> {
+    let mut entries: Vec<(u16, OcaPortID)> = map.0.clone();
+    entries.sort_by_key(|(channel, _)| *channel);
+    let n = entries.len();
+    let covered = entries
+        .iter()
+        .zip(1u16..)
+        .all(|((channel, _), k)| *channel == k);
+    let known = entries.iter().all(|(_, p)| {
+        p.direction == OcaIODirection::Input && p.index >= 1 && usize::from(p.index) <= inputs
+    });
+    if n == 0 || n > usize::from(max) || !covered || !known {
+        return Err(OcaStatus::ParameterOutOfRange);
+    }
+    Ok(entries.into_iter().map(|(_, p)| p.index).collect())
+}
+
+/// What AddEndpoint asks of a send's address: read from its adaptation
+/// data only for a host that takes it (else empty, the data not read), and
+/// refused as the format says.
+pub fn requested_at(data: &[u8], read: bool) -> Result<SendAt, OcaStatus> {
+    if !read || data.is_empty() {
+        return Ok(SendAt::default());
+    }
+    match adaptation::parse_send(data) {
+        Ok(a) => Ok(a.at),
+        Err(adaptation::SendDataError::Malformed(_)) => Err(OcaStatus::ParameterError),
+        Err(adaptation::SendDataError::OutOfRange(_)) => Err(OcaStatus::ParameterOutOfRange),
+    }
+}
+
+/// A description longer than a receiver keeps, or of a stream with more
+/// channels than it takes: ParameterOutOfRange. Such a stream is never
+/// joined; it is refused here rather than stored.
+fn check_stream(h: &dyn Host, sdp: Option<&str>) -> Result<(), OcaStatus> {
+    let Some(text) = sdp else { return Ok(()) };
+    if text.len() > crate::model::MAX_SDP_LEN {
+        return Err(OcaStatus::ParameterOutOfRange);
+    }
+    let max = h.info().limits.max_channels_per_receive;
+    if h.stream_facts(text).is_some_and(|f| f.widest > max) {
+        return Err(OcaStatus::ParameterOutOfRange);
+    }
+    Ok(())
+}
+
+/// The face's checks of every change, then the host's hook, then the host:
+/// the session's role must meet the change's need, and the hook must allow
+/// it.
+pub(crate) fn submit(
+    h: &mut dyn Host,
+    src: &ChangeSource,
+    change: Change,
+) -> Result<Applied, OcaStatus> {
+    if !src.grant.role.meets(change.need()) {
+        return Err(OcaStatus::PermissionDenied);
+    }
+    h.authorize(src, &change).map_err(|r| r.status())?;
+    let now = h.now();
+    h.apply(now, src, change).map_err(|r| r.status())
+}
+
+/// What an endpoint ID names.
+#[derive(Clone, Copy)]
+enum Target {
+    /// The receiver a path belongs to.
+    Receiver(EndpointId),
+    Send(EndpointId),
+}
+
+fn target(h: &dyn Host, endpoint: u32) -> Result<Target, OcaStatus> {
+    if sender(h, endpoint).is_some() {
+        return Ok(Target::Send(EndpointId(endpoint)));
+    }
+    find(h, endpoint)
+        .map(|(r, _)| Target::Receiver(r.id))
+        .ok_or(OcaStatus::ParameterOutOfRange)
+}
+
+/// What a reset subtracts from an endpoint's counters.
+#[derive(Clone, Copy)]
+struct Offset {
+    values: [u64; 4],
+    /// The send's open the values were counted in (0 for a receiver).
+    generation: u64,
+}
+
+impl Offset {
+    /// None, for every counter, when the counters are of another open;
+    /// none, for one counter, when it reads below its offset. So a counter
+    /// falls only at a reset or a reopen.
+    fn now(self, raw: &Raw) -> [u64; 4] {
+        if raw.generation != self.generation {
+            return [0; 4];
+        }
+        let mut off = self.values;
+        for (o, r) in off.iter_mut().zip(raw.values) {
+            if r < *o {
+                *o = 0;
+            }
+        }
+        off
+    }
+}
+
+/// An endpoint's counters as the host counts them.
+struct Raw {
+    values: [u64; 4],
+    roles: [&'static str; 4],
+    generation: u64,
+}
+
+fn raw_counters(h: &dyn Host, endpoint: u32) -> Result<Raw, OcaStatus> {
+    if let Some(s) = sender(h, endpoint) {
+        let st = s.status.as_ref();
+        return Ok(Raw {
+            values: st.map_or([0; 4], |st| st.counters),
+            roles: SEND_COUNTER_ROLES,
+            generation: st.map_or(0, |st| st.generation),
+        });
+    }
+    let (r, path) = find(h, endpoint).ok_or(OcaStatus::ParameterOutOfRange)?;
+    let values = match path {
+        0 => r.status.as_ref().map_or([0; 4], |st| st.counters),
+        _ => [0; 4],
+    };
+    Ok(Raw {
+        values,
+        roles: COUNTER_ROLES,
+        generation: 0,
+    })
+}
+
+/// The transport object.
+pub struct Transport {
+    cell: Cell,
+    /// The counter values at each endpoint's last reset, with the open
+    /// they were counted in; not kept across a restart.
+    offsets: BTreeMap<u32, Offset>,
+    /// As last raised, so that a change already told is not told again.
+    told_endpoints: Option<Vec<OcaMediaStreamEndpoint>>,
+    told_statuses: Option<OcaMap<u32, OcaMediaStreamEndpointStatus>>,
+}
+
+impl Transport {
+    pub(crate) fn new(cell: Cell) -> Transport {
+        Transport {
+            cell,
+            offsets: BTreeMap::new(),
+            told_endpoints: None,
+            told_statuses: None,
+        }
+    }
+
+    /// Makes an edit and, if it is made, raises the new endpoints. `make`
+    /// checks the input against the host and gives the change.
+    fn edit(
+        &mut self,
+        cx: &mut Context<'_>,
+        make: impl FnOnce(&dyn Host) -> Result<Change, OcaStatus>,
+    ) -> Result<Applied, OcaStatus> {
+        let src = ChangeSource::of(cx.grant());
+        let (applied, list) = with(&*self.cell, |h| {
+            let change = make(&*h)?;
+            let applied = submit(h, &src, change)?;
+            Ok::<_, OcaStatus>((applied, endpoints(&*h)))
+        })?;
+        cx.property_changed(mta::PROP_ENDPOINTS, &list);
+        self.told_endpoints = Some(list);
+        Ok(applied)
+    }
+
+    /// Raises what changed since it was last told: called by the
+    /// announcer, outside the host cell.
+    pub(crate) fn tell(
+        &mut self,
+        cx: &mut Context<'_>,
+        endpoints: Vec<OcaMediaStreamEndpoint>,
+        statuses: OcaMap<u32, OcaMediaStreamEndpointStatus>,
+    ) {
+        if self.told_endpoints.as_ref() != Some(&endpoints) {
+            cx.property_changed(mta::PROP_ENDPOINTS, &endpoints);
+            self.told_endpoints = Some(endpoints);
+        }
+        if self.told_statuses.as_ref() != Some(&statuses) {
+            cx.property_changed(mta::PROP_ENDPOINT_STATUSES, &statuses);
+            self.told_statuses = Some(statuses);
+        }
+    }
+
+    /// The endpoint's counters less its offset. An offset that no longer
+    /// applies is dropped here, for good.
+    fn counter_set(
+        offsets: &mut BTreeMap<u32, Offset>,
+        h: &dyn Host,
+        endpoint: u32,
+    ) -> Result<OcaCounterSet, OcaStatus> {
+        let raw = raw_counters(h, endpoint)?;
+        let offset = match offsets.get(&endpoint).copied() {
+            Some(o) => {
+                let now = o.now(&raw);
+                offsets.insert(
+                    endpoint,
+                    Offset {
+                        values: now,
+                        generation: o.generation,
+                    },
+                );
+                now
+            }
+            None => [0; 4],
+        };
+        let counters = (0..4)
+            .map(|i| OcaCounter {
+                id: i as u16 + 1,
+                value: raw.values[i] - offset[i],
+                initial_value: 0,
+                role: raw.roles[i].to_string(),
+                notifiers: Vec::new(),
+            })
+            .collect();
+        Ok(OcaCounterSet {
+            id: endpoint.to_be_bytes().to_vec(),
+            counters,
+        })
+    }
+
+    /// AddEndpoint for an output endpoint: a send of the inputs its map
+    /// picks, named by its label.
+    fn add_send(
+        &mut self,
+        cx: &mut Context<'_>,
+        endpoint: OcaMediaStreamEndpoint,
+        initial_status: EpState,
+    ) -> Result<OcaMediaStreamEndpoint, OcaStatus> {
+        if endpoint.redundant_set_id != 0 {
+            return Err(OcaStatus::ParameterOutOfRange);
+        }
+        if endpoint.user_label.is_empty() {
+            return Err(OcaStatus::ParameterError);
+        }
+        let applied = self.edit(cx, |h| {
+            let at = requested_at(&endpoint.adaptation_data, h.takes_send_address())?;
+            let limits = h.info().limits;
+            let sources = sources_of(
+                &endpoint.channel_map,
+                h.ports().inputs.len(),
+                limits.max_channels_per_send,
+            )?;
+            Ok(Change::AddSender {
+                sender: NewSender {
+                    name: endpoint.user_label.clone(),
+                    enabled: initial_status != EpState::NotReady,
+                    sources,
+                },
+                at,
+            })
+        })?;
+        let Applied::Endpoint(id) = applied else {
+            return Err(OcaStatus::DeviceError);
+        };
+        with(&*self.cell, |h| {
+            sender(&*h, id.0).map(|s| send_endpoint_of(&s))
+        })
+        .ok_or(OcaStatus::DeviceError)
+    }
+}
+
+impl OcaRoot for Transport {}
+
+impl OcaNetworkApplication for Transport {
+    fn get_label(&mut self, _cx: &mut Context<'_>) -> Result<String, OcaStatus> {
+        Ok(crate::numbers::roles::STREAMS.to_string())
+    }
+
+    /// The block holding it, as the device's agents answer.
+    fn get_owner(&mut self, cx: &mut Context<'_>) -> Result<u32, OcaStatus> {
+        Ok(cx.tree().parent(cx.this()).unwrap_or(0))
+    }
+
+    /// From the root block's member down to it, the root block not in it.
+    fn get_path(&mut self, cx: &mut Context<'_>) -> Result<(Vec<String>, Vec<u32>), OcaStatus> {
+        let tree = cx.tree();
+        let (mut roles, mut onos) = (Vec::new(), Vec::new());
+        let mut ono = cx.this();
+        while let Some(parent) = tree.parent(ono) {
+            roles.push(tree.role(ono).unwrap_or_default().to_string());
+            onos.push(ono);
+            ono = parent;
+        }
+        roles.reverse();
+        onos.reverse();
+        Ok((roles, onos))
+    }
+}
+
+impl OcaMediaTransportApplication for Transport {
+    /// The outputs, then the inputs.
+    fn get_ports(&mut self, cx: &mut Context<'_>) -> Result<Vec<OcaPort>, OcaStatus> {
+        let owner = cx.this();
+        Ok(with(&*self.cell, |h| {
+            let p = h.ports();
+            let outputs = (1..).zip(p.outputs).map(|(i, n)| (output_port(i), n));
+            let inputs = (1..).zip(p.inputs).map(|(i, n)| (input_port(i), n));
+            outputs
+                .chain(inputs)
+                .map(|(id, name)| OcaPort {
+                    owner,
+                    id,
+                    role: name.clone(),
+                })
+                .collect()
+        }))
+    }
+
+    fn get_port_name(&mut self, _cx: &mut Context<'_>, id: OcaPortID) -> Result<String, OcaStatus> {
+        with(&*self.cell, |h| {
+            let p = h.ports();
+            let names = match id.direction {
+                OcaIODirection::Output => p.outputs,
+                OcaIODirection::Input => p.inputs,
+            };
+            usize::from(id.index)
+                .checked_sub(1)
+                .and_then(|i| names.get(i))
+                .cloned()
+                .ok_or(OcaStatus::ParameterOutOfRange)
+        })
+    }
+
+    /// The model's order: the most output endpoints (sends), then input
+    /// endpoints (receivers).
+    fn get_max_endpoint_counts(&mut self, _cx: &mut Context<'_>) -> Result<(u16, u16), OcaStatus> {
+        let l = with(&*self.cell, |h| h.info().limits);
+        Ok((l.max_senders, l.max_receivers))
+    }
+
+    fn get_max_ports_per_channel(&mut self, _cx: &mut Context<'_>) -> Result<u16, OcaStatus> {
+        Ok(1)
+    }
+
+    /// One number for both directions: what a receiver takes. A send takes
+    /// at most the limits' channels per send, and a map past that is
+    /// refused.
+    fn get_max_channels_per_endpoint(&mut self, _cx: &mut Context<'_>) -> Result<u16, OcaStatus> {
+        Ok(with(&*self.cell, |h| {
+            h.info().limits.max_channels_per_receive
+        }))
+    }
+
+    fn get_endpoints(
+        &mut self,
+        _cx: &mut Context<'_>,
+    ) -> Result<Vec<OcaMediaStreamEndpoint>, OcaStatus> {
+        Ok(with(&*self.cell, |h| endpoints(&*h)))
+    }
+
+    fn get_endpoint(
+        &mut self,
+        _cx: &mut Context<'_>,
+        id: u32,
+    ) -> Result<OcaMediaStreamEndpoint, OcaStatus> {
+        with(&*self.cell, |h| {
+            if let Some(s) = sender(&*h, id) {
+                return Ok(send_endpoint_of(&s));
+            }
+            let (r, path) = find(&*h, id).ok_or(OcaStatus::ParameterOutOfRange)?;
+            Ok(endpoint_of(&*h, &r, path))
+        })
+    }
+
+    fn get_endpoint_statuses(
+        &mut self,
+        _cx: &mut Context<'_>,
+    ) -> Result<OcaMap<u32, OcaMediaStreamEndpointStatus>, OcaStatus> {
+        Ok(with(&*self.cell, |h| statuses(&*h)))
+    }
+
+    fn get_endpoint_status(
+        &mut self,
+        _cx: &mut Context<'_>,
+        id: u32,
+    ) -> Result<OcaMediaStreamEndpointStatus, OcaStatus> {
+        with(&*self.cell, |h| {
+            if let Some(s) = sender(&*h, id) {
+                return Ok(send_status_for(s.status.as_ref().map(|st| st.fine)));
+            }
+            let (r, path) = find(&*h, id).ok_or(OcaStatus::ParameterOutOfRange)?;
+            Ok(status_of(&r, path))
+        })
+    }
+
+    fn add_endpoint(
+        &mut self,
+        cx: &mut Context<'_>,
+        endpoint: OcaMediaStreamEndpoint,
+        initial_status: EpState,
+    ) -> Result<OcaMediaStreamEndpoint, OcaStatus> {
+        if endpoint.direction == OcaIODirection::Output {
+            return self.add_send(cx, endpoint, initial_status);
+        }
+        let a =
+            adaptation::parse(&endpoint.adaptation_data).map_err(|_| OcaStatus::ParameterError)?;
+        let identity = match a.identity {
+            Some(id) => Some(id),
+            None if endpoint.id_external.is_empty() => None,
+            None => Some(
+                String::from_utf8(endpoint.id_external.clone())
+                    .map_err(|_| OcaStatus::ParameterError)?,
+            ),
+        };
+        let applied = self.edit(cx, |h| {
+            check_stream(h, a.sdp.as_deref())?;
+            let max = h.info().limits.max_channels_per_receive;
+            let map = to_map(&endpoint.channel_map, h.ports().outputs.len(), max)?;
+            let set = endpoint.redundant_set_id;
+            // A second path must name its set's stream; a set has two paths
+            // at most. Its own map, label and initial status are not used.
+            let pair = receivers(h)
+                .into_iter()
+                .find(|r| set != 0 && r.config.redundant_set == set);
+            match pair {
+                Some(r) if r.config.second_path.is_some() => Err(OcaStatus::ParameterOutOfRange),
+                Some(r) if r.config.stream.name != a.name => Err(OcaStatus::ParameterError),
+                Some(r) => Ok(Change::AddPath {
+                    id: r.id,
+                    sdp: a.sdp.clone(),
+                }),
+                None => Ok(Change::AddReceiver(ReceiverConfig {
+                    label: endpoint.user_label.clone(),
+                    enabled: initial_status != EpState::NotReady,
+                    stream: StreamRef {
+                        name: a.name.clone(),
+                        identity: identity.clone(),
+                        sdp: a.sdp.clone(),
+                    },
+                    map,
+                    redundant_set: set,
+                    second_path: None,
+                })),
+            }
+        })?;
+        let Applied::Endpoint(id) = applied else {
+            return Err(OcaStatus::DeviceError);
+        };
+        with(&*self.cell, |h| {
+            find(&*h, id.0).map(|(r, path)| endpoint_of(&*h, &r, path))
+        })
+        .ok_or(OcaStatus::DeviceError)
+    }
+
+    fn delete_endpoint(&mut self, cx: &mut Context<'_>, id: u32) -> Result<(), OcaStatus> {
+        self.edit(cx, |h| {
+            if sender(h, id).is_some() {
+                return Ok(Change::Remove(EndpointId(id)));
+            }
+            match find(h, id) {
+                Some((_, 0)) => Ok(Change::Remove(EndpointId(id))),
+                Some(_) => Ok(Change::RemovePath(EndpointId(id))),
+                None => Err(OcaStatus::ParameterOutOfRange),
+            }
+        })?;
+        self.offsets.remove(&id);
+        Ok(())
+    }
+
+    fn apply_endpoint_command(
+        &mut self,
+        cx: &mut Context<'_>,
+        endpoint_id: u32,
+        command: Command,
+    ) -> Result<(), OcaStatus> {
+        let on = match command {
+            Command::ConnectAndStart | Command::Connect | Command::Start | Command::SetReady => {
+                true
+            }
+            Command::StopAndDisconnect | Command::Disconnect | Command::Stop => false,
+            Command::None => {
+                with(&*self.cell, |h| target(&*h, endpoint_id))?;
+                return Ok(());
+            }
+        };
+        self.edit(cx, |h| {
+            let id = match target(h, endpoint_id)? {
+                Target::Receiver(id) | Target::Send(id) => id,
+            };
+            Ok(Change::SetEnabled { id, on })
+        })
+        .map(|_| ())
+    }
+
+    fn set_endpoint_user_label(
+        &mut self,
+        cx: &mut Context<'_>,
+        endpoint_id: u32,
+        label: String,
+    ) -> Result<(), OcaStatus> {
+        self.edit(cx, |h| {
+            // A send's label is its name: the only edit that renames it.
+            let id = match target(h, endpoint_id)? {
+                Target::Receiver(id) | Target::Send(id) => id,
+            };
+            Ok(Change::SetLabel { id, label })
+        })
+        .map(|_| ())
+    }
+
+    fn set_endpoint_channel_map(
+        &mut self,
+        cx: &mut Context<'_>,
+        endpoint_id: u32,
+        channel_map: OcaMultiMap<u16, OcaPortID>,
+    ) -> Result<(), OcaStatus> {
+        self.edit(cx, |h| {
+            let limits = h.info().limits;
+            let ports = h.ports();
+            match target(h, endpoint_id)? {
+                Target::Receiver(id) => Ok(Change::SetMap {
+                    id,
+                    map: to_map(
+                        &channel_map,
+                        ports.outputs.len(),
+                        limits.max_channels_per_receive,
+                    )?,
+                }),
+                Target::Send(id) => Ok(Change::SetSenderSources {
+                    id,
+                    sources: sources_of(
+                        &channel_map,
+                        ports.inputs.len(),
+                        limits.max_channels_per_send,
+                    )?,
+                }),
+            }
+        })
+        .map(|_| ())
+    }
+
+    /// The stream a receiver names, through its first path's endpoint
+    /// only. A send's is the host's, and is refused.
+    fn set_endpoint_adaptation_data(
+        &mut self,
+        cx: &mut Context<'_>,
+        endpoint_id: u32,
+        data: Vec<u8>,
+    ) -> Result<(), OcaStatus> {
+        if with(&*self.cell, |h| sender(&*h, endpoint_id).is_some()) {
+            return Err(OcaStatus::ParameterError);
+        }
+        let a = adaptation::parse(&data).map_err(|_| OcaStatus::ParameterError)?;
+        self.edit(cx, |h| {
+            check_stream(h, a.sdp.as_deref())?;
+            let Some((r, 0)) = find(h, endpoint_id) else {
+                return Err(OcaStatus::ParameterOutOfRange);
+            };
+            Ok(Change::SetSource {
+                id: r.id,
+                stream: StreamRef {
+                    name: a.name,
+                    identity: a.identity.or(r.config.stream.identity),
+                    sdp: a.sdp,
+                },
+            })
+        })
+        .map(|_| ())
+    }
+
+    fn get_endpoint_counter_sets(
+        &mut self,
+        _cx: &mut Context<'_>,
+    ) -> Result<OcaMap<u32, OcaCounterSet>, OcaStatus> {
+        let offsets = &mut self.offsets;
+        with(&*self.cell, |h| {
+            endpoints(&*h)
+                .iter()
+                .map(|e| {
+                    let set = Self::counter_set(offsets, &*h, e.id_internal)?;
+                    Ok((e.id_internal, set))
+                })
+                .collect::<Result<Vec<_>, _>>()
+                .map(OcaMap)
+        })
+    }
+
+    fn get_endpoint_counter_set(
+        &mut self,
+        _cx: &mut Context<'_>,
+        endpoint_id: u32,
+    ) -> Result<OcaCounterSet, OcaStatus> {
+        let offsets = &mut self.offsets;
+        with(&*self.cell, |h| {
+            Self::counter_set(offsets, &*h, endpoint_id)
+        })
+    }
+
+    fn get_endpoint_counter(
+        &mut self,
+        _cx: &mut Context<'_>,
+        endpoint_id: u32,
+        counter_id: u16,
+    ) -> Result<OcaCounter, OcaStatus> {
+        let offsets = &mut self.offsets;
+        let set = with(&*self.cell, |h| {
+            Self::counter_set(offsets, &*h, endpoint_id)
+        })?;
+        set.counters
+            .into_iter()
+            .find(|c| c.id == counter_id)
+            .ok_or(OcaStatus::ParameterOutOfRange)
+    }
+
+    /// Resets the endpoint's whole set; the second input is not used. The
+    /// offsets are the face's, shared by every session; the host is not
+    /// asked (the session's role was checked by the device's authorizer).
+    fn reset_endpoint_counter_set(
+        &mut self,
+        _cx: &mut Context<'_>,
+        endpoint_id: u32,
+        _counter_id: u16,
+    ) -> Result<(), OcaStatus> {
+        let raw = with(&*self.cell, |h| raw_counters(&*h, endpoint_id))?;
+        self.offsets.insert(
+            endpoint_id,
+            Offset {
+                values: raw.values,
+                generation: raw.generation,
+            },
+        );
+        Ok(())
+    }
+}
+
+impl_object!(
+    Transport,
+    OcaMediaTransportApplication,
+    OCA_MEDIA_TRANSPORT_APPLICATION
+);

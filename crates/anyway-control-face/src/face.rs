@@ -1,0 +1,229 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 Chase Fiore
+
+//! Building the face on a device, and telling controllers what changed.
+
+use alloc::boxed::Box;
+use alloc::vec::Vec;
+
+use anyway_control_device::model::object_numbers::SUBSCRIPTION_MANAGER;
+use anyway_control_device::model::{
+    OcaDeviceGenericState, OcaDeviceOperationalState, OcaStatus, OcaString,
+};
+use anyway_control_device::{AddError, Device, DeviceManagerHook, Grant, Handle, SessionId};
+
+use crate::change::{Change, ChangeSource};
+use crate::device::{self, AnywayDevice};
+use crate::host::{with, Cell, HostCell};
+use crate::model::{DeviceState, Notice};
+use crate::numbers::{objects, roles};
+use crate::transport::{self, submit, Transport};
+use crate::wire::HistoryEntry;
+
+/// How the face is built.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct FaceOptions {
+    /// Leave every object lockable (the device's default). Off: the device
+    /// manager, the subscription manager and the root block are not
+    /// lockable, so that no controller can lock the whole device.
+    pub lock_everything: bool,
+}
+
+/// The face's objects on a device.
+#[derive(Clone, Copy, Debug)]
+pub struct Face {
+    pub transport: Handle<Transport>,
+    pub device: Handle<AnywayDevice>,
+    #[cfg(feature = "engine")]
+    pub engine: Option<Handle<crate::engine::AnywayEngine>>,
+}
+
+/// Builds the face on `device`: the transport object (role `Streams`), the
+/// AnywayDevice object, and, with feature `engine` and a host that has
+/// engine facts and capability bit 4, the AnywayEngine object, at the
+/// register's object numbers; the device manager's name set through the
+/// host ([`Change::Rename`]) and its operational state from the host's
+/// device states.
+///
+/// Call it before adding the device's own objects: [`Device::add`] gives
+/// the first free numbers from 4096, which are the face's.
+///
+/// # Errors
+///
+/// [`AddError`] when one of the object numbers is taken.
+pub fn build<C: HostCell + Clone + Send + 'static>(
+    device: &mut Device,
+    host: C,
+    options: FaceOptions,
+) -> Result<Face, AddError> {
+    let boxed = |c: &C| -> Cell { Box::new(c.clone()) };
+    let root = device.root();
+    let transport = device.add_at(
+        root,
+        objects::STREAMS,
+        roles::STREAMS,
+        Transport::new(boxed(&host)),
+    )?;
+    let anyway = device.add_at(
+        root,
+        objects::DEVICE,
+        roles::DEVICE,
+        AnywayDevice::new(boxed(&host)),
+    )?;
+    #[cfg(feature = "engine")]
+    let engine = {
+        let engine = host
+            .with(|h| h.engine().is_some() && h.info().has_cap(crate::numbers::caps::ENGINE_FACTS));
+        if engine {
+            Some(device.add_at(
+                root,
+                objects::ENGINE,
+                roles::ENGINE,
+                crate::engine::AnywayEngine::new(boxed(&host)),
+            )?)
+        } else {
+            None
+        }
+    };
+    let manager = device.device_manager();
+    let initial = host.with(|h| operational_state(h.device_states()));
+    let hook = NameHook { cell: boxed(&host) };
+    device.with(manager, |m, cx| {
+        m.set_hook(hook);
+        m.set_operational_state(cx, initial);
+    });
+    if !options.lock_everything {
+        for ono in [manager.ono(), SUBSCRIPTION_MANAGER, root.ono()] {
+            device.set_lockable(ono, false);
+        }
+    }
+    Ok(Face {
+        transport,
+        device: anyway,
+        #[cfg(feature = "engine")]
+        engine,
+    })
+}
+
+/// Sends a set device name through the host: kept only once saved.
+struct NameHook {
+    cell: Cell,
+}
+
+impl DeviceManagerHook for NameHook {
+    fn set_device_name_granted(
+        &mut self,
+        _from: Option<SessionId>,
+        grant: Option<&Grant>,
+        name: OcaString,
+    ) -> Result<OcaString, OcaStatus> {
+        if name.trim().is_empty() {
+            return Err(OcaStatus::ParameterError);
+        }
+        let src = ChangeSource::of(grant);
+        with(&*self.cell, |h| {
+            if h.name() == name {
+                return Ok(());
+            }
+            submit(h, &src, Change::Rename(name.clone())).map(|_| ())
+        })?;
+        Ok(name)
+    }
+}
+
+/// The device manager's operational state for the device states:
+/// NormalOperation with no details when there are none, else Fault with
+/// their codes as big-endian 16-bit numbers, in code order.
+pub fn operational_state(states: &[DeviceState]) -> OcaDeviceOperationalState {
+    if states.is_empty() {
+        return OcaDeviceOperationalState {
+            generic: OcaDeviceGenericState::NormalOperation,
+            details: Vec::new(),
+        };
+    }
+    OcaDeviceOperationalState {
+        generic: OcaDeviceGenericState::Fault,
+        details: states.iter().flat_map(|d| d.code.to_be_bytes()).collect(),
+    }
+}
+
+/// Tells subscribed controllers what the host's notices say. The host is
+/// held only to take the notices and read what they point at, never while
+/// the device is called. A value already raised, by a controller's own
+/// edit or an earlier announce, is not raised again. Call it whenever the
+/// host has pushed a notice (after each command is enough for a device
+/// that changes only by commands).
+pub fn announce<C: HostCell>(dev: &mut Device, face: &Face, host: &C) {
+    let since = dev.with(face.device, |x, _| x.told_seq());
+    #[cfg(feature = "engine")]
+    let since_event = face
+        .engine
+        .map(|e| dev.with(e, |x, _| x.told_event()))
+        .unwrap_or(0);
+    let found = host.with(|h| {
+        let mut notices = Vec::new();
+        h.take_notices(&mut notices);
+        let any = |n: &[Notice]| notices.iter().any(|x| n.contains(x));
+        let endpoints = any(&[Notice::Endpoints, Notice::Status])
+            .then(|| (transport::endpoints(&*h), transport::statuses(&*h)));
+        let mut shown = device::Shown::default();
+        if any(&[Notice::Endpoints, Notice::Status]) {
+            shown.states = Some(device::states(&*h));
+            shown.sends = Some(device::send_states(&*h));
+        }
+        let operational = any(&[Notice::DeviceStates]).then(|| {
+            shown.device = Some(device::device_states(&*h));
+            operational_state(h.device_states())
+        });
+        if any(&[Notice::DeviceInfo]) {
+            shown.info = Some(device::info(&*h));
+        }
+        if any(&[Notice::Clock]) {
+            shown.clock = Some(device::clock(&*h));
+        }
+        if any(&[Notice::PowerLossRestore]) {
+            shown.power = Some(device::power_loss(&*h));
+        }
+        let lines: Vec<HistoryEntry> = if any(&[Notice::History]) {
+            h.history().since(since).map(HistoryEntry::from).collect()
+        } else {
+            Vec::new()
+        };
+        #[cfg(feature = "engine")]
+        let engine = h.engine().map(|e| {
+            let mut s = crate::engine::EngineShown::default();
+            if any(&[Notice::StreamsSeen]) {
+                s.streams_seen = Some(e.streams_seen(0, 0, &mut Vec::new()).generation);
+            }
+            if any(&[Notice::DevicesFound]) {
+                s.devices_found = Some(e.devices_found(0, 0, &mut Vec::new()).generation);
+            }
+            if any(&[Notice::Alerts]) {
+                s.alerts = Some(crate::engine::alerts(e));
+            }
+            if any(&[Notice::Event]) {
+                e.events_since(since_event, &mut s.events);
+            }
+            s
+        });
+        #[cfg(not(feature = "engine"))]
+        let engine = ();
+        (endpoints, shown, operational, lines, engine)
+    });
+    let (endpoints, shown, operational, lines, engine) = found;
+    if let Some((endpoints, statuses)) = endpoints {
+        dev.with(face.transport, |t, cx| t.tell(cx, endpoints, statuses));
+    }
+    if let Some(state) = operational {
+        let manager = dev.device_manager();
+        dev.with(manager, |m, cx| m.set_operational_state(cx, state));
+    }
+    dev.with(face.device, |x, cx| x.tell(cx, shown, lines));
+    #[cfg(feature = "engine")]
+    if let (Some(handle), Some(shown)) = (face.engine, engine) {
+        dev.with(handle, |x, cx| x.tell(cx, shown));
+    }
+    #[cfg(not(feature = "engine"))]
+    let () = engine;
+}

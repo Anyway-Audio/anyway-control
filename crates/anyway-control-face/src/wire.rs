@@ -1,0 +1,434 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 Chase Fiore
+
+//! The wire layouts of AnywayDevice and AnywayEngine: each entry as a Rust
+//! struct, its OCP.1 encoding (the fields in order, each as OCP.1 encodes
+//! its type) and its description for the class's ClassInfo. Times are an
+//! OcaTime followed by a `u8` time source ([`WireTime`]).
+
+use alloc::string::String;
+use alloc::vec::Vec;
+
+use anyway_control_device::model::{FieldDesc, OcaTime, StructDesc, TypeDesc};
+use anyway_control_device::ocp1::{Decode, DecodeError, Encode, EncodeError, Reader};
+
+use crate::history::{HistoryLine, Source};
+use crate::model::FaceTime;
+
+macro_rules! wire {
+    (
+        $(#[$m:meta])*
+        $name:ident, $desc:ident, $wire:literal {
+            $( $(#[$fm:meta])* $field:ident : $ty:ty = $fname:literal => $td:expr ),* $(,)?
+        }
+    ) => {
+        $(#[$m])*
+        #[derive(Clone, Debug, Default, PartialEq)]
+        pub struct $name {
+            $( $(#[$fm])* pub $field: $ty, )*
+        }
+
+        impl Encode for $name {
+            fn encode(&self, out: &mut Vec<u8>) -> Result<(), EncodeError> {
+                $( self.$field.encode(out)?; )*
+                Ok(())
+            }
+        }
+
+        impl Decode for $name {
+            fn decode(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+                Ok($name { $( $field: Decode::decode(r)?, )* })
+            }
+        }
+
+        #[doc = concat!("The description of [`", stringify!($name), "`].")]
+        pub static $desc: StructDesc = StructDesc {
+            name: $wire,
+            fields: &[ $( FieldDesc { name: $fname, ty: $td }, )* ],
+        };
+    };
+}
+
+const U8: TypeDesc = TypeDesc::U8;
+const U16: TypeDesc = TypeDesc::U16;
+const U32: TypeDesc = TypeDesc::U32;
+const U64: TypeDesc = TypeDesc::U64;
+const I64: TypeDesc = TypeDesc::I64;
+const F32: TypeDesc = TypeDesc::F32;
+const BOOL: TypeDesc = TypeDesc::Bool;
+const TEXT: TypeDesc = TypeDesc::String;
+const BITS: TypeDesc = TypeDesc::BitSet;
+const AID: TypeDesc = TypeDesc::Array(&TypeDesc::U8, 16);
+
+wire! {
+    /// A time: OcaTime (negative, seconds, nanoseconds), then its source
+    /// (`numbers::time_source`).
+    WireTime, TIME, "AnywayTime" {
+        negative: bool = "Negative" => BOOL,
+        seconds: u64 = "Seconds" => U64,
+        nanoseconds: u32 = "Nanoseconds" => U32,
+        source: u8 = "Source" => U8,
+    }
+}
+
+impl From<FaceTime> for WireTime {
+    fn from(t: FaceTime) -> WireTime {
+        WireTime {
+            negative: t.time.negative,
+            seconds: t.time.seconds,
+            nanoseconds: t.time.nanoseconds,
+            source: t.source.number(),
+        }
+    }
+}
+
+impl WireTime {
+    /// The OcaTime part.
+    pub fn time(&self) -> OcaTime {
+        OcaTime {
+            negative: self.negative,
+            seconds: self.seconds,
+            nanoseconds: self.nanoseconds,
+        }
+    }
+}
+
+wire! {
+    /// Who made a change (secure-control's Source).
+    SourceEntry, SOURCE, "AnywaySource" {
+        kind: u8 = "Kind" => U8,
+        principal: String = "Principal" => TEXT,
+        name: String = "Name" => TEXT,
+        via: u8 = "Via" => U8,
+        peer: String = "Peer" => TEXT,
+    }
+}
+
+impl From<&Source> for SourceEntry {
+    fn from(s: &Source) -> SourceEntry {
+        SourceEntry {
+            kind: s.kind,
+            principal: s.principal.clone(),
+            name: s.name.clone(),
+            via: s.via,
+            peer: s.peer.clone(),
+        }
+    }
+}
+
+wire! {
+    /// GetDeviceInfo's answer and the DeviceInfo property.
+    DeviceInfoEntry, DEVICE_INFO, "AnywayDeviceInfo" {
+        core_version: u16 = "CoreVersion" => U16,
+        aid: [u8; 16] = "DeviceID" => AID,
+        caps: u32 = "Capabilities" => U32,
+        state: u32 = "State" => U32,
+        boot_counter: u32 = "BootCounter" => U32,
+        restart_count: u32 = "RestartCount" => U32,
+        uptime_s: u64 = "Uptime" => U64,
+        time: WireTime = "Time" => TypeDesc::Struct(&TIME),
+        max_senders: u16 = "MaxSenders" => U16,
+        max_receivers: u16 = "MaxReceivers" => U16,
+        max_channels_per_send: u16 = "MaxChannelsPerSend" => U16,
+        history_size: u16 = "HistorySize" => U16,
+    }
+}
+
+wire! {
+    /// One receiver's fine state, in GetStates and the States property.
+    StateEntry, STATE, "AnywayState" {
+        endpoint: u32 = "EndpointID" => U32,
+        /// `numbers::fine`.
+        fine: u8 = "FineState" => U8,
+        /// `numbers::flags`.
+        flags: u16 = "Flags" => BITS,
+        name: String = "StreamName" => TEXT,
+        /// Empty when not known.
+        identity: String = "Identity" => TEXT,
+        /// Milliseconds since 1970; 0 never.
+        last_heard_unix_ms: u64 = "LastHeard" => U64,
+        /// Milliseconds; 0 not known.
+        delay_ms: f32 = "Delay" => F32,
+    }
+}
+
+wire! {
+    /// One send's state, in GetSendStates and the SendStates property.
+    SendStateEntry, SEND_STATE, "AnywaySendState" {
+        endpoint: u32 = "EndpointID" => U32,
+        /// `numbers::send_fine`.
+        fine: u8 = "FineState" => U8,
+        /// `numbers::send_flags`.
+        flags: u16 = "Flags" => BITS,
+        name: String = "StreamName" => TEXT,
+        uid: String = "Uid" => TEXT,
+        /// `a.b.c.d:port`.
+        destination: String = "Destination" => TEXT,
+        /// Packets sent since the send last opened.
+        sent: u64 = "Sent" => U64,
+    }
+}
+
+wire! {
+    /// One state of the device, in GetDeviceStates and the DeviceStates
+    /// property.
+    DeviceStateEntry, DEVICE_STATE, "AnywayDeviceState" {
+        /// `numbers::device_state`.
+        code: u16 = "Code" => U16,
+        text: String = "Text" => TEXT,
+    }
+}
+
+wire! {
+    /// The PTP clock as it runs. A field whose bit in `known`
+    /// (`numbers::clock_known`) is clear reads 0 or empty: unknown.
+    ClockEntry, CLOCK, "AnywayClock" {
+        domain: u8 = "Domain" => U8,
+        /// `numbers::clock_role`.
+        role: u8 = "Role" => U8,
+        locked: bool = "Locked" => BOOL,
+        known: u16 = "Known" => BITS,
+        leader_identity: String = "LeaderIdentity" => TEXT,
+        leader_priority1: u8 = "LeaderPriority1" => U8,
+        leader_class: u8 = "LeaderClass" => U8,
+        leader_accuracy: u8 = "LeaderAccuracy" => U8,
+        leader_variance: u16 = "LeaderVariance" => U16,
+        own_identity: String = "OwnIdentity" => TEXT,
+        own_priority1: u8 = "OwnPriority1" => U8,
+        own_priority2: u8 = "OwnPriority2" => U8,
+        own_class: u8 = "OwnClass" => U8,
+        own_accuracy: u8 = "OwnAccuracy" => U8,
+        own_variance: u16 = "OwnVariance" => U16,
+        offset_ns: i64 = "Offset" => I64,
+        jitter_ns: i64 = "Jitter" => I64,
+        steadiness: u16 = "Steadiness" => U16,
+        /// 1 software, 2 hardware.
+        timestamping: u8 = "Timestamping" => U8,
+    }
+}
+
+wire! {
+    /// GetClock's answer and the Clock property: the clock as it runs, then
+    /// the settings kept.
+    DeviceClockEntry, DEVICE_CLOCK, "AnywayDeviceClock" {
+        clock: ClockEntry = "Clock" => TypeDesc::Struct(&CLOCK),
+        priority1: u8 = "Priority1" => U8,
+        priority2: u8 = "Priority2" => U8,
+        never_lead: bool = "NeverLead" => BOOL,
+    }
+}
+
+wire! {
+    /// One history line, in GetHistory and the HistoryAdded event.
+    HistoryEntry, HISTORY_LINE, "AnywayHistoryLine" {
+        seq: u64 = "Sequence" => U64,
+        time: WireTime = "Time" => TypeDesc::Struct(&TIME),
+        /// The endpoint it is about; 0 the device.
+        endpoint: u32 = "EndpointID" => U32,
+        line: String = "Line" => TEXT,
+        source: SourceEntry = "Source" => TypeDesc::Struct(&SOURCE),
+    }
+}
+
+impl From<&HistoryLine> for HistoryEntry {
+    fn from(l: &HistoryLine) -> HistoryEntry {
+        HistoryEntry {
+            seq: l.seq,
+            time: l.time.clone().into(),
+            endpoint: l.endpoint,
+            line: l.line.clone(),
+            source: (&l.source).into(),
+        }
+    }
+}
+
+impl HistoryEntry {
+    /// Its encoded length.
+    pub(crate) fn wire_len(&self) -> usize {
+        let s = &self.source;
+        8 + (1 + 8 + 4 + 1)
+            + 4
+            + 2
+            + self.line.len()
+            + 1
+            + (2 + s.principal.len())
+            + (2 + s.name.len())
+            + 1
+            + (2 + s.peer.len())
+    }
+}
+
+wire! {
+    /// GetMyAccess's answer.
+    AccessEntry, ACCESS, "AnywayAccess" {
+        /// `numbers::access_role`.
+        role: u8 = "Role" => U8,
+        /// `numbers::source_kind`.
+        principal_kind: u8 = "PrincipalKind" => U8,
+        principal_name: String = "PrincipalName" => TEXT,
+        /// The device lock (state bit 1).
+        locked: bool = "Locked" => BOOL,
+    }
+}
+
+wire! {
+    /// One endpoint's latency, in GetLatencies.
+    LatencyEntry, LATENCY, "AnywayLatency" {
+        endpoint: u32 = "EndpointID" => U32,
+        /// `numbers::latency_kind`.
+        kind: u8 = "Kind" => U8,
+        /// Microseconds.
+        us: u32 = "Microseconds" => U32,
+    }
+}
+
+wire! {
+    /// One phantom switch's power-loss restore flag.
+    PowerLossEntry, POWER_LOSS, "AnywayPowerLossRestore" {
+        ono: u32 = "ONo" => U32,
+        restore: bool = "Restore" => BOOL,
+    }
+}
+
+wire! {
+    /// One stream seen announced, in GetStreamsSeen.
+    StreamSeenEntry, STREAM_SEEN, "AnywayStreamSeen" {
+        name: String = "Name" => TEXT,
+        /// The address in its origin, `a.b.c.d`.
+        origin: String = "Origin" => TEXT,
+        session_id: u64 = "SessionID" => U64,
+        /// The address it was heard from, `a.b.c.d`.
+        host: String = "Host" => TEXT,
+        /// `a.b.c.d:port`.
+        destination: String = "Destination" => TEXT,
+        channels: u16 = "Channels" => U16,
+        encoding: String = "Encoding" => TEXT,
+        sample_rate: u32 = "SampleRate" => U32,
+        packet_time_us: u32 = "PacketTime" => U32,
+        /// One of this device's own sends.
+        own: bool = "Own" => BOOL,
+    }
+}
+
+wire! {
+    /// One device found by DNS-SD, in GetDevicesFound.
+    FoundDeviceEntry, FOUND_DEVICE, "AnywayFoundDevice" {
+        name: String = "Name" => TEXT,
+        /// `ws://a.b.c.d:port/path`; empty when it offers none.
+        ws_url: String = "WebSocketURL" => TEXT,
+        /// `a.b.c.d:port`, OCP.1 over TCP; empty when it offers none.
+        address: String = "Address" => TEXT,
+        /// Its TXT `aid=`; zero when it has none.
+        aid: [u8; 16] = "DeviceID" => AID,
+        /// Its TXT `caps=`; 0 when it has none.
+        caps: u32 = "Capabilities" => U32,
+    }
+}
+
+wire! {
+    /// One alert raised now, in GetAlerts and the Alerts property.
+    AlertEntry, ALERT, "AnywayAlert" {
+        seq: u64 = "Sequence" => U64,
+        kind: u8 = "Kind" => U8,
+        /// 1 warn, 2 fail.
+        level: u8 = "Level" => U8,
+        endpoint: u32 = "EndpointID" => U32,
+        since: WireTime = "Since" => TypeDesc::Struct(&TIME),
+        text: String = "Text" => TEXT,
+    }
+}
+
+wire! {
+    /// One receiver's health, in GetHealth.
+    LinkHealthEntry, LINK_HEALTH, "AnywayLinkHealth" {
+        endpoint: u32 = "EndpointID" => U32,
+        grade: u8 = "Grade" => U8,
+        known: u16 = "Known" => BITS,
+        lost: u64 = "Lost" => U64,
+        late: u64 = "Late" => U64,
+        resyncs: u64 = "Resyncs" => U64,
+        missing_seconds: u64 = "MissingSeconds" => U64,
+        headroom_ms: f32 = "Headroom" => F32,
+        missing_total: u64 = "MissingTotal" => U64,
+    }
+}
+
+wire! {
+    /// GetHealth's answer.
+    HealthEntry, HEALTH, "AnywayHealth" {
+        known: u16 = "Known" => BITS,
+        path_delay_ns: i64 = "PathDelay" => I64,
+        offset_min_ns: i64 = "OffsetMin" => I64,
+        offset_max_ns: i64 = "OffsetMax" => I64,
+        jitter_min_ns: i64 = "JitterMin" => I64,
+        jitter_max_ns: i64 = "JitterMax" => I64,
+        leader_changes: u64 = "LeaderChanges" => U64,
+        links: Vec<LinkHealthEntry> = "Links" => TypeDesc::List(&TypeDesc::Struct(&LINK_HEALTH)),
+    }
+}
+
+wire! {
+    /// One point of the clock's history, in GetClockHistory.
+    ClockPointEntry, CLOCK_POINT, "AnywayClockPoint" {
+        time: WireTime = "Time" => TypeDesc::Struct(&TIME),
+        role: u8 = "Role" => U8,
+        locked: bool = "Locked" => BOOL,
+        known: u16 = "Known" => BITS,
+        offset_ns: i64 = "Offset" => I64,
+        path_delay_ns: i64 = "PathDelay" => I64,
+        jitter_ns: i64 = "Jitter" => I64,
+        leader: String = "Leader" => TEXT,
+    }
+}
+
+wire! {
+    /// One event of the event log, in GetEvents and the EventAdded event.
+    EventEntry, EVENT, "AnywayEvent" {
+        seq: u64 = "Sequence" => U64,
+        time: WireTime = "Time" => TypeDesc::Struct(&TIME),
+        /// The version of the kinds' numbering.
+        version: u8 = "Version" => U8,
+        kind: u16 = "Kind" => U16,
+        endpoint: u32 = "EndpointID" => U32,
+        source: SourceEntry = "Source" => TypeDesc::Struct(&SOURCE),
+        text: String = "Text" => TEXT,
+    }
+}
+
+/// Writes one output; `DeviceError`, with `out` as it was, when it does
+/// not encode.
+pub(crate) fn output<T: Encode>(
+    out: &mut Vec<u8>,
+    value: &T,
+) -> Result<u8, anyway_control_device::model::OcaStatus> {
+    let start = out.len();
+    match value.encode(out) {
+        Ok(()) => Ok(1),
+        Err(_) => {
+            out.truncate(start);
+            Err(anyway_control_device::model::OcaStatus::DeviceError)
+        }
+    }
+}
+
+/// A paged answer: the total, the list's generation, the page.
+#[cfg(feature = "engine")]
+pub(crate) fn output_page<T: Encode>(
+    out: &mut Vec<u8>,
+    total: u32,
+    generation: u32,
+    items: &Vec<T>,
+) -> Result<u8, anyway_control_device::model::OcaStatus> {
+    let start = out.len();
+    let r = total
+        .encode(out)
+        .and_then(|()| generation.encode(out))
+        .and_then(|()| items.encode(out));
+    match r {
+        Ok(()) => Ok(3),
+        Err(_) => {
+            out.truncate(start);
+            Err(anyway_control_device::model::OcaStatus::DeviceError)
+        }
+    }
+}

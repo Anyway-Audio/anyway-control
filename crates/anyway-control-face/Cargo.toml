@@ -1,0 +1,31 @@
+[package]
+name = "anyway-control-face"
+description = "The Anyway device core's AES70 face: the transport object, the AnywayDevice and AnywayEngine classes, the register of their numbers, and the Host trait a device implements; no_std with alloc, with an in-memory VirtualHost for tests."
+edition.workspace = true
+rust-version = "1.82"
+license.workspace = true
+version.workspace = true
+repository.workspace = true
+homepage.workspace = true
+keywords = ["aes70", "oca", "audio", "device", "no-std"]
+categories = ["multimedia::audio", "network-programming", "no-std"]
+publish = true
+
+[dependencies]
+anyway-control-device = { path = "../anyway-control-device", version = "=0.1.0-alpha.9" }
+anyway-control-model = { path = "../anyway-control-model", version = "=0.1.0-alpha.9" }
+
+[features]
+default = []
+# Links the standard library: MutexCell, the host cell over std::sync::Mutex,
+# and std::error::Error for the error types.
+std = ["anyway-control-device/std"]
+# The AnywayEngine class (object 4098) and the EngineFacts trait.
+engine = []
+
+[dev-dependencies]
+anyway-control-face = { path = ".", features = ["std", "engine"] }
+anyway-control-device = { path = "../anyway-control-device", features = ["test-support", "std"] }
+
+[package.metadata.docs.rs]
+all-features = true

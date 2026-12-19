@@ -120,6 +120,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "anyway-control-face"
+version = "0.1.0-alpha.9"
+dependencies = [
+ "anyway-control-device",
+ "anyway-control-face",
+ "anyway-control-model",
+]
+
+[[package]]
 name = "anyway-control-gen"
 version = "0.1.0-alpha.9"
 dependencies = [

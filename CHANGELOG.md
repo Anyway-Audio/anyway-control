@@ -94,6 +94,63 @@ device allows by default, no new dependency.
     v1.2.0, IS-09 v1.0.0) with the `boon` validator (a dev-dependency), and
     the AMWA examples round-trip unchanged.
 
+The device core: what every Anyway device serves, and the crate a device
+builds it with. Every number and rule below is Provisional until 1.0.
+
+- New crate `anyway-control-face` (`no_std` with `alloc`; features `std`
+  and `engine`; not published yet): the AES70 face of a device.
+  - `Host`, the trait a device implements over its own settings, and
+    `HostCell` (`MutexCell` with `std`); `Change`, one edit, with
+    `Change::need()`; `ChangeSource`. The face checks the input, then the
+    session's role against the change's need, then `Host::authorize`,
+    before `Host::apply`, which saves before it answers.
+  - `build` places the transport object (OcaMediaTransportApplication,
+    role `Streams`, 4096), `AnywayDevice` (class index 2, 4097: device
+    info, fine states, send states, device states, clock and its settings,
+    the history ring with its sources, the session's access, latencies,
+    link offsets, power-loss restore, restart and factory reset) and, with
+    feature `engine` and capability bit 4, `AnywayEngine` (class index 3,
+    4098: paged streams seen and devices found, alerts, health, clock
+    history, events). `announce` raises what the host's notices say
+    changed. The device manager's name goes through the host.
+  - The register: `numbers` (class IDs, roles, members, TXT keys,
+    capability and state bits, fine states, flags, error codes, device
+    state codes, sources, namespaces), described in `NUMBERS.md`, with
+    `numbers.json` generated from it and kept equal by a test. Class index
+    1 (AnywayRouteSubscriptions) is withdrawn and never reused. The
+    organisation ID `FF FF FF` is a placeholder.
+  - `testing::VirtualHost`, an in-memory host shaped like a small device
+    (a store of two checked copies, lazy gain saves, a +48 V latch, restart,
+    power loss and factory reset), `testing::VirtualFirmware` (two slots,
+    trial, confirm, revert) and `testing::VirtualEngine`.
+  - Builds for `thumbv7em-none-eabihf` with and without `engine`.
+- `anyway-control-device`: `Limits::small()` (8 sessions, 4 read-only
+  seats, one admin seat) and `Limits::admin_seats` (0 by default: no
+  change); `Context::grant`; `DeviceManager::set_reset_cause` and
+  `reset_cause` (GetResetCause still answers PowerOn until a device sets
+  another); `DeviceManagerHook::set_device_name_granted` (provided: it
+  calls `set_device_name`, so an existing hook works as before);
+  `FirmwareManager` over a `FirmwareHost` (an update in AES70's order,
+  refused while locked, `NotImplemented` for a hosted program) with
+  `firmware::ImageHeader`; `DeviceTimeManager` with a time source;
+  `MediaClockManager`; ready-made `AudioLevelSensor` (at most one change
+  per 100 ms), `FilterClassical`, `IdentificationActuator`,
+  `CounterSetAgent`; `controls::preamp` (`add_channel`, `PreampHook`, the
+  mute around a pad or phantom change, phantom only by a session or
+  `restore_after_power_loss`, lazy gain saves with `LazySaver`).
+- `anyway-control-discovery`: the device core's TXT keys, `AnywayKeys`
+  (`anyway`, `aid`, `caps`, `st`, `fw`), `Txt::with_anyway` and
+  `Txt::anyway`.
+- `anyway-control-nmos`: `IdScheme::from_device_id` and
+  `Uuid::device_id_from_eui48`, with their namespaces.
+- `anyway-control-net` (feature `web`): `WebOptions::device_core()` (the
+  local-network Origin rule) and `WebOptions::with_sdp`, which serves
+  `/sdp/<endpoint>` as `application/sdp`; `WebOptions::sdp` is a new
+  field (the struct is `non_exhaustive`).
+- Breaking changes: none to an existing API. Behaviour changes: none
+  unless a device opts in (`Limits::admin_seats`, `set_reset_cause`,
+  `WebOptions::device_core`).
+
 ## 0.1.0-alpha.9 (2026-12-18)
 
 - `anyway-control-net` (feature `web`): an allowed-origins list that can
