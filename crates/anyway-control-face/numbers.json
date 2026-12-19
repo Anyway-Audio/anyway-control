@@ -1,0 +1,223 @@
+{
+  "register": "anyway-control-face",
+  "provisional": true,
+  "organisation_id": [255, 255, 255],
+  "organisation_id_placeholder": true,
+  "core_version": 1,
+  "classes": {
+    "AnywayDevice": {
+      "index": 2,
+      "class_id": [1, 2, 65535, 255, 65535, 2],
+      "class_version": 1,
+      "role": "Anyway Device",
+      "object": 4097,
+      "methods": {
+        "GetDeviceInfo": "3.1",
+        "GetStates": "3.2",
+        "GetSendStates": "3.3",
+        "GetDeviceStates": "3.4",
+        "RepickSendGroup": "3.5",
+        "GetClock": "3.6",
+        "SetClockSettings": "3.7",
+        "GetHistory": "3.8",
+        "GetMyAccess": "3.9",
+        "GetLatencies": "3.10",
+        "SetLinkOffset": "3.11",
+        "GetPowerLossRestore": "3.12",
+        "SetPowerLossRestore": "3.13",
+        "Restart": "3.14",
+        "FactoryReset": "3.15"
+      },
+      "properties": {
+        "DeviceInfo": "3.1",
+        "States": "3.2",
+        "SendStates": "3.3",
+        "DeviceStates": "3.4",
+        "Clock": "3.5",
+        "PowerLossRestore": "3.6"
+      },
+      "events": {
+        "HistoryAdded": "3.1"
+      }
+    },
+    "AnywayEngine": {
+      "index": 3,
+      "class_id": [1, 2, 65535, 255, 65535, 3],
+      "class_version": 1,
+      "role": "Anyway Engine",
+      "object": 4098,
+      "methods": {
+        "GetStreamsSeen": "3.1",
+        "GetDevicesFound": "3.2",
+        "GetWebURL": "3.3",
+        "GetAlerts": "3.4",
+        "GetHealth": "3.5",
+        "GetClockHistory": "3.6",
+        "GetEvents": "3.7"
+      },
+      "properties": {
+        "StreamsSeen": "3.1",
+        "DevicesFound": "3.2",
+        "WebURL": "3.3",
+        "Alerts": "3.4",
+        "Health": "3.5"
+      },
+      "events": {
+        "EventAdded": "3.1"
+      }
+    }
+  },
+  "roles": {"streams": "Streams", "device": "Anyway Device", "engine": "Anyway Engine"},
+  "txt": {"keys": ["anyway", "aid", "caps", "st", "fw"], "fw_max_len": 23, "key_max_len": 9},
+  "adaptation": {"stream": "anyway-route-stream 1", "send": "anyway-route-send 1", "legacy_stream": "cielo-stream 1", "legacy_send": "cielo-send 1"},
+  "namespaces": {"nmos": "e25efd54-a575-49eb-bb0c-29a6bf29e2b4", "hardware_aid": "3fad98f0-0ef2-4bad-bc2c-067f3ecc10b1"},
+  "class_index": {
+    "AnywayRouteSubscriptions (withdrawn)": 1,
+    "AnywayDevice": 2,
+    "AnywayEngine": 3,
+    "reserved: card": 4,
+    "reserved: hub": 5,
+    "testing: first": 65280,
+    "testing: last": 65534
+  },
+  "objects": {
+    "Streams": 4096,
+    "Anyway Device": 4097,
+    "Anyway Engine": 4098
+  },
+  "caps": {
+    "sends": 0,
+    "receives": 1,
+    "follows_by_name": 2,
+    "page_host": 3,
+    "engine_facts": 4,
+    "nmos_node": 5,
+    "nmos_proxy": 6,
+    "issuer": 7,
+    "relay": 8,
+    "aggregator": 9,
+    "keeper": 10,
+    "second_port": 11,
+    "preamp": 12,
+    "secure_transport": 13,
+    "hosted": 14,
+    "rtsp": 15
+  },
+  "st": {
+    "unclaimed": 0,
+    "locked": 1,
+    "failsafe": 2,
+    "store_fell_back": 3,
+    "firmware_trial": 4,
+    "unofficial_firmware": 5,
+    "owner_install_open": 6
+  },
+  "fine": {
+    "disabled": 0,
+    "missing": 1,
+    "found": 2,
+    "receiving": 3,
+    "conflict": 4,
+    "format_mismatch": 5,
+    "no_output_device": 6,
+    "no_outputs": 7
+  },
+  "flags": {
+    "unit_replaced": 1,
+    "renamed": 2,
+    "clock_holdover": 4,
+    "clock_changed": 8,
+    "stream_clock": 16,
+    "second_path_not_played": 32,
+    "name_conflict": 64,
+    "first_path_down": 128,
+    "second_path_down": 256,
+    "resyncing": 512
+  },
+  "send_fine": {
+    "disabled": 0,
+    "sending": 1,
+    "opening": 2,
+    "needs_wired": 3,
+    "no_network": 4,
+    "no_clock": 5,
+    "no_source": 6,
+    "source_missing": 7,
+    "failed": 8,
+    "unsupported": 9,
+    "conflict": 10,
+    "name_conflict": 11
+  },
+  "send_flags": {
+    "high_latency": 1,
+    "own_clock": 2,
+    "packets_failing": 4,
+    "serving_clock": 8,
+    "name_taken": 16
+  },
+  "error_halt": {
+    "name_conflict": 1,
+    "format": 2,
+    "send_format": 3,
+    "send_conflict": 4,
+    "send_name": 5
+  },
+  "device_state": {
+    "needs_wired_network": 1,
+    "no_input_device": 2,
+    "store_older_copy": 3,
+    "store_factory": 4,
+    "card_first": 16,
+    "card_last": 19
+  },
+  "time_source": {
+    "not_set": 0,
+    "ptp_tai": 1,
+    "system": 2
+  },
+  "source_kind": {
+    "device": 0,
+    "local": 1,
+    "anonymous": 2,
+    "paired": 3,
+    "site_member": 4,
+    "engine": 5,
+    "token": 6,
+    "other": 255
+  },
+  "via": {
+    "none": 0,
+    "tcp": 1,
+    "websocket": 2,
+    "tls": 3,
+    "websocket_tls": 4,
+    "nmos": 5,
+    "local": 6,
+    "other": 7
+  },
+  "access_role": {
+    "viewer": 1,
+    "operator": 2,
+    "admin": 3
+  },
+  "clock_known": {
+    "leader_identity": 1,
+    "leader_quality": 2,
+    "own_identity": 4,
+    "own_dataset": 8,
+    "offset": 16,
+    "jitter": 32,
+    "steadiness": 64,
+    "timestamping": 128
+  },
+  "clock_role": {
+    "none": 0,
+    "leading": 1,
+    "following": 2,
+    "alone": 3
+  },
+  "latency_kind": {
+    "link_offset": 1,
+    "input": 2
+  }
+}

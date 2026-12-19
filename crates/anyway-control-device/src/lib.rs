@@ -8,11 +8,13 @@ extern crate alloc;
 extern crate std;
 
 mod access;
+mod authz;
 mod base;
 mod block;
 mod context;
 pub mod controls;
 mod device;
+pub mod firmware;
 mod handle;
 mod locks;
 /// One trait per class of the model, for a device author to implement, and
@@ -27,18 +29,25 @@ mod setup;
 mod subscriptions;
 #[cfg(feature = "test-support")]
 pub mod testing;
+mod time;
 mod tree;
 
-pub use access::{is_read, method_access, Access};
+pub use access::{is_read, method_access, Access, Need, Role};
+pub use authz::{
+    Authorizer, AuthzRequest, Decision, Grant, Principal, PrincipalKind, Refusal, RoleAuthorizer,
+    Via,
+};
 pub use base::MAX_TEXT_LEN;
 pub use base::{AgentBase, WorkerBase};
 pub use block::Block;
 pub use context::{Context, RaisedEvent, SessionId};
 pub use device::{Admitted, Device};
+pub use firmware::{FirmwareHost, FirmwareManager};
 pub use handle::{AddError, Handle};
 pub use managers::{DeviceManager, DeviceManagerHook, SubscriptionManager};
 pub use object::{ClassDispatch, Object};
 pub use setup::{DeviceInfo, Limits};
+pub use time::{DeviceClock, DeviceTimeManager, MediaClockManager};
 pub use tree::Tree;
 
 /// The object model (`anyway-control-model`): class descriptions, method,
@@ -80,7 +89,7 @@ pub const PROVISIONAL: &[&str] = &[
     "every other field of OcaManufacturer and OcaProduct is empty or zero",
     "GetDeviceRole answers an empty string until a DeviceManagerHook accepts a role",
     "GetMessage answers an empty string until a DeviceManagerHook accepts a message",
-    "GetResetCause answers PowerOn",
+    "GetResetCause answers PowerOn until the device sets another with DeviceManager::set_reset_cause; the model gives ResetCause no change event, so a change raises nothing",
     "GetOperationalState answers NormalOperation with no details until the device sets another with DeviceManager::set_operational_state",
     "set_operational_state keeps the generic state and the details as the device gives them, without checking the details; PropertyChanged for property 3.17 is raised when either differs from the one held",
     "the subscription manager is always present at object 4",
@@ -198,8 +207,23 @@ pub const PROVISIONAL: &[&str] = &[
     "when max_sessions sessions are open, a new one takes the place of the session without a heartbeat that has been silent longest, if that is at least min_idle_evict_ms; otherwise it is refused",
     "a session whose keep-alive interval is longer than Limits::max_trusted_keep_alive_ms (default 60_000 ms) counts as one without a heartbeat for that rule, its heartbeat and its own timeout running as announced: a well-behaved controller with a longer interval (two minutes, say) loses its seat to a newcomer in a full table once it is the longest silent of those sessions and has been silent at least min_idle_evict_ms; raise max_trusted_keep_alive_ms to keep such controllers",
     "a read-only session (Access::ReadOnly) is answered PermissionDenied, before the lock check and before any object code runs, for every method that is not a read; a read is a method whose model name (the current name for the ID as called) starts with Get, OcaBlock's Find methods and FetchCurrentParameterData (AES70-2-2024 Annex E, clause E.7), OcaSubscriptionManager's Add and Remove subscription methods (every form) and OcaLog's OpenRetrievalSession, RetrieveRecords and CloseRetrievalSession; every other method, a method the class does not define included, is a write (AES70-1-2024 clause 25 leaves access control to the application)",
-    "an object can open a method to read-only sessions, or close one, through Object::method_access; every ready-made object keeps the rule of is_read",
+    "an object can open a method to read-only sessions, or close one, through Object::method_access; every ready-made object keeps the rule of method_access",
+    "every method has a Need: Read when is_read; Operate for an actuator's own writes (OcaSwitch's position names and enable flags and the filters' SetSampleRate excepted) and the writes method_access lists (preset recall but not ApplyParameterData, matrix crosspoint, media transport routing by one rule in every model, recorder transport controls, ramps); the lock methods Operate on a class that has an Operate method and Administer on any other; Administer for everything else, a method the class does not define included",
+    "roles: a viewer meets Read, an operator Read and Operate, an admin every need; Access::ReadOnly is a viewer and Access::Full an admin",
+    "every command from a session is put to the device's Authorizer (by default RoleAuthorizer: the session's role meets the method's need) before the lock check and before any object code runs; a refusal answers PermissionDenied or Locked",
+    "a session whose role is Viewer counts against Limits::read_only_seats; an operator or admin does not",
     "read-only sessions hold at most Limits::read_only_seats of the session table (max_read_only_sessions, by default half of max_sessions rounded down); a read-only newcomer past it, or one arriving at a full table, may take the place of a read-only session only, under the idle rule, and is refused otherwise",
     "with the session table full, a full newcomer takes the place of a read-only session while any is open (the idle one silent longest, else the one silent longest, lowest id on a tie, whatever its heartbeat), and of a full session, by the idle rule, only when none is",
-    "Device::set_access lowering a session to read-only releases its locks (announcing their end) and turns notifications it turned off on again; its subscriptions stay",
+    "Device::set_access or set_role releases a session's locks (announcing their end) and turns notifications it turned off on again when its new role loses Need::Administer or Need::Operate that the old one met; its subscriptions stay",
+    "Limits::admin_seats seats are kept for admin sessions: while fewer admins than that are open, a newcomer that is not an admin sees the table as full that many seats early, less the admins open, and is admitted only under the rules of a full table",
+    "Limits::small() is the device core's minimum: 8 sessions, 4 read-only seats, 256 subscriptions per session, 64 KiB queued per session, one admin seat",
+    "the firmware manager's update runs StartUpdateProcess, BeginActiveImageUpdate, AddImageData (consecutive IDs from the first given, each chunk 1 to max_chunk bytes, 8 KiB by default), VerifyImage, EndActiveImageUpdate, EndUpdateProcess; a step out of that order is InvalidRequest, a new StartUpdateProcess from the same session abandons an open process, a step from another session is InvalidRequest, the process is abandoned when its session closes, every step but GetComponentVersions answers Locked while the host's lock is on and NotImplemented for a hosted program, and BeginPassiveComponentUpdate answers NotImplemented",
+    "the firmware image header is AWFW, header version 1, model code, component, version, body length and SHA-256 of the body, 60 bytes big-endian; component 1 is the main image; VerifyImage is ProcessingFailed before the host is asked unless the header reads, its model code is the host's, its component is the one begun and the bytes written are the header and the body length it states, and a chunk past that length is ParameterOutOfRange",
+    "a ready-made AudioLevelSensor raises PropertyChanged at most once per 100 ms, carrying the peak held since the last one; its law is Peak",
+    "a preamp switch mutes the channel's own send before a pad or phantom change and saves the change before answering, and never unmutes: the host unmutes once the ramp or the relay has settled; a failed save switches it back and answers DeviceError; the preamp's mute and its low cut's on/off are saved before answering, its gain and the low cut's frequency and order lazily; the low cut's on/off needs Operate, like its frequency",
+    "phantom power is changed only by a session's call, on or off, and while the device lock is on only by the session that holds it, with the switch's role (normal lock rules: every other session, and every session while the unit itself holds the lock, is answered Locked); it is turned on otherwise only by PreampSwitch::restore_after_power_loss, and the device's own code is answered PermissionDenied",
+    "a preamp gain takes the hardware's step and raises PropertyChanged with the value taken whenever it differs from the value asked for; it is saved lazily",
+    "FilterClassical's SetMultiple mask bits are 0 frequency, 1 passband, 2 shape, 3 order, 4 parameter; one value out of range refuses the whole call",
+    "a ready-made CounterSetAgent raises nothing when its counters change",
+    "the DeviceTimeManager's SetDeviceTime answers NotImplemented: the device time follows its source",
 ];

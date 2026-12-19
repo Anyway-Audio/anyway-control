@@ -224,7 +224,7 @@ opened(id, now)                  receive(id, bytes: Uint8Array | ArrayBuffer, no
 closed(id, now)                  transmit(): Uint8Array
 handleTimeout(now)               nextDeadline(): number | undefined
 retryNow(now)                    setKeepAlive(ms, now)
-close(now)
+close(now)                       setRole(role)  "viewer", "operator", "admin" or ""
 state(): {state, reason, retryAt, failedAttempts, keepAliveMs, truncated,
           droppedNotifications, droppedEvents}
 identity(): {name, model, manufacturer, serial, version}
@@ -273,6 +273,15 @@ Each change has a `type`:
   for a subscription unsubscribed before its answer came. A refused one
   (`ok` false, any error but the connection closing) is removed: subscribe
   again to retry.
+- A refusal (Provisional): when the device answered `PermissionDenied` or
+  `Locked`, an `answer`, `subscribed` or `writeFailed` change also has
+  `refused` (`"permissionDenied"`: the session's role does not allow it;
+  `"locked"`: something is locked against it) and `role`, the session's
+  role as last given to `setRole`, or `null` when not known (the default;
+  AES70 has no method that tells it, so the host learns it from the
+  device's own API and passes it on). The page words the refusal ("ask an
+  admin", "locked") and greys what the role cannot use. In Rust:
+  `anyway_control_client::Error::refusal` and `Refusal`.
 - `notification`: `ono`, `event`, `name`, and `value` (for
   `PropertyChanged` also `property` and `id`); `data` (bytes) when it
   cannot be decoded, `exception: true` for an exception notification.

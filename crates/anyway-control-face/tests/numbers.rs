@@ -1,0 +1,163 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 Chase Fiore
+
+//! The register: `numbers.json` equals the constants, the classes' members
+//! are the register's, and the README lists every Provisional rule.
+
+use anyway_control_device::model::{ClassInfo, OCA_AGENT};
+use anyway_control_face::numbers::{self, class_index, device_members, engine_members};
+use anyway_control_face::{ANYWAY_DEVICE, ANYWAY_ENGINE};
+
+#[test]
+fn numbers_json_equals_the_constants() {
+    let made = numbers::numbers_json();
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/numbers.json");
+    if std::env::var_os("ANYWAY_WRITE_NUMBERS").is_some() {
+        std::fs::write(path, &made).unwrap();
+    }
+    let kept = std::fs::read_to_string(path).unwrap().replace("\r\n", "\n");
+    assert_eq!(
+        kept, made,
+        "numbers.json differs from numbers.rs: run with ANYWAY_WRITE_NUMBERS=1 to write it"
+    );
+}
+
+fn members_of(class: &ClassInfo) -> [Vec<(&'static str, (u16, u16))>; 3] {
+    [
+        class
+            .methods
+            .iter()
+            .map(|m| (m.name, (m.id.level, m.id.index)))
+            .collect(),
+        class
+            .properties
+            .iter()
+            .map(|p| (p.name, (p.id.level, p.id.index)))
+            .collect(),
+        class
+            .events
+            .iter()
+            .map(|e| (e.name, (e.id.level, e.id.index)))
+            .collect(),
+    ]
+}
+
+#[test]
+fn the_classes_have_the_registers_members_ids_and_versions() {
+    for (class, members, index) in [
+        (&ANYWAY_DEVICE, device_members(), class_index::DEVICE),
+        (&ANYWAY_ENGINE, engine_members(), class_index::ENGINE),
+    ] {
+        let got = members_of(class);
+        for k in 0..3 {
+            assert_eq!(got[k], members[k].to_vec(), "{}", class.name);
+        }
+        assert_eq!(class.class_id, &numbers::class_id(index));
+        assert_eq!(class.version, numbers::CLASS_VERSION);
+        assert!(class.is_a(&OCA_AGENT));
+        assert!(class.class_id.starts_with(OCA_AGENT.class_id));
+        assert_eq!(numbers::OCA_AGENT_CLASS_ID, OCA_AGENT.class_id);
+    }
+    assert_eq!(
+        numbers::class_id(class_index::DEVICE),
+        [1, 2, 0xFFFF, 0xFF, 0xFFFF, 2]
+    );
+}
+
+#[test]
+fn a_withdrawn_or_reserved_index_is_not_reused() {
+    let taken = [
+        class_index::ROUTE_SUBSCRIPTIONS_WITHDRAWN,
+        class_index::DEVICE,
+        class_index::ENGINE,
+        class_index::RESERVED_CARD,
+        class_index::RESERVED_HUB,
+    ];
+    for (i, a) in taken.iter().enumerate() {
+        for b in &taken[i + 1..] {
+            assert_ne!(a, b);
+        }
+        assert!(*a < class_index::TESTING_FIRST);
+    }
+}
+
+#[test]
+fn every_member_number_is_used_once() {
+    for members in [device_members(), engine_members()] {
+        for list in members {
+            for (i, a) in list.iter().enumerate() {
+                for b in &list[i + 1..] {
+                    assert_ne!(a.1, b.1, "{} and {}", a.0, b.0);
+                    assert_ne!(a.0, b.0);
+                }
+            }
+        }
+    }
+}
+
+/// The bullets of the README's "Provisional rules" section.
+fn readme_rules() -> Vec<&'static str> {
+    let readme = include_str!("../README.md");
+    let (_, section) = readme
+        .split_once("\n## Provisional rules\n")
+        .expect("a Provisional rules section");
+    let section = section.split("\n## ").next().unwrap_or(section);
+    section
+        .lines()
+        .filter_map(|l| l.strip_prefix("- "))
+        .collect()
+}
+
+#[test]
+fn the_readme_lists_every_provisional_rule() {
+    assert_eq!(readme_rules(), anyway_control_face::PROVISIONAL);
+}
+
+#[test]
+fn numbers_md_names_every_group_of_the_register() {
+    let md = include_str!("../NUMBERS.md");
+    for key in [
+        "class_index",
+        "caps",
+        "st",
+        "fine",
+        "flags",
+        "send_fine",
+        "send_flags",
+        "error_halt",
+        "device_state",
+        "time_source",
+        "source_kind",
+        "via",
+        "access_role",
+        "clock_known",
+        "clock_role",
+        "latency_kind",
+    ] {
+        assert!(md.contains(&format!("`{key}`")), "NUMBERS.md lacks `{key}`");
+    }
+    assert!(md.contains(numbers::NMOS_NAMESPACE));
+    assert!(md.contains(numbers::HARDWARE_AID_NAMESPACE));
+}
+
+#[test]
+fn the_faces_device_ids_are_nmoss() {
+    use anyway_control_face::id;
+    use anyway_control_nmos::{IdScheme, Uuid};
+    for mac in [[0u8; 6], [0x02, 0x11, 0x22, 0x33, 0x44, 0x55], [0xff; 6]] {
+        let aid = id::device_id_from_eui48(mac);
+        assert_eq!(aid, Uuid::device_id_from_eui48(mac));
+        assert_eq!(
+            &id::nmos_node_id(&aid),
+            IdScheme::from_device_id(aid).node().as_bytes()
+        );
+    }
+    assert_eq!(
+        id::EUI48_NAMESPACE,
+        *anyway_control_nmos::EUI48_NAMESPACE.as_bytes()
+    );
+    assert_eq!(
+        id::DEVICE_ID_NAMESPACE,
+        *anyway_control_nmos::DEVICE_ID_NAMESPACE.as_bytes()
+    );
+}

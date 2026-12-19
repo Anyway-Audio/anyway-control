@@ -26,7 +26,8 @@ pub use table::{
 };
 pub use transport::{ServiceTypeError, Transport};
 pub use txt::{
-    PathError, Txt, TxtEntry, MAX_PATH_LEN, MAX_TXT_STRINGS, MAX_TXT_STRING_LEN, PROTOVERS, TXTVERS,
+    AnywayKeyError, AnywayKeys, PathError, Txt, TxtEntry, ANYWAY_VERSION, MAX_FW_LEN, MAX_PATH_LEN,
+    MAX_TXT_STRINGS, MAX_TXT_STRING_LEN, PROTOVERS, TXTVERS,
 };
 
 /// This crate's rules that neither the standard as this project has read it
@@ -45,4 +46,7 @@ pub const PROVISIONAL: &[&str] = &[
     "a received port is any port but 0; the port range 49152 to 65535 that the compliance tool asks of devices is not checked",
     "find chooses 250 ms after it first sees the name (FindOptions::settle), not at its timeout: answers shared by several responders come 20 to 120 ms after a question (RFC 6762 §6), so a host that claims the name later than that is not seen by that find",
     "an announced device keeps one instance name for all its services: a conflict on one moves them all to the next number; a second port (or path) for a service type cannot share that name and is not announced",
+    "the Anyway keys follow txtvers, protovers and path, in the order anyway, aid, caps, st, fw; anyway=1 is the version of the keys and of the device core contract, never a level letter",
+    "aid is exactly 32 lower-case hex digits when written and read in either case; caps and st are lower-case hex without leading zeros when written and 1 to 8 hex digits when read; fw is 1 to 23 bytes from ! to ~; a record whose anyway key is absent or not a number, or whose other Anyway keys do not read, has no Anyway keys",
+    "capability and state bits a reader does not know are kept as received and ignored",
 ];

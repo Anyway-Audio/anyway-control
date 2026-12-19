@@ -313,3 +313,171 @@ impl fmt::Display for PathError {
 }
 
 impl core::error::Error for PathError {}
+
+/// The version of the Anyway keys, and of the device core contract, that
+/// [`Txt::with_anyway`] announces as `anyway=1`. (Provisional.)
+pub const ANYWAY_VERSION: u16 = 1;
+
+/// The longest `fw=` value: `major.minor.build`, at most 23 characters.
+pub const MAX_FW_LEN: usize = 23;
+
+/// The Anyway keys of an AES70 service's TXT record, after `txtvers` and
+/// `protovers` (and `path`): `anyway=1`, `aid=` (the device ID, exactly 32
+/// lower-case hex digits), `caps=` and `st=` (the capability and state
+/// bits, lower-case hex without leading zeros) and `fw=` (the firmware
+/// version, at most [`MAX_FW_LEN`] characters). A reader ignores the bits
+/// it does not know: they are kept here as received. (Provisional.)
+///
+/// ```
+/// use anyway_control_discovery::{AnywayKeys, Transport, Txt};
+///
+/// let keys = AnywayKeys::new([0x3f; 16], 0b11, 0, "1.0.7");
+/// let txt = Txt::for_service(Transport::Tcp, None)
+///     .unwrap()
+///     .with_anyway(&keys)
+///     .unwrap();
+/// assert_eq!(txt.to_strings()[2], b"anyway=1");
+/// assert_eq!(txt.to_strings()[4], b"caps=3");
+/// assert_eq!(Txt::parse(txt.to_strings()).anyway(), Some(keys));
+/// ```
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AnywayKeys {
+    /// `anyway=`: the version of the keys and of the device core.
+    pub version: u16,
+    /// `aid=`: the device ID.
+    pub aid: [u8; 16],
+    /// `caps=`: the capability bits.
+    pub caps: u32,
+    /// `st=`: the state bits.
+    pub st: u32,
+    /// `fw=`: the firmware version.
+    pub fw: String,
+}
+
+impl AnywayKeys {
+    /// The keys of version [`ANYWAY_VERSION`].
+    pub fn new(aid: [u8; 16], caps: u32, st: u32, fw: impl Into<String>) -> AnywayKeys {
+        AnywayKeys {
+            version: ANYWAY_VERSION,
+            aid,
+            caps,
+            st,
+            fw: fw.into(),
+        }
+    }
+
+    /// Whether capability bit `bit` is set.
+    pub fn has_cap(&self, bit: u32) -> bool {
+        bit < 32 && self.caps & (1 << bit) != 0
+    }
+
+    /// Whether state bit `bit` is set.
+    pub fn has_state(&self, bit: u32) -> bool {
+        bit < 32 && self.st & (1 << bit) != 0
+    }
+}
+
+/// Why [`Txt::with_anyway`] refused the keys.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum AnywayKeyError {
+    /// `fw` is empty, longer than [`MAX_FW_LEN`], or holds a byte outside
+    /// `!` to `~`.
+    Fw,
+    /// The record already has an Anyway key.
+    Repeated,
+}
+
+impl fmt::Display for AnywayKeyError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            AnywayKeyError::Fw => "the firmware version is empty, too long or not printable",
+            AnywayKeyError::Repeated => "the record already has the Anyway keys",
+        })
+    }
+}
+
+impl core::error::Error for AnywayKeyError {}
+
+/// The Anyway keys, in the order they are written.
+const ANYWAY_KEYS: [&str; 5] = ["anyway", "aid", "caps", "st", "fw"];
+
+fn hex_digit(n: u8) -> u8 {
+    b"0123456789abcdef"[usize::from(n & 15)]
+}
+
+impl Txt {
+    /// The record with the Anyway keys of `keys` added after those it has,
+    /// in the order `anyway`, `aid`, `caps`, `st`, `fw`.
+    ///
+    /// # Errors
+    ///
+    /// [`AnywayKeyError::Fw`] for a firmware version that is not 1 to
+    /// [`MAX_FW_LEN`] bytes from `!` to `~`; [`AnywayKeyError::Repeated`]
+    /// when the record holds one of the keys already.
+    pub fn with_anyway(mut self, keys: &AnywayKeys) -> Result<Txt, AnywayKeyError> {
+        let fw = keys.fw.as_bytes();
+        if fw.is_empty() || fw.len() > MAX_FW_LEN || !fw.iter().all(|b| (0x21..=0x7e).contains(b)) {
+            return Err(AnywayKeyError::Fw);
+        }
+        if ANYWAY_KEYS.iter().any(|k| self.get(k).is_some()) {
+            return Err(AnywayKeyError::Repeated);
+        }
+        let mut aid = Vec::with_capacity(32);
+        for b in keys.aid {
+            aid.push(hex_digit(b >> 4));
+            aid.push(hex_digit(b));
+        }
+        let entry = |key: &str, value: Vec<u8>| TxtEntry {
+            key: String::from(key),
+            value: Some(value),
+        };
+        self.entries.push(TxtEntry::number("anyway", keys.version));
+        self.entries.push(entry("aid", aid));
+        self.entries.push(entry(
+            "caps",
+            alloc::format!("{:x}", keys.caps).into_bytes(),
+        ));
+        self.entries
+            .push(entry("st", alloc::format!("{:x}", keys.st).into_bytes()));
+        self.entries.push(entry("fw", fw.to_vec()));
+        Ok(self)
+    }
+
+    /// The Anyway keys of a received record, read leniently: `None` when
+    /// `anyway` is absent or not a decimal number, or when `aid` is not 32
+    /// hex digits (either case), `caps` or `st` not 1 to 8 hex digits, or
+    /// `fw` absent or longer than [`MAX_FW_LEN`]. Bits not known to the
+    /// reader are kept as received, for it to ignore.
+    pub fn anyway(&self) -> Option<AnywayKeys> {
+        let version = self.number("anyway")?;
+        let aid_text = self.get("aid")?.value()?;
+        if aid_text.len() != 32 {
+            return None;
+        }
+        let mut aid = [0u8; 16];
+        for (i, pair) in aid_text.chunks(2).enumerate() {
+            let hi = (pair[0] as char).to_digit(16)?;
+            let lo = (pair[1] as char).to_digit(16)?;
+            aid[i] = (hi * 16 + lo) as u8;
+        }
+        let hex32 = |key: &str| -> Option<u32> {
+            let v = self.get(key)?.value()?;
+            if v.is_empty() || v.len() > 8 || !v.iter().all(u8::is_ascii_hexdigit) {
+                return None;
+            }
+            u32::from_str_radix(core::str::from_utf8(v).ok()?, 16).ok()
+        };
+        let fw = self.get("fw")?.value()?;
+        if fw.len() > MAX_FW_LEN {
+            return None;
+        }
+        Some(AnywayKeys {
+            version,
+            aid,
+            caps: hex32("caps")?,
+            st: hex32("st")?,
+            fw: String::from(core::str::from_utf8(fw).ok()?),
+        })
+    }
+}

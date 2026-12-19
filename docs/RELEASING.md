@@ -6,10 +6,14 @@ agent ever reads or handles a crates.io token.
 
 ## What is published
 
-Seven crates, in dependency order: `anyway-control-model`,
-`anyway-control-ocp1`, `anyway-control-device`, `anyway-control-client`,
-`anyway-control-net`, `anyway-control-discovery`, `anyway-control-web`
-(the order of `PUBLISH_ORDER` in `.github/workflows/publish.yml`).
+Eight crates, in dependency order: `anyway-control-model`,
+`anyway-control-ocp1`, `anyway-control-device`, `anyway-control-face`,
+`anyway-control-client`, `anyway-control-net`, `anyway-control-discovery`,
+`anyway-control-web` (the order of `PUBLISH_ORDER` in
+`.github/workflows/publish.yml`). `anyway-control-face` is not on
+crates.io yet: like `anyway-control-discovery`, its first publish is by
+hand, before its trusted publisher is set. Its dev-dependency on
+`anyway-control-nmos` is by path only, so it is left out of the package.
 `anyway-control-gen` and `anyway-control-cli` have `publish = false`.
 All seven are on crates.io at `0.1.0-alpha.9`, published through
 `publish.yml`. `0.1.0-alpha.7` was the first release under these names for

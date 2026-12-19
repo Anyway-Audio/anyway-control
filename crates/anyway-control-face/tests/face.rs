@@ -1,0 +1,1459 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 Chase Fiore
+
+//! The face's rules, run against the in-memory VirtualHost over a test
+//! peer: the transport object's endpoints, maps, paths, commands, labels,
+//! adaptation data and counters; sends; the AnywayDevice members; access;
+//! what is raised and when.
+
+use anyway_control_device::model::{
+    object_numbers, oca_device_manager as dm, oca_media_transport_application as mta, oca_root,
+    oca_subscription_manager as sm, EventId, OcaClassIdentification, OcaCounterSet,
+    OcaDeviceGenericState, OcaDeviceOperationalState, OcaEvent, OcaEventID, OcaIODirection,
+    OcaMediaStreamEndpoint, OcaMediaStreamEndpointCommand as Command,
+    OcaMediaStreamEndpointState as EpState, OcaMediaStreamEndpointStatus, OcaMultiMap,
+    OcaNotificationDeliveryMode, OcaPort, OcaPortID, OcaStatus, PropertyId,
+    OCA_MEDIA_TRANSPORT_APPLICATION,
+};
+use anyway_control_device::ocp1::{decode_pdu, from_bytes, Pdu, PropertyChangedRaw};
+use anyway_control_device::testing::Peer;
+use anyway_control_device::{Device, DeviceInfo, Grant, Limits, Need, Principal, Role, Via};
+use anyway_control_face::adaptation::{self, Adaptation};
+use anyway_control_face::numbers::{self, device as d, error_halt, flags, objects, st};
+use anyway_control_face::testing::{Pending, VirtualHost};
+use anyway_control_face::wire::*;
+use anyway_control_face::*;
+
+const AID: [u8; 16] = [0x3f, 0x10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x2a, 0x3f];
+
+struct Rig {
+    dev: Device,
+    face: Face,
+    host: MutexCell<VirtualHost>,
+}
+
+fn rig() -> Rig {
+    rig_with(VirtualHost::new(AID, 2, 2))
+}
+
+fn rig_with(h: VirtualHost) -> Rig {
+    let host = MutexCell::new(h);
+    let mut info = DeviceInfo::default();
+    info.name = host.lock().settings().name.clone();
+    let mut dev = Device::new(info, Limits::small());
+    let face = build(&mut dev, host.clone(), FaceOptions::default()).unwrap();
+    // What the boot said is not news to a controller that connects later.
+    host.lock().take_notices(&mut Vec::new());
+    Rig { dev, face, host }
+}
+
+fn grant(role: Role) -> Grant {
+    Grant::new(Principal::anonymous().with_name("tester"), role, Via::Tcp)
+}
+
+impl Rig {
+    fn peer(&mut self, role: Role) -> Peer {
+        Peer::connect_as(&mut self.dev, grant(role))
+    }
+
+    fn announce(&mut self) {
+        announce(&mut self.dev, &self.face, &self.host);
+    }
+
+    fn writes(&self) -> u32 {
+        self.host.lock().store().writes
+    }
+}
+
+fn sdp(name: &str, channels: u16) -> String {
+    format!(
+        "v=0\r\no=- 1 1 IN IP4 192.0.2.10\r\ns={name}\r\nc=IN IP4 239.69.1.1/32\r\nt=0 0\r\nm=audio 5004 RTP/AVP 96\r\na=rtpmap:96 L24/48000/{channels}\r\na=ptime:1\r\n"
+    )
+}
+
+fn out(n: u16) -> OcaPortID {
+    OcaPortID {
+        direction: OcaIODirection::Output,
+        index: n,
+    }
+}
+
+fn input(n: u16) -> OcaPortID {
+    OcaPortID {
+        direction: OcaIODirection::Input,
+        index: n,
+    }
+}
+
+fn endpoint(
+    name: &str,
+    sdp: Option<String>,
+    map: &[(u16, u16)],
+    set: u16,
+) -> OcaMediaStreamEndpoint {
+    OcaMediaStreamEndpoint {
+        id_internal: 0,
+        id_external: Vec::new(),
+        direction: OcaIODirection::Input,
+        user_label: format!("{name} in"),
+        network_assignment_i_ds: Vec::new(),
+        stream_mode_capability_i_ds: Vec::new(),
+        clock_o_no: 0,
+        channel_map_dynamic: true,
+        channel_map: OcaMultiMap(map.iter().map(|&(c, o)| (c, out(o))).collect()),
+        alignment_level: 0.0,
+        current_stream_mode: anyway_control_face::transport::no_stream_mode(),
+        security_type: anyway_control_device::model::OcaSecurityType::None,
+        stream_cast_mode: anyway_control_device::model::OcaMediaStreamCastMode::Unknown,
+        adaptation_data: adaptation::write(&Adaptation {
+            name: name.to_string(),
+            identity: None,
+            sdp,
+        }),
+        redundant_set_id: set,
+    }
+}
+
+fn send_ep(name: &str, sources: &[u16]) -> OcaMediaStreamEndpoint {
+    let mut e = endpoint(name, None, &[], 0);
+    e.direction = OcaIODirection::Output;
+    e.user_label = name.to_string();
+    e.adaptation_data = Vec::new();
+    e.channel_map = OcaMultiMap((1..).zip(sources).map(|(c, &n)| (c, input(n))).collect());
+    e
+}
+
+fn add(
+    p: &mut Peer,
+    r: &mut Rig,
+    e: OcaMediaStreamEndpoint,
+) -> Result<OcaMediaStreamEndpoint, OcaStatus> {
+    p.call(
+        &mut r.dev,
+        objects::STREAMS,
+        mta::ADD_ENDPOINT,
+        &(e, EpState::Ready),
+    )
+    .map(|(e,): (OcaMediaStreamEndpoint,)| e)
+}
+
+fn endpoints(p: &mut Peer, r: &mut Rig) -> Vec<OcaMediaStreamEndpoint> {
+    let (all,): (Vec<OcaMediaStreamEndpoint>,) = p
+        .call(&mut r.dev, objects::STREAMS, mta::GET_ENDPOINTS, &())
+        .unwrap();
+    all
+}
+
+fn status(p: &mut Peer, r: &mut Rig, id: u32) -> OcaMediaStreamEndpointStatus {
+    let (s,): (OcaMediaStreamEndpointStatus,) = p
+        .call(
+            &mut r.dev,
+            objects::STREAMS,
+            mta::GET_ENDPOINT_STATUS,
+            &(id,),
+        )
+        .unwrap();
+    s
+}
+
+fn subscribe(p: &mut Peer, r: &mut Rig, ono: u32, event: (u16, u16)) {
+    let event = OcaEvent {
+        emitter_o_no: ono,
+        event_id: OcaEventID {
+            def_level: event.0,
+            event_index: event.1,
+        },
+    };
+    let () = p
+        .call(
+            &mut r.dev,
+            object_numbers::SUBSCRIPTION_MANAGER,
+            sm::ADD_SUBSCRIPTION2,
+            &(event, OcaNotificationDeliveryMode::Normal, Vec::<u8>::new()),
+        )
+        .unwrap();
+}
+
+/// What was raised: (emitter, event, data).
+fn notified(p: &mut Peer, r: &mut Rig) -> Vec<(u32, EventId, Vec<u8>)> {
+    p.poll(&mut r.dev);
+    let mut all = Vec::new();
+    for pdu in p.take_notifications() {
+        let Pdu::Notifications2(ns) = decode_pdu(&pdu).unwrap().pdu else {
+            panic!("a new-style notification")
+        };
+        for n in ns {
+            all.push((n.emitter, n.event, n.data.to_vec()));
+        }
+    }
+    all
+}
+
+fn changed(all: &[(u32, EventId, Vec<u8>)], emitter: u32) -> Vec<PropertyId> {
+    all.iter()
+        .filter(|(e, ev, _)| *e == emitter && ev.level == 1 && ev.index == 1)
+        .map(|(_, _, data)| PropertyChangedRaw::parse(data).unwrap().property)
+        .collect()
+}
+
+fn value<T: anyway_control_device::ocp1::Decode>(
+    all: &[(u32, EventId, Vec<u8>)],
+    emitter: u32,
+    property: PropertyId,
+) -> Option<T> {
+    all.iter().rev().find_map(|(e, ev, data)| {
+        if *e != emitter || ev.level != 1 {
+            return None;
+        }
+        let raw = PropertyChangedRaw::parse(data).unwrap();
+        (raw.property == property).then(|| from_bytes(raw.value).unwrap())
+    })
+}
+
+#[test]
+fn the_objects_are_found_by_role_with_their_class_ids() {
+    let mut r = rig();
+    let mut p = r.peer(Role::Viewer);
+    for (ono, class) in [
+        (objects::STREAMS, &OCA_MEDIA_TRANSPORT_APPLICATION),
+        (objects::DEVICE, &ANYWAY_DEVICE),
+    ] {
+        let (id,): (OcaClassIdentification,) = p
+            .call(&mut r.dev, ono, oca_root::GET_CLASS_IDENTIFICATION, &())
+            .unwrap();
+        assert_eq!(id.class_id.0, class.class_id);
+        assert_eq!(id.class_version, class.version);
+    }
+    assert_eq!(
+        r.dev.tree().role(objects::STREAMS),
+        Some(numbers::roles::STREAMS)
+    );
+    assert_eq!(
+        r.dev.tree().role(objects::DEVICE),
+        Some(numbers::roles::DEVICE)
+    );
+    // A device without engine facts has no engine object.
+    assert!(r.face.engine.is_none());
+    let x: Result<(OcaClassIdentification,), _> = p.call(
+        &mut r.dev,
+        objects::ENGINE,
+        oca_root::GET_CLASS_IDENTIFICATION,
+        &(),
+    );
+    assert_eq!(x, Err(OcaStatus::BadONo));
+    // Members past the register answer BadMethod (to an admin: an unknown
+    // method needs Administer).
+    let mut admin = r.peer(Role::Admin);
+    let x: Result<(), _> = admin.call(
+        &mut r.dev,
+        objects::DEVICE,
+        anyway_control_device::model::MethodId {
+            level: 3,
+            index: 16,
+        },
+        &(),
+    );
+    assert_eq!(x, Err(OcaStatus::BadMethod));
+}
+
+#[test]
+fn ports_are_the_outputs_then_the_inputs() {
+    let mut r = rig();
+    let mut p = r.peer(Role::Viewer);
+    let (ports,): (Vec<OcaPort>,) = p
+        .call(&mut r.dev, objects::STREAMS, mta::GET_PORTS, &())
+        .unwrap();
+    let ids: Vec<(OcaIODirection, u16, String)> = ports
+        .into_iter()
+        .map(|p| (p.id.direction, p.id.index, p.role))
+        .collect();
+    assert_eq!(
+        ids,
+        [
+            (OcaIODirection::Output, 1, "Output 1".to_string()),
+            (OcaIODirection::Output, 2, "Output 2".to_string()),
+            (OcaIODirection::Input, 1, "Input 1".to_string()),
+            (OcaIODirection::Input, 2, "Input 2".to_string()),
+        ]
+    );
+    let (sends, receivers): (u16, u16) = p
+        .call(
+            &mut r.dev,
+            objects::STREAMS,
+            mta::GET_MAX_ENDPOINT_COUNTS,
+            &(),
+        )
+        .unwrap();
+    assert_eq!((sends, receivers), (8, 8));
+    let (channels,): (u16,) = p
+        .call(
+            &mut r.dev,
+            objects::STREAMS,
+            mta::GET_MAX_CHANNELS_PER_ENDPOINT,
+            &(),
+        )
+        .unwrap();
+    assert_eq!(channels, 8);
+}
+
+#[test]
+fn an_added_receiver_is_saved_before_the_answer_and_listed() {
+    let mut r = rig();
+    let mut p = r.peer(Role::Operator);
+    let before = r.writes();
+    let e = add(
+        &mut p,
+        &mut r,
+        endpoint("Desk", Some(sdp("Desk", 2)), &[(1, 1), (2, 2)], 0),
+    )
+    .unwrap();
+    assert_eq!(r.writes(), before + 1, "saved once, before the answer");
+    assert_eq!(e.user_label, "Desk in");
+    assert_eq!(e.current_stream_mode.channel_count, 2);
+    assert_eq!(e.current_stream_mode.sampling_rate, 48_000.0);
+    let all = endpoints(&mut p, &mut r);
+    assert_eq!(all.len(), 1);
+    assert_eq!(all[0].id_internal, e.id_internal);
+    let a = adaptation::parse(&all[0].adaptation_data).unwrap();
+    assert_eq!(a.name, "Desk");
+    let kept = r.host.lock().settings().receivers.clone();
+    assert_eq!(kept.len(), 1);
+    assert_eq!(
+        kept[0].1.map,
+        [
+            MapEntry {
+                channel: 1,
+                output: 1
+            },
+            MapEntry {
+                channel: 2,
+                output: 2
+            }
+        ]
+    );
+    // A receiver with no state yet reads Missing: Ready.
+    assert_eq!(status(&mut p, &mut r, e.id_internal).state, EpState::Ready);
+}
+
+#[test]
+fn an_endpoint_on_an_unknown_port_or_without_a_stream_is_refused_and_not_stored() {
+    let mut r = rig();
+    let mut p = r.peer(Role::Operator);
+    let before = r.writes();
+    assert_eq!(
+        add(&mut p, &mut r, endpoint("Desk", None, &[(1, 3)], 0)),
+        Err(OcaStatus::ParameterOutOfRange)
+    );
+    let mut wrong = endpoint("Desk", None, &[], 0);
+    wrong.channel_map = OcaMultiMap(vec![(1, input(1))]);
+    assert_eq!(
+        add(&mut p, &mut r, wrong),
+        Err(OcaStatus::ParameterOutOfRange)
+    );
+    // A channel past the most a received stream may have.
+    assert_eq!(
+        add(&mut p, &mut r, endpoint("Desk", None, &[(9, 1)], 0)),
+        Err(OcaStatus::ParameterOutOfRange)
+    );
+    let mut nameless = endpoint("Desk", None, &[], 0);
+    nameless.adaptation_data = b"anyway-route-stream 1\n".to_vec();
+    assert_eq!(
+        add(&mut p, &mut r, nameless),
+        Err(OcaStatus::ParameterError)
+    );
+    let mut unknown = endpoint("Desk", None, &[], 0);
+    unknown.adaptation_data = b"anyway-route-stream 2\nname: Desk\n".to_vec();
+    assert_eq!(add(&mut p, &mut r, unknown), Err(OcaStatus::ParameterError));
+    // A stream wider than the device takes is never joined.
+    assert_eq!(
+        add(
+            &mut p,
+            &mut r,
+            endpoint("Wide", Some(sdp("Wide", 16)), &[], 0)
+        ),
+        Err(OcaStatus::ParameterOutOfRange)
+    );
+    assert_eq!(r.writes(), before);
+    assert!(endpoints(&mut p, &mut r).is_empty());
+}
+
+#[test]
+fn a_second_endpoint_in_a_redundant_set_is_a_second_path() {
+    let mut r = rig();
+    let mut p = r.peer(Role::Operator);
+    let first = add(
+        &mut p,
+        &mut r,
+        endpoint("Desk", Some(sdp("Desk", 2)), &[(1, 1)], 7),
+    )
+    .unwrap();
+    let second = add(
+        &mut p,
+        &mut r,
+        endpoint("Desk", Some(sdp("Desk", 2)), &[], 7),
+    )
+    .unwrap();
+    assert_ne!(first.id_internal, second.id_internal);
+    assert_eq!(second.redundant_set_id, 7);
+    // The second path takes its receiver's map and label.
+    assert_eq!(second.user_label, "Desk in");
+    assert_eq!(second.channel_map, first.channel_map);
+    assert_eq!(endpoints(&mut p, &mut r).len(), 2);
+    // Another stream in the set, or a third path, is refused.
+    assert_eq!(
+        add(&mut p, &mut r, endpoint("Other", None, &[], 7)),
+        Err(OcaStatus::ParameterOutOfRange)
+    );
+    let mut r2 = rig();
+    let mut p2 = r2.peer(Role::Operator);
+    add(&mut p2, &mut r2, endpoint("Desk", None, &[], 3)).unwrap();
+    assert_eq!(
+        add(&mut p2, &mut r2, endpoint("Other", None, &[], 3)),
+        Err(OcaStatus::ParameterError)
+    );
+    // Deleting the second path leaves the receiver.
+    let () = p
+        .call(
+            &mut r.dev,
+            objects::STREAMS,
+            mta::DELETE_ENDPOINT,
+            &(second.id_internal,),
+        )
+        .unwrap();
+    let left = endpoints(&mut p, &mut r);
+    assert_eq!(left.len(), 1);
+    assert_eq!(left[0].id_internal, first.id_internal);
+}
+
+#[test]
+fn each_path_reads_as_its_receiver_unless_it_is_down() {
+    let mut r = rig();
+    let mut p = r.peer(Role::Operator);
+    let first = add(&mut p, &mut r, endpoint("Desk", None, &[], 1))
+        .unwrap()
+        .id_internal;
+    let second = add(&mut p, &mut r, endpoint("Desk", None, &[], 1))
+        .unwrap()
+        .id_internal;
+    let set = |r: &mut Rig, fine, flags| {
+        r.host.lock().set_status(
+            EndpointId(first),
+            ReceiverStatus {
+                fine,
+                flags,
+                ..ReceiverStatus::default()
+            },
+        )
+    };
+    set(&mut r, Fine::Receiving, 0);
+    assert_eq!(status(&mut p, &mut r, first).state, EpState::Running);
+    assert_eq!(status(&mut p, &mut r, second).state, EpState::Running);
+    set(&mut r, Fine::Receiving, flags::FIRST_PATH_DOWN);
+    assert_eq!(status(&mut p, &mut r, first).state, EpState::Ready);
+    assert_eq!(status(&mut p, &mut r, second).state, EpState::Running);
+    set(&mut r, Fine::Receiving, flags::SECOND_PATH_NOT_PLAYED);
+    assert_eq!(status(&mut p, &mut r, second).state, EpState::NotReady);
+    set(&mut r, Fine::Conflict, 0);
+    let s = status(&mut p, &mut r, first);
+    assert_eq!(
+        (s.state, s.error_code),
+        (EpState::ErrorHalt, error_halt::NAME_CONFLICT)
+    );
+    set(&mut r, Fine::FormatMismatch, 0);
+    assert_eq!(status(&mut p, &mut r, first).error_code, error_halt::FORMAT);
+    set(&mut r, Fine::Found, 0);
+    assert_eq!(status(&mut p, &mut r, first).state, EpState::Connected);
+    set(&mut r, Fine::NoOutputs, 0);
+    assert_eq!(status(&mut p, &mut r, first).state, EpState::NotReady);
+}
+
+#[test]
+fn commands_labels_maps_and_adaptation_data_are_changes() {
+    let mut r = rig();
+    let mut p = r.peer(Role::Operator);
+    let id = add(&mut p, &mut r, endpoint("Desk", None, &[(1, 1)], 0))
+        .unwrap()
+        .id_internal;
+    let rx = |r: &Rig| r.host.lock().settings().receivers[0].1.clone();
+    let () = p
+        .call(
+            &mut r.dev,
+            objects::STREAMS,
+            mta::APPLY_ENDPOINT_COMMAND,
+            &(id, Command::StopAndDisconnect),
+        )
+        .unwrap();
+    assert!(!rx(&r).enabled);
+    let () = p
+        .call(
+            &mut r.dev,
+            objects::STREAMS,
+            mta::APPLY_ENDPOINT_COMMAND,
+            &(id, Command::ConnectAndStart),
+        )
+        .unwrap();
+    assert!(rx(&r).enabled);
+    let map = OcaMultiMap(vec![(1u16, out(2)), (2, out(1))]);
+    let () = p
+        .call(
+            &mut r.dev,
+            objects::STREAMS,
+            mta::SET_ENDPOINT_CHANNEL_MAP,
+            &(id, map),
+        )
+        .unwrap();
+    assert_eq!(
+        rx(&r).map,
+        [
+            MapEntry {
+                channel: 1,
+                output: 2
+            },
+            MapEntry {
+                channel: 2,
+                output: 1
+            }
+        ]
+    );
+    let bad = OcaMultiMap(vec![(1u16, out(5))]);
+    let x: Result<(), _> = p.call(
+        &mut r.dev,
+        objects::STREAMS,
+        mta::SET_ENDPOINT_CHANNEL_MAP,
+        &(id, bad),
+    );
+    assert_eq!(x, Err(OcaStatus::ParameterOutOfRange));
+    let data = adaptation::write(&Adaptation {
+        name: "Stage".into(),
+        identity: Some("unit-9".into()),
+        sdp: Some(sdp("Stage", 2)),
+    });
+    let () = p
+        .call(
+            &mut r.dev,
+            objects::STREAMS,
+            mta::SET_ENDPOINT_ADAPTATION_DATA,
+            &(id, data),
+        )
+        .unwrap();
+    assert_eq!(rx(&r).stream.name, "Stage");
+    assert_eq!(rx(&r).stream.identity.as_deref(), Some("unit-9"));
+    let x: Result<(), _> = p.call(
+        &mut r.dev,
+        objects::STREAMS,
+        mta::SET_ENDPOINT_ADAPTATION_DATA,
+        &(id, b"something else".to_vec()),
+    );
+    assert_eq!(x, Err(OcaStatus::ParameterError));
+    // A label is a name: an admin's.
+    let x: Result<(), _> = p.call(
+        &mut r.dev,
+        objects::STREAMS,
+        mta::SET_ENDPOINT_USER_LABEL,
+        &(id, "Front".to_string()),
+    );
+    assert_eq!(x, Err(OcaStatus::PermissionDenied));
+    let mut admin = r.peer(Role::Admin);
+    let () = admin
+        .call(
+            &mut r.dev,
+            objects::STREAMS,
+            mta::SET_ENDPOINT_USER_LABEL,
+            &(id, "Front".to_string()),
+        )
+        .unwrap();
+    assert_eq!(rx(&r).label, "Front");
+    // Unknown endpoints are out of range.
+    let x: Result<(), _> = p.call(
+        &mut r.dev,
+        objects::STREAMS,
+        mta::APPLY_ENDPOINT_COMMAND,
+        &(99u32, Command::Start),
+    );
+    assert_eq!(x, Err(OcaStatus::ParameterOutOfRange));
+    let () = p
+        .call(&mut r.dev, objects::STREAMS, mta::DELETE_ENDPOINT, &(id,))
+        .unwrap();
+    assert!(r.host.lock().settings().receivers.is_empty());
+}
+
+#[test]
+fn an_edit_that_cannot_be_saved_answers_device_error_and_changes_nothing() {
+    let mut r = rig();
+    let mut p = r.peer(Role::Operator);
+    r.host.lock().store_mut().fail = true;
+    assert_eq!(
+        add(&mut p, &mut r, endpoint("Desk", None, &[], 0)),
+        Err(OcaStatus::DeviceError)
+    );
+    assert!(r.host.lock().settings().receivers.is_empty());
+    assert!(endpoints(&mut p, &mut r).is_empty());
+}
+
+#[test]
+fn a_viewer_is_refused_and_the_hosts_hook_is_asked_before_the_host() {
+    let mut r = rig();
+    let mut viewer = r.peer(Role::Viewer);
+    assert_eq!(
+        add(&mut viewer, &mut r, endpoint("Desk", None, &[], 0)),
+        Err(OcaStatus::PermissionDenied)
+    );
+    let mut op = r.peer(Role::Operator);
+    r.host.lock().set_refuse(true);
+    let before = r.writes();
+    assert_eq!(
+        add(&mut op, &mut r, endpoint("Desk", None, &[], 0)),
+        Err(OcaStatus::PermissionDenied)
+    );
+    assert_eq!(r.writes(), before);
+    r.host.lock().set_refuse(false);
+    add(&mut op, &mut r, endpoint("Desk", None, &[], 0)).unwrap();
+    // The history records who.
+    let line = r.host.lock().history().lines().last().cloned().unwrap();
+    assert_eq!(line.source.kind, numbers::source_kind::ANONYMOUS);
+    assert_eq!(line.source.name, "tester");
+    assert_eq!(line.source.via, numbers::via::TCP);
+}
+
+#[test]
+fn counters_come_from_the_status_and_a_reset_keeps_an_offset() {
+    let mut r = rig();
+    // A counter reset is configuration: an admin's.
+    let mut p = r.peer(Role::Admin);
+    let id = add(&mut p, &mut r, endpoint("Desk", None, &[], 0))
+        .unwrap()
+        .id_internal;
+    let set = |r: &mut Rig, c: [u64; 4]| {
+        r.host.lock().set_status(
+            EndpointId(id),
+            ReceiverStatus {
+                fine: Fine::Receiving,
+                counters: c,
+                ..ReceiverStatus::default()
+            },
+        )
+    };
+    let read = |p: &mut Peer, r: &mut Rig| -> Vec<u64> {
+        let (set,): (OcaCounterSet,) = p
+            .call(
+                &mut r.dev,
+                objects::STREAMS,
+                mta::GET_ENDPOINT_COUNTER_SET,
+                &(id,),
+            )
+            .unwrap();
+        assert_eq!(set.id, id.to_be_bytes());
+        set.counters.iter().map(|c| c.value).collect()
+    };
+    set(&mut r, [5, 4, 3, 2]);
+    assert_eq!(read(&mut p, &mut r), [5, 4, 3, 2]);
+    let () = p
+        .call(
+            &mut r.dev,
+            objects::STREAMS,
+            mta::RESET_ENDPOINT_COUNTER_SET,
+            &(id, 0u16),
+        )
+        .unwrap();
+    assert_eq!(read(&mut p, &mut r), [0, 0, 0, 0]);
+    set(&mut r, [7, 4, 3, 1]);
+    // Counter 4 fell below its offset: it started again, and reads as is.
+    assert_eq!(read(&mut p, &mut r), [2, 0, 0, 1]);
+}
+
+#[test]
+fn a_sends_counters_start_again_at_each_open() {
+    let mut r = rig();
+    // A counter reset is configuration: an admin's.
+    let mut p = r.peer(Role::Admin);
+    let id = add(&mut p, &mut r, send_ep("Mic", &[1]))
+        .unwrap()
+        .id_internal;
+    let set = |r: &mut Rig, c: [u64; 4], generation| {
+        r.host.lock().set_send_status(
+            EndpointId(id),
+            SenderStatus {
+                fine: SendFine::Sending,
+                counters: c,
+                generation,
+                ..SenderStatus::default()
+            },
+        )
+    };
+    set(&mut r, [100, 1, 0, 0], 1);
+    let () = p
+        .call(
+            &mut r.dev,
+            objects::STREAMS,
+            mta::RESET_ENDPOINT_COUNTER_SET,
+            &(id, 0u16),
+        )
+        .unwrap();
+    set(&mut r, [150, 1, 0, 0], 1);
+    let (s,): (OcaCounterSet,) = p
+        .call(
+            &mut r.dev,
+            objects::STREAMS,
+            mta::GET_ENDPOINT_COUNTER_SET,
+            &(id,),
+        )
+        .unwrap();
+    assert_eq!(s.counters[0].value, 50);
+    assert_eq!(s.counters[0].role, "Sent packets");
+    set(&mut r, [20, 0, 0, 0], 2);
+    let (s,): (OcaCounterSet,) = p
+        .call(
+            &mut r.dev,
+            objects::STREAMS,
+            mta::GET_ENDPOINT_COUNTER_SET,
+            &(id,),
+        )
+        .unwrap();
+    assert_eq!(
+        s.counters[0].value, 20,
+        "another open: the offset is dropped"
+    );
+}
+
+#[test]
+fn a_send_is_added_from_its_map_and_its_rules_hold() {
+    let mut r = rig();
+    let mut p = r.peer(Role::Operator);
+    let e = add(&mut p, &mut r, send_ep("Mic", &[2, 1])).unwrap();
+    assert_eq!(e.direction, OcaIODirection::Output);
+    assert_eq!(e.user_label, "Mic");
+    assert_eq!(e.current_stream_mode.channel_count, 2);
+    assert_eq!(e.current_stream_mode.encoding_type, "L24");
+    let s = r.host.lock().settings().senders[0].1.clone();
+    assert_eq!(s.sources, [2, 1]);
+    let a = adaptation::parse_send(&e.adaptation_data).unwrap();
+    assert_eq!(a.name, "Mic");
+    assert_eq!(a.at.group, Some(s.group));
+    // A gap, a repeat, nine channels, an unknown input, a second path, no
+    // label: refused.
+    let mut gap = send_ep("Gap", &[1]);
+    gap.channel_map = OcaMultiMap(vec![(1, input(1)), (3, input(2))]);
+    assert_eq!(
+        add(&mut p, &mut r, gap),
+        Err(OcaStatus::ParameterOutOfRange)
+    );
+    let mut repeat = send_ep("Repeat", &[1]);
+    repeat.channel_map = OcaMultiMap(vec![(1, input(1)), (1, input(2))]);
+    assert_eq!(
+        add(&mut p, &mut r, repeat),
+        Err(OcaStatus::ParameterOutOfRange)
+    );
+    assert_eq!(
+        add(&mut p, &mut r, send_ep("Nine", &[1; 9])),
+        Err(OcaStatus::ParameterOutOfRange)
+    );
+    assert_eq!(
+        add(&mut p, &mut r, send_ep("Far", &[3])),
+        Err(OcaStatus::ParameterOutOfRange)
+    );
+    let mut pair = send_ep("Pair", &[1]);
+    pair.redundant_set_id = 1;
+    assert_eq!(
+        add(&mut p, &mut r, pair),
+        Err(OcaStatus::ParameterOutOfRange)
+    );
+    assert_eq!(
+        add(&mut p, &mut r, send_ep("", &[1])),
+        Err(OcaStatus::ParameterError)
+    );
+    // The same name twice: the host refuses.
+    assert_eq!(
+        add(&mut p, &mut r, send_ep("Mic", &[1])),
+        Err(OcaStatus::ParameterError)
+    );
+    // A send's adaptation data is the host's.
+    let x: Result<(), _> = p.call(
+        &mut r.dev,
+        objects::STREAMS,
+        mta::SET_ENDPOINT_ADAPTATION_DATA,
+        &(e.id_internal, b"anyway-route-stream 1\nname: X\n".to_vec()),
+    );
+    assert_eq!(x, Err(OcaStatus::ParameterError));
+}
+
+#[test]
+fn a_host_that_takes_a_send_address_reads_it_and_others_do_not() {
+    let mut r = rig();
+    let mut p = r.peer(Role::Operator);
+    let mut e = send_ep("Mic", &[1]);
+    e.adaptation_data =
+        b"anyway-route-send 1\nname: Mic\ngroup: 239.69.7.7\nport: 5006\nsession: 9\n".to_vec();
+    add(&mut p, &mut r, e.clone()).unwrap();
+    assert_ne!(r.host.lock().settings().senders[0].1.port, 5006, "not read");
+    let mut r = rig();
+    r.host.lock().set_takes_send_address(true);
+    let mut p = r.peer(Role::Operator);
+    add(&mut p, &mut r, e).unwrap();
+    let s = r.host.lock().settings().senders[0].1.clone();
+    assert_eq!(
+        (s.group.octets(), s.port, s.session),
+        ([239, 69, 7, 7], 5006, 9)
+    );
+    let mut far = send_ep("Far", &[1]);
+    far.adaptation_data = b"anyway-route-send 1\nname: Far\ngroup: 224.0.1.129\n".to_vec();
+    assert_eq!(
+        add(&mut p, &mut r, far),
+        Err(OcaStatus::ParameterOutOfRange)
+    );
+}
+
+#[test]
+fn send_states_and_their_endpoint_statuses() {
+    let mut r = rig();
+    let mut p = r.peer(Role::Operator);
+    let id = add(&mut p, &mut r, send_ep("Mic", &[1]))
+        .unwrap()
+        .id_internal;
+    let (states,): (Vec<SendStateEntry>,) = p
+        .call(&mut r.dev, objects::DEVICE, d::GET_SEND_STATES, &())
+        .unwrap();
+    assert_eq!(
+        states[0].fine,
+        numbers::send_fine::NO_NETWORK,
+        "no state yet"
+    );
+    for (fine, state, code) in [
+        (SendFine::Disabled, EpState::NotReady, 0),
+        (SendFine::Opening, EpState::Connected, 0),
+        (SendFine::Sending, EpState::Running, 0),
+        (
+            SendFine::Unsupported,
+            EpState::ErrorHalt,
+            error_halt::SEND_FORMAT,
+        ),
+        (
+            SendFine::Conflict,
+            EpState::ErrorHalt,
+            error_halt::SEND_CONFLICT,
+        ),
+        (
+            SendFine::NameConflict,
+            EpState::ErrorHalt,
+            error_halt::SEND_NAME,
+        ),
+        (SendFine::NoClock, EpState::Ready, 0),
+    ] {
+        r.host.lock().set_send_status(
+            EndpointId(id),
+            SenderStatus {
+                fine,
+                flags: numbers::send_flags::OWN_CLOCK,
+                counters: [3, 0, 0, 0],
+                ..SenderStatus::default()
+            },
+        );
+        let s = status(&mut p, &mut r, id);
+        assert_eq!((s.state, s.error_code), (state, code), "{fine:?}");
+        let (states,): (Vec<SendStateEntry>,) = p
+            .call(&mut r.dev, objects::DEVICE, d::GET_SEND_STATES, &())
+            .unwrap();
+        assert_eq!(states[0].fine, fine.number());
+        assert_eq!(states[0].flags, numbers::send_flags::OWN_CLOCK);
+        assert_eq!(states[0].sent, 3);
+    }
+}
+
+#[test]
+fn a_repick_gives_a_new_group_and_raises_the_send_states() {
+    let mut r = rig();
+    let mut p = r.peer(Role::Operator);
+    let id = add(&mut p, &mut r, send_ep("Mic", &[1]))
+        .unwrap()
+        .id_internal;
+    subscribe(&mut p, &mut r, objects::DEVICE, (1, 1));
+    let before = r.host.lock().settings().senders[0].1.group;
+    let (at,): (String,) = p
+        .call(&mut r.dev, objects::DEVICE, d::REPICK_SEND_GROUP, &(id,))
+        .unwrap();
+    let after = r.host.lock().settings().senders[0].1.group;
+    assert_ne!(before, after);
+    assert_eq!(at, format!("{after}:5004"));
+    let all = notified(&mut p, &mut r);
+    let states: Vec<SendStateEntry> = value(&all, objects::DEVICE, d::PROP_SEND_STATES).unwrap();
+    assert_eq!(states[0].destination, at);
+    let x: Result<(String,), _> =
+        p.call(&mut r.dev, objects::DEVICE, d::REPICK_SEND_GROUP, &(77u32,));
+    assert_eq!(x, Err(OcaStatus::ParameterOutOfRange));
+    let mut viewer = r.peer(Role::Viewer);
+    let x: Result<(String,), _> =
+        viewer.call(&mut r.dev, objects::DEVICE, d::REPICK_SEND_GROUP, &(id,));
+    assert_eq!(x, Err(OcaStatus::PermissionDenied));
+}
+
+#[test]
+fn the_device_name_is_set_through_the_host_by_an_admin() {
+    let mut r = rig();
+    let mut admin = r.peer(Role::Admin);
+    let before = r.writes();
+    let () = admin
+        .call(
+            &mut r.dev,
+            object_numbers::DEVICE_MANAGER,
+            dm::SET_DEVICE_NAME,
+            &("Stage left".to_string(),),
+        )
+        .unwrap();
+    assert_eq!(r.host.lock().settings().name, "Stage left");
+    assert_eq!(r.writes(), before + 1);
+    let lines = r.host.lock().history().len();
+    // The same name again writes nothing.
+    let () = admin
+        .call(
+            &mut r.dev,
+            object_numbers::DEVICE_MANAGER,
+            dm::SET_DEVICE_NAME,
+            &("Stage left".to_string(),),
+        )
+        .unwrap();
+    assert_eq!(r.writes(), before + 1);
+    assert_eq!(r.host.lock().history().len(), lines);
+    let x: Result<(), _> = admin.call(
+        &mut r.dev,
+        object_numbers::DEVICE_MANAGER,
+        dm::SET_DEVICE_NAME,
+        &("  ".to_string(),),
+    );
+    assert_eq!(x, Err(OcaStatus::ParameterError));
+    let x: Result<(), _> = admin.call(
+        &mut r.dev,
+        object_numbers::DEVICE_MANAGER,
+        dm::SET_DEVICE_NAME,
+        &("x".repeat(64),),
+    );
+    assert_eq!(x, Err(OcaStatus::ParameterOutOfRange));
+    r.host.lock().store_mut().fail = true;
+    let x: Result<(), _> = admin.call(
+        &mut r.dev,
+        object_numbers::DEVICE_MANAGER,
+        dm::SET_DEVICE_NAME,
+        &("Gone".to_string(),),
+    );
+    assert_eq!(x, Err(OcaStatus::DeviceError));
+    assert_eq!(r.host.lock().settings().name, "Stage left");
+    let (name,): (String,) = admin
+        .call(
+            &mut r.dev,
+            object_numbers::DEVICE_MANAGER,
+            dm::GET_DEVICE_NAME,
+            &(),
+        )
+        .unwrap();
+    assert_eq!(name, "Stage left");
+    let mut op = r.peer(Role::Operator);
+    let x: Result<(), _> = op.call(
+        &mut r.dev,
+        object_numbers::DEVICE_MANAGER,
+        dm::SET_DEVICE_NAME,
+        &("Op".to_string(),),
+    );
+    assert_eq!(x, Err(OcaStatus::PermissionDenied));
+}
+
+#[test]
+fn device_info_says_the_facts_and_is_raised_only_when_they_change() {
+    let mut r = rig();
+    let mut p = r.peer(Role::Viewer);
+    r.host.lock().set_now(5_000, None);
+    let (i,): (DeviceInfoEntry,) = p
+        .call(&mut r.dev, objects::DEVICE, d::GET_DEVICE_INFO, &())
+        .unwrap();
+    assert_eq!(i.core_version, 1);
+    assert_eq!(i.aid, AID);
+    assert_eq!(
+        i.caps,
+        (1 << numbers::caps::SENDS) | (1 << numbers::caps::RECEIVES) | (1 << numbers::caps::PREAMP)
+    );
+    assert_eq!(i.state, 1 << st::UNCLAIMED);
+    assert_eq!(i.boot_counter, 1);
+    assert_eq!(i.uptime_s, 5);
+    assert_eq!(i.time.source, numbers::time_source::NOT_SET);
+    assert_eq!(
+        (
+            i.max_senders,
+            i.max_receivers,
+            i.max_channels_per_send,
+            i.history_size
+        ),
+        (8, 8, 8, 32)
+    );
+    subscribe(&mut p, &mut r, objects::DEVICE, (1, 1));
+    r.host.lock().set_now(9_000, None);
+    r.announce();
+    assert!(
+        changed(&notified(&mut p, &mut r), objects::DEVICE).is_empty(),
+        "uptime is not raised"
+    );
+    r.host.lock().set_locked(true);
+    r.announce();
+    let all = notified(&mut p, &mut r);
+    let i: DeviceInfoEntry = value(&all, objects::DEVICE, d::PROP_DEVICE_INFO).unwrap();
+    assert_ne!(i.state & (1 << st::LOCKED), 0);
+    r.announce();
+    assert!(
+        changed(&notified(&mut p, &mut r), objects::DEVICE).is_empty(),
+        "told once"
+    );
+}
+
+#[test]
+fn my_access_says_the_role_principal_and_lock() {
+    let mut r = rig();
+    let mut p = r.peer(Role::Operator);
+    let (a,): (AccessEntry,) = p
+        .call(&mut r.dev, objects::DEVICE, d::GET_MY_ACCESS, &())
+        .unwrap();
+    assert_eq!(a.role, numbers::access_role::OPERATOR);
+    assert_eq!(a.principal_kind, numbers::source_kind::ANONYMOUS);
+    assert_eq!(a.principal_name, "tester");
+    assert!(!a.locked);
+    r.host.lock().set_locked(true);
+    let (a,): (AccessEntry,) = p
+        .call(&mut r.dev, objects::DEVICE, d::GET_MY_ACCESS, &())
+        .unwrap();
+    assert!(a.locked);
+}
+
+#[test]
+fn clock_settings_are_an_admins_and_are_raised() {
+    let mut r = rig();
+    let mut admin = r.peer(Role::Admin);
+    let (c,): (DeviceClockEntry,) = admin
+        .call(&mut r.dev, objects::DEVICE, d::GET_CLOCK, &())
+        .unwrap();
+    assert_eq!((c.priority1, c.priority2, c.never_lead), (250, 250, false));
+    let mut op = r.peer(Role::Operator);
+    let x: Result<(), _> = op.call(
+        &mut r.dev,
+        objects::DEVICE,
+        d::SET_CLOCK_SETTINGS,
+        &(0u8, 250u8, 250u8, true),
+    );
+    assert_eq!(x, Err(OcaStatus::PermissionDenied));
+    let x: Result<(), _> = admin.call(
+        &mut r.dev,
+        objects::DEVICE,
+        d::SET_CLOCK_SETTINGS,
+        &(128u8, 250u8, 250u8, true),
+    );
+    assert_eq!(x, Err(OcaStatus::ParameterOutOfRange));
+    subscribe(&mut op, &mut r, objects::DEVICE, (1, 1));
+    let () = admin
+        .call(
+            &mut r.dev,
+            objects::DEVICE,
+            d::SET_CLOCK_SETTINGS,
+            &(5u8, 249u8, 100u8, true),
+        )
+        .unwrap();
+    let kept = r.host.lock().settings().clock;
+    assert_eq!(
+        kept,
+        ClockSettings {
+            domain: 5,
+            priority1: 249,
+            priority2: 100,
+            never_lead: true
+        }
+    );
+    let all = notified(&mut op, &mut r);
+    let c: DeviceClockEntry = value(&all, objects::DEVICE, d::PROP_CLOCK).unwrap();
+    assert_eq!(
+        (c.clock.domain, c.priority1, c.priority2, c.never_lead),
+        (5, 249, 100, true)
+    );
+    assert!(r
+        .host
+        .lock()
+        .history()
+        .lines()
+        .last()
+        .unwrap()
+        .line
+        .contains("never leads"));
+}
+
+#[test]
+fn latencies_and_link_offsets() {
+    let mut r = rig();
+    let mut p = r.peer(Role::Operator);
+    let rx = add(&mut p, &mut r, endpoint("Desk", None, &[], 0))
+        .unwrap()
+        .id_internal;
+    let tx = add(&mut p, &mut r, send_ep("Mic", &[1]))
+        .unwrap()
+        .id_internal;
+    let () = p
+        .call(
+            &mut r.dev,
+            objects::DEVICE,
+            d::SET_LINK_OFFSET,
+            &(rx, 2_000u32),
+        )
+        .unwrap();
+    let (l,): (Vec<LatencyEntry>,) = p
+        .call(&mut r.dev, objects::DEVICE, d::GET_LATENCIES, &())
+        .unwrap();
+    assert!(l.contains(&LatencyEntry {
+        endpoint: rx,
+        kind: numbers::latency_kind::LINK_OFFSET,
+        us: 2_000
+    }));
+    assert!(l.contains(&LatencyEntry {
+        endpoint: tx,
+        kind: numbers::latency_kind::INPUT,
+        us: 250
+    }));
+    let x: Result<(), _> = p.call(
+        &mut r.dev,
+        objects::DEVICE,
+        d::SET_LINK_OFFSET,
+        &(tx, 2_000u32),
+    );
+    assert_eq!(
+        x,
+        Err(OcaStatus::ParameterOutOfRange),
+        "a send has no link offset"
+    );
+    let x: Result<(), _> = p.call(
+        &mut r.dev,
+        objects::DEVICE,
+        d::SET_LINK_OFFSET,
+        &(rx, 2_000_000u32),
+    );
+    assert_eq!(x, Err(OcaStatus::ParameterOutOfRange));
+}
+
+#[test]
+fn restart_and_factory_reset_are_refused_while_locked_and_need_the_devices_id() {
+    let mut r = rig();
+    let mut admin = r.peer(Role::Admin);
+    r.host.lock().set_locked(true);
+    let x: Result<(), _> = admin.call(&mut r.dev, objects::DEVICE, d::RESTART, &());
+    assert_eq!(x, Err(OcaStatus::Locked));
+    let x: Result<(), _> = admin.call(&mut r.dev, objects::DEVICE, d::FACTORY_RESET, &(AID,));
+    assert_eq!(x, Err(OcaStatus::Locked));
+    assert_eq!(r.host.lock().take_pending(), None);
+    r.host.lock().set_locked(false);
+    let mut other = AID;
+    other[0] ^= 1;
+    let x: Result<(), _> = admin.call(&mut r.dev, objects::DEVICE, d::FACTORY_RESET, &(other,));
+    assert_eq!(x, Err(OcaStatus::ParameterError));
+    let mut op = r.peer(Role::Operator);
+    let x: Result<(), _> = op.call(&mut r.dev, objects::DEVICE, d::RESTART, &());
+    assert_eq!(x, Err(OcaStatus::PermissionDenied));
+    let () = admin
+        .call(&mut r.dev, objects::DEVICE, d::RESTART, &())
+        .unwrap();
+    assert_eq!(r.host.lock().take_pending(), Some(Pending::Restart));
+    let () = admin
+        .call(&mut r.dev, objects::DEVICE, d::FACTORY_RESET, &(AID,))
+        .unwrap();
+    assert_eq!(r.host.lock().take_pending(), Some(Pending::FactoryReset));
+}
+
+#[test]
+fn subscribers_are_told_once_of_endpoints_statuses_states_and_history() {
+    let mut r = rig();
+    let mut watcher = r.peer(Role::Viewer);
+    subscribe(&mut watcher, &mut r, objects::STREAMS, (1, 1));
+    subscribe(&mut watcher, &mut r, objects::DEVICE, (1, 1));
+    subscribe(&mut watcher, &mut r, objects::DEVICE, (3, 1));
+    let mut op = r.peer(Role::Operator);
+    let id = add(&mut op, &mut r, endpoint("Desk", None, &[], 0))
+        .unwrap()
+        .id_internal;
+    r.announce();
+    let all = notified(&mut watcher, &mut r);
+    let t = changed(&all, objects::STREAMS);
+    assert_eq!(
+        t.iter().filter(|p| **p == mta::PROP_ENDPOINTS).count(),
+        1,
+        "the edit's own, once"
+    );
+    assert!(t.contains(&mta::PROP_ENDPOINT_STATUSES));
+    assert!(changed(&all, objects::DEVICE).contains(&d::PROP_STATES));
+    let lines: Vec<HistoryEntry> = all
+        .iter()
+        .filter(|(e, ev, _)| *e == objects::DEVICE && *ev == d::EVENT_HISTORY_ADDED)
+        .map(|(_, _, data)| from_bytes(data).unwrap())
+        .collect();
+    assert_eq!(lines.len(), 1);
+    assert_eq!(lines[0].endpoint, id);
+    assert_eq!(lines[0].source.name, "tester");
+    // A status change is told; nothing new is not.
+    r.host.lock().set_status(
+        EndpointId(id),
+        ReceiverStatus {
+            fine: Fine::Receiving,
+            ..ReceiverStatus::default()
+        },
+    );
+    r.announce();
+    let all = notified(&mut watcher, &mut r);
+    let s: Vec<StateEntry> = value(&all, objects::DEVICE, d::PROP_STATES).unwrap();
+    assert_eq!(s[0].fine, numbers::fine::RECEIVING);
+    r.announce();
+    assert!(notified(&mut watcher, &mut r).is_empty());
+}
+
+#[test]
+fn get_history_pages_back_by_sequence() {
+    let mut r = rig();
+    let mut p = r.peer(Role::Operator);
+    for n in 0..5 {
+        add(&mut p, &mut r, endpoint(&format!("S{n}"), None, &[], 0)).unwrap();
+    }
+    let (lines,): (Vec<HistoryEntry>,) = p
+        .call(
+            &mut r.dev,
+            objects::DEVICE,
+            d::GET_HISTORY,
+            &(2u16, u64::MAX),
+        )
+        .unwrap();
+    assert_eq!(lines.len(), 2);
+    assert!(lines[0].seq > lines[1].seq, "newest first");
+    let (older,): (Vec<HistoryEntry>,) = p
+        .call(
+            &mut r.dev,
+            objects::DEVICE,
+            d::GET_HISTORY,
+            &(10u16, lines[1].seq),
+        )
+        .unwrap();
+    assert_eq!(older.len(), 3);
+    assert!(older.iter().all(|l| l.seq < lines[1].seq));
+    let (all,): (Vec<HistoryEntry>,) = p
+        .call(&mut r.dev, objects::DEVICE, d::GET_HISTORY, &(100u16,))
+        .unwrap();
+    assert_eq!(all.len(), 5);
+}
+
+#[test]
+fn the_history_ring_is_bounded() {
+    let mut h = History::new(3);
+    for n in 0..5 {
+        h.push(FaceTime::mono(n), 0, format!("line {n}"), Source::device());
+    }
+    assert_eq!(h.len(), 3);
+    let seqs: Vec<u64> = h.lines().map(|l| l.seq).collect();
+    assert_eq!(seqs, [3, 4, 5]);
+    assert_eq!(h.since(4).count(), 1);
+}
+
+#[test]
+fn the_operational_state_follows_the_device_states() {
+    let mut r = rig();
+    let mut p = r.peer(Role::Viewer);
+    let read = |p: &mut Peer, r: &mut Rig| -> OcaDeviceOperationalState {
+        let (s,): (OcaDeviceOperationalState,) = p
+            .call(
+                &mut r.dev,
+                object_numbers::DEVICE_MANAGER,
+                dm::GET_OPERATIONAL_STATE,
+                &(),
+            )
+            .unwrap();
+        s
+    };
+    assert_eq!(
+        read(&mut p, &mut r).generic,
+        OcaDeviceGenericState::NormalOperation
+    );
+    r.host.lock().set_device_states(vec![DeviceState {
+        code: numbers::device_state::NO_INPUT_DEVICE,
+        text: "no input device".into(),
+    }]);
+    r.announce();
+    let s = read(&mut p, &mut r);
+    assert_eq!(s.generic, OcaDeviceGenericState::Fault);
+    assert_eq!(s.details, [0, 2]);
+    let (states,): (Vec<DeviceStateEntry>,) = p
+        .call(&mut r.dev, objects::DEVICE, d::GET_DEVICE_STATES, &())
+        .unwrap();
+    assert_eq!(states[0].code, 2);
+}
+
+/// Each change's need is the need of the method that asks for it.
+#[test]
+fn each_changes_need_is_its_methods() {
+    use anyway_control_device::method_access;
+    let t = |m| method_access(&OCA_MEDIA_TRANSPORT_APPLICATION, m);
+    let id = EndpointId(1);
+    let cases: Vec<(Change, Need)> = vec![
+        (
+            Change::Rename("x".into()),
+            method_access(
+                &anyway_control_device::model::OCA_DEVICE_MANAGER,
+                dm::SET_DEVICE_NAME,
+            ),
+        ),
+        (
+            Change::AddReceiver(ReceiverConfig::default()),
+            t(mta::ADD_ENDPOINT),
+        ),
+        (Change::AddPath { id, sdp: None }, t(mta::ADD_ENDPOINT)),
+        (
+            Change::AddSender {
+                sender: NewSender {
+                    name: "x".into(),
+                    enabled: true,
+                    sources: vec![1],
+                },
+                at: SendAt::default(),
+            },
+            t(mta::ADD_ENDPOINT),
+        ),
+        (Change::Remove(id), t(mta::DELETE_ENDPOINT)),
+        (Change::RemovePath(id), t(mta::DELETE_ENDPOINT)),
+        (
+            Change::SetMap { id, map: vec![] },
+            t(mta::SET_ENDPOINT_CHANNEL_MAP),
+        ),
+        (
+            Change::SetSenderSources {
+                id,
+                sources: vec![],
+            },
+            t(mta::SET_ENDPOINT_CHANNEL_MAP),
+        ),
+        (
+            Change::SetEnabled { id, on: true },
+            t(mta::APPLY_ENDPOINT_COMMAND),
+        ),
+        (
+            Change::SetLabel {
+                id,
+                label: "x".into(),
+            },
+            t(mta::SET_ENDPOINT_USER_LABEL),
+        ),
+        (
+            Change::SetSource {
+                id,
+                stream: StreamRef::default(),
+            },
+            t(mta::SET_ENDPOINT_ADAPTATION_DATA),
+        ),
+        (
+            Change::RepickGroup(id),
+            anyway_control_face::device::method_need(d::REPICK_SEND_GROUP),
+        ),
+        (
+            Change::SetLinkOffset { id, us: 0 },
+            anyway_control_face::device::method_need(d::SET_LINK_OFFSET),
+        ),
+        (
+            Change::SetClock(ClockSettings::SMALL_DEVICE),
+            anyway_control_face::device::method_need(d::SET_CLOCK_SETTINGS),
+        ),
+        (
+            Change::SetPowerLossRestore { ono: 1, on: true },
+            anyway_control_face::device::method_need(d::SET_POWER_LOSS_RESTORE),
+        ),
+        (
+            Change::Restart,
+            anyway_control_face::device::method_need(d::RESTART),
+        ),
+        (
+            Change::FactoryReset,
+            anyway_control_face::device::method_need(d::FACTORY_RESET),
+        ),
+    ];
+    for (change, need) in cases {
+        assert_eq!(change.need(), need, "{change:?}");
+    }
+    // The reads are Read.
+    for m in [
+        d::GET_DEVICE_INFO,
+        d::GET_STATES,
+        d::GET_HISTORY,
+        d::GET_MY_ACCESS,
+        d::GET_CLOCK,
+        d::GET_LATENCIES,
+        d::GET_POWER_LOSS_RESTORE,
+    ] {
+        assert_eq!(anyway_control_face::device::method_need(m), Need::Read);
+    }
+}
+
+#[test]
+fn a_counter_reset_is_an_admins_and_goes_through_the_hosts_hook() {
+    let mut r = rig();
+    let mut op = r.peer(Role::Operator);
+    let id = add(&mut op, &mut r, endpoint("Desk", None, &[], 0))
+        .unwrap()
+        .id_internal;
+    let x: Result<(), _> = op.call(
+        &mut r.dev,
+        objects::STREAMS,
+        mta::RESET_ENDPOINT_COUNTER_SET,
+        &(id, 0u16),
+    );
+    assert_eq!(x, Err(OcaStatus::PermissionDenied));
+    let mut admin = r.peer(Role::Admin);
+    r.host.lock().set_refuse(true);
+    let x: Result<(), _> = admin.call(
+        &mut r.dev,
+        objects::STREAMS,
+        mta::RESET_ENDPOINT_COUNTER_SET,
+        &(id, 0u16),
+    );
+    assert_eq!(
+        x,
+        Err(OcaStatus::PermissionDenied),
+        "the site's policy refuses it"
+    );
+    r.host.lock().set_refuse(false);
+    let () = admin
+        .call(
+            &mut r.dev,
+            objects::STREAMS,
+            mta::RESET_ENDPOINT_COUNTER_SET,
+            &(id, 0u16),
+        )
+        .unwrap();
+    assert_eq!(
+        Change::ResetCounters(EndpointId(id)).need(),
+        anyway_control_device::method_access(
+            &OCA_MEDIA_TRANSPORT_APPLICATION,
+            mta::RESET_ENDPOINT_COUNTER_SET
+        )
+    );
+}
+
+#[test]
+fn the_face_built_after_the_devices_own_objects_takes_the_next_numbers() {
+    let host = MutexCell::new(VirtualHost::new(AID, 2, 2));
+    let mut dev = Device::new(DeviceInfo::default(), Limits::small());
+    let root = dev.root();
+    let own = dev
+        .add(
+            root,
+            "Own",
+            anyway_control_device::controls::Mute::new("Own", false),
+        )
+        .unwrap();
+    assert_eq!(own.ono(), objects::STREAMS);
+    let face = build(&mut dev, host.clone(), FaceOptions::default()).unwrap();
+    assert_ne!(face.transport.ono(), objects::STREAMS);
+    // Found by role, as controllers find them.
+    assert_eq!(
+        dev.tree().role(face.transport.ono()),
+        Some(numbers::roles::STREAMS)
+    );
+    assert_eq!(
+        dev.tree().role(face.device.ono()),
+        Some(numbers::roles::DEVICE)
+    );
+    assert_ne!(face.transport.ono(), face.device.ono());
+    let mut p = Peer::connect_as(&mut dev, grant(Role::Viewer));
+    let (_,): (DeviceInfoEntry,) = p
+        .call(&mut dev, face.device.ono(), d::GET_DEVICE_INFO, &())
+        .unwrap();
+}

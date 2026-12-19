@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 Chase Fiore
 
-use crate::Access;
+use crate::{Grant, Role};
 use alloc::vec::Vec;
 use anyway_control_ocp1::{encode_pdu, Framer, KeepAlive, Pdu};
 
@@ -11,8 +11,8 @@ use anyway_control_ocp1::{encode_pdu, Framer, KeepAlive, Pdu};
 pub(crate) struct Session {
     pub(crate) framer: Framer,
     pub(crate) out: Vec<u8>,
-    /// What the session may do.
-    pub(crate) access: Access,
+    /// Who the session is and what it may do.
+    pub(crate) grant: Grant,
     /// The controller's last keep-alive interval; `None` until it sends one,
     /// or after it sent one of zero.
     heartbeat: Option<KeepAlive>,
@@ -43,17 +43,23 @@ pub(crate) enum Due {
 }
 
 impl Session {
-    /// A session opened at `now` with `access`, whose PDUs may be at most `max_pdu_len`
+    /// A session opened at `now` with `grant`, whose PDUs may be at most `max_pdu_len`
     /// bytes long.
-    pub(crate) fn new(max_pdu_len: usize, now: u64, access: Access) -> Session {
+    pub(crate) fn new(max_pdu_len: usize, now: u64, grant: Grant) -> Session {
         Session {
             framer: Framer::new(max_pdu_len),
             out: Vec::new(),
-            access,
+            grant,
             heartbeat: None,
             last_received: now,
             last_sent: now,
         }
+    }
+
+    /// Whether the session holds a read-only seat: its role is
+    /// [`Role::Viewer`] (see `Limits::read_only_seats`).
+    pub(crate) fn read_only(&self) -> bool {
+        self.grant.role == Role::Viewer
     }
 
     /// How many more bytes may be queued under `max_queued_bytes`.

@@ -9,6 +9,178 @@ note were written under the old names and stay as written.
 
 ## Unreleased
 
+The "bones" of secure control: types and one hook, no change in what any
+device allows by default, no new dependency.
+
+- `anyway-control-device`: `Need` (`Read`, `Operate`, `Administer`) for
+  every method, by `method_access(class, method)`; `tests/access_table.txt`
+  now lists each method's need (it said read or write). `Role` (`Viewer`,
+  `Operator`, `Admin`) with `meets`; `Access::ReadOnly` is a viewer and
+  `Access::Full` an admin (`From` both ways). `Principal`, `PrincipalKind`,
+  `Via` and `Grant`: who a session is. `Device::connect_as(now, grant)`,
+  `Device::grant`, `Device::role`, `Device::set_role`. The hook:
+  `Authorizer` (`decide`, `observe`), `AuthzRequest`, `Decision`,
+  `Refusal` (`PermissionDenied`, `Locked`), the default `RoleAuthorizer`
+  and `Device::set_authorizer`; it is called where the read-only check
+  was, before the lock check. `testing::Peer::connect_as`.
+- The first cut of operate and administer (Provisional): `OcaBlock`'s
+  recalls are operate but `ApplyParameterData` is administer; the
+  filters' `SetSampleRate` is administer; media transport follows one rule
+  in every model (routing operate, configuration administer);
+  `OcaMediaRecorderPlayer`'s `Open` and `Close` are operate like `Play`;
+  the lock methods are operate on a class that has an operate method (an
+  operator may lock what it may operate) and administer on any other.
+- `Principal::id` is `Option<[u8; 32]>` (`None`: no key). `Admission`,
+  `Decision` and `Refusal` are not `Copy` (room for data-carrying
+  fields); `Authorizer::observe` takes `&Decision`.
+- **Breaking** (`anyway-control-device`): `Object::method_access` and the
+  free function `method_access` return `Need`, not `Access`: an override
+  that returned `Access::ReadOnly` returns `Need::Read`, and one that
+  returned `Access::Full` returns `Need::Operate` or `Need::Administer`.
+  `Device::set_access` and `set_role` release a session's locks whenever
+  its role is lowered (before: only from full to read-only, the one way
+  to lower it then).
+- `anyway-control-net`: `ServerBuilder::admission_policy` is asked with an
+  `Admission` (peer, listener, port, the WebSocket upgrade's `Origin`, and
+  a reserved peer key) and answers a `Grant`; `access_policy` and
+  `network_access` work as before on top of it. `Admission::grant`,
+  `DeviceHandle::accept_stream_as`. The web listener now passes the
+  upgrade's `Origin` on to the policy (it checked it and dropped it).
+  The Origin is passed exactly as received; `web::normalise_origin` gives
+  the form the listener compares, for a policy's own use.
+- `anyway-control-net` (feature `websocket`): `ws::SECURE_SUBPROTOCOL`,
+  `x-anyway-ocp1-tls`, reserved for secure page sessions. An upgrade that
+  offers it without `AES70-OCP.1` is refused with 400 and the body "secure
+  page sessions are not built yet" (it was refused with 400 before, with
+  no reason).
+- `anyway-control-client`: `Refusal` and `Error::refusal`, a typed
+  `PermissionDenied` or `Locked`.
+- `anyway-control-web`: refused answers, subscriptions and mirror writes
+  carry `refused` (`"permissionDenied"` or `"locked"`) and `role`;
+  `Engine::set_role` (`setRole` in JavaScript) tells the engine the
+  session's role.
+
+- New crate `anyway-control-nmos` (not published yet): the AMWA NMOS data
+  model, with no I/O and no clock (TAI times are passed in).
+  - IS-04 v1.3: `Node`, `Device`, `Source`, `Flow`, `Sender`, `Receiver`
+    (audio Sources, raw audio Flows, audio Receivers) and the Registration
+    API's body (`Registration`), read and written as the v1.3.3 schemas'
+    JSON; `MacAddress`, `ClockIdentity`, `Clock` (PTP and internal).
+  - `TaiTime` (`<seconds>:<nanoseconds>`, also `Version`), with
+    `next_version`, which only increases; `Uuid` in the schemas' form, version 4
+    from bytes the caller gives and version 5; `IdScheme`, every ID of a
+    node derived from its node ID.
+  - IS-05 v1.1 and v1.2 for RTP: `SenderLeg`, `ReceiverLeg` (every key of
+    the RTP schemas, `ext_` kept, `auto` resolved by the schemas'
+    defaults), `SenderStaged`, `ReceiverStaged`, `SenderPatch`,
+    `ReceiverPatch`, `TransportFile`, `Constraints`; `Connection`, the
+    staging and activation state machine (immediate, scheduled absolute
+    and relative, cancel, 423 while a scheduled activation is pending, a
+    refused patch changes nothing); bulk (`parse_bulk`, `BulkItem::run_all`,
+    `BulkResult`); `NmosError`, the error body.
+  - BCP-002-01 `GroupHint` and BCP-002-02 `Asset` tags.
+  - IS-09 v1.0, read side: `Global` (the `/global` resource), the
+    heartbeat interval, `domain_mismatch` (reported, never applied), and
+    `SystemChange` (the same system or another).
+  - `api::Api`: the Node API and Connection API request handler, with no
+    I/O (paths with and without a trailing slash, 404, 405, 501 for the
+    deprecated `/target`, CORS for listed origins only, preflights, bulk,
+    `/transportfile`, `/transporttype`), through the caller's `api::Face`;
+    activations fill the IS-04 subscriptions and bump their versions.
+  - `registration::Registrar`: IS-04 registration as a state machine
+    (order, heartbeats, each documented error case, failover, backoff,
+    unregistration) and `Registry::from_txt`.
+  - Tested against the AMWA JSON schemas (IS-04 v1.3.3, IS-05 v1.1.2 and
+    v1.2.0, IS-09 v1.0.0) with the `boon` validator (a dev-dependency), and
+    the AMWA examples round-trip unchanged.
+
+The device core: what every Anyway device serves, and the crate a device
+builds it with. Every number and rule below is Provisional until 1.0.
+
+- New crate `anyway-control-face` (`no_std` with `alloc`; features `std`
+  and `engine`; not on crates.io yet, placed after
+  `anyway-control-device` in `PUBLISH_ORDER`): the AES70 face of a
+  device.
+  - `Host`, the trait a device implements over its own settings, and
+    `HostCell` (`MutexCell` with `std`); `Change`, one edit, with
+    `Change::need()`; `ChangeSource`. The face checks the input, then the
+    session's role against the change's need, then `Host::authorize`,
+    before `Host::apply`, which saves before it answers. A counter reset
+    (`Change::ResetCounters`, Administer) takes the same two checks and is
+    kept by the face. On a microcontroller the host cell is a blocking
+    mutex taken in thread mode, never a critical section held across a
+    flash write.
+  - `build` places the transport object (OcaMediaTransportApplication,
+    role `Streams`, 4096), `AnywayDevice` (class index 2, 4097: device
+    info, fine states, send states, device states, clock and its settings,
+    the history ring with its sources, the session's access, latencies,
+    link offsets, power-loss restore, restart and factory reset) and, with
+    feature `engine` and capability bit 4, `AnywayEngine` (class index 3,
+    4098: paged streams seen and devices found, alerts, health, clock
+    history, events), at the next free numbers when those are taken.
+    `announce` raises what the host's notices say changed. The device
+    manager's name goes through the host; its operational state reads
+    Updating while `DeviceFacts::updating` is set, else follows the
+    device states. A history answer is at most 16 KiB.
+  - `id`: `device_id_from_eui48` and `nmos_node_id`, the same IDs as
+    `anyway-control-nmos` without `std` (a test checks they are equal).
+  - The register: `numbers` (class IDs, roles, members, TXT keys,
+    capability and state bits (state bit 5: unofficial firmware running;
+    bit 6: owner-install window open), fine states, flags, error codes, device
+    state codes, sources, namespaces), described in `NUMBERS.md`, with
+    `numbers.json` generated from it and kept equal by a test. Class index
+    1 (AnywayRouteSubscriptions) is withdrawn and never reused. The
+    organisation ID `FF FF FF` is a placeholder.
+  - `testing::VirtualHost`, an in-memory host shaped like a small device
+    (a store of two checked copies, lazy gain and low-cut saves, mute and
+    low cut kept, a +48 V latch, sends unmuted when a ramp or relay has
+    settled, restart, power loss and factory reset),
+    `testing::VirtualFirmware` (two slots, trial, confirm, revert; an
+    image by the release key, or by an owner key enrolled within 30 s of a
+    press on the unit, which runs as unofficial firmware; a factory reset
+    clears the key) and
+    `testing::VirtualEngine`.
+  - Builds for `thumbv7em-none-eabihf` with and without `engine`.
+- `anyway-control-device`: `Limits::small()` (8 sessions, 4 read-only
+  seats, one admin seat) and `Limits::admin_seats` (0 by default: no
+  change); `Context::grant`; `DeviceManager::set_reset_cause` and
+  `reset_cause` (GetResetCause still answers PowerOn until a device sets
+  another); `DeviceManagerHook::set_device_name_granted` (provided: it
+  calls `set_device_name`, so an existing hook works as before);
+  `FirmwareManager` over a `FirmwareHost` (an update in AES70's order,
+  refused while locked, `NotImplemented` for a hosted program; it belongs
+  to the session that started it, others get `InvalidRequest`, and it is
+  abandoned when that session closes; the manager checks the header, the
+  model code (`FirmwareHost::model_code`), the component and the length
+  before `FirmwareHost::verify`, which checks the signature over the whole
+  image; a bad header stops the chunk stream as soon as its 60 bytes are
+  in) with `firmware::ImageHeader`; `DeviceManager::operational_state`; `DeviceTimeManager` with a time source;
+  `MediaClockManager`; ready-made `AudioLevelSensor` (at most one change
+  per 100 ms), `FilterClassical`, `IdentificationActuator`,
+  `CounterSetAgent`; `controls::preamp` (`add_channel`, `PreampHook`, the
+  send muted before a pad or phantom change and unmuted by the host once
+  the relay or ramp settled, phantom only by a session or
+  `restore_after_power_loss`, phantom on or off only by the session that
+  holds the device lock while it is on (`PreampHook::device_lock`,
+  `DeviceLock`: off, a session, or the unit), the low cut's on/off an
+  operator's, the channel's `Mute` and low cut (`PreampLowCut`,
+  `LowCut`) saved: the mute and the low-cut switch before the answer, gain
+  and low-cut frequency and order lazily with `LazySaver`).
+- `anyway-control-discovery`: the device core's TXT keys, `AnywayKeys`
+  (`anyway`, `aid`, `caps`, `st`, `fw`), `Txt::with_anyway` and
+  `Txt::anyway`.
+- `anyway-control-nmos`: `IdScheme::from_device_id` and
+  `Uuid::device_id_from_eui48`, with their namespaces.
+- `anyway-control-net` (feature `web`): `WebOptions::device_core()` (the
+  local-network Origin rule) and `WebOptions::with_sdp`, which serves
+  `/sdp/<endpoint>` as `application/sdp`; `WebOptions::sdp` is a new
+  field (the struct is `non_exhaustive`).
+- Breaking changes: none to an existing API. Behaviour changes: none
+  unless a device opts in (`Limits::admin_seats`, `set_reset_cause`,
+  `WebOptions::device_core`).
+
+Also, in the beta preparation:
+
 - Nothing is frozen until 1.0:
   `scripts/semver-report.sh` reports breaking changes and blocks none (its
   frozen list is empty). The required CI check keeps its name.

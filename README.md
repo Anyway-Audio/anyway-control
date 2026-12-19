@@ -34,7 +34,7 @@ to change as the rest of the library is built: see "Beta" below for what
 is promised. Each crate pins the others to the exact same version.
 [CHANGELOG.md](CHANGELOG.md) lists every release, `0.1.0-alpha.8` and
 `0.1.0-alpha.9` included; the "Changes in" sections below have the long form
-up to `0.1.0-alpha.7`.
+up to `0.1.0-alpha.7`. An eighth, `anyway-control-nmos` (the NMOS data model), and a ninth, `anyway-control-face` (the device core's AES70 face), are new and not published yet.
 
 This project is independent. It is not affiliated with or endorsed by the OCA
 Alliance or the Audio Engineering Society.
@@ -60,6 +60,7 @@ picked by a plain requirement. These commands install `0.1.0-alpha.9`:
 - `crates/anyway-control-net`: the network adapters, on tokio. With feature `controller` it connects a controller and runs the live mirror over TCP or any byte stream. With feature `device` it serves a device over TCP from one server with any number of listeners, and over any connected byte stream handed to it (a TLS stream, a pipe); it holds no rule of the standard of its own (its only rules are the mirror supervisor's reconnection and write queue, listed as Provisional in its README). See its README.
 - `crates/anyway-control-web`: the controller in a web page. A `Session` wraps the controller core for one device with no I/O and no clock (bytes in and out, milliseconds in, the next deadline out): the connection, the live mirror, requests, subscriptions, reconnection with backoff, keep-alive lapses. An `Engine` puts it behind a JSON API for JavaScript, and with feature `wasm` it is a WebAssembly module exporting `Engine`. The page's WebSocket glue is not in it yet. See its README.
 - `crates/anyway-control-discovery`: discovery over DNS-SD. Its rules are `no_std` (with `alloc`), with no dependency but `anyway-control-model`: AES70's service types and their spellings, the TXT record a device announces and the lenient reading of a received one, instance names cut to 63 bytes and renamed `Name (2)`, one record per device across its service types and interfaces, and the choice of the way to connect (TCP, then WebSocket). With feature `net` (Rust 1.85) it announces a device (one service per listener, on the listener's interface, renamed together on a conflict, goodbye on drop; feature `server` reads an `anyway-control-net` server's listeners and follows its device name), browses, finds a device by name (or lists every host claiming it) and gives a connector that finds it again at each attempt, over the mDNS engine of `anyway-dns`; IPv4 only, run against a simulated engine, on loopback, and once on a wired network beside Linux's own responder (see "Help wanted"). Several rules are Provisional (see its README). Published from `0.1.0-alpha.8`.
+- `crates/anyway-control-nmos`: the AMWA NMOS data model, with no I/O (no sockets, no threads, no clock: TAI times are passed in). IS-04 v1.3 resources (Node, Device, Source, Flow, Sender, Receiver; audio Sources, Flows and Receivers) read and written as exactly the JSON of the AMWA schemas, TAI `<seconds>:<nanoseconds>` versions that only increase, UUIDs in the schemas' form with name-based IDs derived from the node ID; IS-05 v1.1 and v1.2 for RTP (staged and active parameters, `PATCH` bodies, transport files, constraints, `auto` by the schemas' defaults), its staging and activation state machine (immediate, scheduled absolute and relative, cancel, the 423 lock) and bulk; BCP-002-01 group hints and BCP-002-02 asset tags; IS-09 system parameters, read side (a differing PTP domain is reported, never applied). Every resource it writes is tested against the AMWA JSON schemas, and the AMWA examples round-trip. It also has the Node API and Connection API request handler and the registration state machine, both with no I/O. It is the model for Anyway Route's NMOS node; the sockets, DNS-SD and timers are Route's. Not published yet. See its README.
 - `tools/anyway-control-cli`: `anyway-control`, a command-line controller built on it (`info`, `tree`, `get`, `set`, `call`, `watch`, and `browse`, the devices announced on the network; a device is given by address or by name); built from this repository (`cargo run -p anyway-control-cli -- ...`), not published. See its README.
 
 Both sides speak OCP.1 over TCP, or over a byte stream you supply (a TLS
@@ -94,6 +95,14 @@ read and write every control the device exposes.
   and so does any local program.
 - The control page's rule that phones are view-only is a rule of the page's
   layout, not security: any other client on the network can still write.
+- Reserved, not built: every command already passes one authorization
+  hook (`anyway_control_device::Authorizer`) that sees who the session is
+  (`Grant`: principal, role, way, address), and every method has a need
+  (read, operate, administer). By default the hook decides exactly as
+  before (read-only or full), so this changes nothing yet. Pairing, keys,
+  roles beyond read-only and full, device lock and the secure page
+  transport (WebSocket subprotocol `x-anyway-ocp1-tls`, refused today) are
+  to come.
 - Run a device only on a network whose users you trust, and keep it off the
   internet.
 
@@ -186,6 +195,8 @@ gear:
 - `crates/anyway-control-client/`: the controller-side crate; `src/generated.rs` is written by the generator and never edited by hand.
 - `crates/anyway-control-net/`: the tokio network adapters (device server over TCP and any byte stream); no generated code.
 - `crates/anyway-control-web/`: the browser crate (session, JSON API, wasm exports); no generated code.
+- `crates/anyway-control-nmos/`: the NMOS data model (IS-04, IS-05, BCP-002, IS-09), no I/O; `tests/fixtures/amwa` holds the AMWA schemas and examples (Apache-2.0, their NOTICE kept), not in the published package.
+- `crates/anyway-control-face/`: the device core's AES70 face (`no_std`): the `Host` trait, the transport, AnywayDevice and AnywayEngine objects, the register (`NUMBERS.md`, `numbers.json`) and the in-memory `VirtualHost`; no generated code.
 - `crates/anyway-control-discovery/`: the DNS-SD rules (service types, TXT, instance names, device table, picker), and with feature `net` announce, browse, find and connector over `anyway-dns`; no generated code.
 - `scripts/check.sh`: the full check.
 - `scripts/interop.sh`: checks the wire protocol against AES70py (needs `reference/aes70py` or `pip install aes70py==1.2`, and Python 3.12 or newer; not part of the full check; CI runs it).
@@ -212,7 +223,7 @@ This runs formatting, clippy, the tests, the generator in `--check` mode (skippe
 
 For `anyway-control-web` the check runs clippy (with `wasm`), the documentation, a check with Rust 1.83.0, the `wasm32-unknown-unknown` builds above, and `scripts/web-node-test.sh`: the wasm module, built for Node, against `virtual-amp`'s web listener over WebSocket, then the control page's script, in a stand-in DOM under Node (not a browser), against the same device (about 15 s with the build cached). `scripts/web-page-test.sh` checks the page's files statically (no inline script or style, no URL to anywhere else) and tests its pure logic under Node. That test prints a `SKIP` line with the reason, as the checks above do, when Node, the `wasm32-unknown-unknown` target or the wasm-bindgen CLI is missing (`scripts/web-tools.sh` installs the CLI); with `AES70_REQUIRE_WEB=1`, which CI sets, a missing tool fails the check. A Node older than 22 (the first with `WebSocket` on by default) fails it always. `scripts/controller-check.sh` is run by hand and is not in CI; `scripts/interop.sh` and `scripts/device-check.sh` run in CI's `aes70py` job (AES70py 1.2 from PyPI), and `scripts/web-size.sh` in the Linux job.
 
-The check also builds each crate with the Rust of its `rust-version` (1.81.0 for `anyway-control-model`, `anyway-control-ocp1` and `anyway-control-discovery`, 1.82.0 for `anyway-control-device`, 1.83.0 for `anyway-control-client` and `anyway-control-web`, 1.85.0 for `anyway-control-net` and `anyway-control-discovery` with feature `net`) when that toolchain is installed (`rustup toolchain install 1.85.0 --profile minimal`), and prints a `SKIP` line otherwise; with `AES70_REQUIRE_TOOLCHAINS=1`, which CI sets, a missing toolchain or `wasm32-unknown-unknown` target fails the check.
+The check also builds each crate with the Rust of its `rust-version` (1.81.0 for `anyway-control-model`, `anyway-control-ocp1` and `anyway-control-discovery`, 1.82.0 for `anyway-control-device` and `anyway-control-face`, 1.83.0 for `anyway-control-client` and `anyway-control-web`, 1.85.0 for `anyway-control-net`, `anyway-control-nmos` and `anyway-control-discovery` with feature `net`) when that toolchain is installed (`rustup toolchain install 1.85.0 --profile minimal`), and prints a `SKIP` line otherwise; with `AES70_REQUIRE_TOOLCHAINS=1`, which CI sets, a missing toolchain or `wasm32-unknown-unknown` target fails the check.
 
 Without the model file, the checks and tests that need it print `SKIP: reference model absent` and pass. Set `AES70_REQUIRE_MODEL=1` to make its absence a failure instead, in `scripts/check.sh` and in every test that reads the model:
 

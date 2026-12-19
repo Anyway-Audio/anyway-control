@@ -112,7 +112,7 @@ match b.local crates/anyway-control-net/src/web_tests.rs 2 -- synthetic host nam
 match bad.local crates/anyway-control-net/src/web_tests.rs 2 -- synthetic host name in the tests or docs of the listener's Host, Origin and peer rules (the range is what is tested)
 match c.local crates/anyway-control-net/src/web_tests.rs 1 -- synthetic host name in the tests or docs of the listener's Host, Origin and peer rules (the range is what is tested)
 match cher.local crates/anyway-control-net/src/web_tests.rs 6 -- synthetic host name in the tests or docs of the listener's Host, Origin and peer rules (the range is what is tested)
-match engine-2.local crates/anyway-control-net/src/web_tests.rs 19 -- synthetic host name in the tests or docs of the listener's Host, Origin and peer rules (the range is what is tested)
+match engine-2.local crates/anyway-control-net/src/web_tests.rs 20 -- synthetic host name in the tests or docs of the listener's Host, Origin and peer rules (the range is what is tested)
 match engine-3.local crates/anyway-control-net/src/web_tests.rs 11 -- synthetic host name in the tests or docs of the listener's Host, Origin and peer rules (the range is what is tested)
 match engine-4.local crates/anyway-control-net/src/web_tests.rs 3 -- synthetic host name in the tests or docs of the listener's Host, Origin and peer rules (the range is what is tested)
 match engine.local crates/anyway-control-net/src/web_tests.rs 19 -- synthetic host name in the tests or docs of the listener's Host, Origin and peer rules (the range is what is tested)
@@ -145,7 +145,7 @@ match fd00::7 crates/anyway-control-net/src/web_tests.rs 6 -- synthetic address 
 match fd00::7%25eth0 crates/anyway-control-net/src/web_tests.rs 1 -- synthetic address in the tests or docs of the listener's Host, Origin and peer rules (the range is what is tested)
 match fd00::8 crates/anyway-control-net/src/web_tests.rs 1 -- synthetic address in the tests or docs of the listener's Host, Origin and peer rules (the range is what is tested)
 match fd12:3456::1 crates/anyway-control-net/src/web_tests.rs 1 -- synthetic address in the tests or docs of the listener's Host, Origin and peer rules (the range is what is tested)
-match fe80::1 crates/anyway-control-net/src/web_tests.rs 3 -- synthetic address in the tests or docs of the listener's Host, Origin and peer rules (the range is what is tested)
+match fe80::1 crates/anyway-control-net/src/web_tests.rs 5 -- synthetic address in the tests or docs of the listener's Host, Origin and peer rules (the range is what is tested)
 match fe80::1%25eth0 crates/anyway-control-net/src/web_tests.rs 3 -- synthetic address in the tests or docs of the listener's Host, Origin and peer rules (the range is what is tested)
 match fe80::1%eth0 crates/anyway-control-net/src/web_tests.rs 1 -- synthetic address in the tests or docs of the listener's Host, Origin and peer rules (the range is what is tested)
 match febf::1 crates/anyway-control-net/src/web_tests.rs 1 -- synthetic address in the tests or docs of the listener's Host, Origin and peer rules (the range is what is tested)
@@ -174,3 +174,13 @@ match amp.local tools/anyway-control-cli/tests/cli.rs 1 -- synthetic device host
 match desk.local tools/anyway-control-cli/tests/cli.rs 1 -- synthetic device host name in the command-line tool's tests or help
 match amp-1.local tools/anyway-control-cli/tests/discovery_loopback.rs 4 -- synthetic device host name in the command-line tool's tests or help
 match amp-2.local tools/anyway-control-cli/tests/discovery_loopback.rs 1 -- synthetic device host name in the command-line tool's tests or help
+
+# Tests of the device core's origin handling and access rules (merged from main).
+match amp.local crates/anyway-control-net/src/web_tests.rs 6 -- synthetic host name in the tests of the listener's Host, Origin and peer rules (the range is what is tested)
+match mic-3f2a.local crates/anyway-control-net/src/web_tests.rs 1 -- synthetic host name in the tests of the listener's Host, Origin and peer rules (the range is what is tested)
+match fe80::0:1 crates/anyway-control-net/src/web_tests.rs 1 -- synthetic address in the tests of the listener's Host, Origin and peer rules (the range is what is tested)
+match 192.168.1.20 crates/anyway-control-net/src/web_tests.rs 11 -- synthetic address in the tests of the listener's Host, Origin and peer rules (the range is what is tested)
+match 192.168.1.21 crates/anyway-control-net/src/web_tests.rs 2 -- synthetic address in the tests of the listener's Host, Origin and peer rules (the range is what is tested)
+match 10.1.2.3 crates/anyway-control-net/src/web_tests.rs 1 -- synthetic address in the tests of the listener's Host, Origin and peer rules (the range is what is tested)
+match engine.local crates/anyway-control-face/tests/virtual_device.rs 2 -- synthetic host name in the tests of the device core's AES70 face
+match fe80::1 crates/anyway-control-device/tests/authz.rs 1 -- synthetic link-local address in the access-rule tests of the device crate

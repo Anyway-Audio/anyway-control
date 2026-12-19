@@ -1,0 +1,17 @@
+[{
+  "connection_uri": {
+    "enum": [
+      "ws://192.0.2.10:5476/websocketServer"
+    ]
+  },
+  "connection_authorization": {
+    "enum": [
+      false
+    ]
+  },
+  "ext_subscription_data": {
+    "enum": [
+      "fixedConnectionParameter"
+    ]
+  }
+}]

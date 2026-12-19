@@ -1399,3 +1399,153 @@ fn allowed_origins_are_compared_normalised() {
         assert_eq!(origin_allowed(origin, host, &options), want, "{origin}");
     }
 }
+
+/// The reserved subprotocol of secure page sessions: offered without
+/// `AES70-OCP.1` it is refused with 400 and says why; offered beside it,
+/// the upgrade goes on in plain OCP.1, as before.
+#[tokio::test]
+async fn the_secure_subprotocol_is_reserved() {
+    for offered in [
+        "x-anyway-ocp1-tls",
+        "x-anyway-ocp1-tls, other",
+        "other, x-anyway-ocp1-tls",
+    ] {
+        let extra = format!("Sec-WebSocket-Protocol: {offered}\r\n");
+        let (g, upgraded) = exchange(&upgrade("/", &extra), options()).await;
+        assert_eq!((g.status, upgraded), (400, false), "{offered}");
+        assert_eq!(
+            String::from_utf8_lossy(&g.body),
+            "secure page sessions are not built yet\n"
+        );
+        common(&g);
+    }
+    let extra = "Sec-WebSocket-Protocol: x-anyway-ocp1-tls, AES70-OCP.1\r\n";
+    let (g, upgraded) = exchange(&upgrade("/", extra), options()).await;
+    assert_eq!((g.status, upgraded), (101, true));
+    assert_eq!(g.header("sec-websocket-protocol"), Some(SUBPROTOCOL));
+    // Another unknown one alone is refused as before, with no reason.
+    let extra = "Sec-WebSocket-Protocol: other\r\n";
+    let (g, _) = exchange(&upgrade("/", extra), options()).await;
+    assert_eq!(g.status, 400);
+    assert_eq!(String::from_utf8_lossy(&g.body), "400 Bad Request\n");
+}
+
+/// The upgrade's `Origin` is passed on with the WebSocket, as sent; an
+/// upgrade without one passes `None`.
+#[tokio::test]
+async fn the_origin_is_passed_on() {
+    for (extra, want) in [
+        (
+            "Origin: http://127.0.0.1:65080\r\n",
+            Some("http://127.0.0.1:65080"),
+        ),
+        ("", None),
+    ] {
+        let (mut ours, theirs) = duplex(1 << 16);
+        let options = options();
+        let server = tokio::spawn(async move {
+            serve_origin(theirs, &options)
+                .await
+                .map(|(_, origin)| origin)
+        });
+        ours.write_all(&upgrade("/", extra)).await.unwrap();
+        let origin = server.await.unwrap().expect("upgraded");
+        assert_eq!(origin.as_deref(), want);
+    }
+}
+
+/// `normalise_origin` gives the form the origin list compares.
+#[test]
+fn origins_normalise() {
+    for (given, want) in [
+        ("http://127.0.0.1:65080", Some("http://127.0.0.1:65080")),
+        ("HTTP://Amp.Local", Some("http://amp.local:80")),
+        ("http://amp.local.:8080", Some("http://amp.local:8080")),
+        ("http://[FE80::0:1]:80", Some("http://[fe80::1]:80")),
+        ("null", None),
+        ("https://amp.local", None),
+        ("amp.local:80", None),
+    ] {
+        assert_eq!(normalise_origin(given).as_deref(), want, "{given}");
+    }
+}
+
+/// A device core's listener: the stateless Origin rule.
+fn core_upgrade(origin: Option<&str>, host: &str) -> Vec<u8> {
+    let origin = origin.map_or(String::new(), |o| format!("Origin: {o}\r\n"));
+    format!(
+        "GET / HTTP/1.1\r\nHost: {host}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\
+         Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n{origin}\r\n"
+    )
+    .into_bytes()
+}
+
+#[tokio::test]
+async fn the_device_core_origin_rule() {
+    let cases: &[(Option<&str>, &str, u16)] = &[
+        // No Origin: a program.
+        (None, "192.168.1.20:65001", 101),
+        (Some("null"), "192.168.1.20:65001", 403),
+        (Some("https://192.168.1.21"), "192.168.1.20:65001", 403),
+        // A public page.
+        (Some("http://203.0.113.9"), "192.168.1.20:65001", 403),
+        (Some("http://evil.example"), "192.168.1.20:65001", 403),
+        // Pages on the local network, any port.
+        (Some("http://192.168.1.21:8080"), "192.168.1.20:65001", 101),
+        (Some("http://10.1.2.3"), "192.168.1.20:65001", 101),
+        (
+            Some("http://engine-2.local:8080"),
+            "mic-3f2a.local:65001",
+            101,
+        ),
+        (Some("http://[fe80::1]:8080"), "192.168.1.20:65001", 101),
+        // A public Host is refused whatever the Origin (DNS rebinding).
+        (None, "203.0.113.9:65001", 403),
+    ];
+    for &(origin, host, status) in cases {
+        let (g, _) = exchange(&core_upgrade(origin, host), WebOptions::device_core()).await;
+        assert_eq!(g.status, status, "{origin:?} {host}");
+    }
+}
+
+#[tokio::test]
+async fn the_device_core_serves_sdp_by_endpoint() {
+    let options = WebOptions::device_core().with_sdp(SdpSource::new(|endpoint| {
+        (endpoint == "4096").then(|| "v=0\r\ns=Mic 1\r\n".to_string())
+    }));
+    let (g, _) = exchange(
+        b"GET /sdp/4096 HTTP/1.1\r\nHost: 192.168.1.20:65001\r\n\r\n",
+        options.clone(),
+    )
+    .await;
+    assert_eq!(g.status, 200);
+    common(&g);
+    assert_eq!(g.header("content-type"), Some("application/sdp"));
+    assert_eq!(g.body, b"v=0\r\ns=Mic 1\r\n");
+    let (g, _) = exchange(
+        b"HEAD /sdp/4096 HTTP/1.1\r\nHost: 192.168.1.20:65001\r\n\r\n",
+        options.clone(),
+    )
+    .await;
+    assert_eq!((g.status, g.body.len()), (200, 0));
+    let (g, _) = exchange(
+        b"GET /sdp/9 HTTP/1.1\r\nHost: 192.168.1.20:65001\r\n\r\n",
+        options.clone(),
+    )
+    .await;
+    assert_eq!(g.status, 404);
+    // The Host rule holds here too.
+    let (g, _) = exchange(
+        b"GET /sdp/4096 HTTP/1.1\r\nHost: 203.0.113.9\r\n\r\n",
+        options,
+    )
+    .await;
+    assert_eq!(g.status, 403);
+    // Without a source, /sdp/ is a file path like any other.
+    let (g, _) = exchange(
+        b"GET /sdp/4096 HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n",
+        WebOptions::device_core(),
+    )
+    .await;
+    assert_eq!(g.status, 404);
+}

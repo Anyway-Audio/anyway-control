@@ -15,8 +15,9 @@
 # checks".
 #
 # Frozen crates: none until 1.0.
-# Reported only: all seven, anyway-control-net with its tokio-tungstenite
-# types exempt. A crate that is not on crates.io yet
+# Reported only: every crate below, anyway-control-net with its tokio-tungstenite
+# types exempt (anyway-control-nmos and anyway-control-face are checked once
+# published). A crate that is not on crates.io yet
 # (its first release) has no baseline: it is skipped with a notice, not a failure
 # (see published_yet). Not checked: anyway-control-cli and anyway-control-gen (not
 # published), and the `test-support` features (no stability promise).
@@ -125,6 +126,8 @@ check anyway-control-client --default-features --features std
 check anyway-control-net --default-features --features controller,device,websocket,web
 check anyway-control-web --default-features
 check_if_published anyway-control-discovery --default-features --features net,server,server-web
+check_if_published anyway-control-nmos --default-features
+check_if_published anyway-control-face --default-features --features std,engine
 
 {
   echo "## Semver report"
