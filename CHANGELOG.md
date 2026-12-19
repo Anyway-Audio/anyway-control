@@ -9,6 +9,16 @@ note were written under the old names and stay as written.
 
 ## Unreleased
 
+## 0.1.0-alpha.10 (2026-12-19), `anyway-control-face` published
+
+- Released so that Anyway Route can take `anyway-control-face` and the
+  Anyway TXT keys of `anyway-control-discovery` from crates.io instead of
+  from git. All crates move to `0.1.0-alpha.10` together (the exact pins);
+  `anyway-control-model` and `anyway-control-ocp1` have no change of their
+  own. `anyway-control-face` is new on crates.io at this release (its first
+  publish is by hand, docs/RELEASING.md). `anyway-control-nmos` is not
+  published yet.
+
 - `anyway-control-discovery`: a host can announce the Anyway TXT keys of
   the device core (A.2: `anyway`, `aid`, `caps`, `st`, `fw`) on `_oca._tcp`
   and `_ocaws._tcp`. `Announcer::start_with` / `Announcement::start_with`
