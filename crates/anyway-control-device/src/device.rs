@@ -440,15 +440,19 @@ impl Device {
     }
 
     /// Changes the role of open session `s`, from its next command on.
-    /// Whether the session is open. Lowering it (to any lower role) ends
-    /// what it may have set as before, as [`Device::set_access`] says.
-    /// (Provisional.)
+    /// Whether the session is open. By an explicit rule, not by any order
+    /// of roles: when the new role loses [`Need::Administer`](crate::Need)
+    /// or [`Need::Operate`](crate::Need) that the old one met, the
+    /// session's locks are released (their end announced) and notifications
+    /// it turned off are turned on again, as when it closes; its
+    /// subscriptions stay. (Provisional.)
     pub fn set_role(&mut self, s: SessionId, role: Role) -> bool {
         let Some(session) = self.sessions.get_mut(&s) else {
             return false;
         };
         let was = core::mem::replace(&mut session.grant.role, role);
-        if role < was {
+        let loses = |need: crate::Need| was.meets(need) && !role.meets(need);
+        if loses(crate::Need::Administer) || loses(crate::Need::Operate) {
             let mut events = Vec::new();
             if self.subscriptions.disabler() == Some(s) {
                 if let Some(object_list) = self.subscriptions.enable() {
@@ -912,7 +916,7 @@ impl Device {
             need,
         };
         let decision = self.authorizer.decide(&req);
-        self.authorizer.observe(&req, decision);
+        self.authorizer.observe(&req, &decision);
         if let Decision::Deny(refusal) = decision {
             return Err(refusal.status());
         }

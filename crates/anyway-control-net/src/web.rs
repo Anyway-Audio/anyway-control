@@ -703,6 +703,24 @@ fn bad(origin: &str, full: bool) -> BadOrigin {
     }
 }
 
+/// The normalised form of an `Origin` as a browser sends it: `Some("http://host:port")`
+/// (host lower case, read by the listener's strict rules, the port 80 when
+/// not written, one trailing dot of a name or IPv4 literal dropped, an
+/// IPv6 literal compressed), the form [`OriginList`] stores and compares;
+/// `None` for anything that is not an `http` origin (`null`, `https`, a
+/// bare host). For a host's own policy, to compare
+/// [`Admission::origin`](crate::device::Admission::origin) with origins it
+/// knows; the default policy does not use it. (Provisional.)
+pub fn normalise_origin(origin: &str) -> Option<String> {
+    if !origin
+        .get(..7)
+        .is_some_and(|p| p.eq_ignore_ascii_case("http://"))
+    {
+        return None;
+    }
+    list_key(&origin[7..])
+}
+
 /// The stored form of an origin given to an [`OriginList`] (or
 /// [`WebOptions::allow_origin`]), or `None`.
 fn list_key(origin: &str) -> Option<String> {

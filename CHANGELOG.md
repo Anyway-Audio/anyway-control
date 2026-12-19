@@ -23,6 +23,16 @@ device allows by default, no new dependency.
   `Refusal` (`PermissionDenied`, `Locked`), the default `RoleAuthorizer`
   and `Device::set_authorizer`; it is called where the read-only check
   was, before the lock check. `testing::Peer::connect_as`.
+- The first cut of operate and administer (Provisional): `OcaBlock`'s
+  recalls are operate but `ApplyParameterData` is administer; the
+  filters' `SetSampleRate` is administer; media transport follows one rule
+  in every model (routing operate, configuration administer);
+  `OcaMediaRecorderPlayer`'s `Open` and `Close` are operate like `Play`;
+  the lock methods are operate on a class that has an operate method (an
+  operator may lock what it may operate) and administer on any other.
+- `Principal::id` is `Option<[u8; 32]>` (`None`: no key). `Admission`,
+  `Decision` and `Refusal` are not `Copy` (room for data-carrying
+  fields); `Authorizer::observe` takes `&Decision`.
 - **Breaking** (`anyway-control-device`): `Object::method_access` and the
   free function `method_access` return `Need`, not `Access`: an override
   that returned `Access::ReadOnly` returns `Need::Read`, and one that
@@ -36,6 +46,8 @@ device allows by default, no new dependency.
   `network_access` work as before on top of it. `Admission::grant`,
   `DeviceHandle::accept_stream_as`. The web listener now passes the
   upgrade's `Origin` on to the policy (it checked it and dropped it).
+  The Origin is passed exactly as received; `web::normalise_origin` gives
+  the form the listener compares, for a policy's own use.
 - `anyway-control-net` (feature `websocket`): `ws::SECURE_SUBPROTOCOL`,
   `x-anyway-ocp1-tls`, reserved for secure page sessions. An upgrade that
   offers it without `AES70-OCP.1` is refused with 400 and the body "secure

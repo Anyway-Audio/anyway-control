@@ -23,7 +23,12 @@ use core::net::SocketAddr;
 #[non_exhaustive]
 pub enum PrincipalKind {
     /// A program on this machine (loopback, or the host's own command
-    /// line).
+    /// line). A label, not proof: a remote peer that reaches the device
+    /// through a forward or proxy on this machine (an SSH `-L` forward, a
+    /// container runtime's userland proxy, a reverse proxy) or a page in a
+    /// browser on this machine also arrives from loopback and is labelled
+    /// `Local` by `anyway-control-net`'s default grant. What a session may do
+    /// is its [`Grant::role`]; never grant more for the kind alone.
     Local,
     /// A peer that presented no key: plain AES70, a plain WebSocket.
     Anonymous,
@@ -45,8 +50,9 @@ pub enum PrincipalKind {
 pub struct Principal {
     /// What kind of party it is.
     pub kind: PrincipalKind,
-    /// Its key's fingerprint; all zero when it has none (today, always).
-    pub id: [u8; 32],
+    /// Its key's fingerprint; `None` when it presented no key (today,
+    /// always).
+    pub id: Option<[u8; 32]>,
     /// A name to show for it ("Kitchen phone"), when one is known.
     pub name: Option<String>,
 }
@@ -56,7 +62,7 @@ impl Principal {
     pub fn new(kind: PrincipalKind) -> Principal {
         Principal {
             kind,
-            id: [0; 32],
+            id: None,
             name: None,
         }
     }
@@ -142,8 +148,9 @@ impl From<Access> for Grant {
 }
 
 /// Why the [`Authorizer`] refused a command: the status the command is
-/// answered with. (Provisional.)
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+/// answered with. Not `Copy`, so that a later variant may carry data (who
+/// holds a lock, say). (Provisional.)
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum Refusal {
     /// The session's role does not meet the need: `PermissionDenied` (15).
@@ -154,7 +161,7 @@ pub enum Refusal {
 
 impl Refusal {
     /// The status the refused command is answered with.
-    pub fn status(self) -> OcaStatus {
+    pub fn status(&self) -> OcaStatus {
         match self {
             Refusal::PermissionDenied => OcaStatus::PermissionDenied,
             Refusal::Locked => OcaStatus::Locked,
@@ -162,8 +169,9 @@ impl Refusal {
     }
 }
 
-/// What the [`Authorizer`] decided for one command. (Provisional.)
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+/// What the [`Authorizer`] decided for one command. Not `Copy`, as
+/// [`Refusal`]. (Provisional.)
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum Decision {
     /// The command goes on to the lock check and the object.
@@ -224,7 +232,7 @@ pub trait Authorizer: Send {
 
     /// Told every decision, after [`Authorizer::decide`] (to log them, say).
     /// Does nothing by default.
-    fn observe(&self, req: &AuthzRequest<'_>, decision: Decision) {
+    fn observe(&self, req: &AuthzRequest<'_>, decision: &Decision) {
         let _ = (req, decision);
     }
 }

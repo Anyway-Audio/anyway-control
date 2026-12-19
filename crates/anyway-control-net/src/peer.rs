@@ -295,17 +295,23 @@ pub struct PeerInfo {
 /// What the access policy is asked with as each accepted session opens
 /// ([`ServerBuilder::admission_policy`](crate::device::ServerBuilder::admission_policy)):
 /// the peer, the listener, the page's `Origin` and (reserved) the peer's
-/// key. (Provisional.)
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// key. Not `Copy`, so that later fields (a credential, a certificate
+/// chain) need not be. (Provisional.)
+#[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Admission<'a> {
     /// The peer's address and the listener it connected to.
     pub peer: PeerInfo,
     /// The peer's port.
     pub port: u16,
-    /// The WebSocket upgrade's `Origin` as sent, when it had one (a page
-    /// in a browser); `None` over TCP. It has passed the web listener's
-    /// origin rule already.
+    /// The WebSocket upgrade's `Origin` exactly as received, when it had
+    /// one (a page in a browser); `None` over TCP. It has passed the web
+    /// listener's origin rule already. Not normalised: case and the
+    /// default port are as the browser wrote them, so a policy that
+    /// compares origins must not use `==` on this text but compare the
+    /// forms `web::normalise_origin` gives (feature `web`), which is the
+    /// rule the listener's own check and `web::OriginList` use. The default
+    /// policy does not read it.
     pub origin: Option<&'a str>,
     /// The fingerprint of the key the peer proved it holds. Reserved:
     /// `None` until a secure transport exists.
@@ -326,7 +332,9 @@ impl Admission<'_> {
     /// The grant of `access` to this peer, as a server gives it today: a
     /// [`Principal::local`] from loopback, else [`Principal::anonymous`];
     /// the role of `access` (viewer or admin); [`Via::Tcp`] or
-    /// [`Via::WebSocket`] by the listener; the peer's address.
+    /// [`Via::WebSocket`] by the listener; the peer's address. `Local`
+    /// is a label for loopback, not proof of a local program (see
+    /// `PrincipalKind::Local`).
     pub fn grant(&self, access: Access) -> Grant {
         let principal = if self.peer.addr.is_loopback() {
             Principal::local()

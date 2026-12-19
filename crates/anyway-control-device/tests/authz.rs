@@ -85,7 +85,8 @@ fn default_authorizer_gives_todays_answers_for_every_method_in_the_table() {
     );
 }
 
-/// An operator meets the everyday changes and not administration.
+/// An operator meets the everyday changes and not administration; it may
+/// lock and unlock what it may operate (a gain), not a manager.
 #[test]
 fn operator_meets_operate_only() {
     let mut dev = Device::new(DeviceInfo::default(), Limits::default());
@@ -104,8 +105,22 @@ fn operator_meets_operate_only() {
     op.call::<_, ()>(&mut dev, gain.ono(), oca_gain::SET_GAIN, &(-3.0f32,))
         .unwrap();
     assert_eq!(dev.with(gain, |g, _| g.get()), -3.0);
+    op.call::<_, ()>(&mut dev, gain.ono(), oca_root::SET_LOCK_NO_WRITE, &())
+        .unwrap();
+    op.call::<_, ()>(&mut dev, gain.ono(), oca_root::UNLOCK, &())
+        .unwrap();
+    let dm = anyway_control_model::object_numbers::DEVICE_MANAGER;
     assert_eq!(
-        op.call::<_, ()>(&mut dev, gain.ono(), oca_root::SET_LOCK_NO_WRITE, &()),
+        op.call::<_, ()>(&mut dev, dm, oca_root::SET_LOCK_NO_WRITE, &()),
+        Err(OcaStatus::PermissionDenied)
+    );
+    assert_eq!(
+        op.call::<_, ()>(
+            &mut dev,
+            dm,
+            anyway_control_model::oca_device_manager::SET_DEVICE_NAME,
+            &("x".to_string(),)
+        ),
         Err(OcaStatus::PermissionDenied)
     );
 }
@@ -131,13 +146,13 @@ impl Authorizer for NoRemoteGain {
         }
     }
 
-    fn observe(&self, req: &AuthzRequest<'_>, decision: Decision) {
+    fn observe(&self, req: &AuthzRequest<'_>, decision: &Decision) {
         self.seen.lock().unwrap().push((
             req.session,
             req.ono,
             req.method,
             req.need,
-            decision,
+            decision.clone(),
             req.grant.principal.kind,
         ));
     }
@@ -195,7 +210,7 @@ fn custom_authorizer_refuses_and_the_refusal_reaches_the_controller() {
     let set_gain = |s: SessionId| {
         seen.iter()
             .find(|e| e.0 == s && e.2 == oca_gain::SET_GAIN)
-            .copied()
+            .cloned()
             .unwrap()
     };
     let (_, ono, _, need, decision, kind) = set_gain(phone.session());
@@ -228,4 +243,91 @@ fn lowering_a_role_releases_locks() {
     assert!(dev.tree().lock(gain.ono()).1.is_none());
     assert_eq!(dev.role(p.session()), Some(Role::Operator));
     assert!(!dev.set_role(SessionId(999), Role::Admin));
+}
+
+/// The ready-made objects keep the crate's rule: `Object::method_access`
+/// answers `method_access` for its class, for every method of the class
+/// and its ancestors. An override in a ready-made object fails here until
+/// it is pinned on purpose.
+#[test]
+fn ready_made_objects_keep_the_rule() {
+    use anyway_control_device::controls::*;
+    use anyway_control_device::{Block, Object};
+    let names = vec!["A".to_string(), "B".to_string()];
+    let objects: Vec<Box<dyn Object>> = vec![
+        Box::new(Block::new()),
+        Box::new(Gain::new("Gain", -80.0..=12.0, 0.0)),
+        Box::new(Mute::new("Mute", false)),
+        Box::new(Polarity::new("Polarity", false)),
+        Box::new(Delay::new("Delay", 0.0..=1.0, 0.0)),
+        Box::new(Switch::new("Switch", names, 0)),
+        Box::new(LevelSensor::new("Level", -80.0..=0.0)),
+        Box::new(BooleanActuator::new("Bool", false)),
+        Box::new(BooleanSensor::new("BoolS")),
+        Box::new(Int8Actuator::new("I8", -1..=1, 0)),
+        Box::new(Int16Actuator::new("I16", -1..=1, 0)),
+        Box::new(Int32Actuator::new("I32", -1..=1, 0)),
+        Box::new(Int64Actuator::new("I64", -1..=1, 0)),
+        Box::new(Uint8Actuator::new("U8", 0..=1, 0)),
+        Box::new(Uint16Actuator::new("U16", 0..=1, 0)),
+        Box::new(Uint32Actuator::new("U32", 0..=1, 0)),
+        Box::new(Uint64Actuator::new("U64", 0..=1, 0)),
+        Box::new(Float32Actuator::new("F32", 0.0..=1.0, 0.0)),
+        Box::new(Float64Actuator::new("F64", 0.0..=1.0, 0.0)),
+        Box::new(Int8Sensor::new("I8S", -1..=1)),
+        Box::new(Int16Sensor::new("I16S", -1..=1)),
+        Box::new(Int32Sensor::new("I32S", -1..=1)),
+        Box::new(Int64Sensor::new("I64S", -1..=1)),
+        Box::new(Uint8Sensor::new("U8S", 0..=1)),
+        Box::new(Uint16Sensor::new("U16S", 0..=1)),
+        Box::new(Uint32Sensor::new("U32S", 0..=1)),
+        Box::new(Uint64Sensor::new("U64S", 0..=1)),
+        Box::new(Float32Sensor::new("F32S", 0.0..=1.0)),
+        Box::new(Float64Sensor::new("F64S", 0.0..=1.0)),
+        Box::new(StringActuator::new("Str", "x")),
+        Box::new(StringSensor::new("StrS")),
+        Box::new(BitstringActuator::new(
+            "Bits",
+            anyway_control_model::OcaBitstring(vec![false, true]),
+        )),
+        Box::new(BitstringSensor::new("BitsS")),
+    ];
+    let mut checked = 0;
+    for o in &objects {
+        let class = o.class();
+        let mut level = Some(class);
+        while let Some(k) = level {
+            for m in k.methods.iter().filter(|m| m.alias_of.is_none()) {
+                assert_eq!(
+                    o.method_access(m.id),
+                    method_access(class, m.id),
+                    "{} ({}.{})",
+                    class.name,
+                    k.name,
+                    m.name
+                );
+                checked += 1;
+            }
+            level = k.parent;
+        }
+    }
+    assert!(checked > 300, "{checked}");
+}
+
+/// Lowering a role by the explicit rule: an operator that becomes a
+/// viewer loses Operate, and its locks go.
+#[test]
+fn operator_to_viewer_releases_locks() {
+    let mut dev = Device::new(DeviceInfo::default(), Limits::default());
+    let gain = dev
+        .add(dev.root(), "Gain", Gain::new("Gain", -80.0..=12.0, 0.0))
+        .unwrap();
+    let grant = Grant::new(Principal::anonymous(), Role::Operator, Via::Tcp);
+    let mut op = Peer::connect_as(&mut dev, grant);
+    op.call::<_, ()>(&mut dev, gain.ono(), oca_root::SET_LOCK_NO_WRITE, &())
+        .unwrap();
+    assert!(dev.tree().lock(gain.ono()).1.is_some());
+    assert!(dev.set_role(op.session(), Role::Viewer));
+    assert!(dev.tree().lock(gain.ono()).1.is_none());
+    assert_eq!(Principal::anonymous().id, None);
 }

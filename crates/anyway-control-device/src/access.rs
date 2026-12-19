@@ -187,11 +187,18 @@ pub fn is_read(class: &ClassInfo, method: MethodId) -> bool {
 /// except those of [`ACTUATOR_ADMINISTER`]. Everyday show changes: a value,
 /// a matrix crosspoint, a preset recall, a connection, a transport control,
 /// a ramp. (Provisional: a first cut.)
+///
+/// The rule for media transport, the same in every model (the older
+/// `OcaMediaTransportNetwork` and `OcaStreamNetwork` families and the 2023
+/// `OcaMediaTransportApplication` and `OcaMediaTransportSessionAgent`):
+/// routing is [`Need::Operate`] (adding, deleting, connecting and
+/// disconnecting a connector, endpoint or connection, its channel or pin
+/// map, its connection parameters, starting and stopping it);
+/// configuration is [`Need::Administer`] (coding, stream modes, alignment
+/// and calibration, timing, names, network and interface settings, the
+/// structure of a network's connector lists).
 const OPERATE: &[(&str, &[&str])] = &[
-    (
-        "OcaBlock",
-        &["ApplyParamSet", "ApplyParamDataset", "ApplyParameterData"],
-    ),
+    ("OcaBlock", &["ApplyParamSet", "ApplyParamDataset"]),
     ("OcaMatrix", &["SetCurrentXY"]),
     (
         "OcaMediaTransportApplication",
@@ -201,8 +208,6 @@ const OPERATE: &[(&str, &[&str])] = &[
             "ApplyEndpointCommand",
             "SetEndpointChannelMap",
             "SetEndpointAdaptationData",
-            "SetEndpointMediaStreamMode",
-            "SetEndpointAlignmentLevel",
         ],
     ),
     (
@@ -217,6 +222,18 @@ const OPERATE: &[(&str, &[&str])] = &[
             "StopStreaming",
         ],
     ),
+    (
+        "OcaMediaTransportNetwork",
+        &[
+            "AddSourceConnector",
+            "AddSinkConnector",
+            "DeleteConnector",
+            "SetConnectorConnection",
+            "ControlConnector",
+            "SetSourceConnectorPinMap",
+            "SetSinkConnectorPinMap",
+        ],
+    ),
     ("OcaStreamConnector", &["ConnectStream", "DisconnectStream"]),
     (
         "OcaNetworkSignalChannel",
@@ -224,7 +241,15 @@ const OPERATE: &[(&str, &[&str])] = &[
     ),
     (
         "OcaMediaRecorderPlayer",
-        &["Play", "Stop", "Record", "SetPosition", "SetPlayOption"],
+        &[
+            "Open",
+            "Close",
+            "Play",
+            "Stop",
+            "Record",
+            "SetPosition",
+            "SetPlayOption",
+        ],
     ),
     (
         "OcaRamper",
@@ -241,16 +266,34 @@ const OPERATE: &[(&str, &[&str])] = &[
 ];
 
 /// Writes of actuator classes that are [`Need::Administer`]: the names and
-/// enable flags of a switch's positions.
-const ACTUATOR_ADMINISTER: &[(&str, &[&str])] = &[(
-    "OcaSwitch",
-    &[
-        "SetPositionNames",
-        "SetPositionName",
-        "SetPositionEnableFlags",
-        "SetPositionEnableFlag",
-    ],
-)];
+/// enable flags of a switch's positions, and a filter's sample rate
+/// (configuration, not a show change).
+const ACTUATOR_ADMINISTER: &[(&str, &[&str])] = &[
+    (
+        "OcaSwitch",
+        &[
+            "SetPositionNames",
+            "SetPositionName",
+            "SetPositionEnableFlags",
+            "SetPositionEnableFlag",
+        ],
+    ),
+    ("OcaFilterFIR", &["SetSampleRate"]),
+    ("OcaFilterArbitraryCurve", &["SetSampleRate"]),
+    ("OcaFilterPolynomial", &["SetSampleRate"]),
+];
+
+/// The lock methods of an object: [`Need::Operate`] on an object that has
+/// an everyday change (a method that needs [`Need::Operate`]), so that an
+/// operator may lock and unlock what it may operate; [`Need::Administer`]
+/// on every other object (a block, a manager).
+const LOCKS: &[(&str, &[&str])] = &[
+    (
+        "OcaRoot",
+        &["SetLockNoWrite", "SetLockNoReadWrite", "Unlock"],
+    ),
+    ("OcaMatrix", &["SetCurrentXYLock", "UnlockCurrent"]),
+];
 
 /// Whether `list` holds `name` for class `owner`.
 fn listed(list: &[(&str, &[&str])], owner: &str, name: &str) -> bool {
@@ -259,23 +302,44 @@ fn listed(list: &[(&str, &[&str])], owner: &str, name: &str) -> bool {
 }
 
 /// What calling `method` on an object of class `class` needs, by the rule
-/// of the crate: [`Need::Read`] when [`is_read`]; [`Need::Operate`] for an
-/// actuator's own writes (methods defined at or below `OcaActuator`, the
-/// names and enable flags of `OcaSwitch`'s positions excepted) and for these
-/// writes of other classes: `OcaBlock`'s `ApplyParamSet`,
-/// `ApplyParamDataset`, `ApplyParameterData`; `OcaMatrix.SetCurrentXY`;
-/// `OcaMediaTransportApplication`'s endpoint add, delete, command, channel
-/// map, adaptation data, stream mode and alignment level;
-/// `OcaMediaTransportSessionAgent`'s connection add, configure, delete and
-/// streaming methods; `OcaStreamConnector`'s connect and disconnect;
-/// `OcaNetworkSignalChannel`'s add to and remove from a connector;
-/// `OcaMediaRecorderPlayer`'s play, stop, record, position and play option;
-/// `OcaRamper`'s control and ramp settings (not its target). Everything
-/// else, a method the class does not define included, is
-/// [`Need::Administer`]: every lock method, labels and names, structure,
-/// every manager's writes. What
-/// [`Object::method_access`](crate::Object::method_access) answers unless
-/// an object says otherwise. (Provisional: a first cut.)
+/// of the crate (Provisional: a first cut):
+///
+/// - [`Need::Read`] when [`is_read`];
+/// - [`Need::Operate`] for an actuator's own writes (methods defined at or
+///   below `OcaActuator`), except the names and enable flags of
+///   `OcaSwitch`'s positions and the filters' `SetSampleRate`;
+/// - [`Need::Operate`] for these writes of other classes: `OcaBlock`'s
+///   `ApplyParamSet` and `ApplyParamDataset` (recalls; not
+///   `ApplyParameterData`, whose data can reach any member's settings);
+///   `OcaMatrix.SetCurrentXY`; media transport routing, by one rule in every
+///   model (see below); `OcaMediaRecorderPlayer`'s open, close, play, stop,
+///   record, position and play option; `OcaRamper`'s control and ramp
+///   settings (not its target);
+/// - the lock methods (`OcaRoot`'s `SetLockNoWrite`, `SetLockNoReadWrite`,
+///   `Unlock`, and `OcaMatrix`'s `SetCurrentXYLock` and `UnlockCurrent`):
+///   [`Need::Operate`] on a class that has a method needing
+///   [`Need::Operate`], so an operator may lock and unlock what it may
+///   operate, and [`Need::Administer`] on any other;
+/// - [`Need::Administer`] for everything else, a method the class does not
+///   define included: labels and names, structure, configuration, every
+///   manager's writes, `OcaLockManager`'s waits.
+///
+/// Media transport routing is [`Need::Operate`]: adding, deleting,
+/// connecting and disconnecting a connector, endpoint or connection, its
+/// channel or pin map, its connection parameters, starting and stopping it
+/// (`OcaMediaTransportNetwork`'s connector add, delete, connection, control
+/// and pin maps; `OcaMediaTransportApplication`'s endpoint add, delete,
+/// command, channel map and adaptation data;
+/// `OcaMediaTransportSessionAgent`'s connection and streaming methods;
+/// `OcaStreamConnector`'s connect and disconnect;
+/// `OcaNetworkSignalChannel`'s add to and remove from a connector).
+/// Media transport configuration is [`Need::Administer`]: coding, stream
+/// modes, alignment and calibration, timing, names, network and interface
+/// settings.
+///
+/// What [`Object::method_access`](crate::Object::method_access) answers
+/// unless an object says otherwise. Whether `OcaMediaRecorderPlayer.Record`
+/// should rather be administer (recording a room) is open.
 pub fn method_access(class: &ClassInfo, method: MethodId) -> Need {
     if is_read(class, method) {
         return Need::Read;
@@ -283,16 +347,45 @@ pub fn method_access(class: &ClassInfo, method: MethodId) -> Need {
     let Some((owner, name)) = defined_by(class, method) else {
         return Need::Administer;
     };
-    let operate = if under_actuator(owner) {
-        !listed(ACTUATOR_ADMINISTER, owner.name, name)
+    let operate = if listed(LOCKS, owner.name, name) {
+        has_operate(class)
     } else {
-        listed(OPERATE, owner.name, name)
+        operates(owner, name)
     };
     if operate {
         Need::Operate
     } else {
         Need::Administer
     }
+}
+
+/// Whether `name`, a write defined by `owner` and not a lock method, is
+/// [`Need::Operate`].
+fn operates(owner: &ClassInfo, name: &str) -> bool {
+    if under_actuator(owner) {
+        !listed(ACTUATOR_ADMINISTER, owner.name, name)
+    } else {
+        listed(OPERATE, owner.name, name)
+    }
+}
+
+/// Whether `class` (with its ancestors) has a method, not a read and not a
+/// lock method, that is [`Need::Operate`].
+fn has_operate(class: &ClassInfo) -> bool {
+    let mut level = Some(class);
+    while let Some(k) = level {
+        let found = k.methods.iter().any(|m| {
+            m.alias_of.is_none()
+                && !listed(LOCKS, k.name, m.name)
+                && !is_read(class, m.id)
+                && operates(k, m.name)
+        });
+        if found {
+            return true;
+        }
+        level = k.parent;
+    }
+    false
 }
 
 /// Whether `class` is `OcaActuator` or derives from it.
@@ -355,8 +448,17 @@ mod tests {
         ));
         assert_eq!(method_access(&OCA_GAIN, oca_gain::SET_GAIN), Need::Operate);
         assert_eq!(method_access(&OCA_GAIN, oca_gain::GET_GAIN), Need::Read);
+        // Locks: operate on what has an everyday change, else administer.
         assert_eq!(
             method_access(&OCA_GAIN, oca_root::SET_LOCK_NO_WRITE),
+            Need::Operate
+        );
+        assert_eq!(
+            method_access(&OCA_SUBSCRIPTION_MANAGER, oca_root::SET_LOCK_NO_WRITE),
+            Need::Administer
+        );
+        assert_eq!(
+            method_access(&OCA_BLOCK, oca_block::APPLY_PARAMETER_DATA),
             Need::Administer
         );
         assert!(Access::ReadOnly < Access::Full);

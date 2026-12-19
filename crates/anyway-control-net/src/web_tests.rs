@@ -1453,3 +1453,19 @@ async fn the_origin_is_passed_on() {
         assert_eq!(origin.as_deref(), want);
     }
 }
+
+/// `normalise_origin` gives the form the origin list compares.
+#[test]
+fn origins_normalise() {
+    for (given, want) in [
+        ("http://127.0.0.1:65080", Some("http://127.0.0.1:65080")),
+        ("HTTP://Amp.Local", Some("http://amp.local:80")),
+        ("http://amp.local.:8080", Some("http://amp.local:8080")),
+        ("http://[FE80::0:1]:80", Some("http://[fe80::1]:80")),
+        ("null", None),
+        ("https://amp.local", None),
+        ("amp.local:80", None),
+    ] {
+        assert_eq!(normalise_origin(given).as_deref(), want, "{given}");
+    }
+}
