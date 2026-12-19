@@ -266,7 +266,7 @@ jobs:
 
   # cargo-semver-checks against the last version of each published library
   # crate on crates.io (scripts/semver-report.sh says which and why). A
-  # report: by the owner's ruling of 2026-12-18 nothing freezes until 1.0,
+  # report: nothing is frozen until 1.0,
   # so the script's frozen list is empty and a break found is a warning,
   # listed in CHANGELOG.md as "Breaking". A check that could not run (the
   # tool, a build, crates.io) fails the job, so a broken tool is never read

@@ -15,8 +15,7 @@ All seven are on crates.io at `0.1.0-alpha.9`, published through
 `publish.yml`. `0.1.0-alpha.7` was the first release under these names for
 six of them; `anyway-control-discovery` first appeared at `0.1.0-alpha.8`.
 
-**Stability.** By the owner's ruling of 2026-12-18, nothing is frozen until
-1.0: every crate may break its API in any beta, and each break is listed in
+**Stability.** Nothing is frozen until 1.0: every crate may break its API in any beta, and each break is listed in
 CHANGELOG.md, marked "Breaking", with a migration note.
 `scripts/semver-report.sh` reports breaks and blocks none (its `frozen`
 list is empty). Which crates are stable at 1.0 is decided for that
@@ -66,8 +65,8 @@ it.
 
 ## Yanking
 
-As for Anyway Stream (the owner's ruling of 2026-12-14): a published
-version is yanked only when it is harmful:
+As for Anyway Stream, a published version is yanked only when it is
+harmful:
 
 - it has a security fault (SECURITY.md);
 - it harms the network or the devices on it: it sets a value other than the

@@ -4,8 +4,8 @@
 
 # Runs `cargo semver-checks` on each published library crate against its
 # latest version on crates.io, and says what it finds. It is a report: a
-# breaking change found is a warning, and the script exits 0 for it. By the
-# owner's ruling of 2026-12-18, nothing freezes until 1.0: every crate may
+# breaking change found is a warning, and the script exits 0 for it. Nothing is
+# frozen until 1.0: every crate may
 # change until then, and each break is listed in CHANGELOG.md, marked
 # "Breaking". The mechanism for frozen crates stays (the `frozen` list
 # below, empty): a crate named there BLOCKS (exit 1) when both its version
@@ -14,7 +14,7 @@
 # not run" never looks like "nothing found". See CONTRIBUTING.md, "Semver
 # checks".
 #
-# Frozen crates: none until 1.0 (owner, 2026-12-18; gate M-B-09).
+# Frozen crates: none until 1.0.
 # Reported only: all seven, anyway-control-net with its tokio-tungstenite
 # types exempt. A crate that is not on crates.io yet
 # (its first release) has no baseline: it is skipped with a notice, not a failure

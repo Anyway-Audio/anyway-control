@@ -9,7 +9,7 @@ note were written under the old names and stay as written.
 
 ## Unreleased
 
-- No crate is frozen until 1.0 (the owner's ruling of 2026-12-18):
+- Nothing is frozen until 1.0:
   `scripts/semver-report.sh` reports breaking changes and blocks none (its
   frozen list is empty). The required CI check keeps its name.
 - CI: a new job, "Privacy scan and licence notices": `scripts/privacy-scan.sh`
