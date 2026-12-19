@@ -43,8 +43,17 @@ impl Peer {
     ///
     /// When the device refuses the session.
     pub fn connect_with(dev: &mut Device, access: crate::Access) -> Peer {
+        Peer::connect_as(dev, crate::Grant::from(access))
+    }
+
+    /// Opens a session on `dev` holding `grant`.
+    ///
+    /// # Panics
+    ///
+    /// When the device refuses the session.
+    pub fn connect_as(dev: &mut Device, grant: crate::Grant) -> Peer {
         let session = dev
-            .connect_with(0, access)
+            .connect_as(0, grant)
             .expect("the device refused the session")
             .session;
         Peer {

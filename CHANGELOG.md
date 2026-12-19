@@ -9,6 +9,57 @@ note were written under the old names and stay as written.
 
 ## Unreleased
 
+The "bones" of secure control: types and one hook, no change in what any
+device allows by default, no new dependency.
+
+- `anyway-control-device`: `Need` (`Read`, `Operate`, `Administer`) for
+  every method, by `method_access(class, method)`; `tests/access_table.txt`
+  now lists each method's need (it said read or write). `Role` (`Viewer`,
+  `Operator`, `Admin`) with `meets`; `Access::ReadOnly` is a viewer and
+  `Access::Full` an admin (`From` both ways). `Principal`, `PrincipalKind`,
+  `Via` and `Grant`: who a session is. `Device::connect_as(now, grant)`,
+  `Device::grant`, `Device::role`, `Device::set_role`. The hook:
+  `Authorizer` (`decide`, `observe`), `AuthzRequest`, `Decision`,
+  `Refusal` (`PermissionDenied`, `Locked`), the default `RoleAuthorizer`
+  and `Device::set_authorizer`; it is called where the read-only check
+  was, before the lock check. `testing::Peer::connect_as`.
+- The first cut of operate and administer (Provisional): `OcaBlock`'s
+  recalls are operate but `ApplyParameterData` is administer; the
+  filters' `SetSampleRate` is administer; media transport follows one rule
+  in every model (routing operate, configuration administer);
+  `OcaMediaRecorderPlayer`'s `Open` and `Close` are operate like `Play`;
+  the lock methods are operate on a class that has an operate method (an
+  operator may lock what it may operate) and administer on any other.
+- `Principal::id` is `Option<[u8; 32]>` (`None`: no key). `Admission`,
+  `Decision` and `Refusal` are not `Copy` (room for data-carrying
+  fields); `Authorizer::observe` takes `&Decision`.
+- **Breaking** (`anyway-control-device`): `Object::method_access` and the
+  free function `method_access` return `Need`, not `Access`: an override
+  that returned `Access::ReadOnly` returns `Need::Read`, and one that
+  returned `Access::Full` returns `Need::Operate` or `Need::Administer`.
+  `Device::set_access` and `set_role` release a session's locks whenever
+  its role is lowered (before: only from full to read-only, the one way
+  to lower it then).
+- `anyway-control-net`: `ServerBuilder::admission_policy` is asked with an
+  `Admission` (peer, listener, port, the WebSocket upgrade's `Origin`, and
+  a reserved peer key) and answers a `Grant`; `access_policy` and
+  `network_access` work as before on top of it. `Admission::grant`,
+  `DeviceHandle::accept_stream_as`. The web listener now passes the
+  upgrade's `Origin` on to the policy (it checked it and dropped it).
+  The Origin is passed exactly as received; `web::normalise_origin` gives
+  the form the listener compares, for a policy's own use.
+- `anyway-control-net` (feature `websocket`): `ws::SECURE_SUBPROTOCOL`,
+  `x-anyway-ocp1-tls`, reserved for secure page sessions. An upgrade that
+  offers it without `AES70-OCP.1` is refused with 400 and the body "secure
+  page sessions are not built yet" (it was refused with 400 before, with
+  no reason).
+- `anyway-control-client`: `Refusal` and `Error::refusal`, a typed
+  `PermissionDenied` or `Locked`.
+- `anyway-control-web`: refused answers, subscriptions and mirror writes
+  carry `refused` (`"permissionDenied"` or `"locked"`) and `role`;
+  `Engine::set_role` (`setRole` in JavaScript) tells the engine the
+  session's role.
+
 - New crate `anyway-control-nmos` (not published yet): the AMWA NMOS data
   model, with no I/O and no clock (TAI times are passed in).
   - IS-04 v1.3: `Node`, `Device`, `Source`, `Flow`, `Sender`, `Receiver`

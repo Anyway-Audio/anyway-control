@@ -786,3 +786,47 @@ async fn an_origin_list_changed_while_serving() {
     assert_eq!(upgrade_status(web, b).await, 101);
     assert_eq!(upgrade_status(web, a).await, 403);
 }
+
+/// The access policy is asked, as a page's WebSocket opens, with the peer,
+/// the web listener, the page's `Origin` as sent and no key; the grant it
+/// answers is the session's (here a viewer).
+#[tokio::test]
+async fn the_admission_policy_sees_the_origin() {
+    use anyway_control_device::{Grant, Principal, PrincipalKind, Role, Via};
+    use anyway_control_net::device::Admission;
+    let device = Device::new(
+        DeviceInfo::default(),
+        anyway_control_device::Limits::default(),
+    );
+    let (tx, rx) = std::sync::mpsc::channel();
+    let tx = std::sync::Mutex::new(tx);
+    let (server, handle) = Server::builder(device)
+        .web(loopback(), WebOptions::new(FILES))
+        .admission_policy(move |a: &Admission<'_>| {
+            let seen = (
+                a.listener(),
+                a.peer_addr(),
+                a.origin.map(str::to_string),
+                a.peer_key,
+            );
+            let _ = tx.lock().unwrap().send(seen);
+            let principal = Principal::new(PrincipalKind::Anonymous).with_name("page");
+            Grant::new(principal, Role::Viewer, Via::WebSocket).with_peer(a.peer_addr())
+        })
+        .start()
+        .await
+        .unwrap();
+    let web = server.bound()[0].addr;
+    tokio::spawn(server.run());
+    let origin = format!("http://{web}");
+    let ws = websocket(web, &origin).await;
+    until_sessions(&handle, 1).await;
+    let (kind, peer, seen_origin, key) = rx.try_recv().unwrap();
+    assert_eq!(kind, ListenerKind::WebSocket);
+    assert_eq!(peer.ip(), Ipv4Addr::LOCALHOST);
+    assert_ne!(peer.port(), 0);
+    assert_eq!(seen_origin.as_deref(), Some(origin.as_str()));
+    assert_eq!(key, None);
+    assert_eq!(handle.with(|d| d.read_only_sessions_open()).await, Some(1));
+    drop(ws);
+}
