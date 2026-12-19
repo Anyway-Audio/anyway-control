@@ -36,7 +36,7 @@ pub struct ServerAnnounceOptions {
     /// The Anyway keys to announce (A.2 of the device core), or `None`
     /// (the default). Change them later with `Announcement::set_anyway`.
     /// Keys that do not validate ([`AnywayKeys::validate`]) are not
-    /// announced and `announce_server` is the plain announcement.
+    /// announced; `AnnouncementState::anyway_error` says why.
     pub anyway: Option<AnywayKeys>,
 }
 
@@ -99,11 +99,7 @@ pub fn announce_server<E: Engine>(
             _ => None,
         })
         .collect();
-    let announcement = Announcement::start_unnamed(
-        engine,
-        &listeners,
-        options.anyway.clone().filter(|k| k.validate().is_ok()),
-    );
+    let announcement = Announcement::start_unnamed(engine, &listeners, options.anyway.clone());
     let commands = announcement.commands();
     let state = announcement.watch();
     let device = device.clone();

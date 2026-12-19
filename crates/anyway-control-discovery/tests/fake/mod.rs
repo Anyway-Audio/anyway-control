@@ -32,6 +32,8 @@ pub struct Reg {
     pub instance: String,
     pub live: bool,
     pub withdrawn: bool,
+    /// TXT updates made in place.
+    pub updates: u32,
 }
 
 /// A change to the simulated network, due at a time.
@@ -65,6 +67,8 @@ struct State {
     wakes: Vec<(u64, Wake)>,
     /// Whether registrations take a wake (a waking engine).
     waking: bool,
+    /// Whether registrations update their TXT in place.
+    no_updates: bool,
     /// `instance` and `is_live` calls on registrations.
     looks: u64,
     /// The next look panics, with this text.
@@ -119,6 +123,13 @@ impl Fake {
             s.waking = true;
         }
         f
+    }
+
+    /// The same engine, its registrations not updating TXT in place (the
+    /// trait's default: the announcer registers again).
+    pub fn without_updates(self) -> Fake {
+        self.0.lock().unwrap().no_updates = true;
+        self
     }
 
     /// The same engine, its registrations taking no wake (as
@@ -379,6 +390,17 @@ impl EngineRegistration for FakeRegistration {
         s.regs.iter().find(|r| r.id == self.id).unwrap().live
     }
 
+    fn update_txt(&mut self, txt: Vec<Vec<u8>>) -> Result<bool, EngineError> {
+        let mut s = self.fake.0.lock().unwrap();
+        if s.no_updates {
+            return Ok(false);
+        }
+        let r = s.regs.iter_mut().find(|r| r.id == self.id).unwrap();
+        r.ad.txt = txt;
+        r.updates += 1;
+        Ok(true)
+    }
+
     fn wake_on_change(&mut self, wake: Wake) -> bool {
         let mut s = self.fake.0.lock().unwrap();
         if !s.waking {
@@ -486,6 +508,7 @@ impl Engine for Fake {
             ad,
             live: false,
             withdrawn: false,
+            updates: 0,
         });
         Ok(FakeRegistration {
             fake: self.clone(),

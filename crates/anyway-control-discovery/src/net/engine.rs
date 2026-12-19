@@ -221,6 +221,23 @@ pub trait EngineRegistration: Send {
     /// [`EngineRegistration::instance`].
     fn is_live(&self) -> bool;
 
+    /// Changes the TXT record in place, announced again with no goodbye
+    /// and no new probe (RFC 6762 §8.4), so that browsers see the
+    /// service change and never go. Returns whether it did: the default
+    /// does not (false), and the caller then registers the service again
+    /// (a goodbye and a probe). An engine that does it owes RFC 6762
+    /// §8.4's limit of ten a minute to nobody: the [`Announcer`](super::Announcer)
+    /// keeps it.
+    ///
+    /// # Errors
+    ///
+    /// When the engine refuses the record (too long) or has stopped; the
+    /// caller then registers the service again.
+    fn update_txt(&mut self, txt: Vec<Vec<u8>>) -> Result<bool, EngineError> {
+        let _ = txt;
+        Ok(false)
+    }
+
     /// Asks the engine to call `wake` whenever this registration's name
     /// or live state changes, and when the engine stops, for as long as
     /// the registration lives. Returns whether it will; the default does

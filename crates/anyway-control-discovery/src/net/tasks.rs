@@ -77,6 +77,12 @@ pub struct AnnouncementState {
     pub skipped: Vec<Skipped>,
     /// Every service is live under `instance` (probing done).
     pub live: bool,
+    /// Why the Anyway keys given last are not announced: they did not
+    /// validate ([`AnywayKeys::validate`], or too long for a record), so
+    /// the services carry the keys they had (none at the start). `None`
+    /// when they are announced (or waiting for the rate limit of
+    /// [`Announcer::set_anyway`]).
+    pub anyway_error: Option<AnywayKeyError>,
     /// The thread has ended: every service withdrawn.
     pub stopped: bool,
     /// Why it ended, once it has.
@@ -175,16 +181,17 @@ impl Announcement {
     }
 
     /// Changes the Anyway keys, for example the state bits `st` when a
-    /// device lock goes on (`None` takes them off). The thread announces
-    /// every service again with the new record when they differ (a goodbye
-    /// and a new probe: change them rarely); see [`Announcer::set_anyway`].
+    /// device lock goes on (`None` takes them off). The thread updates
+    /// every service's record in place, with no goodbye, at most ten
+    /// times a minute, the latest keys winning (see
+    /// [`Announcer::set_anyway`]).
     ///
     /// # Errors
     ///
-    /// [`AnywayKeyError::Fw`]: nothing is changed. A record that is too
-    /// long ([`AnywayKeyError::TooLong`]) cannot arise from keys this
-    /// validates and a path this crate accepts; if it did, that service
-    /// would not be announced, and [`AnnouncementState::skipped`] says so.
+    /// [`AnywayKeyError::Fw`] or [`AnywayKeyError::Version`]: nothing is
+    /// changed. A record too long ([`AnywayKeyError::TooLong`]) cannot
+    /// arise from keys this validates and a path this crate accepts; if
+    /// it did, [`AnnouncementState::anyway_error`] says so.
     pub fn set_anyway(&self, anyway: Option<&AnywayKeys>) -> Result<(), AnywayKeyError> {
         if let Some(k) = anyway {
             k.validate()?;
@@ -367,12 +374,17 @@ fn run<E: Engine>(
     publish: &watch::Sender<AnnouncementState>,
 ) -> AnnouncementEnd {
     let mut announcer: Option<Announcer<E>> = None;
+    // Keys that do not validate are not announced, and the state says why.
+    let mut anyway_error = anyway.as_ref().and_then(|k| k.validate().err());
+    if anyway_error.is_some() {
+        anyway = None;
+    }
     let ended = loop {
         // Probing or renaming with an engine that does not wake: look
         // every tick. Otherwise the engine's wake or a command comes
         // first, and the idle tick is a fallback.
         let wait = match &announcer {
-            Some(a) if !a.woken() && !a.settled() => ANNOUNCE_TICK,
+            Some(a) if a.anyway_pending() || (!a.woken() && !a.settled()) => ANNOUNCE_TICK,
             _ => IDLE_TICK,
         };
         match inbox.recv_timeout(wait) {
@@ -394,12 +406,15 @@ fn run<E: Engine>(
                 }
             },
             Ok(Command::Anyway(keys)) => {
-                // Validated by the caller; a record too long keeps the old
-                // keys (and cannot arise, see set_anyway).
-                if let Some(a) = &mut announcer {
-                    let _ = a.set_anyway(keys.as_ref());
+                let done = match &mut announcer {
+                    Some(a) => a.set_anyway(keys.as_ref()).map(drop),
+                    None => keys.as_ref().map_or(Ok(()), AnywayKeys::validate),
+                };
+                // The keys are taken only when the announcer took them.
+                anyway_error = done.err();
+                if done.is_ok() {
+                    anyway = keys;
                 }
-                anyway = keys;
             }
             Ok(Command::Wake) => wake.pending.store(false, Ordering::Release),
             Ok(Command::Stop) | Err(std_mpsc::RecvTimeoutError::Disconnected) => {
@@ -418,6 +433,7 @@ fn run<E: Engine>(
                 services: a.services(),
                 skipped: a.skipped().to_vec(),
                 live: a.is_live(),
+                anyway_error,
                 stopped: false,
                 ended: None,
             };

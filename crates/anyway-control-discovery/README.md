@@ -380,8 +380,9 @@ further keys
 (such as `modelGUID`, kept as an unknown key meanwhile); the instance-name
 rule; the port range; where `path` is defined; the secure WebSocket type.
 - the Anyway keys follow txtvers, protovers and path, in the order anyway, aid, caps, st, fw; anyway=1 is the version of the keys and of the device core contract, never a level letter
-- aid is exactly 32 lower-case hex digits when written and read in either case; caps and st are lower-case hex without leading zeros when written and 1 to 8 hex digits when read; fw is 1 to 23 bytes from ! to ~; a record whose anyway key is absent or not a number, or whose other Anyway keys do not read, has no Anyway keys
+- aid is exactly 32 lower-case hex digits when written and read in either case; caps and st are lower-case hex without leading zeros when written and 1 to 8 hex digits when read; fw is major.minor.build, three runs of decimal digits, at most 23 bytes when written and any text of at most 23 bytes when read; only anyway=1 is written; a record whose anyway key is absent or not a number, or whose other Anyway keys do not read, has no Anyway keys
 - the whole TXT record is at most 1300 bytes (RFC 6763 section 6.2 SHOULD, each string and its length byte); the Anyway keys are refused with AnywayKeyError::TooLong when it would pass that, and a listener whose record cannot take them is not announced
+- a constrained responder (anyway-dns ResponderLimits::small, max_txt_len 200) takes the worst _oca record this crate writes (121 bytes) but may refuse a record with a long WebSocket path; the Anyway keys add about 100 bytes to a path
 - capability and state bits a reader does not know are kept as received and ignored
 
 ## Licence

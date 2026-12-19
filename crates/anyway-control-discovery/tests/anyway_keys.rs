@@ -135,7 +135,18 @@ fn malformed_keys_give_no_keys() {
 #[test]
 fn a_bad_firmware_version_or_a_second_set_is_refused() {
     let t = || Txt::for_service(Transport::Tcp, None).unwrap();
-    for fw in ["", "1.0 beta", "123456789012345678901234"] {
+    for fw in [
+        "",
+        "1.0 beta",
+        "123456789012345678901234",
+        // A.2: major.minor.build.
+        "1.0",
+        "1.0.0.0",
+        "1..2",
+        "1.0.x",
+        "v1.0.0",
+        "1.0.0-beta",
+    ] {
         let k = AnywayKeys::new([0; 16], 0, 0, fw);
         assert_eq!(t().with_anyway(&k), Err(AnywayKeyError::Fw), "{fw:?}");
     }
@@ -198,4 +209,31 @@ fn the_keys_validate_without_a_record() {
         AnywayKeys::new([0; 16], 0, 0, "1.0\u{e9}").validate(),
         Err(AnywayKeyError::Fw)
     );
+}
+
+#[test]
+fn only_version_1_of_the_keys_is_written() {
+    let mut k = keys();
+    k.version = 2;
+    assert_eq!(k.validate(), Err(AnywayKeyError::Version));
+    let t = Txt::for_service(Transport::Tcp, None).unwrap();
+    assert_eq!(t.with_anyway(&k), Err(AnywayKeyError::Version));
+}
+
+#[test]
+fn the_worst_oca_record_fits_a_constrained_responder_of_200_bytes() {
+    // anyway-dns ResponderLimits::small(): max_txt_len 200.
+    let k = AnywayKeys::new([0xff; 16], u32::MAX, u32::MAX, "4294967295.4294967.2949");
+    let txt = Txt::for_service(Transport::Tcp, None)
+        .unwrap()
+        .with_anyway(&k)
+        .unwrap();
+    assert!(txt.wire_len() <= 200, "{}", txt.wire_len());
+    // A long WebSocket path does not, and that profile may refuse it.
+    let path = format!("/{}", "p".repeat(100));
+    let ws = Txt::for_service(Transport::WebSocket, Some(&path))
+        .unwrap()
+        .with_anyway(&k)
+        .unwrap();
+    assert!(ws.wire_len() > 200);
 }

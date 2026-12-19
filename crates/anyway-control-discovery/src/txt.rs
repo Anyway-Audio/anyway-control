@@ -385,16 +385,26 @@ impl AnywayKeys {
         }
     }
 
-    /// Whether the keys can be announced: `fw` is 1 to [`MAX_FW_LEN`]
-    /// bytes from `!` to `~`. The other keys cannot be malformed: `aid`,
+    /// Whether the keys can be announced: `version` is
+    /// [`ANYWAY_VERSION`], and `fw` is A.2's `major.minor.build`: three
+    /// non-empty runs of ASCII digits separated by dots, at most
+    /// [`MAX_FW_LEN`] bytes. The other keys cannot be malformed: `aid`,
     /// `caps` and `st` are written in the one form A.2 gives them.
     ///
     /// # Errors
     ///
-    /// [`AnywayKeyError::Fw`].
+    /// [`AnywayKeyError::Version`], [`AnywayKeyError::Fw`].
     pub fn validate(&self) -> Result<(), AnywayKeyError> {
+        if self.version != ANYWAY_VERSION {
+            return Err(AnywayKeyError::Version);
+        }
         let fw = self.fw.as_bytes();
-        if fw.is_empty() || fw.len() > MAX_FW_LEN || !fw.iter().all(|b| (0x21..=0x7e).contains(b)) {
+        let mut fields = 0;
+        let shaped = fw.split(|&b| b == b'.').all(|f| {
+            fields += 1;
+            !f.is_empty() && f.iter().all(u8::is_ascii_digit)
+        });
+        if fw.len() > MAX_FW_LEN || !shaped || fields != 3 {
             return Err(AnywayKeyError::Fw);
         }
         Ok(())
@@ -415,9 +425,13 @@ impl AnywayKeys {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum AnywayKeyError {
-    /// `fw` is empty, longer than [`MAX_FW_LEN`], or holds a byte outside
-    /// `!` to `~`.
+    /// `fw` is not `major.minor.build` (digits and two dots) of at most
+    /// [`MAX_FW_LEN`] bytes.
     Fw,
+    /// `version` is not [`ANYWAY_VERSION`]: this crate writes only that.
+    Version,
+    /// The path of a service cannot be written ([`PathError`]).
+    BadPath(PathError),
     /// The record already has an Anyway key.
     Repeated,
     /// The record with the keys would pass [`MAX_TXT_BYTES`] (RFC 6763
@@ -428,7 +442,11 @@ pub enum AnywayKeyError {
 impl fmt::Display for AnywayKeyError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
-            AnywayKeyError::Fw => "the firmware version is empty, too long or not printable",
+            AnywayKeyError::Fw => {
+                "the firmware version is not major.minor.build of at most 23 bytes"
+            }
+            AnywayKeyError::Version => "the version of the Anyway keys is not one this writes",
+            AnywayKeyError::BadPath(_) => "the service's WebSocket path cannot be written",
             AnywayKeyError::Repeated => "the record already has the Anyway keys",
             AnywayKeyError::TooLong => "the record would be longer than 1300 bytes",
         })
@@ -450,8 +468,8 @@ impl Txt {
     ///
     /// # Errors
     ///
-    /// [`AnywayKeyError::Fw`] for a firmware version that is not 1 to
-    /// [`MAX_FW_LEN`] bytes from `!` to `~`; [`AnywayKeyError::Repeated`]
+    /// [`AnywayKeyError::Fw`] or [`AnywayKeyError::Version`], as
+    /// [`AnywayKeys::validate`]; [`AnywayKeyError::Repeated`]
     /// when the record holds one of the keys already;
     /// [`AnywayKeyError::TooLong`] when the result would pass
     /// [`MAX_TXT_BYTES`].

@@ -1031,7 +1031,73 @@ fn bad_keys_are_refused_before_anything_is_announced() {
 }
 
 #[test]
-fn changed_keys_are_announced_again_and_unchanged_ones_are_not() {
+fn changed_keys_update_the_record_in_place() {
+    let fake = Fake::two_links();
+    let mut a = Announcer::start_with(
+        &fake,
+        AMP,
+        "",
+        &[
+            Listener::tcp(addr("0.0.0.0:65000")),
+            Listener::websocket(addr("0.0.0.0:65001"), None),
+        ],
+        Some(&anyway_keys()),
+    )
+    .unwrap();
+    fake.all_live();
+    let before: Vec<u64> = fake.regs().iter().map(|r| r.id).collect();
+    assert_eq!(a.set_anyway(Some(&anyway_keys())), Ok(false));
+    assert_eq!(fake.regs().iter().map(|r| r.updates).sum::<u32>(), 0);
+    // A state bit changes (a claim, a lock): the same registrations, no
+    // goodbye, no new probe, the new record.
+    let mut next = anyway_keys();
+    next.st = 0x11;
+    assert_eq!(a.set_anyway(Some(&next)), Ok(true));
+    let regs = fake.regs();
+    assert_eq!(regs.iter().map(|r| r.id).collect::<Vec<_>>(), before);
+    assert!(regs
+        .iter()
+        .all(|r| !r.withdrawn && r.live && r.updates == 1));
+    for r in &regs {
+        assert_eq!(Txt::parse(r.ad.txt.clone()).anyway(), Some(next.clone()));
+    }
+    assert_eq!(a.anyway(), Some(&next));
+    // A bad value changes nothing.
+    let bad = AnywayKeys::new([0; 16], 0, 0, "");
+    assert_eq!(a.set_anyway(Some(&bad)), Err(AnywayKeyError::Fw));
+    assert_eq!(a.anyway(), Some(&next));
+    // None takes the keys off, in place.
+    assert_eq!(a.set_anyway(None), Ok(true));
+    assert_eq!(fake.regs()[0].ad.txt, tcp_txt());
+    assert_eq!(fake.regs().len(), 2);
+    // A rename afterwards still carries the plan's current record.
+    fake.conflict(Transport::Tcp);
+    a.poll();
+    assert!(fake.active().iter().all(|r| r.ad.txt.len() <= 3));
+}
+
+#[test]
+fn an_engine_that_cannot_update_gets_a_new_registration() {
+    let fake = Fake::two_links().without_updates();
+    let mut a = Announcer::start_with(
+        &fake,
+        AMP,
+        "",
+        &[Listener::tcp(addr("0.0.0.0:65000"))],
+        Some(&anyway_keys()),
+    )
+    .unwrap();
+    let mut next = anyway_keys();
+    next.st = 0x11;
+    assert_eq!(a.set_anyway(Some(&next)), Ok(true));
+    let active = fake.active();
+    assert_eq!(active.len(), 1);
+    assert_eq!(active[0].instance, AMP);
+    assert_eq!(Txt::parse(active[0].ad.txt.clone()).anyway(), Some(next));
+}
+
+#[test]
+fn at_most_ten_updates_a_minute_and_the_latest_keys_win() {
     let fake = Fake::two_links();
     let mut a = Announcer::start_with(
         &fake,
@@ -1042,23 +1108,37 @@ fn changed_keys_are_announced_again_and_unchanged_ones_are_not() {
     )
     .unwrap();
     fake.all_live();
-    assert_eq!(a.set_anyway(Some(&anyway_keys())), Ok(false));
-    assert_eq!(fake.regs().len(), 1);
-    // A state bit changes: one goodbye and one new registration, same name.
-    let mut next = anyway_keys();
-    next.st = 0x11;
-    assert_eq!(a.set_anyway(Some(&next)), Ok(true));
-    let active = fake.active();
-    assert_eq!(active.len(), 1);
-    assert_eq!(active[0].instance, AMP);
-    assert_eq!(Txt::parse(active[0].ad.txt.clone()).anyway(), Some(next));
-    // A bad value changes nothing.
-    let bad = AnywayKeys::new([0; 16], 0, 0, "");
-    assert_eq!(a.set_anyway(Some(&bad)), Err(AnywayKeyError::Fw));
-    assert_eq!(fake.active().len(), 1);
-    // None takes the keys off.
-    assert_eq!(a.set_anyway(None), Ok(true));
-    assert_eq!(fake.active()[0].ad.txt, tcp_txt());
+    let with = |st| {
+        let mut k = anyway_keys();
+        k.st = st;
+        k
+    };
+    for st in 1..=10 {
+        assert_eq!(a.set_anyway(Some(&with(0x100 + st))), Ok(true), "{st}");
+    }
+    assert_eq!(fake.regs()[0].updates, 10);
+    // The eleventh and twelfth wait: nothing is sent, the last is kept.
+    assert_eq!(a.set_anyway(Some(&with(0x200))), Ok(false));
+    assert_eq!(a.set_anyway(Some(&with(0x201))), Ok(false));
+    assert!(a.anyway_pending());
+    assert_eq!(fake.regs()[0].updates, 10);
+    a.poll();
+    assert_eq!(fake.regs()[0].updates, 10);
+    // Setting back what is announced cancels the wait.
+    assert_eq!(a.set_anyway(Some(&with(0x10a))), Ok(false));
+    assert!(!a.anyway_pending());
+    assert_eq!(a.set_anyway(Some(&with(0x201))), Ok(false));
+    // Once the minute has passed, poll sends the latest only.
+    fake.advance(Duration::from_secs(61));
+    a.poll();
+    assert!(!a.anyway_pending());
+    let regs = fake.regs();
+    assert_eq!(regs[0].updates, 11);
+    assert_eq!(
+        Txt::parse(regs[0].ad.txt.clone()).anyway(),
+        Some(with(0x201))
+    );
+    assert_eq!(a.anyway(), Some(&with(0x201)));
 }
 
 #[test]
