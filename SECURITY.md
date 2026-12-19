@@ -29,7 +29,7 @@ sessions: anyone who can reach such a device can control it with any
 client (another browser, `anyway-control`, any AES70 controller). By default a
 server accepts only this machine and the local subnet, which keeps out
 other networks and not a neighbour (a source address can be forged). The
-README's "Trust and security" says the same. Reports that a limit does not hold
+docs/trust-and-security.md says the same. Reports that a limit does not hold
 (a table that grows without limit, a connection that cannot be closed)
 are in scope.
 

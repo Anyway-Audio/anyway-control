@@ -5,6 +5,6 @@
 - [ ] My GitHub login is in `CLA-SIGNATURES` (the CLA, CLA.md; once, in my first pull request), or I am the maintainer.
 - [ ] No private network detail: addresses, host names, MAC addresses, user names in paths or mail addresses.
 - [ ] `scripts/check.sh` passes.
-- [ ] A user-visible change has an entry in the README's "Changes since" section.
+- [ ] A user-visible change has an entry in CHANGELOG.md.
 - [ ] I did not copy code from other AES70 implementations, or text from the AES70 standard.
 - [ ] Security problems go through the private report form (SECURITY.md), not here.
