@@ -22,10 +22,10 @@ a network, shares its source under the same licence; commercial licences are
 offered for products that cannot ([COMMERCIAL.md](COMMERCIAL.md)). See
 "Licence" below.
 
-The library is seven published crates, all alpha releases at `0.1.0-alpha.9` (AGPL-3.0-or-later; the first release under these names, once published: `0.1.0-alpha.6` was published as the `aes70-*` crates, under MPL-2.0): `anyway-control-model`,
+The library is seven published crates, all alpha releases at `0.1.0-alpha.10` (AGPL-3.0-or-later; the first release under these names, once published: `0.1.0-alpha.6` was published as the `aes70-*` crates, under MPL-2.0): `anyway-control-model`,
 `anyway-control-ocp1`, `anyway-control-device`, `anyway-control-client`, `anyway-control-net`, `anyway-control-discovery` and `anyway-control-web`
-(`0.1.0-alpha.7` was the first release under the `anyway-control-*` names, for all but `anyway-control-discovery`, which is new in `0.1.0-alpha.8`). An eighth, `anyway-control-nmos` (the NMOS data model), and a ninth, `anyway-control-face` (the device core's AES70 face), are new and not
-published yet. Expect them to
+(`0.1.0-alpha.7` was the first release under the `anyway-control-*` names, for all but `anyway-control-discovery`, which is new in `0.1.0-alpha.8`). An eighth, `anyway-control-nmos` (the NMOS data model), is new and not
+published yet; a ninth, `anyway-control-face` (the device core's AES70 face), is new and has its first publish at `0.1.0-alpha.10`, by hand (docs/RELEASING.md). Expect them to
 change as the rest of the library is built. Each crate pins the others to the exact same
 version. See "Changes in 0.1.0-alpha.6" (it breaks the API and the wire
 encodings of `0.1.0-alpha.5`), "Changes in 0.1.0-alpha.5", "Changes in 0.1.0-alpha.4", "Changes in 0.1.0-alpha.3" and
@@ -37,13 +37,13 @@ Alliance or the Audio Engineering Society.
 ## Install
 
 The crates are alpha releases; name the version, as a pre-release is not
-picked by a plain requirement. These commands install `0.1.0-alpha.9`:
+picked by a plain requirement. These commands install `0.1.0-alpha.10`:
 
-    cargo add anyway-control-model@=0.1.0-alpha.9 anyway-control-ocp1@=0.1.0-alpha.9
-    cargo add anyway-control-device@=0.1.0-alpha.9 anyway-control-client@=0.1.0-alpha.9
-    cargo add anyway-control-net@=0.1.0-alpha.9 --features device,controller
-    cargo add anyway-control-discovery@=0.1.0-alpha.9 --features net
-    cargo add anyway-control-web@=0.1.0-alpha.9
+    cargo add anyway-control-model@=0.1.0-alpha.10 anyway-control-ocp1@=0.1.0-alpha.10
+    cargo add anyway-control-device@=0.1.0-alpha.10 anyway-control-client@=0.1.0-alpha.10
+    cargo add anyway-control-net@=0.1.0-alpha.10 --features device,controller
+    cargo add anyway-control-discovery@=0.1.0-alpha.10 --features net
+    cargo add anyway-control-web@=0.1.0-alpha.10
 
 ## What exists today
 
