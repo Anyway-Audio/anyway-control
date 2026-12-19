@@ -22,13 +22,19 @@ a network, shares its source under the same licence; commercial licences are
 offered for products that cannot ([COMMERCIAL.md](COMMERCIAL.md)). See
 "Licence" below.
 
-The library is seven crates, all alpha releases at `0.1.0-alpha.9` (AGPL-3.0-or-later; the first release under these names, once published: `0.1.0-alpha.6` was published as the `aes70-*` crates, under MPL-2.0): `anyway-control-model`,
-`anyway-control-ocp1`, `anyway-control-device`, `anyway-control-client`, `anyway-control-net`, `anyway-control-discovery` and `anyway-control-web`
-(`0.1.0-alpha.7` was the first release under the `anyway-control-*` names, for all but `anyway-control-discovery`, which is new in `0.1.0-alpha.8`). Expect them to
-change as the rest of the library is built. Each crate pins the others to the exact same
-version. See "Changes in 0.1.0-alpha.6" (it breaks the API and the wire
-encodings of `0.1.0-alpha.5`), "Changes in 0.1.0-alpha.5", "Changes in 0.1.0-alpha.4", "Changes in 0.1.0-alpha.3" and
-"Changes since 0.1.0-alpha.1" for what changed.
+The library is seven crates, all at `0.1.0-alpha.9` on crates.io
+(AGPL-3.0-or-later): `anyway-control-model`, `anyway-control-ocp1`,
+`anyway-control-device`, `anyway-control-client`, `anyway-control-net`,
+`anyway-control-discovery` and `anyway-control-web`. `0.1.0-alpha.7` was the
+first release under these names, for all but `anyway-control-discovery`,
+whose first release is `0.1.0-alpha.8`. Up to `0.1.0-alpha.6` the crates were
+published as `aes70-*` under MPL-2.0; those names were retired and removed
+from crates.io, and nothing more is published under them. Expect the crates
+to change as the rest of the library is built: see "Beta" below for what
+is promised. Each crate pins the others to the exact same version.
+[CHANGELOG.md](CHANGELOG.md) lists every release, `0.1.0-alpha.8` and
+`0.1.0-alpha.9` included; the "Changes in" sections below have the long form
+up to `0.1.0-alpha.7`.
 
 This project is independent. It is not affiliated with or endorsed by the OCA
 Alliance or the Audio Engineering Society.
@@ -53,15 +59,15 @@ picked by a plain requirement. These commands install `0.1.0-alpha.9`:
 - `crates/anyway-control-client`: the controller side. Its core is `no_std` (with `alloc`): a `Connection` that sends commands to one device, matches the answers and holds the subscriptions, with no networking of its own; a generated typed call, proxy and notification reader for every class; generic access by name with dynamic values; and a live mirror of a device's tree and watched values with a feed of changes. It has no networking: `anyway-control-net` connects it over TCP, the mirror reconnecting by itself. See its README.
 - `crates/anyway-control-net`: the network adapters, on tokio. With feature `controller` it connects a controller and runs the live mirror over TCP or any byte stream. With feature `device` it serves a device over TCP from one server with any number of listeners, and over any connected byte stream handed to it (a TLS stream, a pipe); it holds no rule of the standard of its own (its only rules are the mirror supervisor's reconnection and write queue, listed as Provisional in its README). See its README.
 - `crates/anyway-control-web`: the controller in a web page. A `Session` wraps the controller core for one device with no I/O and no clock (bytes in and out, milliseconds in, the next deadline out): the connection, the live mirror, requests, subscriptions, reconnection with backoff, keep-alive lapses. An `Engine` puts it behind a JSON API for JavaScript, and with feature `wasm` it is a WebAssembly module exporting `Engine`. The page's WebSocket glue is not in it yet. See its README.
-- `crates/anyway-control-discovery`: discovery over DNS-SD. Its rules are `no_std` (with `alloc`), with no dependency but `anyway-control-model`: AES70's service types and their spellings, the TXT record a device announces and the lenient reading of a received one, instance names cut to 63 bytes and renamed `Name (2)`, one record per device across its service types and interfaces, and the choice of the way to connect (TCP, then WebSocket). With feature `net` (Rust 1.85) it announces a device (one service per listener, on the listener's interface, renamed together on a conflict, goodbye on drop; feature `server` reads an `anyway-control-net` server's listeners and follows its device name), browses, finds a device by name (or lists every host claiming it) and gives a connector that finds it again at each attempt, over the mDNS engine of `anyway-dns`; IPv4 only, run so far against a simulated engine and on loopback only. Several rules are Provisional (see its README). Published from `0.1.0-alpha.8`.
+- `crates/anyway-control-discovery`: discovery over DNS-SD. Its rules are `no_std` (with `alloc`), with no dependency but `anyway-control-model`: AES70's service types and their spellings, the TXT record a device announces and the lenient reading of a received one, instance names cut to 63 bytes and renamed `Name (2)`, one record per device across its service types and interfaces, and the choice of the way to connect (TCP, then WebSocket). With feature `net` (Rust 1.85) it announces a device (one service per listener, on the listener's interface, renamed together on a conflict, goodbye on drop; feature `server` reads an `anyway-control-net` server's listeners and follows its device name), browses, finds a device by name (or lists every host claiming it) and gives a connector that finds it again at each attempt, over the mDNS engine of `anyway-dns`; IPv4 only, run against a simulated engine, on loopback, and once on a wired network beside Linux's own responder (see "Help wanted"). Several rules are Provisional (see its README). Published from `0.1.0-alpha.8`.
 - `tools/anyway-control-cli`: `anyway-control`, a command-line controller built on it (`info`, `tree`, `get`, `set`, `call`, `watch`, and `browse`, the devices announced on the network; a device is given by address or by name); built from this repository (`cargo run -p anyway-control-cli -- ...`), not published. See its README.
 
 Both sides speak OCP.1 over TCP, or over a byte stream you supply (a TLS
 stream, a pipe): no UDP, no TLS of its own. Announcement and discovery
 (mDNS / DNS-SD) are in `anyway-control-discovery` with feature `net`: the
 `virtual-amp` example announces itself with it, and `anyway-control browse` and `anyway-control`
-by name find devices with it (run so far on loopback only, and against a
-simulated engine). Nothing here has been checked
+by name find devices with it (run on loopback, against a simulated engine,
+and once on a wired network beside Avahi on Linux). Nothing here has been checked
 against the text of the standard, a real device or the AES70 compliance tool.
 The device side has been driven by one outside controller, AES70py
 (`scripts/device-check.sh`); the controller side, through `anyway-control`, has read
@@ -94,6 +100,33 @@ read and write every control the device exposes.
 To report a security fault privately, see [SECURITY.md](SECURITY.md)
 (GitHub's private vulnerability reporting); do not open a public issue.
 
+## Beta
+
+What the first beta promises, and what it does not.
+
+- **Nothing is frozen until 1.0.** Every crate may still change its API, on
+  the wire too, in any beta. Each breaking change is listed in
+  [CHANGELOG.md](CHANGELOG.md), marked "Breaking", with what to change in
+  code that used the old form. `scripts/semver-report.sh` reports breaking
+  changes in CI against the last release on crates.io; it does not block
+  them. Which crates become stable at 1.0, and what "stable" covers, is
+  decided for the 1.0 release.
+- **Tested, and how.** CI on Linux and macOS runs `scripts/check.sh` (the
+  tests, clippy, documentation with `-D warnings`, each crate on its
+  `rust-version`), the wire codec and `virtual-amp` against AES70py, the
+  controllers' recovery after the device process restarts, and multicast
+  DNS on loopback. `anyway-control-web` runs as WebAssembly under Node in
+  CI, and once in headless Firefox on loopback; its module's size is held
+  under 200,000 bytes gzipped. `thumbv7em-none-eabihf` is built, never run.
+  Windows is never built or run. What has run outside CI, and what has not
+  run at all, is under "Help wanted".
+- **Trust.** Anyone who can reach a device's listener can control it: see
+  "Trust and security".
+- **Releases.** A published version is yanked only when it is harmful (a
+  security fault, harm to the network, or a version that does not build
+  from crates.io), never for an API change: see
+  [docs/RELEASING.md](docs/RELEASING.md).
+
 ## Help wanted
 
 Things this project could not try, so nothing here is checked against them.
@@ -116,22 +149,32 @@ gear:
   failed.
 - **Windows.** CI builds and tests on Linux and macOS only; nothing has run
   on Windows.
-- **Discovery on a real network.** Announcement and browsing by DNS-SD ran
-  on loopback and against a simulated engine only, never beside the system's
-  own responders (`avahi-browse`, `dns-sd`), nor over Wi-Fi.
+- **Discovery on more real networks.** On 2026-12-17 announcement and
+  browsing ran once on a wired network on Linux beside Avahi: `avahi-browse`
+  saw our announcement, ours saw Avahi's, a device was reached by name, and
+  the system's own lookups kept working. That run was on a build from
+  before the move to `anyway-dns`, and is to be repeated on the release
+  candidate. Not yet run beside macOS's mDNSResponder (`dns-sd`), on
+  Windows, or over Wi-Fi.
 - **Recovery after a link goes down and up.** After the device's process is
   killed and started again, the page and the controller (`anyway-control`, over TCP and
   over WebSocket) say the connection is lost, come back with the new
   device's values and get later changes (`scripts/recovery-check.sh`, and
   the page's test in `scripts/web-node-test.sh`; loopback only). A controller
   machine's network link going down and up needs a real link and has not
-  been tried.
+  been tried; `scripts/link-recovery-check.sh` is written for it and has not
+  been run yet.
 - **The WebSocket listener across a real LAN.** Its hostile-input tests ran
-  on loopback only.
+  on loopback only. `scripts/lan-web-check.sh` is written for the LAN run
+  (foreign `Origin` and `Host`, malformed frames, a peer from off the
+  subnet) and has not been run yet.
 - **The 8-hour endurance run** (`virtual-amp` with one controller over TCP
   and one over WebSocket, no subscription dropped, memory flat after the
-  first hour). No completed run is recorded here; none has been made across
-  a real LAN.
+  first hour). One run on loopback, on one machine, completed and passed on
+  2026-12-17: the device and both controllers stayed up for the 8 hours,
+  both controllers saw the same changes, and no process's memory grew after
+  the first hour. That run was on a build from before the rename. None has
+  been made across a real LAN, and none on the release candidate yet.
 
 ## Layout
 
@@ -152,7 +195,9 @@ gear:
 - `scripts/recovery-check.sh`: kills the `virtual-amp` process while two `anyway-control watch` controllers (TCP and WebSocket) watch it, starts a new one on the same ports, and checks that each says the connection is lost, comes back with the new device's value and gets a later change (loopback; run by CI, not part of the full check).
 - `scripts/web-size.sh`: builds `anyway-control-web`'s WebAssembly module in release, prints its size raw and gzipped and fails over 200,000 bytes gzipped (needs the wasm-bindgen CLI of `Cargo.lock`'s version; run by CI, not part of the full check).
 - `scripts/msrv.sh`: each library crate on the `rust-version` it declares (part of the full check; CI fails if a toolchain is missing).
-- `scripts/semver-report.sh`: `cargo semver-checks` against the last release on crates.io; blocking from the second beta (the first beta, whose baseline is an alpha, only reports) for the frozen crates `anyway-control-model`, `anyway-control-ocp1`, `anyway-control-device` and `anyway-control-client` (`anyway-control-net` and `anyway-control-web` only report); CI runs it.
+- `scripts/semver-report.sh`: `cargo semver-checks` against the last release on crates.io; a report only, as no crate is frozen until 1.0 (see "Beta"), and a failure when the check cannot run; CI runs it.
+- `scripts/privacy-scan.sh`: fails if the tracked files, or the files of any crate `cargo publish` would upload, hold private network detail (private addresses, host names, home folders, mail addresses), with `scripts/privacy-allowlist.txt` for the synthetic ones the tests need and an optional private deny-list that is never committed; `scripts/test-privacy-scan.sh` tests it (CI's "Privacy scan and licence notices" job runs both, with `scripts/check-licence-notice.sh`).
+- `scripts/lan-web-check.sh` and `scripts/link-recovery-check.sh`: bench runs that need two machines on a wired LAN, not run by CI: the web listener's rules across a real LAN (gate M-B-08), and the controllers' recovery after this machine's link goes down and up (gate M-B-19). Each writes a dated log outside the repository; the log holds addresses and stays private.
 - `scripts/web-node-test.sh`: builds that module for Node, starts the `virtual-amp` example with its web listener on 127.0.0.1 and drives the module against it over WebSocket from Node 22, with Node's own `WebSocket` (needs Node 22 or newer and the wasm-bindgen CLI of `Cargo.lock`'s version; part of the full check).
 - `scripts/web-page.sh`: builds the `virtual-amp` example's control page (the module and its glue for the browser, the page's own files, gzipped copies) into one directory for `virtual-amp --web ADDR --page DIR`, and prints its sizes; it writes only its ten file names and refuses a directory holding anything else, a symbolic link, or a path in the repository git does not ignore (`--self-test` tests those rules); see `crates/anyway-control-net/examples/virtual-amp-page/README.md` (part of the full check, through `scripts/web-node-test.sh`).
 - `scripts/web-page-test.sh`: the control page without a browser: the build script's self-test, a static check of its files against the web listener's Content-Security-Policy (`scripts/web-page-check.sh`) and its pure logic under Node (part of the full check).
@@ -188,8 +233,8 @@ read-only sessions.
   repository is `Anyway-Audio/anyway-control`. Every crate has a new name;
   the code, the version line (the new crates start at `0.1.0-alpha.7`, the next number after the old `aes70-*` `0.1.0-alpha.6`) and the public API are
   the same, so the new crate is a straight rename of the old one. The old
-  `aes70-*` crates stay on crates.io as they are (no yank); a later release
-  of each will only point to the new name. Keywords keep `aes70`, `oca` and
+  `aes70-*` names were retired and removed from crates.io, so no later
+  release of them points to the new names. Keywords keep `aes70`, `oca` and
   `ocp1`, so a search for the standard still finds them.
 
   | Was | Is |
@@ -709,6 +754,10 @@ Added without breaking anything: `TypeDesc` and its tables (`TYPES`, `type_desc`
 The model is AES70-2-2024 Annex A, the standard's class structure as an XMI file, © OCA Alliance, published on the [OCA Alliance website](https://ocaalliance.github.io/aes70.html). It is not committed; put it at `reference/AES70-2-2024-AnnexA.xmi`.
 
 The generated code takes the standard's names, ID numbers and method signatures from that model. It does not copy the model's descriptive text.
+
+The class model (AES70-2-2024 Annex A, © OCA Alliance) is read at build time from the copy the OCA Alliance publishes; this repository neither contains nor redistributes it. The generator takes from it only what interoperation requires: class, property, method and event names, their numeric identifiers, data-type layouts and method signatures. It never takes the model's descriptive text: the generator's `--docs` option is off for the committed code, and `--check` fails if any appears. The generated files are this project's work, under AGPL-3.0-or-later and the commercial licences of COMMERCIAL.md. The project claims no rights in the standard or the model. The OCA Alliance's terms for the model file: its page for AES70 says that AES70 "is an open, license-free specification that may be freely used at no cost", and the model file carries no copyright or licence text of its own (both read on 2026-12-18).
+
+This position is to be reviewed by counsel before the first commercial licence is granted or before the 1.0 release, whichever comes first.
 
 `tools/anyway-control-gen/overrides.toml` records every correction to the official model, each with its reason. Entries marked Provisional are best readings of the model that still need checking against the text of the standard. Its header lists every override kind and what the generator checks for each.
 
