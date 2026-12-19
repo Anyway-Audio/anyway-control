@@ -1,0 +1,533 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 Chase Fiore
+
+//! The registration state machine against each case of IS-04 "Behaviour:
+//! Registration", with a fake clock and fake registry answers.
+
+mod support;
+
+use std::time::Duration;
+
+use anyway_control_nmos::is04::Registration;
+use anyway_control_nmos::registration::{
+    Answer, Call, Event, Registrar, Registry, Skipped, BACKOFF_FIRST, BACKOFF_MAX,
+    DEFAULT_HEARTBEAT,
+};
+use anyway_control_nmos::Uuid;
+use serde_json::Value;
+use support::{engine, Validator, IS04};
+
+fn secs(s: u64) -> Duration {
+    Duration::from_secs(s)
+}
+
+fn reg(name: &str, pri: u32) -> Registry {
+    Registry {
+        name: name.into(),
+        pri,
+    }
+}
+
+/// A registrar for the test engine, with every resource set.
+fn registrar() -> (Registrar, Vec<Registration>) {
+    let e = engine();
+    let mut all = vec![
+        Registration::Node(e.node.clone()),
+        Registration::Device(e.device.clone()),
+    ];
+    all.extend(e.sources.iter().cloned().map(Registration::Source));
+    all.extend(e.flows.iter().cloned().map(Registration::Flow));
+    all.extend(e.senders.iter().cloned().map(Registration::Sender));
+    all.extend(e.receivers.iter().cloned().map(Registration::Receiver));
+    let mut r = Registrar::new(e.node);
+    // In an order a registry would refuse: children first.
+    for x in all.iter().skip(1).rev() {
+        r.set(x.clone());
+    }
+    (r, all)
+}
+
+/// What a call is, for comparing: "POST nodes 5a5a...", "HB", "DELETE senders <id>".
+fn what(c: &Call) -> String {
+    if c.path.contains("/health/nodes/") {
+        return "HB".into();
+    }
+    match c.method {
+        "POST" => {
+            let body: Value = serde_json::from_slice(c.body.as_ref().unwrap()).unwrap();
+            format!(
+                "POST {} {}",
+                body["type"].as_str().unwrap(),
+                body["data"]["id"].as_str().unwrap()
+            )
+        }
+        m => {
+            let mut p = c.path.rsplit('/');
+            let id = p.next().unwrap();
+            let plural = p.next().unwrap();
+            format!("{m} {plural} {id}")
+        }
+    }
+}
+
+/// Runs calls at `now` until none is left, each answered by `answer`.
+fn drive(r: &mut Registrar, now: Duration, mut answer: impl FnMut(&Call) -> Answer) -> Vec<String> {
+    let mut out = vec![];
+    while let Some(c) = r.poll(now) {
+        let a = answer(&c);
+        out.push(format!("{}@{}", what(&c), c.registry));
+        r.answer(now, a);
+        assert!(out.len() < 100, "a loop: {out:?}");
+    }
+    out
+}
+
+/// The order a registrar posts in: by kind (parents first), then by ID.
+fn sorted(all: &[Registration]) -> Vec<Registration> {
+    let rank = |x: &Registration| {
+        [
+            "nodes",
+            "devices",
+            "sources",
+            "flows",
+            "senders",
+            "receivers",
+        ]
+        .iter()
+        .position(|p| *p == x.plural())
+        .unwrap()
+    };
+    let mut v = all.to_vec();
+    v.sort_by_key(|x| (rank(x), x.core().id.to_string()));
+    v
+}
+
+fn posts_in_order(all: &[Registration], at: &str) -> Vec<String> {
+    sorted(all)
+        .iter()
+        .map(|x| format!("POST {} {}@{at}", type_of(x), x.core().id))
+        .collect()
+}
+
+fn type_of(x: &Registration) -> &'static str {
+    let p = x.plural();
+    &p[..p.len() - 1]
+}
+
+fn ok(c: &Call) -> Answer {
+    if c.path.contains("/health/") {
+        Answer::Status(200)
+    } else if c.method == "DELETE" {
+        Answer::Status(204)
+    } else {
+        Answer::Status(201)
+    }
+}
+
+#[test]
+fn registers_in_order_then_heartbeats() {
+    let (mut r, all) = registrar();
+    assert!(r.poll(secs(0)).is_none(), "no registry yet");
+    r.set_registries(vec![reg("a", 10)]);
+    let mut v = Validator::new(IS04);
+    let mut bodies = vec![];
+    let calls = drive(&mut r, secs(0), |c| {
+        assert_eq!(c.registry, "a");
+        assert_eq!(c.timeout, DEFAULT_HEARTBEAT);
+        if c.method == "POST" {
+            assert_eq!(c.path, "/x-nmos/registration/v1.3/resource");
+            bodies.push(serde_json::from_slice::<Value>(c.body.as_ref().unwrap()).unwrap());
+        }
+        ok(c)
+    });
+    for b in &bodies {
+        v.check("registrationapi-resource-post-request.json", b);
+    }
+    assert_eq!(calls, posts_in_order(&all, "a"));
+    assert!(r.is_registered());
+    assert_eq!(r.take_events(), vec![Event::Registered("a".into())]);
+    // Nothing until the heartbeat is due.
+    assert_eq!(r.wake_at(), Some(secs(5)));
+    assert!(r.poll(secs(4)).is_none());
+    let c = r.poll(secs(5)).unwrap();
+    assert_eq!(
+        (c.method, c.path.as_str()),
+        (
+            "POST",
+            &*format!(
+                "/x-nmos/registration/v1.3/health/nodes/{}",
+                all[0].core().id
+            )
+        )
+    );
+    assert!(c.body.is_none());
+    assert!(r.poll(secs(5)).is_none(), "one call at a time");
+    r.answer(secs(5), Answer::Status(200));
+    assert_eq!(r.wake_at(), Some(secs(10)));
+    // IS-09's interval from the next heartbeat on.
+    r.set_heartbeat_interval(secs(2));
+    drive(&mut r, secs(10), ok);
+    assert_eq!(r.wake_at(), Some(secs(12)));
+}
+
+#[test]
+fn a_200_on_first_registration_deletes_and_registers_again() {
+    let (mut r, all) = registrar();
+    r.set_registries(vec![reg("a", 10)]);
+    let node = all[0].core().id;
+    let mut first = true;
+    let calls = drive(&mut r, secs(0), |c| {
+        if what(c).starts_with("POST node") && first {
+            first = false;
+            Answer::Status(200)
+        } else {
+            ok(c)
+        }
+    });
+    let mut want = vec![
+        format!("POST node {node}@a"),
+        format!("DELETE nodes {node}@a"),
+    ];
+    want.extend(posts_in_order(&all, "a"));
+    assert_eq!(calls, want);
+    assert_eq!(
+        r.take_events(),
+        vec![
+            Event::StaleRecord("a".into()),
+            Event::Registered("a".into())
+        ]
+    );
+
+    // A registry that answers 200 again: accepted, no loop.
+    let (mut r, all) = registrar();
+    r.set_registries(vec![reg("a", 10)]);
+    let calls = drive(&mut r, secs(0), |c| {
+        if what(c).starts_with("POST node") {
+            Answer::Status(200)
+        } else {
+            ok(c)
+        }
+    });
+    assert_eq!(calls.len(), 2 + all.len());
+    assert!(r.is_registered());
+}
+
+#[test]
+fn a_400_is_not_retried_until_the_resource_changes() {
+    let (mut r, all) = registrar();
+    r.set_registries(vec![reg("a", 10)]);
+    let bad = all[6].core().id; // a Sender
+    let calls = drive(&mut r, secs(0), |c| {
+        if what(c).contains(&bad.to_string()) {
+            Answer::Status(400)
+        } else {
+            ok(c)
+        }
+    });
+    // The others go on, the Receivers included.
+    assert_eq!(calls, posts_in_order(&all, "a"));
+    assert!(r.take_events().contains(&Event::Rejected {
+        id: bad,
+        status: 400
+    }));
+    // Heartbeats only, from now on.
+    assert_eq!(drive(&mut r, secs(5), ok), vec!["HB@a".to_string()]);
+    // Changed: tried again.
+    r.set(all[6].clone());
+    assert_eq!(
+        drive(&mut r, secs(6), ok),
+        vec![format!("POST sender {bad}@a")]
+    );
+}
+
+#[test]
+fn a_rejected_node_stops_everything_until_it_changes() {
+    let (mut r, all) = registrar();
+    r.set_registries(vec![reg("a", 10)]);
+    let calls = drive(&mut r, secs(0), |_| Answer::Status(400));
+    assert_eq!(calls.len(), 1);
+    assert!(r.poll(secs(100)).is_none());
+    assert!(!r.is_registered());
+    r.set(all[0].clone());
+    assert_eq!(drive(&mut r, secs(101), ok), posts_in_order(&all, "a"));
+}
+
+#[test]
+fn a_404_heartbeat_registers_everything_again() {
+    let (mut r, all) = registrar();
+    r.set_registries(vec![reg("a", 10)]);
+    drive(&mut r, secs(0), ok);
+    r.take_events();
+    let mut first = true;
+    let calls = drive(&mut r, secs(5), |c| {
+        if what(c) == "HB" && first {
+            first = false;
+            Answer::Status(404)
+        } else {
+            ok(c)
+        }
+    });
+    let mut want = vec!["HB@a".to_string()];
+    want.extend(posts_in_order(&all, "a"));
+    assert_eq!(calls, want);
+    assert_eq!(
+        r.take_events(),
+        vec![Event::Forgotten("a".into()), Event::Registered("a".into())]
+    );
+}
+
+#[test]
+fn a_failing_registry_hands_over_to_the_next_with_a_heartbeat_first() {
+    for failure in [
+        Answer::Status(500),
+        Answer::Status(503),
+        Answer::Failed,
+        Answer::Status(409),
+    ] {
+        let (mut r, all) = registrar();
+        r.set_registries(vec![reg("b", 20), reg("a", 10)]);
+        drive(&mut r, secs(0), ok);
+        assert_eq!(r.registry().unwrap().name, "a");
+        r.take_events();
+        // a fails the heartbeat; b still holds the Node (a cluster).
+        let calls = drive(&mut r, secs(5), |c| {
+            if c.registry == "a" {
+                failure
+            } else {
+                ok(c)
+            }
+        });
+        assert_eq!(
+            calls,
+            vec!["HB@a".to_string(), "HB@b".to_string()],
+            "{failure:?}"
+        );
+        assert_eq!(r.registry().unwrap().name, "b");
+        assert!(r.is_registered());
+        assert_eq!(
+            r.take_events(),
+            vec![
+                Event::Failed {
+                    registry: "a".into(),
+                    answer: failure
+                },
+                Event::Registered("b".into())
+            ]
+        );
+        // b does not: everything again.
+        let (mut r, _) = registrar();
+        r.set_registries(vec![reg("a", 10), reg("b", 20)]);
+        drive(&mut r, secs(0), ok);
+        let calls = drive(&mut r, secs(5), |c| {
+            match (c.registry.as_str(), what(c).as_str()) {
+                ("a", _) => failure,
+                ("b", "HB") => Answer::Status(404),
+                _ => ok(c),
+            }
+        });
+        let mut want = vec!["HB@a".to_string(), "HB@b".to_string()];
+        want.extend(posts_in_order(&all, "b"));
+        assert_eq!(calls, want, "{failure:?}");
+    }
+}
+
+#[test]
+fn a_call_that_fails_mid_registration_is_made_again_at_the_next_registry() {
+    let (mut r, all) = registrar();
+    r.set_registries(vec![reg("a", 10), reg("b", 20)]);
+    let flow = sorted(&all)[4].core().id;
+    assert_eq!(sorted(&all)[4].plural(), "flows");
+    let calls = drive(&mut r, secs(0), |c| {
+        if c.registry == "a" && what(c).contains(&flow.to_string()) {
+            Answer::Failed
+        } else {
+            ok(c)
+        }
+    });
+    // Node, device, two sources at a; the flow fails; b holds the Node
+    // (heartbeat 200), so the flow and the rest go to b.
+    let mut want: Vec<String> = posts_in_order(&all, "a")[..5].to_vec();
+    want.push("HB@b".into());
+    want.extend(posts_in_order(&all, "b")[4..].iter().cloned());
+    assert_eq!(calls, want);
+}
+
+#[test]
+fn when_every_registry_fails_it_backs_off_exponentially() {
+    let (mut r, all) = registrar();
+    r.set_registries(vec![reg("a", 10), reg("b", 20)]);
+    let mut now = secs(0);
+    let mut waits = vec![];
+    for _ in 0..9 {
+        let calls = drive(&mut r, now, |_| Answer::Status(503));
+        assert_eq!(calls.len(), 2, "{calls:?}");
+        let at = r.wake_at().unwrap();
+        waits.push((at - now).as_secs());
+        assert!(r.poll(at - Duration::from_millis(1)).is_none());
+        now = at;
+    }
+    assert_eq!(waits, [1, 2, 4, 8, 16, 32, 64, 64, 64]);
+    assert_eq!(BACKOFF_FIRST, secs(1));
+    assert_eq!(BACKOFF_MAX, secs(64));
+    assert!(r.take_events().contains(&Event::AllFailed(secs(64))));
+    // A registry comes back: registered, and the backoff starts over.
+    assert_eq!(drive(&mut r, now, ok), posts_in_order(&all, "a"));
+    let t = now + secs(5);
+    drive(&mut r, t, |_| Answer::Status(500));
+    assert_eq!(r.wake_at(), Some(t + BACKOFF_FIRST));
+}
+
+#[test]
+fn changes_while_registered_are_posted_and_removals_deleted() {
+    let (mut r, all) = registrar();
+    r.set_registries(vec![reg("a", 10)]);
+    drive(&mut r, secs(0), ok);
+    let rx = all.last().unwrap().clone();
+    let id = rx.core().id;
+    r.set(rx.clone());
+    r.set(rx.clone());
+    assert_eq!(
+        drive(&mut r, secs(1), ok),
+        vec![format!("POST receiver {id}@a")]
+    );
+    r.remove(id);
+    assert_eq!(
+        drive(&mut r, secs(2), ok),
+        vec![format!("DELETE receivers {id}@a")]
+    );
+    // The Node is never removed this way, and an unknown ID is ignored.
+    r.remove(all[0].core().id);
+    r.remove(Uuid::new_v4([9; 16]));
+    assert!(drive(&mut r, secs(3), ok).is_empty());
+    // Removed before its registration was answered: deleted after.
+    let tx = all[6].clone();
+    r.set(tx.clone());
+    let c = r.poll(secs(4)).unwrap();
+    assert!(what(&c).starts_with("POST sender"));
+    r.remove(tx.core().id);
+    r.answer(secs(4), Answer::Status(200));
+    assert_eq!(
+        drive(&mut r, secs(4), ok),
+        vec![format!("DELETE senders {}@a", tx.core().id)]
+    );
+}
+
+#[test]
+fn shutdown_unregisters_children_first() {
+    let (mut r, all) = registrar();
+    r.set_registries(vec![reg("a", 10)]);
+    drive(&mut r, secs(0), ok);
+    r.shutdown();
+    let calls = drive(&mut r, secs(1), ok);
+    let mut want: Vec<String> = all
+        .iter()
+        .rev()
+        .map(|x| format!("DELETE {} {}@a", x.plural(), x.core().id))
+        .collect();
+    // Within one kind the order does not matter: compare kinds in order.
+    let kinds = |v: &[String]| {
+        v.iter()
+            .map(|s| s.split(' ').nth(1).unwrap().to_string())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(kinds(&calls), kinds(&want));
+    want.sort();
+    let mut got = calls.clone();
+    got.sort();
+    assert_eq!(got, want);
+    assert!(r.is_stopped());
+    assert!(r.take_events().contains(&Event::Stopped));
+    assert!(r.poll(secs(10)).is_none());
+    assert_eq!(r.wake_at(), None);
+
+    // A failure during shutdown: give up, the registry's garbage
+    // collection does the rest.
+    let (mut r, _) = registrar();
+    r.set_registries(vec![reg("a", 10)]);
+    drive(&mut r, secs(0), ok);
+    r.shutdown();
+    assert_eq!(drive(&mut r, secs(1), |_| Answer::Failed).len(), 1);
+    assert!(r.is_stopped());
+
+    // Never registered: stopped at once.
+    let (mut r, _) = registrar();
+    r.shutdown();
+    assert!(r.is_stopped());
+}
+
+#[test]
+fn registries_are_picked_by_priority_and_kept_while_listed() {
+    let (mut r, _) = registrar();
+    r.set_registries(vec![reg("c", 30), reg("a", 10), reg("b", 10)]);
+    assert_eq!(r.poll(secs(0)).unwrap().registry, "a");
+    r.answer(secs(0), Answer::Status(201));
+    drive(&mut r, secs(0), ok);
+    // A better one appears: stay.
+    r.set_registries(vec![reg("z", 0), reg("a", 10), reg("c", 30)]);
+    assert_eq!(drive(&mut r, secs(5), ok), vec!["HB@a".to_string()]);
+    // The current one goes: the best of the rest, heartbeat first.
+    r.set_registries(vec![reg("z", 0), reg("c", 30)]);
+    assert!(!r.is_registered());
+    assert_eq!(drive(&mut r, secs(6), ok), vec!["HB@z".to_string()]);
+    // None left.
+    r.set_registries(vec![]);
+    assert!(r.take_events().contains(&Event::NoRegistry));
+    assert!(r.poll(secs(7)).is_none());
+}
+
+#[test]
+fn txt_records_filter_registries() {
+    let good = [
+        ("api_ver", "v1.2,v1.3"),
+        ("api_proto", "http"),
+        ("api_auth", "false"),
+        ("pri", "10"),
+    ];
+    assert_eq!(Registry::from_txt("r", good, false), Ok(reg("r", 10)));
+    let with = |k: &str, v: &'static str| {
+        good.iter()
+            .map(move |&(a, b)| if a == k { (a, v) } else { (a, b) })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        Registry::from_txt("r", with("api_ver", "v1.2"), false),
+        Err(Skipped::NoVersion)
+    );
+    assert_eq!(
+        Registry::from_txt("r", with("api_ver", "v1.30"), false),
+        Err(Skipped::NoVersion)
+    );
+    assert_eq!(
+        Registry::from_txt("r", with("api_proto", "https"), false),
+        Err(Skipped::NotHttp)
+    );
+    assert_eq!(
+        Registry::from_txt("r", with("api_auth", "true"), false),
+        Err(Skipped::NeedsAuthorization)
+    );
+    assert_eq!(
+        Registry::from_txt("r", with("api_auth", "maybe"), false),
+        Err(Skipped::BadTxt("api_auth"))
+    );
+    assert_eq!(
+        Registry::from_txt("r", with("pri", "x"), false),
+        Err(Skipped::BadTxt("pri"))
+    );
+    assert_eq!(
+        Registry::from_txt("r", with("pri", "100"), false),
+        Err(Skipped::Development)
+    );
+    assert_eq!(
+        Registry::from_txt("r", with("pri", "100"), true),
+        Ok(reg("r", 100))
+    );
+    let missing: Vec<_> = good
+        .iter()
+        .copied()
+        .filter(|(k, _)| *k != "api_auth")
+        .collect();
+    assert_eq!(
+        Registry::from_txt("r", missing, false),
+        Err(Skipped::BadTxt("api_auth"))
+    );
+}

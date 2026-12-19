@@ -31,6 +31,14 @@ note were written under the old names and stay as written.
   - IS-09 v1.0, read side: `Global` (the `/global` resource), the
     heartbeat interval, `domain_mismatch` (reported, never applied), and
     `SystemChange` (the same system or another).
+  - `api::Api`: the Node API and Connection API request handler, with no
+    I/O (paths with and without a trailing slash, 404, 405, 501 for the
+    deprecated `/target`, CORS for listed origins only, preflights, bulk,
+    `/transportfile`, `/transporttype`), through the caller's `api::Face`;
+    activations fill the IS-04 subscriptions and bump their versions.
+  - `registration::Registrar`: IS-04 registration as a state machine
+    (order, heartbeats, each documented error case, failover, backoff,
+    unregistration) and `Registry::from_txt`.
   - Tested against the AMWA JSON schemas (IS-04 v1.3.3, IS-05 v1.1.2 and
     v1.2.0, IS-09 v1.0.0) with the `boon` validator (a dev-dependency), and
     the AMWA examples round-trip unchanged.

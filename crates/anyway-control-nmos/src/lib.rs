@@ -11,6 +11,7 @@ pub mod id;
 pub mod is04;
 pub mod is05;
 pub mod is09;
+pub mod registration;
 mod serde_util;
 pub mod tai;
 

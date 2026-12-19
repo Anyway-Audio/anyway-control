@@ -24,6 +24,18 @@ passed in, and answers come back as values.
 - **IS-09 v1.0**, the read side: the System API's `/global` resource, the
   heartbeat interval, a PTP domain that differs (reported, never applied),
   and whether the node is in the system it was in before.
+- **The Node API and the Connection API** as a request handler
+  (`api::Api`): a parsed request in, a response out. Every path of IS-04
+  v1.3's Node API and IS-05's `/single` and `/bulk`, with and without a
+  trailing slash, 404 and 405 with `Allow`, error bodies, CORS for listed
+  origins only, preflights, `/transportfile` and `/transporttype`. The
+  program's face checks and applies changes through a trait (`api::Face`);
+  activations fill the IS-04 subscriptions.
+- **Registration** (`registration::Registrar`): IS-04 "Behaviour:
+  Registration" as a state machine, driven by the answers and the time the
+  caller passes in. Registration in order, heartbeats, the 200, 400, 404,
+  409 and 5xx cases, failover with a heartbeat first, exponential backoff,
+  unregistration children first; registries picked from their TXT records.
 
 It is an alpha, the model for Anyway Route's NMOS node. Licensed
 AGPL-3.0-or-later, as the rest of Anyway Control.
@@ -67,15 +79,18 @@ assert!(!sender.locked());
 
 ## What it does not do
 
-- No HTTP, no DNS-SD, no registration client: those belong to the program
-  that serves the node (for Anyway, Anyway Route). This crate gives them
-  the resources, the answers and the rules.
+- No sockets: the HTTP listener and client, DNS-SD and timers belong to
+  the program that serves the node (for Anyway, Anyway Route), as do the
+  peer, Host and size checks on requests. This crate gives it the
+  resources, the answers and the rules.
 - No SDP parser. A Receiver's transport file is held as text; the caller
   reads it and hands the parameters it found to
   `ReceiverPatch::fill_from_transport_file`.
 - Audio only for Sources, Flows and Receivers; RTP only for IS-05.
-- Constraints with a `pattern` are served as given but not checked (no
-  regular expression engine here): a `PATCH` against one is answered 500.
+- Constraints with a `pattern` are refused when a `Connection` is made (no
+  regular expression engine here); the face's checks go in
+  `Connection::patch_with` (or `api::Face`).
+- The deprecated IS-04 `/target` answers 501, as v1.3 allows.
 - IS-04 v1.2 and older, IS-05 v1.0, BCP-004-01 receiver capabilities,
   IS-08, IS-10, IS-12: not yet.
 
