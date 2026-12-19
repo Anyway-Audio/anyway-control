@@ -64,6 +64,8 @@ match amp-a-test.local crates/anyway-control-discovery/tests/net_loopback.rs 3 -
 match amp-b-test.local crates/anyway-control-discovery/tests/net_loopback.rs 1 -- synthetic host name in the unit, rules or loopback tests of discovery
 match browser-test.local crates/anyway-control-discovery/tests/net_loopback.rs 1 -- synthetic host name in the unit, rules or loopback tests of discovery
 match stop-test.local crates/anyway-control-discovery/tests/net_loopback.rs 1 -- synthetic host name in the unit, rules or loopback tests of discovery
+match keys-a-test.local crates/anyway-control-discovery/tests/net_loopback.rs 1 -- synthetic host name in the unit, rules or loopback tests of discovery
+match keys-browser-test.local crates/anyway-control-discovery/tests/net_loopback.rs 1 -- synthetic host name in the unit, rules or loopback tests of discovery
 match a.local crates/anyway-control-discovery/tests/rules.rs 3 -- synthetic host name in the unit, rules or loopback tests of discovery
 match amp.local crates/anyway-control-discovery/tests/rules.rs 48 -- synthetic host name in the unit, rules or loopback tests of discovery
 match amp2.local crates/anyway-control-discovery/tests/rules.rs 1 -- synthetic host name in the unit, rules or loopback tests of discovery
