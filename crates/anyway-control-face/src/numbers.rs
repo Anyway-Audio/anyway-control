@@ -13,7 +13,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use anyway_control_device::model::{EventId, MethodId, PropertyId, OCA_AGENT};
+use anyway_control_device::model::{EventId, MethodId, PropertyId};
 
 /// The organisation ID in the class IDs. A placeholder, not registered
 /// with the IEEE, chosen so that it cannot be anyone's (its group bit is
@@ -46,12 +46,18 @@ pub mod class_index {
     pub const TESTING_LAST: u16 = 0xFFFE;
 }
 
+/// OcaAgent's class ID.
+pub const OCA_AGENT_CLASS_ID: [u16; 2] = [1, 2];
+
 /// The class ID of the Anyway class of index `index`: OcaAgent's two
 /// fields, the sentinel 65535, then the organisation ID as the reserved
 /// byte 0 with its first byte, and its last two bytes, then the index (the
 /// layout of the model's OcaClassAuthorityID).
 pub const fn class_id(index: u16) -> [u16; 6] {
-    let agent = OCA_AGENT.class_id;
+    // OcaAgent's class ID (1.2), written out: reading the model's static in
+    // a const fn needs Rust 1.83, and the crate's is 1.82. A test checks
+    // it against the model.
+    let agent = OCA_AGENT_CLASS_ID;
     let org = ORGANISATION_ID;
     [
         agent[0],

@@ -56,6 +56,7 @@ fn the_classes_have_the_registers_members_ids_and_versions() {
         assert_eq!(class.version, numbers::CLASS_VERSION);
         assert!(class.is_a(&OCA_AGENT));
         assert!(class.class_id.starts_with(OCA_AGENT.class_id));
+        assert_eq!(numbers::OCA_AGENT_CLASS_ID, OCA_AGENT.class_id);
     }
     assert_eq!(
         numbers::class_id(class_index::DEVICE),
