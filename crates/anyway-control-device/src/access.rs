@@ -1,14 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 Chase Fiore
 
-//! Per-session access levels: which methods a read-only session may call.
+//! Per-session access: what each method needs ([`Need`]), what each
+//! session's role meets ([`Role`]), and which methods a read-only session
+//! may call.
 //!
 //! AES70-1-2024 clause 25 (its Note 2) leaves access control to the
 //! application; the status a refused call answers, `PermissionDenied`
 //! (15), is the model's own (`OcaStatus`). The rule here is Anyway Control's:
 //! deny by default, so a method is a read only when [`is_read`] says so,
-//! and every other method, including any a later model adds, needs
-//! [`Access::Full`].
+//! a write is [`Need::Operate`] only when [`method_access`] lists it, and
+//! every other method, including any a later model adds, is
+//! [`Need::Administer`].
 
 use anyway_control_model::{ClassInfo, MethodId};
 
@@ -27,6 +30,80 @@ pub enum Access {
     ReadOnly,
     /// Every method, as before access levels existed.
     Full,
+}
+
+/// What calling a method needs: read, operate (everyday show changes) or
+/// administer (everything else). Ordered: `Read < Operate < Administer`.
+/// Deny by default: a method nobody sorted is [`Need::Administer`].
+/// (Provisional: the sort of writes into operate and administer is a first
+/// cut.)
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[non_exhaustive]
+pub enum Need {
+    /// Reads only ([`is_read`]).
+    Read,
+    /// An everyday change: an actuator's value, a route, a recall, a
+    /// transport control (see [`method_access`]).
+    Operate,
+    /// Everything else: names, structure, locks, managers, security.
+    Administer,
+}
+
+/// What a session's principal may do: viewer (reads), operator (reads and
+/// everyday changes) or admin (everything). Ordered: `Viewer < Operator <
+/// Admin`. Today's [`Access::ReadOnly`] is [`Role::Viewer`] and
+/// [`Access::Full`] is [`Role::Admin`]; nothing gives [`Role::Operator`]
+/// yet but a host's own policy. (Provisional.)
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[non_exhaustive]
+pub enum Role {
+    /// Meets [`Need::Read`] only.
+    Viewer,
+    /// Meets [`Need::Read`] and [`Need::Operate`].
+    Operator,
+    /// Meets every need.
+    Admin,
+}
+
+impl Role {
+    /// Whether this role may call a method that needs `need`.
+    pub fn meets(self, need: Need) -> bool {
+        match self {
+            Role::Admin => true,
+            Role::Operator => matches!(need, Need::Read | Need::Operate),
+            Role::Viewer => need == Need::Read,
+        }
+    }
+
+    /// The role's name, lower case: `"viewer"`, `"operator"`, `"admin"`.
+    pub fn name(self) -> &'static str {
+        match self {
+            Role::Viewer => "viewer",
+            Role::Operator => "operator",
+            Role::Admin => "admin",
+        }
+    }
+}
+
+impl From<Access> for Role {
+    /// [`Access::ReadOnly`] is a viewer, [`Access::Full`] an admin.
+    fn from(access: Access) -> Role {
+        match access {
+            Access::ReadOnly => Role::Viewer,
+            Access::Full => Role::Admin,
+        }
+    }
+}
+
+impl From<Role> for Access {
+    /// A viewer is [`Access::ReadOnly`]; an operator or admin is
+    /// [`Access::Full`] (it is not read-only).
+    fn from(role: Role) -> Access {
+        match role {
+            Role::Viewer => Access::ReadOnly,
+            _ => Access::Full,
+        }
+    }
 }
 
 /// The methods of `OcaBlock` that search its members, and
@@ -96,7 +173,7 @@ pub fn is_read(class: &ClassInfo, method: MethodId) -> bool {
     if name.starts_with("Get") {
         return true;
     }
-    let list: &[&str] = match owner {
+    let list: &[&str] = match owner.name {
         "OcaBlock" => BLOCK_READS,
         "OcaSubscriptionManager" => SUBSCRIPTION_READS,
         "OcaLog" => LOG_READS,
@@ -105,26 +182,139 @@ pub fn is_read(class: &ClassInfo, method: MethodId) -> bool {
     list.contains(&name)
 }
 
-/// The access a session needs to call `method` on an object of class
-/// `class` by the rule of [`is_read`]: what
+/// Writes that are [`Need::Operate`], by the class that defines them; an
+/// actuator's own writes (a class at or below `OcaActuator`) are too,
+/// except those of [`ACTUATOR_ADMINISTER`]. Everyday show changes: a value,
+/// a matrix crosspoint, a preset recall, a connection, a transport control,
+/// a ramp. (Provisional: a first cut.)
+const OPERATE: &[(&str, &[&str])] = &[
+    (
+        "OcaBlock",
+        &["ApplyParamSet", "ApplyParamDataset", "ApplyParameterData"],
+    ),
+    ("OcaMatrix", &["SetCurrentXY"]),
+    (
+        "OcaMediaTransportApplication",
+        &[
+            "AddEndpoint",
+            "DeleteEndpoint",
+            "ApplyEndpointCommand",
+            "SetEndpointChannelMap",
+            "SetEndpointAdaptationData",
+            "SetEndpointMediaStreamMode",
+            "SetEndpointAlignmentLevel",
+        ],
+    ),
+    (
+        "OcaMediaTransportSessionAgent",
+        &[
+            "AddConnection",
+            "ConfigureConnection",
+            "DeleteConnection",
+            "DeleteConnections",
+            "SetStreamingEnabled",
+            "StartStreaming",
+            "StopStreaming",
+        ],
+    ),
+    ("OcaStreamConnector", &["ConnectStream", "DisconnectStream"]),
+    (
+        "OcaNetworkSignalChannel",
+        &["AddToConnector", "RemoveFromConnector"],
+    ),
+    (
+        "OcaMediaRecorderPlayer",
+        &["Play", "Stop", "Record", "SetPosition", "SetPlayOption"],
+    ),
+    (
+        "OcaRamper",
+        &[
+            "Control",
+            "SetGoal",
+            "SetDuration",
+            "SetStartTime",
+            "SetStartWhen",
+            "SetInterpolationLaw",
+            "SetTimeMode",
+        ],
+    ),
+];
+
+/// Writes of actuator classes that are [`Need::Administer`]: the names and
+/// enable flags of a switch's positions.
+const ACTUATOR_ADMINISTER: &[(&str, &[&str])] = &[(
+    "OcaSwitch",
+    &[
+        "SetPositionNames",
+        "SetPositionName",
+        "SetPositionEnableFlags",
+        "SetPositionEnableFlag",
+    ],
+)];
+
+/// Whether `list` holds `name` for class `owner`.
+fn listed(list: &[(&str, &[&str])], owner: &str, name: &str) -> bool {
+    list.iter()
+        .any(|(class, names)| *class == owner && names.contains(&name))
+}
+
+/// What calling `method` on an object of class `class` needs, by the rule
+/// of the crate: [`Need::Read`] when [`is_read`]; [`Need::Operate`] for an
+/// actuator's own writes (methods defined at or below `OcaActuator`, the
+/// names and enable flags of `OcaSwitch`'s positions excepted) and for these
+/// writes of other classes: `OcaBlock`'s `ApplyParamSet`,
+/// `ApplyParamDataset`, `ApplyParameterData`; `OcaMatrix.SetCurrentXY`;
+/// `OcaMediaTransportApplication`'s endpoint add, delete, command, channel
+/// map, adaptation data, stream mode and alignment level;
+/// `OcaMediaTransportSessionAgent`'s connection add, configure, delete and
+/// streaming methods; `OcaStreamConnector`'s connect and disconnect;
+/// `OcaNetworkSignalChannel`'s add to and remove from a connector;
+/// `OcaMediaRecorderPlayer`'s play, stop, record, position and play option;
+/// `OcaRamper`'s control and ramp settings (not its target). Everything
+/// else, a method the class does not define included, is
+/// [`Need::Administer`]: every lock method, labels and names, structure,
+/// every manager's writes. What
 /// [`Object::method_access`](crate::Object::method_access) answers unless
-/// an object says otherwise.
-pub fn method_access(class: &ClassInfo, method: MethodId) -> Access {
+/// an object says otherwise. (Provisional: a first cut.)
+pub fn method_access(class: &ClassInfo, method: MethodId) -> Need {
     if is_read(class, method) {
-        Access::ReadOnly
-    } else {
-        Access::Full
+        return Need::Read;
     }
+    let Some((owner, name)) = defined_by(class, method) else {
+        return Need::Administer;
+    };
+    let operate = if under_actuator(owner) {
+        !listed(ACTUATOR_ADMINISTER, owner.name, name)
+    } else {
+        listed(OPERATE, owner.name, name)
+    };
+    if operate {
+        Need::Operate
+    } else {
+        Need::Administer
+    }
+}
+
+/// Whether `class` is `OcaActuator` or derives from it.
+fn under_actuator(class: &ClassInfo) -> bool {
+    let mut level = Some(class);
+    while let Some(k) = level {
+        if k.name == "OcaActuator" {
+            return true;
+        }
+        level = k.parent;
+    }
+    false
 }
 
 /// The class (of `class` and its ancestors) that defines `method`, and the
 /// method's current name, as [`ClassInfo::method`] finds it.
-fn defined_by(class: &ClassInfo, method: MethodId) -> Option<(&'static str, &'static str)> {
+fn defined_by(class: &ClassInfo, method: MethodId) -> Option<(&ClassInfo, &'static str)> {
     let info = class.method(method)?;
     let mut level = Some(class);
     while let Some(k) = level {
         if k.methods.iter().any(|m| core::ptr::eq(m, info)) {
-            return Some((k.name, info.name));
+            return Some((k, info.name));
         }
         level = k.parent;
     }
@@ -163,7 +353,25 @@ mod tests {
                 index: 99
             }
         ));
-        assert_eq!(method_access(&OCA_GAIN, oca_gain::SET_GAIN), Access::Full);
+        assert_eq!(method_access(&OCA_GAIN, oca_gain::SET_GAIN), Need::Operate);
+        assert_eq!(method_access(&OCA_GAIN, oca_gain::GET_GAIN), Need::Read);
+        assert_eq!(
+            method_access(&OCA_GAIN, oca_root::SET_LOCK_NO_WRITE),
+            Need::Administer
+        );
         assert!(Access::ReadOnly < Access::Full);
+        assert!(Need::Read < Need::Operate && Need::Operate < Need::Administer);
+    }
+
+    #[test]
+    fn roles_meet_needs() {
+        let needs = [Need::Read, Need::Operate, Need::Administer];
+        let meets = |r: Role| needs.map(|n| r.meets(n));
+        assert_eq!(meets(Role::Viewer), [true, false, false]);
+        assert_eq!(meets(Role::Operator), [true, true, false]);
+        assert_eq!(meets(Role::Admin), [true, true, true]);
+        assert_eq!(Role::from(Access::ReadOnly), Role::Viewer);
+        assert_eq!(Role::from(Access::Full), Role::Admin);
+        assert_eq!(Access::from(Role::Operator), Access::Full);
     }
 }

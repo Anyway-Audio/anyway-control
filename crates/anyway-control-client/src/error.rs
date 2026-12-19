@@ -122,6 +122,68 @@ impl fmt::Display for Error {
 
 impl core::error::Error for Error {}
 
+impl Error {
+    /// The refusal this error is, when the device refused the command for
+    /// who the session is or because something is locked
+    /// ([`Error::Status`] with `PermissionDenied` or `Locked`); `None` for
+    /// every other error.
+    pub fn refusal(&self) -> Option<Refusal> {
+        match self {
+            Error::Status(s) => Refusal::of(*s),
+            _ => None,
+        }
+    }
+}
+
+/// A command the device refused, typed so that a page or a command line
+/// can word it ("ask an admin", "locked"), not as a generic error.
+/// (Provisional.)
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum Refusal {
+    /// `PermissionDenied` (15): the session's role does not allow it.
+    PermissionDenied,
+    /// `Locked` (3): the object or the device is locked against it (by
+    /// another session's lock, or a device lock).
+    Locked,
+}
+
+impl Refusal {
+    /// The refusal a status is, if it is one.
+    pub fn of(status: OcaStatus) -> Option<Refusal> {
+        match status {
+            OcaStatus::PermissionDenied => Some(Refusal::PermissionDenied),
+            OcaStatus::Locked => Some(Refusal::Locked),
+            _ => None,
+        }
+    }
+
+    /// The status the device answered.
+    pub fn status(self) -> OcaStatus {
+        match self {
+            Refusal::PermissionDenied => OcaStatus::PermissionDenied,
+            Refusal::Locked => OcaStatus::Locked,
+        }
+    }
+
+    /// Its name: `"permissionDenied"` or `"locked"`.
+    pub fn name(self) -> &'static str {
+        match self {
+            Refusal::PermissionDenied => "permissionDenied",
+            Refusal::Locked => "locked",
+        }
+    }
+}
+
+impl fmt::Display for Refusal {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Refusal::PermissionDenied => "not allowed for this session's role",
+            Refusal::Locked => "locked",
+        })
+    }
+}
+
 /// Why a connection closed.
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
@@ -150,5 +212,24 @@ impl fmt::Display for CloseReason {
             CloseReason::Limit(what) => write!(f, "the device passed the limit on {what}"),
             CloseReason::Transport => f.write_str("the transport failed"),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn refusals_are_typed() {
+        let denied = Error::Status(OcaStatus::PermissionDenied);
+        assert_eq!(denied.refusal(), Some(Refusal::PermissionDenied));
+        assert_eq!(
+            Error::Status(OcaStatus::Locked).refusal(),
+            Some(Refusal::Locked)
+        );
+        assert_eq!(Error::Status(OcaStatus::ParameterOutOfRange).refusal(), None);
+        assert_eq!(Error::Timeout.refusal(), None);
+        assert_eq!(Refusal::Locked.status(), OcaStatus::Locked);
+        assert_eq!(Refusal::PermissionDenied.name(), "permissionDenied");
     }
 }

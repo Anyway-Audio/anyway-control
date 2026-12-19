@@ -1,0 +1,223 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 Chase Fiore
+
+//! The authorization hook: the default authorizer decides as the read-only
+//! rule did, for every method of the access table; a custom one can refuse,
+//! and its refusal reaches the controller as its status, nothing having run.
+
+use anyway_control_device::controls::Gain;
+use anyway_control_device::testing::Peer;
+use anyway_control_device::{
+    is_read, method_access, Access, Authorizer, AuthzRequest, Decision, Device, DeviceInfo, Grant,
+    Limits, Need, Principal, PrincipalKind, Refusal, Role, RoleAuthorizer, SessionId, Via,
+};
+use anyway_control_model::{oca_gain, oca_root, MethodId, OcaStatus, CLASSES};
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex};
+
+const TABLE: &str = include_str!("access_table.txt");
+
+/// The table: "Class.Method" to its need as written.
+fn table() -> BTreeMap<&'static str, &'static str> {
+    TABLE
+        .lines()
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        .map(|l| l.split_once(' ').expect("\"Class.Method need\""))
+        .collect()
+}
+
+/// Every method in the access table, put to the default authorizer for a
+/// session of each of today's two access levels: a read-only session
+/// (viewer) is allowed exactly the reads of `is_read`, as before the hook,
+/// and a full session (admin) everything. A method of the model missing
+/// from the table fails the test.
+#[test]
+fn default_authorizer_gives_todays_answers_for_every_method_in_the_table() {
+    let table = table();
+    let viewer = Grant::from(Access::ReadOnly);
+    let admin = Grant::from(Access::Full);
+    assert_eq!((viewer.role, admin.role), (Role::Viewer, Role::Admin));
+    let mut missing = Vec::new();
+    let mut checked = 0;
+    for class in CLASSES {
+        for m in class.methods.iter().filter(|m| m.alias_of.is_none()) {
+            let site = format!("{}.{}", class.name, m.name);
+            let Some(&written) = table.get(site.as_str()) else {
+                missing.push(site);
+                continue;
+            };
+            let need = method_access(class, m.id);
+            let ask = |grant: &Grant| {
+                RoleAuthorizer.decide(&AuthzRequest::new(
+                    SessionId(1),
+                    grant,
+                    20000,
+                    class,
+                    m.id,
+                    need,
+                ))
+            };
+            let today_read_only = is_read(class, m.id);
+            let expect_viewer = if today_read_only {
+                Decision::Allow
+            } else {
+                Decision::Deny(Refusal::PermissionDenied)
+            };
+            assert_eq!(ask(&viewer), expect_viewer, "{site} (viewer)");
+            assert_eq!(ask(&admin), Decision::Allow, "{site} (admin)");
+            assert_eq!(written == "read", today_read_only, "{site}: table {written}");
+            checked += 1;
+        }
+    }
+    assert!(
+        missing.is_empty(),
+        "not in the table:\n{}",
+        missing.join("\n")
+    );
+    assert_eq!(checked, table.len(), "the table lists methods the model lacks");
+}
+
+/// An operator meets the everyday changes and not administration.
+#[test]
+fn operator_meets_operate_only() {
+    let mut dev = Device::new(DeviceInfo::default(), Limits::default());
+    let gain = dev
+        .add(dev.root(), "Gain", Gain::new("Gain", -80.0..=12.0, 0.0))
+        .unwrap();
+    let grant = Grant::new(Principal::anonymous(), Role::Operator, Via::Tcp);
+    let mut op = Peer::connect_as(&mut dev, grant);
+    assert_eq!(dev.role(op.session()), Some(Role::Operator));
+    assert_eq!(dev.access(op.session()), Some(Access::Full));
+    assert_eq!(dev.read_only_sessions_open(), 0);
+    assert_eq!(
+        method_access(&anyway_control_model::OCA_GAIN, oca_gain::SET_GAIN),
+        Need::Operate
+    );
+    op.call::<_, ()>(&mut dev, gain.ono(), oca_gain::SET_GAIN, &(-3.0f32,))
+        .unwrap();
+    assert_eq!(dev.with(gain, |g, _| g.get()), -3.0);
+    assert_eq!(
+        op.call::<_, ()>(&mut dev, gain.ono(), oca_root::SET_LOCK_NO_WRITE, &()),
+        Err(OcaStatus::PermissionDenied)
+    );
+}
+
+/// What the custom authorizer saw.
+type Seen = Arc<Mutex<Vec<(SessionId, u32, MethodId, Need, Decision, PrincipalKind)>>>;
+
+/// Refuses SetGain from anyone not local: `Locked` from a named
+/// principal, `PermissionDenied` otherwise; allows everything else.
+struct NoRemoteGain {
+    seen: Seen,
+}
+
+impl Authorizer for NoRemoteGain {
+    fn decide(&self, req: &AuthzRequest<'_>) -> Decision {
+        if req.method != oca_gain::SET_GAIN || req.grant.principal.kind == PrincipalKind::Local {
+            return Decision::Allow;
+        }
+        if req.grant.principal.name.is_some() {
+            Decision::Deny(Refusal::Locked)
+        } else {
+            Decision::Deny(Refusal::PermissionDenied)
+        }
+    }
+
+    fn observe(&self, req: &AuthzRequest<'_>, decision: Decision) {
+        self.seen.lock().unwrap().push((
+            req.session,
+            req.ono,
+            req.method,
+            req.need,
+            decision,
+            req.grant.principal.kind,
+        ));
+    }
+}
+
+/// A custom authorizer refuses a command an admin's role meets: the
+/// controller gets the refusal's status, the object's code does not run,
+/// and the authorizer is told of every decision with the session's grant.
+#[test]
+fn custom_authorizer_refuses_and_the_refusal_reaches_the_controller() {
+    let mut dev = Device::new(DeviceInfo::default(), Limits::default());
+    let gain = dev
+        .add(dev.root(), "Gain", Gain::new("Gain", -80.0..=12.0, 0.0))
+        .unwrap();
+    let seen = Seen::default();
+    dev.set_authorizer(NoRemoteGain {
+        seen: Arc::clone(&seen),
+    });
+    let peer: std::net::SocketAddr = "[fe80::1]:50000".parse().unwrap();
+    let mut anon = Peer::connect(&mut dev);
+    let named = Grant::new(
+        Principal::new(PrincipalKind::Paired).with_name("Kitchen phone"),
+        Role::Admin,
+        Via::WebSocket,
+    )
+    .with_peer(peer);
+    let mut phone = Peer::connect_as(&mut dev, named.clone());
+    let mut local = Peer::connect_as(
+        &mut dev,
+        Grant::new(Principal::local(), Role::Admin, Via::Local),
+    );
+    assert_eq!(dev.grant(phone.session()), Some(&named));
+
+    let set = |p: &mut Peer, dev: &mut Device, v: f32| {
+        p.call::<_, ()>(dev, gain.ono(), oca_gain::SET_GAIN, &(v,))
+    };
+    assert_eq!(
+        set(&mut anon, &mut dev, -1.0),
+        Err(OcaStatus::PermissionDenied)
+    );
+    assert_eq!(set(&mut phone, &mut dev, -2.0), Err(OcaStatus::Locked));
+    assert_eq!(dev.with(gain, |g, _| g.get()), 0.0, "refused, nothing ran");
+    let read: (f32, f32, f32) = phone
+        .call(&mut dev, gain.ono(), oca_gain::GET_GAIN, &())
+        .unwrap();
+    assert_eq!(read.0, 0.0);
+    set(&mut local, &mut dev, -4.0).unwrap();
+    assert_eq!(dev.with(gain, |g, _| g.get()), -4.0);
+    // Local code is never asked.
+    let before = seen.lock().unwrap().len();
+    dev.with(gain, |g, _| g.get());
+    assert_eq!(seen.lock().unwrap().len(), before);
+
+    let seen = seen.lock().unwrap();
+    let set_gain = |s: SessionId| {
+        seen.iter()
+            .find(|e| e.0 == s && e.2 == oca_gain::SET_GAIN)
+            .copied()
+            .unwrap()
+    };
+    let (_, ono, _, need, decision, kind) = set_gain(phone.session());
+    assert_eq!((ono, need), (gain.ono(), Need::Operate));
+    assert_eq!(decision, Decision::Deny(Refusal::Locked));
+    assert_eq!(kind, PrincipalKind::Paired);
+    assert_eq!(
+        set_gain(anon.session()).4,
+        Decision::Deny(Refusal::PermissionDenied)
+    );
+    assert_eq!(set_gain(local.session()).4, Decision::Allow);
+    assert!(seen
+        .iter()
+        .any(|e| e.2 == oca_gain::GET_GAIN && e.3 == Need::Read && e.4 == Decision::Allow));
+}
+
+/// Lowering a role releases what only the higher one could set, as
+/// `set_access` always did.
+#[test]
+fn lowering_a_role_releases_locks() {
+    let mut dev = Device::new(DeviceInfo::default(), Limits::default());
+    let gain = dev
+        .add(dev.root(), "Gain", Gain::new("Gain", -80.0..=12.0, 0.0))
+        .unwrap();
+    let mut p = Peer::connect(&mut dev);
+    p.call::<_, ()>(&mut dev, gain.ono(), oca_root::SET_LOCK_NO_WRITE, &())
+        .unwrap();
+    assert!(dev.tree().lock(gain.ono()).1.is_some());
+    assert!(dev.set_role(p.session(), Role::Operator));
+    assert!(dev.tree().lock(gain.ono()).1.is_none());
+    assert_eq!(dev.role(p.session()), Some(Role::Operator));
+    assert!(!dev.set_role(SessionId(999), Role::Admin));
+}

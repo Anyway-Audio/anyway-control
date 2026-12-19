@@ -2,11 +2,13 @@
 # Copyright (C) 2026 Chase Fiore
 #
 # Every method of every class of the model (each class's own methods, by
-# current name), and whether a read-only session may call it: "read" or
-# "write". Read by tests/access.rs, which fails when the rule of
-# anyway_control_device::is_read and this table differ, or when the model has a
-# method this table does not list. A new method is a write until it is
-# reviewed and listed here.
+# current name), and what calling it needs: "read" (a viewer may call it),
+# "operate" (an everyday change: an operator may) or "administer"
+# (everything else: an admin only). Read by tests/access.rs, which fails
+# when the rule of anyway_control_device::method_access and this table
+# differ, or when the model has a method this table does not list, and by
+# tests/authz.rs. A new method is "administer" until it is reviewed and
+# listed here.
 OcaAgent.GetLabel read
 OcaAgent.GetOwner read
 OcaAgent.GetPath read

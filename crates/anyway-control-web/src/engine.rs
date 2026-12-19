@@ -75,6 +75,9 @@ pub struct Engine {
     /// What each open request was for (a vector: few, and a map type
     /// costs its own code in the module).
     asked: Vec<(RequestId, Asked)>,
+    /// The session's role on the device, when the host knows it
+    /// ([`Engine::set_role`]): carried by every refusal.
+    role: Option<&'static str>,
 }
 
 /// `class` and its ancestors, nearest first.
@@ -278,7 +281,34 @@ impl Engine {
         Ok(Engine {
             session: Session::new(options, time(now)?),
             asked: Vec::new(),
+            role: None,
         })
+    }
+
+    /// Tells the engine the session's role on the device, as the device
+    /// said it: `"viewer"`, `"operator"` or `"admin"`, or `""` for not
+    /// known (the default). Every refusal the engine reports then carries
+    /// it (`"role"`), so that the page can say why and grey what the role
+    /// cannot use. The engine does not ask the device itself: AES70 has no
+    /// method for it. (Provisional.)
+    pub fn set_role(&mut self, role: &str) -> Result<(), String> {
+        self.role = match role {
+            "" => None,
+            "viewer" => Some("viewer"),
+            "operator" => Some("operator"),
+            "admin" => Some("admin"),
+            _ => return Err(format!("role: {role:?} is not viewer, operator or admin")),
+        };
+        Ok(())
+    }
+
+    /// `"refused"` (`"permissionDenied"` or `"locked"`) and `"role"` (the
+    /// session's, or `null`), when `e` is a refusal; nothing otherwise.
+    fn refusal_members(&self, o: &mut Obj<'_>, e: &Error) {
+        if let Some(r) = e.refusal() {
+            o.str("refused", r.name());
+            opt_str(o, "role", self.role);
+        }
     }
 
     /// The session underneath.
@@ -738,6 +768,7 @@ impl Engine {
                 match result {
                     Err(e) => {
                         o.bool("ok", false).str("error", &error_text(e));
+                        self.refusal_members(&mut o, e);
                     }
                     Ok(Answered::Reading(r)) => {
                         o.bool("ok", true);
@@ -784,8 +815,13 @@ impl Engine {
                     .num("ono", emitter)
                     .str("event", &id_text(event.level, event.index));
                 match result {
-                    Ok(()) => o.bool("ok", true),
-                    Err(e) => o.bool("ok", false).str("error", &error_text(e)),
+                    Ok(()) => {
+                        o.bool("ok", true);
+                    }
+                    Err(e) => {
+                        o.bool("ok", false).str("error", &error_text(e));
+                        self.refusal_members(&mut o, e);
+                    }
                 };
             }
             Event::Notification(n) => {
@@ -878,6 +914,7 @@ impl Engine {
                     .str("property", name)
                     .str("id", &id_text(id.level, id.index))
                     .str("error", &error_text(error));
+                self.refusal_members(o, error);
             }
             Change::Exception(ono) => {
                 o.str("type", "exception").num("ono", ono);

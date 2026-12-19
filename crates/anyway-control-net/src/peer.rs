@@ -2,11 +2,11 @@
 // Copyright (C) 2026 Chase Fiore
 
 //! Who may connect to a server's listeners ([`PeerFilter`]), what an
-//! admitted session may do ([`PeerInfo`] and the access policy), and the
-//! report of a refused connection ([`Refused`]).
+//! admitted session may do ([`PeerInfo`], [`Admission`] and the access
+//! policy), and the report of a refused connection ([`Refused`]).
 
 use crate::device::{Bound, ListenerKind};
-use anyway_control_device::Access;
+use anyway_control_device::{Access, Grant, Principal, Role, Via};
 use std::fmt;
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
@@ -292,8 +292,58 @@ pub struct PeerInfo {
     pub listener: Bound,
 }
 
+/// What the access policy is asked with as each accepted session opens
+/// ([`ServerBuilder::admission_policy`](crate::device::ServerBuilder::admission_policy)):
+/// the peer, the listener, the page's `Origin` and (reserved) the peer's
+/// key. (Provisional.)
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Admission<'a> {
+    /// The peer's address and the listener it connected to.
+    pub peer: PeerInfo,
+    /// The peer's port.
+    pub port: u16,
+    /// The WebSocket upgrade's `Origin` as sent, when it had one (a page
+    /// in a browser); `None` over TCP. It has passed the web listener's
+    /// origin rule already.
+    pub origin: Option<&'a str>,
+    /// The fingerprint of the key the peer proved it holds. Reserved:
+    /// `None` until a secure transport exists.
+    pub peer_key: Option<[u8; 32]>,
+}
+
+impl Admission<'_> {
+    /// The kind of listener the peer connected to.
+    pub fn listener(&self) -> ListenerKind {
+        self.peer.listener.kind
+    }
+
+    /// The peer's address and port.
+    pub fn peer_addr(&self) -> SocketAddr {
+        SocketAddr::new(self.peer.addr, self.port)
+    }
+
+    /// The grant of `access` to this peer, as a server gives it today: a
+    /// [`Principal::local`] from loopback, else [`Principal::anonymous`];
+    /// the role of `access` (viewer or admin); [`Via::Tcp`] or
+    /// [`Via::WebSocket`] by the listener; the peer's address.
+    pub fn grant(&self, access: Access) -> Grant {
+        let principal = if self.peer.addr.is_loopback() {
+            Principal::local()
+        } else {
+            Principal::anonymous()
+        };
+        let via = match self.listener() {
+            ListenerKind::Tcp => Via::Tcp,
+            #[cfg(feature = "web")]
+            ListenerKind::WebSocket => Via::WebSocket,
+        };
+        Grant::new(principal, Role::from(access), via).with_peer(self.peer_addr())
+    }
+}
+
 /// The access policy of a server.
-pub(crate) type Policy = Box<dyn Fn(&PeerInfo) -> Access + Send>;
+pub(crate) type Policy = Box<dyn Fn(&Admission<'_>) -> Grant + Send>;
 
 /// The server's side of the filter: the filter, the interfaces read, the
 /// count and the reports of refusals.

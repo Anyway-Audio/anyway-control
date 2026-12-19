@@ -39,13 +39,13 @@
 
 use crate::bad_data::BadData;
 use crate::peer::{report_to_stderr, Gate, Policy, Reporter};
-pub use crate::peer::{IpPrefix, PeerFilter, PeerInfo, Refused};
+pub use crate::peer::{Admission, IpPrefix, PeerFilter, PeerInfo, Refused};
 #[cfg(feature = "web")]
 use crate::web::WebOptions;
-use anyway_control_device::{Access, Device, SessionId};
+use anyway_control_device::{Access, Device, Grant, SessionId};
 use std::future::{poll_fn, Future};
 use std::io;
-use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::net::{Ipv4Addr, SocketAddr};
 use std::pin::Pin;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
@@ -84,13 +84,13 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> ByteStream for S {}
 enum Job {
     /// Code to run on the device.
     Run(Box<dyn FnOnce(&mut Device) + Send>),
-    /// A stream to serve as one session with this access; the server says
+    /// A stream to serve as one session with this grant; the server says
     /// it took it.
     Stream(
         Box<dyn ByteStream>,
         oneshot::Sender<()>,
         Option<BadData>,
-        Access,
+        Grant,
     ),
 }
 
@@ -254,7 +254,22 @@ impl ServerBuilder {
     /// it must return quickly. Streams given to
     /// [`DeviceHandle::accept_stream`] are not asked about
     /// ([`DeviceHandle::accept_stream_with`] says their access).
-    pub fn access_policy(mut self, policy: impl Fn(&PeerInfo) -> Access + Send + 'static) -> Self {
+    pub fn access_policy(self, policy: impl Fn(&PeerInfo) -> Access + Send + 'static) -> Self {
+        self.admission_policy(move |a: &Admission<'_>| a.grant(policy(&a.peer)))
+    }
+
+    /// Sets the access policy in full: asked, as [`ServerBuilder::access_policy`]
+    /// is, with the peer, the listener, a WebSocket upgrade's `Origin` and
+    /// (reserved) the peer's key ([`Admission`]), it answers the session's
+    /// [`Grant`]: who it is, its role, how it came. The device's authorizer
+    /// decides each command from that grant
+    /// (`anyway_control_device::Device::set_authorizer`). The default gives
+    /// every session [`Admission::grant`] of [`Access::Full`].
+    /// (Provisional.)
+    pub fn admission_policy(
+        mut self,
+        policy: impl Fn(&Admission<'_>) -> Grant + Send + 'static,
+    ) -> Self {
         self.policy = Some(Box::new(policy));
         self
     }
@@ -382,6 +397,25 @@ impl DeviceHandle {
         self.accept_stream_with(stream, Access::Full).await
     }
 
+    /// As [`DeviceHandle::accept_stream`], the session holding `grant` (who
+    /// it is, its role, how it came): the access policy is not asked.
+    /// (Provisional.)
+    pub async fn accept_stream_as<S>(&self, stream: S, grant: Grant) -> bool
+    where
+        S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+    {
+        let (tx, rx) = oneshot::channel();
+        if self
+            .jobs
+            .send(Job::Stream(Box::new(stream), tx, None, grant))
+            .await
+            .is_err()
+        {
+            return false;
+        }
+        rx.await.is_ok()
+    }
+
     /// As [`DeviceHandle::accept_stream`], the session getting `access`
     /// (`accept_stream` gives [`Access::Full`]): the access policy is not
     /// asked, as the stream has no address the server knows.
@@ -389,16 +423,7 @@ impl DeviceHandle {
     where
         S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
     {
-        let (tx, rx) = oneshot::channel();
-        if self
-            .jobs
-            .send(Job::Stream(Box::new(stream), tx, None, access))
-            .await
-            .is_err()
-        {
-            return false;
-        }
-        rx.await.is_ok()
+        self.accept_stream_as(stream, Grant::from(access)).await
     }
 
     /// As [`DeviceHandle::accept_stream`], for a [`WsStream`](crate::ws::WsStream)
@@ -415,7 +440,12 @@ impl DeviceHandle {
         let bad_data = Some(stream.bad_data());
         if self
             .jobs
-            .send(Job::Stream(Box::new(stream), tx, bad_data, Access::Full))
+            .send(Job::Stream(
+                Box::new(stream),
+                tx,
+                bad_data,
+                Grant::from(Access::Full),
+            ))
             .await
             .is_err()
         {
@@ -707,37 +737,48 @@ fn admit(
     closing: &mut Vec<Closing>,
     stream: Box<dyn ByteStream>,
     bad_data: Option<BadData>,
-    access: Access,
+    grant: Grant,
     now: u64,
 ) {
-    match seat(device, connections, closing, access, now) {
+    match seat(device, connections, closing, grant, now) {
         Some(session) => connections.push(Connection::new(session, stream, bad_data)),
         None => retire(closing, stream),
     }
 }
 
-/// What a session from `addr` on `listener` may do, by `policy` (none:
-/// full).
-fn access_of(policy: &Option<Policy>, addr: IpAddr, listener: Bound) -> Access {
-    match policy {
-        None => Access::Full,
-        Some(policy) => policy(&PeerInfo {
-            addr: addr.to_canonical(),
+/// What a session from `from` on `listener` (its upgrade's `origin`, for
+/// a WebSocket) is granted, by `policy` (none: full).
+fn grant_of(
+    policy: &Option<Policy>,
+    from: SocketAddr,
+    listener: Bound,
+    origin: Option<&str>,
+) -> Grant {
+    let admission = Admission {
+        peer: PeerInfo {
+            addr: from.ip().to_canonical(),
             listener,
-        }),
+        },
+        port: from.port(),
+        origin,
+        peer_key: None,
+    };
+    match policy {
+        None => admission.grant(Access::Full),
+        Some(policy) => policy(&admission),
     }
 }
 
-/// A session for a newcomer with `access`, the connection of a session evicted for it
+/// A session for a newcomer holding `grant`, the connection of a session evicted for it
 /// shut down now; `None` past the session limit with nobody to evict.
 fn seat(
     device: &mut Device,
     connections: &mut Vec<Connection>,
     closing: &mut Vec<Closing>,
-    access: Access,
+    grant: Grant,
     now: u64,
 ) -> Option<SessionId> {
-    let admitted = device.connect_with(now, access)?;
+    let admitted = device.connect_as(now, grant)?;
     if let Some(evicted) = admitted.evicted {
         if let Some(i) = connections.iter().position(|c| c.session == evicted) {
             let c = connections.remove(i);
@@ -802,14 +843,14 @@ impl State {
                         pool.offer(stream, from);
                         continue;
                     }
-                    let access = access_of(&self.policy, from.ip(), l.bound);
+                    let grant = grant_of(&self.policy, from, l.bound, None);
                     admit(
                         &mut self.device,
                         &mut self.connections,
                         &mut self.closing,
                         Box::new(stream),
                         None,
-                        access,
+                        grant,
                         now,
                     );
                 }
@@ -842,14 +883,9 @@ impl State {
                 &self.policy,
             );
             let bound = l.bound;
-            progressed |= pool.poll(cx, |mut ws, from| {
-                match seat(
-                    device,
-                    connections,
-                    closing,
-                    access_of(policy, from, bound),
-                    now,
-                ) {
+            progressed |= pool.poll(cx, |mut ws, from, origin| {
+                let grant = grant_of(policy, from, bound, origin);
+                match seat(device, connections, closing, grant, now) {
                     Some(session) => {
                         let bad_data = Some(ws.bad_data());
                         connections.push(Connection::new(session, Box::new(ws), bad_data))
@@ -874,7 +910,7 @@ impl State {
                     progressed = true;
                     job(&mut self.device);
                 }
-                Poll::Ready(Some(Job::Stream(stream, taken, bad_data, access))) => {
+                Poll::Ready(Some(Job::Stream(stream, taken, bad_data, grant))) => {
                     progressed = true;
                     // The caller may have stopped waiting; the stream is
                     // served anyway.
@@ -885,7 +921,7 @@ impl State {
                         &mut self.closing,
                         stream,
                         bad_data,
-                        access,
+                        grant,
                         now,
                     );
                 }

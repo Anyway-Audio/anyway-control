@@ -8,7 +8,9 @@
 
 use anyway_control_device::controls::*;
 use anyway_control_device::testing::{Echo, Peer};
-use anyway_control_device::{is_read, Access, Block, Device, DeviceInfo, Limits, SessionId};
+use anyway_control_device::{
+    is_read, method_access, Access, Block, Device, DeviceInfo, Limits, Need, SessionId,
+};
 use anyway_control_model::{
     object_numbers, oca_block, oca_device_manager, oca_gain, oca_root, oca_subscription_manager,
     MethodId, OcaBitstring, OcaLockState, OcaStatus, TypeDesc, CLASSES,
@@ -16,24 +18,32 @@ use anyway_control_model::{
 use anyway_control_ocp1::{decode_pdu, encode_pdu, Command, KeepAlive, Pdu, Rng};
 use std::collections::BTreeMap;
 
-/// Every method of every class (each class's own, current names), read
-/// or write, as reviewed. A method the model adds, or one whose class or
-/// name changes, fails `every_method_is_classified` until it is written
-/// here, read or write, on purpose.
+/// Every method of every class (each class's own, current names) and its
+/// need, read, operate or administer, as reviewed. A method the model adds,
+/// or one whose class or name changes, fails `every_method_is_classified`
+/// until it is written here on purpose.
 const TABLE: &str = include_str!("access_table.txt");
 
+/// A need as the table writes it.
+fn need_name(need: Need) -> &'static str {
+    match need {
+        Need::Read => "read",
+        Need::Operate => "operate",
+        Need::Administer => "administer",
+        _ => "unknown",
+    }
+}
+
 /// The classification of every method of every class, by the rule in force:
-/// "Class.Method" to "read" or "write".
+/// "Class.Method" to "read", "operate" or "administer". A read by the need
+/// is a read by `is_read`, and the other way round.
 fn classified() -> BTreeMap<String, &'static str> {
     let mut map = BTreeMap::new();
     for class in CLASSES {
         for m in class.methods.iter().filter(|m| m.alias_of.is_none()) {
-            let kind = if is_read(class, m.id) {
-                "read"
-            } else {
-                "write"
-            };
-            map.insert(format!("{}.{}", class.name, m.name), kind);
+            let need = method_access(class, m.id);
+            assert_eq!(need == Need::Read, is_read(class, m.id), "{}.{}", class.name, m.name);
+            map.insert(format!("{}.{}", class.name, m.name), need_name(need));
         }
     }
     map
@@ -46,8 +56,13 @@ fn every_method_is_classified() {
         .lines()
         .filter(|l| !l.is_empty() && !l.starts_with('#'))
     {
-        let (site, kind) = line.split_once(' ').expect("\"Class.Method read|write\"");
-        assert!(kind == "read" || kind == "write", "{line}");
+        let (site, kind) = line
+            .split_once(' ')
+            .expect("\"Class.Method read|operate|administer\"");
+        assert!(
+            ["read", "operate", "administer"].contains(&kind),
+            "{line}"
+        );
         assert!(
             table.insert(site.to_string(), kind).is_none(),
             "twice: {site}"
@@ -66,11 +81,13 @@ fn every_method_is_classified() {
         wrong.push(format!("not in the model: {site}"));
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
-    // The table is not empty, and most of the model is reads.
-    let reads = found.values().filter(|k| **k == "read").count();
+    // The table is not empty, and most of the model is reads; of the rest,
+    // some are everyday changes and more are administration.
+    let count = |k: &str| found.values().filter(|v| **v == k).count();
+    let (reads, operate, administer) = (count("read"), count("operate"), count("administer"));
     assert!(
-        reads > 200 && found.len() - reads > 150,
-        "{reads} of {}",
+        reads > 200 && operate > 50 && administer > operate,
+        "{reads} read, {operate} operate, {administer} administer of {}",
         found.len()
     );
 }

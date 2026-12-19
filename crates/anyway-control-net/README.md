@@ -145,6 +145,22 @@ refusal report counts the refusals since the previous report, so the tail
 of a burst followed by silence is only in `refused_connections`. `DeviceHandle::accept_stream_with` hands over a
 stream with the access you choose.
 
+**The full policy** (Provisional). `ServerBuilder::admission_policy` is
+asked, as each session opens, with an `Admission`: the peer (`PeerInfo`:
+address and listener), its port, the WebSocket upgrade's `Origin` as sent
+(`None` over TCP or when there is none; it has passed the origin rule
+already) and the peer's key fingerprint (reserved: `None` until a secure
+transport exists). It answers the session's `Grant` (see "Read-only
+sessions" in the `anyway-control-device` README): who it is, its role
+(viewer, operator, admin), how it came. `Admission::grant(access)` is the
+grant a server gives today: a local principal from loopback, else an
+anonymous one; the role of `access`; `Via::Tcp` or `Via::WebSocket`; the
+peer's address. `access_policy` and `network_access` are this with today's
+two levels, so nothing changes for a server that sets neither. The device's
+authorizer then decides each command from the grant
+(`Device::set_authorizer`). `DeviceHandle::accept_stream_as` hands over a
+stream with a grant you choose.
+
 ```rust
 # #[cfg(feature = "device")]
 # fn main() -> std::io::Result<()> {
@@ -930,4 +946,5 @@ AES70-3 (its text is not in hand):
 - the WebSocket client (controller::connect_ws, mirror_ws) offers the subprotocol AES70-OCP.1 and refuses a server that does not echo it, sends no Origin, and sends Host as the URL's host and port (no port for 80): the device's web listener refuses a Host that is not on the local network with 403
 - the peer filter is checked as a connection is accepted, before anything is read from it or written to it, and a refused connection is dropped at once; PeerFilter::LocalSubnets (the default) accepts loopback peers, link-local peers on a connection to a link-local address of the same family, and peers in an interface prefix that also holds the connection's local address; the interfaces are read again at most once a second, and prefixes shorter than /8 (IPv4) or /16 (IPv6) are ignored
 - refused connections are reported at most once every 10 s, each report carrying how many were refused since the previous one without a report; the default report is one line on standard error
-- streams handed to DeviceHandle::accept_stream are not filtered and get Access::Full (accept_stream_with sets their access); the access policy is asked once per accepted session, as it opens (for a WebSocket, once its handshake is done); the default policy gives Access::Full
+- streams handed to DeviceHandle::accept_stream are not filtered and get Access::Full (accept_stream_with sets their access, accept_stream_as their grant); the access policy is asked once per accepted session, as it opens (for a WebSocket, once its handshake is done, with its upgrade's Origin); the default policy gives Admission::grant of Access::Full: a local principal from loopback, else an anonymous one, by Via::Tcp or Via::WebSocket
+- the WebSocket subprotocol x-anyway-ocp1-tls (ws::SECURE_SUBPROTOCOL) is reserved for secure page sessions: an upgrade that offers it without AES70-OCP.1 is refused with 400 and the body "secure page sessions are not built yet"
