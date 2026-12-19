@@ -474,3 +474,67 @@ fn dropped_counts_are_in_the_state_and_one_change() {
     assert_eq!(d.len(), 1, "coalesced: {:?}", p.changes);
     assert_eq!(num(d[0].get("notifications")), dropped);
 }
+
+/// Refuses every write to a gain: `Locked` for the first channel's,
+/// `PermissionDenied` for the others.
+struct GainsRefused {
+    locked: u32,
+}
+
+impl anyway_control_device::Authorizer for GainsRefused {
+    fn decide(
+        &self,
+        req: &anyway_control_device::AuthzRequest<'_>,
+    ) -> anyway_control_device::Decision {
+        use anyway_control_device::{Decision, Need, Refusal};
+        if req.class.name != "OcaGain" || req.need == Need::Read {
+            Decision::Allow
+        } else if req.ono == self.locked {
+            Decision::Deny(Refusal::Locked)
+        } else {
+            Decision::Deny(Refusal::PermissionDenied)
+        }
+    }
+}
+
+/// A device's authorizer refuses a call: the page's answer says so, typed
+/// (`refused`), with the session's role once the host has told the engine
+/// it; a write through the mirror that is refused says the same; other
+/// failures carry no `refused`.
+#[test]
+fn a_refusal_reaches_the_page_typed() {
+    let mut p = Page::live("");
+    let (g0, g1) = (p.ch[0].gain.ono(), p.ch[1].gain.ono());
+    p.dev.set_authorizer(GainsRefused { locked: g0 });
+    let denied = p.e.call(g1.into(), "SetGain", "[3]", p.now).unwrap();
+    p.drive();
+    let a = p.answer(denied);
+    assert_eq!(a.get("ok"), Some(&Json::Bool(false)));
+    assert_eq!(text(a.get("refused")), "permissionDenied");
+    assert_eq!(a.get("role"), Some(&Json::Null));
+    assert_eq!(p.dev.with(p.ch[1].gain, |g, _| g.get()), 0.0);
+    p.e.set_role("viewer").unwrap();
+    let locked = p.e.call(g0.into(), "SetGain", "[3]", p.now).unwrap();
+    let read = p.e.read(g0.into(), "Gain", p.now).unwrap();
+    p.drive();
+    let a = p.answer(locked);
+    assert_eq!(text(a.get("refused")), "locked");
+    assert_eq!(text(a.get("role")), "viewer");
+    assert_eq!(p.answer(read).get("ok"), Some(&Json::Bool(true)));
+    // Through the mirror.
+    p.e.watch(g1.into(), p.now).unwrap();
+    p.drive();
+    p.e.set(g1.into(), "Gain", "-6", p.now).unwrap();
+    p.drive();
+    let failed = p.changes_of("writeFailed");
+    let w = failed.last().expect("a write failed");
+    assert_eq!(text(w.get("refused")), "permissionDenied");
+    assert_eq!(text(w.get("role")), "viewer");
+    // Not a refusal: no `refused`.
+    p.dev.set_authorizer(anyway_control_device::RoleAuthorizer);
+    let bad = p.e.call(g1.into(), "SetGain", "[99]", p.now).unwrap();
+    p.drive();
+    assert_eq!(p.answer(bad).get("refused"), None);
+    assert!(p.e.set_role("root").is_err());
+    p.e.set_role("").unwrap();
+}

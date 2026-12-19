@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 Chase Fiore
 
-use crate::{Access, Context};
+use crate::{Context, Need};
 use alloc::vec::Vec;
 use anyway_control_model::{ClassInfo, MethodId, OcaStatus};
 use anyway_control_ocp1::{Decode, EncodeError, Reader};
@@ -29,16 +29,18 @@ pub trait Object: core::any::Any + Send {
     /// The object as `Any`, to reach its concrete type.
     fn as_any_mut(&mut self) -> &mut dyn core::any::Any;
 
-    /// The least access a session needs to call `method` on this object:
-    /// a session below it is answered `PermissionDenied` before the lock
-    /// check and before [`Object::dispatch`] runs. The default is the rule
-    /// of [`crate::is_read`] for the object's class ([`crate::method_access`]):
-    /// reads need [`Access::ReadOnly`], everything else [`Access::Full`].
-    /// An extension class overrides it to open a method that is not a read
-    /// to read-only sessions (or to close a read); keep the default for any
-    /// method it does not mean to change, so that a method it does not know
-    /// stays closed.
-    fn method_access(&self, method: MethodId) -> Access {
+    /// What calling `method` on this object needs: the device's
+    /// [`Authorizer`](crate::Authorizer) is asked with it before the lock
+    /// check and before [`Object::dispatch`] runs, and by default refuses a
+    /// session whose role does not meet it with `PermissionDenied`. The
+    /// default is the rule of [`crate::method_access`] for the object's
+    /// class: reads ([`crate::is_read`]) need [`Need::Read`], everyday
+    /// changes [`Need::Operate`], everything else [`Need::Administer`]. An
+    /// extension class overrides it to sort its own methods (to open a
+    /// method that is not a read to viewers, or to close a read); keep the
+    /// default for any method it does not mean to change, so that a method
+    /// it does not know stays [`Need::Administer`].
+    fn method_access(&self, method: MethodId) -> Need {
         crate::method_access(self.class(), method)
     }
 }

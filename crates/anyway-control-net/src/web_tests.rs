@@ -1399,3 +1399,73 @@ fn allowed_origins_are_compared_normalised() {
         assert_eq!(origin_allowed(origin, host, &options), want, "{origin}");
     }
 }
+
+/// The reserved subprotocol of secure page sessions: offered without
+/// `AES70-OCP.1` it is refused with 400 and says why; offered beside it,
+/// the upgrade goes on in plain OCP.1, as before.
+#[tokio::test]
+async fn the_secure_subprotocol_is_reserved() {
+    for offered in [
+        "x-anyway-ocp1-tls",
+        "x-anyway-ocp1-tls, other",
+        "other, x-anyway-ocp1-tls",
+    ] {
+        let extra = format!("Sec-WebSocket-Protocol: {offered}\r\n");
+        let (g, upgraded) = exchange(&upgrade("/", &extra), options()).await;
+        assert_eq!((g.status, upgraded), (400, false), "{offered}");
+        assert_eq!(
+            String::from_utf8_lossy(&g.body),
+            "secure page sessions are not built yet\n"
+        );
+        common(&g);
+    }
+    let extra = "Sec-WebSocket-Protocol: x-anyway-ocp1-tls, AES70-OCP.1\r\n";
+    let (g, upgraded) = exchange(&upgrade("/", extra), options()).await;
+    assert_eq!((g.status, upgraded), (101, true));
+    assert_eq!(g.header("sec-websocket-protocol"), Some(SUBPROTOCOL));
+    // Another unknown one alone is refused as before, with no reason.
+    let extra = "Sec-WebSocket-Protocol: other\r\n";
+    let (g, _) = exchange(&upgrade("/", extra), options()).await;
+    assert_eq!(g.status, 400);
+    assert_eq!(String::from_utf8_lossy(&g.body), "400 Bad Request\n");
+}
+
+/// The upgrade's `Origin` is passed on with the WebSocket, as sent; an
+/// upgrade without one passes `None`.
+#[tokio::test]
+async fn the_origin_is_passed_on() {
+    for (extra, want) in [
+        (
+            "Origin: http://127.0.0.1:65080\r\n",
+            Some("http://127.0.0.1:65080"),
+        ),
+        ("", None),
+    ] {
+        let (mut ours, theirs) = duplex(1 << 16);
+        let options = options();
+        let server = tokio::spawn(async move {
+            serve_origin(theirs, &options)
+                .await
+                .map(|(_, origin)| origin)
+        });
+        ours.write_all(&upgrade("/", extra)).await.unwrap();
+        let origin = server.await.unwrap().expect("upgraded");
+        assert_eq!(origin.as_deref(), want);
+    }
+}
+
+/// `normalise_origin` gives the form the origin list compares.
+#[test]
+fn origins_normalise() {
+    for (given, want) in [
+        ("http://127.0.0.1:65080", Some("http://127.0.0.1:65080")),
+        ("HTTP://Amp.Local", Some("http://amp.local:80")),
+        ("http://amp.local.:8080", Some("http://amp.local:8080")),
+        ("http://[FE80::0:1]:80", Some("http://[fe80::1]:80")),
+        ("null", None),
+        ("https://amp.local", None),
+        ("amp.local:80", None),
+    ] {
+        assert_eq!(normalise_origin(given).as_deref(), want, "{given}");
+    }
+}

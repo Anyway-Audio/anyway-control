@@ -336,3 +336,53 @@ async fn read_only_session_over_websocket() {
     assert_eq!(value, 0.0);
     client.close();
 }
+
+/// The full policy over TCP: asked with the peer, the TCP listener, no
+/// Origin and no key, it answers a grant; an operator may change a gain
+/// and not the device's name. The default grant of `access_policy` is
+/// local from loopback.
+#[tokio::test]
+async fn the_admission_policy_answers_a_grant() {
+    use anyway_control_device::{Grant, Principal, PrincipalKind, Role, Via};
+    use anyway_control_net::device::{Admission, ListenerKind};
+    let (dev, gain) = device(Limits::default());
+    let (tx, rx) = std::sync::mpsc::channel();
+    let tx = std::sync::Mutex::new(tx);
+    let builder = Server::builder(dev).admission_policy(move |a: &Admission<'_>| {
+        let today = a.grant(Access::Full);
+        let _ = tx.lock().unwrap().send((
+            a.listener(),
+            a.peer_addr(),
+            a.origin.is_none(),
+            a.peer_key,
+            today.clone(),
+        ));
+        Grant::new(Principal::anonymous(), Role::Operator, Via::Tcp).with_peer(a.peer_addr())
+    });
+    let (addr, handle) = start(builder).await;
+    let mut c = Client::connect(addr).await;
+    c.call::<_, ()>(gain.ono(), oca_gain::SET_GAIN, &(-6.0f32,))
+        .await
+        .unwrap();
+    assert_eq!(
+        c.call::<_, ()>(
+            object_numbers::DEVICE_MANAGER,
+            oca_device_manager::SET_DEVICE_NAME,
+            &("x".to_string(),)
+        )
+        .await,
+        Err(Some(OcaStatus::PermissionDenied))
+    );
+    let (kind, peer, no_origin, key, today) = rx.try_recv().unwrap();
+    assert_eq!(kind, ListenerKind::Tcp);
+    assert_eq!(peer, c.stream.local_addr().unwrap());
+    assert!(no_origin);
+    assert_eq!(key, None);
+    assert_eq!(today.principal.kind, PrincipalKind::Local);
+    assert_eq!(
+        (today.role, today.via, today.peer),
+        (Role::Admin, Via::Tcp, Some(peer))
+    );
+    // An operator holds a full seat, not a read-only one.
+    assert_eq!(handle.with(|d| d.read_only_sessions_open()).await, Some(0));
+}

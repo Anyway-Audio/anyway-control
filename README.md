@@ -88,6 +88,14 @@ read and write every control the device exposes.
   and so does any local program.
 - The control page's rule that phones are view-only is a rule of the page's
   layout, not security: any other client on the network can still write.
+- Reserved, not built: every command already passes one authorization
+  hook (`anyway_control_device::Authorizer`) that sees who the session is
+  (`Grant`: principal, role, way, address), and every method has a need
+  (read, operate, administer). By default the hook decides exactly as
+  before (read-only or full), so this changes nothing yet. Pairing, keys,
+  roles beyond read-only and full, device lock and the secure page
+  transport (WebSocket subprotocol `x-anyway-ocp1-tls`, refused today) are
+  to come.
 - Run a device only on a network whose users you trust, and keep it off the
   internet.
 

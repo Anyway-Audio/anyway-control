@@ -7,8 +7,9 @@ use crate::object::{inputs, inputs_end, outputs};
 use crate::session::{Due, QueueError, Session};
 use crate::subscriptions::Subscriptions;
 use crate::{
-    Access, AddError, Block, Context, DeviceInfo, DeviceManager, Handle, Limits, Object,
-    RaisedEvent, SessionId, SubscriptionManager, Tree,
+    Access, AddError, Authorizer, AuthzRequest, Block, Context, Decision, DeviceInfo,
+    DeviceManager, Grant, Handle, Limits, Object, RaisedEvent, Role, RoleAuthorizer, SessionId,
+    SubscriptionManager, Tree,
 };
 use alloc::boxed::Box;
 use alloc::collections::{BTreeMap, BTreeSet};
@@ -93,6 +94,8 @@ pub struct Device {
     bad_pdu: Option<SessionId>,
     /// The latest time given by the caller, in ms.
     clock: u64,
+    /// Asked about every command from a session.
+    authorizer: Box<dyn Authorizer>,
 }
 
 impl fmt::Debug for Device {
@@ -122,6 +125,7 @@ impl Device {
             stale_members: BTreeSet::new(),
             bad_pdu: None,
             clock: 0,
+            authorizer: Box::new(RoleAuthorizer),
         };
         device.place(ROOT_BLOCK_ONO, ROOT_ROLE, None, Box::new(Block::new()));
         device.place(
@@ -307,14 +311,21 @@ impl Device {
     /// - with the table full, it may take only the place of a read-only
     ///   session, under the same rule: never a full one.
     pub fn connect_with(&mut self, now: u64, access: Access) -> Option<Admitted> {
+        self.connect_as(now, Grant::from(access))
+    }
+
+    /// Opens a session at `now` holding `grant`: who it is, its role, how
+    /// it came. [`Device::connect_with`] and [`Device::connect`] are this
+    /// with an anonymous principal. A [`Role::Viewer`] is admitted under the
+    /// rules of a read-only session ([`Device::connect_with`]); an operator
+    /// or admin as a full one. What each command may do is the
+    /// [`Authorizer`]'s to decide ([`Device::set_authorizer`]; by default
+    /// [`RoleAuthorizer`]). (Provisional.)
+    pub fn connect_as(&mut self, now: u64, grant: Grant) -> Option<Admitted> {
         let now = self.advance(now);
-        let read_only = access < Access::Full;
+        let read_only = grant.role == Role::Viewer;
         let mut evicted = None;
-        let read_only_open = self
-            .sessions
-            .values()
-            .filter(|session| session.access < Access::Full)
-            .count();
+        let read_only_open = self.read_only_sessions_open();
         if read_only && read_only_open >= self.limits.read_only_seats() {
             evicted = Some(self.idle_session(now, true)?);
         } else if self.sessions.len() >= self.limits.max_sessions {
@@ -350,7 +361,7 @@ impl Device {
             self.bad_pdu = None;
         }
         self.sessions
-            .insert(id, Session::new(self.limits.max_pdu_len, now, access));
+            .insert(id, Session::new(self.limits.max_pdu_len, now, grant));
         Some(Admitted {
             session: id,
             evicted,
@@ -364,7 +375,7 @@ impl Device {
         let (&oldest, session) = self
             .sessions
             .iter()
-            .filter(|(_, session)| !read_only || session.access < Access::Full)
+            .filter(|(_, session)| !read_only || session.read_only())
             // A heartbeat longer than trusted shields nobody.
             .filter(|(_, session)| {
                 session
@@ -384,26 +395,39 @@ impl Device {
     fn quietest_read_only(&self) -> Option<SessionId> {
         self.sessions
             .iter()
-            .filter(|(_, session)| session.access < Access::Full)
+            .filter(|(_, session)| session.read_only())
             .min_by_key(|(_, session)| session.last_received())
             .map(|(&s, _)| s)
     }
 
-    /// What session `s` may do; `None` once it is closed.
+    /// What session `s` may do; `None` once it is closed:
+    /// [`Access::ReadOnly`] for a viewer, [`Access::Full`] for any other
+    /// role ([`Device::role`] tells them apart).
     pub fn access(&self, s: SessionId) -> Option<Access> {
-        self.sessions.get(&s).map(|session| session.access)
+        self.role(s).map(Access::from)
     }
 
-    /// How many read-only sessions are open.
+    /// The role of session `s`; `None` once it is closed.
+    pub fn role(&self, s: SessionId) -> Option<Role> {
+        self.sessions.get(&s).map(|session| session.grant.role)
+    }
+
+    /// What session `s` was granted; `None` once it is closed.
+    pub fn grant(&self, s: SessionId) -> Option<&Grant> {
+        self.sessions.get(&s).map(|session| &session.grant)
+    }
+
+    /// How many read-only sessions (viewers) are open.
     pub fn read_only_sessions_open(&self) -> usize {
         self.sessions
             .values()
-            .filter(|session| session.access < Access::Full)
+            .filter(|session| session.read_only())
             .count()
     }
 
     /// Changes what open session `s` may do, from its next command on
-    /// (a pairing approved, say). Whether the session is open.
+    /// (a pairing approved, say): [`Device::set_role`] with the role of
+    /// `access`. Whether the session is open.
     ///
     /// Lowering a session to [`Access::ReadOnly`] also ends what only a
     /// full session could have set: its locks are released (and their end
@@ -412,11 +436,23 @@ impl Device {
     /// [`Limits::read_only_seats`] applies to newcomers only: a session
     /// lowered here is never refused or evicted for it.
     pub fn set_access(&mut self, s: SessionId, access: Access) -> bool {
+        self.set_role(s, Role::from(access))
+    }
+
+    /// Changes the role of open session `s`, from its next command on.
+    /// Whether the session is open. By an explicit rule, not by any order
+    /// of roles: when the new role loses [`Need::Administer`](crate::Need)
+    /// or [`Need::Operate`](crate::Need) that the old one met, the
+    /// session's locks are released (their end announced) and notifications
+    /// it turned off are turned on again, as when it closes; its
+    /// subscriptions stay. (Provisional.)
+    pub fn set_role(&mut self, s: SessionId, role: Role) -> bool {
         let Some(session) = self.sessions.get_mut(&s) else {
             return false;
         };
-        let was = core::mem::replace(&mut session.access, access);
-        if access < Access::Full && was == Access::Full {
+        let was = core::mem::replace(&mut session.grant.role, role);
+        let loses = |need: crate::Need| was.meets(need) && !role.meets(need);
+        if loses(crate::Need::Administer) || loses(crate::Need::Operate) {
             let mut events = Vec::new();
             if self.subscriptions.disabler() == Some(s) {
                 if let Some(object_list) = self.subscriptions.enable() {
@@ -429,6 +465,14 @@ impl Device {
             self.deliver(&events);
         }
         true
+    }
+
+    /// Sets the hook every command from a session passes, before the lock
+    /// check and before any object code runs, in place of the one set
+    /// before (by default [`RoleAuthorizer`], the read-only rule).
+    /// (Provisional.)
+    pub fn set_authorizer(&mut self, authorizer: impl Authorizer + 'static) {
+        self.authorizer = Box::new(authorizer);
     }
 
     /// Takes bytes received on session `s`. Each whole PDU is handled in
@@ -852,17 +896,29 @@ impl Device {
         out: &mut Vec<u8>,
     ) -> Result<u8, OcaStatus> {
         let class = self.tree.class(c.target).ok_or(OcaStatus::BadONo)?;
-        // Access first (deny by default), so that a read-only session
+        // The authorizer first (deny by default), so that a refused session
         // learns nothing from Locked and no object code runs for it.
-        let access = self.sessions.get(&s).map_or(Access::ReadOnly, |x| x.access);
-        if access < Access::Full {
-            let needed = self
-                .objects
-                .get(&c.target)
-                .map_or(Access::Full, |o| o.method_access(c.method));
-            if access < needed {
-                return Err(OcaStatus::PermissionDenied);
-            }
+        let grant = &self
+            .sessions
+            .get(&s)
+            .ok_or(OcaStatus::PermissionDenied)?
+            .grant;
+        let need = self
+            .objects
+            .get(&c.target)
+            .map_or(crate::Need::Administer, |o| o.method_access(c.method));
+        let req = AuthzRequest {
+            session: s,
+            grant,
+            ono: c.target,
+            class,
+            method: c.method,
+            need,
+        };
+        let decision = self.authorizer.decide(&req);
+        self.authorizer.observe(&req, &decision);
+        if let Decision::Deny(refusal) = decision {
+            return Err(refusal.status());
         }
         self.tree.locks().check(c.target, class, s, c.method)?;
         if c.method.level == 1 {

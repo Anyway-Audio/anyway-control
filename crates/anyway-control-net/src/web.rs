@@ -150,7 +150,7 @@
 //! `location.host`; that a page keeping to the rules of the default
 //! [`CONTENT_SECURITY_POLICY`] loads under it, its WebAssembly included.
 
-use crate::ws::{server_config, WsStream, SUBPROTOCOL};
+use crate::ws::{server_config, WsStream, SECURE_SUBPROTOCOL, SUBPROTOCOL};
 use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::future::Future;
@@ -703,6 +703,24 @@ fn bad(origin: &str, full: bool) -> BadOrigin {
     }
 }
 
+/// The normalised form of an `Origin` as a browser sends it: `Some("http://host:port")`
+/// (host lower case, read by the listener's strict rules, the port 80 when
+/// not written, one trailing dot of a name or IPv4 literal dropped, an
+/// IPv6 literal compressed), the form [`OriginList`] stores and compares;
+/// `None` for anything that is not an `http` origin (`null`, `https`, a
+/// bare host). For a host's own policy, to compare
+/// [`Admission::origin`](crate::device::Admission::origin) with origins it
+/// knows; the default policy does not use it. (Provisional.)
+pub fn normalise_origin(origin: &str) -> Option<String> {
+    if !origin
+        .get(..7)
+        .is_some_and(|p| p.eq_ignore_ascii_case("http://"))
+    {
+        return None;
+    }
+    list_key(&origin[7..])
+}
+
 /// The stored form of an origin given to an [`OriginList`] (or
 /// [`WebOptions::allow_origin`]), or `None`.
 fn list_key(origin: &str) -> Option<String> {
@@ -792,6 +810,18 @@ pub(crate) async fn serve<S>(stream: S, options: &WebOptions) -> Option<WsStream
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
+    serve_origin(stream, options).await.map(|(ws, _)| ws)
+}
+
+/// As [`serve`], with the upgrade's `Origin`.
+#[cfg(test)]
+pub(crate) async fn serve_origin<S>(
+    stream: S,
+    options: &WebOptions,
+) -> Option<(WsStream<Replay<S>>, Option<String>)>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
     let deadline = Instant::now() + options.head_timeout;
     let mark = Mark {
         headed: Arc::new(AtomicBool::new(false)),
@@ -844,13 +874,14 @@ impl Drop for Mark {
 }
 
 /// [`serve`], the whole head due by `deadline` (the accept's time plus the
-/// head timeout), telling its pool by `mark`.
+/// head timeout), telling its pool by `mark`: the WebSocket and its
+/// upgrade's `Origin`, if it had one.
 async fn serve_until<S>(
     mut stream: S,
     options: &WebOptions,
     deadline: Instant,
     mut mark: Mark,
-) -> Option<WsStream<Replay<S>>>
+) -> Option<(WsStream<Replay<S>>, Option<String>)>
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
@@ -895,7 +926,7 @@ where
             answer(&mut stream, options, a).await;
             None
         }
-        Route::Upgrade { protocol } => {
+        Route::Upgrade { protocol, origin } => {
             let replay = Replay {
                 head,
                 pos: 0,
@@ -922,7 +953,7 @@ where
                 Some(server_config()),
             );
             match timeout(options.response_timeout, handshake).await {
-                Ok(Ok(ws)) => Some(WsStream::wrap(ws)),
+                Ok(Ok(ws)) => Some((WsStream::wrap(ws), origin)),
                 _ => None,
             }
         }
@@ -932,14 +963,20 @@ where
 /// A WebSocket upgraded on a web listener's connection.
 pub(crate) type Upgraded = WsStream<Replay<TcpStream>>;
 
+/// A WebSocket upgraded on a web listener's connection, with its
+/// upgrade's `Origin`.
+type Served = Option<(Upgraded, Option<String>)>;
+
 /// One connection of a web listener between accept and session.
 struct Slot {
     source: IpAddr,
+    /// The peer's address and port.
+    peer: SocketAddr,
     accepted: Instant,
     /// Its whole request head has come: it is being answered or
     /// handshaking, and is never the one closed for a newcomer.
     headed: Arc<AtomicBool>,
-    serving: Pin<Box<dyn Future<Output = Option<Upgraded>> + Send>>,
+    serving: Pin<Box<dyn Future<Output = Served> + Send>>,
 }
 
 /// The connections of one web listener between accept and session, bounded
@@ -951,7 +988,7 @@ pub(crate) struct Pool {
     /// A connection accepted while every place was held by one with a
     /// whole head: placed as soon as one frees. While it waits the
     /// listener accepts nothing more (the system's backlog queues).
-    waiting: Option<(TcpStream, IpAddr, Instant)>,
+    waiting: Option<(TcpStream, SocketAddr, Instant)>,
     /// Per address with a connection here: how many are being answered.
     answering: HashMap<IpAddr, Arc<AtomicUsize>>,
 }
@@ -973,7 +1010,7 @@ impl Pool {
 
     /// A connection just accepted from `source`.
     pub(crate) fn offer(&mut self, stream: TcpStream, source: SocketAddr) {
-        self.place(stream, source.ip(), Instant::now());
+        self.place(stream, source, Instant::now());
     }
 
     /// Gives `stream` a place: past its address's bound of connections
@@ -982,7 +1019,8 @@ impl Pool {
     /// connection without a whole head of the address with the most of
     /// them is closed for it (or, when none, the newcomer waits). A
     /// newcomer is never closed for connections being answered.
-    fn place(&mut self, stream: TcpStream, source: IpAddr, accepted: Instant) {
+    fn place(&mut self, stream: TcpStream, peer: SocketAddr, accepted: Instant) {
+        let source = peer.ip();
         let unheaded = |s: &Slot| !s.headed.load(Ordering::Relaxed);
         let headless = |slots: &[Slot], a: IpAddr| {
             slots
@@ -1011,7 +1049,7 @@ impl Pool {
             match worst.and_then(|a| self.slots.iter().position(|s| s.source == a && unheaded(s))) {
                 Some(i) => drop(self.slots.remove(i)),
                 None => {
-                    self.waiting = Some((stream, source, accepted));
+                    self.waiting = Some((stream, peer, accepted));
                     return;
                 }
             }
@@ -1028,6 +1066,7 @@ impl Pool {
         let deadline = accepted + options.head_timeout;
         self.slots.push(Slot {
             source,
+            peer,
             accepted,
             headed,
             serving: Box::pin(async move { serve_until(stream, &options, deadline, mark).await }),
@@ -1040,12 +1079,12 @@ impl Pool {
     }
 
     /// Polls every connection, giving each upgraded one to `upgraded` with
-    /// its peer's address, and
+    /// its peer's address and port and its upgrade's `Origin`, and
     /// places the waiting one when a place frees. Whether anything ended.
     pub(crate) fn poll(
         &mut self,
         cx: &mut Context<'_>,
-        mut upgraded: impl FnMut(Upgraded, IpAddr),
+        mut upgraded: impl FnMut(Upgraded, SocketAddr, Option<&str>),
     ) -> bool {
         let mut progressed = false;
         loop {
@@ -1055,10 +1094,10 @@ impl Pool {
                     Poll::Pending => i += 1,
                     Poll::Ready(ws) => {
                         progressed = true;
-                        let source = slot.source;
+                        let peer = slot.peer;
                         drop(self.slots.remove(i));
-                        if let Some(ws) = ws {
-                            upgraded(ws, source);
+                        if let Some((ws, origin)) = ws {
+                            upgraded(ws, peer, origin.as_deref());
                         }
                     }
                 }
@@ -1069,9 +1108,9 @@ impl Pool {
             let room = self.slots.len() < self.options.max_handshakes
                 || self.slots.iter().any(|s| !s.headed.load(Ordering::Relaxed));
             match self.waiting.take() {
-                Some((stream, source, accepted)) if room => {
+                Some((stream, peer, accepted)) if room => {
                     progressed = true;
-                    self.place(stream, source, accepted);
+                    self.place(stream, peer, accepted);
                     // Polled now, so that it registers its wakers.
                 }
                 waiting => {
@@ -1120,8 +1159,12 @@ enum Route {
     /// Answer it (a file or an error) and close.
     Answer(Answer),
     /// Hand it to the WebSocket handshake; echo the subprotocol when
-    /// `protocol`.
-    Upgrade { protocol: bool },
+    /// `protocol`. `origin`: the request's `Origin`, as sent, when it had
+    /// one (it passed the origin rule), for the access policy.
+    Upgrade {
+        protocol: bool,
+        origin: Option<String>,
+    },
 }
 
 /// An answer: a status, maybe a file, maybe one more header.
@@ -1135,6 +1178,8 @@ struct Answer {
     vary: bool,
     /// One more header line, without its CRLF, or empty.
     extra: &'static str,
+    /// An error's body in place of its status line, or empty.
+    message: &'static str,
 }
 
 impl Answer {
@@ -1149,6 +1194,7 @@ impl Answer {
                 426 => "Sec-WebSocket-Version: 13",
                 _ => "",
             },
+            message: "",
         }
     }
 }
@@ -1201,7 +1247,11 @@ async fn answer<S: AsyncRead + AsyncWrite + Unpin>(
             );
         }
         None => {
-            error_body = format!("{} {}\n", a.status, reason(a.status));
+            error_body = if a.message.is_empty() {
+                format!("{} {}\n", a.status, reason(a.status))
+            } else {
+                format!("{}\n", a.message)
+            };
             body = error_body.as_bytes();
             head.push_str("Content-Type: text/plain; charset=utf-8\r\n");
         }
@@ -1394,12 +1444,12 @@ fn route(head: &[u8], options: &WebOptions) -> Route {
         if path != options.ws_path {
             return refuse(404);
         }
-        match single(headers, "origin") {
+        let origin = match single(headers, "origin") {
             Err(()) => return refuse(400),
-            Ok(None) => {}
+            Ok(None) => None,
             Ok(Some(origin)) if !origin_allowed(origin, host, options) => return refuse(403),
-            Ok(Some(_)) => {}
-        }
+            Ok(Some(origin)) => Some(origin.to_string()),
+        };
         // As tungstenite reads them, so that nothing passes here that its
         // handshake then refuses without an answer: one Upgrade field that
         // is exactly websocket, one Connection field with the Upgrade
@@ -1425,10 +1475,22 @@ fn route(head: &[u8], options: &WebOptions) -> Route {
             .filter(|t| !t.is_empty())
             .peekable();
         let protocol = offered.peek().is_some();
-        if protocol && !offered.any(|t| t == SUBPROTOCOL) {
-            return refuse(400);
+        let mut secure = false;
+        if protocol
+            && !offered.any(|t| {
+                secure |= t == SECURE_SUBPROTOCOL;
+                t == SUBPROTOCOL
+            })
+        {
+            // Reserved for secure page sessions (ws::SECURE_SUBPROTOCOL),
+            // not built yet: said so.
+            let mut a = Answer::error(400, head_only);
+            if secure {
+                a.message = "secure page sessions are not built yet";
+            }
+            return Route::Answer(a);
         }
-        return Route::Upgrade { protocol };
+        return Route::Upgrade { protocol, origin };
     }
 
     if method != "GET" && method != "HEAD" {
@@ -1456,6 +1518,7 @@ fn route(head: &[u8], options: &WebOptions) -> Route {
         file: Some(file),
         vary: gzipped.is_some(),
         extra: "",
+        message: "",
     })
 }
 

@@ -27,7 +27,7 @@ mod subscribe;
 pub use call::Call;
 pub use classes::{resolve_class, Resolved};
 pub use connection::{Answer, CommandId, Connection, Event, Notification, Token};
-pub use error::{CloseReason, Error};
+pub use error::{CloseReason, Error, Refusal};
 pub use identity::{Identity, IdentityAnswer, IdentityRead, IdentityReader};
 pub use limits::Limits;
 #[cfg(feature = "test-support")]

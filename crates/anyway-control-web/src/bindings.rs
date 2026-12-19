@@ -164,6 +164,14 @@ impl WasmEngine {
         self.0.next_deadline()
     }
 
+    /// The session's role as the device said it (`"viewer"`,
+    /// `"operator"`, `"admin"`, or `""` for not known): carried by every
+    /// refusal.
+    #[wasm_bindgen(js_name = setRole)]
+    pub fn set_role(&mut self, role: &str) -> Result<(), JsError> {
+        self.0.set_role(role).map_err(thrown)
+    }
+
     #[wasm_bindgen(js_name = retryNow)]
     pub fn retry_now(&mut self, now: JsValue) -> Result<(), JsError> {
         let now = number(&now, "now")?;
