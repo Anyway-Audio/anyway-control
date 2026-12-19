@@ -15,7 +15,9 @@ use anyway_control_discovery::net::{
     Connector, DeviceBrowser, DeviceEvent, EngineError, FindError, FindOptions, Listener, Resolved,
     SkipReason, IDLE_TICK,
 };
-use anyway_control_discovery::{numbered_instance, PathError, TableLimits, Transport, Txt};
+use anyway_control_discovery::{
+    numbered_instance, AnywayKeyError, AnywayKeys, PathError, TableLimits, Transport, Txt,
+};
 use fake::{ip, Fake};
 
 const AMP: &str = "Stage Left Amp";
@@ -969,4 +971,221 @@ async fn a_cancelled_resolve_ends_its_find() {
         tokio::time::sleep(ms(10)).await;
     }
     assert_eq!(fake.clones(), 1);
+}
+
+// ---- the Anyway keys ------------------------------------------------------
+
+fn anyway_keys() -> AnywayKeys {
+    AnywayKeys::new([0x3f; 16], 0x1003, 0x1, "1.2.345")
+}
+
+#[test]
+fn every_service_carries_the_anyway_keys_in_order() {
+    let fake = Fake::two_links();
+    let listeners = [
+        Listener::tcp(addr("0.0.0.0:65000")),
+        Listener::websocket(addr("0.0.0.0:65001"), Some("/oca")),
+        Listener::websocket(addr("0.0.0.0:65002"), None),
+    ];
+    let a = Announcer::start_with(&fake, AMP, "", &listeners, Some(&anyway_keys())).unwrap();
+    // 65002 is a second WebSocket port: skipped, as before.
+    assert_eq!(a.skipped().len(), 1);
+    let regs = fake.active();
+    assert_eq!(regs.len(), 2);
+    for (reg, path) in [(&regs[0], None), (&regs[1], Some("/oca"))] {
+        let t = Txt::parse(reg.ad.txt.clone());
+        assert_eq!(t.anyway(), Some(anyway_keys()));
+        assert_eq!(t.ws_path(), Ok(path.unwrap_or("/")));
+        let names: Vec<String> = reg
+            .ad
+            .txt
+            .iter()
+            .map(|s| {
+                String::from_utf8_lossy(s)
+                    .split('=')
+                    .next()
+                    .unwrap()
+                    .to_string()
+            })
+            .collect();
+        let mut want = vec!["txtvers", "protovers"];
+        want.extend(path.map(|_| "path"));
+        want.extend(["anyway", "aid", "caps", "st", "fw"]);
+        assert_eq!(names, want);
+    }
+}
+
+#[test]
+fn bad_keys_are_refused_before_anything_is_announced() {
+    let fake = Fake::two_links();
+    let bad = AnywayKeys::new([0; 16], 0, 0, "1.0 beta");
+    let r = Announcer::start_with(
+        &fake,
+        AMP,
+        "",
+        &[Listener::tcp(addr("0.0.0.0:65000"))],
+        Some(&bad),
+    );
+    assert_eq!(r.err(), Some(AnywayKeyError::Fw));
+    assert!(fake.regs().is_empty());
+}
+
+#[test]
+fn changed_keys_update_the_record_in_place() {
+    let fake = Fake::two_links();
+    let mut a = Announcer::start_with(
+        &fake,
+        AMP,
+        "",
+        &[
+            Listener::tcp(addr("0.0.0.0:65000")),
+            Listener::websocket(addr("0.0.0.0:65001"), None),
+        ],
+        Some(&anyway_keys()),
+    )
+    .unwrap();
+    fake.all_live();
+    let before: Vec<u64> = fake.regs().iter().map(|r| r.id).collect();
+    assert_eq!(a.set_anyway(Some(&anyway_keys())), Ok(false));
+    assert_eq!(fake.regs().iter().map(|r| r.updates).sum::<u32>(), 0);
+    // A state bit changes (a claim, a lock): the same registrations, no
+    // goodbye, no new probe, the new record.
+    let mut next = anyway_keys();
+    next.st = 0x11;
+    assert_eq!(a.set_anyway(Some(&next)), Ok(true));
+    let regs = fake.regs();
+    assert_eq!(regs.iter().map(|r| r.id).collect::<Vec<_>>(), before);
+    assert!(regs
+        .iter()
+        .all(|r| !r.withdrawn && r.live && r.updates == 1));
+    for r in &regs {
+        assert_eq!(Txt::parse(r.ad.txt.clone()).anyway(), Some(next.clone()));
+    }
+    assert_eq!(a.anyway(), Some(&next));
+    // A bad value changes nothing.
+    let bad = AnywayKeys::new([0; 16], 0, 0, "");
+    assert_eq!(a.set_anyway(Some(&bad)), Err(AnywayKeyError::Fw));
+    assert_eq!(a.anyway(), Some(&next));
+    // None takes the keys off, in place.
+    assert_eq!(a.set_anyway(None), Ok(true));
+    assert_eq!(fake.regs()[0].ad.txt, tcp_txt());
+    assert_eq!(fake.regs().len(), 2);
+    // A rename afterwards still carries the plan's current record.
+    fake.conflict(Transport::Tcp);
+    a.poll();
+    assert!(fake.active().iter().all(|r| r.ad.txt.len() <= 3));
+}
+
+#[test]
+fn an_engine_that_cannot_update_gets_a_new_registration() {
+    let fake = Fake::two_links().without_updates();
+    let mut a = Announcer::start_with(
+        &fake,
+        AMP,
+        "",
+        &[Listener::tcp(addr("0.0.0.0:65000"))],
+        Some(&anyway_keys()),
+    )
+    .unwrap();
+    let mut next = anyway_keys();
+    next.st = 0x11;
+    assert_eq!(a.set_anyway(Some(&next)), Ok(true));
+    let active = fake.active();
+    assert_eq!(active.len(), 1);
+    assert_eq!(active[0].instance, AMP);
+    assert_eq!(Txt::parse(active[0].ad.txt.clone()).anyway(), Some(next));
+}
+
+#[test]
+fn at_most_ten_updates_a_minute_and_the_latest_keys_win() {
+    let fake = Fake::two_links();
+    let mut a = Announcer::start_with(
+        &fake,
+        AMP,
+        "",
+        &[Listener::tcp(addr("0.0.0.0:65000"))],
+        Some(&anyway_keys()),
+    )
+    .unwrap();
+    fake.all_live();
+    let with = |st| {
+        let mut k = anyway_keys();
+        k.st = st;
+        k
+    };
+    for st in 1..=10 {
+        assert_eq!(a.set_anyway(Some(&with(0x100 + st))), Ok(true), "{st}");
+    }
+    assert_eq!(fake.regs()[0].updates, 10);
+    // The eleventh and twelfth wait: nothing is sent, the last is kept.
+    assert_eq!(a.set_anyway(Some(&with(0x200))), Ok(false));
+    assert_eq!(a.set_anyway(Some(&with(0x201))), Ok(false));
+    assert!(a.anyway_pending());
+    assert_eq!(fake.regs()[0].updates, 10);
+    a.poll();
+    assert_eq!(fake.regs()[0].updates, 10);
+    // Setting back what is announced cancels the wait.
+    assert_eq!(a.set_anyway(Some(&with(0x10a))), Ok(false));
+    assert!(!a.anyway_pending());
+    assert_eq!(a.set_anyway(Some(&with(0x201))), Ok(false));
+    // Once the minute has passed, poll sends the latest only.
+    fake.advance(Duration::from_secs(61));
+    a.poll();
+    assert!(!a.anyway_pending());
+    let regs = fake.regs();
+    assert_eq!(regs[0].updates, 11);
+    assert_eq!(
+        Txt::parse(regs[0].ad.txt.clone()).anyway(),
+        Some(with(0x201))
+    );
+    assert_eq!(a.anyway(), Some(&with(0x201)));
+}
+
+#[test]
+fn a_renamed_announcement_keeps_its_keys() {
+    let fake = Fake::two_links();
+    let mut a = Announcer::start_with(
+        &fake,
+        AMP,
+        "",
+        &[Listener::tcp(addr("0.0.0.0:65000"))],
+        Some(&anyway_keys()),
+    )
+    .unwrap();
+    assert!(a.set_device_name("Desk Amp"));
+    let active = fake.active();
+    assert_eq!(active[0].instance, "Desk Amp");
+    assert_eq!(
+        Txt::parse(active[0].ad.txt.clone()).anyway(),
+        Some(anyway_keys())
+    );
+}
+
+#[test]
+fn the_self_driving_announcement_takes_keys_and_changes() {
+    let fake = Fake::two_links();
+    let a = Announcement::start_with(
+        &fake,
+        AMP,
+        "",
+        &[Listener::tcp(addr("0.0.0.0:65000"))],
+        Some(&anyway_keys()),
+    )
+    .unwrap();
+    eventually("registered with the keys", || {
+        fake.active()
+            .first()
+            .is_some_and(|r| Txt::parse(r.ad.txt.clone()).anyway() == Some(anyway_keys()))
+    });
+    let mut next = anyway_keys();
+    next.caps = 0x3;
+    assert_eq!(a.set_anyway(Some(&next)), Ok(()));
+    eventually("announced again with the new caps", || {
+        let active = fake.active();
+        active.len() == 1 && Txt::parse(active[0].ad.txt.clone()).anyway() == Some(next.clone())
+    });
+    assert_eq!(
+        a.set_anyway(Some(&AnywayKeys::new([0; 16], 0, 0, ""))),
+        Err(AnywayKeyError::Fw)
+    );
 }

@@ -3,17 +3,27 @@
 
 //! Announcing a device: one DNS-SD service per listener.
 
+use std::collections::VecDeque;
 use std::fmt;
 use std::net::SocketAddr;
 use std::string::String;
+use std::time::Duration;
 use std::vec::Vec;
 
 use super::engine::{Engine, EngineError, EngineRegistration, Interface, ServiceAd, Wake};
-use crate::{instance_name, numbered_instance, PathError, Transport, Txt};
+use crate::{
+    instance_name, numbered_instance, AnywayKeyError, AnywayKeys, PathError, Transport, Txt,
+};
 
 /// How many numbers past the current one [`Announcer::poll`] tries
 /// when matching a name the engine chose to this crate's rule.
 const RENAME_LOOKAHEAD: u32 = 64;
+
+/// RFC 6762 §8.4: no more than ten updates of a record a minute.
+pub const MAX_UPDATES_PER_MINUTE: usize = 10;
+
+/// The minute of [`MAX_UPDATES_PER_MINUTE`].
+const UPDATE_WINDOW: Duration = Duration::from_secs(60);
 
 /// One listener of a device, as bound: what it speaks, its address and
 /// port (with the port the system chose), and for WebSocket its path.
@@ -73,6 +83,9 @@ pub enum SkipReason {
         /// The port announced for that type.
         kept: u16,
     },
+    /// The Anyway keys do not fit the record of this listener
+    /// ([`Txt::with_anyway`]).
+    BadKeys(AnywayKeyError),
     /// The engine refused the registration.
     Refused(EngineError),
 }
@@ -84,6 +97,7 @@ impl fmt::Display for SkipReason {
             SkipReason::PortZero => f.write_str("port 0"),
             SkipReason::Unsupported(t) => write!(f, "{t} is not announced"),
             SkipReason::BadPath(e) => write!(f, "{e}"),
+            SkipReason::BadKeys(e) => write!(f, "{e}"),
             SkipReason::NoInterface => {
                 f.write_str("bound to an address on no interface the engine uses")
             }
@@ -168,6 +182,13 @@ pub struct Announcer<E: Engine> {
     /// The number of the name now announced (1: the base itself).
     attempt: u32,
     plans: Vec<Plan>,
+    /// The Anyway keys added to every service's TXT record.
+    anyway: Option<AnywayKeys>,
+    /// Keys given and not yet sent (the rate limit): the latest.
+    wanted: Option<Option<AnywayKeys>>,
+    /// When (by the engine's clock) the TXT updates of the last minute
+    /// were sent.
+    updates: VecDeque<Duration>,
     registrations: Vec<Option<E::Registration>>,
     skipped: Vec<Skipped>,
     /// Given to every registration ([`EngineRegistration::wake_on_change`]).
@@ -202,7 +223,128 @@ impl<E: Engine> Announcer<E> {
         model_name: &str,
         listeners: &[Listener],
     ) -> Announcer<E> {
-        Announcer::start_waking(engine, device_name, model_name, listeners, None)
+        Announcer::start_waking(engine, device_name, model_name, listeners, None, None)
+    }
+
+    /// As [`Announcer::start`], with the Anyway keys (A.2 of the device
+    /// core) added to every service's TXT record after `txtvers`,
+    /// `protovers` and `path`: see [`Txt::with_anyway`]. `None` is
+    /// [`Announcer::start`]. A listener whose record cannot take them is
+    /// skipped ([`SkipReason::BadKeys`]).
+    ///
+    /// # Errors
+    ///
+    /// [`AnywayKeyError::Fw`], from [`AnywayKeys::validate`]: nothing is
+    /// announced.
+    pub fn start_with(
+        engine: &E,
+        device_name: &str,
+        model_name: &str,
+        listeners: &[Listener],
+        anyway: Option<&AnywayKeys>,
+    ) -> Result<Announcer<E>, AnywayKeyError> {
+        if let Some(k) = anyway {
+            k.validate()?;
+        }
+        Ok(Announcer::start_waking(
+            engine,
+            device_name,
+            model_name,
+            listeners,
+            anyway.cloned(),
+            None,
+        ))
+    }
+
+    /// The Anyway keys announced now.
+    pub fn anyway(&self) -> Option<&AnywayKeys> {
+        self.anyway.as_ref()
+    }
+
+    /// Whether keys given to [`Announcer::set_anyway`] wait for the rate
+    /// limit.
+    pub fn anyway_pending(&self) -> bool {
+        self.wanted.is_some()
+    }
+
+    /// Changes the Anyway keys (`None` takes them off). Every service's
+    /// record is updated **in place** ([`EngineRegistration::update_txt`]):
+    /// no goodbye, no probe, so browsers keep the device and its name. An
+    /// engine that cannot gets the service registered again, which is a
+    /// goodbye.
+    ///
+    /// RFC 6762 §8.4 asks for at most [`MAX_UPDATES_PER_MINUTE`] updates a
+    /// minute. Past that the keys wait, and the latest given wins: nothing
+    /// is sent now, [`Announcer::poll`] sends them once the limit allows
+    /// ([`Announcer::anyway_pending`]), and keys that equal the announced
+    /// ones cancel the wait.
+    ///
+    /// Returns whether an update went out now.
+    ///
+    /// # Errors
+    ///
+    /// [`AnywayKeyError::Fw`], [`AnywayKeyError::Version`],
+    /// [`AnywayKeyError::TooLong`] or [`AnywayKeyError::BadPath`]: nothing
+    /// is changed.
+    pub fn set_anyway(&mut self, anyway: Option<&AnywayKeys>) -> Result<bool, AnywayKeyError> {
+        let current = self.wanted.as_ref().unwrap_or(&self.anyway);
+        if current.as_ref() == anyway {
+            return Ok(false);
+        }
+        if let Some(k) = anyway {
+            k.validate()?;
+        }
+        // Every service's record, built before anything changes.
+        for p in &self.plans {
+            let path = p.listeners.first().and_then(|l| l.path.as_deref());
+            service_txt(p.transport, path, anyway)?;
+        }
+        if self.anyway.as_ref() == anyway {
+            self.wanted = None;
+            return Ok(false);
+        }
+        self.wanted = Some(anyway.cloned());
+        Ok(self.flush_anyway())
+    }
+
+    /// Sends the keys waiting, if the limit allows. Whether it did.
+    fn flush_anyway(&mut self) -> bool {
+        let Some(wanted) = self.wanted.clone() else {
+            return false;
+        };
+        let now = self.engine.now();
+        while self
+            .updates
+            .front()
+            .is_some_and(|t| now.saturating_sub(*t) >= UPDATE_WINDOW)
+        {
+            self.updates.pop_front();
+        }
+        if self.updates.len() >= MAX_UPDATES_PER_MINUTE {
+            return false;
+        }
+        self.wanted = None;
+        self.anyway = wanted;
+        self.updates.push_back(now);
+        for i in 0..self.plans.len() {
+            let p = &self.plans[i];
+            let path = p.listeners.first().and_then(|l| l.path.as_deref());
+            // Built and checked by set_anyway: the plan's path and the
+            // keys have not changed since.
+            let Ok(txt) = service_txt(p.transport, path, self.anyway.as_ref()) else {
+                continue;
+            };
+            self.plans[i].txt = txt.clone();
+            let updated = self.registrations[i]
+                .as_mut()
+                .is_some_and(|r| r.update_txt(txt).unwrap_or(false));
+            if !updated {
+                self.registrations[i] = None;
+                self.register(i);
+            }
+        }
+        self.drop_refused();
+        true
     }
 
     /// As [`Announcer::start`], every registration asked to call `wake`
@@ -212,9 +354,10 @@ impl<E: Engine> Announcer<E> {
         device_name: &str,
         model_name: &str,
         listeners: &[Listener],
+        anyway: Option<AnywayKeys>,
         wake: Option<Wake>,
     ) -> Announcer<E> {
-        let (plans, skipped) = plan(engine, listeners);
+        let (plans, skipped) = plan(engine, listeners, anyway.as_ref());
         let base = instance_name(device_name, model_name);
         let mut a = Announcer {
             engine: engine.clone(),
@@ -224,6 +367,9 @@ impl<E: Engine> Announcer<E> {
             attempt: 1,
             registrations: plans.iter().map(|_| None).collect(),
             plans,
+            anyway,
+            wanted: None,
+            updates: VecDeque::new(),
             skipped,
             woken: wake.is_some(),
             wake,
@@ -331,6 +477,7 @@ impl<E: Engine> Announcer<E> {
     /// withdrawn and announced again under it. The device name is not
     /// changed. Call it now and then (every second or so).
     pub fn poll(&mut self) -> Option<Renamed> {
+        self.flush_anyway();
         let want = self.instance();
         let mut next = self.attempt;
         for r in self.registrations.iter().flatten() {
@@ -414,8 +561,26 @@ impl<E: Engine> Announcer<E> {
     }
 }
 
+/// The TXT strings of a service: [`Txt::for_service`], then the Anyway keys.
+fn service_txt(
+    transport: Transport,
+    path: Option<&str>,
+    anyway: Option<&AnywayKeys>,
+) -> Result<Vec<Vec<u8>>, AnywayKeyError> {
+    let txt = Txt::for_service(transport, path).map_err(AnywayKeyError::BadPath)?;
+    let txt = match anyway {
+        Some(k) => txt.with_anyway(k)?,
+        None => txt,
+    };
+    Ok(txt.to_strings())
+}
+
 /// The services to register for `listeners`, and the listeners skipped.
-fn plan<E: Engine>(engine: &E, listeners: &[Listener]) -> (Vec<Plan>, Vec<Skipped>) {
+fn plan<E: Engine>(
+    engine: &E,
+    listeners: &[Listener],
+    anyway: Option<&AnywayKeys>,
+) -> (Vec<Plan>, Vec<Skipped>) {
     let mut plans: Vec<Plan> = Vec::new();
     let mut skipped = Vec::new();
     // Read only when a listener is bound to a specific address.
@@ -437,10 +602,14 @@ fn plan<E: Engine>(engine: &E, listeners: &[Listener]) -> (Vec<Plan>, Vec<Skippe
             skipped.push(skip(SkipReason::Unsupported(l.transport)));
             continue;
         }
-        let txt = match Txt::for_service(l.transport, l.path.as_deref()) {
-            Ok(t) => t.to_strings(),
-            Err(e) => {
+        let txt = match service_txt(l.transport, l.path.as_deref(), anyway) {
+            Ok(t) => t,
+            Err(AnywayKeyError::BadPath(e)) => {
                 skipped.push(skip(SkipReason::BadPath(e)));
+                continue;
+            }
+            Err(e) => {
+                skipped.push(skip(SkipReason::BadKeys(e)));
                 continue;
             }
         };

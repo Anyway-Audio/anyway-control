@@ -29,7 +29,7 @@ use anyway_control_discovery::net::anyway_dns::Name;
 use anyway_control_discovery::net::{
     Announcement, AnywayEngine, BlockingBrowser, BrowseOptions, DeviceEvent, EngineError, Listener,
 };
-use anyway_control_discovery::Transport;
+use anyway_control_discovery::{AnywayKeys, Transport};
 
 fn enabled() -> bool {
     let on = std::env::var("AES70_MDNS_TESTS").is_ok_and(|v| v == "1");
@@ -174,4 +174,54 @@ fn a_driver_shut_down_ends_the_browse() {
         "{:?}",
         start.elapsed()
     );
+}
+
+/// A change of the Anyway keys (a claim, a lock) reaches a browser as an
+/// update of the same device: no goodbye, so never a `Lost`, and the name
+/// is kept.
+#[test]
+#[ignore]
+fn a_change_of_the_keys_is_an_update_never_a_loss() {
+    if !enabled() {
+        return;
+    }
+    let engine_a = engine_on(3, "keys-a-test.local", 5);
+    let browser_engine = engine_on(3, "keys-browser-test.local", 6);
+    let mut browser = BlockingBrowser::start(&browser_engine, BrowseOptions::default()).unwrap();
+    let keys = AnywayKeys::new([7; 16], 3, 0, "1.0.0");
+    let a = Announcement::start_with(
+        &engine_a,
+        "Keyed Amp",
+        "",
+        &[Listener::tcp("127.0.0.1:49011".parse().unwrap())],
+        Some(&keys),
+    )
+    .unwrap();
+    live(&a);
+    wait_for(
+        &mut browser,
+        |e| matches!(e, DeviceEvent::Found(r) if r.instance() == "Keyed Amp"),
+    );
+    let mut locked = keys.clone();
+    locked.st = 2;
+    a.set_anyway(Some(&locked)).unwrap();
+    // The updated record arrives; a Lost on the way fails the wait.
+    let start = Instant::now();
+    loop {
+        assert!(start.elapsed() < BOUND, "no update of the keys seen");
+        match browser.next(Duration::from_millis(100)).unwrap() {
+            Some(DeviceEvent::Lost { instance }) => panic!("{instance} was lost"),
+            Some(DeviceEvent::Updated(r) | DeviceEvent::Found(r))
+                if r.instance() == "Keyed Amp"
+                    && r.ways()
+                        .iter()
+                        .any(|w| w.txt().anyway().is_some_and(|k| k.st == 2)) =>
+            {
+                break;
+            }
+            _ => {}
+        }
+    }
+    assert_eq!(a.state().instance.as_deref(), Some("Keyed Amp"));
+    assert!(a.state().live);
 }

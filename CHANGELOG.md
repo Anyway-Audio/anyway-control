@@ -9,6 +9,18 @@ note were written under the old names and stay as written.
 
 ## Unreleased
 
+- `anyway-control-discovery`: a host can announce the Anyway TXT keys of
+  the device core (A.2: `anyway`, `aid`, `caps`, `st`, `fw`) on `_oca._tcp`
+  and `_ocaws._tcp`. `Announcer::start_with` / `Announcement::start_with`
+  take `Option<&AnywayKeys>`; `set_anyway` changes them later, in place (new
+  `EngineRegistration::update_txt`, through anyway-dns `Registration::update`:
+  no goodbye, no probe; at most 10 a minute, the latest keys winning; an engine
+  without it registers again); `ServerAnnounceOptions::anyway`
+  for `announce_server`. New: `AnywayKeys::validate`, `Txt::wire_len`,
+  `MAX_TXT_BYTES` (1300, RFC 6763 section 6.2), `AnywayKeyError::TooLong`,
+  `SkipReason::BadKeys`, `AnnouncementState::anyway_error`. `fw` must be
+  `major.minor.build`; only `anyway=1` is written. Existing `start` calls are unchanged.
+
 The "bones" of secure control: types and one hook, no change in what any
 device allows by default, no new dependency.
 
