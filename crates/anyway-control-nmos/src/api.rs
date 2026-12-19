@@ -200,6 +200,15 @@ pub enum TransportFileAnswer {
     Redirect(String),
 }
 
+/// What a [`Face`] activation applied.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Applied<E> {
+    /// The parameters now active, every `auto` resolved.
+    pub params: E,
+    /// The TAI time the change took effect, read after applying it.
+    pub at: TaiTime,
+}
+
 /// The caller's side: the face that checks and applies changes.
 ///
 /// Each method gets the Sender's or Receiver's ID. The checks have
@@ -228,24 +237,28 @@ pub trait Face {
         file: &TransportFile,
     ) -> Result<Vec<ReceiverLeg>, NmosError>;
 
-    /// Applies a Sender's parameters at TAI time `at` and returns them as
-    /// now active, every `auto` resolved (for `/active`). An error is the
-    /// answer to an immediate activation (the staged parameters stay
-    /// staged).
+    /// Applies a Sender's parameters, due at TAI time `due` (the request's
+    /// time for an immediate activation), and returns them as now active,
+    /// every `auto` resolved, with the TAI time the change actually took
+    /// effect (IS-05: `activation_time` "should be the time the activation
+    /// actually occurred"). An error is the answer to an immediate
+    /// activation, and the staged parameters stay staged (IS-05 allows a
+    /// 500 for a failure caused by activation; checks in
+    /// [`check_sender`](Self::check_sender) avoid most such failures).
     fn activate_sender(
         &mut self,
         id: Uuid,
         params: &SenderStaged,
-        at: TaiTime,
-    ) -> Result<SenderStaged, NmosError>;
+        due: TaiTime,
+    ) -> Result<Applied<SenderStaged>, NmosError>;
 
     /// The same for a Receiver.
     fn activate_receiver(
         &mut self,
         id: Uuid,
         params: &ReceiverStaged,
-        at: TaiTime,
-    ) -> Result<ReceiverStaged, NmosError>;
+        due: TaiTime,
+    ) -> Result<Applied<ReceiverStaged>, NmosError>;
 
     /// A Sender's transport file, or none (404: not configured, or not
     /// sending if the transport file is kept only while sending).
@@ -304,8 +317,8 @@ pub struct Activated {
     pub id: Uuid,
     /// The scheduled activation.
     pub pending: Pending,
-    /// The face's error, if it refused.
-    pub result: Result<(), NmosError>,
+    /// The TAI time it took effect, or the face's error if it refused.
+    pub result: Result<TaiTime, NmosError>,
 }
 
 impl Api {
@@ -419,18 +432,21 @@ impl Api {
 
     /// Records a change made outside IS-05 (another control face) as a
     /// Sender's active parameters, at TAI time `now`: `/active` shows
-    /// them (with no activation), and the IS-04 subscription follows.
+    /// them (with no activation), and the IS-04 subscription follows. The
+    /// IS-04 version is bumped (and the Sender queued to be registered
+    /// again) if the parameters differ from what was active.
     pub fn set_sender_active(&mut self, id: Uuid, params: SenderStaged, now: TaiTime) {
         if let Some(s) = self.senders.get_mut(&id) {
             let sub = SenderSubscription {
                 receiver_id: params.receiver_id,
                 active: params.master_enable,
             };
+            let differs = s.active.params != params;
             s.active = Response {
                 params,
                 activation: ActivationResponse::NONE,
             };
-            self.sender_subscription(id, sub, now);
+            self.sender_subscription(id, sub, now, differs);
         }
     }
 
@@ -441,11 +457,12 @@ impl Api {
                 sender_id: params.sender_id,
                 active: params.master_enable,
             };
+            let differs = r.active.params != params;
             r.active = Response {
                 params,
                 activation: ActivationResponse::NONE,
             };
-            self.receiver_subscription(id, sub, now);
+            self.receiver_subscription(id, sub, now, differs);
         }
     }
 
@@ -778,9 +795,8 @@ impl Api {
             let status = staging.status();
             let out = match staging {
                 Staging::Immediate(params) => {
-                    let p = immediate(now);
-                    self.activate_sender(id, &params, p, face)?;
-                    self.senders[&id].connection.immediate_response(now)
+                    let at = self.activate_sender(id, &params, immediate(now), face)?;
+                    self.senders[&id].connection.immediate_response(at)
                 }
                 _ => side.connection.staged_response(),
             };
@@ -809,9 +825,8 @@ impl Api {
             let status = staging.status();
             let out = match staging {
                 Staging::Immediate(params) => {
-                    let p = immediate(now);
-                    self.activate_receiver(id, &params, p, face)?;
-                    self.receivers[&id].connection.immediate_response(now)
+                    let at = self.activate_receiver(id, &params, immediate(now), face)?;
+                    self.receivers[&id].connection.immediate_response(at)
                 }
                 _ => side.connection.staged_response(),
             };
@@ -819,14 +834,15 @@ impl Api {
         }
     }
 
+    /// Applies through the face; returns the time it took effect.
     fn activate_sender(
         &mut self,
         id: Uuid,
         params: &SenderStaged,
         p: Pending,
         face: &mut impl Face,
-    ) -> Result<(), NmosError> {
-        let active = face.activate_sender(id, params, p.activation_time)?;
+    ) -> Result<TaiTime, NmosError> {
+        let Applied { params: active, at } = face.activate_sender(id, params, p.activation_time)?;
         let sub = SenderSubscription {
             receiver_id: active.receiver_id,
             active: active.master_enable,
@@ -834,11 +850,11 @@ impl Api {
         if let Some(s) = self.senders.get_mut(&id) {
             s.active = Response {
                 params: active,
-                activation: p.response(),
+                activation: activation_of(p, at),
             };
         }
-        self.sender_subscription(id, sub, p.activation_time);
-        Ok(())
+        self.sender_subscription(id, sub, at, true);
+        Ok(at)
     }
 
     fn activate_receiver(
@@ -847,8 +863,9 @@ impl Api {
         params: &ReceiverStaged,
         p: Pending,
         face: &mut impl Face,
-    ) -> Result<(), NmosError> {
-        let active = face.activate_receiver(id, params, p.activation_time)?;
+    ) -> Result<TaiTime, NmosError> {
+        let Applied { params: active, at } =
+            face.activate_receiver(id, params, p.activation_time)?;
         let sub = ReceiverSubscription {
             sender_id: active.sender_id,
             active: active.master_enable,
@@ -856,19 +873,27 @@ impl Api {
         if let Some(r) = self.receivers.get_mut(&id) {
             r.active = Response {
                 params: active,
-                activation: p.response(),
+                activation: activation_of(p, at),
             };
         }
-        self.receiver_subscription(id, sub, p.activation_time);
-        Ok(())
+        self.receiver_subscription(id, sub, at, true);
+        Ok(at)
     }
 
     /// IS-05 "Interoperability - IS-04": the activated parameters fill the
-    /// IS-04 subscription; a change bumps the version (IS-04 "Behaviour:
-    /// Nodes").
-    fn sender_subscription(&mut self, id: Uuid, sub: SenderSubscription, now: TaiTime) {
+    /// IS-04 subscription, and the version is bumped "when the active
+    /// parameters ... are modified, or when a re-activation of the same
+    /// parameters is performed" (`always`), or else when the subscription
+    /// changes; the resource is queued to be registered again.
+    fn sender_subscription(
+        &mut self,
+        id: Uuid,
+        sub: SenderSubscription,
+        now: TaiTime,
+        always: bool,
+    ) {
         if let Some(s) = self.resources.senders.iter_mut().find(|s| s.core.id == id) {
-            if s.subscription != sub {
+            if always || s.subscription != sub {
                 s.subscription = sub;
                 s.core.version = s.core.version.next_version(now);
                 let reg = Registration::Sender(s.clone());
@@ -878,14 +903,20 @@ impl Api {
         }
     }
 
-    fn receiver_subscription(&mut self, id: Uuid, sub: ReceiverSubscription, now: TaiTime) {
+    fn receiver_subscription(
+        &mut self,
+        id: Uuid,
+        sub: ReceiverSubscription,
+        now: TaiTime,
+        always: bool,
+    ) {
         if let Some(r) = self
             .resources
             .receivers
             .iter_mut()
             .find(|r| r.core.id == id)
         {
-            if r.subscription != sub {
+            if always || r.subscription != sub {
                 r.subscription = sub;
                 r.core.version = r.core.version.next_version(now);
                 let reg = Registration::Receiver(r.clone());
@@ -899,6 +930,19 @@ impl Api {
 enum Body<'a> {
     Bytes(&'a [u8]),
     Value(Value),
+}
+
+/// `/active`'s `activation` after `p` took effect at `at`: an immediate
+/// one has a null `requested_time`.
+fn activation_of(p: Pending, at: TaiTime) -> ActivationResponse {
+    match p.mode {
+        ActivationMode::Immediate => ActivationResponse::immediate(at),
+        _ => Pending {
+            activation_time: at,
+            ..p
+        }
+        .response(),
+    }
 }
 
 fn immediate(now: TaiTime) -> Pending {

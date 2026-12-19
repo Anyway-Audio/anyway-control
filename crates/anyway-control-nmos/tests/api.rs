@@ -9,7 +9,7 @@ mod support;
 use std::net::IpAddr;
 
 use anyway_control_nmos::api::{
-    Api, Cors, Face, HttpResponse, NodeResources, Request, TransportFileAnswer,
+    Api, Applied, Cors, Face, HttpResponse, NodeResources, Request, TransportFileAnswer,
 };
 use anyway_control_nmos::is04::Registration;
 use anyway_control_nmos::is05::{
@@ -24,6 +24,10 @@ const NOW: TaiTime = match TaiTime::new(1_800_000_000, 0) {
     Some(t) => t,
     None => panic!(),
 };
+
+fn later(at: TaiTime) -> TaiTime {
+    at.checked_add(TaiTime::new(0, 1_000_000).unwrap()).unwrap()
+}
 
 fn ip(s: &str) -> IpAddr {
     s.parse().unwrap()
@@ -86,7 +90,7 @@ impl Face for TestFace {
         id: Uuid,
         params: &SenderStaged,
         at: TaiTime,
-    ) -> Result<SenderStaged, NmosError> {
+    ) -> Result<Applied<SenderStaged>, NmosError> {
         self.activated.push((id, at));
         let auto = SenderAuto {
             source_ip: ip("192.0.2.10"),
@@ -97,9 +101,13 @@ impl Face for TestFace {
             .iter()
             .map(|l| l.resolve(&auto).unwrap())
             .collect();
-        Ok(SenderStaged {
-            transport_params: legs,
-            ..params.clone()
+        // It takes effect a millisecond after it was due.
+        Ok(Applied {
+            params: SenderStaged {
+                transport_params: legs,
+                ..params.clone()
+            },
+            at: later(at),
         })
     }
 
@@ -108,7 +116,7 @@ impl Face for TestFace {
         id: Uuid,
         params: &ReceiverStaged,
         at: TaiTime,
-    ) -> Result<ReceiverStaged, NmosError> {
+    ) -> Result<Applied<ReceiverStaged>, NmosError> {
         self.activated.push((id, at));
         let auto = ReceiverAuto {
             interface_ip: ip("192.0.2.10"),
@@ -119,9 +127,13 @@ impl Face for TestFace {
             .iter()
             .map(|l| l.resolve(&auto).unwrap())
             .collect();
-        Ok(ReceiverStaged {
-            transport_params: legs,
-            ..params.clone()
+        // It takes effect a millisecond after it was due.
+        Ok(Applied {
+            params: ReceiverStaged {
+                transport_params: legs,
+                ..params.clone()
+            },
+            at: later(at),
         })
     }
 
@@ -574,17 +586,23 @@ fn transport_files_are_served_or_redirected() {
             &mut self,
             _: Uuid,
             p: &SenderStaged,
-            _: TaiTime,
-        ) -> Result<SenderStaged, NmosError> {
-            Ok(p.clone())
+            at: TaiTime,
+        ) -> Result<Applied<SenderStaged>, NmosError> {
+            Ok(Applied {
+                params: p.clone(),
+                at,
+            })
         }
         fn activate_receiver(
             &mut self,
             _: Uuid,
             p: &ReceiverStaged,
-            _: TaiTime,
-        ) -> Result<ReceiverStaged, NmosError> {
-            Ok(p.clone())
+            at: TaiTime,
+        ) -> Result<Applied<ReceiverStaged>, NmosError> {
+            Ok(Applied {
+                params: p.clone(),
+                at,
+            })
         }
         fn sender_transport_file(&self, _: Uuid) -> Option<TransportFileAnswer> {
             Some(TransportFileAnswer::Redirect(
@@ -622,7 +640,12 @@ fn an_immediate_activation_updates_active_and_the_is04_subscription() {
     let body = json_of(&r);
     v.check("receiver-response-schema.json", &body);
     assert_eq!(body["activation"]["mode"], json!("activate_immediate"));
-    assert_eq!(body["activation"]["activation_time"], json!("1800000000:0"));
+    // The time it took effect, as the face read it, not the request's.
+    assert_eq!(
+        body["activation"]["activation_time"],
+        json!("1800000000:1000000")
+    );
+    assert_eq!(body["activation"]["requested_time"], Value::Null);
     assert_eq!(f.face.activated, vec![(rid, NOW)]);
 
     let active = json_of(&f.req(
@@ -653,13 +676,30 @@ fn an_immediate_activation_updates_active_and_the_is04_subscription() {
         json!({"sender_id": s, "active": true})
     );
 
-    // The same again changes no subscription: nothing to register.
+    // A re-activation of the same parameters still bumps the version and
+    // is registered again (IS-05 "Interoperability - IS-04", "Version
+    // Increments").
+    let v1 = f.api.resources().receivers[1].core.version;
     f.body(
         "PATCH",
         &format!("/x-nmos/connection/v1.2/single/receivers/{rid}/staged"),
         json!({"activation": {"mode": "activate_immediate"}}),
     );
-    assert!(f.api.take_changed().is_empty());
+    assert!(f.api.resources().receivers[1].core.version > v1);
+    let changed = f.api.take_changed();
+    assert_eq!(changed.len(), 1);
+    assert!(
+        matches!(&changed[0], Registration::Receiver(r) if r.core.id == rid && r.core.version > v1)
+    );
+    // So does a new group with the same sender_id and master_enable.
+    let v2 = f.api.resources().receivers[1].core.version;
+    f.body(
+        "PATCH",
+        &format!("/x-nmos/connection/v1.2/single/receivers/{rid}/staged"),
+        json!({"transport_params": [{"multicast_ip": "239.69.0.2"}, {}], "activation": {"mode": "activate_immediate"}}),
+    );
+    assert!(f.api.resources().receivers[1].core.version > v2);
+    assert_eq!(f.api.take_changed().len(), 1);
 }
 
 #[test]
@@ -688,7 +728,7 @@ fn a_scheduled_activation_runs_from_poll() {
         .is_empty());
     let done = f.api.poll(due, &mut f.face);
     assert_eq!(done.len(), 1);
-    assert_eq!((done[0].id, done[0].result.clone()), (s, Ok(())));
+    assert_eq!((done[0].id, done[0].result.clone()), (s, Ok(later(due))));
     assert_eq!(f.face.activated, vec![(s, due)]);
     assert_eq!(f.api.next_deadline(), None);
     let active = f.api.sender_active(s).unwrap();
@@ -699,10 +739,15 @@ fn a_scheduled_activation_runs_from_poll() {
             .map(|p| serde_json::to_value(p).unwrap()),
         Some(json!(5004))
     );
-    assert_eq!(active.activation.activation_time, Some(due));
-    // The IS-04 Sender was active already (the engine's first send), and
-    // master_enable true keeps it so; receiver_id stays null.
-    assert!(f.api.take_changed().is_empty());
+    assert_eq!(active.activation.activation_time, Some(later(due)));
+    assert_eq!(active.activation.requested_time, Some(t(2, 0)));
+    // The IS-04 subscription was already active (the engine's first
+    // send), but an activation always bumps the version.
+    let changed = f.api.take_changed();
+    assert_eq!(changed.len(), 1);
+    assert!(
+        matches!(&changed[0], Registration::Sender(x) if x.core.id == s && x.core.version == later(due))
+    );
 }
 
 #[test]
@@ -910,7 +955,12 @@ fn add_refuses_resources_the_node_does_not_have() {
     let s = f.sender;
     let mut p = f.api.sender_active(s).unwrap().params.clone();
     p.master_enable = false;
-    f.api.set_sender_active(s, p, NOW);
+    f.api.set_sender_active(s, p.clone(), NOW);
     assert!(!f.api.resources().senders[0].subscription.active);
     assert_eq!(f.api.take_changed().len(), 1);
+    // The same parameters again from that face: nothing changed.
+    let v = f.api.resources().senders[0].core.version;
+    f.api.set_sender_active(s, p, NOW);
+    assert_eq!(f.api.resources().senders[0].core.version, v);
+    assert!(f.api.take_changed().is_empty());
 }

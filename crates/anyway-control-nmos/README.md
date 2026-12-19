@@ -91,6 +91,15 @@ assert!(!sender.locked());
   regular expression engine here); the face's checks go in
   `Connection::patch_with` (or `api::Face`).
 - The deprecated IS-04 `/target` answers 501, as v1.3 allows.
+- A `409` from a registry (it holds the Node at another API version) is
+  not answered by unregistering at that version, as IS-04 asks: this crate
+  speaks v1.3 only, so the registrar moves on to the next registry. The
+  program should say so in its history.
+- When an immediate activation fails in the face, the answer is the
+  face's error (a 500 is what IS-05 allows for a failure caused by
+  activation) and the patch stays staged: IS-05 stages before it
+  activates. Checks that can refuse beforehand belong in the face's
+  `check_sender` and `check_receiver`, which leave staged unchanged.
 - IS-04 v1.2 and older, IS-05 v1.0, BCP-004-01 receiver capabilities,
   IS-08, IS-10, IS-12: not yet.
 
