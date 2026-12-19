@@ -158,6 +158,14 @@ impl EngineRegistration for AnywayRegistration {
         self.0.is_live()
     }
 
+    /// Through `Registration::update`: both records announced again, no
+    /// probe and no goodbye (RFC 6762 §8.4).
+    fn update_txt(&mut self, txt: Vec<Vec<u8>>) -> Result<bool, EngineError> {
+        let txt = anyway_dns::Txt::new(&txt).map_err(refused)?;
+        self.0.update(Some(txt), None).map_err(driver_error)?;
+        Ok(true)
+    }
+
     // No `wake_on_change`: anyway-dns 0.1.0-beta.2 hands a
     // registration's events to a channel of its own, which only a thread
     // blocked on it would hear, and none can also wait for the

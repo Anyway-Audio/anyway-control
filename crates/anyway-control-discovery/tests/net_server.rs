@@ -12,7 +12,7 @@ use std::time::Duration;
 use anyway_control_device::generated::OcaDeviceManager;
 use anyway_control_device::{Device, DeviceInfo, Limits};
 use anyway_control_discovery::net::{announce_server, ServerAnnounceOptions};
-use anyway_control_discovery::Transport;
+use anyway_control_discovery::{AnywayKeyError, AnywayKeys, Transport, Txt};
 use anyway_control_net::device::Server;
 use fake::Fake;
 
@@ -114,6 +114,43 @@ async fn server_web_announces_the_web_listener() {
         .expect("the web listener announced");
     assert_eq!(ws.ad.port, web_port);
     assert_eq!(ws.instance, "Amp 1");
+    drop(announcement);
+    running.abort();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn keys_that_do_not_validate_are_said_in_the_state_and_good_ones_announced() {
+    let mut info = DeviceInfo::default();
+    info.name = "Amp 1".into();
+    let device = Device::new(info, Limits::default());
+    let (server, handle) = Server::builder(device)
+        .tcp("127.0.0.1:0".parse().unwrap())
+        .start()
+        .await
+        .unwrap();
+    let fake = Fake::two_links();
+    let mut options = ServerAnnounceOptions::default();
+    options.name_poll = Duration::from_millis(20);
+    options.anyway = Some(AnywayKeys::new([0; 16], 0, 0, "not a version"));
+    let announcement = announce_server(&fake, &server, &handle, options);
+    let running = tokio::spawn(server.run());
+    eventually("announced without keys", || names(&fake) == ["Amp 1"]).await;
+    eventually("the state says why", || {
+        announcement.state().anyway_error == Some(AnywayKeyError::Fw)
+    })
+    .await;
+    assert_eq!(Txt::parse(fake.active()[0].ad.txt.clone()).anyway(), None);
+    // A valid set later clears the error and is announced in place.
+    let good = AnywayKeys::new([1; 16], 3, 0, "1.0.0");
+    announcement.set_anyway(Some(&good)).unwrap();
+    eventually("keys announced", || {
+        Txt::parse(fake.active()[0].ad.txt.clone()).anyway() == Some(good.clone())
+    })
+    .await;
+    eventually("the error clears", || {
+        announcement.state().anyway_error.is_none()
+    })
+    .await;
     drop(announcement);
     running.abort();
 }

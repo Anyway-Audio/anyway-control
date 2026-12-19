@@ -15,9 +15,13 @@ crates.io yet: like `anyway-control-discovery`, its first publish is by
 hand, before its trusted publisher is set. Its dev-dependency on
 `anyway-control-nmos` is by path only, so it is left out of the package.
 `anyway-control-gen` and `anyway-control-cli` have `publish = false`.
-All seven are on crates.io at `0.1.0-alpha.9`, published through
-`publish.yml`. `0.1.0-alpha.7` was the first release under these names for
-six of them; `anyway-control-discovery` first appeared at `0.1.0-alpha.8`.
+`0.1.0-alpha.7` is on crates.io for the first six; `anyway-control-discovery`
+first appears at `0.1.0-alpha.8`, which all seven take (the exact pins), and
+all seven are on crates.io at `0.1.0-alpha.8`, `0.1.0-alpha.9` and
+`0.1.0-alpha.10`, each with its trusted publisher (`0.1.0-alpha.9` went out
+through `publish.yml`). `anyway-control-face` is not on crates.io yet; its
+first publish is by hand (below).
+`anyway-control-nmos` has no release yet and is not in `PUBLISH_ORDER`.
 
 **Stability.** Nothing is frozen until 1.0: every crate may break its API in any beta, and each break is listed in
 CHANGELOG.md, marked "Breaking", with a migration note.
@@ -25,7 +29,7 @@ CHANGELOG.md, marked "Breaking", with a migration note.
 list is empty). Which crates are stable at 1.0 is decided for that
 release.
 
-The crates require each other at exact versions (`version = "=0.1.0-alpha.9"`
+The crates require each other at exact versions (`version = "=0.1.0-alpha.10"`
 beside the `path`). To change the version: the `version` of
 `[workspace.package]` in `Cargo.toml`, every `=` pin
 (`git grep -n 'version = "=0.1.0' -- '*/Cargo.toml'`), the version named in
@@ -87,10 +91,23 @@ yanked version still resolves from an existing `Cargo.lock`.
 
 ## How a release is published
 
-All seven crates are published through `publish.yml` (trusted
-publishing), as `anyway-control-model@0.1.0-alpha.9 ...` in publish order,
-with the input `discovery_trusted_publisher` set to "yes". Run it with
-`dry_run` true first.
+The seven crates that are on crates.io (`anyway-control-model`, `-ocp1`,
+`-device`, `-client`, `-net`, `-discovery`, `-web`) are published through
+`publish.yml` (trusted publishing), as `anyway-control-model@0.1.0-alpha.10
+...` in publish order, with `discovery_trusted_publisher` "yes". Each needs
+its trusted publisher first (see below). Run it with `dry_run` true first.
+
+`anyway-control-face` is a new crate and takes the same one-time path as
+`anyway-control-discovery` did (below), at `0.1.0-alpha.10`: the seven are
+published through `publish.yml` first (face needs `anyway-control-model` and
+`anyway-control-device` at `0.1.0-alpha.10` on the index), then the owner
+publishes `anyway-control-face` by hand with a "publish-new" token limited to
+the name `anyway-control-face`, adds its trusted publisher (the same four
+fields as below) and revokes the token. From the next release it is listed
+in `publish.yml` like the others. crates.io's trusted publisher endpoint
+loads the crate before it accepts a configuration (`load_crate` in
+`src/controllers/trustpub/github_configs/create.rs` of rust-lang/crates.io),
+so there is no publisher for a crate that does not exist yet.
 
 `anyway-control-discovery` was the exception, **once** (done for
 `0.1.0-alpha.8`; kept as the procedure for a new crate): trusted publishing
@@ -131,6 +148,8 @@ each crate to reach the index before it returns is UNVERIFIED; crates.io
 rate-limits new names (recollection: a burst of about five, then roughly one
 per ten minutes; UNVERIFIED); the dry run of a crate needs its dependencies
 on the index, so the dry runs go in the loop, one before each publish.
+Make the release's signed tag `v0.1.0-alpha.10` after the last crate is
+published.
 
 ## Not written yet
 

@@ -29,14 +29,14 @@ sessions: anyone who can reach such a device can control it with any
 client (another browser, `anyway-control`, any AES70 controller). By default a
 server accepts only this machine and the local subnet, which keeps out
 other networks and not a neighbour (a source address can be forged). The
-README's "Trust and security" says the same. Reports that a limit does not hold
+docs/trust-and-security.md says the same. Reports that a limit does not hold
 (a table that grows without limit, a connection that cannot be closed)
 are in scope.
 
 ## Supported versions
 
 The crates are published on crates.io as `anyway-control-*`, latest
-`0.1.0-alpha.9`. (Up to `0.1.0-alpha.6` they were published as `aes70-*`;
+`0.1.0-alpha.10`. (Up to `0.1.0-alpha.6` they were published as `aes70-*`;
 those names were retired and removed from crates.io.) Only the latest
 published version of each crate, and `main`, receive fixes; there are no
 backports, during the beta as before it.

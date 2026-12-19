@@ -14,7 +14,7 @@ This project is licensed under the GNU Affero General Public License,
 version 3 or later (AGPL-3.0-or-later; [LICENSE](LICENSE)), from the next
 release on. Releases already published keep their licence (MPL-2.0 from
 `0.1.0-alpha.3` to `0.1.0-alpha.6`), and so does the main-branch source
-before this change (up to commit `afe1eb3`). See the README's "Licence".
+before this change (up to commit `afe1eb3`). See docs/licence.md.
 
 Two things go with every contribution:
 

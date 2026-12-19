@@ -30,7 +30,9 @@ mod engine;
 mod server;
 mod tasks;
 
-pub use announce::{AnnouncedService, Announcer, Listener, Renamed, SkipReason, Skipped};
+pub use announce::{
+    AnnouncedService, Announcer, Listener, Renamed, SkipReason, Skipped, MAX_UPDATES_PER_MINUTE,
+};
 pub use anyway::{AnywayBrowse, AnywayEngine, AnywayRegistration};
 /// The `anyway-dns` crate, for its `driver::MdnsConfig` and the other
 /// types [`AnywayEngine`] is started with. Pinned at an exact beta
