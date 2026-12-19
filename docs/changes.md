@@ -11,8 +11,8 @@ read-only sessions.
   repository is `Anyway-Audio/anyway-control`. Every crate has a new name;
   the code, the version line (the new crates start at `0.1.0-alpha.7`, the next number after the old `aes70-*` `0.1.0-alpha.6`) and the public API are
   the same, so the new crate is a straight rename of the old one. The old
-  `aes70-*` crates stay on crates.io as they are (no yank); a later release
-  of each will only point to the new name. Keywords keep `aes70`, `oca` and
+  `aes70-*` names were retired and removed from crates.io, so no later
+  release of them points to the new names. Keywords keep `aes70`, `oca` and
   `ocp1`, so a search for the standard still finds them.
 
   | Was | Is |

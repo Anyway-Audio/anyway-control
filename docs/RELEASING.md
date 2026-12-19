@@ -10,17 +10,25 @@ Eight crates, in dependency order: `anyway-control-model`,
 `anyway-control-ocp1`, `anyway-control-device`, `anyway-control-face`,
 `anyway-control-client`, `anyway-control-net`, `anyway-control-discovery`,
 `anyway-control-web` (the order of `PUBLISH_ORDER` in
-`.github/workflows/publish.yml`). `anyway-control-face` is not on
-crates.io yet: like `anyway-control-discovery`, its first publish is by
-hand, before its trusted publisher is set. Its dev-dependency on
+`.github/workflows/publish.yml`). `anyway-control-face` was published by
+hand, like `anyway-control-discovery` before it, at `0.1.0-alpha.10`; the
+owner added its trusted publisher on crates.io on 2026-12-19, so
+`publish.yml` publishes all eight from `0.1.0-beta.1` on. Its dev-dependency on
 `anyway-control-nmos` is by path only, so it is left out of the package.
 `anyway-control-gen` and `anyway-control-cli` have `publish = false`.
 `0.1.0-alpha.7` is on crates.io for the first six; `anyway-control-discovery`
 first appears at `0.1.0-alpha.8`, which all seven take (the exact pins), and
-all seven are on crates.io at `0.1.0-alpha.8` and `0.1.0-alpha.9`, each with
-its trusted publisher (`0.1.0-alpha.9` went out through `publish.yml`).
-`anyway-control-face`'s first version is `0.1.0-alpha.10` (below).
-`anyway-control-nmos` has no release yet and is not in `PUBLISH_ORDER`.
+those seven are on crates.io at `0.1.0-alpha.8`, `0.1.0-alpha.9` and
+`0.1.0-alpha.10`, each with its trusted publisher (`0.1.0-alpha.9` went out
+through `publish.yml`). All eight are on crates.io at `0.1.0-alpha.10`;
+`anyway-control-face` first appears there.
+`anyway-control-nmos` is not on crates.io, has no release yet and is not in `PUBLISH_ORDER`.
+
+**Stability.** Nothing is frozen until 1.0: every crate may break its API in any beta, and each break is listed in
+CHANGELOG.md, marked "Breaking", with a migration note.
+`scripts/semver-report.sh` reports breaks and blocks none (its `frozen`
+list is empty). Which crates are stable at 1.0 is decided for that
+release.
 
 The crates require each other at exact versions (`version = "=0.1.0-alpha.10"`
 beside the `path`). To change the version: the `version` of
@@ -40,30 +48,73 @@ has `anyway-control-discovery` as a dev-dependency by path only, with no
 version, so that it is left out of net's package; do not add a version to
 it.
 
+## The steps of a release (from the first beta on)
+
+1. One pull request to `main` holds the release: the version bump (above),
+   CHANGELOG.md's entries moved under the new version, and the README's
+   version strings. Every required check is green on its head, and the
+   "Privacy scan and licence notices" job too.
+2. On that head, before merging: `AES70_REQUIRE_MODEL=1 AES70_REQUIRE_WEB=1
+   AES70_REQUIRE_TOOLCHAINS=1 scripts/check.sh` with the model file present,
+   no `SKIP` line; `scripts/privacy-scan.sh` with the private deny-list
+   (`ANYWAY_CONTROL_PRIVACY_DENYLIST=<file>`, kept outside the repository and
+   never committed or shown); the bench runs the release's gates name.
+3. The owner approves and merges.
+4. `publish.yml` from `main` with `dry_run` true, then false, the crates as
+   `anyway-control-model@VERSION ...` in publish order, with
+   `discovery_trusted_publisher` "yes".
+5. The signed, annotated tag `vVERSION` on the merge commit, pushed (the
+   `v*` tag ruleset stops it being moved or deleted).
+6. The GitHub release page, a pre-release for a beta:
+   `gh release create vVERSION --verify-tag --prerelease --title "Anyway
+   Control VERSION" --notes-file NOTES`, NOTES being that version's
+   CHANGELOG.md section.
+7. From crates.io: a scratch project that depends on the published crates
+   at `=VERSION` builds.
+
+## Yanking
+
+As for Anyway Stream, a published version is yanked only when it is
+harmful:
+
+- it has a security fault (SECURITY.md);
+- it harms the network or the devices on it: it sets a value other than the
+  one asked, reports a wrong value, or leaves a device controllable where
+  the README says it is not;
+- it does not build from crates.io.
+
+Never for an API change, and never because a newer version exists: that is
+fixed by a new version, and superseded pre-releases stay. A yank is
+`cargo yank --version <version> <crate>`, by the owner, after the fixed
+version is published, and is never followed by deleting the tag. Each yank
+gets a line in CHANGELOG.md with the reason. Yanking does not delete: a
+yanked version still resolves from an existing `Cargo.lock`.
+
 ## How a release is published
 
-The seven crates that are on crates.io (`anyway-control-model`, `-ocp1`,
-`-device`, `-client`, `-net`, `-discovery`, `-web`) are published through
-`publish.yml` (trusted publishing), as `anyway-control-model@0.1.0-alpha.10
-...` in publish order, with `discovery_trusted_publisher` "yes". Each needs
-its trusted publisher first (see below). Run it with `dry_run` true first.
+The eight crates on crates.io (`anyway-control-model`, `-ocp1`,
+`-device`, `-face`, `-client`, `-net`, `-discovery`, `-web`) are published
+through `publish.yml` (trusted publishing), as
+`anyway-control-model@VERSION ...` in publish order, with
+`discovery_trusted_publisher` "yes". Each has its trusted publisher (see
+below). Run it with `dry_run` true first.
 
 `anyway-control-face` is a new crate and takes the same one-time path as
-`anyway-control-discovery` did (below), at `0.1.0-alpha.10`: the seven are
-published through `publish.yml` first (face needs `anyway-control-model` and
-`anyway-control-device` at `0.1.0-alpha.10` on the index), then the owner
-publishes `anyway-control-face` by hand with a "publish-new" token limited to
-the name `anyway-control-face`, adds its trusted publisher (the same four
-fields as below) and revokes the token. From the next release it is listed
-in `publish.yml` like the others. crates.io's trusted publisher endpoint
+`anyway-control-discovery` did (below), at `0.1.0-alpha.10`: the seven were
+published through `publish.yml` first, then the owner published
+`anyway-control-face` by hand with a "publish-new" token limited to its name.
+The owner added its trusted publisher (the same four fields as below) on
+2026-12-19; from `0.1.0-beta.1` on it is listed in `publish.yml` like the
+others. crates.io's trusted publisher endpoint
 loads the crate before it accepts a configuration (`load_crate` in
 `src/controllers/trustpub/github_configs/create.rs` of rust-lang/crates.io),
 so there is no publisher for a crate that does not exist yet.
 
-`anyway-control-discovery` is the exception, **once**: trusted publishing
+`anyway-control-discovery` was the exception, **once** (done for
+`0.1.0-alpha.8`; kept as the procedure for a new crate): trusted publishing
 cannot create a crate (crates.io needs the crate to exist before a trusted
-publisher can be added), so its first version, `0.1.0-alpha.8`, is
-published by hand by the owner:
+publisher can be added), so its first version was published by hand by the
+owner:
 
 1. The six crates above are on crates.io at `0.1.0-alpha.8` first (the
    discovery crate needs `anyway-control-model`, and with its features
@@ -101,12 +152,17 @@ on the index, so the dry runs go in the loop, one before each publish.
 Make the release's signed tag `v0.1.0-alpha.10` after the last crate is
 published.
 
+## Not written yet
+
+- TODO (owner): whether `anyway-control-cli` is published and binaries are
+  attached to the release page (scored as a beta question; not ruled).
+
 ## Trusted publisher registration
 
 Trusted publishing (crates.io, GitHub OIDC) is per crate and is bound to
 repository owner, repository name, workflow filename and, optionally, an
 environment. It cannot create a crate: each crate must exist first (the
-steps above; whether the six existing ones have theirs is to be checked on crates.io before `publish.yml` is used for them). For `anyway-control-discovery`, in crates.io "Settings, Trusted Publishing,
+steps above). All eight have theirs (`0.1.0-alpha.9` was published through `publish.yml`; `anyway-control-face`'s was added by the owner on 2026-12-19). For a new crate, in crates.io "Settings, Trusted Publishing,
 Add, GitHub":
 
 - repository owner: `Anyway-Audio`

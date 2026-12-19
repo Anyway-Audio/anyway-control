@@ -4,3 +4,4 @@ target/
 .superpowers/
 docs/superpowers/
 .cargo/
+__pycache__/

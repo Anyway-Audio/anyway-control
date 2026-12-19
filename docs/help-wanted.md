@@ -20,19 +20,29 @@ gear:
   failed.
 - **Windows.** CI builds and tests on Linux and macOS only; nothing has run
   on Windows.
-- **Discovery on a real network.** Announcement and browsing by DNS-SD ran
-  on loopback and against a simulated engine only, never beside the system's
-  own responders (`avahi-browse`, `dns-sd`), nor over Wi-Fi.
+- **Discovery on more real networks.** On 2026-12-17 announcement and
+  browsing ran once on a wired network on Linux beside Avahi: `avahi-browse`
+  saw our announcement, ours saw Avahi's, a device was reached by name, and
+  the system's own lookups kept working. That run was on a build from
+  before the move to `anyway-dns`, and is to be repeated on the release
+  candidate. Not yet run beside macOS's mDNSResponder (`dns-sd`), on
+  Windows, or over Wi-Fi.
 - **Recovery after a link goes down and up.** After the device's process is
   killed and started again, the page and the controller (`anyway-control`, over TCP and
   over WebSocket) say the connection is lost, come back with the new
   device's values and get later changes (`scripts/recovery-check.sh`, and
   the page's test in `scripts/web-node-test.sh`; loopback only). A controller
   machine's network link going down and up needs a real link and has not
-  been tried.
+  been tried; `scripts/link-recovery-check.sh` is written for it and has not
+  been run yet.
 - **The WebSocket listener across a real LAN.** Its hostile-input tests ran
-  on loopback only.
+  on loopback only. `scripts/lan-web-check.sh` is written for the LAN run
+  (foreign `Origin` and `Host`, malformed frames, a peer from off the
+  subnet) and has not been run yet.
 - **The 8-hour endurance run** (`virtual-amp` with one controller over TCP
   and one over WebSocket, no subscription dropped, memory flat after the
-  first hour). No completed run is recorded here; none has been made across
-  a real LAN.
+  first hour). One run on loopback, on one machine, completed and passed on
+  2026-12-17: the device and both controllers stayed up for the 8 hours,
+  both controllers saw the same changes, and no process's memory grew after
+  the first hour. That run was on a build from before the rename. None has
+  been made across a real LAN, and none on the release candidate yet.
