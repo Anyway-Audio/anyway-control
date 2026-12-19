@@ -6,13 +6,23 @@
 //! a fully transaction-based update (29.1 item 1) for a device that writes
 //! its own images.
 //!
-//! The manager keeps the order of the process and the bounds of what a
-//! controller sends; the host keeps the images: it writes only the slot that
-//! is not running, checks the signature, and at the end of the process
+//! The manager keeps the order of the process, the bounds of what a
+//! controller sends, the session that runs it, and the generic checks of
+//! the image: before the host is asked to verify, the [`ImageHeader`] at
+//! the start of the image must read (magic, header version), name the
+//! device's model code ([`FirmwareHost::model_code`]) and the component
+//! begun, and the bytes written must be the header and exactly the body
+//! length it states. The host keeps the images: it writes only the slot
+//! that is not running, checks the body's SHA-256 against the header and
+//! the signature ([`FirmwareHost::verify`]), and at the end of the process
 //! reboots into the new slot on trial (the slot is confirmed by the new
-//! image itself, after it has booted and answers on its own listener, or the
-//! boot loader returns to the old one). Nothing here touches flash or
-//! checks a signature. (Provisional.)
+//! image itself, after it has booted and answers on its own listener, or
+//! the boot loader returns to the old one; the boot loader checks the
+//! signature again). Nothing here touches flash or checks a signature.
+//!
+//! An update belongs to the session that started it: another session's
+//! step is `InvalidRequest` (its `StartUpdateProcess` too) until the owner
+//! ends it or its session closes, which abandons it. (Provisional.)
 //!
 //! The order a controller follows: `StartUpdateProcess`, then per component
 //! `BeginActiveImageUpdate`, `AddImageData` as often as needed (consecutive
@@ -26,7 +36,7 @@
 //! offered: `BeginPassiveComponentUpdate` answers `NotImplemented`.
 
 use crate::generated::{OcaFirmwareManager, OcaManager, OcaRoot};
-use crate::{impl_object, Context};
+use crate::{impl_object, Context, SessionId};
 use alloc::boxed::Box;
 use alloc::vec::Vec;
 use anyway_control_model::{OcaBlob, OcaComponent, OcaStatus, OcaVersion};
@@ -83,6 +93,13 @@ pub trait FirmwareHost: Send + 'static {
     /// The versions of the components, at least the main image or program.
     fn versions(&self) -> Vec<ComponentVersion>;
 
+    /// The model code an image's header must carry to be taken (the
+    /// [`ImageHeader::model_code`] of this product). The default, four
+    /// zero bytes, takes no image of a real product.
+    fn model_code(&self) -> [u8; 4] {
+        [0; 4]
+    }
+
     /// Whether the device lock is on: every update step is then refused
     /// with `Locked` (AES70-1-2024 29 item 2 points to clause 25).
     fn locked(&self) -> bool {
@@ -112,7 +129,15 @@ pub trait FirmwareHost: Send + 'static {
         Err(OcaStatus::NotImplemented)
     }
 
-    /// Checks the image written against `signature`.
+    /// Checks the image written (header and body, as the manager checked
+    /// their shape) against `signature`, a signature over the whole image,
+    /// header included, and the body against the header's SHA-256. The
+    /// signature is taken when it is by the release key, or by an owner's
+    /// key that was enrolled on the unit itself after a press on it (the
+    /// owner may run their own firmware; an owner key is never enrolled
+    /// from the network alone). An image taken by an owner's key runs as
+    /// unofficial firmware, which the device announces and shows (the
+    /// device core's state bit 5). Anything else is `ProcessingFailed`.
     fn verify(&mut self, signature: &[u8]) -> Result<(), OcaStatus> {
         let _ = signature;
         Err(OcaStatus::NotImplemented)
@@ -139,9 +164,10 @@ enum Step {
     Idle,
     /// Started; no component open.
     Started,
-    /// A component open: the next chunk ID expected (None before the
-    /// first), the bytes written, whether it verified.
+    /// A component open: the component, the next chunk ID expected (None
+    /// before the first), the bytes written, whether it verified.
     Open {
+        component: u16,
         next_id: Option<u32>,
         written: u64,
         verified: bool,
@@ -155,6 +181,10 @@ pub struct FirmwareManager {
     host: Box<dyn FirmwareHost>,
     step: Step,
     max_chunk: usize,
+    /// The session that started the process (None: local code).
+    owner: Option<SessionId>,
+    /// The image's first [`IMAGE_HEADER_LEN`] bytes, as written.
+    head: Vec<u8>,
 }
 
 impl core::fmt::Debug for FirmwareManager {
@@ -174,6 +204,8 @@ impl FirmwareManager {
             host: Box::new(host),
             step: Step::Idle,
             max_chunk: DEFAULT_MAX_CHUNK,
+            owner: None,
+            head: Vec::new(),
         }
     }
 
@@ -198,13 +230,52 @@ impl FirmwareManager {
         &mut *self.host
     }
 
-    /// Refuses an update step while locked or for a hosted program.
-    fn may_update(&self) -> Result<(), OcaStatus> {
+    /// Refuses an update step while locked, for a hosted program, or from
+    /// a session that does not own the open process.
+    fn may_update(&self, cx: &Context<'_>) -> Result<(), OcaStatus> {
         if self.host.hosted() {
             return Err(OcaStatus::NotImplemented);
         }
         if self.host.locked() {
             return Err(OcaStatus::Locked);
+        }
+        if self.step != Step::Idle && self.owner != cx.session() {
+            return Err(OcaStatus::InvalidRequest);
+        }
+        Ok(())
+    }
+
+    /// The session that runs the open process, if any.
+    pub fn owner(&self) -> Option<SessionId> {
+        self.owner.filter(|_| self.updating())
+    }
+
+    /// Session `s` closed: a process it owned is abandoned. The device
+    /// calls this for its firmware manager when any session ends.
+    pub fn session_closed(&mut self, s: SessionId) {
+        if self.updating() && self.owner == Some(s) {
+            self.abandon();
+        }
+    }
+
+    /// Abandons an open process.
+    fn abandon(&mut self) {
+        if self.step != Step::Idle {
+            self.host.abandon();
+        }
+        self.step = Step::Idle;
+        self.owner = None;
+        self.head.clear();
+    }
+
+    /// The generic checks of the image written, before the host's.
+    fn check_image(&self, component: u16, written: u64) -> Result<(), OcaStatus> {
+        let header = ImageHeader::parse(&self.head).map_err(|_| OcaStatus::ProcessingFailed)?;
+        if header.model_code != self.host.model_code()
+            || header.version.component != component
+            || written != IMAGE_HEADER_LEN as u64 + u64::from(header.length)
+        {
+            return Err(OcaStatus::ProcessingFailed);
         }
         Ok(())
     }
@@ -221,28 +292,28 @@ impl OcaFirmwareManager for FirmwareManager {
         Ok(self.host.versions().into_iter().map(Into::into).collect())
     }
 
-    fn start_update_process(&mut self, _cx: &mut Context<'_>) -> Result<(), OcaStatus> {
-        self.may_update()?;
-        if self.step != Step::Idle {
-            self.host.abandon();
-            self.step = Step::Idle;
-        }
+    fn start_update_process(&mut self, cx: &mut Context<'_>) -> Result<(), OcaStatus> {
+        self.may_update(cx)?;
+        self.abandon();
         self.host.start()?;
         self.step = Step::Started;
+        self.owner = cx.session();
         Ok(())
     }
 
     fn begin_active_image_update(
         &mut self,
-        _cx: &mut Context<'_>,
+        cx: &mut Context<'_>,
         component: OcaComponent,
     ) -> Result<(), OcaStatus> {
-        self.may_update()?;
+        self.may_update(cx)?;
         if self.step != Step::Started {
             return Err(OcaStatus::InvalidRequest);
         }
         self.host.begin(component.value())?;
+        self.head.clear();
         self.step = Step::Open {
+            component: component.value(),
             next_id: None,
             written: 0,
             verified: false,
@@ -252,12 +323,13 @@ impl OcaFirmwareManager for FirmwareManager {
 
     fn add_image_data(
         &mut self,
-        _cx: &mut Context<'_>,
+        cx: &mut Context<'_>,
         id: u32,
         image_data: OcaBlob,
     ) -> Result<(), OcaStatus> {
-        self.may_update()?;
+        self.may_update(cx)?;
         let Step::Open {
+            component,
             next_id,
             written,
             verified: false,
@@ -271,8 +343,19 @@ impl OcaFirmwareManager for FirmwareManager {
         if image_data.is_empty() || image_data.len() > self.max_chunk {
             return Err(OcaStatus::ParameterOutOfRange);
         }
+        // Past the length a header has stated: refused before the host.
+        if let Ok(h) = ImageHeader::parse(&self.head) {
+            let end = IMAGE_HEADER_LEN as u64 + u64::from(h.length);
+            if written + image_data.len() as u64 > end {
+                return Err(OcaStatus::ParameterOutOfRange);
+            }
+        }
         self.host.write(written, &image_data)?;
+        let room = IMAGE_HEADER_LEN.saturating_sub(self.head.len());
+        self.head
+            .extend_from_slice(&image_data[..room.min(image_data.len())]);
         self.step = Step::Open {
+            component,
             next_id: Some(id.wrapping_add(1)),
             written: written + image_data.len() as u64,
             verified: false,
@@ -282,12 +365,15 @@ impl OcaFirmwareManager for FirmwareManager {
 
     fn verify_image(
         &mut self,
-        _cx: &mut Context<'_>,
+        cx: &mut Context<'_>,
         verify_data: OcaBlob,
     ) -> Result<(), OcaStatus> {
-        self.may_update()?;
+        self.may_update(cx)?;
         let Step::Open {
-            next_id, written, ..
+            component,
+            next_id,
+            written,
+            ..
         } = self.step
         else {
             return Err(OcaStatus::InvalidRequest);
@@ -295,8 +381,10 @@ impl OcaFirmwareManager for FirmwareManager {
         if written == 0 {
             return Err(OcaStatus::InvalidRequest);
         }
+        self.check_image(component, written)?;
         self.host.verify(&verify_data)?;
         self.step = Step::Open {
+            component,
             next_id,
             written,
             verified: true,
@@ -304,8 +392,8 @@ impl OcaFirmwareManager for FirmwareManager {
         Ok(())
     }
 
-    fn end_active_image_update(&mut self, _cx: &mut Context<'_>) -> Result<(), OcaStatus> {
-        self.may_update()?;
+    fn end_active_image_update(&mut self, cx: &mut Context<'_>) -> Result<(), OcaStatus> {
+        self.may_update(cx)?;
         let Step::Open { verified: true, .. } = self.step else {
             return Err(OcaStatus::InvalidRequest);
         };
@@ -314,13 +402,15 @@ impl OcaFirmwareManager for FirmwareManager {
         Ok(())
     }
 
-    fn end_update_process(&mut self, _cx: &mut Context<'_>) -> Result<(), OcaStatus> {
-        self.may_update()?;
+    fn end_update_process(&mut self, cx: &mut Context<'_>) -> Result<(), OcaStatus> {
+        self.may_update(cx)?;
         if self.step != Step::Started {
             return Err(OcaStatus::InvalidRequest);
         }
         self.host.end()?;
         self.step = Step::Idle;
+        self.owner = None;
+        self.head.clear();
         Ok(())
     }
 }
@@ -342,8 +432,9 @@ pub const IMAGE_HEADER_LEN: usize = 60;
 /// header version (u16), model code (4 bytes), component (u16), version
 /// (major, minor, build: u32 each), the body's length (u32) and the
 /// SHA-256 of the body (32 bytes), all big-endian, [`IMAGE_HEADER_LEN`]
-/// bytes. `VerifyImage`'s data is the signature over the image by the
-/// release key; checking it, and the digest, is the host's.
+/// bytes. `VerifyImage`'s data is the signature over the whole image,
+/// header included, by the release key or an enrolled owner key; checking
+/// it, and the digest, is the host's ([`FirmwareHost::verify`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ImageHeader {
     pub model_code: [u8; 4],

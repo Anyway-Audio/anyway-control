@@ -293,6 +293,11 @@ impl DeviceManager {
         );
     }
 
+    /// The operational state held.
+    pub fn operational_state(&self) -> &OcaDeviceOperationalState {
+        &self.operational_state
+    }
+
     /// Sets the hook that decides `SetDeviceName`, `SetDeviceRole`,
     /// `SetUserInventoryCode`, `SetEnabled`, `SetMessage` and
     /// `SetLoggingEnabled`, replacing

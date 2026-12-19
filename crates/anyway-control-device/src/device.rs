@@ -477,6 +477,14 @@ impl Device {
             for ono in self.tree.locks_mut().release_session(s) {
                 lock_changed(&self.tree, ono, OcaLockState::NoLock, &mut events);
             }
+            // An update the session ran is abandoned with it.
+            if let Some(fm) = self
+                .objects
+                .get_mut(&anyway_control_model::object_numbers::FIRMWARE_MANAGER)
+                .and_then(|o| o.as_any_mut().downcast_mut::<crate::FirmwareManager>())
+            {
+                fm.session_closed(s);
+            }
             self.deliver(&events);
         }
         true
@@ -699,6 +707,14 @@ impl Device {
             }
             for ono in self.tree.locks_mut().release_session(s) {
                 lock_changed(&self.tree, ono, OcaLockState::NoLock, &mut events);
+            }
+            // An update the session ran is abandoned with it.
+            if let Some(fm) = self
+                .objects
+                .get_mut(&anyway_control_model::object_numbers::FIRMWARE_MANAGER)
+                .and_then(|o| o.as_any_mut().downcast_mut::<crate::FirmwareManager>())
+            {
+                fm.session_closed(s);
             }
             closing.extend(self.queue_events(&events));
         }

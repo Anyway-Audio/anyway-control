@@ -6,33 +6,43 @@
 //! holding a gain, a pad switch, a phantom power switch, a low cut, a peak
 //! meter and a mute, and the rules of the device core for them:
 //!
-//! - the device mutes its own send of the channel around a pad or phantom
-//!   change, and unmutes after it ([`PreampHook::mute_send`]); ramping
-//!   phantom up is the hardware's;
-//! - phantom power is turned on only by a person: a controller's session
-//!   ([`Need::Operate`](crate::Need), the switch's own write), refused with
-//!   `Locked` while the device is locked unless the session is an admin;
-//!   never by the device's own code (a preset, a keeper, an automatic
-//!   actor), which may only turn it off
-//!   ([`PreampSwitch::set_automatic`]); the one exception is the installer's
-//!   restore after a power loss ([`PreampSwitch::restore_after_power_loss`]),
-//!   which the host decides from its stored flag;
-//! - pad and phantom are saved before the answer ([`PreampHook::save`]): a
-//!   save that fails undoes the change and answers `DeviceError`; the gain
-//!   is saved lazily ([`PreampHook::save_lazy`], see [`LazySaver`]);
+//! - the device mutes its own send of the channel before a pad or phantom
+//!   change ([`PreampHook::mute_send`]); the host unmutes it, never the
+//!   preamp: after +48 V has ramped up or down, after the pad's relay has
+//!   settled, also when the switch failed or was switched back. So the
+//!   order is mute, switch, ramp or settle (the host's), unmute (the
+//!   host's);
+//! - phantom power is changed only by a person: a controller's session
+//!   ([`Need::Operate`](crate::Need), the switch's own write); while the
+//!   device is locked only an admin, who holds the device lock, may change
+//!   it, on or off (`Locked` otherwise); never turned on by the device's
+//!   own code (a preset, a keeper, an automatic actor), which may only
+//!   turn it off ([`PreampSwitch::set_automatic`]); the one exception is
+//!   the installer's restore after a power loss
+//!   ([`PreampSwitch::restore_after_power_loss`]), which the host decides
+//!   from its stored flag;
+//! - pad, phantom, mute and the low cut's on/off are saved before the
+//!   answer ([`PreampHook::save`]): a save that fails undoes the change and
+//!   answers `DeviceError`; the gain and the low cut's frequency and order
+//!   are saved lazily ([`PreampHook::save_lazy`], see [`LazySaver`]);
 //! - a stepped preamp takes its nearest step and reports the value taken.
 //!
 //! (Provisional.)
 
-use super::{worker, AudioLevelSensor, Bounded, FilterClassical, Mute};
-use crate::generated::{OcaActuator, OcaGain, OcaRoot, OcaSwitch};
+use super::{worker, AudioLevelSensor, Bounded, FilterClassical};
+use crate::generated::{
+    OcaActuator, OcaFilterClassical, OcaGain, OcaMute, OcaRoot, OcaSwitch, OcaWorker,
+};
 use crate::{impl_object, impl_worker, AddError, Block, Context, Device, Handle, Role, WorkerBase};
 use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
-use anyway_control_model::{oca_gain, oca_switch, OcaDB, OcaStatus};
+use anyway_control_model::{
+    oca_gain, oca_mute, oca_switch, OcaClassicalFilterShape, OcaDB, OcaFilterPassband,
+    OcaMuteState, OcaParameterMask, OcaStatus,
+};
 use core::ops::RangeInclusive;
 
 /// A setting of a preamp channel, as the hook saves it.
@@ -44,6 +54,22 @@ pub enum PreampItem {
     Phantom(bool),
     /// The gain taken, in dB.
     Gain(OcaDB),
+    /// The channel's mute (true: muted).
+    Mute(bool),
+    /// The low cut switched on.
+    LowCut(bool),
+    /// The low cut's frequency, in Hz.
+    LowCutFrequency(f32),
+    /// The low cut's order.
+    LowCutOrder(u16),
+}
+
+/// What the low cut is set to, as the hook applies it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LowCut {
+    pub enabled: bool,
+    pub hz: f32,
+    pub order: u16,
 }
 
 /// What the preamp's objects ask of the device: the hardware and the
@@ -53,15 +79,25 @@ pub enum PreampItem {
 pub trait PreampHook: Send + 'static {
     /// Whether the device lock is on.
     fn locked(&self) -> bool;
-    /// Mutes (`true`) or unmutes the device's own send of `channel`.
-    fn mute_send(&mut self, channel: u16, muted: bool);
-    /// Switches the pad of `channel`.
+    /// Mutes the device's own send of `channel` before a pad or phantom
+    /// change. The host unmutes it itself, once the hardware has settled
+    /// from what followed: the ramp of +48 V up or down, the pad relay
+    /// (also after a failed switch or a switch back). The preamp never
+    /// unmutes.
+    fn mute_send(&mut self, channel: u16);
+    /// Switches the pad of `channel`; returns at once (the relay settles
+    /// while the send stays muted).
     fn set_pad(&mut self, channel: u16, on: bool) -> Result<(), OcaStatus>;
-    /// Switches phantom power of `channel`; turning it on ramps it up.
+    /// Switches phantom power of `channel`; returns at once, the ramp
+    /// running on while the send stays muted.
     fn set_phantom(&mut self, channel: u16, on: bool) -> Result<(), OcaStatus>;
     /// Sets the gain of `channel`: the value the hardware took (its nearest
     /// step).
     fn set_gain(&mut self, channel: u16, db: OcaDB) -> Result<OcaDB, OcaStatus>;
+    /// Mutes or unmutes `channel` (the channel's `Mute` object).
+    fn set_mute(&mut self, channel: u16, muted: bool) -> Result<(), OcaStatus>;
+    /// Sets the low cut of `channel`.
+    fn set_low_cut(&mut self, channel: u16, low_cut: LowCut) -> Result<(), OcaStatus>;
     /// Saves `item` before the controller is answered.
     fn save(&mut self, channel: u16, item: PreampItem) -> Result<(), OcaStatus>;
     /// Notes `item` for a lazy save (at most 2 s later; see [`LazySaver`]).
@@ -162,31 +198,27 @@ impl PreampSwitch {
         }
     }
 
-    /// Switches with the mute around it, saving before it answers.
+    /// Switches with the send muted first, saving before it answers; the
+    /// host unmutes when the hardware has settled.
     fn switch(&mut self, cx: &mut Context<'_>, on: bool) -> Result<(), OcaStatus> {
         if self.on == on {
             return Ok(());
         }
         let (ch, kind) = (self.channel, self.kind);
-        self.hook.mute_send(ch, true);
+        self.hook.mute_send(ch);
         let set = |hook: &mut dyn PreampHook, on| match kind {
             SwitchKind::Pad => hook.set_pad(ch, on),
             SwitchKind::Phantom => hook.set_phantom(ch, on),
         };
-        if let Err(e) = set(&mut *self.hook, on) {
-            self.hook.mute_send(ch, false);
-            return Err(e);
-        }
+        set(&mut *self.hook, on)?;
         let item = match kind {
             SwitchKind::Pad => PreampItem::Pad(on),
             SwitchKind::Phantom => PreampItem::Phantom(on),
         };
         if self.hook.save(ch, item).is_err() {
             let _ = set(&mut *self.hook, !on);
-            self.hook.mute_send(ch, false);
             return Err(OcaStatus::DeviceError);
         }
-        self.hook.mute_send(ch, false);
         self.told(cx, on);
         Ok(())
     }
@@ -206,8 +238,9 @@ impl OcaSwitch for PreampSwitch {
             return Err(OcaStatus::ParameterOutOfRange);
         }
         let on = position == 1;
-        if self.kind == SwitchKind::Phantom && on && !self.on {
-            // A person's call only: a session, and an admin while locked.
+        if self.kind == SwitchKind::Phantom && on != self.on {
+            // A person's call only: a session; while the device is locked,
+            // an admin (who holds the device lock), on or off.
             let Some(grant) = cx.grant() else {
                 return Err(OcaStatus::PermissionDenied);
             };
@@ -313,6 +346,328 @@ impl OcaGain for PreampGain {
 
 impl_object!(PreampGain, OcaGain, anyway_control_model::OCA_GAIN);
 
+/// A preamp's mute: an `OcaMute` that sets the hardware
+/// ([`PreampHook::set_mute`]) and saves before it answers (a failed save
+/// switches it back and answers `DeviceError`).
+pub struct PreampMute {
+    base: WorkerBase,
+    channel: u16,
+    muted: bool,
+    hook: Box<dyn PreampHook>,
+}
+
+impl core::fmt::Debug for PreampMute {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("PreampMute")
+            .field("channel", &self.channel)
+            .field("muted", &self.muted)
+            .finish_non_exhaustive()
+    }
+}
+
+impl PreampMute {
+    /// The mute of `channel`, muted when `muted`.
+    pub fn new(channel: u16, muted: bool, hook: impl PreampHook) -> PreampMute {
+        PreampMute {
+            base: worker("Mute"),
+            channel,
+            muted,
+            hook: Box::new(hook),
+        }
+    }
+
+    /// Whether it is muted.
+    pub fn is_muted(&self) -> bool {
+        self.muted
+    }
+
+    /// Mirrors a value the host read from its store, at boot: sets nothing,
+    /// saves nothing, raises `PropertyChanged` when it changes.
+    pub fn mirror(&mut self, cx: &mut Context<'_>, muted: bool) {
+        if self.muted != muted {
+            self.muted = muted;
+            cx.property_changed(oca_mute::PROP_STATE, &state_of(muted));
+        }
+    }
+
+    /// Mutes or unmutes as `SetState` does.
+    pub fn set(&mut self, cx: &mut Context<'_>, muted: bool) -> Result<(), OcaStatus> {
+        if self.muted == muted {
+            return Ok(());
+        }
+        let ch = self.channel;
+        self.hook.set_mute(ch, muted)?;
+        if self.hook.save(ch, PreampItem::Mute(muted)).is_err() {
+            let _ = self.hook.set_mute(ch, !muted);
+            return Err(OcaStatus::DeviceError);
+        }
+        self.mirror(cx, muted);
+        Ok(())
+    }
+}
+
+fn state_of(muted: bool) -> OcaMuteState {
+    if muted {
+        OcaMuteState::Muted
+    } else {
+        OcaMuteState::Unmuted
+    }
+}
+
+impl OcaRoot for PreampMute {}
+impl_worker!(PreampMute, base);
+impl OcaActuator for PreampMute {}
+
+impl OcaMute for PreampMute {
+    fn get_state(&mut self, _cx: &mut Context<'_>) -> Result<OcaMuteState, OcaStatus> {
+        Ok(state_of(self.muted))
+    }
+
+    fn set_state(&mut self, cx: &mut Context<'_>, state: OcaMuteState) -> Result<(), OcaStatus> {
+        PreampMute::set(self, cx, state == OcaMuteState::Muted)
+    }
+}
+
+impl_object!(PreampMute, OcaMute, anyway_control_model::OCA_MUTE);
+
+/// A preamp's low cut: the ready-made high-pass [`FilterClassical`]
+/// (20 Hz to 500 Hz at 80 Hz, Butterworth, order 1 to 4 at 2) that sets
+/// the hardware ([`PreampHook::set_low_cut`]). Switching it (the worker's
+/// `Enabled`) is saved before the answer; its frequency and order are saved
+/// lazily. Its passband and shape are fixed (`NotImplemented`).
+pub struct PreampLowCut {
+    inner: FilterClassical,
+    channel: u16,
+    hook: Box<dyn PreampHook>,
+}
+
+impl core::fmt::Debug for PreampLowCut {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("PreampLowCut")
+            .field("channel", &self.channel)
+            .field("inner", &self.inner)
+            .finish_non_exhaustive()
+    }
+}
+
+impl PreampLowCut {
+    /// The low cut of `channel`, off.
+    pub fn new(channel: u16, hook: impl PreampHook) -> PreampLowCut {
+        PreampLowCut {
+            inner: FilterClassical::low_cut("Low cut", false),
+            channel,
+            hook: Box::new(hook),
+        }
+    }
+
+    /// What it is set to.
+    pub fn get(&self) -> LowCut {
+        LowCut {
+            enabled: self.inner.enabled(),
+            hz: self.inner.frequency(),
+            order: self.inner.order(),
+        }
+    }
+
+    /// Mirrors what the host read from its store, at boot: sets nothing,
+    /// saves nothing, raises `PropertyChanged` for what changes.
+    pub fn mirror(&mut self, cx: &mut Context<'_>, low_cut: LowCut) -> Result<(), OcaStatus> {
+        OcaWorker::set_enabled(&mut self.inner, cx, low_cut.enabled)?;
+        OcaFilterClassical::set_frequency(&mut self.inner, cx, low_cut.hz)?;
+        OcaFilterClassical::set_order(&mut self.inner, cx, low_cut.order)
+    }
+
+    /// Applies `next` to the hardware, then to the object (which raises
+    /// what changed), then saves `item` before the answer or lazily.
+    fn change(
+        &mut self,
+        cx: &mut Context<'_>,
+        next: LowCut,
+        item: PreampItem,
+        lazy: bool,
+    ) -> Result<(), OcaStatus> {
+        let was = self.get();
+        if next == was {
+            return Ok(());
+        }
+        let ch = self.channel;
+        self.hook.set_low_cut(ch, next)?;
+        if lazy {
+            self.hook.save_lazy(ch, item);
+        } else if self.hook.save(ch, item).is_err() {
+            let _ = self.hook.set_low_cut(ch, was);
+            return Err(OcaStatus::DeviceError);
+        }
+        self.mirror(cx, next)
+    }
+
+    fn fits_frequency(&mut self, cx: &mut Context<'_>, hz: f32) -> Result<(), OcaStatus> {
+        let (_, min, max) = OcaFilterClassical::get_frequency(&mut self.inner, cx)?;
+        if !hz.is_finite() || hz < min || hz > max {
+            return Err(OcaStatus::ParameterOutOfRange);
+        }
+        Ok(())
+    }
+
+    fn fits_order(&mut self, cx: &mut Context<'_>, order: u16) -> Result<(), OcaStatus> {
+        let (_, min, max) = OcaFilterClassical::get_order(&mut self.inner, cx)?;
+        if !(min..=max).contains(&order) {
+            return Err(OcaStatus::ParameterOutOfRange);
+        }
+        Ok(())
+    }
+}
+
+impl OcaRoot for PreampLowCut {}
+impl OcaActuator for PreampLowCut {}
+
+impl OcaWorker for PreampLowCut {
+    fn get_enabled(&mut self, cx: &mut Context<'_>) -> Result<bool, OcaStatus> {
+        OcaWorker::get_enabled(&mut self.inner, cx)
+    }
+
+    fn set_enabled(&mut self, cx: &mut Context<'_>, enabled: bool) -> Result<(), OcaStatus> {
+        let next = LowCut {
+            enabled,
+            ..self.get()
+        };
+        self.change(cx, next, PreampItem::LowCut(enabled), false)
+    }
+
+    fn get_label(&mut self, cx: &mut Context<'_>) -> Result<String, OcaStatus> {
+        OcaWorker::get_label(&mut self.inner, cx)
+    }
+
+    fn set_label(&mut self, cx: &mut Context<'_>, label: String) -> Result<(), OcaStatus> {
+        OcaWorker::set_label(&mut self.inner, cx, label)
+    }
+
+    fn get_owner(&mut self, cx: &mut Context<'_>) -> Result<u32, OcaStatus> {
+        OcaWorker::get_owner(&mut self.inner, cx)
+    }
+
+    fn get_latency(&mut self, cx: &mut Context<'_>) -> Result<f32, OcaStatus> {
+        OcaWorker::get_latency(&mut self.inner, cx)
+    }
+
+    fn set_latency(&mut self, cx: &mut Context<'_>, latency: f32) -> Result<(), OcaStatus> {
+        OcaWorker::set_latency(&mut self.inner, cx, latency)
+    }
+
+    fn get_path(&mut self, cx: &mut Context<'_>) -> Result<(Vec<String>, Vec<u32>), OcaStatus> {
+        OcaWorker::get_path(&mut self.inner, cx)
+    }
+}
+
+impl OcaFilterClassical for PreampLowCut {
+    fn get_frequency(&mut self, cx: &mut Context<'_>) -> Result<(f32, f32, f32), OcaStatus> {
+        OcaFilterClassical::get_frequency(&mut self.inner, cx)
+    }
+
+    fn set_frequency(&mut self, cx: &mut Context<'_>, frequency: f32) -> Result<(), OcaStatus> {
+        self.fits_frequency(cx, frequency)?;
+        let next = LowCut {
+            hz: frequency,
+            ..self.get()
+        };
+        self.change(cx, next, PreampItem::LowCutFrequency(frequency), true)
+    }
+
+    fn get_passband(&mut self, cx: &mut Context<'_>) -> Result<OcaFilterPassband, OcaStatus> {
+        OcaFilterClassical::get_passband(&mut self.inner, cx)
+    }
+
+    fn set_passband(
+        &mut self,
+        _cx: &mut Context<'_>,
+        _passband: OcaFilterPassband,
+    ) -> Result<(), OcaStatus> {
+        Err(OcaStatus::NotImplemented)
+    }
+
+    fn get_shape(&mut self, cx: &mut Context<'_>) -> Result<OcaClassicalFilterShape, OcaStatus> {
+        OcaFilterClassical::get_shape(&mut self.inner, cx)
+    }
+
+    fn set_shape(
+        &mut self,
+        _cx: &mut Context<'_>,
+        _shape: OcaClassicalFilterShape,
+    ) -> Result<(), OcaStatus> {
+        Err(OcaStatus::NotImplemented)
+    }
+
+    fn get_order(&mut self, cx: &mut Context<'_>) -> Result<(u16, u16, u16), OcaStatus> {
+        OcaFilterClassical::get_order(&mut self.inner, cx)
+    }
+
+    fn set_order(&mut self, cx: &mut Context<'_>, order: u16) -> Result<(), OcaStatus> {
+        self.fits_order(cx, order)?;
+        let next = LowCut {
+            order,
+            ..self.get()
+        };
+        self.change(cx, next, PreampItem::LowCutOrder(order), true)
+    }
+
+    fn get_parameter(&mut self, cx: &mut Context<'_>) -> Result<(f32, f32, f32), OcaStatus> {
+        OcaFilterClassical::get_parameter(&mut self.inner, cx)
+    }
+
+    fn set_parameter(&mut self, _cx: &mut Context<'_>, _parameter: f32) -> Result<(), OcaStatus> {
+        Err(OcaStatus::NotImplemented)
+    }
+
+    fn set_multiple(
+        &mut self,
+        cx: &mut Context<'_>,
+        mask: OcaParameterMask,
+        frequency: f32,
+        _passband: OcaFilterPassband,
+        _shape: OcaClassicalFilterShape,
+        order: u16,
+        _parameter: f32,
+    ) -> Result<(), OcaStatus> {
+        let bit = |n: u16| mask.0 & (1 << n) != 0;
+        if bit(1) || bit(2) || bit(4) {
+            return Err(OcaStatus::NotImplemented);
+        }
+        if bit(0) {
+            self.fits_frequency(cx, frequency)?;
+        }
+        if bit(3) {
+            self.fits_order(cx, order)?;
+        }
+        let mut next = self.get();
+        if bit(0) {
+            next.hz = frequency;
+        }
+        if bit(3) {
+            next.order = order;
+        }
+        let was = self.get();
+        if next == was {
+            return Ok(());
+        }
+        let ch = self.channel;
+        self.hook.set_low_cut(ch, next)?;
+        if next.hz != was.hz {
+            self.hook
+                .save_lazy(ch, PreampItem::LowCutFrequency(next.hz));
+        }
+        if next.order != was.order {
+            self.hook.save_lazy(ch, PreampItem::LowCutOrder(next.order));
+        }
+        self.mirror(cx, next)
+    }
+}
+
+impl_object!(
+    PreampLowCut,
+    OcaFilterClassical,
+    anyway_control_model::OCA_FILTER_CLASSICAL
+);
+
 /// The objects of one preamp channel, as [`add_channel`] made them.
 #[derive(Clone, Copy, Debug)]
 pub struct PreampChannel {
@@ -320,15 +675,16 @@ pub struct PreampChannel {
     pub gain: Handle<PreampGain>,
     pub pad: Handle<PreampSwitch>,
     pub phantom: Handle<PreampSwitch>,
-    pub low_cut: Handle<FilterClassical>,
+    pub low_cut: Handle<PreampLowCut>,
     pub meter: Handle<AudioLevelSensor>,
-    pub mute: Handle<Mute>,
+    pub mute: Handle<PreampMute>,
 }
 
 /// Adds preamp channel `channel` (from 1) to `parent`: a block of role
 /// `Input <channel>` holding `Gain` (over `gain`, at its low end), `Pad`,
-/// `Phantom` (both off), `Low cut` (off), `Meter` (-96 to 0 dBFS) and
-/// `Mute` (not muted), each sharing a clone of `hook`.
+/// `Phantom` (both off), `Low cut` (off, [`PreampLowCut`]), `Meter` (-96 to
+/// 0 dBFS) and `Mute` (not muted, [`PreampMute`]), each sharing a clone of
+/// `hook`. The host then mirrors what its store holds into them.
 pub fn add_channel<H: PreampHook + Clone>(
     device: &mut Device,
     parent: Handle<Block>,
@@ -354,11 +710,11 @@ pub fn add_channel<H: PreampHook + Clone>(
         phantom: device.add(
             block,
             "Phantom",
-            PreampSwitch::new(SwitchKind::Phantom, channel, hook),
+            PreampSwitch::new(SwitchKind::Phantom, channel, hook.clone()),
         )?,
-        low_cut: device.add(block, "Low cut", FilterClassical::low_cut("Low cut", false))?,
+        low_cut: device.add(block, "Low cut", PreampLowCut::new(channel, hook.clone()))?,
         meter: device.add(block, "Meter", AudioLevelSensor::new("Meter", -96.0..=0.0))?,
-        mute: device.add(block, "Mute", Mute::new("Mute", false))?,
+        mute: device.add(block, "Mute", PreampMute::new(channel, false, hook))?,
     })
 }
 

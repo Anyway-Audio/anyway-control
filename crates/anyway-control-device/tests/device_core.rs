@@ -8,7 +8,7 @@
 //! rules and the lazy saver.
 
 use anyway_control_device::controls::preamp::{
-    add_channel, LazySaver, PreampHook, PreampItem, LAZY_SAVE_MS,
+    add_channel, LazySaver, LowCut, PreampHook, PreampItem, LAZY_SAVE_MS,
 };
 use anyway_control_device::controls::*;
 use anyway_control_device::firmware::{
@@ -23,11 +23,11 @@ use anyway_control_model::{
     object_numbers, oca_counter_set_agent as csa, oca_device_manager,
     oca_device_time_manager as dtm, oca_filter_classical as fc, oca_firmware_manager as fw,
     oca_gain, oca_identification_actuator, oca_level_sensor, oca_media_clock3,
-    oca_media_clock_manager as mcm, oca_subscription_manager as sm, oca_switch, oca_time_source,
-    OcaClassicalFilterShape, OcaComponent, OcaCounter, OcaCounterSet, OcaEvent, OcaEventID,
-    OcaFilterPassband, OcaMediaClockRate, OcaNotificationDeliveryMode, OcaParameterMask,
-    OcaResetCause, OcaStatus, OcaTime, OcaTimeDeliveryMechanism, OcaTimeSourceSyncStatus,
-    OcaVersion, PropertyId,
+    oca_media_clock_manager as mcm, oca_mute, oca_subscription_manager as sm, oca_switch,
+    oca_time_source, oca_worker, OcaClassicalFilterShape, OcaComponent, OcaCounter, OcaCounterSet,
+    OcaEvent, OcaEventID, OcaFilterPassband, OcaMediaClockRate, OcaMuteState,
+    OcaNotificationDeliveryMode, OcaParameterMask, OcaResetCause, OcaStatus, OcaTime,
+    OcaTimeDeliveryMechanism, OcaTimeSourceSyncStatus, OcaVersion, PropertyId,
 };
 use anyway_control_ocp1::{decode_pdu, Pdu, PropertyChangedRaw};
 use std::sync::{Arc, Mutex};
@@ -143,9 +143,28 @@ struct Flash {
     image: Arc<Mutex<Vec<u8>>>,
 }
 
+const MODEL: [u8; 4] = *b"TEST";
+
+/// An image of `body`, with its header.
+fn image(body: &[u8]) -> Vec<u8> {
+    let mut img = ImageHeader {
+        model_code: MODEL,
+        version: ComponentVersion::new(MAIN_IMAGE, 2, 0, 0),
+        length: body.len() as u32,
+        digest: [0; 32],
+    }
+    .to_bytes()
+    .to_vec();
+    img.extend_from_slice(body);
+    img
+}
+
 impl FirmwareHost for Flash {
     fn versions(&self) -> Vec<ComponentVersion> {
         vec![ComponentVersion::new(MAIN_IMAGE, 1, 2, 3)]
+    }
+    fn model_code(&self) -> [u8; 4] {
+        MODEL
     }
     fn locked(&self) -> bool {
         *self.locked.lock().unwrap()
@@ -194,7 +213,7 @@ fn firmware_device(flash: Flash) -> (Device, Peer) {
         root,
         object_numbers::FIRMWARE_MANAGER,
         "FirmwareManager",
-        FirmwareManager::new(flash).with_max_chunk(4),
+        FirmwareManager::new(flash).with_max_chunk(64),
     )
     .unwrap();
     let p = Peer::connect(&mut dev);
@@ -237,21 +256,35 @@ fn an_update_runs_in_order_and_ends_on_trial() {
             &(main_component(),),
         )
         .unwrap();
+    let img = image(b"abcdef");
     let () = p
-        .call(&mut dev, FWM, fw::ADD_IMAGE_DATA, &(7u32, b"abcd".to_vec()))
+        .call(
+            &mut dev,
+            FWM,
+            fw::ADD_IMAGE_DATA,
+            &(7u32, img[..64].to_vec()),
+        )
         .unwrap();
     // A chunk past the limit, and an ID out of sequence.
+    let r: Result<(), _> = p.call(&mut dev, FWM, fw::ADD_IMAGE_DATA, &(8u32, vec![0u8; 65]));
+    assert_eq!(r, Err(OcaStatus::ParameterOutOfRange));
     let r: Result<(), _> = p.call(
         &mut dev,
         FWM,
         fw::ADD_IMAGE_DATA,
-        &(8u32, b"abcde".to_vec()),
+        &(9u32, img[64..].to_vec()),
     );
-    assert_eq!(r, Err(OcaStatus::ParameterOutOfRange));
-    let r: Result<(), _> = p.call(&mut dev, FWM, fw::ADD_IMAGE_DATA, &(9u32, b"ef".to_vec()));
     assert_eq!(r, Err(OcaStatus::InvalidRequest));
+    // Past the body the header states.
+    let r: Result<(), _> = p.call(&mut dev, FWM, fw::ADD_IMAGE_DATA, &(8u32, b"efg".to_vec()));
+    assert_eq!(r, Err(OcaStatus::ParameterOutOfRange));
     let () = p
-        .call(&mut dev, FWM, fw::ADD_IMAGE_DATA, &(8u32, b"ef".to_vec()))
+        .call(
+            &mut dev,
+            FWM,
+            fw::ADD_IMAGE_DATA,
+            &(8u32, img[64..].to_vec()),
+        )
         .unwrap();
     // Not verified: the component cannot end.
     let r: Result<(), _> = p.call(&mut dev, FWM, fw::END_ACTIVE_IMAGE_UPDATE, &());
@@ -265,7 +298,7 @@ fn an_update_runs_in_order_and_ends_on_trial() {
         .call(&mut dev, FWM, fw::END_ACTIVE_IMAGE_UPDATE, &())
         .unwrap();
     let () = p.call(&mut dev, FWM, fw::END_UPDATE_PROCESS, &()).unwrap();
-    assert_eq!(*flash.image.lock().unwrap(), b"abcdef");
+    assert_eq!(*flash.image.lock().unwrap(), img);
     assert_eq!(
         *flash.log.lock().unwrap(),
         ["start", "begin 1", "verified", "reboot on trial"]
@@ -313,6 +346,74 @@ fn a_new_start_abandons_the_open_process() {
         .call(&mut dev, FWM, fw::START_UPDATE_PROCESS, &())
         .unwrap();
     assert_eq!(*flash.log.lock().unwrap(), ["start", "abandon", "start"]);
+}
+
+/// Starts an update of component 1 and sends `img` in chunks of 64.
+fn send(dev: &mut Device, p: &mut Peer, img: &[u8]) {
+    let () = p.call(dev, FWM, fw::START_UPDATE_PROCESS, &()).unwrap();
+    let () = p
+        .call(
+            dev,
+            FWM,
+            fw::BEGIN_ACTIVE_IMAGE_UPDATE,
+            &(main_component(),),
+        )
+        .unwrap();
+    for (n, c) in img.chunks(64).enumerate() {
+        let () = p
+            .call(dev, FWM, fw::ADD_IMAGE_DATA, &(n as u32, c.to_vec()))
+            .unwrap();
+    }
+}
+
+#[test]
+fn the_manager_checks_the_header_before_the_host() {
+    let flash = Flash::default();
+    let (mut dev, mut p) = firmware_device(flash.clone());
+    let verify = |dev: &mut Device, p: &mut Peer| -> Result<(), OcaStatus> {
+        p.call(dev, FWM, fw::VERIFY_IMAGE, &(b"good".to_vec(),))
+    };
+    // No header at all.
+    send(&mut dev, &mut p, b"plain bytes");
+    assert_eq!(verify(&mut dev, &mut p), Err(OcaStatus::ProcessingFailed));
+    // Another model.
+    let mut other = image(b"body");
+    other[6..10].copy_from_slice(b"ELSE");
+    send(&mut dev, &mut p, &other);
+    assert_eq!(verify(&mut dev, &mut p), Err(OcaStatus::ProcessingFailed));
+    // Another component than the one begun.
+    let mut comp = image(b"body");
+    comp[10..12].copy_from_slice(&2u16.to_be_bytes());
+    send(&mut dev, &mut p, &comp);
+    assert_eq!(verify(&mut dev, &mut p), Err(OcaStatus::ProcessingFailed));
+    // Shorter than the header says.
+    let img = image(b"body");
+    send(&mut dev, &mut p, &img[..img.len() - 1]);
+    assert_eq!(verify(&mut dev, &mut p), Err(OcaStatus::ProcessingFailed));
+    assert!(
+        !flash.log.lock().unwrap().iter().any(|l| l == "verified"),
+        "the host was never asked"
+    );
+    send(&mut dev, &mut p, &img);
+    verify(&mut dev, &mut p).unwrap();
+}
+
+#[test]
+fn an_update_belongs_to_its_session() {
+    let flash = Flash::default();
+    let (mut dev, mut p) = firmware_device(flash.clone());
+    let mut other = Peer::connect_as(&mut dev, grant(Role::Admin));
+    send(&mut dev, &mut p, &image(b"body"));
+    let r: Result<(), _> = other.call(&mut dev, FWM, fw::VERIFY_IMAGE, &(b"good".to_vec(),));
+    assert_eq!(r, Err(OcaStatus::InvalidRequest));
+    let r: Result<(), _> = other.call(&mut dev, FWM, fw::START_UPDATE_PROCESS, &());
+    assert_eq!(r, Err(OcaStatus::InvalidRequest), "nor take it over");
+    // Its session closes: the process is abandoned, and another may start.
+    dev.disconnect(p.session());
+    assert_eq!(flash.log.lock().unwrap().last().unwrap(), "abandon");
+    let () = other
+        .call(&mut dev, FWM, fw::START_UPDATE_PROCESS, &())
+        .unwrap();
 }
 
 #[test]
@@ -578,12 +679,23 @@ impl PreampHook for Bench {
     fn locked(&self) -> bool {
         self.inner.lock().unwrap().locked
     }
-    fn mute_send(&mut self, ch: u16, muted: bool) {
+    fn mute_send(&mut self, ch: u16) {
+        self.inner.lock().unwrap().log.push(format!("mute {ch}"));
+    }
+    fn set_mute(&mut self, ch: u16, muted: bool) -> Result<(), OcaStatus> {
         self.inner
             .lock()
             .unwrap()
             .log
-            .push(format!("mute {ch} {muted}"));
+            .push(format!("channel mute {ch} {muted}"));
+        Ok(())
+    }
+    fn set_low_cut(&mut self, ch: u16, lc: LowCut) -> Result<(), OcaStatus> {
+        self.inner.lock().unwrap().log.push(format!(
+            "low cut {ch} {} {} {}",
+            lc.enabled, lc.hz, lc.order
+        ));
+        Ok(())
     }
     fn set_pad(&mut self, ch: u16, on: bool) -> Result<(), OcaStatus> {
         self.inner
@@ -644,12 +756,8 @@ fn phantom_is_switched_with_the_send_muted_and_saved_before_the_answer() {
         .unwrap();
     assert_eq!(
         bench.inner.lock().unwrap().log,
-        [
-            "mute 1 true",
-            "phantom 1 true",
-            "save 1 Phantom(true)",
-            "mute 1 false"
-        ]
+        // The unmute is the host's, when the ramp has ended.
+        ["mute 1", "phantom 1 true", "save 1 Phantom(true)"]
     );
     assert!(dev.with(ch.phantom, |s, _| s.is_on()));
     let (names,): (Vec<String>,) = op
@@ -688,8 +796,16 @@ fn phantom_is_refused_while_locked_unless_admin() {
             &(1u16,),
         )
         .unwrap();
-    // Turning it off while locked is still an operator's.
-    let () = op
+    // Turning it off while locked is an admin's too (the normal lock
+    // rule: only who holds the device lock changes it).
+    let r: Result<(), _> = op.call(
+        &mut dev,
+        ch.phantom.ono(),
+        oca_switch::SET_POSITION,
+        &(0u16,),
+    );
+    assert_eq!(r, Err(OcaStatus::Locked));
+    let () = admin
         .call(
             &mut dev,
             ch.phantom.ono(),
@@ -697,6 +813,7 @@ fn phantom_is_refused_while_locked_unless_admin() {
             &(0u16,),
         )
         .unwrap();
+    assert!(!dev.with(ch.phantom, |s, _| s.is_on()));
 }
 
 #[test]
@@ -715,7 +832,7 @@ fn no_automatic_actor_turns_phantom_on() {
     dev.with(ch.phantom, |s, cx| s.restore_after_power_loss(cx))
         .unwrap();
     assert!(dev.with(ch.phantom, |s, _| s.is_on()));
-    assert_eq!(bench.inner.lock().unwrap().log[0], "mute 1 true");
+    assert_eq!(bench.inner.lock().unwrap().log[0], "mute 1");
     // And an automatic actor may turn it off.
     dev.with(ch.phantom, |s, cx| s.set_automatic(cx, false))
         .unwrap();
@@ -732,7 +849,72 @@ fn a_failed_save_undoes_the_switch() {
     assert!(!dev.with(ch.pad, |s, _| s.is_on()));
     assert_eq!(
         bench.inner.lock().unwrap().log,
-        ["mute 1 true", "pad 1 true", "pad 1 false", "mute 1 false"]
+        ["mute 1", "pad 1 true", "pad 1 false"]
+    );
+}
+
+#[test]
+fn the_mute_and_the_low_cut_switch_are_saved_before_the_answer() {
+    let (mut dev, bench, ch) = preamp();
+    let mut op = Peer::connect_as(&mut dev, grant(Role::Operator));
+    let () = op
+        .call(
+            &mut dev,
+            ch.mute.ono(),
+            oca_mute::SET_STATE,
+            &(OcaMuteState::Muted,),
+        )
+        .unwrap();
+    assert!(dev.with(ch.mute, |m, _| m.is_muted()));
+    // Enabled is the worker's: an admin's, as the access table has it.
+    let mut admin = Peer::connect_as(&mut dev, grant(Role::Admin));
+    let () = admin
+        .call(
+            &mut dev,
+            ch.low_cut.ono(),
+            oca_worker::SET_ENABLED,
+            &(true,),
+        )
+        .unwrap();
+    assert!(dev.with(ch.low_cut, |l, _| l.get().enabled));
+    assert_eq!(
+        bench.inner.lock().unwrap().log,
+        [
+            "channel mute 1 true",
+            "save 1 Mute(true)",
+            "low cut 1 true 80 2",
+            "save 1 LowCut(true)"
+        ]
+    );
+    // The frequency and the order are saved lazily.
+    let () = op
+        .call(&mut dev, ch.low_cut.ono(), fc::SET_FREQUENCY, &(120.0f32,))
+        .unwrap();
+    let () = op
+        .call(&mut dev, ch.low_cut.ono(), fc::SET_ORDER, &(4u16,))
+        .unwrap();
+    assert_eq!(
+        bench.inner.lock().unwrap().lazy,
+        [
+            PreampItem::LowCutFrequency(120.0),
+            PreampItem::LowCutOrder(4)
+        ]
+    );
+    let r: Result<(), _> = op.call(&mut dev, ch.low_cut.ono(), fc::SET_FREQUENCY, &(10.0f32,));
+    assert_eq!(r, Err(OcaStatus::ParameterOutOfRange));
+    // A failed save switches back.
+    bench.inner.lock().unwrap().fail_save = true;
+    let r: Result<(), _> = op.call(
+        &mut dev,
+        ch.mute.ono(),
+        oca_mute::SET_STATE,
+        &(OcaMuteState::Unmuted,),
+    );
+    assert_eq!(r, Err(OcaStatus::DeviceError));
+    assert!(dev.with(ch.mute, |m, _| m.is_muted()));
+    assert_eq!(
+        bench.inner.lock().unwrap().log.last().unwrap(),
+        "channel mute 1 true"
     );
 }
 
