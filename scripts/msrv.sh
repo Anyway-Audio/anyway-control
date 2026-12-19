@@ -36,6 +36,7 @@ table=(
     "anyway-control-discovery|1.81.0||"
     "anyway-control-discovery|1.85.0|extra|--all-features"
     "anyway-control-discovery|1.85.0|extra|--features net"
+    "anyway-control-nmos|1.85.0||"
 )
 
 if [ "${1:-}" = "--list" ]; then

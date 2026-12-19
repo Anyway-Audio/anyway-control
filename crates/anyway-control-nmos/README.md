@@ -1,0 +1,89 @@
+# anyway-control-nmos
+
+The AMWA NMOS data model in Rust, with no I/O: no sockets, no threads, no
+clock and no random source. Times are passed in (TAI), random bytes are
+passed in, and answers come back as values.
+
+- **IS-04 v1.3** (tag v1.3.3): the Node, Device, Source, Flow, Sender and
+  Receiver resources, read and written as exactly the JSON of the AMWA
+  schemas; the Registration API's request body. Sources, Flows and
+  Receivers are the audio kinds (`urn:x-nmos:format:audio`, raw audio
+  Flows).
+- **Versions and IDs**: TAI `<seconds>:<nanoseconds>` strings
+  (`TaiTime`), versions that only increase (`TaiTime::next_version`),
+  UUIDs in the schemas' form, version 4 from bytes the caller gives and
+  version 5 (name-based) for every ID derived from a node ID
+  (`IdScheme`).
+- **IS-05 v1.1 and v1.2**, RTP: staged and active parameters, the `PATCH`
+  bodies, transport files, `auto` resolution by the schemas' defaults,
+  constraints, activation (immediate, scheduled absolute, scheduled
+  relative, cancel) as a state machine (`is05::Connection`), and bulk.
+  The RTP schemas of the two versions are the same, so one set of types
+  serves both.
+- **BCP-002-01** group hints and **BCP-002-02** asset tags.
+- **IS-09 v1.0**, the read side: the System API's `/global` resource, the
+  heartbeat interval, a PTP domain that differs (reported, never applied),
+  and whether the node is in the system it was in before.
+
+It is an alpha, the model for Anyway Route's NMOS node. Licensed
+AGPL-3.0-or-later, as the rest of Anyway Control.
+
+## Example
+
+```rust
+use anyway_control_nmos::is05::{
+    ActivationMode, Connection, Constraints, SenderLeg, SenderPatch, SenderStaged, Staging,
+};
+use anyway_control_nmos::TaiTime;
+
+let interface = "192.0.2.10".parse().unwrap();
+let staged = SenderStaged {
+    receiver_id: None,
+    master_enable: true,
+    transport_params: vec![SenderLeg::default()],
+};
+let mut sender = Connection::new(staged, Constraints::rtp_sender(&[&[interface]])).unwrap();
+
+// A controller schedules a change two seconds after its request.
+let patch: SenderPatch = serde_json::from_str(
+    r#"{"master_enable": false,
+        "activation": {"mode": "activate_scheduled_relative", "requested_time": "2:0"}}"#,
+)
+.unwrap();
+let now = TaiTime::new(1_800_000_000, 0).unwrap();
+let Staging::Scheduled(pending) = sender.patch(&patch, now).unwrap() else { panic!() };
+assert_eq!(pending.mode, ActivationMode::ScheduledRelative);
+assert_eq!(pending.activation_time, TaiTime::new(1_800_000_002, 0).unwrap());
+
+// Locked until then: another change is refused with 423.
+assert_eq!(sender.patch(&SenderPatch::default(), now).unwrap_err().code, 423);
+
+// The caller's timer, on TAI time, takes the activation when it is due.
+assert!(sender.take_due(now).is_none());
+let (params, _) = sender.take_due(pending.activation_time).unwrap();
+assert!(!params.master_enable);
+assert!(!sender.locked());
+```
+
+## What it does not do
+
+- No HTTP, no DNS-SD, no registration client: those belong to the program
+  that serves the node (for Anyway, Anyway Route). This crate gives them
+  the resources, the answers and the rules.
+- No SDP parser. A Receiver's transport file is held as text; the caller
+  reads it and hands the parameters it found to
+  `ReceiverPatch::fill_from_transport_file`.
+- Audio only for Sources, Flows and Receivers; RTP only for IS-05.
+- Constraints with a `pattern` are served as given but not checked (no
+  regular expression engine here): a `PATCH` against one is answered 500.
+- IS-04 v1.2 and older, IS-05 v1.0, BCP-004-01 receiver capabilities,
+  IS-08, IS-10, IS-12: not yet.
+
+## Tests
+
+Every resource and response the crate writes is checked against the AMWA
+JSON schemas (IS-04 v1.3.3, IS-05 v1.1.2 and v1.2.0, IS-09 v1.0.0), and the
+AMWA examples read and write back unchanged. The schemas and examples are
+copied into `tests/fixtures/amwa` under their own licence (Apache-2.0, with
+the AMWA NOTICE kept; addresses in the examples were changed, see the
+README there). They are not part of the published package.

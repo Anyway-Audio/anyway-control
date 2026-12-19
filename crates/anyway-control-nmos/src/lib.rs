@@ -1,0 +1,17 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 Chase Fiore
+
+#![doc = include_str!("../README.md")]
+#![forbid(unsafe_code)]
+#![warn(missing_docs)]
+
+pub mod bcp002;
+pub mod id;
+pub mod is04;
+pub mod is05;
+pub mod is09;
+mod serde_util;
+pub mod tai;
+
+pub use id::{IdScheme, Uuid, UuidError};
+pub use tai::{TaiTime, TaiTimeError, Version};

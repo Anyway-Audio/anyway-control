@@ -7,6 +7,34 @@ release may break the API.
 Primo Mobile was renamed Anyway Control on 2026-12-17. Entries below this
 note were written under the old names and stay as written.
 
+## Unreleased
+
+- New crate `anyway-control-nmos` (not published yet): the AMWA NMOS data
+  model, with no I/O and no clock (TAI times are passed in).
+  - IS-04 v1.3: `Node`, `Device`, `Source`, `Flow`, `Sender`, `Receiver`
+    (audio Sources, raw audio Flows, audio Receivers) and the Registration
+    API's body (`Registration`), read and written as the v1.3.3 schemas'
+    JSON; `MacAddress`, `ClockIdentity`, `Clock` (PTP and internal).
+  - `TaiTime` (`<seconds>:<nanoseconds>`, also `Version`), with
+    `next_version`, which only increases; `Uuid` in the schemas' form, version 4
+    from bytes the caller gives and version 5; `IdScheme`, every ID of a
+    node derived from its node ID.
+  - IS-05 v1.1 and v1.2 for RTP: `SenderLeg`, `ReceiverLeg` (every key of
+    the RTP schemas, `ext_` kept, `auto` resolved by the schemas'
+    defaults), `SenderStaged`, `ReceiverStaged`, `SenderPatch`,
+    `ReceiverPatch`, `TransportFile`, `Constraints`; `Connection`, the
+    staging and activation state machine (immediate, scheduled absolute
+    and relative, cancel, 423 while a scheduled activation is pending, a
+    refused patch changes nothing); bulk (`parse_bulk`, `BulkItem::run_all`,
+    `BulkResult`); `NmosError`, the error body.
+  - BCP-002-01 `GroupHint` and BCP-002-02 `Asset` tags.
+  - IS-09 v1.0, read side: `Global` (the `/global` resource), the
+    heartbeat interval, `domain_mismatch` (reported, never applied), and
+    `SystemChange` (the same system or another).
+  - Tested against the AMWA JSON schemas (IS-04 v1.3.3, IS-05 v1.1.2 and
+    v1.2.0, IS-09 v1.0.0) with the `boon` validator (a dev-dependency), and
+    the AMWA examples round-trip unchanged.
+
 ## 0.1.0-alpha.9 (2026-12-18)
 
 - `anyway-control-net` (feature `web`): an allowed-origins list that can
