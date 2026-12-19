@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Chase Fiore
 
 use crate::subscriptions::Subscriptions;
-use crate::Tree;
+use crate::{Grant, Tree};
 use alloc::vec::Vec;
 use anyway_control_model::{oca_root, EventId, OcaPropertyChangeType, PropertyId};
 use anyway_control_ocp1::{to_bytes, Encode, EncodeError};
@@ -33,6 +33,7 @@ pub struct Context<'a> {
     events: &'a mut Vec<RaisedEvent>,
     subscriptions: Option<&'a mut Subscriptions>,
     dropped: u32,
+    grant: Option<&'a Grant>,
 }
 
 impl<'a> Context<'a> {
@@ -53,7 +54,14 @@ impl<'a> Context<'a> {
             events,
             subscriptions,
             dropped: 0,
+            grant: None,
         }
+    }
+
+    /// The same context, for a call made by a session holding `grant`.
+    pub(crate) fn with_grant(mut self, grant: &'a Grant) -> Context<'a> {
+        self.grant = Some(grant);
+        self
     }
 
     /// The object number of the object being called.
@@ -64,6 +72,14 @@ impl<'a> Context<'a> {
     /// The session that made the call; `None` when the device's own code did.
     pub fn session(&self) -> Option<SessionId> {
         self.session
+    }
+
+    /// What the calling session was granted (who, which role, by which
+    /// way, from where); `None` when the device's own code made the call.
+    /// An object that must decide by role (a change refused while the
+    /// device is locked unless the caller is an admin, say) reads it here.
+    pub fn grant(&self) -> Option<&Grant> {
+        self.grant
     }
 
     /// The device's object tree.

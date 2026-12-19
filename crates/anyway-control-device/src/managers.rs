@@ -8,7 +8,7 @@
 use crate::base::{cut_text, MAX_TEXT_LEN};
 use crate::generated::{OcaDeviceManager, OcaManager, OcaRoot, OcaSubscriptionManager};
 use crate::subscriptions::{Style, Subscription, Subscriptions, MAX_CONTEXT_LEN};
-use crate::{impl_object, Context, DeviceInfo, SessionId};
+use crate::{impl_object, Context, DeviceInfo, Grant, SessionId};
 use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -70,6 +70,20 @@ pub trait DeviceManagerHook: Send + 'static {
     ) -> Result<OcaString, OcaStatus> {
         let _ = from;
         Ok(name)
+    }
+
+    /// `SetDeviceName` (3.5) with what the calling session was granted
+    /// (`None` for local code), for a hook that decides by who asks. By
+    /// default it calls [`DeviceManagerHook::set_device_name`]; the
+    /// manager always calls this one.
+    fn set_device_name_granted(
+        &mut self,
+        from: Option<SessionId>,
+        grant: Option<&Grant>,
+        name: OcaString,
+    ) -> Result<OcaString, OcaStatus> {
+        let _ = grant;
+        self.set_device_name(from, name)
     }
 
     /// `SetDeviceRole` (3.8). Once accepted, `GetDeviceRole` answers the
@@ -145,6 +159,9 @@ pub struct DeviceManager {
     /// What `GetOperationalState` answers: the device's own say, normal
     /// operation until it sets another.
     operational_state: OcaDeviceOperationalState,
+    /// What `GetResetCause` answers: the device's own say, `PowerOn` until
+    /// it sets another.
+    reset_cause: OcaResetCause,
     hook: Option<Box<dyn DeviceManagerHook>>,
 }
 
@@ -158,6 +175,7 @@ impl core::fmt::Debug for DeviceManager {
             .field("message", &self.message)
             .field("logging_enabled", &self.logging_enabled)
             .field("operational_state", &self.operational_state)
+            .field("reset_cause", &self.reset_cause)
             .field("hook", &self.hook.is_some())
             .finish()
     }
@@ -226,8 +244,23 @@ impl DeviceManager {
                 generic: OcaDeviceGenericState::NormalOperation,
                 details: Vec::new(),
             },
+            reset_cause: OcaResetCause::PowerOn,
             hook: None,
         }
+    }
+
+    /// Sets what `GetResetCause` (3.15) answers: why the device last
+    /// started, as its host knows it (a watchdog's `InternalError`, an
+    /// `Upgrade` after new firmware, an `ExternalRequest` after a restart
+    /// a controller asked for). The device starts with `PowerOn`. The
+    /// model gives the property no change event, so nothing is raised.
+    pub fn set_reset_cause(&mut self, cause: OcaResetCause) {
+        self.reset_cause = cause;
+    }
+
+    /// What `GetResetCause` answers.
+    pub fn reset_cause(&self) -> OcaResetCause {
+        self.reset_cause
     }
 
     /// Sets the device's operational state (property 3.17), which
@@ -258,6 +291,11 @@ impl DeviceManager {
             &mut self.operational_state,
             state,
         );
+    }
+
+    /// The operational state held.
+    pub fn operational_state(&self) -> &OcaDeviceOperationalState {
+        &self.operational_state
     }
 
     /// Sets the hook that decides `SetDeviceName`, `SetDeviceRole`,
@@ -305,7 +343,7 @@ impl OcaDeviceManager for DeviceManager {
     fn set_device_name(&mut self, cx: &mut Context<'_>, name: OcaString) -> Result<(), OcaStatus> {
         let mut name = checked(name)?;
         if let Some(hook) = &mut self.hook {
-            name = decided_text(hook.set_device_name(cx.session(), name))?;
+            name = decided_text(hook.set_device_name_granted(cx.session(), cx.grant(), name))?;
         }
         keep(
             cx,
@@ -416,7 +454,7 @@ impl OcaDeviceManager for DeviceManager {
     }
 
     fn get_reset_cause(&mut self, _cx: &mut Context<'_>) -> Result<OcaResetCause, OcaStatus> {
-        Ok(OcaResetCause::PowerOn)
+        Ok(self.reset_cause)
     }
 
     fn get_message(&mut self, _cx: &mut Context<'_>) -> Result<OcaString, OcaStatus> {

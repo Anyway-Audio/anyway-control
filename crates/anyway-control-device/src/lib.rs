@@ -14,6 +14,7 @@ mod block;
 mod context;
 pub mod controls;
 mod device;
+pub mod firmware;
 mod handle;
 mod locks;
 /// One trait per class of the model, for a device author to implement, and
@@ -28,6 +29,7 @@ mod setup;
 mod subscriptions;
 #[cfg(feature = "test-support")]
 pub mod testing;
+mod time;
 mod tree;
 
 pub use access::{is_read, method_access, Access, Need, Role};
@@ -40,10 +42,12 @@ pub use base::{AgentBase, WorkerBase};
 pub use block::Block;
 pub use context::{Context, RaisedEvent, SessionId};
 pub use device::{Admitted, Device};
+pub use firmware::{FirmwareHost, FirmwareManager};
 pub use handle::{AddError, Handle};
 pub use managers::{DeviceManager, DeviceManagerHook, SubscriptionManager};
 pub use object::{ClassDispatch, Object};
 pub use setup::{DeviceInfo, Limits};
+pub use time::{DeviceClock, DeviceTimeManager, MediaClockManager};
 pub use tree::Tree;
 
 /// The object model (`anyway-control-model`): class descriptions, method,
@@ -85,7 +89,7 @@ pub const PROVISIONAL: &[&str] = &[
     "every other field of OcaManufacturer and OcaProduct is empty or zero",
     "GetDeviceRole answers an empty string until a DeviceManagerHook accepts a role",
     "GetMessage answers an empty string until a DeviceManagerHook accepts a message",
-    "GetResetCause answers PowerOn",
+    "GetResetCause answers PowerOn until the device sets another with DeviceManager::set_reset_cause; the model gives ResetCause no change event, so a change raises nothing",
     "GetOperationalState answers NormalOperation with no details until the device sets another with DeviceManager::set_operational_state",
     "set_operational_state keeps the generic state and the details as the device gives them, without checking the details; PropertyChanged for property 3.17 is raised when either differs from the one held",
     "the subscription manager is always present at object 4",
@@ -211,4 +215,15 @@ pub const PROVISIONAL: &[&str] = &[
     "read-only sessions hold at most Limits::read_only_seats of the session table (max_read_only_sessions, by default half of max_sessions rounded down); a read-only newcomer past it, or one arriving at a full table, may take the place of a read-only session only, under the idle rule, and is refused otherwise",
     "with the session table full, a full newcomer takes the place of a read-only session while any is open (the idle one silent longest, else the one silent longest, lowest id on a tie, whatever its heartbeat), and of a full session, by the idle rule, only when none is",
     "Device::set_access or set_role releases a session's locks (announcing their end) and turns notifications it turned off on again when its new role loses Need::Administer or Need::Operate that the old one met; its subscriptions stay",
+    "Limits::admin_seats seats are kept for admin sessions: while fewer admins than that are open, a newcomer that is not an admin sees the table as full that many seats early, less the admins open, and is admitted only under the rules of a full table",
+    "Limits::small() is the device core's minimum: 8 sessions, 4 read-only seats, 256 subscriptions per session, 64 KiB queued per session, one admin seat",
+    "the firmware manager's update runs StartUpdateProcess, BeginActiveImageUpdate, AddImageData (consecutive IDs from the first given, each chunk 1 to max_chunk bytes, 8 KiB by default), VerifyImage, EndActiveImageUpdate, EndUpdateProcess; a step out of that order is InvalidRequest, a new StartUpdateProcess from the same session abandons an open process, a step from another session is InvalidRequest, the process is abandoned when its session closes, every step but GetComponentVersions answers Locked while the host's lock is on and NotImplemented for a hosted program, and BeginPassiveComponentUpdate answers NotImplemented",
+    "the firmware image header is AWFW, header version 1, model code, component, version, body length and SHA-256 of the body, 60 bytes big-endian; component 1 is the main image; VerifyImage is ProcessingFailed before the host is asked unless the header reads, its model code is the host's, its component is the one begun and the bytes written are the header and the body length it states, and a chunk past that length is ParameterOutOfRange",
+    "a ready-made AudioLevelSensor raises PropertyChanged at most once per 100 ms, carrying the peak held since the last one; its law is Peak",
+    "a preamp switch mutes the channel's own send before a pad or phantom change and saves the change before answering, and never unmutes: the host unmutes once the ramp or the relay has settled; a failed save switches it back and answers DeviceError; the preamp's mute and its low cut's on/off are saved before answering, its gain and the low cut's frequency and order lazily; the low cut's on/off needs Operate, like its frequency",
+    "phantom power is changed only by a session's call, on or off, and while the device lock is on only by the session that holds it, with the switch's role (normal lock rules: every other session, and every session while the unit itself holds the lock, is answered Locked); it is turned on otherwise only by PreampSwitch::restore_after_power_loss, and the device's own code is answered PermissionDenied",
+    "a preamp gain takes the hardware's step and raises PropertyChanged with the value taken whenever it differs from the value asked for; it is saved lazily",
+    "FilterClassical's SetMultiple mask bits are 0 frequency, 1 passband, 2 shape, 3 order, 4 parameter; one value out of range refuses the whole call",
+    "a ready-made CounterSetAgent raises nothing when its counters change",
+    "the DeviceTimeManager's SetDeviceTime answers NotImplemented: the device time follows its source",
 ];

@@ -39,6 +39,7 @@ table=(
     # The library only (check, no --tests): its tests need 1.88, for the
     # icu_normalizer 2.4 under the boon dev-dependency; stable builds them.
     "anyway-control-nmos|1.85.0||"
+    "anyway-control-face|1.82.0||--all-features"
 )
 
 if [ "${1:-}" = "--list" ]; then

@@ -70,6 +70,8 @@ macro_rules! valid_sensor {
 
 mod audio;
 mod basic;
+pub mod preamp;
+mod standard;
 mod text;
 
 pub use audio::{Delay, Gain, LevelSensor, Mute, Polarity, Switch};
@@ -78,6 +80,10 @@ pub use basic::{
     Int16Actuator, Int16Sensor, Int32Actuator, Int32Sensor, Int64Actuator, Int64Sensor,
     Int8Actuator, Int8Sensor, Uint16Actuator, Uint16Sensor, Uint32Actuator, Uint32Sensor,
     Uint64Actuator, Uint64Sensor, Uint8Actuator, Uint8Sensor,
+};
+pub use standard::{
+    rate_48k, AudioLevelSensor, CounterSetAgent, FilterClassical, IdentificationActuator,
+    MediaClock3, TimeSource, MAX_COUNTERS, METER_MIN_INTERVAL_MS,
 };
 pub use text::{BitstringActuator, BitstringSensor, StringActuator, StringSensor};
 

@@ -360,6 +360,40 @@ pub struct WebOptions {
     /// its scripts, styles and images in files of its own. A `.wasm` file
     /// must be served as `application/wasm` ([`File::wasm`]).
     pub content_security_policy: &'static str,
+    /// Where `GET /sdp/<endpoint>` finds a send's SDP (default none: the
+    /// path is a file path like any other). With one set, the request is
+    /// answered `200` with `Content-Type: application/sdp` and the text the
+    /// source gives for `<endpoint>`, or `404` when it gives none. Behind
+    /// the same Host rule and peer filter as every request.
+    pub sdp: Option<SdpSource>,
+}
+
+/// The SDPs a device core's listener serves at `/sdp/<endpoint>`: a
+/// function from the path's last part (as requested, not decoded) to the
+/// send's SDP text, `None` when there is no such send. Called on the
+/// listener's task: it must return quickly (read a copy the device keeps).
+#[derive(Clone)]
+pub struct SdpSource(std::sync::Arc<SdpFn>);
+
+/// The function an [`SdpSource`] holds.
+type SdpFn = dyn Fn(&str) -> Option<String> + Send + Sync;
+
+impl SdpSource {
+    /// A source answering with `f`.
+    pub fn new(f: impl Fn(&str) -> Option<String> + Send + Sync + 'static) -> SdpSource {
+        SdpSource(std::sync::Arc::new(f))
+    }
+
+    /// The SDP of `endpoint`.
+    pub fn get(&self, endpoint: &str) -> Option<String> {
+        (self.0)(endpoint)
+    }
+}
+
+impl std::fmt::Debug for SdpSource {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("SdpSource(..)")
+    }
 }
 
 impl Default for WebOptions {
@@ -381,6 +415,7 @@ impl Default for WebOptions {
             headless_grace: HEADLESS_GRACE,
             max_answering_per_address: MAX_ANSWERING_PER_ADDRESS,
             content_security_policy: CONTENT_SECURITY_POLICY,
+            sdp: None,
         }
     }
 }
@@ -392,6 +427,26 @@ impl WebOptions {
             files,
             ..WebOptions::default()
         }
+    }
+
+    /// The options of a device core's listener (the Anyway device
+    /// contract, Provisional): no files; the stateless Origin rule,
+    /// [`OriginPolicy::LocalNetwork`] with no extra hosts (no `Origin`
+    /// accepted, `Origin: null` refused, an `https` origin refused, an
+    /// `http://` origin accepted exactly when its host passes the Host
+    /// rule, any port); the Host rule on every request. Add the SDP source
+    /// with [`WebOptions::with_sdp`].
+    pub fn device_core() -> WebOptions {
+        WebOptions {
+            origin_policy: OriginPolicy::LocalNetwork,
+            ..WebOptions::default()
+        }
+    }
+
+    /// The same options, serving `GET /sdp/<endpoint>` from `sdp`.
+    pub fn with_sdp(mut self, sdp: SdpSource) -> WebOptions {
+        self.sdp = Some(sdp);
+        self
     }
 
     /// Accepts `host` as `Host` (and, under [`OriginPolicy::LocalNetwork`],
@@ -1174,6 +1229,9 @@ struct Answer {
     /// A `HEAD`: no body.
     head_only: bool,
     file: Option<&'static File>,
+    /// A body made for this request (an SDP from [`WebOptions::sdp`]),
+    /// served as `application/sdp`, when there is no file.
+    made: Option<Vec<u8>>,
     /// `Vary: Accept-Encoding`: the path has a gzipped form.
     vary: bool,
     /// One more header line, without its CRLF, or empty.
@@ -1188,6 +1246,7 @@ impl Answer {
             status,
             head_only,
             file: None,
+            made: None,
             vary: false,
             extra: match status {
                 405 => "Allow: GET, HEAD",
@@ -1245,6 +1304,10 @@ async fn answer<S: AsyncRead + AsyncWrite + Unpin>(
                 "Content-Security-Policy: {}\r\n",
                 options.content_security_policy
             );
+        }
+        None if a.made.is_some() => {
+            body = a.made.as_deref().unwrap_or_default();
+            head.push_str("Content-Type: application/sdp\r\n");
         }
         None => {
             error_body = if a.message.is_empty() {
@@ -1496,6 +1559,20 @@ fn route(head: &[u8], options: &WebOptions) -> Route {
     if method != "GET" && method != "HEAD" {
         return refuse(405);
     }
+    if let (Some(endpoint), Some(sdp)) = (path.strip_prefix("/sdp/"), &options.sdp) {
+        return match sdp.get(endpoint) {
+            Some(text) => Route::Answer(Answer {
+                status: 200,
+                head_only,
+                file: None,
+                made: Some(text.into_bytes()),
+                vary: false,
+                extra: "",
+                message: "",
+            }),
+            None => refuse(404),
+        };
+    }
     let path = if path == "/" { options.index } else { path };
     let mut plain = None;
     let mut gzipped = None;
@@ -1516,6 +1593,7 @@ fn route(head: &[u8], options: &WebOptions) -> Route {
         status: 200,
         head_only,
         file: Some(file),
+        made: None,
         vary: gzipped.is_some(),
         extra: "",
         message: "",

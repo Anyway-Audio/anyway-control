@@ -40,7 +40,7 @@ cargo test --workspace
 # the workspace's build a dev-dependency's features are unified for all
 # (anyway-control-discovery's anyway-control-net with controller, say), which could hide a
 # feature another crate forgot to ask for.
-for crate in anyway-control-model anyway-control-ocp1 anyway-control-device anyway-control-client anyway-control-net anyway-control-web anyway-control-discovery anyway-control-nmos anyway-control-gen anyway-control-cli; do
+for crate in anyway-control-model anyway-control-ocp1 anyway-control-device anyway-control-client anyway-control-net anyway-control-web anyway-control-discovery anyway-control-nmos anyway-control-face anyway-control-gen anyway-control-cli; do
     cargo check -p "$crate" --tests
 done
 cargo check -p anyway-control-cli --tests --features test-hooks
@@ -61,6 +61,11 @@ RUSTDOCFLAGS="-D warnings" cargo doc --no-deps -p anyway-control-web --all-featu
 RUSTDOCFLAGS="-D warnings" cargo doc --no-deps -p anyway-control-discovery
 RUSTDOCFLAGS="-D warnings" cargo doc --no-deps -p anyway-control-discovery --all-features
 RUSTDOCFLAGS="-D warnings" cargo doc --no-deps -p anyway-control-nmos
+RUSTDOCFLAGS="-D warnings" cargo doc --no-deps -p anyway-control-face --all-features
+# The face without std or the engine, and each alone.
+cargo check -p anyway-control-face --no-default-features
+cargo check -p anyway-control-face --no-default-features --features engine
+cargo check -p anyway-control-face --no-default-features --features std
 # Each feature of anyway-control-net builds alone.
 cargo check -p anyway-control-net --no-default-features --features device
 cargo check -p anyway-control-net --no-default-features --features controller
@@ -85,6 +90,8 @@ cargo build -p anyway-control-ocp1 --target thumbv7em-none-eabihf
 cargo build -p anyway-control-device --target thumbv7em-none-eabihf
 cargo build -p anyway-control-client --target thumbv7em-none-eabihf
 cargo build -p anyway-control-discovery --target thumbv7em-none-eabihf
+cargo build -p anyway-control-face --target thumbv7em-none-eabihf
+cargo build -p anyway-control-face --features engine --target thumbv7em-none-eabihf
 # The browser's AES70 client is these cores compiled to WebAssembly: they
 # must keep building for wasm32-unknown-unknown, with and without std.
 wasm_targets="$(rustup target list --installed 2>/dev/null || true)"

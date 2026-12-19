@@ -24,7 +24,7 @@ offered for products that cannot ([COMMERCIAL.md](COMMERCIAL.md)). See
 
 The library is seven published crates, all alpha releases at `0.1.0-alpha.9` (AGPL-3.0-or-later; the first release under these names, once published: `0.1.0-alpha.6` was published as the `aes70-*` crates, under MPL-2.0): `anyway-control-model`,
 `anyway-control-ocp1`, `anyway-control-device`, `anyway-control-client`, `anyway-control-net`, `anyway-control-discovery` and `anyway-control-web`
-(`0.1.0-alpha.7` was the first release under the `anyway-control-*` names, for all but `anyway-control-discovery`, which is new in `0.1.0-alpha.8`). An eighth, `anyway-control-nmos` (the NMOS data model), is new and not
+(`0.1.0-alpha.7` was the first release under the `anyway-control-*` names, for all but `anyway-control-discovery`, which is new in `0.1.0-alpha.8`). An eighth, `anyway-control-nmos` (the NMOS data model), and a ninth, `anyway-control-face` (the device core's AES70 face), are new and not
 published yet. Expect them to
 change as the rest of the library is built. Each crate pins the others to the exact same
 version. See "Changes in 0.1.0-alpha.6" (it breaks the API and the wire
@@ -154,6 +154,7 @@ gear:
 - `crates/anyway-control-net/`: the tokio network adapters (device server over TCP and any byte stream); no generated code.
 - `crates/anyway-control-web/`: the browser crate (session, JSON API, wasm exports); no generated code.
 - `crates/anyway-control-nmos/`: the NMOS data model (IS-04, IS-05, BCP-002, IS-09), no I/O; `tests/fixtures/amwa` holds the AMWA schemas and examples (Apache-2.0, their NOTICE kept), not in the published package.
+- `crates/anyway-control-face/`: the device core's AES70 face (`no_std`): the `Host` trait, the transport, AnywayDevice and AnywayEngine objects, the register (`NUMBERS.md`, `numbers.json`) and the in-memory `VirtualHost`; no generated code.
 - `crates/anyway-control-discovery/`: the DNS-SD rules (service types, TXT, instance names, device table, picker), and with feature `net` announce, browse, find and connector over `anyway-dns`; no generated code.
 - `scripts/check.sh`: the full check.
 - `scripts/interop.sh`: checks the wire protocol against AES70py (needs `reference/aes70py` or `pip install aes70py==1.2`, and Python 3.12 or newer; not part of the full check; CI runs it).
@@ -178,7 +179,7 @@ This runs formatting, clippy, the tests, the generator in `--check` mode (skippe
 
 For `anyway-control-web` the check runs clippy (with `wasm`), the documentation, a check with Rust 1.83.0, the `wasm32-unknown-unknown` builds above, and `scripts/web-node-test.sh`: the wasm module, built for Node, against `virtual-amp`'s web listener over WebSocket, then the control page's script, in a stand-in DOM under Node (not a browser), against the same device (about 15 s with the build cached). `scripts/web-page-test.sh` checks the page's files statically (no inline script or style, no URL to anywhere else) and tests its pure logic under Node. That test prints a `SKIP` line with the reason, as the checks above do, when Node, the `wasm32-unknown-unknown` target or the wasm-bindgen CLI is missing (`scripts/web-tools.sh` installs the CLI); with `AES70_REQUIRE_WEB=1`, which CI sets, a missing tool fails the check. A Node older than 22 (the first with `WebSocket` on by default) fails it always. `scripts/controller-check.sh` is run by hand and is not in CI; `scripts/interop.sh` and `scripts/device-check.sh` run in CI's `aes70py` job (AES70py 1.2 from PyPI), and `scripts/web-size.sh` in the Linux job.
 
-The check also builds each crate with the Rust of its `rust-version` (1.81.0 for `anyway-control-model`, `anyway-control-ocp1` and `anyway-control-discovery`, 1.82.0 for `anyway-control-device`, 1.83.0 for `anyway-control-client` and `anyway-control-web`, 1.85.0 for `anyway-control-net`, `anyway-control-nmos` and `anyway-control-discovery` with feature `net`) when that toolchain is installed (`rustup toolchain install 1.85.0 --profile minimal`), and prints a `SKIP` line otherwise; with `AES70_REQUIRE_TOOLCHAINS=1`, which CI sets, a missing toolchain or `wasm32-unknown-unknown` target fails the check.
+The check also builds each crate with the Rust of its `rust-version` (1.81.0 for `anyway-control-model`, `anyway-control-ocp1` and `anyway-control-discovery`, 1.82.0 for `anyway-control-device` and `anyway-control-face`, 1.83.0 for `anyway-control-client` and `anyway-control-web`, 1.85.0 for `anyway-control-net`, `anyway-control-nmos` and `anyway-control-discovery` with feature `net`) when that toolchain is installed (`rustup toolchain install 1.85.0 --profile minimal`), and prints a `SKIP` line otherwise; with `AES70_REQUIRE_TOOLCHAINS=1`, which CI sets, a missing toolchain or `wasm32-unknown-unknown` target fails the check.
 
 Without the model file, the checks and tests that need it print `SKIP: reference model absent` and pass. Set `AES70_REQUIRE_MODEL=1` to make its absence a failure instead, in `scripts/check.sh` and in every test that reads the model:
 

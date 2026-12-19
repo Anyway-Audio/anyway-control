@@ -1,0 +1,761 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 Chase Fiore
+
+//! The register: every number, string and key of the Anyway device core
+//! that a controller sees, one constant each. `NUMBERS.md` says what each
+//! means and keeps the register's rule (a number is taken by adding its row
+//! in the same change; a released number is never reused; a withdrawn row
+//! stays); `numbers.json` is [`numbers_json`]'s output, checked in, and a
+//! test keeps it equal to these constants. Every value is Provisional until
+//! 1.0; after it the register only grows.
+
+use alloc::format;
+use alloc::string::String;
+use alloc::vec::Vec;
+
+use anyway_control_device::model::{EventId, MethodId, PropertyId};
+
+/// The organisation ID in the class IDs. A placeholder, not registered
+/// with the IEEE, chosen so that it cannot be anyone's (its group bit is
+/// set); it changes in one release when the real ID is registered.
+pub const ORGANISATION_ID: [u8; 3] = [0xFF, 0xFF, 0xFF];
+
+/// The version of the device core contract, in GetDeviceInfo and TXT
+/// `anyway=`.
+pub const CORE_VERSION: u16 = 1;
+
+/// The class version of AnywayDevice and of AnywayEngine.
+pub const CLASS_VERSION: u16 = 1;
+
+/// Class indices, the last field of an Anyway class ID.
+pub mod class_index {
+    /// AnywayRouteSubscriptions: withdrawn, never reused (released under
+    /// the placeholder organisation ID).
+    pub const ROUTE_SUBSCRIPTIONS_WITHDRAWN: u16 = 1;
+    /// AnywayDevice.
+    pub const DEVICE: u16 = 2;
+    /// AnywayEngine.
+    pub const ENGINE: u16 = 3;
+    /// Reserved for the sound card's own class, if it needs one.
+    pub const RESERVED_CARD: u16 = 4;
+    /// Reserved for the hub's aggregate class.
+    pub const RESERVED_HUB: u16 = 5;
+    /// The first index kept for testing (AES70-1-2024 6.2.2.5.3 Table 1).
+    pub const TESTING_FIRST: u16 = 0xFF00;
+    /// The last index kept for testing.
+    pub const TESTING_LAST: u16 = 0xFFFE;
+}
+
+/// OcaAgent's class ID.
+pub const OCA_AGENT_CLASS_ID: [u16; 2] = [1, 2];
+
+/// The class ID of the Anyway class of index `index`: OcaAgent's two
+/// fields, the sentinel 65535, then the organisation ID as the reserved
+/// byte 0 with its first byte, and its last two bytes, then the index (the
+/// layout of the model's OcaClassAuthorityID).
+pub const fn class_id(index: u16) -> [u16; 6] {
+    // OcaAgent's class ID (1.2), written out: reading the model's static in
+    // a const fn needs Rust 1.83, and the crate's is 1.82. A test checks
+    // it against the model.
+    let agent = OCA_AGENT_CLASS_ID;
+    let org = ORGANISATION_ID;
+    [
+        agent[0],
+        agent[1],
+        0xFFFF,
+        org[0] as u16,
+        ((org[1] as u16) << 8) | org[2] as u16,
+        index,
+    ]
+}
+
+/// Role strings: controllers find the objects by them.
+pub mod roles {
+    /// The transport object (OcaMediaTransportApplication).
+    pub const STREAMS: &str = "Streams";
+    /// The AnywayDevice object.
+    pub const DEVICE: &str = "Anyway Device";
+    /// The AnywayEngine object.
+    pub const ENGINE: &str = "Anyway Engine";
+}
+
+/// The object numbers a new device gives the face's objects. Controllers
+/// find them by role; these are not contract.
+pub mod objects {
+    /// The transport object.
+    pub const STREAMS: u32 = 4096;
+    /// The AnywayDevice object.
+    pub const DEVICE: u32 = 4097;
+    /// The AnywayEngine object.
+    pub const ENGINE: u32 = 4098;
+}
+
+const fn m(index: u16) -> MethodId {
+    MethodId { level: 3, index }
+}
+
+const fn p(index: u16) -> PropertyId {
+    PropertyId { level: 3, index }
+}
+
+const fn e(index: u16) -> EventId {
+    EventId { level: 3, index }
+}
+
+/// AnywayDevice's members.
+pub mod device {
+    use super::{e, m, p};
+    use anyway_control_device::model::{EventId, MethodId, PropertyId};
+
+    pub const GET_DEVICE_INFO: MethodId = m(1);
+    pub const GET_STATES: MethodId = m(2);
+    pub const GET_SEND_STATES: MethodId = m(3);
+    pub const GET_DEVICE_STATES: MethodId = m(4);
+    pub const REPICK_SEND_GROUP: MethodId = m(5);
+    pub const GET_CLOCK: MethodId = m(6);
+    pub const SET_CLOCK_SETTINGS: MethodId = m(7);
+    pub const GET_HISTORY: MethodId = m(8);
+    pub const GET_MY_ACCESS: MethodId = m(9);
+    pub const GET_LATENCIES: MethodId = m(10);
+    pub const SET_LINK_OFFSET: MethodId = m(11);
+    pub const GET_POWER_LOSS_RESTORE: MethodId = m(12);
+    pub const SET_POWER_LOSS_RESTORE: MethodId = m(13);
+    pub const RESTART: MethodId = m(14);
+    pub const FACTORY_RESET: MethodId = m(15);
+
+    pub const PROP_DEVICE_INFO: PropertyId = p(1);
+    pub const PROP_STATES: PropertyId = p(2);
+    pub const PROP_SEND_STATES: PropertyId = p(3);
+    pub const PROP_DEVICE_STATES: PropertyId = p(4);
+    pub const PROP_CLOCK: PropertyId = p(5);
+    pub const PROP_POWER_LOSS_RESTORE: PropertyId = p(6);
+
+    pub const EVENT_HISTORY_ADDED: EventId = e(1);
+}
+
+/// AnywayEngine's members.
+pub mod engine {
+    use super::{e, m, p};
+    use anyway_control_device::model::{EventId, MethodId, PropertyId};
+
+    pub const GET_STREAMS_SEEN: MethodId = m(1);
+    pub const GET_DEVICES_FOUND: MethodId = m(2);
+    pub const GET_WEB_URL: MethodId = m(3);
+    pub const GET_ALERTS: MethodId = m(4);
+    pub const GET_HEALTH: MethodId = m(5);
+    pub const GET_CLOCK_HISTORY: MethodId = m(6);
+    pub const GET_EVENTS: MethodId = m(7);
+
+    pub const PROP_STREAMS_SEEN: PropertyId = p(1);
+    pub const PROP_DEVICES_FOUND: PropertyId = p(2);
+    pub const PROP_WEB_URL: PropertyId = p(3);
+    pub const PROP_ALERTS: PropertyId = p(4);
+    pub const PROP_HEALTH: PropertyId = p(5);
+
+    pub const EVENT_EVENT_ADDED: EventId = e(1);
+}
+
+/// The Anyway TXT keys, after `txtvers` and `protovers` (and `path`), in
+/// this order.
+pub mod txt {
+    pub const ANYWAY: &str = "anyway";
+    pub const AID: &str = "aid";
+    pub const CAPS: &str = "caps";
+    pub const ST: &str = "st";
+    pub const FW: &str = "fw";
+    /// The longest `fw=` value.
+    pub const FW_MAX_LEN: usize = 23;
+    /// The longest key.
+    pub const KEY_MAX_LEN: usize = 9;
+}
+
+/// Capability bits (`caps=`), by bit number. 16 to 31 are reserved.
+pub mod caps {
+    pub const SENDS: u32 = 0;
+    pub const RECEIVES: u32 = 1;
+    pub const FOLLOWS_BY_NAME: u32 = 2;
+    pub const PAGE_HOST: u32 = 3;
+    pub const ENGINE_FACTS: u32 = 4;
+    pub const NMOS_NODE: u32 = 5;
+    pub const NMOS_PROXY: u32 = 6;
+    pub const ISSUER: u32 = 7;
+    pub const RELAY: u32 = 8;
+    pub const AGGREGATOR: u32 = 9;
+    pub const KEEPER: u32 = 10;
+    pub const SECOND_PORT: u32 = 11;
+    pub const PREAMP: u32 = 12;
+    pub const SECURE_TRANSPORT: u32 = 13;
+    pub const HOSTED: u32 = 14;
+    pub const RTSP: u32 = 15;
+}
+
+/// State bits (`st=` and GetDeviceInfo), by bit number.
+pub mod st {
+    pub const UNCLAIMED: u32 = 0;
+    pub const LOCKED: u32 = 1;
+    pub const FAILSAFE: u32 = 2;
+    pub const STORE_FELL_BACK: u32 = 3;
+    pub const FIRMWARE_TRIAL: u32 = 4;
+    /// Firmware signed by an owner's key, not the release key, is running.
+    pub const UNOFFICIAL_FIRMWARE: u32 = 5;
+    /// The owner-install window is open: a press on the unit lets an
+    /// owner's key be enrolled.
+    pub const OWNER_INSTALL_OPEN: u32 = 6;
+}
+
+/// A receiver's fine state, in GetStates.
+pub mod fine {
+    pub const DISABLED: u8 = 0;
+    pub const MISSING: u8 = 1;
+    pub const FOUND: u8 = 2;
+    pub const RECEIVING: u8 = 3;
+    pub const CONFLICT: u8 = 4;
+    pub const FORMAT_MISMATCH: u8 = 5;
+    pub const NO_OUTPUT_DEVICE: u8 = 6;
+    pub const NO_OUTPUTS: u8 = 7;
+}
+
+/// A receiver's flag bits, in GetStates.
+pub mod flags {
+    pub const UNIT_REPLACED: u16 = 1;
+    pub const RENAMED: u16 = 2;
+    pub const CLOCK_HOLDOVER: u16 = 4;
+    pub const CLOCK_CHANGED: u16 = 8;
+    pub const STREAM_CLOCK: u16 = 16;
+    pub const SECOND_PATH_NOT_PLAYED: u16 = 32;
+    pub const NAME_CONFLICT: u16 = 64;
+    pub const FIRST_PATH_DOWN: u16 = 128;
+    pub const SECOND_PATH_DOWN: u16 = 256;
+    pub const RESYNCING: u16 = 512;
+}
+
+/// A send's fine state, in GetSendStates.
+pub mod send_fine {
+    pub const DISABLED: u8 = 0;
+    pub const SENDING: u8 = 1;
+    pub const OPENING: u8 = 2;
+    pub const NEEDS_WIRED: u8 = 3;
+    pub const NO_NETWORK: u8 = 4;
+    pub const NO_CLOCK: u8 = 5;
+    pub const NO_SOURCE: u8 = 6;
+    pub const SOURCE_MISSING: u8 = 7;
+    pub const FAILED: u8 = 8;
+    pub const UNSUPPORTED: u8 = 9;
+    pub const CONFLICT: u8 = 10;
+    pub const NAME_CONFLICT: u8 = 11;
+}
+
+/// A send's flag bits, in GetSendStates.
+pub mod send_flags {
+    pub const HIGH_LATENCY: u16 = 1;
+    pub const OWN_CLOCK: u16 = 2;
+    pub const PACKETS_FAILING: u16 = 4;
+    pub const SERVING_CLOCK: u16 = 8;
+    pub const NAME_TAKEN: u16 = 16;
+}
+
+/// ErrorHalt's error codes in an endpoint's status.
+pub mod error_halt {
+    pub const NAME_CONFLICT: u16 = 1;
+    pub const FORMAT: u16 = 2;
+    pub const SEND_FORMAT: u16 = 3;
+    pub const SEND_CONFLICT: u16 = 4;
+    pub const SEND_NAME: u16 = 5;
+}
+
+/// Device state codes, in GetDeviceStates and the device manager's
+/// operational state.
+pub mod device_state {
+    pub const NEEDS_WIRED_NETWORK: u16 = 1;
+    pub const NO_INPUT_DEVICE: u16 = 2;
+    /// The store's newest copy did not read; the older one did.
+    pub const STORE_OLDER_COPY: u16 = 3;
+    /// Neither copy of the store read: factory settings.
+    pub const STORE_FACTORY: u16 = 4;
+    /// The first code kept for the sound card.
+    pub const CARD_FIRST: u16 = 16;
+    /// The last code kept for the sound card.
+    pub const CARD_LAST: u16 = 19;
+}
+
+/// The first lines of an endpoint's adaptation data.
+pub mod adaptation {
+    /// A receiver's (input endpoint's).
+    pub const STREAM: &str = "anyway-route-stream 1";
+    /// A send's (output endpoint's).
+    pub const SEND: &str = "anyway-route-send 1";
+    /// A receiver's under the old name: read, never written.
+    pub const LEGACY_STREAM: &str = "cielo-stream 1";
+    /// A send's under the old name: read, never written.
+    pub const LEGACY_SEND: &str = "cielo-send 1";
+}
+
+/// The namespace of a node's NMOS IDs, derived from the device ID.
+pub const NMOS_NAMESPACE: &str = "e25efd54-a575-49eb-bb0c-29a6bf29e2b4";
+
+/// The namespace of a hardware device's ID, derived from its EUI-48.
+pub const HARDWARE_AID_NAMESPACE: &str = "3fad98f0-0ef2-4bad-bc2c-067f3ecc10b1";
+
+/// The source of a time, after its OcaTime.
+pub mod time_source {
+    pub const NOT_SET: u8 = 0;
+    pub const PTP_TAI: u8 = 1;
+    pub const SYSTEM: u8 = 2;
+}
+
+/// A history line's or event's source: the kind of who made it.
+pub mod source_kind {
+    pub const DEVICE: u8 = 0;
+    pub const LOCAL: u8 = 1;
+    pub const ANONYMOUS: u8 = 2;
+    pub const PAIRED: u8 = 3;
+    pub const SITE_MEMBER: u8 = 4;
+    pub const ENGINE: u8 = 5;
+    pub const TOKEN: u8 = 6;
+    pub const OTHER: u8 = 255;
+}
+
+/// A source's way in.
+pub mod via {
+    pub const NONE: u8 = 0;
+    pub const TCP: u8 = 1;
+    pub const WEBSOCKET: u8 = 2;
+    pub const TLS: u8 = 3;
+    pub const WEBSOCKET_TLS: u8 = 4;
+    pub const NMOS: u8 = 5;
+    pub const LOCAL: u8 = 6;
+    pub const OTHER: u8 = 7;
+}
+
+/// The role in GetMyAccess.
+pub mod access_role {
+    pub const VIEWER: u8 = 1;
+    pub const OPERATOR: u8 = 2;
+    pub const ADMIN: u8 = 3;
+}
+
+/// The Known bits of GetClock.
+pub mod clock_known {
+    pub const LEADER_IDENTITY: u16 = 1;
+    pub const LEADER_QUALITY: u16 = 2;
+    pub const OWN_IDENTITY: u16 = 4;
+    pub const OWN_DATASET: u16 = 8;
+    pub const OFFSET: u16 = 16;
+    pub const JITTER: u16 = 32;
+    pub const STEADINESS: u16 = 64;
+    pub const TIMESTAMPING: u16 = 128;
+}
+
+/// The clock's role in GetClock.
+pub mod clock_role {
+    pub const NONE: u8 = 0;
+    pub const LEADING: u8 = 1;
+    pub const FOLLOWING: u8 = 2;
+    pub const ALONE: u8 = 3;
+}
+
+/// The kind of an entry of GetLatencies.
+pub mod latency_kind {
+    /// A receiver's link offset.
+    pub const LINK_OFFSET: u8 = 1;
+    /// A sender's fixed input latency.
+    pub const INPUT: u8 = 2;
+}
+
+/// The groups of the register as (name, entries) tables, in the order of
+/// `numbers.json`.
+fn groups() -> Vec<(&'static str, Vec<(&'static str, u64)>)> {
+    let u = |v: u32| u64::from(v);
+    let s = |v: u16| u64::from(v);
+    let b = |v: u8| u64::from(v);
+    alloc::vec![
+        (
+            "class_index",
+            alloc::vec![
+                (
+                    "AnywayRouteSubscriptions (withdrawn)",
+                    s(class_index::ROUTE_SUBSCRIPTIONS_WITHDRAWN)
+                ),
+                ("AnywayDevice", s(class_index::DEVICE)),
+                ("AnywayEngine", s(class_index::ENGINE)),
+                ("reserved: card", s(class_index::RESERVED_CARD)),
+                ("reserved: hub", s(class_index::RESERVED_HUB)),
+                ("testing: first", s(class_index::TESTING_FIRST)),
+                ("testing: last", s(class_index::TESTING_LAST)),
+            ],
+        ),
+        (
+            "objects",
+            alloc::vec![
+                ("Streams", u(objects::STREAMS)),
+                ("Anyway Device", u(objects::DEVICE)),
+                ("Anyway Engine", u(objects::ENGINE)),
+            ],
+        ),
+        (
+            "caps",
+            alloc::vec![
+                ("sends", u(caps::SENDS)),
+                ("receives", u(caps::RECEIVES)),
+                ("follows_by_name", u(caps::FOLLOWS_BY_NAME)),
+                ("page_host", u(caps::PAGE_HOST)),
+                ("engine_facts", u(caps::ENGINE_FACTS)),
+                ("nmos_node", u(caps::NMOS_NODE)),
+                ("nmos_proxy", u(caps::NMOS_PROXY)),
+                ("issuer", u(caps::ISSUER)),
+                ("relay", u(caps::RELAY)),
+                ("aggregator", u(caps::AGGREGATOR)),
+                ("keeper", u(caps::KEEPER)),
+                ("second_port", u(caps::SECOND_PORT)),
+                ("preamp", u(caps::PREAMP)),
+                ("secure_transport", u(caps::SECURE_TRANSPORT)),
+                ("hosted", u(caps::HOSTED)),
+                ("rtsp", u(caps::RTSP)),
+            ],
+        ),
+        (
+            "st",
+            alloc::vec![
+                ("unclaimed", u(st::UNCLAIMED)),
+                ("locked", u(st::LOCKED)),
+                ("failsafe", u(st::FAILSAFE)),
+                ("store_fell_back", u(st::STORE_FELL_BACK)),
+                ("firmware_trial", u(st::FIRMWARE_TRIAL)),
+                ("unofficial_firmware", u(st::UNOFFICIAL_FIRMWARE)),
+                ("owner_install_open", u(st::OWNER_INSTALL_OPEN)),
+            ],
+        ),
+        (
+            "fine",
+            alloc::vec![
+                ("disabled", b(fine::DISABLED)),
+                ("missing", b(fine::MISSING)),
+                ("found", b(fine::FOUND)),
+                ("receiving", b(fine::RECEIVING)),
+                ("conflict", b(fine::CONFLICT)),
+                ("format_mismatch", b(fine::FORMAT_MISMATCH)),
+                ("no_output_device", b(fine::NO_OUTPUT_DEVICE)),
+                ("no_outputs", b(fine::NO_OUTPUTS)),
+            ],
+        ),
+        (
+            "flags",
+            alloc::vec![
+                ("unit_replaced", s(flags::UNIT_REPLACED)),
+                ("renamed", s(flags::RENAMED)),
+                ("clock_holdover", s(flags::CLOCK_HOLDOVER)),
+                ("clock_changed", s(flags::CLOCK_CHANGED)),
+                ("stream_clock", s(flags::STREAM_CLOCK)),
+                ("second_path_not_played", s(flags::SECOND_PATH_NOT_PLAYED)),
+                ("name_conflict", s(flags::NAME_CONFLICT)),
+                ("first_path_down", s(flags::FIRST_PATH_DOWN)),
+                ("second_path_down", s(flags::SECOND_PATH_DOWN)),
+                ("resyncing", s(flags::RESYNCING)),
+            ],
+        ),
+        (
+            "send_fine",
+            alloc::vec![
+                ("disabled", b(send_fine::DISABLED)),
+                ("sending", b(send_fine::SENDING)),
+                ("opening", b(send_fine::OPENING)),
+                ("needs_wired", b(send_fine::NEEDS_WIRED)),
+                ("no_network", b(send_fine::NO_NETWORK)),
+                ("no_clock", b(send_fine::NO_CLOCK)),
+                ("no_source", b(send_fine::NO_SOURCE)),
+                ("source_missing", b(send_fine::SOURCE_MISSING)),
+                ("failed", b(send_fine::FAILED)),
+                ("unsupported", b(send_fine::UNSUPPORTED)),
+                ("conflict", b(send_fine::CONFLICT)),
+                ("name_conflict", b(send_fine::NAME_CONFLICT)),
+            ],
+        ),
+        (
+            "send_flags",
+            alloc::vec![
+                ("high_latency", s(send_flags::HIGH_LATENCY)),
+                ("own_clock", s(send_flags::OWN_CLOCK)),
+                ("packets_failing", s(send_flags::PACKETS_FAILING)),
+                ("serving_clock", s(send_flags::SERVING_CLOCK)),
+                ("name_taken", s(send_flags::NAME_TAKEN)),
+            ],
+        ),
+        (
+            "error_halt",
+            alloc::vec![
+                ("name_conflict", s(error_halt::NAME_CONFLICT)),
+                ("format", s(error_halt::FORMAT)),
+                ("send_format", s(error_halt::SEND_FORMAT)),
+                ("send_conflict", s(error_halt::SEND_CONFLICT)),
+                ("send_name", s(error_halt::SEND_NAME)),
+            ],
+        ),
+        (
+            "device_state",
+            alloc::vec![
+                ("needs_wired_network", s(device_state::NEEDS_WIRED_NETWORK)),
+                ("no_input_device", s(device_state::NO_INPUT_DEVICE)),
+                ("store_older_copy", s(device_state::STORE_OLDER_COPY)),
+                ("store_factory", s(device_state::STORE_FACTORY)),
+                ("card_first", s(device_state::CARD_FIRST)),
+                ("card_last", s(device_state::CARD_LAST)),
+            ],
+        ),
+        (
+            "time_source",
+            alloc::vec![
+                ("not_set", b(time_source::NOT_SET)),
+                ("ptp_tai", b(time_source::PTP_TAI)),
+                ("system", b(time_source::SYSTEM)),
+            ],
+        ),
+        (
+            "source_kind",
+            alloc::vec![
+                ("device", b(source_kind::DEVICE)),
+                ("local", b(source_kind::LOCAL)),
+                ("anonymous", b(source_kind::ANONYMOUS)),
+                ("paired", b(source_kind::PAIRED)),
+                ("site_member", b(source_kind::SITE_MEMBER)),
+                ("engine", b(source_kind::ENGINE)),
+                ("token", b(source_kind::TOKEN)),
+                ("other", b(source_kind::OTHER)),
+            ],
+        ),
+        (
+            "via",
+            alloc::vec![
+                ("none", b(via::NONE)),
+                ("tcp", b(via::TCP)),
+                ("websocket", b(via::WEBSOCKET)),
+                ("tls", b(via::TLS)),
+                ("websocket_tls", b(via::WEBSOCKET_TLS)),
+                ("nmos", b(via::NMOS)),
+                ("local", b(via::LOCAL)),
+                ("other", b(via::OTHER)),
+            ],
+        ),
+        (
+            "access_role",
+            alloc::vec![
+                ("viewer", b(access_role::VIEWER)),
+                ("operator", b(access_role::OPERATOR)),
+                ("admin", b(access_role::ADMIN)),
+            ],
+        ),
+        (
+            "clock_known",
+            alloc::vec![
+                ("leader_identity", s(clock_known::LEADER_IDENTITY)),
+                ("leader_quality", s(clock_known::LEADER_QUALITY)),
+                ("own_identity", s(clock_known::OWN_IDENTITY)),
+                ("own_dataset", s(clock_known::OWN_DATASET)),
+                ("offset", s(clock_known::OFFSET)),
+                ("jitter", s(clock_known::JITTER)),
+                ("steadiness", s(clock_known::STEADINESS)),
+                ("timestamping", s(clock_known::TIMESTAMPING)),
+            ],
+        ),
+        (
+            "clock_role",
+            alloc::vec![
+                ("none", b(clock_role::NONE)),
+                ("leading", b(clock_role::LEADING)),
+                ("following", b(clock_role::FOLLOWING)),
+                ("alone", b(clock_role::ALONE)),
+            ],
+        ),
+        (
+            "latency_kind",
+            alloc::vec![
+                ("link_offset", b(latency_kind::LINK_OFFSET)),
+                ("input", b(latency_kind::INPUT)),
+            ],
+        ),
+    ]
+}
+
+/// The members of a class as (name, "3.n") pairs.
+type Members = [(&'static str, (u16, u16))];
+
+const DEVICE_METHODS: &Members = &[
+    ("GetDeviceInfo", (3, 1)),
+    ("GetStates", (3, 2)),
+    ("GetSendStates", (3, 3)),
+    ("GetDeviceStates", (3, 4)),
+    ("RepickSendGroup", (3, 5)),
+    ("GetClock", (3, 6)),
+    ("SetClockSettings", (3, 7)),
+    ("GetHistory", (3, 8)),
+    ("GetMyAccess", (3, 9)),
+    ("GetLatencies", (3, 10)),
+    ("SetLinkOffset", (3, 11)),
+    ("GetPowerLossRestore", (3, 12)),
+    ("SetPowerLossRestore", (3, 13)),
+    ("Restart", (3, 14)),
+    ("FactoryReset", (3, 15)),
+];
+
+const DEVICE_PROPERTIES: &Members = &[
+    ("DeviceInfo", (3, 1)),
+    ("States", (3, 2)),
+    ("SendStates", (3, 3)),
+    ("DeviceStates", (3, 4)),
+    ("Clock", (3, 5)),
+    ("PowerLossRestore", (3, 6)),
+];
+
+const DEVICE_EVENTS: &Members = &[("HistoryAdded", (3, 1))];
+
+const ENGINE_METHODS: &Members = &[
+    ("GetStreamsSeen", (3, 1)),
+    ("GetDevicesFound", (3, 2)),
+    ("GetWebURL", (3, 3)),
+    ("GetAlerts", (3, 4)),
+    ("GetHealth", (3, 5)),
+    ("GetClockHistory", (3, 6)),
+    ("GetEvents", (3, 7)),
+];
+
+const ENGINE_PROPERTIES: &Members = &[
+    ("StreamsSeen", (3, 1)),
+    ("DevicesFound", (3, 2)),
+    ("WebURL", (3, 3)),
+    ("Alerts", (3, 4)),
+    ("Health", (3, 5)),
+];
+
+const ENGINE_EVENTS: &Members = &[("EventAdded", (3, 1))];
+
+/// The members of AnywayDevice by name: methods, properties, events.
+pub fn device_members() -> [&'static Members; 3] {
+    [DEVICE_METHODS, DEVICE_PROPERTIES, DEVICE_EVENTS]
+}
+
+/// The members of AnywayEngine by name: methods, properties, events.
+pub fn engine_members() -> [&'static Members; 3] {
+    [ENGINE_METHODS, ENGINE_PROPERTIES, ENGINE_EVENTS]
+}
+
+fn quote(s: &str) -> String {
+    let mut out = String::from("\"");
+    for c in s.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+fn members_json(out: &mut String, indent: &str, members: &Members) {
+    out.push_str("{\n");
+    for (i, (name, (level, index))) in members.iter().enumerate() {
+        let comma = if i + 1 < members.len() { "," } else { "" };
+        out.push_str(&format!(
+            "{indent}  {}: \"{level}.{index}\"{comma}\n",
+            quote(name)
+        ));
+    }
+    out.push_str(indent);
+    out.push('}');
+}
+
+fn class_json(
+    out: &mut String,
+    name: &str,
+    index: u16,
+    role: &str,
+    object: u32,
+    members: [&Members; 3],
+) {
+    let id = class_id(index);
+    let id: Vec<String> = id.iter().map(|f| format!("{f}")).collect();
+    out.push_str(&format!("    {}: {{\n", quote(name)));
+    out.push_str(&format!("      \"index\": {index},\n"));
+    out.push_str(&format!("      \"class_id\": [{}],\n", id.join(", ")));
+    out.push_str(&format!("      \"class_version\": {CLASS_VERSION},\n"));
+    out.push_str(&format!("      \"role\": {},\n", quote(role)));
+    out.push_str(&format!("      \"object\": {object},\n"));
+    for (i, key) in ["methods", "properties", "events"].iter().enumerate() {
+        out.push_str(&format!("      \"{key}\": "));
+        members_json(out, "      ", members[i]);
+        out.push_str(if i < 2 { ",\n" } else { "\n" });
+    }
+    out.push_str("    }");
+}
+
+/// The register as JSON, the content of `numbers.json`: what pages and
+/// tools read instead of copying numbers.
+pub fn numbers_json() -> String {
+    let mut out = String::from("{\n");
+    out.push_str("  \"register\": \"anyway-control-face\",\n");
+    out.push_str("  \"provisional\": true,\n");
+    let org: Vec<String> = ORGANISATION_ID.iter().map(|b| format!("{b}")).collect();
+    out.push_str(&format!(
+        "  \"organisation_id\": [{}],\n  \"organisation_id_placeholder\": true,\n",
+        org.join(", ")
+    ));
+    out.push_str(&format!("  \"core_version\": {CORE_VERSION},\n"));
+    out.push_str("  \"classes\": {\n");
+    class_json(
+        &mut out,
+        "AnywayDevice",
+        class_index::DEVICE,
+        roles::DEVICE,
+        objects::DEVICE,
+        device_members(),
+    );
+    out.push_str(",\n");
+    class_json(
+        &mut out,
+        "AnywayEngine",
+        class_index::ENGINE,
+        roles::ENGINE,
+        objects::ENGINE,
+        engine_members(),
+    );
+    out.push_str("\n  },\n");
+    out.push_str(&format!(
+        "  \"roles\": {{\"streams\": {}, \"device\": {}, \"engine\": {}}},\n",
+        quote(roles::STREAMS),
+        quote(roles::DEVICE),
+        quote(roles::ENGINE)
+    ));
+    out.push_str(&format!(
+        "  \"txt\": {{\"keys\": [{}, {}, {}, {}, {}], \"fw_max_len\": {}, \"key_max_len\": {}}},\n",
+        quote(txt::ANYWAY),
+        quote(txt::AID),
+        quote(txt::CAPS),
+        quote(txt::ST),
+        quote(txt::FW),
+        txt::FW_MAX_LEN,
+        txt::KEY_MAX_LEN
+    ));
+    out.push_str(&format!(
+        "  \"adaptation\": {{\"stream\": {}, \"send\": {}, \"legacy_stream\": {}, \"legacy_send\": {}}},\n",
+        quote(adaptation::STREAM),
+        quote(adaptation::SEND),
+        quote(adaptation::LEGACY_STREAM),
+        quote(adaptation::LEGACY_SEND)
+    ));
+    out.push_str(&format!(
+        "  \"namespaces\": {{\"nmos\": {}, \"hardware_aid\": {}}},\n",
+        quote(NMOS_NAMESPACE),
+        quote(HARDWARE_AID_NAMESPACE)
+    ));
+    let groups = groups();
+    for (g, (name, entries)) in groups.iter().enumerate() {
+        out.push_str(&format!("  {}: {{\n", quote(name)));
+        for (i, (key, value)) in entries.iter().enumerate() {
+            let comma = if i + 1 < entries.len() { "," } else { "" };
+            out.push_str(&format!("    {}: {value}{comma}\n", quote(key)));
+        }
+        let comma = if g + 1 < groups.len() { "," } else { "" };
+        out.push_str(&format!("  }}{comma}\n"));
+    }
+    out.push_str("}\n");
+    out
+}

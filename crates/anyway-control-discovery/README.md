@@ -379,6 +379,9 @@ plan): whether `txtvers` must come first and `protovers` second; what
 further keys
 (such as `modelGUID`, kept as an unknown key meanwhile); the instance-name
 rule; the port range; where `path` is defined; the secure WebSocket type.
+- the Anyway keys follow txtvers, protovers and path, in the order anyway, aid, caps, st, fw; anyway=1 is the version of the keys and of the device core contract, never a level letter
+- aid is exactly 32 lower-case hex digits when written and read in either case; caps and st are lower-case hex without leading zeros when written and 1 to 8 hex digits when read; fw is 1 to 23 bytes from ! to ~; a record whose anyway key is absent or not a number, or whose other Anyway keys do not read, has no Anyway keys
+- capability and state bits a reader does not know are kept as received and ignored
 
 ## Licence
 

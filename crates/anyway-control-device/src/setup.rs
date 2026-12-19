@@ -84,6 +84,14 @@ pub struct Limits {
     /// under the idle rule of `min_idle_evict_ms`, and is refused
     /// otherwise; see [`Device::connect_with`](crate::Device::connect_with).
     pub max_read_only_sessions: Option<usize>,
+    /// Seats kept for admin sessions ([`Role::Admin`](crate::Role)), at
+    /// most (default 0: none kept). While fewer admins than this are open,
+    /// a newcomer that is not an admin sees the table as full that many
+    /// seats early, less the admins open: it is admitted only by taking a
+    /// seat under the rules of a full table, so an admin can always reach a
+    /// device that viewers and operators have filled. Never more than
+    /// `max_sessions`. (Provisional.)
+    pub admin_seats: usize,
 }
 
 impl Limits {
@@ -94,6 +102,28 @@ impl Limits {
         self.max_read_only_sessions
             .unwrap_or(self.max_sessions / 2)
             .min(self.max_sessions)
+    }
+
+    /// The limits of a small device, the device core's minimum (all
+    /// Provisional): 8 sessions, at most 4 of them read-only, 256
+    /// subscriptions per session, 64 KiB queued per session, one seat kept
+    /// for an admin; keep-alive and idle eviction as the defaults.
+    ///
+    /// ```
+    /// let limits = anyway_control_device::Limits::small();
+    /// assert_eq!(limits.max_sessions, 8);
+    /// assert_eq!(limits.read_only_seats(), 4);
+    /// assert_eq!(limits.admin_seats, 1);
+    /// ```
+    pub fn small() -> Limits {
+        Limits {
+            max_sessions: 8,
+            max_subscriptions_per_session: 256,
+            max_queued_bytes: 64 << 10,
+            max_read_only_sessions: Some(4),
+            admin_seats: 1,
+            ..Limits::default()
+        }
     }
 }
 
@@ -107,6 +137,7 @@ impl Default for Limits {
             min_idle_evict_ms: 30_000,
             max_trusted_keep_alive_ms: 60_000,
             max_read_only_sessions: None,
+            admin_seats: 0,
         }
     }
 }

@@ -1469,3 +1469,83 @@ fn origins_normalise() {
         assert_eq!(normalise_origin(given).as_deref(), want, "{given}");
     }
 }
+
+/// A device core's listener: the stateless Origin rule.
+fn core_upgrade(origin: Option<&str>, host: &str) -> Vec<u8> {
+    let origin = origin.map_or(String::new(), |o| format!("Origin: {o}\r\n"));
+    format!(
+        "GET / HTTP/1.1\r\nHost: {host}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\
+         Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n{origin}\r\n"
+    )
+    .into_bytes()
+}
+
+#[tokio::test]
+async fn the_device_core_origin_rule() {
+    let cases: &[(Option<&str>, &str, u16)] = &[
+        // No Origin: a program.
+        (None, "192.168.1.20:65001", 101),
+        (Some("null"), "192.168.1.20:65001", 403),
+        (Some("https://192.168.1.21"), "192.168.1.20:65001", 403),
+        // A public page.
+        (Some("http://203.0.113.9"), "192.168.1.20:65001", 403),
+        (Some("http://evil.example"), "192.168.1.20:65001", 403),
+        // Pages on the local network, any port.
+        (Some("http://192.168.1.21:8080"), "192.168.1.20:65001", 101),
+        (Some("http://10.1.2.3"), "192.168.1.20:65001", 101),
+        (
+            Some("http://engine-2.local:8080"),
+            "mic-3f2a.local:65001",
+            101,
+        ),
+        (Some("http://[fe80::1]:8080"), "192.168.1.20:65001", 101),
+        // A public Host is refused whatever the Origin (DNS rebinding).
+        (None, "203.0.113.9:65001", 403),
+    ];
+    for &(origin, host, status) in cases {
+        let (g, _) = exchange(&core_upgrade(origin, host), WebOptions::device_core()).await;
+        assert_eq!(g.status, status, "{origin:?} {host}");
+    }
+}
+
+#[tokio::test]
+async fn the_device_core_serves_sdp_by_endpoint() {
+    let options = WebOptions::device_core().with_sdp(SdpSource::new(|endpoint| {
+        (endpoint == "4096").then(|| "v=0\r\ns=Mic 1\r\n".to_string())
+    }));
+    let (g, _) = exchange(
+        b"GET /sdp/4096 HTTP/1.1\r\nHost: 192.168.1.20:65001\r\n\r\n",
+        options.clone(),
+    )
+    .await;
+    assert_eq!(g.status, 200);
+    common(&g);
+    assert_eq!(g.header("content-type"), Some("application/sdp"));
+    assert_eq!(g.body, b"v=0\r\ns=Mic 1\r\n");
+    let (g, _) = exchange(
+        b"HEAD /sdp/4096 HTTP/1.1\r\nHost: 192.168.1.20:65001\r\n\r\n",
+        options.clone(),
+    )
+    .await;
+    assert_eq!((g.status, g.body.len()), (200, 0));
+    let (g, _) = exchange(
+        b"GET /sdp/9 HTTP/1.1\r\nHost: 192.168.1.20:65001\r\n\r\n",
+        options.clone(),
+    )
+    .await;
+    assert_eq!(g.status, 404);
+    // The Host rule holds here too.
+    let (g, _) = exchange(
+        b"GET /sdp/4096 HTTP/1.1\r\nHost: 203.0.113.9\r\n\r\n",
+        options,
+    )
+    .await;
+    assert_eq!(g.status, 403);
+    // Without a source, /sdp/ is a file path like any other.
+    let (g, _) = exchange(
+        b"GET /sdp/4096 HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n",
+        WebOptions::device_core(),
+    )
+    .await;
+    assert_eq!(g.status, 404);
+}
