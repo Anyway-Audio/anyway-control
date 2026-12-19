@@ -20,7 +20,13 @@
 //!   first call to it is a heartbeat, to learn whether the Node is still
 //!   held (a cluster). When every registry has failed, an exponential
 //!   backoff (1 s doubling to 64 s; IS-04 gives no numbers) until a
-//!   registry answers with something other than a `5xx`.
+//!   registry answers with something other than a `5xx`. Each wait is
+//!   drawn between half and all of that, from a seed (the node ID's by
+//!   default, or [`Registrar::set_seed`]), so nodes that failed together
+//!   do not retry in step.
+//! - A resource changed while no registry holds the Node (a failover, a
+//!   backoff) is posted when registration resumes, also when the next
+//!   registry answers the first heartbeat with 200.
 //! - Unregistration on shutdown: children before parents, the Node last.
 //!
 //! A `409` means the registry holds the Node at another API version.
@@ -166,7 +172,8 @@ pub enum Event {
         /// Its answer.
         answer: Answer,
     },
-    /// Every registry has failed; trying again after this long.
+    /// Every registry has failed; trying again after this long (the
+    /// backoff, with jitter).
     AllFailed(Duration),
     /// No registry is known.
     NoRegistry,
@@ -203,6 +210,8 @@ pub struct Registrar {
     link: Link,
     registered: BTreeSet<Uuid>,
     rejected: BTreeSet<Uuid>,
+    dirty: BTreeSet<Uuid>,
+    rng: u64,
     queue: VecDeque<Op>,
     in_flight: Option<Op>,
     interval: Duration,
@@ -214,6 +223,15 @@ pub struct Registrar {
     stopping: bool,
     stopped: bool,
     events: Vec<Event>,
+}
+
+fn seed_of(id: &Uuid) -> u64 {
+    let b = id.as_bytes();
+    let mut s = [0u8; 8];
+    for (i, x) in b.iter().enumerate() {
+        s[i % 8] ^= x;
+    }
+    u64::from_le_bytes(s) | 1
 }
 
 fn rank(r: &Registration) -> u8 {
@@ -242,6 +260,8 @@ impl Registrar {
             link: Link::New,
             registered: BTreeSet::new(),
             rejected: BTreeSet::new(),
+            dirty: BTreeSet::new(),
+            rng: seed_of(&node_id),
             queue: VecDeque::new(),
             in_flight: None,
             interval: DEFAULT_HEARTBEAT,
@@ -274,9 +294,22 @@ impl Registrar {
         let id = resource.core().id;
         self.rejected.remove(&id);
         self.resources.insert(id, resource);
-        if self.link == Link::Up && !self.stopping {
-            self.queue_post(id);
+        if self.stopping {
+            return;
         }
+        if self.link == Link::Up {
+            self.queue_post(id);
+        } else {
+            // Posted when a registry holds the Node again.
+            self.dirty.insert(id);
+        }
+    }
+
+    /// Seeds the backoff jitter (random bytes from the caller; by default
+    /// the node ID's).
+    pub fn set_seed(&mut self, seed: u64) {
+        // xorshift has a fixed point at zero.
+        self.rng = seed | 1;
     }
 
     /// Removes a resource (remove children first). Deleted from the
@@ -290,6 +323,7 @@ impl Registrar {
         };
         self.queue.retain(|op| *op != Op::Post(id));
         self.rejected.remove(&id);
+        self.dirty.remove(&id);
         if self.registered.contains(&id) || self.in_flight == Some(Op::Post(id)) {
             self.queue.push_back(Op::Delete(r.plural(), id));
         }
@@ -538,7 +572,22 @@ impl Registrar {
             for id in posts.into_iter().rev() {
                 self.queue.push_front(Op::Post(id));
             }
+        } else {
+            // Still held: post what changed meanwhile, parents first.
+            let mut dirty: Vec<&Registration> = self
+                .dirty
+                .iter()
+                .filter_map(|id| self.resources.get(id))
+                .collect();
+            dirty.sort_by_key(|r| rank(r));
+            let ids: Vec<Uuid> = dirty.into_iter().map(|r| r.core().id).collect();
+            for id in ids {
+                if !self.rejected.contains(&id) {
+                    self.queue_post(id);
+                }
+            }
         }
+        self.dirty.clear();
     }
 
     fn reregister(&mut self) {
@@ -562,10 +611,24 @@ impl Registrar {
         self.next_heartbeat = None;
         self.current = self.pick();
         if self.current.is_none() && !self.registries.is_empty() {
-            self.retry_at = Some(now + self.backoff);
-            self.events.push(Event::AllFailed(self.backoff));
+            let wait = self.jittered(self.backoff);
+            self.retry_at = Some(now + wait);
+            self.events.push(Event::AllFailed(wait));
             self.backoff = (self.backoff * 2).min(BACKOFF_MAX);
         }
+    }
+
+    /// Between half and all of `d`.
+    fn jittered(&mut self, d: Duration) -> Duration {
+        // xorshift64.
+        let mut x = self.rng;
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        self.rng = x;
+        let half = d / 2;
+        let span = u64::try_from(half.as_nanos()).unwrap_or(u64::MAX);
+        half + Duration::from_nanos(x % span.saturating_add(1))
     }
 
     fn pick(&self) -> Option<usize> {

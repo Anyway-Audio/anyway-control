@@ -354,27 +354,103 @@ fn a_call_that_fails_mid_registration_is_made_again_at_the_next_registry() {
 
 #[test]
 fn when_every_registry_fails_it_backs_off_exponentially() {
-    let (mut r, all) = registrar();
-    r.set_registries(vec![reg("a", 10), reg("b", 20)]);
-    let mut now = secs(0);
-    let mut waits = vec![];
-    for _ in 0..9 {
-        let calls = drive(&mut r, now, |_| Answer::Status(503));
-        assert_eq!(calls.len(), 2, "{calls:?}");
-        let at = r.wake_at().unwrap();
-        waits.push((at - now).as_secs());
-        assert!(r.poll(at - Duration::from_millis(1)).is_none());
-        now = at;
+    /// The waits of nine rounds of failure, from a seed (or the default).
+    fn waits(seed: Option<u64>) -> (Registrar, Vec<Registration>, Duration, Vec<Duration>) {
+        let (mut r, all) = registrar();
+        if let Some(seed) = seed {
+            r.set_seed(seed);
+        }
+        r.set_registries(vec![reg("a", 10), reg("b", 20)]);
+        let mut now = secs(0);
+        let mut waits = vec![];
+        for _ in 0..9 {
+            let calls = drive(&mut r, now, |_| Answer::Status(503));
+            assert_eq!(calls.len(), 2, "{calls:?}");
+            let at = r.wake_at().unwrap();
+            waits.push(at - now);
+            assert!(r.poll(at - Duration::from_nanos(1)).is_none());
+            now = at;
+        }
+        (r, all, now, waits)
     }
-    assert_eq!(waits, [1, 2, 4, 8, 16, 32, 64, 64, 64]);
+    let (mut r, all, now, w) = waits(None);
+    // Between half and all of 1 s doubling to 64 s.
+    for (wait, full) in w.iter().zip([1, 2, 4, 8, 16, 32, 64, 64, 64]) {
+        assert!(*wait >= secs(full) / 2 && *wait <= secs(full), "{w:?}");
+    }
     assert_eq!(BACKOFF_FIRST, secs(1));
     assert_eq!(BACKOFF_MAX, secs(64));
-    assert!(r.take_events().contains(&Event::AllFailed(secs(64))));
+    let events = r.take_events();
+    assert!(events.contains(&Event::AllFailed(*w.last().unwrap())));
+    // Jitter: nodes with other seeds do not retry in step; the same seed
+    // gives the same waits (no clock, no random source in the crate).
+    let (_, _, _, w2) = waits(Some(42));
+    let (_, _, _, w3) = waits(Some(42));
+    assert_ne!(w, w2);
+    assert_eq!(w2, w3);
     // A registry comes back: registered, and the backoff starts over.
     assert_eq!(drive(&mut r, now, ok), posts_in_order(&all, "a"));
     let t = now + secs(5);
     drive(&mut r, t, |_| Answer::Status(500));
-    assert_eq!(r.wake_at(), Some(t + BACKOFF_FIRST));
+    let next = r.wake_at().unwrap() - t;
+    assert!(
+        next >= BACKOFF_FIRST / 2 && next <= BACKOFF_FIRST,
+        "{next:?}"
+    );
+}
+
+#[test]
+fn changes_made_while_no_registry_holds_the_node_are_posted_later() {
+    let (mut r, all) = registrar();
+    r.set_registries(vec![reg("a", 10), reg("b", 20)]);
+    drive(&mut r, secs(0), ok);
+    // Both fail the heartbeat: backoff, nothing holds the Node.
+    drive(&mut r, secs(5), |_| Answer::Status(503));
+    assert!(!r.is_registered());
+    // An activation during the outage: the Receiver and Sender change.
+    let rx = all[9].clone();
+    let tx = all[6].clone();
+    r.set(rx.clone());
+    r.set(tx.clone());
+    let at = r.wake_at().unwrap();
+    // b still holds the Node (a cluster): heartbeat 200, then the two
+    // changes, the Sender first (parents before children).
+    let calls = drive(&mut r, at, |c| {
+        if c.registry == "a" {
+            Answer::Status(503)
+        } else {
+            ok(c)
+        }
+    });
+    assert_eq!(
+        calls,
+        vec![
+            "HB@a".to_string(),
+            "HB@b".to_string(),
+            format!("POST sender {}@b", tx.core().id),
+            format!("POST receiver {}@b", rx.core().id),
+        ]
+    );
+    // Posted once: nothing more.
+    assert!(drive(&mut r, at, ok).is_empty());
+
+    // The same during a failover without backoff.
+    let (mut r, all) = registrar();
+    r.set_registries(vec![reg("a", 10), reg("b", 20)]);
+    drive(&mut r, secs(0), ok);
+    let c = r.poll(secs(5)).unwrap();
+    assert_eq!(what(&c), "HB");
+    r.answer(secs(5), Answer::Failed);
+    // Between the failure and the first heartbeat to b.
+    r.set(all[3].clone());
+    let calls = drive(&mut r, secs(5), ok);
+    assert_eq!(
+        calls,
+        vec![
+            "HB@b".to_string(),
+            format!("POST source {}@b", all[3].core().id)
+        ]
+    );
 }
 
 #[test]
