@@ -373,7 +373,10 @@ pub struct WebOptions {
 /// send's SDP text, `None` when there is no such send. Called on the
 /// listener's task: it must return quickly (read a copy the device keeps).
 #[derive(Clone)]
-pub struct SdpSource(std::sync::Arc<dyn Fn(&str) -> Option<String> + Send + Sync>);
+pub struct SdpSource(std::sync::Arc<SdpFn>);
+
+/// The function an [`SdpSource`] holds.
+type SdpFn = dyn Fn(&str) -> Option<String> + Send + Sync;
 
 impl SdpSource {
     /// A source answering with `f`.
