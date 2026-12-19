@@ -8,7 +8,7 @@
 //! rules and the lazy saver.
 
 use anyway_control_device::controls::preamp::{
-    add_channel, LazySaver, LowCut, PreampHook, PreampItem, LAZY_SAVE_MS,
+    add_channel, DeviceLock, LazySaver, LowCut, PreampHook, PreampItem, LAZY_SAVE_MS,
 };
 use anyway_control_device::controls::*;
 use anyway_control_device::firmware::{
@@ -350,6 +350,11 @@ fn a_new_start_abandons_the_open_process() {
 
 /// Starts an update of component 1 and sends `img` in chunks of 64.
 fn send(dev: &mut Device, p: &mut Peer, img: &[u8]) {
+    send_in(dev, p, img, 64).unwrap();
+}
+
+/// Starts an update and sends `img` in chunks of `size`: the first refusal.
+fn send_in(dev: &mut Device, p: &mut Peer, img: &[u8], size: usize) -> Result<(), OcaStatus> {
     let () = p.call(dev, FWM, fw::START_UPDATE_PROCESS, &()).unwrap();
     let () = p
         .call(
@@ -359,11 +364,10 @@ fn send(dev: &mut Device, p: &mut Peer, img: &[u8]) {
             &(main_component(),),
         )
         .unwrap();
-    for (n, c) in img.chunks(64).enumerate() {
-        let () = p
-            .call(dev, FWM, fw::ADD_IMAGE_DATA, &(n as u32, c.to_vec()))
-            .unwrap();
+    for (n, c) in img.chunks(size).enumerate() {
+        let () = p.call(dev, FWM, fw::ADD_IMAGE_DATA, &(n as u32, c.to_vec()))?;
     }
+    Ok(())
 }
 
 #[test]
@@ -376,16 +380,21 @@ fn the_manager_checks_the_header_before_the_host() {
     // No header at all.
     send(&mut dev, &mut p, b"plain bytes");
     assert_eq!(verify(&mut dev, &mut p), Err(OcaStatus::ProcessingFailed));
-    // Another model.
+    // Another model: refused with the chunk that completes the header.
     let mut other = image(b"body");
     other[6..10].copy_from_slice(b"ELSE");
-    send(&mut dev, &mut p, &other);
-    assert_eq!(verify(&mut dev, &mut p), Err(OcaStatus::ProcessingFailed));
+    assert_eq!(
+        send_in(&mut dev, &mut p, &other, 64),
+        Err(OcaStatus::ProcessingFailed)
+    );
+    assert!(flash.image.lock().unwrap().is_empty(), "nothing written");
     // Another component than the one begun.
     let mut comp = image(b"body");
     comp[10..12].copy_from_slice(&2u16.to_be_bytes());
-    send(&mut dev, &mut p, &comp);
-    assert_eq!(verify(&mut dev, &mut p), Err(OcaStatus::ProcessingFailed));
+    assert_eq!(
+        send_in(&mut dev, &mut p, &comp, 64),
+        Err(OcaStatus::ProcessingFailed)
+    );
     // Shorter than the header says.
     let img = image(b"body");
     send(&mut dev, &mut p, &img[..img.len() - 1]);
@@ -396,6 +405,32 @@ fn the_manager_checks_the_header_before_the_host() {
     );
     send(&mut dev, &mut p, &img);
     verify(&mut dev, &mut p).unwrap();
+}
+
+#[test]
+fn a_bad_header_stops_the_chunk_stream_before_verify() {
+    let flash = Flash::default();
+    let (mut dev, mut p) = firmware_device(flash.clone());
+    let mut bad = image(&[9u8; 40]);
+    bad[..4].copy_from_slice(b"XXXX");
+    // 30 bytes: the header is not complete yet, and the chunk is taken.
+    assert_eq!(send_in(&mut dev, &mut p, &bad[..30], 30), Ok(()));
+    assert_eq!(flash.image.lock().unwrap().len(), 30);
+    // The chunk that completes it is refused before the host sees it.
+    let add = |dev: &mut Device, p: &mut Peer, id: u32, c: &[u8]| -> Result<(), OcaStatus> {
+        p.call(dev, FWM, fw::ADD_IMAGE_DATA, &(id, c.to_vec()))
+    };
+    assert_eq!(
+        add(&mut dev, &mut p, 1, &bad[30..60]),
+        Err(OcaStatus::ProcessingFailed)
+    );
+    assert_eq!(flash.image.lock().unwrap().len(), 30, "not written");
+    // And so is every later try.
+    assert_eq!(
+        add(&mut dev, &mut p, 1, &bad[30..90]),
+        Err(OcaStatus::ProcessingFailed)
+    );
+    assert_eq!(flash.image.lock().unwrap().len(), 30);
 }
 
 #[test]
@@ -669,15 +704,15 @@ struct Bench {
 
 #[derive(Default)]
 struct BenchState {
-    locked: bool,
+    lock: DeviceLock,
     log: Vec<String>,
     fail_save: bool,
     lazy: Vec<PreampItem>,
 }
 
 impl PreampHook for Bench {
-    fn locked(&self) -> bool {
-        self.inner.lock().unwrap().locked
+    fn device_lock(&self) -> DeviceLock {
+        self.inner.lock().unwrap().lock
     }
     fn mute_send(&mut self, ch: u16) {
         self.inner.lock().unwrap().log.push(format!("mute {ch}"));
@@ -772,48 +807,39 @@ fn phantom_is_switched_with_the_send_muted_and_saved_before_the_answer() {
 }
 
 #[test]
-fn phantom_is_refused_while_locked_unless_admin() {
+fn while_locked_only_the_lock_holder_changes_phantom() {
     let (mut dev, bench, ch) = preamp();
-    bench.inner.lock().unwrap().locked = true;
-    let mut op = Peer::connect_as(&mut dev, grant(Role::Operator));
-    let r: Result<(), _> = op.call(
-        &mut dev,
-        ch.phantom.ono(),
-        oca_switch::SET_POSITION,
-        &(1u16,),
-    );
-    assert_eq!(r, Err(OcaStatus::Locked));
+    let set = |dev: &mut Device, p: &mut Peer, pos: u16| -> Result<(), OcaStatus> {
+        p.call(dev, ch.phantom.ono(), oca_switch::SET_POSITION, &(pos,))
+    };
+    let mut holder = Peer::connect_as(&mut dev, grant(Role::Operator));
+    let mut admin = Peer::connect_as(&mut dev, grant(Role::Admin));
+    let mut viewer = Peer::connect_as(&mut dev, grant(Role::Viewer));
+    bench.inner.lock().unwrap().lock = DeviceLock::Session(holder.session());
+    // Another session, an admin too, is refused, on or off.
+    assert_eq!(set(&mut dev, &mut admin, 1), Err(OcaStatus::Locked));
     assert!(
         bench.inner.lock().unwrap().log.is_empty(),
         "nothing switched"
     );
-    let mut admin = Peer::connect_as(&mut dev, grant(Role::Admin));
-    let () = admin
-        .call(
-            &mut dev,
-            ch.phantom.ono(),
-            oca_switch::SET_POSITION,
-            &(1u16,),
-        )
-        .unwrap();
-    // Turning it off while locked is an admin's too (the normal lock
-    // rule: only who holds the device lock changes it).
-    let r: Result<(), _> = op.call(
-        &mut dev,
-        ch.phantom.ono(),
-        oca_switch::SET_POSITION,
-        &(0u16,),
+    // The holder, with the switch's role (Operate), may, on and off.
+    set(&mut dev, &mut holder, 1).unwrap();
+    assert_eq!(set(&mut dev, &mut admin, 0), Err(OcaStatus::Locked));
+    set(&mut dev, &mut holder, 0).unwrap();
+    // A holder without the role is refused by the role check first.
+    bench.inner.lock().unwrap().lock = DeviceLock::Session(viewer.session());
+    assert_eq!(
+        set(&mut dev, &mut viewer, 1),
+        Err(OcaStatus::PermissionDenied)
     );
-    assert_eq!(r, Err(OcaStatus::Locked));
-    let () = admin
-        .call(
-            &mut dev,
-            ch.phantom.ono(),
-            oca_switch::SET_POSITION,
-            &(0u16,),
-        )
-        .unwrap();
-    assert!(!dev.with(ch.phantom, |s, _| s.is_on()));
+    // A lock held on the unit refuses every session.
+    bench.inner.lock().unwrap().lock = DeviceLock::Unit;
+    assert_eq!(set(&mut dev, &mut holder, 1), Err(OcaStatus::Locked));
+    assert_eq!(set(&mut dev, &mut admin, 1), Err(OcaStatus::Locked));
+    // Unlocked: any operator.
+    bench.inner.lock().unwrap().lock = DeviceLock::Off;
+    set(&mut dev, &mut admin, 1).unwrap();
+    assert!(dev.with(ch.phantom, |s, _| s.is_on()));
 }
 
 #[test]
@@ -866,9 +892,8 @@ fn the_mute_and_the_low_cut_switch_are_saved_before_the_answer() {
         )
         .unwrap();
     assert!(dev.with(ch.mute, |m, _| m.is_muted()));
-    // Enabled is the worker's: an admin's, as the access table has it.
-    let mut admin = Peer::connect_as(&mut dev, grant(Role::Admin));
-    let () = admin
+    // The low cut's on/off is an operator's, like its frequency.
+    let () = op
         .call(
             &mut dev,
             ch.low_cut.ono(),

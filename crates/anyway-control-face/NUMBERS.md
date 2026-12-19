@@ -53,10 +53,6 @@ by role; object numbers are not contract (`objects`).
 | m 3.13 | SetPowerLossRestore(ono, restore) | Administer |
 | m 3.14 | Restart | Administer, refused while locked |
 | m 3.15 | FactoryReset(device ID) | Administer, refused while locked, the device's own ID |
-
-On the transport object (4096), ResetEndpointCounterSet needs Administer
-(the offsets are shared by every session) and goes through the host's
-authorize hook; a page greys it for an operator.
 | p 3.1 | DeviceInfo | Raised on a change of caps, state bits or limits |
 | p 3.2 | States | Raised whole |
 | p 3.3 | SendStates | Raised whole |
@@ -64,6 +60,10 @@ authorize hook; a page greys it for an operator.
 | p 3.5 | Clock | Raised when more than the measured values change |
 | p 3.6 | PowerLossRestore | Raised whole |
 | e 3.1 | HistoryAdded | One line, with its Source |
+
+On the transport object (4096), ResetEndpointCounterSet needs Administer
+(the offsets are shared by every session) and goes through the host's
+authorize hook; a page greys it for an operator.
 
 ## AnywayEngine members (level 3)
 
@@ -125,7 +125,7 @@ characters. A reader ignores unknown keys and bits.
 | 3 | The store fell back to an older copy or to factory settings |
 | 4 | New firmware awaiting confirmation |
 | 5 | Unofficial firmware running: signed by an owner's key, not the release key (a page shows it) |
-| 6 | Owner-install window open: a press on the unit lets an owner's key be enrolled |
+| 6 | Owner-install window open: a press on the unit lets an owner's key be enrolled, for 30 s; a factory reset clears an enrolled key |
 
 ## Receiver fine states (`fine`) and flags (`flags`)
 

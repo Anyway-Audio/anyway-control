@@ -20,7 +20,7 @@ use anyway_control_device::{
 use anyway_control_face::numbers::{self, device as d, device_state, objects, st};
 use anyway_control_face::testing::{
     owner_signature, virtual_signature, Channel, EnrolError, Hw, Pending, VirtualEngine,
-    VirtualFirmware, VirtualHost, PAD_SETTLE_MS, PHANTOM_RAMP_MS, VIRTUAL_MODEL,
+    VirtualFirmware, VirtualHost, OWNER_WINDOW_MS, PAD_SETTLE_MS, PHANTOM_RAMP_MS, VIRTUAL_MODEL,
 };
 use anyway_control_face::wire::*;
 use anyway_control_face::*;
@@ -728,16 +728,32 @@ fn an_owner_image_is_taken_only_after_a_press_and_shows_as_unofficial() {
     );
     // No press: the key cannot be enrolled.
     assert_eq!(
-        slots.0.lock().unwrap().enrol_owner(key),
+        slots.0.lock().unwrap().enrol_owner(key, 0),
         Err(EnrolError::NoPress)
     );
-    // A press opens the window (bit 6), the enrolment closes it.
-    slots.0.lock().unwrap().press();
+    // A press opens the window (bit 6) for 30 s, and then it closes.
+    slots.0.lock().unwrap().press(0);
+    assert_eq!(
+        slots.0.lock().unwrap().enrol_owner(key, OWNER_WINDOW_MS),
+        Err(EnrolError::NoPress),
+        "30 s later"
+    );
+    assert_eq!(
+        slots.0.lock().unwrap().state_bits() & (1 << st::OWNER_INSTALL_OPEN),
+        0
+    );
+    // A press again: an enrolment within the window closes it.
+    slots.0.lock().unwrap().press(100_000);
     assert_ne!(
         slots.0.lock().unwrap().state_bits() & (1 << st::OWNER_INSTALL_OPEN),
         0
     );
-    slots.0.lock().unwrap().enrol_owner(key).unwrap();
+    slots
+        .0
+        .lock()
+        .unwrap()
+        .enrol_owner(key, 100_000 + OWNER_WINDOW_MS - 1)
+        .unwrap();
     assert_eq!(
         slots.0.lock().unwrap().state_bits() & (1 << st::OWNER_INSTALL_OPEN),
         0
@@ -884,4 +900,47 @@ fn the_operational_state_reads_updating_during_an_update() {
     let () = p.call(&mut dev, FWM, fw::END_UPDATE_PROCESS, &()).unwrap();
     announce(&mut dev, &face, &host);
     assert_eq!(state(&mut dev, &mut p), OcaDeviceGenericState::Fault);
+}
+
+#[test]
+fn a_factory_reset_clears_the_owner_key() {
+    let slots = Slots(Arc::new(Mutex::new(VirtualFirmware::new(version(1)))));
+    let (mut dev, mut p) = firmware(&slots);
+    let key = *b"mine";
+    slots.0.lock().unwrap().press(0);
+    slots.0.lock().unwrap().enrol_owner(key, 1).unwrap();
+    assert!(slots.0.lock().unwrap().owner_enrolled());
+    slots.0.lock().unwrap().factory_reset();
+    assert!(!slots.0.lock().unwrap().owner_enrolled());
+    // The old owner's image is refused until a new press enrols a key.
+    let img = image(3);
+    assert_eq!(
+        update(&mut dev, &mut p, &img, &owner_signature(&key, &img)),
+        Err(OcaStatus::ProcessingFailed)
+    );
+}
+
+#[test]
+fn while_locked_only_the_lock_holder_changes_phantom_on_the_virtual_device() {
+    let mut r = rig();
+    let mut holder = Peer::connect_as(&mut r.dev, grant(Role::Operator));
+    let mut other = Peer::connect_as(&mut r.dev, grant(Role::Admin));
+    r.host.lock().lock_for(holder.session());
+    let x: Result<(), _> = other.call(
+        &mut r.dev,
+        r.ch.phantom.ono(),
+        oca_switch::SET_POSITION,
+        &(1u16,),
+    );
+    assert_eq!(x, Err(OcaStatus::Locked));
+    phantom(&mut r, &mut holder, true);
+    assert!(r.host.lock().settings().channels[0].phantom);
+    r.host.lock().set_locked(true);
+    let x: Result<(), _> = holder.call(
+        &mut r.dev,
+        r.ch.phantom.ono(),
+        oca_switch::SET_POSITION,
+        &(0u16,),
+    );
+    assert_eq!(x, Err(OcaStatus::Locked), "held on the unit");
 }

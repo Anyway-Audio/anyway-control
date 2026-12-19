@@ -944,8 +944,10 @@ impl OcaMediaTransportApplication for Transport {
     }
 
     /// Resets the endpoint's whole set; the second input is not used. The
-    /// offsets are the face's, shared by every session; the host is not
-    /// asked (the session's role was checked by the device's authorizer).
+    /// offsets are the face's, shared by every session. Checked as
+    /// [`Change::ResetCounters`]: the session's role against its need
+    /// (Administer), then [`Host::authorize`]; the
+    /// host never applies it.
     fn reset_endpoint_counter_set(
         &mut self,
         cx: &mut Context<'_>,

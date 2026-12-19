@@ -136,8 +136,9 @@ builds it with. Every number and rule below is Provisional until 1.0.
     low cut kept, a +48 V latch, sends unmuted when a ramp or relay has
     settled, restart, power loss and factory reset),
     `testing::VirtualFirmware` (two slots, trial, confirm, revert; an
-    image by the release key, or by an owner key enrolled after a press on
-    the unit, which runs as unofficial firmware) and
+    image by the release key, or by an owner key enrolled within 30 s of a
+    press on the unit, which runs as unofficial firmware; a factory reset
+    clears the key) and
     `testing::VirtualEngine`.
   - Builds for `thumbv7em-none-eabihf` with and without `engine`.
 - `anyway-control-device`: `Limits::small()` (8 sessions, 4 read-only
@@ -152,14 +153,17 @@ builds it with. Every number and rule below is Provisional until 1.0.
   abandoned when that session closes; the manager checks the header, the
   model code (`FirmwareHost::model_code`), the component and the length
   before `FirmwareHost::verify`, which checks the signature over the whole
-  image) with `firmware::ImageHeader`; `DeviceManager::operational_state`; `DeviceTimeManager` with a time source;
+  image; a bad header stops the chunk stream as soon as its 60 bytes are
+  in) with `firmware::ImageHeader`; `DeviceManager::operational_state`; `DeviceTimeManager` with a time source;
   `MediaClockManager`; ready-made `AudioLevelSensor` (at most one change
   per 100 ms), `FilterClassical`, `IdentificationActuator`,
   `CounterSetAgent`; `controls::preamp` (`add_channel`, `PreampHook`, the
   send muted before a pad or phantom change and unmuted by the host once
   the relay or ramp settled, phantom only by a session or
-  `restore_after_power_loss`, phantom on or off only by an admin while the
-  device is locked, the channel's `Mute` and low cut (`PreampLowCut`,
+  `restore_after_power_loss`, phantom on or off only by the session that
+  holds the device lock while it is on (`PreampHook::device_lock`,
+  `DeviceLock`: off, a session, or the unit), the low cut's on/off an
+  operator's, the channel's `Mute` and low cut (`PreampLowCut`,
   `LowCut`) saved: the mute and the low-cut switch before the answer, gain
   and low-cut frequency and order lazily with `LazySaver`).
 - `anyway-control-discovery`: the device core's TXT keys, `AnywayKeys`

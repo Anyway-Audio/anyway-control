@@ -58,7 +58,7 @@ them, and the crate builds for `thumbv7em-none-eabihf`.
 - DeviceInfo is raised when the capability bits, the state bits or the limits change, never for uptime or time; Clock when the host says more than its measured values changed; the lists whole, when they differ from what was last raised
 - a page of AnywayEngine carries at most 64 items; GetAlerts at most 64; GetClockHistory at most 300 points; StreamsSeen and DevicesFound raise only their generation; WebURL and Health are never raised
 - the device state codes 3 (the store's newest copy did not read, the older one did) and 4 (neither read: factory settings) are the face's own
-- state bit 5 says firmware signed by an owner's key (not the release key) is running, and bit 6 that a press on the unit has opened the owner-install window; both are carried in st= and GetDeviceInfo
+- state bit 5 says firmware signed by an owner's key (not the release key) is running, and bit 6 that a press on the unit has opened the owner-install window, for 30 s; a factory reset clears an enrolled owner key; both are carried in st= and GetDeviceInfo
 - an endpoint's counter set ID is its endpoint ID as four big-endian bytes; its counters have IDs 1 to 4; a reset's offset is dropped when the counters are of another open of the send, and for one counter when it reads below its offset
 - a receiver's description is at most 4096 bytes, and a stream wider than the device's channels per received stream is refused; GetMaxChannelsPerEndpoint answers that number
 - the transport object, the AnywayDevice object and the AnywayEngine object are placed at 4096, 4097 and 4098 when those numbers are free, else at the next free ones; controllers find them by role

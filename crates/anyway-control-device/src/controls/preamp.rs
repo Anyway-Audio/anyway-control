@@ -14,13 +14,17 @@
 //!   host's);
 //! - phantom power is changed only by a person: a controller's session
 //!   ([`Need::Operate`](crate::Need), the switch's own write); while the
-//!   device is locked only an admin, who holds the device lock, may change
-//!   it, on or off (`Locked` otherwise); never turned on by the device's
+//!   device lock is on, by the normal lock rules: only the session that
+//!   holds it ([`DeviceLock::Session`]), with that role, may change it, on
+//!   or off, and every other session gets `Locked`; a lock held on the unit
+//!   itself ([`DeviceLock::Unit`]) refuses every session; never turned on by the device's
 //!   own code (a preset, a keeper, an automatic actor), which may only
 //!   turn it off ([`PreampSwitch::set_automatic`]); the one exception is
 //!   the installer's restore after a power loss
 //!   ([`PreampSwitch::restore_after_power_loss`]), which the host decides
 //!   from its stored flag;
+//! - the low cut's on/off, like its frequency and order, is an operator's
+//!   ([`Need::Operate`](crate::Need), not the worker's usual Administer);
 //! - pad, phantom, mute and the low cut's on/off are saved before the
 //!   answer ([`PreampHook::save`]): a save that fails undoes the change and
 //!   answers `DeviceError`; the gain and the low cut's frequency and order
@@ -33,7 +37,9 @@ use super::{worker, AudioLevelSensor, Bounded, FilterClassical};
 use crate::generated::{
     OcaActuator, OcaFilterClassical, OcaGain, OcaMute, OcaRoot, OcaSwitch, OcaWorker,
 };
-use crate::{impl_object, impl_worker, AddError, Block, Context, Device, Handle, Role, WorkerBase};
+use crate::{
+    impl_object, impl_worker, AddError, Block, Context, Device, Handle, SessionId, WorkerBase,
+};
 use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
 use alloc::format;
@@ -72,13 +78,36 @@ pub struct LowCut {
     pub order: u16,
 }
 
+/// Who holds the device lock (state bit 1).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum DeviceLock {
+    /// Off.
+    #[default]
+    Off,
+    /// Held by this session: it alone may change what the lock guards.
+    Session(SessionId),
+    /// Held on the unit (a front panel or a key switch): no session may.
+    Unit,
+}
+
+impl DeviceLock {
+    /// Whether `session` may change what the lock guards.
+    pub fn allows(self, session: Option<SessionId>) -> bool {
+        match self {
+            DeviceLock::Off => true,
+            DeviceLock::Session(holder) => session == Some(holder),
+            DeviceLock::Unit => false,
+        }
+    }
+}
+
 /// What the preamp's objects ask of the device: the hardware and the
 /// store. Shared by every object of every channel (a clone each): a handle
 /// to the device's own state. Called while the device handles a command:
 /// return quickly.
 pub trait PreampHook: Send + 'static {
-    /// Whether the device lock is on.
-    fn locked(&self) -> bool;
+    /// The device lock: off, held by a session, or held on the unit.
+    fn device_lock(&self) -> DeviceLock;
     /// Mutes the device's own send of `channel` before a pad or phantom
     /// change. The host unmutes it itself, once the hardware has settled
     /// from what followed: the ramp of +48 V up or down, the pad relay
@@ -239,12 +268,13 @@ impl OcaSwitch for PreampSwitch {
         }
         let on = position == 1;
         if self.kind == SwitchKind::Phantom && on != self.on {
-            // A person's call only: a session; while the device is locked,
-            // an admin (who holds the device lock), on or off.
-            let Some(grant) = cx.grant() else {
+            // A person's call only: a session; while the device lock is
+            // on, only its holder (whose role the dispatch has checked),
+            // on or off.
+            if cx.grant().is_none() {
                 return Err(OcaStatus::PermissionDenied);
-            };
-            if self.hook.locked() && grant.role != Role::Admin {
+            }
+            if !self.hook.device_lock().allows(cx.session()) {
                 return Err(OcaStatus::Locked);
             }
         }
@@ -662,11 +692,42 @@ impl OcaFilterClassical for PreampLowCut {
     }
 }
 
-impl_object!(
-    PreampLowCut,
-    OcaFilterClassical,
-    anyway_control_model::OCA_FILTER_CLASSICAL
-);
+// By hand, not `impl_object!`: the low cut's on/off (the worker's
+// SetEnabled) is an operator's, like its frequency.
+impl crate::Object for PreampLowCut {
+    fn class(&self) -> &'static anyway_control_model::ClassInfo {
+        &anyway_control_model::OCA_FILTER_CLASSICAL
+    }
+
+    fn dispatch(
+        &mut self,
+        cx: &mut Context<'_>,
+        method: anyway_control_model::MethodId,
+        param_count: u8,
+        params: &[u8],
+        out: &mut Vec<u8>,
+    ) -> Result<u8, OcaStatus> {
+        <Self as crate::ClassDispatch<dyn OcaFilterClassical>>::dispatch_class(
+            self,
+            cx,
+            method,
+            param_count,
+            params,
+            out,
+        )
+    }
+
+    fn as_any_mut(&mut self) -> &mut dyn core::any::Any {
+        self
+    }
+
+    fn method_access(&self, method: anyway_control_model::MethodId) -> crate::Need {
+        if method == anyway_control_model::oca_worker::SET_ENABLED {
+            return crate::Need::Operate;
+        }
+        crate::method_access(self.class(), method)
+    }
+}
 
 /// The objects of one preamp channel, as [`add_channel`] made them.
 #[derive(Clone, Copy, Debug)]

@@ -355,6 +355,7 @@ pub struct VirtualHost {
     clock: ClockEntry,
     /// Sends muted until their ramp or settle ends: channel, when.
     unmute_at: Vec<(u16, u64)>,
+    lock_holder: Option<anyway_control_device::SessionId>,
     updating: bool,
     #[cfg(feature = "engine")]
     engine: Option<VirtualEngine>,
@@ -412,6 +413,7 @@ impl VirtualHost {
             refuse: false,
             clock: ClockEntry::default(),
             unmute_at: Vec::new(),
+            lock_holder: None,
             updating: false,
             #[cfg(feature = "engine")]
             engine: None,
@@ -545,9 +547,17 @@ impl VirtualHost {
         self.notices.push(Notice::DeviceStates);
     }
 
-    /// Turns the device lock (state bit 1) on or off.
+    /// Turns the device lock (state bit 1) on or off, held on the unit.
     pub fn set_locked(&mut self, on: bool) {
+        self.lock_holder = None;
         self.set_state_bit(st::LOCKED, on);
+    }
+
+    /// Turns the device lock on, held by `session`: it alone may then
+    /// change phantom power.
+    pub fn lock_for(&mut self, session: anyway_control_device::SessionId) {
+        self.lock_holder = Some(session);
+        self.set_state_bit(st::LOCKED, true);
     }
 
     fn set_state_bit(&mut self, bit: u32, on: bool) {
@@ -705,6 +715,8 @@ impl VirtualHost {
 
     /// A factory reset: factory settings written, phantom off and every
     /// restore flag cleared, the device ID kept; then a restart.
+    /// The firmware is apart: a device's factory reset also calls
+    /// [`VirtualFirmware::factory_reset`], which clears the owner key.
     pub fn factory_reset(&mut self) {
         self.settings = self.factory.clone();
         for (i, l) in self.latch.iter_mut().enumerate() {
@@ -1425,8 +1437,14 @@ impl Host for VirtualHost {
 
 #[cfg(feature = "std")]
 impl anyway_control_device::controls::preamp::PreampHook for crate::MutexCell<VirtualHost> {
-    fn locked(&self) -> bool {
-        self.lock().info().locked()
+    fn device_lock(&self) -> anyway_control_device::controls::preamp::DeviceLock {
+        use anyway_control_device::controls::preamp::DeviceLock;
+        let h = self.lock();
+        match (h.info().locked(), h.lock_holder) {
+            (false, _) => DeviceLock::Off,
+            (true, Some(s)) => DeviceLock::Session(s),
+            (true, None) => DeviceLock::Unit,
+        }
     }
 
     fn mute_send(&mut self, channel: u16) {
@@ -1491,13 +1509,18 @@ pub fn owner_signature(key: &[u8; 4], image: &[u8]) -> [u8; 4] {
     fnv(&all).to_be_bytes()
 }
 
+/// How long a press on the unit keeps the owner-install window open, in ms:
+/// 30 s, like the claim press.
+pub const OWNER_WINDOW_MS: u64 = 30_000;
+
 /// The model code of the virtual device's images.
 pub const VIRTUAL_MODEL: [u8; 4] = *b"VDEV";
 
 /// Why an owner key was not enrolled.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EnrolError {
-    /// No press on the unit opened the owner-install window.
+    /// No press on the unit opened the owner-install window, or its 30 s
+    /// have passed.
     NoPress,
 }
 
@@ -1518,7 +1541,8 @@ pub struct VirtualFirmware {
     reboot: bool,
     trial: bool,
     reverted: bool,
-    window: bool,
+    /// When the owner-install window closes, while it is open.
+    window: Option<u64>,
     owner_key: Option<[u8; 4]>,
     /// The device lock.
     pub locked: bool,
@@ -1546,7 +1570,7 @@ impl VirtualFirmware {
             reboot: false,
             trial: false,
             reverted: false,
-            window: false,
+            window: None,
             owner_key: None,
             locked: false,
             hosted: false,
@@ -1574,26 +1598,41 @@ impl VirtualFirmware {
         self.unofficial[self.running]
     }
 
-    /// A press on the unit: opens the owner-install window (state bit 6)
-    /// until a key is enrolled or the window is closed.
-    pub fn press(&mut self) {
-        self.window = true;
+    /// A press on the unit at `now_ms`: opens the owner-install window
+    /// (state bit 6) for [`OWNER_WINDOW_MS`], or until a key is enrolled.
+    pub fn press(&mut self, now_ms: u64) {
+        self.window = Some(now_ms + OWNER_WINDOW_MS);
     }
 
-    /// Closes the window without a key (a timeout).
-    pub fn close_window(&mut self) {
-        self.window = false;
+    /// The time is `now_ms`: a window open for its 30 s closes.
+    pub fn tick(&mut self, now_ms: u64) {
+        if self.window.is_some_and(|end| now_ms >= end) {
+            self.window = None;
+        }
     }
 
-    /// Enrols `key` as the owner's, on the unit: only while the window a
-    /// press opened is open. Closes it.
-    pub fn enrol_owner(&mut self, key: [u8; 4]) -> Result<(), EnrolError> {
-        if !self.window {
+    /// Enrols `key` as the owner's, on the unit, at `now_ms`: only while
+    /// the window a press opened is open. Closes it.
+    pub fn enrol_owner(&mut self, key: [u8; 4], now_ms: u64) -> Result<(), EnrolError> {
+        self.tick(now_ms);
+        if self.window.is_none() {
             return Err(EnrolError::NoPress);
         }
-        self.window = false;
+        self.window = None;
         self.owner_key = Some(key);
         Ok(())
+    }
+
+    /// Whether an owner key is enrolled.
+    pub fn owner_enrolled(&self) -> bool {
+        self.owner_key.is_some()
+    }
+
+    /// The device's factory reset: the owner key is cleared and the window
+    /// closed, so a new owner presses again. The slots are kept.
+    pub fn factory_reset(&mut self) {
+        self.owner_key = None;
+        self.window = None;
     }
 
     /// The state bits the slots set: failsafe (2), trial (4), unofficial
@@ -1602,7 +1641,7 @@ impl VirtualFirmware {
         (u32::from(self.trial) << st::FIRMWARE_TRIAL)
             | (u32::from(self.reverted) << st::FAILSAFE)
             | (u32::from(self.unofficial()) << st::UNOFFICIAL_FIRMWARE)
-            | (u32::from(self.window) << st::OWNER_INSTALL_OPEN)
+            | (u32::from(self.window.is_some()) << st::OWNER_INSTALL_OPEN)
     }
 
     /// Whether EndUpdateProcess asked for the reboot into the new slot.

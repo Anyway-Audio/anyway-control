@@ -20,6 +20,11 @@
 //! the boot loader returns to the old one; the boot loader checks the
 //! signature again). Nothing here touches flash or checks a signature.
 //!
+//! The manager checks the header (magic, version, model code, component)
+//! as soon as its 60 bytes have arrived, before the host is given the chunk
+//! that completes it: a bad header stops the stream at once with
+//! `ProcessingFailed`, and every later chunk is refused the same way.
+//!
 //! An update belongs to the session that started it: another session's
 //! step is `InvalidRequest` (its `StartUpdateProcess` too) until the owner
 //! ends it or its session closes, which abandons it. (Provisional.)
@@ -135,7 +140,9 @@ pub trait FirmwareHost: Send + 'static {
     /// signature is taken when it is by the release key, or by an owner's
     /// key that was enrolled on the unit itself after a press on it (the
     /// owner may run their own firmware; an owner key is never enrolled
-    /// from the network alone). An image taken by an owner's key runs as
+    /// from the network alone). The press opens the owner-install window
+    /// for 30 s (state bit 6), and a factory reset clears the enrolled key,
+    /// so a new owner presses again. An image taken by an owner's key runs as
     /// unofficial firmware, which the device announces and shows (the
     /// device core's state bit 5). Anything else is `ProcessingFailed`.
     fn verify(&mut self, signature: &[u8]) -> Result<(), OcaStatus> {
@@ -343,17 +350,25 @@ impl OcaFirmwareManager for FirmwareManager {
         if image_data.is_empty() || image_data.len() > self.max_chunk {
             return Err(OcaStatus::ParameterOutOfRange);
         }
-        // Past the length a header has stated: refused before the host.
-        if let Ok(h) = ImageHeader::parse(&self.head) {
+        // The header, once its 60 bytes are in (this chunk's included), is
+        // checked before the host sees the chunk: a bad one stops the
+        // stream at once (ProcessingFailed), and a chunk past the length
+        // it states is refused.
+        let room = IMAGE_HEADER_LEN.saturating_sub(self.head.len());
+        let mut head = self.head.clone();
+        head.extend_from_slice(&image_data[..room.min(image_data.len())]);
+        if head.len() == IMAGE_HEADER_LEN {
+            let h = ImageHeader::parse(&head).map_err(|_| OcaStatus::ProcessingFailed)?;
+            if h.model_code != self.host.model_code() || h.version.component != component {
+                return Err(OcaStatus::ProcessingFailed);
+            }
             let end = IMAGE_HEADER_LEN as u64 + u64::from(h.length);
             if written + image_data.len() as u64 > end {
                 return Err(OcaStatus::ParameterOutOfRange);
             }
         }
         self.host.write(written, &image_data)?;
-        let room = IMAGE_HEADER_LEN.saturating_sub(self.head.len());
-        self.head
-            .extend_from_slice(&image_data[..room.min(image_data.len())]);
+        self.head = head;
         self.step = Step::Open {
             component,
             next_id: Some(id.wrapping_add(1)),
