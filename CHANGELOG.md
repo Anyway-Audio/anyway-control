@@ -1,7 +1,7 @@
 # Changelog
 
-What a user of each crate will notice, release by release. The README's
-"Changes" sections have the long form. Every version so far is an alpha: any
+What a user of each crate will notice, release by release.
+docs/changes.md has the long form (to `0.1.0-alpha.7`). Every version so far is an alpha: any
 release may break the API.
 
 Primo Mobile was renamed Anyway Control on 2026-12-17. Entries below this

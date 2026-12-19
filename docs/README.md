@@ -1,0 +1,11 @@
+# Anyway Control documentation
+
+The reference documents for this repository. The [README](../README.md) is the short version; the [wiki](https://github.com/Anyway-Audio/anyway-control/wiki) has guides. Each crate's own README (in `crates/*/`) is its crates.io page and lists its Provisional rules.
+
+- [what-exists.md](what-exists.md): every crate and tool, and what the library does and does not do yet.
+- [trust-and-security.md](trust-and-security.md): who can control a device, the limits that exist, and what is reserved but not built. To report a fault, see [SECURITY.md](../SECURITY.md).
+- [help-wanted.md](help-wanted.md): what could not be tried, each a gate for 1.0.
+- [development.md](development.md): the layout of the repository, the full check, regenerating the generated code, and the model file.
+- [changes.md](changes.md): the long form of the changes in each alpha, `0.1.0-alpha.1` to `0.1.0-alpha.7`. The short form is [CHANGELOG.md](../CHANGELOG.md).
+- [RELEASING.md](RELEASING.md): how a release is made. Irreversible; done by the maintainer.
+- [licence.md](licence.md): the full licence statement (AGPL-3.0-or-later, the older licences, commercial licences). See also [COMMERCIAL.md](../COMMERCIAL.md) and [TRADEMARKS.md](../TRADEMARKS.md).
