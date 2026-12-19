@@ -108,7 +108,9 @@
     "locked": 1,
     "failsafe": 2,
     "store_fell_back": 3,
-    "firmware_trial": 4
+    "firmware_trial": 4,
+    "unofficial_firmware": 5,
+    "owner_install_open": 6
   },
   "fine": {
     "disabled": 0,

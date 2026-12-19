@@ -50,8 +50,15 @@ pub const MAX_NAME_LEN: usize = 63;
 /// The gain step of the virtual preamp, in dB.
 pub const GAIN_STEP_DB: f32 = 0.5;
 
+/// How long +48 V takes to ramp up or down, in ms: the channel's send stays
+/// muted that long after a phantom change.
+pub const PHANTOM_RAMP_MS: u64 = 500;
+
+/// How long the pad's relay takes to settle, in ms.
+pub const PAD_SETTLE_MS: u64 = 20;
+
 /// One input channel's preamp.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Channel {
     pub pad: bool,
     /// Whether +48 V is on.
@@ -59,7 +66,30 @@ pub struct Channel {
     /// Whether +48 V is turned on again after a power loss (Administer).
     pub restore: bool,
     pub gain_db: f32,
+    /// The channel's mute (the `Mute` object).
     pub mute: bool,
+    /// The low cut switched on.
+    pub low_cut: bool,
+    /// The low cut's frequency, in Hz.
+    pub low_cut_hz: f32,
+    /// The low cut's order.
+    pub low_cut_order: u16,
+}
+
+impl Default for Channel {
+    /// Everything off, the low cut at 80 Hz, order 2.
+    fn default() -> Channel {
+        Channel {
+            pad: false,
+            phantom: false,
+            restore: false,
+            gain_db: 0.0,
+            mute: false,
+            low_cut: false,
+            low_cut_hz: 80.0,
+            low_cut_order: 2,
+        }
+    }
 }
 
 /// What the device keeps.
@@ -137,8 +167,11 @@ impl Settings {
                 u8::from(ch.phantom),
                 u8::from(ch.restore),
                 u8::from(ch.mute),
+                u8::from(ch.low_cut),
             ]);
             out.extend_from_slice(&ch.gain_db.to_bits().to_be_bytes());
+            out.extend_from_slice(&ch.low_cut_hz.to_bits().to_be_bytes());
+            out.extend_from_slice(&ch.low_cut_order.to_be_bytes());
         }
         out.push(self.next_group);
     }
@@ -271,6 +304,10 @@ impl VirtualStore {
 pub enum Hw {
     /// A channel's own send muted or unmuted.
     Mute(u16, bool),
+    /// The channel's mute (its `Mute` object).
+    ChannelMute(u16, bool),
+    /// The low cut: on, frequency, order.
+    LowCut(u16, bool, f32, u16),
     Phantom(u16, bool),
     /// +48 V ramped up.
     Ramp(u16),
@@ -316,6 +353,9 @@ pub struct VirtualHost {
     takes_address: bool,
     refuse: bool,
     clock: ClockEntry,
+    /// Sends muted until their ramp or settle ends: channel, when.
+    unmute_at: Vec<(u16, u64)>,
+    updating: bool,
     #[cfg(feature = "engine")]
     engine: Option<VirtualEngine>,
 }
@@ -371,6 +411,8 @@ impl VirtualHost {
             takes_address: false,
             refuse: false,
             clock: ClockEntry::default(),
+            unmute_at: Vec::new(),
+            updating: false,
             #[cfg(feature = "engine")]
             engine: None,
         };
@@ -423,10 +465,54 @@ impl VirtualHost {
     /// write for every setting due). Returns whether it wrote.
     pub fn tick(&mut self, now_ms: u64) -> bool {
         self.now_ms = now_ms;
+        // Ramps and relays that have settled: their sends unmute.
+        let mut i = 0;
+        while i < self.unmute_at.len() {
+            let (ch, at) = self.unmute_at[i];
+            if now_ms >= at {
+                self.unmute_at.remove(i);
+                self.hardware.push(Hw::Mute(ch, false));
+            } else {
+                i += 1;
+            }
+        }
         if self.lazy.due(now_ms).is_empty() {
             return false;
         }
         self.store.write(&self.settings).is_ok()
+    }
+
+    /// Keeps the send of `channel` muted until `ms` from now (the latest
+    /// asked wins).
+    fn settle(&mut self, channel: u16, ms: u64) {
+        let at = self.now_ms + ms;
+        match self.unmute_at.iter_mut().find(|(c, _)| *c == channel) {
+            Some(e) => e.1 = e.1.max(at),
+            None => self.unmute_at.push((channel, at)),
+        }
+    }
+
+    /// Whether a firmware update is under way (the operational state
+    /// reads Updating).
+    pub fn set_updating(&mut self, on: bool) {
+        if self.updating != on {
+            self.updating = on;
+            self.notices.push(Notice::DeviceInfo);
+        }
+    }
+
+    /// The state bits the firmware sets ([`VirtualFirmware::state_bits`]:
+    /// failsafe, trial, unofficial firmware, owner-install window).
+    pub fn set_firmware_bits(&mut self, bits: u32) {
+        let mask = (1 << st::FAILSAFE)
+            | (1 << st::FIRMWARE_TRIAL)
+            | (1 << st::UNOFFICIAL_FIRMWARE)
+            | (1 << st::OWNER_INSTALL_OPEN);
+        let before = self.state;
+        self.state = (self.state & !mask) | (bits & mask);
+        if before != self.state {
+            self.notices.push(Notice::DeviceInfo);
+        }
     }
 
     /// A receiver's status, as its stream would set it.
@@ -561,6 +647,8 @@ impl VirtualHost {
         self.set_state_bit(st::STORE_FELL_BACK, fell.is_some());
         self.notices
             .extend([Notice::Endpoints, Notice::Status, Notice::DeviceStates]);
+        // A boot starts with no send held muted.
+        self.unmute_at.clear();
         let mut changed = false;
         for i in 0..self.settings.channels.len() {
             let n = i as u16 + 1;
@@ -573,12 +661,9 @@ impl VirtualHost {
                 (ch.phantom, ch.restore)
             };
             if phantom && restore {
-                self.hardware.extend([
-                    Hw::Mute(n, true),
-                    Hw::Phantom(n, true),
-                    Hw::Ramp(n),
-                    Hw::Mute(n, false),
-                ]);
+                self.hardware
+                    .extend([Hw::Mute(n, true), Hw::Phantom(n, true), Hw::Ramp(n)]);
+                self.settle(n, PHANTOM_RAMP_MS);
                 self.latch[i] = true;
                 self.line(
                     0,
@@ -643,39 +728,53 @@ impl VirtualHost {
         for (i, p) in preset.iter().enumerate().take(self.settings.channels.len()) {
             let n = i as u16 + 1;
             let ch = &mut self.settings.channels[i];
-            ch.pad = p.pad;
             ch.gain_db = p.gain_db;
             ch.mute = p.mute;
-            if p.phantom && !ch.phantom {
+            ch.low_cut = p.low_cut;
+            ch.low_cut_hz = p.low_cut_hz;
+            ch.low_cut_order = p.low_cut_order;
+            let pad = (ch.pad != p.pad).then_some(p.pad);
+            ch.pad = p.pad;
+            let phantom_on = ch.phantom;
+            if p.phantom && !phantom_on {
                 refused += 1;
-            } else if !p.phantom && ch.phantom {
-                ch.phantom = false;
+            }
+            // A pad change and a phantom change are made with the send
+            // muted, and it unmutes when the relay or the ramp settles.
+            if let Some(on) = pad {
+                self.hardware.extend([Hw::Mute(n, true), Hw::Pad(n, on)]);
+                self.settle(n, PAD_SETTLE_MS);
+            }
+            if !p.phantom && phantom_on {
+                self.settings.channels[i].phantom = false;
                 self.latch[i] = false;
-                self.hardware.extend([
-                    Hw::Mute(n, true),
-                    Hw::Phantom(n, false),
-                    Hw::Mute(n, false),
-                ]);
+                self.hardware
+                    .extend([Hw::Mute(n, true), Hw::Phantom(n, false)]);
+                self.settle(n, PHANTOM_RAMP_MS);
             }
         }
         let _ = self.save();
         refused
     }
 
-    /// The preamp's hook, by hand: `PreampHook::mute_send`.
-    pub fn preamp_mute_send(&mut self, channel: u16, muted: bool) {
-        self.hardware.push(Hw::Mute(channel, muted));
+    /// The preamp's hook, by hand: `PreampHook::mute_send`. The send stays
+    /// muted until what follows settles; [`VirtualHost::tick`] unmutes it.
+    pub fn preamp_mute_send(&mut self, channel: u16) {
+        self.hardware.push(Hw::Mute(channel, true));
+        self.settle(channel, 0);
     }
 
-    /// `PreampHook::set_pad`.
+    /// `PreampHook::set_pad`: the send unmutes once the relay settled.
     pub fn preamp_set_pad(&mut self, channel: u16, on: bool) -> Result<(), OcaStatus> {
         let ch = self.channel_mut(channel)?;
         ch.pad = on;
         self.hardware.push(Hw::Pad(channel, on));
+        self.settle(channel, PAD_SETTLE_MS);
         Ok(())
     }
 
-    /// `PreampHook::set_phantom`: the latch follows, and +48 V ramps up.
+    /// `PreampHook::set_phantom`: the latch follows, +48 V ramps up or
+    /// down, and the send unmutes when the ramp ends.
     pub fn preamp_set_phantom(&mut self, channel: u16, on: bool) -> Result<(), OcaStatus> {
         self.channel_mut(channel)?.phantom = on;
         self.latch[usize::from(channel - 1)] = on;
@@ -683,6 +782,30 @@ impl VirtualHost {
         if on {
             self.hardware.push(Hw::Ramp(channel));
         }
+        self.settle(channel, PHANTOM_RAMP_MS);
+        Ok(())
+    }
+
+    /// `PreampHook::set_mute`.
+    pub fn preamp_set_mute(&mut self, channel: u16, muted: bool) -> Result<(), OcaStatus> {
+        self.channel_mut(channel)?.mute = muted;
+        self.hardware.push(Hw::ChannelMute(channel, muted));
+        Ok(())
+    }
+
+    /// `PreampHook::set_low_cut`.
+    pub fn preamp_set_low_cut(
+        &mut self,
+        channel: u16,
+        on: bool,
+        hz: f32,
+        order: u16,
+    ) -> Result<(), OcaStatus> {
+        let ch = self.channel_mut(channel)?;
+        ch.low_cut = on;
+        ch.low_cut_hz = hz;
+        ch.low_cut_order = order;
+        self.hardware.push(Hw::LowCut(channel, on, hz, order));
         Ok(())
     }
 
@@ -963,6 +1086,8 @@ impl VirtualHost {
                 self.pending = Some(Pending::FactoryReset);
                 return Ok((Applied::Done, 0, String::from("factory reset asked")));
             }
+            // The face keeps counter offsets itself: never applied here.
+            _ => return Err(Refused::NotImplemented),
         })
     }
 }
@@ -1156,6 +1281,7 @@ impl Host for VirtualHost {
             restart_count: self.restart_count,
             uptime_s: self.now_ms.saturating_sub(self.booted_ms) / 1000,
             limits: self.limits,
+            updating: self.updating,
         }
     }
 
@@ -1303,8 +1429,21 @@ impl anyway_control_device::controls::preamp::PreampHook for crate::MutexCell<Vi
         self.lock().info().locked()
     }
 
-    fn mute_send(&mut self, channel: u16, muted: bool) {
-        self.lock().preamp_mute_send(channel, muted);
+    fn mute_send(&mut self, channel: u16) {
+        self.lock().preamp_mute_send(channel);
+    }
+
+    fn set_mute(&mut self, channel: u16, muted: bool) -> Result<(), OcaStatus> {
+        self.lock().preamp_set_mute(channel, muted)
+    }
+
+    fn set_low_cut(
+        &mut self,
+        channel: u16,
+        low_cut: anyway_control_device::controls::preamp::LowCut,
+    ) -> Result<(), OcaStatus> {
+        self.lock()
+            .preamp_set_low_cut(channel, low_cut.enabled, low_cut.hz, low_cut.order)
     }
 
     fn set_pad(&mut self, channel: u16, on: bool) -> Result<(), OcaStatus> {
@@ -1336,25 +1475,51 @@ impl anyway_control_device::controls::preamp::PreampHook for crate::MutexCell<Vi
     }
 }
 
-/// The virtual signature of an image: FNV-1a of the whole image, big-endian.
-/// A real device checks a P-256 signature by the release key; the virtual
-/// one only shows where that check sits.
+/// The virtual release signature of an image: FNV-1a of the whole image,
+/// header included, big-endian. A real device checks a P-256 signature by
+/// the release key; the virtual one only shows where that check sits.
 pub fn virtual_signature(image: &[u8]) -> [u8; 4] {
     fnv(image).to_be_bytes()
 }
 
+/// The virtual signature of an image by owner key `key`: FNV-1a of the key
+/// and the image.
+pub fn owner_signature(key: &[u8; 4], image: &[u8]) -> [u8; 4] {
+    let mut all = Vec::with_capacity(4 + image.len());
+    all.extend_from_slice(key);
+    all.extend_from_slice(image);
+    fnv(&all).to_be_bytes()
+}
+
+/// The model code of the virtual device's images.
+pub const VIRTUAL_MODEL: [u8; 4] = *b"VDEV";
+
+/// Why an owner key was not enrolled.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EnrolError {
+    /// No press on the unit opened the owner-install window.
+    NoPress,
+}
+
 /// Two firmware slots: an update writes the slot not running, reboots into
 /// it on trial, and the image confirms itself or the next boot returns to
-/// the old slot.
+/// the old slot. An image is taken when signed by the release key, or by
+/// an owner key enrolled on the unit after a press on it (the owner runs
+/// their own firmware): that one runs as unofficial firmware (state bit 5)
+/// until an image by the release key replaces it.
 #[derive(Clone, Debug)]
 pub struct VirtualFirmware {
     slots: [ComponentVersion; 2],
+    /// Whether each slot holds an image by an owner key.
+    unofficial: [bool; 2],
     running: usize,
     image: Vec<u8>,
-    staged: Option<ComponentVersion>,
+    staged: Option<(ComponentVersion, bool)>,
     reboot: bool,
     trial: bool,
     reverted: bool,
+    window: bool,
+    owner_key: Option<[u8; 4]>,
     /// The device lock.
     pub locked: bool,
     /// A hosted program, updated by its operating system.
@@ -1364,7 +1529,7 @@ pub struct VirtualFirmware {
 }
 
 impl VirtualFirmware {
-    /// Slot A running `version`, slot B empty.
+    /// Slot A running `version` (official), slot B empty.
     pub fn new(version: ComponentVersion) -> VirtualFirmware {
         let empty = ComponentVersion {
             component: MAIN_IMAGE,
@@ -1374,12 +1539,15 @@ impl VirtualFirmware {
         };
         VirtualFirmware {
             slots: [version, empty],
+            unofficial: [false; 2],
             running: 0,
             image: Vec::new(),
             staged: None,
             reboot: false,
             trial: false,
             reverted: false,
+            window: false,
+            owner_key: None,
             locked: false,
             hosted: false,
             max_image: 64 * 1024,
@@ -1401,9 +1569,40 @@ impl VirtualFirmware {
         self.reverted
     }
 
-    /// The state bits the slots set.
+    /// Whether the image running is by an owner key (state bit 5).
+    pub fn unofficial(&self) -> bool {
+        self.unofficial[self.running]
+    }
+
+    /// A press on the unit: opens the owner-install window (state bit 6)
+    /// until a key is enrolled or the window is closed.
+    pub fn press(&mut self) {
+        self.window = true;
+    }
+
+    /// Closes the window without a key (a timeout).
+    pub fn close_window(&mut self) {
+        self.window = false;
+    }
+
+    /// Enrols `key` as the owner's, on the unit: only while the window a
+    /// press opened is open. Closes it.
+    pub fn enrol_owner(&mut self, key: [u8; 4]) -> Result<(), EnrolError> {
+        if !self.window {
+            return Err(EnrolError::NoPress);
+        }
+        self.window = false;
+        self.owner_key = Some(key);
+        Ok(())
+    }
+
+    /// The state bits the slots set: failsafe (2), trial (4), unofficial
+    /// firmware (5), owner-install window (6).
     pub fn state_bits(&self) -> u32 {
-        (u32::from(self.trial) << st::FIRMWARE_TRIAL) | (u32::from(self.reverted) << st::FAILSAFE)
+        (u32::from(self.trial) << st::FIRMWARE_TRIAL)
+            | (u32::from(self.reverted) << st::FAILSAFE)
+            | (u32::from(self.unofficial()) << st::UNOFFICIAL_FIRMWARE)
+            | (u32::from(self.window) << st::OWNER_INSTALL_OPEN)
     }
 
     /// Whether EndUpdateProcess asked for the reboot into the new slot.
@@ -1440,6 +1639,10 @@ impl VirtualFirmware {
 impl FirmwareHost for VirtualFirmware {
     fn versions(&self) -> Vec<ComponentVersion> {
         alloc::vec![self.running()]
+    }
+
+    fn model_code(&self) -> [u8; 4] {
+        VIRTUAL_MODEL
     }
 
     fn locked(&self) -> bool {
@@ -1481,16 +1684,25 @@ impl FirmwareHost for VirtualFirmware {
         if header.length as usize != body || header.version.component != MAIN_IMAGE {
             return Err(OcaStatus::ProcessingFailed);
         }
-        if signature != virtual_signature(&self.image) {
+        let unofficial = if signature == virtual_signature(&self.image) {
+            false
+        } else if self
+            .owner_key
+            .is_some_and(|k| signature == owner_signature(&k, &self.image))
+        {
+            true
+        } else {
             return Err(OcaStatus::ProcessingFailed);
-        }
-        self.staged = Some(header.version);
+        };
+        self.staged = Some((header.version, unofficial));
         Ok(())
     }
 
     fn finish(&mut self) -> Result<(), OcaStatus> {
-        let version = self.staged.ok_or(OcaStatus::InvalidRequest)?;
-        self.slots[1 - self.running] = version;
+        let (version, unofficial) = self.staged.ok_or(OcaStatus::InvalidRequest)?;
+        let slot = 1 - self.running;
+        self.slots[slot] = version;
+        self.unofficial[slot] = unofficial;
         Ok(())
     }
 

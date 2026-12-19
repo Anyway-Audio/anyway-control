@@ -83,8 +83,11 @@ pub trait Host {
 }
 
 /// How the face reaches its host: a `std` mutex ([`MutexCell`], feature
-/// `std`), or a critical-section cell on a microcontroller. `with` runs `f`
-/// once, with the host held.
+/// `std`), or on a microcontroller a blocking mutex taken in thread mode
+/// that leaves interrupts on. Not a critical section: [`Host::apply`]
+/// saves to flash before it returns, and interrupts (PTP timestamps, audio
+/// DMA) must keep running through that write. `with` runs `f` once, with
+/// the host held.
 pub trait HostCell {
     /// Runs `f` with the host.
     fn with<R>(&self, f: impl FnOnce(&mut dyn Host) -> R) -> R;

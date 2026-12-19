@@ -98,12 +98,18 @@ The device core: what every Anyway device serves, and the crate a device
 builds it with. Every number and rule below is Provisional until 1.0.
 
 - New crate `anyway-control-face` (`no_std` with `alloc`; features `std`
-  and `engine`; not published yet): the AES70 face of a device.
+  and `engine`; not on crates.io yet, placed after
+  `anyway-control-device` in `PUBLISH_ORDER`): the AES70 face of a
+  device.
   - `Host`, the trait a device implements over its own settings, and
     `HostCell` (`MutexCell` with `std`); `Change`, one edit, with
     `Change::need()`; `ChangeSource`. The face checks the input, then the
     session's role against the change's need, then `Host::authorize`,
-    before `Host::apply`, which saves before it answers.
+    before `Host::apply`, which saves before it answers. A counter reset
+    (`Change::ResetCounters`, Administer) takes the same two checks and is
+    kept by the face. On a microcontroller the host cell is a blocking
+    mutex taken in thread mode, never a critical section held across a
+    flash write.
   - `build` places the transport object (OcaMediaTransportApplication,
     role `Streams`, 4096), `AnywayDevice` (class index 2, 4097: device
     info, fine states, send states, device states, clock and its settings,
@@ -111,18 +117,28 @@ builds it with. Every number and rule below is Provisional until 1.0.
     link offsets, power-loss restore, restart and factory reset) and, with
     feature `engine` and capability bit 4, `AnywayEngine` (class index 3,
     4098: paged streams seen and devices found, alerts, health, clock
-    history, events). `announce` raises what the host's notices say
-    changed. The device manager's name goes through the host.
+    history, events), at the next free numbers when those are taken.
+    `announce` raises what the host's notices say changed. The device
+    manager's name goes through the host; its operational state reads
+    Updating while `DeviceFacts::updating` is set, else follows the
+    device states. A history answer is at most 16 KiB.
+  - `id`: `device_id_from_eui48` and `nmos_node_id`, the same IDs as
+    `anyway-control-nmos` without `std` (a test checks they are equal).
   - The register: `numbers` (class IDs, roles, members, TXT keys,
-    capability and state bits, fine states, flags, error codes, device
+    capability and state bits (state bit 5: unofficial firmware running;
+    bit 6: owner-install window open), fine states, flags, error codes, device
     state codes, sources, namespaces), described in `NUMBERS.md`, with
     `numbers.json` generated from it and kept equal by a test. Class index
     1 (AnywayRouteSubscriptions) is withdrawn and never reused. The
     organisation ID `FF FF FF` is a placeholder.
   - `testing::VirtualHost`, an in-memory host shaped like a small device
-    (a store of two checked copies, lazy gain saves, a +48 V latch, restart,
-    power loss and factory reset), `testing::VirtualFirmware` (two slots,
-    trial, confirm, revert) and `testing::VirtualEngine`.
+    (a store of two checked copies, lazy gain and low-cut saves, mute and
+    low cut kept, a +48 V latch, sends unmuted when a ramp or relay has
+    settled, restart, power loss and factory reset),
+    `testing::VirtualFirmware` (two slots, trial, confirm, revert; an
+    image by the release key, or by an owner key enrolled after a press on
+    the unit, which runs as unofficial firmware) and
+    `testing::VirtualEngine`.
   - Builds for `thumbv7em-none-eabihf` with and without `engine`.
 - `anyway-control-device`: `Limits::small()` (8 sessions, 4 read-only
   seats, one admin seat) and `Limits::admin_seats` (0 by default: no
@@ -131,13 +147,21 @@ builds it with. Every number and rule below is Provisional until 1.0.
   another); `DeviceManagerHook::set_device_name_granted` (provided: it
   calls `set_device_name`, so an existing hook works as before);
   `FirmwareManager` over a `FirmwareHost` (an update in AES70's order,
-  refused while locked, `NotImplemented` for a hosted program) with
-  `firmware::ImageHeader`; `DeviceTimeManager` with a time source;
+  refused while locked, `NotImplemented` for a hosted program; it belongs
+  to the session that started it, others get `InvalidRequest`, and it is
+  abandoned when that session closes; the manager checks the header, the
+  model code (`FirmwareHost::model_code`), the component and the length
+  before `FirmwareHost::verify`, which checks the signature over the whole
+  image) with `firmware::ImageHeader`; `DeviceManager::operational_state`; `DeviceTimeManager` with a time source;
   `MediaClockManager`; ready-made `AudioLevelSensor` (at most one change
   per 100 ms), `FilterClassical`, `IdentificationActuator`,
   `CounterSetAgent`; `controls::preamp` (`add_channel`, `PreampHook`, the
-  mute around a pad or phantom change, phantom only by a session or
-  `restore_after_power_loss`, lazy gain saves with `LazySaver`).
+  send muted before a pad or phantom change and unmuted by the host once
+  the relay or ramp settled, phantom only by a session or
+  `restore_after_power_loss`, phantom on or off only by an admin while the
+  device is locked, the channel's `Mute` and low cut (`PreampLowCut`,
+  `LowCut`) saved: the mute and the low-cut switch before the answer, gain
+  and low-cut frequency and order lazily with `LazySaver`).
 - `anyway-control-discovery`: the device core's TXT keys, `AnywayKeys`
   (`anyway`, `aid`, `caps`, `st`, `fw`), `Txt::with_anyway` and
   `Txt::anyway`.

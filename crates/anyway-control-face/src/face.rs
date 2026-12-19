@@ -42,16 +42,14 @@ pub struct Face {
 /// Builds the face on `device`: the transport object (role `Streams`), the
 /// AnywayDevice object, and, with feature `engine` and a host that has
 /// engine facts and capability bit 4, the AnywayEngine object, at the
-/// register's object numbers; the device manager's name set through the
-/// host ([`Change::Rename`]) and its operational state from the host's
-/// device states.
-///
-/// Call it before adding the device's own objects: [`Device::add`] gives
-/// the first free numbers from 4096, which are the face's.
+/// register's object numbers when they are free, else at the next free
+/// ones (controllers find them by role: the numbers are not contract); the
+/// device manager's name set through the host ([`Change::Rename`]) and its
+/// operational state from the host's device states and update.
 ///
 /// # Errors
 ///
-/// [`AddError`] when one of the object numbers is taken.
+/// [`AddError`] when the device has no free object number left.
 pub fn build<C: HostCell + Clone + Send + 'static>(
     device: &mut Device,
     host: C,
@@ -59,14 +57,14 @@ pub fn build<C: HostCell + Clone + Send + 'static>(
 ) -> Result<Face, AddError> {
     let boxed = |c: &C| -> Cell { Box::new(c.clone()) };
     let root = device.root();
-    let transport = device.add_at(
-        root,
+    let transport = place(
+        device,
         objects::STREAMS,
         roles::STREAMS,
         Transport::new(boxed(&host)),
     )?;
-    let anyway = device.add_at(
-        root,
+    let anyway = place(
+        device,
         objects::DEVICE,
         roles::DEVICE,
         AnywayDevice::new(boxed(&host)),
@@ -76,8 +74,8 @@ pub fn build<C: HostCell + Clone + Send + 'static>(
         let engine = host
             .with(|h| h.engine().is_some() && h.info().has_cap(crate::numbers::caps::ENGINE_FACTS));
         if engine {
-            Some(device.add_at(
-                root,
+            Some(place(
+                device,
                 objects::ENGINE,
                 roles::ENGINE,
                 crate::engine::AnywayEngine::new(boxed(&host)),
@@ -87,7 +85,7 @@ pub fn build<C: HostCell + Clone + Send + 'static>(
         }
     };
     let manager = device.device_manager();
-    let initial = host.with(|h| operational_state(h.device_states()));
+    let initial = host.with(|h| operational_state(h.device_states(), h.info().updating));
     let hook = NameHook { cell: boxed(&host) };
     device.with(manager, |m, cx| {
         m.set_hook(hook);
@@ -104,6 +102,22 @@ pub fn build<C: HostCell + Clone + Send + 'static>(
         #[cfg(feature = "engine")]
         engine,
     })
+}
+
+/// Adds `object` to the root block at `ono`, or at the next free number
+/// when `ono` is taken.
+fn place<T: anyway_control_device::Object>(
+    device: &mut Device,
+    ono: u32,
+    role: &str,
+    object: T,
+) -> Result<Handle<T>, AddError> {
+    let root = device.root();
+    if device.tree().role(ono).is_some() {
+        device.add(root, role, object)
+    } else {
+        device.add_at(root, ono, role, object)
+    }
 }
 
 /// Sends a set device name through the host: kept only once saved.
@@ -132,10 +146,17 @@ impl DeviceManagerHook for NameHook {
     }
 }
 
-/// The device manager's operational state for the device states:
-/// NormalOperation with no details when there are none, else Fault with
-/// their codes as big-endian 16-bit numbers, in code order.
-pub fn operational_state(states: &[DeviceState]) -> OcaDeviceOperationalState {
+/// The device manager's operational state: Updating with no details while
+/// a firmware update is under way (`updating`), else NormalOperation with
+/// no details when there is no device state, else Fault with their codes
+/// as big-endian 16-bit numbers, in code order.
+pub fn operational_state(states: &[DeviceState], updating: bool) -> OcaDeviceOperationalState {
+    if updating {
+        return OcaDeviceOperationalState {
+            generic: OcaDeviceGenericState::Updating,
+            details: Vec::new(),
+        };
+    }
     if states.is_empty() {
         return OcaDeviceOperationalState {
             generic: OcaDeviceGenericState::NormalOperation,
@@ -172,10 +193,12 @@ pub fn announce<C: HostCell>(dev: &mut Device, face: &Face, host: &C) {
             shown.states = Some(device::states(&*h));
             shown.sends = Some(device::send_states(&*h));
         }
-        let operational = any(&[Notice::DeviceStates]).then(|| {
+        if any(&[Notice::DeviceStates]) {
             shown.device = Some(device::device_states(&*h));
-            operational_state(h.device_states())
-        });
+        }
+        // Raised only when it differs from what the manager holds.
+        let operational = any(&[Notice::DeviceStates, Notice::DeviceInfo])
+            .then(|| operational_state(h.device_states(), h.info().updating));
         if any(&[Notice::DeviceInfo]) {
             shown.info = Some(device::info(&*h));
         }
@@ -217,7 +240,11 @@ pub fn announce<C: HostCell>(dev: &mut Device, face: &Face, host: &C) {
     }
     if let Some(state) = operational {
         let manager = dev.device_manager();
-        dev.with(manager, |m, cx| m.set_operational_state(cx, state));
+        dev.with(manager, |m, cx| {
+            if m.operational_state() != &state {
+                m.set_operational_state(cx, state);
+            }
+        });
     }
     dev.with(face.device, |x, cx| x.tell(cx, shown, lines));
     #[cfg(feature = "engine")]

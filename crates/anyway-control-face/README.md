@@ -50,19 +50,20 @@ them, and the crate builds for `thumbv7em-none-eabihf`.
 - AnywayDevice and AnywayEngine start at class version 1, their members at level 3; AnywayRouteSubscriptions (index 1) is withdrawn and its number never reused
 - a time on the wire is an OcaTime followed by a u8 source: 0 not set, 1 PTP-locked TAI, 2 the system clock
 - a history line and an event carry their source: kind (0 the device, 1 local, 2 anonymous, 3 paired, 4 site member, 5 engine, 6 token, 255 other), the principal's ID as its first 8 bytes in 16 lower-case hex digits or empty, its name, the way in (0 none, 1 TCP, 2 WebSocket, 3 TLS, 4 WebSocket over TLS, 5 NMOS, 6 local, 7 other) and the peer as text or empty
-- the face checks a change's input, then that the session's role meets the change's Need, then the host's authorize hook, before the host applies it; a counter reset is the face's own state and asks neither
-- GetHistory answers at most count lines older than before (all when before is left out), newest first, as many as fit in 64 KiB encoded
+- the face checks a change's input, then that the session's role meets the change's Need, then the host's authorize hook, before the host applies it; a counter reset (Need Administer) is checked the same way but kept by the face, never applied by the host
+- GetHistory answers at most count lines older than before (all when before is left out), newest first, as many as fit in 16 KiB encoded
 - SetClockSettings takes a domain from 0 to 127; a larger one is ParameterOutOfRange
 - Restart and FactoryReset answer Locked while the device lock (state bit 1) is on; FactoryReset answers ParameterError unless its device ID is the device's own
 - SetLinkOffset and SetPowerLossRestore answer ParameterOutOfRange for an endpoint that is not a receiver or an object that is not a phantom switch
 - DeviceInfo is raised when the capability bits, the state bits or the limits change, never for uptime or time; Clock when the host says more than its measured values changed; the lists whole, when they differ from what was last raised
 - a page of AnywayEngine carries at most 64 items; GetAlerts at most 64; GetClockHistory at most 300 points; StreamsSeen and DevicesFound raise only their generation; WebURL and Health are never raised
 - the device state codes 3 (the store's newest copy did not read, the older one did) and 4 (neither read: factory settings) are the face's own
+- state bit 5 says firmware signed by an owner's key (not the release key) is running, and bit 6 that a press on the unit has opened the owner-install window; both are carried in st= and GetDeviceInfo
 - an endpoint's counter set ID is its endpoint ID as four big-endian bytes; its counters have IDs 1 to 4; a reset's offset is dropped when the counters are of another open of the send, and for one counter when it reads below its offset
 - a receiver's description is at most 4096 bytes, and a stream wider than the device's channels per received stream is refused; GetMaxChannelsPerEndpoint answers that number
-- the transport object, the AnywayDevice object and the AnywayEngine object are placed at 4096, 4097 and 4098; controllers find them by role
+- the transport object, the AnywayDevice object and the AnywayEngine object are placed at 4096, 4097 and 4098 when those numbers are free, else at the next free ones; controllers find them by role
 - the device manager, the subscription manager and the root block are not lockable unless the face is built with lock_everything
-- the device manager's operational state is NormalOperation with no details when there is no device state, else Fault with the codes as big-endian 16-bit numbers, in code order
+- the device manager's operational state is Updating with no details while the host says a firmware update is under way, else NormalOperation with no details when there is no device state, else Fault with the codes as big-endian 16-bit numbers, in code order; it is set only when it differs from what the manager holds
 - the adaptation data formats anyway-route-stream 1 and anyway-route-send 1 are the face's own, not AES70's AES67 adaptation; text whose first line is another is refused and never stored
 
 ## Licence

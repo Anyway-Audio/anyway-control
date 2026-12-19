@@ -126,6 +126,7 @@ dependencies = [
  "anyway-control-device",
  "anyway-control-face",
  "anyway-control-model",
+ "anyway-control-nmos",
 ]
 
 [[package]]

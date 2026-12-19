@@ -8,7 +8,7 @@
 
 use std::sync::{Arc, Mutex};
 
-use anyway_control_device::controls::preamp::{add_channel, PreampChannel, LAZY_SAVE_MS};
+use anyway_control_device::controls::preamp::{add_channel, LowCut, PreampChannel, LAZY_SAVE_MS};
 use anyway_control_device::firmware::{ComponentVersion, ImageHeader, MAIN_IMAGE};
 use anyway_control_device::model::{
     oca_firmware_manager as fw, oca_gain, oca_switch, OcaComponent, OcaResetCause, OcaStatus,
@@ -19,7 +19,8 @@ use anyway_control_device::{
 };
 use anyway_control_face::numbers::{self, device as d, device_state, objects, st};
 use anyway_control_face::testing::{
-    virtual_signature, Channel, Hw, Pending, VirtualEngine, VirtualFirmware, VirtualHost,
+    owner_signature, virtual_signature, Channel, EnrolError, Hw, Pending, VirtualEngine,
+    VirtualFirmware, VirtualHost, PAD_SETTLE_MS, PHANTOM_RAMP_MS, VIRTUAL_MODEL,
 };
 use anyway_control_face::wire::*;
 use anyway_control_face::*;
@@ -41,17 +42,24 @@ fn grant(role: Role) -> Grant {
 fn boot(host: MutexCell<VirtualHost>) -> Rig {
     let mut dev = Device::new(DeviceInfo::default(), Limits::small());
     let root = dev.root();
-    // The face first: its numbers are the first free ones.
     build(&mut dev, host.clone(), FaceOptions::default()).unwrap();
     let ch = add_channel(&mut dev, root, 1, 0.0..=60.0, host.clone()).unwrap();
     host.lock().set_phantom_ono(1, ch.phantom.ono());
-    // The switch shows what the host's boot left on.
-    let on = host.lock().settings().channels[0].phantom;
-    if on {
-        dev.with(ch.phantom, |s, cx| s.restore_after_power_loss(cx))
-            .unwrap();
-        host.lock().take_hardware();
-    }
+    // The objects show what the host's boot left: nothing is switched.
+    let c = host.lock().settings().channels[0].clone();
+    dev.with(ch.phantom, |s, cx| s.mirror(cx, c.phantom));
+    dev.with(ch.mute, |m, cx| m.mirror(cx, c.mute));
+    dev.with(ch.low_cut, |l, cx| {
+        l.mirror(
+            cx,
+            LowCut {
+                enabled: c.low_cut,
+                hz: c.low_cut_hz,
+                order: c.low_cut_order,
+            },
+        )
+    })
+    .unwrap();
     Rig { dev, host, ch }
 }
 
@@ -132,13 +140,13 @@ fn the_restore_flag_turns_phantom_on_again_with_the_mute_and_the_ramp() {
     r.host.lock().power_loss();
     assert_eq!(
         r.host.lock().take_hardware(),
-        [
-            Hw::Mute(1, true),
-            Hw::Phantom(1, true),
-            Hw::Ramp(1),
-            Hw::Mute(1, false)
-        ]
+        [Hw::Mute(1, true), Hw::Phantom(1, true), Hw::Ramp(1)]
     );
+    // The send unmutes when the ramp has ended, not before.
+    r.host.lock().tick(PHANTOM_RAMP_MS - 1);
+    assert!(r.host.lock().take_hardware().is_empty());
+    r.host.lock().tick(PHANTOM_RAMP_MS);
+    assert_eq!(r.host.lock().take_hardware(), [Hw::Mute(1, false)]);
     assert_eq!(r.host.lock().latch(), [true, false]);
     let line = r.host.lock().history().lines().last().cloned().unwrap();
     assert!(line.line.contains("restored after a power loss"));
@@ -214,8 +222,21 @@ fn a_preset_never_turns_phantom_on() {
     r.host.lock().recall_preset(&[Channel::default()]);
     assert_eq!(
         r.host.lock().take_hardware(),
-        [Hw::Mute(1, true), Hw::Phantom(1, false), Hw::Mute(1, false)]
+        [Hw::Mute(1, true), Hw::Phantom(1, false)]
     );
+    // A pad change too is made with the send muted.
+    r.host.lock().tick(PHANTOM_RAMP_MS);
+    r.host.lock().take_hardware();
+    r.host.lock().recall_preset(&[Channel {
+        pad: true,
+        ..Channel::default()
+    }]);
+    assert_eq!(
+        r.host.lock().take_hardware(),
+        [Hw::Mute(1, true), Hw::Pad(1, true)]
+    );
+    r.host.lock().tick(PHANTOM_RAMP_MS + PAD_SETTLE_MS);
+    assert_eq!(r.host.lock().take_hardware(), [Hw::Mute(1, false)]);
 }
 
 #[test]
@@ -376,6 +397,9 @@ impl FirmwareHost for Slots {
     fn versions(&self) -> Vec<ComponentVersion> {
         self.0.lock().unwrap().versions()
     }
+    fn model_code(&self) -> [u8; 4] {
+        self.0.lock().unwrap().model_code()
+    }
     fn locked(&self) -> bool {
         FirmwareHost::locked(&*self.0.lock().unwrap())
     }
@@ -419,7 +443,7 @@ fn version(major: u32) -> ComponentVersion {
 fn image(major: u32) -> Vec<u8> {
     let body = vec![0x5a; 100];
     let mut image = ImageHeader {
-        model_code: *b"VDEV",
+        model_code: VIRTUAL_MODEL,
         version: version(major),
         length: body.len() as u32,
         digest: [0; 32],
@@ -575,4 +599,289 @@ fn the_engine_serves_pages_and_raises_only_the_generation() {
         .call(&mut dev, objects::DEVICE, d::GET_DEVICE_INFO, &())
         .unwrap();
     assert_ne!(info.caps & (1 << numbers::caps::ENGINE_FACTS), 0);
+}
+
+#[test]
+fn the_host_unmutes_a_phantom_change_when_its_ramp_ends() {
+    let mut r = rig();
+    let mut op = Peer::connect_as(&mut r.dev, grant(Role::Operator));
+    r.host.lock().set_now(1_000, None);
+    phantom(&mut r, &mut op, true);
+    // Answered at once, the send still muted while +48 V ramps.
+    assert_eq!(
+        r.host.lock().take_hardware(),
+        [Hw::Mute(1, true), Hw::Phantom(1, true), Hw::Ramp(1)]
+    );
+    r.host.lock().tick(1_000 + PHANTOM_RAMP_MS / 2);
+    assert!(r.host.lock().take_hardware().is_empty(), "mid-ramp: muted");
+    r.host.lock().tick(1_000 + PHANTOM_RAMP_MS);
+    assert_eq!(r.host.lock().take_hardware(), [Hw::Mute(1, false)]);
+    // Turning it off ramps down the same way; a pad settles sooner.
+    phantom(&mut r, &mut op, false);
+    let () = op
+        .call(
+            &mut r.dev,
+            r.ch.pad.ono(),
+            oca_switch::SET_POSITION,
+            &(1u16,),
+        )
+        .unwrap();
+    r.host.lock().take_hardware();
+    let t = 1_000 + PHANTOM_RAMP_MS;
+    r.host.lock().tick(t + PAD_SETTLE_MS);
+    assert!(
+        r.host.lock().take_hardware().is_empty(),
+        "the ramp is longer"
+    );
+    r.host.lock().tick(t + PHANTOM_RAMP_MS);
+    assert_eq!(r.host.lock().take_hardware(), [Hw::Mute(1, false)]);
+}
+
+fn low_cut(r: &mut Rig, p: &mut Peer, hz: f32) {
+    let () = p
+        .call(
+            &mut r.dev,
+            r.ch.low_cut.ono(),
+            anyway_control_device::model::oca_filter_classical::SET_FREQUENCY,
+            &(hz,),
+        )
+        .unwrap();
+}
+
+#[test]
+fn mute_and_low_cut_survive_a_restart_and_a_power_loss() {
+    let mut r = rig();
+    let mut admin = Peer::connect_as(&mut r.dev, grant(Role::Admin));
+    let () = admin
+        .call(
+            &mut r.dev,
+            r.ch.mute.ono(),
+            anyway_control_device::model::oca_mute::SET_STATE,
+            &(anyway_control_device::model::OcaMuteState::Muted,),
+        )
+        .unwrap();
+    let () = admin
+        .call(
+            &mut r.dev,
+            r.ch.low_cut.ono(),
+            anyway_control_device::model::oca_worker::SET_ENABLED,
+            &(true,),
+        )
+        .unwrap();
+    low_cut(&mut r, &mut admin, 150.0);
+    // The mute and the switch were written before the answers; the
+    // frequency waits, and a restart writes it.
+    r.host.lock().restart(OcaResetCause::ExternalRequest);
+    r.host.lock().power_loss();
+    let c = r.host.lock().settings().channels[0].clone();
+    assert!(c.mute);
+    assert!(c.low_cut);
+    assert_eq!(c.low_cut_hz, 150.0);
+    let mut r = boot(r.host.clone());
+    assert!(r.dev.with(r.ch.mute, |m, _| m.is_muted()));
+    assert_eq!(
+        r.dev.with(r.ch.low_cut, |l, _| l.get()),
+        LowCut {
+            enabled: true,
+            hz: 150.0,
+            order: 2
+        }
+    );
+    // A frequency changed within the last 2 s is lost to a power loss.
+    let mut admin = Peer::connect_as(&mut r.dev, grant(Role::Admin));
+    low_cut(&mut r, &mut admin, 300.0);
+    r.host.lock().power_loss();
+    assert_eq!(r.host.lock().settings().channels[0].low_cut_hz, 150.0);
+}
+
+#[test]
+fn low_cut_frequency_changes_within_two_seconds_are_one_write() {
+    let mut r = rig();
+    let mut op = Peer::connect_as(&mut r.dev, grant(Role::Operator));
+    let before = r.host.lock().store().writes;
+    for (hz, at) in [
+        (100.0f32, 0u64),
+        (120.0, 500),
+        (140.0, 1_000),
+        (160.0, 1_999),
+    ] {
+        r.host.lock().set_now(at, None);
+        low_cut(&mut r, &mut op, hz);
+        assert!(!r.host.lock().tick(at));
+    }
+    assert!(r.host.lock().tick(LAZY_SAVE_MS));
+    assert_eq!(r.host.lock().store().writes, before + 1);
+    assert_eq!(r.host.lock().settings().channels[0].low_cut_hz, 160.0);
+}
+
+#[test]
+fn an_owner_image_is_taken_only_after_a_press_and_shows_as_unofficial() {
+    let slots = Slots(Arc::new(Mutex::new(VirtualFirmware::new(version(1)))));
+    let (mut dev, mut p) = firmware(&slots);
+    let key = *b"mine";
+    let img = image(5);
+    let signed = owner_signature(&key, &img);
+    // No key enrolled: refused.
+    assert_eq!(
+        update(&mut dev, &mut p, &img, &signed),
+        Err(OcaStatus::ProcessingFailed)
+    );
+    // No press: the key cannot be enrolled.
+    assert_eq!(
+        slots.0.lock().unwrap().enrol_owner(key),
+        Err(EnrolError::NoPress)
+    );
+    // A press opens the window (bit 6), the enrolment closes it.
+    slots.0.lock().unwrap().press();
+    assert_ne!(
+        slots.0.lock().unwrap().state_bits() & (1 << st::OWNER_INSTALL_OPEN),
+        0
+    );
+    slots.0.lock().unwrap().enrol_owner(key).unwrap();
+    assert_eq!(
+        slots.0.lock().unwrap().state_bits() & (1 << st::OWNER_INSTALL_OPEN),
+        0
+    );
+    update(&mut dev, &mut p, &img, &signed).unwrap();
+    let bits = {
+        let mut s = slots.0.lock().unwrap();
+        s.boot();
+        s.confirm();
+        assert_eq!(s.running(), version(5));
+        assert!(s.unofficial());
+        s.state_bits()
+    };
+    assert_ne!(bits & (1 << st::UNOFFICIAL_FIRMWARE), 0);
+    // The device announces it: st bit 5 in GetDeviceInfo.
+    let mut r = rig();
+    r.host.lock().set_firmware_bits(bits);
+    let mut v = Peer::connect_as(&mut r.dev, grant(Role::Viewer));
+    let (i,): (DeviceInfoEntry,) = v
+        .call(&mut r.dev, objects::DEVICE, d::GET_DEVICE_INFO, &())
+        .unwrap();
+    assert_ne!(i.state & (1 << st::UNOFFICIAL_FIRMWARE), 0);
+    // An image by the release key makes it official again.
+    let img = image(6);
+    update(&mut dev, &mut p, &img, &virtual_signature(&img)).unwrap();
+    let mut s = slots.0.lock().unwrap();
+    s.boot();
+    s.confirm();
+    assert!(!s.unofficial());
+    assert_eq!(s.state_bits() & (1 << st::UNOFFICIAL_FIRMWARE), 0);
+}
+
+/// Firmware slots that tell the host while an update is under way.
+#[derive(Clone)]
+struct Telling {
+    slots: Slots,
+    host: MutexCell<VirtualHost>,
+}
+
+impl FirmwareHost for Telling {
+    fn versions(&self) -> Vec<ComponentVersion> {
+        self.slots.versions()
+    }
+    fn model_code(&self) -> [u8; 4] {
+        VIRTUAL_MODEL
+    }
+    fn start(&mut self) -> Result<(), OcaStatus> {
+        self.slots.start()?;
+        self.host.lock().set_updating(true);
+        Ok(())
+    }
+    fn begin(&mut self, component: u16) -> Result<(), OcaStatus> {
+        self.slots.begin(component)
+    }
+    fn write(&mut self, offset: u64, data: &[u8]) -> Result<(), OcaStatus> {
+        self.slots.write(offset, data)
+    }
+    fn verify(&mut self, signature: &[u8]) -> Result<(), OcaStatus> {
+        self.slots.verify(signature)
+    }
+    fn finish(&mut self) -> Result<(), OcaStatus> {
+        self.slots.finish()
+    }
+    fn end(&mut self) -> Result<(), OcaStatus> {
+        self.slots.end()?;
+        self.host.lock().set_updating(false);
+        Ok(())
+    }
+    fn abandon(&mut self) {
+        self.slots.abandon();
+        self.host.lock().set_updating(false);
+    }
+}
+
+#[test]
+fn the_operational_state_reads_updating_during_an_update() {
+    use anyway_control_device::model::{
+        object_numbers, oca_device_manager as dm, OcaDeviceGenericState, OcaDeviceOperationalState,
+    };
+    let host = MutexCell::new(VirtualHost::new(AID, 2, 2));
+    let mut dev = Device::new(DeviceInfo::default(), Limits::small());
+    let face = build(&mut dev, host.clone(), FaceOptions::default()).unwrap();
+    let slots = Slots(Arc::new(Mutex::new(VirtualFirmware::new(version(1)))));
+    let root = dev.root();
+    dev.add_at(
+        root,
+        FWM,
+        "FirmwareManager",
+        FirmwareManager::new(Telling {
+            slots,
+            host: host.clone(),
+        }),
+    )
+    .unwrap();
+    let mut p = Peer::connect_as(&mut dev, grant(Role::Admin));
+    let state = |dev: &mut Device, p: &mut Peer| -> OcaDeviceGenericState {
+        let (s,): (OcaDeviceOperationalState,) = p
+            .call(
+                dev,
+                object_numbers::DEVICE_MANAGER,
+                dm::GET_OPERATIONAL_STATE,
+                &(),
+            )
+            .unwrap();
+        s.generic
+    };
+    assert_eq!(
+        state(&mut dev, &mut p),
+        OcaDeviceGenericState::NormalOperation
+    );
+    let () = p
+        .call(&mut dev, FWM, fw::START_UPDATE_PROCESS, &())
+        .unwrap();
+    announce(&mut dev, &face, &host);
+    assert_eq!(state(&mut dev, &mut p), OcaDeviceGenericState::Updating);
+    // A device state that comes meanwhile does not end it.
+    host.lock().set_device_states(vec![DeviceState {
+        code: numbers::device_state::NO_INPUT_DEVICE,
+        text: "no input device".into(),
+    }]);
+    announce(&mut dev, &face, &host);
+    assert_eq!(state(&mut dev, &mut p), OcaDeviceGenericState::Updating);
+    let img = image(2);
+    let main = OcaComponent::try_from(MAIN_IMAGE).unwrap();
+    let () = p
+        .call(&mut dev, FWM, fw::BEGIN_ACTIVE_IMAGE_UPDATE, &(main,))
+        .unwrap();
+    for (n, c) in img.chunks(64).enumerate() {
+        let () = p
+            .call(&mut dev, FWM, fw::ADD_IMAGE_DATA, &(n as u32, c.to_vec()))
+            .unwrap();
+    }
+    let () = p
+        .call(
+            &mut dev,
+            FWM,
+            fw::VERIFY_IMAGE,
+            &(virtual_signature(&img).to_vec(),),
+        )
+        .unwrap();
+    let () = p
+        .call(&mut dev, FWM, fw::END_ACTIVE_IMAGE_UPDATE, &())
+        .unwrap();
+    let () = p.call(&mut dev, FWM, fw::END_UPDATE_PROCESS, &()).unwrap();
+    announce(&mut dev, &face, &host);
+    assert_eq!(state(&mut dev, &mut p), OcaDeviceGenericState::Fault);
 }

@@ -139,3 +139,25 @@ fn numbers_md_names_every_group_of_the_register() {
     assert!(md.contains(numbers::NMOS_NAMESPACE));
     assert!(md.contains(numbers::HARDWARE_AID_NAMESPACE));
 }
+
+#[test]
+fn the_faces_device_ids_are_nmoss() {
+    use anyway_control_face::id;
+    use anyway_control_nmos::{IdScheme, Uuid};
+    for mac in [[0u8; 6], [0x02, 0x11, 0x22, 0x33, 0x44, 0x55], [0xff; 6]] {
+        let aid = id::device_id_from_eui48(mac);
+        assert_eq!(aid, Uuid::device_id_from_eui48(mac));
+        assert_eq!(
+            &id::nmos_node_id(&aid),
+            IdScheme::from_device_id(aid).node().as_bytes()
+        );
+    }
+    assert_eq!(
+        id::EUI48_NAMESPACE,
+        *anyway_control_nmos::EUI48_NAMESPACE.as_bytes()
+    );
+    assert_eq!(
+        id::DEVICE_ID_NAMESPACE,
+        *anyway_control_nmos::DEVICE_ID_NAMESPACE.as_bytes()
+    );
+}

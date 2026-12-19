@@ -378,6 +378,9 @@ pub struct DeviceFacts {
     pub restart_count: u32,
     pub uptime_s: u64,
     pub limits: DeviceLimits,
+    /// A firmware update is under way (the operational state reads
+    /// Updating).
+    pub updating: bool,
 }
 
 impl DeviceFacts {

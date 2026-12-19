@@ -1381,3 +1381,79 @@ fn each_changes_need_is_its_methods() {
         assert_eq!(anyway_control_face::device::method_need(m), Need::Read);
     }
 }
+
+#[test]
+fn a_counter_reset_is_an_admins_and_goes_through_the_hosts_hook() {
+    let mut r = rig();
+    let mut op = r.peer(Role::Operator);
+    let id = add(&mut op, &mut r, endpoint("Desk", None, &[], 0))
+        .unwrap()
+        .id_internal;
+    let x: Result<(), _> = op.call(
+        &mut r.dev,
+        objects::STREAMS,
+        mta::RESET_ENDPOINT_COUNTER_SET,
+        &(id, 0u16),
+    );
+    assert_eq!(x, Err(OcaStatus::PermissionDenied));
+    let mut admin = r.peer(Role::Admin);
+    r.host.lock().set_refuse(true);
+    let x: Result<(), _> = admin.call(
+        &mut r.dev,
+        objects::STREAMS,
+        mta::RESET_ENDPOINT_COUNTER_SET,
+        &(id, 0u16),
+    );
+    assert_eq!(
+        x,
+        Err(OcaStatus::PermissionDenied),
+        "the site's policy refuses it"
+    );
+    r.host.lock().set_refuse(false);
+    let () = admin
+        .call(
+            &mut r.dev,
+            objects::STREAMS,
+            mta::RESET_ENDPOINT_COUNTER_SET,
+            &(id, 0u16),
+        )
+        .unwrap();
+    assert_eq!(
+        Change::ResetCounters(EndpointId(id)).need(),
+        anyway_control_device::method_access(
+            &OCA_MEDIA_TRANSPORT_APPLICATION,
+            mta::RESET_ENDPOINT_COUNTER_SET
+        )
+    );
+}
+
+#[test]
+fn the_face_built_after_the_devices_own_objects_takes_the_next_numbers() {
+    let host = MutexCell::new(VirtualHost::new(AID, 2, 2));
+    let mut dev = Device::new(DeviceInfo::default(), Limits::small());
+    let root = dev.root();
+    let own = dev
+        .add(
+            root,
+            "Own",
+            anyway_control_device::controls::Mute::new("Own", false),
+        )
+        .unwrap();
+    assert_eq!(own.ono(), objects::STREAMS);
+    let face = build(&mut dev, host.clone(), FaceOptions::default()).unwrap();
+    assert_ne!(face.transport.ono(), objects::STREAMS);
+    // Found by role, as controllers find them.
+    assert_eq!(
+        dev.tree().role(face.transport.ono()),
+        Some(numbers::roles::STREAMS)
+    );
+    assert_eq!(
+        dev.tree().role(face.device.ono()),
+        Some(numbers::roles::DEVICE)
+    );
+    assert_ne!(face.transport.ono(), face.device.ono());
+    let mut p = Peer::connect_as(&mut dev, grant(Role::Viewer));
+    let (_,): (DeviceInfoEntry,) = p
+        .call(&mut dev, face.device.ono(), d::GET_DEVICE_INFO, &())
+        .unwrap();
+}

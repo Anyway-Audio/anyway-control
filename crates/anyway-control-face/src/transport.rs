@@ -380,12 +380,18 @@ pub(crate) fn submit(
     src: &ChangeSource,
     change: Change,
 ) -> Result<Applied, OcaStatus> {
+    permit(h, src, &change)?;
+    let now = h.now();
+    h.apply(now, src, change).map_err(|r| r.status())
+}
+
+/// The two checks before a change: the session's role meets its need, then
+/// the host's authorize hook.
+pub(crate) fn permit(h: &dyn Host, src: &ChangeSource, change: &Change) -> Result<(), OcaStatus> {
     if !src.grant.role.meets(change.need()) {
         return Err(OcaStatus::PermissionDenied);
     }
-    h.authorize(src, &change).map_err(|r| r.status())?;
-    let now = h.now();
-    h.apply(now, src, change).map_err(|r| r.status())
+    h.authorize(src, change).map_err(|r| r.status())
 }
 
 /// What an endpoint ID names.
@@ -942,11 +948,17 @@ impl OcaMediaTransportApplication for Transport {
     /// asked (the session's role was checked by the device's authorizer).
     fn reset_endpoint_counter_set(
         &mut self,
-        _cx: &mut Context<'_>,
+        cx: &mut Context<'_>,
         endpoint_id: u32,
         _counter_id: u16,
     ) -> Result<(), OcaStatus> {
-        let raw = with(&*self.cell, |h| raw_counters(&*h, endpoint_id))?;
+        let src = ChangeSource::of(cx.grant());
+        let change = Change::ResetCounters(EndpointId(endpoint_id));
+        let raw = with(&*self.cell, |h| {
+            let raw = raw_counters(&*h, endpoint_id)?;
+            permit(&*h, &src, &change)?;
+            Ok::<_, OcaStatus>(raw)
+        })?;
         self.offsets.insert(
             endpoint_id,
             Offset {

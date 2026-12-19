@@ -31,7 +31,7 @@ use crate::wire::{
 
 /// The most one GetHistory answer carries, encoded: the newest lines that
 /// fit.
-pub const HISTORY_ANSWER_MAX: usize = 64 * 1024;
+pub const HISTORY_ANSWER_MAX: usize = 16 * 1024;
 
 /// The highest PTP domain SetClockSettings takes (IEEE 1588-2019: 128 to
 /// 255 are reserved).

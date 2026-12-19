@@ -56,6 +56,10 @@ pub enum Change {
     Restart,
     /// A factory reset, after the answer: the device ID is kept.
     FactoryReset,
+    /// Resets an endpoint's counters. The face keeps the offsets itself:
+    /// it checks the need and asks [`Host::authorize`](crate::Host::authorize),
+    /// and never passes this change to `apply`.
+    ResetCounters(EndpointId),
 }
 
 impl Change {
@@ -79,7 +83,8 @@ impl Change {
             | Change::SetClock(_)
             | Change::SetPowerLossRestore { .. }
             | Change::Restart
-            | Change::FactoryReset => Need::Administer,
+            | Change::FactoryReset
+            | Change::ResetCounters(_) => Need::Administer,
         }
     }
 
@@ -93,7 +98,10 @@ impl Change {
             | Change::SetSource { id, .. }
             | Change::SetSenderSources { id, .. }
             | Change::SetLinkOffset { id, .. } => Some(*id),
-            Change::Remove(id) | Change::RemovePath(id) | Change::RepickGroup(id) => Some(*id),
+            Change::Remove(id)
+            | Change::RemovePath(id)
+            | Change::RepickGroup(id)
+            | Change::ResetCounters(id) => Some(*id),
             _ => None,
         }
     }

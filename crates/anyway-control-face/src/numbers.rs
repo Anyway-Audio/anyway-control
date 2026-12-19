@@ -196,6 +196,11 @@ pub mod st {
     pub const FAILSAFE: u32 = 2;
     pub const STORE_FELL_BACK: u32 = 3;
     pub const FIRMWARE_TRIAL: u32 = 4;
+    /// Firmware signed by an owner's key, not the release key, is running.
+    pub const UNOFFICIAL_FIRMWARE: u32 = 5;
+    /// The owner-install window is open: a press on the unit lets an
+    /// owner's key be enrolled.
+    pub const OWNER_INSTALL_OPEN: u32 = 6;
 }
 
 /// A receiver's fine state, in GetStates.
@@ -416,6 +421,8 @@ fn groups() -> Vec<(&'static str, Vec<(&'static str, u64)>)> {
                 ("failsafe", u(st::FAILSAFE)),
                 ("store_fell_back", u(st::STORE_FELL_BACK)),
                 ("firmware_trial", u(st::FIRMWARE_TRIAL)),
+                ("unofficial_firmware", u(st::UNOFFICIAL_FIRMWARE)),
+                ("owner_install_open", u(st::OWNER_INSTALL_OPEN)),
             ],
         ),
         (
