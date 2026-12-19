@@ -1,13 +1,35 @@
 # Changelog
 
 What a user of each crate will notice, release by release.
-docs/changes.md has the long form (to `0.1.0-alpha.7`). Every version so far is an alpha: any
-release may break the API.
+docs/changes.md has the long form (to `0.1.0-alpha.7`). Until 1.0 any
+release may break the API; each break is marked "Breaking".
 
 Primo Mobile was renamed Anyway Control on 2026-12-17. Entries below this
 note were written under the old names and stay as written.
 
 ## Unreleased
+
+In the beta preparation:
+
+- Nothing is frozen until 1.0:
+  `scripts/semver-report.sh` reports breaking changes and blocks none (its
+  frozen list is empty). The required CI check keeps its name.
+- CI: a new job, "Privacy scan and licence notices": `scripts/privacy-scan.sh`
+  (tracked files and every file a published crate uploads; private
+  addresses, host names, home folders, mail addresses; an allow-list with a
+  reason and a count per entry; an optional private deny-list, never
+  committed, named by `ANYWAY_CONTROL_PRIVACY_DENYLIST`), its tests
+  (`scripts/test-privacy-scan.sh`), `scripts/check-licence-notice.sh` and
+  the CLA check's self-test. Ported from Anyway Stream.
+- New bench scripts, not run by CI and not run yet:
+  `scripts/lan-web-check.sh` (the web listener across a real LAN) and
+  `scripts/link-recovery-check.sh` (the controllers after this machine's
+  link goes down and up). Each writes a dated log outside the repository.
+- Documents: a "Beta" section (the README, docs/what-exists.md) and the licence
+  position of the generated code (docs/licence.md); docs/help-wanted.md brought up to date (discovery beside
+  Avahi on Linux, the 8-hour run on loopback); a yank policy and the release
+  steps in `docs/RELEASING.md`; supported versions in `SECURITY.md`. No
+  change to any crate's code or API.
 
 ## 0.1.0-alpha.10 (2026-12-19), `anyway-control-face` published
 

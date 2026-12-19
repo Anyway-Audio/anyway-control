@@ -35,9 +35,11 @@ are in scope.
 
 ## Supported versions
 
-Anyway Control is alpha: the crates are published as `aes70-*` `0.1.0-alpha.6` and, from the first release under the new names, as `anyway-control-*` from `0.1.0-alpha.7` (from `0.1.0-alpha.8` for `anyway-control-discovery`), latest `0.1.0-alpha.10`. Only the
-latest published version of each crate, and `main`, receive fixes; there
-are no backports.
+The crates are published on crates.io as `anyway-control-*`, latest
+`0.1.0-alpha.10`. (Up to `0.1.0-alpha.6` they were published as `aes70-*`;
+those names were retired and removed from crates.io.) Only the latest
+published version of each crate, and `main`, receive fixes; there are no
+backports, during the beta as before it.
 
 ## What to expect
 
@@ -45,4 +47,5 @@ Reports are read. This is a small volunteer project with one maintainer,
 with no guarantee of a response time. A fix is made in the advisory's
 private fork, released as a new version of each affected crate, and the
 advisory is published with it, crediting you unless you ask not to be
-named. A published version with a security fault may be yanked.
+named. A published version with a security fault is yanked once the fixed
+version is out ([docs/RELEASING.md](docs/RELEASING.md), "Yanking").

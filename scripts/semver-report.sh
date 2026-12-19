@@ -3,22 +3,21 @@
 # Copyright (C) 2026 Chase Fiore
 
 # Runs `cargo semver-checks` on each published library crate against its
-# latest version on crates.io, and says what it finds. It is a report (exit
-# 0 whatever breaking change is found) except for the frozen crates, which
-# BLOCK (exit 1) when both the crate's version in this tree and the
-# baseline's (the latest on crates.io) are beta or later: not an alpha,
-# between which any change is allowed, so the first beta (whose baseline is
-# an alpha) is a report too. It exits 1 whenever a check could not run (no
-# tool, a failed build, no crates.io), and for a frozen crate at beta whose
-# baseline version cannot be read from the tool's output, so "could not
-# run" never looks like "nothing found". See CONTRIBUTING.md, "Semver
+# latest version on crates.io, and says what it finds. It is a report: a
+# breaking change found is a warning, and the script exits 0 for it. Nothing is
+# frozen until 1.0: every crate may
+# change until then, and each break is listed in CHANGELOG.md, marked
+# "Breaking". The mechanism for frozen crates stays (the `frozen` list
+# below, empty): a crate named there BLOCKS (exit 1) when both its version
+# in this tree and the baseline's are beta or later. It exits 1 whenever a
+# check could not run (no tool, a failed build, no crates.io), so "could
+# not run" never looks like "nothing found". See CONTRIBUTING.md, "Semver
 # checks".
 #
-# Frozen crates (gate M-B-09's proposal; edit the list to change it):
-#   anyway-control-model, anyway-control-ocp1, anyway-control-device, anyway-control-client
-# Reported only: anyway-control-net (its tokio-tungstenite types are exempt) and
-# anyway-control-web, anyway-control-discovery, anyway-control-nmos and
-# anyway-control-face. A crate that is not on crates.io yet
+# Frozen crates: none until 1.0.
+# Reported only: every crate below, anyway-control-net with its tokio-tungstenite
+# types exempt (anyway-control-nmos and anyway-control-face are checked once
+# published). A crate that is not on crates.io yet
 # (its first release) has no baseline: it is skipped with a notice, not a failure
 # (see published_yet). Not checked: anyway-control-cli and anyway-control-gen (not
 # published), and the `test-support` features (no stability promise).
@@ -27,7 +26,7 @@
 # .github/workflows/ci.yml) and network access to crates.io.
 
 set -uo pipefail
-frozen=" anyway-control-model anyway-control-ocp1 anyway-control-device anyway-control-client "
+frozen=" "
 root=$(git rev-parse --show-toplevel 2>/dev/null || pwd)
 cd "$root"
 
@@ -137,8 +136,8 @@ check_if_published anyway-control-face --default-features --features std,engine
     echo "No breaking change found against the last published versions."
   fi
   if [ ${#broken[@]} -gt 0 ]; then
-    echo "Breaking changes in: ${broken[*]}. Each must be marked \"Breaking\""
-    echo "in the README's change list."
+    echo "Breaking changes in: ${broken[*]}. Each must be listed in"
+    echo "CHANGELOG.md, marked \"Breaking\"."
   fi
   if [ ${#failed[@]} -gt 0 ]; then
     echo "Could not run for: ${failed[*]} (see the log)."
@@ -148,8 +147,8 @@ check_if_published anyway-control-face --default-features --features std,engine
     echo "BLOCKING: ${blocked[*]} (frozen, and beta or later on both sides)."
   else
     echo
-    echo "Not blocking: only the frozen crates block (${frozen}), and only"
-    echo "when neither their version nor their baseline's is an alpha."
+    echo "Not blocking: no crate is frozen until 1.0; every break is listed in"
+    echo "CHANGELOG.md, marked \"Breaking\"."
   fi
 } | tee -a "$summary"
 

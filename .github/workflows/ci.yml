@@ -265,14 +265,13 @@ jobs:
             bash scripts/check-cla.sh < "$RUNNER_TEMP/authors.tsv"
 
   # cargo-semver-checks against the last version of each published library
-  # crate on crates.io (scripts/semver-report.sh says which and why).
-  # BLOCKING for the frozen crates (anyway-control-model, anyway-control-ocp1, anyway-control-device,
-  # anyway-control-client) once the crate's version is a beta or later and so is
-  # its baseline's (the latest on crates.io): between alphas, and for the
-  # first beta (whose baseline is an alpha), any change is allowed, so a
-  # break found is a warning. anyway-control-net and anyway-control-web only report. A check
-  # that could not run (the tool, a build, crates.io) fails the job, so a
-  # broken tool is never read as "nothing found".
+  # crate on crates.io (scripts/semver-report.sh says which and why). A
+  # report: nothing is frozen until 1.0,
+  # so the script's frozen list is empty and a break found is a warning,
+  # listed in CHANGELOG.md as "Breaking". A check that could not run (the
+  # tool, a build, crates.io) fails the job, so a broken tool is never read
+  # as "nothing found". The job's name is a required check of main's
+  # ruleset and is kept as it is until the owner renames it there.
   semver:
     name: Semver (blocking for the frozen crates from beta)
     runs-on: ubuntu-latest
@@ -286,3 +285,30 @@ jobs:
         run: cargo install --locked cargo-semver-checks@0.52.0
       - name: Breaking changes against crates.io
         run: scripts/semver-report.sh
+
+  # Gate M-A-06: no private network detail (addresses, host names, home
+  # folders, mail addresses) in the tracked files or in any crate `cargo
+  # publish` would upload, and the licence header on every source file.
+  # Generic patterns only here: the private deny-list is never in CI (see
+  # docs/RELEASING.md). Ported from the Stream repository's job of the same
+  # name.
+  privacy:
+    name: Privacy scan and licence notices
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable branch
+        with:
+          toolchain: stable
+      # The scan is Python 3.11 or later (the runner's python3), standard
+      # library only; cargo lists the packaged crates' files.
+      - name: The scan's own tests
+        run: scripts/test-privacy-scan.sh
+      - name: Tracked files and packaged crates
+        run: scripts/privacy-scan.sh
+      - name: Every source file carries the licence header
+        run: scripts/check-licence-notice.sh
+      - name: The CLA check's own tests
+        run: scripts/check-cla.sh --self-test
