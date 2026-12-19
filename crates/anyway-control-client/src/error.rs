@@ -227,7 +227,10 @@ mod tests {
             Error::Status(OcaStatus::Locked).refusal(),
             Some(Refusal::Locked)
         );
-        assert_eq!(Error::Status(OcaStatus::ParameterOutOfRange).refusal(), None);
+        assert_eq!(
+            Error::Status(OcaStatus::ParameterOutOfRange).refusal(),
+            None
+        );
         assert_eq!(Error::Timeout.refusal(), None);
         assert_eq!(Refusal::Locked.status(), OcaStatus::Locked);
         assert_eq!(Refusal::PermissionDenied.name(), "permissionDenied");

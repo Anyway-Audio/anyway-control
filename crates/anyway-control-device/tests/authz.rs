@@ -65,7 +65,11 @@ fn default_authorizer_gives_todays_answers_for_every_method_in_the_table() {
             };
             assert_eq!(ask(&viewer), expect_viewer, "{site} (viewer)");
             assert_eq!(ask(&admin), Decision::Allow, "{site} (admin)");
-            assert_eq!(written == "read", today_read_only, "{site}: table {written}");
+            assert_eq!(
+                written == "read",
+                today_read_only,
+                "{site}: table {written}"
+            );
             checked += 1;
         }
     }
@@ -74,7 +78,11 @@ fn default_authorizer_gives_todays_answers_for_every_method_in_the_table() {
         "not in the table:\n{}",
         missing.join("\n")
     );
-    assert_eq!(checked, table.len(), "the table lists methods the model lacks");
+    assert_eq!(
+        checked,
+        table.len(),
+        "the table lists methods the model lacks"
+    );
 }
 
 /// An operator meets the everyday changes and not administration.

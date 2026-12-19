@@ -794,7 +794,10 @@ async fn an_origin_list_changed_while_serving() {
 async fn the_admission_policy_sees_the_origin() {
     use anyway_control_device::{Grant, Principal, PrincipalKind, Role, Via};
     use anyway_control_net::device::Admission;
-    let device = Device::new(DeviceInfo::default(), anyway_control_device::Limits::default());
+    let device = Device::new(
+        DeviceInfo::default(),
+        anyway_control_device::Limits::default(),
+    );
     let (tx, rx) = std::sync::mpsc::channel();
     let tx = std::sync::Mutex::new(tx);
     let (server, handle) = Server::builder(device)
@@ -824,9 +827,6 @@ async fn the_admission_policy_sees_the_origin() {
     assert_ne!(peer.port(), 0);
     assert_eq!(seen_origin.as_deref(), Some(origin.as_str()));
     assert_eq!(key, None);
-    assert_eq!(
-        handle.with(|d| d.read_only_sessions_open()).await,
-        Some(1)
-    );
+    assert_eq!(handle.with(|d| d.read_only_sessions_open()).await, Some(1));
     drop(ws);
 }

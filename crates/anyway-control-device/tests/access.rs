@@ -42,7 +42,13 @@ fn classified() -> BTreeMap<String, &'static str> {
     for class in CLASSES {
         for m in class.methods.iter().filter(|m| m.alias_of.is_none()) {
             let need = method_access(class, m.id);
-            assert_eq!(need == Need::Read, is_read(class, m.id), "{}.{}", class.name, m.name);
+            assert_eq!(
+                need == Need::Read,
+                is_read(class, m.id),
+                "{}.{}",
+                class.name,
+                m.name
+            );
             map.insert(format!("{}.{}", class.name, m.name), need_name(need));
         }
     }
@@ -59,10 +65,7 @@ fn every_method_is_classified() {
         let (site, kind) = line
             .split_once(' ')
             .expect("\"Class.Method read|operate|administer\"");
-        assert!(
-            ["read", "operate", "administer"].contains(&kind),
-            "{line}"
-        );
+        assert!(["read", "operate", "administer"].contains(&kind), "{line}");
         assert!(
             table.insert(site.to_string(), kind).is_none(),
             "twice: {site}"

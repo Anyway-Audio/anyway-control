@@ -379,7 +379,10 @@ async fn the_admission_policy_answers_a_grant() {
     assert!(no_origin);
     assert_eq!(key, None);
     assert_eq!(today.principal.kind, PrincipalKind::Local);
-    assert_eq!((today.role, today.via, today.peer), (Role::Admin, Via::Tcp, Some(peer)));
+    assert_eq!(
+        (today.role, today.via, today.peer),
+        (Role::Admin, Via::Tcp, Some(peer))
+    );
     // An operator holds a full seat, not a read-only one.
     assert_eq!(handle.with(|d| d.read_only_sessions_open()).await, Some(0));
 }
