@@ -1,0 +1,682 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 Chase Fiore
+
+//! Registration with an IS-04 v1.3 Registration API, as a state machine
+//! with no I/O and no clock.
+//!
+//! The caller finds registries (DNS-SD), makes the HTTP calls and keeps
+//! time; this module decides what to call next. It follows IS-04
+//! "Behaviour: Registration":
+//! - The Node first, then Devices, Sources, Flows, Senders, Receivers
+//!   ("Referential Integrity"), then each change as it comes.
+//! - A heartbeat every [`interval`](Registrar::set_heartbeat_interval)
+//!   (5 s by default, or IS-09's `heartbeat_interval`).
+//! - `200` on the first registration of the Node: the registry still
+//!   holds an old record, so the Node is deleted and registered again.
+//! - `400` (or another undocumented `4xx`): that request is not tried
+//!   again until the resource changes ([`Event::Rejected`]).
+//! - `404` on a heartbeat: everything is registered again, in order.
+//! - `409`, a `5xx`, no connection or a timeout: the next registry; the
+//!   first call to it is a heartbeat, to learn whether the Node is still
+//!   held (a cluster). When every registry has failed, an exponential
+//!   backoff (1 s doubling to 64 s; IS-04 gives no numbers) until a
+//!   registry answers with something other than a `5xx`. Each wait is
+//!   drawn between half and all of that, from a seed (the node ID's by
+//!   default, or [`Registrar::set_seed`]), so nodes that failed together
+//!   do not retry in step.
+//! - A resource changed while no registry holds the Node (a failover, a
+//!   backoff) is posted when registration resumes, also when the next
+//!   registry answers the first heartbeat with 200.
+//! - Unregistration on shutdown: children before parents, the Node last.
+//!
+//! A `409` means the registry holds the Node at another API version.
+//! IS-04 asks the Node to unregister at that version first; this module
+//! speaks v1.3 only, so it moves on to the next registry instead.
+//!
+//! The caller's loop:
+//! ```text
+//! while let Some(call) = registrar.poll(now) {
+//!     let answer = do_http(call);          // with call.timeout
+//!     registrar.answer(now, answer);
+//! }
+//! sleep until registrar.wake_at(), or until something changes
+//! ```
+
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::time::Duration;
+
+use crate::id::Uuid;
+use crate::is04::{Node, Registration, API_VERSION};
+
+/// The default heartbeat interval (IS-04 "Heartbeating").
+pub const DEFAULT_HEARTBEAT: Duration = Duration::from_secs(5);
+/// The first backoff once every registry has failed.
+pub const BACKOFF_FIRST: Duration = Duration::from_secs(1);
+/// The longest backoff.
+pub const BACKOFF_MAX: Duration = Duration::from_secs(64);
+
+/// A Registration API found by DNS-SD (`_nmos-register._tcp`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Registry {
+    /// The caller's name for it (the DNS-SD instance), given back in each
+    /// [`Call`].
+    pub name: String,
+    /// TXT `pri`: lower is preferred.
+    pub pri: u32,
+}
+
+/// Why a discovered registry is not used.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Skipped {
+    /// A TXT record IS-04 requires is missing or unreadable (named).
+    BadTxt(&'static str),
+    /// `api_ver` does not list v1.3.
+    NoVersion,
+    /// `api_proto` is not `http` (this crate has no TLS).
+    NotHttp,
+    /// `api_auth` is `true` (no IS-10 here).
+    NeedsAuthorization,
+    /// `pri` is 100 or more: development only, unless allowed.
+    Development,
+}
+
+impl Registry {
+    /// Reads a registry's TXT records (IS-04 "Discovery: Registered
+    /// Operation"): `pri`, `api_ver`, `api_proto` and `api_auth` are
+    /// required. Kept only if it offers v1.3 over HTTP with no
+    /// authorization, and has a production priority (below 100) unless
+    /// `development` is set.
+    pub fn from_txt<'a>(
+        name: impl Into<String>,
+        txt: impl IntoIterator<Item = (&'a str, &'a str)>,
+        development: bool,
+    ) -> Result<Registry, Skipped> {
+        let txt: BTreeMap<&str, &str> = txt.into_iter().collect();
+        let pri: u32 = txt
+            .get("pri")
+            .and_then(|v| v.trim().parse().ok())
+            .ok_or(Skipped::BadTxt("pri"))?;
+        let ver = txt.get("api_ver").ok_or(Skipped::BadTxt("api_ver"))?;
+        let proto = txt.get("api_proto").ok_or(Skipped::BadTxt("api_proto"))?;
+        let auth = txt.get("api_auth").ok_or(Skipped::BadTxt("api_auth"))?;
+        if !ver.split(',').any(|v| v.trim() == API_VERSION) {
+            return Err(Skipped::NoVersion);
+        }
+        if *proto != "http" {
+            return Err(Skipped::NotHttp);
+        }
+        match *auth {
+            "false" => {}
+            "true" => return Err(Skipped::NeedsAuthorization),
+            _ => return Err(Skipped::BadTxt("api_auth")),
+        }
+        if pri >= 100 && !development {
+            return Err(Skipped::Development);
+        }
+        Ok(Registry {
+            name: name.into(),
+            pri,
+        })
+    }
+}
+
+/// An HTTP call to make, to the registry named.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Call {
+    /// The registry's [`Registry::name`].
+    pub registry: String,
+    /// `POST` or `DELETE`.
+    pub method: &'static str,
+    /// The path under the registry's address, from `/x-nmos/...`.
+    pub path: String,
+    /// The JSON body, for a `POST /resource`.
+    pub body: Option<Vec<u8>>,
+    /// Give up after this long and answer [`Answer::Failed`]: the
+    /// heartbeat interval, so a failover fits in the registry's garbage
+    /// collection window (IS-04 "Behaviour: Registration").
+    pub timeout: Duration,
+}
+
+/// What came of a [`Call`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Answer {
+    /// The HTTP status.
+    Status(u16),
+    /// No connection, a timeout, or no readable answer.
+    Failed,
+}
+
+/// Something to say in the history.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Event {
+    /// Registered with (or found still held by) this registry.
+    Registered(String),
+    /// The registry refused a resource (`4xx`); it is not tried again
+    /// until it changes.
+    Rejected {
+        /// The resource.
+        id: Uuid,
+        /// The status.
+        status: u16,
+    },
+    /// The registry already held the Node (`200` on first registration):
+    /// deleting it and registering again.
+    StaleRecord(String),
+    /// The registry no longer knows the Node (`404` on a heartbeat):
+    /// registering everything again.
+    Forgotten(String),
+    /// This registry failed (the answer, or none); moving on.
+    Failed {
+        /// The registry.
+        registry: String,
+        /// Its answer.
+        answer: Answer,
+    },
+    /// Every registry has failed; trying again after this long (the
+    /// backoff, with jitter).
+    AllFailed(Duration),
+    /// No registry is known.
+    NoRegistry,
+    /// Unregistered on shutdown (or gave up trying).
+    Stopped,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Op {
+    Heartbeat,
+    Post(Uuid),
+    Delete(&'static str, Uuid),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Link {
+    /// Nothing sent to the current registry yet.
+    New,
+    /// The current registry held an old record of the Node: deleting it
+    /// before registering again.
+    Stale,
+    /// The Node is held by the current registry.
+    Up,
+}
+
+/// The registration state machine of one Node.
+#[derive(Clone, Debug)]
+pub struct Registrar {
+    node_id: Uuid,
+    resources: BTreeMap<Uuid, Registration>,
+    registries: Vec<Registry>,
+    current: Option<usize>,
+    failed: BTreeSet<String>,
+    link: Link,
+    registered: BTreeSet<Uuid>,
+    rejected: BTreeSet<Uuid>,
+    dirty: BTreeSet<Uuid>,
+    rng: u64,
+    queue: VecDeque<Op>,
+    in_flight: Option<Op>,
+    interval: Duration,
+    next_heartbeat: Option<Duration>,
+    backoff: Duration,
+    retry_at: Option<Duration>,
+    held_before: bool,
+    stale_deleted: bool,
+    stopping: bool,
+    stopped: bool,
+    events: Vec<Event>,
+}
+
+fn seed_of(id: &Uuid) -> u64 {
+    let b = id.as_bytes();
+    let mut s = [0u8; 8];
+    for (i, x) in b.iter().enumerate() {
+        s[i % 8] ^= x;
+    }
+    u64::from_le_bytes(s) | 1
+}
+
+fn rank(r: &Registration) -> u8 {
+    match r {
+        Registration::Node(_) => 0,
+        Registration::Device(_) => 1,
+        Registration::Source(_) => 2,
+        Registration::Flow(_) => 3,
+        Registration::Sender(_) => 4,
+        Registration::Receiver(_) => 5,
+    }
+}
+
+impl Registrar {
+    /// For this Node, with no registry yet.
+    pub fn new(node: Node) -> Registrar {
+        let node_id = node.core.id;
+        let mut resources = BTreeMap::new();
+        resources.insert(node_id, Registration::Node(node));
+        Registrar {
+            node_id,
+            resources,
+            registries: Vec::new(),
+            current: None,
+            failed: BTreeSet::new(),
+            link: Link::New,
+            registered: BTreeSet::new(),
+            rejected: BTreeSet::new(),
+            dirty: BTreeSet::new(),
+            rng: seed_of(&node_id),
+            queue: VecDeque::new(),
+            in_flight: None,
+            interval: DEFAULT_HEARTBEAT,
+            next_heartbeat: None,
+            backoff: BACKOFF_FIRST,
+            retry_at: None,
+            held_before: false,
+            stale_deleted: false,
+            stopping: false,
+            stopped: false,
+            events: Vec::new(),
+        }
+    }
+
+    /// The heartbeat interval (IS-09 `is04.heartbeat_interval`). Takes
+    /// effect from the next heartbeat.
+    pub fn set_heartbeat_interval(&mut self, interval: Duration) {
+        self.interval = interval.max(Duration::from_secs(1));
+    }
+
+    /// The heartbeat interval.
+    pub fn heartbeat_interval(&self) -> Duration {
+        self.interval
+    }
+
+    /// Adds or updates a resource (a new `version`). Add parents before
+    /// children. Registered at once if the Node is registered; a resource
+    /// that was rejected is tried again, as it has changed.
+    pub fn set(&mut self, resource: Registration) {
+        let id = resource.core().id;
+        self.rejected.remove(&id);
+        self.resources.insert(id, resource);
+        if self.stopping {
+            return;
+        }
+        if self.link == Link::Up {
+            self.queue_post(id);
+        } else {
+            // Posted when a registry holds the Node again.
+            self.dirty.insert(id);
+        }
+    }
+
+    /// Seeds the backoff jitter (random bytes from the caller; by default
+    /// the node ID's).
+    pub fn set_seed(&mut self, seed: u64) {
+        // xorshift has a fixed point at zero.
+        self.rng = seed | 1;
+    }
+
+    /// Removes a resource (remove children first). Deleted from the
+    /// registry if it was registered there.
+    pub fn remove(&mut self, id: Uuid) {
+        if id == self.node_id {
+            return;
+        }
+        let Some(r) = self.resources.remove(&id) else {
+            return;
+        };
+        self.queue.retain(|op| *op != Op::Post(id));
+        self.rejected.remove(&id);
+        self.dirty.remove(&id);
+        if self.registered.contains(&id) || self.in_flight == Some(Op::Post(id)) {
+            self.queue.push_back(Op::Delete(r.plural(), id));
+        }
+    }
+
+    /// The registries found, in any order: kept sorted by `pri` (equal
+    /// ones in the order given; IS-04 asks for a random pick among them,
+    /// so shuffle them first). The current registry is kept while it is
+    /// listed, even if a better one appears.
+    pub fn set_registries(&mut self, mut registries: Vec<Registry>) {
+        registries.sort_by_key(|r| r.pri);
+        let current = self.current.map(|i| self.registries[i].name.clone());
+        self.failed
+            .retain(|f| registries.iter().any(|r| &r.name == f));
+        self.registries = registries;
+        self.current = current
+            .as_ref()
+            .and_then(|c| self.registries.iter().position(|r| &r.name == c));
+        if current.is_some() && self.current.is_none() {
+            // The registry went away: as if it had failed.
+            self.link = Link::New;
+            self.next_heartbeat = None;
+        }
+        if self.registries.is_empty() {
+            self.events.push(Event::NoRegistry);
+        }
+    }
+
+    /// Starts the controlled unregistration: deletes what is registered,
+    /// children first, then the Node; no more heartbeats.
+    pub fn shutdown(&mut self) {
+        if self.stopping {
+            return;
+        }
+        self.stopping = true;
+        self.next_heartbeat = None;
+        self.queue.clear();
+        if self.link == Link::Up {
+            let mut regs: Vec<&Registration> = self
+                .resources
+                .values()
+                .filter(|r| self.registered.contains(&r.core().id))
+                .collect();
+            regs.sort_by_key(|r| std::cmp::Reverse(rank(r)));
+            for r in regs {
+                self.queue.push_back(Op::Delete(r.plural(), r.core().id));
+            }
+        }
+        if self.queue.is_empty() && self.in_flight.is_none() {
+            self.stop();
+        }
+    }
+
+    /// True once shutdown is over.
+    pub fn is_stopped(&self) -> bool {
+        self.stopped
+    }
+
+    /// True while the Node is registered with a registry (for
+    /// peer-to-peer: withdraw the `ver_` TXT records while it is).
+    pub fn is_registered(&self) -> bool {
+        self.link == Link::Up && !self.stopped
+    }
+
+    /// The registry in use, if any.
+    pub fn registry(&self) -> Option<&Registry> {
+        self.current.map(|i| &self.registries[i])
+    }
+
+    /// What happened since the last call.
+    pub fn take_events(&mut self) -> Vec<Event> {
+        std::mem::take(&mut self.events)
+    }
+
+    /// When to call [`poll`](Self::poll) next, if nothing changes before:
+    /// the next heartbeat or the end of a backoff. `None` while a call is
+    /// out, or with nothing planned.
+    pub fn wake_at(&self) -> Option<Duration> {
+        if self.in_flight.is_some() || self.stopped {
+            return None;
+        }
+        match (self.retry_at, self.next_heartbeat) {
+            (Some(r), _) => Some(r),
+            (None, h) => h,
+        }
+    }
+
+    /// The next call to make at time `now` (the caller's monotonic clock),
+    /// or none. One call is out at a time; answer it with
+    /// [`answer`](Self::answer) before polling again.
+    pub fn poll(&mut self, now: Duration) -> Option<Call> {
+        if self.in_flight.is_some() || self.stopped {
+            return None;
+        }
+        if let Some(r) = self.retry_at {
+            if now < r {
+                return None;
+            }
+            self.retry_at = None;
+            self.failed.clear();
+        }
+        if self.current.is_none() {
+            if self.stopping {
+                self.stop();
+                return None;
+            }
+            self.current = self.pick();
+            self.current?;
+            self.link = Link::New;
+        }
+        let op = match self.link {
+            Link::New if !self.stopping => {
+                if self.held_before {
+                    Op::Heartbeat
+                } else if self.rejected.contains(&self.node_id) {
+                    // Not again until the Node changes.
+                    return None;
+                } else {
+                    Op::Post(self.node_id)
+                }
+            }
+            Link::Stale => Op::Delete("nodes", self.node_id),
+            _ if self.next_heartbeat.is_some_and(|h| now >= h) => Op::Heartbeat,
+            _ => self.queue.pop_front()?,
+        };
+        let call = self.call(&op);
+        self.in_flight = Some(op);
+        Some(call)
+    }
+
+    /// The answer to the last [`Call`], at time `now`.
+    pub fn answer(&mut self, now: Duration, answer: Answer) {
+        let Some(op) = self.in_flight.take() else {
+            return;
+        };
+        let Some(name) = self.current.map(|i| self.registries[i].name.clone()) else {
+            // The registry went away meanwhile: redo the call elsewhere.
+            if matches!(op, Op::Delete(..)) || (matches!(op, Op::Post(_)) && self.link == Link::Up)
+            {
+                self.queue.push_front(op);
+            }
+            return;
+        };
+        if !matches!(answer, Answer::Status(500..=599) | Answer::Failed) {
+            self.backoff = BACKOFF_FIRST;
+        }
+        let status = match answer {
+            Answer::Status(s) => s,
+            Answer::Failed => 0,
+        };
+        if self.stopping {
+            self.answer_stopping(op, status);
+            return;
+        }
+        match (op, status) {
+            (op, 0 | 409 | 500..=599) => {
+                if self.link == Link::Up && !matches!(op, Op::Heartbeat) {
+                    self.queue.push_front(op);
+                }
+                self.fail_over(now, name, answer);
+            }
+            // The first call to a registry after another failed: 200 says
+            // it still holds the Node and its resources.
+            (Op::Heartbeat, 200) if self.link == Link::New => self.up(now, name, false),
+            (Op::Heartbeat, 200) => self.next_heartbeat = Some(now + self.interval),
+            (Op::Heartbeat, 404) => {
+                self.events.push(Event::Forgotten(name));
+                self.reregister();
+            }
+            // A heartbeat has no other documented answer.
+            (Op::Heartbeat, _) => self.fail_over(now, name, answer),
+            (Op::Post(id), 200)
+                if id == self.node_id && self.link == Link::New && !self.stale_deleted =>
+            {
+                self.stale_deleted = true;
+                self.link = Link::Stale;
+                self.events.push(Event::StaleRecord(name));
+            }
+            (Op::Post(id), 200 | 201) if id == self.node_id && self.link == Link::New => {
+                self.registered.insert(id);
+                self.up(now, name, true);
+            }
+            (Op::Post(id), 200 | 201) => {
+                self.registered.insert(id);
+            }
+            (Op::Delete(_, id), _) if self.link == Link::Stale => {
+                // Gone (or as gone as this registry will make it): register
+                // again, which should now answer 201.
+                self.registered.remove(&id);
+                self.link = Link::New;
+            }
+            (Op::Delete(_, id), s) => {
+                self.registered.remove(&id);
+                if !matches!(s, 200..=299 | 404) {
+                    self.events.push(Event::Rejected { id, status: s });
+                }
+            }
+            (Op::Post(id), s) => {
+                self.rejected.insert(id);
+                // Refused: not sent again until it changes. A refused
+                // update of a registered resource leaves the old record.
+                self.events.push(Event::Rejected { id, status: s });
+            }
+        }
+    }
+
+    fn answer_stopping(&mut self, op: Op, status: u16) {
+        match (op, status) {
+            (Op::Delete(_, id), 200..=299 | 404) => {
+                self.registered.remove(&id);
+            }
+            // A registration that was out when shutdown began: delete it.
+            (Op::Post(id), 200..=299) => {
+                self.registered.insert(id);
+                let plural = self.resources.get(&id).map_or("nodes", |r| r.plural());
+                self.queue.push_front(Op::Delete(plural, id));
+                if id != self.node_id && !self.queue.contains(&Op::Delete("nodes", self.node_id)) {
+                    self.queue.push_back(Op::Delete("nodes", self.node_id));
+                }
+            }
+            // Best effort: the registry's garbage collection removes the
+            // rest.
+            (_, 0 | 500..=599) => self.queue.clear(),
+            _ => {}
+        }
+        if self.queue.is_empty() {
+            self.stop();
+        }
+    }
+
+    fn up(&mut self, now: Duration, name: String, post_all: bool) {
+        self.link = Link::Up;
+        self.held_before = true;
+        self.next_heartbeat = Some(now + self.interval);
+        self.events.push(Event::Registered(name));
+        if post_all {
+            // Everything else, in order, before any queued change.
+            let mut regs: Vec<&Registration> = self.resources.values().collect();
+            regs.sort_by_key(|r| rank(r));
+            let posts: Vec<Uuid> = regs
+                .into_iter()
+                .map(|r| r.core().id)
+                .filter(|id| *id != self.node_id && !self.rejected.contains(id))
+                .collect();
+            self.queue.retain(|op| !matches!(op, Op::Post(_)));
+            for id in posts.into_iter().rev() {
+                self.queue.push_front(Op::Post(id));
+            }
+        } else {
+            // Still held: post what changed meanwhile, parents first.
+            let mut dirty: Vec<&Registration> = self
+                .dirty
+                .iter()
+                .filter_map(|id| self.resources.get(id))
+                .collect();
+            dirty.sort_by_key(|r| rank(r));
+            let ids: Vec<Uuid> = dirty.into_iter().map(|r| r.core().id).collect();
+            for id in ids {
+                if !self.rejected.contains(&id) {
+                    self.queue_post(id);
+                }
+            }
+        }
+        self.dirty.clear();
+    }
+
+    fn reregister(&mut self) {
+        self.link = Link::New;
+        self.held_before = false;
+        self.stale_deleted = false;
+        self.registered.clear();
+        self.next_heartbeat = None;
+        self.queue
+            .retain(|op| !matches!(op, Op::Post(_) | Op::Delete(..)));
+    }
+
+    fn fail_over(&mut self, now: Duration, name: String, answer: Answer) {
+        self.events.push(Event::Failed {
+            registry: name.clone(),
+            answer,
+        });
+        self.failed.insert(name);
+        self.link = Link::New;
+        self.stale_deleted = false;
+        self.next_heartbeat = None;
+        self.current = self.pick();
+        if self.current.is_none() && !self.registries.is_empty() {
+            let wait = self.jittered(self.backoff);
+            self.retry_at = Some(now + wait);
+            self.events.push(Event::AllFailed(wait));
+            self.backoff = (self.backoff * 2).min(BACKOFF_MAX);
+        }
+    }
+
+    /// Between half and all of `d`.
+    fn jittered(&mut self, d: Duration) -> Duration {
+        // xorshift64.
+        let mut x = self.rng;
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        self.rng = x;
+        let half = d / 2;
+        let span = u64::try_from(half.as_nanos()).unwrap_or(u64::MAX);
+        half + Duration::from_nanos(x % span.saturating_add(1))
+    }
+
+    fn pick(&self) -> Option<usize> {
+        self.registries
+            .iter()
+            .position(|r| !self.failed.contains(&r.name))
+    }
+
+    fn stop(&mut self) {
+        self.stopped = true;
+        self.link = Link::New;
+        self.queue.clear();
+        self.events.push(Event::Stopped);
+    }
+
+    fn queue_post(&mut self, id: Uuid) {
+        if !self.queue.contains(&Op::Post(id)) {
+            self.queue.push_back(Op::Post(id));
+        }
+    }
+
+    fn call(&self, op: &Op) -> Call {
+        let base = format!("/x-nmos/registration/{API_VERSION}");
+        let registry = self
+            .current
+            .map(|i| self.registries[i].name.clone())
+            .unwrap_or_default();
+        let (method, path, body) = match op {
+            Op::Heartbeat => (
+                "POST",
+                format!("{base}/health/nodes/{}", self.node_id),
+                None,
+            ),
+            Op::Post(id) => (
+                "POST",
+                format!("{base}/resource"),
+                self.resources
+                    .get(id)
+                    .and_then(|r| serde_json::to_vec(r).ok()),
+            ),
+            Op::Delete(plural, id) => ("DELETE", format!("{base}/resource/{plural}/{id}"), None),
+        };
+        Call {
+            registry,
+            method,
+            path,
+            body,
+            timeout: self.interval,
+        }
+    }
+}

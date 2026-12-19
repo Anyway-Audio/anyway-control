@@ -60,6 +60,40 @@ device allows by default, no new dependency.
   `Engine::set_role` (`setRole` in JavaScript) tells the engine the
   session's role.
 
+- New crate `anyway-control-nmos` (not published yet): the AMWA NMOS data
+  model, with no I/O and no clock (TAI times are passed in).
+  - IS-04 v1.3: `Node`, `Device`, `Source`, `Flow`, `Sender`, `Receiver`
+    (audio Sources, raw audio Flows, audio Receivers) and the Registration
+    API's body (`Registration`), read and written as the v1.3.3 schemas'
+    JSON; `MacAddress`, `ClockIdentity`, `Clock` (PTP and internal).
+  - `TaiTime` (`<seconds>:<nanoseconds>`, also `Version`), with
+    `next_version`, which only increases; `Uuid` in the schemas' form, version 4
+    from bytes the caller gives and version 5; `IdScheme`, every ID of a
+    node derived from its node ID.
+  - IS-05 v1.1 and v1.2 for RTP: `SenderLeg`, `ReceiverLeg` (every key of
+    the RTP schemas, `ext_` kept, `auto` resolved by the schemas'
+    defaults), `SenderStaged`, `ReceiverStaged`, `SenderPatch`,
+    `ReceiverPatch`, `TransportFile`, `Constraints`; `Connection`, the
+    staging and activation state machine (immediate, scheduled absolute
+    and relative, cancel, 423 while a scheduled activation is pending, a
+    refused patch changes nothing); bulk (`parse_bulk`, `BulkItem::run_all`,
+    `BulkResult`); `NmosError`, the error body.
+  - BCP-002-01 `GroupHint` and BCP-002-02 `Asset` tags.
+  - IS-09 v1.0, read side: `Global` (the `/global` resource), the
+    heartbeat interval, `domain_mismatch` (reported, never applied), and
+    `SystemChange` (the same system or another).
+  - `api::Api`: the Node API and Connection API request handler, with no
+    I/O (paths with and without a trailing slash, 404, 405, 501 for the
+    deprecated `/target`, CORS for listed origins only, preflights, bulk,
+    `/transportfile`, `/transporttype`), through the caller's `api::Face`;
+    activations fill the IS-04 subscriptions and bump their versions.
+  - `registration::Registrar`: IS-04 registration as a state machine
+    (order, heartbeats, each documented error case, failover, backoff,
+    unregistration) and `Registry::from_txt`.
+  - Tested against the AMWA JSON schemas (IS-04 v1.3.3, IS-05 v1.1.2 and
+    v1.2.0, IS-09 v1.0.0) with the `boon` validator (a dev-dependency), and
+    the AMWA examples round-trip unchanged.
+
 ## 0.1.0-alpha.9 (2026-12-18)
 
 - `anyway-control-net` (feature `web`): an allowed-origins list that can

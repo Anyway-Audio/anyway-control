@@ -40,7 +40,7 @@ cargo test --workspace
 # the workspace's build a dev-dependency's features are unified for all
 # (anyway-control-discovery's anyway-control-net with controller, say), which could hide a
 # feature another crate forgot to ask for.
-for crate in anyway-control-model anyway-control-ocp1 anyway-control-device anyway-control-client anyway-control-net anyway-control-web anyway-control-discovery anyway-control-gen anyway-control-cli; do
+for crate in anyway-control-model anyway-control-ocp1 anyway-control-device anyway-control-client anyway-control-net anyway-control-web anyway-control-discovery anyway-control-nmos anyway-control-gen anyway-control-cli; do
     cargo check -p "$crate" --tests
 done
 cargo check -p anyway-control-cli --tests --features test-hooks
@@ -60,6 +60,7 @@ RUSTDOCFLAGS="-D warnings" cargo doc --no-deps -p anyway-control-net --all-featu
 RUSTDOCFLAGS="-D warnings" cargo doc --no-deps -p anyway-control-web --all-features
 RUSTDOCFLAGS="-D warnings" cargo doc --no-deps -p anyway-control-discovery
 RUSTDOCFLAGS="-D warnings" cargo doc --no-deps -p anyway-control-discovery --all-features
+RUSTDOCFLAGS="-D warnings" cargo doc --no-deps -p anyway-control-nmos
 # Each feature of anyway-control-net builds alone.
 cargo check -p anyway-control-net --no-default-features --features device
 cargo check -p anyway-control-net --no-default-features --features controller

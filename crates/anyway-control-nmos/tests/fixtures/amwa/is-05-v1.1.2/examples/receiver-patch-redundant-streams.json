@@ -1,0 +1,23 @@
+{
+  "sender_id": "5709255c-c0ae-4e1e-99a0-e872e83e48e0",
+  "master_enable": true,
+  "activation": {
+    "mode": "activate_immediate",
+    "requested_time": null
+  },
+  "transport_params": [{
+      "interface_ip": "192.0.2.23",
+      "multicast_ip": "232.105.26.177",
+      "source_ip": "192.0.2.24",
+      "destination_port": 5000,
+      "rtp_enabled": true
+    },
+    {
+      "interface_ip": "192.0.2.25",
+      "multicast_ip": "232.3.28.144",
+      "source_ip": "192.0.2.26",
+      "destination_port": 5000,
+      "rtp_enabled": true
+    }
+  ]
+}
