@@ -7,7 +7,12 @@ release may break the API; each break is marked "Breaking".
 Primo Mobile was renamed Anyway Control on 2026-12-17. Entries below this
 note were written under the old names and stay as written.
 
-## Unreleased
+## 0.1.0-beta.1 (2026-12-19), the first beta
+
+The first beta: what it promises and what it does not is in the README's
+"Beta" section and docs/what-exists.md. All eight crates move to
+`0.1.0-beta.1` together (the exact pins), and all eight are published
+through `publish.yml` for the first time (`anyway-control-face` included).
 
 In the beta preparation:
 

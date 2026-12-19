@@ -36,7 +36,7 @@ are in scope.
 ## Supported versions
 
 The crates are published on crates.io as `anyway-control-*`, latest
-`0.1.0-alpha.10`. (Up to `0.1.0-alpha.6` they were published as `aes70-*`;
+`0.1.0-beta.1`. (Up to `0.1.0-alpha.6` they were published as `aes70-*`;
 those names were retired and removed from crates.io.) Only the latest
 published version of each crate, and `main`, receive fixes; there are no
 backports, during the beta as before it.
