@@ -26,6 +26,13 @@ pub const MAX_TXT_STRINGS: usize = 64;
 /// (RFC 6763 §6.1). A longer one handed to [`Txt::parse`] is dropped.
 pub const MAX_TXT_STRING_LEN: usize = 255;
 
+/// The most bytes a TXT record should hold on the wire: each string and
+/// its length byte, summed (RFC 6763 §6.2 says a record SHOULD NOT pass
+/// 1300 bytes, so that it fits one Ethernet frame; the hard limit is the
+/// 65535 of a resource record's data). [`Txt::with_anyway`] refuses to
+/// pass it.
+pub const MAX_TXT_BYTES: usize = 1300;
+
 /// The longest WebSocket path: `path=` and the path fit in one string of
 /// [`MAX_TXT_STRING_LEN`] bytes.
 pub const MAX_PATH_LEN: usize = MAX_TXT_STRING_LEN - 5;
@@ -184,6 +191,18 @@ impl Txt {
             });
         }
         txt
+    }
+
+    /// The record's size on the wire: each string and its length byte
+    /// (an empty record is the one byte RFC 6763 §6.1 requires, and is
+    /// counted as 1).
+    pub fn wire_len(&self) -> usize {
+        let n: usize = self
+            .entries
+            .iter()
+            .map(|e| e.key.len() + e.value.as_ref().map_or(0, |v| v.len() + 1) + 1)
+            .sum();
+        n.max(1)
     }
 
     /// The record's strings, `key=value` or `key`, in order, for the
@@ -366,6 +385,21 @@ impl AnywayKeys {
         }
     }
 
+    /// Whether the keys can be announced: `fw` is 1 to [`MAX_FW_LEN`]
+    /// bytes from `!` to `~`. The other keys cannot be malformed: `aid`,
+    /// `caps` and `st` are written in the one form A.2 gives them.
+    ///
+    /// # Errors
+    ///
+    /// [`AnywayKeyError::Fw`].
+    pub fn validate(&self) -> Result<(), AnywayKeyError> {
+        let fw = self.fw.as_bytes();
+        if fw.is_empty() || fw.len() > MAX_FW_LEN || !fw.iter().all(|b| (0x21..=0x7e).contains(b)) {
+            return Err(AnywayKeyError::Fw);
+        }
+        Ok(())
+    }
+
     /// Whether capability bit `bit` is set.
     pub fn has_cap(&self, bit: u32) -> bool {
         bit < 32 && self.caps & (1 << bit) != 0
@@ -386,6 +420,9 @@ pub enum AnywayKeyError {
     Fw,
     /// The record already has an Anyway key.
     Repeated,
+    /// The record with the keys would pass [`MAX_TXT_BYTES`] (RFC 6763
+    /// §6.2) or a string would pass [`MAX_TXT_STRING_LEN`].
+    TooLong,
 }
 
 impl fmt::Display for AnywayKeyError {
@@ -393,6 +430,7 @@ impl fmt::Display for AnywayKeyError {
         f.write_str(match self {
             AnywayKeyError::Fw => "the firmware version is empty, too long or not printable",
             AnywayKeyError::Repeated => "the record already has the Anyway keys",
+            AnywayKeyError::TooLong => "the record would be longer than 1300 bytes",
         })
     }
 }
@@ -414,12 +452,12 @@ impl Txt {
     ///
     /// [`AnywayKeyError::Fw`] for a firmware version that is not 1 to
     /// [`MAX_FW_LEN`] bytes from `!` to `~`; [`AnywayKeyError::Repeated`]
-    /// when the record holds one of the keys already.
+    /// when the record holds one of the keys already;
+    /// [`AnywayKeyError::TooLong`] when the result would pass
+    /// [`MAX_TXT_BYTES`].
     pub fn with_anyway(mut self, keys: &AnywayKeys) -> Result<Txt, AnywayKeyError> {
+        keys.validate()?;
         let fw = keys.fw.as_bytes();
-        if fw.is_empty() || fw.len() > MAX_FW_LEN || !fw.iter().all(|b| (0x21..=0x7e).contains(b)) {
-            return Err(AnywayKeyError::Fw);
-        }
         if ANYWAY_KEYS.iter().any(|k| self.get(k).is_some()) {
             return Err(AnywayKeyError::Repeated);
         }
@@ -441,6 +479,13 @@ impl Txt {
         self.entries
             .push(entry("st", alloc::format!("{:x}", keys.st).into_bytes()));
         self.entries.push(entry("fw", fw.to_vec()));
+        if self.wire_len() > MAX_TXT_BYTES
+            || self.entries.iter().any(|e| {
+                e.key.len() + e.value.as_ref().map_or(0, |v| v.len() + 1) > MAX_TXT_STRING_LEN
+            })
+        {
+            return Err(AnywayKeyError::TooLong);
+        }
         Ok(self)
     }
 

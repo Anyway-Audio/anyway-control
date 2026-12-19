@@ -5,7 +5,9 @@
 //! their order, their lengths and forms, and a reader that ignores what it
 //! does not know.
 
-use anyway_control_discovery::{AnywayKeyError, AnywayKeys, Transport, Txt};
+use anyway_control_discovery::{
+    AnywayKeyError, AnywayKeys, Transport, Txt, MAX_PATH_LEN, MAX_TXT_BYTES, MAX_TXT_STRING_LEN,
+};
 
 fn keys() -> AnywayKeys {
     let mut aid = [0u8; 16];
@@ -143,4 +145,57 @@ fn a_bad_firmware_version_or_a_second_set_is_refused() {
     let k = AnywayKeys::new([0; 16], 0, 0, "4294967295.4294967.2949");
     assert_eq!(k.fw.len(), 23);
     assert!(t().with_anyway(&k).is_ok());
+}
+
+#[test]
+fn the_record_with_the_keys_is_far_inside_the_rfc_6763_size() {
+    // The worst case this crate writes: the longest path and fw.
+    let path = format!("/{}", "p".repeat(MAX_PATH_LEN - 1));
+    let k = AnywayKeys::new([0xff; 16], u32::MAX, u32::MAX, "4294967295.4294967.2949");
+    let txt = Txt::for_service(Transport::WebSocket, Some(&path))
+        .unwrap()
+        .with_anyway(&k)
+        .unwrap();
+    assert!(txt.wire_len() <= MAX_TXT_BYTES, "{}", txt.wire_len());
+    // Each string is within one length byte.
+    assert!(txt
+        .to_strings()
+        .iter()
+        .all(|s| s.len() <= MAX_TXT_STRING_LEN));
+    // wire_len counts each string and its length byte.
+    let one = Txt::for_service(Transport::Tcp, None).unwrap();
+    assert_eq!(
+        one.wire_len(),
+        (b"txtvers=1".len() + 1) + (b"protovers=3".len() + 1)
+    );
+}
+
+#[test]
+fn a_record_that_would_pass_1300_bytes_is_refused() {
+    // RFC 6763 section 6.2: the record SHOULD NOT pass 1300 bytes.
+    let filler: Vec<Vec<u8>> = (0..34)
+        .map(|i| format!("k{i:02}={}", "x".repeat(32)).into_bytes())
+        .collect();
+    let big = Txt::parse(filler);
+    assert!(big.wire_len() > MAX_TXT_BYTES - 100 && big.wire_len() <= MAX_TXT_BYTES);
+    assert_eq!(
+        big.clone().with_anyway(&keys()),
+        Err(AnywayKeyError::TooLong)
+    );
+    // Just inside it is accepted.
+    let small = Txt::parse((0..30).map(|i| format!("k{i:02}={}", "x".repeat(32)).into_bytes()));
+    assert!(small.with_anyway(&keys()).is_ok());
+}
+
+#[test]
+fn the_keys_validate_without_a_record() {
+    assert_eq!(keys().validate(), Ok(()));
+    assert_eq!(
+        AnywayKeys::new([0; 16], 0, 0, "").validate(),
+        Err(AnywayKeyError::Fw)
+    );
+    assert_eq!(
+        AnywayKeys::new([0; 16], 0, 0, "1.0\u{e9}").validate(),
+        Err(AnywayKeyError::Fw)
+    );
 }

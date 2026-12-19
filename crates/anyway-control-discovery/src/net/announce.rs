@@ -9,7 +9,9 @@ use std::string::String;
 use std::vec::Vec;
 
 use super::engine::{Engine, EngineError, EngineRegistration, Interface, ServiceAd, Wake};
-use crate::{instance_name, numbered_instance, PathError, Transport, Txt};
+use crate::{
+    instance_name, numbered_instance, AnywayKeyError, AnywayKeys, PathError, Transport, Txt,
+};
 
 /// How many numbers past the current one [`Announcer::poll`] tries
 /// when matching a name the engine chose to this crate's rule.
@@ -73,6 +75,9 @@ pub enum SkipReason {
         /// The port announced for that type.
         kept: u16,
     },
+    /// The Anyway keys do not fit the record of this listener
+    /// ([`Txt::with_anyway`]).
+    BadKeys(AnywayKeyError),
     /// The engine refused the registration.
     Refused(EngineError),
 }
@@ -84,6 +89,7 @@ impl fmt::Display for SkipReason {
             SkipReason::PortZero => f.write_str("port 0"),
             SkipReason::Unsupported(t) => write!(f, "{t} is not announced"),
             SkipReason::BadPath(e) => write!(f, "{e}"),
+            SkipReason::BadKeys(e) => write!(f, "{e}"),
             SkipReason::NoInterface => {
                 f.write_str("bound to an address on no interface the engine uses")
             }
@@ -168,6 +174,8 @@ pub struct Announcer<E: Engine> {
     /// The number of the name now announced (1: the base itself).
     attempt: u32,
     plans: Vec<Plan>,
+    /// The Anyway keys added to every service's TXT record.
+    anyway: Option<AnywayKeys>,
     registrations: Vec<Option<E::Registration>>,
     skipped: Vec<Skipped>,
     /// Given to every registration ([`EngineRegistration::wake_on_change`]).
@@ -202,7 +210,75 @@ impl<E: Engine> Announcer<E> {
         model_name: &str,
         listeners: &[Listener],
     ) -> Announcer<E> {
-        Announcer::start_waking(engine, device_name, model_name, listeners, None)
+        Announcer::start_waking(engine, device_name, model_name, listeners, None, None)
+    }
+
+    /// As [`Announcer::start`], with the Anyway keys (A.2 of the device
+    /// core) added to every service's TXT record after `txtvers`,
+    /// `protovers` and `path`: see [`Txt::with_anyway`]. `None` is
+    /// [`Announcer::start`]. A listener whose record cannot take them is
+    /// skipped ([`SkipReason::BadKeys`]).
+    ///
+    /// # Errors
+    ///
+    /// [`AnywayKeyError::Fw`], from [`AnywayKeys::validate`]: nothing is
+    /// announced.
+    pub fn start_with(
+        engine: &E,
+        device_name: &str,
+        model_name: &str,
+        listeners: &[Listener],
+        anyway: Option<&AnywayKeys>,
+    ) -> Result<Announcer<E>, AnywayKeyError> {
+        if let Some(k) = anyway {
+            k.validate()?;
+        }
+        Ok(Announcer::start_waking(
+            engine,
+            device_name,
+            model_name,
+            listeners,
+            anyway.cloned(),
+            None,
+        ))
+    }
+
+    /// The Anyway keys announced now.
+    pub fn anyway(&self) -> Option<&AnywayKeys> {
+        self.anyway.as_ref()
+    }
+
+    /// Changes the Anyway keys (`None` takes them off): when they differ,
+    /// every service is withdrawn (goodbye) and announced again with the
+    /// new record, under the same instance name. The engine has no way to
+    /// change a record in place. Returns whether they were announced
+    /// again.
+    ///
+    /// # Errors
+    ///
+    /// [`AnywayKeyError::Fw`] or [`AnywayKeyError::TooLong`]: nothing is
+    /// changed.
+    pub fn set_anyway(&mut self, anyway: Option<&AnywayKeys>) -> Result<bool, AnywayKeyError> {
+        if self.anyway.as_ref() == anyway {
+            return Ok(false);
+        }
+        if let Some(k) = anyway {
+            k.validate()?;
+        }
+        let mut txts = Vec::with_capacity(self.plans.len());
+        for p in &self.plans {
+            let path = p.listeners.first().and_then(|l| l.path.as_deref());
+            txts.push(service_txt(p.transport, path, anyway).map_err(|e| match e {
+                SkipReason::BadKeys(e) => e,
+                _ => AnywayKeyError::TooLong,
+            })?);
+        }
+        for (p, txt) in self.plans.iter_mut().zip(txts) {
+            p.txt = txt;
+        }
+        self.anyway = anyway.cloned();
+        self.reregister_all();
+        Ok(true)
     }
 
     /// As [`Announcer::start`], every registration asked to call `wake`
@@ -212,9 +288,10 @@ impl<E: Engine> Announcer<E> {
         device_name: &str,
         model_name: &str,
         listeners: &[Listener],
+        anyway: Option<AnywayKeys>,
         wake: Option<Wake>,
     ) -> Announcer<E> {
-        let (plans, skipped) = plan(engine, listeners);
+        let (plans, skipped) = plan(engine, listeners, anyway.as_ref());
         let base = instance_name(device_name, model_name);
         let mut a = Announcer {
             engine: engine.clone(),
@@ -224,6 +301,7 @@ impl<E: Engine> Announcer<E> {
             attempt: 1,
             registrations: plans.iter().map(|_| None).collect(),
             plans,
+            anyway,
             skipped,
             woken: wake.is_some(),
             wake,
@@ -414,8 +492,26 @@ impl<E: Engine> Announcer<E> {
     }
 }
 
+/// The TXT strings of a service: [`Txt::for_service`], then the Anyway keys.
+fn service_txt(
+    transport: Transport,
+    path: Option<&str>,
+    anyway: Option<&AnywayKeys>,
+) -> Result<Vec<Vec<u8>>, SkipReason> {
+    let txt = Txt::for_service(transport, path).map_err(SkipReason::BadPath)?;
+    let txt = match anyway {
+        Some(k) => txt.with_anyway(k).map_err(SkipReason::BadKeys)?,
+        None => txt,
+    };
+    Ok(txt.to_strings())
+}
+
 /// The services to register for `listeners`, and the listeners skipped.
-fn plan<E: Engine>(engine: &E, listeners: &[Listener]) -> (Vec<Plan>, Vec<Skipped>) {
+fn plan<E: Engine>(
+    engine: &E,
+    listeners: &[Listener],
+    anyway: Option<&AnywayKeys>,
+) -> (Vec<Plan>, Vec<Skipped>) {
     let mut plans: Vec<Plan> = Vec::new();
     let mut skipped = Vec::new();
     // Read only when a listener is bound to a specific address.
@@ -437,10 +533,10 @@ fn plan<E: Engine>(engine: &E, listeners: &[Listener]) -> (Vec<Plan>, Vec<Skippe
             skipped.push(skip(SkipReason::Unsupported(l.transport)));
             continue;
         }
-        let txt = match Txt::for_service(l.transport, l.path.as_deref()) {
-            Ok(t) => t.to_strings(),
-            Err(e) => {
-                skipped.push(skip(SkipReason::BadPath(e)));
+        let txt = match service_txt(l.transport, l.path.as_deref(), anyway) {
+            Ok(t) => t,
+            Err(reason) => {
+                skipped.push(skip(reason));
                 continue;
             }
         };

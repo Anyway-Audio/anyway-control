@@ -29,7 +29,7 @@ use super::browse::{
     find_unless, BlockingBrowser, BrowseOptions, DeviceEvent, FindError, FindOptions, Found,
 };
 use super::engine::{Engine, EngineError, Wake};
-use crate::{Candidate, Transport};
+use crate::{AnywayKeyError, AnywayKeys, Candidate, Transport};
 
 /// How often the announcement's thread looks at the names the engine
 /// claims (real time) while a service probes or a rename is under way,
@@ -103,6 +103,8 @@ pub(crate) enum Command {
         device: String,
         model: Option<String>,
     },
+    /// The Anyway keys, changed (already validated).
+    Anyway(Option<AnywayKeys>),
     /// The engine says a registration changed, or it stopped.
     Wake,
     Stop,
@@ -146,14 +148,58 @@ impl Announcement {
         model_name: &str,
         listeners: &[Listener],
     ) -> Announcement {
-        let a = Announcement::start_unnamed(engine, listeners);
+        let a = Announcement::start_unnamed(engine, listeners, None);
         a.set_names(device_name, model_name);
         a
     }
 
+    /// As [`Announcement::start`], with the Anyway keys added to every
+    /// service's TXT record (see [`Announcer::start_with`]).
+    ///
+    /// # Errors
+    ///
+    /// [`AnywayKeyError::Fw`]: nothing is announced and no thread starts.
+    pub fn start_with<E: Engine>(
+        engine: &E,
+        device_name: &str,
+        model_name: &str,
+        listeners: &[Listener],
+        anyway: Option<&AnywayKeys>,
+    ) -> Result<Announcement, AnywayKeyError> {
+        if let Some(k) = anyway {
+            k.validate()?;
+        }
+        let a = Announcement::start_unnamed(engine, listeners, anyway.cloned());
+        a.set_names(device_name, model_name);
+        Ok(a)
+    }
+
+    /// Changes the Anyway keys, for example the state bits `st` when a
+    /// device lock goes on (`None` takes them off). The thread announces
+    /// every service again with the new record when they differ (a goodbye
+    /// and a new probe: change them rarely); see [`Announcer::set_anyway`].
+    ///
+    /// # Errors
+    ///
+    /// [`AnywayKeyError::Fw`]: nothing is changed. A record that is too
+    /// long ([`AnywayKeyError::TooLong`]) cannot arise from keys this
+    /// validates and a path this crate accepts; if it did, that service
+    /// would not be announced, and [`AnnouncementState::skipped`] says so.
+    pub fn set_anyway(&self, anyway: Option<&AnywayKeys>) -> Result<(), AnywayKeyError> {
+        if let Some(k) = anyway {
+            k.validate()?;
+        }
+        self.send(Command::Anyway(anyway.cloned()));
+        Ok(())
+    }
+
     /// As [`Announcement::start`], with nothing registered until the
     /// first names come ([`Announcement::set_names`]).
-    pub(crate) fn start_unnamed<E: Engine>(engine: &E, listeners: &[Listener]) -> Announcement {
+    pub(crate) fn start_unnamed<E: Engine>(
+        engine: &E,
+        listeners: &[Listener],
+        anyway: Option<AnywayKeys>,
+    ) -> Announcement {
         let (commands, inbox) = std_mpsc::channel();
         let (publish, state) = watch::channel(AnnouncementState::default());
         let engine = engine.clone();
@@ -161,7 +207,7 @@ impl Announcement {
         let wake = waker(commands.clone());
         let spawned = thread::Builder::new()
             .name("aes70-announce".into())
-            .spawn(move || drive(engine, listeners, inbox, wake, publish));
+            .spawn(move || drive(engine, listeners, anyway, inbox, wake, publish));
         // No thread: nothing is announced, and the state says stopped.
         let thread = match spawned {
             Ok(t) => Some(t),
@@ -278,12 +324,13 @@ fn waker(commands: std_mpsc::Sender<Command>) -> Waker {
 fn drive<E: Engine>(
     engine: E,
     listeners: Vec<Listener>,
+    anyway: Option<AnywayKeys>,
     inbox: std_mpsc::Receiver<Command>,
     wake: Waker,
     publish: watch::Sender<AnnouncementState>,
 ) {
     let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        run(engine, &listeners, &inbox, &wake, &publish)
+        run(engine, &listeners, anyway, &inbox, &wake, &publish)
     }));
     let ended = match ran {
         Ok(ended) => ended,
@@ -314,6 +361,7 @@ fn panic_text(payload: &(dyn std::any::Any + Send)) -> String {
 fn run<E: Engine>(
     engine: E,
     listeners: &[Listener],
+    mut anyway: Option<AnywayKeys>,
     inbox: &std_mpsc::Receiver<Command>,
     wake: &Waker,
     publish: &watch::Sender<AnnouncementState>,
@@ -340,10 +388,19 @@ fn run<E: Engine>(
                         &device,
                         &model,
                         listeners,
+                        anyway.clone(),
                         Some(wake.wake.clone()),
                     ));
                 }
             },
+            Ok(Command::Anyway(keys)) => {
+                // Validated by the caller; a record too long keeps the old
+                // keys (and cannot arise, see set_anyway).
+                if let Some(a) = &mut announcer {
+                    let _ = a.set_anyway(keys.as_ref());
+                }
+                anyway = keys;
+            }
             Ok(Command::Wake) => wake.pending.store(false, Ordering::Release),
             Ok(Command::Stop) | Err(std_mpsc::RecvTimeoutError::Disconnected) => {
                 break AnnouncementEnd::Closed

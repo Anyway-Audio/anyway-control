@@ -20,6 +20,7 @@ use tokio::sync::watch;
 use super::announce::Listener;
 use super::engine::Engine;
 use super::tasks::{Announcement, AnnouncementState, Command};
+use crate::AnywayKeys;
 
 /// How [`announce_server`] runs.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -32,6 +33,11 @@ pub struct ServerAnnounceOptions {
     /// How often the device name (`PROP_DEVICE_NAME`) and model name are
     /// read again. Default 1 s.
     pub name_poll: Duration,
+    /// The Anyway keys to announce (A.2 of the device core), or `None`
+    /// (the default). Change them later with `Announcement::set_anyway`.
+    /// Keys that do not validate ([`AnywayKeys::validate`]) are not
+    /// announced and `announce_server` is the plain announcement.
+    pub anyway: Option<AnywayKeys>,
 }
 
 impl Default for ServerAnnounceOptions {
@@ -39,6 +45,7 @@ impl Default for ServerAnnounceOptions {
         ServerAnnounceOptions {
             ws_path: None,
             name_poll: Duration::from_secs(1),
+            anyway: None,
         }
     }
 }
@@ -92,7 +99,11 @@ pub fn announce_server<E: Engine>(
             _ => None,
         })
         .collect();
-    let announcement = Announcement::start_unnamed(engine, &listeners);
+    let announcement = Announcement::start_unnamed(
+        engine,
+        &listeners,
+        options.anyway.clone().filter(|k| k.validate().is_ok()),
+    );
     let commands = announcement.commands();
     let state = announcement.watch();
     let device = device.clone();
