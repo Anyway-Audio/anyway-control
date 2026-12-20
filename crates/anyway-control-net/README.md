@@ -48,7 +48,7 @@ use anyway_control_net::device::serve_tcp;
 let mut info = DeviceInfo::default();
 info.name = "Amp 1".into();
 let device = Device::new(info, Limits::default());
-// Port 0: the system chooses; 65000 is the usual OCP.1 port.
+// Port 0: a free port of 49152 to 65535; 65000 is the usual OCP.1 port.
 let (server, handle) = serve_tcp(device, "127.0.0.1:0").await?;
 println!("serving on {}", server.local_addr());
 tokio::spawn(server.run());
@@ -64,8 +64,27 @@ assert_eq!(open, Some(0));
 A server with several listeners comes from the builder: every listener feeds
 the one session table, so a seat taken on one port is taken on all.
 `start` binds in the order given; the first failure is returned and nothing
-stays bound. `Server::bound()` lists the listeners with the ports the system
-chose.
+stays bound. `Server::bound()` lists the listeners with the ports chosen.
+
+**Ports.** AES70-3-2024 8.4.3.1.1 and 8.4.3.4.1 give the ports: an OCP.1
+TCP listener uses 49152 to 65535 (`DYNAMIC_PORTS`), a WebSocket one 80 or
+that range. `start` fails with `InvalidInput` for a listener asked on any
+other port (an already bound `tcp_listener` included), and binds port 0 at
+a free port of the range, not wherever the system would. A web listener
+that serves a page and that page's own WebSocket, and is not announced, is
+`WebOptions::private()`: any port, `Bound::private`, and discovery's
+`announce_server` passes it over.
+
+**Lightweight notifications.** A subscription in Lightweight mode
+(AES70-3-2024 8.4.3.1.3, 8.4.3.4.3) has its notifications sent as UDP
+datagrams, one PDU each, to the address it gives (`Ocp1IPNetworkAddress`:
+an `OcaString` address, then the port; a null address means the
+subscriber). `start` binds a UDP socket for IPv4 and one for IPv6 (where
+the system has it) on ports of the system's choice
+(`Server::lightweight_addrs`), receives nothing on them, and sends from
+them outside every session's queue; `ServerBuilder::lightweight(false)`
+binds none, and the device then answers such a subscription
+`NotImplemented`.
 
 ```rust
 # #[cfg(feature = "device")]
@@ -743,7 +762,8 @@ reads.
 
 - No TLS itself: hand a TLS stream to `accept_stream` or
   `connect_stream`.
-- No UDP.
+- No OCP.1 over UDP (`_oca._udp`); UDP carries Lightweight notifications
+  only.
 - No WebSocket client (the controller side), and no `wss://`: hand a
   TLS WebSocket of your own to `accept_stream` as a `WsStream`
   (`WsStream::from_raw` over the TLS stream, its handshake done).
@@ -948,3 +968,5 @@ AES70-3 (its text is not in hand):
 - refused connections are reported at most once every 10 s, each report carrying how many were refused since the previous one without a report; the default report is one line on standard error
 - streams handed to DeviceHandle::accept_stream are not filtered and get Access::Full (accept_stream_with sets their access, accept_stream_as their grant); the access policy is asked once per accepted session, as it opens (for a WebSocket, once its handshake is done, with its upgrade's Origin); the default policy gives Admission::grant of Access::Full: a local principal from loopback, else an anonymous one, by Via::Tcp or Via::WebSocket
 - the WebSocket subprotocol x-anyway-ocp1-tls (ws::SECURE_SUBPROTOCOL) is reserved for secure page sessions: an upgrade that offers it without AES70-OCP.1 is refused with 400 and the body "secure page sessions are not built yet"
+- a listener asked on port 0 binds the first free port of 49152 to 65535 from a start that varies from call to call, trying at most 256 (passing over ports taken or refused with PermissionDenied), then fails with the last error
+- Lightweight notifications are sent from one UDP socket per address family, bound at start to the unspecified address on a port the system chooses; an IPv4 destination goes from the IPv4 socket (from the IPv6 one, mapped, when there is no IPv4 socket), and a datagram the system refuses is dropped

@@ -366,6 +366,11 @@ pub struct WebOptions {
     /// source gives for `<endpoint>`, or `404` when it gives none. Behind
     /// the same Host rule and peer filter as every request.
     pub sdp: Option<SdpSource>,
+    /// A private listener (default false): it serves a page and that
+    /// page's own WebSocket, is not an AES70 transport and is never
+    /// announced, so AES70-3-2024 8.4.3.4.1's port rule (80, or 49152 to
+    /// 65535) does not hold it ([`WebOptions::private`]).
+    pub private: bool,
 }
 
 /// The SDPs a device core's listener serves at `/sdp/<endpoint>`: a
@@ -416,6 +421,7 @@ impl Default for WebOptions {
             max_answering_per_address: MAX_ANSWERING_PER_ADDRESS,
             content_security_policy: CONTENT_SECURITY_POLICY,
             sdp: None,
+            private: false,
         }
     }
 }
@@ -471,6 +477,17 @@ impl WebOptions {
     /// change.
     pub fn allow_origin(mut self, origin: &str) -> WebOptions {
         self.allowed_origins.push(origin.to_ascii_lowercase());
+        self
+    }
+
+    /// The same options, for a private listener: one that serves a page and
+    /// the page's own WebSocket to it, is not an AES70 transport, and is
+    /// never announced (`Bound::private`; discovery's `announce_server`
+    /// passes it over). Any port is allowed for it, where an AES70
+    /// WebSocket listener must use 80 or one of 49152 to 65535
+    /// (AES70-3-2024 8.4.3.4.1).
+    pub fn private(mut self) -> WebOptions {
+        self.private = true;
         self
     }
 

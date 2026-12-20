@@ -70,13 +70,14 @@ async fn eventually(what: &str, f: impl Fn() -> bool) {
     .await;
 }
 
-/// A port nothing listens on: bound, then let go.
+/// A port nothing listens on, bound then let go, of those an OCP.1 TCP
+/// listener may use (AES70-3-2024 8.4.3.1.1), for a server started there
+/// later.
 fn free_port() -> u16 {
-    std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port()
+    anyway_control_net::device::DYNAMIC_PORTS
+        .rev()
+        .find(|&port| std::net::TcpListener::bind(("127.0.0.1", port)).is_ok())
+        .expect("a free port in 49152 to 65535")
 }
 
 /// A wake function that counts its calls.

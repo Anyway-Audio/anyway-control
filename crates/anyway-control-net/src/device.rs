@@ -120,8 +120,100 @@ pub enum ListenerKind {
 pub struct Bound {
     /// What it speaks.
     pub kind: ListenerKind,
-    /// Its address, with the port the system chose when port 0 was asked.
+    /// Its address, with the port chosen when port 0 was asked.
     pub addr: SocketAddr,
+    /// A private web listener (`WebOptions::private`): not an AES70
+    /// transport, never announced.
+    pub private: bool,
+}
+
+/// The ports an OCP.1 TCP listener may use, and an OCP.1 WebSocket one
+/// beside 80 (AES70-3-2024 8.4.3.1.1, 8.4.3.4.1): the IANA dynamic range
+/// of RFC 6335.
+pub const DYNAMIC_PORTS: core::ops::RangeInclusive<u16> = 49152..=65535;
+
+/// The other port an OCP.1 WebSocket listener may use (AES70-3-2024
+/// 8.4.3.4.1).
+pub const WEB_SOCKET_HTTP_PORT: u16 = 80;
+
+/// Ports tried, at most, when a listener asks for port 0 and the port is
+/// chosen in [`DYNAMIC_PORTS`].
+const PORT_TRIES: u16 = 256;
+
+/// Whether an OCP.1 listener of `kind` may use `port` (AES70-3-2024
+/// 8.4.3.1.1, 8.4.3.4.1).
+pub fn port_allowed(kind: ListenerKind, port: u16) -> bool {
+    match kind {
+        ListenerKind::Tcp => DYNAMIC_PORTS.contains(&port),
+        #[cfg(feature = "web")]
+        ListenerKind::WebSocket => port == WEB_SOCKET_HTTP_PORT || DYNAMIC_PORTS.contains(&port),
+    }
+}
+
+/// The error for a listener asked on a port AES70 does not allow it.
+fn port_refused(kind: ListenerKind, port: u16) -> io::Error {
+    let rule = match kind {
+        ListenerKind::Tcp => "an OCP.1 TCP listener uses 49152 to 65535 (AES70-3-2024 8.4.3.1.1)",
+        #[cfg(feature = "web")]
+        ListenerKind::WebSocket => {
+            "an OCP.1 WebSocket listener uses 80 or 49152 to 65535 (AES70-3-2024 8.4.3.4.1); a page's own listener is WebOptions::private"
+        }
+    };
+    io::Error::new(io::ErrorKind::InvalidInput, format!("port {port}: {rule}"))
+}
+
+/// A listener at `addr` for an OCP.1 listener of `kind`: at its port when
+/// AES70 allows it ([`port_allowed`]; `InvalidInput` otherwise), or, for
+/// port 0, at a free port of [`DYNAMIC_PORTS`], the system's own choice
+/// being anywhere. Unless `private`: then at `addr` as asked.
+async fn bind_listener(
+    addr: SocketAddr,
+    kind: ListenerKind,
+    private: bool,
+) -> io::Result<TcpListener> {
+    if private {
+        return TcpListener::bind(addr).await;
+    }
+    if addr.port() != 0 {
+        if !port_allowed(kind, addr.port()) {
+            return Err(port_refused(kind, addr.port()));
+        }
+        return TcpListener::bind(addr).await;
+    }
+    let span = u32::from(*DYNAMIC_PORTS.end() - *DYNAMIC_PORTS.start()) + 1;
+    let mut at = start_port(span);
+    let mut last = None;
+    for _ in 0..PORT_TRIES {
+        let port = *DYNAMIC_PORTS.start() + u16::try_from(at).unwrap_or(0);
+        match TcpListener::bind(SocketAddr::new(addr.ip(), port)).await {
+            Ok(l) => return Ok(l),
+            // Taken, or kept from programs (Windows' excluded ranges
+            // answer PermissionDenied): the next one.
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    io::ErrorKind::AddrInUse | io::ErrorKind::PermissionDenied
+                ) =>
+            {
+                last = Some(e);
+            }
+            Err(e) => return Err(e),
+        }
+        at = (at + 1) % span;
+    }
+    Err(last.unwrap_or_else(|| io::Error::from(io::ErrorKind::AddrInUse)))
+}
+
+/// Where in a range of `span` ports to start looking: varies from call to
+/// call and from process to process, so that servers started together do
+/// not all try the same ports first.
+fn start_port(span: u32) -> u32 {
+    use std::hash::{BuildHasher, Hasher};
+    static CALLS: AtomicU64 = AtomicU64::new(0);
+    let mut h = std::collections::hash_map::RandomState::new().build_hasher();
+    h.write_u64(CALLS.fetch_add(1, Ordering::Relaxed));
+    h.write_u32(std::process::id());
+    (h.finish() % u64::from(span)) as u32
 }
 
 /// A listener to bind, as the builder was given it.
@@ -182,23 +274,36 @@ pub struct DeviceHandle {
 }
 
 /// Binds `addr` for `device`: [`Server::builder`] with one TCP
-/// listener. Nothing is accepted until [`Server::run`] runs.
+/// listener, at the first of the addresses `addr` resolves to that binds,
+/// under the port rule of [`ServerBuilder::tcp`]. Nothing is accepted
+/// until [`Server::run`] runs.
 pub async fn serve_tcp(
     device: Device,
     addr: impl ToSocketAddrs,
 ) -> io::Result<(Server, DeviceHandle)> {
-    let listener = TcpListener::bind(addr).await?;
-    Server::builder(device).tcp_listener(listener).start().await
+    let mut last = None;
+    for a in tokio::net::lookup_host(addr).await? {
+        match bind_listener(a, ListenerKind::Tcp, false).await {
+            Ok(listener) => return Server::builder(device).tcp_listener(listener).start().await,
+            Err(e) => last = Some(e),
+        }
+    }
+    Err(last.unwrap_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "no address to bind")))
 }
 
 impl ServerBuilder {
-    /// Adds a TCP listener to bind at `addr` (port 0: the system chooses).
+    /// Adds a TCP listener to bind at `addr`. Its port must be one of
+    /// 49152 to 65535 ([`DYNAMIC_PORTS`], AES70-3-2024 8.4.3.1.1), else
+    /// [`ServerBuilder::start`] fails with `InvalidInput`; port 0 binds a
+    /// free one of those.
     pub fn tcp(mut self, addr: SocketAddr) -> Self {
         self.wanted.push(Wanted::Tcp(addr));
         self
     }
 
-    /// Adds a TCP listener already bound.
+    /// Adds a TCP listener already bound. Its port must be one of 49152 to
+    /// 65535, as for [`ServerBuilder::tcp`], else [`ServerBuilder::start`]
+    /// fails with `InvalidInput`.
     pub fn tcp_listener(mut self, listener: TcpListener) -> Self {
         self.wanted.push(Wanted::TcpListener(listener));
         self
@@ -207,7 +312,11 @@ impl ServerBuilder {
     /// Adds a web listener to bind at `addr` (feature `web`): HTTP, serving
     /// the files of `options` and the WebSocket upgrade to OCP.1, to pages
     /// of the local network only (see `web`). [`Server::bound`] gives its
-    /// port as [`ListenerKind::WebSocket`].
+    /// port as [`ListenerKind::WebSocket`]. Its port must be 80 or one of
+    /// 49152 to 65535 (AES70-3-2024 8.4.3.4.1), else
+    /// [`ServerBuilder::start`] fails with `InvalidInput`; port 0 binds a
+    /// free one of the range. A private listener (`WebOptions::private`)
+    /// may use any port.
     #[cfg(feature = "web")]
     pub fn web(mut self, addr: SocketAddr, options: WebOptions) -> Self {
         self.wanted.push(Wanted::Web(addr, None, Box::new(options)));
@@ -218,7 +327,8 @@ impl ServerBuilder {
     /// cannot be bound (port 80 refused to a program without the right to
     /// it, say, or taken): [`Server::bound`] tells which, and the caller
     /// prints it. Only a failure to bind `fallback` fails
-    /// [`ServerBuilder::start`].
+    /// [`ServerBuilder::start`], or a port either address may not use
+    /// (as for [`ServerBuilder::web`]).
     #[cfg(feature = "web")]
     pub fn web_or(mut self, addr: SocketAddr, fallback: SocketAddr, options: WebOptions) -> Self {
         self.wanted
@@ -333,13 +443,27 @@ impl ServerBuilder {
         for w in wanted {
             // On an error the listeners bound so far are dropped: closed.
             let (listener, web) = match w {
-                Wanted::Tcp(addr) => (TcpListener::bind(addr).await?, None),
-                Wanted::TcpListener(listener) => (listener, None),
+                Wanted::Tcp(addr) => (bind_listener(addr, ListenerKind::Tcp, false).await?, None),
+                Wanted::TcpListener(listener) => {
+                    let port = listener.local_addr()?.port();
+                    if !port_allowed(ListenerKind::Tcp, port) {
+                        return Err(port_refused(ListenerKind::Tcp, port));
+                    }
+                    (listener, None)
+                }
                 #[cfg(feature = "web")]
                 Wanted::Web(addr, fallback, options) => {
-                    let listener = match (TcpListener::bind(addr).await, fallback) {
+                    let (kind, private) = (ListenerKind::WebSocket, options.private);
+                    // A port the rule refuses is an error in the asking,
+                    // never a reason to fall back.
+                    for a in std::iter::once(addr).chain(fallback) {
+                        if !private && a.port() != 0 && !port_allowed(kind, a.port()) {
+                            return Err(port_refused(kind, a.port()));
+                        }
+                    }
+                    let listener = match (bind_listener(addr, kind, private).await, fallback) {
                         (Ok(l), _) => l,
-                        (Err(_), Some(fallback)) => TcpListener::bind(fallback).await?,
+                        (Err(_), Some(fallback)) => bind_listener(fallback, kind, private).await?,
                         (Err(e), None) => return Err(e),
                     };
                     (listener, Some(*options))
@@ -354,6 +478,10 @@ impl ServerBuilder {
                     Some(never) => match *never {},
                 },
                 addr: listener.local_addr()?,
+                #[cfg(feature = "web")]
+                private: web.as_ref().is_some_and(|o| o.private),
+                #[cfg(not(feature = "web"))]
+                private: false,
             });
             listeners.push((listener, web));
         }

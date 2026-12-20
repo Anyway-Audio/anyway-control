@@ -552,6 +552,7 @@ mod tests {
             listener: Bound {
                 kind: ListenerKind::Tcp,
                 addr: "0.0.0.0:65000".parse().unwrap(),
+                private: false,
             },
             unreported: 3,
         };
