@@ -25,7 +25,7 @@ on:
       crates:
         description: >-
           Crates to publish, space separated, each name@version, in publish
-          order (e.g. "anyway-control-model@0.1.0-beta.1 anyway-control-ocp1@0.1.0-beta.1").
+          order (e.g. "anyway-control-model@0.1.0-beta.2 anyway-control-ocp1@0.1.0-beta.2").
         required: true
         type: string
       trusted_publishing_configured:
@@ -41,7 +41,7 @@ on:
         options: ["no", "yes"]
         default: "no"
       nmos_trusted_publisher:
-        description: 'Set to "yes" only once anyway-control-nmos exists on crates.io (published by hand, first, at 0.1.0-beta.2) and has its trusted publisher; a list containing it is refused otherwise'
+        description: 'Set to "yes" only once anyway-control-nmos exists on crates.io (its first version, 0.1.0-beta.1, was published by hand) and has its trusted publisher; a list containing it is refused otherwise'
         required: true
         type: choice
         options: ["no", "yes"]

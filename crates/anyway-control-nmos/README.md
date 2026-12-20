@@ -38,7 +38,7 @@ passed in, and answers come back as values.
   unregistration children first; registries picked from their TXT records.
 
 It is a beta, the model for Anyway Route's NMOS node; first on crates.io at
-`0.1.0-beta.2`. Licensed
+`0.1.0-beta.1`. Licensed
 AGPL-3.0-or-later, as the rest of Anyway Control.
 
 ## Example

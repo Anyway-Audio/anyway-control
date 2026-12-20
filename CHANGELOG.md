@@ -9,6 +9,13 @@ note were written under the old names and stay as written.
 
 ## Unreleased
 
+## 0.1.0-beta.2 (2026-12-19), `anyway-control-nmos` published
+
+- Released so that Anyway Route can take `anyway-control-nmos` and the
+  members below (settable ports, SetPortName, AnywayEngine version 2,
+  `DANTE_FOUND`) from
+  crates.io instead of from git. All crates move to `0.1.0-beta.2` together
+  (the exact pins).
 - `anyway-control-face`: settable ports. Capability bit 17,
   `SETTABLE_PORTS` (`settable_ports` in numbers.json), says the device's
   sound card is virtual; with it the transport object answers AES70's own
@@ -19,11 +26,13 @@ note were written under the old names and stay as written.
   Administer. Without the bit both answer InvalidRequest: a hardware
   device's ports are fixed. An empty name lets the host name the port.
   Additive. Numbered in NUMBERS.md; `VirtualHost` takes both.
-- `anyway-control-nmos` is ready for crates.io: first published at
-  `0.1.0-beta.2`, by hand (docs/RELEASING.md, "A new crate"), then by
-  `publish.yml`, where it is last in `PUBLISH_ORDER` behind a new input,
-  `nmos_trusted_publisher`. Its README is the docs.rs front page. No change
-  to its code or API.
+- `anyway-control-nmos` is new on crates.io. Its first version,
+  `0.1.0-beta.1`, was published by hand by the owner on 2026-12-20 from
+  `main` at 4b90a35, before this release and its tag (there is no
+  `v0.1.0-beta.1` tag for that commit; the crate's code is the same as in
+  this release). From `0.1.0-beta.2` on it is published by `publish.yml`,
+  last in `PUBLISH_ORDER`, behind a new input, `nmos_trusted_publisher`.
+  Its README is the docs.rs front page. No change to its code or API.
 - `anyway-control-face`: capability bit 16, `DANTE_FOUND` (`dante_found` in
   numbers.json): set by an engine on a DevicesFound entry for a Dante device
   it found only by Dante's own DNS-SD (`_netaudio-arc._udp`, browsed and
