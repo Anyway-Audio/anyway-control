@@ -587,16 +587,51 @@ impl Device {
     /// then queues a keep-alive of its own after one interval with nothing
     /// queued for the session, and closes the session after three intervals
     /// with nothing received.
+    ///
+    /// A session holding a lock also has one: when it has been silent for
+    /// `Limits::lock_silence_ms`, its locks are released.
     pub fn next_timeout(&self) -> Option<u64> {
-        self.sessions.values().filter_map(Session::next_due).min()
+        let heartbeats = self.sessions.values().filter_map(Session::next_due).min();
+        let silences = self.lock_deadlines().map(|(_, at)| at).min();
+        heartbeats.into_iter().chain(silences).min()
     }
 
-    /// Does what is due at `now`: queues keep-alives and closes sessions
-    /// that have been silent for three intervals. A keep-alive that would
-    /// take a session's queue past `Limits::max_queued_bytes` closes it.
+    /// For each session holding a lock, when its silence ends its locks
+    /// (`Limits::lock_silence_ms`); none when that is off or no lock is in
+    /// force.
+    fn lock_deadlines(&self) -> impl Iterator<Item = (SessionId, u64)> + '_ {
+        let silence = self
+            .limits
+            .lock_silence_ms
+            .filter(|_| self.tree.locks().any());
+        self.sessions.iter().filter_map(move |(&s, session)| {
+            let at = session.last_received().checked_add(silence?)?;
+            self.tree.locks().holds_any(s).then_some((s, at))
+        })
+    }
+
+    /// Does what is due at `now`: queues keep-alives, closes sessions
+    /// that have been silent for three intervals, and releases the locks
+    /// of sessions silent for `Limits::lock_silence_ms` (AES70-1-2024 26),
+    /// announcing their end. A keep-alive that would take a session's queue
+    /// past `Limits::max_queued_bytes` closes it.
     pub fn handle_timeout(&mut self, now: u64) {
         let now = self.advance(now);
         self.deliver(&[]);
+        let silent: Vec<SessionId> = self
+            .lock_deadlines()
+            .filter(|&(_, at)| now >= at)
+            .map(|(s, _)| s)
+            .collect();
+        if !silent.is_empty() {
+            let mut events = Vec::new();
+            for s in silent {
+                for ono in self.tree.locks_mut().release_session(s) {
+                    lock_changed(&self.tree, ono, OcaLockState::NoLock, &mut events);
+                }
+            }
+            self.deliver(&events);
+        }
         let limit = self.limits.max_queued_bytes;
         let mut closing = Vec::new();
         for (&s, session) in &mut self.sessions {

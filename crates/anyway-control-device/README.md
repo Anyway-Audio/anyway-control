@@ -660,6 +660,7 @@ nor the wire-format notes settle, one line each:
 - every manager and the root block start lockable (the model says all concrete managers are, and AES70-2-2024 clause B.3.1 lets only read-only objects answer False to GetLockable); Device::set_lockable(ono, false) opts out
 - a lock on the device manager (object 1) applies to every other object as a lock on that object would, for the other sessions (AES70-1-2024 clause 26 rules 10 and 11); locks on the other objects are neither changed nor lifted by it
 - turning lockable off ends a lock in force on that object
+- a session holding a lock that has received nothing for Limits::lock_silence_ms (default 300 s; None turns the rule off) has its locks released and their end announced, its session left open (AES70-1-2024 clause 26 rule 9)
 - Unlock by a session that does not hold the lock answers Locked
 - unlocking an unlocked object answers OK
 - the holder may change the lock kind

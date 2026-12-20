@@ -131,6 +131,16 @@ impl Locks {
         self.held.remove(&ono).is_some()
     }
 
+    /// Whether session `s` holds any lock.
+    pub(crate) fn holds_any(&self, s: SessionId) -> bool {
+        self.held.values().any(|l| l.holder == s)
+    }
+
+    /// Whether any lock is in force.
+    pub(crate) fn any(&self) -> bool {
+        !self.held.is_empty()
+    }
+
     /// Ends every lock session `s` holds; the objects that were locked.
     /// Walks the locks in force (not the whole tree).
     pub(crate) fn release_session(&mut self, s: SessionId) -> Vec<u32> {

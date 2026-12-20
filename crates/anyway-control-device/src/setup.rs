@@ -92,6 +92,14 @@ pub struct Limits {
     /// device that viewers and operators have filled. Never more than
     /// `max_sessions`. (Provisional.)
     pub admin_seats: usize,
+    /// How long a session that holds a lock may stay silent (nothing
+    /// received), in ms, before its locks are released and their end
+    /// announced (default `Some(300_000)`, 5 minutes; `None`: never). The
+    /// session stays open. AES70-1-2024 26 has a controller's locks end
+    /// when communication with it fails; a controller with a heartbeat is
+    /// closed after three of its intervals anyway, and this rule reaches
+    /// one that set none. (Provisional.)
+    pub lock_silence_ms: Option<u64>,
 }
 
 impl Limits {
@@ -138,6 +146,7 @@ impl Default for Limits {
             max_trusted_keep_alive_ms: 60_000,
             max_read_only_sessions: None,
             admin_seats: 0,
+            lock_silence_ms: Some(300_000),
         }
     }
 }

@@ -34,7 +34,11 @@ impl_object!(TestGain, OcaGain, anyway_control_model::OCA_GAIN);
 
 /// A device holding one `TestGain` (object 4096).
 fn device() -> (Device, u32) {
-    let mut dev = Device::new(DeviceInfo::default(), Limits::default());
+    device_with(Limits::default())
+}
+
+fn device_with(limits: Limits) -> (Device, u32) {
+    let mut dev = Device::new(DeviceInfo::default(), limits);
     let g = dev.add(dev.root(), "gain", TestGain(0.0)).unwrap();
     (dev, g.ono())
 }
@@ -318,6 +322,54 @@ fn timeout_releases_lock() {
     assert!(!dev.is_open(a.session()));
     assert!(dev.is_open(b.session()));
     assert_released(&mut dev, &mut b, g);
+}
+
+/// AES70-1-2024 26 (rule 9): a controller's locks end when communication
+/// with it fails. One that set no heartbeat and stays silent for
+/// `Limits::lock_silence_ms` has its locks released and their end
+/// announced; its session stays open, and a session that spoke within the
+/// time keeps its lock.
+#[test]
+fn a_silent_controller_loses_its_locks() {
+    let (mut dev, g) = device();
+    assert_eq!(Limits::default().lock_silence_ms, Some(300_000));
+    let mut a = Peer::connect(&mut dev);
+    let mut b = Peer::connect(&mut dev);
+    subscribe(&mut b, &mut dev, g);
+    lock_no_write(&mut a, &mut dev, g).unwrap();
+    assert_eq!(lock_changes(&mut b, &mut dev), [1]);
+    assert_eq!(dev.next_timeout(), Some(300_000));
+    dev.handle_timeout(299_999);
+    assert_eq!(set_gain(&mut b, &mut dev, g, 4.0), Err(OcaStatus::Locked));
+    dev.handle_timeout(300_000);
+    assert!(dev.is_open(a.session()), "the session stays open");
+    assert_released(&mut dev, &mut b, g);
+    assert_eq!(dev.next_timeout(), None, "nothing more to time");
+}
+
+/// Speaking keeps a lock: the silence is counted from the last PDU
+/// received; with the rule off, a lock is kept however long.
+#[test]
+fn a_speaking_controller_keeps_its_locks() {
+    let (mut dev, g) = device();
+    let mut a = Peer::connect(&mut dev);
+    lock_no_write(&mut a, &mut dev, g).unwrap();
+    a.now = 200_000;
+    let _: (f32, f32, f32) = a.call(&mut dev, g, oca_gain::GET_GAIN, &()).unwrap();
+    dev.handle_timeout(300_000);
+    let mut b = Peer::connect(&mut dev);
+    assert_eq!(set_gain(&mut b, &mut dev, g, 1.0), Err(OcaStatus::Locked));
+    assert_eq!(dev.next_timeout(), Some(500_000));
+
+    let mut limits = Limits::default();
+    limits.lock_silence_ms = None;
+    let (mut dev, g) = device_with(limits);
+    let mut a = Peer::connect(&mut dev);
+    lock_no_write(&mut a, &mut dev, g).unwrap();
+    assert_eq!(dev.next_timeout(), None);
+    dev.handle_timeout(u64::MAX);
+    let mut b = Peer::connect(&mut dev);
+    assert_eq!(set_gain(&mut b, &mut dev, g, 1.0), Err(OcaStatus::Locked));
 }
 
 /// Locks on several objects all end with their session; another session's
