@@ -4,7 +4,7 @@ The full licence statement. A short version is in the [README](../README.md); th
 
 Copyright (C) 2026 Chase Fiore.
 
-**From the next release on** (the first release after `0.1.0-alpha.6`, for
+**From `0.1.0-alpha.7` on** (the first release after `0.1.0-alpha.6`, for
 every crate of this repository), this project is licensed under the GNU
 Affero General Public License, version 3, or (at your option) any later
 version: AGPL-3.0-or-later. The text is in [LICENSE](../LICENSE).

@@ -12,19 +12,21 @@ can control openly.
 
 ## The names
 
-These names, and names confusingly like them, are used by Chase Fiore for
-three projects that fit together:
+These names and marks, and names or marks confusingly like them, are used
+by Chase Fiore: the brand **Anyway Audio**, its "anyway." wordmark and its
+logo (the Corner mark), and the names of three projects that fit together:
 
 - **Anyway Stream**: AES67 audio over IP (https://github.com/Anyway-Audio/anyway-stream);
 - **Anyway Control**: AES70 device control (this project,
   https://github.com/Anyway-Audio/anyway-control);
 - **Anyway Route**: patching, built on both (https://github.com/Anyway-Audio/anyway-route).
 
-They were formerly called Paradiso, Primo Mobile and Cielo; those names are
-covered by this policy as well.
+The brand, the wordmark and the logo are covered by this policy in the
+same way as the project names: wherever this page says how a project's
+name may be used, the same applies to them.
 
 None is a registered trademark at the time of writing, and none has yet
-been cleared against existing marks. There is no logo.
+been cleared against existing marks.
 
 ## What anyone may do
 
@@ -73,5 +75,5 @@ label; the same conditions apply.
 
 Any other use (a name in a product's or company's own name, a name in a
 domain name, merchandise) needs permission first: ask as
-[COMMERCIAL.md](COMMERCIAL.md) describes, through GitHub. Report a use that
+[COMMERCIAL.md](COMMERCIAL.md) describes, by email or through GitHub. Report a use that
 seems to break this policy the same way.
