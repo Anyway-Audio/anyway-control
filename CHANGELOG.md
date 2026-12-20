@@ -9,6 +9,11 @@ note were written under the old names and stay as written.
 
 ## Unreleased
 
+- `anyway-control-nmos` is ready for crates.io: first published at
+  `0.1.0-beta.2`, by hand (docs/RELEASING.md, "A new crate"), then by
+  `publish.yml`, where it is last in `PUBLISH_ORDER` behind a new input,
+  `nmos_trusted_publisher`. Its README is the docs.rs front page. No change
+  to its code or API.
 - `anyway-control-face`: capability bit 16, `DANTE_FOUND` (`dante_found` in
   numbers.json): set by an engine on a DevicesFound entry for a Dante device
   it found only by Dante's own DNS-SD (`_netaudio-arc._udp`, browsed and
