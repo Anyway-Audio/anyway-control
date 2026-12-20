@@ -593,8 +593,10 @@ fn table<'c>(cx: &'c mut Context<'_>) -> Result<(SessionId, &'c mut Subscription
 /// go back to the subscriber (secure control design, §4.2). So a viewer
 /// may aim Lightweight notifications only at its own address (any port):
 /// any other address is `PermissionDenied`, or the device becomes a
-/// reflector. A session that may operate the device may aim them anywhere,
-/// a multicast group included. (Provisional.)
+/// reflector. So may an operator. Only a session that may administer the
+/// device may aim them at another host or a multicast group. (Provisional.)
+/// Aimed at its own address, the peer's IPv6 scope is kept, so a
+/// link-local subscriber is reached.
 fn delivery(
     cx: &mut Context<'_>,
     mode: OcaNotificationDeliveryMode,
@@ -619,10 +621,16 @@ fn delivery(
                 Some(ip) => ip,
                 None => peer.ok_or(OcaStatus::ParameterError)?.ip(),
             };
-            let read_only = cx
+            let own = peer.filter(|p| p.ip().to_canonical() == ip.to_canonical());
+            if let Some(mut to) = own {
+                // The peer's own address, its IPv6 scope kept.
+                to.set_port(port);
+                return Ok(Delivery::Datagram(to));
+            }
+            let admin = cx
                 .grant()
-                .is_none_or(|g| !g.role.meets(crate::Need::Operate));
-            if read_only && peer.is_none_or(|p| p.ip().to_canonical() != ip.to_canonical()) {
+                .is_some_and(|g| g.role.meets(crate::Need::Administer));
+            if !admin {
                 return Err(OcaStatus::PermissionDenied);
             }
             Ok(Delivery::Datagram(core::net::SocketAddr::new(ip, port)))

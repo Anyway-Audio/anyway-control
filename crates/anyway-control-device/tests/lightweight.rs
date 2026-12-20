@@ -110,7 +110,7 @@ fn datagrams(dev: &mut Device) -> Vec<Datagram> {
 #[test]
 fn lightweight_goes_to_the_address_given() {
     let (mut dev, g) = device();
-    let mut p = connect(&mut dev, Role::Operator, Some(PEER));
+    let mut p = connect(&mut dev, Role::Admin, Some(PEER));
     add2(&mut p, &mut dev, g, destination("198.51.100.7", 49_999)).unwrap();
     set_gain(&mut p, &mut dev, g, -3.0);
     assert!(
@@ -157,7 +157,7 @@ fn lightweight_null_address_is_the_subscriber() {
 #[test]
 fn lightweight_ipv6_destination() {
     let (mut dev, g) = device();
-    let mut p = connect(&mut dev, Role::Operator, Some(PEER));
+    let mut p = connect(&mut dev, Role::Admin, Some(PEER));
     add2(&mut p, &mut dev, g, destination("[2001:db8::5]", 50_000)).unwrap();
     set_gain(&mut p, &mut dev, g, 1.0);
     let got = datagrams(&mut dev);
@@ -169,7 +169,7 @@ fn lightweight_ipv6_destination() {
 #[test]
 fn lightweight_multicast_destination() {
     let (mut dev, g) = device();
-    let mut p = connect(&mut dev, Role::Operator, Some(PEER));
+    let mut p = connect(&mut dev, Role::Admin, Some(PEER));
     add2(&mut p, &mut dev, g, destination("239.255.70.3", 50_001)).unwrap();
     set_gain(&mut p, &mut dev, g, 1.0);
     let got = datagrams(&mut dev);
@@ -216,10 +216,22 @@ fn lightweight_bad_destinations() {
     assert_eq!(dev.subscriptions_held(p.session()), 0);
 }
 
-/// A viewer may aim Lightweight notifications only at itself, or the
-/// device becomes a reflector (the read-only rule of `is_read`).
+/// A viewer, or an operator, may aim Lightweight notifications only at
+/// itself, or the device becomes a reflector (the read-only rule of
+/// `is_read`); another host or a group takes an administrator.
 #[test]
 fn lightweight_viewer_only_to_itself() {
+    let (mut dev, g) = device();
+    let mut o = connect(&mut dev, Role::Operator, Some(PEER));
+    assert_eq!(
+        add2(&mut o, &mut dev, g, destination("198.51.100.7", 50_000)),
+        Err(OcaStatus::PermissionDenied)
+    );
+    assert_eq!(
+        add2(&mut o, &mut dev, g, destination("239.255.70.3", 50_000)),
+        Err(OcaStatus::PermissionDenied)
+    );
+    add2(&mut o, &mut dev, g, destination("192.0.2.10", 50_000)).unwrap();
     let (mut dev, g) = device();
     let mut v = connect(&mut dev, Role::Viewer, Some(PEER));
     assert_eq!(
@@ -355,4 +367,31 @@ fn lightweight_readd_moves_delivery() {
     set_gain(&mut p, &mut dev, g, 1.0);
     assert!(datagrams(&mut dev).is_empty());
     assert_eq!(p.take_notifications().len(), 1);
+}
+
+/// AES70-3-2024 8.4.3.1.3: a subscriber at an IPv6 link-local address is
+/// reached at it, its scope kept (an address with no scope reaches no
+/// link).
+#[test]
+fn lightweight_to_a_link_local_subscriber_keeps_its_scope() {
+    use std::net::SocketAddrV6;
+    let link_local = Ipv6Addr::new(0xfe80, 0, 0, 0, 0, 0, 0, 5);
+    let peer = SocketAddr::V6(SocketAddrV6::new(link_local, 50_123, 0, 3));
+    for to in [
+        Vec::new(),
+        destination("", 40_000),
+        destination("fe80::5", 40_000),
+    ] {
+        let (mut dev, g) = device();
+        let mut p = connect(&mut dev, Role::Viewer, Some(peer));
+        add2(&mut p, &mut dev, g, to.clone()).unwrap();
+        let mut q = connect(&mut dev, Role::Operator, None);
+        set_gain(&mut q, &mut dev, g, 2.0);
+        let got = datagrams(&mut dev);
+        assert_eq!(got.len(), 1, "{to:?}");
+        let SocketAddr::V6(v6) = got[0].to else {
+            panic!("not IPv6")
+        };
+        assert_eq!((*v6.ip(), v6.scope_id()), (link_local, 3), "{to:?}");
+    }
 }

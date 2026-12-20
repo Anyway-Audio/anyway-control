@@ -33,7 +33,7 @@
 //! every session, TCP and WebSocket alike, and receive nothing. Each
 //! notification is one datagram, sent outside the session's queue; one the
 //! system will not send is dropped, as UDP may drop it anyway.
-//! [`ServerBuilder::lightweight`] turns them off.
+//! [`ServerBuilder::lightweight`](crate::device::ServerBuilder::lightweight) turns them off.
 //!
 //! With feature `web`, a listener added with
 //! [`ServerBuilder::web`](crate::device::ServerBuilder::web) serves a page's

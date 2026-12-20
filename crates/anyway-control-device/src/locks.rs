@@ -131,9 +131,9 @@ impl Locks {
         self.held.remove(&ono).is_some()
     }
 
-    /// Whether session `s` holds any lock.
-    pub(crate) fn holds_any(&self, s: SessionId) -> bool {
-        self.held.values().any(|l| l.holder == s)
+    /// The sessions holding a lock, each once; one pass over the locks.
+    pub(crate) fn holders(&self) -> alloc::collections::BTreeSet<SessionId> {
+        self.held.values().map(|l| l.holder).collect()
     }
 
     /// Whether any lock is in force.

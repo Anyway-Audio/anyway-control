@@ -127,10 +127,11 @@ const BLOCK_READS: &[&str] = &[
 /// The methods of `OcaSubscriptionManager` that add or remove the calling
 /// session's own subscriptions. `DisableNotifications` and
 /// `ReEnableNotifications` act on the whole device here and are writes.
-/// Notifications go over the session itself only: the subscription manager
-/// refuses delivery mode Lightweight and any destination, for every
-/// session, so a read-only session cannot have notifications sent
-/// elsewhere.
+/// A read-only session's notifications go over the session itself or, in
+/// Lightweight mode, to its own address only: the subscription manager
+/// refuses any other destination to a session that may not administer the
+/// device (`managers.rs`, `delivery`), so it cannot have notifications
+/// sent elsewhere.
 const SUBSCRIPTION_READS: &[&str] = &[
     "AddSubscription",
     "RemoveSubscription",

@@ -25,7 +25,7 @@ use core::fmt;
 /// The managers' fixed object numbers, each with its manager class
 /// (AES70-1-2024 8.2).
 #[allow(deprecated)]
-const MANAGER_NUMBERS: &[(u32, &ClassInfo)] = {
+static MANAGER_NUMBERS: &[(u32, &ClassInfo)] = {
     use anyway_control_model as m;
     &[
         (object_numbers::DEVICE_MANAGER, &m::OCA_DEVICE_MANAGER),
@@ -632,9 +632,15 @@ impl Device {
             .limits
             .lock_silence_ms
             .filter(|_| self.tree.locks().any());
-        self.sessions.iter().filter_map(move |(&s, session)| {
+        // One pass over the locks, then a lookup per holder: not a scan of
+        // every lock for every session.
+        let holders = silence
+            .map(|_| self.tree.locks().holders())
+            .unwrap_or_default();
+        holders.into_iter().filter_map(move |s| {
+            let session = self.sessions.get(&s)?;
             let at = session.last_received().checked_add(silence?)?;
-            self.tree.locks().holds_any(s).then_some((s, at))
+            Some((s, at))
         })
     }
 
