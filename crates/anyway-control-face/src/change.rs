@@ -66,9 +66,9 @@ pub enum Change {
     /// Acknowledges alert `seq` as its text reads (AnywayEngine). Kept by
     /// the face, like [`Change::ResetCounters`]: never passed to `apply`.
     AcknowledgeAlert { seq: u64, text: String },
-    /// Hides the events up to the newest from every controller, the log
-    /// itself untouched (AnywayEngine). Kept by the face: never passed to
-    /// `apply`.
+    /// Records the newest event as a cutoff every controller reads and
+    /// applies, the log itself untouched (AnywayEngine). Kept by the face:
+    /// never passed to `apply`.
     ClearEvents,
 }
 

@@ -384,11 +384,13 @@ impl AnywayEngine {
         }
     }
 
-    /// Keeps only the acknowledgements of alerts in `standing`, and raises
+    /// Keeps only the acknowledgements of alerts in `standing` with the
+    /// text they were acknowledged as (one whose text changed is dropped,
+    /// so it does not come back if the text does), and raises
     /// the acknowledged alerts when they differ from what was last raised.
     fn settle_acknowledged(&mut self, cx: &mut Context<'_>, standing: &[AlertEntry]) {
         self.acknowledged
-            .retain(|seq, _| standing.iter().any(|a| a.seq == *seq));
+            .retain(|seq, t| standing.iter().any(|a| a.seq == *seq && a.text == *t));
         let now = acknowledged_of(standing, &self.acknowledged);
         if now != self.told_acknowledged {
             cx.property_changed(g::PROP_ACKNOWLEDGED_ALERTS, &now);
@@ -529,14 +531,15 @@ impl Object for AnywayEngine {
                 };
                 let standing = with(&*self.cell, |h| {
                     let standing = facts(&*h, alerts)?;
+                    // Only as its text reads now: an alert whose text
+                    // changed since the controller read it is not
+                    // acknowledged. The input is checked before the hook.
+                    if !standing.iter().any(|a| a.seq == seq && a.text == text) {
+                        return Err(OcaStatus::ParameterOutOfRange);
+                    }
                     permit(&*h, &src, &change)?;
                     Ok::<_, OcaStatus>(standing)
                 })?;
-                // Only as its text reads now: an alert whose text changed
-                // since the controller read it is not acknowledged.
-                if !standing.iter().any(|a| a.seq == seq && a.text == text) {
-                    return Err(OcaStatus::ParameterOutOfRange);
-                }
                 self.acknowledged.insert(seq, text);
                 self.settle_acknowledged(cx, &standing);
                 Ok(0)

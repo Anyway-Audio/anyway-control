@@ -1792,3 +1792,28 @@ fn clear_events_keeps_a_cutoff_at_the_newest_and_the_log_whole() {
         Need::Read
     );
 }
+
+#[test]
+fn review_edges_of_names_and_acknowledgements() {
+    // A name set to what it was raises nothing.
+    let mut r = engine_rig();
+    let mut viewer = r.peer(Role::Viewer);
+    subscribe(&mut viewer, &mut r, objects::STREAMS, (1, 1));
+    subscribe(&mut viewer, &mut r, objects::ENGINE, (1, 1));
+    let mut admin = r.peer(Role::Admin);
+    set_port_name(&mut admin, &mut r, out(1), "Output 1").unwrap();
+    assert!(changed(&notified(&mut viewer, &mut r), objects::STREAMS).is_empty());
+    // An alert whose text changes and changes back is not acknowledged again.
+    acknowledge(&mut admin, &mut r, 1, "clock unlocked").unwrap();
+    r.host.lock().engine_mut().unwrap().alerts[0].text = "clock unlocked again".into();
+    r.announce();
+    r.host.lock().engine_mut().unwrap().alerts[0].text = "clock unlocked".into();
+    r.announce();
+    assert!(acknowledged(&mut viewer, &mut r).is_empty());
+    // Bad input is refused before the host's hook is asked.
+    r.host.lock().set_refuse(true);
+    assert_eq!(
+        acknowledge(&mut admin, &mut r, 9, "gone"),
+        Err(OcaStatus::ParameterOutOfRange)
+    );
+}

@@ -688,7 +688,8 @@ impl OcaMediaTransportApplication for Transport {
     ) -> Result<(), OcaStatus> {
         let owner = cx.this();
         let src = ChangeSource::of(cx.grant());
-        let now = with(&*self.cell, |h| {
+        let (before, now) = with(&*self.cell, |h| {
+            let before = ports(&*h, owner);
             let p = h.ports();
             let (count, port) = match id.direction {
                 OcaIODirection::Output => (p.outputs.len(), PortRef::Output(id.index)),
@@ -698,8 +699,10 @@ impl OcaMediaTransportApplication for Transport {
                 return Err(OcaStatus::ParameterOutOfRange);
             }
             submit(h, &src, Change::SetPortName { port, name })?;
-            Ok(ports(&*h, owner))
+            Ok::<_, OcaStatus>((before, ports(&*h, owner)))
         })?;
+        // A name set to what it was raises nothing.
+        self.told_ports.get_or_insert(before);
         self.tell_ports(cx, now);
         Ok(())
     }
