@@ -63,6 +63,15 @@ pub enum Change {
     /// An output's or an input's name (the transport object's
     /// SetPortName); the port is checked against the device's.
     SetPortName { port: PortRef, name: String },
+    /// A port added after the last of its direction (the transport
+    /// object's AddPort), on a device with settable ports (capability bit
+    /// 17): `port` is the new one, numbered one past the last; `name` may
+    /// be empty, and the host then names it.
+    AddPort { port: PortRef, name: String },
+    /// The last port of its direction removed (the transport object's
+    /// DeletePort), on a device with settable ports. Routes on it are the
+    /// host's to keep or drop, and to say.
+    DeletePort(PortRef),
     /// Acknowledges alert `seq` as its text reads (AnywayEngine). Kept by
     /// the face, like [`Change::ResetCounters`]: never passed to `apply`.
     AcknowledgeAlert { seq: u64, text: String },
@@ -97,7 +106,9 @@ impl Change {
             | Change::Restart
             | Change::FactoryReset
             | Change::ResetCounters(_)
-            | Change::SetPortName { .. } => Need::Administer,
+            | Change::SetPortName { .. }
+            | Change::AddPort { .. }
+            | Change::DeletePort(_) => Need::Administer,
         }
     }
 

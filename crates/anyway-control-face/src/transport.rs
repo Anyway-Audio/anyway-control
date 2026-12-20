@@ -30,7 +30,7 @@ use crate::model::{
     Applied, EndpointId, Fine, MapEntry, NewSender, PortRef, ReceiverConfig, ReceiverStatus,
     SendAt, SendFine, SenderConfig, SenderStatus, StreamRef,
 };
-use crate::numbers::{error_halt, flags};
+use crate::numbers::{caps, error_halt, flags, MAX_SETTABLE_PORTS};
 
 /// The roles of a receiver's counters, IDs 1 to 4.
 pub const COUNTER_ROLES: [&str; 4] = ["Lost packets", "Late packets", "Gaps played", "Resyncs"];
@@ -703,6 +703,78 @@ impl OcaMediaTransportApplication for Transport {
         })?;
         // A name set to what it was raises nothing.
         self.told_ports.get_or_insert(before);
+        self.tell_ports(cx, now);
+        Ok(())
+    }
+
+    /// A port after the last of its direction, on a device whose ports are
+    /// settable (capability bit 17: a virtual sound card); answers its ID.
+    /// An admin's, as SetPortName is. A device whose ports are a hardware
+    /// device's answers InvalidRequest; one already at
+    /// [`MAX_SETTABLE_PORTS`] in that direction, BufferOverflow. An empty
+    /// name lets the host name it. The ports are raised when it is made.
+    fn add_port(
+        &mut self,
+        cx: &mut Context<'_>,
+        name: String,
+        mode: OcaIODirection,
+    ) -> Result<OcaPortID, OcaStatus> {
+        let owner = cx.this();
+        let src = ChangeSource::of(cx.grant());
+        let (id, now) = with(&*self.cell, |h| {
+            if !h.info().has_cap(caps::SETTABLE_PORTS) {
+                return Err(OcaStatus::InvalidRequest);
+            }
+            let p = h.ports();
+            let count = match mode {
+                OcaIODirection::Output => p.outputs.len(),
+                OcaIODirection::Input => p.inputs.len(),
+            };
+            let index = u16::try_from(count + 1)
+                .ok()
+                .filter(|i| *i <= MAX_SETTABLE_PORTS)
+                .ok_or(OcaStatus::BufferOverflow)?;
+            let port = match mode {
+                OcaIODirection::Output => PortRef::Output(index),
+                OcaIODirection::Input => PortRef::Input(index),
+            };
+            submit(h, &src, Change::AddPort { port, name })?;
+            let id = OcaPortID {
+                direction: mode,
+                index,
+            };
+            Ok::<_, OcaStatus>((id, ports(&*h, owner)))
+        })?;
+        self.tell_ports(cx, now);
+        Ok(id)
+    }
+
+    /// Removes the last port of its direction, on a device whose ports are
+    /// settable; only the last, so that no other port is numbered anew. A
+    /// port the device does not have: ParameterOutOfRange; one that is not
+    /// the last, or a device whose ports are fixed: InvalidRequest. The
+    /// host keeps or drops the routes on it, and says which.
+    fn delete_port(&mut self, cx: &mut Context<'_>, id: OcaPortID) -> Result<(), OcaStatus> {
+        let owner = cx.this();
+        let src = ChangeSource::of(cx.grant());
+        let now = with(&*self.cell, |h| {
+            if !h.info().has_cap(caps::SETTABLE_PORTS) {
+                return Err(OcaStatus::InvalidRequest);
+            }
+            let p = h.ports();
+            let (count, port) = match id.direction {
+                OcaIODirection::Output => (p.outputs.len(), PortRef::Output(id.index)),
+                OcaIODirection::Input => (p.inputs.len(), PortRef::Input(id.index)),
+            };
+            if id.index == 0 || usize::from(id.index) > count {
+                return Err(OcaStatus::ParameterOutOfRange);
+            }
+            if usize::from(id.index) != count {
+                return Err(OcaStatus::InvalidRequest);
+            }
+            submit(h, &src, Change::DeletePort(port))?;
+            Ok::<_, OcaStatus>(ports(&*h, owner))
+        })?;
         self.tell_ports(cx, now);
         Ok(())
     }

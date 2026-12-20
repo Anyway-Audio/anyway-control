@@ -1105,6 +1105,37 @@ impl VirtualHost {
                 self.notices.push(Notice::Ports);
                 (Applied::Done, 0, line)
             }
+            Change::AddPort { port, name } => {
+                let (names, kind, n) = match port {
+                    PortRef::Output(n) => (&mut self.outputs, "Output", n),
+                    PortRef::Input(n) => (&mut self.inputs, "Input", n),
+                };
+                if usize::from(n) != names.len() + 1 {
+                    return Err(Refused::Unknown);
+                }
+                let name = if name.is_empty() {
+                    format!("{kind} {n}")
+                } else {
+                    check_text(&name)?;
+                    name
+                };
+                let line = format!("{} {n} added, named {name}", kind.to_lowercase());
+                names.push(name);
+                self.notices.push(Notice::Ports);
+                (Applied::Done, 0, line)
+            }
+            Change::DeletePort(port) => {
+                let (names, kind, n) = match port {
+                    PortRef::Output(n) => (&mut self.outputs, "output", n),
+                    PortRef::Input(n) => (&mut self.inputs, "input", n),
+                };
+                if n == 0 || usize::from(n) != names.len() {
+                    return Err(Refused::Unknown);
+                }
+                names.pop();
+                self.notices.push(Notice::Ports);
+                (Applied::Done, 0, format!("{kind} {n} removed"))
+            }
             Change::Restart => {
                 self.pending = Some(Pending::Restart);
                 return Ok((Applied::Done, 0, String::from("restart asked")));
@@ -1415,6 +1446,8 @@ impl Host for VirtualHost {
                 | Change::Restart
                 | Change::FactoryReset
                 | Change::SetPortName { .. }
+                | Change::AddPort { .. }
+                | Change::DeletePort(_)
         );
         let before = self.settings.clone();
         let names = (self.outputs.clone(), self.inputs.clone());

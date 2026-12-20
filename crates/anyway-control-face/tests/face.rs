@@ -1558,6 +1558,146 @@ fn ports_a_host_renames_itself_are_raised_at_the_next_announce() {
     assert_eq!(ports[3].role, "Line");
 }
 
+fn add_port(
+    p: &mut Peer,
+    r: &mut Rig,
+    name: &str,
+    mode: OcaIODirection,
+) -> Result<OcaPortID, OcaStatus> {
+    let (id,): (OcaPortID,) = p.call(
+        &mut r.dev,
+        objects::STREAMS,
+        mta::ADD_PORT,
+        &(name.to_string(), mode),
+    )?;
+    Ok(id)
+}
+
+fn delete_port(p: &mut Peer, r: &mut Rig, port: OcaPortID) -> Result<(), OcaStatus> {
+    p.call(&mut r.dev, objects::STREAMS, mta::DELETE_PORT, &(port,))
+}
+
+fn settable() -> Rig {
+    let mut h = VirtualHost::new(AID, 2, 2);
+    let caps = h.info().caps | (1 << numbers::caps::SETTABLE_PORTS);
+    h.set_caps(caps);
+    rig_with(h)
+}
+
+#[test]
+fn ports_are_fixed_unless_the_device_says_they_are_settable() {
+    let mut r = rig();
+    let mut admin = r.peer(Role::Admin);
+    assert_eq!(
+        add_port(&mut admin, &mut r, "", OcaIODirection::Output),
+        Err(OcaStatus::InvalidRequest),
+        "a hardware device's ports are its own"
+    );
+    assert_eq!(
+        delete_port(&mut admin, &mut r, out(2)),
+        Err(OcaStatus::InvalidRequest)
+    );
+    assert_eq!(port_names(&mut admin, &mut r).len(), 4);
+}
+
+#[test]
+fn settable_ports_are_added_and_deleted_at_the_end_saved_and_raised() {
+    let mut r = settable();
+    let mut viewer = r.peer(Role::Viewer);
+    subscribe(&mut viewer, &mut r, objects::STREAMS, (1, 1));
+    let mut op = r.peer(Role::Operator);
+    assert_eq!(
+        add_port(&mut op, &mut r, "", OcaIODirection::Output),
+        Err(OcaStatus::PermissionDenied),
+        "the device's shape is an admin's"
+    );
+    let mut admin = r.peer(Role::Admin);
+    let writes = r.writes();
+    assert_eq!(
+        add_port(&mut admin, &mut r, "", OcaIODirection::Output),
+        Ok(out(3))
+    );
+    assert_eq!(
+        add_port(&mut admin, &mut r, "Talk", OcaIODirection::Input),
+        Ok(input(3))
+    );
+    assert_eq!(r.writes(), writes + 2, "saved before each answer");
+    assert_eq!(
+        port_names(&mut viewer, &mut r),
+        ["Output 1", "Output 2", "Output 3", "Input 1", "Input 2", "Talk"]
+    );
+    let told = notified(&mut viewer, &mut r);
+    let ports: Vec<OcaPort> = value(&told, objects::STREAMS, mta::PROP_PORTS).unwrap();
+    assert_eq!(ports.len(), 6);
+    // Only the last of a direction goes, so no port is numbered anew.
+    assert_eq!(
+        delete_port(&mut admin, &mut r, out(2)),
+        Err(OcaStatus::InvalidRequest)
+    );
+    assert_eq!(
+        delete_port(&mut admin, &mut r, out(4)),
+        Err(OcaStatus::ParameterOutOfRange)
+    );
+    assert_eq!(
+        delete_port(&mut admin, &mut r, out(0)),
+        Err(OcaStatus::ParameterOutOfRange)
+    );
+    delete_port(&mut admin, &mut r, out(3)).unwrap();
+    delete_port(&mut admin, &mut r, input(3)).unwrap();
+    delete_port(&mut admin, &mut r, input(2)).unwrap();
+    assert_eq!(
+        port_names(&mut viewer, &mut r),
+        ["Output 1", "Output 2", "Input 1"]
+    );
+    let told = notified(&mut viewer, &mut r);
+    let ports: Vec<OcaPort> = value(&told, objects::STREAMS, mta::PROP_PORTS).unwrap();
+    assert_eq!(ports.len(), 3);
+    // Text the host cannot keep; an edit that cannot be saved changes nothing.
+    assert_eq!(
+        add_port(&mut admin, &mut r, "a\tb", OcaIODirection::Input),
+        Err(OcaStatus::ParameterError)
+    );
+    r.host.lock().store_mut().fail = true;
+    assert_eq!(
+        add_port(&mut admin, &mut r, "", OcaIODirection::Input),
+        Err(OcaStatus::DeviceError)
+    );
+    r.host.lock().store_mut().fail = false;
+    assert_eq!(port_names(&mut admin, &mut r).len(), 3);
+    for change in [
+        Change::AddPort {
+            port: PortRef::Output(1),
+            name: String::new(),
+        },
+        Change::DeletePort(PortRef::Output(1)),
+    ] {
+        let method = match change {
+            Change::AddPort { .. } => mta::ADD_PORT,
+            _ => mta::DELETE_PORT,
+        };
+        assert_eq!(
+            change.need(),
+            anyway_control_device::method_access(&OCA_MEDIA_TRANSPORT_APPLICATION, method)
+        );
+    }
+}
+
+#[test]
+fn settable_ports_stop_at_the_registers_most() {
+    let mut r = settable();
+    let mut admin = r.peer(Role::Admin);
+    for n in 3..=numbers::MAX_SETTABLE_PORTS {
+        assert_eq!(
+            add_port(&mut admin, &mut r, "", OcaIODirection::Output),
+            Ok(out(n))
+        );
+    }
+    assert_eq!(
+        add_port(&mut admin, &mut r, "", OcaIODirection::Output),
+        Err(OcaStatus::BufferOverflow)
+    );
+}
+
 fn alert(seq: u64, text: &str) -> AlertEntry {
     AlertEntry {
         seq,

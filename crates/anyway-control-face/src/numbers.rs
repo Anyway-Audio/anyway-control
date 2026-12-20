@@ -184,7 +184,7 @@ pub mod txt {
     pub const KEY_MAX_LEN: usize = 9;
 }
 
-/// Capability bits (`caps=`), by bit number. 17 to 31 are reserved.
+/// Capability bits (`caps=`), by bit number. 18 to 31 are reserved.
 pub mod caps {
     pub const SENDS: u32 = 0;
     pub const RECEIVES: u32 = 1;
@@ -210,7 +210,18 @@ pub mod caps {
     /// cmc TXT `id=` (an EUI-64, its PTP clock's identity), then 8 zero
     /// bytes; all zero when it announces none.
     pub const DANTE_FOUND: u32 = 16;
+    /// Settable ports: the device's sound card is virtual (programs on
+    /// the machine play to its inputs and hear its outputs), so the
+    /// transport object's AddPort and DeletePort set how many outputs and
+    /// inputs it has, each 0 to [`MAX_SETTABLE_PORTS`](super::MAX_SETTABLE_PORTS).
+    /// Clear: the ports are a hardware device's, fixed, and AddPort and
+    /// DeletePort answer InvalidRequest.
+    pub const SETTABLE_PORTS: u32 = 17;
 }
+
+/// The most ports a device with settable ports (capability bit 17) has in
+/// each direction.
+pub const MAX_SETTABLE_PORTS: u16 = 64;
 
 /// State bits (`st=` and GetDeviceInfo), by bit number.
 pub mod st {
@@ -435,6 +446,7 @@ fn groups() -> Vec<(&'static str, Vec<(&'static str, u64)>)> {
                 ("hosted", u(caps::HOSTED)),
                 ("rtsp", u(caps::RTSP)),
                 ("dante_found", u(caps::DANTE_FOUND)),
+                ("settable_ports", u(caps::SETTABLE_PORTS)),
             ],
         ),
         (
@@ -775,6 +787,9 @@ pub fn numbers_json() -> String {
         quote(adaptation::SEND),
         quote(adaptation::LEGACY_STREAM),
         quote(adaptation::LEGACY_SEND)
+    ));
+    out.push_str(&format!(
+        "  \"max_settable_ports\": {MAX_SETTABLE_PORTS},\n"
     ));
     out.push_str(&format!(
         "  \"namespaces\": {{\"nmos\": {}, \"hardware_aid\": {}}},\n",
