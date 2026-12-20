@@ -9,6 +9,7 @@ mod basic;
 mod dynamic;
 mod error;
 mod framer;
+pub mod heartbeat;
 #[rustfmt::skip]
 #[allow(clippy::all, deprecated)]
 mod generated;
@@ -24,6 +25,7 @@ pub use error::{DecodeError, EncodeError};
 pub use framer::{Framer, DEFAULT_MAX_PDU_LEN};
 #[cfg(feature = "test-support")]
 pub use generated::ALL_TYPES;
+pub use heartbeat::Heartbeat;
 pub use message::{
     decode_pdu, encode_pdu, Command, Decoded, ExceptionData, KeepAlive, Notification1,
     Notification2, Pdu, Response, MIN_PDU_LEN, PROTOCOL_VERSION, SYNC,

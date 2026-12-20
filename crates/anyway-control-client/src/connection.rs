@@ -8,7 +8,8 @@ use alloc::collections::{BTreeMap, BTreeSet, VecDeque};
 use alloc::vec;
 use alloc::vec::Vec;
 use anyway_control_model::{EventId, OcaStatus};
-use anyway_control_ocp1::{decode_pdu, encode_pdu, Command, Framer, KeepAlive, Pdu, Response};
+use anyway_control_ocp1::heartbeat::keep_alive_form;
+use anyway_control_ocp1::{decode_pdu, encode_pdu, Command, Framer, Heartbeat, Pdu, Response};
 use core::fmt;
 use core::sync::atomic::{AtomicU32, Ordering};
 
@@ -122,14 +123,13 @@ pub struct Connection {
     /// Unique among the connections of this process (see [`Connection::id`]).
     id: u32,
     limits: Limits,
-    /// What `keep_alive_ms` is sent as; `None` when it is 0.
-    keep_alive: Option<KeepAlive>,
+    /// The keep-alive timer, with what `keep_alive_ms` is sent as (no
+    /// interval when it is 0); the device's session keeps the same one.
+    heartbeat: Heartbeat,
     framer: Framer,
     out: Vec<u8>,
     /// The latest time given by the caller, in ms.
     clock: u64,
-    last_sent: u64,
-    last_received: u64,
     next_handle: u32,
     next_id: u32,
     next_seq: u64,
@@ -181,32 +181,16 @@ fn empty_answer() -> Answer {
     }
 }
 
-/// The keep-alive form of `ms`: seconds when it is a whole number of them
-/// that fits, else milliseconds; `None` for 0.
-fn keep_alive_form(ms: u32) -> Option<KeepAlive> {
-    if ms == 0 {
-        return None;
-    }
-    if ms % 1000 == 0 {
-        if let Ok(s) = u16::try_from(ms / 1000) {
-            return Some(KeepAlive::Seconds(s));
-        }
-    }
-    Some(KeepAlive::Millis(ms))
-}
-
 impl Connection {
     /// A connection opened at `now`; its first keep-alive is queued.
     pub fn new(limits: Limits, now: u64) -> Connection {
         let mut c = Connection {
             id: NEXT_CONNECTION.fetch_add(1, Ordering::Relaxed),
-            keep_alive: keep_alive_form(limits.keep_alive_ms),
+            heartbeat: Heartbeat::new(keep_alive_form(limits.keep_alive_ms), now),
             framer: Framer::new(limits.max_pdu_len),
             limits,
             out: Vec::new(),
             clock: now,
-            last_sent: now,
-            last_received: now,
             next_handle: 1,
             next_id: 0,
             next_seq: 0,
@@ -298,7 +282,7 @@ impl Connection {
         while self.closed.is_none() {
             match self.framer.next_pdu() {
                 Ok(Some(pdu)) => {
-                    self.last_received = self.clock;
+                    self.heartbeat.received(self.clock);
                     self.handle_pdu(&pdu);
                 }
                 Ok(None) => break,
@@ -321,12 +305,10 @@ impl Connection {
         if self.closed.is_some() {
             return None;
         }
-        let (send, lost) = self.keep_alive_deadlines();
         self.outstanding
             .values()
             .filter_map(|o| o.deadline)
-            .chain(send)
-            .chain(lost)
+            .chain(self.heartbeat.next_due())
             .chain(self.output_deadline())
             .min()
     }
@@ -345,8 +327,7 @@ impl Connection {
             return;
         }
         let now = self.clock;
-        let (_, lost) = self.keep_alive_deadlines();
-        if lost.is_some_and(|t| now >= t) {
+        if self.heartbeat.silent_at().is_some_and(|t| now >= t) {
             self.close(CloseReason::KeepAliveLost);
             return;
         }
@@ -370,8 +351,7 @@ impl Connection {
             }
         }
         self.fill();
-        let (send, _) = self.keep_alive_deadlines();
-        if send.is_some_and(|t| now >= t) {
+        if self.heartbeat.send_at().is_some_and(|t| now >= t) {
             self.queue_keep_alive();
         }
     }
@@ -549,27 +529,11 @@ impl Connection {
         self.clock = self.clock.max(now);
     }
 
-    /// When the next keep-alive is due (an interval after the last thing
-    /// sent) and when silence closes the connection (three intervals after
-    /// the last PDU received); `None` without keep-alives or past
-    /// `u64::MAX`.
-    fn keep_alive_deadlines(&self) -> (Option<u64>, Option<u64>) {
-        if self.keep_alive.is_none() {
-            return (None, None);
-        }
-        let interval = u64::from(self.limits.keep_alive_ms);
-        (
-            self.last_sent.checked_add(interval),
-            self.last_received.checked_add(interval * 3),
-        )
-    }
-
     /// When being over `Limits::max_output_bytes` closes the connection:
     /// three keep-alive intervals after it went over; `None` when not
     /// over, without keep-alives, or past `u64::MAX`.
     fn output_deadline(&self) -> Option<u64> {
-        self.keep_alive?;
-        let interval = u64::from(self.limits.keep_alive_ms);
+        let interval = self.heartbeat.interval_ms()?;
         self.over_since?.checked_add(interval * 3)
     }
 
@@ -584,10 +548,10 @@ impl Connection {
     /// Queued whatever the bytes waiting: it is small, and the device's
     /// side may need it to keep the connection.
     fn queue_keep_alive(&mut self) {
-        if let Some(k) = self.keep_alive {
+        if let Some(k) = self.heartbeat.interval() {
             // Never fails: the interval is not zero.
             if encode_pdu(&Pdu::KeepAlive(k), &mut self.out).is_ok() {
-                self.last_sent = self.clock;
+                self.heartbeat.sent(self.clock);
             }
             self.note_output();
         }
@@ -621,7 +585,7 @@ impl Connection {
         pdu[HANDLE_AT..HANDLE_AT + 4].copy_from_slice(&handle.to_be_bytes());
         self.out.extend_from_slice(&pdu);
         self.note_output();
-        self.last_sent = self.clock;
+        self.heartbeat.sent(self.clock);
         let seq = self.next_seq;
         self.next_seq += 1;
         let deadline = self.clock.checked_add(self.limits.command_timeout_ms);

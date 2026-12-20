@@ -7,7 +7,12 @@
 pub mod bindings;
 pub mod engine;
 pub mod json;
-pub mod session;
+/// The controller session, which lives in `anyway-control-client` so that
+/// every controller (this crate's WebAssembly engine, native hosts, the
+/// phone's core) runs the one copy; re-exported here under its old path.
+pub mod session {
+    pub use anyway_control_client::session::*;
+}
 pub mod value;
 
 pub use engine::Engine;

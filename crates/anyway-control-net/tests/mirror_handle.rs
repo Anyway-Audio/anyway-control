@@ -175,11 +175,13 @@ async fn failed_attempts_are_counted_and_woken() {
     assert!(wakes.load(Ordering::SeqCst) >= 2);
     assert!(handle.take_changes().is_empty());
     assert_eq!(handle.read(|m| m.state()), MirrorState::Connecting);
-    // A device appears on the port: once Live, the count is 0 again.
+    // A device appears on the port: Live, but the count goes back to 0
+    // only once the connection has stayed Live for STABLE_LIVE_MS (checked
+    // on the task's own timer in its unit tests).
     let (dev, _) = amp();
     let (_, _dev) = serve(dev, &addr).await;
     until(&handle, "live", |m| m.state() == MirrorState::Live).await;
-    assert_eq!(handle.failed_attempts(), 0);
+    assert!(handle.failed_attempts() >= 3);
 }
 
 #[tokio::test]

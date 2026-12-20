@@ -75,14 +75,24 @@ pub struct MirrorOptions {
     pub reconnect: bool,
     /// The wait after the first failed attempt or loss, in ms (default
     /// 1000; 0 counts as 1). It doubles after each attempt that does not
-    /// reach `Live`, up to `max_retry_ms`, and starts again from here once a
-    /// sync reaches `Live`.
+    /// stay `Live` for
+    /// [`STABLE_LIVE_MS`](anyway_control_client::reconnect::STABLE_LIVE_MS)
+    /// (10 s), up to `max_retry_ms`, and starts again from here once a
+    /// connection has. Each wait is shortened by a random part of up to a
+    /// quarter of it (see `seed`). The schedule is
+    /// [`Reconnect`](anyway_control_client::reconnect::Reconnect), the one
+    /// the browser's session keeps too.
     pub first_retry_ms: u64,
     /// The longest wait between attempts, in ms (default 30,000).
     pub max_retry_ms: u64,
     /// How long one attempt to connect may take, in ms (default 10,000;
     /// 0 counts as 1); past it the attempt has failed.
     pub connect_timeout_ms: u64,
+    /// Seeds the jitter of the waits between attempts, so that controllers
+    /// that lost a device at once do not all come back at once. `None`
+    /// (the default): drawn when the task starts, from the standard
+    /// library's per-process random hash keys and the clock.
+    pub seed: Option<u64>,
 }
 
 impl Default for MirrorOptions {
@@ -94,6 +104,7 @@ impl Default for MirrorOptions {
             first_retry_ms: 1000,
             max_retry_ms: 30_000,
             connect_timeout_ms: 10_000,
+            seed: None,
         }
     }
 }
@@ -130,7 +141,8 @@ struct Inner {
     last_loss: Option<CloseReason>,
     /// `Mirror::changes_queued` when last told.
     told: u64,
-    /// Attempts to connect that failed since the mirror was last `Live`.
+    /// Attempts that failed since a connection last stayed `Live` long
+    /// enough (`Reconnect::failed_attempts`).
     failed_attempts: u32,
     /// The task has ended.
     ended: bool,
@@ -246,8 +258,8 @@ impl core::fmt::Debug for MirrorHandle {
 /// belongs in that future, through `tokio::task::spawn_blocking` or an
 /// asynchronous resolver. An attempt fails when the future it returns is
 /// `Err`, takes longer than `options.connect_timeout_ms` (it is then
-/// dropped), or when the connection is lost before the sync reaches
-/// `Live`: [`MirrorHandle::failed_attempts`] counts them. The stream is
+/// dropped), or when the connection is lost before it has stayed `Live`
+/// for 10 s: [`MirrorHandle::failed_attempts`] counts them. The stream is
 /// used as [`connect_stream`](crate::controller::connect_stream) uses it:
 /// read and written through `poll_read` / `poll_write` / `poll_flush`
 /// only, a read of 0 bytes ending the connection, and shut down (in a task
@@ -446,9 +458,14 @@ impl MirrorHandle {
         self.shared.lock().last_loss.clone()
     }
 
-    /// Attempts to connect that failed since the mirror was last `Live`
-    /// (0 once it is): a refused or timed-out connect, or a connection lost
-    /// before its sync reached `Live`.
+    /// Attempts to connect that failed since a connection last stayed
+    /// `Live` for
+    /// [`STABLE_LIVE_MS`](anyway_control_client::reconnect::STABLE_LIVE_MS)
+    /// (0 from that moment, quiet connection or not, the waker then
+    /// called): a refused or timed-out connect, or a connection lost
+    /// before that, as
+    /// [`Session::failed_attempts`](anyway_control_client::session::Session::failed_attempts)
+    /// counts them.
     pub fn failed_attempts(&self) -> u32 {
         self.shared.lock().failed_attempts
     }

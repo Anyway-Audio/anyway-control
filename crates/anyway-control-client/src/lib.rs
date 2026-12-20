@@ -21,7 +21,9 @@ mod identity;
 mod limits;
 pub mod mirror;
 mod proxy;
+pub mod reconnect;
 pub mod role_path;
+pub mod session;
 mod subscribe;
 
 pub use call::Call;
