@@ -6,14 +6,15 @@ agent ever reads or handles a crates.io token.
 
 ## What is published
 
-Eight crates, in dependency order: `anyway-control-model`,
+Nine crates, in publish order: `anyway-control-model`,
 `anyway-control-ocp1`, `anyway-control-device`, `anyway-control-face`,
 `anyway-control-client`, `anyway-control-net`, `anyway-control-discovery`,
-`anyway-control-web` (the order of `PUBLISH_ORDER` in
-`.github/workflows/publish.yml`). `anyway-control-face` was published by
+`anyway-control-web`, then `anyway-control-nmos` (the order of
+`PUBLISH_ORDER` in `.github/workflows/publish.yml`). `anyway-control-face` was published by
 hand, like `anyway-control-discovery` before it, at `0.1.0-alpha.10`; the
 owner added its trusted publisher on crates.io on 2026-12-19, so
-`publish.yml` publishes all eight from `0.1.0-beta.1` on. Its dev-dependency on
+`publish.yml` publishes those eight (all but `anyway-control-nmos`) from
+`0.1.0-beta.1` on. Its dev-dependency on
 `anyway-control-nmos` is by path only, so it is left out of the package.
 `anyway-control-gen` and `anyway-control-cli` have `publish = false`.
 `0.1.0-alpha.7` is on crates.io for the first six; `anyway-control-discovery`
@@ -22,7 +23,14 @@ those seven are on crates.io at `0.1.0-alpha.8`, `0.1.0-alpha.9` and
 `0.1.0-alpha.10`, each with its trusted publisher (`0.1.0-alpha.9` went out
 through `publish.yml`). All eight are on crates.io at `0.1.0-alpha.10`;
 `anyway-control-face` first appears there.
-`anyway-control-nmos` is not on crates.io, has no release yet and is not in `PUBLISH_ORDER`.
+`anyway-control-nmos` is the ninth: it is new on crates.io at `0.1.0-beta.2`,
+published first and by hand by the owner (below, "A new crate"), and is last
+in `PUBLISH_ORDER` (it depends on no crate of this workspace). From the
+release after it on, once its trusted publisher is added, `publish.yml`
+lists it like the others, with the input `nmos_trusted_publisher` "yes";
+`publish.yml` refuses a list containing it while that input is "no". Its
+semver baseline is `0.1.0-beta.2`: `scripts/semver-report.sh` skips it until
+that version is on crates.io.
 
 **Stability.** Nothing is frozen until 1.0: every crate may break its API in any beta, and each break is listed in
 CHANGELOG.md, marked "Breaking", with a migration note.
@@ -97,7 +105,9 @@ The eight crates on crates.io (`anyway-control-model`, `-ocp1`,
 through `publish.yml` (trusted publishing), as
 `anyway-control-model@VERSION ...` in publish order, with
 `discovery_trusted_publisher` "yes". Each has its trusted publisher (see
-below). Run it with `dry_run` true first.
+below). Run it with `dry_run` true first. `anyway-control-nmos` joins them,
+listed last with `nmos_trusted_publisher` "yes", from the release after its
+hand publish at `0.1.0-beta.2` (below, "A new crate").
 
 `anyway-control-face` is a new crate and takes the same one-time path as
 `anyway-control-discovery` did (below), at `0.1.0-alpha.10`: the seven were
@@ -109,6 +119,30 @@ others. crates.io's trusted publisher endpoint
 loads the crate before it accepts a configuration (`load_crate` in
 `src/controllers/trustpub/github_configs/create.rs` of rust-lang/crates.io),
 so there is no publisher for a crate that does not exist yet.
+
+### A new crate: `anyway-control-nmos` at `0.1.0-beta.2`
+
+The same one-time path as `anyway-control-face` and
+`anyway-control-discovery`, with one difference: `anyway-control-nmos`
+depends on no crate of this workspace (serde, serde_json and sha1 only), so
+it is published **first**, before `publish.yml` publishes the other eight.
+
+1. The release pull request (all nine at `0.1.0-beta.2`) is merged, and
+   `publish.yml` has passed with `dry_run` true for the eight.
+2. The owner, with a "publish-new" token limited to the name
+   `anyway-control-nmos`, in their own shell only, from a clean checkout of
+   the release commit: `cargo publish --dry-run --locked -p
+   anyway-control-nmos`, then `cargo publish --locked -p anyway-control-nmos`.
+3. The owner adds its trusted publisher (the four fields below) and
+   revokes the token.
+4. `publish.yml` with `dry_run` false publishes the eight
+   (`anyway-control-model@0.1.0-beta.2 ... anyway-control-web@0.1.0-beta.2`),
+   `discovery_trusted_publisher` "yes", `nmos_trusted_publisher` "no"
+   (nmos is not in the list).
+5. From the next release on, `anyway-control-nmos@VERSION` is listed last,
+   with `nmos_trusted_publisher` "yes".
+
+### `anyway-control-discovery` (done, `0.1.0-alpha.8`)
 
 `anyway-control-discovery` was the exception, **once** (done for
 `0.1.0-alpha.8`; kept as the procedure for a new crate): trusted publishing
@@ -162,7 +196,7 @@ published.
 Trusted publishing (crates.io, GitHub OIDC) is per crate and is bound to
 repository owner, repository name, workflow filename and, optionally, an
 environment. It cannot create a crate: each crate must exist first (the
-steps above). All eight have theirs (`0.1.0-alpha.9` was published through `publish.yml`; `anyway-control-face`'s was added by the owner on 2026-12-19). For a new crate, in crates.io "Settings, Trusted Publishing,
+steps above). The eight older crates have theirs (`anyway-control-nmos` gets its own after its hand publish; `0.1.0-alpha.9` was published through `publish.yml`; `anyway-control-face`'s was added by the owner on 2026-12-19). For a new crate, in crates.io "Settings, Trusted Publishing,
 Add, GitHub":
 
 - repository owner: `Anyway-Audio`
