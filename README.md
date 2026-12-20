@@ -20,7 +20,7 @@ Beta releases, at `0.1.0-beta.2`. Any release may break the
 API. Each crate pins the others to the exact same version. The library is
 nine published crates (`anyway-control-model`, `-ocp1`, `-device`, `-client`,
 `-net`, `-discovery`, `-web`, `-face`, the device core's AES70 face, and
-`-nmos`, the NMOS data model, first on crates.io at `0.1.0-beta.2`).
+`-nmos`, the NMOS data model, first on crates.io at `0.1.0-beta.1`).
 Up to `0.1.0-alpha.6` the crates were published as `aes70-*`; those names were
 retired and removed from crates.io. What each crate and tool is:
 [docs/what-exists.md](docs/what-exists.md).

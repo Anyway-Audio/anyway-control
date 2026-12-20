@@ -16,8 +16,8 @@
 #
 # Frozen crates: none until 1.0.
 # Reported only: every crate below, anyway-control-net with its tokio-tungstenite
-# types exempt. anyway-control-nmos is first published at 0.1.0-beta.2: that
-# version is its baseline, and until it is on crates.io it is skipped. A crate
+# types exempt. anyway-control-nmos's first version on crates.io,
+# 0.1.0-beta.1, is its first baseline. A crate
 # that is not on crates.io yet
 # (its first release) has no baseline: it is skipped with a notice, not a failure
 # (see published_yet). Not checked: anyway-control-cli and anyway-control-gen (not
