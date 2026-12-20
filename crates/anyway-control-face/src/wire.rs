@@ -452,3 +452,18 @@ pub(crate) fn output_page<T: Encode>(
         }
     }
 }
+
+/// The status for parameters that did not decode, as the device crate's
+/// dispatch answers: `ParameterError` for parameters missing, `BadFormat`
+/// for bytes in an invalid format (the model's `OcaStatus` meanings).
+pub(crate) fn decode_status(
+    e: anyway_control_device::ocp1::DecodeError,
+) -> anyway_control_device::model::OcaStatus {
+    use anyway_control_device::model::OcaStatus;
+    match e {
+        anyway_control_device::ocp1::DecodeError::ParameterCount { .. } => {
+            OcaStatus::ParameterError
+        }
+        _ => OcaStatus::BadFormat,
+    }
+}

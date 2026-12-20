@@ -312,8 +312,11 @@ fn block_with_label() {
     assert_eq!(label, "");
 }
 
+/// A comparison type the model's enum does not list does not decode: a
+/// parameter in an invalid format, BadFormat (AES70-2-2024 Annex A,
+/// OcaStatus).
 #[test]
-fn unknown_comparison_type_is_parameter_error() {
+fn unknown_comparison_type_is_bad_format() {
     let mut dev = device();
     let mut p = Peer::connect(&mut dev);
     let r: Result<(Vec<OcaActionObjectSearchResult>,), OcaStatus> = p.call(
@@ -322,7 +325,7 @@ fn unknown_comparison_type_is_parameter_error() {
         oca_block::FIND_ACTION_OBJECTS_BY_ROLE,
         &("Gain".to_string(), 6u8, ANY_CLASS, Flags::ONo),
     );
-    assert_eq!(r, Err(OcaStatus::ParameterError));
+    assert_eq!(r, Err(OcaStatus::BadFormat));
 }
 
 #[test]

@@ -263,9 +263,10 @@ fn mute_round_trip() {
     assert_eq!(changes(&mut p, &mut dev), [(oca_mute::PROP_STATE, vec![2])]);
     let (state,): (OcaMuteState,) = p.call(&mut dev, h.ono(), oca_mute::GET_STATE, &()).unwrap();
     assert_eq!(state, OcaMuteState::Unmuted);
-    // A state the enum does not have does not decode.
+    // A state the enum does not have does not decode: BadFormat
+    // (AES70-2-2024 Annex A, OcaStatus).
     let r: Result<(), _> = p.call(&mut dev, h.ono(), oca_mute::SET_STATE, &(3u8,));
-    assert_eq!(r, Err(OcaStatus::ParameterError));
+    assert_eq!(r, Err(OcaStatus::BadFormat));
 }
 
 #[test]

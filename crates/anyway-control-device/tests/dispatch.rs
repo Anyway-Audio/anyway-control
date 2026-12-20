@@ -101,28 +101,30 @@ fn set_gain_raises_property_changed() {
     );
 }
 
+/// A parameter missing is ParameterError; one whose bytes are cut short
+/// is in an invalid format, BadFormat (the model's OcaStatus meanings,
+/// AES70-2-2024 Annex A).
 #[test]
 fn too_few_or_short_parameters() {
     let mut g = G(-6.0);
     assert_eq!(call(&mut g, 4, 2, 0, &[]), Err(OcaStatus::ParameterError));
     assert_eq!(
         call(&mut g, 4, 2, 1, &[0x40, 0x40]),
-        Err(OcaStatus::ParameterError)
+        Err(OcaStatus::BadFormat)
     );
     assert_eq!(g.0, -6.0);
 }
 
+/// Bytes past the parameters given are an invalid format: BadFormat
+/// (AES70-2-2024 Annex A, OcaStatus).
 #[test]
-fn bytes_beyond_the_stated_parameters_are_a_parameter_error() {
+fn bytes_beyond_the_stated_parameters_are_bad_format() {
     let mut g = G(-6.0);
     assert_eq!(
         call(&mut g, 4, 2, 1, &[0x40, 0x40, 0, 0, 0xFF]),
-        Err(OcaStatus::ParameterError)
+        Err(OcaStatus::BadFormat)
     );
-    assert_eq!(
-        call(&mut g, 4, 1, 0, &[0xFF]),
-        Err(OcaStatus::ParameterError)
-    );
+    assert_eq!(call(&mut g, 4, 1, 0, &[0xFF]), Err(OcaStatus::BadFormat));
     assert_eq!(g.0, -6.0);
 }
 

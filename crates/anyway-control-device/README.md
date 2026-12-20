@@ -393,8 +393,7 @@ in each string setting.
   model reuses the method ID with another result type and a request carries
   nothing to tell the two apart, so the device does not guess. The
   controller side uses `GetActionObjects` (3.5), which has one form.
-- Status codes the device never returns: `BadFormat` (a parameter that does
-  not decode answers `ParameterError`), `ProcessingFailed`,
+- Status codes the device never returns: `ProcessingFailed`,
   `PartiallySucceeded` (the model has the subscription lists answer `OK`
   with a status per item), `Timeout` (no method here has a timeout),
   `OutOfMemory`, `Busy` and
@@ -576,7 +575,7 @@ the crate with 1.82.0 when that toolchain is installed.
 nor the wire-format notes settle, one line each:
 
 - an ID shared by a deprecated and a current method name answers in the current form
-- a call giving exactly the parameters a method takes, with leftover bytes after them, is ParameterError
+- a call giving exactly the parameters a method takes, with leftover bytes after them, is BadFormat; so is a parameter whose bytes do not decode (cut short, not UTF-8, an enum value the model does not list), while a parameter with no byte of it left is ParameterError (missing)
 - parameters beyond those a method takes are ignored
 - a call claiming more parameters than the typed inputs, with no bytes after them, is ParameterError (every OCP.1 value takes at least one byte)
 - responses and notifications sent by a controller are ignored

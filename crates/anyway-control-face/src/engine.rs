@@ -428,7 +428,7 @@ impl AnywayEngine {
 }
 
 fn inputs<P: Params>(param_count: u8, params: &[u8]) -> Result<P, OcaStatus> {
-    P::decode_params(param_count, params).map_err(|_| OcaStatus::ParameterError)
+    P::decode_params(param_count, params).map_err(crate::wire::decode_status)
 }
 
 /// What a method of AnywayEngine needs: reads are Read; acknowledging an

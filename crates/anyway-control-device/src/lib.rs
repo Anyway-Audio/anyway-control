@@ -72,7 +72,7 @@ pub mod __private {
 /// settle, one entry per rule; do not present them as settled.
 pub const PROVISIONAL: &[&str] = &[
     "an ID shared by a deprecated and a current method name answers in the current form",
-    "a call giving exactly the parameters a method takes, with leftover bytes after them, is ParameterError",
+    "a call giving exactly the parameters a method takes, with leftover bytes after them, is BadFormat; so is a parameter whose bytes do not decode (cut short, not UTF-8, an enum value the model does not list), while a parameter with no byte of it left is ParameterError (missing)",
     "parameters beyond those a method takes are ignored",
     "a call claiming more parameters than the typed inputs, with no bytes after them, is ParameterError (every OCP.1 value takes at least one byte)",
     "responses and notifications sent by a controller are ignored",
