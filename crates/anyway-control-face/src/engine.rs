@@ -78,7 +78,8 @@ pub trait EngineFacts {
 
 const CLASS_ID: [u16; 6] = numbers::class_id(class_index::ENGINE);
 
-const SET_LABEL: MethodId = MethodId { level: 2, index: 2 };
+const GET_LABEL: MethodId = anyway_control_device::model::oca_agent::GET_LABEL;
+const SET_LABEL: MethodId = anyway_control_device::model::oca_agent::SET_LABEL;
 
 const fn param(name: &'static str, type_name: &'static str, ty: TypeDesc) -> ParamInfo {
     ParamInfo {
@@ -583,7 +584,24 @@ impl Object for AnywayEngine {
                 let url: String = with(&*self.cell, |h| facts(&*h, |e| e.metrics_url().into()))?;
                 output(out, &url)
             }
-            SET_LABEL => Err(OcaStatus::NotImplemented),
+            GET_LABEL => {
+                inputs::<()>(param_count, params)?;
+                let label = with(&*self.cell, |h| {
+                    crate::transport::label_of(&*h, crate::model::FaceObject::Engine)
+                });
+                output(out, &label)
+            }
+            SET_LABEL => {
+                let (label,) = inputs::<(String,)>(param_count, params)?;
+                crate::transport::set_object_label(
+                    &*self.cell,
+                    cx,
+                    crate::model::FaceObject::Engine,
+                    label,
+                    anyway_control_device::model::oca_agent::PROP_LABEL,
+                )?;
+                Ok(0)
+            }
             _ if method.level == 3 => Err(OcaStatus::BadMethod),
             _ => dispatch_oca_agent(self, cx, method, param_count, params, out),
         }

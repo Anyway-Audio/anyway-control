@@ -105,6 +105,8 @@ pub struct Settings {
     pub channels: Vec<Channel>,
     /// The last octet of the next group picked.
     pub next_group: u8,
+    /// The Labels set on the face's objects (their SetLabel).
+    pub labels: BTreeMap<FaceObject, String>,
 }
 
 impl Settings {
@@ -174,6 +176,10 @@ impl Settings {
             out.extend_from_slice(&ch.low_cut_order.to_be_bytes());
         }
         out.push(self.next_group);
+        for (object, label) in &self.labels {
+            out.push(*object as u8);
+            text(out, label);
+        }
     }
 
     /// The checksum of the settings: FNV-1a over their encoding.
@@ -382,6 +388,7 @@ impl VirtualHost {
             link_offsets: BTreeMap::new(),
             channels: (0..inputs).map(|_| Channel::default()).collect(),
             next_group: 1,
+            labels: BTreeMap::new(),
         };
         let mut host = VirtualHost {
             aid,
@@ -1136,6 +1143,14 @@ impl VirtualHost {
                 self.notices.push(Notice::Ports);
                 (Applied::Done, 0, format!("{kind} {n} removed"))
             }
+            Change::SetObjectLabel { object, label } => {
+                if label.len() > MAX_NAME_LEN {
+                    return Err(Refused::TooLong);
+                }
+                let line = format!("{} labelled {label}", object.role());
+                self.settings.labels.insert(object, label);
+                (Applied::Done, 0, line)
+            }
             Change::Restart => {
                 self.pending = Some(Pending::Restart);
                 return Ok((Applied::Done, 0, String::from("restart asked")));
@@ -1431,6 +1446,10 @@ impl Host for VirtualHost {
         self.takes_address
     }
 
+    fn object_label(&self, object: FaceObject) -> Option<String> {
+        self.settings.labels.get(&object).cloned()
+    }
+
     fn apply(
         &mut self,
         _now: FaceTime,
@@ -1448,6 +1467,7 @@ impl Host for VirtualHost {
                 | Change::SetPortName { .. }
                 | Change::AddPort { .. }
                 | Change::DeletePort(_)
+                | Change::SetObjectLabel { .. }
         );
         let before = self.settings.clone();
         let names = (self.outputs.clone(), self.inputs.clone());

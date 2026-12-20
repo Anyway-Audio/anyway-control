@@ -1957,3 +1957,123 @@ fn review_edges_of_names_and_acknowledgements() {
         Err(OcaStatus::ParameterOutOfRange)
     );
 }
+
+/// AES70-1-2024 8.3.2: every object but a manager has a writable Label.
+/// The face's three objects take SetLabel from an admin, the host keeps
+/// it (saved as every edit is), GetLabel reads it back, PropertyChanged
+/// (2.1) is raised when it changes, and it outlives a reboot.
+#[test]
+fn the_face_objects_take_a_label() {
+    use anyway_control_device::model::{oca_agent, oca_network_application as na};
+    let mut r = engine_rig();
+    let mut admin = r.peer(Role::Admin);
+    let mut watcher = r.peer(Role::Viewer);
+    let cases = [
+        (
+            objects::STREAMS,
+            na::GET_LABEL,
+            na::SET_LABEL,
+            na::PROP_LABEL,
+            numbers::roles::STREAMS,
+            FaceObject::Streams,
+        ),
+        (
+            objects::DEVICE,
+            oca_agent::GET_LABEL,
+            oca_agent::SET_LABEL,
+            oca_agent::PROP_LABEL,
+            numbers::roles::DEVICE,
+            FaceObject::Device,
+        ),
+        (
+            objects::ENGINE,
+            oca_agent::GET_LABEL,
+            oca_agent::SET_LABEL,
+            oca_agent::PROP_LABEL,
+            numbers::roles::ENGINE,
+            FaceObject::Engine,
+        ),
+    ];
+    for (ono, get, set, prop, role, object) in cases {
+        assert_eq!(prop, PropertyId { level: 2, index: 1 });
+        // Until one is set, the Label is the role.
+        let (label,): (String,) = watcher.call(&mut r.dev, ono, get, &()).unwrap();
+        assert_eq!(label, role);
+        subscribe(&mut watcher, &mut r, ono, (1, 1));
+        notified(&mut watcher, &mut r);
+
+        let writes = r.writes();
+        let () = admin
+            .call(&mut r.dev, ono, set, &("Stage left".to_string(),))
+            .unwrap();
+        assert_eq!(r.writes(), writes + 1, "saved through the host");
+        assert_eq!(
+            r.host.lock().object_label(object).as_deref(),
+            Some("Stage left")
+        );
+        let (label,): (String,) = watcher.call(&mut r.dev, ono, get, &()).unwrap();
+        assert_eq!(label, "Stage left");
+        let all = notified(&mut watcher, &mut r);
+        assert_eq!(
+            value::<String>(&all, ono, prop).as_deref(),
+            Some("Stage left")
+        );
+        // The same Label again: saved, nothing raised.
+        let () = admin
+            .call(&mut r.dev, ono, set, &("Stage left".to_string(),))
+            .unwrap();
+        assert!(changed(&notified(&mut watcher, &mut r), ono).is_empty());
+        // The role is unchanged (A1 8.3.1: a role never changes).
+        assert_eq!(r.dev.tree().role(ono), Some(role));
+    }
+    // Kept across a reboot: the host's store holds them.
+    r.host.lock().power_loss();
+    assert_eq!(
+        r.host.lock().object_label(FaceObject::Engine).as_deref(),
+        Some("Stage left")
+    );
+}
+
+/// A Label is an admin's (the access table's OcaAgent.SetLabel and
+/// OcaNetworkApplication.SetLabel are administer), goes through the host's
+/// hook, and is at most MAX_TEXT_LEN bytes.
+#[test]
+fn a_label_is_an_admins_and_bounded() {
+    use anyway_control_device::model::{oca_agent, oca_network_application as na};
+    let mut r = rig();
+    for (ono, set, need) in [
+        (
+            objects::STREAMS,
+            na::SET_LABEL,
+            anyway_control_device::method_access(&OCA_MEDIA_TRANSPORT_APPLICATION, na::SET_LABEL),
+        ),
+        (
+            objects::DEVICE,
+            oca_agent::SET_LABEL,
+            anyway_control_face::device::method_need(oca_agent::SET_LABEL),
+        ),
+    ] {
+        assert_eq!(need, Need::Administer);
+        assert_eq!(
+            Change::SetObjectLabel {
+                object: FaceObject::Device,
+                label: String::new()
+            }
+            .need(),
+            need
+        );
+        let mut op = r.peer(Role::Operator);
+        let x: Result<(), _> = op.call(&mut r.dev, ono, set, &("x".to_string(),));
+        assert_eq!(x, Err(OcaStatus::PermissionDenied));
+        let mut admin = r.peer(Role::Admin);
+        let long = "x".repeat(anyway_control_device::MAX_TEXT_LEN + 1);
+        let x: Result<(), _> = admin.call(&mut r.dev, ono, set, &(long,));
+        assert_eq!(x, Err(OcaStatus::ParameterOutOfRange));
+        r.host.lock().set_refuse(true);
+        let x: Result<(), _> = admin.call(&mut r.dev, ono, set, &("x".to_string(),));
+        assert!(x.is_err(), "the host's hook refuses");
+        r.host.lock().set_refuse(false);
+        // An empty Label is a Label.
+        let () = admin.call(&mut r.dev, ono, set, &(String::new(),)).unwrap();
+    }
+}

@@ -10,6 +10,7 @@
 //! lazily) before it returns `Ok`; an edit it refuses changes nothing.
 
 use alloc::boxed::Box;
+use alloc::string::String;
 use alloc::vec::Vec;
 
 use anyway_control_device::Refusal;
@@ -56,6 +57,13 @@ pub trait Host {
     /// does not read it, and [`Change::AddSender`]'s `at` is empty.
     fn takes_send_address(&self) -> bool {
         false
+    }
+    /// The Label the host keeps for one of the face's objects
+    /// ([`Change::SetObjectLabel`]); `None` (the default) when none was
+    /// set, and the object answers its role.
+    fn object_label(&self, object: crate::model::FaceObject) -> Option<String> {
+        let _ = object;
+        None
     }
     /// The one edit path. Saves before `Ok`.
     fn apply(

@@ -14,7 +14,8 @@ use anyway_control_device::{Grant, Need, Principal, Role, Via};
 
 use crate::history::Source;
 use crate::model::{
-    ClockSettings, EndpointId, MapEntry, NewSender, PortRef, ReceiverConfig, SendAt, StreamRef,
+    ClockSettings, EndpointId, FaceObject, MapEntry, NewSender, PortRef, ReceiverConfig, SendAt,
+    StreamRef,
 };
 
 /// One edit.
@@ -79,6 +80,10 @@ pub enum Change {
     /// applies, the log itself untouched (AnywayEngine). Kept by the face:
     /// never passed to `apply`.
     ClearEvents,
+    /// The Label of one of the face's objects (its SetLabel,
+    /// AES70-1-2024 8.3.2), at most `MAX_TEXT_LEN` bytes; empty is allowed.
+    /// The host keeps it and answers it from [`Host::object_label`](crate::Host::object_label).
+    SetObjectLabel { object: FaceObject, label: String },
 }
 
 impl Change {
@@ -108,7 +113,8 @@ impl Change {
             | Change::ResetCounters(_)
             | Change::SetPortName { .. }
             | Change::AddPort { .. }
-            | Change::DeletePort(_) => Need::Administer,
+            | Change::DeletePort(_)
+            | Change::SetObjectLabel { .. } => Need::Administer,
         }
     }
 
