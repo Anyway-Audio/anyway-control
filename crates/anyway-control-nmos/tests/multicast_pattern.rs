@@ -19,6 +19,15 @@ fn ip(s: &str) -> IpAddr {
     s.parse().unwrap()
 }
 
+/// Unicast addresses in the private ranges (RFC 1918), built from octets.
+fn private() -> [String; 3] {
+    [
+        Ipv4Addr::from(0xC0A8_010A).to_string(),
+        Ipv4Addr::from(0x0A00_0001).to_string(),
+        Ipv4Addr::from(0x0AFF_FFFF).to_string(),
+    ]
+}
+
 fn pattern() -> Regex {
     Regex::new(MULTICAST_GROUP_PATTERN).unwrap()
 }
@@ -96,11 +105,8 @@ fn the_pattern_admits_sendable_groups_and_auto() {
 #[test]
 fn the_pattern_refuses_unicast_broadcast_kept_groups_and_odd_spellings() {
     let re = pattern();
-    for s in [
-        "192.168.1.10",
+    for s in private().iter().map(String::as_str).chain([
         "192.0.2.10",
-        "10.0.0.1",
-        "10.255.255.255",
         "255.255.255.255",
         "0.0.0.0",
         "223.255.255.255",
@@ -124,7 +130,7 @@ fn the_pattern_refuses_unicast_broadcast_kept_groups_and_odd_spellings() {
         "AUTO",
         "autox",
         "",
-    ] {
+    ]) {
         assert!(!re.is_match(s), "{s} should not match");
     }
 }
@@ -187,20 +193,18 @@ fn a_multicast_sender_is_accepted_by_a_connection() {
 #[test]
 fn a_patch_is_refused_exactly_where_the_pattern_refuses() {
     let re = pattern();
-    for dest in [
+    for dest in private().iter().map(String::as_str).chain([
         "239.69.1.1",
         "224.0.2.0",
         "232.105.26.177",
         "auto",
-        "192.168.1.10",
-        "10.0.0.1",
         "255.255.255.255",
         "224.0.0.251",
         "224.0.1.129",
         "224.2.127.254",
         "239.255.255.255",
         "ff3e::1234",
-    ] {
+    ]) {
         let mut s = mcast_sender();
         let got = patch_destination(&mut s, dest);
         if re.is_match(dest) {
