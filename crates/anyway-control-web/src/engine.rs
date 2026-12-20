@@ -804,6 +804,10 @@ impl Engine {
                         o.bool("ok", true).num("paramCount", a.param_count);
                         value::write(o.key("bytes"), &Value::Bytes(a.params.clone()), None);
                     }
+                    // A kind of answer added to the session later.
+                    Ok(_) => {
+                        o.bool("ok", true);
+                    }
                 }
             }
             Event::Subscribed {
@@ -829,6 +833,10 @@ impl Engine {
                 self.write_notification(&mut o, n);
             }
             Event::Mirror(change) => self.write_change(&mut o, change),
+            // A kind of event added to the session later.
+            _ => {
+                o.str("type", "unknown");
+            }
         }
         o.end();
     }

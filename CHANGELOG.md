@@ -9,6 +9,28 @@ note were written under the old names and stay as written.
 
 ## Unreleased
 
+- One controller session and one reconnection schedule for every
+  controller (fixes drift bug D1 of the one-base audit).
+  - `anyway-control-client` gains `session` (the controller session that
+    was `anyway_control_web::session`, moved unchanged; `anyway-control-web`
+    re-exports it under its old paths) and `reconnect` (`Backoff`,
+    `Reconnect`, `STABLE_LIVE_MS`).
+  - `anyway-control-net`'s live mirror (`mirror`, `mirror_tcp`,
+    `mirror_ws`) now reconnects by `Reconnect`, as the browser's session
+    does. Before, it started the waits again from `first_retry_ms` as soon
+    as a sync reached `Live`, with no jitter: a device that dropped its
+    controllers right after `Live` was retried every second, by every
+    desktop controller at once. Now the waits keep doubling until a
+    connection stays `Live` for 10 s, and each wait is shortened by a
+    random part of up to a quarter of it. Behaviour change: such a loss
+    counts in `MirrorHandle::failed_attempts`, which goes back to 0 only
+    after 10 s `Live` (it was 0 as soon as `Live`). `MirrorOptions` gains
+    `seed` (`None` by default: drawn when the task starts).
+  - `anyway-control-ocp1` gains `Heartbeat` (and `heartbeat::Due`,
+    `keep_alive_form`, `keep_alive_ms`): the keep-alive timer the
+    controller's `Connection` and the device's session both keep now, in
+    place of a copy each. No behaviour change.
+
 - `anyway-control-nmos`: a multicast-only RTP Sender can advertise its
   limit in IS-05 `/constraints`. `Constraints::rtp_mcast_sender` (and
   `Constraint::multicast_group`) gives each leg's `destination_ip` a

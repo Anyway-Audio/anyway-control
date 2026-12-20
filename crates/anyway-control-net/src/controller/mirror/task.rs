@@ -8,6 +8,7 @@ use super::{Inner, MirrorOptions, Shared};
 use crate::controller::task::{runner, Rider};
 use crate::controller::wire::Wire;
 use anyway_control_client::mirror::MirrorState;
+use anyway_control_client::reconnect::{Backoff, Reconnect};
 use anyway_control_client::{CloseReason, Connection, Error, Event};
 use core::future::{poll_fn, Future};
 use core::pin::pin;
@@ -16,13 +17,29 @@ use core::time::Duration;
 use std::io;
 use std::sync::Arc;
 use tokio::sync::mpsc;
+use tokio::time::Instant;
+
+/// Milliseconds since `start`: the schedule's clock.
+fn millis_since(start: Instant) -> u64 {
+    u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX)
+}
+
+/// A seed for the jitter when the options give none: the standard
+/// library's per-process random hash keys, mixed with the clock.
+fn draw_seed() -> u64 {
+    use std::hash::BuildHasher;
+    std::collections::hash_map::RandomState::new().hash_one(std::time::SystemTime::now())
+}
 
 /// The mirror on one connection.
 struct MirrorRider<'a> {
     shared: &'a Shared,
     rings: &'a mut mpsc::Receiver<()>,
     started: bool,
-    reached_live: bool,
+    /// The task's schedule, told when the mirror is `Live`.
+    reconnect: &'a mut Reconnect,
+    /// The schedule's clock.
+    start: Instant,
     /// Every handle is gone.
     gone: bool,
 }
@@ -30,8 +47,8 @@ struct MirrorRider<'a> {
 impl MirrorRider<'_> {
     fn note(&mut self, inner: &mut Inner) {
         if inner.mirror.state() == MirrorState::Live {
-            self.reached_live = true;
-            inner.failed_attempts = 0;
+            self.reconnect.live(millis_since(self.start));
+            inner.failed_attempts = self.reconnect.failed_attempts();
         }
     }
 }
@@ -100,63 +117,69 @@ pub(super) async fn supervise<C, F>(
     C: Fn() -> F,
     F: Future<Output = io::Result<Wire>>,
 {
-    let first = options.first_retry_ms.max(1);
     let connect_timeout = Duration::from_millis(options.connect_timeout_ms.max(1));
-    let mut delay = first;
+    let start = Instant::now();
+    // PROVISIONAL (anyway_control_net::PROVISIONAL): the schedule is the
+    // browser session's: waits from first_retry_ms doubling to
+    // max_retry_ms, each less up to a quarter of it, starting over only
+    // once a connection stayed Live for STABLE_LIVE_MS.
+    let mut reconnect = Reconnect::new(Backoff::new(
+        options.first_retry_ms,
+        options.max_retry_ms,
+        options.seed.unwrap_or_else(draw_seed),
+    ));
     loop {
         let attempt = tokio::time::timeout(connect_timeout, connect());
         let Some(attempt) = unless_gone(&mut rings, attempt).await else {
             return;
         };
-        match attempt {
+        let wait = match attempt {
             Ok(Ok(wire)) => {
                 let (client, runner) = runner(options.limits.clone());
                 shared.lock().client = Some(client);
+                reconnect.opened();
                 let mut rider = MirrorRider {
                     shared: &shared,
                     rings: &mut rings,
                     started: false,
-                    reached_live: false,
+                    reconnect: &mut reconnect,
+                    start,
                     gone: false,
                 };
                 let reason = runner.run(wire, Some(&mut rider as &mut dyn Rider)).await;
-                let (reached_live, gone) = (rider.reached_live, rider.gone);
-                lost(&shared, reason, !reached_live && !gone);
+                let gone = rider.gone;
+                let failed_before = reconnect.failed_attempts();
+                let wait = reconnect.ended(millis_since(start));
+                let failed = reconnect.failed_attempts() != failed_before && !gone;
+                lost(&shared, reason, reconnect.failed_attempts(), failed);
                 if gone {
                     return;
                 }
-                if reached_live {
-                    delay = first;
-                }
+                wait
             }
             // Refused, or no answer in time. PROVISIONAL
             // (anyway_control_net::PROVISIONAL): this counts as a failed attempt.
             Ok(Err(_)) | Err(_) => {
-                {
-                    let mut inner = shared.lock();
-                    inner.failed_attempts = inner.failed_attempts.saturating_add(1);
-                }
+                let wait = reconnect.ended(millis_since(start));
+                shared.lock().failed_attempts = reconnect.failed_attempts();
                 shared.tell(true);
+                wait
             }
-        }
+        };
         if !options.reconnect {
             return;
         }
-        // PROVISIONAL (anyway_control_net::PROVISIONAL): the retry delay starts at
-        // first_retry_ms, doubles to max_retry_ms and starts over after a
-        // sync that reached Live.
-        let wait = tokio::time::sleep(Duration::from_millis(delay));
+        let wait = tokio::time::sleep(Duration::from_millis(wait));
         if unless_gone(&mut rings, wait).await.is_none() {
             return;
         }
-        delay = delay.saturating_mul(2).min(options.max_retry_ms.max(first));
     }
 }
 
 /// The connection is gone, for `reason`: the copy is `Lost` (if it was
-/// not already) and the writes still queued fail; `failed` when it never
-/// reached `Live`.
-fn lost(shared: &Shared, reason: CloseReason, failed: bool) {
+/// not already) and the writes still queued fail; `failed_attempts` as
+/// the schedule now counts them, `failed` when this one counted.
+fn lost(shared: &Shared, reason: CloseReason, failed_attempts: u32, failed: bool) {
     {
         let mut inner = shared.lock();
         inner.client = None;
@@ -168,9 +191,7 @@ fn lost(shared: &Shared, reason: CloseReason, failed: bool) {
                 .mirror
                 .write_refused(prepared.ono(), prepared.id(), error);
         }
-        if failed {
-            inner.failed_attempts = inner.failed_attempts.saturating_add(1);
-        }
+        inner.failed_attempts = failed_attempts;
     }
     shared.tell(failed);
 }
@@ -222,14 +243,22 @@ mod tests {
         Ok(stream)
     }
 
+    /// The waits a schedule seeded `seed` draws, `n` of them, with no
+    /// connection staying `Live` long enough between.
+    fn draws(first: u64, max: u64, seed: u64, n: usize) -> Vec<u64> {
+        let mut b = Backoff::new(first, max, seed);
+        (0..n).map(|_| b.next_wait()).collect()
+    }
+
     /// Each attempt ends at the connect timeout, counted as failed, and
-    /// wakes; the waits between are the retry delays.
+    /// wakes; the waits between are the schedule's.
     #[tokio::test(start_paused = true)]
     async fn each_attempt_is_bounded_by_the_connect_timeout() {
         let options = MirrorOptions {
             connect_timeout_ms: 100,
             first_retry_ms: 10,
             max_retry_ms: 10,
+            seed: Some(5),
             ..MirrorOptions::default()
         };
         let started = Instant::now();
@@ -242,7 +271,14 @@ mod tests {
             woken.notified().await;
             ends.push((handle.failed_attempts(), started.elapsed().as_millis()));
         }
-        assert_eq!(ends, [(1, 100), (2, 210), (3, 320)]);
+        let w = draws(10, 10, 5, 2);
+        let want = [
+            (1, 100),
+            (2, 200 + u128::from(w[0])),
+            (3, 300 + u128::from(w[0] + w[1])),
+        ];
+        assert_eq!(ends, want);
+        assert!(w.iter().all(|&w| (8..=10).contains(&w)), "{w:?}");
         assert_eq!(handle.read(Mirror::state), MirrorState::Connecting);
     }
 
@@ -495,15 +531,17 @@ mod tests {
             .collect()
     }
 
-    /// Failed attempts are spaced by the retry delay, doubling from the
-    /// first to the cap, exactly. (tests/tcp_mirror.rs checks the same
-    /// over real sockets, where only lower bounds can be exact.)
+    /// Failed attempts are spaced by the schedule's waits exactly: the
+    /// delay doubling from the first to the cap, each wait less up to a
+    /// quarter of it. (tests/tcp_mirror.rs checks the same over real
+    /// sockets, where only bounds can be exact.)
     #[tokio::test(start_paused = true)]
     async fn retry_delay_doubles_to_the_cap() {
         let (times, _ready, attempted, connect) = recorder(0);
         let options = MirrorOptions {
             first_retry_ms: 100,
             max_retry_ms: 1000,
+            seed: Some(9),
             ..MirrorOptions::default()
         };
         let (_handle, _task) = start(connect, options);
@@ -511,25 +549,74 @@ mod tests {
             attempted.notified().await;
         }
         let times = times.lock().unwrap().clone();
-        assert_eq!(gaps(&times), [100, 200, 400, 800, 1000, 1000, 1000]);
+        let want: Vec<u128> = draws(100, 1000, 9, 7).into_iter().map(u128::from).collect();
+        assert_eq!(gaps(&times), want);
+        for (gap, delay) in want.iter().zip([100, 200, 400, 800, 1000, 1000, 1000]) {
+            assert!(
+                *gap <= delay && *gap >= delay - delay / 4,
+                "{gap} of {delay}"
+            );
+        }
     }
 
-    /// Once a connection reached `Live`, the delay after its loss is the
-    /// first one again, not the doubled one.
-    #[cfg(feature = "device")]
+    /// Mirrors of one device whose attempts all fail at the same moments,
+    /// seeded apart (as `seed: None` draws them): their attempts spread
+    /// out instead of coming back together.
     #[tokio::test(start_paused = true)]
-    async fn retry_delay_resets_once_live() {
-        use anyway_control_client::mirror::Change;
-        let (times, ready, attempted, connect) = recorder(4);
-        // A device, its server stopped by aborting the task.
+    async fn mirrors_of_a_failing_device_do_not_retry_in_lockstep() {
+        const MIRRORS: usize = 8;
+        let mut all = Vec::new();
+        for i in 0..MIRRORS {
+            let (times, _ready, attempted, connect) = recorder(0);
+            let options = MirrorOptions {
+                first_retry_ms: 1000,
+                max_retry_ms: 30_000,
+                seed: Some(0x5EED_0000 + i as u64),
+                ..MirrorOptions::default()
+            };
+            let (handle, task) = start(connect, options);
+            all.push((times, attempted, handle, task));
+        }
+        for (times, attempted, _, _) in &all {
+            while times.lock().unwrap().len() < 5 {
+                attempted.notified().await;
+            }
+        }
+        // The fifth attempt of each: after four waits drawn from 1, 2, 4
+        // and 8 s.
+        let mut fifth: Vec<Instant> = all
+            .iter()
+            .map(|(times, ..)| times.lock().unwrap()[4])
+            .collect();
+        fifth.sort_unstable();
+        fifth.dedup();
+        assert!(fifth.len() >= MIRRORS / 2, "{fifth:?}");
+    }
+
+    /// A device of no objects served on loopback, stopped by aborting the
+    /// task returned.
+    #[cfg(feature = "device")]
+    async fn empty_device() -> (std::net::SocketAddr, tokio::task::JoinHandle<()>) {
         let info = anyway_control_device::DeviceInfo::default();
         let dev =
             anyway_control_device::Device::new(info, anyway_control_device::Limits::default());
-        let (server, _dev) = crate::device::serve_tcp(dev, "127.0.0.1:0").await.unwrap();
+        let (server, dev) = crate::device::serve_tcp(dev, "127.0.0.1:0").await.unwrap();
+        core::mem::forget(dev);
         let addr = server.local_addr();
         let server = tokio::spawn(async move {
             let _ = server.run().await;
         });
+        (addr, server)
+    }
+
+    /// Three attempts fail, the fourth reaches `Live`, stays `Live` for
+    /// `live_for`, and the device then goes away: the wait from that loss
+    /// to the next attempt, and the failed attempts counted at the loss.
+    #[cfg(feature = "device")]
+    async fn wait_after_a_loss(live_for: Duration, seed: u64) -> (Vec<u128>, u128, u32) {
+        use anyway_control_client::mirror::Change;
+        let (times, ready, attempted, connect) = recorder(4);
+        let (addr, server) = empty_device().await;
         // Limits is non_exhaustive outside its crate: set field by field.
         let mut limits = anyway_control_client::Limits::default();
         limits.keep_alive_ms = 0;
@@ -538,12 +625,11 @@ mod tests {
             limits,
             first_retry_ms: 100,
             max_retry_ms: 10_000,
+            seed: Some(seed),
             ..MirrorOptions::default()
         };
         // Made before the task starts, so that no attempt waits on it.
         *ready.lock().unwrap() = Some(tcp(addr.to_string()).await.unwrap());
-        // Three failed attempts: the delay goes 100, 200, then 400 before
-        // the fourth, which is handed the connection.
         let (handle, _task) = start(connect, options);
         // Changes left untaken keep `changed` ready: take them each time.
         while handle.read(Mirror::state) != MirrorState::Live {
@@ -551,6 +637,7 @@ mod tests {
             handle.changed().await;
         }
         handle.take_changes();
+        tokio::time::sleep(live_for).await;
         server.abort();
         let _ = server.await;
         // The task tells of the loss before it begins its wait.
@@ -563,11 +650,47 @@ mod tests {
             }
             handle.changed().await;
         };
+        let failed = handle.failed_attempts();
         while times.lock().unwrap().len() < 5 {
             attempted.notified().await;
         }
         let times = times.lock().unwrap().clone();
-        assert_eq!(gaps(&times[..4]), [100, 200, 400]);
-        assert_eq!((times[4] - lost).as_millis(), 100);
+        (gaps(&times[..4]), (times[4] - lost).as_millis(), failed)
+    }
+
+    /// Once a connection stayed `Live` for `STABLE_LIVE_MS`, the wait
+    /// after its loss is drawn from the first delay again, and the failed
+    /// attempts are 0.
+    #[cfg(feature = "device")]
+    #[tokio::test(start_paused = true)]
+    async fn retry_delay_resets_after_staying_live() {
+        use anyway_control_client::reconnect::STABLE_LIVE_MS;
+        let (before, after, failed) =
+            wait_after_a_loss(Duration::from_millis(STABLE_LIVE_MS), 11).await;
+        let mut b = Backoff::new(100, 10_000, 11);
+        let want: Vec<u128> = (0..3).map(|_| u128::from(b.next_wait())).collect();
+        assert_eq!(before, want);
+        b.reset();
+        assert_eq!(after, u128::from(b.next_wait()));
+        assert!((75..=100).contains(&after), "{after}");
+        assert_eq!(failed, 0);
+    }
+
+    /// D1 of the one-base audit: a device that reaches `Live` and drops
+    /// soon after is backed off. The wait after the loss keeps doubling
+    /// (800 ms here, not the first 100 ms again), and the loss is a failed
+    /// attempt, as the browser's session counts it.
+    #[cfg(feature = "device")]
+    #[tokio::test(start_paused = true)]
+    async fn a_device_that_drops_soon_after_live_is_backed_off() {
+        let (before, after, failed) = wait_after_a_loss(Duration::from_millis(500), 12).await;
+        let want: Vec<u128> = draws(100, 10_000, 12, 4)
+            .into_iter()
+            .map(u128::from)
+            .collect();
+        assert_eq!(before, want[..3]);
+        assert_eq!(after, want[3]);
+        assert!((600..=800).contains(&after), "{after}");
+        assert_eq!(failed, 4);
     }
 }

@@ -149,7 +149,12 @@ async fn the_closure_is_called_once_per_attempt_and_may_change_address() {
         calls.load(Ordering::SeqCst),
         2 + refused.load(Ordering::SeqCst)
     );
-    assert_eq!(handle.failed_attempts(), 0);
+    // Live on A for less than STABLE_LIVE_MS: its loss is a failed attempt
+    // too, as each refused one is, until B has stayed Live for 10 s.
+    assert_eq!(
+        handle.failed_attempts() as usize,
+        1 + refused.load(Ordering::SeqCst)
+    );
 }
 
 #[tokio::test]
@@ -312,7 +317,9 @@ async fn a_stream_that_dies_before_live_is_a_failed_attempt_then_the_next_one_wo
     })
     .await;
     assert_eq!(most, 1);
-    assert_eq!(handle.failed_attempts(), 0);
+    // Back to 0 only once the connection has stayed Live for
+    // STABLE_LIVE_MS.
+    assert_eq!(handle.failed_attempts(), 1);
     assert!(calls.load(Ordering::SeqCst) >= 2);
 }
 

@@ -327,6 +327,29 @@ no feature, and the type `mirror::Prepared`:
 
 No call panics in any state.
 
+## The controller session
+
+`session::Session` is one device over whatever transport its host opens,
+with no I/O and no clock of its own: it holds the `Connection`, the live
+`Mirror`, the host's reads, calls and subscriptions, and the
+reconnection schedule, and tells the host which transport it wants open,
+the bytes to send, its events and its next deadline. The browser runs it
+through `anyway-control-web` (its `Engine`, over a WebSocket); it is here
+so that native hosts run the same copy. Its documentation is in
+`anyway-control-web`'s README, which re-exports it as
+`anyway_control_web::Session`.
+
+`reconnect::Reconnect` is the schedule itself, used by `Session` and by
+`anyway-control-net`'s live mirror task: waits from `first_retry_ms`
+doubling to `max_retry_ms` (`reconnect::Backoff`), each less a seeded
+random part of up to a quarter of it, starting again from the first only
+once a connection has stayed `Live` for `reconnect::STABLE_LIVE_MS`
+(10 s). A device that reaches `Live` and drops at once is still backed
+off, and controllers that lost it together do not come back together.
+
+The keep-alive timer, `anyway_control_ocp1::Heartbeat`, is the one the
+device's session keeps too.
+
 ## Over TCP with tokio
 
 Not in this crate: `anyway-control-net` has it. `anyway_control_net::controller` holds

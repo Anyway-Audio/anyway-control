@@ -306,8 +306,11 @@ println!("{}", manager.get_device_name().await?);
 the device (`TCP_NODELAY` on), runs `anyway-control-client`'s `Mirror` on the
 connection and, with `MirrorOptions::reconnect` (on by default),
 connects again after a failed attempt or a loss, waiting
-`first_retry_ms` (doubled after each attempt that does not reach
-`Live`, up to `max_retry_ms`). The `MirrorHandle` it returns reads the
+`first_retry_ms` (doubled after each attempt that does not stay `Live`
+for 10 s, up to `max_retry_ms`, each wait less a random part of up to a
+quarter of it). The schedule is `anyway_control_client::reconnect`'s
+`Reconnect`, the one the browser's session keeps, so desktop, phone and
+page controllers come back to a flapping device the same way. The `MirrorHandle` it returns reads the
 copy and asks for work from any thread, async or not: `read`,
 `take_changes`, `watch`, `unwatch`, `watch_all`, `set`, `changed`,
 `set_waker`, `client` (a `Client` sharing the mirrored connection),
@@ -362,9 +365,9 @@ is called in the mirror's task and must not block; only its future is cut
 at `connect_timeout_ms`, so blocking work goes inside the future (through
 `spawn_blocking`, say). An attempt
 fails when the future is `Err`, takes longer than `connect_timeout_ms`
-(it is then dropped), or when the connection is lost before the sync
-reaches `Live`; `failed_attempts()` counts them since the mirror was last
-`Live`, and without `reconnect` the first one ends the task
+(it is then dropped), or when the connection is lost before it has
+stayed `Live` for 10 s; `failed_attempts()` counts them since a
+connection last did, and without `reconnect` the first one ends the task
 (`Change::Ended`). The stream is used as `connect_stream` uses it; its
 shutdown (up to 5 s) runs in a task of its own and never holds the next
 attempt.
@@ -953,7 +956,7 @@ mirror supervisor's, then the streams' (shutdowns and `Interrupted`),
 then OCP.1 over WebSocket's, taken from other implementations' reading of
 AES70-3 (its text is not in hand):
 
-- mirror and mirror_tcp wait first_retry_ms after a failed attempt or a loss, doubled after each attempt that does not reach Live, up to max_retry_ms; a sync that reaches Live starts it again from first_retry_ms
+- mirror and mirror_tcp reconnect by anyway_control_client::reconnect::Reconnect, the browser session's schedule: the wait after a failed attempt or a loss starts at first_retry_ms and doubles after each attempt that does not stay Live for STABLE_LIVE_MS (10 s), up to max_retry_ms; staying Live that long starts it again from first_retry_ms and failed_attempts from 0; each wait is shortened by a random part of up to a quarter of it, seeded by MirrorOptions::seed (drawn when the task starts when None)
 - MirrorHandle keeps watch, unwatch and watch_all as each object's latest wish, watch_all clearing those before it, until the task hands them to the mirror on a connection
 - a write MirrorHandle::set queued that the mirror then refuses ends with WriteFailed carrying the mirror's error; one still queued when the connection is lost carries Closed with the connection's reason
 - MirrorHandle::set queues one value per property, a newer value replacing the queued one in its place; the properties queued count against max_changes with the mirror's own writes

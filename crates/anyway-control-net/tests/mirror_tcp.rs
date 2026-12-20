@@ -416,11 +416,12 @@ fn ticker() -> JoinHandle<()> {
     })
 }
 
-/// The delays are measured from each loss to the next accept. Only their
-/// lower bounds are exact: the connect comes between, and under paused
+/// The delays are measured from each loss to the next accept. Each wait
+/// is its delay less up to a quarter of it (the jitter), so the bound is
+/// three quarters of the delay. Only lower bounds are exact: the connect comes between, and under paused
 /// time the clock runs on while the connect is in the kernel (by 1 ms
 /// steps with [`ticker`], but any number of them), so an upper bound would
-/// race. The exact schedule, and its reset once `Live`, are checked on the
+/// race. The exact schedule, and its reset once a connection stayed `Live` for 10 s, are checked on the
 /// task's own timer in `tcp_mirror::task`'s tests.
 #[tokio::test(start_paused = true)]
 async fn retry_delay_doubles_to_the_cap() {
@@ -443,7 +444,7 @@ async fn retry_delay_doubles_to_the_cap() {
     assert!(
         gaps.iter()
             .zip(want)
-            .all(|(&g, w)| g >= Duration::from_millis(w)),
+            .all(|(&g, w)| g >= Duration::from_millis(w - w / 4)),
         "{gaps:?}"
     );
     assert_ne!(handle.read(|m| m.state()), MirrorState::Live);

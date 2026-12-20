@@ -40,7 +40,7 @@ pub mod web;
 /// cores themselves are in `anyway_control_device::PROVISIONAL` and
 /// `anyway_control_client::PROVISIONAL`. The README lists the same entries.
 pub const PROVISIONAL: &[&str] = &[
-    "mirror and mirror_tcp wait first_retry_ms after a failed attempt or a loss, doubled after each attempt that does not reach Live, up to max_retry_ms; a sync that reaches Live starts it again from first_retry_ms",
+    "mirror and mirror_tcp reconnect by anyway_control_client::reconnect::Reconnect, the browser session's schedule: the wait after a failed attempt or a loss starts at first_retry_ms and doubles after each attempt that does not stay Live for STABLE_LIVE_MS (10 s), up to max_retry_ms; staying Live that long starts it again from first_retry_ms and failed_attempts from 0; each wait is shortened by a random part of up to a quarter of it, seeded by MirrorOptions::seed (drawn when the task starts when None)",
     "MirrorHandle keeps watch, unwatch and watch_all as each object's latest wish, watch_all clearing those before it, until the task hands them to the mirror on a connection",
     "a write MirrorHandle::set queued that the mirror then refuses ends with WriteFailed carrying the mirror's error; one still queued when the connection is lost carries Closed with the connection's reason",
     "MirrorHandle::set queues one value per property, a newer value replacing the queued one in its place; the properties queued count against max_changes with the mirror's own writes",

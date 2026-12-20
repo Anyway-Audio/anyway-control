@@ -2,24 +2,29 @@
 // Copyright (C) 2026 Chase Fiore
 
 //! [`Session`]: one device, over whatever transport the host opens, with
-//! no I/O and no clock of its own.
+//! no I/O and no clock of its own: the controller session.
+//!
+//! It holds the [`Connection`], the live [`Mirror`], the host's requests
+//! and subscriptions, and the reconnection schedule ([`Reconnect`]). The
+//! browser runs it through `anyway-control-web` (WebAssembly, a WebSocket
+//! per transport); a native host drives it with its own sockets and
+//! timers. The native live mirror of `anyway-control-net` reconnects by
+//! the same [`Reconnect`].
 
-use anyway_control_client::generic::{self, Reading};
-use anyway_control_client::mirror::{Change, Mirror, MirrorLimits, MirrorState};
-use anyway_control_client::model::{EventId, MethodInfo, PropertyId};
-use anyway_control_client::ocp1::Value;
-use anyway_control_client::{
+use crate::generic::{self, Reading};
+use crate::mirror::{Change, Mirror, MirrorLimits, MirrorState};
+use crate::model::{EventId, MethodInfo, PropertyId};
+use crate::ocp1::Value;
+use crate::reconnect::{Backoff, Reconnect};
+use crate::{
     Answer, Call, CloseReason, CommandId, Connection, Error, Event as ConnEvent, Limits,
     Notification, Token,
 };
-use std::collections::VecDeque;
-use std::fmt;
+use alloc::collections::VecDeque;
+use alloc::vec::Vec;
+use core::fmt;
 
-/// How long a session must stay `Live` before the wait between attempts
-/// starts again from `Options::first_retry_ms` (and `failed_attempts`
-/// from 0): a device that reaches `Live` and then fails at once still
-/// backs off.
-pub const STABLE_LIVE_MS: u64 = 10_000;
+pub use crate::reconnect::STABLE_LIVE_MS;
 
 /// The least time between opening a transport and dropping it for a new
 /// keep-alive interval ([`Session::set_keep_alive`]): changes made sooner
@@ -292,22 +297,15 @@ pub struct Session {
     /// When the transport wanted was asked for.
     asked_at: u64,
     retry_at: Option<u64>,
-    /// The wait after the next failed attempt.
-    delay: u64,
-    reached_live: bool,
-    /// When the mirror reached `Live` on the open transport.
-    live_since: u64,
-    /// The transport has stayed `Live` for `STABLE_LIVE_MS`.
-    stable: bool,
+    /// The waits between attempts and the failed attempts.
+    reconnect: Reconnect,
     /// When the open transport was opened.
     opened_at: u64,
     /// A keep-alive change waits for `KEEP_ALIVE_CHANGE_MIN_MS`.
     keep_alive_change_at: Option<u64>,
-    failed_attempts: u32,
     reason: Option<Reason>,
     closed: bool,
     clock: u64,
-    rng: u64,
     told: State,
     events: VecDeque<Event>,
     dropped_notifications: u64,
@@ -355,17 +353,16 @@ impl Session {
             next_transport: 1,
             asked_at: now,
             retry_at: None,
-            delay: options.first_retry_ms.max(1),
-            reached_live: false,
-            live_since: now,
-            stable: false,
+            reconnect: Reconnect::new(Backoff::new(
+                options.first_retry_ms,
+                options.max_retry_ms,
+                options.seed,
+            )),
             opened_at: now,
             keep_alive_change_at: None,
-            failed_attempts: 0,
             reason: None,
             closed: false,
             clock: now,
-            rng: options.seed ^ 0x9E37_79B9_7F4A_7C15,
             told: State::Connecting,
             events: VecDeque::new(),
             dropped_notifications: 0,
@@ -411,8 +408,7 @@ impl Session {
         self.conn = Connection::new(self.options.limits.clone(), now);
         self.conn_keep_alive_ms = self.options.limits.keep_alive_ms;
         self.open = true;
-        self.reached_live = false;
-        self.stable = false;
+        self.reconnect.opened();
         self.opened_at = now;
         self.keep_alive_change_at = None;
         self.lapse_told = None;
@@ -627,7 +623,7 @@ impl Session {
     /// [`STABLE_LIVE_MS`]: a transport that did not open, or was lost
     /// before that.
     pub fn failed_attempts(&self) -> u32 {
-        self.failed_attempts
+        self.reconnect.failed_attempts()
     }
 
     /// Notifications dropped because `Options::max_events` were waiting.
@@ -713,10 +709,7 @@ impl Session {
         }
     }
 
-    fn class_of(
-        &self,
-        ono: u32,
-    ) -> Result<&'static anyway_control_client::model::ClassInfo, Error> {
+    fn class_of(&self, ono: u32) -> Result<&'static crate::model::ClassInfo, Error> {
         if !self.open {
             return Err(Error::NotLive);
         }
@@ -780,7 +773,7 @@ impl Session {
     pub fn call_raw(
         &mut self,
         ono: u32,
-        method: anyway_control_client::model::MethodId,
+        method: crate::model::MethodId,
         param_count: u8,
         params: Vec<u8>,
         now: u64,
@@ -997,12 +990,9 @@ impl Session {
             self.route(now);
             self.mirror.turn(&mut self.conn, now);
             self.route(now);
-            if self.mirror.state() == MirrorState::Live && !self.reached_live {
-                self.reached_live = true;
-                self.live_since = now;
-                self.stable = false;
+            if self.mirror.state() == MirrorState::Live {
+                self.reconnect.live(now);
             }
-            self.check_stable(now);
             if let Some(reason) = self.conn.closed().cloned() {
                 self.lost(Reason::Connection(reason), now, false);
             }
@@ -1019,19 +1009,6 @@ impl Session {
         }
     }
 
-    /// Once `Live` has lasted `STABLE_LIVE_MS`, the waits start again from
-    /// the first and the failed attempts from 0.
-    fn check_stable(&mut self, now: u64) {
-        if self.reached_live
-            && !self.stable
-            && now >= self.live_since.saturating_add(STABLE_LIVE_MS)
-        {
-            self.stable = true;
-            self.failed_attempts = 0;
-            self.delay = self.options.first_retry_ms.max(1);
-        }
-    }
-
     /// The transport is gone for `reason`: the mirror is `Lost` (its
     /// connection closed, through `route`), and the next attempt is
     /// scheduled, at once when `now_again`.
@@ -1044,47 +1021,27 @@ impl Session {
                 _ => CloseReason::Transport,
             });
         }
-        self.check_stable(now);
-        let stable = self.open && self.stable;
         self.open = false;
         self.conn = stand_in(&self.options.limits, now);
         self.transport = None;
         self.reason = Some(reason);
         self.keep_alive_change_at = None;
         if now_again {
+            // Not an attempt: a connection that had stayed Live long
+            // enough still counts as good.
+            self.reconnect.check(now);
             self.ask_transport(now);
             return;
         }
         // PROVISIONAL: an attempt that did not stay Live for STABLE_LIVE_MS
-        // counts as failed, and the wait keeps doubling.
-        if !stable {
-            self.failed_attempts = self.failed_attempts.saturating_add(1);
-        }
-        self.reached_live = false;
-        self.stable = false;
+        // counts as failed, and the wait keeps doubling; the wait is the
+        // delay less up to a quarter of it (Reconnect, Backoff).
+        let wait = self.reconnect.ended(now);
         if !self.options.reconnect {
             self.closed = true;
             self.mirror.task_ended();
             return;
         }
-        // PROVISIONAL: the wait is `delay` less up to a quarter of it.
-        let delay = self.delay;
-        let wait = delay - self.random() % (delay / 4 + 1);
         self.retry_at = Some(now.saturating_add(wait));
-        self.delay = delay.saturating_mul(2).min(
-            self.options
-                .max_retry_ms
-                .max(self.options.first_retry_ms.max(1)),
-        );
-    }
-
-    /// xorshift64*: jitter only.
-    fn random(&mut self) -> u64 {
-        let mut x = self.rng;
-        x ^= x >> 12;
-        x ^= x << 25;
-        x ^= x >> 27;
-        self.rng = x;
-        x.wrapping_mul(0x2545_F491_4F6C_DD1D)
     }
 }
