@@ -9,7 +9,13 @@ note were written under the old names and stay as written.
 
 ## Unreleased
 
-- `anyway-control-nmos` is ready for crates.io: first published at
+## 0.1.0-beta.2 (2026-12-19), `anyway-control-nmos` published
+
+- Released so that Anyway Route can take `anyway-control-nmos` and the
+  members below (SetPortName, AnywayEngine version 2, `DANTE_FOUND`) from
+  crates.io instead of from git. All crates move to `0.1.0-beta.2` together
+  (the exact pins).
+- `anyway-control-nmos` is new on crates.io: first published at
   `0.1.0-beta.2`, by hand (docs/RELEASING.md, "A new crate"), then by
   `publish.yml`, where it is last in `PUBLISH_ORDER` behind a new input,
   `nmos_trusted_publisher`. Its README is the docs.rs front page. No change

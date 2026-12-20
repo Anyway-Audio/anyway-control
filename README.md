@@ -16,12 +16,11 @@ Alliance or the Audio Engineering Society.
 
 ## Status
 
-Beta releases, at `0.1.0-beta.1`. Any release may break the
+Beta releases, at `0.1.0-beta.2`. Any release may break the
 API. Each crate pins the others to the exact same version. The library is
-eight published crates (`anyway-control-model`, `-ocp1`, `-device`, `-client`,
-`-net`, `-discovery`, `-web` and `-face`, the device core's AES70 face);
-`anyway-control-nmos` (the NMOS data
-model) is not published yet.
+nine published crates (`anyway-control-model`, `-ocp1`, `-device`, `-client`,
+`-net`, `-discovery`, `-web`, `-face`, the device core's AES70 face, and
+`-nmos`, the NMOS data model, first on crates.io at `0.1.0-beta.2`).
 Up to `0.1.0-alpha.6` the crates were published as `aes70-*`; those names were
 retired and removed from crates.io. What each crate and tool is:
 [docs/what-exists.md](docs/what-exists.md).
@@ -41,13 +40,15 @@ What the first beta promises, and what it does not (in full:
 ## Install
 
 The crates are beta releases; name the version, as a pre-release is not
-picked by a plain requirement. These commands install `0.1.0-beta.1`:
+picked by a plain requirement. These commands install `0.1.0-beta.2`:
 
-    cargo add anyway-control-model@=0.1.0-beta.1 anyway-control-ocp1@=0.1.0-beta.1
-    cargo add anyway-control-device@=0.1.0-beta.1 anyway-control-client@=0.1.0-beta.1
-    cargo add anyway-control-net@=0.1.0-beta.1 --features device,controller
-    cargo add anyway-control-discovery@=0.1.0-beta.1 --features net
-    cargo add anyway-control-web@=0.1.0-beta.1
+    cargo add anyway-control-model@=0.1.0-beta.2 anyway-control-ocp1@=0.1.0-beta.2
+    cargo add anyway-control-device@=0.1.0-beta.2 anyway-control-client@=0.1.0-beta.2
+    cargo add anyway-control-net@=0.1.0-beta.2 --features device,controller
+    cargo add anyway-control-discovery@=0.1.0-beta.2 --features net
+    cargo add anyway-control-web@=0.1.0-beta.2
+    cargo add anyway-control-face@=0.1.0-beta.2 --features std,engine
+    cargo add anyway-control-nmos@=0.1.0-beta.2
 
 ## Quick start
 
