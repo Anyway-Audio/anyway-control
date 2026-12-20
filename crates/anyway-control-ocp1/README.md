@@ -83,7 +83,7 @@ The standard's text was read for these (Table 2 of 6.3.2.3, and the clauses name
 
 ## Not implemented
 
-- Notifications over UDP (lightweight delivery): a subscription asking for a mode other than Normal, or for a destination, is answered `NotImplemented`.
+- Notifications over UDP (Lightweight delivery) are not this crate's: `anyway-control-device` makes the datagrams and `anyway-control-net` sends them.
 - Exception notifications: a device never sends a notification with the exception flag set.
 
 ## Where the format came from

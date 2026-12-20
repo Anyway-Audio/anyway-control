@@ -27,6 +27,14 @@
 //! peer that does not read leaves its bytes queued in the device, where
 //! `Limits::max_queued_bytes` bounds them and closes the session.
 //!
+//! Lightweight notifications (AES70-3-2024 6.1, 8.4.3.1.3, 8.4.3.4.3) go
+//! from a UDP socket the server binds at start, one for IPv4 and one for
+//! IPv6 where the system has it, on ports the system chooses; they serve
+//! every session, TCP and WebSocket alike, and receive nothing. Each
+//! notification is one datagram, sent outside the session's queue; one the
+//! system will not send is dropped, as UDP may drop it anyway.
+//! [`ServerBuilder::lightweight`] turns them off.
+//!
 //! With feature `web`, a listener added with
 //! [`ServerBuilder::web`](crate::device::ServerBuilder::web) serves a page's
 //! files and the WebSocket upgrade on one HTTP port (see `web`); each
@@ -42,7 +50,8 @@ use crate::peer::{report_to_stderr, Gate, Policy, Reporter};
 pub use crate::peer::{Admission, IpPrefix, PeerFilter, PeerInfo, Refused};
 #[cfg(feature = "web")]
 use crate::web::WebOptions;
-use anyway_control_device::{Access, Device, Grant, SessionId};
+use anyway_control_device::{Access, Datagram, Device, Grant, SessionId};
+use std::collections::VecDeque;
 use std::future::{poll_fn, Future};
 use std::io;
 use std::net::{Ipv4Addr, SocketAddr};
@@ -52,7 +61,7 @@ use std::sync::Arc;
 use std::task::{Context, Poll};
 use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
-use tokio::net::{TcpListener, ToSocketAddrs};
+use tokio::net::{TcpListener, ToSocketAddrs, UdpSocket};
 use tokio::sync::{mpsc, oneshot};
 use tokio::time::{sleep_until, Instant, Sleep};
 
@@ -131,6 +140,7 @@ pub struct ServerBuilder {
     filter: PeerFilter,
     reporter: Reporter,
     policy: Option<Policy>,
+    lightweight: bool,
 }
 
 impl core::fmt::Debug for ServerBuilder {
@@ -147,6 +157,7 @@ impl core::fmt::Debug for ServerBuilder {
 pub struct Server {
     listeners: Vec<(TcpListener, Web)>,
     bound: Vec<Bound>,
+    udp: Option<Udp>,
     device: Device,
     jobs: mpsc::Receiver<Job>,
     gate: Gate,
@@ -292,6 +303,17 @@ impl ServerBuilder {
         })
     }
 
+    /// Whether Lightweight notifications are sent (default yes): UDP
+    /// datagrams to the address a subscription gives, as AES70-3-2024 6.1,
+    /// 8.4.3.1.3 and 8.4.3.4.3 have every OCP.1 transport offer. With
+    /// `false` no UDP socket is bound, and the device answers a Lightweight
+    /// subscription `NotImplemented`. A failure to bind both sockets also
+    /// leaves them off; it does not fail [`ServerBuilder::start`].
+    pub fn lightweight(mut self, on: bool) -> Self {
+        self.lightweight = on;
+        self
+    }
+
     /// Binds everything asked for, in the order given. The first failure
     /// is returned and nothing stays bound; the device goes with the
     /// builder, so a retry (on another port, say) needs a new one. A server with no listener is
@@ -299,11 +321,12 @@ impl ServerBuilder {
     /// it. Nothing is accepted until [`Server::run`] runs.
     pub async fn start(self) -> io::Result<(Server, DeviceHandle)> {
         let ServerBuilder {
-            device,
+            mut device,
             wanted,
             filter,
             reporter,
             policy,
+            lightweight,
         } = self;
         let mut listeners = Vec::with_capacity(wanted.len());
         let mut bound = Vec::with_capacity(wanted.len());
@@ -334,12 +357,15 @@ impl ServerBuilder {
             });
             listeners.push((listener, web));
         }
+        let udp = if lightweight { Udp::bind().await } else { None };
+        device.set_lightweight(udp.is_some());
         let (tx, rx) = mpsc::channel(JOB_QUEUE);
         let refused = Arc::new(AtomicU64::new(0));
         Ok((
             Server {
                 listeners,
                 bound,
+                udp,
                 device,
                 jobs: rx,
                 gate: Gate::new(filter, reporter, Arc::clone(&refused)),
@@ -708,10 +734,87 @@ fn accept_error(e: &io::Error) -> AcceptError {
     }
 }
 
+/// The sockets Lightweight notifications go from, and those taken from
+/// the device and not yet sent.
+struct Udp {
+    v4: Option<UdpSocket>,
+    v6: Option<UdpSocket>,
+    /// Taken from the device, oldest first; more are taken only once these
+    /// are sent, so the device's bound holds.
+    pending: VecDeque<Datagram>,
+    taken: Vec<Datagram>,
+}
+
+impl Udp {
+    /// A socket for each address family the system has, on a port it
+    /// chooses; `None` when neither binds.
+    async fn bind() -> Option<Udp> {
+        let v4 = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).await.ok();
+        let v6 = UdpSocket::bind((std::net::Ipv6Addr::UNSPECIFIED, 0))
+            .await
+            .ok();
+        if v4.is_none() && v6.is_none() {
+            return None;
+        }
+        Some(Udp {
+            v4,
+            v6,
+            pending: VecDeque::new(),
+            taken: Vec::new(),
+        })
+    }
+
+    /// The addresses the sockets are bound to.
+    fn local_addrs(&self) -> Vec<SocketAddr> {
+        [&self.v4, &self.v6]
+            .into_iter()
+            .flatten()
+            .filter_map(|s| s.local_addr().ok())
+            .collect()
+    }
+
+    /// Sends what the device has waiting until a socket is not ready;
+    /// whether anything was sent or dropped. A datagram the system refuses
+    /// (no route, too long, no socket of its family) is dropped.
+    fn poll_send(&mut self, cx: &mut Context<'_>, device: &mut Device) -> bool {
+        let mut progressed = false;
+        loop {
+            if self.pending.is_empty() {
+                device.take_datagrams(&mut self.taken);
+                self.pending.extend(self.taken.drain(..));
+            }
+            let Some(d) = self.pending.front() else {
+                return progressed;
+            };
+            // An IPv4-mapped IPv6 address goes by IPv4.
+            let to = SocketAddr::new(d.to.ip().to_canonical(), d.to.port());
+            let socket = match to {
+                SocketAddr::V4(_) => self.v4.as_ref().or(self.v6.as_ref()),
+                SocketAddr::V6(_) => self.v6.as_ref(),
+            };
+            let to = match (socket, to) {
+                // Only the IPv6 socket: an IPv4 address in mapped form.
+                (Some(s), SocketAddr::V4(v4)) if s.local_addr().is_ok_and(|a| a.is_ipv6()) => {
+                    SocketAddr::new(v4.ip().to_ipv6_mapped().into(), v4.port())
+                }
+                _ => to,
+            };
+            match socket.map(|s| s.poll_send_to(cx, &d.bytes, to)) {
+                Some(Poll::Pending) => return progressed,
+                _ => {
+                    self.pending.pop_front();
+                    progressed = true;
+                }
+            }
+        }
+    }
+}
+
 /// Everything the server's task owns while it runs.
 struct State {
     device: Device,
     listeners: Vec<Listener>,
+    udp: Option<Udp>,
     jobs: Option<mpsc::Receiver<Job>>,
     gate: Gate,
     policy: Option<Policy>,
@@ -970,6 +1073,11 @@ impl State {
             progressed |= c.poll_read(cx, &mut self.device, &mut self.buf, now);
         }
 
+        // Last, so that what this turn raised goes now.
+        if let Some(udp) = &mut self.udp {
+            progressed |= udp.poll_send(cx, &mut self.device);
+        }
+
         if progressed {
             Poll::Ready(Ok(()))
         } else {
@@ -988,6 +1096,7 @@ impl Server {
             filter: PeerFilter::default(),
             reporter: report_to_stderr(),
             policy: None,
+            lightweight: true,
         }
     }
 
@@ -995,6 +1104,13 @@ impl Server {
     /// ports the system chose.
     pub fn bound(&self) -> &[Bound] {
         &self.bound
+    }
+
+    /// The addresses Lightweight notifications are sent from (one per
+    /// address family bound); empty when they are off
+    /// ([`ServerBuilder::lightweight`]).
+    pub fn lightweight_addrs(&self) -> Vec<SocketAddr> {
+        self.udp.as_ref().map(Udp::local_addrs).unwrap_or_default()
     }
 
     /// The first listener's address (with the port chosen when the address
@@ -1026,6 +1142,7 @@ impl Server {
         let Server {
             listeners,
             bound,
+            udp,
             device,
             jobs,
             gate,
@@ -1050,6 +1167,7 @@ impl Server {
                     }
                 })
                 .collect(),
+            udp,
             jobs: Some(jobs),
             gate,
             policy,

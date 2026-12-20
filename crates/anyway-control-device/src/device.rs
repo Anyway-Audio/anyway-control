@@ -546,6 +546,40 @@ impl Device {
         }
     }
 
+    /// Tells the device whether its transport sends Lightweight
+    /// notifications, UDP datagrams to the address a subscription gives
+    /// (AES70-3-2024 6.1, 8.4.3.1.3, 8.4.3.4.3); off by default, when
+    /// Lightweight subscriptions are answered `NotImplemented`. With it on,
+    /// the transport takes them with [`Device::take_datagrams`] and sends
+    /// each as one datagram. Turned off, subscriptions held keep their
+    /// datagrams coming until they end. (Provisional.)
+    pub fn set_lightweight(&mut self, on: bool) {
+        self.subscriptions.set_lightweight(on);
+    }
+
+    /// Whether Lightweight subscriptions are taken ([`Device::set_lightweight`]).
+    pub fn lightweight(&self) -> bool {
+        self.subscriptions.lightweight()
+    }
+
+    /// Moves the Lightweight notifications waiting, oldest first, to the
+    /// end of `out`, after announcing pending member changes as
+    /// [`Device::transmit`] does. Each is one whole PDU for one UDP
+    /// datagram; they never pass through a session's queue. At most
+    /// `Limits::max_queued_bytes` of them wait: past that, and for one
+    /// longer than a datagram can carry, they are dropped and counted
+    /// ([`Device::dropped_datagrams`]).
+    pub fn take_datagrams(&mut self, out: &mut Vec<crate::Datagram>) {
+        self.deliver(&[]);
+        self.subscriptions.take_datagrams(out);
+    }
+
+    /// Lightweight notifications dropped so far, device-wide, because too
+    /// many were waiting or one was too long for a datagram.
+    pub fn dropped_datagrams(&self) -> u64 {
+        self.subscriptions.dropped_datagrams()
+    }
+
     /// The earliest time at which [`Device::handle_timeout`] has something
     /// to do; `None` when no session has a heartbeat.
     ///

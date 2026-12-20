@@ -47,6 +47,7 @@ pub use handle::{AddError, Handle};
 pub use managers::{DeviceManager, DeviceManagerHook, SubscriptionManager};
 pub use object::{ClassDispatch, Object};
 pub use setup::{DeviceInfo, Limits};
+pub use subscriptions::Datagram;
 pub use time::{DeviceClock, DeviceTimeManager, MediaClockManager};
 pub use tree::Tree;
 
@@ -95,7 +96,7 @@ pub const PROVISIONAL: &[&str] = &[
     "the subscription manager is always present at object 4",
     "the subscription manager's role is \"SubscriptionManager\"",
     "the subscription manager's name in GetManagers is \"SubscriptionManager\"",
-    "a subscription is held per session, emitter, event and style",
+    "a subscription is held per session, emitter, event and style, whatever its delivery mode: adding it again with another mode or destination moves it",
     "an old-style subscription (AddSubscription, AddPropertyChangeSubscription) keeps the subscriber method and context and is notified with PDU type 2",
     "a new-style subscription (the 2 forms) is notified with PDU type 5",
     "a property-change subscription is one on event 1.1 filtered to one property ID",
@@ -104,7 +105,7 @@ pub const PROVISIONAL: &[&str] = &[
     "a plain and a property-change subscription of one session matching one change each deliver",
     "each notification is sent as a PDU of its own",
     "an old-style notification (PDU type 2) has parameter count 2: the context and the event",
-    "notifications are delivered over the same session only: a non-empty destination address, or delivery mode Lightweight, is refused with NotImplemented",
+    "Normal-mode notifications go over the subscribing session, and a Normal subscription with a destination address is refused with NotImplemented; Lightweight ones, once the transport sends datagrams (Device::set_lightweight), go as one UDP datagram each to the Ocp1IPNetworkAddress given (an OcaString address then a u16 port; the null address, or an empty blob, means the subscriber), are refused NotImplemented without, BadFormat for a destination that does not decode, ParameterError for port 0 or a null address with no peer address, and PermissionDenied to a viewer for any address but its own; at most Limits::max_queued_bytes of datagrams wait, the rest are dropped and counted",
     "subscribing to an object that does not exist is BadONo",
     "adding a subscription the session already holds (same event, property filter and style; for the old style the same subscriber method) twice is OK and delivers once, except through AddPropertyChangeSubscription2 (3.13) and its list (3.14), whose identical subscription answers InvalidRequest (the model says so there and not for AddSubscription2)",
     "adding an old-style subscription the session already holds takes the new context",
