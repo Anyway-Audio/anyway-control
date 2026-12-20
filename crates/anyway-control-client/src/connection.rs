@@ -700,9 +700,16 @@ impl Connection {
 
     /// Queues notification `n` when a user is subscribed to its (emitter,
     /// event); else drops and counts it.
+    ///
+    /// An exception notification ends its subscription on the device, so
+    /// it ends the pair here too, after being queued.
     fn notify(&mut self, n: Notification) {
+        let ended = n.exception.then_some((n.emitter, n.event));
         if self.subscriptions.take(&n) && self.room(n.data.len()) {
             self.push_event(Event::Notification(n));
+        }
+        if let Some(key) = ended {
+            self.subscriptions.ended(key);
         }
     }
 

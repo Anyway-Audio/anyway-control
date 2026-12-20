@@ -80,6 +80,7 @@ The standard's text was read for these (Table 2 of 6.3.2.3, and the clauses name
 - `OcaArray1D` (unsized): no count on the wire, as the type table gives it; how a reader finds its length is not in the standard, so the rule is this crate's own: it is written only as the last value of a parameter list (`EncodeError::UnsizedArrayNotLast` otherwise, also inside a list, array, map or before the last field of a described struct) and read as everything left.
 - Notification exception data: exception kind u8, try-again boolean, then a blob. The field order and types are confirmed by 6.2.4.7; the width of the exception-kind enum on the wire is not in AES70-3 (it is in the external model), so `kind` stays a raw `u8`.
 - Extra parameters ignored: more parameters than the method declares are skipped rather than rejected. AES70-3 6.2.2.5 binds only the sender; no receiver rule was found.
+- Unknown enum values read dynamically: `decode_value` reads an enum value the model does not list as `Value::Enum` with the number received, so that a controller keeps reading what a device of a newer edition sends (AES70-1-2024 0.2); the typed decoders refuse it (`DecodeError::UnknownEnumValue`), and `encode_value` will not write it.
 
 ## Not implemented
 

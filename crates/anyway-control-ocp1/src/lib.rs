@@ -43,6 +43,7 @@ pub const PROVISIONAL: &[&str] = &[
     "OcaArray1D",
     "notification exception data",
     "extra parameters ignored",
+    "unknown enum values read dynamically",
 ];
 
 use alloc::vec::Vec;

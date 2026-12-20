@@ -412,6 +412,23 @@ impl Subscriptions {
         )
     }
 
+    /// The device ended the subscription to `key` with an exception
+    /// notification (AES70-1-2024 9.2.3; AES70-3-2024 6.2.4.7): it no
+    /// longer holds it, so the pair is forgotten and its users with it. A
+    /// later subscribe sends the add again. A pair with a command on the
+    /// wire is only marked as not held: that command's answer settles it.
+    pub(crate) fn ended(&mut self, key: Key) {
+        let before = self.visible_of(key);
+        let Some(entry) = self.entries.get_mut(&key) else {
+            return;
+        };
+        entry.held = false;
+        if entry.idle() {
+            entry.users = 0;
+        }
+        self.touch(key, before);
+    }
+
     /// Forgets every pair (the connection closed).
     pub(crate) fn clear(&mut self) {
         self.entries.clear();

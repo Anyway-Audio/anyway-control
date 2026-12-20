@@ -885,3 +885,42 @@ fn exception_notifications_are_not_read_as_data() {
         None
     );
 }
+
+/// AES70-1-2024 9.2.3 and AES70-3-2024 6.2.4.7: an exception notification
+/// says the device ended the subscription. It is delivered, and the pair
+/// leaves the client's table: later notifications of it are dropped, an
+/// unsubscribe sends nothing, and a new subscribe sends the add again.
+#[test]
+fn an_exception_ends_the_pair() {
+    let mut c = Connection::new(quiet(), 0);
+    let mut s = Script::new();
+    let a = c.subscribe(GAIN, CHANGED, 0).unwrap();
+    let cmds = s.read(&mut c);
+    c.receive(&Script::answer(cmds[0].handle, 0, 0, &[]), 0);
+    assert_eq!(answer_for(&mut c, a), ok());
+    assert_eq!(c.subscriptions(), 1);
+
+    c.receive(&Script::notification2(GAIN, CHANGED, true, &[2, 0, 0, 0]), 0);
+    assert!(matches!(
+        c.poll_event(),
+        Some(Event::Notification(Notification {
+            exception: true,
+            ..
+        }))
+    ));
+    assert_eq!(c.subscriptions(), 0);
+    c.receive(&Script::notification2(GAIN, CHANGED, false, &[1]), 0);
+    assert_eq!(c.poll_event(), None);
+    assert_eq!(c.dropped_notifications(), 1);
+
+    let u = c.unsubscribe(GAIN, CHANGED, 0).unwrap();
+    assert!(c.transmit().is_empty());
+    assert_eq!(answer_for(&mut c, u), ok());
+
+    let b = c.subscribe(GAIN, CHANGED, 0).unwrap();
+    let cmds = s.read(&mut c);
+    assert_eq!(cmds.len(), 1, "the add is sent again");
+    c.receive(&Script::answer(cmds[0].handle, 0, 0, &[]), 0);
+    assert_eq!(answer_for(&mut c, b), ok());
+    assert_eq!(c.subscriptions(), 1);
+}
