@@ -27,8 +27,8 @@ use crate::adaptation::{self, Adaptation};
 use crate::change::{Change, ChangeSource};
 use crate::host::{with, Cell, Host};
 use crate::model::{
-    Applied, EndpointId, Fine, MapEntry, NewSender, ReceiverConfig, ReceiverStatus, SendAt,
-    SendFine, SenderConfig, SenderStatus, StreamRef,
+    Applied, EndpointId, Fine, MapEntry, NewSender, PortRef, ReceiverConfig, ReceiverStatus,
+    SendAt, SendFine, SenderConfig, SenderStatus, StreamRef,
 };
 use crate::numbers::{error_halt, flags};
 
@@ -474,6 +474,23 @@ pub struct Transport {
     /// As last raised, so that a change already told is not told again.
     told_endpoints: Option<Vec<OcaMediaStreamEndpoint>>,
     told_statuses: Option<OcaMap<u32, OcaMediaStreamEndpointStatus>>,
+    told_ports: Option<Vec<OcaPort>>,
+}
+
+/// The ports of the transport object `owner`: the outputs, then the
+/// inputs, each named.
+pub(crate) fn ports(h: &dyn Host, owner: u32) -> Vec<OcaPort> {
+    let p = h.ports();
+    let outputs = (1..).zip(p.outputs).map(|(i, n)| (output_port(i), n));
+    let inputs = (1..).zip(p.inputs).map(|(i, n)| (input_port(i), n));
+    outputs
+        .chain(inputs)
+        .map(|(id, name)| OcaPort {
+            owner,
+            id,
+            role: name.clone(),
+        })
+        .collect()
 }
 
 impl Transport {
@@ -483,6 +500,16 @@ impl Transport {
             offsets: BTreeMap::new(),
             told_endpoints: None,
             told_statuses: None,
+            told_ports: None,
+        }
+    }
+
+    /// Raises the ports when they differ from what was last raised: called
+    /// by the announcer, outside the host cell.
+    pub(crate) fn tell_ports(&mut self, cx: &mut Context<'_>, ports: Vec<OcaPort>) {
+        if self.told_ports.as_ref() != Some(&ports) {
+            cx.property_changed(mta::PROP_PORTS, &ports);
+            self.told_ports = Some(ports);
         }
     }
 
@@ -632,19 +659,7 @@ impl OcaMediaTransportApplication for Transport {
     /// The outputs, then the inputs.
     fn get_ports(&mut self, cx: &mut Context<'_>) -> Result<Vec<OcaPort>, OcaStatus> {
         let owner = cx.this();
-        Ok(with(&*self.cell, |h| {
-            let p = h.ports();
-            let outputs = (1..).zip(p.outputs).map(|(i, n)| (output_port(i), n));
-            let inputs = (1..).zip(p.inputs).map(|(i, n)| (input_port(i), n));
-            outputs
-                .chain(inputs)
-                .map(|(id, name)| OcaPort {
-                    owner,
-                    id,
-                    role: name.clone(),
-                })
-                .collect()
-        }))
+        Ok(with(&*self.cell, |h| ports(&*h, owner)))
     }
 
     fn get_port_name(&mut self, _cx: &mut Context<'_>, id: OcaPortID) -> Result<String, OcaStatus> {
@@ -660,6 +675,33 @@ impl OcaMediaTransportApplication for Transport {
                 .cloned()
                 .ok_or(OcaStatus::ParameterOutOfRange)
         })
+    }
+
+    /// A port's name: an admin's (as an endpoint's label is), checked
+    /// against the device's ports (ParameterOutOfRange for one it does not
+    /// have), then the host's. The ports are raised when it is made.
+    fn set_port_name(
+        &mut self,
+        cx: &mut Context<'_>,
+        id: OcaPortID,
+        name: String,
+    ) -> Result<(), OcaStatus> {
+        let owner = cx.this();
+        let src = ChangeSource::of(cx.grant());
+        let now = with(&*self.cell, |h| {
+            let p = h.ports();
+            let (count, port) = match id.direction {
+                OcaIODirection::Output => (p.outputs.len(), PortRef::Output(id.index)),
+                OcaIODirection::Input => (p.inputs.len(), PortRef::Input(id.index)),
+            };
+            if id.index == 0 || usize::from(id.index) > count {
+                return Err(OcaStatus::ParameterOutOfRange);
+            }
+            submit(h, &src, Change::SetPortName { port, name })?;
+            Ok(ports(&*h, owner))
+        })?;
+        self.tell_ports(cx, now);
+        Ok(())
     }
 
     /// The model's order: the most output endpoints (sends), then input

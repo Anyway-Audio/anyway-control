@@ -18,6 +18,14 @@ use crate::numbers;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct EndpointId(pub u32);
 
+/// One of the device's ports, counted from 1 in its direction: an output
+/// (where received channels play) or an input (what sends take).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum PortRef {
+    Output(u16),
+    Input(u16),
+}
+
 /// The stream a receiver follows: its session name (SDP `s=`, matched
 /// exactly), the unit's identity if known, and the stream's last known
 /// description, kept as it is (at most [`MAX_SDP_LEN`] bytes).
@@ -518,4 +526,6 @@ pub enum Notice {
     Alerts,
     /// An event was logged (AnywayEngine).
     Event,
+    /// The output or input ports' names.
+    Ports,
 }

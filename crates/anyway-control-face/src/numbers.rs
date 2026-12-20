@@ -24,8 +24,13 @@ pub const ORGANISATION_ID: [u8; 3] = [0xFF, 0xFF, 0xFF];
 /// `anyway=`.
 pub const CORE_VERSION: u16 = 1;
 
-/// The class version of AnywayDevice and of AnywayEngine.
+/// The class version of AnywayDevice (and AnywayEngine's first).
 pub const CLASS_VERSION: u16 = 1;
+
+/// The class version of AnywayEngine: 2 adds the acknowledged alerts,
+/// the events' cutoff and the metrics URL (members 3.8 to 3.12,
+/// properties 3.6 to 3.8); version 1's members are unchanged.
+pub const ENGINE_CLASS_VERSION: u16 = 2;
 
 /// Class indices, the last field of an Anyway class ID.
 pub mod class_index {
@@ -145,12 +150,22 @@ pub mod engine {
     pub const GET_HEALTH: MethodId = m(5);
     pub const GET_CLOCK_HISTORY: MethodId = m(6);
     pub const GET_EVENTS: MethodId = m(7);
+    /// Class version 2.
+    pub const ACKNOWLEDGE_ALERT: MethodId = m(8);
+    pub const GET_ACKNOWLEDGED_ALERTS: MethodId = m(9);
+    pub const CLEAR_EVENTS: MethodId = m(10);
+    pub const GET_EVENTS_CLEARED: MethodId = m(11);
+    pub const GET_METRICS_URL: MethodId = m(12);
 
     pub const PROP_STREAMS_SEEN: PropertyId = p(1);
     pub const PROP_DEVICES_FOUND: PropertyId = p(2);
     pub const PROP_WEB_URL: PropertyId = p(3);
     pub const PROP_ALERTS: PropertyId = p(4);
     pub const PROP_HEALTH: PropertyId = p(5);
+    /// Class version 2.
+    pub const PROP_ACKNOWLEDGED_ALERTS: PropertyId = p(6);
+    pub const PROP_EVENTS_CLEARED: PropertyId = p(7);
+    pub const PROP_METRICS_URL: PropertyId = p(8);
 
     pub const EVENT_EVENT_ADDED: EventId = e(1);
 }
@@ -615,6 +630,11 @@ const ENGINE_METHODS: &Members = &[
     ("GetHealth", (3, 5)),
     ("GetClockHistory", (3, 6)),
     ("GetEvents", (3, 7)),
+    ("AcknowledgeAlert", (3, 8)),
+    ("GetAcknowledgedAlerts", (3, 9)),
+    ("ClearEvents", (3, 10)),
+    ("GetEventsCleared", (3, 11)),
+    ("GetMetricsURL", (3, 12)),
 ];
 
 const ENGINE_PROPERTIES: &Members = &[
@@ -623,6 +643,9 @@ const ENGINE_PROPERTIES: &Members = &[
     ("WebURL", (3, 3)),
     ("Alerts", (3, 4)),
     ("Health", (3, 5)),
+    ("AcknowledgedAlerts", (3, 6)),
+    ("EventsCleared", (3, 7)),
+    ("MetricsURL", (3, 8)),
 ];
 
 const ENGINE_EVENTS: &Members = &[("EventAdded", (3, 1))];
@@ -667,6 +690,7 @@ fn class_json(
     out: &mut String,
     name: &str,
     index: u16,
+    version: u16,
     role: &str,
     object: u32,
     members: [&Members; 3],
@@ -676,7 +700,7 @@ fn class_json(
     out.push_str(&format!("    {}: {{\n", quote(name)));
     out.push_str(&format!("      \"index\": {index},\n"));
     out.push_str(&format!("      \"class_id\": [{}],\n", id.join(", ")));
-    out.push_str(&format!("      \"class_version\": {CLASS_VERSION},\n"));
+    out.push_str(&format!("      \"class_version\": {version},\n"));
     out.push_str(&format!("      \"role\": {},\n", quote(role)));
     out.push_str(&format!("      \"object\": {object},\n"));
     for (i, key) in ["methods", "properties", "events"].iter().enumerate() {
@@ -704,6 +728,7 @@ pub fn numbers_json() -> String {
         &mut out,
         "AnywayDevice",
         class_index::DEVICE,
+        CLASS_VERSION,
         roles::DEVICE,
         objects::DEVICE,
         device_members(),
@@ -713,6 +738,7 @@ pub fn numbers_json() -> String {
         &mut out,
         "AnywayEngine",
         class_index::ENGINE,
+        ENGINE_CLASS_VERSION,
         roles::ENGINE,
         objects::ENGINE,
         engine_members(),

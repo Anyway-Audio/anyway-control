@@ -44,16 +44,26 @@ fn members_of(class: &ClassInfo) -> [Vec<(&'static str, (u16, u16))>; 3] {
 
 #[test]
 fn the_classes_have_the_registers_members_ids_and_versions() {
-    for (class, members, index) in [
-        (&ANYWAY_DEVICE, device_members(), class_index::DEVICE),
-        (&ANYWAY_ENGINE, engine_members(), class_index::ENGINE),
+    for (class, members, index, version) in [
+        (
+            &ANYWAY_DEVICE,
+            device_members(),
+            class_index::DEVICE,
+            numbers::CLASS_VERSION,
+        ),
+        (
+            &ANYWAY_ENGINE,
+            engine_members(),
+            class_index::ENGINE,
+            numbers::ENGINE_CLASS_VERSION,
+        ),
     ] {
         let got = members_of(class);
         for k in 0..3 {
             assert_eq!(got[k], members[k].to_vec(), "{}", class.name);
         }
         assert_eq!(class.class_id, &numbers::class_id(index));
-        assert_eq!(class.version, numbers::CLASS_VERSION);
+        assert_eq!(class.version, version);
         assert!(class.is_a(&OCA_AGENT));
         assert!(class.class_id.starts_with(OCA_AGENT.class_id));
         assert_eq!(numbers::OCA_AGENT_CLASS_ID, OCA_AGENT.class_id);

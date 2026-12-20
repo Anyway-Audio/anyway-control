@@ -43,7 +43,7 @@
     "AnywayEngine": {
       "index": 3,
       "class_id": [1, 2, 65535, 255, 65535, 3],
-      "class_version": 1,
+      "class_version": 2,
       "role": "Anyway Engine",
       "object": 4098,
       "methods": {
@@ -53,14 +53,22 @@
         "GetAlerts": "3.4",
         "GetHealth": "3.5",
         "GetClockHistory": "3.6",
-        "GetEvents": "3.7"
+        "GetEvents": "3.7",
+        "AcknowledgeAlert": "3.8",
+        "GetAcknowledgedAlerts": "3.9",
+        "ClearEvents": "3.10",
+        "GetEventsCleared": "3.11",
+        "GetMetricsURL": "3.12"
       },
       "properties": {
         "StreamsSeen": "3.1",
         "DevicesFound": "3.2",
         "WebURL": "3.3",
         "Alerts": "3.4",
-        "Health": "3.5"
+        "Health": "3.5",
+        "AcknowledgedAlerts": "3.6",
+        "EventsCleared": "3.7",
+        "MetricsURL": "3.8"
       },
       "events": {
         "EventAdded": "3.1"

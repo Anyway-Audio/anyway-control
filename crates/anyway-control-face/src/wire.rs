@@ -339,6 +339,26 @@ wire! {
 }
 
 wire! {
+    /// An alert acknowledged as its text read (AnywayEngine class version
+    /// 2), in GetAcknowledgedAlerts and the AcknowledgedAlerts property.
+    AcknowledgedAlertEntry, ACKNOWLEDGED_ALERT, "AnywayAcknowledgedAlert" {
+        seq: u64 = "Sequence" => U64,
+        text: String = "Text" => TEXT,
+    }
+}
+
+wire! {
+    /// The events' cutoff (AnywayEngine class version 2), in
+    /// GetEventsCleared and the EventsCleared property: the newest event
+    /// when they were last cleared, its sequence number and time; all zero
+    /// when they never were.
+    EventsClearedEntry, EVENTS_CLEARED, "AnywayEventsCleared" {
+        seq: u64 = "Sequence" => U64,
+        time: WireTime = "Time" => TypeDesc::Struct(&TIME),
+    }
+}
+
+wire! {
     /// One receiver's health, in GetHealth.
     LinkHealthEntry, LINK_HEALTH, "AnywayLinkHealth" {
         endpoint: u32 = "EndpointID" => U32,
