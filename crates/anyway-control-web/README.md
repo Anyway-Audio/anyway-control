@@ -19,11 +19,11 @@ small demo page built on it (`crates/anyway-control-net/examples/virtual-amp-pag
 
 ```toml
 [dependencies]
-anyway-control-web = "=0.1.0-beta.3"   # add features = ["wasm"] to build the module
+anyway-control-web = "=0.1.0-beta.4"   # add features = ["wasm"] to build the module
 ```
 
 A pre-release version is not chosen by `^` or `*` requirements, so name it
-as above (`cargo add anyway-control-web@=0.1.0-beta.3`). Building the WebAssembly
+as above (`cargo add anyway-control-web@=0.1.0-beta.4`). Building the WebAssembly
 module needs the `wasm32-unknown-unknown` target and the wasm-bindgen
 command-line tool of the exact version in your `Cargo.lock`.
 

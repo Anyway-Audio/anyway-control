@@ -644,7 +644,7 @@ fn plan<E: Engine>(
                     (all, _) => *all = None,
                 }
             }
-            // ENGINE LIMIT (anyway-dns 0.1.0-beta.2): one registration
+            // ENGINE LIMIT (anyway-dns 0.1.0-beta.3): one registration
             // per instance name and type, whatever the interfaces. When it
             // allows the same name and type on interface sets that do not
             // overlap, a listener here whose interfaces are disjoint from

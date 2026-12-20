@@ -166,7 +166,7 @@ impl EngineRegistration for AnywayRegistration {
         Ok(true)
     }
 
-    // No `wake_on_change`: anyway-dns 0.1.0-beta.2 hands a
+    // No `wake_on_change`: anyway-dns 0.1.0-beta.3 hands a
     // registration's events to a channel of its own, which only a thread
     // blocked on it would hear, and none can also wait for the
     // announcement's commands. The announcement looks for itself
