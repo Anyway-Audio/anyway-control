@@ -312,8 +312,15 @@ pub mod device_state {
     pub const CARD_LAST: u16 = 19;
 }
 
-/// The first lines of an endpoint's adaptation data.
+/// The first lines of an endpoint's adaptation data, and the device
+/// core's Adaptation Identifier.
 pub mod adaptation {
+    /// The Adaptation Identifier of the Anyway device core (AES70-1-2024
+    /// 7.1: an adaptation is named by a concise string, and those starting
+    /// "oca" in any case are reserved), answered by the transport object's
+    /// GetAdaptationIdentifier (OcaNetworkApplication 2.7). The number is
+    /// the core contract's version, [`super::CORE_VERSION`].
+    pub const IDENTIFIER: &str = "Anyway1";
     /// A receiver's (input endpoint's).
     pub const STREAM: &str = "anyway-route-stream 1";
     /// A send's (output endpoint's).
@@ -782,7 +789,8 @@ pub fn numbers_json() -> String {
         txt::KEY_MAX_LEN
     ));
     out.push_str(&format!(
-        "  \"adaptation\": {{\"stream\": {}, \"send\": {}, \"legacy_stream\": {}, \"legacy_send\": {}}},\n",
+        "  \"adaptation\": {{\"identifier\": {}, \"stream\": {}, \"send\": {}, \"legacy_stream\": {}, \"legacy_send\": {}}},\n",
+        quote(adaptation::IDENTIFIER),
         quote(adaptation::STREAM),
         quote(adaptation::SEND),
         quote(adaptation::LEGACY_STREAM),

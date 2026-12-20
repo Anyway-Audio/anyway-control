@@ -2077,3 +2077,28 @@ fn a_label_is_an_admins_and_bounded() {
         let () = admin.call(&mut r.dev, ono, set, &(String::new(),)).unwrap();
     }
 }
+
+/// AES70-1-2024 7.1: an adaptation has an Adaptation Identifier, and those
+/// starting "oca" in any case are reserved. The transport object answers
+/// the device core's to GetAdaptationIdentifier (OcaNetworkApplication
+/// 2.7), to a viewer.
+#[test]
+fn the_transport_object_names_the_adaptation() {
+    use anyway_control_device::model::oca_network_application as na;
+    assert_eq!(na::GET_ADAPTATION_IDENTIFIER.level, 2);
+    assert_eq!(na::GET_ADAPTATION_IDENTIFIER.index, 7);
+    let id = numbers::adaptation::IDENTIFIER;
+    assert!(!id.is_empty());
+    assert!(!id.to_ascii_lowercase().starts_with("oca"));
+    let mut r = rig();
+    let mut p = r.peer(Role::Viewer);
+    let (got,): (String,) = p
+        .call(
+            &mut r.dev,
+            objects::STREAMS,
+            na::GET_ADAPTATION_IDENTIFIER,
+            &(),
+        )
+        .unwrap();
+    assert_eq!(got, id);
+}

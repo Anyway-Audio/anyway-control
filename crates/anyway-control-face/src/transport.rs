@@ -680,6 +680,11 @@ impl OcaNetworkApplication for Transport {
         )
     }
 
+    /// The device core's Adaptation Identifier (AES70-1-2024 7.1).
+    fn get_adaptation_identifier(&mut self, _cx: &mut Context<'_>) -> Result<String, OcaStatus> {
+        Ok(crate::numbers::adaptation::IDENTIFIER.to_string())
+    }
+
     /// The block holding it, as the device's agents answer.
     fn get_owner(&mut self, cx: &mut Context<'_>) -> Result<u32, OcaStatus> {
         Ok(cx.tree().parent(cx.this()).unwrap_or(0))
