@@ -70,7 +70,7 @@ fn the_classes_have_the_registers_members_ids_and_versions() {
     }
     assert_eq!(
         numbers::class_id(class_index::DEVICE),
-        [1, 2, 0xFFFF, 0xFF, 0xFFFF, 2]
+        [1, 2, 0xFFFF, 0x00, 0x0000, 2]
     );
 }
 

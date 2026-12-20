@@ -15,10 +15,11 @@ use alloc::vec::Vec;
 
 use anyway_control_device::model::{EventId, MethodId, PropertyId};
 
-/// The organisation ID in the class IDs. A placeholder, not registered
-/// with the IEEE, chosen so that it cannot be anyone's (its group bit is
-/// set); it changes in one release when the real ID is registered.
-pub const ORGANISATION_ID: [u8; 3] = [0xFF, 0xFF, 0xFF];
+/// The organisation ID in the class IDs: `00 00 00`, the value
+/// AES70-1-2024 6.2.2.5.4 defines as undefined authority. No IEEE Company
+/// ID is registered yet; when one is, it replaces this in one release.
+/// Until 0.1.0-beta.3 this was the placeholder `FF FF FF`.
+pub const ORGANISATION_ID: [u8; 3] = [0x00, 0x00, 0x00];
 
 /// The version of the device core contract, in GetDeviceInfo and TXT
 /// `anyway=`.
@@ -35,7 +36,7 @@ pub const ENGINE_CLASS_VERSION: u16 = 2;
 /// Class indices, the last field of an Anyway class ID.
 pub mod class_index {
     /// AnywayRouteSubscriptions: withdrawn, never reused (released under
-    /// the placeholder organisation ID).
+    /// the old placeholder organisation ID `FF FF FF`).
     pub const ROUTE_SUBSCRIPTIONS_WITHDRAWN: u16 = 1;
     /// AnywayDevice.
     pub const DEVICE: u16 = 2;

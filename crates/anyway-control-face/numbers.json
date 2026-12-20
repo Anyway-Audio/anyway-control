@@ -1,13 +1,13 @@
 {
   "register": "anyway-control-face",
   "provisional": true,
-  "organisation_id": [255, 255, 255],
+  "organisation_id": [0, 0, 0],
   "organisation_id_placeholder": true,
   "core_version": 1,
   "classes": {
     "AnywayDevice": {
       "index": 2,
-      "class_id": [1, 2, 65535, 255, 65535, 2],
+      "class_id": [1, 2, 65535, 0, 0, 2],
       "class_version": 1,
       "role": "Anyway Device",
       "object": 4097,
@@ -42,7 +42,7 @@
     },
     "AnywayEngine": {
       "index": 3,
-      "class_id": [1, 2, 65535, 255, 65535, 3],
+      "class_id": [1, 2, 65535, 0, 0, 3],
       "class_version": 2,
       "role": "Anyway Engine",
       "object": 4098,
