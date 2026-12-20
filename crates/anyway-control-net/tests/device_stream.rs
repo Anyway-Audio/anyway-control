@@ -257,12 +257,9 @@ async fn two_listeners_share_one_session_table() {
 /// nothing bound.
 #[tokio::test]
 async fn a_listener_that_cannot_bind_fails_start_and_leaves_nothing_bound() {
-    let held = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let held = in_range();
     let taken = held.local_addr().unwrap();
-    let free = std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap();
+    let free = in_range().local_addr().unwrap();
     let e = Server::builder(device(Limits::default()))
         .tcp(free)
         .tcp(taken)
@@ -593,4 +590,62 @@ async fn serve_tcp_is_the_builder_with_one_listener() {
     assert_eq!(bound.len(), 1);
     assert_eq!(bound[0].kind, ListenerKind::Tcp);
     assert_eq!(bound[0].addr, addr);
+}
+
+/// A listener on 127.0.0.1 at a port an OCP.1 TCP listener may use
+/// (AES70-3-2024 8.4.3.1.1).
+fn in_range() -> std::net::TcpListener {
+    anyway_control_net::device::DYNAMIC_PORTS
+        .rev()
+        .find_map(|port| std::net::TcpListener::bind(("127.0.0.1", port)).ok())
+        .expect("a free port in 49152 to 65535")
+}
+
+/// AES70-3-2024 8.4.3.1.1: an OCP.1 TCP listener uses 49152 to 65535.
+/// A port outside fails `start` with InvalidInput, given as an address or
+/// as a listener; port 0 binds one inside, every time.
+#[tokio::test]
+async fn tcp_ports_are_held_to_the_dynamic_range() {
+    use anyway_control_net::device::{port_allowed, DYNAMIC_PORTS};
+    assert!(port_allowed(ListenerKind::Tcp, 49152));
+    assert!(port_allowed(ListenerKind::Tcp, 65535));
+    assert!(!port_allowed(ListenerKind::Tcp, 49151));
+    assert!(!port_allowed(ListenerKind::Tcp, 80));
+    for port in [1u16, 8080, 49151] {
+        let e = Server::builder(device(Limits::default()))
+            .tcp(SocketAddr::from(([127, 0, 0, 1], port)))
+            .start()
+            .await
+            .expect_err("a port outside the range");
+        assert_eq!(e.kind(), std::io::ErrorKind::InvalidInput, "{port}");
+    }
+    let outside = (1024u16..49152).rev().find_map(|p| {
+        tokio::net::TcpListener::from_std({
+            let l = std::net::TcpListener::bind(("127.0.0.1", p)).ok()?;
+            l.set_nonblocking(true).ok()?;
+            l
+        })
+        .ok()
+    });
+    if let Some(listener) = outside {
+        let e = Server::builder(device(Limits::default()))
+            .tcp_listener(listener)
+            .start()
+            .await
+            .expect_err("a listener outside the range");
+        assert_eq!(e.kind(), std::io::ErrorKind::InvalidInput);
+    }
+    for _ in 0..16 {
+        let (server, _) = Server::builder(device(Limits::default()))
+            .tcp("127.0.0.1:0".parse().unwrap())
+            .start()
+            .await
+            .unwrap();
+        assert!(DYNAMIC_PORTS.contains(&server.local_addr().port()));
+        let (server, _) =
+            anyway_control_net::device::serve_tcp(device(Limits::default()), "127.0.0.1:0")
+                .await
+                .unwrap();
+        assert!(DYNAMIC_PORTS.contains(&server.local_addr().port()));
+    }
 }

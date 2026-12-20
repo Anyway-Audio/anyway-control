@@ -455,10 +455,11 @@ fn watch_all_covers_objects_added_later() {
 
 #[test]
 fn find_names_both_objects_of_an_ambiguous_path() {
-    let mut dev = Device::new(
-        DeviceInfo::default(),
-        anyway_control_device::Limits::default(),
-    );
+    let mut dev = Device::new(DeviceInfo::default(), {
+        let mut l = anyway_control_device::Limits::default();
+        l.unique_roles = false;
+        l
+    });
     let a = dev.add(dev.root(), "Twin", Mute::new("", false)).unwrap();
     let b = dev.add(dev.root(), "Twin", Mute::new("", false)).unwrap();
     let rig = Rig::live(dev, MirrorLimits::default());
@@ -571,10 +572,11 @@ fn rewatch_reads_only_after_the_new_subscribe() {
 
 #[test]
 fn role_paths_are_given_only_when_they_find_the_object_again() {
-    let mut dev = Device::new(
-        DeviceInfo::default(),
-        anyway_control_device::Limits::default(),
-    );
+    let mut dev = Device::new(DeviceInfo::default(), {
+        let mut l = anyway_control_device::Limits::default();
+        l.unique_roles = false;
+        l
+    });
     let root = dev.root();
     // Same-role siblings in the last segment.
     let sensors = dev.add(root, "Sensors", Block::new()).unwrap();

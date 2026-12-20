@@ -6,11 +6,80 @@
 
 use crate::session::{QueueError, Session};
 use crate::{RaisedEvent, SessionId};
-use alloc::collections::{BTreeMap, BTreeSet};
+use alloc::collections::{BTreeMap, BTreeSet, VecDeque};
 use alloc::vec::Vec;
 use anyway_control_model::{object_numbers, oca_root, EventId, MethodId, OcaStatus, PropertyId};
-use anyway_control_ocp1::{Decode, Notification1, Notification2, Pdu, Reader};
+use anyway_control_ocp1::{encode_pdu, Decode, Notification1, Notification2, Pdu, Reader};
 use core::cmp::Ordering;
+use core::net::SocketAddr;
+
+/// The largest datagram a Lightweight notification may take: the most
+/// UDP carries over IPv4. A notification that encodes longer is dropped
+/// and counted. Provisional.
+pub(crate) const MAX_DATAGRAM_LEN: usize = 65_507;
+
+/// One Lightweight notification to send (AES70-3-2024 8.4.3.1.3,
+/// 8.4.3.4.3): a whole OCP.1 PDU, to go as one UDP datagram to `to`,
+/// outside every session's queue. Taken with
+/// [`Device::take_datagrams`](crate::Device::take_datagrams).
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Datagram {
+    /// The session whose subscription it is.
+    pub session: SessionId,
+    /// Where it goes: the address the subscription gave, or the
+    /// subscriber's own address when it gave none.
+    pub to: SocketAddr,
+    /// The PDU, sync byte first.
+    pub bytes: Vec<u8>,
+}
+
+/// A Lightweight destination's address and port, from the
+/// `OcaNetworkAddress` blob holding an `Ocp1IPNetworkAddress`
+/// (AES70-3-2024 8.1.1): the address, an `OcaString` (the model makes
+/// `OcaIP4Address` and `OcaIP6Address` strings), then the port, an
+/// `OcaUint16`, and nothing after. `Some((None, port))` for the null
+/// string, which means the subscriber (8.4.3.1.3); `None` when the blob
+/// does not decode or the address is not an IPv4 or IPv6 address in
+/// text form.
+pub(crate) fn decode_destination(blob: &[u8]) -> Option<(Option<core::net::IpAddr>, u16)> {
+    let mut r = Reader::new(blob);
+    let address = alloc::string::String::decode(&mut r).ok()?;
+    let port = u16::decode(&mut r).ok()?;
+    if r.remaining() != 0 {
+        return None;
+    }
+    if address.is_empty() {
+        return Some((None, port));
+    }
+    // An IPv6 address may come in brackets, as in a URL.
+    let bare = address
+        .strip_prefix('[')
+        .and_then(|a| a.strip_suffix(']'))
+        .unwrap_or(&address);
+    let ip: core::net::IpAddr = bare.parse().ok()?;
+    if ip.is_unspecified() {
+        return None;
+    }
+    Some((Some(ip), port))
+}
+
+/// Where a subscription's notifications go.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Delivery {
+    /// Normal mode: over the subscribing session.
+    Session,
+    /// Lightweight mode: as UDP datagrams to this address.
+    Datagram(SocketAddr),
+}
+
+/// What a holder keeps: the old-style context (empty for the new style)
+/// and where its notifications go.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Held {
+    context: Vec<u8>,
+    delivery: Delivery,
+}
 
 /// The longest subscriber context an old-style subscription may carry:
 /// the model (OcaSubscriptionManager, AddSubscription and
@@ -43,6 +112,7 @@ pub(crate) struct Subscription {
     /// For a property-change subscription: only changes of this property.
     pub(crate) property: Option<PropertyId>,
     pub(crate) style: Style,
+    pub(crate) delivery: Delivery,
 }
 
 /// What a subscription is filed under: emitter, event and, for a
@@ -65,7 +135,7 @@ struct Holder {
 }
 
 impl Holder {
-    fn of(session: SessionId, sub: &Subscription) -> (Holder, Vec<u8>) {
+    fn of(session: SessionId, sub: &Subscription) -> (Holder, Held) {
         let (subscriber, context) = match &sub.style {
             Style::New => (None, Vec::new()),
             Style::Old {
@@ -79,7 +149,10 @@ impl Holder {
                 session,
                 subscriber,
             },
-            context,
+            Held {
+                context,
+                delivery: sub.delivery,
+            },
         )
     }
 
@@ -107,14 +180,25 @@ impl PartialOrd for Holder {
 }
 
 /// Every session's subscriptions: per key (emitter, event, property
-/// filter), the holders and the context of each (empty for the new style).
+/// filter), the holders and the context of each (empty for the new style)
+/// and where its notifications go.
 /// Finding, adding and removing a subscription are lookups, never scans;
 /// delivering an event looks up its key without a filter and, for a
 /// property change, its key with the property changed.
 #[derive(Debug)]
 pub(crate) struct Subscriptions {
-    by_key: BTreeMap<Key, BTreeMap<Holder, Vec<u8>>>,
+    by_key: BTreeMap<Key, BTreeMap<Holder, Held>>,
     counts: BTreeMap<SessionId, usize>,
+    /// Lightweight notifications waiting to be sent, oldest first.
+    datagrams: VecDeque<Datagram>,
+    /// The bytes `datagrams` hold.
+    datagram_bytes: usize,
+    /// Whether the transport sends datagrams: Lightweight subscriptions
+    /// are refused without.
+    lightweight: bool,
+    /// Lightweight notifications dropped: the waiting ones held their
+    /// limit, or one would not fit in a datagram.
+    dropped_datagrams: u64,
     /// The session that turned notifications off, while they are off.
     disabler: Option<SessionId>,
     /// The objects that raised events while they were off.
@@ -131,12 +215,40 @@ impl Subscriptions {
             disabler: None,
             changed: BTreeSet::new(),
             max_per_session,
+            datagrams: VecDeque::new(),
+            datagram_bytes: 0,
+            lightweight: false,
+            dropped_datagrams: 0,
         }
     }
 
+    /// Whether Lightweight subscriptions are taken (the transport sends
+    /// datagrams).
+    pub(crate) fn lightweight(&self) -> bool {
+        self.lightweight
+    }
+
+    /// Takes Lightweight subscriptions from now on, or not; turned off,
+    /// those held stay, and their notifications are still made.
+    pub(crate) fn set_lightweight(&mut self, on: bool) {
+        self.lightweight = on;
+    }
+
+    /// Moves the waiting Lightweight notifications, oldest first, to the
+    /// end of `out`.
+    pub(crate) fn take_datagrams(&mut self, out: &mut Vec<Datagram>) {
+        out.extend(self.datagrams.drain(..));
+        self.datagram_bytes = 0;
+    }
+
+    /// Lightweight notifications dropped so far.
+    pub(crate) fn dropped_datagrams(&self) -> u64 {
+        self.dropped_datagrams
+    }
+
     /// Adds `sub` for `session`: `Ok(true)` when it is new, `Ok(false)`
-    /// when the session held it already (an old-style one then takes the new
-    /// context), `BufferOverflow` when the session holds its limit.
+    /// when the session held it already (it then takes the new context and
+    /// delivery), `BufferOverflow` when the session holds its limit.
     pub(crate) fn add(&mut self, session: SessionId, sub: Subscription) -> Result<bool, OcaStatus> {
         let key = key_of(&sub);
         let (holder, context) = Holder::of(session, &sub);
@@ -255,6 +367,12 @@ impl Subscriptions {
         max_queued_bytes: usize,
         now: u64,
     ) -> (Vec<SessionId>, u32) {
+        let mut outbox = Outbox {
+            datagrams: core::mem::take(&mut self.datagrams),
+            bytes: self.datagram_bytes,
+            limit: max_queued_bytes,
+            dropped: 0,
+        };
         let mut full = BTreeSet::new();
         let mut dropped: u32 = 0;
         for raised in events {
@@ -271,13 +389,17 @@ impl Subscriptions {
                     let target = Target {
                         sessions: &mut *sessions,
                         full: &mut full,
+                        outbox: &mut outbox,
                         max_queued_bytes,
                         now,
                     };
-                    dropped = dropped.saturating_add(self.deliver_one(raised, holders, target));
+                    dropped = dropped.saturating_add(Self::deliver_one(raised, holders, target));
                 }
             }
         }
+        self.datagrams = outbox.datagrams;
+        self.datagram_bytes = outbox.bytes;
+        self.dropped_datagrams = self.dropped_datagrams.saturating_add(outbox.dropped);
         (full.into_iter().collect(), dropped)
     }
 
@@ -285,14 +407,13 @@ impl Subscriptions {
     /// notifications that did not encode. A session that is gone or is full is passed over with one jump past its
     /// holders, not a walk through them.
     fn deliver_one(
-        &self,
         raised: &RaisedEvent,
-        holders: &BTreeMap<Holder, Vec<u8>>,
+        holders: &BTreeMap<Holder, Held>,
         target: Target<'_>,
     ) -> u32 {
         let mut dropped: u32 = 0;
         let mut rest = holders.range::<Holder, _>(..);
-        while let Some((holder, context)) = rest.next() {
+        while let Some((holder, held)) = rest.next() {
             #[cfg(test)]
             tests::count_visit();
             let session = match target.sessions.get_mut(&holder.session) {
@@ -305,7 +426,15 @@ impl Subscriptions {
                     None => break,
                 },
             };
-            let pdu = notification(raised, holder.subscriber, context);
+            let pdu = notification(raised, holder.subscriber, &held.context);
+            if let Delivery::Datagram(to) = held.delivery {
+                // Lightweight: outside the session's queue, whose bound
+                // and closing rule do not apply.
+                if !target.outbox.push(holder.session, to, &pdu) {
+                    dropped = dropped.saturating_add(1);
+                }
+                continue;
+            }
             match session.queue(&pdu, target.max_queued_bytes, target.now) {
                 Ok(()) => {}
                 Err(QueueError::Full) => {
@@ -319,12 +448,45 @@ impl Subscriptions {
 }
 
 /// Where [`Subscriptions::deliver_one`] queues: the sessions, those found
-/// full so far, the queue limit and the time.
+/// full so far, the datagrams, the queue limit and the time.
 struct Target<'a> {
     sessions: &'a mut BTreeMap<SessionId, Session>,
     full: &'a mut BTreeSet<SessionId>,
+    outbox: &'a mut Outbox,
     max_queued_bytes: usize,
     now: u64,
+}
+
+/// The Lightweight notifications waiting, while a delivery runs.
+struct Outbox {
+    datagrams: VecDeque<Datagram>,
+    bytes: usize,
+    /// The most bytes that may wait: as for one session's queue.
+    limit: usize,
+    /// Dropped during this delivery because the limit was reached or the
+    /// PDU was longer than [`MAX_DATAGRAM_LEN`].
+    dropped: u64,
+}
+
+impl Outbox {
+    /// Adds `pdu` for `session` to `to`; false when it did not encode
+    /// (counted by the caller as an undeliverable notification). One that
+    /// does not fit is dropped and counted here: UDP delivery may lose
+    /// datagrams, and a transport that does not take them must not make
+    /// the device grow.
+    fn push(&mut self, session: SessionId, to: SocketAddr, pdu: &Pdu<'_>) -> bool {
+        let mut bytes = Vec::new();
+        if encode_pdu(pdu, &mut bytes).is_err() {
+            return false;
+        }
+        if bytes.len() > MAX_DATAGRAM_LEN || self.bytes.saturating_add(bytes.len()) > self.limit {
+            self.dropped = self.dropped.saturating_add(1);
+            return true;
+        }
+        self.bytes = self.bytes.saturating_add(bytes.len());
+        self.datagrams.push_back(Datagram { session, to, bytes });
+        true
+    }
 }
 
 /// The property a `PropertyChanged` event with data `data` is about;
@@ -400,6 +562,7 @@ mod tests {
             event: oca_root::EVENT_PROPERTY_CHANGED,
             property: None,
             style,
+            delivery: Delivery::Session,
         }
     }
 
@@ -452,8 +615,12 @@ mod tests {
         let mut t = Subscriptions::new(1);
         assert_eq!(t.add(a, sub(10, old(alloc::vec![1]))), Ok(true));
         assert_eq!(t.add(a, sub(10, old(alloc::vec![2]))), Ok(false));
-        let context = &t.by_key.values().next().unwrap().values().next().unwrap();
-        assert_eq!(context.as_slice(), [2], "a re-add takes the new context");
+        let held = &t.by_key.values().next().unwrap().values().next().unwrap();
+        assert_eq!(
+            held.context.as_slice(),
+            [2],
+            "a re-add takes the new context"
+        );
         t.remove(a, &sub(10, old(Vec::new())));
         assert!(t.by_key.is_empty() && t.counts.is_empty());
         assert_eq!(t.add(a, sub(11, Style::New)), Ok(true));
@@ -482,6 +649,7 @@ mod tests {
                 event: oca_root::EVENT_PROPERTY_CHANGED,
                 property,
                 style,
+                delivery: Delivery::Session,
             };
             match (x >> 28) % 8 {
                 0..=3 => {

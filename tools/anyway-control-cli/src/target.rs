@@ -113,10 +113,11 @@ mod tests {
     /// the same error.
     #[tokio::test]
     async fn oca_and_the_mirror_agree_on_the_same_tree() {
-        let mut dev = Device::new(
-            DeviceInfo::default(),
-            anyway_control_device::Limits::default(),
-        );
+        let mut dev = Device::new(DeviceInfo::default(), {
+            let mut l = anyway_control_device::Limits::default();
+            l.unique_roles = false;
+            l
+        });
         let root = dev.root();
         let ch = dev.add(root, "Ch 1", Block::new()).unwrap();
         for role in ["Gain", "gain", "Mute"] {

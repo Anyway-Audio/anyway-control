@@ -27,6 +27,14 @@
 //! peer that does not read leaves its bytes queued in the device, where
 //! `Limits::max_queued_bytes` bounds them and closes the session.
 //!
+//! Lightweight notifications (AES70-3-2024 6.1, 8.4.3.1.3, 8.4.3.4.3) go
+//! from a UDP socket the server binds at start, one for IPv4 and one for
+//! IPv6 where the system has it, on ports the system chooses; they serve
+//! every session, TCP and WebSocket alike, and receive nothing. Each
+//! notification is one datagram, sent outside the session's queue; one the
+//! system will not send is dropped, as UDP may drop it anyway.
+//! [`ServerBuilder::lightweight`](crate::device::ServerBuilder::lightweight) turns them off.
+//!
 //! With feature `web`, a listener added with
 //! [`ServerBuilder::web`](crate::device::ServerBuilder::web) serves a page's
 //! files and the WebSocket upgrade on one HTTP port (see `web`); each
@@ -42,7 +50,8 @@ use crate::peer::{report_to_stderr, Gate, Policy, Reporter};
 pub use crate::peer::{Admission, IpPrefix, PeerFilter, PeerInfo, Refused};
 #[cfg(feature = "web")]
 use crate::web::WebOptions;
-use anyway_control_device::{Access, Device, Grant, SessionId};
+use anyway_control_device::{Access, Datagram, Device, Grant, SessionId};
+use std::collections::VecDeque;
 use std::future::{poll_fn, Future};
 use std::io;
 use std::net::{Ipv4Addr, SocketAddr};
@@ -52,7 +61,7 @@ use std::sync::Arc;
 use std::task::{Context, Poll};
 use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
-use tokio::net::{TcpListener, ToSocketAddrs};
+use tokio::net::{TcpListener, ToSocketAddrs, UdpSocket};
 use tokio::sync::{mpsc, oneshot};
 use tokio::time::{sleep_until, Instant, Sleep};
 
@@ -111,8 +120,100 @@ pub enum ListenerKind {
 pub struct Bound {
     /// What it speaks.
     pub kind: ListenerKind,
-    /// Its address, with the port the system chose when port 0 was asked.
+    /// Its address, with the port chosen when port 0 was asked.
     pub addr: SocketAddr,
+    /// A private web listener (`WebOptions::private`): not an AES70
+    /// transport, never announced.
+    pub private: bool,
+}
+
+/// The ports an OCP.1 TCP listener may use, and an OCP.1 WebSocket one
+/// beside 80 (AES70-3-2024 8.4.3.1.1, 8.4.3.4.1): the IANA dynamic range
+/// of RFC 6335.
+pub const DYNAMIC_PORTS: core::ops::RangeInclusive<u16> = 49152..=65535;
+
+/// The other port an OCP.1 WebSocket listener may use (AES70-3-2024
+/// 8.4.3.4.1).
+pub const WEB_SOCKET_HTTP_PORT: u16 = 80;
+
+/// Ports tried, at most, when a listener asks for port 0 and the port is
+/// chosen in [`DYNAMIC_PORTS`].
+const PORT_TRIES: u16 = 256;
+
+/// Whether an OCP.1 listener of `kind` may use `port` (AES70-3-2024
+/// 8.4.3.1.1, 8.4.3.4.1).
+pub fn port_allowed(kind: ListenerKind, port: u16) -> bool {
+    match kind {
+        ListenerKind::Tcp => DYNAMIC_PORTS.contains(&port),
+        #[cfg(feature = "web")]
+        ListenerKind::WebSocket => port == WEB_SOCKET_HTTP_PORT || DYNAMIC_PORTS.contains(&port),
+    }
+}
+
+/// The error for a listener asked on a port AES70 does not allow it.
+fn port_refused(kind: ListenerKind, port: u16) -> io::Error {
+    let rule = match kind {
+        ListenerKind::Tcp => "an OCP.1 TCP listener uses 49152 to 65535 (AES70-3-2024 8.4.3.1.1)",
+        #[cfg(feature = "web")]
+        ListenerKind::WebSocket => {
+            "an OCP.1 WebSocket listener uses 80 or 49152 to 65535 (AES70-3-2024 8.4.3.4.1); a page's own listener is WebOptions::private"
+        }
+    };
+    io::Error::new(io::ErrorKind::InvalidInput, format!("port {port}: {rule}"))
+}
+
+/// A listener at `addr` for an OCP.1 listener of `kind`: at its port when
+/// AES70 allows it ([`port_allowed`]; `InvalidInput` otherwise), or, for
+/// port 0, at a free port of [`DYNAMIC_PORTS`], the system's own choice
+/// being anywhere. Unless `private`: then at `addr` as asked.
+async fn bind_listener(
+    addr: SocketAddr,
+    kind: ListenerKind,
+    private: bool,
+) -> io::Result<TcpListener> {
+    if private {
+        return TcpListener::bind(addr).await;
+    }
+    if addr.port() != 0 {
+        if !port_allowed(kind, addr.port()) {
+            return Err(port_refused(kind, addr.port()));
+        }
+        return TcpListener::bind(addr).await;
+    }
+    let span = u32::from(*DYNAMIC_PORTS.end() - *DYNAMIC_PORTS.start()) + 1;
+    let mut at = start_port(span);
+    let mut last = None;
+    for _ in 0..PORT_TRIES {
+        let port = *DYNAMIC_PORTS.start() + u16::try_from(at).unwrap_or(0);
+        match TcpListener::bind(SocketAddr::new(addr.ip(), port)).await {
+            Ok(l) => return Ok(l),
+            // Taken, or kept from programs (Windows' excluded ranges
+            // answer PermissionDenied): the next one.
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    io::ErrorKind::AddrInUse | io::ErrorKind::PermissionDenied
+                ) =>
+            {
+                last = Some(e);
+            }
+            Err(e) => return Err(e),
+        }
+        at = (at + 1) % span;
+    }
+    Err(last.unwrap_or_else(|| io::Error::from(io::ErrorKind::AddrInUse)))
+}
+
+/// Where in a range of `span` ports to start looking: varies from call to
+/// call and from process to process, so that servers started together do
+/// not all try the same ports first.
+fn start_port(span: u32) -> u32 {
+    use std::hash::{BuildHasher, Hasher};
+    static CALLS: AtomicU64 = AtomicU64::new(0);
+    let mut h = std::collections::hash_map::RandomState::new().build_hasher();
+    h.write_u64(CALLS.fetch_add(1, Ordering::Relaxed));
+    h.write_u32(std::process::id());
+    (h.finish() % u64::from(span)) as u32
 }
 
 /// A listener to bind, as the builder was given it.
@@ -131,6 +232,7 @@ pub struct ServerBuilder {
     filter: PeerFilter,
     reporter: Reporter,
     policy: Option<Policy>,
+    lightweight: bool,
 }
 
 impl core::fmt::Debug for ServerBuilder {
@@ -147,6 +249,7 @@ impl core::fmt::Debug for ServerBuilder {
 pub struct Server {
     listeners: Vec<(TcpListener, Web)>,
     bound: Vec<Bound>,
+    udp: Option<Udp>,
     device: Device,
     jobs: mpsc::Receiver<Job>,
     gate: Gate,
@@ -171,23 +274,36 @@ pub struct DeviceHandle {
 }
 
 /// Binds `addr` for `device`: [`Server::builder`] with one TCP
-/// listener. Nothing is accepted until [`Server::run`] runs.
+/// listener, at the first of the addresses `addr` resolves to that binds,
+/// under the port rule of [`ServerBuilder::tcp`]. Nothing is accepted
+/// until [`Server::run`] runs.
 pub async fn serve_tcp(
     device: Device,
     addr: impl ToSocketAddrs,
 ) -> io::Result<(Server, DeviceHandle)> {
-    let listener = TcpListener::bind(addr).await?;
-    Server::builder(device).tcp_listener(listener).start().await
+    let mut last = None;
+    for a in tokio::net::lookup_host(addr).await? {
+        match bind_listener(a, ListenerKind::Tcp, false).await {
+            Ok(listener) => return Server::builder(device).tcp_listener(listener).start().await,
+            Err(e) => last = Some(e),
+        }
+    }
+    Err(last.unwrap_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "no address to bind")))
 }
 
 impl ServerBuilder {
-    /// Adds a TCP listener to bind at `addr` (port 0: the system chooses).
+    /// Adds a TCP listener to bind at `addr`. Its port must be one of
+    /// 49152 to 65535 ([`DYNAMIC_PORTS`], AES70-3-2024 8.4.3.1.1), else
+    /// [`ServerBuilder::start`] fails with `InvalidInput`; port 0 binds a
+    /// free one of those.
     pub fn tcp(mut self, addr: SocketAddr) -> Self {
         self.wanted.push(Wanted::Tcp(addr));
         self
     }
 
-    /// Adds a TCP listener already bound.
+    /// Adds a TCP listener already bound. Its port must be one of 49152 to
+    /// 65535, as for [`ServerBuilder::tcp`], else [`ServerBuilder::start`]
+    /// fails with `InvalidInput`.
     pub fn tcp_listener(mut self, listener: TcpListener) -> Self {
         self.wanted.push(Wanted::TcpListener(listener));
         self
@@ -196,7 +312,11 @@ impl ServerBuilder {
     /// Adds a web listener to bind at `addr` (feature `web`): HTTP, serving
     /// the files of `options` and the WebSocket upgrade to OCP.1, to pages
     /// of the local network only (see `web`). [`Server::bound`] gives its
-    /// port as [`ListenerKind::WebSocket`].
+    /// port as [`ListenerKind::WebSocket`]. Its port must be 80 or one of
+    /// 49152 to 65535 (AES70-3-2024 8.4.3.4.1), else
+    /// [`ServerBuilder::start`] fails with `InvalidInput`; port 0 binds a
+    /// free one of the range. A private listener (`WebOptions::private`)
+    /// may use any port.
     #[cfg(feature = "web")]
     pub fn web(mut self, addr: SocketAddr, options: WebOptions) -> Self {
         self.wanted.push(Wanted::Web(addr, None, Box::new(options)));
@@ -207,7 +327,8 @@ impl ServerBuilder {
     /// cannot be bound (port 80 refused to a program without the right to
     /// it, say, or taken): [`Server::bound`] tells which, and the caller
     /// prints it. Only a failure to bind `fallback` fails
-    /// [`ServerBuilder::start`].
+    /// [`ServerBuilder::start`], or a port either address may not use
+    /// (as for [`ServerBuilder::web`]).
     #[cfg(feature = "web")]
     pub fn web_or(mut self, addr: SocketAddr, fallback: SocketAddr, options: WebOptions) -> Self {
         self.wanted
@@ -292,6 +413,17 @@ impl ServerBuilder {
         })
     }
 
+    /// Whether Lightweight notifications are sent (default yes): UDP
+    /// datagrams to the address a subscription gives, as AES70-3-2024 6.1,
+    /// 8.4.3.1.3 and 8.4.3.4.3 have every OCP.1 transport offer. With
+    /// `false` no UDP socket is bound, and the device answers a Lightweight
+    /// subscription `NotImplemented`. A failure to bind both sockets also
+    /// leaves them off; it does not fail [`ServerBuilder::start`].
+    pub fn lightweight(mut self, on: bool) -> Self {
+        self.lightweight = on;
+        self
+    }
+
     /// Binds everything asked for, in the order given. The first failure
     /// is returned and nothing stays bound; the device goes with the
     /// builder, so a retry (on another port, say) needs a new one. A server with no listener is
@@ -299,24 +431,39 @@ impl ServerBuilder {
     /// it. Nothing is accepted until [`Server::run`] runs.
     pub async fn start(self) -> io::Result<(Server, DeviceHandle)> {
         let ServerBuilder {
-            device,
+            mut device,
             wanted,
             filter,
             reporter,
             policy,
+            lightweight,
         } = self;
         let mut listeners = Vec::with_capacity(wanted.len());
         let mut bound = Vec::with_capacity(wanted.len());
         for w in wanted {
             // On an error the listeners bound so far are dropped: closed.
             let (listener, web) = match w {
-                Wanted::Tcp(addr) => (TcpListener::bind(addr).await?, None),
-                Wanted::TcpListener(listener) => (listener, None),
+                Wanted::Tcp(addr) => (bind_listener(addr, ListenerKind::Tcp, false).await?, None),
+                Wanted::TcpListener(listener) => {
+                    let port = listener.local_addr()?.port();
+                    if !port_allowed(ListenerKind::Tcp, port) {
+                        return Err(port_refused(ListenerKind::Tcp, port));
+                    }
+                    (listener, None)
+                }
                 #[cfg(feature = "web")]
                 Wanted::Web(addr, fallback, options) => {
-                    let listener = match (TcpListener::bind(addr).await, fallback) {
+                    let (kind, private) = (ListenerKind::WebSocket, options.private);
+                    // A port the rule refuses is an error in the asking,
+                    // never a reason to fall back.
+                    for a in std::iter::once(addr).chain(fallback) {
+                        if !private && a.port() != 0 && !port_allowed(kind, a.port()) {
+                            return Err(port_refused(kind, a.port()));
+                        }
+                    }
+                    let listener = match (bind_listener(addr, kind, private).await, fallback) {
                         (Ok(l), _) => l,
-                        (Err(_), Some(fallback)) => TcpListener::bind(fallback).await?,
+                        (Err(_), Some(fallback)) => bind_listener(fallback, kind, private).await?,
                         (Err(e), None) => return Err(e),
                     };
                     (listener, Some(*options))
@@ -331,15 +478,22 @@ impl ServerBuilder {
                     Some(never) => match *never {},
                 },
                 addr: listener.local_addr()?,
+                #[cfg(feature = "web")]
+                private: web.as_ref().is_some_and(|o| o.private),
+                #[cfg(not(feature = "web"))]
+                private: false,
             });
             listeners.push((listener, web));
         }
+        let udp = if lightweight { Udp::bind().await } else { None };
+        device.set_lightweight(udp.is_some());
         let (tx, rx) = mpsc::channel(JOB_QUEUE);
         let refused = Arc::new(AtomicU64::new(0));
         Ok((
             Server {
                 listeners,
                 bound,
+                udp,
                 device,
                 jobs: rx,
                 gate: Gate::new(filter, reporter, Arc::clone(&refused)),
@@ -708,10 +862,87 @@ fn accept_error(e: &io::Error) -> AcceptError {
     }
 }
 
+/// The sockets Lightweight notifications go from, and those taken from
+/// the device and not yet sent.
+struct Udp {
+    v4: Option<UdpSocket>,
+    v6: Option<UdpSocket>,
+    /// Taken from the device, oldest first; more are taken only once these
+    /// are sent, so the device's bound holds.
+    pending: VecDeque<Datagram>,
+    taken: Vec<Datagram>,
+}
+
+impl Udp {
+    /// A socket for each address family the system has, on a port it
+    /// chooses; `None` when neither binds.
+    async fn bind() -> Option<Udp> {
+        let v4 = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).await.ok();
+        let v6 = UdpSocket::bind((std::net::Ipv6Addr::UNSPECIFIED, 0))
+            .await
+            .ok();
+        if v4.is_none() && v6.is_none() {
+            return None;
+        }
+        Some(Udp {
+            v4,
+            v6,
+            pending: VecDeque::new(),
+            taken: Vec::new(),
+        })
+    }
+
+    /// The addresses the sockets are bound to.
+    fn local_addrs(&self) -> Vec<SocketAddr> {
+        [&self.v4, &self.v6]
+            .into_iter()
+            .flatten()
+            .filter_map(|s| s.local_addr().ok())
+            .collect()
+    }
+
+    /// Sends what the device has waiting until a socket is not ready;
+    /// whether anything was sent or dropped. A datagram the system refuses
+    /// (no route, too long, no socket of its family) is dropped.
+    fn poll_send(&mut self, cx: &mut Context<'_>, device: &mut Device) -> bool {
+        let mut progressed = false;
+        loop {
+            if self.pending.is_empty() {
+                device.take_datagrams(&mut self.taken);
+                self.pending.extend(self.taken.drain(..));
+            }
+            let Some(d) = self.pending.front() else {
+                return progressed;
+            };
+            // An IPv4-mapped IPv6 address goes by IPv4.
+            let to = SocketAddr::new(d.to.ip().to_canonical(), d.to.port());
+            let socket = match to {
+                SocketAddr::V4(_) => self.v4.as_ref().or(self.v6.as_ref()),
+                SocketAddr::V6(_) => self.v6.as_ref(),
+            };
+            let to = match (socket, to) {
+                // Only the IPv6 socket: an IPv4 address in mapped form.
+                (Some(s), SocketAddr::V4(v4)) if s.local_addr().is_ok_and(|a| a.is_ipv6()) => {
+                    SocketAddr::new(v4.ip().to_ipv6_mapped().into(), v4.port())
+                }
+                _ => to,
+            };
+            match socket.map(|s| s.poll_send_to(cx, &d.bytes, to)) {
+                Some(Poll::Pending) => return progressed,
+                _ => {
+                    self.pending.pop_front();
+                    progressed = true;
+                }
+            }
+        }
+    }
+}
+
 /// Everything the server's task owns while it runs.
 struct State {
     device: Device,
     listeners: Vec<Listener>,
+    udp: Option<Udp>,
     jobs: Option<mpsc::Receiver<Job>>,
     gate: Gate,
     policy: Option<Policy>,
@@ -970,6 +1201,11 @@ impl State {
             progressed |= c.poll_read(cx, &mut self.device, &mut self.buf, now);
         }
 
+        // Last, so that what this turn raised goes now.
+        if let Some(udp) = &mut self.udp {
+            progressed |= udp.poll_send(cx, &mut self.device);
+        }
+
         if progressed {
             Poll::Ready(Ok(()))
         } else {
@@ -988,6 +1224,7 @@ impl Server {
             filter: PeerFilter::default(),
             reporter: report_to_stderr(),
             policy: None,
+            lightweight: true,
         }
     }
 
@@ -995,6 +1232,13 @@ impl Server {
     /// ports the system chose.
     pub fn bound(&self) -> &[Bound] {
         &self.bound
+    }
+
+    /// The addresses Lightweight notifications are sent from (one per
+    /// address family bound); empty when they are off
+    /// ([`ServerBuilder::lightweight`]).
+    pub fn lightweight_addrs(&self) -> Vec<SocketAddr> {
+        self.udp.as_ref().map(Udp::local_addrs).unwrap_or_default()
     }
 
     /// The first listener's address (with the port chosen when the address
@@ -1026,6 +1270,7 @@ impl Server {
         let Server {
             listeners,
             bound,
+            udp,
             device,
             jobs,
             gate,
@@ -1050,6 +1295,7 @@ impl Server {
                     }
                 })
                 .collect(),
+            udp,
             jobs: Some(jobs),
             gate,
             policy,

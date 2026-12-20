@@ -111,21 +111,35 @@ pub(crate) fn inputs(param_count: u8, params: &[u8], needed: u8) -> Result<Reade
     Ok(Reader::new(params))
 }
 
-/// The next input, or `ParameterError` when it does not decode.
+/// The next input: `ParameterError` when no byte of it is there (a
+/// parameter missing), `BadFormat` when its bytes do not decode (a
+/// parameter in an invalid format: a value cut short, text that is not
+/// UTF-8, an enum value the model does not list). The two statuses' meanings
+/// are the model's (`OcaStatus`, Annex A of AES70-2-2024).
 pub(crate) fn input<T: Decode>(r: &mut Reader<'_>) -> Result<T, OcaStatus> {
-    T::decode(r).map_err(|_| OcaStatus::ParameterError)
+    let none_left = r.remaining() == 0;
+    T::decode(r).map_err(|_| {
+        if none_left {
+            OcaStatus::ParameterError
+        } else {
+            OcaStatus::BadFormat
+        }
+    })
 }
 
 /// After the `typed` inputs: a call that gave exactly that many parameters
 /// may have no bytes left, and one that claims more (extra parameters, or an
 /// opaque last input) must have bytes left, since every OCP.1 value takes at
-/// least one byte. Extra parameters that have bytes are ignored.
+/// least one byte. Extra parameters that have bytes are ignored. Bytes
+/// past the parameters given are `BadFormat`; parameters claimed with no
+/// bytes for them are missing: `ParameterError`.
 pub(crate) fn inputs_end(r: &Reader<'_>, param_count: u8, typed: u8) -> Result<(), OcaStatus> {
     let bytes_left = r.remaining() != 0;
-    if bytes_left != (param_count > typed) {
-        return Err(OcaStatus::ParameterError);
+    match (bytes_left, param_count > typed) {
+        (true, false) => Err(OcaStatus::BadFormat),
+        (false, true) => Err(OcaStatus::ParameterError),
+        _ => Ok(()),
     }
-    Ok(())
 }
 
 /// Encodes `count` outputs to `out` with `encode`: `Ok(count)`, or

@@ -849,9 +849,14 @@ fn subscribe_unknown_object_is_bad_ono() {
     assert_eq!(r, Err(OcaStatus::BadONo));
 }
 
+/// AES70-3-2024 8.4.3.1.3: Lightweight needs a transport that sends UDP
+/// datagrams. A device whose transport has none (the default, as for a
+/// page's device in a browser) answers NotImplemented, and nothing is
+/// subscribed.
 #[test]
-fn lightweight_is_not_implemented() {
+fn lightweight_without_datagrams_is_not_implemented() {
     let (mut dev, g) = device();
+    assert!(!dev.lightweight());
     let mut p = Peer::connect(&mut dev);
     let r: Result<(), _> = p.call(
         &mut dev,
@@ -860,7 +865,7 @@ fn lightweight_is_not_implemented() {
         &(changed(g), LIGHTWEIGHT, Vec::<u8>::new()),
     );
     assert_eq!(r, Err(OcaStatus::NotImplemented));
-    // Delivery elsewhere than this session.
+    // Normal mode with a destination: Normal has no other path.
     let r: Result<(), _> = p.call(
         &mut dev,
         SUBSCRIPTION_MANAGER,
@@ -883,6 +888,9 @@ fn lightweight_is_not_implemented() {
     assert_eq!(r, Err(OcaStatus::NotImplemented));
     set_gain(&mut p, &mut dev, g, 1.0);
     assert!(p.take_notifications().is_empty());
+    let mut out = Vec::new();
+    dev.take_datagrams(&mut out);
+    assert!(out.is_empty());
 }
 
 #[test]

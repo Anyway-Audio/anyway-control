@@ -342,8 +342,8 @@ async fn member_announcement_past_the_queue_closes_the_socket() {
     handle
         .with(|d| {
             let root = d.root();
-            for _ in 0..1000 {
-                d.add(root, "m", Mute::new("", false)).unwrap();
+            for i in 0..1000 {
+                d.add(root, &format!("m{i}"), Mute::new("", false)).unwrap();
             }
         })
         .await

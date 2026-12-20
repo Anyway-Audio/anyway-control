@@ -27,8 +27,8 @@ use crate::adaptation::{self, Adaptation};
 use crate::change::{Change, ChangeSource};
 use crate::host::{with, Cell, Host};
 use crate::model::{
-    Applied, EndpointId, Fine, MapEntry, NewSender, PortRef, ReceiverConfig, ReceiverStatus,
-    SendAt, SendFine, SenderConfig, SenderStatus, StreamRef,
+    Applied, EndpointId, FaceObject, Fine, MapEntry, NewSender, PortRef, ReceiverConfig,
+    ReceiverStatus, SendAt, SendFine, SenderConfig, SenderStatus, StreamRef,
 };
 use crate::numbers::{caps, error_halt, flags, MAX_SETTABLE_PORTS};
 
@@ -385,6 +385,39 @@ pub(crate) fn submit(
     h.apply(now, src, change).map_err(|r| r.status())
 }
 
+/// The Label of `object`: the host's, else its role.
+pub(crate) fn label_of(h: &dyn Host, object: FaceObject) -> String {
+    h.object_label(object)
+        .unwrap_or_else(|| object.role().to_string())
+}
+
+/// SetLabel on one of the face's objects (AES70-1-2024 8.3.2: every
+/// object but a manager has a writable Label): at most `MAX_TEXT_LEN`
+/// bytes (ParameterOutOfRange past it), then the checks of every change,
+/// then the host, which saves it. `PropertyChanged` for `property` is
+/// raised when the Label read back differs from the one before.
+pub(crate) fn set_object_label(
+    cell: &dyn crate::host::DynCell,
+    cx: &mut Context<'_>,
+    object: FaceObject,
+    label: String,
+    property: anyway_control_device::model::PropertyId,
+) -> Result<(), OcaStatus> {
+    if label.len() > anyway_control_device::MAX_TEXT_LEN {
+        return Err(OcaStatus::ParameterOutOfRange);
+    }
+    let src = ChangeSource::of(cx.grant());
+    let (before, after) = with(cell, |h| {
+        let before = label_of(&*h, object);
+        submit(h, &src, Change::SetObjectLabel { object, label })?;
+        Ok::<_, OcaStatus>((before, label_of(&*h, object)))
+    })?;
+    if before != after {
+        cx.property_changed(property, &after);
+    }
+    Ok(())
+}
+
 /// The two checks before a change: the session's role meets its need, then
 /// the host's authorize hook.
 pub(crate) fn permit(h: &dyn Host, src: &ChangeSource, change: &Change) -> Result<(), OcaStatus> {
@@ -630,8 +663,26 @@ impl Transport {
 impl OcaRoot for Transport {}
 
 impl OcaNetworkApplication for Transport {
+    /// The host's Label for it, else its role.
     fn get_label(&mut self, _cx: &mut Context<'_>) -> Result<String, OcaStatus> {
-        Ok(crate::numbers::roles::STREAMS.to_string())
+        Ok(with(&*self.cell, |h| label_of(&*h, FaceObject::Streams)))
+    }
+
+    /// Administer, as every Label is (AES70-1-2024 8.3.2); kept by the
+    /// host.
+    fn set_label(&mut self, cx: &mut Context<'_>, label: String) -> Result<(), OcaStatus> {
+        set_object_label(
+            &*self.cell,
+            cx,
+            FaceObject::Streams,
+            label,
+            anyway_control_device::model::oca_network_application::PROP_LABEL,
+        )
+    }
+
+    /// The device core's Adaptation Identifier (AES70-1-2024 7.1).
+    fn get_adaptation_identifier(&mut self, _cx: &mut Context<'_>) -> Result<String, OcaStatus> {
+        Ok(crate::numbers::adaptation::IDENTIFIER.to_string())
     }
 
     /// The block holding it, as the device's agents answer.

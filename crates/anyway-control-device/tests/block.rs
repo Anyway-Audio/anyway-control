@@ -265,7 +265,7 @@ fn by_role_path() {
 
 #[test]
 fn more_results_than_a_list_carries_is_buffer_overflow() {
-    let mut dev = Device::new(DeviceInfo::default(), Limits::default());
+    let mut dev = Device::new(DeviceInfo::default(), any_roles());
     let root = dev.root();
     for _ in 0..=u16::MAX {
         dev.add(root, "x", Block::new()).unwrap();
@@ -312,8 +312,11 @@ fn block_with_label() {
     assert_eq!(label, "");
 }
 
+/// A comparison type the model's enum does not list does not decode: a
+/// parameter in an invalid format, BadFormat (AES70-2-2024 Annex A,
+/// OcaStatus).
 #[test]
-fn unknown_comparison_type_is_parameter_error() {
+fn unknown_comparison_type_is_bad_format() {
     let mut dev = device();
     let mut p = Peer::connect(&mut dev);
     let r: Result<(Vec<OcaActionObjectSearchResult>,), OcaStatus> = p.call(
@@ -322,7 +325,7 @@ fn unknown_comparison_type_is_parameter_error() {
         oca_block::FIND_ACTION_OBJECTS_BY_ROLE,
         &("Gain".to_string(), 6u8, ANY_CLASS, Flags::ONo),
     );
-    assert_eq!(r, Err(OcaStatus::ParameterError));
+    assert_eq!(r, Err(OcaStatus::BadFormat));
 }
 
 #[test]
@@ -410,7 +413,7 @@ fn member_list_too_long_to_announce_is_dropped() {
     use anyway_control_model::{
         oca_subscription_manager as sm, OcaEvent, OcaEventID, OcaNotificationDeliveryMode,
     };
-    let mut dev = Device::new(DeviceInfo::default(), Limits::default());
+    let mut dev = Device::new(DeviceInfo::default(), any_roles());
     let root = dev.root();
     let big = dev.add(root, "Big", Block::new()).unwrap();
     for _ in 0..u16::MAX {
@@ -485,7 +488,7 @@ fn change(pdu: &[u8]) -> (u32, anyway_control_model::PropertyId, Option<Vec<u32>
 /// carrying the final list: linear bytes, not one whole list per add.
 #[test]
 fn many_adds_between_outputs_announce_the_members_once() {
-    let mut dev = Device::new(DeviceInfo::default(), Limits::default());
+    let mut dev = Device::new(DeviceInfo::default(), any_roles());
     let root = dev.root();
     let ch1 = dev.add(root, "Ch 1", Block::new()).unwrap();
     let mut p = Peer::connect(&mut dev);
@@ -569,7 +572,7 @@ fn member_change_comes_before_what_follows_it() {
 /// as dropped.
 #[test]
 fn unwatched_adds_announce_nothing_later() {
-    let mut dev = Device::new(DeviceInfo::default(), Limits::default());
+    let mut dev = Device::new(DeviceInfo::default(), any_roles());
     let root = dev.root();
     let ch1 = dev.add(root, "Ch 1", Block::new()).unwrap();
     let mut p = Peer::connect(&mut dev);
@@ -665,4 +668,12 @@ fn member_change_pending_when_a_session_leaves() {
     dev.add(ch1, "b", Mute::new("", false)).unwrap();
     dev.disconnect(p.session());
     assert_eq!(dev.dropped_events(), 0);
+}
+
+/// Limits that let block members share a role (`Limits::unique_roles`
+/// off), for trees of many like members.
+fn any_roles() -> Limits {
+    let mut l = Limits::default();
+    l.unique_roles = false;
+    l
 }

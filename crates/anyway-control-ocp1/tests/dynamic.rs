@@ -32,16 +32,19 @@ fn skip_v6_list_of_f32() {
     assert_eq!(r.remaining(), 0);
 }
 
+/// AES70-1-2024 0.2 (Compatibility): a controller of this edition keeps
+/// working with a device of a newer one. The dynamic codec reads an enum
+/// value the model does not list as the number received, inside a struct
+/// too; encoding one stays refused.
 #[test]
 fn level_meter_law_unknown_and_proprietary_values() {
     let desc = type_desc("OcaLevelMeterLaw").unwrap();
     assert_eq!(
         decode_value(&desc, &mut Reader::new(&hex("64"))),
-        Err(DecodeError::UnknownEnumValue {
-            type_name: "OcaLevelMeterLaw",
-            value: 100
-        })
+        Ok(Value::Enum(100))
     );
+    let mut out = Vec::new();
+    assert!(encode_value(&desc, &Value::Enum(100), &mut out).is_err());
     assert_eq!(
         decode_value(&desc, &mut Reader::new(&hex("c8"))),
         Ok(Value::Enum(200))

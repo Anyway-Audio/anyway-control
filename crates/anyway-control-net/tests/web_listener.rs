@@ -648,10 +648,64 @@ async fn a_flood_of_refusals_displaces_only_itself() {
     drop(downloads);
 }
 
+/// A listener on 127.0.0.1 at a port an OCP.1 WebSocket listener may use
+/// (AES70-3-2024 8.4.3.4.1).
+fn in_range() -> std::net::TcpListener {
+    anyway_control_net::device::DYNAMIC_PORTS
+        .rev()
+        .find_map(|port| std::net::TcpListener::bind(("127.0.0.1", port)).ok())
+        .expect("a free port in 49152 to 65535")
+}
+
+/// AES70-3-2024 8.4.3.4.1: an OCP.1 WebSocket listener uses 80 or 49152
+/// to 65535; port 0 binds one of the range. A private listener (a page's
+/// own, never announced) may use any port, and says so in `bound`.
+#[tokio::test]
+async fn web_ports_are_held_to_the_rule_unless_private() {
+    use anyway_control_net::device::{port_allowed, DYNAMIC_PORTS};
+    assert!(port_allowed(ListenerKind::WebSocket, 80));
+    assert!(port_allowed(ListenerKind::WebSocket, 49152));
+    assert!(!port_allowed(ListenerKind::WebSocket, 8080));
+    assert!(!port_allowed(ListenerKind::WebSocket, 443));
+    let dev = || Device::new(DeviceInfo::default(), Default::default());
+    let at = |port| SocketAddr::from(([127, 0, 0, 1], port));
+    let outside = (1024u16..49152)
+        .rev()
+        .find(|&p| std::net::TcpListener::bind(("127.0.0.1", p)).is_ok())
+        .expect("a free port below 49152");
+    let e = Server::builder(dev())
+        .web(at(outside), WebOptions::default())
+        .start()
+        .await
+        .unwrap_err();
+    assert_eq!(e.kind(), std::io::ErrorKind::InvalidInput);
+    // A refused port is not a reason to fall back.
+    let e = Server::builder(dev())
+        .web_or(at(outside), loopback(), WebOptions::default())
+        .start()
+        .await
+        .unwrap_err();
+    assert_eq!(e.kind(), std::io::ErrorKind::InvalidInput);
+    let (server, _) = Server::builder(dev())
+        .web(loopback(), WebOptions::default())
+        .start()
+        .await
+        .unwrap();
+    assert!(DYNAMIC_PORTS.contains(&server.bound()[0].addr.port()));
+    assert!(!server.bound()[0].private);
+    let (server, _) = Server::builder(dev())
+        .web(at(outside), WebOptions::default().private())
+        .start()
+        .await
+        .unwrap();
+    assert_eq!(server.bound()[0].addr.port(), outside);
+    assert!(server.bound()[0].private);
+}
+
 /// `web_or`: the first address when it can be bound, else the fallback.
 #[tokio::test]
 async fn web_or_falls_back_when_the_port_is_taken() {
-    let taken = std::net::TcpListener::bind(loopback()).unwrap();
+    let taken = in_range();
     let taken_addr = taken.local_addr().unwrap();
     let (server, _) = Server::builder(Device::new(DeviceInfo::default(), Default::default()))
         .web_or(taken_addr, loopback(), WebOptions::default())
@@ -666,10 +720,7 @@ async fn web_or_falls_back_when_the_port_is_taken() {
     assert_ne!(addr.port(), 0);
 
     // Free: the first address is used.
-    let free = {
-        let l = std::net::TcpListener::bind(loopback()).unwrap();
-        l.local_addr().unwrap()
-    };
+    let free = in_range().local_addr().unwrap();
     let (server, _) = Server::builder(Device::new(DeviceInfo::default(), Default::default()))
         .web_or(free, taken_addr, WebOptions::default())
         .start()

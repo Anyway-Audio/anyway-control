@@ -39,7 +39,8 @@ pub const MAX_DOMAIN: u8 = 127;
 
 const CLASS_ID: [u16; 6] = numbers::class_id(class_index::DEVICE);
 
-const SET_LABEL: MethodId = MethodId { level: 2, index: 2 };
+const GET_LABEL: MethodId = anyway_control_device::model::oca_agent::GET_LABEL;
+const SET_LABEL: MethodId = anyway_control_device::model::oca_agent::SET_LABEL;
 
 const fn param(name: &'static str, type_name: &'static str, ty: TypeDesc) -> ParamInfo {
     ParamInfo {
@@ -597,11 +598,11 @@ impl AnywayDevice {
 }
 
 fn none(param_count: u8, params: &[u8]) -> Result<(), OcaStatus> {
-    <() as Params>::decode_params(param_count, params).map_err(|_| OcaStatus::ParameterError)
+    <() as Params>::decode_params(param_count, params).map_err(crate::wire::decode_status)
 }
 
 fn inputs<P: Params>(param_count: u8, params: &[u8]) -> Result<P, OcaStatus> {
-    P::decode_params(param_count, params).map_err(|_| OcaStatus::ParameterError)
+    P::decode_params(param_count, params).map_err(crate::wire::decode_status)
 }
 
 impl OcaRoot for AnywayDevice {}
@@ -773,7 +774,24 @@ impl Object for AnywayDevice {
                 )?;
                 Ok(0)
             }
-            SET_LABEL => Err(OcaStatus::NotImplemented),
+            GET_LABEL => {
+                inputs::<()>(param_count, params)?;
+                let label = with(&*self.cell, |h| {
+                    crate::transport::label_of(&*h, crate::model::FaceObject::Device)
+                });
+                output(out, &label)
+            }
+            SET_LABEL => {
+                let (label,) = inputs::<(String,)>(param_count, params)?;
+                crate::transport::set_object_label(
+                    &*self.cell,
+                    cx,
+                    crate::model::FaceObject::Device,
+                    label,
+                    anyway_control_device::model::oca_agent::PROP_LABEL,
+                )?;
+                Ok(0)
+            }
             _ if method.level == 3 => Err(OcaStatus::BadMethod),
             _ => dispatch_oca_agent(self, cx, method, param_count, params, out),
         }

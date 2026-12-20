@@ -24,10 +24,11 @@ struct Rig {
 
 impl Rig {
     fn new(limits: MirrorLimits) -> Rig {
-        let mut dev = Device::new(
-            DeviceInfo::default(),
-            anyway_control_device::Limits::default(),
-        );
+        let mut dev = Device::new(DeviceInfo::default(), {
+            let mut l = anyway_control_device::Limits::default();
+            l.unique_roles = false;
+            l
+        });
         let block = dev.add(dev.root(), "Ch 1", Block::new()).unwrap();
         let gain = dev
             .add(block, "Gain", Gain::new("Gain", -80.0..=12.0, 0.0))
@@ -281,10 +282,11 @@ fn read_back(m: &Mirror, printed: &str) -> Result<u32, String> {
 
 #[test]
 fn same_role_siblings_print_as_object_numbers() {
-    let mut dev = Device::new(
-        DeviceInfo::default(),
-        anyway_control_device::Limits::default(),
-    );
+    let mut dev = Device::new(DeviceInfo::default(), {
+        let mut l = anyway_control_device::Limits::default();
+        l.unique_roles = false;
+        l
+    });
     let root = dev.root();
     let sensors = dev.add(root, "Sensors", Block::new()).unwrap();
     let a = dev
@@ -344,10 +346,11 @@ fn same_role_siblings_print_as_object_numbers() {
 /// from then on.
 #[test]
 fn printed_paths_are_built_once_per_tree_change() {
-    let mut dev = Device::new(
-        DeviceInfo::default(),
-        anyway_control_device::Limits::default(),
-    );
+    let mut dev = Device::new(DeviceInfo::default(), {
+        let mut l = anyway_control_device::Limits::default();
+        l.unique_roles = false;
+        l
+    });
     let root = dev.root();
     let gain = dev
         .add(root, "Peak", Gain::new("Gain", -80.0..=12.0, 0.0))

@@ -68,7 +68,7 @@ async fn ended(mut state: watch::Receiver<AnnouncementState>) {
 
 /// Announces the device that `server` serves: one service per listener
 /// of `Server::bound` (TCP as `_oca._tcp`, the web listener as
-/// `_ocaws._tcp` at `options.ws_path`), under the device name read
+/// `_ocaws._tcp` at `options.ws_path`; a private web listener not at all), under the device name read
 /// through `device`, followed as it changes (read every
 /// `options.name_poll`). Nothing is registered until the name is first
 /// read, which waits until `Server::run` is being polled.
@@ -89,6 +89,8 @@ pub fn announce_server<E: Engine>(
     let listeners: Vec<Listener> = server
         .bound()
         .iter()
+        // A private web listener (a page's own) is not an AES70 transport.
+        .filter(|b| !b.private)
         .filter_map(|b| match b.kind {
             ListenerKind::Tcp => Some(Listener::tcp(b.addr)),
             #[cfg(feature = "server-web")]

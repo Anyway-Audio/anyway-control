@@ -16,30 +16,49 @@ use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use anyway_control_model::{
-    object_numbers, oca_root, MethodId, OcaClassID, OcaClassIdentification, OcaLockState,
-    OcaStatus, FIRST_FREE_ONO, ROOT_BLOCK_ONO,
+    object_numbers, oca_root, ClassInfo, MethodId, OcaClassID, OcaClassIdentification,
+    OcaLockState, OcaStatus, FIRST_FREE_ONO, ROOT_BLOCK_ONO,
 };
 use anyway_control_ocp1::{decode_pdu, Command, Encode, KeepAlive, Pdu, Response, MIN_PDU_LEN};
 use core::fmt;
 
-/// The managers' fixed object numbers.
+/// The managers' fixed object numbers, each with its manager class
+/// (AES70-1-2024 8.2).
 #[allow(deprecated)]
-const MANAGER_NUMBERS: &[u32] = &[
-    object_numbers::DEVICE_MANAGER,
-    object_numbers::SECURITY_MANAGER,
-    object_numbers::FIRMWARE_MANAGER,
-    object_numbers::SUBSCRIPTION_MANAGER,
-    object_numbers::POWER_MANAGER,
-    object_numbers::NETWORK_MANAGER,
-    object_numbers::MEDIA_CLOCK_MANAGER,
-    object_numbers::LIBRARY_MANAGER,
-    object_numbers::AUDIO_PROCESSING_MANAGER,
-    object_numbers::DEVICE_TIME_MANAGER,
-    object_numbers::TASK_MANAGER,
-    object_numbers::CODING_MANAGER,
-    object_numbers::DIAGNOSTIC_MANAGER,
-    object_numbers::LOCK_MANAGER,
-];
+static MANAGER_NUMBERS: &[(u32, &ClassInfo)] = {
+    use anyway_control_model as m;
+    &[
+        (object_numbers::DEVICE_MANAGER, &m::OCA_DEVICE_MANAGER),
+        (object_numbers::SECURITY_MANAGER, &m::OCA_SECURITY_MANAGER),
+        (object_numbers::FIRMWARE_MANAGER, &m::OCA_FIRMWARE_MANAGER),
+        (
+            object_numbers::SUBSCRIPTION_MANAGER,
+            &m::OCA_SUBSCRIPTION_MANAGER,
+        ),
+        (object_numbers::POWER_MANAGER, &m::OCA_POWER_MANAGER),
+        (object_numbers::NETWORK_MANAGER, &m::OCA_NETWORK_MANAGER),
+        (
+            object_numbers::MEDIA_CLOCK_MANAGER,
+            &m::OCA_MEDIA_CLOCK_MANAGER,
+        ),
+        (object_numbers::LIBRARY_MANAGER, &m::OCA_LIBRARY_MANAGER),
+        (
+            object_numbers::AUDIO_PROCESSING_MANAGER,
+            &m::OCA_AUDIO_PROCESSING_MANAGER,
+        ),
+        (
+            object_numbers::DEVICE_TIME_MANAGER,
+            &m::OCA_DEVICE_TIME_MANAGER,
+        ),
+        (object_numbers::TASK_MANAGER, &m::OCA_TASK_MANAGER),
+        (object_numbers::CODING_MANAGER, &m::OCA_CODING_MANAGER),
+        (
+            object_numbers::DIAGNOSTIC_MANAGER,
+            &m::OCA_DIAGNOSTIC_MANAGER,
+        ),
+        (object_numbers::LOCK_MANAGER, &m::OCA_LOCK_MANAGER),
+    ]
+};
 
 /// A response message without its parameters: size, handle, status, count.
 const RESPONSE_FIXED: usize = 10;
@@ -183,6 +202,8 @@ impl Device {
     ) -> Result<Handle<T>, AddError> {
         self.check_parent(parent)?;
         Self::check_role(role)?;
+        self.check_unique_role(parent.ono(), role)?;
+        Self::check_class(&object)?;
         let mut ono = self.next_ono;
         while self.tree.contains(ono) {
             ono = ono.checked_add(1).ok_or(AddError::ObjectNumberInUse)?;
@@ -206,14 +227,21 @@ impl Device {
     ) -> Result<Handle<T>, AddError> {
         self.check_parent(parent)?;
         Self::check_role(role)?;
+        Self::check_class(&object)?;
         if self.tree.contains(ono) {
             return Err(AddError::ObjectNumberInUse);
         }
         let parent = if ono >= FIRST_FREE_ONO {
+            self.check_unique_role(parent.ono(), role)?;
             Some(parent.ono())
-        } else if MANAGER_NUMBERS.contains(&ono)
-            && object.class().is_a(&anyway_control_model::OCA_MANAGER)
-        {
+        } else if let Some((_, manager)) = MANAGER_NUMBERS.iter().find(|(n, _)| *n == ono) {
+            let class = object.class();
+            if !class.is_a(&anyway_control_model::OCA_MANAGER) {
+                return Err(AddError::ReservedObjectNumber);
+            }
+            if !class.is_a(manager) {
+                return Err(AddError::WrongManager);
+            }
             None
         } else {
             return Err(AddError::ReservedObjectNumber);
@@ -546,6 +574,40 @@ impl Device {
         }
     }
 
+    /// Tells the device whether its transport sends Lightweight
+    /// notifications, UDP datagrams to the address a subscription gives
+    /// (AES70-3-2024 6.1, 8.4.3.1.3, 8.4.3.4.3); off by default, when
+    /// Lightweight subscriptions are answered `NotImplemented`. With it on,
+    /// the transport takes them with [`Device::take_datagrams`] and sends
+    /// each as one datagram. Turned off, subscriptions held keep their
+    /// datagrams coming until they end. (Provisional.)
+    pub fn set_lightweight(&mut self, on: bool) {
+        self.subscriptions.set_lightweight(on);
+    }
+
+    /// Whether Lightweight subscriptions are taken ([`Device::set_lightweight`]).
+    pub fn lightweight(&self) -> bool {
+        self.subscriptions.lightweight()
+    }
+
+    /// Moves the Lightweight notifications waiting, oldest first, to the
+    /// end of `out`, after announcing pending member changes as
+    /// [`Device::transmit`] does. Each is one whole PDU for one UDP
+    /// datagram; they never pass through a session's queue. At most
+    /// `Limits::max_queued_bytes` of them wait: past that, and for one
+    /// longer than a datagram can carry, they are dropped and counted
+    /// ([`Device::dropped_datagrams`]).
+    pub fn take_datagrams(&mut self, out: &mut Vec<crate::Datagram>) {
+        self.deliver(&[]);
+        self.subscriptions.take_datagrams(out);
+    }
+
+    /// Lightweight notifications dropped so far, device-wide, because too
+    /// many were waiting or one was too long for a datagram.
+    pub fn dropped_datagrams(&self) -> u64 {
+        self.subscriptions.dropped_datagrams()
+    }
+
     /// The earliest time at which [`Device::handle_timeout`] has something
     /// to do; `None` when no session has a heartbeat.
     ///
@@ -553,16 +615,57 @@ impl Device {
     /// then queues a keep-alive of its own after one interval with nothing
     /// queued for the session, and closes the session after three intervals
     /// with nothing received.
+    ///
+    /// A session holding a lock also has one: when it has been silent for
+    /// `Limits::lock_silence_ms`, its locks are released.
     pub fn next_timeout(&self) -> Option<u64> {
-        self.sessions.values().filter_map(Session::next_due).min()
+        let heartbeats = self.sessions.values().filter_map(Session::next_due).min();
+        let silences = self.lock_deadlines().map(|(_, at)| at).min();
+        heartbeats.into_iter().chain(silences).min()
     }
 
-    /// Does what is due at `now`: queues keep-alives and closes sessions
-    /// that have been silent for three intervals. A keep-alive that would
-    /// take a session's queue past `Limits::max_queued_bytes` closes it.
+    /// For each session holding a lock, when its silence ends its locks
+    /// (`Limits::lock_silence_ms`); none when that is off or no lock is in
+    /// force.
+    fn lock_deadlines(&self) -> impl Iterator<Item = (SessionId, u64)> + '_ {
+        let silence = self
+            .limits
+            .lock_silence_ms
+            .filter(|_| self.tree.locks().any());
+        // One pass over the locks, then a lookup per holder: not a scan of
+        // every lock for every session.
+        let holders = silence
+            .map(|_| self.tree.locks().holders())
+            .unwrap_or_default();
+        holders.into_iter().filter_map(move |s| {
+            let session = self.sessions.get(&s)?;
+            let at = session.last_received().checked_add(silence?)?;
+            Some((s, at))
+        })
+    }
+
+    /// Does what is due at `now`: queues keep-alives, closes sessions
+    /// that have been silent for three intervals, and releases the locks
+    /// of sessions silent for `Limits::lock_silence_ms` (AES70-1-2024 26),
+    /// announcing their end. A keep-alive that would take a session's queue
+    /// past `Limits::max_queued_bytes` closes it.
     pub fn handle_timeout(&mut self, now: u64) {
         let now = self.advance(now);
         self.deliver(&[]);
+        let silent: Vec<SessionId> = self
+            .lock_deadlines()
+            .filter(|&(_, at)| now >= at)
+            .map(|(s, _)| s)
+            .collect();
+        if !silent.is_empty() {
+            let mut events = Vec::new();
+            for s in silent {
+                for ono in self.tree.locks_mut().release_session(s) {
+                    lock_changed(&self.tree, ono, OcaLockState::NoLock, &mut events);
+                }
+            }
+            self.deliver(&events);
+        }
         let limit = self.limits.max_queued_bytes;
         let mut closing = Vec::new();
         for (&s, session) in &mut self.sessions {
@@ -674,6 +777,34 @@ impl Device {
         } else {
             Ok(())
         }
+    }
+
+    /// AES70-1-2024 8.3.1: roles are unique within a block. The role is
+    /// compared as it would be stored (cut to the text limit).
+    fn check_unique_role(&self, block: u32, role: &str) -> Result<(), AddError> {
+        if !self.limits.unique_roles {
+            return Ok(());
+        }
+        let role = cut_text(role.to_string());
+        let taken = self
+            .tree
+            .children(block)
+            .iter()
+            .any(|&m| self.tree.role(m) == Some(role.as_str()));
+        if taken {
+            Err(AddError::RoleInUse)
+        } else {
+            Ok(())
+        }
+    }
+
+    /// AES70-1-2024 6.2.2.5: the object's class ID keeps the Lineage Key
+    /// rules.
+    fn check_class<T: Object>(object: &T) -> Result<(), AddError> {
+        object
+            .class()
+            .check_class_id()
+            .map_err(AddError::BadClassId)
     }
 
     fn check_parent(&self, parent: Handle<Block>) -> Result<(), AddError> {
@@ -1064,8 +1195,9 @@ mod tests {
     fn unwatched_adds_keep_nothing() {
         let mut dev = Device::new(DeviceInfo::default(), Limits::default());
         let root = dev.root();
-        for _ in 0..1000 {
-            dev.add(root, "m", Block::new()).unwrap();
+        for i in 0..1000 {
+            dev.add(root, &alloc::format!("m{i}"), Block::new())
+                .unwrap();
         }
         assert!(dev.stale_members.is_empty());
     }

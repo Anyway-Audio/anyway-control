@@ -9,6 +9,83 @@ note were written under the old names and stay as written.
 
 ## Unreleased
 
+AES70 conformance fixes from the 2026-12-20 audit. Each has a test that
+cites its clause.
+
+- `anyway-control-device`, `anyway-control-net`: Lightweight
+  notifications (AES70-3-2024 8.4.3.1.3). A Lightweight subscription sends
+  each notification as one UDP datagram to the Ocp1IPNetworkAddress given;
+  an empty address, or an empty blob, means the subscriber. A destination
+  that does not decode answers BadFormat. Port 0, or an empty address with
+  no peer address, answers ParameterError. A session that may not
+  administer the device may name only its own address, its IPv6 scope
+  kept (PermissionDenied otherwise): a viewer or operator cannot make the
+  device send to another host. Without datagrams a Lightweight
+  subscription still answers NotImplemented. New API:
+  `Device::set_lightweight`, `lightweight`, `take_datagrams` and
+  `dropped_datagrams`, and the `Datagram` struct. At most
+  `Limits::max_queued_bytes` of datagrams wait; the rest are dropped and
+  counted. **Behaviour change:** `ServerBuilder::lightweight(on)` is on by
+  default, so every server now binds a UDP socket per address family
+  (unspecified address, any port); `lightweight(false)` binds none. `Server::lightweight_addrs()` is
+  also new.
+- `anyway-control-net`, **Breaking:** listeners are held to the AES70-3-2024
+  port ranges (8.4.3.1.1, 8.4.3.4.1). TCP must use 49152 to 65535;
+  WebSocket must use 80 or 49152 to 65535. `start` refuses another port
+  with `InvalidInput`, a listener bound by the caller
+  (`ServerBuilder::tcp_listener`) included, and a refused port is never a reason to fall back.
+  Port 0 now picks a free port in 49152 to 65535, not the OS's choice. New:
+  `DYNAMIC_PORTS`, `WEB_SOCKET_HTTP_PORT` and `port_allowed`.
+  `WebOptions::private()` (field `private`) marks a web listener that is
+  not an AES70 transport. It may use any port and is never announced; its
+  `Bound` says so with the new field `private`.
+- `anyway-control-discovery`: a private web listener is not announced.
+- `anyway-control-face`: SetLabel on the transport object (Streams),
+  AnywayDevice and AnywayEngine (AES70-1-2024 8.3.2). It is an Administer
+  action and passes to the host as the new `Change::SetObjectLabel { object:
+  FaceObject, label }`. The label is read back through the new
+  `Host::object_label` (default `None`, which answers an empty label), and a
+  change raises PropertyChanged. Labels past the text limit answer
+  ParameterOutOfRange. `FaceObject` (Streams, Device, Engine) is new.
+  **Breaking:** `testing::Settings` has a new field, `labels`.
+- `anyway-control-face`: the transport object answers
+  GetAdaptationIdentifier with `Anyway1`
+  (`numbers::adaptation::IDENTIFIER`; `identifier` in numbers.json;
+  AES70-1-2024 7.1).
+- `anyway-control-device`: a session that holds a lock and has sent
+  nothing for `Limits::lock_silence_ms` loses its locks (AES70-1-2024 26
+  rule 9). The default is 5 minutes, and `None` turns the rule off. Their
+  end is announced and the session stays open. A behaviour change, not
+  an API break (`Limits` is `#[non_exhaustive]`).
+- `anyway-control-device`, `anyway-control-face`, **behaviour change:** a
+  parameter in an invalid format answers BadFormat, not ParameterError
+  (the model's `OcaStatus` meanings). This covers bytes that do not decode
+  (a value cut short, text that is not UTF-8, an enum value the model does
+  not list) and bytes past the parameters given. A missing parameter still
+  answers ParameterError.
+- `anyway-control-ocp1`, **behaviour change:** `decode_value` reads an
+  enum value the model does not list as `Value::Enum` with the number
+  received, so a controller keeps reading a newer device (AES70-1-2024
+  0.2). The typed decoders still refuse such a value, and `encode_value`
+  will not write it. Provisional.
+- `anyway-control-client`, **behaviour change:** an exception notification
+  ends its subscription (AES70-1-2024 9.2.3). It is delivered first, then
+  the pair leaves the connection's table: later notifications for it are
+  dropped, and a new subscribe sends the add again. The live mirror does
+  not subscribe again by itself.
+- `anyway-control-model`: `ClassInfo::check_class_id` and `ClassIdError`
+  check a class ID against the Lineage Key rules (AES70-1-2024 6.2.2.5).
+- `anyway-control-device`, **Breaking:** `AddError` has new variants
+  (`AddError` is not `#[non_exhaustive]`):
+  - `WrongManager`: `add_at` puts a manager class at another manager's
+    number (AES70-1-2024 8.2).
+  - `RoleInUse`: another member of the block has the role (8.3.1).
+    **Behaviour change:** code that adds two members with one role to a
+    block now gets this error. The new `Limits::unique_roles` (default
+    `true`) turns the check off, for building other makers' trees in
+    tests.
+  - `BadClassId(ClassIdError)`: the class ID breaks the Lineage Key rules.
+
 ## 0.1.0-beta.2 (2026-12-19), `anyway-control-nmos` published
 
 - Released so that Anyway Route can take `anyway-control-nmos` and the

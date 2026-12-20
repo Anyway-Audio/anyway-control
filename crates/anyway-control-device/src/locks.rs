@@ -131,6 +131,16 @@ impl Locks {
         self.held.remove(&ono).is_some()
     }
 
+    /// The sessions holding a lock, each once; one pass over the locks.
+    pub(crate) fn holders(&self) -> alloc::collections::BTreeSet<SessionId> {
+        self.held.values().map(|l| l.holder).collect()
+    }
+
+    /// Whether any lock is in force.
+    pub(crate) fn any(&self) -> bool {
+        !self.held.is_empty()
+    }
+
     /// Ends every lock session `s` holds; the objects that were locked.
     /// Walks the locks in force (not the whole tree).
     pub(crate) fn release_session(&mut self, s: SessionId) -> Vec<u32> {

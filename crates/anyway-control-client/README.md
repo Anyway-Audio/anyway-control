@@ -210,6 +210,9 @@ one entry per method, class, property and event:
   (`anyway_control_net::controller::TypedSubscription<T>` for `Client`).
 - Every reader gives `None` for an exception notification (Notification2
   with the exception flag), whose data is exception data, not the event's.
+- An exception notification also ends its subscription (AES70-1-2024
+  9.2.3): it is delivered, then the pair leaves the connection's table, so
+  a later subscribe to it sends the add again.
 - `ALL_PROXIES`: the class of every proxy. With feature `test-support`,
   `ALL_CALLS` lists every method as data.
 

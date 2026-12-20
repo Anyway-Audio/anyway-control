@@ -47,7 +47,7 @@ fn refused_getter_is_unreadable_not_fatal() {
 /// A maker's own subclass of OcaGain, unknown to the model.
 static MAKER_GAIN: ClassInfo = ClassInfo {
     name: "MakerGain",
-    class_id: &[1, 1, 1, 5, 0xFFFF, 1, 1],
+    class_id: &[1, 1, 1, 5, 0xFFFF, 0x0000, 0x0001, 1],
     version: 1,
     parent: Some(&OCA_GAIN),
     is_abstract: false,
@@ -79,7 +79,7 @@ fn unknown_subclass_uses_ancestor() {
     let entry = rig.mirror.object(g).unwrap();
     assert_eq!(entry.class.name, "OcaGain");
     assert!(!entry.exact_class);
-    assert_eq!(entry.class_id, [1, 1, 1, 5, 0xFFFF, 1, 1]);
+    assert_eq!(entry.class_id, [1, 1, 1, 5, 0xFFFF, 0, 1, 1]);
     rig.watch(g);
     assert_eq!(
         rig.state(g, oca_gain::PROP_GAIN),

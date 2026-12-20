@@ -277,6 +277,16 @@ fn feed_type(
         0 => Ok(v),
         _ => Err(DecodeError::TrailingBytes),
     });
+    // An enum value the model does not list: the typed decoder refuses it,
+    // the dynamic one keeps it (AES70-1-2024 0.2, Compatibility), and its
+    // re-encoding refuses it. Nothing more to compare.
+    if matches!(
+        typed,
+        Err(RoundTripError::Decode(DecodeError::UnknownEnumValue { .. }))
+    ) && dynamic.is_ok()
+    {
+        return;
+    }
     let typed_accepts = !matches!(typed, Err(RoundTripError::Decode(_)));
     assert_eq!(
         typed_accepts,

@@ -7,7 +7,7 @@
 
 use crate::base::{cut_text, MAX_TEXT_LEN};
 use crate::generated::{OcaDeviceManager, OcaManager, OcaRoot, OcaSubscriptionManager};
-use crate::subscriptions::{Style, Subscription, Subscriptions, MAX_CONTEXT_LEN};
+use crate::subscriptions::{Delivery, Style, Subscription, Subscriptions, MAX_CONTEXT_LEN};
 use crate::{impl_object, Context, DeviceInfo, Grant, SessionId};
 use alloc::boxed::Box;
 use alloc::string::String;
@@ -550,7 +550,11 @@ impl_object!(
 /// The ready-made `OcaSubscriptionManager`, always present at
 /// `object_numbers::SUBSCRIPTION_MANAGER`. The subscriptions themselves are
 /// the device's, per session; notifications go back over the subscribing
-/// session only.
+/// session (Normal mode), or, once the transport sends datagrams
+/// ([`crate::Device::set_lightweight`]), as UDP datagrams (Lightweight
+/// mode). A subscription is the same whatever its delivery: adding one
+/// held already gives it the new delivery, and a remove ends it whatever
+/// mode and destination it names.
 #[derive(Debug, Default)]
 pub struct SubscriptionManager {
     _private: (),
@@ -570,21 +574,69 @@ fn table<'c>(cx: &'c mut Context<'_>) -> Result<(SessionId, &'c mut Subscription
     Ok((session, table))
 }
 
-/// Delivery over the calling session is all that is supported.
+/// Where a new subscription's notifications go, from its delivery mode and
+/// destination.
+///
+/// - Normal: over the calling session; a destination is refused with
+///   `NotImplemented` (Normal mode has no other path).
+/// - Lightweight (AES70-3-2024 6.1, 8.4.3.1.3, 8.4.3.4.3): as UDP
+///   datagrams to the destination, an `Ocp1IPNetworkAddress` (8.1.1) in
+///   the blob; an empty address, or an empty blob, means the subscriber's
+///   own address, at the port given (an empty blob: the port it connected
+///   from). `NotImplemented` when the transport sends no datagrams
+///   ([`crate::Device::set_lightweight`]); `BadFormat` for a destination
+///   that does not decode; `ParameterError` for a null address from a
+///   session with no address, or a port of 0.
 ///
 /// Read-only sessions rely on this: `crate::is_read` opens every add and
 /// remove subscription method to them on the ground that notifications
-/// go over the session itself (secure control design, §4.2). A transport
-/// that adds Lightweight (UDP) delivery, or another destination, must
-/// refuse it to read-only sessions here, or they become a reflector.
-fn same_session(
+/// go back to the subscriber (secure control design, §4.2). So a viewer
+/// may aim Lightweight notifications only at its own address (any port):
+/// any other address is `PermissionDenied`, or the device becomes a
+/// reflector. So may an operator. Only a session that may administer the
+/// device may aim them at another host or a multicast group. (Provisional.)
+/// Aimed at its own address, the peer's IPv6 scope is kept, so a
+/// link-local subscriber is reached.
+fn delivery(
+    cx: &mut Context<'_>,
     mode: OcaNotificationDeliveryMode,
     destination: &OcaNetworkAddress,
-) -> Result<(), OcaStatus> {
-    if mode != OcaNotificationDeliveryMode::Normal || !destination.is_empty() {
-        return Err(OcaStatus::NotImplemented);
+) -> Result<Delivery, OcaStatus> {
+    match mode {
+        OcaNotificationDeliveryMode::Normal if destination.is_empty() => Ok(Delivery::Session),
+        OcaNotificationDeliveryMode::Lightweight => {
+            if !cx.subscriptions().is_some_and(|t| t.lightweight()) {
+                return Err(OcaStatus::NotImplemented);
+            }
+            let peer = cx.grant().and_then(|g| g.peer);
+            let (address, port) = if destination.is_empty() {
+                (None, peer.map(|p| p.port()))
+            } else {
+                let (address, port) = crate::subscriptions::decode_destination(destination)
+                    .ok_or(OcaStatus::BadFormat)?;
+                (address, Some(port))
+            };
+            let port = port.filter(|&p| p != 0).ok_or(OcaStatus::ParameterError)?;
+            let ip = match address {
+                Some(ip) => ip,
+                None => peer.ok_or(OcaStatus::ParameterError)?.ip(),
+            };
+            let own = peer.filter(|p| p.ip().to_canonical() == ip.to_canonical());
+            if let Some(mut to) = own {
+                // The peer's own address, its IPv6 scope kept.
+                to.set_port(port);
+                return Ok(Delivery::Datagram(to));
+            }
+            let admin = cx
+                .grant()
+                .is_some_and(|g| g.role.meets(crate::Need::Administer));
+            if !admin {
+                return Err(OcaStatus::PermissionDenied);
+            }
+            Ok(Delivery::Datagram(core::net::SocketAddr::new(ip, port)))
+        }
+        _ => Err(OcaStatus::NotImplemented),
     }
-    Ok(())
 }
 
 fn exists(cx: &Context<'_>, ono: OcaONo) -> Result<(), OcaStatus> {
@@ -624,23 +676,30 @@ fn old_style(subscriber: &OcaMethod, context: OcaBlob) -> Style {
 }
 
 /// A subscription to event `event`.
-fn on_event(event: &OcaEvent, style: Style) -> Subscription {
+fn on_event(event: &OcaEvent, style: Style, delivery: Delivery) -> Subscription {
     let (emitter, event) = event_of(event);
     Subscription {
         emitter,
         event,
         property: None,
         style,
+        delivery,
     }
 }
 
 /// A subscription to changes of `property` of `emitter`.
-fn on_property(emitter: OcaONo, property: &OcaPropertyID, style: Style) -> Subscription {
+fn on_property(
+    emitter: OcaONo,
+    property: &OcaPropertyID,
+    style: Style,
+    delivery: Delivery,
+) -> Subscription {
     Subscription {
         emitter,
         event: oca_root::EVENT_PROPERTY_CHANGED,
         property: Some(property_of(property)),
         style,
+        delivery,
     }
 }
 
@@ -700,11 +759,11 @@ impl OcaSubscriptionManager for SubscriptionManager {
         notification_delivery_mode: OcaNotificationDeliveryMode,
         destination_information: OcaNetworkAddress,
     ) -> Result<(), OcaStatus> {
-        same_session(notification_delivery_mode, &destination_information)?;
+        let to = delivery(cx, notification_delivery_mode, &destination_information)?;
         check_context(&subscriber_context)?;
         add(
             cx,
-            on_event(&event, old_style(&subscriber, subscriber_context)),
+            on_event(&event, old_style(&subscriber, subscriber_context), to),
         )
     }
 
@@ -716,7 +775,11 @@ impl OcaSubscriptionManager for SubscriptionManager {
     ) -> Result<(), OcaStatus> {
         remove(
             cx,
-            &on_event(&event, old_style(&subscriber, OcaBlob::new())),
+            &on_event(
+                &event,
+                old_style(&subscriber, OcaBlob::new()),
+                Delivery::Session,
+            ),
         )
     }
 
@@ -758,10 +821,10 @@ impl OcaSubscriptionManager for SubscriptionManager {
         notification_delivery_mode: OcaNotificationDeliveryMode,
         destination_information: OcaNetworkAddress,
     ) -> Result<(), OcaStatus> {
-        same_session(notification_delivery_mode, &destination_information)?;
+        let to = delivery(cx, notification_delivery_mode, &destination_information)?;
         check_context(&subscriber_context)?;
         let style = old_style(&subscriber, subscriber_context);
-        add(cx, on_property(emitter, &property, style))
+        add(cx, on_property(emitter, &property, style, to))
     }
 
     fn remove_property_change_subscription(
@@ -772,7 +835,10 @@ impl OcaSubscriptionManager for SubscriptionManager {
         subscriber: OcaMethod,
     ) -> Result<(), OcaStatus> {
         let style = old_style(&subscriber, OcaBlob::new());
-        remove(cx, &on_property(emitter, &property, style))
+        remove(
+            cx,
+            &on_property(emitter, &property, style, Delivery::Session),
+        )
     }
 
     fn get_maximum_subscriber_context_length(
@@ -789,8 +855,8 @@ impl OcaSubscriptionManager for SubscriptionManager {
         notification_delivery_mode: OcaNotificationDeliveryMode,
         destination_information: OcaNetworkAddress,
     ) -> Result<(), OcaStatus> {
-        same_session(notification_delivery_mode, &destination_information)?;
-        add(cx, on_event(&event, Style::New))
+        let to = delivery(cx, notification_delivery_mode, &destination_information)?;
+        add(cx, on_event(&event, Style::New, to))
     }
 
     fn remove_subscription2(
@@ -800,7 +866,7 @@ impl OcaSubscriptionManager for SubscriptionManager {
         _notification_delivery_mode: OcaNotificationDeliveryMode,
         _destination_information: OcaNetworkAddress,
     ) -> Result<(), OcaStatus> {
-        remove(cx, &on_event(&event, Style::New))
+        remove(cx, &on_event(&event, Style::New, Delivery::Session))
     }
 
     fn add_property_change_subscription2(
@@ -811,8 +877,8 @@ impl OcaSubscriptionManager for SubscriptionManager {
         notification_delivery_mode: OcaNotificationDeliveryMode,
         destination_information: OcaNetworkAddress,
     ) -> Result<(), OcaStatus> {
-        same_session(notification_delivery_mode, &destination_information)?;
-        add_new(cx, on_property(emitter, &property, Style::New))
+        let to = delivery(cx, notification_delivery_mode, &destination_information)?;
+        add_new(cx, on_property(emitter, &property, Style::New, to))
     }
 
     fn remove_property_change_subscription2(
@@ -823,7 +889,10 @@ impl OcaSubscriptionManager for SubscriptionManager {
         _notification_delivery_mode: OcaNotificationDeliveryMode,
         _destination_information: OcaNetworkAddress,
     ) -> Result<(), OcaStatus> {
-        remove(cx, &on_property(emitter, &property, Style::New))
+        remove(
+            cx,
+            &on_property(emitter, &property, Style::New, Delivery::Session),
+        )
     }
 
     fn add_subscription2_list(
@@ -833,10 +902,10 @@ impl OcaSubscriptionManager for SubscriptionManager {
         notification_delivery_mode: OcaNotificationDeliveryMode,
         destination_information: OcaNetworkAddress,
     ) -> Result<Vec<OcaStatus>, OcaStatus> {
-        same_session(notification_delivery_mode, &destination_information)?;
+        let to = delivery(cx, notification_delivery_mode, &destination_information)?;
         Ok(events
             .iter()
-            .map(|event| match add(cx, on_event(event, Style::New)) {
+            .map(|event| match add(cx, on_event(event, Style::New, to)) {
                 Ok(()) => OcaStatus::OK,
                 Err(status) => status,
             })
@@ -851,7 +920,7 @@ impl OcaSubscriptionManager for SubscriptionManager {
         _destination_information: OcaNetworkAddress,
     ) -> Result<(), OcaStatus> {
         for event in &events {
-            remove(cx, &on_event(event, Style::New))?;
+            remove(cx, &on_event(event, Style::New, Delivery::Session))?;
         }
         Ok(())
     }
@@ -869,12 +938,12 @@ impl OcaSubscriptionManager for SubscriptionManager {
         notification_delivery_mode: OcaNotificationDeliveryMode,
         destination_information: OcaNetworkAddress,
     ) -> Result<Vec<OcaStatus>, OcaStatus> {
-        same_session(notification_delivery_mode, &destination_information)?;
+        let to = delivery(cx, notification_delivery_mode, &destination_information)?;
         let pairs = pairs(&emitters, &properties)?.collect::<Vec<_>>();
         Ok(pairs
             .into_iter()
             .map(|(emitter, property)| {
-                match add_new(cx, on_property(emitter, property, Style::New)) {
+                match add_new(cx, on_property(emitter, property, Style::New, to)) {
                     Ok(()) => OcaStatus::OK,
                     Err(status) => status,
                 }
@@ -892,7 +961,10 @@ impl OcaSubscriptionManager for SubscriptionManager {
     ) -> Result<(), OcaStatus> {
         let (session, table) = table(cx)?;
         for (emitter, property) in pairs(&emitters, &properties)? {
-            table.remove(session, &on_property(emitter, property, Style::New));
+            table.remove(
+                session,
+                &on_property(emitter, property, Style::New, Delivery::Session),
+            );
         }
         Ok(())
     }

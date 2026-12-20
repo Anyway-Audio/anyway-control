@@ -2,7 +2,9 @@
 // Copyright (C) 2026 Chase Fiore
 
 //! A codec driven by [`TypeDesc`] rather than Rust types: it reads and writes
-//! exactly the bytes the typed codecs do for the same shapes.
+//! exactly the bytes the typed codecs do for the same shapes, except that it
+//! reads an enum value the model does not list (from a device of a newer
+//! edition) where the typed codecs refuse it.
 
 use crate::basic::{count16, reserve};
 use crate::special::{count32, encode_bits, encode_grid_shape, grid_shape};
@@ -52,7 +54,10 @@ pub enum Value {
 /// it. In a list, map or grid an item that consumes nothing after an opaque
 /// value has taken the rest is `UnexpectedEnd`, so a list of two opaque
 /// values cannot decode as everything, then nothing. `AnyValue` is
-/// `Untyped`.
+/// `Untyped`. An enum value the model does not list decodes, as
+/// `Value::Enum` with the number received (AES70-1-2024 0.2: a controller
+/// keeps working with a device of a newer edition); the typed decoders and
+/// [`encode_value`] refuse it.
 ///
 /// Items that consume no bytes are charged to the reader's budget (see
 /// [`Reader`]), and a 2-D value with no columns has at most one row, exactly
@@ -142,12 +147,11 @@ pub fn decode_value(desc: &TypeDesc, r: &mut Reader<'_>) -> Result<Value, Decode
             } else {
                 u32::from(u8::decode(r)?)
             };
-            if !enum_allows(e, raw) {
-                return Err(DecodeError::UnknownEnumValue {
-                    type_name: e.name,
-                    value: raw,
-                });
-            }
+            // A value the model does not list is kept as it came: a device
+            // of a newer edition may send one, and a controller of this
+            // edition still reads the rest (AES70-1-2024 0.2,
+            // Compatibility). `Value::Enum` carries the raw number;
+            // encoding refuses one the model does not list.
             Value::Enum(raw)
         }
         TypeDesc::BitSet => Value::BitSet(u16::decode(r)?),

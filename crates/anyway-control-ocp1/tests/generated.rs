@@ -217,6 +217,19 @@ fn every_enum_value_agrees_typed_and_dynamic() {
                     accepted += 1;
                 }
                 (Err(RoundTripError::Decode(t)), Err(d)) => assert_eq!(&t, d, "{name} {v}"),
+                // A value the model does not list: typed refuses, dynamic
+                // keeps the number (AES70-1-2024 0.2) and will not encode it.
+                (
+                    Err(RoundTripError::Decode(DecodeError::UnknownEnumValue { value, .. })),
+                    Ok(anyway_control_ocp1::Value::Enum(d)),
+                ) if value == *d => {
+                    assert!(encode_value(
+                        desc,
+                        &anyway_control_ocp1::Value::Enum(*d),
+                        &mut Vec::new()
+                    )
+                    .is_err());
+                }
                 (t, d) => panic!("{name} value {v}: typed {t:?}, dynamic {d:?}"),
             }
         }

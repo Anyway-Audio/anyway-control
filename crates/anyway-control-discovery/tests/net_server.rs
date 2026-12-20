@@ -118,6 +118,45 @@ async fn server_web_announces_the_web_listener() {
     running.abort();
 }
 
+/// A private web listener (a page's own, `WebOptions::private`) is not
+/// an AES70 transport: it is never announced (AES70-3-2024 8.4.3.4.1 holds
+/// announced WebSocket listeners to 80 or 49152 to 65535; a private one
+/// may use any port).
+#[cfg(feature = "server-web")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_private_web_listener_is_not_announced() {
+    use anyway_control_net::web::WebOptions;
+    let mut info = DeviceInfo::default();
+    info.name = "Amp 1".into();
+    let device = Device::new(info, Limits::default());
+    let loopback = "127.0.0.1:0".parse().unwrap();
+    let (server, handle) = Server::builder(device)
+        .tcp(loopback)
+        .web(loopback, WebOptions::new(&[]).private())
+        .web(loopback, WebOptions::new(&[]))
+        .start()
+        .await
+        .unwrap();
+    assert!(server.bound()[1].private);
+    let public_port = server.bound()[2].addr.port();
+    let fake = Fake::two_links();
+    let announcement = announce_server(&fake, &server, &handle, ServerAnnounceOptions::default());
+    let running = tokio::spawn(server.run());
+    eventually("TCP and one WebSocket announced", || {
+        fake.active().len() == 2
+    })
+    .await;
+    let ws: Vec<_> = fake
+        .active()
+        .into_iter()
+        .filter(|r| r.ad.transport == Transport::WebSocket)
+        .collect();
+    assert_eq!(ws.len(), 1);
+    assert_eq!(ws[0].ad.port, public_port);
+    drop(announcement);
+    running.abort();
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn keys_that_do_not_validate_are_said_in_the_state_and_good_ones_announced() {
     let mut info = DeviceInfo::default();

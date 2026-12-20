@@ -179,6 +179,10 @@ not read and the older one did, 4 neither copy read: factory settings.
 
 ## Adaptation data
 
+The device core's Adaptation Identifier (AES70-1-2024 7.1) is `Anyway1`
+(`adaptation::IDENTIFIER`), answered by the transport object's
+GetAdaptationIdentifier (2.7); its number follows the core version.
+
 `anyway-route-stream 1` (a receiver's) and `anyway-route-send 1` (a send's).
 `cielo-stream 1` and `cielo-send 1` are read, never written. A controller
 never rewrites adaptation data whose first line it does not know.

@@ -47,6 +47,7 @@ pub use handle::{AddError, Handle};
 pub use managers::{DeviceManager, DeviceManagerHook, SubscriptionManager};
 pub use object::{ClassDispatch, Object};
 pub use setup::{DeviceInfo, Limits};
+pub use subscriptions::Datagram;
 pub use time::{DeviceClock, DeviceTimeManager, MediaClockManager};
 pub use tree::Tree;
 
@@ -71,12 +72,13 @@ pub mod __private {
 /// settle, one entry per rule; do not present them as settled.
 pub const PROVISIONAL: &[&str] = &[
     "an ID shared by a deprecated and a current method name answers in the current form",
-    "a call giving exactly the parameters a method takes, with leftover bytes after them, is ParameterError",
+    "a call giving exactly the parameters a method takes, with leftover bytes after them, is BadFormat; so is a parameter whose bytes do not decode (cut short, not UTF-8, an enum value the model does not list), while a parameter with no byte of it left is ParameterError (missing)",
     "parameters beyond those a method takes are ignored",
     "a call claiming more parameters than the typed inputs, with no bytes after them, is ParameterError (every OCP.1 value takes at least one byte)",
     "responses and notifications sent by a controller are ignored",
     "a PDU of an undefined type (above 5) is ignored before any other check of its header",
     "the root block's role is empty (AES70-1-2024 8.3.1 reserves the empty Role for the root block, without saying outright that the root block has it); Device::add and add_at refuse an empty role for any other object with AddError::EmptyRole",
+    "Device::add and add_at refuse a role another member of the block has (AddError::RoleInUse; AES70-1-2024 8.3.1 says roles should be unique within a block), unless Limits::unique_roles is off; roles are compared as stored, cut to the text limit",
     "the device manager's role is \"DeviceManager\"",
     "the device manager's name in GetManagers is \"DeviceManager\"",
     "a manager added at its fixed object number is a member of no block",
@@ -95,7 +97,7 @@ pub const PROVISIONAL: &[&str] = &[
     "the subscription manager is always present at object 4",
     "the subscription manager's role is \"SubscriptionManager\"",
     "the subscription manager's name in GetManagers is \"SubscriptionManager\"",
-    "a subscription is held per session, emitter, event and style",
+    "a subscription is held per session, emitter, event and style, whatever its delivery mode: adding it again with another mode or destination moves it",
     "an old-style subscription (AddSubscription, AddPropertyChangeSubscription) keeps the subscriber method and context and is notified with PDU type 2",
     "a new-style subscription (the 2 forms) is notified with PDU type 5",
     "a property-change subscription is one on event 1.1 filtered to one property ID",
@@ -104,7 +106,7 @@ pub const PROVISIONAL: &[&str] = &[
     "a plain and a property-change subscription of one session matching one change each deliver",
     "each notification is sent as a PDU of its own",
     "an old-style notification (PDU type 2) has parameter count 2: the context and the event",
-    "notifications are delivered over the same session only: a non-empty destination address, or delivery mode Lightweight, is refused with NotImplemented",
+    "Normal-mode notifications go over the subscribing session, and a Normal subscription with a destination address is refused with NotImplemented; Lightweight ones, once the transport sends datagrams (Device::set_lightweight), go as one UDP datagram each to the Ocp1IPNetworkAddress given (an OcaString address then a u16 port; the null address, or an empty blob, means the subscriber), are refused NotImplemented without, BadFormat for a destination that does not decode, ParameterError for port 0 or a null address with no peer address, and PermissionDenied for any address but its own to a session that may not administer the device (its own address keeps its IPv6 scope); at most Limits::max_queued_bytes of datagrams wait, the rest are dropped and counted",
     "subscribing to an object that does not exist is BadONo",
     "adding a subscription the session already holds (same event, property filter and style; for the old style the same subscriber method) twice is OK and delivers once, except through AddPropertyChangeSubscription2 (3.13) and its list (3.14), whose identical subscription answers InvalidRequest (the model says so there and not for AddSubscription2)",
     "adding an old-style subscription the session already holds takes the new context",
@@ -155,6 +157,7 @@ pub const PROVISIONAL: &[&str] = &[
     "every manager and the root block start lockable (the model says all concrete managers are, and AES70-2-2024 clause B.3.1 lets only read-only objects answer False to GetLockable); Device::set_lockable(ono, false) opts out",
     "a lock on the device manager (object 1) applies to every other object as a lock on that object would, for the other sessions (AES70-1-2024 clause 26 rules 10 and 11); locks on the other objects are neither changed nor lifted by it",
     "turning lockable off ends a lock in force on that object",
+    "a session holding a lock that has received nothing for Limits::lock_silence_ms (default 300 s; None turns the rule off) has its locks released and their end announced, its session left open (AES70-1-2024 clause 26 rule 9)",
     "Unlock by a session that does not hold the lock answers Locked",
     "unlocking an unlocked object answers OK",
     "the holder may change the lock kind",

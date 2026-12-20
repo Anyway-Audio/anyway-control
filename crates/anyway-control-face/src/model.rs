@@ -18,6 +18,30 @@ use crate::numbers;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct EndpointId(pub u32);
 
+/// One of the face's own objects, for what each object keeps of its own
+/// (its Label, AES70-1-2024 8.3.2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[non_exhaustive]
+pub enum FaceObject {
+    /// The transport object, role `Streams`.
+    Streams,
+    /// The AnywayDevice object.
+    Device,
+    /// The AnywayEngine object.
+    Engine,
+}
+
+impl FaceObject {
+    /// The object's role, which is also its Label until one is set.
+    pub fn role(self) -> &'static str {
+        match self {
+            FaceObject::Streams => crate::numbers::roles::STREAMS,
+            FaceObject::Device => crate::numbers::roles::DEVICE,
+            FaceObject::Engine => crate::numbers::roles::ENGINE,
+        }
+    }
+}
+
 /// One of the device's ports, counted from 1 in its direction: an output
 /// (where received channels play) or an input (what sends take).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
