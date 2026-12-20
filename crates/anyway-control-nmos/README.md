@@ -89,7 +89,10 @@ assert!(!sender.locked());
   `ReceiverPatch::fill_from_transport_file`.
 - Audio only for Sources, Flows and Receivers; RTP only for IS-05.
 - Constraints with a `pattern` are refused when a `Connection` is made (no
-  regular expression engine here); the face's checks go in
+  regular expression engine here), except `is05::MULTICAST_GROUP_PATTERN`,
+  the `destination_ip` of a multicast-only Sender
+  (`Constraints::rtp_mcast_sender`), which is checked by hand as
+  `is05::sendable_group`; the face's other checks go in
   `Connection::patch_with` (or `api::Face`).
 - The deprecated IS-04 `/target` answers 501, as v1.3 allows.
 - A `409` from a registry (it holds the Node at another API version) is

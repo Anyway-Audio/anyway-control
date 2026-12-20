@@ -9,6 +9,22 @@ note were written under the old names and stay as written.
 
 ## Unreleased
 
+- `anyway-control-nmos`: a multicast-only RTP Sender can advertise its
+  limit in IS-05 `/constraints`. `Constraints::rtp_mcast_sender` (and
+  `Constraint::multicast_group`) gives each leg's `destination_ip` a
+  `pattern`, `is05::MULTICAST_GROUP_PATTERN`, and a `description`: `auto`
+  or an IPv4 multicast group (224.0.0.0/4) outside the control blocks
+  224.0.0.0/24 and 224.0.1.0/24 and SAP's 224.2.127.254 and
+  239.255.255.255. A `Connection` now takes that one pattern (any other
+  is still refused) and refuses a `PATCH` outside it with 400, by
+  `is05::sendable_group`, the same rule as
+  `anyway_control_face::adaptation::sendable_group` (a test checks they
+  agree, and that the pattern matches exactly what the check admits).
+  So a unicast `destination_ip` on an `rtp.mcast` Sender is refused by an
+  advertised constraint, as IS-05 describes. IPv6 groups are refused too
+  (sends are IPv4 only). Anyway Route needs to use
+  `Constraint::multicast_group` for its Senders' `destination_ip`.
+
 ## 0.1.0-beta.3 (2026-12-20), AES70 conformance fixes
 
 - Released so that Anyway Route can take the AES70 conformance fixes of

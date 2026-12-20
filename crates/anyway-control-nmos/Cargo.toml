@@ -31,6 +31,9 @@ sha1 = { version = "0.11", default-features = false }
 # checks every resource this crate writes against the AMWA schemas in
 # tests/fixtures.
 boon = "0.6.1"
+# Runs the multicast pattern this crate advertises, to check it admits
+# what the hand-written check admits (tests/multicast_pattern.rs).
+regex = "1.13.2"
 
 # As the other published crates (this one has no features yet).
 [package.metadata.docs.rs]
