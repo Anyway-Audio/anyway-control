@@ -203,10 +203,12 @@ pub mod caps {
     pub const HOSTED: u32 = 14;
     pub const RTSP: u32 = 15;
     /// Set by an engine, never announced: a DevicesFound entry for a Dante
-    /// device found only by Dante's own DNS-SD (`_netaudio-arc._udp`),
-    /// browsed and resolved, never controlled. It has no AES70: its
-    /// WebSocket URL is empty and its Address is its bare address
-    /// (`a.b.c.d`, no port).
+    /// device found only by Dante's own DNS-SD (`_netaudio-arc._udp`,
+    /// `_netaudio-cmc._udp`), browsed and resolved, never controlled. It
+    /// has no AES70: its WebSocket URL is empty and its Address is its bare
+    /// address (`a.b.c.d`, no port). Its Device ID is the 8 bytes of its
+    /// cmc TXT `id=` (an EUI-64, its PTP clock's identity), then 8 zero
+    /// bytes; all zero when it announces none.
     pub const DANTE_FOUND: u32 = 16;
 }
 

@@ -13,7 +13,9 @@ note were written under the old names and stay as written.
   numbers.json): set by an engine on a DevicesFound entry for a Dante device
   it found only by Dante's own DNS-SD (`_netaudio-arc._udp`, browsed and
   resolved, never controlled), never announced in TXT. Such an entry has no
-  WebSocket URL and its Address is the bare address. Additive: a reader that
+  WebSocket URL, its Address is the bare address, and its Device ID is the
+  8-byte `id=` of its `_netaudio-cmc._udp` TXT (its PTP clock's identity)
+  then zeros. Additive: a reader that
   ignores the bit sees a device it cannot open. Numbered in NUMBERS.md.
 - `anyway-control-face`: AnywayEngine class version 2 (additive; version
   1's members and layouts are unchanged; AnywayDevice stays at 1).
