@@ -2,8 +2,7 @@
 name = "anyway-control-cli"
 description = "Anyway Control command line: an AES70 (OCA) controller: reads a device's identity and object tree, gets and sets properties, calls methods"
 edition.workspace = true
-# anyway-control-net needs 1.85 (tokio); clap 4.6 needs no more.
-rust-version = "1.85"
+rust-version.workspace = true
 license.workspace = true
 version.workspace = true
 publish = false

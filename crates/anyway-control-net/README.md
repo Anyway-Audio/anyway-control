@@ -944,9 +944,8 @@ What else changes:
 
 ## Rust version
 
-`anyway-control-net` declares Rust 1.85, the version tokio 1.54 declares. The cores it
-uses declare 1.82 (`anyway-control-device`) and 1.83 (`anyway-control-client`) and have no
-tokio.
+Rust 1.95, the workspace's `rust-version` (every Anyway repository uses
+the same one). `scripts/msrv.sh` checks the crate on 1.95.0.
 
 ## Provisional rules
 

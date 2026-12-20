@@ -107,11 +107,11 @@ assert!(!sender.locked());
 - IS-04 v1.2 and older, IS-05 v1.0, BCP-004-01 receiver capabilities,
   IS-08, IS-10, IS-12: not yet.
 
-## Rust versions
+## Rust version
 
-The library builds with Rust 1.85 (its `rust-version`, that of `sha1`
-0.11). The tests need Rust 1.88: the schema validator `boon`, a
-dev-dependency, brings `icu_normalizer` 2.4, which declares 1.88.
+Rust 1.95, the workspace's `rust-version` (every Anyway repository uses
+the same one). `scripts/msrv.sh` checks the crate on 1.95.0. The tests
+build on it too.
 
 ## Tests
 

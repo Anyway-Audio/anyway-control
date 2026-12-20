@@ -388,10 +388,10 @@ Without a feature the crate is the pure `Session`, `Engine`, `json` and
 
 ## Rust version
 
-`anyway-control-web` declares Rust 1.83, `anyway-control-client`'s (wasm-bindgen 0.2.130
-declares 1.81). `scripts/check.sh` checks it with 1.83.0 when that
-toolchain is installed. The wasm-bindgen command-line tool must be the
-exact version of the library in `Cargo.lock`; the scripts check it.
+Rust 1.95, the workspace's `rust-version` (every Anyway repository uses
+the same one). `scripts/msrv.sh` checks the crate on 1.95.0.
+The wasm-bindgen command-line tool must be the exact version of the
+library in `Cargo.lock`; the scripts check it.
 
 ## What is not there
 

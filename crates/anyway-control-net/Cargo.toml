@@ -2,7 +2,7 @@
 name = "anyway-control-net"
 description = "AES70 (OCA; formerly aes70-net) over the network with tokio: serves an anyway-control-device over TCP or any byte stream from one server with several listeners, connects an anyway-control-client the same way, and runs the live mirror with reconnection."
 edition.workspace = true
-rust-version = "1.85"            # tokio 1.54 declares it
+rust-version.workspace = true
 license.workspace = true
 version.workspace = true
 repository.workspace = true
@@ -17,7 +17,7 @@ exclude = ["tests/versions.rs", "examples/virtual-amp.rs", "examples/virtual-amp
 anyway-control-client = { path = "../anyway-control-client", version = "=0.1.0-beta.3", optional = true }
 anyway-control-device = { path = "../anyway-control-device", version = "=0.1.0-beta.3", optional = true }
 tokio = { version = "1.44", default-features = false, features = ["net", "rt", "sync", "time"], optional = true }
-# The WebSocket protocol (features websocket and web): MIT, Rust 1.85.
+# The WebSocket protocol (features websocket and web): MIT.
 # handshake only: no client connect, no TLS. futures-core and
 # futures-sink are already in its tree; they name the Stream and Sink
 # traits its WebSocketStream implements.

@@ -41,7 +41,8 @@ them, and the crate builds for `thumbv7em-none-eabihf`.
 
 ## Rust version
 
-1.82, as `anyway-control-device`.
+Rust 1.95, the workspace's `rust-version` (every Anyway repository uses
+the same one). `scripts/msrv.sh` checks the crate on 1.95.0.
 
 ## Provisional rules
 

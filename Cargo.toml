@@ -4,12 +4,9 @@ members = ["crates/*", "tools/*"]
 
 [workspace.package]
 edition = "2021"
-# anyway-control-model and anyway-control-ocp1 build on this version (scripts/check.sh checks
-# them with 1.81.0 when it is installed; core::error::Error needs 1.81).
-# anyway-control-device (1.82), anyway-control-client (1.83, for its generated code), anyway-control-net
-# (1.85, the version tokio 1.54 declares) and anyway-control-gen set their own, higher
-# ones.
-rust-version = "1.81"
+# One Rust version for every crate, the same in every Anyway repository
+# (scripts/msrv.sh checks each crate on it).
+rust-version = "1.95"
 license = "AGPL-3.0-or-later"
 version = "0.1.0-beta.3"
 repository = "https://github.com/Anyway-Audio/anyway-control"

@@ -2,9 +2,13 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 Chase Fiore
 #
-# Checks each library crate on the Rust version it declares (`rust-version`),
-# with every feature it has that a user can switch on and its path
-# dependencies as they are in this tree.
+# Checks each library crate on the Rust version it declares (`rust-version`,
+# the workspace's 1.95 for every crate), with every feature it has that a
+# user can switch on and its path dependencies as they are in this tree.
+# The dependencies are first resolved for that version
+# (CARGO_RESOLVER_INCOMPATIBLE_RUST_VERSIONS=fallback cargo update), so a
+# dependency that needs a newer Rust shows up here; Cargo.lock is put back
+# afterwards.
 #
 #   scripts/msrv.sh          check every crate (what scripts/check.sh runs)
 #   scripts/msrv.sh --list   print the toolchains needed, one per line
@@ -17,8 +21,8 @@
 # declared rust-version has no entry at that version here, or an entry whose
 # version is not the crate's declared one and not marked "extra", is an
 # error, so a rust-version cannot be raised in a Cargo.toml and go
-# unchecked. An "extra" entry checks a feature that needs a newer Rust than
-# the crate declares (anyway-control-discovery's network side, anyway-control-net's).
+# unchecked. An "extra" entry checks a crate on its version again with
+# other features (anyway-control-discovery's network side).
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 if ! command -v cargo >/dev/null 2>&1 && [ -f "$HOME/.cargo/env" ]; then
@@ -27,19 +31,17 @@ fi
 
 # crate | toolchain | extra? | cargo arguments
 table=(
-    "anyway-control-model|1.81.0||"
-    "anyway-control-ocp1|1.81.0||--all-features"
-    "anyway-control-device|1.82.0||--all-features"
-    "anyway-control-client|1.83.0||--all-features"
-    "anyway-control-web|1.83.0||--all-features"
-    "anyway-control-net|1.85.0||--all-features"
-    "anyway-control-discovery|1.81.0||"
-    "anyway-control-discovery|1.85.0|extra|--all-features"
-    "anyway-control-discovery|1.85.0|extra|--features net"
-    # The library only (check, no --tests): its tests need 1.88, for the
-    # icu_normalizer 2.4 under the boon dev-dependency; stable builds them.
-    "anyway-control-nmos|1.85.0||"
-    "anyway-control-face|1.82.0||--all-features"
+    "anyway-control-model|1.95.0||"
+    "anyway-control-ocp1|1.95.0||--all-features"
+    "anyway-control-device|1.95.0||--all-features"
+    "anyway-control-client|1.95.0||--all-features"
+    "anyway-control-web|1.95.0||--all-features"
+    "anyway-control-net|1.95.0||--all-features"
+    "anyway-control-discovery|1.95.0||"
+    "anyway-control-discovery|1.95.0|extra|--all-features"
+    "anyway-control-discovery|1.95.0|extra|--features net"
+    "anyway-control-nmos|1.95.0||--tests"
+    "anyway-control-face|1.95.0||--all-features"
 )
 
 if [ "${1:-}" = "--list" ]; then
@@ -86,6 +88,11 @@ skip() {
 }
 # Captured first: under pipefail, `grep -q` ending a pipe early can fail it.
 installed="$(rustup toolchain list 2>/dev/null || true)"
+# The lock file resolved for the declared version, then put back.
+saved="$(mktemp "${TMPDIR:-/tmp}/anyway-control-msrv.XXXXXX")"
+cp Cargo.lock "$saved"
+trap 'mv "$saved" Cargo.lock' EXIT
+CARGO_RESOLVER_INCOMPATIBLE_RUST_VERSIONS=fallback cargo update --quiet
 for row in "${table[@]}"; do
     IFS='|' read -r crate toolchain _ args <<<"$row"
     if ! grep -q "^$toolchain" <<<"$installed"; then

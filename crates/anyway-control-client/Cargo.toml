@@ -2,9 +2,7 @@
 name = "anyway-control-client"
 description = "AES70 (OCA; formerly aes70-controller) controller side: a networking-free connection core that sends commands to one device, matches its answers and takes its notifications, typed proxies for every class, generic access by class table, a live mirror of a device with a change feed; the tokio adapters are in anyway-control-net. no_std."
 edition.workspace = true
-# 1.83: the generated code refers to statics of anyway-control-model in constants
-# (stable since 1.83); Option::is_none_or needs 1.82.
-rust-version = "1.83"
+rust-version.workspace = true
 license.workspace = true
 version.workspace = true
 repository.workspace = true

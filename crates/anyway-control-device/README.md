@@ -563,11 +563,10 @@ entry on the root block's role below). Breaking, in behaviour: the entries marke
 
 ## Rust version
 
-`anyway-control-device` declares Rust 1.82 and has no tokio: the adapters that need
-tokio, and Rust 1.85 with it, are in `anyway-control-net`. `scripts/check.sh` checks
-the crate with 1.82.0 when that toolchain is installed.
-`anyway-control-model` and `anyway-control-ocp1` keep the workspace's Rust 1.81;
-`scripts/check.sh` checks them with 1.81.0 when that toolchain is installed.
+Rust 1.95, the workspace's `rust-version` (every Anyway repository uses
+the same one). `scripts/msrv.sh` checks the crate on 1.95.0.
+The crate has no tokio: the adapters that need tokio are in
+`anyway-control-net`.
 
 ## Provisional rules
 
