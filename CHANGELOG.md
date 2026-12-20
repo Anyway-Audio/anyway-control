@@ -9,6 +9,24 @@ note were written under the old names and stay as written.
 
 ## Unreleased
 
+## 0.1.0-beta.4 (2026-12-20), one session, one value form, anyway-dns 0.1.0-beta.3
+
+- Released so that Anyway Route can build Anyway Control and Anyway
+  Stream `0.1.0-beta.6` together: `anyway-control-discovery` (and the
+  unpublished `anyway-control-cli`) now pin `anyway-dns` at
+  `=0.1.0-beta.3`, the version Stream `0.1.0-beta.6` takes (no API change
+  in `anyway-dns`). All crates move to `0.1.0-beta.4` together (the exact
+  pins).
+- `scripts/semver-report.sh` (cargo-semver-checks 0.52.0) reports
+  `anyway-control-web`'s `session`, `json` and `value` items (`Session`,
+  `Options`, `Event`, `State`, `Reason`, `Answered`, `RequestId`,
+  `TransportId`, `STABLE_LIVE_MS`, `KEEP_ALIVE_CHANGE_MIN_MS`, `Json`,
+  `Obj`, `parse`, `string`, `MAX_DEPTH`, `to_json`, `from_json`, `write`)
+  as removed: not a break. They moved to `anyway-control-client` and
+  `anyway-control-web` re-exports them at the same paths (below); the tool
+  does not follow a re-export from another crate. It finds no break in
+  the other crates.
+
 - One JSON form of AES70 values, and structured errors (drift bug D10
   of the one-base audit).
   - `anyway-control-client` gains feature `json`: `json` (the small
