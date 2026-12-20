@@ -21,7 +21,7 @@ exclude = ["tests/versions.rs"]
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-anyway-control-client = { path = "../anyway-control-client", version = "=0.1.0-beta.3" }
+anyway-control-client = { path = "../anyway-control-client", version = "=0.1.0-beta.3", features = ["json"] }
 # The JavaScript exports. A caret requirement, not an exact pin: a user
 # building their own module picks the wasm-bindgen of their own lock file
 # and CLI, and an exact pin here would force every such user onto

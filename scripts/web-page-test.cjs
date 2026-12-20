@@ -138,6 +138,9 @@ const near = (what, got, want) => {
   eq("no text", R(undefined), "Not set.");
   eq("a prototype name is not a status", R("the device answered constructor"), "Not set: the device answered constructor.");
   eq("long text cut", R("x".repeat(500)).length, "Not set: ".length + 200 + 1);
+  eq("by status", R("any text", "Locked"), "Not set: locked by another controller.");
+  eq("an unknown status falls back to the text", R("the device answered Locked", "SomethingNew"), "Not set: locked by another controller.");
+  eq("a prototype name is not a status either", R("x", "constructor"), "Not set: x.");
   console.log("ok: refusal text");
 
   // Strips from a device's objects (the shape of the engine's objects()).

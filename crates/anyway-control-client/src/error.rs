@@ -123,6 +123,32 @@ impl fmt::Display for Error {
 impl core::error::Error for Error {}
 
 impl Error {
+    /// The kind of error as a stable name, for programs (JSON, logs): the
+    /// variant's name in lower camel case (`"status"`, `"timeout"`,
+    /// `"closed"`, ...). The `Display` text is for people and may change.
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Error::Status(_) => "status",
+            Error::UnknownStatus(_) => "unknownStatus",
+            Error::Decode(_) => "decode",
+            Error::Encode(_) => "encode",
+            Error::Timeout => "timeout",
+            Error::Busy => "busy",
+            Error::Closed(_) => "closed",
+            Error::OutputFull => "outputFull",
+            Error::PduTooLarge => "pduTooLarge",
+            Error::Lagged(_) => "lagged",
+            Error::TooLarge => "tooLarge",
+            Error::NoSetter => "noSetter",
+            Error::UnknownObject => "unknownObject",
+            Error::NotLive => "notLive",
+            Error::TaskEnded => "taskEnded",
+            Error::OtherEvent(_) => "otherEvent",
+            Error::UnknownProperty(_) => "unknownProperty",
+            Error::Exception(_) => "exception",
+        }
+    }
+
     /// The refusal this error is, when the device refused the command for
     /// who the session is or because something is locked
     /// ([`Error::Status`] with `PermissionDenied` or `Locked`); `None` for

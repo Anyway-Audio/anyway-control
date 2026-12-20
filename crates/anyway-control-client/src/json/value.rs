@@ -5,6 +5,12 @@
 //! descriptions: one small converter for every type instead of code per
 //! type.
 //!
+//! The one JSON form of a `Value` in this workspace, version
+//! [`VALUE_JSON_VERSION`]: the browser's engine (`anyway-control-web`)
+//! and the command-line tool (`anyway-control --json`) both write it, so
+//! the same value gives the same JSON in both. A change to the table below
+//! is a new version.
+//!
 //! | AES70 | JSON |
 //! |---|---|
 //! | boolean | `true` / `false` |
@@ -25,9 +31,18 @@
 //! An enum is read from its number or from an item's name, in any case.
 
 use crate::json::{self, Json};
-use anyway_control_client::model::{EnumDesc, TypeDesc};
-use anyway_control_client::ocp1::Value;
-use std::fmt::Write as _;
+use crate::model::{EnumDesc, TypeDesc};
+use crate::ocp1::Value;
+use alloc::boxed::Box;
+use alloc::format;
+use alloc::string::{String, ToString};
+use alloc::vec::Vec;
+use core::fmt::Write as _;
+
+/// The version of the form in the table above. 1: the form of
+/// `anyway-control-web` 0.1.0-beta.3, which the command-line tool also
+/// writes from 0.1.0-beta.4 on.
+pub const VALUE_JSON_VERSION: u32 = 1;
 
 /// The largest integer a JavaScript number holds exactly.
 const SAFE: u64 = (1 << 53) - 1;
@@ -103,7 +118,7 @@ pub fn write(out: &mut String, value: &Value, desc: Option<&TypeDesc>) {
     }
 }
 
-fn num(out: &mut String, v: impl std::fmt::Display) {
+fn num(out: &mut String, v: impl core::fmt::Display) {
     let _ = write!(out, "{v}");
 }
 
@@ -179,7 +194,8 @@ fn int(j: &Json, min: i128, max: i128, path: &str, want: &str) -> Result<i128, S
     } else {
         // 3.0 or 1e3 from JavaScript: whole, within range.
         match text.parse::<f64>() {
-            Ok(f) if f.fract() == 0.0 && f.abs() < 1e19 => f as i128,
+            // Whole and within ±1e19 (no f64::fract in core).
+            Ok(f) if f > -1e19 && f < 1e19 && (f as i128) as f64 == f => f as i128,
             _ => return wrong(path, want, j),
         }
     };
@@ -198,7 +214,7 @@ fn int(j: &Json, min: i128, max: i128, path: &str, want: &str) -> Result<i128, S
 /// names give those.
 fn float_of<F>(j: &Json, path: &str, name: &str) -> Result<F, String>
 where
-    F: std::str::FromStr + From<f32> + Into<f64> + Copy,
+    F: core::str::FromStr + From<f32> + Into<f64> + Copy,
 {
     match j {
         Json::Number(t) => match t.parse::<F>() {
@@ -397,7 +413,8 @@ fn read(j: &Json, desc: &TypeDesc, path: &mut String) -> Result<Value, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use anyway_control_client::model::type_desc;
+    use crate::model::type_desc;
+    use alloc::vec;
 
     fn round(v: &Value, d: &TypeDesc) -> Value {
         let text = to_json(v, Some(d));

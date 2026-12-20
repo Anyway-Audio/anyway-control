@@ -593,7 +593,7 @@ fn get_one_property() {
     assert_eq!(out.status.code(), Some(0), "{out:?}");
     assert_eq!(
         json(&out),
-        serde_json::json!({"name": "Gain", "value": 0.0, "min": -80.0, "max": 12.0})
+        serde_json::json!({"name": "Gain", "value": 0, "min": -80, "max": 12})
     );
 }
 
@@ -613,9 +613,7 @@ fn get_all_properties_shows_limits() {
     assert_eq!(all["class"], "OcaGain");
     let props = all["properties"].as_array().unwrap();
     assert!(
-        props.contains(
-            &serde_json::json!({"name": "Gain", "value": 0.0, "min": -80.0, "max": 12.0})
-        ),
+        props.contains(&serde_json::json!({"name": "Gain", "value": 0, "min": -80, "max": 12})),
         "{all}"
     );
     assert!(
@@ -678,7 +676,9 @@ fn set_then_reads_back() {
     assert_eq!(out.status.code(), Some(0), "{out:?}");
     assert_eq!(
         json(&out),
-        serde_json::json!({"name": "State", "value": "Muted"})
+        // An enum by its number in JSON (the one value form,
+        // anyway_control_client::json::value); by name in text.
+        serde_json::json!({"name": "State", "value": 1})
     );
     let out = anyway_control(&["get", &addr, "Ch 1/Mute", "State"]);
     assert_eq!(stdout(&out), "Muted\n");
@@ -747,7 +747,7 @@ fn call_method_with_argument() {
     assert_eq!(stdout(&out), "3\n-80\n12\n");
     let out = anyway_control(&["call", "--json", &addr, GAIN_1, "GetGain"]);
     assert_eq!(out.status.code(), Some(0), "{out:?}");
-    assert_eq!(json(&out), serde_json::json!([3.0, -80.0, 12.0]));
+    assert_eq!(json(&out), serde_json::json!([3, -80, 12]));
     let out = anyway_control(&["call", &addr, GAIN_1, "SetGain", "-100"]);
     assert_eq!(out.status.code(), Some(1), "{out:?}");
     assert!(stderr(&out).contains("ParameterOutOfRange"), "{out:?}");
@@ -881,7 +881,7 @@ fn set_json_has_limits() {
     assert_eq!(out.status.code(), Some(0), "{out:?}");
     assert_eq!(
         json(&out),
-        serde_json::json!({"name": "Gain", "value": -3.0, "min": -80.0, "max": 12.0})
+        serde_json::json!({"name": "Gain", "value": -3, "min": -80, "max": 12})
     );
 }
 

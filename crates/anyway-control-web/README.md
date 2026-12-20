@@ -282,6 +282,14 @@ Each change has a `type`:
   device's own API and passes it on). The page words the refusal ("ask an
   admin", "locked") and greys what the role cannot use. In Rust:
   `anyway_control_client::Error::refusal` and `Refusal`.
+- An `error` is the error's text, for people; with it come `errorKind`,
+  a stable name (`"status"`, `"timeout"`, `"closed"`, `"notLive"`, ...:
+  `anyway_control_client::Error::kind`) and, when the device answered
+  with a status, `status`, the `OcaStatus` by name (`"Locked"`,
+  `"PermissionDenied"`, `"NotImplemented"`, `"DeviceError"`, ...), or
+  `statusCode` for a status the model does not list. A page decides on
+  `errorKind` and `status`; the text may change. The same members come
+  with `unreadable` values. (`anyway_control_client::json::error_members`.)
 - `notification`: `ono`, `event`, `name`, and `value` (for
   `PropertyChanged` also `property` and `id`); `data` (bytes) when it
   cannot be decoded, `exception: true` for an exception notification.
@@ -307,7 +315,11 @@ reach `maxEvents`, so at most 2 × `maxEvents` + 1 of these changes wait
 ### Values
 
 One converter for every type, guided by the model's type descriptions
-(`anyway_control_web::value`):
+(`anyway_control_web::value`, which is
+`anyway_control_client::json::value`): the one JSON form of AES70 values,
+version 1 (`VALUE_JSON_VERSION`). The command-line tool
+(`anyway-control --json`) writes the same form, so a value gives the same
+JSON in both.
 
 | AES70 | JSON |
 |---|---|

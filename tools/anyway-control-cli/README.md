@@ -88,6 +88,16 @@ Every command takes `--json`. `info`, `tree`, `get`, `set` and `call` take
 `--timeout <seconds>` (default 5): give up after that long, connecting
 included; `watch`'s is below.
 
+Values in JSON have the one JSON form of AES70 values, version 1
+(`anyway_control_client::json::value`), which the browser's engine
+(`anyway-control-web`) writes too: integers as numbers (64-bit ones past
+2^53 as decimal strings), floats as numbers (`"NaN"`, `"Infinity"`,
+`"-Infinity"`), an enum or a bitset as its number, a blob as an array
+of byte numbers, a bitstring as an array of booleans, a class ID as an
+array, lists as arrays, a map as `[key, value]` pairs, a variant as
+`{"variant", "value"}`, a struct as an object by field name. The text
+form above keeps names (an enum's item, say).
+
 ### `anyway-control browse`
 
 Listens on the local network for `--timeout` seconds (default 3) and

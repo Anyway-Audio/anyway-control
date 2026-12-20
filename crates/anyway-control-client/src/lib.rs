@@ -18,6 +18,8 @@ pub mod generic;
 #[allow(deprecated, clippy::all)]
 pub mod generated;
 mod identity;
+#[cfg(feature = "json")]
+pub mod json;
 mod limits;
 pub mod mirror;
 mod proxy;

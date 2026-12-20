@@ -270,100 +270,17 @@ pub fn tree_json(node: &Node) -> Value {
     })
 }
 
-/// `v` as JSON, by its type: numbers as numbers (a float by its
-/// shortest form, a NaN or infinity as its text), strings as strings,
-/// bytes as hex and a bitstring as binary digits, a class ID as an array,
-/// lists as arrays (2-D as arrays of rows), a map as `[key, value]` pairs,
-/// a variant as `{index, value}`, an enum by item name (its number when
-/// it has none), a bitset as a number, a struct as an object by field
-/// name.
+/// `v` as JSON, by its type: the one JSON form of AES70 values,
+/// `anyway_control_client::json::value` (version
+/// `VALUE_JSON_VERSION`), the form the browser's engine writes too.
+/// Integers past 2^53 are strings, floats are numbers (`"NaN"`,
+/// `"Infinity"`, `"-Infinity"` for those), bytes are arrays of numbers,
+/// a bitstring an array of booleans, an enum its number, a variant
+/// `{variant, value}`, a struct an object by field name.
 pub fn value_json(desc: &TypeDesc, v: &DeviceValue) -> Value {
-    json_of(Some(desc), v)
-}
-
-/// A float by its shortest text, so an f32 such as 0.1 is not widened.
-fn float(text: String, x: f64) -> Value {
-    if x.is_finite() {
-        json!(text.parse::<f64>().unwrap_or(x))
-    } else {
-        json!(text)
-    }
-}
-
-fn json_of(desc: Option<&TypeDesc>, v: &DeviceValue) -> Value {
-    let item = match desc {
-        Some(
-            TypeDesc::Array(item, _)
-            | TypeDesc::List(item)
-            | TypeDesc::List32(item)
-            | TypeDesc::Array1D(item)
-            | TypeDesc::List2D(item)
-            | TypeDesc::Array2D(item),
-        ) => Some(*item),
-        _ => None,
-    };
-    match v {
-        DeviceValue::Bool(b) => json!(b),
-        DeviceValue::U8(n) => json!(n),
-        DeviceValue::U16(n) => json!(n),
-        DeviceValue::U32(n) => json!(n),
-        DeviceValue::U64(n) => json!(n),
-        DeviceValue::I8(n) => json!(n),
-        DeviceValue::I16(n) => json!(n),
-        DeviceValue::I32(n) => json!(n),
-        DeviceValue::I64(n) => json!(n),
-        DeviceValue::F32(x) => float(x.to_string(), f64::from(*x)),
-        DeviceValue::F64(x) => float(x.to_string(), *x),
-        DeviceValue::String(s) => json!(s),
-        DeviceValue::Bytes(_) | DeviceValue::Bits(_) => {
-            json!(format_value(desc.unwrap_or(&TypeDesc::Blob), v))
-        }
-        DeviceValue::ClassId(fields) => json!(fields),
-        DeviceValue::List(items) => Value::Array(items.iter().map(|v| json_of(item, v)).collect()),
-        DeviceValue::Grid(rows) => Value::Array(
-            rows.iter()
-                .map(|row| Value::Array(row.iter().map(|v| json_of(item, v)).collect()))
-                .collect(),
-        ),
-        DeviceValue::Map(entries) => {
-            let (key, val) = match desc {
-                Some(TypeDesc::Map(k, v) | TypeDesc::MultiMap(k, v)) => (Some(*k), Some(*v)),
-                _ => (None, None),
-            };
-            Value::Array(
-                entries
-                    .iter()
-                    .map(|(k, v)| json!([json_of(key, k), json_of(val, v)]))
-                    .collect(),
-            )
-        }
-        DeviceValue::Variant(index, v) => {
-            let arm = match (desc, index) {
-                (Some(TypeDesc::Variant(first, _)), 0) => Some(*first),
-                (Some(TypeDesc::Variant(_, second)), 1) => Some(*second),
-                _ => None,
-            };
-            json!({"index": index, "value": json_of(arm, v)})
-        }
-        DeviceValue::Enum(n) => match desc {
-            Some(TypeDesc::Enum(e)) => match e.items.iter().find(|(_, v)| v == n) {
-                Some((name, _)) => json!(name),
-                None => json!(n),
-            },
-            _ => json!(n),
-        },
-        DeviceValue::BitSet(n) => json!(n),
-        DeviceValue::Struct(fields) => match desc {
-            Some(TypeDesc::Struct(s)) if s.fields.len() == fields.len() => Value::Object(
-                s.fields
-                    .iter()
-                    .zip(fields)
-                    .map(|(f, v)| (f.name.to_string(), json_of(Some(&f.ty), v)))
-                    .collect(),
-            ),
-            _ => Value::Array(fields.iter().map(|v| json_of(None, v)).collect()),
-        },
-    }
+    let text = anyway_control_client::json::value::to_json(v, Some(desc));
+    // The writer gives JSON for every value.
+    serde_json::from_str(&text).unwrap_or(Value::Null)
 }
 
 /// `<label>: <value>`, then `  (min <a>, max <b>)` for the limits the
@@ -398,6 +315,58 @@ pub fn reading_json(label: &str, desc: &TypeDesc, reading: &Reading) -> Value {
 mod tests {
     use super::*;
     use anyway_control_client::resolve_class;
+
+    /// D10 of the one-base audit: each value whose JSON the tool and the
+    /// web engine wrote differently, now written once, in the web form.
+    #[test]
+    fn values_have_the_one_json_form() {
+        use anyway_control_client::model::type_desc;
+        let status = type_desc("OcaStatus").expect("in the model");
+        let variant = TypeDesc::Variant(&TypeDesc::U8, &TypeDesc::String);
+        let cases = [
+            (status, DeviceValue::Enum(3), json!(3)),
+            (
+                TypeDesc::Blob,
+                DeviceValue::Bytes(vec![0, 255]),
+                json!([0, 255]),
+            ),
+            (
+                TypeDesc::Bitstring,
+                DeviceValue::Bits(vec![true, false]),
+                json!([true, false]),
+            ),
+            (
+                variant,
+                DeviceValue::Variant(1, Box::new(DeviceValue::String("x".into()))),
+                json!({"variant": 1, "value": "x"}),
+            ),
+            (
+                TypeDesc::U64,
+                DeviceValue::U64(u64::MAX),
+                json!("18446744073709551615"),
+            ),
+            (
+                TypeDesc::U64,
+                DeviceValue::U64(1 << 53),
+                json!("9007199254740992"),
+            ),
+            (TypeDesc::I64, DeviceValue::I64(-5), json!(-5)),
+            (
+                TypeDesc::F32,
+                DeviceValue::F32(f32::INFINITY),
+                json!("Infinity"),
+            ),
+            (TypeDesc::F64, DeviceValue::F64(f64::NAN), json!("NaN")),
+            (TypeDesc::F32, DeviceValue::F32(0.1), json!(0.1)),
+            (TypeDesc::F32, DeviceValue::F32(-80.0), json!(-80)),
+        ];
+        for (desc, v, want) in cases {
+            assert_eq!(value_json(&desc, &v), want, "{v:?}");
+            // The web engine's writer, byte for byte.
+            let web = anyway_control_client::json::value::to_json(&v, Some(&desc));
+            assert_eq!(serde_json::from_str::<Value>(&web).unwrap(), want);
+        }
+    }
 
     fn node(ono: u32, role: Option<&str>, class_id: &[u16], members: Vec<Node>) -> Node {
         Node {

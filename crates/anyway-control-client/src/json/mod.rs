@@ -5,7 +5,15 @@
 //! where `JSON.parse` and `JSON.stringify` turn it into values. Small on
 //! purpose (no serde): it is compiled into every page.
 
-use std::fmt::Write as _;
+use alloc::borrow::ToOwned;
+use alloc::format;
+use alloc::string::String;
+use alloc::vec::Vec;
+use core::fmt::Write as _;
+
+pub mod value;
+
+use crate::Error;
 
 /// The deepest nesting [`parse`] accepts.
 pub const MAX_DEPTH: usize = 64;
@@ -182,7 +190,7 @@ impl Parser<'_> {
             }
         }
         // Only ASCII was read.
-        let text = std::str::from_utf8(&self.bytes[start..self.at]).unwrap_or("0");
+        let text = core::str::from_utf8(&self.bytes[start..self.at]).unwrap_or("0");
         Ok(Json::Number(text.to_owned()))
     }
 
@@ -190,7 +198,7 @@ impl Parser<'_> {
         let Some(digits) = self.bytes.get(self.at..self.at + 4) else {
             return self.error("short \\u escape");
         };
-        let text = std::str::from_utf8(digits).map_err(|_| "JSON: bad \\u escape".to_owned())?;
+        let text = core::str::from_utf8(digits).map_err(|_| "JSON: bad \\u escape".to_owned())?;
         let v = u32::from_str_radix(text, 16).map_err(|_| "JSON: bad \\u escape".to_owned())?;
         self.at += 4;
         Ok(v)
@@ -288,7 +296,7 @@ impl<'a> Obj<'a> {
     /// Starts member `name`; the caller writes its value into the string
     /// returned.
     pub fn key(&mut self, name: &str) -> &mut String {
-        if !std::mem::take(&mut self.first) {
+        if !core::mem::take(&mut self.first) {
             self.out.push(',');
         }
         string(self.out, name);
@@ -301,7 +309,7 @@ impl<'a> Obj<'a> {
         self
     }
 
-    pub fn num(&mut self, name: &str, value: impl std::fmt::Display) -> &mut Self {
+    pub fn num(&mut self, name: &str, value: impl core::fmt::Display) -> &mut Self {
         let _ = write!(self.key(name), "{value}");
         self
     }
@@ -323,9 +331,55 @@ impl<'a> Obj<'a> {
     }
 }
 
+/// Writes `e` as members of `o`, the one structured form of an error:
+/// `"error"`, its text for people; `"errorKind"`, [`Error::kind`]; and for
+/// a device's answer, `"status"`, the `OcaStatus` by name (`"Locked"`,
+/// `"PermissionDenied"`, `"DeviceError"`, ...), or `"statusCode"` for a
+/// status the model does not list. A program decides on `errorKind` and
+/// `status`, never on the text.
+pub fn error_members(o: &mut Obj<'_>, e: &Error) {
+    o.str("error", &alloc::string::ToString::to_string(e))
+        .str("errorKind", e.kind());
+    match e {
+        Error::Status(s) => {
+            o.str("status", &format!("{s:?}"));
+        }
+        Error::UnknownStatus(code) => {
+            o.num("statusCode", code);
+        }
+        _ => {}
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use alloc::vec;
+
+    fn members(e: &Error) -> String {
+        let mut out = String::new();
+        let mut o = Obj::new(&mut out);
+        error_members(&mut o, e);
+        o.end();
+        out
+    }
+
+    #[test]
+    fn errors_are_structured() {
+        use crate::model::OcaStatus;
+        assert_eq!(
+            members(&Error::Status(OcaStatus::Locked)),
+            r#"{"error":"the device answered Locked","errorKind":"status","status":"Locked"}"#
+        );
+        assert_eq!(
+            members(&Error::UnknownStatus(200)),
+            r#"{"error":"the device answered status 200, which the model does not list","errorKind":"unknownStatus","statusCode":200}"#
+        );
+        assert_eq!(
+            members(&Error::NotLive),
+            r#"{"error":"the mirror is not live","errorKind":"notLive"}"#
+        );
+    }
 
     #[test]
     fn parses_what_json_stringify_writes() {

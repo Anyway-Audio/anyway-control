@@ -169,7 +169,8 @@ fn entry_members(o: &mut Obj<'_>, p: &PropertyEntry) {
             value::write(o.key("value"), v, ty);
         }
         ValueState::Unreadable(e) => {
-            o.str("state", "unreadable").str("error", &error_text(e));
+            o.str("state", "unreadable");
+            json::error_members(o, e);
         }
         ValueState::NotRead => {
             o.str("state", "notRead");
@@ -767,7 +768,8 @@ impl Engine {
                     .map(|at| self.asked.swap_remove(at).1);
                 match result {
                     Err(e) => {
-                        o.bool("ok", false).str("error", &error_text(e));
+                        o.bool("ok", false);
+                        json::error_members(&mut o, e);
                         self.refusal_members(&mut o, e);
                     }
                     Ok(Answered::Reading(r)) => {
@@ -823,7 +825,8 @@ impl Engine {
                         o.bool("ok", true);
                     }
                     Err(e) => {
-                        o.bool("ok", false).str("error", &error_text(e));
+                        o.bool("ok", false);
+                        json::error_members(&mut o, e);
                         self.refusal_members(&mut o, e);
                     }
                 };
@@ -920,8 +923,8 @@ impl Engine {
                 o.str("type", "writeFailed")
                     .num("ono", ono)
                     .str("property", name)
-                    .str("id", &id_text(id.level, id.index))
-                    .str("error", &error_text(error));
+                    .str("id", &id_text(id.level, id.index));
+                json::error_members(o, error);
                 self.refusal_members(o, error);
             }
             Change::Exception(ono) => {

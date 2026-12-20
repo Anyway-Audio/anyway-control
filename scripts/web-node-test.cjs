@@ -148,6 +148,8 @@ const { engine, changes, drive, until, changeOf } = page;
     changeOf((c) => c.type === "writeFailed" && c.ono === gain && c.property === ui.PROPERTIES.gain));
   const refused = changeOf((c) => c.type === "writeFailed" && c.ono === gain);
   if (ui.refusalText(refused.error) !== "Not set: outside the device's range.") fail(`refusal ${JSON.stringify(refused)}`);
+  if (refused.errorKind !== "status" || refused.status !== "ParameterOutOfRange") fail(`structured refusal ${JSON.stringify(refused)}`);
+  if (ui.refusalText("", refused.status) !== "Not set: outside the device's range.") fail(`refusal by status ${JSON.stringify(refused)}`);
   if (engine.value(gain, "Gain").value !== -6) fail("a refused write changed the value");
   engine.set(mute, ui.PROPERTIES.mute, ui.MUTED, now()); drive();
   await until("page: muted", () =>

@@ -350,6 +350,17 @@ off, and controllers that lost it together do not come back together.
 The keep-alive timer, `anyway_control_ocp1::Heartbeat`, is the one the
 device's session keeps too.
 
+## JSON (feature `json`)
+
+`json` is a small JSON reader and writer (no serde), and `json::value`
+the one JSON form of AES70 values, version `VALUE_JSON_VERSION` (1),
+guided by the model's type descriptions: what the browser's engine and
+`anyway-control --json` both write, so the same value gives the same JSON
+in both. `json::error_members` writes an error as `error` (text for
+people), `errorKind` (`Error::kind`) and `status` (the device's
+`OcaStatus` by name). The table of forms is in `anyway-control-web`'s
+README.
+
 ## Over TCP with tokio
 
 Not in this crate: `anyway-control-net` has it. `anyway_control_net::controller` holds

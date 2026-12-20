@@ -108,8 +108,14 @@ const STATUS_WORDS = {
   BufferOverflow: "the device is busy",
 };
 
-/** A refused write's error text (from the engine) as one short line. */
-export function refusalText(error) {
+/**
+ * A refused write as one short line: by the device's `status` (the
+ * engine's structured member, "Locked" say) when it has one, else by the
+ * error's text. A thrown error has only its text, whose "the device
+ * answered <Status>" form is still read.
+ */
+export function refusalText(error, status) {
+  if (typeof status === "string" && Object.hasOwn(STATUS_WORDS, status)) return `Not set: ${STATUS_WORDS[status]}.`;
   const text = String(error ?? "").slice(0, 200);
   const m = /^the device answered ([A-Za-z]+)$/.exec(text);
   if (m && Object.hasOwn(STATUS_WORDS, m[1])) return `Not set: ${STATUS_WORDS[m[1]]}.`;
@@ -242,7 +248,7 @@ export function control(state, action) {
     case "failed": {
       const next = promote(s, action.now);
       if (!s.inFlight || next.inFlight || s.editing === "drag") return next;
-      return { ...next, editing: null, local: null, error: refusalText(action.error) };
+      return { ...next, editing: null, local: null, error: refusalText(action.error, action.status) };
     }
     case "rejected": {
       let next = s;
@@ -674,7 +680,7 @@ function start() {
         const [s, kind] = stripOf(c.ono);
         if (s && kind !== "level" && c.property === PROPERTIES[kind]) {
           const key = kind === "gain" ? "gainState" : "muteState";
-          s[key] = control(s[key], { type: "failed", error: c.error, now: now() });
+          s[key] = control(s[key], { type: "failed", error: c.error, status: c.status, now: now() });
           renderControls(s);
         }
         break;
