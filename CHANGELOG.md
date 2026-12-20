@@ -12,9 +12,20 @@ note were written under the old names and stay as written.
 ## 0.1.0-beta.2 (2026-12-19), `anyway-control-nmos` published
 
 - Released so that Anyway Route can take `anyway-control-nmos` and the
-  members below (SetPortName, AnywayEngine version 2, `DANTE_FOUND`) from
+  members below (settable ports, SetPortName, AnywayEngine version 2,
+  `DANTE_FOUND`) from
   crates.io instead of from git. All crates move to `0.1.0-beta.2` together
   (the exact pins).
+- `anyway-control-face`: settable ports. Capability bit 17,
+  `SETTABLE_PORTS` (`settable_ports` in numbers.json), says the device's
+  sound card is virtual; with it the transport object answers AES70's own
+  AddPort (adds after the last port of its direction, answers its ID; at
+  most `MAX_SETTABLE_PORTS`, 64, in each, else BufferOverflow) and
+  DeletePort (the last port of its direction only, else InvalidRequest),
+  as `Change::AddPort { port, name }` and `Change::DeletePort(port)`, both
+  Administer. Without the bit both answer InvalidRequest: a hardware
+  device's ports are fixed. An empty name lets the host name the port.
+  Additive. Numbered in NUMBERS.md; `VirtualHost` takes both.
 - `anyway-control-nmos` is new on crates.io. Its first version,
   `0.1.0-beta.1`, was published by hand by the owner on 2026-12-20 from
   `main` at 4b90a35, before this release and its tag (there is no

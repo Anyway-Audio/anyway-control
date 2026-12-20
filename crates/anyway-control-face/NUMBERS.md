@@ -97,7 +97,10 @@ the events' cutoff itself, in memory, for the run: an acknowledgement is
 forgotten when its alert ends.
 
 On the transport object (4096), SetPortName (an output's or an input's
-name) needs Administer, as an endpoint's label does.
+name) needs Administer, as an endpoint's label does. So do AddPort and
+DeletePort (AES70's own methods 3.1 and 3.2), which a device answers only
+with capability bit 17: AddPort adds a port after the last of its direction
+(at most `max_settable_ports`, 64, in each), DeletePort removes the last.
 
 ## TXT keys
 
@@ -128,7 +131,8 @@ characters. A reader ignores unknown keys and bits.
 | 14 | Hosted program |
 | 15 | RTSP DESCRIBE |
 | 16 | Dante device found (set by an engine in DevicesFound, never announced): found only by Dante's DNS-SD (`_netaudio-arc._udp`, `_netaudio-cmc._udp`), browsed and resolved, never controlled; no WebSocket URL; its Address is its bare address `a.b.c.d` (no port); its Device ID is the 8 bytes of its `_netaudio-cmc._udp` TXT `id=` (an EUI-64, the identity of its PTP clock) then 8 zero bytes, or all zero when it announces none |
-| 17 to 31 | Reserved |
+| 17 | Settable ports: the device's sound card is virtual (programs on the machine play to its inputs and hear its outputs), and the transport object's AddPort and DeletePort set how many outputs and inputs it has, 0 to 64 each (`max_settable_ports`). Clear: its ports are a hardware device's, fixed, and AddPort and DeletePort answer InvalidRequest |
+| 18 to 31 | Reserved |
 
 ## State bits (`st`)
 
