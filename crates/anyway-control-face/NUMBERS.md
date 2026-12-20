@@ -18,13 +18,17 @@ redefined.
 Class ID: `1.2.65535.<org hi>.<org lo>.<index>`: OcaAgent's two fields, the
 sentinel 65535, the reserved byte 0 with the first organisation ID byte,
 the other two bytes in one field, then the index. Organisation ID
-`FF FF FF`: a placeholder, not registered with the IEEE (its group bit is
-set, so it is no one's). Class version 1 for AnywayDevice, 2 for AnywayEngine
+`00 00 00`: undefined authority, the value AES70-1-2024 6.2.2.5.4 defines
+for it, until an IEEE Company ID is registered; then the ID changes in one
+release. So AnywayDevice is `1.2.65535.0.0.2` and AnywayEngine
+`1.2.65535.0.0.3`. Releases up to 0.1.0-beta.2 used the placeholder
+`FF FF FF` (`1.2.65535.255.65535.<index>`). `organisation_id_placeholder`
+in `numbers.json` stays `true` while no ID is registered. Class version 1 for AnywayDevice, 2 for AnywayEngine
 (version 2 adds members; version 1's are unchanged).
 
 | Index | Class | Status |
 |---|---|---|
-| 1 | AnywayRouteSubscriptions | **Withdrawn**, never reused (released under the placeholder ID) |
+| 1 | AnywayRouteSubscriptions | **Withdrawn**, never reused (released under the old placeholder ID `FF FF FF`) |
 | 2 | AnywayDevice | Every core device; role `Anyway Device`, object 4097 |
 | 3 | AnywayEngine | Only with capability bit 4; role `Anyway Engine`, object 4098 |
 | 4 | Reserved | The sound card's own class, if it needs one |

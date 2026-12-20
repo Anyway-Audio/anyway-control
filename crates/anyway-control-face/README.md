@@ -46,7 +46,7 @@ them, and the crate builds for `thumbv7em-none-eabihf`.
 ## Provisional rules
 
 - every number, role string, TXT key and format in the register (numbers.rs, NUMBERS.md, numbers.json) is Provisional until 1.0; after it a number is only added, never reused or redefined
-- the class IDs are OcaAgent's (1.2), then 65535, then the reserved byte 0 with the first organisation ID byte, then the other two packed into one field, then the class index; the organisation ID FF FF FF is a placeholder, not registered with the IEEE
+- the class IDs are OcaAgent's (1.2), then 65535, then the reserved byte 0 with the first organisation ID byte, then the other two packed into one field, then the class index; the organisation ID is 00 00 00, undefined authority (AES70-1-2024 6.2.2.5.4), until an IEEE Company ID is registered
 - AnywayDevice and AnywayEngine start at class version 1, their members at level 3; AnywayRouteSubscriptions (index 1) is withdrawn and its number never reused
 - a time on the wire is an OcaTime followed by a u8 source: 0 not set, 1 PTP-locked TAI, 2 the system clock
 - a history line and an event carry their source: kind (0 the device, 1 local, 2 anonymous, 3 paired, 4 site member, 5 engine, 6 token, 255 other), the principal's ID as its first 8 bytes in 16 lower-case hex digits or empty, its name, the way in (0 none, 1 TCP, 2 WebSocket, 3 TLS, 4 WebSocket over TLS, 5 NMOS, 6 local, 7 other) and the peer as text or empty

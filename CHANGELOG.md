@@ -12,6 +12,18 @@ note were written under the old names and stay as written.
 AES70 conformance fixes from the 2026-12-20 audit. Each has a test that
 cites its clause.
 
+- `anyway-control-face`, **Breaking, wire change:** the organisation ID in
+  Anyway's class IDs is now `00 00 00`, the value AES70-1-2024 6.2.2.5.4
+  defines as undefined authority, in place of the placeholder `FF FF FF`.
+  `numbers::ORGANISATION_ID` is `[0, 0, 0]`, and the class IDs on the wire
+  change once: AnywayDevice from `1.2.65535.255.65535.2` to
+  `1.2.65535.0.0.2`, AnywayEngine from `1.2.65535.255.65535.3` to
+  `1.2.65535.0.0.3` (`numbers.json` regenerated;
+  `organisation_id_placeholder` stays `true`). Controllers that find the
+  objects by role, as Control's client and page do, are unaffected; one
+  keyed on the old class ID must take the new one. A registered IEEE
+  Company ID may replace `00 00 00` later, again in one release.
+
 - `anyway-control-device`, `anyway-control-net`: Lightweight
   notifications (AES70-3-2024 8.4.3.1.3). A Lightweight subscription sends
   each notification as one UDP datagram to the Ocp1IPNetworkAddress given;
