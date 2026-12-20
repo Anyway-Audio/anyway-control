@@ -109,7 +109,8 @@
     "preamp": 12,
     "secure_transport": 13,
     "hosted": 14,
-    "rtsp": 15
+    "rtsp": 15,
+    "dante_found": 16
   },
   "st": {
     "unclaimed": 0,
