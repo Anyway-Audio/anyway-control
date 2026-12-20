@@ -2,9 +2,7 @@
 name = "anyway-control-web"
 description = "AES70 (OCA; formerly aes70-web) in the browser: a networking-free, clock-free session over anyway-control-client for one device (connection, live mirror, requests, subscriptions, reconnection, keep-alive lapses), a JSON facade for JavaScript, and with feature wasm its wasm-bindgen exports."
 edition.workspace = true
-# 1.83: anyway-control-client's; wasm-bindgen 0.2.130 declares 1.81. Checked with
-# cargo +1.83.0 by scripts/check.sh when that toolchain is installed.
-rust-version = "1.83"
+rust-version.workspace = true
 license.workspace = true
 version.workspace = true
 repository.workspace = true

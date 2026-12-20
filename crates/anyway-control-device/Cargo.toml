@@ -2,7 +2,7 @@
 name = "anyway-control-device"
 description = "AES70 (OCA; formerly aes70-device) device side: a networking-free device core (object tree, sessions, subscriptions, locks, keep-alives) with ready-made blocks, managers and controls, one trait per model class; the tokio adapters are in anyway-control-net. no_std."
 edition.workspace = true
-rust-version = "1.82"
+rust-version.workspace = true
 license.workspace = true
 version.workspace = true
 repository.workspace = true

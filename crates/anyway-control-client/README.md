@@ -596,12 +596,9 @@ behaviour follows `aes70-ocp1`'s corrected encodings (see that README).
 
 ## Rust version
 
-`anyway-control-client` declares Rust 1.83 and has no tokio: its generated code
-refers to statics of `anyway-control-model` in constants, which needs 1.83 (checked
-with `cargo +1.82.0`: 138 errors), and `Option::is_none_or` needs 1.82. The
-tokio adapters, and Rust 1.85 with them, are in `anyway-control-net`.
-`scripts/check.sh` checks the crate with 1.83.0 when that toolchain is
-installed.
+Rust 1.95, the workspace's `rust-version` (every Anyway repository uses
+the same one). `scripts/msrv.sh` checks the crate on 1.95.0.
+The crate has no tokio: the tokio adapters are in `anyway-control-net`.
 
 ## Provisional rules
 

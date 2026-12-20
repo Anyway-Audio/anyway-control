@@ -36,7 +36,7 @@ pub fn keep_alive_form(ms: u32) -> Option<KeepAlive> {
     if ms == 0 {
         return None;
     }
-    if ms % 1000 == 0 {
+    if ms.is_multiple_of(1000) {
         if let Ok(s) = u16::try_from(ms / 1000) {
             return Some(KeepAlive::Seconds(s));
         }

@@ -9,6 +9,14 @@ note were written under the old names and stay as written.
 
 ## Unreleased
 
+- **Changed**: every crate declares Rust 1.95 (`rust-version`, now one
+  value for the whole workspace; it was 1.81 to 1.88 by crate), the same
+  in every Anyway repository. `scripts/msrv.sh` checks each crate on
+  1.95.0 with the dependencies resolved for it
+  (`CARGO_RESOLVER_INCOMPATIBLE_RUST_VERSIONS=fallback cargo update`).
+- `anyway-control-net`: `if-addrs` 0.16.0 (was 0.13.4); nothing changes in
+  behaviour.
+
 ## 0.1.0-beta.4 (2026-12-20), one session, one value form, anyway-dns 0.1.0-beta.3
 
 - Released so that Anyway Route can build Anyway Control and Anyway

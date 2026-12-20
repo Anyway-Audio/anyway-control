@@ -160,7 +160,7 @@ dependencies = [
  "futures-sink",
  "futures-util",
  "httparse",
- "if-addrs",
+ "if-addrs 0.16.0",
  "tokio",
  "tokio-tungstenite",
 ]
@@ -199,7 +199,7 @@ version = "0.1.0-beta.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a6382c3f5b0cbc515eddf2784f2e8526b54ec878f1d7350b22745680ef0a7167"
 dependencies = [
- "if-addrs",
+ "if-addrs 0.13.4",
  "libc",
  "socket2 0.5.10",
  "windows-sys 0.59.0",
@@ -628,6 +628,16 @@ checksum = "69b2eeee38fef3aa9b4cc5f1beea8a2444fc00e7377cafae396de3f5c2065e24"
 dependencies = [
  "libc",
  "windows-sys 0.59.0",
+]
+
+[[package]]
+name = "if-addrs"
+version = "0.16.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "66e27d2dfde140aa27f47efd755d684f7149e8144084b1ccca0c09870b1fca05"
+dependencies = [
+ "libc",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

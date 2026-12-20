@@ -78,7 +78,12 @@ async fn announces_the_bound_listeners_and_follows_the_device_name() {
         .unwrap()
         .unwrap();
     eventually("model name", || names(&fake) == ["Virtual Amp"]).await;
-    assert_eq!(announcement.state().device_name, "");
+    // The engine has the new name before the announcement's thread
+    // publishes its state (it polls after the rename), so wait for both.
+    eventually("state follows", || {
+        announcement.state().device_name.is_empty()
+    })
+    .await;
 
     drop(announcement);
     eventually("goodbye", || fake.active().is_empty()).await;

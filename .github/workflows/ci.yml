@@ -34,9 +34,10 @@ jobs:
           components: rustfmt, clippy
           targets: thumbv7em-none-eabihf, wasm32-unknown-unknown
       # scripts/check.sh runs scripts/msrv.sh: each library crate on the
-      # rust-version it declares, every feature on (1.81.0 to 1.85.0 at
-      # present; the script lists them and checks its table against the
-      # Cargo.toml files). Here a missing toolchain fails the check
+      # rust-version it declares, every feature on (1.95.0, the
+      # workspace's, after CARGO_RESOLVER_INCOMPATIBLE_RUST_VERSIONS=fallback
+      # cargo update; the script lists the toolchains and checks its table
+      # against the Cargo.toml files). Here a missing toolchain fails the check
       # (AES70_REQUIRE_TOOLCHAINS below): no MSRV check is skipped.
       - name: The Rust versions of the crates (scripts/msrv.sh --list)
         run: |
@@ -61,7 +62,7 @@ jobs:
         env:
           # The Node test may not be skipped here.
           AES70_REQUIRE_WEB: "1"
-          # Nor may a toolchain check (1.81.0 to 1.85.0, the wasm target).
+          # Nor may a toolchain check (1.95.0, the wasm target).
           AES70_REQUIRE_TOOLCHAINS: "1"
         run: scripts/check.sh
       # Gate M-B-19, loopback part: two anyway-control controllers (TCP and WebSocket)
@@ -129,7 +130,7 @@ jobs:
         env:
           # The Node test may not be skipped here.
           AES70_REQUIRE_WEB: "1"
-          # Nor may a toolchain check (1.81.0 to 1.85.0, the wasm target).
+          # Nor may a toolchain check (1.95.0, the wasm target).
           AES70_REQUIRE_TOOLCHAINS: "1"
         run: scripts/check.sh
       # The same multicast DNS tests on loopback as the Linux job (lo0 only,

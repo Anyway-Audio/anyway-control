@@ -638,8 +638,10 @@ mod tests {
             x = x.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
             let session = SessionId((x >> 8) % 4);
             let emitter = (x >> 12) % 5;
-            let property = ((x >> 16) % 3 == 0).then_some(PropertyId { level: 4, index: 1 });
-            let style = if (x >> 20) % 2 == 0 {
+            let property = (x >> 16)
+                .is_multiple_of(3)
+                .then_some(PropertyId { level: 4, index: 1 });
+            let style = if (x >> 20).is_multiple_of(2) {
                 Style::New
             } else {
                 old(alloc::vec![(x >> 24) as u8])

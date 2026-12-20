@@ -305,13 +305,11 @@ anyway-dns's README lists what of that it has not run either.
 
 ## Rust version
 
-1.81, the workspace's (`core::error::Error`), without features.
-`scripts/check.sh` checks it with Rust 1.81.0 and builds it for
-`thumbv7em-none-eabihf` and `wasm32-unknown-unknown`.
-
-The features `net` and `server` need Rust 1.85 (anyway-dns's, tokio's
-and anyway-control-net's `rust-version`) and `std`: `scripts/check.sh` checks them
-with Rust 1.85.0, never with 1.81.0.
+Rust 1.95, the workspace's `rust-version` (every Anyway repository uses
+the same one). `scripts/msrv.sh` checks the crate on 1.95.0.
+Without features it is `no_std`, and `scripts/check.sh` builds it for
+`thumbv7em-none-eabihf` and `wasm32-unknown-unknown`. The features `net`
+and `server` need `std`; the script checks them on 1.95.0 too.
 
 ## Limits set by the project
 

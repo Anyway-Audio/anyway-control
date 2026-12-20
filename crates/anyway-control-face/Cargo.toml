@@ -2,7 +2,7 @@
 name = "anyway-control-face"
 description = "The Anyway device core's AES70 face: the transport object, the AnywayDevice and AnywayEngine classes, the register of their numbers, and the Host trait a device implements; no_std with alloc, with an in-memory VirtualHost for tests."
 edition.workspace = true
-rust-version = "1.82"
+rust-version.workspace = true
 license.workspace = true
 version.workspace = true
 repository.workspace = true

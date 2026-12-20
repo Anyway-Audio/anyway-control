@@ -2,8 +2,7 @@
 name = "anyway-control-gen"
 description = "Generator for the AES70 object model"
 edition.workspace = true
-# Its dependencies (encoding_rs, sha2) need 1.88; checked with cargo check on 1.88.0.
-rust-version = "1.88"
+rust-version.workspace = true
 license.workspace = true
 version.workspace = true
 publish.workspace = true
