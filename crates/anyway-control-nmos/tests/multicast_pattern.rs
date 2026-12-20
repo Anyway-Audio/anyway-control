@@ -155,6 +155,14 @@ fn the_pattern_and_the_check_agree() {
             agree(Ipv4Addr::new(239, 255, c, d));
         }
     }
+    // Every second octet of every multicast first octet.
+    for a in 224..=239u8 {
+        for b in 0..=255u8 {
+            for (c, d) in [(0, 0), (127, 254), (255, 255)] {
+                agree(Ipv4Addr::new(a, b, c, d));
+            }
+        }
+    }
     // Every first octet with the edge values in the other three.
     for a in 0..=255u8 {
         for &b in &EDGES {
@@ -200,6 +208,17 @@ fn a_patch_is_refused_exactly_where_the_pattern_refuses() {
         } else {
             assert_eq!(got, Err(400), "{dest}");
         }
+    }
+}
+
+#[test]
+fn a_patch_with_an_odd_spelling_is_refused() {
+    for dest in ["239.069.1.1", "239.69.1", " 239.69.1.1", "AUTO"] {
+        assert!(!pattern().is_match(dest), "{dest}");
+        let p: Result<SenderPatch, _> =
+            serde_json::from_value(json!({"transport_params": [{"destination_ip": dest}]}));
+        // Refused when the request is read (a 400), before the constraints.
+        assert!(p.is_err(), "{dest}");
     }
 }
 

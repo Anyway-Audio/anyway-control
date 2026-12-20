@@ -79,8 +79,9 @@ impl Constraint {
     }
 
     fn admits(&self, name: &str, v: &Value) -> Result<(), NmosError> {
-        // `auto` is never listed in constraints (IS-05 server notes) and
-        // is allowed wherever the schema allows it.
+        // `auto` need not be listed in constraints (IS-05 server notes) and
+        // is allowed wherever the schema allows it. (MULTICAST_GROUP_PATTERN
+        // still admits it, for a controller that applies the pattern alone.)
         if v.as_str() == Some("auto") {
             return Ok(());
         }

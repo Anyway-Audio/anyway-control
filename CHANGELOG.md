@@ -21,7 +21,8 @@ note were written under the old names and stay as written.
   `anyway_control_face::adaptation::sendable_group` (a test checks they
   agree, and that the pattern matches exactly what the check admits).
   So a unicast `destination_ip` on an `rtp.mcast` Sender is refused by an
-  advertised constraint, as IS-05 describes. Anyway Route needs to use
+  advertised constraint, as IS-05 describes. IPv6 groups are refused too
+  (sends are IPv4 only). Anyway Route needs to use
   `Constraint::multicast_group` for its Senders' `destination_ip`.
 
 ## 0.1.0-beta.3 (2026-12-20), AES70 conformance fixes
