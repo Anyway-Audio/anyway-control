@@ -372,3 +372,68 @@ fn inout_parameters_appear_on_both_sides() {
         assert!(m.outputs.iter().any(|p| p.name == param), "{method} output");
     }
 }
+
+/// A class with `class_id` under `parent`, for the Lineage Key checks.
+fn class(class_id: &'static [u16], parent: Option<&'static ClassInfo>) -> ClassInfo {
+    ClassInfo {
+        name: "Test",
+        class_id,
+        version: 1,
+        parent,
+        is_abstract: false,
+        deprecated: false,
+        properties: &[],
+        methods: &[],
+        events: &[],
+    }
+}
+
+/// AES70-1-2024 6.2.2.5.1 to 6.2.2.5.4: every model class keeps the
+/// Lineage Key rules, and a nonstandard class is held to them too.
+#[test]
+fn class_ids_keep_the_lineage_key_rules() {
+    for c in CLASSES {
+        assert_eq!(c.check_class_id(), Ok(()), "{}", c.name);
+    }
+    let gain = Some(&OCA_GAIN);
+    // An Authority ID (AES's, 0x000B5E) then a class index, as in the
+    // clause's example; a volatile index for testing.
+    let ok: [&'static [u16]; 3] = [
+        &[1, 1, 1, 5, 0xFFFF, 0x0000, 0x0B5E, 2300],
+        &[1, 1, 1, 5, 0xFFFF, 0x00FF, 0xFFFF, 1],
+        &[1, 1, 1, 5, 0xFF00],
+    ];
+    for id in ok {
+        assert_eq!(class(id, gain).check_class_id(), Ok(()), "{id:?}");
+    }
+    let bad: [(&'static [u16], ClassIdError); 8] = [
+        (&[1, 1, 1, 5, 0], ClassIdError::ZeroIndex),
+        (&[1, 1, 1, 5, 0x8000], ClassIdError::DeprecatedIndex),
+        (&[1, 1, 1, 5, 0xFEFF], ClassIdError::DeprecatedIndex),
+        (
+            &[1, 1, 1, 5, 0xFFFF, 0x0100, 0x0B5E, 1],
+            ClassIdError::BadAuthority,
+        ),
+        (
+            &[1, 1, 1, 5, 0xFFFF, 0x0000, 0x0B5E],
+            ClassIdError::BadAuthority,
+        ),
+        (
+            &[1, 1, 1, 5, 0xFFFF, 0, 1, 2, 0xFFFF, 0, 1, 3],
+            ClassIdError::BadAuthority,
+        ),
+        (&[1, 1, 2, 5, 1], ClassIdError::NotItsParents),
+        (&[1, 1, 1, 5], ClassIdError::SameAsParent),
+    ];
+    for (id, err) in bad {
+        assert_eq!(class(id, gain).check_class_id(), Err(err), "{id:?}");
+    }
+    assert_eq!(
+        class(&[2], None).check_class_id(),
+        Err(ClassIdError::NotFromRoot)
+    );
+    assert_eq!(
+        class(&[0xFFFF, 0, 1, 1], None).check_class_id(),
+        Err(ClassIdError::NotFromRoot)
+    );
+}

@@ -64,6 +64,15 @@ pub enum AddError {
     /// The role is empty: AES70-1-2024 8.3.1 reserves the empty role for
     /// the root block.
     EmptyRole,
+    /// Another member of the block has the role (AES70-1-2024 8.3.1:
+    /// roles are unique within a block).
+    RoleInUse,
+    /// The number is a manager's fixed number, and the object is not that
+    /// manager (AES70-1-2024 8.2: a manager has its own number).
+    WrongManager,
+    /// The object's class ID breaks the Lineage Key rules (AES70-1-2024
+    /// 6.2.2.5).
+    BadClassId(anyway_control_model::ClassIdError),
 }
 
 impl fmt::Display for AddError {
@@ -74,6 +83,9 @@ impl fmt::Display for AddError {
             AddError::ObjectNumberInUse => "the object number is in use",
             AddError::ReservedObjectNumber => "the object number is reserved",
             AddError::EmptyRole => "the empty role is the root block's",
+            AddError::RoleInUse => "another member of the block has the role",
+            AddError::WrongManager => "the number is another manager's",
+            AddError::BadClassId(e) => return write!(f, "bad class ID: {e}"),
         })
     }
 }

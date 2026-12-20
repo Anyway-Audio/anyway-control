@@ -581,6 +581,7 @@ nor the wire-format notes settle, one line each:
 - responses and notifications sent by a controller are ignored
 - a PDU of an undefined type (above 5) is ignored before any other check of its header
 - the root block's role is empty (AES70-1-2024 8.3.1 reserves the empty Role for the root block, without saying outright that the root block has it); Device::add and add_at refuse an empty role for any other object with AddError::EmptyRole
+- Device::add and add_at refuse a role another member of the block has (AddError::RoleInUse; AES70-1-2024 8.3.1 says roles should be unique within a block), unless Limits::unique_roles is off; roles are compared as stored, cut to the text limit
 - the device manager's role is "DeviceManager"
 - the device manager's name in GetManagers is "DeviceManager"
 - a manager added at its fixed object number is a member of no block

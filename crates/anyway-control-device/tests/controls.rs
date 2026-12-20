@@ -181,8 +181,8 @@ fn constructors_take_odd_arguments() {
         ),
     ];
     let mut p = Peer::connect(&mut dev);
-    for (gain, want) in cases {
-        let h = dev.add(root, "Gain", gain).unwrap();
+    for (i, (gain, want)) in cases.into_iter().enumerate() {
+        let h = dev.add(root, &format!("Gain {i}"), gain).unwrap();
         let got: (f32, f32, f32) = p.call(&mut dev, h.ono(), oca_gain::GET_GAIN, &()).unwrap();
         assert_eq!(got, want);
     }
@@ -211,15 +211,20 @@ fn constructors_take_odd_arguments() {
     // A sensor starts at the low end of its range; an inverted range, or
     // one with a non-finite bound, collapses to its low end when that is
     // finite, else to 0.
-    for (range, want) in [
+    for (i, (range, want)) in [
         (-60.0f32..=0.0, (-60.0, -60.0, 0.0)),
         (0.0..=-60.0, (0.0, 0.0, 0.0)),
         (f32::NAN..=0.0, (0.0, 0.0, 0.0)),
         (f32::NEG_INFINITY..=0.0, (0.0, 0.0, 0.0)),
         (-60.0..=f32::INFINITY, (-60.0, -60.0, -60.0)),
         (-60.0..=f32::NAN, (-60.0, -60.0, -60.0)),
-    ] {
-        let h = dev.add(root, "Meter", LevelSensor::new("", range)).unwrap();
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let h = dev
+            .add(root, &format!("Meter {i}"), LevelSensor::new("", range))
+            .unwrap();
         let got: (f32, f32, f32) = p
             .call(&mut dev, h.ono(), oca_level_sensor::GET_READING, &())
             .unwrap();

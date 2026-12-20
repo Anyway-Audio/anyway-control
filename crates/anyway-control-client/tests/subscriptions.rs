@@ -900,7 +900,10 @@ fn an_exception_ends_the_pair() {
     assert_eq!(answer_for(&mut c, a), ok());
     assert_eq!(c.subscriptions(), 1);
 
-    c.receive(&Script::notification2(GAIN, CHANGED, true, &[2, 0, 0, 0]), 0);
+    c.receive(
+        &Script::notification2(GAIN, CHANGED, true, &[2, 0, 0, 0]),
+        0,
+    );
     assert!(matches!(
         c.poll_event(),
         Some(Event::Notification(Notification {

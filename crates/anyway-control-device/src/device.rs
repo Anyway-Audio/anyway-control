@@ -16,30 +16,49 @@ use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use anyway_control_model::{
-    object_numbers, oca_root, MethodId, OcaClassID, OcaClassIdentification, OcaLockState,
-    OcaStatus, FIRST_FREE_ONO, ROOT_BLOCK_ONO,
+    object_numbers, oca_root, ClassInfo, MethodId, OcaClassID, OcaClassIdentification,
+    OcaLockState, OcaStatus, FIRST_FREE_ONO, ROOT_BLOCK_ONO,
 };
 use anyway_control_ocp1::{decode_pdu, Command, Encode, KeepAlive, Pdu, Response, MIN_PDU_LEN};
 use core::fmt;
 
-/// The managers' fixed object numbers.
+/// The managers' fixed object numbers, each with its manager class
+/// (AES70-1-2024 8.2).
 #[allow(deprecated)]
-const MANAGER_NUMBERS: &[u32] = &[
-    object_numbers::DEVICE_MANAGER,
-    object_numbers::SECURITY_MANAGER,
-    object_numbers::FIRMWARE_MANAGER,
-    object_numbers::SUBSCRIPTION_MANAGER,
-    object_numbers::POWER_MANAGER,
-    object_numbers::NETWORK_MANAGER,
-    object_numbers::MEDIA_CLOCK_MANAGER,
-    object_numbers::LIBRARY_MANAGER,
-    object_numbers::AUDIO_PROCESSING_MANAGER,
-    object_numbers::DEVICE_TIME_MANAGER,
-    object_numbers::TASK_MANAGER,
-    object_numbers::CODING_MANAGER,
-    object_numbers::DIAGNOSTIC_MANAGER,
-    object_numbers::LOCK_MANAGER,
-];
+const MANAGER_NUMBERS: &[(u32, &ClassInfo)] = {
+    use anyway_control_model as m;
+    &[
+        (object_numbers::DEVICE_MANAGER, &m::OCA_DEVICE_MANAGER),
+        (object_numbers::SECURITY_MANAGER, &m::OCA_SECURITY_MANAGER),
+        (object_numbers::FIRMWARE_MANAGER, &m::OCA_FIRMWARE_MANAGER),
+        (
+            object_numbers::SUBSCRIPTION_MANAGER,
+            &m::OCA_SUBSCRIPTION_MANAGER,
+        ),
+        (object_numbers::POWER_MANAGER, &m::OCA_POWER_MANAGER),
+        (object_numbers::NETWORK_MANAGER, &m::OCA_NETWORK_MANAGER),
+        (
+            object_numbers::MEDIA_CLOCK_MANAGER,
+            &m::OCA_MEDIA_CLOCK_MANAGER,
+        ),
+        (object_numbers::LIBRARY_MANAGER, &m::OCA_LIBRARY_MANAGER),
+        (
+            object_numbers::AUDIO_PROCESSING_MANAGER,
+            &m::OCA_AUDIO_PROCESSING_MANAGER,
+        ),
+        (
+            object_numbers::DEVICE_TIME_MANAGER,
+            &m::OCA_DEVICE_TIME_MANAGER,
+        ),
+        (object_numbers::TASK_MANAGER, &m::OCA_TASK_MANAGER),
+        (object_numbers::CODING_MANAGER, &m::OCA_CODING_MANAGER),
+        (
+            object_numbers::DIAGNOSTIC_MANAGER,
+            &m::OCA_DIAGNOSTIC_MANAGER,
+        ),
+        (object_numbers::LOCK_MANAGER, &m::OCA_LOCK_MANAGER),
+    ]
+};
 
 /// A response message without its parameters: size, handle, status, count.
 const RESPONSE_FIXED: usize = 10;
@@ -183,6 +202,8 @@ impl Device {
     ) -> Result<Handle<T>, AddError> {
         self.check_parent(parent)?;
         Self::check_role(role)?;
+        self.check_unique_role(parent.ono(), role)?;
+        Self::check_class(&object)?;
         let mut ono = self.next_ono;
         while self.tree.contains(ono) {
             ono = ono.checked_add(1).ok_or(AddError::ObjectNumberInUse)?;
@@ -206,14 +227,21 @@ impl Device {
     ) -> Result<Handle<T>, AddError> {
         self.check_parent(parent)?;
         Self::check_role(role)?;
+        Self::check_class(&object)?;
         if self.tree.contains(ono) {
             return Err(AddError::ObjectNumberInUse);
         }
         let parent = if ono >= FIRST_FREE_ONO {
+            self.check_unique_role(parent.ono(), role)?;
             Some(parent.ono())
-        } else if MANAGER_NUMBERS.contains(&ono)
-            && object.class().is_a(&anyway_control_model::OCA_MANAGER)
-        {
+        } else if let Some((_, manager)) = MANAGER_NUMBERS.iter().find(|(n, _)| *n == ono) {
+            let class = object.class();
+            if !class.is_a(&anyway_control_model::OCA_MANAGER) {
+                return Err(AddError::ReservedObjectNumber);
+            }
+            if !class.is_a(manager) {
+                return Err(AddError::WrongManager);
+            }
             None
         } else {
             return Err(AddError::ReservedObjectNumber);
@@ -745,6 +773,34 @@ impl Device {
         }
     }
 
+    /// AES70-1-2024 8.3.1: roles are unique within a block. The role is
+    /// compared as it would be stored (cut to the text limit).
+    fn check_unique_role(&self, block: u32, role: &str) -> Result<(), AddError> {
+        if !self.limits.unique_roles {
+            return Ok(());
+        }
+        let role = cut_text(role.to_string());
+        let taken = self
+            .tree
+            .children(block)
+            .iter()
+            .any(|&m| self.tree.role(m) == Some(role.as_str()));
+        if taken {
+            Err(AddError::RoleInUse)
+        } else {
+            Ok(())
+        }
+    }
+
+    /// AES70-1-2024 6.2.2.5: the object's class ID keeps the Lineage Key
+    /// rules.
+    fn check_class<T: Object>(object: &T) -> Result<(), AddError> {
+        object
+            .class()
+            .check_class_id()
+            .map_err(AddError::BadClassId)
+    }
+
     fn check_parent(&self, parent: Handle<Block>) -> Result<(), AddError> {
         let class = self
             .tree
@@ -1133,8 +1189,9 @@ mod tests {
     fn unwatched_adds_keep_nothing() {
         let mut dev = Device::new(DeviceInfo::default(), Limits::default());
         let root = dev.root();
-        for _ in 0..1000 {
-            dev.add(root, "m", Block::new()).unwrap();
+        for i in 0..1000 {
+            dev.add(root, &alloc::format!("m{i}"), Block::new())
+                .unwrap();
         }
         assert!(dev.stale_members.is_empty());
     }

@@ -922,3 +922,101 @@ fn readme_lists_every_provisional_rule() {
         );
     }
 }
+
+/// AES70-1-2024 8.2: a manager has its own fixed number. A manager class
+/// at another manager's number is refused; at its own it is added.
+#[test]
+fn a_manager_only_at_its_own_number() {
+    use anyway_control_device::MediaClockManager;
+    use anyway_control_model::object_numbers;
+    let mut dev = device();
+    let root = dev.root();
+    assert_eq!(
+        dev.add_at(
+            root,
+            object_numbers::FIRMWARE_MANAGER,
+            "MediaClockManager",
+            MediaClockManager::new(vec![]),
+        )
+        .err(),
+        Some(AddError::WrongManager)
+    );
+    assert!(dev.tree().class(object_numbers::FIRMWARE_MANAGER).is_none());
+    dev.add_at(
+        root,
+        object_numbers::MEDIA_CLOCK_MANAGER,
+        "MediaClockManager",
+        MediaClockManager::new(vec![]),
+    )
+    .unwrap();
+}
+
+/// AES70-1-2024 8.3.1: roles are unique within a block. A second member
+/// with a role is refused, in another block it is fine, and with
+/// `Limits::unique_roles` off (for other makers' trees) it is added.
+#[test]
+fn roles_are_unique_within_a_block() {
+    let mut dev = device();
+    let root = dev.root();
+    let a = dev.add(root, "Ch 1", Block::new()).unwrap();
+    assert_eq!(
+        dev.add(root, "Ch 1", Block::new()).err(),
+        Some(AddError::RoleInUse)
+    );
+    assert_eq!(
+        dev.add_at(root, 7000, "Ch 1", Block::new()).err(),
+        Some(AddError::RoleInUse)
+    );
+    assert!(dev.tree().class(7000).is_none());
+    dev.add(a, "Ch 1", Block::new()).unwrap();
+    // Roles are compared as stored: cut to the text limit.
+    let long = "r".repeat(300);
+    dev.add(root, &long, Block::new()).unwrap();
+    assert_eq!(
+        dev.add(root, &format!("{long}s"), Block::new()).err(),
+        Some(AddError::RoleInUse)
+    );
+    assert!(Limits::default().unique_roles);
+    let mut limits = Limits::default();
+    limits.unique_roles = false;
+    let mut dev = Device::new(DeviceInfo::default(), limits);
+    let root = dev.root();
+    dev.add(root, "Twin", Block::new()).unwrap();
+    dev.add(root, "Twin", Block::new()).unwrap();
+}
+
+/// AES70-1-2024 6.2.2.5: an object whose class ID breaks the Lineage Key
+/// rules is refused.
+#[test]
+fn a_class_id_breaking_the_rules_is_refused() {
+    static BAD: anyway_control_model::ClassInfo = anyway_control_model::ClassInfo {
+        name: "Bad",
+        class_id: &[1, 1, 1, 5, 0x8001],
+        version: 1,
+        parent: Some(&anyway_control_model::OCA_GAIN),
+        is_abstract: false,
+        deprecated: false,
+        properties: &[],
+        methods: &[],
+        events: &[],
+    };
+    struct Odd;
+    impl OcaRoot for Odd {}
+    impl OcaWorker for Odd {}
+    impl OcaActuator for Odd {}
+    impl OcaGain for Odd {}
+    impl_object!(Odd, OcaGain, BAD);
+    let mut dev = device();
+    assert_eq!(
+        dev.add(dev.root(), "odd", Odd).err(),
+        Some(AddError::BadClassId(
+            anyway_control_model::ClassIdError::DeprecatedIndex
+        ))
+    );
+    assert_eq!(
+        dev.add_at(dev.root(), 7001, "odd", Odd).err(),
+        Some(AddError::BadClassId(
+            anyway_control_model::ClassIdError::DeprecatedIndex
+        ))
+    );
+}

@@ -100,6 +100,12 @@ pub struct Limits {
     /// closed after three of its intervals anyway, and this rule reaches
     /// one that set none. (Provisional.)
     pub lock_silence_ms: Option<u64>,
+    /// Whether [`Device::add`](crate::Device::add) and
+    /// [`Device::add_at`](crate::Device::add_at) refuse a role another
+    /// member of the block has, with `AddError::RoleInUse` (default
+    /// `true`; AES70-1-2024 8.3.1 has roles unique within a block). Off,
+    /// for building the trees of other makers' devices in tests.
+    pub unique_roles: bool,
 }
 
 impl Limits {
@@ -147,6 +153,7 @@ impl Default for Limits {
             max_read_only_sessions: None,
             admin_seats: 0,
             lock_silence_ms: Some(300_000),
+            unique_roles: true,
         }
     }
 }

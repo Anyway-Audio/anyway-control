@@ -346,7 +346,88 @@ pub fn type_desc(name: &str) -> Option<TypeDesc> {
         .map(|i| TYPES[i].1)
 }
 
+/// Why a class's ID breaks the Lineage Key rules of AES70-1-2024 6.2.2.5.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum ClassIdError {
+    /// The key is empty or does not start with the root class's index, 1.
+    NotFromRoot,
+    /// The key does not extend its parent class's key.
+    NotItsParents,
+    /// A class index of 0.
+    ZeroIndex,
+    /// A class index of 0x8000 to 0xFEFF: the deprecated AES70-2015
+    /// numbering.
+    DeprecatedIndex,
+    /// An Authority ID that is malformed (no filler byte of 0, cut short,
+    /// or with no class index after it), first in the key, or not the
+    /// only one.
+    BadAuthority,
+    /// The ID differs from the parent's by no class index: two classes
+    /// share it.
+    SameAsParent,
+}
+
+impl core::fmt::Display for ClassIdError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str(match self {
+            ClassIdError::NotFromRoot => "the class ID does not start at the root class, 1",
+            ClassIdError::NotItsParents => "the class ID does not extend its parent's",
+            ClassIdError::ZeroIndex => "a class index of 0",
+            ClassIdError::DeprecatedIndex => "a class index of the deprecated AES70-2015 range",
+            ClassIdError::BadAuthority => "a malformed or misplaced Authority ID",
+            ClassIdError::SameAsParent => "the class ID is its parent's",
+        })
+    }
+}
+
+impl core::error::Error for ClassIdError {}
+
 impl ClassInfo {
+    /// Checks this class's ID against the Lineage Key rules of AES70-1-2024
+    /// 6.2.2.5.1 to 6.2.2.5.4: it starts at the root (1) and extends its
+    /// parent's ID; no class index is 0 or in the deprecated 0x8000 to
+    /// 0xFEFF range (the volatile 0xFF00 to 0xFFFE range, for testing, is
+    /// allowed); 0xFFFF only opens the one Authority ID, which is not first,
+    /// has a filler byte of 0 and is followed by at least one class index.
+    /// The organisation in the Authority ID is not checked.
+    pub fn check_class_id(&self) -> Result<(), ClassIdError> {
+        let id = self.class_id;
+        if id.first() != Some(&1) {
+            return Err(ClassIdError::NotFromRoot);
+        }
+        if let Some(parent) = self.parent {
+            if !id.starts_with(parent.class_id) {
+                return Err(ClassIdError::NotItsParents);
+            }
+            if id.len() == parent.class_id.len() {
+                return Err(ClassIdError::SameAsParent);
+            }
+        } else if id.len() != 1 {
+            return Err(ClassIdError::NotItsParents);
+        }
+        let mut authorities = 0;
+        let mut i = 0;
+        while i < id.len() {
+            match id[i] {
+                0 => return Err(ClassIdError::ZeroIndex),
+                0x8000..=0xFEFF => return Err(ClassIdError::DeprecatedIndex),
+                0xFFFF => {
+                    authorities += 1;
+                    // The flag, a filler byte of 0 and the 24-bit
+                    // organisation, then at least one class index.
+                    let filler_ok = id.get(i + 1).is_some_and(|w| w >> 8 == 0);
+                    if i == 0 || authorities > 1 || !filler_ok || id.len() < i + 4 {
+                        return Err(ClassIdError::BadAuthority);
+                    }
+                    i += 3;
+                }
+                _ => i += 1,
+            }
+        }
+        Ok(())
+    }
+
     /// True when `ancestor` is this class or one of its ancestors.
     pub fn is_a(&self, ancestor: &ClassInfo) -> bool {
         let mut class = Some(self);

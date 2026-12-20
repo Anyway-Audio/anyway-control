@@ -585,10 +585,11 @@ fn an_exception_notification_changes_no_value() {
         Some("Gain")
     );
     assert_eq!(s.changes(), [Change::Exception(4096)], "once while unread");
-    // The same data without the flag is a change.
+    // The exception ended the subscription (AES70-1-2024 9.2.3): the same
+    // data without the flag no longer reaches the mirror.
     let pdu = Script::notification2(4096, PROPERTY_CHANGED, false, &as_gain);
     s.notify(&pdu);
-    assert_eq!(gain(&s), ValueState::Current(Value::F32(5.0)));
+    assert_eq!(gain(&s), ValueState::Current(Value::F32(0.0)));
 }
 
 /// A label read per object after `Live` on a large device, the feed not
