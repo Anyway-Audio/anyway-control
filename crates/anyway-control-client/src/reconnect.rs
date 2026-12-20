@@ -39,7 +39,12 @@ impl Backoff {
             first,
             max: max_ms.max(first),
             delay: first,
-            rng: seed ^ 0x9E37_79B9_7F4A_7C15,
+            rng: match seed ^ 0x9E37_79B9_7F4A_7C15 {
+                // xorshift stays at 0 for good: no jitter. That one seed
+                // takes another state.
+                0 => 0x2545_F491_4F6C_DD1D,
+                state => state,
+            },
         }
     }
 
@@ -180,6 +185,15 @@ mod tests {
         }
         b.reset();
         assert_eq!(b.delay(), 1000);
+    }
+
+    /// The seed whose state would be 0 (xorshift's fixed point) still
+    /// gives jitter.
+    #[test]
+    fn no_seed_gives_waits_without_jitter() {
+        let mut b = Backoff::new(1_000_000, 1_000_000, 0x9E37_79B9_7F4A_7C15);
+        let waits: Vec<u64> = (0..8).map(|_| b.next_wait()).collect();
+        assert!(waits.iter().any(|&w| w != 1_000_000), "{waits:?}");
     }
 
     #[test]

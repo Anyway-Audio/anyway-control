@@ -11,13 +11,13 @@ use anyway_control_client::mirror::MirrorState;
 use anyway_control_client::reconnect::{Backoff, Reconnect};
 use anyway_control_client::{CloseReason, Connection, Error, Event};
 use core::future::{poll_fn, Future};
-use core::pin::pin;
+use core::pin::{pin, Pin};
 use core::task::{Context, Poll};
 use core::time::Duration;
 use std::io;
 use std::sync::Arc;
 use tokio::sync::mpsc;
-use tokio::time::Instant;
+use tokio::time::{sleep_until, Instant, Sleep};
 
 /// Milliseconds since `start`: the schedule's clock.
 fn millis_since(start: Instant) -> u64 {
@@ -40,15 +40,28 @@ struct MirrorRider<'a> {
     reconnect: &'a mut Reconnect,
     /// The schedule's clock.
     start: Instant,
+    /// Fires when the connection will have stayed `Live` long enough
+    /// (`Reconnect::stable_at`), so that `failed_attempts` goes back to 0
+    /// then, and the waiters are told, even on a quiet connection.
+    stable_timer: Option<Pin<Box<Sleep>>>,
+    /// `failed_attempts` changed since the waiters were last told.
+    fresh_count: bool,
     /// Every handle is gone.
     gone: bool,
 }
 
 impl MirrorRider<'_> {
     fn note(&mut self, inner: &mut Inner) {
+        let now = millis_since(self.start);
         if inner.mirror.state() == MirrorState::Live {
-            self.reconnect.live(millis_since(self.start));
-            inner.failed_attempts = self.reconnect.failed_attempts();
+            self.reconnect.live(now);
+        } else {
+            self.reconnect.check(now);
+        }
+        let failed = self.reconnect.failed_attempts();
+        if inner.failed_attempts != failed {
+            inner.failed_attempts = failed;
+            self.fresh_count = true;
         }
     }
 }
@@ -64,7 +77,8 @@ impl Rider for MirrorRider<'_> {
             inner.mirror.turn(conn, now);
             self.note(&mut inner);
         }
-        self.shared.tell(false);
+        // A count changed with no change of the copy still wakes.
+        self.shared.tell(core::mem::take(&mut self.fresh_count));
     }
 
     fn event(&mut self, conn: &mut Connection, event: &Event, now: u64) -> bool {
@@ -76,13 +90,31 @@ impl Rider for MirrorRider<'_> {
 
     fn poll_wake(&mut self, cx: &mut Context<'_>) -> Poll<bool> {
         match self.rings.poll_recv(cx) {
-            Poll::Ready(Some(())) => Poll::Ready(true),
+            Poll::Ready(Some(())) => return Poll::Ready(true),
             Poll::Ready(None) => {
                 self.gone = true;
-                Poll::Ready(false)
+                return Poll::Ready(false);
             }
-            Poll::Pending => Poll::Pending,
+            Poll::Pending => {}
         }
+        match self.reconnect.stable_at() {
+            None => self.stable_timer = None,
+            Some(at) => {
+                let deadline = self.start + Duration::from_millis(at);
+                let timer = self
+                    .stable_timer
+                    .get_or_insert_with(|| Box::pin(sleep_until(deadline)));
+                if timer.deadline() != deadline {
+                    timer.as_mut().reset(deadline);
+                }
+                if timer.as_mut().poll(cx).is_ready() {
+                    // A turn: note() then finds the connection stable.
+                    self.stable_timer = None;
+                    return Poll::Ready(true);
+                }
+            }
+        }
+        Poll::Pending
     }
 }
 
@@ -144,6 +176,8 @@ pub(super) async fn supervise<C, F>(
                     started: false,
                     reconnect: &mut reconnect,
                     start,
+                    stable_timer: None,
+                    fresh_count: false,
                     gone: false,
                 };
                 let reason = runner.run(wire, Some(&mut rider as &mut dyn Rider)).await;
@@ -692,5 +726,67 @@ mod tests {
         assert_eq!(after, want[3]);
         assert!((600..=800).contains(&after), "{after}");
         assert_eq!(failed, 4);
+    }
+
+    /// Without a seed, each task draws its own: two draws differ, and the
+    /// waits keep their bounds.
+    #[tokio::test(start_paused = true)]
+    async fn without_a_seed_the_waits_are_still_jittered_within_bounds() {
+        assert_ne!(draw_seed(), draw_seed());
+        let (times, _ready, attempted, connect) = recorder(0);
+        let options = MirrorOptions {
+            first_retry_ms: 1000,
+            max_retry_ms: 8000,
+            seed: None,
+            ..MirrorOptions::default()
+        };
+        let (_handle, _task) = start(connect, options);
+        while times.lock().unwrap().len() < 6 {
+            attempted.notified().await;
+        }
+        let times = times.lock().unwrap().clone();
+        for (gap, delay) in gaps(&times).into_iter().zip([1000, 2000, 4000, 8000, 8000]) {
+            assert!(gap <= delay && gap >= delay - delay / 4, "{gap} of {delay}");
+        }
+    }
+
+    /// On a quiet connection (no keep-alives, nothing changing), the
+    /// failed attempts still go back to 0 when it has stayed `Live` for
+    /// `STABLE_LIVE_MS`, and the waker is told.
+    #[cfg(feature = "device")]
+    #[tokio::test(start_paused = true)]
+    async fn failed_attempts_clear_on_time_on_a_quiet_connection() {
+        use anyway_control_client::reconnect::STABLE_LIVE_MS;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let (times, ready, _attempted, connect) = recorder(2);
+        let (addr, _server) = empty_device().await;
+        let mut limits = anyway_control_client::Limits::default();
+        limits.keep_alive_ms = 0;
+        limits.command_timeout_ms = u64::MAX;
+        let options = MirrorOptions {
+            limits,
+            first_retry_ms: 100,
+            seed: Some(3),
+            ..MirrorOptions::default()
+        };
+        *ready.lock().unwrap() = Some(tcp(addr.to_string()).await.unwrap());
+        let (handle, _task) = start(connect, options);
+        while handle.read(Mirror::state) != MirrorState::Live {
+            handle.take_changes();
+            handle.changed().await;
+        }
+        handle.take_changes();
+        assert_eq!(handle.failed_attempts(), 1);
+        let wakes = Arc::new(AtomicUsize::new(0));
+        let w = Arc::clone(&wakes);
+        handle.set_waker(move || {
+            w.fetch_add(1, Ordering::SeqCst);
+        });
+        tokio::time::sleep(Duration::from_millis(STABLE_LIVE_MS - 50)).await;
+        assert_eq!(handle.failed_attempts(), 1);
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert_eq!(handle.failed_attempts(), 0);
+        assert!(wakes.load(Ordering::SeqCst) >= 1);
+        assert_eq!(times.lock().unwrap().len(), 2, "no other attempt");
     }
 }

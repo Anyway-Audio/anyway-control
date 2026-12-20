@@ -1030,6 +1030,10 @@ impl Session {
             // Not an attempt: a connection that had stayed Live long
             // enough still counts as good.
             self.reconnect.check(now);
+            // The new transport is a new attempt: the dropped connection's
+            // time Live does not carry over to it, so it fails as any other
+            // if it never opens.
+            self.reconnect.opened();
             self.ask_transport(now);
             return;
         }
