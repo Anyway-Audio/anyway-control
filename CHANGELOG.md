@@ -16,7 +16,7 @@ note were written under the old names and stay as written.
     `json::value` (the value converter that was `anyway_control_web::value`,
     now versioned: `VALUE_JSON_VERSION` = 1), both moved unchanged;
     `anyway-control-web` re-exports them under their old paths.
-  - Behaviour change, `anyway-control --json`: values are now written in
+  - **Breaking** (`anyway-control --json` output): values are now written in
     that form, the one the web engine writes, so the same value gives the
     same JSON in both. Before, the tool wrote an enum by item name (now
     its number), a blob in hex (now an array of byte numbers), a

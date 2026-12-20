@@ -362,7 +362,8 @@ mod tests {
         ];
         for (desc, v, want) in cases {
             assert_eq!(value_json(&desc, &v), want, "{v:?}");
-            // The web engine's writer, byte for byte.
+            // The web engine's writer gives the same value (compared as
+            // parsed JSON values, not as text).
             let web = anyway_control_client::json::value::to_json(&v, Some(&desc));
             assert_eq!(serde_json::from_str::<Value>(&web).unwrap(), want);
         }
