@@ -9,6 +9,12 @@ note were written under the old names and stay as written.
 
 ## Unreleased
 
+## 0.1.0-beta.3 (2026-12-20), AES70 conformance fixes
+
+- Released so that Anyway Route can take the AES70 conformance fixes of
+  the 2026-12-20 audit from crates.io. All crates move to `0.1.0-beta.3`
+  together (the exact pins); `anyway-dns` stays at `=0.1.0-beta.2`.
+
 AES70 conformance fixes from the 2026-12-20 audit. Each has a test that
 cites its clause.
 
