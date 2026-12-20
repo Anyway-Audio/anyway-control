@@ -3,7 +3,7 @@
 > **Draft, pending legal review.** Nothing here is legal advice; where this
 > page and a signed agreement or the licence differ, those govern.
 
-Primo Mobile is licensed under the GNU Affero General Public License,
+Anyway Control is licensed under the GNU Affero General Public License,
 version 3 or later (AGPL-3.0-or-later; see [LICENSE](LICENSE) and the
 README's "Licence"), from the next release on. Versions already published
 keep the licence they were published under. Most users need nothing more
@@ -12,12 +12,12 @@ than that licence.
 For a product that cannot meet the AGPL's terms (for example, firmware whose
 source cannot be published), the copyright holder, Chase Fiore, may grant a
 **commercial exception**: a separate licence, normally for a fee, to use
-Primo Mobile on other terms. Because every contribution comes in under the
-project's Contributor Licence Agreement ([CLA.md](CLA.md)), all of Primo
-Mobile's own code can be offered this way.
+Anyway Control on other terms. Because every contribution comes in under the
+project's Contributor Licence Agreement ([CLA.md](CLA.md)), all of Anyway
+Control's own code can be offered this way.
 
-**A commercial licence for Primo Mobile covers Primo Mobile's own code
-only.** It does not cover Paradiso, Cielo, or any other code Primo Mobile
+**A commercial licence for Anyway Control covers Anyway Control's own code
+only.** It does not cover Anyway Stream, Anyway Route, or any other code Anyway Control
 uses (it uses Anyway Stream's `anyway-dns` for discovery): each of those has
 its own licence, and its own commercial exception where one is offered,
 agreed separately.
@@ -29,8 +29,8 @@ case by case. They exist so that a closed product still keeps the network
 open. As an example, and not a promise of what any agreement will say, a
 licence may require that the product, where each applies to it:
 
-- **gives back its changes to Primo Mobile's own code:** changes the product
-  makes to Primo Mobile itself are published openly as source under
+- **gives back its changes to Anyway Control's own code:** changes the product
+  makes to Anyway Control itself are published openly as source under
   AGPL-3.0-or-later, and offered to the project under its Contributor
   Licence Agreement (not only offered privately); only the product's own
   code stays closed;
@@ -46,14 +46,14 @@ licence may require that the product, where each applies to it:
   updating and factory service tools may stay the maker's own, as long as
   they cannot turn the open control off;
 - **does not wall in a controller:** a controller or patching product
-  built on Primo Mobile or Cielo controls any conforming AES70 device, not
+  built on Anyway Control or Anyway Route controls any conforming AES70 device, not
   only its maker's;
-- **has no feature locks:** no function built on Primo Mobile is held back
+- **has no feature locks:** no function built on Anyway Control is held back
   behind a paid unlock, a licence key or a subscription;
 - **publishes its interoperability:** the stream formats, AES70 objects and
   any extensions it uses are documented publicly, so that other products can
   work with it;
-- follows [TRADEMARKS.md](TRADEMARKS.md) in how it names Primo Mobile;
+- follows [TRADEMARKS.md](TRADEMARKS.md) in how it names Anyway Control;
 - and anything else the copyright holder asks for, such as fees, terms and
   reporting.
 
@@ -67,13 +67,13 @@ Through GitHub only; there is no email address for this.
 
 - **Open a discussion** in the **Commercial Licensing** category of this
   repository's
-  [Discussions](https://github.com/TheChaseFiore/primo-mobile/discussions),
+  [Discussions](https://github.com/Anyway-Audio/anyway-control/discussions),
   saying who you are and that you would like to talk. Put no confidential
   detail there: it is public. The maintainer answers there and arranges a
   private conversation.
 - **If even first contact must be confidential,** use the private report
   form on this repository's Security tab
-  (https://github.com/TheChaseFiore/primo-mobile/security/advisories/new),
+  (https://github.com/Anyway-Audio/anyway-control/security/advisories/new),
   with a title starting "Commercial Licensing (not a vulnerability)". It
   reaches only the maintainer, who closes it once a private channel is
   agreed.
