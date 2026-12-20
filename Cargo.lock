@@ -195,9 +195,9 @@ dependencies = [
 
 [[package]]
 name = "anyway-dns"
-version = "0.1.0-beta.2"
+version = "0.1.0-beta.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e3f1f17d258d1e1edec8c2096c68558a1cde6286cc9835fd563242169ede8991"
+checksum = "a6382c3f5b0cbc515eddf2784f2e8526b54ec878f1d7350b22745680ef0a7167"
 dependencies = [
  "if-addrs",
  "libc",

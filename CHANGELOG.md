@@ -25,9 +25,7 @@ note were written under the old names and stay as written.
   as removed: not a break. They moved to `anyway-control-client` and
   `anyway-control-web` re-exports them at the same paths (below); the tool
   does not follow a re-export from another crate. It finds no break in
-  the other crates. `anyway-control-discovery` (its source unchanged
-  since `0.1.0-beta.3`) can be checked only once `anyway-dns`
-  `0.1.0-beta.3` is on crates.io.
+  the other crates.
 
 - One JSON form of AES70 values, and structured errors (drift bug D10
   of the one-base audit).
