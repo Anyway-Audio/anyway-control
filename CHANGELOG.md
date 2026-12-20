@@ -9,6 +9,16 @@ note were written under the old names and stay as written.
 
 ## Unreleased
 
+- `anyway-control-face`: settable ports. Capability bit 17,
+  `SETTABLE_PORTS` (`settable_ports` in numbers.json), says the device's
+  sound card is virtual; with it the transport object answers AES70's own
+  AddPort (adds after the last port of its direction, answers its ID; at
+  most `MAX_SETTABLE_PORTS`, 64, in each, else BufferOverflow) and
+  DeletePort (the last port of its direction only, else InvalidRequest),
+  as `Change::AddPort { port, name }` and `Change::DeletePort(port)`, both
+  Administer. Without the bit both answer InvalidRequest: a hardware
+  device's ports are fixed. An empty name lets the host name the port.
+  Additive. Numbered in NUMBERS.md; `VirtualHost` takes both.
 - `anyway-control-face`: capability bit 16, `DANTE_FOUND` (`dante_found` in
   numbers.json): set by an engine on a DevicesFound entry for a Dante device
   it found only by Dante's own DNS-SD (`_netaudio-arc._udp`, browsed and
