@@ -1,8 +1,12 @@
 # Releasing
 
 Irreversible: a published version of a crate can be yanked but never removed,
-and a name, once taken, is taken. Nothing here is done by an agent, and no
-agent ever reads or handles a crates.io token.
+and a name, once taken, is taken. The project manager (an agent) prepares
+and merges the release pull request and starts `publish.yml`; the owner
+approves each publish in the GitHub environment "release", which is what
+lets a publish reach crates.io. No agent ever reads or handles a crates.io
+token, and a hand publish with a token (below, "A new crate") is the
+owner's alone.
 
 ## What is published
 
@@ -67,8 +71,11 @@ it.
    no `SKIP` line; `scripts/privacy-scan.sh` with the private deny-list
    (`ANYWAY_CONTROL_PRIVACY_DENYLIST=<file>`, kept outside the repository and
    never committed or shown); the bench runs the release's gates name.
-3. The owner approves and merges.
-4. `publish.yml` from `main` with `dry_run` true, then false, the crates as
+3. The project manager merges it once every check above is green and a
+   review approves it (the owner's ruling of 2026-12-20; until then the owner
+   merged release pull requests).
+4. `publish.yml` from `main` with `dry_run` true, then false (the real run
+   waits for the owner's approval in the environment "release"), the crates as
    `anyway-control-model@VERSION ...` in publish order, with
    `discovery_trusted_publisher` "yes".
 5. The signed, annotated tag `vVERSION` on the merge commit, pushed (the
