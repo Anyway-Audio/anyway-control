@@ -16,7 +16,7 @@ name = "anyway-control"
 path = "src/main.rs"
 
 [dependencies]
-anyway-control-client = { path = "../../crates/anyway-control-client" }
+anyway-control-client = { path = "../../crates/anyway-control-client", features = ["json"] }
 # `anyway-control browse`, and a device argument that is a name: DNS-SD over anyway-dns.
 anyway-control-discovery = { path = "../../crates/anyway-control-discovery", features = ["net"] }
 # Only for feature test-hooks (its Mdns::start_for_test); the same crate

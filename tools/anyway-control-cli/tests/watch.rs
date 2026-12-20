@@ -187,13 +187,13 @@ fn watch_json_prints_objects() {
         "--timeout",
         "20",
     ]);
-    let start = r#"{"ono":4097,"path":"Ch 1/Gain","property":"Gain","value":0.0}"#;
+    let start = r#"{"ono":4097,"path":"Ch 1/Gain","property":"Gain","value":0}"#;
     let (lines, code) = change_after(child, start, &dev, gains[0]);
     assert_eq!(code, Some(0), "{lines:?}");
     let last: serde_json::Value = serde_json::from_str(lines.last().unwrap()).unwrap();
     assert_eq!(
         last,
-        serde_json::json!({"ono": 4097, "path": "Ch 1/Gain", "property": "Gain", "value": -6.0})
+        serde_json::json!({"ono": 4097, "path": "Ch 1/Gain", "property": "Gain", "value": -6})
     );
 }
 

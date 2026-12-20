@@ -89,6 +89,7 @@ cargo build -p anyway-control-model --target thumbv7em-none-eabihf
 cargo build -p anyway-control-ocp1 --target thumbv7em-none-eabihf
 cargo build -p anyway-control-device --target thumbv7em-none-eabihf
 cargo build -p anyway-control-client --target thumbv7em-none-eabihf
+cargo build -p anyway-control-client --features json --target thumbv7em-none-eabihf
 cargo build -p anyway-control-discovery --target thumbv7em-none-eabihf
 cargo build -p anyway-control-face --target thumbv7em-none-eabihf
 cargo build -p anyway-control-face --features engine --target thumbv7em-none-eabihf

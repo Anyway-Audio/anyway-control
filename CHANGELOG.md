@@ -9,6 +9,30 @@ note were written under the old names and stay as written.
 
 ## Unreleased
 
+- One JSON form of AES70 values, and structured errors (drift bug D10
+  of the one-base audit).
+  - `anyway-control-client` gains feature `json`: `json` (the small
+    JSON reader and writer that was `anyway_control_web::json`) and
+    `json::value` (the value converter that was `anyway_control_web::value`,
+    now versioned: `VALUE_JSON_VERSION` = 1), both moved unchanged;
+    `anyway-control-web` re-exports them under their old paths.
+  - **Breaking** (`anyway-control --json` output): values are now written in
+    that form, the one the web engine writes, so the same value gives the
+    same JSON in both. Before, the tool wrote an enum by item name (now
+    its number), a blob in hex (now an array of byte numbers), a
+    bitstring as binary digits (now an array of booleans), a variant as
+    `{index, value}` (now `{variant, value}`), 64-bit integers past 2^53
+    as numbers (now decimal strings, which JavaScript reads exactly),
+    infinities as `"inf"` (now `"Infinity"`), and whole floats as `-80.0`
+    (now `-80`). The text form (without `--json`) does not change.
+  - `anyway-control-client`: `Error::kind`, a stable name for each kind
+    of error, and `json::error_members`.
+  - `anyway-control-web`: each `error` in a change (`answer`,
+    `subscribed`, `writeFailed`, an `unreadable` value) now comes with
+    `errorKind` and, for a device's answer, `status` (the `OcaStatus` by
+    name, `"Locked"` say) or `statusCode`. Pages decide on those, not on
+    the text. The virtual-amp example's `refusalText` reads `status`.
+
 - One controller session and one reconnection schedule for every
   controller (fixes drift bug D1 of the one-base audit).
   - `anyway-control-client` gains `session` (the controller session that

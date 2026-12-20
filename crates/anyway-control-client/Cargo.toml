@@ -22,6 +22,10 @@ anyway-control-ocp1 = { path = "../anyway-control-ocp1", version = "=0.1.0-beta.
 test-support = ["anyway-control-ocp1/test-support"]
 # Links the standard library; the crate is no_std without it.
 std = []
+# `json`: a small JSON reader and writer, and `json::value`, the one JSON
+# form of AES70 values (no serde; the web engine and the command-line
+# tool both write it).
+json = []
 
 [dev-dependencies]
 anyway-control-client = { path = ".", features = ["test-support"] }

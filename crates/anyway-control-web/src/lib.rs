@@ -6,14 +6,22 @@
 #[cfg(feature = "wasm")]
 pub mod bindings;
 pub mod engine;
-pub mod json;
+/// The JSON reader and writer, from `anyway-control-client` (feature
+/// `json`), re-exported under its old path.
+pub mod json {
+    pub use anyway_control_client::json::*;
+}
 /// The controller session, which lives in `anyway-control-client` so that
 /// every controller (this crate's WebAssembly engine, native hosts, the
 /// phone's core) runs the one copy; re-exported here under its old path.
 pub mod session {
     pub use anyway_control_client::session::*;
 }
-pub mod value;
+/// The one JSON form of AES70 values (`anyway_control_client::json::value`),
+/// re-exported under its old path.
+pub mod value {
+    pub use anyway_control_client::json::value::*;
+}
 
 pub use engine::Engine;
 pub use session::{
