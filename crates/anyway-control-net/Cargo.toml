@@ -31,7 +31,7 @@ httparse = { version = "=1.10.1", optional = true }
 # macOS and Windows. MIT OR BSD-3-Clause; already in the workspace through
 # anyway-dns (anyway-control-discovery's feature net). Without its feature
 # link-local, so as not to change anyway-dns's interface list.
-if-addrs = { version = "=0.13.4", optional = true }
+if-addrs = { version = "=0.16.0", optional = true }
 
 [features]
 default = []
