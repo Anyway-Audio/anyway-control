@@ -127,7 +127,8 @@ characters. A reader ignores unknown keys and bits.
 | 13 | Secure transport |
 | 14 | Hosted program |
 | 15 | RTSP DESCRIBE |
-| 16 to 31 | Reserved |
+| 16 | Dante device found (set by an engine in DevicesFound, never announced): found only by Dante's DNS-SD (`_netaudio-arc._udp`), browsed and resolved, never controlled; no WebSocket URL, and its Address is its bare address `a.b.c.d` (no port) |
+| 17 to 31 | Reserved |
 
 ## State bits (`st`)
 

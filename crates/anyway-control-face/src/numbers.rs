@@ -184,7 +184,7 @@ pub mod txt {
     pub const KEY_MAX_LEN: usize = 9;
 }
 
-/// Capability bits (`caps=`), by bit number. 16 to 31 are reserved.
+/// Capability bits (`caps=`), by bit number. 17 to 31 are reserved.
 pub mod caps {
     pub const SENDS: u32 = 0;
     pub const RECEIVES: u32 = 1;
@@ -202,6 +202,12 @@ pub mod caps {
     pub const SECURE_TRANSPORT: u32 = 13;
     pub const HOSTED: u32 = 14;
     pub const RTSP: u32 = 15;
+    /// Set by an engine, never announced: a DevicesFound entry for a Dante
+    /// device found only by Dante's own DNS-SD (`_netaudio-arc._udp`),
+    /// browsed and resolved, never controlled. It has no AES70: its
+    /// WebSocket URL is empty and its Address is its bare address
+    /// (`a.b.c.d`, no port).
+    pub const DANTE_FOUND: u32 = 16;
 }
 
 /// State bits (`st=` and GetDeviceInfo), by bit number.
@@ -426,6 +432,7 @@ fn groups() -> Vec<(&'static str, Vec<(&'static str, u64)>)> {
                 ("secure_transport", u(caps::SECURE_TRANSPORT)),
                 ("hosted", u(caps::HOSTED)),
                 ("rtsp", u(caps::RTSP)),
+                ("dante_found", u(caps::DANTE_FOUND)),
             ],
         ),
         (
