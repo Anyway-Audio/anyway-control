@@ -6,7 +6,14 @@
 //! only on a device with capability bit 4. Its lists that can grow past 64
 //! are paged: `(start, count)` answers `(total, generation, items)`, and
 //! their property raises only the generation.
+//!
+//! Class version 2 adds what every controller of the engine agrees on and
+//! the face keeps itself, in memory, for the run: the alerts acknowledged
+//! (each as its text read) and the events' cutoff (ClearEvents hides the
+//! events up to the newest; the log is never touched); and the engine's
+//! metrics URL.
 
+use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -18,11 +25,14 @@ use anyway_control_device::model::{
 use anyway_control_device::ocp1::Params;
 use anyway_control_device::{impl_agent, AgentBase, Context, Object};
 
+use crate::change::{Change, ChangeSource};
 use crate::host::{with, Cell, Host};
 use crate::numbers::{self, class_index, engine as g, roles};
+use crate::transport::permit;
 use crate::wire::{
-    output, output_page, AlertEntry, ClockPointEntry, EventEntry, FoundDeviceEntry, HealthEntry,
-    StreamSeenEntry, ALERT, CLOCK_POINT, EVENT, FOUND_DEVICE, HEALTH, STREAM_SEEN,
+    output, output_page, AcknowledgedAlertEntry, AlertEntry, ClockPointEntry, EventEntry,
+    EventsClearedEntry, FoundDeviceEntry, HealthEntry, StreamSeenEntry, ACKNOWLEDGED_ALERT, ALERT,
+    CLOCK_POINT, EVENT, EVENTS_CLEARED, FOUND_DEVICE, HEALTH, STREAM_SEEN,
 };
 
 /// The most items one page carries.
@@ -59,6 +69,11 @@ pub trait EngineFacts {
     /// The events after sequence number `seq`, oldest first, for the
     /// announcer.
     fn events_since(&self, seq: u64, out: &mut Vec<EventEntry>);
+    /// Where the engine serves its metrics, `http://a.b.c.d:port/path`;
+    /// empty when it serves none (the default).
+    fn metrics_url(&self) -> &str {
+        ""
+    }
 }
 
 const CLASS_ID: [u16; 6] = numbers::class_id(class_index::ENGINE);
@@ -122,7 +137,7 @@ const fn property(
 pub static ANYWAY_ENGINE: ClassInfo = ClassInfo {
     name: "AnywayEngine",
     class_id: &CLASS_ID,
-    version: numbers::CLASS_VERSION,
+    version: numbers::ENGINE_CLASS_VERSION,
     parent: Some(&OCA_AGENT),
     is_abstract: false,
     deprecated: false,
@@ -161,6 +176,27 @@ pub static ANYWAY_ENGINE: ClassInfo = ClassInfo {
             "AnywayHealth",
             TypeDesc::Struct(&HEALTH),
             g::GET_HEALTH,
+        ),
+        property(
+            "AcknowledgedAlerts",
+            g::PROP_ACKNOWLEDGED_ALERTS,
+            "Vec<AnywayAcknowledgedAlert>",
+            TypeDesc::List(&TypeDesc::Struct(&ACKNOWLEDGED_ALERT)),
+            g::GET_ACKNOWLEDGED_ALERTS,
+        ),
+        property(
+            "EventsCleared",
+            g::PROP_EVENTS_CLEARED,
+            "AnywayEventsCleared",
+            TypeDesc::Struct(&EVENTS_CLEARED),
+            g::GET_EVENTS_CLEARED,
+        ),
+        property(
+            "MetricsURL",
+            g::PROP_METRICS_URL,
+            "OcaString",
+            TypeDesc::String,
+            g::GET_METRICS_URL,
         ),
     ],
     methods: &[
@@ -238,6 +274,42 @@ pub static ANYWAY_ENGINE: ClassInfo = ClassInfo {
                 ),
             ],
         ),
+        method(
+            "AcknowledgeAlert",
+            g::ACKNOWLEDGE_ALERT,
+            &[
+                param("Sequence", "OcaUint64", TypeDesc::U64),
+                param("Text", "OcaString", TypeDesc::String),
+            ],
+            &[],
+        ),
+        method(
+            "GetAcknowledgedAlerts",
+            g::GET_ACKNOWLEDGED_ALERTS,
+            &[],
+            &[param(
+                "Alerts",
+                "Vec<AnywayAcknowledgedAlert>",
+                TypeDesc::List(&TypeDesc::Struct(&ACKNOWLEDGED_ALERT)),
+            )],
+        ),
+        method("ClearEvents", g::CLEAR_EVENTS, &[], &[]),
+        method(
+            "GetEventsCleared",
+            g::GET_EVENTS_CLEARED,
+            &[],
+            &[param(
+                "Cleared",
+                "AnywayEventsCleared",
+                TypeDesc::Struct(&EVENTS_CLEARED),
+            )],
+        ),
+        method(
+            "GetMetricsURL",
+            g::GET_METRICS_URL,
+            &[],
+            &[param("URL", "OcaString", TypeDesc::String)],
+        ),
     ],
     events: &[EventInfo {
         name: "EventAdded",
@@ -270,12 +342,33 @@ pub(crate) struct EngineShown {
     pub events: Vec<EventEntry>,
 }
 
+/// The alerts of `standing` acknowledged as their text reads now, in
+/// their order.
+fn acknowledged_of(
+    standing: &[AlertEntry],
+    kept: &BTreeMap<u64, String>,
+) -> Vec<AcknowledgedAlertEntry> {
+    standing
+        .iter()
+        .filter(|a| kept.get(&a.seq) == Some(&a.text))
+        .map(|a| AcknowledgedAlertEntry {
+            seq: a.seq,
+            text: a.text.clone(),
+        })
+        .collect()
+}
+
 /// The AnywayEngine object.
 pub struct AnywayEngine {
     base: AgentBase,
     cell: Cell,
     told_alerts: Option<Vec<AlertEntry>>,
     told_event: u64,
+    /// The acknowledged alerts, by sequence number, as their text read;
+    /// only alerts standing at the last look (at most [`ALERTS_MAX`]).
+    acknowledged: BTreeMap<u64, String>,
+    told_acknowledged: Vec<AcknowledgedAlertEntry>,
+    cleared: EventsClearedEntry,
 }
 
 impl AnywayEngine {
@@ -285,6 +378,23 @@ impl AnywayEngine {
             cell,
             told_alerts: None,
             told_event: 0,
+            acknowledged: BTreeMap::new(),
+            told_acknowledged: Vec::new(),
+            cleared: EventsClearedEntry::default(),
+        }
+    }
+
+    /// Keeps only the acknowledgements of alerts in `standing` with the
+    /// text they were acknowledged as (one whose text changed is dropped,
+    /// so it does not come back if the text does), and raises
+    /// the acknowledged alerts when they differ from what was last raised.
+    fn settle_acknowledged(&mut self, cx: &mut Context<'_>, standing: &[AlertEntry]) {
+        self.acknowledged
+            .retain(|seq, t| standing.iter().any(|a| a.seq == *seq && a.text == *t));
+        let now = acknowledged_of(standing, &self.acknowledged);
+        if now != self.told_acknowledged {
+            cx.property_changed(g::PROP_ACKNOWLEDGED_ALERTS, &now);
+            self.told_acknowledged = now;
         }
     }
 
@@ -304,6 +414,7 @@ impl AnywayEngine {
             .filter(|a| self.told_alerts.as_ref() != Some(a))
         {
             cx.property_changed(g::PROP_ALERTS, &a);
+            self.settle_acknowledged(cx, &a);
             self.told_alerts = Some(a);
         }
         for e in shown.events {
@@ -319,12 +430,25 @@ fn inputs<P: Params>(param_count: u8, params: &[u8]) -> Result<P, OcaStatus> {
     P::decode_params(param_count, params).map_err(|_| OcaStatus::ParameterError)
 }
 
+/// What a method of AnywayEngine needs: reads are Read; acknowledging an
+/// alert and clearing the events are Operate, as routing is.
+pub fn method_need(method: MethodId) -> anyway_control_device::Need {
+    match method {
+        g::ACKNOWLEDGE_ALERT | g::CLEAR_EVENTS => anyway_control_device::Need::Operate,
+        _ => anyway_control_device::method_access(&ANYWAY_ENGINE, method),
+    }
+}
+
 impl OcaRoot for AnywayEngine {}
 impl_agent!(AnywayEngine, base);
 
 impl Object for AnywayEngine {
     fn class(&self) -> &'static ClassInfo {
         &ANYWAY_ENGINE
+    }
+
+    fn method_access(&self, method: MethodId) -> anyway_control_device::Need {
+        method_need(method)
     }
 
     fn dispatch(
@@ -397,6 +521,67 @@ impl Object for AnywayEngine {
                     })
                 })?;
                 output_page(out, page.total, page.generation, &items)
+            }
+            g::ACKNOWLEDGE_ALERT => {
+                let (seq, text) = inputs::<(u64, String)>(param_count, params)?;
+                let src = ChangeSource::of(cx.grant());
+                let change = Change::AcknowledgeAlert {
+                    seq,
+                    text: text.clone(),
+                };
+                let standing = with(&*self.cell, |h| {
+                    let standing = facts(&*h, alerts)?;
+                    // Only as its text reads now: an alert whose text
+                    // changed since the controller read it is not
+                    // acknowledged. The input is checked before the hook.
+                    if !standing.iter().any(|a| a.seq == seq && a.text == text) {
+                        return Err(OcaStatus::ParameterOutOfRange);
+                    }
+                    permit(&*h, &src, &change)?;
+                    Ok::<_, OcaStatus>(standing)
+                })?;
+                self.acknowledged.insert(seq, text);
+                self.settle_acknowledged(cx, &standing);
+                Ok(0)
+            }
+            g::GET_ACKNOWLEDGED_ALERTS => {
+                inputs::<()>(param_count, params)?;
+                let standing = with(&*self.cell, |h| facts(&*h, alerts))?;
+                output(out, &acknowledged_of(&standing, &self.acknowledged))
+            }
+            g::CLEAR_EVENTS => {
+                inputs::<()>(param_count, params)?;
+                let src = ChangeSource::of(cx.grant());
+                let newest = with(&*self.cell, |h| {
+                    let newest = facts(&*h, |e| {
+                        let mut one = Vec::new();
+                        e.events(0, 1, &mut one);
+                        one.into_iter().next()
+                    })?;
+                    permit(&*h, &src, &Change::ClearEvents)?;
+                    Ok::<_, OcaStatus>(newest)
+                })?;
+                if let Some(e) = newest {
+                    let cleared = EventsClearedEntry {
+                        seq: e.seq,
+                        time: e.time,
+                    };
+                    if cleared != self.cleared {
+                        cx.property_changed(g::PROP_EVENTS_CLEARED, &cleared);
+                        self.cleared = cleared;
+                    }
+                }
+                Ok(0)
+            }
+            g::GET_EVENTS_CLEARED => {
+                inputs::<()>(param_count, params)?;
+                with(&*self.cell, |h| facts(&*h, |_| ()))?;
+                output(out, &self.cleared)
+            }
+            g::GET_METRICS_URL => {
+                inputs::<()>(param_count, params)?;
+                let url: String = with(&*self.cell, |h| facts(&*h, |e| e.metrics_url().into()))?;
+                output(out, &url)
             }
             SET_LABEL => Err(OcaStatus::NotImplemented),
             _ if method.level == 3 => Err(OcaStatus::BadMethod),

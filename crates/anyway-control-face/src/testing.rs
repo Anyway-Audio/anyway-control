@@ -1090,6 +1090,21 @@ impl VirtualHost {
                 );
                 (Applied::Done, 0, line)
             }
+            Change::SetPortName { port, name } => {
+                check_text(&name)?;
+                let (names, line) = match port {
+                    PortRef::Output(n) => (&mut self.outputs, format!("output {n} named {name}")),
+                    PortRef::Input(n) => (&mut self.inputs, format!("input {n} named {name}")),
+                };
+                let (PortRef::Output(n) | PortRef::Input(n)) = port;
+                let slot = usize::from(n)
+                    .checked_sub(1)
+                    .and_then(|i| names.get_mut(i))
+                    .ok_or(Refused::Unknown)?;
+                *slot = name;
+                self.notices.push(Notice::Ports);
+                (Applied::Done, 0, line)
+            }
             Change::Restart => {
                 self.pending = Some(Pending::Restart);
                 return Ok((Applied::Done, 0, String::from("restart asked")));
@@ -1149,6 +1164,7 @@ pub struct VirtualEngine {
     /// Oldest first.
     pub events: Vec<crate::wire::EventEntry>,
     pub events_generation: u32,
+    pub metrics_url: String,
 }
 
 #[cfg(feature = "engine")]
@@ -1234,6 +1250,10 @@ impl crate::engine::EngineFacts for VirtualEngine {
 
     fn events_since(&self, seq: u64, out: &mut Vec<crate::wire::EventEntry>) {
         out.extend(self.events.iter().filter(|e| e.seq > seq).cloned());
+    }
+
+    fn metrics_url(&self) -> &str {
+        &self.metrics_url
     }
 }
 
@@ -1394,13 +1414,18 @@ impl Host for VirtualHost {
                 | Change::SetLinkOffset { .. }
                 | Change::Restart
                 | Change::FactoryReset
+                | Change::SetPortName { .. }
         );
         let before = self.settings.clone();
+        let names = (self.outputs.clone(), self.inputs.clone());
+        let told = self.notices.len();
         let pending = matches!(change, Change::Restart | Change::FactoryReset);
         let (applied, endpoint, line) = self.make(change)?;
         if !pending {
             if let Err(e) = self.save() {
                 self.settings = before;
+                (self.outputs, self.inputs) = names;
+                self.notices.truncate(told);
                 return Err(e);
             }
         }

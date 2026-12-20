@@ -177,6 +177,7 @@ pub fn operational_state(states: &[DeviceState], updating: bool) -> OcaDeviceOpe
 /// that changes only by commands).
 pub fn announce<C: HostCell>(dev: &mut Device, face: &Face, host: &C) {
     let since = dev.with(face.device, |x, _| x.told_seq());
+    let transport_ono = face.transport.ono();
     #[cfg(feature = "engine")]
     let since_event = face
         .engine
@@ -188,6 +189,7 @@ pub fn announce<C: HostCell>(dev: &mut Device, face: &Face, host: &C) {
         let any = |n: &[Notice]| notices.iter().any(|x| n.contains(x));
         let endpoints = any(&[Notice::Endpoints, Notice::Status])
             .then(|| (transport::endpoints(&*h), transport::statuses(&*h)));
+        let ports = any(&[Notice::Ports]).then(|| transport::ports(&*h, transport_ono));
         let mut shown = device::Shown::default();
         if any(&[Notice::Endpoints, Notice::Status]) {
             shown.states = Some(device::states(&*h));
@@ -232,11 +234,14 @@ pub fn announce<C: HostCell>(dev: &mut Device, face: &Face, host: &C) {
         });
         #[cfg(not(feature = "engine"))]
         let engine = ();
-        (endpoints, shown, operational, lines, engine)
+        (endpoints, ports, shown, operational, lines, engine)
     });
-    let (endpoints, shown, operational, lines, engine) = found;
+    let (endpoints, ports, shown, operational, lines, engine) = found;
     if let Some((endpoints, statuses)) = endpoints {
         dev.with(face.transport, |t, cx| t.tell(cx, endpoints, statuses));
+    }
+    if let Some(ports) = ports {
+        dev.with(face.transport, |t, cx| t.tell_ports(cx, ports));
     }
     if let Some(state) = operational {
         let manager = dev.device_manager();

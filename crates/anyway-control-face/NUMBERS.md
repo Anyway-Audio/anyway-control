@@ -19,7 +19,8 @@ Class ID: `1.2.65535.<org hi>.<org lo>.<index>`: OcaAgent's two fields, the
 sentinel 65535, the reserved byte 0 with the first organisation ID byte,
 the other two bytes in one field, then the index. Organisation ID
 `FF FF FF`: a placeholder, not registered with the IEEE (its group bit is
-set, so it is no one's). Class version 1 for both classes.
+set, so it is no one's). Class version 1 for AnywayDevice, 2 for AnywayEngine
+(version 2 adds members; version 1's are unchanged).
 
 | Index | Class | Status |
 |---|---|---|
@@ -76,14 +77,27 @@ authorize hook; a page greys it for an operator.
 | m 3.5 | GetHealth | |
 | m 3.6 | GetClockHistory(count) | At most 300 points |
 | m 3.7 | GetEvents(start, count) | Paged |
+| m 3.8 | AcknowledgeAlert(sequence, text) | Operate; class version 2. Only as the alert's text reads now |
+| m 3.9 | GetAcknowledgedAlerts | Class version 2. Sequence and text of each standing alert acknowledged as it reads |
+| m 3.10 | ClearEvents | Operate; class version 2. The newest event becomes the cutoff; the log is untouched |
+| m 3.11 | GetEventsCleared | Class version 2. The cutoff's sequence and time; zero until the first |
+| m 3.12 | GetMetricsURL | Class version 2. The engine's metrics, `http://a.b.c.d:port/path`; empty when none |
 | p 3.1 | StreamsSeen | Raises the generation only |
 | p 3.2 | DevicesFound | Raises the generation only |
 | p 3.3 | WebURL | Never raised |
 | p 3.4 | Alerts | Raised whole |
 | p 3.5 | Health | Never raised |
+| p 3.6 | AcknowledgedAlerts | Raised whole when it changes |
+| p 3.7 | EventsCleared | Raised when it changes |
+| p 3.8 | MetricsURL | Never raised |
 | e 3.1 | EventAdded | One event |
 
-A page carries at most 64 items.
+A page carries at most 64 items. The face keeps the acknowledged alerts and
+the events' cutoff itself, in memory, for the run: an acknowledgement is
+forgotten when its alert ends.
+
+On the transport object (4096), SetPortName (an output's or an input's
+name) needs Administer, as an endpoint's label does.
 
 ## TXT keys
 

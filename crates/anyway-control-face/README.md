@@ -65,6 +65,9 @@ them, and the crate builds for `thumbv7em-none-eabihf`.
 - the device manager, the subscription manager and the root block are not lockable unless the face is built with lock_everything
 - the device manager's operational state is Updating with no details while the host says a firmware update is under way, else NormalOperation with no details when there is no device state, else Fault with the codes as big-endian 16-bit numbers, in code order; it is set only when it differs from what the manager holds
 - the adaptation data formats anyway-route-stream 1 and anyway-route-send 1 are the face's own, not AES70's AES67 adaptation; text whose first line is another is refused and never stored
+- AnywayEngine is class version 2: version 1's members unchanged, with AcknowledgeAlert, GetAcknowledgedAlerts, ClearEvents, GetEventsCleared and GetMetricsURL (methods 3.8 to 3.12) and AcknowledgedAlerts, EventsCleared and MetricsURL (properties 3.6 to 3.8) added; AnywayDevice stays at version 1
+- AcknowledgeAlert and ClearEvents are Operate and go through the host's authorize hook, and the face keeps what they set itself, in memory, never applied by the host: an alert is acknowledged only as its text reads now (another text, or an alert not standing, is ParameterOutOfRange), stops being acknowledged when its text changes and is forgotten when it ends; ClearEvents keeps the newest event's sequence number and time as the cutoff (all zero until the first), and the event log is never touched; AcknowledgedAlerts and EventsCleared are raised when they change, MetricsURL never
+- SetPortName on the transport object is Administer, as an endpoint's label is; a port the device does not have is ParameterOutOfRange; the ports are raised whole when a name changes
 
 ## Licence
 

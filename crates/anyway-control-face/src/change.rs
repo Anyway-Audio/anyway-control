@@ -14,7 +14,7 @@ use anyway_control_device::{Grant, Need, Principal, Role, Via};
 
 use crate::history::Source;
 use crate::model::{
-    ClockSettings, EndpointId, MapEntry, NewSender, ReceiverConfig, SendAt, StreamRef,
+    ClockSettings, EndpointId, MapEntry, NewSender, PortRef, ReceiverConfig, SendAt, StreamRef,
 };
 
 /// One edit.
@@ -60,6 +60,16 @@ pub enum Change {
     /// it checks the need and asks [`Host::authorize`](crate::Host::authorize),
     /// and never passes this change to `apply`.
     ResetCounters(EndpointId),
+    /// An output's or an input's name (the transport object's
+    /// SetPortName); the port is checked against the device's.
+    SetPortName { port: PortRef, name: String },
+    /// Acknowledges alert `seq` as its text reads (AnywayEngine). Kept by
+    /// the face, like [`Change::ResetCounters`]: never passed to `apply`.
+    AcknowledgeAlert { seq: u64, text: String },
+    /// Records the newest event as a cutoff every controller reads and
+    /// applies, the log itself untouched (AnywayEngine). Kept by the face:
+    /// never passed to `apply`.
+    ClearEvents,
 }
 
 impl Change {
@@ -77,14 +87,17 @@ impl Change {
             | Change::AddSender { .. }
             | Change::SetSenderSources { .. }
             | Change::RepickGroup(_)
-            | Change::SetLinkOffset { .. } => Need::Operate,
+            | Change::SetLinkOffset { .. }
+            | Change::AcknowledgeAlert { .. }
+            | Change::ClearEvents => Need::Operate,
             Change::Rename(_)
             | Change::SetLabel { .. }
             | Change::SetClock(_)
             | Change::SetPowerLossRestore { .. }
             | Change::Restart
             | Change::FactoryReset
-            | Change::ResetCounters(_) => Need::Administer,
+            | Change::ResetCounters(_)
+            | Change::SetPortName { .. } => Need::Administer,
         }
     }
 

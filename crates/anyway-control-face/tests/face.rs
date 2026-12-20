@@ -1457,3 +1457,363 @@ fn the_face_built_after_the_devices_own_objects_takes_the_next_numbers() {
         .call(&mut dev, face.device.ono(), d::GET_DEVICE_INFO, &())
         .unwrap();
 }
+
+fn port_names(p: &mut Peer, r: &mut Rig) -> Vec<String> {
+    let (ports,): (Vec<OcaPort>,) = p
+        .call(&mut r.dev, objects::STREAMS, mta::GET_PORTS, &())
+        .unwrap();
+    ports.into_iter().map(|p| p.role).collect()
+}
+
+fn set_port_name(p: &mut Peer, r: &mut Rig, port: OcaPortID, name: &str) -> Result<(), OcaStatus> {
+    p.call(
+        &mut r.dev,
+        objects::STREAMS,
+        mta::SET_PORT_NAME,
+        &(port, name.to_string()),
+    )
+}
+
+#[test]
+fn a_port_is_named_by_an_admin_saved_and_raised() {
+    let mut r = rig();
+    let mut viewer = r.peer(Role::Viewer);
+    subscribe(&mut viewer, &mut r, objects::STREAMS, (1, 1));
+    let mut op = r.peer(Role::Operator);
+    assert_eq!(
+        set_port_name(&mut op, &mut r, out(1), "Left"),
+        Err(OcaStatus::PermissionDenied),
+        "a port's name is an admin's, as a label is"
+    );
+    let mut admin = r.peer(Role::Admin);
+    let writes = r.writes();
+    set_port_name(&mut admin, &mut r, out(2), "Right").unwrap();
+    set_port_name(&mut admin, &mut r, input(1), "Mic").unwrap();
+    assert_eq!(r.writes(), writes + 2, "saved before each answer");
+    assert_eq!(
+        port_names(&mut viewer, &mut r),
+        ["Output 1", "Right", "Mic", "Input 2"]
+    );
+    let told = notified(&mut viewer, &mut r);
+    let ports: Vec<OcaPort> = value(&told, objects::STREAMS, mta::PROP_PORTS).unwrap();
+    assert_eq!(ports[1].role, "Right");
+    assert_eq!(ports[2].role, "Mic");
+    // The announcer does not raise them again.
+    r.announce();
+    assert!(changed(&notified(&mut viewer, &mut r), objects::STREAMS).is_empty());
+    // A history line, with who.
+    let lines = r.host.lock().history().since(0).count();
+    assert!(lines >= 2);
+    // Ports it does not have, and text it cannot keep.
+    for (n, port) in [out(0), out(3), input(3)].into_iter().enumerate() {
+        assert_eq!(
+            set_port_name(&mut admin, &mut r, port, "x"),
+            Err(OcaStatus::ParameterOutOfRange),
+            "case {n}"
+        );
+    }
+    assert_eq!(
+        set_port_name(&mut admin, &mut r, out(1), " "),
+        Err(OcaStatus::ParameterError)
+    );
+    // An edit that cannot be saved changes nothing.
+    r.host.lock().store_mut().fail = true;
+    assert_eq!(
+        set_port_name(&mut admin, &mut r, out(1), "Lost"),
+        Err(OcaStatus::DeviceError)
+    );
+    r.host.lock().store_mut().fail = false;
+    assert_eq!(port_names(&mut admin, &mut r)[0], "Output 1");
+    assert_eq!(
+        Change::SetPortName {
+            port: PortRef::Output(1),
+            name: "x".into()
+        }
+        .need(),
+        anyway_control_device::method_access(&OCA_MEDIA_TRANSPORT_APPLICATION, mta::SET_PORT_NAME)
+    );
+}
+
+#[test]
+fn ports_a_host_renames_itself_are_raised_at_the_next_announce() {
+    let mut r = rig();
+    let mut viewer = r.peer(Role::Viewer);
+    subscribe(&mut viewer, &mut r, objects::STREAMS, (1, 1));
+    let src = ChangeSource::device();
+    let now = r.host.lock().now();
+    r.host
+        .lock()
+        .apply(
+            now,
+            &src,
+            Change::SetPortName {
+                port: PortRef::Input(2),
+                name: "Line".into(),
+            },
+        )
+        .unwrap();
+    r.announce();
+    let told = notified(&mut viewer, &mut r);
+    let ports: Vec<OcaPort> = value(&told, objects::STREAMS, mta::PROP_PORTS).unwrap();
+    assert_eq!(ports[3].role, "Line");
+}
+
+fn alert(seq: u64, text: &str) -> AlertEntry {
+    AlertEntry {
+        seq,
+        kind: 1,
+        level: 1,
+        text: text.into(),
+        ..AlertEntry::default()
+    }
+}
+
+fn event(seq: u64, seconds: u64) -> EventEntry {
+    EventEntry {
+        seq,
+        time: WireTime {
+            seconds,
+            source: 2,
+            ..WireTime::default()
+        },
+        text: format!("event {seq}"),
+        ..EventEntry::default()
+    }
+}
+
+fn engine_rig() -> Rig {
+    let mut h = VirtualHost::new(AID, 2, 2);
+    h.set_engine(Some(testing::VirtualEngine {
+        alerts: vec![alert(1, "clock unlocked"), alert(2, "3 dropouts")],
+        events: vec![event(1, 100), event(2, 200)],
+        metrics_url: "http://192.0.2.5:9100/metrics".into(),
+        ..testing::VirtualEngine::default()
+    }));
+    rig_with(h)
+}
+
+fn acknowledge(p: &mut Peer, r: &mut Rig, seq: u64, text: &str) -> Result<(), OcaStatus> {
+    p.call(
+        &mut r.dev,
+        objects::ENGINE,
+        numbers::engine::ACKNOWLEDGE_ALERT,
+        &(seq, text.to_string()),
+    )
+}
+
+fn acknowledged(p: &mut Peer, r: &mut Rig) -> Vec<(u64, String)> {
+    let (all,): (Vec<AcknowledgedAlertEntry>,) = p
+        .call(
+            &mut r.dev,
+            objects::ENGINE,
+            numbers::engine::GET_ACKNOWLEDGED_ALERTS,
+            &(),
+        )
+        .unwrap();
+    all.into_iter().map(|a| (a.seq, a.text)).collect()
+}
+
+fn cleared(p: &mut Peer, r: &mut Rig) -> EventsClearedEntry {
+    let (c,): (EventsClearedEntry,) = p
+        .call(
+            &mut r.dev,
+            objects::ENGINE,
+            numbers::engine::GET_EVENTS_CLEARED,
+            &(),
+        )
+        .unwrap();
+    c
+}
+
+#[test]
+fn the_engine_is_class_version_2_and_says_its_metrics_url() {
+    let mut r = engine_rig();
+    let mut viewer = r.peer(Role::Viewer);
+    let (id,): (OcaClassIdentification,) = viewer
+        .call(
+            &mut r.dev,
+            objects::ENGINE,
+            oca_root::GET_CLASS_IDENTIFICATION,
+            &(),
+        )
+        .unwrap();
+    assert_eq!(id.class_version, 2);
+    assert_eq!(ANYWAY_DEVICE.version, 1, "AnywayDevice stays at 1");
+    let (url,): (String,) = viewer
+        .call(
+            &mut r.dev,
+            objects::ENGINE,
+            numbers::engine::GET_METRICS_URL,
+            &(),
+        )
+        .unwrap();
+    assert_eq!(url, "http://192.0.2.5:9100/metrics");
+    // An engine that serves none says it with an empty URL.
+    r.host.lock().engine_mut().unwrap().metrics_url.clear();
+    let (url,): (String,) = viewer
+        .call(
+            &mut r.dev,
+            objects::ENGINE,
+            numbers::engine::GET_METRICS_URL,
+            &(),
+        )
+        .unwrap();
+    assert_eq!(url, "");
+}
+
+#[test]
+fn an_acknowledged_alert_is_every_controllers_until_its_text_changes_or_it_ends() {
+    let mut r = engine_rig();
+    let mut viewer = r.peer(Role::Viewer);
+    subscribe(&mut viewer, &mut r, objects::ENGINE, (1, 1));
+    assert_eq!(
+        acknowledge(&mut viewer, &mut r, 1, "clock unlocked"),
+        Err(OcaStatus::PermissionDenied),
+        "Operate, as routing is"
+    );
+    let mut op = r.peer(Role::Operator);
+    acknowledge(&mut op, &mut r, 1, "clock unlocked").unwrap();
+    // Every controller reads it, and subscribers are told.
+    assert_eq!(
+        acknowledged(&mut viewer, &mut r),
+        [(1, "clock unlocked".into())]
+    );
+    let told = notified(&mut viewer, &mut r);
+    let raised: Vec<AcknowledgedAlertEntry> = value(
+        &told,
+        objects::ENGINE,
+        numbers::engine::PROP_ACKNOWLEDGED_ALERTS,
+    )
+    .unwrap();
+    assert_eq!(raised.len(), 1);
+    // Only as its text reads now; never one that is not standing.
+    assert_eq!(
+        acknowledge(&mut op, &mut r, 2, "2 dropouts"),
+        Err(OcaStatus::ParameterOutOfRange)
+    );
+    assert_eq!(
+        acknowledge(&mut op, &mut r, 9, "gone"),
+        Err(OcaStatus::ParameterOutOfRange)
+    );
+    acknowledge(&mut op, &mut r, 2, "3 dropouts").unwrap();
+    assert_eq!(acknowledged(&mut op, &mut r).len(), 2);
+    // The site's policy is asked.
+    r.host.lock().set_refuse(true);
+    assert_eq!(
+        acknowledge(&mut op, &mut r, 2, "3 dropouts"),
+        Err(OcaStatus::PermissionDenied)
+    );
+    r.host.lock().set_refuse(false);
+    notified(&mut viewer, &mut r);
+    // Its text changes: no longer acknowledged. Alert 1 ends: forgotten.
+    r.host.lock().engine_mut().unwrap().alerts = vec![alert(2, "4 dropouts")];
+    r.announce();
+    assert!(acknowledged(&mut viewer, &mut r).is_empty());
+    let told = notified(&mut viewer, &mut r);
+    let raised: Vec<AcknowledgedAlertEntry> = value(
+        &told,
+        objects::ENGINE,
+        numbers::engine::PROP_ACKNOWLEDGED_ALERTS,
+    )
+    .unwrap();
+    assert!(raised.is_empty());
+    // Raised again as alert 1 (a new raise has a new number): not acknowledged.
+    r.host.lock().engine_mut().unwrap().alerts =
+        vec![alert(2, "4 dropouts"), alert(1, "clock unlocked")];
+    r.announce();
+    assert!(
+        acknowledged(&mut viewer, &mut r).is_empty(),
+        "alert 1 was forgotten when it ended"
+    );
+    assert_eq!(
+        Change::AcknowledgeAlert {
+            seq: 1,
+            text: String::new()
+        }
+        .need(),
+        anyway_control_face::engine::method_need(numbers::engine::ACKNOWLEDGE_ALERT)
+    );
+}
+
+#[test]
+fn clear_events_keeps_a_cutoff_at_the_newest_and_the_log_whole() {
+    let mut r = engine_rig();
+    let mut viewer = r.peer(Role::Viewer);
+    subscribe(&mut viewer, &mut r, objects::ENGINE, (1, 1));
+    assert_eq!(cleared(&mut viewer, &mut r), EventsClearedEntry::default());
+    let x: Result<(), _> = viewer.call(
+        &mut r.dev,
+        objects::ENGINE,
+        numbers::engine::CLEAR_EVENTS,
+        &(),
+    );
+    assert_eq!(x, Err(OcaStatus::PermissionDenied));
+    let mut op = r.peer(Role::Operator);
+    let () = op
+        .call(
+            &mut r.dev,
+            objects::ENGINE,
+            numbers::engine::CLEAR_EVENTS,
+            &(),
+        )
+        .unwrap();
+    let c = cleared(&mut viewer, &mut r);
+    assert_eq!((c.seq, c.time.seconds, c.time.source), (2, 200, 2));
+    let told = notified(&mut viewer, &mut r);
+    let raised: EventsClearedEntry =
+        value(&told, objects::ENGINE, numbers::engine::PROP_EVENTS_CLEARED).unwrap();
+    assert_eq!(raised, c);
+    // The log is untouched.
+    let (total, _, events): (u32, u32, Vec<EventEntry>) = viewer
+        .call(
+            &mut r.dev,
+            objects::ENGINE,
+            numbers::engine::GET_EVENTS,
+            &(0u32, 64u16),
+        )
+        .unwrap();
+    assert_eq!((total, events.len()), (2, 2));
+    // Again with nothing new: nothing raised.
+    let () = op
+        .call(
+            &mut r.dev,
+            objects::ENGINE,
+            numbers::engine::CLEAR_EVENTS,
+            &(),
+        )
+        .unwrap();
+    assert!(changed(&notified(&mut viewer, &mut r), objects::ENGINE).is_empty());
+    assert_eq!(
+        Change::ClearEvents.need(),
+        anyway_control_face::engine::method_need(numbers::engine::CLEAR_EVENTS)
+    );
+    assert_eq!(
+        anyway_control_face::engine::method_need(numbers::engine::GET_EVENTS_CLEARED),
+        Need::Read
+    );
+}
+
+#[test]
+fn review_edges_of_names_and_acknowledgements() {
+    // A name set to what it was raises nothing.
+    let mut r = engine_rig();
+    let mut viewer = r.peer(Role::Viewer);
+    subscribe(&mut viewer, &mut r, objects::STREAMS, (1, 1));
+    subscribe(&mut viewer, &mut r, objects::ENGINE, (1, 1));
+    let mut admin = r.peer(Role::Admin);
+    set_port_name(&mut admin, &mut r, out(1), "Output 1").unwrap();
+    assert!(changed(&notified(&mut viewer, &mut r), objects::STREAMS).is_empty());
+    // An alert whose text changes and changes back is not acknowledged again.
+    acknowledge(&mut admin, &mut r, 1, "clock unlocked").unwrap();
+    r.host.lock().engine_mut().unwrap().alerts[0].text = "clock unlocked again".into();
+    r.announce();
+    r.host.lock().engine_mut().unwrap().alerts[0].text = "clock unlocked".into();
+    r.announce();
+    assert!(acknowledged(&mut viewer, &mut r).is_empty());
+    // Bad input is refused before the host's hook is asked.
+    r.host.lock().set_refuse(true);
+    assert_eq!(
+        acknowledge(&mut admin, &mut r, 9, "gone"),
+        Err(OcaStatus::ParameterOutOfRange)
+    );
+}

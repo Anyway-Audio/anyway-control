@@ -7,6 +7,25 @@ release may break the API; each break is marked "Breaking".
 Primo Mobile was renamed Anyway Control on 2026-12-17. Entries below this
 note were written under the old names and stay as written.
 
+## Unreleased
+
+- `anyway-control-face`: AnywayEngine class version 2 (additive; version
+  1's members and layouts are unchanged; AnywayDevice stays at 1).
+  `AcknowledgeAlert(sequence, text)` and `GetAcknowledgedAlerts` with the
+  `AcknowledgedAlerts` property: an alert acknowledged as its text reads,
+  for every controller of the engine, until its text changes or it ends.
+  `ClearEvents` and `GetEventsCleared` with the `EventsCleared` property: a
+  cutoff at the newest event that every controller reads; the event log is
+  never touched. `GetMetricsURL` and the `MetricsURL` property, from the new
+  `EngineFacts::metrics_url` (empty by default). Both are kept by the face,
+  in memory, as counter offsets are; acknowledging and clearing are Operate
+  and go through the host's authorize hook. Numbered in NUMBERS.md.
+- `anyway-control-face`: the transport object's `SetPortName`, as the new
+  `Change::SetPortName { port: PortRef, name }` (Administer), and
+  `Notice::Ports`, after which `announce` raises the ports. New `Change`
+  variants `AcknowledgeAlert` and `ClearEvents`, never passed to `apply`.
+  `VirtualHost` names its ports and its engine has a metrics URL.
+
 ## 0.1.0-beta.1 (2026-12-19), the first beta
 
 The first beta: what it promises and what it does not is in the README's
