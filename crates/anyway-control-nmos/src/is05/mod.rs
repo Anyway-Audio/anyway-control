@@ -29,7 +29,7 @@ use serde::{Deserialize, Serialize};
 
 pub use bulk::{parse_bulk, BulkItem, BulkResult};
 pub use connection::{Connection, Pending, Staging};
-pub use constraints::{Constraint, Constraints};
+pub use constraints::{sendable_group, Constraint, Constraints, MULTICAST_GROUP_PATTERN};
 pub use resource::{
     Activation, ActivationMode, ActivationResponse, Endpoint, ReceiverPatch, ReceiverStaged,
     Response, SenderPatch, SenderStaged, TransportFile, SDP,

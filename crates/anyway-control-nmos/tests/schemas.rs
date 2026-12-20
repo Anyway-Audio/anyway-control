@@ -179,6 +179,11 @@ fn is05_resources_meet_both_versions_schemas() {
             for leg in &sc.0 {
                 v.check("constraints-schema-rtp.json", leg);
             }
+            let mc = Constraints::rtp_mcast_sender(&refs);
+            v.check("constraints-schema.json", &mc);
+            for leg in &mc.0 {
+                v.check("constraints-schema-rtp.json", leg);
+            }
             let rc = Constraints::rtp_receiver(&refs);
             v.check("constraints-schema.json", &rc);
             for leg in &rc.0 {

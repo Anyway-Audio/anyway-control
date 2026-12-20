@@ -170,6 +170,7 @@ name = "anyway-control-nmos"
 version = "0.1.0-beta.3"
 dependencies = [
  "boon",
+ "regex",
  "serde",
  "serde_json",
  "sha1",

@@ -262,7 +262,8 @@ impl<E: Endpoint> Connection<E> {
     /// activation is kept; the staged parameters are not checked against
     /// the new constraints (they may have been staged under the old ones),
     /// so the caller's activation checks them. Refuses constraints with a
-    /// `pattern`, or with a different leg count (the legs are the
+    /// `pattern` this crate cannot check (see [`Constraints::supported`]),
+    /// or with a different leg count (the legs are the
     /// resource's shape: make a new `Connection` for that).
     pub fn set_constraints(&mut self, constraints: Constraints) -> Result<(), NmosError> {
         constraints.supported()?;
