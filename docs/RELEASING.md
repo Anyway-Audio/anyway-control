@@ -13,7 +13,8 @@ Nine crates, in publish order: `anyway-control-model`,
 `PUBLISH_ORDER` in `.github/workflows/publish.yml`). `anyway-control-face` was published by
 hand, like `anyway-control-discovery` before it, at `0.1.0-alpha.10`; the
 owner added its trusted publisher on crates.io on 2026-12-19, so
-`publish.yml` publishes all eight from `0.1.0-beta.1` on. Its dev-dependency on
+`publish.yml` publishes those eight (all but `anyway-control-nmos`) from
+`0.1.0-beta.1` on. Its dev-dependency on
 `anyway-control-nmos` is by path only, so it is left out of the package.
 `anyway-control-gen` and `anyway-control-cli` have `publish = false`.
 `0.1.0-alpha.7` is on crates.io for the first six; `anyway-control-discovery`
@@ -104,7 +105,9 @@ The eight crates on crates.io (`anyway-control-model`, `-ocp1`,
 through `publish.yml` (trusted publishing), as
 `anyway-control-model@VERSION ...` in publish order, with
 `discovery_trusted_publisher` "yes". Each has its trusted publisher (see
-below). Run it with `dry_run` true first.
+below). Run it with `dry_run` true first. `anyway-control-nmos` joins them,
+listed last with `nmos_trusted_publisher` "yes", from the release after its
+hand publish at `0.1.0-beta.2` (below, "A new crate").
 
 `anyway-control-face` is a new crate and takes the same one-time path as
 `anyway-control-discovery` did (below), at `0.1.0-alpha.10`: the seven were
@@ -193,7 +196,7 @@ published.
 Trusted publishing (crates.io, GitHub OIDC) is per crate and is bound to
 repository owner, repository name, workflow filename and, optionally, an
 environment. It cannot create a crate: each crate must exist first (the
-steps above). All eight have theirs (`0.1.0-alpha.9` was published through `publish.yml`; `anyway-control-face`'s was added by the owner on 2026-12-19). For a new crate, in crates.io "Settings, Trusted Publishing,
+steps above). The eight older crates have theirs (`anyway-control-nmos` gets its own after its hand publish; `0.1.0-alpha.9` was published through `publish.yml`; `anyway-control-face`'s was added by the owner on 2026-12-19). For a new crate, in crates.io "Settings, Trusted Publishing,
 Add, GitHub":
 
 - repository owner: `Anyway-Audio`
