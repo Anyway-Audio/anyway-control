@@ -461,8 +461,9 @@ impl MirrorHandle {
     /// Attempts to connect that failed since a connection last stayed
     /// `Live` for
     /// [`STABLE_LIVE_MS`](anyway_control_client::reconnect::STABLE_LIVE_MS)
-    /// (0 once one has): a refused or timed-out connect, or a connection
-    /// lost before that, as
+    /// (0 from that moment, quiet connection or not, the waker then
+    /// called): a refused or timed-out connect, or a connection lost
+    /// before that, as
     /// [`Session::failed_attempts`](anyway_control_client::session::Session::failed_attempts)
     /// counts them.
     pub fn failed_attempts(&self) -> u32 {

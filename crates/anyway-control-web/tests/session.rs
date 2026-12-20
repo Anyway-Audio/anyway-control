@@ -628,6 +628,21 @@ fn a_device_failing_right_after_live_still_backs_off() {
     assert_eq!(b.s.failed_attempts(), 5);
 }
 
+/// The transport asked for after a keep-alive change is an attempt like
+/// any other: when it never opens, that is a failed attempt, though the
+/// connection it replaced had stayed Live long enough.
+#[test]
+fn a_keep_alive_change_whose_transport_never_opens_is_a_failed_attempt() {
+    let mut b = live(Options::new(1));
+    b.advance(KEEP_ALIVE_CHANGE_MIN_MS + 1);
+    assert_eq!(b.s.failed_attempts(), 0);
+    b.open_transports = false;
+    b.s.set_keep_alive(30_000, b.now);
+    assert_eq!(b.s.reason(), Some(&Reason::KeepAliveChanged));
+    assert!(b.until(20_000, |b| b.s.reason() == Some(&Reason::ConnectTimeout)));
+    assert_eq!(b.s.failed_attempts(), 1);
+}
+
 /// Changes of the keep-alive interval come no closer than
 /// KEEP_ALIVE_CHANGE_MIN_MS after a transport opened.
 #[test]
