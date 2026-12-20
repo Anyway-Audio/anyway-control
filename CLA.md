@@ -4,11 +4,11 @@
 > code contributions are on hold (see CONTRIBUTING.md); issues and
 > discussions are welcome. Nothing here is legal advice.
 
-CLA version 0.1, for Primo Mobile
-(https://github.com/TheChaseFiore/primo-mobile). The text you sign is this
+CLA version 0.2, for Anyway Control
+(https://github.com/Anyway-Audio/anyway-control). The text you sign is this
 version as published on the main branch, identified by the SHA-256 of this
-file that the header of CLA-SIGNATURES records for version 0.1 (the tag
-`cla-v0.1` on main is to mark it too), whatever a pull request may change in
+file that the header of CLA-SIGNATURES records for version 0.2 (the tag
+`cla-v0.2` on main is to mark it too), whatever a pull request may change in
 this file.
 
 **Where this comes from.** This agreement is adapted from the Apache
@@ -16,7 +16,7 @@ Software Foundation's Individual Contributor License Agreement, version 2.0
 (https://www.apache.org/licenses/icla.pdf), whose structure it follows:
 definitions, a copyright licence, a patent licence, your representations, no
 warranty, and notice of changes. The changes: it is with the maintainer of
-Primo Mobile rather than a foundation; section 2 says outright that your
+Anyway Control rather than a foundation; section 2 says outright that your
 contribution may be relicensed, commercially included, in the way of the
 Harmony Agreements' "any licence" option
 (https://www.harmonyagreements.org); section 3 adds a promise that your
@@ -24,7 +24,7 @@ contribution stays available as free software; and it is signed by adding a
 line to a file in a pull request, not on paper. It is a licence, not an
 assignment: you keep the copyright in your work.
 
-Thank you for your interest in Primo Mobile. To accept a Contribution, the
+Thank you for your interest in Anyway Control. To accept a Contribution, the
 Maintainer needs a record of the licence it is given under. This agreement
 is that record. It protects you as a contributor as well as the project and
 its users, and does not change your right to use your own Contributions for
@@ -35,15 +35,15 @@ any other purpose.
 - **"You"** (or **"Your"**): the individual who signs this agreement, as
   section 8 describes.
 - **"Maintainer"**: Chase Fiore (GitHub account `TheChaseFiore`), who holds
-  the copyright in Primo Mobile, and his successors and assigns: any person or
-  legal entity to whom the copyright in all or part of Primo Mobile, or an
+  the copyright in Anyway Control, and his successors and assigns: any person or
+  legal entity to whom the copyright in all or part of Anyway Control, or an
   exclusive licence of it, is later transferred, by whatever form of
   transfer. This agreement, the promise in section 3 included, binds them
   as it binds him, and the Maintainer will make such a transfer, or grant
   such an exclusive licence, only to someone who accepts section 3 in
   writing.
-- **"Project"**: Primo Mobile, AES70 (OCA) device control, as published in
-  https://github.com/TheChaseFiore/primo-mobile and in the packages made
+- **"Project"**: Anyway Control, AES70 (OCA) device control, as published in
+  https://github.com/Anyway-Audio/anyway-control and in the packages made
   from it.
 - **"Contribution"**: any original work of authorship, including any
   change or addition to an existing work, that You intentionally submit to
@@ -136,10 +136,10 @@ You sign this agreement by adding a line to the file `CLA-SIGNATURES` in the
 repository above, in a commit that You author with an email address linked
 to Your GitHub account, as part of a pull request. The line gives Your
 GitHub login, the version of this agreement You sign and the date, for
-example `octocat 0.1 2027-01-15`. Your signature applies to that version of
+example `octocat 0.2 2027-01-15`. Your signature applies to that version of
 this agreement as published on the main branch, the text whose SHA-256 the
-header of CLA-SIGNATURES on the main branch records for it (version 0.1 is
-also to be tagged `cla-v0.1`), not to any text a pull request proposes, and
+header of CLA-SIGNATURES on the main branch records for it (version 0.2 is
+also to be tagged `cla-v0.2`), not to any text a pull request proposes, and
 to all Your Contributions to the Project, past and future. A later version
 binds You only if You sign it too. The Developer Certificate of Origin
 sign-off that every commit also carries (`git commit -s`; see
