@@ -14,6 +14,7 @@ homepage.workspace = true
 keywords = ["nmos", "is-04", "is-05", "broadcast", "audio"]
 categories = ["multimedia::audio", "network-programming"]
 publish = true
+readme = "README.md"
 # The tests read the AMWA schemas and examples in tests/fixtures
 # (Apache-2.0, with their own LICENSE and NOTICE): they run in the
 # repository, and neither they nor the fixtures are in the package.
@@ -30,3 +31,7 @@ sha1 = { version = "0.11", default-features = false }
 # checks every resource this crate writes against the AMWA schemas in
 # tests/fixtures.
 boon = "0.6.1"
+
+# As the other published crates (this one has no features yet).
+[package.metadata.docs.rs]
+all-features = true

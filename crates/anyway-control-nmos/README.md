@@ -37,7 +37,8 @@ passed in, and answers come back as values.
   409 and 5xx cases, failover with a heartbeat first, exponential backoff,
   unregistration children first; registries picked from their TXT records.
 
-It is an alpha, the model for Anyway Route's NMOS node. Licensed
+It is a beta, the model for Anyway Route's NMOS node; first on crates.io at
+`0.1.0-beta.2`. Licensed
 AGPL-3.0-or-later, as the rest of Anyway Control.
 
 ## Example

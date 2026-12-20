@@ -40,6 +40,12 @@ on:
         type: choice
         options: ["no", "yes"]
         default: "no"
+      nmos_trusted_publisher:
+        description: 'Set to "yes" only once anyway-control-nmos exists on crates.io (published by hand, first, at 0.1.0-beta.2) and has its trusted publisher; a list containing it is refused otherwise'
+        required: true
+        type: choice
+        options: ["no", "yes"]
+        default: "no"
       dry_run:
         description: "Check the list and the packages only; publish nothing"
         required: true
@@ -56,7 +62,7 @@ env:
   PUBLISH_ORDER: >-
     anyway-control-model anyway-control-ocp1 anyway-control-device
     anyway-control-face anyway-control-client anyway-control-net anyway-control-discovery
-    anyway-control-web
+    anyway-control-web anyway-control-nmos
 
 jobs:
   check:
@@ -75,6 +81,7 @@ jobs:
         env:
           CRATES: ${{ inputs.crates }}
           DISCOVERY_PUBLISHER: ${{ inputs.discovery_trusted_publisher }}
+          NMOS_PUBLISHER: ${{ inputs.nmos_trusted_publisher }}
         run: |
           set -euo pipefail
           set -f
@@ -97,6 +104,9 @@ jobs:
             fi
             if [ "$name" = anyway-control-discovery ] && [ "$DISCOVERY_PUBLISHER" != yes ]; then
               echo "::error::anyway-control-discovery needs its first publish by hand and a trusted publisher (docs/RELEASING.md); set discovery_trusted_publisher to yes only then"; exit 1
+            fi
+            if [ "$name" = anyway-control-nmos ] && [ "$NMOS_PUBLISHER" != yes ]; then
+              echo "::error::anyway-control-nmos needs its first publish by hand and a trusted publisher (docs/RELEASING.md); set nmos_trusted_publisher to yes only then"; exit 1
             fi
             if [ "$pos" -le "$last" ]; then
               echo "::error::$name is out of publish order (order: $PUBLISH_ORDER)"; exit 1
@@ -148,6 +158,7 @@ jobs:
         env:
           CRATES: ${{ inputs.crates }}
           DISCOVERY_PUBLISHER: ${{ inputs.discovery_trusted_publisher }}
+          NMOS_PUBLISHER: ${{ inputs.nmos_trusted_publisher }}
         run: |
           set -euo pipefail
           set -f
@@ -170,6 +181,9 @@ jobs:
             fi
             if [ "$name" = anyway-control-discovery ] && [ "$DISCOVERY_PUBLISHER" != yes ]; then
               echo "::error::anyway-control-discovery needs its first publish by hand and a trusted publisher (docs/RELEASING.md); set discovery_trusted_publisher to yes only then"; exit 1
+            fi
+            if [ "$name" = anyway-control-nmos ] && [ "$NMOS_PUBLISHER" != yes ]; then
+              echo "::error::anyway-control-nmos needs its first publish by hand and a trusted publisher (docs/RELEASING.md); set nmos_trusted_publisher to yes only then"; exit 1
             fi
             if [ "$pos" -le "$last" ]; then
               echo "::error::$name is out of publish order (order: $PUBLISH_ORDER)"; exit 1
