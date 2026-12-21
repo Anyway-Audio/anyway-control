@@ -30,7 +30,9 @@ note were written under the old names and stay as written.
   - `anyway-control-device`: `Device::grants()` lists each open session
     and its grant, so a host can end what a session asked for once the
     session is gone. `Context::keep_alive_ms()` is the calling session's
-    keep-alive interval.
+    keep-alive interval at the call, and `Device::keep_alive_ms(session)`
+    any session's as it stands now (a session may change or turn it off
+    later).
   - No new AES70 member, number or class version.
 - **Changed**, for a host that takes a send's address
   (`Host::takes_send_address`):

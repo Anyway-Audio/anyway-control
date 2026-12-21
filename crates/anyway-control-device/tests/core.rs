@@ -495,6 +495,21 @@ fn grants_lists_each_open_session_with_its_peer() {
 }
 
 #[test]
+fn keep_alive_ms_is_each_sessions_interval_as_it_stands() {
+    let mut dev = two_seats(30_000);
+    let a = dev.connect(0).unwrap().session;
+    assert_eq!(dev.keep_alive_ms(a), None);
+    dev.receive(a, &keep_alive_bytes(KeepAlive::Seconds(10)), 0);
+    assert_eq!(dev.keep_alive_ms(a), Some(10_000));
+    dev.receive(a, &keep_alive_bytes(KeepAlive::Millis(60_000)), 1);
+    assert_eq!(dev.keep_alive_ms(a), Some(60_000));
+    dev.receive(a, &KEEP_ALIVE_ZERO, 2);
+    assert_eq!(dev.keep_alive_ms(a), None, "0 turns it off");
+    dev.disconnect(a);
+    assert_eq!(dev.keep_alive_ms(a), None, "closed");
+}
+
+#[test]
 fn full_table_refuses_while_everyone_is_fresh() {
     let mut dev = two_seats(30_000);
     let a = dev.connect(0).unwrap();
