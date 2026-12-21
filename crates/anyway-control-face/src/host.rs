@@ -58,6 +58,18 @@ pub trait Host {
     fn takes_send_address(&self) -> bool {
         false
     }
+    /// Whether the host takes a unicast address (and its port) from a
+    /// send's adaptation data, and nothing else of it, when it does not
+    /// take the whole address ([`Host::takes_send_address`] false): a send
+    /// to the caller (a phone that hears no multicast). Text that asks for
+    /// no unicast address is not read, as for a host that takes none (no
+    /// group, port or session id reaches the host, and text of another
+    /// format is not refused); text that asks for one is read as
+    /// `anyway-route-send 1` and refused as it says (see
+    /// `transport::requested_unicast`). False by default.
+    fn takes_unicast_send_address(&self) -> bool {
+        false
+    }
     /// The Label the host keeps for one of the face's objects
     /// ([`Change::SetObjectLabel`]); `None` (the default) when none was
     /// set, and the object answers its role.

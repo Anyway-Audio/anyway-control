@@ -357,6 +357,7 @@ pub struct VirtualHost {
     phantom_onos: Vec<u32>,
     reset_cause: OcaResetCause,
     takes_address: bool,
+    takes_unicast: bool,
     refuse: bool,
     clock: ClockEntry,
     /// Sends muted until their ramp or settle ends: channel, when.
@@ -417,6 +418,7 @@ impl VirtualHost {
             phantom_onos: Vec::new(),
             reset_cause: OcaResetCause::PowerOn,
             takes_address: false,
+            takes_unicast: false,
             refuse: false,
             clock: ClockEntry::default(),
             unmute_at: Vec::new(),
@@ -595,6 +597,12 @@ impl VirtualHost {
     /// Whether the host takes a send's address from its adaptation data.
     pub fn set_takes_send_address(&mut self, on: bool) {
         self.takes_address = on;
+    }
+
+    /// Whether the host takes only a unicast address from a send's
+    /// adaptation data ([`Host::takes_unicast_send_address`]).
+    pub fn set_takes_unicast_send_address(&mut self, on: bool) {
+        self.takes_unicast = on;
     }
 
     /// Phantom switch of channel `channel` (from 1) is object `ono`.
@@ -1444,6 +1452,10 @@ impl Host for VirtualHost {
 
     fn takes_send_address(&self) -> bool {
         self.takes_address
+    }
+
+    fn takes_unicast_send_address(&self) -> bool {
+        self.takes_unicast
     }
 
     fn object_label(&self, object: FaceObject) -> Option<String> {

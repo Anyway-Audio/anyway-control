@@ -16,6 +16,37 @@ note were written under the old names and stay as written.
   (`CARGO_RESOLVER_INCOMPATIBLE_RUST_VERSIONS=fallback cargo update`).
 - `anyway-control-net`: `if-addrs` 0.16.0 (was 0.13.4); nothing changes in
   behaviour.
+- **Added** (sends to a phone that cannot receive multicast):
+  - `anyway-control-face`: `Host::takes_unicast_send_address` (false by
+    default), for a host that takes a unicast address and its port from
+    a send's adaptation data and nothing else of it.
+    `transport::requested_unicast` reads it that way. Text that asks for
+    no unicast address is not read and not refused. Text that does ask
+    for one (`adaptation::asks_unicast`) is refused as
+    `anyway-route-send 1` refuses it.
+    `adaptation::unicast_destination` and
+    `transport::UNICAST_SEND_KEEP_ALIVE_MS` (10 000) are new too. A
+    send to a unicast address reads cast mode Unicast.
+  - `anyway-control-device`: `Device::grants()` lists each open session
+    and its grant, so a host can end what a session asked for once the
+    session is gone. `Context::keep_alive_ms()` is the calling session's
+    keep-alive interval at the call, and `Device::keep_alive_ms(session)`
+    any session's as it stands now (a session may change or turn it off
+    later).
+  - No new AES70 member, number or class version.
+- **Changed**, for a host that takes a send's address
+  (`Host::takes_send_address`):
+  - `adaptation::parse_send` (public) now takes a unicast address on its
+    `group:` line, where it answered `OutOfRange` before. Addresses in
+    0.0.0.0/8 and 240.0.0.0/4 are still refused.
+  - AddEndpoint lets a session name only its own peer address (IPv4, or
+    IPv4-mapped IPv6), unless it may administer the device; any other
+    address is `PermissionDenied`, the Lightweight notifications rule.
+    A unicast send also needs a session keep-alive of at most 10 s, else
+    `ParameterError`.
+  - AddEndpoint now checks a send's channel map before its adaptation
+    data, so a map that is not the device's inputs is
+    `ParameterOutOfRange` whatever the text says.
 
 ## 0.1.0-beta.4 (2026-12-20), one session, one value form, anyway-dns 0.1.0-beta.3
 

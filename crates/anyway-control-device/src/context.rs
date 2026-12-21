@@ -34,6 +34,7 @@ pub struct Context<'a> {
     subscriptions: Option<&'a mut Subscriptions>,
     dropped: u32,
     grant: Option<&'a Grant>,
+    keep_alive_ms: Option<u64>,
 }
 
 impl<'a> Context<'a> {
@@ -55,6 +56,7 @@ impl<'a> Context<'a> {
             subscriptions,
             dropped: 0,
             grant: None,
+            keep_alive_ms: None,
         }
     }
 
@@ -62,6 +64,22 @@ impl<'a> Context<'a> {
     pub(crate) fn with_grant(mut self, grant: &'a Grant) -> Context<'a> {
         self.grant = Some(grant);
         self
+    }
+
+    /// The same context, the calling session's keep-alive interval being
+    /// `ms` (`None`: it has set none).
+    pub(crate) fn with_keep_alive(mut self, ms: Option<u64>) -> Context<'a> {
+        self.keep_alive_ms = ms;
+        self
+    }
+
+    /// The calling session's keep-alive interval in ms, as its last
+    /// KeepAlive set it (AES70-3-2024 8.4.3.1.2); `None` when it has set
+    /// none (or turned it off), or the device's own code made the call. A
+    /// session silent for three intervals is closed, so an object that ties
+    /// something to the session's life can ask that it be short.
+    pub fn keep_alive_ms(&self) -> Option<u64> {
+        self.keep_alive_ms
     }
 
     /// The object number of the object being called.

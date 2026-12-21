@@ -125,13 +125,17 @@ pub enum SendDataError {
 
 /// Reads a send's adaptation data, "anyway-route-send 1": line 1 "anyway-route-send 1"; line 2 "name: " and
 /// the session name (not empty, no control character); then, in any order and each once,
-/// optional "group: " and an IPv4 multicast address (alone, or "a.b.c.d:port" as the engine
-/// writes it), "port: " and a UDP port, "session: " and an SDP session id from 1 to
+/// optional "group: " and the IPv4 address it is sent to (alone, or "a.b.c.d:port" as the engine
+/// writes it): a multicast group, or a unicast address ([`unicast_destination`]), "port: " and a
+/// UDP port, "session: " and an SDP session id from 1 to
 /// 4294967295, and "identity: " (what the engine writes; not used). A blank line ends it; what
 /// follows (the description the engine writes) is not used. Header lines may end in CRLF.
 ///
 /// A group must be multicast and not one the stream sender refuses or keeps: 224.0.0.0/24
-/// and 224.0.1.0/24 (the control blocks), 239.255.255.255 and 224.2.127.254 (SAP). A port must not
+/// and 224.0.1.0/24 (the control blocks), 239.255.255.255 and 224.2.127.254 (SAP); or a unicast
+/// address that is not 0.0.0.0/8 or 240.0.0.0/4 (255.255.255.255 among them). Who may name a
+/// unicast address is the face's check at AddEndpoint (its own address only, but for a session
+/// that may administer the device), not this reader's. A port must not
 /// be 0, 319 or 320 (PTP) or 9875 (SAP). Numbers are plain decimal digits, with no sign and no
 /// leading zero. The name line is not checked past being there and free of control
 /// characters: the face does not use it (the label names the send); a host that did would
@@ -172,7 +176,7 @@ pub fn parse_send(bytes: &[u8]) -> Result<SendAdaptation, SendDataError> {
                     None => (value, None),
                 };
                 let group: Ipv4Addr = address.parse().map_err(|_| unexpected())?;
-                if !sendable_group(group) {
+                if !sendable_group(group) && !unicast_destination(group) {
                     return Err(OutOfRange(format!("{group} is not a group a send may use")));
                 }
                 at.group = Some(group);
@@ -239,6 +243,47 @@ pub fn sendable_group(g: Ipv4Addr) -> bool {
     g.is_multicast() && !control && !sap
 }
 
+/// A unicast address a send may go to (ST 2110-10 clause 6.5 allows unicast): not multicast,
+/// and not 0.0.0.0/8 or 240.0.0.0/4 (the limited broadcast address 255.255.255.255 among them),
+/// as Anyway Stream's sender refuses them. The broadcast address of the send interface's
+/// subnet is the sender's to refuse, as only it knows that interface; a broadcast address of
+/// another subnet is not told from a host's address here, nor by the sender.
+pub fn unicast_destination(a: Ipv4Addr) -> bool {
+    let first = a.octets()[0];
+    !a.is_multicast() && first != 0 && first < 240
+}
+
+/// Whether `bytes` ask for a send to a unicast address: text under the
+/// send format's first line (either name) with a header line `group: `
+/// naming an IPv4 address (alone or with a port) that is not multicast.
+/// Whether the rest of it is the format is not looked at: see
+/// [`parse_send`].
+pub fn asks_unicast(bytes: &[u8]) -> bool {
+    let Ok(text) = core::str::from_utf8(bytes) else {
+        return false;
+    };
+    let mut rest = text;
+    if !matches!(
+        next_line(&mut rest),
+        Some(SEND_FIRST_LINE | LEGACY_SEND_FIRST_LINE)
+    ) {
+        return false;
+    }
+    while let Some(line) = next_line(&mut rest) {
+        if line.is_empty() {
+            break;
+        }
+        let Some(value) = line.strip_prefix("group: ") else {
+            continue;
+        };
+        let address = value.split_once(':').map_or(value, |(a, _)| a);
+        if address.parse::<Ipv4Addr>().is_ok_and(|a| !a.is_multicast()) {
+            return true;
+        }
+    }
+    false
+}
+
 #[cfg(test)]
 mod send_tests {
     use super::*;
@@ -299,6 +344,49 @@ mod send_tests {
     }
 
     #[test]
+    fn a_unicast_address_is_read_as_the_group() {
+        let a = parsed("anyway-route-send 1\nname: Phone\ngroup: 192.0.2.7:50004\n").unwrap();
+        assert_eq!(a.at.group, Some(Ipv4Addr::new(192, 0, 2, 7)));
+        assert_eq!(a.at.port, Some(50004));
+        assert!(unicast_destination(Ipv4Addr::new(192, 0, 2, 7)));
+        assert!(unicast_destination(Ipv4Addr::LOCALHOST));
+        assert!(!unicast_destination(Ipv4Addr::new(239, 69, 1, 2)));
+        assert!(!unicast_destination(Ipv4Addr::UNSPECIFIED));
+        assert!(!unicast_destination(Ipv4Addr::BROADCAST));
+        // What the engine writes for a unicast send reads back as the same address.
+        let written = write_send(
+            "Phone",
+            "0123456789abcdef0123456789abcdef",
+            "192.0.2.7:50004",
+            None,
+        );
+        assert_eq!(parse_send(&written).unwrap().at, a.at);
+    }
+
+    #[test]
+    fn asks_unicast_looks_only_for_a_unicast_group_line() {
+        assert!(asks_unicast(
+            b"anyway-route-send 1\nname: P\ngroup: 192.0.2.7:50004\n"
+        ));
+        assert!(asks_unicast(
+            b"cielo-send 1\nname: P\nwhat\ngroup: 192.0.2.7\n"
+        ));
+        assert!(asks_unicast(
+            b"anyway-route-send 1\nname: P\ngroup: 0.0.0.0\n"
+        ));
+        assert!(!asks_unicast(
+            b"anyway-route-send 1\nname: P\ngroup: 239.69.1.2:5004\n"
+        ));
+        assert!(!asks_unicast(
+            b"anyway-route-stream 1\nname: P\ngroup: 192.0.2.7\n"
+        ));
+        assert!(!asks_unicast(
+            b"anyway-route-send 1\nname: P\n\ngroup: 192.0.2.7\n"
+        ));
+        assert!(!asks_unicast(b"not the format"));
+    }
+
+    #[test]
     fn a_port_given_twice_must_agree() {
         assert!(
             parsed("anyway-route-send 1\nname: D\ngroup: 239.69.1.2:5004\nport: 5004\n").is_ok()
@@ -344,9 +432,11 @@ mod send_tests {
 
     #[test]
     fn values_out_of_their_range_are_out_of_range() {
-        assert!(out_of_range(
-            "anyway-route-send 1\nname: D\ngroup: 192.0.2.1\n"
-        ));
+        for unusable in ["0.0.0.0", "0.1.2.3", "240.0.0.1", "255.255.255.255"] {
+            assert!(out_of_range(&format!(
+                "anyway-route-send 1\nname: D\ngroup: {unusable}\n"
+            )));
+        }
         assert!(out_of_range(
             "anyway-route-send 1\nname: D\ngroup: 224.0.0.251\n"
         ));

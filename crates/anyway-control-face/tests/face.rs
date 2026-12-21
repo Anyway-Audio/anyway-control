@@ -802,6 +802,154 @@ fn a_host_that_takes_a_send_address_reads_it_and_others_do_not() {
     );
 }
 
+/// A session from `peer` (None: no address) with `role`, its keep-alive
+/// `seconds` (None: none set).
+fn session(r: &mut Rig, role: Role, peer: Option<&str>, seconds: Option<u16>) -> Peer {
+    let g = match peer {
+        Some(p) => grant(role).with_peer(p.parse().unwrap()),
+        None => grant(role),
+    };
+    let mut p = Peer::connect_as(&mut r.dev, g);
+    if let Some(s) = seconds {
+        p.keep_alive(
+            &mut r.dev,
+            anyway_control_device::ocp1::KeepAlive::Seconds(s),
+        );
+    }
+    p
+}
+
+/// An output endpoint of input 1 asking for `address` at port 50004.
+fn send_at(name: &str, address: &str) -> OcaMediaStreamEndpoint {
+    let mut e = send_ep(name, &[1]);
+    e.adaptation_data =
+        format!("anyway-route-send 1\nname: {name}\ngroup: {address}\nport: 50004\n").into_bytes();
+    e
+}
+
+#[test]
+fn a_send_to_a_unicast_address_goes_to_the_callers_own_only() {
+    let mut r = rig();
+    r.host.lock().set_takes_send_address(true);
+    let phone = Some("192.0.2.7:50123");
+    // Its own address, with a keep-alive: taken, at the port it asks.
+    let mut p = session(&mut r, Role::Operator, phone, Some(2));
+    let made = add(&mut p, &mut r, send_at("Phone", "192.0.2.7")).unwrap();
+    assert_eq!(
+        made.stream_cast_mode,
+        anyway_control_device::model::OcaMediaStreamCastMode::Unicast
+    );
+    let s = r.host.lock().settings().senders[0].1.clone();
+    assert_eq!((s.group.octets(), s.port), ([192, 0, 2, 7], 50004));
+    // Another host's: refused, nothing made.
+    assert_eq!(
+        add(&mut p, &mut r, send_at("Other", "192.0.2.8")),
+        Err(OcaStatus::PermissionDenied)
+    );
+    // Its own as an IPv4-mapped IPv6 peer.
+    let mut m = session(
+        &mut r,
+        Role::Operator,
+        Some("[::ffff:192.0.2.9]:50124"),
+        Some(2),
+    );
+    add(&mut m, &mut r, send_at("Mapped", "192.0.2.9")).unwrap();
+    // No peer address: no own address to name.
+    let mut none = session(&mut r, Role::Operator, None, Some(2));
+    assert_eq!(
+        add(&mut none, &mut r, send_at("None", "192.0.2.7")),
+        Err(OcaStatus::PermissionDenied)
+    );
+    // No keep-alive, or one past 10 s: the send would outlive a phone gone quiet.
+    let mut silent = session(&mut r, Role::Operator, phone, None);
+    assert_eq!(
+        add(&mut silent, &mut r, send_at("Silent", "192.0.2.7")),
+        Err(OcaStatus::ParameterError)
+    );
+    let mut slow = session(&mut r, Role::Operator, phone, Some(11));
+    assert_eq!(
+        add(&mut slow, &mut r, send_at("Slow", "192.0.2.7")),
+        Err(OcaStatus::ParameterError)
+    );
+    // An address the host's hook refuses is PermissionDenied, keep-alive or not.
+    r.host.lock().set_refuse(true);
+    assert_eq!(
+        add(&mut silent, &mut r, send_at("Silent", "192.0.2.7")),
+        Err(OcaStatus::PermissionDenied)
+    );
+    r.host.lock().set_refuse(false);
+    let mut ten = session(&mut r, Role::Operator, phone, Some(10));
+    add(&mut ten, &mut r, send_at("Ten", "192.0.2.7")).unwrap();
+    // A session that may administer the device names any (a host may refuse more).
+    let mut admin = session(&mut r, Role::Admin, phone, Some(2));
+    add(&mut admin, &mut r, send_at("Desk", "192.0.2.8")).unwrap();
+    // A viewer: not even its own (AddEndpoint is Operate).
+    let mut viewer = session(&mut r, Role::Viewer, phone, Some(2));
+    assert_eq!(
+        add(&mut viewer, &mut r, send_at("Viewer", "192.0.2.7")),
+        Err(OcaStatus::PermissionDenied)
+    );
+    // A multicast group is anybody's to ask for, keep-alive or not, as before.
+    add(&mut silent, &mut r, send_at("Group", "239.69.7.8")).unwrap();
+    let names: Vec<String> = r
+        .host
+        .lock()
+        .settings()
+        .senders
+        .iter()
+        .map(|(_, c)| c.name.clone())
+        .collect();
+    assert_eq!(names, ["Phone", "Mapped", "Ten", "Desk", "Group"]);
+}
+
+#[test]
+fn a_host_that_takes_only_a_unicast_address_reads_nothing_else() {
+    let mut r = rig();
+    r.host.lock().set_takes_unicast_send_address(true);
+    let mut p = session(&mut r, Role::Operator, Some("192.0.2.7:50123"), Some(2));
+    let with = |name: &str, data: &str| {
+        let mut e = send_ep(name, &[1]);
+        e.adaptation_data = data.as_bytes().to_vec();
+        e
+    };
+    // A unicast address: taken, with its port, the session id not.
+    let asked = "anyway-route-send 1\nname: P\ngroup: 192.0.2.7:50004\nsession: 9\n";
+    add(&mut p, &mut r, with("Phone", asked)).unwrap();
+    // Text of another format, and a multicast group, port and session (even ones out of
+    // range): not read, the host picks, as for a host that takes no address.
+    add(&mut p, &mut r, with("Junk", "not the format")).unwrap();
+    let group = "anyway-route-send 1\nname: D\ngroup: 224.0.1.129\nport: 319\nsession: 0\n";
+    add(&mut p, &mut r, with("Group", group)).unwrap();
+    let senders = r.host.lock().settings().senders.clone();
+    let at: Vec<([u8; 4], u16)> = senders
+        .iter()
+        .map(|(_, c)| (c.group.octets(), c.port))
+        .collect();
+    assert_eq!(at[0], ([192, 0, 2, 7], 50004));
+    assert_ne!(senders[0].1.session, 9);
+    assert!(
+        at[1..].iter().all(|(g, p)| g[0] >= 224 && *p == 5004),
+        "{at:?}"
+    );
+    // Text that asks for a unicast address and is not right is refused, never a group send.
+    let bad_port = "anyway-route-send 1\nname: P\ngroup: 192.0.2.7:319\n";
+    assert_eq!(
+        add(&mut p, &mut r, with("Bad", bad_port)),
+        Err(OcaStatus::ParameterOutOfRange)
+    );
+    let bad_line = "anyway-route-send 1\nname: P\ngroup: 192.0.2.7:50004\nwhat: no\n";
+    assert_eq!(
+        add(&mut p, &mut r, with("Bad", bad_line)),
+        Err(OcaStatus::ParameterError)
+    );
+    let unusable = "anyway-route-send 1\nname: P\ngroup: 0.0.0.0\n";
+    assert_eq!(
+        add(&mut p, &mut r, with("Bad", unusable)),
+        Err(OcaStatus::ParameterOutOfRange)
+    );
+    assert_eq!(r.host.lock().settings().senders.len(), 3);
+}
+
 #[test]
 fn send_states_and_their_endpoint_statuses() {
     let mut r = rig();

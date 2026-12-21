@@ -690,6 +690,25 @@ impl Device {
         self.subscriptions.held(s)
     }
 
+    /// Each open session and what it was granted, in session order: for a
+    /// host that ties something to the session that asked for it (by its
+    /// grant's peer, say) and ends it once that session is gone.
+    pub fn grants(&self) -> impl Iterator<Item = (SessionId, &Grant)> + '_ {
+        self.sessions
+            .iter()
+            .map(|(&s, session)| (s, &session.grant))
+    }
+
+    /// Session `s`'s keep-alive interval in ms as it stands now (its last
+    /// KeepAlive; AES70-3-2024 8.4.3.1.2): `None` when it has set none, has
+    /// turned it off (an interval of 0), or is not open. A session may change
+    /// it at any time, so a host that needs a short one while something of
+    /// the session's lasts reads it again ([`Context::keep_alive_ms`] is the
+    /// value at one call).
+    pub fn keep_alive_ms(&self, s: SessionId) -> Option<u64> {
+        self.sessions.get(&s)?.heartbeat_ms()
+    }
+
     /// How many sessions are open.
     pub fn sessions_open(&self) -> usize {
         self.sessions.len()
@@ -1087,11 +1106,7 @@ impl Device {
             return self.root_method(s, c, events, out);
         }
         let object = self.objects.get_mut(&c.target).ok_or(OcaStatus::BadONo)?;
-        let grant = &self
-            .sessions
-            .get(&s)
-            .ok_or(OcaStatus::PermissionDenied)?
-            .grant;
+        let session = self.sessions.get(&s).ok_or(OcaStatus::PermissionDenied)?;
         let mut cx = Context::new(
             c.target,
             Some(s),
@@ -1099,7 +1114,8 @@ impl Device {
             events,
             Some(&mut self.subscriptions),
         )
-        .with_grant(grant);
+        .with_grant(&session.grant)
+        .with_keep_alive(session.heartbeat_ms());
         let result = object.dispatch(&mut cx, c.method, c.param_count, c.params, out);
         let dropped = cx.dropped_events();
         self.count_dropped(dropped);

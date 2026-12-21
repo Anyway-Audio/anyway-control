@@ -21,7 +21,7 @@ use anyway_control_device::model::{
     OcaMediaStreamEndpointStatus, OcaMediaStreamMode, OcaMultiMap, OcaPort, OcaPortID,
     OcaSecurityType, OcaStatus, OCA_MEDIA_TRANSPORT_APPLICATION,
 };
-use anyway_control_device::{impl_object, Context};
+use anyway_control_device::{impl_object, Context, Grant};
 
 use crate::adaptation::{self, Adaptation};
 use crate::change::{Change, ChangeSource};
@@ -196,7 +196,8 @@ fn send_stream_mode(s: &SenderConfig) -> OcaMediaStreamMode {
 }
 
 /// The output endpoint of a send; the description is in its adaptation
-/// data while it is open.
+/// data while it is open. Its cast mode is Unicast when it goes to a unicast
+/// address, else Multicast.
 fn send_endpoint_of(s: &Send) -> OcaMediaStreamEndpoint {
     let c = &s.config;
     let map = (1..).zip(&c.sources).map(|(k, &n)| (k, input_port(n)));
@@ -213,7 +214,11 @@ fn send_endpoint_of(s: &Send) -> OcaMediaStreamEndpoint {
         alignment_level: 0.0,
         current_stream_mode: send_stream_mode(c),
         security_type: OcaSecurityType::None,
-        stream_cast_mode: OcaMediaStreamCastMode::Multicast,
+        stream_cast_mode: if c.group.is_multicast() {
+            OcaMediaStreamCastMode::Multicast
+        } else {
+            OcaMediaStreamCastMode::Unicast
+        },
         adaptation_data: adaptation::write_send(
             &c.name,
             &c.uid,
@@ -354,6 +359,62 @@ pub fn requested_at(data: &[u8], read: bool) -> Result<SendAt, OcaStatus> {
         Ok(a) => Ok(a.at),
         Err(adaptation::SendDataError::Malformed(_)) => Err(OcaStatus::ParameterError),
         Err(adaptation::SendDataError::OutOfRange(_)) => Err(OcaStatus::ParameterOutOfRange),
+    }
+}
+
+/// What AddEndpoint asks of a send's address for a host that takes only a
+/// unicast one ([`Host::takes_unicast_send_address`]): the unicast address
+/// and its port, when the text asks for one; else nothing, whatever the
+/// text (another format, a multicast group, a port or session id: not the
+/// host's to take, and not refused, as for a host that reads no address).
+/// Text that asks for a unicast address (a `group:` line naming an IPv4
+/// address that is not multicast, under the format's first line) is read
+/// as `anyway-route-send 1` and refused as [`requested_at`] refuses it.
+pub fn requested_unicast(data: &[u8]) -> Result<SendAt, OcaStatus> {
+    if data.is_empty() {
+        return Ok(SendAt::default());
+    }
+    match adaptation::parse_send(data) {
+        Ok(a) => Ok(match a.at.group.filter(|g| !g.is_multicast()) {
+            Some(group) => SendAt {
+                group: Some(group),
+                port: a.at.port,
+                session: None,
+            },
+            None => SendAt::default(),
+        }),
+        Err(_) if !adaptation::asks_unicast(data) => Ok(SendAt::default()),
+        Err(adaptation::SendDataError::Malformed(_)) => Err(OcaStatus::ParameterError),
+        Err(adaptation::SendDataError::OutOfRange(_)) => Err(OcaStatus::ParameterOutOfRange),
+    }
+}
+
+/// The longest keep-alive interval a session asking for a send to a
+/// unicast address may have set, in ms: the send is the session's, and a
+/// session is closed after three silent intervals, so a phone that is gone
+/// stops being sent to within 30 s.
+pub const UNICAST_SEND_KEEP_ALIVE_MS: u64 = 10_000;
+
+/// Whether the session holding `grant` (None: the device's own code) may
+/// ask for a send to `at`: any multicast group, or none; a unicast address
+/// only when it is the session's own peer address (IPv4, or IPv4-mapped
+/// IPv6), unless the session may administer the device. Else
+/// `PermissionDenied`: a send aimed at another host would make the device a
+/// reflector, as a Lightweight notification would (the same rule).
+pub(crate) fn may_aim_send(grant: Option<&Grant>, at: &SendAt) -> Result<(), OcaStatus> {
+    let Some(to) = at.group.filter(|g| !g.is_multicast()) else {
+        return Ok(());
+    };
+    let Some(grant) = grant else {
+        return Ok(());
+    };
+    let own = grant
+        .peer
+        .is_some_and(|p| p.ip().to_canonical() == core::net::IpAddr::V4(to));
+    if own || grant.role.meets(anyway_control_device::Need::Administer) {
+        Ok(())
+    } else {
+        Err(OcaStatus::PermissionDenied)
     }
 }
 
@@ -620,7 +681,13 @@ impl Transport {
     }
 
     /// AddEndpoint for an output endpoint: a send of the inputs its map
-    /// picks, named by its label.
+    /// picks, named by its label. A send to a unicast address (from a host
+    /// that takes one) is aimed at the caller's own address, as a
+    /// Lightweight notification is: any other address is
+    /// `PermissionDenied`, but for a session that may administer the device
+    /// ([`may_aim_send`]; a host may refuse more, in its authorize hook);
+    /// and the session must have set a keep-alive of at most
+    /// [`UNICAST_SEND_KEEP_ALIVE_MS`] (else `ParameterError`).
     fn add_send(
         &mut self,
         cx: &mut Context<'_>,
@@ -633,22 +700,44 @@ impl Transport {
         if endpoint.user_label.is_empty() {
             return Err(OcaStatus::ParameterError);
         }
+        let grant = cx.grant().cloned();
+        let keep_alive = cx.keep_alive_ms();
         let applied = self.edit(cx, |h| {
-            let at = requested_at(&endpoint.adaptation_data, h.takes_send_address())?;
             let limits = h.info().limits;
             let sources = sources_of(
                 &endpoint.channel_map,
                 h.ports().inputs.len(),
                 limits.max_channels_per_send,
             )?;
-            Ok(Change::AddSender {
+            let data = &endpoint.adaptation_data;
+            let at = if h.takes_send_address() {
+                requested_at(data, true)?
+            } else if h.takes_unicast_send_address() {
+                requested_unicast(data)?
+            } else {
+                SendAt::default()
+            };
+            may_aim_send(grant.as_ref(), &at)?;
+            let unicast = at.group.is_some_and(|g| !g.is_multicast());
+            let change = Change::AddSender {
                 sender: NewSender {
                     name: endpoint.user_label.clone(),
                     enabled: initial_status != EpState::NotReady,
                     sources,
                 },
                 at,
-            })
+            };
+            // A send to a unicast address is the session's: it must say
+            // soon when it is gone. Asked after the role and the host's
+            // hook (which may refuse the address itself), so a refused
+            // address is PermissionDenied whatever the keep-alive.
+            if unicast && grant.is_some() {
+                permit(h, &ChangeSource::of(grant.as_ref()), &change)?;
+                if !keep_alive.is_some_and(|ms| ms <= UNICAST_SEND_KEEP_ALIVE_MS) {
+                    return Err(OcaStatus::ParameterError);
+                }
+            }
+            Ok(change)
         })?;
         let Applied::Endpoint(id) = applied else {
             return Err(OcaStatus::DeviceError);
