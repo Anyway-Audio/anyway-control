@@ -287,6 +287,28 @@ jobs:
       - name: Breaking changes against crates.io
         run: scripts/semver-report.sh
 
+  # cargo-deny against deny.toml: advisories (RustSec: a vulnerability, an
+  # unmaintained or unsound crate, a yanked version), licences (deny.toml's
+  # list, read against every crate in Cargo.lock), bans (duplicate versions
+  # warn) and sources (crates.io only). Blocking. A new advisory can turn it
+  # red with no change here. Ported from the Stream repository's job of the
+  # same name.
+  deny:
+    name: Dependency audit (cargo-deny)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable branch
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - name: cargo-deny 0.22.3
+        run: cargo install --locked cargo-deny@0.22.3
+      - name: cargo deny check
+        run: cargo deny --locked check
+
   # Gate M-A-06: no private network detail (addresses, host names, home
   # folders, mail addresses) in the tracked files or in any crate `cargo
   # publish` would upload, and the licence header on every source file.

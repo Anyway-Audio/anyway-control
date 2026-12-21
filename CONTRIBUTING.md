@@ -83,6 +83,20 @@ not a failure; a check that cannot run fails. Every break goes in
 CHANGELOG.md marked "Breaking", with what to change in code that used the
 old form. CI installs the tool; you need not.
 
+## Dependencies
+
+CI checks every dependency with `cargo deny check` against `deny.toml`:
+advisories (RustSec), licences, bans and sources (crates.io only). To run
+it locally, install the version CI pins:
+
+    cargo install --locked cargo-deny@0.22.3
+    cargo deny --locked check
+
+A new dependency must be under a licence in `deny.toml`'s list, each one
+that may be combined with AGPL-3.0-or-later code; a new licence is added
+there only after it is read, and never GPL-2.0-only, nor one that bars
+combination with the GPL family.
+
 ## Rust versions and the size of the web module
 
 `scripts/msrv.sh` (part of the full check) checks each library crate on the
