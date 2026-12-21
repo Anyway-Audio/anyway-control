@@ -480,6 +480,21 @@ fn sessions_open_counts_the_open_sessions() {
 }
 
 #[test]
+fn grants_lists_each_open_session_with_its_peer() {
+    use anyway_control_device::{Grant, Principal, Role, Via};
+    let mut dev = two_seats(30_000);
+    let phone: std::net::SocketAddr = "192.0.2.7:50123".parse().unwrap();
+    let with_peer = Grant::new(Principal::anonymous(), Role::Operator, Via::Tcp).with_peer(phone);
+    let a = dev.connect_as(0, with_peer).unwrap().session;
+    let b = dev.connect(0).unwrap().session;
+    let peers: Vec<_> = dev.grants().map(|(s, g)| (s, g.peer)).collect();
+    assert_eq!(peers, [(a, Some(phone)), (b, None)]);
+    dev.disconnect(a);
+    let left: Vec<_> = dev.grants().map(|(s, _)| s).collect();
+    assert_eq!(left, [b]);
+}
+
+#[test]
 fn full_table_refuses_while_everyone_is_fresh() {
     let mut dev = two_seats(30_000);
     let a = dev.connect(0).unwrap();

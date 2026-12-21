@@ -16,6 +16,22 @@ note were written under the old names and stay as written.
   (`CARGO_RESOLVER_INCOMPATIBLE_RUST_VERSIONS=fallback cargo update`).
 - `anyway-control-net`: `if-addrs` 0.16.0 (was 0.13.4); nothing changes in
   behaviour.
+- **Added** (unicast sends, for a phone that cannot receive multicast):
+  `anyway-control-face`'s `anyway-route-send 1` reader takes a unicast
+  address on its `group:` line (`adaptation::unicast_destination`: not
+  0.0.0.0/8 or 240.0.0.0/4), for a host that takes a send's address
+  (`Host::takes_send_address`). AddEndpoint then lets a session name only
+  its own peer address (IPv4, or IPv4-mapped IPv6), unless it may
+  administer the device; any other is `PermissionDenied`, the
+  Lightweight notifications rule. A unicast group was
+  `ParameterOutOfRange` before. Such a send's endpoint reads cast mode
+  Unicast (Multicast otherwise). AddEndpoint now checks a send's channel
+  map before its adaptation data, so a map that is not the device's
+  inputs is `ParameterOutOfRange` whatever the text. No new member, no
+  class version change, no new number.
+  `anyway-control-device`: `Device::grants()` lists each open session
+  and its grant, so that a host can end what a session asked for once
+  the session is gone.
 
 ## 0.1.0-beta.4 (2026-12-20), one session, one value form, anyway-dns 0.1.0-beta.3
 

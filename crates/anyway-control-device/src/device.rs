@@ -690,6 +690,15 @@ impl Device {
         self.subscriptions.held(s)
     }
 
+    /// Each open session and what it was granted, in session order: for a
+    /// host that ties something to the session that asked for it (by its
+    /// grant's peer, say) and ends it once that session is gone.
+    pub fn grants(&self) -> impl Iterator<Item = (SessionId, &Grant)> + '_ {
+        self.sessions
+            .iter()
+            .map(|(&s, session)| (s, &session.grant))
+    }
+
     /// How many sessions are open.
     pub fn sessions_open(&self) -> usize {
         self.sessions.len()

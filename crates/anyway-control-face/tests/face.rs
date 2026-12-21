@@ -803,6 +803,64 @@ fn a_host_that_takes_a_send_address_reads_it_and_others_do_not() {
 }
 
 #[test]
+fn a_send_to_a_unicast_address_goes_to_the_callers_own_only() {
+    let mut r = rig();
+    r.host.lock().set_takes_send_address(true);
+    let phone = "192.0.2.7:50123".parse().unwrap();
+    let to = |name: &str, address: &str| {
+        let mut e = send_ep(name, &[1]);
+        e.adaptation_data =
+            format!("anyway-route-send 1\nname: {name}\ngroup: {address}\nport: 50004\n")
+                .into_bytes();
+        e
+    };
+    // Its own address: taken, at the port it asks.
+    let mut p = Peer::connect_as(&mut r.dev, grant(Role::Operator).with_peer(phone));
+    let made = add(&mut p, &mut r, to("Phone", "192.0.2.7")).unwrap();
+    assert_eq!(
+        made.stream_cast_mode,
+        anyway_control_device::model::OcaMediaStreamCastMode::Unicast
+    );
+    let s = r.host.lock().settings().senders[0].1.clone();
+    assert_eq!((s.group.octets(), s.port), ([192, 0, 2, 7], 50004));
+    // Another host's: refused, nothing made.
+    assert_eq!(
+        add(&mut p, &mut r, to("Other", "192.0.2.8")),
+        Err(OcaStatus::PermissionDenied)
+    );
+    // Its own as an IPv4-mapped IPv6 peer.
+    let mapped = "[::ffff:192.0.2.9]:50124".parse().unwrap();
+    let mut m = Peer::connect_as(&mut r.dev, grant(Role::Operator).with_peer(mapped));
+    add(&mut m, &mut r, to("Mapped", "192.0.2.9")).unwrap();
+    // No peer address: no own address to name.
+    let mut none = r.peer(Role::Operator);
+    assert_eq!(
+        add(&mut none, &mut r, to("None", "192.0.2.7")),
+        Err(OcaStatus::PermissionDenied)
+    );
+    // A session that may administer the device names any.
+    let mut admin = Peer::connect_as(&mut r.dev, grant(Role::Admin).with_peer(phone));
+    add(&mut admin, &mut r, to("Desk", "192.0.2.8")).unwrap();
+    // A viewer: not even its own (AddEndpoint is Operate).
+    let mut viewer = Peer::connect_as(&mut r.dev, grant(Role::Viewer).with_peer(phone));
+    assert_eq!(
+        add(&mut viewer, &mut r, to("Viewer", "192.0.2.7")),
+        Err(OcaStatus::PermissionDenied)
+    );
+    // A multicast group is anybody's to ask for, as before.
+    add(&mut p, &mut r, to("Group", "239.69.7.8")).unwrap();
+    let names: Vec<String> = r
+        .host
+        .lock()
+        .settings()
+        .senders
+        .iter()
+        .map(|(_, c)| c.name.clone())
+        .collect();
+    assert_eq!(names, ["Phone", "Mapped", "Desk", "Group"]);
+}
+
+#[test]
 fn send_states_and_their_endpoint_statuses() {
     let mut r = rig();
     let mut p = r.peer(Role::Operator);
