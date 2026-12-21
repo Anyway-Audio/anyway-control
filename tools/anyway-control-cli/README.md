@@ -134,7 +134,7 @@ holds:
     manufacturer: Anyway Audio
     serial: 0001
     device name: Virtual Amp
-    version: 0.1.0-beta.5
+    version: 0.1.0-beta.6
     objects: 9
 
 With `--json`, one object with keys `model`, `manufacturer`,

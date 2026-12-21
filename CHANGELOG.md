@@ -9,6 +9,19 @@ note were written under the old names and stay as written.
 
 ## Unreleased
 
+## 0.1.0-beta.6 (2026-12-21), anyway-dns 0.1.0-beta.4
+
+- Released so that Anyway Control builds in one tree with Anyway Stream
+  0.1.0-beta.7, which needs `anyway-dns =0.1.0-beta.4`: cargo takes only
+  one of two `0.1.0` pre-releases of a crate, so with beta.5's
+  `=0.1.0-beta.3` the two did not resolve together. All crates move to
+  `0.1.0-beta.6` together (the exact pins).
+- `anyway-control-discovery` and `anyway-control-cli`: `anyway-dns`
+  `=0.1.0-beta.4` (was `=0.1.0-beta.3`). Its source is unchanged; only its
+  manifest moved (Rust 1.95, `if-addrs` 0.16, `windows-sys` 0.61). Nothing
+  changes in behaviour or API. `if-addrs` 0.13.4 and `windows-sys` 0.59.0
+  leave `Cargo.lock`.
+
 ## 0.1.0-beta.5 (2026-12-21), sends to a phone, Rust 1.95
 
 - Released so that Anyway Route can make a send to a phone's own unicast
