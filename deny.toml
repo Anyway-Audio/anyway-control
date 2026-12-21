@@ -1,0 +1,69 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 Chase Fiore
+
+# cargo-deny's configuration (`cargo deny check`), the same approach as
+# Anyway Stream's and Anyway Route's. CI runs it with a pinned cargo-deny
+# (the "Dependency audit (cargo-deny)" job in .github/workflows/ci.yml).
+
+[graph]
+# The systems the crates are built for: Linux, macOS and Windows (the CLI
+# and the libraries), iOS (Anyway Route's iPhone core), the browser
+# (anyway-control-web, wasm32) and small devices without the standard
+# library (thumbv7em). Every feature, so the net, DNS-SD and test-hook
+# dependencies are in the graph too.
+targets = [
+    "x86_64-unknown-linux-gnu",
+    "aarch64-unknown-linux-gnu",
+    "aarch64-apple-darwin",
+    "x86_64-apple-darwin",
+    "x86_64-pc-windows-msvc",
+    "aarch64-apple-ios",
+    "wasm32-unknown-unknown",
+    "thumbv7em-none-eabihf",
+]
+all-features = true
+
+[advisories]
+# A vulnerability fails the check (the default); so do unmaintained and
+# unsound crates anywhere in the graph, and a yanked version.
+unmaintained = "all"
+unsound = "all"
+yanked = "deny"
+# Each ignored advisory needs its id, a reason and an issue.
+ignore = []
+
+[licenses]
+# Every licence in Cargo.lock, each one that code under AGPL-3.0-or-later
+# (this project's licence) may be combined with: permissive licences only
+# at present (MPL-2.0, whose section 3.3 allows it, would be added when a
+# crate needs it). A crate under "A OR B" passes when one of them is here,
+# so Unlicense (memchr, beside MIT) is not listed. Never GPL-2.0-only,
+# LGPL-2.1-only or a licence that forbids combination with the GPL family
+# (e.g. Apache-1.1, BSD-4-Clause, SSPL); never a "commercial use"
+# restriction. A new licence is added here only after it is read.
+allow = [
+    "AGPL-3.0-or-later",  # this project's own crates, and anyway-dns
+    "Apache-2.0",         # with MIT in most crates
+    "BSD-3-Clause",       # encoding_rs: "(Apache-2.0 OR MIT) AND BSD-3-Clause" (anyway-control-gen)
+    "MIT",                # many, alone or as one choice
+    "Unicode-3.0",        # unicode-ident: "(MIT OR Apache-2.0) AND Unicode-3.0"
+]
+confidence-threshold = 0.93
+
+[bans]
+# Two versions of one crate are said, not failed.
+multiple-versions = "warn"
+wildcards = "deny"
+# The workspace's own path dependencies carry no version while every crate
+# is publish = false (Cargo.toml). cargo-deny lets such a path through only
+# for a crate that is not published: a crate that opts in to crates.io
+# fails here until its path dependencies carry a version, as cargo publish
+# needs anyway.
+allow-wildcard-paths = true
+
+[sources]
+# crates.io only: no other registry, no git.
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []
