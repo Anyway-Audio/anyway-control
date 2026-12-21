@@ -9,6 +9,11 @@ note were written under the old names and stay as written.
 
 ## Unreleased
 
+## 0.1.0-beta.5 (2026-12-21), sends to a phone, Rust 1.95
+
+- Released so that Anyway Route can make a send to a phone's own unicast
+  address (Route #107). All crates move to `0.1.0-beta.5` together (the
+  exact pins); `anyway-dns` stays at `=0.1.0-beta.3`.
 - **Changed**: every crate declares Rust 1.95 (`rust-version`, now one
   value for the whole workspace; it was 1.81 to 1.88 by crate), the same
   in every Anyway repository. `scripts/msrv.sh` checks each crate on
