@@ -1096,11 +1096,7 @@ impl Device {
             return self.root_method(s, c, events, out);
         }
         let object = self.objects.get_mut(&c.target).ok_or(OcaStatus::BadONo)?;
-        let grant = &self
-            .sessions
-            .get(&s)
-            .ok_or(OcaStatus::PermissionDenied)?
-            .grant;
+        let session = self.sessions.get(&s).ok_or(OcaStatus::PermissionDenied)?;
         let mut cx = Context::new(
             c.target,
             Some(s),
@@ -1108,7 +1104,8 @@ impl Device {
             events,
             Some(&mut self.subscriptions),
         )
-        .with_grant(grant);
+        .with_grant(&session.grant)
+        .with_keep_alive(session.heartbeat_ms());
         let result = object.dispatch(&mut cx, c.method, c.param_count, c.params, out);
         let dropped = cx.dropped_events();
         self.count_dropped(dropped);

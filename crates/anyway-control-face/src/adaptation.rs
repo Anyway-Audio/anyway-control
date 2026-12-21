@@ -245,11 +245,43 @@ pub fn sendable_group(g: Ipv4Addr) -> bool {
 
 /// A unicast address a send may go to (ST 2110-10 clause 6.5 allows unicast): not multicast,
 /// and not 0.0.0.0/8 or 240.0.0.0/4 (the limited broadcast address 255.255.255.255 among them),
-/// as Anyway Stream's sender refuses them. A subnet's broadcast address is the sender's to
-/// refuse, as only it knows the interface.
+/// as Anyway Stream's sender refuses them. The broadcast address of the send interface's
+/// subnet is the sender's to refuse, as only it knows that interface; a broadcast address of
+/// another subnet is not told from a host's address here, nor by the sender.
 pub fn unicast_destination(a: Ipv4Addr) -> bool {
     let first = a.octets()[0];
     !a.is_multicast() && first != 0 && first < 240
+}
+
+/// Whether `bytes` ask for a send to a unicast address: text under the
+/// send format's first line (either name) with a header line `group: `
+/// naming an IPv4 address (alone or with a port) that is not multicast.
+/// Whether the rest of it is the format is not looked at: see
+/// [`parse_send`].
+pub fn asks_unicast(bytes: &[u8]) -> bool {
+    let Ok(text) = core::str::from_utf8(bytes) else {
+        return false;
+    };
+    let mut rest = text;
+    if !matches!(
+        next_line(&mut rest),
+        Some(SEND_FIRST_LINE | LEGACY_SEND_FIRST_LINE)
+    ) {
+        return false;
+    }
+    while let Some(line) = next_line(&mut rest) {
+        if line.is_empty() {
+            break;
+        }
+        let Some(value) = line.strip_prefix("group: ") else {
+            continue;
+        };
+        let address = value.split_once(':').map_or(value, |(a, _)| a);
+        if address.parse::<Ipv4Addr>().is_ok_and(|a| !a.is_multicast()) {
+            return true;
+        }
+    }
+    false
 }
 
 #[cfg(test)]
@@ -329,6 +361,29 @@ mod send_tests {
             None,
         );
         assert_eq!(parse_send(&written).unwrap().at, a.at);
+    }
+
+    #[test]
+    fn asks_unicast_looks_only_for_a_unicast_group_line() {
+        assert!(asks_unicast(
+            b"anyway-route-send 1\nname: P\ngroup: 192.0.2.7:50004\n"
+        ));
+        assert!(asks_unicast(
+            b"cielo-send 1\nname: P\nwhat\ngroup: 192.0.2.7\n"
+        ));
+        assert!(asks_unicast(
+            b"anyway-route-send 1\nname: P\ngroup: 0.0.0.0\n"
+        ));
+        assert!(!asks_unicast(
+            b"anyway-route-send 1\nname: P\ngroup: 239.69.1.2:5004\n"
+        ));
+        assert!(!asks_unicast(
+            b"anyway-route-stream 1\nname: P\ngroup: 192.0.2.7\n"
+        ));
+        assert!(!asks_unicast(
+            b"anyway-route-send 1\nname: P\n\ngroup: 192.0.2.7\n"
+        ));
+        assert!(!asks_unicast(b"not the format"));
     }
 
     #[test]
