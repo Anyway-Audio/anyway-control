@@ -52,7 +52,7 @@ history stays), and `Cargo.lock` (`cargo update --workspace`), in one
 commit.
 
 `anyway-control-discovery` and `anyway-control-cli` depend on `anyway-dns`
-`=0.1.0-beta.3` from crates.io. Of the published crates only
+`=0.1.0-beta.4` from crates.io. Of the published crates only
 `anyway-control-discovery` depends on it. `anyway-control-discovery`'s
 features `server` and `server-web` depend on `anyway-control-net` and
 `anyway-control-device`, so it is published after them. `anyway-control-net`
