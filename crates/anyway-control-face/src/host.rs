@@ -19,7 +19,8 @@ use crate::change::{Change, ChangeSource};
 use crate::history::History;
 use crate::model::{
     Applied, ClockStatus, DeviceFacts, DeviceState, EndpointId, FaceTime, Latency, Notice, Ports,
-    ReceiverConfig, ReceiverStatus, Refused, SenderConfig, SenderStatus, StreamFacts,
+    ReceiverConfig, ReceiverStatus, Refused, RelayAnswer, RelayAsk, SenderConfig, SenderStatus,
+    StreamFacts,
 };
 
 /// What the face needs of whoever runs the streams. No type of any
@@ -79,6 +80,22 @@ pub trait Host {
     fn authorize(&self, src: &ChangeSource, change: &Change) -> Result<(), Refusal> {
         let _ = (src, change);
         Ok(())
+    }
+    /// Starts, renews or stops a relay (AnywayEngine class version 3,
+    /// capability bit 8), once the face has checked the input, the
+    /// session's role and the hook ([`Change::Relay`]). The answer is the
+    /// variant of the ask: [`RelayAnswer::Started`] for a start, and so on.
+    /// A stream or relay the host does not have is [`Refused::Unknown`];
+    /// a relay past the host's caps is [`Refused::TooMany`]. By default the
+    /// host relays nothing: [`Refused::NotImplemented`].
+    fn relay(
+        &mut self,
+        now: FaceTime,
+        src: &ChangeSource,
+        ask: RelayAsk,
+    ) -> Result<RelayAnswer, Refused> {
+        let _ = (now, src, ask);
+        Err(Refused::NotImplemented)
     }
     /// The history ring.
     fn history(&self) -> &History;

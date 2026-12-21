@@ -30,8 +30,9 @@ pub const CLASS_VERSION: u16 = 1;
 
 /// The class version of AnywayEngine: 2 adds the acknowledged alerts,
 /// the events' cutoff and the metrics URL (members 3.8 to 3.12,
-/// properties 3.6 to 3.8); version 1's members are unchanged.
-pub const ENGINE_CLASS_VERSION: u16 = 2;
+/// properties 3.6 to 3.8); 3 adds the relays (methods 3.13 to 3.16,
+/// property 3.9). The members of earlier versions are unchanged.
+pub const ENGINE_CLASS_VERSION: u16 = 3;
 
 /// Class indices, the last field of an Anyway class ID.
 pub mod class_index {
@@ -157,6 +158,11 @@ pub mod engine {
     pub const CLEAR_EVENTS: MethodId = m(10);
     pub const GET_EVENTS_CLEARED: MethodId = m(11);
     pub const GET_METRICS_URL: MethodId = m(12);
+    /// Class version 3.
+    pub const START_RELAY: MethodId = m(13);
+    pub const RENEW_RELAY: MethodId = m(14);
+    pub const STOP_RELAY: MethodId = m(15);
+    pub const GET_RELAYS: MethodId = m(16);
 
     pub const PROP_STREAMS_SEEN: PropertyId = p(1);
     pub const PROP_DEVICES_FOUND: PropertyId = p(2);
@@ -167,6 +173,8 @@ pub mod engine {
     pub const PROP_ACKNOWLEDGED_ALERTS: PropertyId = p(6);
     pub const PROP_EVENTS_CLEARED: PropertyId = p(7);
     pub const PROP_METRICS_URL: PropertyId = p(8);
+    /// Class version 3.
+    pub const PROP_RELAYS: PropertyId = p(9);
 
     pub const EVENT_EVENT_ADDED: EventId = e(1);
 }
@@ -195,6 +203,10 @@ pub mod caps {
     pub const NMOS_NODE: u32 = 5;
     pub const NMOS_PROXY: u32 = 6;
     pub const ISSUER: u32 = 7;
+    /// Relays streams by unicast: AnywayEngine's StartRelay (class
+    /// version 3) forwards a stream the engine sees to a controller's own
+    /// address, for a controller that cannot hear multicast (a phone on
+    /// Wi-Fi).
     pub const RELAY: u32 = 8;
     pub const AGGREGATOR: u32 = 9;
     pub const KEEPER: u32 = 10;
@@ -664,6 +676,10 @@ const ENGINE_METHODS: &Members = &[
     ("ClearEvents", (3, 10)),
     ("GetEventsCleared", (3, 11)),
     ("GetMetricsURL", (3, 12)),
+    ("StartRelay", (3, 13)),
+    ("RenewRelay", (3, 14)),
+    ("StopRelay", (3, 15)),
+    ("GetRelays", (3, 16)),
 ];
 
 const ENGINE_PROPERTIES: &Members = &[
@@ -675,6 +691,7 @@ const ENGINE_PROPERTIES: &Members = &[
     ("AcknowledgedAlerts", (3, 6)),
     ("EventsCleared", (3, 7)),
     ("MetricsURL", (3, 8)),
+    ("Relays", (3, 9)),
 ];
 
 const ENGINE_EVENTS: &Members = &[("EventAdded", (3, 1))];

@@ -218,6 +218,9 @@ pub fn announce<C: HostCell>(dev: &mut Device, face: &Face, host: &C) {
         #[cfg(feature = "engine")]
         let engine = h.engine().map(|e| {
             let mut s = crate::engine::EngineShown::default();
+            if any(&[Notice::Relays]) {
+                s.relays = Some(crate::engine::relays_generation(e));
+            }
             if any(&[Notice::StreamsSeen]) {
                 s.streams_seen = Some(e.streams_seen(0, 0, &mut Vec::new()).generation);
             }

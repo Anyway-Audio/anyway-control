@@ -16,6 +16,39 @@ note were written under the old names and stay as written.
   (`CARGO_RESOLVER_INCOMPATIBLE_RUST_VERSIONS=fallback cargo update`).
 - `anyway-control-net`: `if-addrs` 0.16.0 (was 0.13.4); nothing changes in
   behaviour.
+- `anyway-control-face`: AnywayEngine class version 3, the relays, for a
+  controller that cannot hear multicast (a phone on Wi-Fi, with no
+  multicast entitlement, on a network that keeps multicast off its Wi-Fi):
+  the engine forwards a stream it sees, its RTP datagrams unchanged, by
+  unicast to the controller. Members 3.1 to 3.12 and properties 3.1 to
+  3.8 are unchanged.
+  - `StartRelay(Origin, SessionID, Stream, Address, Port)` (3.13) answers
+    `(RelayID, Lease, SDP)`: the stream is named by the Origin, SessionID
+    and Destination of its GetStreamsSeen entry; Address empty means the
+    session's own; the lease is in seconds; the SDP is the stream's,
+    aimed at the destination. `RenewRelay(RelayID)` (3.14) answers the
+    lease; `StopRelay(RelayID)` (3.15); `GetRelays` (3.16) answers
+    `(Generation, Vec<AnywayRelay>)`, each with its counts of datagrams
+    and bytes; the `Relays` property (3.9) raises the generation when a
+    relay starts, stops or lapses.
+  - The three are Operate and go through the host's authorize hook. A
+    session that may not administer the device may aim a relay only at
+    its own address, and renew or stop only one aimed there
+    (PermissionDenied), the rule of Lightweight notifications, so that
+    the engine cannot be made to send a stream at another host. A port
+    below 1024 (`RELAY_PORT_MIN`), a multicast, broadcast or unspecified
+    address are ParameterOutOfRange; an address that does not parse
+    BadFormat; a stream or relay the engine does not have
+    ParameterOutOfRange; past the engine's caps BufferOverflow.
+  - Capability bit 8 (Relay) now says this: the engine relays.
+  - For a host: `Host::relay(now, src, RelayAsk) -> RelayAnswer` (by
+    default `Refused::NotImplemented`), `EngineFacts::relays` (by default
+    none), `Change::Relay` (for the hook; never passed to `apply`),
+    `Notice::Relays`, `RelayFacts`, `wire::RelayEntry`. `Change` and
+    `Notice` are `#[non_exhaustive]`; the trait methods have defaults.
+  - **Breaking** for a test that builds `testing::VirtualEngine` by a
+    literal without `..Default::default()`: it has five new fields (its
+    relays, their generation, its caps and the last relay ID).
 
 ## 0.1.0-beta.4 (2026-12-20), one session, one value form, anyway-dns 0.1.0-beta.3
 

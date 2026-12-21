@@ -1766,7 +1766,7 @@ fn cleared(p: &mut Peer, r: &mut Rig) -> EventsClearedEntry {
 }
 
 #[test]
-fn the_engine_is_class_version_2_and_says_its_metrics_url() {
+fn the_engine_is_class_version_3_and_says_its_metrics_url() {
     let mut r = engine_rig();
     let mut viewer = r.peer(Role::Viewer);
     let (id,): (OcaClassIdentification,) = viewer
@@ -1777,7 +1777,7 @@ fn the_engine_is_class_version_2_and_says_its_metrics_url() {
             &(),
         )
         .unwrap();
-    assert_eq!(id.class_version, 2);
+    assert_eq!(id.class_version, 3);
     assert_eq!(ANYWAY_DEVICE.version, 1, "AnywayDevice stays at 1");
     let (url,): (String,) = viewer
         .call(
@@ -2101,4 +2101,266 @@ fn the_transport_object_names_the_adaptation() {
         )
         .unwrap();
     assert_eq!(got, id);
+}
+
+// The relays (AnywayEngine class version 3).
+
+const PHONE: &str = "192.0.2.77";
+
+fn seen_stream(name: &str, destination: &str) -> StreamSeenEntry {
+    StreamSeenEntry {
+        name: name.into(),
+        origin: "192.0.2.20".into(),
+        session_id: 7,
+        host: "192.0.2.20".into(),
+        destination: destination.into(),
+        channels: 2,
+        encoding: "L24".into(),
+        sample_rate: 48_000,
+        packet_time_us: 1_000,
+        own: false,
+    }
+}
+
+fn relay_rig() -> Rig {
+    let mut h = VirtualHost::new(AID, 2, 2);
+    h.set_engine(Some(testing::VirtualEngine {
+        streams_seen: vec![
+            seen_stream("Stage", "239.69.3.4:5004"),
+            seen_stream("Desk", "239.69.3.5:5004"),
+        ],
+        ..testing::VirtualEngine::default()
+    }));
+    rig_with(h)
+}
+
+/// A session of `role` from `address`, at port 50000.
+fn peer_at(r: &mut Rig, role: Role, address: &str) -> Peer {
+    let at = std::net::SocketAddr::new(address.parse().unwrap(), 50_000);
+    Peer::connect_as(&mut r.dev, grant(role).with_peer(at))
+}
+
+type Started = (u32, u16, String);
+
+fn start_relay(
+    p: &mut Peer,
+    r: &mut Rig,
+    stream: &str,
+    address: &str,
+    port: u16,
+) -> Result<Started, OcaStatus> {
+    p.call(
+        &mut r.dev,
+        objects::ENGINE,
+        numbers::engine::START_RELAY,
+        &(
+            "192.0.2.20".to_string(),
+            7u64,
+            stream.to_string(),
+            address.to_string(),
+            port,
+        ),
+    )
+}
+
+fn relays(p: &mut Peer, r: &mut Rig) -> (u32, Vec<RelayEntry>) {
+    p.call(
+        &mut r.dev,
+        objects::ENGINE,
+        numbers::engine::GET_RELAYS,
+        &(),
+    )
+    .unwrap()
+}
+
+#[test]
+fn a_relay_is_started_to_the_sessions_own_address_and_listed() {
+    let mut r = relay_rig();
+    let mut watcher = r.peer(Role::Viewer);
+    subscribe(&mut watcher, &mut r, objects::ENGINE, (1, 1));
+    let mut phone = peer_at(&mut r, Role::Operator, PHONE);
+    // An empty address is the session's own.
+    let (id, lease, sdp) = start_relay(&mut phone, &mut r, "239.69.3.4:5004", "", 5_004).unwrap();
+    assert_eq!(lease, testing::VIRTUAL_RELAY_LEASE_S);
+    assert!(sdp.contains("c=IN IP4 192.0.2.77\r\n"), "{sdp}");
+    assert!(sdp.contains("m=audio 5004 "), "{sdp}");
+    // Its own address named is the same; the same stream to the same place is the same relay.
+    let (again, _, _) = start_relay(&mut phone, &mut r, "239.69.3.4:5004", PHONE, 5_004).unwrap();
+    assert_eq!(again, id);
+    let (generation, all) = relays(&mut watcher, &mut r);
+    assert_eq!(
+        all,
+        [RelayEntry {
+            relay_id: id,
+            origin: "192.0.2.20".into(),
+            session_id: 7,
+            stream: "239.69.3.4:5004".into(),
+            destination: "192.0.2.77:5004".into(),
+            lease_left: testing::VIRTUAL_RELAY_LEASE_S,
+            packets: 0,
+            bytes: 0,
+        }]
+    );
+    // Subscribers are told the relays' generation.
+    let told = notified(&mut watcher, &mut r);
+    let raised: u32 = value(&told, objects::ENGINE, numbers::engine::PROP_RELAYS).unwrap();
+    assert_eq!(raised, generation);
+    // Renewed, then stopped.
+    let (lease,): (u16,) = phone
+        .call(
+            &mut r.dev,
+            objects::ENGINE,
+            numbers::engine::RENEW_RELAY,
+            &(id,),
+        )
+        .unwrap();
+    assert_eq!(lease, testing::VIRTUAL_RELAY_LEASE_S);
+    let () = phone
+        .call(
+            &mut r.dev,
+            objects::ENGINE,
+            numbers::engine::STOP_RELAY,
+            &(id,),
+        )
+        .unwrap();
+    assert!(relays(&mut watcher, &mut r).1.is_empty());
+    let told = notified(&mut watcher, &mut r);
+    let raised: u32 = value(&told, objects::ENGINE, numbers::engine::PROP_RELAYS).unwrap();
+    assert_ne!(raised, generation);
+    // A relay the engine ends itself (its lease lapsed) is told at the next announce.
+    start_relay(&mut phone, &mut r, "239.69.3.5:5004", "", 5_004).unwrap();
+    notified(&mut watcher, &mut r);
+    if let Some(e) = r.host.lock().engine_mut() {
+        e.relays.clear();
+        e.relays_generation += 1;
+    }
+    r.announce();
+    let told = notified(&mut watcher, &mut r);
+    let raised: u32 = value(&told, objects::ENGINE, numbers::engine::PROP_RELAYS).unwrap();
+    assert_eq!(raised, relays(&mut watcher, &mut r).0);
+    // A relay that is not running.
+    for method in [numbers::engine::RENEW_RELAY, numbers::engine::STOP_RELAY] {
+        let gone: Result<(u16,), _> = phone.call(&mut r.dev, objects::ENGINE, method, &(id,));
+        assert_eq!(gone.unwrap_err(), OcaStatus::ParameterOutOfRange);
+    }
+}
+
+#[test]
+fn only_an_admin_may_aim_a_relay_at_another_address() {
+    let mut r = relay_rig();
+    let mut phone = peer_at(&mut r, Role::Operator, PHONE);
+    assert_eq!(
+        start_relay(&mut phone, &mut r, "239.69.3.4:5004", "192.0.2.99", 5_004),
+        Err(OcaStatus::PermissionDenied),
+        "another host: the engine is not a reflector"
+    );
+    let mut admin = peer_at(&mut r, Role::Admin, "192.0.2.5");
+    let (id, _, sdp) =
+        start_relay(&mut admin, &mut r, "239.69.3.4:5004", "192.0.2.99", 6_000).unwrap();
+    assert!(sdp.contains("c=IN IP4 192.0.2.99\r\n"), "{sdp}");
+    // Another's relay is not an operator's to renew or stop.
+    for method in [numbers::engine::RENEW_RELAY, numbers::engine::STOP_RELAY] {
+        let theirs: Result<(u16,), _> = phone.call(&mut r.dev, objects::ENGINE, method, &(id,));
+        assert_eq!(theirs.unwrap_err(), OcaStatus::PermissionDenied);
+    }
+    // A viewer may not relay at all: Operate, as routing is.
+    let mut viewer = peer_at(&mut r, Role::Viewer, PHONE);
+    assert_eq!(
+        start_relay(&mut viewer, &mut r, "239.69.3.4:5004", "", 5_004),
+        Err(OcaStatus::PermissionDenied)
+    );
+    // A session with no address cannot name its own.
+    let mut nowhere = r.peer(Role::Operator);
+    assert_eq!(
+        start_relay(&mut nowhere, &mut r, "239.69.3.4:5004", "", 5_004),
+        Err(OcaStatus::ParameterError)
+    );
+    // The hook is asked.
+    r.host.lock().set_refuse(true);
+    assert_eq!(
+        start_relay(&mut phone, &mut r, "239.69.3.4:5004", "", 5_004),
+        Err(OcaStatus::PermissionDenied)
+    );
+}
+
+#[test]
+fn a_relays_destination_and_stream_are_checked() {
+    let mut r = relay_rig();
+    let mut admin = peer_at(&mut r, Role::Admin, PHONE);
+    for (address, port, status) in [
+        ("", 0, OcaStatus::ParameterOutOfRange),
+        ("", 1_023, OcaStatus::ParameterOutOfRange),
+        ("not an address", 5_004, OcaStatus::BadFormat),
+        ("239.69.9.9", 5_004, OcaStatus::ParameterOutOfRange),
+        ("0.0.0.0", 5_004, OcaStatus::ParameterOutOfRange),
+        ("255.255.255.255", 5_004, OcaStatus::ParameterOutOfRange),
+        ("ff02::1", 5_004, OcaStatus::ParameterOutOfRange),
+    ] {
+        assert_eq!(
+            start_relay(&mut admin, &mut r, "239.69.3.4:5004", address, port),
+            Err(status),
+            "{address}:{port}"
+        );
+    }
+    // A stream the engine does not see.
+    assert_eq!(
+        start_relay(&mut admin, &mut r, "239.69.3.9:5004", "", 5_004),
+        Err(OcaStatus::ParameterOutOfRange)
+    );
+    // The lowest port allowed, and the address in IPv6 form is the IPv4 one.
+    let (_, _, sdp) = start_relay(
+        &mut admin,
+        &mut r,
+        "239.69.3.4:5004",
+        "::ffff:192.0.2.77",
+        RELAY_PORT_MIN,
+    )
+    .unwrap();
+    assert!(sdp.contains("c=IN IP4 192.0.2.77\r\n"), "{sdp}");
+    let mut op = peer_at(&mut r, Role::Operator, PHONE);
+    start_relay(
+        &mut op,
+        &mut r,
+        "239.69.3.5:5004",
+        "::ffff:192.0.2.77",
+        5_006,
+    )
+    .unwrap();
+}
+
+#[test]
+fn relays_past_the_engines_caps_are_refused() {
+    let mut r = relay_rig();
+    if let Some(e) = r.host.lock().engine_mut() {
+        e.relays_max = Some(3);
+        e.relays_per_destination = Some(2);
+    }
+    let mut phone = peer_at(&mut r, Role::Operator, PHONE);
+    start_relay(&mut phone, &mut r, "239.69.3.4:5004", "", 5_004).unwrap();
+    start_relay(&mut phone, &mut r, "239.69.3.5:5004", "", 5_006).unwrap();
+    assert_eq!(
+        start_relay(&mut phone, &mut r, "239.69.3.4:5004", "", 5_008),
+        Err(OcaStatus::BufferOverflow),
+        "two to one address"
+    );
+    let mut other = peer_at(&mut r, Role::Operator, "192.0.2.78");
+    start_relay(&mut other, &mut r, "239.69.3.4:5004", "", 5_004).unwrap();
+    assert_eq!(
+        start_relay(&mut other, &mut r, "239.69.3.5:5004", "", 5_004),
+        Err(OcaStatus::BufferOverflow),
+        "three in all"
+    );
+    assert_eq!(relays(&mut phone, &mut r).1.len(), 3);
+}
+
+#[test]
+fn an_engine_that_sees_no_stream_relays_none() {
+    let mut r = engine_rig();
+    let mut phone = peer_at(&mut r, Role::Operator, PHONE);
+    assert_eq!(
+        start_relay(&mut phone, &mut r, "239.69.3.4:5004", "", 5_004),
+        Err(OcaStatus::ParameterOutOfRange)
+    );
+    let (generation, all) = relays(&mut phone, &mut r);
+    assert_eq!((generation, all.len()), (0, 0));
 }

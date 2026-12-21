@@ -7,7 +7,7 @@
 
 use alloc::string::String;
 use alloc::vec::Vec;
-use core::net::Ipv4Addr;
+use core::net::{Ipv4Addr, SocketAddr};
 
 use anyway_control_device::model::OcaTime;
 
@@ -552,4 +552,63 @@ pub enum Notice {
     Event,
     /// The output or input ports' names.
     Ports,
+    /// The relays: one started, stopped or lapsed (AnywayEngine).
+    Relays,
 }
+
+/// What a controller asks of an engine's relays (AnywayEngine class
+/// version 3), its input checked by the face: the destination is the
+/// session's own address, or any unicast address for a session that may
+/// administer the device, at a port of at least
+/// [`RELAY_PORT_MIN`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RelayAsk {
+    /// Forward one stream seen, named as GetStreamsSeen names it (its
+    /// Origin, SessionID and Destination), to `to`.
+    Start {
+        origin: String,
+        session_id: u64,
+        stream: String,
+        to: SocketAddr,
+    },
+    /// Extend relay `id`'s lease.
+    Renew(u32),
+    /// Stop relay `id`.
+    Stop(u32),
+}
+
+/// What the host answers a [`RelayAsk`]: one variant for each.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RelayAnswer {
+    /// The relay's ID, its lease in seconds, and the stream's description
+    /// as the destination receives it (unicast, at its port).
+    Started {
+        id: u32,
+        lease_s: u16,
+        sdp: String,
+    },
+    /// The lease, in seconds, from now.
+    Renewed {
+        lease_s: u16,
+    },
+    Stopped,
+}
+
+/// One relay running, as the host reports it (AnywayEngine's GetRelays).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RelayFacts {
+    pub id: u32,
+    /// The stream, as [`RelayAsk::Start`] named it.
+    pub origin: String,
+    pub session_id: u64,
+    pub stream: String,
+    pub to: SocketAddr,
+    /// Seconds until the lease lapses.
+    pub lease_left_s: u16,
+    pub packets: u64,
+    pub bytes: u64,
+}
+
+/// The lowest port a relay may be aimed at: the system's ports below it are
+/// refused (ParameterOutOfRange).
+pub const RELAY_PORT_MIN: u16 = 1024;

@@ -14,8 +14,8 @@ use anyway_control_device::{Grant, Need, Principal, Role, Via};
 
 use crate::history::Source;
 use crate::model::{
-    ClockSettings, EndpointId, FaceObject, MapEntry, NewSender, PortRef, ReceiverConfig, SendAt,
-    StreamRef,
+    ClockSettings, EndpointId, FaceObject, MapEntry, NewSender, PortRef, ReceiverConfig, RelayAsk,
+    SendAt, StreamRef,
 };
 
 /// One edit.
@@ -84,6 +84,10 @@ pub enum Change {
     /// AES70-1-2024 8.3.2), at most `MAX_TEXT_LEN` bytes; empty is allowed.
     /// The host keeps it and answers it from [`Host::object_label`](crate::Host::object_label).
     SetObjectLabel { object: FaceObject, label: String },
+    /// Starts, renews or stops a relay (AnywayEngine class version 3).
+    /// Never passed to `apply`: the face asks
+    /// [`Host::relay`](crate::Host::relay) once the hook allows it.
+    Relay(RelayAsk),
 }
 
 impl Change {
@@ -103,7 +107,8 @@ impl Change {
             | Change::RepickGroup(_)
             | Change::SetLinkOffset { .. }
             | Change::AcknowledgeAlert { .. }
-            | Change::ClearEvents => Need::Operate,
+            | Change::ClearEvents
+            | Change::Relay(_) => Need::Operate,
             Change::Rename(_)
             | Change::SetLabel { .. }
             | Change::SetClock(_)

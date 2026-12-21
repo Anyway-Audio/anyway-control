@@ -1189,6 +1189,7 @@ impl VirtualHost {
             Notice::DevicesFound,
             Notice::Alerts,
             Notice::Event,
+            Notice::Relays,
         ]);
         Some(e)
     }
@@ -1211,6 +1212,121 @@ pub struct VirtualEngine {
     pub events: Vec<crate::wire::EventEntry>,
     pub events_generation: u32,
     pub metrics_url: String,
+    /// The relays running, and their generation.
+    pub relays: Vec<RelayFacts>,
+    pub relays_generation: u32,
+    /// The most relays at once (16 when `None`), and the most to one
+    /// destination address (4 when `None`).
+    pub relays_max: Option<usize>,
+    pub relays_per_destination: Option<usize>,
+    /// The last relay ID given.
+    pub relay_last_id: u32,
+}
+
+/// A virtual engine's relay lease, in seconds.
+#[cfg(feature = "engine")]
+pub const VIRTUAL_RELAY_LEASE_S: u16 = 20;
+
+#[cfg(feature = "engine")]
+impl VirtualEngine {
+    /// A relay asked for: a stream of the streams seen (by Origin,
+    /// SessionID and Destination), within the caps; a renewal or stop of a
+    /// relay running. The description is the stream's, made unicast.
+    fn relay(&mut self, ask: RelayAsk) -> Result<RelayAnswer, Refused> {
+        match ask {
+            RelayAsk::Start {
+                origin,
+                session_id,
+                stream,
+                to,
+            } => {
+                let seen = self
+                    .streams_seen
+                    .iter()
+                    .find(|s| {
+                        s.origin == origin && s.session_id == session_id && s.destination == stream
+                    })
+                    .ok_or(Refused::Unknown)?;
+                if let Some(r) = self.relays.iter_mut().find(|r| {
+                    r.origin == origin
+                        && r.session_id == session_id
+                        && r.stream == stream
+                        && r.to == to
+                }) {
+                    r.lease_left_s = VIRTUAL_RELAY_LEASE_S;
+                    let id = r.id;
+                    return Ok(RelayAnswer::Started {
+                        id,
+                        lease_s: VIRTUAL_RELAY_LEASE_S,
+                        sdp: virtual_relay_sdp(seen, to),
+                    });
+                }
+                let to_one = self.relays.iter().filter(|r| r.to.ip() == to.ip()).count();
+                if self.relays.len() >= self.relays_max.unwrap_or(16)
+                    || to_one >= self.relays_per_destination.unwrap_or(4)
+                {
+                    return Err(Refused::TooMany);
+                }
+                let sdp = virtual_relay_sdp(seen, to);
+                self.relay_last_id += 1;
+                let id = self.relay_last_id;
+                self.relays.push(RelayFacts {
+                    id,
+                    origin,
+                    session_id,
+                    stream,
+                    to,
+                    lease_left_s: VIRTUAL_RELAY_LEASE_S,
+                    packets: 0,
+                    bytes: 0,
+                });
+                self.relays_generation = self.relays_generation.wrapping_add(1);
+                Ok(RelayAnswer::Started {
+                    id,
+                    lease_s: VIRTUAL_RELAY_LEASE_S,
+                    sdp,
+                })
+            }
+            RelayAsk::Renew(id) => {
+                let r = self
+                    .relays
+                    .iter_mut()
+                    .find(|r| r.id == id)
+                    .ok_or(Refused::Unknown)?;
+                r.lease_left_s = VIRTUAL_RELAY_LEASE_S;
+                Ok(RelayAnswer::Renewed {
+                    lease_s: VIRTUAL_RELAY_LEASE_S,
+                })
+            }
+            RelayAsk::Stop(id) => {
+                let before = self.relays.len();
+                self.relays.retain(|r| r.id != id);
+                if self.relays.len() == before {
+                    return Err(Refused::Unknown);
+                }
+                self.relays_generation = self.relays_generation.wrapping_add(1);
+                Ok(RelayAnswer::Stopped)
+            }
+        }
+    }
+}
+
+/// A short description of a stream seen, sent to `to`.
+#[cfg(feature = "engine")]
+fn virtual_relay_sdp(s: &crate::wire::StreamSeenEntry, to: core::net::SocketAddr) -> String {
+    let net = if to.is_ipv4() { "IP4" } else { "IP6" };
+    format!(
+        "v=0\r\no=- {} 1 IN IP4 {}\r\ns={}\r\nc=IN {net} {}\r\nt=0 0\r\nm=audio {} RTP/AVP 96\r\nc=IN {net} {}\r\na=rtpmap:96 {}/{}/{}\r\n",
+        s.session_id,
+        s.origin,
+        s.name,
+        to.ip(),
+        to.port(),
+        to.ip(),
+        s.encoding,
+        s.sample_rate,
+        s.channels
+    )
 }
 
 #[cfg(feature = "engine")]
@@ -1300,6 +1416,11 @@ impl crate::engine::EngineFacts for VirtualEngine {
 
     fn metrics_url(&self) -> &str {
         &self.metrics_url
+    }
+
+    fn relays(&self, out: &mut Vec<RelayFacts>) -> u32 {
+        out.extend_from_slice(&self.relays);
+        self.relays_generation
     }
 }
 
@@ -1510,6 +1631,19 @@ impl Host for VirtualHost {
         self.engine
             .as_ref()
             .map(|e| e as &dyn crate::engine::EngineFacts)
+    }
+
+    #[cfg(feature = "engine")]
+    fn relay(
+        &mut self,
+        _now: FaceTime,
+        _src: &ChangeSource,
+        ask: RelayAsk,
+    ) -> Result<RelayAnswer, Refused> {
+        self.engine
+            .as_mut()
+            .ok_or(Refused::NotImplemented)?
+            .relay(ask)
     }
 }
 

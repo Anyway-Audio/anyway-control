@@ -12,27 +12,38 @@
 //! (each as its text read) and the events' cutoff (ClearEvents hides the
 //! events up to the newest; the log is never touched); and the engine's
 //! metrics URL.
+//!
+//! Class version 3 adds the relays: StartRelay forwards a stream the
+//! engine sees, its RTP datagrams unchanged, by unicast to a controller
+//! that cannot hear multicast (a phone on Wi-Fi), under a lease the
+//! controller renews; StopRelay ends it, GetRelays lists them. A session
+//! that may not administer the device may aim a relay only at its own
+//! address, as with Lightweight notifications, so that the engine cannot
+//! be made to send a stream at another host.
 
 use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::vec::Vec;
+use core::net::{IpAddr, Ipv4Addr, SocketAddr};
 
 use anyway_control_device::generated::{dispatch_oca_agent, OcaRoot};
 use anyway_control_device::model::{
     ClassInfo, EventInfo, Getter, MethodId, MethodInfo, OcaStatus, ParamInfo, PropertyId,
     PropertyInfo, TypeDesc, OCA_AGENT,
 };
-use anyway_control_device::ocp1::Params;
-use anyway_control_device::{impl_agent, AgentBase, Context, Object};
+use anyway_control_device::ocp1::{Encode, Params};
+use anyway_control_device::{impl_agent, AgentBase, Context, Grant, Object};
 
 use crate::change::{Change, ChangeSource};
 use crate::host::{with, Cell, Host};
+use crate::model::{RelayAnswer, RelayAsk, RelayFacts, RELAY_PORT_MIN};
 use crate::numbers::{self, class_index, engine as g, roles};
 use crate::transport::permit;
 use crate::wire::{
-    output, output_page, AcknowledgedAlertEntry, AlertEntry, ClockPointEntry, EventEntry,
-    EventsClearedEntry, FoundDeviceEntry, HealthEntry, StreamSeenEntry, ACKNOWLEDGED_ALERT, ALERT,
-    CLOCK_POINT, EVENT, EVENTS_CLEARED, FOUND_DEVICE, HEALTH, STREAM_SEEN,
+    output, output_page, output_values, AcknowledgedAlertEntry, AlertEntry, ClockPointEntry,
+    EventEntry, EventsClearedEntry, FoundDeviceEntry, HealthEntry, RelayEntry, StreamSeenEntry,
+    ACKNOWLEDGED_ALERT, ALERT, CLOCK_POINT, EVENT, EVENTS_CLEARED, FOUND_DEVICE, HEALTH, RELAY,
+    STREAM_SEEN,
 };
 
 /// The most items one page carries.
@@ -73,6 +84,13 @@ pub trait EngineFacts {
     /// empty when it serves none (the default).
     fn metrics_url(&self) -> &str {
         ""
+    }
+    /// The relays running, in the host's order, and their generation
+    /// (raised by one whenever one starts, stops or lapses; not for its
+    /// counts). By default none: an engine that relays nothing.
+    fn relays(&self, out: &mut Vec<RelayFacts>) -> u32 {
+        let _ = out;
+        0
     }
 }
 
@@ -199,6 +217,13 @@ pub static ANYWAY_ENGINE: ClassInfo = ClassInfo {
             TypeDesc::String,
             g::GET_METRICS_URL,
         ),
+        property(
+            "Relays",
+            g::PROP_RELAYS,
+            "OcaUint32",
+            TypeDesc::U32,
+            g::GET_RELAYS,
+        ),
     ],
     methods: &[
         method(
@@ -311,6 +336,47 @@ pub static ANYWAY_ENGINE: ClassInfo = ClassInfo {
             &[],
             &[param("URL", "OcaString", TypeDesc::String)],
         ),
+        method(
+            "StartRelay",
+            g::START_RELAY,
+            &[
+                param("Origin", "OcaString", TypeDesc::String),
+                param("SessionID", "OcaUint64", TypeDesc::U64),
+                param("Stream", "OcaString", TypeDesc::String),
+                param("Address", "OcaString", TypeDesc::String),
+                param("Port", "OcaUint16", TypeDesc::U16),
+            ],
+            &[
+                param("RelayID", "OcaUint32", TypeDesc::U32),
+                param("Lease", "OcaUint16", TypeDesc::U16),
+                param("SDP", "OcaString", TypeDesc::String),
+            ],
+        ),
+        method(
+            "RenewRelay",
+            g::RENEW_RELAY,
+            &[param("RelayID", "OcaUint32", TypeDesc::U32)],
+            &[param("Lease", "OcaUint16", TypeDesc::U16)],
+        ),
+        method(
+            "StopRelay",
+            g::STOP_RELAY,
+            &[param("RelayID", "OcaUint32", TypeDesc::U32)],
+            &[],
+        ),
+        method(
+            "GetRelays",
+            g::GET_RELAYS,
+            &[],
+            &[
+                param("Generation", "OcaUint32", TypeDesc::U32),
+                param(
+                    "Relays",
+                    "Vec<AnywayRelay>",
+                    TypeDesc::List(&TypeDesc::Struct(&RELAY)),
+                ),
+            ],
+        ),
     ],
     events: &[EventInfo {
         name: "EventAdded",
@@ -334,9 +400,87 @@ pub(crate) fn alerts(e: &dyn EngineFacts) -> Vec<AlertEntry> {
     all
 }
 
+/// The relays running, as the wire carries them, and their generation.
+fn relays(e: &dyn EngineFacts) -> (u32, Vec<RelayEntry>) {
+    let mut all = Vec::new();
+    let generation = e.relays(&mut all);
+    let entries = all
+        .into_iter()
+        .map(|r| RelayEntry {
+            relay_id: r.id,
+            origin: r.origin,
+            session_id: r.session_id,
+            stream: r.stream,
+            destination: alloc::format!("{}", r.to),
+            lease_left: r.lease_left_s,
+            packets: r.packets,
+            bytes: r.bytes,
+        })
+        .collect();
+    (generation, entries)
+}
+
+/// The generation of the relays, for the announcer.
+pub(crate) fn relays_generation(e: &dyn EngineFacts) -> u32 {
+    e.relays(&mut Vec::new())
+}
+
+/// Whether the session holding `grant` may aim a relay at `ip`: its own
+/// address, or any for a session that may administer the device (and the
+/// device's own code, with no grant).
+fn may_aim(grant: Option<&Grant>, ip: IpAddr) -> bool {
+    let Some(g) = grant else { return true };
+    let own = g
+        .peer
+        .is_some_and(|p| p.ip().to_canonical() == ip.to_canonical());
+    own || g.role.meets(anyway_control_device::Need::Administer)
+}
+
+/// Where StartRelay's `address` and `port` aim, as the Lightweight
+/// notifications' destination is read: an empty address is the session's
+/// own; another address must parse (BadFormat), be unicast
+/// (ParameterOutOfRange) and, for a session that may not administer the
+/// device, be its own (PermissionDenied). A port below [`RELAY_PORT_MIN`]
+/// is ParameterOutOfRange; an empty address from a session with no address
+/// is ParameterError. Aimed at its own address, the peer's IPv6 scope is
+/// kept; an IPv4 address in IPv6 form is given as IPv4.
+fn relay_destination(
+    grant: Option<&Grant>,
+    address: &str,
+    port: u16,
+) -> Result<SocketAddr, OcaStatus> {
+    if port < RELAY_PORT_MIN {
+        return Err(OcaStatus::ParameterOutOfRange);
+    }
+    let peer = grant.and_then(|g| g.peer);
+    let ip = if address.is_empty() {
+        peer.ok_or(OcaStatus::ParameterError)?.ip()
+    } else {
+        address
+            .parse::<IpAddr>()
+            .map_err(|_| OcaStatus::BadFormat)?
+    };
+    let ip = ip.to_canonical();
+    if ip.is_unspecified() || ip.is_multicast() || ip == IpAddr::V4(Ipv4Addr::BROADCAST) {
+        return Err(OcaStatus::ParameterOutOfRange);
+    }
+    if !may_aim(grant, ip) {
+        return Err(OcaStatus::PermissionDenied);
+    }
+    match (ip, peer) {
+        // The peer's own IPv6 address, its scope kept.
+        (IpAddr::V6(_), Some(mut own)) if own.ip().to_canonical() == ip => {
+            own.set_port(port);
+            Ok(own)
+        }
+        _ => Ok(SocketAddr::new(ip, port)),
+    }
+}
+
 /// What the announcer found for the engine object.
 #[derive(Default)]
 pub(crate) struct EngineShown {
+    pub relays: Option<u32>,
     pub streams_seen: Option<u32>,
     pub devices_found: Option<u32>,
     pub alerts: Option<Vec<AlertEntry>>,
@@ -404,6 +548,9 @@ impl AnywayEngine {
     }
 
     pub(crate) fn tell(&mut self, cx: &mut Context<'_>, shown: EngineShown) {
+        if let Some(generation) = shown.relays {
+            cx.property_changed(g::PROP_RELAYS, &generation);
+        }
         if let Some(generation) = shown.streams_seen {
             cx.property_changed(g::PROP_STREAMS_SEEN, &generation);
         }
@@ -432,11 +579,53 @@ fn inputs<P: Params>(param_count: u8, params: &[u8]) -> Result<P, OcaStatus> {
 }
 
 /// What a method of AnywayEngine needs: reads are Read; acknowledging an
-/// alert and clearing the events are Operate, as routing is.
+/// alert, clearing the events and starting, renewing or stopping a relay
+/// are Operate, as routing is.
 pub fn method_need(method: MethodId) -> anyway_control_device::Need {
     match method {
-        g::ACKNOWLEDGE_ALERT | g::CLEAR_EVENTS => anyway_control_device::Need::Operate,
+        g::ACKNOWLEDGE_ALERT
+        | g::CLEAR_EVENTS
+        | g::START_RELAY
+        | g::RENEW_RELAY
+        | g::STOP_RELAY => anyway_control_device::Need::Operate,
         _ => anyway_control_device::method_access(&ANYWAY_ENGINE, method),
+    }
+}
+
+impl AnywayEngine {
+    /// A relay asked for: on an engine only (NotImplemented on a host with
+    /// no engine facts); a renewal or stop names a relay running
+    /// (ParameterOutOfRange) aimed at the session's own address unless it
+    /// may administer the device (PermissionDenied); then the session's
+    /// role and the hook; then the host. The Relays property is raised
+    /// when the relays' generation moved.
+    fn relay(&mut self, cx: &mut Context<'_>, ask: RelayAsk) -> Result<RelayAnswer, OcaStatus> {
+        let src = ChangeSource::of(cx.grant());
+        let grant = cx.grant().cloned();
+        let (answer, before, after) = with(&*self.cell, |h| {
+            let before = facts(&*h, relays_generation)?;
+            if let RelayAsk::Renew(id) | RelayAsk::Stop(id) = ask {
+                let to = facts(&*h, |e| {
+                    let mut all = Vec::new();
+                    e.relays(&mut all);
+                    all.into_iter().find(|r| r.id == id).map(|r| r.to)
+                })?
+                .ok_or(OcaStatus::ParameterOutOfRange)?;
+                if !may_aim(grant.as_ref(), to.ip()) {
+                    return Err(OcaStatus::PermissionDenied);
+                }
+            }
+            let change = Change::Relay(ask.clone());
+            permit(&*h, &src, &change)?;
+            let now = h.now();
+            let answer = h.relay(now, &src, ask).map_err(|r| r.status())?;
+            let after = facts(&*h, relays_generation)?;
+            Ok::<_, OcaStatus>((answer, before, after))
+        })?;
+        if after != before {
+            cx.property_changed(g::PROP_RELAYS, &after);
+        }
+        Ok(answer)
     }
 }
 
@@ -583,6 +772,47 @@ impl Object for AnywayEngine {
                 inputs::<()>(param_count, params)?;
                 let url: String = with(&*self.cell, |h| facts(&*h, |e| e.metrics_url().into()))?;
                 output(out, &url)
+            }
+            g::START_RELAY => {
+                let (origin, session_id, stream, address, port) =
+                    inputs::<(String, u64, String, String, u16)>(param_count, params)?;
+                let to = relay_destination(cx.grant(), &address, port)?;
+                let ask = RelayAsk::Start {
+                    origin,
+                    session_id,
+                    stream,
+                    to,
+                };
+                match self.relay(cx, ask)? {
+                    RelayAnswer::Started { id, lease_s, sdp } => output_values(out, 3, |o| {
+                        id.encode(o)?;
+                        lease_s.encode(o)?;
+                        sdp.encode(o)
+                    }),
+                    _ => Err(OcaStatus::DeviceError),
+                }
+            }
+            g::RENEW_RELAY => {
+                let (id,) = inputs::<(u32,)>(param_count, params)?;
+                match self.relay(cx, RelayAsk::Renew(id))? {
+                    RelayAnswer::Renewed { lease_s } => output(out, &lease_s),
+                    _ => Err(OcaStatus::DeviceError),
+                }
+            }
+            g::STOP_RELAY => {
+                let (id,) = inputs::<(u32,)>(param_count, params)?;
+                match self.relay(cx, RelayAsk::Stop(id))? {
+                    RelayAnswer::Stopped => Ok(0),
+                    _ => Err(OcaStatus::DeviceError),
+                }
+            }
+            g::GET_RELAYS => {
+                inputs::<()>(param_count, params)?;
+                let (generation, all) = with(&*self.cell, |h| facts(&*h, relays))?;
+                output_values(out, 2, |o| {
+                    generation.encode(o)?;
+                    all.encode(o)
+                })
             }
             GET_LABEL => {
                 inputs::<()>(param_count, params)?;

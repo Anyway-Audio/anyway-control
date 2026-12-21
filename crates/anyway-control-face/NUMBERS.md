@@ -86,6 +86,10 @@ authorize hook; a page greys it for an operator.
 | m 3.10 | ClearEvents | Operate; class version 2. The newest event becomes the cutoff; the log is untouched |
 | m 3.11 | GetEventsCleared | Class version 2. The cutoff's sequence and time; zero until the first |
 | m 3.12 | GetMetricsURL | Class version 2. The engine's metrics, `http://a.b.c.d:port/path`; empty when none |
+| m 3.13 | StartRelay(origin, session ID, stream, address, port) | Operate; class version 3. Answers relay ID, lease (s), SDP. The stream by its GetStreamsSeen Origin, SessionID and Destination; address empty: the session's own; another address only for Administer |
+| m 3.14 | RenewRelay(relay ID) | Operate; class version 3. Answers the lease (s). Only a relay aimed at the session's own address, unless Administer |
+| m 3.15 | StopRelay(relay ID) | Operate; class version 3. As RenewRelay |
+| m 3.16 | GetRelays | Class version 3. Generation, relays (ID, stream, destination, lease left, datagrams, bytes) |
 | p 3.1 | StreamsSeen | Raises the generation only |
 | p 3.2 | DevicesFound | Raises the generation only |
 | p 3.3 | WebURL | Never raised |
@@ -94,11 +98,24 @@ authorize hook; a page greys it for an operator.
 | p 3.6 | AcknowledgedAlerts | Raised whole when it changes |
 | p 3.7 | EventsCleared | Raised when it changes |
 | p 3.8 | MetricsURL | Never raised |
+| p 3.9 | Relays | Raises the generation only: a relay started, stopped or lapsed, not its counts |
 | e 3.1 | EventAdded | One event |
 
 A page carries at most 64 items. The face keeps the acknowledged alerts and
 the events' cutoff itself, in memory, for the run: an acknowledgement is
 forgotten when its alert ends.
+
+A relay (class version 3, capability bit 8) forwards one stream the engine
+sees, its RTP datagrams unchanged, by unicast to a controller that cannot
+hear multicast. Its destination is read as a Lightweight notification's
+is: a session that may not administer the device may aim it only at its
+own address (any port of at least 1024), and renew or stop only a relay
+aimed there; PermissionDenied otherwise. A multicast, broadcast or
+unspecified address, or a port below 1024, is ParameterOutOfRange; an
+address that does not parse BadFormat; a stream or relay the engine does
+not have ParameterOutOfRange; a relay past the engine's caps
+BufferOverflow. The engine stops a relay whose lease lapses or whose
+stream is no longer announced.
 
 On the transport object (4096), SetPortName (an output's or an input's
 name) needs Administer, as an endpoint's label does. So do AddPort and
@@ -126,7 +143,7 @@ characters. A reader ignores unknown keys and bits.
 | 5 | NMOS node |
 | 6 | NMOS proxy |
 | 7 | Issuer |
-| 8 | Relay |
+| 8 | Relay: AnywayEngine's StartRelay forwards a stream the engine sees by unicast to a controller (class version 3) |
 | 9 | Aggregator |
 | 10 | Keeper (reserved) |
 | 11 | Second network port, ST 2022-7 |

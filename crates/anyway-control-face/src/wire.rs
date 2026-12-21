@@ -311,6 +311,26 @@ wire! {
 }
 
 wire! {
+    /// One relay running (AnywayEngine class version 3), in GetRelays: a
+    /// stream seen, forwarded by unicast to a controller's address.
+    RelayEntry, RELAY, "AnywayRelay" {
+        relay_id: u32 = "RelayID" => U32,
+        /// The stream's Origin, SessionID and Destination as GetStreamsSeen
+        /// gives them.
+        origin: String = "Origin" => TEXT,
+        session_id: u64 = "SessionID" => U64,
+        stream: String = "Stream" => TEXT,
+        /// Where it is forwarded: `a.b.c.d:port`, or `[v6]:port`.
+        destination: String = "Destination" => TEXT,
+        /// Seconds until the lease lapses, unless renewed.
+        lease_left: u16 = "LeaseLeft" => U16,
+        /// Datagrams and their bytes forwarded so far.
+        packets: u64 = "Packets" => U64,
+        bytes: u64 = "Bytes" => U64,
+    }
+}
+
+wire! {
     /// One device found by DNS-SD, in GetDevicesFound.
     FoundDeviceEntry, FOUND_DEVICE, "AnywayFoundDevice" {
         name: String = "Name" => TEXT,
@@ -446,6 +466,23 @@ pub(crate) fn output_page<T: Encode>(
         .and_then(|()| items.encode(out));
     match r {
         Ok(()) => Ok(3),
+        Err(_) => {
+            out.truncate(start);
+            Err(anyway_control_device::model::OcaStatus::DeviceError)
+        }
+    }
+}
+
+/// An answer of `count` values, encoded by `write` in order.
+#[cfg(feature = "engine")]
+pub(crate) fn output_values(
+    out: &mut Vec<u8>,
+    count: u8,
+    write: impl FnOnce(&mut Vec<u8>) -> Result<(), EncodeError>,
+) -> Result<u8, anyway_control_device::model::OcaStatus> {
+    let start = out.len();
+    match write(out) {
+        Ok(()) => Ok(count),
         Err(_) => {
             out.truncate(start);
             Err(anyway_control_device::model::OcaStatus::DeviceError)
