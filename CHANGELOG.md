@@ -9,6 +9,8 @@ note were written under the old names and stay as written.
 
 ## Unreleased
 
+- `anyway-control-device`: `DeviceManagerHook::set_device_role_granted`, the role with the caller's grant (default: `set_device_role`).
+
 ## 0.1.0-beta.6 (2026-12-21), anyway-dns 0.1.0-beta.4
 
 - Released so that Anyway Control builds in one tree with Anyway Stream

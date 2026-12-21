@@ -97,6 +97,20 @@ pub trait DeviceManagerHook: Send + 'static {
         Err(OcaStatus::NotImplemented)
     }
 
+    /// `SetDeviceRole` (3.8) with what the calling session was granted
+    /// (`None` for local code), for a hook that decides by who asks. By
+    /// default it calls [`DeviceManagerHook::set_device_role`]; the
+    /// manager always calls this one.
+    fn set_device_role_granted(
+        &mut self,
+        from: Option<SessionId>,
+        grant: Option<&Grant>,
+        role: OcaString,
+    ) -> Result<OcaString, OcaStatus> {
+        let _ = grant;
+        self.set_device_role(from, role)
+    }
+
     /// `SetUserInventoryCode` (3.10). `GetUserInventoryCode` answers
     /// `NotImplemented` until a value has been accepted, then the value
     /// kept.
@@ -360,7 +374,7 @@ impl OcaDeviceManager for DeviceManager {
 
     fn set_device_role(&mut self, cx: &mut Context<'_>, role: OcaString) -> Result<(), OcaStatus> {
         let hook = self.hook()?;
-        let role = decided_text(hook.set_device_role(cx.session(), checked(role)?))?;
+        let role = decided_text(hook.set_device_role_granted(cx.session(), cx.grant(), checked(role)?))?;
         keep(
             cx,
             oca_device_manager::PROP_DEVICE_ROLE,
