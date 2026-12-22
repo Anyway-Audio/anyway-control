@@ -74,13 +74,16 @@ it.
 3. The project manager merges it once every check above is green and a
    review independent of its author approves it (the owner's ruling of 2026-12-20; until then the owner
    merged release pull requests).
-4. The project manager runs `publish.yml` from `main` with `dry_run` true,
-   then false (the real run
-   waits for the owner's approval in the environment "release"), the crates as
+4. The signed, annotated tag `vVERSION` on the merge commit, pushed (the
+   `v*` tag ruleset stops it being moved or deleted). It comes before the
+   publish: `publish.yml` publishes the code of that tag.
+5. The project manager runs `publish.yml` on `main` with `tag` `vVERSION`
+   (both jobs check out the tag, and refuse one that is not annotated or not
+   on main's history, or a listed version that differs from the tag's),
+   `dry_run` true, then false (the real run waits for the owner's approval in
+   the environment "release"), the crates as
    `anyway-control-model@VERSION ...` in publish order, with
-   `discovery_trusted_publisher` "yes".
-5. The signed, annotated tag `vVERSION` on the merge commit, pushed (the
-   `v*` tag ruleset stops it being moved or deleted).
+   `discovery_trusted_publisher` and `nmos_trusted_publisher` "yes".
 6. The GitHub release page, a pre-release for a beta:
    `gh release create vVERSION --verify-tag --prerelease --title "Anyway
    Control VERSION" --notes-file NOTES`, NOTES being that version's
@@ -110,7 +113,8 @@ yanked version still resolves from an existing `Cargo.lock`.
 
 The eight crates on crates.io (`anyway-control-model`, `-ocp1`,
 `-device`, `-face`, `-client`, `-net`, `-discovery`, `-web`) are published
-through `publish.yml` (trusted publishing), as
+through `publish.yml` (trusted publishing, started on `main` with
+`tag=vVERSION`: the tag's code is what is published), as
 `anyway-control-model@VERSION ...` in publish order, with
 `discovery_trusted_publisher` "yes". Each has its trusted publisher (see
 below). Run it with `dry_run` true first. `anyway-control-nmos` joins them

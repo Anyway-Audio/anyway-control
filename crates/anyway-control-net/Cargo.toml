@@ -14,8 +14,8 @@ publish = true
 exclude = ["tests/versions.rs", "examples/virtual-amp.rs", "examples/virtual-amp-page"]
 
 [dependencies]
-anyway-control-client = { path = "../anyway-control-client", version = "=0.1.0-beta.6", optional = true }
-anyway-control-device = { path = "../anyway-control-device", version = "=0.1.0-beta.6", optional = true }
+anyway-control-client = { path = "../anyway-control-client", version = "=0.1.0-beta.7", optional = true }
+anyway-control-device = { path = "../anyway-control-device", version = "=0.1.0-beta.7", optional = true }
 tokio = { version = "1.44", default-features = false, features = ["net", "rt", "sync", "time"], optional = true }
 # The WebSocket protocol (features websocket and web): MIT.
 # handshake only: no client connect, no TLS. futures-core and
@@ -45,8 +45,8 @@ web = ["websocket", "dep:httparse", "tokio/io-util"]  # module web; ServerBuilde
 unstable-tungstenite = ["websocket"]
 
 [dev-dependencies]
-anyway-control-client = { path = "../anyway-control-client", version = "=0.1.0-beta.6" }
-anyway-control-device = { path = "../anyway-control-device", version = "=0.1.0-beta.6", features = ["test-support"] }
+anyway-control-client = { path = "../anyway-control-client", version = "=0.1.0-beta.7" }
+anyway-control-device = { path = "../anyway-control-device", version = "=0.1.0-beta.7", features = ["test-support"] }
 tokio = { version = "1.44", default-features = false, features = ["io-util", "macros", "net", "rt", "rt-multi-thread", "signal", "sync", "test-util", "time"] }
 # The browser's side in the WebSocket tests.
 tokio-tungstenite = { version = "=0.30.0", default-features = false, features = ["handshake"] }

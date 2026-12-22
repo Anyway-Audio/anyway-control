@@ -7,7 +7,9 @@ release may break the API; each break is marked "Breaking".
 Primo Mobile was renamed Anyway Control on 2026-12-17. Entries below this
 note were written under the old names and stay as written.
 
-## Unreleased
+## 0.1.0-beta.7 (2026-12-22), OcaControlNetwork, served DeviceRole, AnywayEngine v3 PTP guards
+
+- `.github/workflows/publish.yml` takes a required `tag` input and publishes that tag's code (annotated, on main's history, every listed version equal to the tag's), as Anyway Route's does; docs/RELEASING.md says so. `anyway-dns` stays at `=0.1.0-beta.4` (its source is not in this repository).
 
 - `anyway-control-face`: an OcaControlNetwork object (role `Control Network`, class ID 1.4.1, object 4099), read-only, for AES70-1-2018 7.3.1 and the OCA compliance tool; `Host::control_network` (default: port 0, no interface) gives it the control port and the system interfaces. Breaking: `Face` has a new field `control_network`. The README says which 2018 network objects are left out and why.
 - `anyway-control-device`: `DeviceManagerHook::set_device_role_granted`, the role with the caller's grant (default: `set_device_role`).
