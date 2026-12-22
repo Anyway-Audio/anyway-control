@@ -85,6 +85,8 @@ pub mod roles {
     pub const DEVICE: &str = "Anyway Device";
     /// The AnywayEngine object.
     pub const ENGINE: &str = "Anyway Engine";
+    /// The OcaControlNetwork object (AES70-1-2018 7.3.1 requires one).
+    pub const CONTROL_NETWORK: &str = "Control Network";
 }
 
 /// The object numbers a new device gives the face's objects. Controllers
@@ -96,6 +98,8 @@ pub mod objects {
     pub const DEVICE: u32 = 4097;
     /// The AnywayEngine object.
     pub const ENGINE: u32 = 4098;
+    /// The OcaControlNetwork object.
+    pub const CONTROL_NETWORK: u32 = 4099;
 }
 
 const fn m(index: u16) -> MethodId {
@@ -442,6 +446,7 @@ fn groups() -> Vec<(&'static str, Vec<(&'static str, u64)>)> {
                 ("Streams", u(objects::STREAMS)),
                 ("Anyway Device", u(objects::DEVICE)),
                 ("Anyway Engine", u(objects::ENGINE)),
+                ("Control Network", u(objects::CONTROL_NETWORK)),
             ],
         ),
         (

@@ -13,6 +13,7 @@ serves:
 | 4096 | `Streams` | OcaMediaTransportApplication | Receivers as input endpoints, sends as output endpoints, ports, per-endpoint counter sets |
 | 4097 | `Anyway Device` | AnywayDevice (class index 2) | Fine states, send states, device states, clock and its settings, the history ring, the session's access, latencies, power-loss restore, restart and factory reset |
 | 4098 | `Anyway Engine` | AnywayEngine (class index 3, feature `engine`) | Streams seen and devices found (paged), the page's URL, alerts, health, clock history, events (paged) |
+| 4099 | `Control Network` | OcaControlNetwork (class ID 1.4.1, deprecated in AES70-2-2024) | The OCP.1 control protocol, the service name, and the control port with its system interfaces as the host says them; read-only |
 
 Every edit is one `Change`. The face checks its input, then that the
 session's role meets `Change::need()`, then asks `Host::authorize`; only
@@ -44,6 +45,23 @@ them, and the crate builds for `thumbv7em-none-eabihf`.
 Rust 1.95, the workspace's `rust-version` (every Anyway repository uses
 the same one). `scripts/msrv.sh` checks the crate on 1.95.0.
 
+## AES70-2018 objects left out
+
+AES70-1-2018 clause 7.3.1 asks a device for at least one OcaControlNetwork
+and, if it streams, OcaMediaTransportNetwork objects; AES70-2-2018 B.3.5
+(Table B.5) lists them as required. AES70-2-2024 Annex B no longer
+requires the control network object, and the class is deprecated there.
+The face serves one OcaControlNetwork, which costs little and lets a
+2018-era controller or the OCA compliance tool find it. It leaves out:
+
+OcaNetwork and OcaStreamNetwork: AES70-2-2018 B.3.5 deprecates them (the
+connection management versions 1 and 2) and says not to specify them in
+new designs.
+
+OcaMediaTransportNetwork: the streams are shown through the standard
+OcaMediaTransportApplication (the `Streams` object), the class of
+AES70-2-2024, so no second object describes the same streams.
+
 ## Provisional rules
 
 - every number, role string, TXT key and format in the register (numbers.rs, NUMBERS.md, numbers.json) is Provisional until 1.0; after it a number is only added, never reused or redefined
@@ -63,6 +81,7 @@ the same one). `scripts/msrv.sh` checks the crate on 1.95.0.
 - an endpoint's counter set ID is its endpoint ID as four big-endian bytes; its counters have IDs 1 to 4; a reset's offset is dropped when the counters are of another open of the send, and for one counter when it reads below its offset
 - a receiver's description is at most 4096 bytes, and a stream wider than the device's channels per received stream is refused; GetMaxChannelsPerEndpoint answers that number
 - the transport object, the AnywayDevice object and the AnywayEngine object are placed at 4096, 4097 and 4098 when those numbers are free, else at the next free ones; controllers find them by role
+- the control network object (role Control Network, an OcaControlNetwork, class ID 1.4.1, class version 1) is in the root block at 4099 when free, else at the next free number; it is there for AES70-1-2018 7.3.1 and the 2018 compliance tool, deprecated in AES70-2-2024; it is read-only: GetControlProtocol answers OCP.1, GetServiceID the DNS-SD service name the host says it announces (ControlNetworkFacts::service_name, so a conflict rename is followed), else the instance name of the device name (control characters as spaces, invisible ends trimmed, cut to 63 bytes, "AES70 device" when nothing shows; AES70-3-2018 5.2.2), GetSystemInterfaces the host's control_network() interfaces, GetLabel its role and GetOwner and GetPath as the other objects do; SetLabel, SetServiceID, SetSystemInterfaces, GetState, GetErrorCode and Control answer NotImplemented; it raises nothing, so a change of interface shows at the next read; each interface is sent as the 2018 OcaNetworkSystemInterfaceDescriptor structure, two OcaBlobs one after the other with no length of their own (the AES70-3-2018 5.6.4.1 parameters, then the 5.6.2 address of the interface and the control port), the layout the OCA Micro source marshals and unmarshals; the model types the descriptor as one blob, so the face writes this one answer itself; the parameters are the CM3 form of 5.6.4.1, not the older one OCA Micro writes, unverified against a controller
 - the device manager, the subscription manager and the root block are not lockable unless the face is built with lock_everything
 - the device manager's operational state is Updating with no details while the host says a firmware update is under way, else NormalOperation with no details when there is no device state, else Fault with the codes as big-endian 16-bit numbers, in code order; it is set only when it differs from what the manager holds
 - the adaptation data formats anyway-route-stream 1 and anyway-route-send 1 are the face's own, not AES70's AES67 adaptation; text whose first line is another is refused and never stored

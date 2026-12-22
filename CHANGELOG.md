@@ -9,6 +9,7 @@ note were written under the old names and stay as written.
 
 ## Unreleased
 
+- `anyway-control-face`: an OcaControlNetwork object (role `Control Network`, class ID 1.4.1, object 4099), read-only, for AES70-1-2018 7.3.1 and the OCA compliance tool; `Host::control_network` (default: port 0, no interface) gives it the control port and the system interfaces. Breaking: `Face` has a new field `control_network`. The README says which 2018 network objects are left out and why.
 - `anyway-control-device`: `DeviceManagerHook::set_device_role_granted`, the role with the caller's grant (default: `set_device_role`).
 - `anyway-control-face`: the device manager's DeviceRole is served through the host: `Change::SetDeviceRole` (Administer) and `Host::device_role` (default empty), raised to subscribers when set and served again from `build`. A host that does not handle `Change::SetDeviceRole` answers SetDeviceRole as its `apply` refuses it.
 

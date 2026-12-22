@@ -98,7 +98,8 @@
   "objects": {
     "Streams": 4096,
     "Anyway Device": 4097,
-    "Anyway Engine": 4098
+    "Anyway Engine": 4098,
+    "Control Network": 4099
   },
   "caps": {
     "sends": 0,
