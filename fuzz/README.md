@@ -1,0 +1,58 @@
+# Fuzz targets
+
+[cargo-fuzz](https://github.com/rust-fuzz/cargo-fuzz) (libFuzzer) targets
+for everything in Anyway Control that reads bytes or text from outside: a
+controller's or a device's OCP.1, a browser's HTTP head and WebSocket
+frames, data a device stores and serves, DNS-SD answers, and JSON from a
+page or a command line. A workspace of its own, not published. It uses
+the crates' public API, and for the web listener the two hidden functions
+of `anyway-control-net`'s feature `fuzzing` (the listener's routing and
+its connection handling have no other way in).
+
+## Run
+
+```sh
+rustup toolchain install nightly --profile minimal
+cargo install cargo-fuzz --locked
+cd fuzz
+cargo +nightly fuzz build                       # every target
+cargo +nightly fuzz run ocp1_pdu -- -max_total_time=60
+```
+
+`cargo fuzz run` adds what it finds to `corpus/<target>/`; to keep the
+checked-in seeds as they are, name a scratch directory first:
+`cargo +nightly fuzz run ocp1_pdu /some/scratch/ocp1_pdu corpus/ocp1_pdu`.
+Nothing here touches the network: inputs are bytes in memory, and the web
+connection runs over an in-memory pipe. The workflow "Fuzz nightly"
+(`.github/workflows/fuzz-nightly.yml`) runs each target for 5 minutes
+every night, one job per target; the corpus is carried between nights in
+the Actions cache (`fuzz-corpus-<target>-*`); a crash fails the job, is
+printed as a hex dump in the log, and is kept as the artifact
+`fuzz-crash-<target>` for 14 days.
+
+## Targets
+
+Each must never panic, overflow, hang or allocate without bound.
+
+| Target | Entry point | What must hold |
+| --- | --- | --- |
+| `ocp1_pdu` | `ocp1::decode_pdu`; `ocp1::Framer` fed the bytes in chunks | a PDU that decodes is written (`encode_pdu`) and read back equal; the framer holds only what it was given, at most one PDU's limit, and returns no PDU past it; after an error it is dead and empty |
+| `ocp1_value` | `ocp1::decode_value` and `skip_value` for the type of any property or method parameter of any class of the model; `PropertyChangedRaw::parse` | `skip_value` agrees with `decode_value` on whether and how far the value reads; a value that is written (`encode_value`) reads back to the same bytes |
+| `device_session` | `Device::receive`, `transmit`, `handle_timeout` on a device with the face's objects and two controls, fed a script of chunks from one session | what the device sends frames and decodes; one session's output stays bounded; a second, quiet session is still answered `GetOcaVersion` (OK, or Locked while the first holds a lock on the device manager) |
+| `controller_session` | `client::Connection::receive` with a `Mirror` watching everything, fed a script of chunks as the device's bytes | the mirror holds no more objects than its limit; events and bytes to send stay bounded |
+| `web_head` | `net::web`'s routing of a whole request head (Host, Origin, upgrade headers, file routes), with three option bits; `normalise_origin`, `OriginList::insert` | the answer is a status the listener knows; an upgrade only for a GET; a normalised origin is its own normal form |
+| `web_connection` | one connection to the web listener over an in-memory pipe: head, answer or WebSocket handshake, then frames read through `WsStream` | it ends; no more bytes are read from the WebSocket than were sent |
+| `stored_data` | `face::adaptation::parse`, `parse_send`, `asks_unicast`, `write`; `device::firmware::ImageHeader::parse` | what parses is written and parses to the same; what `write` makes from any text parses |
+| `discovery` | `discovery::Txt::parse`, `Seen`, `DeviceTable::seen` and `lost`, `Transport::from_service_type`, `instance_name`, `numbered_instance` | the table never passes its limits and is empty once every way is lost; a TXT record reads back the same; an instance name fits a DNS label |
+| `json` | `client::json::parse`, `json::value::from_json` as the type of any property of any class | a value that reads is written (`to_json`) and reads back to the same text |
+
+The DNS wire format itself is `anyway-dns`'s, a crate of the Anyway Stream
+repository, fuzzed there (`dns_wire`, `dns_message`). WebSocket framing is
+tungstenite's; `web_connection` runs it as this crate configures it.
+
+## Seeds
+
+`corpus/<target>/` holds seeds written by the crates' own writers, with
+documentation addresses and made-up names; no capture of a real network
+is used. To make them again:
+`cargo +nightly run --example make_seeds -- corpus`.

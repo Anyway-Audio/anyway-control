@@ -36,6 +36,7 @@ impl Mirror {
         let gone = matches!(result, Err(Error::Status(OcaStatus::BadONo)));
         let timed_out = matches!(result, Err(Error::Timeout));
         match started {
+            Started::Version(r, t) => self.take_version(r, t.finish(result.clone())),
             Started::Identity(r, t) => self.take_identity(r, t.finish(result.clone())),
             Started::Managers(t) => match t.finish(result.clone()) {
                 Ok(list) => {

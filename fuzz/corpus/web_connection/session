@@ -1,0 +1,10 @@
+ÿGET / HTTP/1.1
+Host: localhost
+Upgrade: websocket
+Connection: Upgrade
+Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==
+Sec-WebSocket-Version: 13
+Sec-WebSocket-Protocol: AES70-OCP.1
+Origin: http://localhost
+
+‚Œ"3D*"2D"8@#3E‚›"3D*"2D")E#3D33D#3D#3G#3‰„"3DaK]#ˆ‚"3DÊ

@@ -34,6 +34,9 @@ pub enum DecodeError {
     /// More items that take no bytes than the decode's budget allows (see
     /// [`Reader`](crate::Reader)).
     TooManyEmptyItems,
+    /// More dynamic values than the reader's budget allows (see
+    /// [`Reader`](crate::Reader)).
+    TooManyValues,
 }
 
 impl fmt::Display for DecodeError {
@@ -63,6 +66,7 @@ impl fmt::Display for DecodeError {
             DecodeError::TooManyEmptyItems => {
                 f.write_str("too many items that take no bytes on the wire")
             }
+            DecodeError::TooManyValues => f.write_str("more values than the decode may make"),
         }
     }
 }

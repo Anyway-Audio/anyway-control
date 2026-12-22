@@ -7,7 +7,7 @@
 use super::{Mirror, MirrorState, ValueState};
 use crate::generated::calls::oca_device_manager as dm;
 use crate::generic::{self, Member, Reading};
-use crate::{CommandId, Connection, Error, IdentityAnswer, IdentityRead, Token};
+use crate::{CommandId, Connection, Error, IdentityAnswer, IdentityRead, Token, VersionRead};
 use alloc::collections::{BTreeMap, BTreeSet, VecDeque};
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -25,6 +25,7 @@ const MAX_LABELS: usize = 4;
 /// One piece of work, a command to send.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Work {
+    Version(VersionRead),
     Identity(IdentityRead),
     Managers,
     Role(u32),
@@ -60,6 +61,7 @@ pub(super) enum Retry {
 
 /// A started command and how to read its answer.
 pub(super) enum Started {
+    Version(VersionRead, Token<u16>),
     Identity(IdentityRead, Token<IdentityAnswer>),
     Managers(Token<Vec<OcaManagerDescriptor>>),
     Role(u32, Token<String>),
@@ -88,6 +90,11 @@ pub(super) struct Jobs {
     /// Property re-reads queued, not yet started.
     reads_queued: BTreeSet<(u32, PropertyId)>,
     pub(super) fallback_queued: bool,
+    /// The device's version is being read: no subscription is started and
+    /// the rest of the first work is not queued until it is known.
+    pub(super) version_wanted: bool,
+    /// The version has been read and the connection not yet told.
+    pub(super) version_ready: bool,
     /// Subscribe and unsubscribe jobs queued or started, per object.
     sub_ops: BTreeMap<u32, usize>,
     /// Objects whose subscription the device has confirmed.
@@ -139,13 +146,58 @@ impl Mirror {
         }
     }
 
-    /// The sync's first work: identity, managers, and the root block.
+    /// The sync's first work: the device's version, then (see
+    /// [`Mirror::take_version`]) the identity, the managers and the root
+    /// block.
     pub(super) fn begin_sync(&mut self) {
+        self.read_version();
+    }
+
+    /// Queues the version reads; the rest of a sync's or a recovery's
+    /// first work waits for their answers.
+    pub(super) fn read_version(&mut self) {
+        self.version = crate::VersionReader::default();
+        self.jobs.version_wanted = true;
+        for r in VersionRead::ALL {
+            self.push(Work::Version(r));
+        }
+    }
+
+    /// The identity reads the device's version leaves to send, and the
+    /// managers.
+    pub(super) fn read_identity(&mut self) {
         for r in IdentityRead::FIRST {
-            self.push(Work::Identity(r));
+            if self.identity.wants(r) {
+                self.push(Work::Identity(r));
+            }
+        }
+        if self.identity.needs_fallback() {
+            self.jobs.fallback_queued = true;
+            self.push(Work::Identity(IdentityRead::ModelDescription));
         }
         self.push(Work::Managers);
-        self.adopt(ROOT_BLOCK_ONO, OCA_BLOCK.class_id.into(), None, None);
+    }
+
+    /// A version read has ended. With the last one the version is known
+    /// (each part the device did not give unknown): the identity reader
+    /// is told, the connection at the next pump, and the rest of the first
+    /// work is queued.
+    pub(super) fn take_version(&mut self, r: VersionRead, result: Result<u16, Error>) {
+        self.version.take(r, result);
+        if !self.version.is_done() || !self.jobs.version_wanted {
+            return;
+        }
+        self.jobs.version_wanted = false;
+        self.jobs.version_ready = true;
+        let version = self.version.version();
+        self.device_version = Some(version);
+        self.identity.assume_version(&version);
+        if self.recovery.is_some() {
+            self.recovery_work();
+        } else {
+            self.read_identity();
+            self.adopt(ROOT_BLOCK_ONO, OCA_BLOCK.class_id.into(), None, None);
+        }
     }
 
     /// A job has ended.
@@ -180,8 +232,23 @@ impl Mirror {
         if !working || !self.is_on(conn) {
             return;
         }
-        self.run_queue(conn, now, true);
-        self.run_queue(conn, now, false);
+        // Twice at most: the version reads can end inside the first turn
+        // (none of them could be sent), which queues the rest.
+        for _ in 0..2 {
+            let waiting = self.jobs.version_wanted;
+            if core::mem::take(&mut self.jobs.version_ready) {
+                if let Some(version) = &self.device_version {
+                    conn.assume_version(version);
+                }
+            }
+            if !waiting {
+                self.run_queue(conn, now, true);
+            }
+            self.run_queue(conn, now, false);
+            if !waiting || self.jobs.version_wanted {
+                break;
+            }
+        }
         if self.state == MirrorState::Syncing && self.jobs.sync_left == 0 {
             self.end_recovery();
             self.set_state(MirrorState::Live);
@@ -357,6 +424,10 @@ impl Mirror {
     ) -> Result<Option<(CommandId, Started)>, Error> {
         let known = |o: u32| self.objects.contains_key(&o);
         Ok(Some(match work {
+            Work::Version(r) => {
+                let t = conn.send(r.call(), now)?;
+                (t.id(), Started::Version(r, t))
+            }
             Work::Identity(r) => {
                 let t = conn.send(r.call(), now)?;
                 (t.id(), Started::Identity(r, t))
@@ -422,6 +493,7 @@ impl Mirror {
     /// ends as if the device had refused it.
     fn failed(&mut self, work: Work, e: Error) {
         match work {
+            Work::Version(r) => self.take_version(r, Err(e)),
             Work::Identity(r) => self.take_identity(r, Err(e)),
             Work::Managers => self.truncate(),
             Work::Members(b) => self.members_unread(b),
@@ -450,6 +522,7 @@ impl Started {
     /// The work this command does.
     pub(super) fn work(&self) -> Work {
         match self {
+            Started::Version(r, _) => Work::Version(*r),
             Started::Identity(r, _) => Work::Identity(*r),
             Started::Managers(_) => Work::Managers,
             Started::Role(o, _) => Work::Role(*o),

@@ -355,7 +355,9 @@ impl Scripted {
 /// The emitter a subscription command names (its first parameter, an
 /// OcaEvent, starts with it).
 pub fn subscribed_to(c: &Sent) -> Option<u32> {
-    (c.target == SUBSCRIPTION_MANAGER)
+    // Level 3: the subscription manager's own methods, not the class
+    // identification the mirror reads from it first.
+    (c.target == SUBSCRIPTION_MANAGER && c.method.level == 3)
         .then(|| u32::from_be_bytes(c.params[..4].try_into().unwrap()))
 }
 

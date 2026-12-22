@@ -28,6 +28,7 @@ pub mod reconnect;
 pub mod role_path;
 pub mod session;
 mod subscribe;
+mod version;
 
 pub use call::Call;
 pub use classes::{resolve_class, Resolved};
@@ -39,6 +40,7 @@ pub use limits::Limits;
 pub use proxy::CallCase;
 pub use proxy::{Caller, Proxy, Subscriber, TypedEvent};
 pub use subscribe::{property_changed, Style};
+pub use version::{DeviceVersion, VersionRead, VersionReader};
 
 /// The object model (`anyway-control-model`): class descriptions, method,
 /// property and event IDs, and the data types methods take and return.
@@ -60,14 +62,14 @@ pub const PROVISIONAL: &[&str] = &[
     "a keep-alive interval of 0 sends no keep-alive and never closes for silence",
     "a command, subscribe or write whose PDU would take the bytes not yet transmitted past max_output_bytes is OutputFull and queues nothing; keep-alives are queued regardless, and three keep-alive intervals over the limit close with Limit(\"output bytes\"), never without keep-alives",
     "a command, subscribe or write whose PDU alone is larger than max_output_bytes is PduTooLarge, for good, and queues nothing; the mirror ends such work as if the device had refused it (a read Unreadable(PduTooLarge), a write WriteFailed, a member or manager list unread and the mirror truncated)",
-    "the first subscribe uses AddSubscription2 (3.8) with delivery mode Normal and an empty destination",
-    "a subscribe answered NotImplemented or BadMethod switches the connection to the old style for good and is repeated with AddSubscription (3.1)",
+    "the first subscribe uses AddSubscription2 (3.8) with delivery mode Normal and an empty destination, unless the connection was told (Connection::assume_version) that the device's subscription manager is older than class version 3, the version that has AddSubscription2 (the marks of AES70-2-2024 Annex A): then it uses AddSubscription (3.1)",
+    "a subscribe answered NotImplemented or BadMethod switches the connection to the old style for good and is repeated with AddSubscription (3.1); an old-style subscribe sent first on the word of the device's version and refused so switches to the new style for good, the same way; a style is switched once",
     "an old-style subscribe names subscriber method 1.1 of object 0, an empty context, delivery mode Normal and an empty destination",
     "the caller sees one answer per subscribe or unsubscribe, carrying the final result",
     "unsubscribe uses the removal of the subscription's style (3.9 or 3.2)",
     "a notification for an (emitter, event) with no user is dropped and counted",
     "past max_subscriptions (65,536) pairs a subscribe of a new pair is Busy",
-    "the style is settled by the first subscribe answered OK or refused NotImplemented or BadMethod; other failures leave it unsettled",
+    "the style is settled by the first subscribe answered OK or refused NotImplemented or BadMethod; other failures leave it unsettled, and so does the device's version, which only chooses the style tried first",
     "once the new style has been answered OK, a refusal does not switch styles",
     "a pair has at most one subscription command on the wire; requests made meanwhile wait for it, then are applied together as one command for their net effect, or none when the device already holds what they ask for",
     "a subscribe made while the pair's subscribe is on the wire, with nothing waiting before it, gets that command's outcome",
@@ -106,4 +108,7 @@ pub const PROVISIONAL: &[&str] = &[
     "a recovery removes managers the device no longer lists or lists with another class ID",
     "during a recovery identity() shows the identity read before until the re-read is complete",
     "a watch of an object whose class ID changed across a recovery is dropped with the old object",
+    "the device's version is three reads, sent together: GetOcaVersion (3.1) of the device manager and GetClassIdentification (1.1) of the device manager and of the subscription manager; a read that fails for any reason leaves its part unknown, and an unknown part decides nothing",
+    "the mirror reads the device's version before anything else on each connection (a sync or a recovery): until all three reads have ended it sends no other command of its own and starts no subscription, then it tells the connection and reads the identity as that version has it; a device manager older than class version 3 is not asked GetProduct or GetManufacturer and is read with GetModelDescription at once; a device that answers none of the reads is mirrored as one of unknown version; a device that never answers them delays the sync by one command timeout",
+    "a device that says it is newer than the client's model (DeviceVersion::is_newer) is treated as one of the model's version: the client reads and writes only what its model has",
 ];

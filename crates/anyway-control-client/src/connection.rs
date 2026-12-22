@@ -3,7 +3,7 @@
 
 use crate::call::Decoder;
 use crate::subscribe::{Key, Outcome, Style, Subscriptions};
-use crate::{Call, CloseReason, Error, Limits};
+use crate::{Call, CloseReason, DeviceVersion, Error, Limits};
 use alloc::collections::{BTreeMap, BTreeSet, VecDeque};
 use alloc::vec;
 use alloc::vec::Vec;
@@ -498,9 +498,20 @@ impl Connection {
     }
 
     /// The subscription style the device takes; `None` until a subscribe
-    /// has been answered `OK`, or refused in the new style.
+    /// has been answered `OK`, or refused in the style tried first.
     pub fn style(&self) -> Option<Style> {
         self.subscriptions.style()
+    }
+
+    /// Tells the connection what the device says its version is (see
+    /// [`DeviceVersion`]), so that it acts at that version: while no
+    /// subscription style is settled, the first subscribe is sent in the
+    /// style the version has ([`DeviceVersion::subscription_style`]; the
+    /// new one when it does not say). The version is a hint: a subscribe
+    /// refused `NotImplemented` or `BadMethod` in that style is still
+    /// repeated once in the other. No effect once a style is settled.
+    pub fn assume_version(&mut self, version: &DeviceVersion) {
+        self.subscriptions.set_first(version.subscription_style());
     }
 
     /// The (emitter, event) pairs with at least one user, the ones whose

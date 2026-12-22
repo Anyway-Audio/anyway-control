@@ -6,7 +6,7 @@
 //! [`Identity`]. The live mirror and the `anyway-control` tool both read it this way.
 
 use crate::generated::calls::oca_device_manager as dm;
-use crate::{Call, Error};
+use crate::{Call, DeviceVersion, Error};
 use alloc::string::String;
 use anyway_control_model::object_numbers::DEVICE_MANAGER;
 #[allow(deprecated)]
@@ -103,6 +103,31 @@ pub struct IdentityReader {
 }
 
 impl IdentityReader {
+    /// Tells the reader what the device says its version is, before any
+    /// read is taken: a device manager older than the class version that
+    /// has `GetProduct` and `GetManufacturer`
+    /// ([`DeviceVersion::has_product`]) is not asked for them, and
+    /// `GetModelDescription` is wanted at once (see
+    /// [`IdentityReader::wants`]). Any other version changes nothing.
+    pub fn assume_version(&mut self, version: &DeviceVersion) {
+        if version.has_product() == Some(false) {
+            self.taken[0] = true;
+            self.taken[1] = true;
+            self.no_product = true;
+            self.no_manufacturer = true;
+        }
+    }
+
+    /// Whether `read` is still to be sent: one of
+    /// [`IdentityRead::FIRST`] not yet taken, or the fallback when
+    /// [`IdentityReader::needs_fallback`] says so.
+    pub fn wants(&self, read: IdentityRead) -> bool {
+        match IdentityRead::FIRST.iter().position(|&r| r == read) {
+            Some(i) => !self.taken[i],
+            None => self.needs_fallback(),
+        }
+    }
+
     /// Takes the result of `read`; a result that does not belong to `read`
     /// is ignored.
     #[allow(deprecated)]

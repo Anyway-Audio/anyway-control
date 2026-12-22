@@ -20,7 +20,7 @@ mod sync;
 mod write;
 
 use crate::role_path::{self, RolePathError};
-use crate::{CloseReason, Connection, Error, Event, IdentityReader};
+use crate::{CloseReason, Connection, DeviceVersion, Error, Event, IdentityReader, VersionReader};
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -310,6 +310,10 @@ pub struct Mirror {
     limits: MirrorLimits,
     state: MirrorState,
     identity: IdentityReader,
+    /// The version reads of this connection's sync.
+    version: VersionReader,
+    /// The device's version as last read whole.
+    device_version: Option<DeviceVersion>,
     objects: BTreeMap<u32, ObjectEntry>,
     managers: Vec<u32>,
     feed: Feed,
@@ -351,6 +355,8 @@ impl Mirror {
             limits,
             state: MirrorState::Connecting,
             identity: IdentityReader::default(),
+            version: VersionReader::default(),
+            device_version: None,
             objects: BTreeMap::new(),
             managers: Vec::new(),
             truncated: false,
@@ -369,8 +375,9 @@ impl Mirror {
         }
     }
 
-    /// Begins a sync on `conn`, a fresh connection: the identity, the
-    /// managers, then the tree from the root block.
+    /// Begins a sync on `conn`, a fresh connection: the device's version
+    /// (see [`Mirror::device_version`]), then the identity, the managers
+    /// and the tree from the root block.
     ///
     /// On a `Lost` mirror it begins a recovery on `conn`, a new
     /// connection (give the mirror only its events from then on): the tree
@@ -492,6 +499,17 @@ impl Mirror {
         self.told_identity
             .as_ref()
             .unwrap_or_else(|| self.identity.identity())
+    }
+
+    /// What the device says its version is: `None` until the first sync
+    /// has read it (each part the device did not give is `None` inside);
+    /// during a recovery, the one read before until the re-read is
+    /// complete. The mirror reads it before anything else on each
+    /// connection and acts at that version: it tells the connection
+    /// ([`Connection::assume_version`]) and reads the identity as that
+    /// version has it.
+    pub fn device_version(&self) -> Option<DeviceVersion> {
+        self.device_version
     }
 
     /// Whether `conn` is the connection the mirror was last started on.
