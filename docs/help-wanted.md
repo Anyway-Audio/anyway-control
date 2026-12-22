@@ -44,5 +44,8 @@ gear:
   first hour). One run on loopback, on one machine, completed and passed on
   2026-12-17: the device and both controllers stayed up for the 8 hours,
   both controllers saw the same changes, and no process's memory grew after
-  the first hour. That run was on a build from before the rename. None has
-  been made across a real LAN, and none on the release candidate yet.
+  the first hour. That run was on a build from before the rename. A run on
+  `0.1.0-beta.1` on 2026-12-19 does not count: its output files were
+  replaced after 3 h 24 min, so nothing is known of the rest.
+  `scripts/endurance.sh` runs it and now fails in the minute that happens.
+  None has been made across a real LAN, and none has passed on a beta yet.

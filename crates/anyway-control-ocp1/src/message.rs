@@ -170,12 +170,28 @@ pub struct Notification2<'a> {
     pub data: &'a [u8],
 }
 
-/// Exception notification data. Provisional: kind u8, try-again bool, blob.
+/// Exception notification data (AES70-3-2024 6.2.4.7). Provisional: kind
+/// u8, try-again bool, blob.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ExceptionData {
+    /// The exception type: one of [`ExceptionData::UNSPECIFIED`],
+    /// [`ExceptionData::CANCELLED_BY_DEVICE`],
+    /// [`ExceptionData::OBJECT_DELETED`] and
+    /// [`ExceptionData::DEVICE_ERROR`], or a value a later edition adds.
     pub kind: u8,
     pub try_again: bool,
     pub data: Vec<u8>,
+}
+
+impl ExceptionData {
+    /// Exception type 0: no reason given.
+    pub const UNSPECIFIED: u8 = 0;
+    /// Exception type 1: the device cancelled the subscription.
+    pub const CANCELLED_BY_DEVICE: u8 = 1;
+    /// Exception type 2: the emitting object was deleted.
+    pub const OBJECT_DELETED: u8 = 2;
+    /// Exception type 3: something went wrong in the device.
+    pub const DEVICE_ERROR: u8 = 3;
 }
 
 impl Encode for ExceptionData {
@@ -205,6 +221,7 @@ pub enum KeepAlive {
 
 /// The contents of one PDU.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub enum Pdu<'a> {
     Commands {
         response_required: bool,

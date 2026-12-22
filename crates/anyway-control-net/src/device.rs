@@ -244,6 +244,8 @@ pub struct ServerBuilder {
     policy: Option<Policy>,
     lightweight: bool,
     security: Choice,
+    streams_only: bool,
+    closing: (usize, usize),
 }
 
 impl core::fmt::Debug for ServerBuilder {
@@ -266,6 +268,7 @@ pub struct Server {
     gate: Gate,
     policy: Option<Policy>,
     security: Secured,
+    closing: (usize, usize),
 }
 
 impl core::fmt::Debug for Server {
@@ -467,11 +470,39 @@ impl ServerBuilder {
         self
     }
 
+    /// Says that this server has no listener on purpose: it serves only
+    /// the streams [`DeviceHandle::accept_stream`] gives it, and whoever
+    /// embeds it does the listening (a tunnel, a test, another server's
+    /// socket). Without it, [`ServerBuilder::start`] refuses a server with
+    /// no listener, since an AES70 device listens on at least one port
+    /// (AES70-3-2024 8.4.2). With a listener it changes nothing.
+    pub fn streams_only(mut self) -> Self {
+        self.streams_only = true;
+        self
+    }
+
+    /// What the streams being closed may hold, for a device with little
+    /// memory: at most `streams` of them at once (default
+    /// [`DEFAULT_MAX_CLOSING`]; past it the oldest is dropped without
+    /// waiting; 0 counts as 1), each given at most `last_bytes` to write
+    /// before it is shut down (default [`DEFAULT_MAX_LAST_BYTES`]): what
+    /// the session had not yet been sent and the device's last words to it
+    /// (the Exception notifications of AES70-3-2024 6.2.4.7). A session
+    /// whose last bytes pass the limit is closed without any of them, so
+    /// with 0 no closing stream holds anything and nobody is sent an
+    /// Exception notification over its connection. The closing streams
+    /// hold `streams` times `last_bytes` at most, each for up to 5 s.
+    pub fn closing_limits(mut self, streams: usize, last_bytes: usize) -> Self {
+        self.closing = (streams.max(1), last_bytes);
+        self
+    }
+
     /// Binds everything asked for, in the order given. The first failure
     /// is returned and nothing stays bound; the device goes with the
-    /// builder, so a retry (on another port, say) needs a new one. A server with no listener is
-    /// allowed: it serves only what [`DeviceHandle::accept_stream`] gives
-    /// it. Nothing is accepted until [`Server::run`] runs.
+    /// builder, so a retry (on another port, say) needs a new one. A
+    /// server with no listener is refused (`InvalidInput`; AES70-3-2024
+    /// 8.4.2) unless [`ServerBuilder::streams_only`] was called. Nothing is
+    /// accepted until [`Server::run`] runs.
     pub async fn start(self) -> io::Result<(Server, DeviceHandle)> {
         let ServerBuilder {
             mut device,
@@ -481,11 +512,21 @@ impl ServerBuilder {
             policy,
             lightweight,
             security,
+            streams_only,
+            closing,
         } = self;
         // Before anything is bound: a store that did not open is no reason
         // to serve without one.
         #[cfg(feature = "secure")]
         let security = security.transpose()?;
+        if wanted.is_empty() && !streams_only {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "no listener: an AES70 device listens on at least one port \
+                 (AES70-3-2024 8.4.2); add one, or call streams_only() when \
+                 the streams come from elsewhere",
+            ));
+        }
         let mut listeners = Vec::with_capacity(wanted.len());
         let mut bound = Vec::with_capacity(wanted.len());
         for w in wanted {
@@ -582,6 +623,7 @@ impl ServerBuilder {
                 gate,
                 policy,
                 security,
+                closing,
             },
             DeviceHandle { jobs: tx, refused },
         ))
@@ -875,24 +917,96 @@ struct Closing {
     stream: Box<dyn ByteStream>,
     /// Dropped at this time if its shutdown has not finished.
     until: Instant,
+    /// The session's last bytes, written before the shutdown: what was
+    /// being written when it ended, then the device's last words (the
+    /// Exception notifications of its subscriptions, AES70-3-2024 6.2.4.7).
+    last: Vec<u8>,
+    /// How many bytes of `last` are written.
+    sent: usize,
+    /// Whether `last` is written and flushed (true when it is empty).
+    flushed: bool,
 }
+
+impl Closing {
+    /// Writes the last bytes, then shuts the stream down; whether there is
+    /// more to do (`false`: drop the stream). A stream that fails is
+    /// dropped; one that is not ready is waited for until `until`.
+    fn poll(&mut self, cx: &mut Context<'_>) -> bool {
+        while !self.flushed {
+            let Some(rest) = self.last.get(self.sent..).filter(|r| !r.is_empty()) else {
+                match Pin::new(&mut self.stream).poll_flush(cx) {
+                    Poll::Ready(Ok(())) => self.flushed = true,
+                    Poll::Ready(Err(_)) => return false,
+                    Poll::Pending => return true,
+                }
+                continue;
+            };
+            match Pin::new(&mut self.stream).poll_write(cx, rest) {
+                Poll::Ready(Ok(n)) if n > 0 => self.sent = self.sent.saturating_add(n),
+                // Failed, or interrupted: the last words are given up, not
+                // tried for ever.
+                Poll::Ready(_) => return false,
+                Poll::Pending => return true,
+            }
+        }
+        Pin::new(&mut self.stream).poll_shutdown(cx).is_pending()
+    }
+}
+
+/// The most last bytes a closing stream is given unless
+/// [`ServerBuilder::closing_limits`] says otherwise: a session whose
+/// unwritten output and last words together pass it is closed without
+/// them, so that the streams being closed hold a bounded amount.
+pub const DEFAULT_MAX_LAST_BYTES: usize = 128 * 1024;
 
 /// How long a stream may take to shut down before it is dropped anyway.
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
 
-/// Streams shutting down at once, at most: past it the oldest is dropped
-/// without waiting.
-const MAX_CLOSING: usize = 256;
+/// Streams shutting down at once, at most, unless
+/// [`ServerBuilder::closing_limits`] says otherwise: past it the oldest is
+/// dropped without waiting.
+pub const DEFAULT_MAX_CLOSING: usize = 256;
 
-/// Puts a stream whose session has ended on the closing list.
-fn retire(closing: &mut Vec<Closing>, stream: Box<dyn ByteStream>) {
-    if closing.len() >= MAX_CLOSING {
-        closing.remove(0);
+/// The streams being closed and what they may hold.
+struct ClosingList {
+    list: Vec<Closing>,
+    /// Streams at once, at least 1.
+    max: usize,
+    /// Last bytes a stream is given, at most.
+    max_last: usize,
+}
+
+/// Puts a stream whose session has ended on the closing list, to be
+/// written `last` and shut down.
+fn retire(closing: &mut ClosingList, stream: Box<dyn ByteStream>, last: Vec<u8>) {
+    if closing.list.len() >= closing.max {
+        closing.list.remove(0);
     }
-    closing.push(Closing {
+    closing.list.push(Closing {
         stream,
         until: Instant::now() + SHUTDOWN_TIMEOUT,
+        flushed: last.is_empty(),
+        last,
+        sent: 0,
     });
+}
+
+/// Retires the connection of a session that has ended. When the device
+/// ended it and has last words for it ([`Device::take_last_words`]), they
+/// follow what was being written; a stream that failed is dropped.
+fn retire_connection(device: &mut Device, closing: &mut ClosingList, c: Connection) {
+    let mut words = Vec::new();
+    let any = device.take_last_words(c.session, &mut words);
+    if c.failed {
+        return;
+    }
+    let unwritten = c.out.get(c.sent..).unwrap_or_default();
+    let last = if any && unwritten.len().saturating_add(words.len()) <= closing.max_last {
+        [unwritten, &words].concat()
+    } else {
+        Vec::new()
+    };
+    retire(closing, c.stream, last);
 }
 
 /// What a listener serves beside OCP.1 over TCP: `None` for that, the web
@@ -1048,7 +1162,7 @@ struct State {
     security: Secured,
     connections: Vec<Connection>,
     /// Streams of ended sessions, oldest first, being shut down.
-    closing: Vec<Closing>,
+    closing: ClosingList,
     /// Wakes the task when the oldest closing stream's time is up.
     closing_timer: Pin<Box<Sleep>>,
     closing_timer_at: Option<Instant>,
@@ -1105,7 +1219,7 @@ impl<'a> Newcomer<'a> {
 fn admit(
     device: &mut Device,
     connections: &mut Vec<Connection>,
-    closing: &mut Vec<Closing>,
+    closing: &mut ClosingList,
     stream: Box<dyn ByteStream>,
     bad_data: Option<BadData>,
     who: Newcomer<'_>,
@@ -1113,7 +1227,7 @@ fn admit(
 ) {
     match seat(device, connections, closing, who, now) {
         Some(session) => connections.push(Connection::new(session, stream, bad_data)),
-        None => retire(closing, stream),
+        None => retire(closing, stream, Vec::new()),
     }
 }
 
@@ -1147,7 +1261,7 @@ fn grant_of(
 fn seat(
     device: &mut Device,
     connections: &mut Vec<Connection>,
-    closing: &mut Vec<Closing>,
+    closing: &mut ClosingList,
     who: Newcomer<'_>,
     now: u64,
 ) -> Option<SessionId> {
@@ -1168,7 +1282,7 @@ fn seat(
     if let Some(evicted) = admitted.evicted {
         if let Some(i) = connections.iter().position(|c| c.session == evicted) {
             let c = connections.remove(i);
-            retire(closing, c.stream);
+            retire_connection(device, closing, c);
         }
     }
     #[cfg(feature = "secure")]
@@ -1208,9 +1322,7 @@ impl State {
                 continue;
             }
             let c = self.connections.remove(i);
-            if !c.failed {
-                retire(&mut self.closing, c.stream);
-            }
+            retire_connection(&mut self.device, &mut self.closing, c);
         }
         #[cfg(feature = "secure")]
         if let Some(security) = &self.security {
@@ -1346,7 +1458,7 @@ impl State {
                     // No seat: closed with 1013, try again later.
                     None => {
                         ws.refuse();
-                        retire(closing, Box::new(ws));
+                        retire(closing, Box::new(ws), Vec::new());
                     }
                 }
             });
@@ -1390,9 +1502,8 @@ impl State {
         // Streams shutting down: dropped once their shutdown ends (well or
         // not) or their time is up.
         let at = Instant::now();
-        self.closing
-            .retain_mut(|c| c.until > at && Pin::new(&mut c.stream).poll_shutdown(cx).is_pending());
-        if let Some(first) = self.closing.first() {
+        self.closing.list.retain_mut(|c| c.until > at && c.poll(cx));
+        if let Some(first) = self.closing.list.first() {
             if self.closing_timer_at != Some(first.until) {
                 self.closing_timer.as_mut().reset(first.until);
                 self.closing_timer_at = Some(first.until);
@@ -1460,6 +1571,8 @@ impl Server {
             policy: None,
             lightweight: true,
             security: None,
+            streams_only: false,
+            closing: (DEFAULT_MAX_CLOSING, DEFAULT_MAX_LAST_BYTES),
         }
     }
 
@@ -1511,6 +1624,7 @@ impl Server {
             gate,
             policy,
             security,
+            closing,
         } = self;
         let start = Instant::now();
         let mut state = State {
@@ -1539,7 +1653,11 @@ impl Server {
             policy,
             security,
             connections: Vec::new(),
-            closing: Vec::new(),
+            closing: ClosingList {
+                list: Vec::new(),
+                max: closing.0,
+                max_last: closing.1,
+            },
             closing_timer: Box::pin(sleep_until(start)),
             closing_timer_at: None,
             buf: vec![0u8; READ_CHUNK],

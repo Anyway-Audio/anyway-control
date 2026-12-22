@@ -221,9 +221,15 @@ its role. How an object prints can change during a watch: when a sibling
 with the same role is added, its later lines print `#<number>`, and its
 path again once the sibling is gone. Notes come
 as they happen: `# lost connection`, `# reconnected`, `# missed
-changes` and `# incomplete` (the device holds more than the mirror's
-limits). With `--json`, one JSON object per line: `{ono, path, property,
-value}` or `{..., unreadable}`, and `{event}` for a note; `path` is
+changes`, `# incomplete` (the device holds more than the mirror's
+limits), `# notifications off` and `# notifications back` (another
+controller turned the device's notifications off for all, so nothing
+printed since is known to hold; what changed meanwhile follows the
+second), and `# notifications ended: <path>` and `# notifications back:
+<path>` (the device ended the subscription to that object, and it has
+been made again). With `--json`, one JSON object per line: `{ono, path, property,
+value}` or `{..., unreadable}`, and `{event}` for a note (with `ono`
+and `path` when it is about one object); `path` is
 always a string, chosen as in text (`"#4109"` where the path would not
 name the object).
 

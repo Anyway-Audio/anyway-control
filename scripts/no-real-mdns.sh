@@ -16,6 +16,8 @@
 #    - crates/anyway-control-net/examples/virtual-amp.rs: only with --announce
 #      (its test announces_only_when_asked_and_never_from_loopback checks
 #      the default is off).
+#    - crates/anyway-control-nmos-net/src/announce.rs: the function a program
+#      calls (anyway-nmos-registry only with --announce); no test calls it.
 #    Anywhere, a doc code block (Rust doc comments, READMEs) that starts
 #    one must be `no_run` or `ignore`: it is compiled, never run.
 
@@ -45,7 +47,7 @@ done
 
 allowed() {
     case "$1" in
-        crates/anyway-control-discovery/src/net/anyway.rs | tools/anyway-control-cli/src/engine.rs | crates/anyway-control-net/examples/virtual-amp.rs) return 0 ;;
+        crates/anyway-control-discovery/src/net/anyway.rs | tools/anyway-control-cli/src/engine.rs | crates/anyway-control-net/examples/virtual-amp.rs | crates/anyway-control-nmos-net/src/announce.rs) return 0 ;;
         *) return 1 ;;
     esac
 }

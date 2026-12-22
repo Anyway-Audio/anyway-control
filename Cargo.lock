@@ -184,6 +184,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "anyway-control-nmos-net"
+version = "0.1.0-beta.7"
+dependencies = [
+ "anyway-control-nmos",
+ "anyway-dns",
+ "futures-util",
+ "httparse",
+ "if-addrs",
+ "serde_json",
+ "tokio",
+ "tokio-tungstenite",
+]
+
+[[package]]
 name = "anyway-control-ocp1"
 version = "0.1.0-beta.7"
 dependencies = [
@@ -202,14 +216,24 @@ dependencies = [
 
 [[package]]
 name = "anyway-dns"
-version = "0.1.0-beta.4"
+version = "0.1.0-beta.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c6a43d9c280d40e2cc592bcce7a48e59203f5154e38f08ba17edf3ad45fffb40"
+checksum = "5f43eca76942f92c689595a59ddc77b10e8f7c0690bfe58deb50c37e8b513ea6"
 dependencies = [
  "if-addrs",
  "libc",
  "socket2 0.5.10",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "anyway-nmos-registry"
+version = "0.1.0-beta.7"
+dependencies = [
+ "anyway-control-nmos",
+ "anyway-control-nmos-net",
+ "clap",
+ "tokio",
 ]
 
 [[package]]

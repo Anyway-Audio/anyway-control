@@ -44,6 +44,10 @@ struct MirrorRider<'a> {
     /// (`Reconnect::stable_at`), so that `failed_attempts` goes back to 0
     /// then, and the waiters are told, even on a quiet connection.
     stable_timer: Option<Pin<Box<Sleep>>>,
+    /// When the mirror has timed work (`Mirror::next_timeout`): a turn
+    /// then does it.
+    mirror_due: Option<Instant>,
+    mirror_timer: Option<Pin<Box<Sleep>>>,
     /// `failed_attempts` changed since the waiters were last told.
     fresh_count: bool,
     /// Every handle is gone.
@@ -51,7 +55,11 @@ struct MirrorRider<'a> {
 }
 
 impl MirrorRider<'_> {
-    fn note(&mut self, inner: &mut Inner) {
+    fn note(&mut self, inner: &mut Inner, conn_now: u64) {
+        // `conn_now` is the connection's clock, which the mirror is given.
+        self.mirror_due = inner.mirror.next_timeout().and_then(|at| {
+            Instant::now().checked_add(Duration::from_millis(at - at.min(conn_now)))
+        });
         let now = millis_since(self.start);
         if inner.mirror.state() == MirrorState::Live {
             self.reconnect.live(now);
@@ -75,7 +83,7 @@ impl Rider for MirrorRider<'_> {
             }
             inner.hand_over(conn, now);
             inner.mirror.turn(conn, now);
-            self.note(&mut inner);
+            self.note(&mut inner, now);
         }
         // A count changed with no change of the copy still wakes.
         self.shared.tell(core::mem::take(&mut self.fresh_count));
@@ -84,7 +92,7 @@ impl Rider for MirrorRider<'_> {
     fn event(&mut self, conn: &mut Connection, event: &Event, now: u64) -> bool {
         let mut inner = self.shared.lock();
         let mine = inner.mirror.handle(conn, event, now);
-        self.note(&mut inner);
+        self.note(&mut inner, now);
         mine
     }
 
@@ -96,6 +104,21 @@ impl Rider for MirrorRider<'_> {
                 return Poll::Ready(false);
             }
             Poll::Pending => {}
+        }
+        match self.mirror_due {
+            None => self.mirror_timer = None,
+            Some(due) => {
+                let timer = self
+                    .mirror_timer
+                    .get_or_insert_with(|| Box::pin(sleep_until(due)));
+                if timer.deadline() != due {
+                    timer.as_mut().reset(due);
+                }
+                if timer.as_mut().poll(cx).is_ready() {
+                    self.mirror_timer = None;
+                    return Poll::Ready(true);
+                }
+            }
         }
         match self.reconnect.stable_at() {
             None => self.stable_timer = None,
@@ -177,6 +200,8 @@ pub(super) async fn supervise<C, F>(
                     reconnect: &mut reconnect,
                     start,
                     stable_timer: None,
+                    mirror_due: None,
+                    mirror_timer: None,
                     fresh_count: false,
                     gone: false,
                 };

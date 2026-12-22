@@ -467,10 +467,13 @@ impl Session {
             return None;
         }
         if self.open {
-            return match (self.conn.next_timeout(), self.keep_alive_change_at) {
-                (Some(a), Some(b)) => Some(a.min(b)),
-                (a, b) => a.or(b),
-            };
+            return self
+                .conn
+                .next_timeout()
+                .into_iter()
+                .chain(self.keep_alive_change_at)
+                .chain(self.mirror.next_timeout())
+                .min();
         }
         match (self.transport, self.retry_at) {
             (Some(_), _) => Some(

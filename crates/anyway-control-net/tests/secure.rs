@@ -371,6 +371,8 @@ async fn roles_hold_over_the_secure_transport() {
     assert_eq!(stage.principal.kind, PrincipalKind::Paired);
     assert_eq!(stage.principal.id, Some(operator_key.fingerprint().0));
     assert_eq!(stage.via, Via::Tls);
+    // It has a claim to a seat that strangers have not.
+    assert!(stage.assigned);
 
     // A role changed holds in the open session.
     let to = |k: &DeviceKey, role: u8| (k.fingerprint().to_string(), role);

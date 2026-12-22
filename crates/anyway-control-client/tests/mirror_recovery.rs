@@ -13,7 +13,7 @@ use anyway_control_model::{oca_gain, oca_mute, OcaStatus, OCA_GAIN};
 use anyway_control_ocp1::Value;
 use support::mirror::{
     amp, amp_info, base, gain_reply, member, one, refuse, subscribed_to, Rig, Scripted,
-    GET_MEMBERS, GET_ROLE, ROOT,
+    GET_MEMBERS, GET_ROLE, OWN_SUBSCRIPTIONS, ROOT,
 };
 use support::Sent;
 
@@ -195,7 +195,10 @@ fn recovery_rewatches_and_reports_differences() {
     assert!(rig.mirror.object(level2).is_none());
     assert!(rig.mirror.object(g).unwrap().followed);
     // Three blocks and the gain: one subscription for the gain.
-    assert_eq!(rig.link.dev.subscriptions_held(rig.link.session), 4);
+    assert_eq!(
+        rig.link.dev.subscriptions_held(rig.link.session),
+        4 + OWN_SUBSCRIPTIONS
+    );
     // Followed again: the device's changes arrive, writes work.
     rig.set(g, oca_gain::PROP_GAIN, db(-1.0)).unwrap();
     rig.pump();
@@ -229,7 +232,10 @@ fn recovery_with_unchanged_device_emits_no_property_noise() {
         .objects()
         .all(|o| o.followed == (o.watched || o.members.is_some())));
     assert_eq!(rig.mirror.objects().count(), 11);
-    assert_eq!(rig.link.dev.subscriptions_held(rig.link.session), 4);
+    assert_eq!(
+        rig.link.dev.subscriptions_held(rig.link.session),
+        4 + OWN_SUBSCRIPTIONS
+    );
     assert!(!rig.mirror.truncated());
 }
 
@@ -328,7 +334,10 @@ fn second_loss_during_recovery_recovers() {
         rig.state(g, oca_gain::PROP_GAIN),
         ValueState::Current(db(0.0))
     );
-    assert_eq!(rig.link.dev.subscriptions_held(rig.link.session), 4);
+    assert_eq!(
+        rig.link.dev.subscriptions_held(rig.link.session),
+        4 + OWN_SUBSCRIPTIONS
+    );
 }
 
 #[test]
@@ -352,7 +361,10 @@ fn loss_during_the_first_sync_leaks_nothing() {
         rig.state(ch[0].gain.ono(), oca_gain::PROP_GAIN),
         ValueState::Current(db(0.0))
     );
-    assert_eq!(rig.link.dev.subscriptions_held(rig.link.session), 4);
+    assert_eq!(
+        rig.link.dev.subscriptions_held(rig.link.session),
+        4 + OWN_SUBSCRIPTIONS
+    );
 }
 
 #[test]
@@ -442,5 +454,8 @@ fn watch_of_an_object_whose_class_changed_is_dropped() {
     assert_eq!(e.class.name, "OcaGain");
     assert!(!e.watched && !e.followed);
     // The three blocks only.
-    assert_eq!(rig.link.dev.subscriptions_held(rig.link.session), 3);
+    assert_eq!(
+        rig.link.dev.subscriptions_held(rig.link.session),
+        3 + OWN_SUBSCRIPTIONS
+    );
 }

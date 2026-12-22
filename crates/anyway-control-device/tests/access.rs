@@ -610,6 +610,8 @@ fn keep_alive_zero() -> Vec<u8> {
 fn full_session_gets_in_past_a_table_of_read_only() {
     let mut limits = Limits::default();
     limits.max_read_only_sessions = Some(limits.max_sessions);
+    // No seat kept for an admin: this is about the read-only share.
+    limits.admin_seats = 0;
     let mut dev = Device::new(DeviceInfo::default(), limits);
     let mut ro = Vec::new();
     for i in 0..16 {

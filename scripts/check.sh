@@ -36,11 +36,19 @@ cargo clippy -p anyway-control-discovery --all-targets --features server -- -D w
 # anyway-control's test hook (tests/discovery_loopback.rs, which CI runs on its own).
 cargo clippy -p anyway-control-cli --all-targets --features test-hooks -- -D warnings
 cargo test --workspace
+# The NMOS registry (feature registry) and its listener: the workspace run
+# has them through anyway-nmos-registry; named here so that they cannot
+# silently stop running. Loopback TCP only; no multicast DNS is started.
+cargo clippy -p anyway-control-nmos --all-targets --all-features -- -D warnings
+cargo clippy -p anyway-control-nmos-net --all-targets --all-features -- -D warnings
+cargo test -p anyway-control-nmos --all-features
+cargo test -p anyway-control-nmos-net --all-features
+cargo check -p anyway-control-nmos-net --no-default-features
 # Each crate alone, with only its own features and dev-dependencies: in
 # the workspace's build a dev-dependency's features are unified for all
 # (anyway-control-discovery's anyway-control-net with controller, say), which could hide a
 # feature another crate forgot to ask for.
-for crate in anyway-trust anyway-control-model anyway-control-ocp1 anyway-control-device anyway-control-client anyway-control-net anyway-control-web anyway-control-discovery anyway-control-nmos anyway-control-face anyway-control-gen anyway-control-cli; do
+for crate in anyway-trust anyway-control-model anyway-control-ocp1 anyway-control-device anyway-control-client anyway-control-net anyway-control-web anyway-control-discovery anyway-control-nmos anyway-control-nmos-net anyway-control-face anyway-control-gen anyway-control-cli anyway-nmos-registry; do
     cargo check -p "$crate" --tests
 done
 cargo check -p anyway-control-cli --tests --features test-hooks
@@ -62,6 +70,8 @@ RUSTDOCFLAGS="-D warnings" cargo doc --no-deps -p anyway-control-web --all-featu
 RUSTDOCFLAGS="-D warnings" cargo doc --no-deps -p anyway-control-discovery
 RUSTDOCFLAGS="-D warnings" cargo doc --no-deps -p anyway-control-discovery --all-features
 RUSTDOCFLAGS="-D warnings" cargo doc --no-deps -p anyway-control-nmos
+RUSTDOCFLAGS="-D warnings" cargo doc --no-deps -p anyway-control-nmos --all-features
+RUSTDOCFLAGS="-D warnings" cargo doc --no-deps -p anyway-control-nmos-net --all-features
 RUSTDOCFLAGS="-D warnings" cargo doc --no-deps -p anyway-control-face --all-features
 # The face without std or the engine, and each alone.
 cargo check -p anyway-control-face --no-default-features

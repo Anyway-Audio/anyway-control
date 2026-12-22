@@ -464,3 +464,57 @@ fn the_mirror_task_ending_fails() {
     assert_eq!(failure.code, 2);
     assert!(failure.message.contains("ended"), "{}", failure.message);
 }
+
+/// Another controller turns notifications off for all, the gain moves,
+/// and they come back: both are told, and the value once it is known.
+#[test]
+fn notifications_off_and_back_are_told() {
+    use anyway_control_client::generated::calls::oca_subscription_manager as sm;
+    let mut rig = Rig::new(MirrorLimits::default());
+    let mut run = all();
+    rig.started(&mut run);
+    let session = rig.dev.connect(0).unwrap().session;
+    let mut other = Connection::new(Limits::default(), 0);
+    let mut turn = |rig: &mut Rig, call| {
+        other.send(call, 0).unwrap();
+        rig.dev.receive(session, &other.transmit(), 0);
+    };
+    turn(&mut rig, sm::disable_notifications(4));
+    rig.dev.with(rig.gain, |g, cx| g.set(cx, -7.0)).unwrap();
+    rig.pump();
+    let changes = rig.changes();
+    assert_eq!(feed(&mut run, &rig, changes), ["# notifications off"]);
+    turn(&mut rig, sm::re_enable_notifications(4));
+    rig.pump();
+    let changes = rig.changes();
+    let lines = feed(&mut run, &rig, changes);
+    assert_eq!(lines, ["# notifications back", "Ch 1/Gain.Gain = -7"]);
+}
+
+/// The device ends the gain's subscription, and lets it be made again.
+#[test]
+fn an_ended_subscription_is_told_and_its_return() {
+    use anyway_control_client::ocp1::{encode_pdu, Notification2, Pdu};
+    let mut rig = Rig::new(MirrorLimits::default());
+    let mut run = all();
+    rig.started(&mut run);
+    let mut pdu = Vec::new();
+    let notification = Notification2 {
+        emitter: rig.gain.ono(),
+        event: anyway_control_client::model::oca_root::EVENT_PROPERTY_CHANGED,
+        exception: true,
+        data: &[1, 1, 0, 0],
+    };
+    encode_pdu(&Pdu::Notifications2(vec![notification]), &mut pdu).unwrap();
+    rig.conn.receive(&pdu, 0);
+    rig.pump();
+    let changes = rig.changes();
+    let lines = feed(&mut run, &rig, changes);
+    assert_eq!(lines, ["# notifications ended: Ch 1/Gain"]);
+    // A second later the mirror asks for it again.
+    rig.mirror.turn(&mut rig.conn, 1_000);
+    rig.pump();
+    let changes = rig.changes();
+    let lines = feed(&mut run, &rig, changes);
+    assert_eq!(lines, ["# notifications back: Ch 1/Gain"]);
+}

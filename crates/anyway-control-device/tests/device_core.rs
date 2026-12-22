@@ -77,7 +77,7 @@ fn small_limits_are_the_core_minimum() {
     assert_eq!(l.max_subscriptions_per_session, 256);
     assert_eq!(l.max_queued_bytes, 64 * 1024);
     assert_eq!(l.admin_seats, 1);
-    assert_eq!(Limits::default().admin_seats, 0);
+    assert_eq!(Limits::default().admin_seats, 1);
 }
 
 #[test]

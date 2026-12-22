@@ -217,7 +217,7 @@ negative numbers, fractions and numbers past the range throw. `now` must be a fi
 new Engine(now, options?)        options: {keepAliveMs, commandTimeoutMs,
                                  firstRetryMs, maxRetryMs, connectTimeoutMs,
                                  reconnect, seed, maxObjects, maxTotalBytes,
-                                 readLabels, maxEvents, maxChanges}, all
+                                 readLabels, recheckMs, maxEvents, maxChanges}, all
                                  optional
 transport(): number | undefined  the socket to have open
 opened(id, now)                  receive(id, bytes: Uint8Array | ArrayBuffer, now)
@@ -248,7 +248,8 @@ takeChanges(): [{type, ...}]
 
 `property`, `method` and `event` are names (`"Gain"`, `"OcaGain.Gain"`,
 `"SetGain"`, `"PropertyChanged"`, any case) or IDs (`"4.1"`). `state` of
-a value is `current`, `stale` (the connection was lost), `notRead` or
+a value is `current`, `stale` (the connection was lost, or its
+notifications do not come), `notRead` or
 `unreadable` (with `error`).
 
 ### Changes
@@ -308,6 +309,11 @@ reach `maxEvents`, so at most 2 × `maxEvents` + 1 of these changes wait
 (8,193 by default). The mirror's changes (`identity`, `object...`,
 `property`, `writeFailed` and the rest) have their own bound,
 `maxChanges` (default 4096), past which they give `overflow`.
+- `notifications` (`on`): the device's notifications went off for every
+  controller, or came back. Off: every value is now `stale`, with no
+  `property` change each; on: every value is `current` but those being
+  read again, which come as `property`. Read again what is shown; what you
+  follow with `subscribe` was not told of either.
 - `exception` (`ono`), `overflow` (changes were lost: read again what is
   shown), `truncated` (the device has more than the limits let the mirror
   hold), `ended` (the last change after `close()`).

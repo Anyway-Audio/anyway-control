@@ -319,6 +319,14 @@ fn lightweight_with_normal_and_old_style() {
 
     add2(&mut p, &mut dev, g, destination("", 40_002)).unwrap();
     dev.disconnect(p.session());
+    // Its end is announced (AES70-3-2024 6.2.4.7; `tests/exceptions.rs`).
+    let got = datagrams(&mut dev);
+    assert_eq!(got.len(), 1);
+    assert_eq!(got[0].to, SocketAddr::new(PEER.ip(), 40_002));
+    let Pdu::Notifications2(ns) = decode_pdu(&got[0].bytes).unwrap().pdu else {
+        panic!("not a new-style notification");
+    };
+    assert!(ns.len() == 1 && ns[0].exception && ns[0].emitter == g);
     let mut q = connect(&mut dev, Role::Operator, None);
     set_gain(&mut q, &mut dev, g, 6.0);
     assert!(datagrams(&mut dev).is_empty(), "ended with the session");

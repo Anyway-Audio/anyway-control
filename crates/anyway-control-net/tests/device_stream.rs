@@ -178,6 +178,7 @@ fn one_session(min_idle_evict_ms: u64) -> Limits {
 #[tokio::test]
 async fn a_one_byte_pipe_is_served() {
     let (server, handle) = Server::builder(device(Limits::default()))
+        .streams_only()
         .start()
         .await
         .unwrap();
@@ -214,6 +215,7 @@ async fn a_one_byte_pipe_is_served() {
 #[tokio::test]
 async fn accept_stream_after_the_server_stopped_is_false() {
     let (server, handle) = Server::builder(device(Limits::default()))
+        .streams_only()
         .start()
         .await
         .unwrap();
@@ -538,6 +540,7 @@ impl AsyncWrite for Recording {
 #[tokio::test]
 async fn a_closed_session_s_stream_is_shut_down() {
     let (server, handle) = Server::builder(device(Limits::default()))
+        .streams_only()
         .start()
         .await
         .unwrap();
@@ -648,4 +651,33 @@ async fn tcp_ports_are_held_to_the_dynamic_range() {
                 .unwrap();
         assert!(DYNAMIC_PORTS.contains(&server.local_addr().port()));
     }
+}
+
+/// R74 (AES70-3-2024 8.4.2): a device opens at least one port on which it
+/// listens for commands. A server with no listener is refused by `start`
+/// with InvalidInput, unless the builder says it serves only the streams
+/// it is given (`streams_only`: the embedder then does the listening).
+#[tokio::test]
+async fn r74_a_server_with_no_listener_is_refused() {
+    let e = Server::builder(device(Limits::default()))
+        .start()
+        .await
+        .expect_err("a server with no listener");
+    assert_eq!(e.kind(), std::io::ErrorKind::InvalidInput);
+    assert!(e.to_string().contains("8.4.2"), "{e}");
+
+    let (server, _handle) = Server::builder(device(Limits::default()))
+        .streams_only()
+        .start()
+        .await
+        .expect("the embedder listens");
+    assert!(server.bound().is_empty());
+
+    // With a listener, saying so changes nothing.
+    let (server, _handle) = Server::builder(device(Limits::default()))
+        .tcp(SocketAddr::from(([127, 0, 0, 1], 0)))
+        .start()
+        .await
+        .unwrap();
+    assert_eq!(server.bound().len(), 1);
 }

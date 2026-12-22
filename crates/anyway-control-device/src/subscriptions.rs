@@ -325,15 +325,77 @@ impl Subscriptions {
     }
 
     /// Forgets everything `session` held (one pass over the table, once per
-    /// closed session).
-    pub(crate) fn remove_session(&mut self, session: SessionId) {
+    /// closed session), and announces the end of each new-style
+    /// subscription with an Exception notification (AES70-3-2024 6.2.4.7;
+    /// AES70-1-2024 9.2.3) wherever one can still be delivered:
+    ///
+    /// - a Lightweight subscription's goes as a datagram to its
+    ///   destination, however the session ended;
+    /// - a Normal one's is returned, as whole PDUs for the session's
+    ///   stream, when `last_words` is set: the device ended the session
+    ///   itself, so its transport may still carry them. Otherwise the
+    ///   session is gone and nothing is returned.
+    ///
+    /// Several subscriptions to one event (property filters) are announced
+    /// once. An old-style subscription has no Exception form (AES70-3-2024
+    /// Annex C) and ends unannounced. `limit` bounds the datagrams
+    /// waiting, as in [`Subscriptions::deliver`], and the bytes returned.
+    pub(crate) fn remove_session(
+        &mut self,
+        session: SessionId,
+        last_words: bool,
+        limit: usize,
+    ) -> Vec<u8> {
         if self.counts.remove(&session).is_none() {
-            return;
+            return Vec::new();
         }
-        self.by_key.retain(|_, holders| {
-            holders.retain(|h, _| h.session != session);
+        let mut stream: Vec<(u32, EventId)> = Vec::new();
+        let mut datagram: BTreeMap<SocketAddr, Vec<(u32, EventId)>> = BTreeMap::new();
+        self.by_key.retain(|&(emitter, event, _), holders| {
+            holders.retain(|h, held| {
+                if h.session != session {
+                    return true;
+                }
+                if h.subscriber.is_none() {
+                    // Keys come in order, so the filters of one event are
+                    // next to each other.
+                    let ended = match held.delivery {
+                        Delivery::Session => &mut stream,
+                        Delivery::Datagram(to) => datagram.entry(to).or_default(),
+                    };
+                    if ended.last() != Some(&(emitter, event)) {
+                        ended.push((emitter, event));
+                    }
+                }
+                false
+            });
             !holders.is_empty()
         });
+        let mut outbox = Outbox {
+            datagrams: core::mem::take(&mut self.datagrams),
+            bytes: self.datagram_bytes,
+            limit,
+            dropped: 0,
+        };
+        for (to, ended) in &datagram {
+            for chunk in ended.chunks(EXCEPTIONS_PER_PDU) {
+                outbox.push(session, *to, &exceptions(chunk));
+            }
+        }
+        self.datagrams = outbox.datagrams;
+        self.datagram_bytes = outbox.bytes;
+        self.dropped_datagrams = self.dropped_datagrams.saturating_add(outbox.dropped);
+        let mut bytes = Vec::new();
+        if last_words {
+            for chunk in stream.chunks(EXCEPTIONS_PER_PDU) {
+                let start = bytes.len();
+                if encode_pdu(&exceptions(chunk), &mut bytes).is_err() || bytes.len() > limit {
+                    bytes.truncate(start);
+                    break;
+                }
+            }
+        }
+        bytes
     }
 
     /// Whether any subscription, of any session, matches an event
@@ -498,6 +560,36 @@ fn changed_property(event: EventId, data: &[u8]) -> Option<PropertyId> {
     PropertyId::decode(&mut Reader::new(data)).ok()
 }
 
+/// Exception notifications in one PDU, at most: with 17 bytes a message,
+/// a PDU of under 1000 bytes, which fits one unfragmented datagram.
+const EXCEPTIONS_PER_PDU: usize = 56;
+
+/// The data of every Exception notification this device sends
+/// (`Ocp1Notification2ExceptionData`, AES70-3-2024 6.2.4.7): the device
+/// cancelled the subscription (type 1), it may be made again, and no
+/// device-specific data (an empty blob).
+const CANCELLED_BY_DEVICE: [u8; 4] = [
+    anyway_control_ocp1::ExceptionData::CANCELLED_BY_DEVICE,
+    1,
+    0,
+    0,
+];
+
+/// One PDU announcing the end of the subscriptions to `ended`.
+fn exceptions(ended: &[(u32, EventId)]) -> Pdu<'static> {
+    Pdu::Notifications2(
+        ended
+            .iter()
+            .map(|&(emitter, event)| Notification2 {
+                emitter,
+                event,
+                exception: true,
+                data: &CANCELLED_BY_DEVICE,
+            })
+            .collect(),
+    )
+}
+
 /// The one-message notification PDU of `raised`: new style when there is no
 /// `subscriber`, else old style to it with `context`.
 fn notification<'a>(
@@ -593,7 +685,7 @@ mod tests {
         t.add(a, sub(10, Style::New)).unwrap();
         t.add(a, sub(11, Style::New)).unwrap();
         t.add(b, sub(10, Style::New)).unwrap();
-        t.remove_session(a);
+        let _ = t.remove_session(a, false, usize::MAX);
         assert!(!t.counts.contains_key(&a));
         assert_eq!(t.by_key.len(), 1, "only b's subscription to 10 is left");
         assert_eq!(t.counts.get(&b), Some(&1));
@@ -658,7 +750,7 @@ mod tests {
                     let _ = t.add(session, s);
                 }
                 4..=6 => t.remove(session, &s),
-                _ => t.remove_session(session),
+                _ => drop(t.remove_session(session, false, usize::MAX)),
             }
             assert_consistent(&t);
             assert!(t.counts.values().all(|&n| n <= 3), "step {step}");

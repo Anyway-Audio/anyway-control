@@ -544,7 +544,8 @@ fn hostile_input_during_sync_still_reaches_live() {
 
 /// An exception notification of PropertyChanged carries exception data,
 /// not a change: even data that would read as one changes no value nor
-/// label; the reader is told once, by `Change::Exception`.
+/// label; the reader is told once, by `Change::Exception`, and that the
+/// values are stale, for it ended the subscription.
 #[test]
 fn an_exception_notification_changes_no_value() {
     let answer = |c: &Sent| match (c.target, c.method) {
@@ -579,17 +580,22 @@ fn an_exception_notification_changes_no_value() {
         let pdu = Script::notification2(4096, PROPERTY_CHANGED, true, data);
         assert!(!s.notify(&pdu));
     }
-    assert_eq!(gain(&s), ValueState::Current(Value::F32(0.0)));
+    assert_eq!(gain(&s), ValueState::Stale(Value::F32(0.0)));
     assert_eq!(
         s.mirror.object(4096).unwrap().label.as_deref(),
         Some("Gain")
     );
-    assert_eq!(s.changes(), [Change::Exception(4096)], "once while unread");
+    let changes = s.changes();
+    let told = |c: &Change| changes.iter().filter(|x| *x == c).count();
+    assert_eq!(told(&Change::Exception(4096)), 1, "once while unread");
+    assert_eq!(told(&Change::Object(4096)), 1, "no longer followed");
+    let id = oca_gain::PROP_GAIN;
+    assert_eq!(told(&Change::Property { ono: 4096, id }), 1, "stale");
     // The exception ended the subscription (AES70-1-2024 9.2.3): the same
     // data without the flag no longer reaches the mirror.
     let pdu = Script::notification2(4096, PROPERTY_CHANGED, false, &as_gain);
     s.notify(&pdu);
-    assert_eq!(gain(&s), ValueState::Current(Value::F32(0.0)));
+    assert_eq!(gain(&s), ValueState::Stale(Value::F32(0.0)));
 }
 
 /// A label read per object after `Live` on a large device, the feed not

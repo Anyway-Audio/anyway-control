@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Chase Fiore
 
 #![no_std]
+#![forbid(unsafe_code)]
 extern crate alloc;
 
 #[rustfmt::skip]

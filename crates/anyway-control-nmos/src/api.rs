@@ -30,6 +30,7 @@ use std::collections::BTreeMap;
 use serde::Serialize;
 use serde_json::Value;
 
+use crate::guard;
 use crate::id::Uuid;
 use crate::is04::{
     self, Device, Flow, Node, Receiver, ReceiverSubscription, Registration, Sender,
@@ -65,6 +66,7 @@ const READ: &[&str] = &["GET", "HEAD", "OPTIONS"];
 
 /// One HTTP request, as the caller's parser read it.
 #[derive(Clone, Copy, Debug)]
+#[non_exhaustive]
 pub struct Request<'a> {
     /// The method, as sent (`GET`, `PATCH`...). Compared exactly, as HTTP
     /// methods are case-sensitive.
@@ -74,9 +76,17 @@ pub struct Request<'a> {
     /// The `Origin` header, if any.
     pub origin: Option<&'a str>,
     /// The `Access-Control-Request-Headers` header of a preflight, if any.
+    /// Not echoed: a preflight is told [`guard::ALLOWED_REQUEST_HEADERS`].
     pub request_headers: Option<&'a str>,
     /// The body (empty if none).
     pub body: &'a [u8],
+    /// The `Host` header, if any. A request that can change state is
+    /// refused without one, and any request with one this server does not
+    /// answer to ([`guard`]).
+    pub host: Option<&'a str>,
+    /// The `Content-Type` header, if any. A `POST`, `PATCH` or `PUT` is
+    /// refused unless it is `application/json` ([`guard`]).
+    pub content_type: Option<&'a str>,
 }
 
 impl<'a> Request<'a> {
@@ -88,7 +98,28 @@ impl<'a> Request<'a> {
             origin: None,
             request_headers: None,
             body: b"",
+            host: None,
+            content_type: None,
         }
+    }
+
+    /// With a JSON body: the body, and `Content-Type: application/json`.
+    pub fn with_json(mut self, body: &'a [u8]) -> Request<'a> {
+        self.body = body;
+        self.content_type = Some("application/json");
+        self
+    }
+
+    /// With a `Host` header.
+    pub fn with_host(mut self, host: &'a str) -> Request<'a> {
+        self.host = Some(host);
+        self
+    }
+
+    /// With a `Content-Type` header.
+    pub fn with_content_type(mut self, content_type: &'a str) -> Request<'a> {
+        self.content_type = Some(content_type);
+        self
     }
 
     /// With a body.
@@ -121,7 +152,7 @@ pub struct HttpResponse {
 }
 
 impl HttpResponse {
-    fn new(status: u16) -> HttpResponse {
+    pub(crate) fn new(status: u16) -> HttpResponse {
         HttpResponse {
             status,
             headers: Vec::new(),
@@ -130,7 +161,7 @@ impl HttpResponse {
         }
     }
 
-    fn json<T: Serialize + ?Sized>(status: u16, value: &T) -> HttpResponse {
+    pub(crate) fn json<T: Serialize + ?Sized>(status: u16, value: &T) -> HttpResponse {
         let mut r = HttpResponse::new(status);
         match serde_json::to_vec(value) {
             Ok(body) => {
@@ -144,7 +175,7 @@ impl HttpResponse {
         }
     }
 
-    fn error(e: &NmosError) -> HttpResponse {
+    pub(crate) fn error(e: &NmosError) -> HttpResponse {
         let mut r = HttpResponse::new(e.code);
         r.headers.push(("Content-Type", "application/json".into()));
         r.body = serde_json::to_vec(e).unwrap_or_default();
@@ -160,8 +191,11 @@ impl HttpResponse {
     }
 }
 
-/// Which `Origin`s may read answers from a browser.
+/// Which `Origin`s (browser pages) may use the API: read its answers, and
+/// change things through it. A request with no `Origin` (a controller that
+/// is not a browser) is not affected. See [`guard`].
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Cors {
     /// These origins only (compared with ASCII case ignored). Empty, the
     /// default: no browser page may read the API (controllers that are
@@ -169,8 +203,14 @@ pub enum Cors {
     Listed(Vec<String>),
     /// Any origin (`Access-Control-Allow-Origin: *`): IS-04's relaxed
     /// development setting, "possibly not suitable for production". An
-    /// explicit opt-in.
+    /// explicit opt-in. **Any page of any site may also change things**
+    /// (after the preflight this policy answers): for a test bench only.
     Any,
+    /// Any origin may read (`Access-Control-Allow-Origin: *` on answers to
+    /// `GET` and `HEAD`), and only these origins may change anything. What
+    /// the specifications' CORS notes ask for, without opening writes to
+    /// every site.
+    AnyRead(Vec<String>),
 }
 
 impl Default for Cors {
@@ -180,14 +220,66 @@ impl Default for Cors {
 }
 
 impl Cors {
-    fn allows(&self, origin: &str) -> Option<String> {
+    fn listed(list: &[String], origin: &str) -> bool {
+        list.iter().any(|o| o.eq_ignore_ascii_case(origin))
+    }
+
+    /// Whether a page of this origin may change things (send any method
+    /// but `GET`, `HEAD` and `OPTIONS`).
+    pub fn allows_write(&self, origin: &str) -> bool {
+        match self {
+            Cors::Any => true,
+            Cors::Listed(list) | Cors::AnyRead(list) => Cors::listed(list, origin),
+        }
+    }
+
+    /// The `Access-Control-Allow-Origin` for an answer to `method` asked
+    /// from `origin`, if the origin may have one.
+    pub(crate) fn allows(&self, origin: &str, method: &str) -> Option<String> {
         match self {
             Cors::Any => Some("*".into()),
-            Cors::Listed(list) => list
-                .iter()
-                .any(|o| o.eq_ignore_ascii_case(origin))
-                .then(|| origin.to_string()),
+            Cors::Listed(list) => Cors::listed(list, origin).then(|| origin.to_string()),
+            Cors::AnyRead(list) => {
+                if Cors::listed(list, origin) {
+                    Some(origin.to_string())
+                } else {
+                    (!guard::changes_state(method)).then(|| "*".into())
+                }
+            }
         }
+    }
+
+    /// The answer to a preflight (`OPTIONS`) for a path that has the
+    /// methods `allow`: 200 with `Allow` when there is no `Origin`; for an
+    /// origin, the methods it may use (all of them if it may write, the
+    /// reading ones under [`Cors::AnyRead`]), or 403.
+    pub(crate) fn preflight(&self, origin: Option<&str>, allow: &[&str]) -> HttpResponse {
+        let Some(origin) = origin else {
+            let mut r = HttpResponse::new(200);
+            r.headers.push(("Allow", allow.join(", ")));
+            return r;
+        };
+        let methods: Vec<&str> = if self.allows_write(origin) {
+            allow.to_vec()
+        } else if matches!(self, Cors::AnyRead(_)) {
+            allow
+                .iter()
+                .copied()
+                .filter(|m| !guard::changes_state(m))
+                .collect()
+        } else {
+            return HttpResponse::error(&NmosError::new(403, "this origin may not use the API"));
+        };
+        let mut r = HttpResponse::new(200);
+        r.headers.push(("Allow", allow.join(", ")));
+        r.headers
+            .push(("Access-Control-Allow-Methods", methods.join(", ")));
+        r.headers.push((
+            "Access-Control-Allow-Headers",
+            guard::ALLOWED_REQUEST_HEADERS.into(),
+        ));
+        r.headers.push(("Access-Control-Max-Age", "3600".into()));
+        r
     }
 }
 
@@ -307,6 +399,7 @@ pub struct Api {
     senders: BTreeMap<Uuid, Side<SenderStaged>>,
     receivers: BTreeMap<Uuid, Side<ReceiverStaged>>,
     cors: Cors,
+    host_names: Vec<String>,
     changed: Vec<Registration>,
 }
 
@@ -331,6 +424,7 @@ impl Api {
             senders: BTreeMap::new(),
             receivers: BTreeMap::new(),
             cors,
+            host_names: Vec::new(),
             changed: Vec::new(),
         }
     }
@@ -346,7 +440,13 @@ impl Api {
         &mut self.resources
     }
 
-    /// The CORS policy.
+    /// The host names this server answers to, besides IP addresses and
+    /// `localhost` (see [`guard::host_allowed`]). None by default.
+    pub fn set_host_names(&mut self, names: Vec<String>) {
+        self.host_names = names;
+    }
+
+    /// Replaces the CORS policy.
     pub fn set_cors(&mut self, cors: Cors) {
         self.cors = cors;
     }
@@ -532,15 +632,26 @@ impl Api {
         face: &mut impl Face,
     ) -> HttpResponse {
         let path = req.target.split(['?', '#']).next().unwrap_or("");
-        let mut r = match segments(path) {
-            Some(seg) => self.route(req, &seg, now, face),
-            None => HttpResponse::error(&NmosError::not_found("no such path")),
+        // Before anything is done: the Host, the Origin and the
+        // Content-Type (see `guard`).
+        let checked = guard::Checked {
+            method: req.method,
+            host: req.host,
+            origin: req.origin,
+            content_type: req.content_type,
+        };
+        let mut r = match guard::check_source(&checked, &self.cors, &self.host_names) {
+            Err(e) => HttpResponse::error(&e),
+            Ok(()) => match segments(path) {
+                Some(seg) => self.route(req, &seg, now, face),
+                None => HttpResponse::error(&NmosError::not_found("no such path")),
+            },
         };
         if req.method == "HEAD" {
             r.send_body = false;
         }
         if let Some(origin) = req.origin {
-            if let Some(allow) = self.cors.allows(origin) {
+            if let Some(allow) = self.cors.allows(origin, req.method) {
                 r.headers.push(("Access-Control-Allow-Origin", allow));
                 r.headers.push((
                     "Access-Control-Expose-Headers",
@@ -594,33 +705,7 @@ impl Api {
     }
 
     fn preflight(&self, req: &Request<'_>, allow: &[&str]) -> HttpResponse {
-        let methods = allow.join(", ");
-        match req.origin {
-            None => {
-                let mut r = HttpResponse::new(200);
-                r.headers.push(("Allow", methods));
-                r
-            }
-            Some(origin) => match self.cors.allows(origin) {
-                // handle() adds Access-Control-Allow-Origin.
-                Some(_) => {
-                    let mut r = HttpResponse::new(200);
-                    r.headers.push(("Allow", methods.clone()));
-                    r.headers.push(("Access-Control-Allow-Methods", methods));
-                    r.headers.push((
-                        "Access-Control-Allow-Headers",
-                        req.request_headers
-                            .unwrap_or("Content-Type, Accept")
-                            .to_string(),
-                    ));
-                    r.headers.push(("Access-Control-Max-Age", "3600".into()));
-                    r
-                }
-                None => {
-                    HttpResponse::error(&NmosError::new(403, "this origin may not use the API"))
-                }
-            },
-        }
+        self.cors.preflight(req.origin, allow)
     }
 
     fn node_api(&mut self, req: &Request<'_>, rest: &[&str]) -> HttpResponse {
@@ -716,6 +801,9 @@ impl Api {
                     ),
                     ["staged"] => {
                         if req.method == "PATCH" {
+                            if let Err(e) = body_type(req) {
+                                return HttpResponse::error(&e);
+                            }
                             return match self.stage(sender, id, Body::Bytes(req.body), now, face) {
                                 Ok((status, body)) => HttpResponse::json(status, &body),
                                 Err(e) => HttpResponse::error(&e),
@@ -753,6 +841,9 @@ impl Api {
             }
             ["bulk", kind @ ("senders" | "receivers")] => {
                 if req.method == "POST" {
+                    if let Err(e) = body_type(req) {
+                        return HttpResponse::error(&e);
+                    }
                     let sender = *kind == "senders";
                     let items = match parse_bulk(req.body) {
                         Ok(items) => items,
@@ -982,6 +1073,16 @@ fn id_list<'a>(ids: impl Iterator<Item = &'a Uuid>) -> HttpResponse {
     HttpResponse::json(200, &v)
 }
 
+/// 415 unless the body is said to be JSON (see [`guard`]).
+fn body_type(req: &Request<'_>) -> Result<(), NmosError> {
+    guard::check_body_type(&guard::Checked {
+        method: req.method,
+        host: req.host,
+        origin: req.origin,
+        content_type: req.content_type,
+    })
+}
+
 fn method_not_allowed(allow: &[&str]) -> HttpResponse {
     let mut r = HttpResponse::error(&NmosError::new(405, "method not allowed on this path"));
     r.headers.push(("Allow", allow.join(", ")));
@@ -1026,14 +1127,36 @@ mod tests {
 
     #[test]
     fn cors_policies() {
-        assert_eq!(Cors::default().allows("http://a.example"), None);
-        assert_eq!(Cors::Any.allows("http://a.example").as_deref(), Some("*"));
-        let l = Cors::Listed(vec!["http://a.example".into()]);
+        let a = "http://a.example";
+        assert_eq!(Cors::default().allows(a, "GET"), None);
+        assert!(!Cors::default().allows_write(a));
+        assert_eq!(Cors::Any.allows(a, "PATCH").as_deref(), Some("*"));
+        assert!(Cors::Any.allows_write(a));
+        let l = Cors::Listed(vec![a.into()]);
         assert_eq!(
-            l.allows("HTTP://A.example").as_deref(),
+            l.allows("HTTP://A.example", "GET").as_deref(),
             Some("HTTP://A.example")
         );
-        assert_eq!(l.allows("http://b.example"), None);
-        assert_eq!(l.allows("null"), None);
+        assert_eq!(l.allows("http://b.example", "GET"), None);
+        assert_eq!(l.allows("null", "GET"), None);
+        // AnyRead: everyone reads, the listed write.
+        let r = Cors::AnyRead(vec![a.into()]);
+        assert_eq!(r.allows("http://b.example", "GET").as_deref(), Some("*"));
+        assert_eq!(r.allows("http://b.example", "PATCH"), None);
+        assert_eq!(r.allows(a, "PATCH").as_deref(), Some(a));
+        assert!(r.allows_write(a) && !r.allows_write("http://b.example"));
+        let pre = r.preflight(
+            Some("http://b.example"),
+            &["GET", "HEAD", "PATCH", "OPTIONS"],
+        );
+        assert_eq!(
+            (pre.status, pre.header("Access-Control-Allow-Methods")),
+            (200, Some("GET, HEAD, OPTIONS"))
+        );
+        let pre = r.preflight(Some(a), &["POST", "OPTIONS"]);
+        assert_eq!(
+            pre.header("Access-Control-Allow-Methods"),
+            Some("POST, OPTIONS")
+        );
     }
 }

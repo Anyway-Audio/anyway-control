@@ -277,13 +277,14 @@ impl State {
     }
 
     /// What a session may do now, and who it is; `None`: it may not stay.
-    fn grant(&self, facts: &Facts) -> Option<(Principal, Role)> {
+    /// Last, whether the peer is an approved one ([`Grant::assigned`]).
+    fn grant(&self, facts: &Facts) -> Option<(Principal, Role, bool)> {
         let mut principal = facts.base.principal.clone();
         let Some(channel) = &facts.channel else {
             return match self.book.mode {
-                _ if facts.trusted => Some((principal, facts.base.role)),
-                Mode::Open => Some((principal, facts.base.role)),
-                Mode::Secure => Some((principal, facts.base.role.min(Role::Viewer))),
+                _ if facts.trusted => Some((principal, facts.base.role, facts.base.assigned)),
+                Mode::Open => Some((principal, facts.base.role, facts.base.assigned)),
+                Mode::Secure => Some((principal, facts.base.role.min(Role::Viewer), false)),
                 // Strict, and any mode not known here.
                 _ => None,
             };
@@ -294,6 +295,7 @@ impl State {
             principal.kind = PrincipalKind::Paired;
             principal.name = Some(peer.name.clone());
         }
+        let approved = role.is_some();
         let role = match (self.book.mode, role) {
             (Mode::Open, _) => facts.base.role,
             (_, Some(role)) => role,
@@ -301,7 +303,7 @@ impl State {
             // In the strict mode the authorizer leaves it only the pairing.
             (_, None) => facts.base.role.min(Role::Viewer),
         };
-        Some((principal, role))
+        Some((principal, role, approved))
     }
 
     /// Whether a session proved the key of an approved admin.
@@ -982,10 +984,11 @@ impl Security {
 
     /// What a session about to open is granted; `None`: it may not open.
     pub(crate) fn admits(&self, facts: &Facts) -> Option<Grant> {
-        let (principal, role) = self.state().grant(facts)?;
+        let (principal, role, assigned) = self.state().grant(facts)?;
         let mut grant = facts.base.clone();
         grant.principal = principal;
         grant.role = role;
+        grant.assigned = assigned;
         Some(grant)
     }
 
@@ -1042,12 +1045,12 @@ impl Security {
         for (session, grant) in grants {
             match grant {
                 None => device.disconnect(session),
-                Some((principal, role)) => {
-                    let same = device
-                        .grant(session)
-                        .is_some_and(|g| g.role == role && g.principal == principal);
+                Some((principal, role, assigned)) => {
+                    let same = device.grant(session).is_some_and(|g| {
+                        g.role == role && g.principal == principal && g.assigned == assigned
+                    });
                     if !same {
-                        device.set_principal(session, principal, role);
+                        device.set_principal(session, principal, role, assigned);
                     }
                 }
             }

@@ -37,6 +37,25 @@ passed in, and answers come back as values.
   409 and 5xx cases, failover with a heartbeat first, exponential backoff,
   unregistration children first; registries picked from their TXT records.
 
+- **An IS-04 registry** (feature `registry`, `registry::Registry`): the
+  Registration API and the Query API of v1.0 to v1.3 as a request handler,
+  still with no I/O. Registrations are checked against the AMWA schemas of
+  the version asked (compiled in) and for referential integrity; a resource
+  held at another version answers 409; Nodes whose heartbeats stop are
+  removed with all that is theirs. Queries: resources of other versions
+  translated ("Upgrade Path"), `query.downgrade`, basic queries, RQL
+  (`and`, `or`, `not`, `eq`, `ne`, `gt`, `ge`, `lt`, `le`, `in`, `out`),
+  ancestry queries, and paging as IS-04 "APIs: Query Parameters" gives it.
+  Subscriptions and their data Grains (sync, added, removed, modified,
+  merged within `max_update_rate_ms`) for the WebSocket connections that
+  the program holds. `anyway-control-nmos-net` gives it sockets.
+- **A guard on every request** (`guard`): a request that can change state
+  is refused when a browser sent it for a page that may not write (its
+  `Origin`), when its body is not `application/json`, or when its `Host` is
+  not an IP address, `localhost` or a listed name. `api::Api` and the
+  registry apply it themselves: pass them the `Host`, `Origin` and
+  `Content-Type` headers (`api::Request`).
+
 It is a beta, the model for Anyway Route's NMOS node; first on crates.io at
 `0.1.0-beta.1`. Licensed
 AGPL-3.0-or-later, as the rest of Anyway Control.
@@ -82,8 +101,11 @@ assert!(!sender.locked());
 
 - No sockets: the HTTP listener and client, DNS-SD and timers belong to
   the program that serves the node (for Anyway, Anyway Route), as do the
-  peer, Host and size checks on requests. This crate gives it the
-  resources, the answers and the rules.
+  peer and size checks on requests. This crate gives it the resources, the
+  answers and the rules.
+- The registry keeps its state in memory, is one instance (no peering with
+  another registry), and has no TLS and no authorization. Unknown RQL
+  operators answer 501.
 - No SDP parser. A Receiver's transport file is held as text; the caller
   reads it and hands the parameters it found to
   `ReceiverPatch::fill_from_transport_file`.
@@ -121,3 +143,10 @@ AMWA examples read and write back unchanged. The schemas and examples are
 copied into `tests/fixtures/amwa` under their own licence (Apache-2.0, with
 the AMWA NOTICE kept; addresses in the examples were changed, see the
 README there). They are not part of the published package.
+
+The IS-04 schemas (v1.0.3, v1.1.3, v1.2.2, v1.3.3) are the exception: the
+registry checks registrations with them, so they are in `schemas/`,
+unchanged, each set with AMWA's LICENSE and NOTICE, and they are part of
+the published package. They are Apache-2.0; the rest of the crate is
+AGPL-3.0-or-later, so the package's licence is
+`AGPL-3.0-or-later AND Apache-2.0`.

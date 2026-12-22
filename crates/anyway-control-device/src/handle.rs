@@ -49,6 +49,7 @@ impl<T> fmt::Debug for Handle<T> {
 
 /// Why an object could not be added.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum AddError {
     /// The parent is not in this device.
     UnknownParent,

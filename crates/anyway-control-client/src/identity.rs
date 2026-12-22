@@ -26,6 +26,7 @@ pub struct Identity {
 
 /// One read of the device manager that goes into an [`Identity`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum IdentityRead {
     /// `GetProduct` (3.22): model and version.
     Product,
@@ -43,6 +44,7 @@ pub enum IdentityRead {
 /// What an [`IdentityRead`] answered.
 #[derive(Clone, Debug, PartialEq)]
 #[allow(deprecated)]
+#[non_exhaustive]
 pub enum IdentityAnswer {
     Product(OcaProduct),
     Manufacturer(OcaManufacturer),

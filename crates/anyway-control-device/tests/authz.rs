@@ -390,7 +390,7 @@ fn an_authorizer_is_wrapped_and_a_principal_changes() {
     };
     assert_eq!(set(&mut p, &mut dev), Err(OcaStatus::PermissionDenied));
     let paired = Principal::new(PrincipalKind::Paired).with_name("FOH");
-    assert!(dev.set_principal(p.session(), paired.clone(), Role::Operator));
+    assert!(dev.set_principal(p.session(), paired.clone(), Role::Operator, true));
     assert_eq!(set(&mut p, &mut dev), Err(OcaStatus::Locked));
     assert_eq!(dev.grant(p.session()).unwrap().principal, paired);
 }
