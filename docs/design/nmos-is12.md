@@ -1,0 +1,128 @@
+<!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
+<!-- Copyright (C) 2026 Chase Fiore -->
+
+# IS-12 and BCP-008: status monitoring
+
+How an Anyway device tells any NMOS controller whether each of its
+Receivers and Senders works. Written 2026-12-22. The model and the
+messages are `anyway-control-nmos`'s module `ncp` (feature `is12`, no
+I/O); the WebSocket is `anyway-control-nmos-net`'s module `ncp`.
+
+## Specifications followed
+
+Read as text, models and schemas; no implementation's source was read.
+
+| Specification | Version | Commit read |
+|---|---|---|
+| IS-12 NMOS Control Protocol | v1.0.1 | `e34b13a` |
+| MS-05-01 NMOS Control Architecture | v1.0.0 | `e21e206` |
+| MS-05-02 NMOS Control Framework | v1.0.0 | `85e13ee` |
+| BCP-008-01 Receiver Status Monitoring | v1.0.0 | `d9c8c02` |
+| BCP-008-02 Sender Status Monitoring | v1.0.0 | `051ff7f` |
+| NMOS Control Feature Sets, monitoring | no tag | `f44bc5a` |
+
+## The model
+
+| Object (role) | Object ID | Class |
+|---|---|---|
+| `root` | 1 | NcBlock (1.1) |
+| `root/DeviceManager` | 2 | NcDeviceManager (1.3.1) |
+| `root/ClassManager` | 3 | NcClassManager (1.3.2) |
+| `root/receivers`, `root/senders` | 4, 5 | NcBlock (1.1) |
+| `root/receivers/receiver-<IS-04 ID>` | 100 and up | NcReceiverMonitor (1.2.2.1) |
+| `root/senders/sender-<IS-04 ID>` | 100 and up | NcSenderMonitor (1.2.2.2) |
+
+- The first five object IDs are constant. A monitor's is not (`constantOid`
+  false) and is not used again after its Receiver or Sender goes. The role
+  is made from the IS-04 ID, so it is the same after a restart.
+- The class manager gives AMWA's own descriptors, compiled in unchanged
+  (`schemas/`, Apache-2.0), and the ten primitive types, for which AMWA
+  publishes no file. There is no class of our own.
+- A monitor's touchpoint is its Receiver or Sender.
+- `statusReportingDelay` publishes its bounds as a runtime constraint: 0 to
+  60 s in steps of 1, 3 by default.
+
+## What can be changed, and by whom
+
+A session has an access, given by the program for the peer: to read (the
+default), to operate, to administer.
+
+| | Read | Operate | Administer |
+|---|---|---|---|
+| Every property and counter; subscribe | yes | yes | yes |
+| `statusReportingDelay`, `autoResetCountersAndMessages`, `ResetCountersAndMessages` | 401 | yes | yes |
+| `userLabel` | 401 | 401 | yes, if the program keeps it |
+| `enabled` of a monitor, `deviceName`, `deviceRole`, `userInventoryCode` | 406 | 406 | 406 |
+
+- Anyway Route gives its NMOS peers **operate**. That is its own rule for
+  them: an IS-05 change is made as an operator, and over AES70 setting a
+  label needs an administrator (`OcaWorker.SetLabel` in
+  `tests/access_table.txt`). So no label can be set over NMOS there.
+- The three monitor settings change how a status is reported, never the
+  audio. They are shared by all controllers and last until the program
+  ends.
+- A label is kept by the program before it is shown or answered.
+- A browser page whose origin may only read gets read, whoever its peer is.
+  An origin that is not allowed is refused at the handshake (403).
+
+## How a status is made
+
+The program gives, a few times a second, a reading for each of the four
+domains: healthy, partially healthy (why), unhealthy (why), **not measured
+(why)**, or not used. `ncp::monitor` turns readings into what is shown:
+
+- Worse is shown at once. Better is shown once it has held for
+  `statusReportingDelay`, at the best level that has held that long.
+- At an activation (an IS-05 activation, also of the same parameters, or a
+  change made elsewhere) the connection and the stream read `Healthy`, and
+  no status gets worse until the delay is over. The counters and messages
+  are reset unless `autoResetCountersAndMessages` is off.
+- At a deactivation the overall, connection and stream statuses are
+  `Inactive` at once.
+- A new synchronisation source is at least `PartiallyHealthy` until it has
+  held for the delay, with "Source change from: ...".
+- A step to a less healthy state is counted; steps from or to a neutral
+  state are not.
+- A message stays as "Previously: ..." after a recovery. A message that was
+  reset comes back when what is read changes.
+
+**Not measured is never healthy.** The specifications have no value for "not
+known". It is shown as `PartiallyHealthy` (`SomeDown` for the link), with
+a message that starts "Not measured: ". The overall status then is at best
+partially healthy. The one exception is the specifications' own: in the
+first seconds after an activation a status MUST read `Healthy`, whatever is
+known.
+
+## Anyway Route's readings
+
+`crates/anyway-route-core/src/nmos/monitor.rs` in Anyway Route; its
+`docs/nmos.md` has the table a user reads.
+
+| Status | Measured from | Not measured when |
+|---|---|---|
+| Link | Linux: `carrier` of each interface. Any system: its address has gone. An interface that packets come in on is up | macOS and Windows, until packets come in on it |
+| Connection (Receiver) | The subscription's state; packets lost or too late in the last second (unhealthy); one of two ST 2022-7 paths silent (partially healthy) | Packets come and the first second is not yet counted |
+| Stream (Receiver) | A format it cannot play (unhealthy); the playout jumping again and again (partially healthy) | No packets |
+| Transmission (Sender) | The send's state; packets the network refused in the last second (unhealthy) | The engine has not looked at it yet |
+| Essence (Sender) | No input device, or too few inputs (unhealthy); the input short of audio (partially healthy). **Silence is not looked for** | Nothing is being sent |
+| Synchronisation | What times the stream: a locked PTP leader (healthy), a lost lock or a fall back to the stream's own packets (unhealthy; partially healthy while PTP is locked). `NotUsed` when the stream names no PTP clock, on the engine's own clock, or when the engine is the leader | The stream has no description yet |
+
+What no reading can see: whether the audio itself is right, whether a
+switch or the far end drops what a Sender sent, and a cable pulled on macOS
+or Windows while the address stays.
+
+## Limits
+
+| | |
+|---|---|
+| A message from a controller | 64 KiB (413 above, closed above 128 KiB); 256 commands |
+| One answer | 1 MiB of results; commands past it answer 413 and are not carried out |
+| Sessions | 16; 4 from one address |
+| Waiting for a controller that does not read | 64 messages or 4 MiB, then it is closed; 5 s for one write |
+| A silent peer | Pinged every 20 s, closed after 50 s |
+
+An unreadable message, or one command with no usable handle, is an `Error`
+message and nothing of the message is done. The connection stays open.
+
+No TLS and no authorization (BCP-003, IS-10): as the other NMOS APIs here.
+
