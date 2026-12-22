@@ -53,21 +53,32 @@ Every limit is a field of the piece's `Config`, with its default written in
 Added 12-22 after the review of this plan.
 
 **A registry that restarts.** It answers with nothing until its Nodes
-come back, which they do one heartbeat later. IS-04 gives a registry no
-identity to compare, so the sign is the order of events: a connection
-lost (refused or reset, or silence past the limit), then a sync that
-lacks what was held. So after **any** loss, what the new sync does not
-hold is not removed: it is kept, marked "not confirmed since" the loss,
-for a grace time (30 s by default: two of IS-04's 12 s expiry and a
-margin), counted from the end of that sync, so a registry that was away
-for long still gets the whole time. A second loss in that time starts
-it again after the next sync. What comes back in that time is as it was, with no event but its
-own change, if any. What has not come back when the time ends is removed
-then, as one batch under the removal budget. A sync with no loss before it
-removes at once. The person sees "the registry restarted? N not
-confirmed", not an empty matrix and a full one a moment later. A route in
-use is not touched by any of this: the mirror reports, it connects and
-disconnects nothing.
+come back, which they do one heartbeat later. (Changed 12-22 after the
+second review.)
+
+- *Which registry it is.* Every Grain carries the `source_id` of the
+  Query API instance that made it. The mirror keeps the one of its last
+  whole sync. After a loss, a first Grain with **the same** `source_id`
+  is the same instance, which lost nothing: what that Grain does not hold
+  is removed at once, as in any sync. A first Grain with **another**
+  `source_id`, or with none, may be a registry that has just started:
+  what it does not hold is kept, marked "not confirmed since" the loss,
+  for the grace time. A polled source has no Grains and so no identity:
+  after a loss it always has the grace time.
+- *The grace time* is 30 s by default (two of IS-04's 12 s expiry and a
+  margin), and **starts at the first whole sync after the loss**, not at
+  the loss: a registry that was away for long still gets all of it.
+- *It never starts again for an item that is already waiting.* Each sync
+  after a loss has its own deadline, for what that sync was the first
+  not to hold. A link that flaps every 20 s therefore cannot keep a ghost
+  for ever: an item absent since the first sync goes when the first
+  deadline comes, whatever was lost and found again meanwhile, and
+  whether the mirror is live or stale at that moment.
+- What comes back before its deadline is as it was, with no event but
+  its own change, if any. The person sees "the registry restarted? N not
+  confirmed", not an empty matrix and a full one a moment later. A route
+  in use is not touched by any of this: the mirror reports, it connects
+  and disconnects nothing.
 
 **Polled mode** (no subscriptions, or Grains too large). Two walks:
 
@@ -85,9 +96,59 @@ disconnects nothing.
 A Node's own Node API has no paging and no subscriptions: it is one read
 per kind, under the page's byte limit, on the same growing interval.
 
+**A registry without paging** (IS-04 lets a Query API leave it out: it
+then answers a list whole, with no `X-Paging-Until`). An answer with
+resources and without that header is taken as the whole list of its
+kind. There is then nowhere to go on from, so there is no ask for what
+changed: such a registry is read by full walks only, and a change is
+seen as late as a deletion (the freshness says the interval). A whole
+list over the page's byte limit cannot be asked for in halves: that kind
+is not read, what was held of it stays, it is counted ("N too large"),
+and the other kinds are read.
+
 **Too large.** The rows "one resource too large" and "a Grain of any
 size" in the table above. The test of each is that the mirror goes on
 showing everything else, and says what it left out.
+
+## A small device against a large registry
+
+Added 12-22 after the second review. 300 devices of ours are about
+10,200 resources; `Config::small()` holds 4,096 and 4 MiB. So a small
+device will often be full, read by polling (the first Grain of a kind is
+over its 1 MiB), and say "full: N left out". That is the right outcome
+for a list a person scrolls; it is not acceptable for what the device
+itself uses. So:
+
+- **What its own routes use is pinned** (`Mirror::set_pinned`, at most
+  256 resources: the Senders it receives from, their Flows, Sources,
+  Devices and Nodes). A pinned resource is never left out for fullness:
+  it is taken over the budget (by at most 256 times the bound for one
+  resource), and counted in what is held.
+- **Pinned resources are read first, by ID**, at the start of every full
+  walk of a polled registry (`GET .../senders/<id>`), before any page: a
+  walk of 10,200 resources at 16 a page is 640 calls, and what a route
+  uses must not wait for its turn in it. A 404 says it is gone (after
+  the grace time, if one runs).
+- **The six first Grains are taken one at a time**: the mirror asks for
+  the next kind's subscription only when the first Grain of the one
+  before has been applied, so only one first Grain is ever in memory
+  (16 MiB at most by default, 1 MiB small), not six.
+- What is left out is left out in the order met, and nothing held is put
+  out for it: the list does not flicker between two halves of a registry.
+
+## The packet time, not known
+
+SDPs are fetched only when a person acts (the table above, links). So
+before that, every Receiver that constrains the packet time, ours
+included, gives `bcp004::Verdict::Unknown` with one entry: the packet
+time, not known. Shown like any other doubt, most of a matrix would look
+doubtful for no fault of anyone. So the screens get a state of its own
+for exactly that verdict: **"nothing failed; only the packet time isn't
+known"**, light, next to "compatible", and resolved to a yes or a no
+when the person selects the cell (the SDP is then read). Every other
+`Unknown` (an unknown parameter or keyword, a set that cannot be read)
+keeps the doubtful state with its words. Route's page agent
+(a671644fce6550593) was told on 12-22.
 
 ## Pieces
 
@@ -146,6 +207,8 @@ network, then G to J, then K, L, M. C comes after B and before J.
    Raspberry Pis: a run that needs them is written out as commands.
 
 ## Not in phase 3
+
+- The listeners' move onto `anyway-http` (waits for its beta.11, and is done once), and with it the second review's point about places: a newcomer's connection protected for a short time, and evictions limited a second, so that one host with ever new addresses cannot throw an honest client's idle connection out each time.
 
 - Anything in Anyway Route: the engine, the page, the screens.
 - IS-08 (the per-channel columns), BCP-008 and IS-12 status (grey stays
