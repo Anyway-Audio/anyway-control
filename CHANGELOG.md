@@ -9,6 +9,8 @@ note were written under the old names and stay as written.
 
 ## Unreleased
 
+- For contributors: `publish.yml` takes `ref`, a full commit id on main's history, for a dry run only, so the whole check job can run on the merge commit before it is tagged (a pushed tag cannot be moved). A run with `dry_run` false refuses it, and the publish job does not start when it is set. docs/RELEASING.md, step 4.
+
 ## 0.1.0-beta.8 (2026-12-22), secure control (off by default), session limits, the mirror on a silent connection, an NMOS guard and registry
 
 The nine crates on crates.io move to `0.1.0-beta.8` together, each requiring the others at exactly that version. `anyway-trust`, new on crates.io, is a crate of Anyway Base and is required by a range. First what breaks and what to change, then what is new, then what of NMOS can be used.
