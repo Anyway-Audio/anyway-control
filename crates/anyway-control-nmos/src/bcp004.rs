@@ -449,7 +449,7 @@ impl StreamParams {
 }
 
 /// Whether a stream satisfies a Receiver's Constraint Sets.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Verdict {
     /// An enabled set is satisfied: the one of highest preference (the
     /// first of equals), by its place in the list.
@@ -467,14 +467,111 @@ pub enum Verdict {
         set: usize,
     },
     /// Every enabled set has a constraint the stream fails, or there is no
-    /// enabled set.
-    NotSatisfied,
+    /// enabled set. What was not met is said, for a person.
+    NotSatisfied(Unmet),
+}
+
+/// Why no Constraint Set was satisfied.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Unmet {
+    /// The enabled set the stream came nearest to, and the first thing it
+    /// failed there; `None` when no set is enabled.
+    pub nearest: Option<Failed>,
+    /// A set that is not enabled and that the stream would satisfy (the
+    /// most preferred, then the first): the device could take the stream
+    /// with a setting changed on it.
+    pub disabled_fit: Option<usize>,
+}
+
+/// The first constraint a stream failed in one Constraint Set.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Failed {
+    /// The set's place in the list.
+    pub set: usize,
+    /// The URN of the parameter: the first that failed, in the order of
+    /// [`FAILURE_ORDER`], then any other by its URN.
+    pub parameter: String,
+    /// What the stream has.
+    pub had: ParamValue,
+    /// What the set takes.
+    pub takes: ParamConstraint,
+    /// How many constraints of the set the stream failed.
+    pub failed: usize,
+}
+
+/// The order in which a failed parameter is said: what a person would
+/// put right first.
+pub const FAILURE_ORDER: [&str; 6] = [
+    MEDIA_TYPE,
+    SAMPLE_RATE,
+    CHANNEL_COUNT,
+    SAMPLE_DEPTH,
+    PACKET_TIME,
+    MAX_PACKET_TIME,
+];
+
+/// The most characters of a value shown to a person.
+const MAX_SHOWN: usize = 64;
+
+impl core::fmt::Display for ParamValue {
+    /// For a person. A string (a device's own text) is cut to 64
+    /// characters, with each control character shown as a space.
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            ParamValue::String(s) => {
+                for c in s.chars().take(MAX_SHOWN) {
+                    write!(f, "{}", if c.is_control() { ' ' } else { c })?;
+                }
+                Ok(())
+            }
+            ParamValue::Integer(i) => write!(f, "{i}"),
+            ParamValue::Number(n) => write!(f, "{n}"),
+            ParamValue::Boolean(b) => write!(f, "{b}"),
+            ParamValue::Rational(r) => match r.denominator {
+                None | Some(1) => write!(f, "{}", r.numerator),
+                Some(d) => write!(f, "{}/{d}", r.numerator),
+            },
+        }
+    }
+}
+
+impl core::fmt::Display for ParamConstraint {
+    /// What it takes, for a person: "48000 or 96000", "1 to 8", "at most
+    /// 1". At most eight values of an `enum` are written.
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        let mut wrote = false;
+        if !self.any_of.is_empty() {
+            for (i, v) in self.any_of.iter().take(8).enumerate() {
+                if i > 0 {
+                    f.write_str(" or ")?;
+                }
+                write!(f, "{v}")?;
+            }
+            if self.any_of.len() > 8 {
+                f.write_str(" or others")?;
+            }
+            wrote = true;
+        }
+        let range = match (&self.minimum, &self.maximum) {
+            (Some(a), Some(b)) if a == b => Some(format!("{a}")),
+            (Some(a), Some(b)) => Some(format!("{a} to {b}")),
+            (Some(a), None) => Some(format!("at least {a}")),
+            (None, Some(b)) => Some(format!("at most {b}")),
+            (None, None) => None,
+        };
+        match range {
+            Some(range) if wrote => write!(f, ", {range}"),
+            Some(range) => f.write_str(&range),
+            None if wrote => Ok(()),
+            None => f.write_str("anything"),
+        }
+    }
 }
 
 impl Verdict {
     /// Whether the connection is one the Receiver says it takes.
     pub fn is_satisfied(&self) -> bool {
-        !matches!(self, Verdict::NotSatisfied)
+        !matches!(self, Verdict::NotSatisfied(_))
     }
 }
 
@@ -484,32 +581,80 @@ impl Verdict {
 pub fn evaluate(sets: &[ConstraintSet], stream: &StreamParams) -> Verdict {
     let mut best: Option<(usize, i8)> = None;
     let mut unevaluated: Option<usize> = None;
-    for (i, set) in sets.iter().enumerate().filter(|(_, s)| s.enabled) {
-        let mut evaluated = 0;
-        let ok = set
-            .constraints
-            .iter()
-            .all(|(urn, c)| match stream.0.get(urn) {
-                Some(v) => {
-                    evaluated += 1;
-                    c.admits(v)
+    let mut nearest: Option<Failed> = None;
+    let mut disabled_fit: Option<(usize, i8)> = None;
+    for (i, set) in sets.iter().enumerate() {
+        let (evaluated, failed) = failures(i, set, stream);
+        match failed {
+            // Not enabled: it only counts as a hint, and only when the
+            // stream was seen to fit it.
+            None if !set.enabled => {
+                if evaluated > 0 && disabled_fit.is_none_or(|(_, p)| set.preference > p) {
+                    disabled_fit = Some((i, set.preference));
                 }
-                None => true,
-            });
-        if !ok {
-            continue;
-        }
-        if evaluated == 0 {
-            unevaluated.get_or_insert(i);
-        } else if best.is_none_or(|(_, p)| set.preference > p) {
-            best = Some((i, set.preference));
+            }
+            _ if !set.enabled => {}
+            None if evaluated == 0 => {
+                unevaluated.get_or_insert(i);
+            }
+            None => {
+                if best.is_none_or(|(_, p)| set.preference > p) {
+                    best = Some((i, set.preference));
+                }
+            }
+            Some(f) => {
+                // The nearest: the fewest failures, then the preferred,
+                // then the first.
+                let nearer = nearest.as_ref().is_none_or(|n| {
+                    f.failed < n.failed
+                        || (f.failed == n.failed && set.preference > sets[n.set].preference)
+                });
+                if nearer {
+                    nearest = Some(f);
+                }
+            }
         }
     }
     match (best, unevaluated) {
         (Some((set, preference)), _) => Verdict::Satisfied { set, preference },
         (None, Some(set)) => Verdict::NotEvaluated { set },
-        (None, None) => Verdict::NotSatisfied,
+        (None, None) => Verdict::NotSatisfied(Unmet {
+            nearest,
+            disabled_fit: disabled_fit.map(|(i, _)| i),
+        }),
     }
+}
+
+/// How many of `set`'s constraints could be evaluated, and the first the
+/// stream failed (with how many it failed), if any.
+fn failures(index: usize, set: &ConstraintSet, stream: &StreamParams) -> (usize, Option<Failed>) {
+    let mut evaluated = 0;
+    let mut failed: Vec<(&String, &ParamConstraint, &ParamValue)> = Vec::new();
+    for (urn, c) in &set.constraints {
+        if let Some(v) = stream.0.get(urn) {
+            evaluated += 1;
+            if !c.admits(v) {
+                failed.push((urn, c, v));
+            }
+        }
+    }
+    let place = |urn: &str| {
+        FAILURE_ORDER
+            .iter()
+            .position(|known| *known == urn)
+            .unwrap_or(FAILURE_ORDER.len())
+    };
+    // Stable: those with no place keep the order of their URNs.
+    failed.sort_by_key(|(urn, _, _)| place(urn));
+    let count = failed.len();
+    let first = failed.first().map(|(urn, c, v)| Failed {
+        set: index,
+        parameter: (*urn).clone(),
+        had: (*v).clone(),
+        takes: (*c).clone(),
+        failed: count,
+    });
+    (evaluated, first)
 }
 
 #[cfg(test)]
@@ -603,14 +748,8 @@ mod tests {
                 preference: 10
             }
         );
-        assert_eq!(
-            evaluate(&sets, &stream(8, 48000, 1.0)),
-            Verdict::NotSatisfied
-        );
-        assert_eq!(
-            evaluate(&sets, &stream(2, 44100, 1.0)),
-            Verdict::NotSatisfied
-        );
+        assert!(!evaluate(&sets, &stream(8, 48000, 1.0)).is_satisfied());
+        assert!(!evaluate(&sets, &stream(2, 44100, 1.0)).is_satisfied());
         // Both satisfied: the preferred one.
         let both = vec![sets[0].clone(), {
             let mut s = sets[0].clone();
@@ -625,13 +764,10 @@ mod tests {
             }
         );
         // No set, and no enabled set: not satisfied.
-        assert_eq!(evaluate(&[], &stream(2, 48000, 1.0)), Verdict::NotSatisfied);
+        assert!(!evaluate(&[], &stream(2, 48000, 1.0)).is_satisfied());
         let mut off = sets.clone();
         off[0].enabled = false;
-        assert_eq!(
-            evaluate(&off, &stream(2, 48000, 1.0)),
-            Verdict::NotSatisfied
-        );
+        assert!(!evaluate(&off, &stream(2, 48000, 1.0)).is_satisfied());
     }
 
     #[test]
@@ -711,5 +847,130 @@ mod tests {
         let s = ConstraintSet::from_json(&json!({"urn:x-nmos:cap:meta:new": 1, SAMPLE_DEPTH: {}}))
             .unwrap();
         assert_eq!(s.constraints.len(), 1);
+    }
+
+    /// The receiver of the screens' examples: L24, 48 kHz, 2 channels,
+    /// 1 ms.
+    fn takes() -> ConstraintSet {
+        ConstraintSet::labelled("stereo")
+            .media_types(&["audio/L24"])
+            .sample_rates(&[48000])
+            .channel_count(2, 2)
+            .sample_depths(&[24])
+            .packet_times(&[1.0])
+    }
+
+    fn unmet(sets: &[ConstraintSet], stream: &StreamParams) -> Unmet {
+        match evaluate(sets, stream) {
+            Verdict::NotSatisfied(u) => u,
+            other => panic!("satisfied: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn what_failed_is_said_first_failure_in_the_screens_order() {
+        let sets = [takes()];
+        let audio = |media: &str, ch, rate, depth, ptime| {
+            StreamParams::audio(media, ch, Rational::new(rate, 1), depth, Some(ptime))
+        };
+        // Everything wrong at once: the media type is said.
+        let u = unmet(&sets, &audio("audio/AM824", 8, 96000, 16, 0.125));
+        let f = u.nearest.expect("a set to compare with");
+        assert_eq!((f.set, f.parameter.as_str(), f.failed), (0, MEDIA_TYPE, 5));
+        assert_eq!(f.had, ParamValue::String("audio/AM824".into()));
+        assert_eq!(f.takes.any_of, [ParamValue::String("audio/L24".into())]);
+        // Then, one after another as each is put right.
+        for (stream, urn) in [
+            (audio("audio/L24", 8, 96000, 16, 0.125), SAMPLE_RATE),
+            (audio("audio/L24", 8, 48000, 16, 0.125), CHANNEL_COUNT),
+            (audio("audio/L24", 2, 48000, 16, 0.125), SAMPLE_DEPTH),
+            (audio("audio/L24", 2, 48000, 24, 0.125), PACKET_TIME),
+        ] {
+            let f = unmet(&sets, &stream).nearest.unwrap();
+            assert_eq!(f.parameter, urn);
+        }
+        assert!(evaluate(&sets, &audio("audio/L24", 2, 48000, 24, 1.0)).is_satisfied());
+        // A constraint this crate has no name for is said after the known
+        // ones, by its URN.
+        let odd = takes().with(
+            "urn:x-example:cap:odd",
+            ParamConstraint::any_of([ParamValue::Integer(1)]),
+        );
+        let mut stream = audio("audio/L24", 2, 48000, 24, 1.0);
+        stream
+            .0
+            .insert("urn:x-example:cap:odd".into(), ParamValue::Integer(2));
+        let f = unmet(&[odd], &stream).nearest.unwrap();
+        assert_eq!(f.parameter, "urn:x-example:cap:odd");
+    }
+
+    #[test]
+    fn the_words_come_from_the_nearest_set() {
+        // Two sets: one fails on everything, one only on the channels.
+        let far = ConstraintSet::labelled("far")
+            .media_types(&["audio/L16"])
+            .sample_rates(&[44100])
+            .channel_count(1, 1);
+        let near = takes();
+        let stream = StreamParams::audio("audio/L24", 8, Rational::new(48000, 1), 24, Some(1.0));
+        let f = unmet(&[far.clone(), near.clone()], &stream)
+            .nearest
+            .unwrap();
+        assert_eq!(
+            (f.set, f.parameter.as_str(), f.failed),
+            (1, CHANNEL_COUNT, 1)
+        );
+        assert_eq!(f.had, ParamValue::Integer(8));
+        // Of two equally near, the more preferred; then the first.
+        let mut liked = takes();
+        liked.preference = 10;
+        liked.label = Some("liked".into());
+        let f = unmet(&[near.clone(), liked], &stream).nearest.unwrap();
+        assert_eq!(f.set, 1);
+        let f = unmet(&[near.clone(), near], &stream).nearest.unwrap();
+        assert_eq!(f.set, 0);
+    }
+
+    #[test]
+    fn a_set_that_is_not_enabled_but_would_fit_is_said() {
+        let mut off = ConstraintSet::labelled("eight")
+            .media_types(&["audio/L24"])
+            .channel_count(8, 8);
+        off.enabled = false;
+        let stream = StreamParams::audio("audio/L24", 8, Rational::new(48000, 1), 24, Some(1.0));
+        let u = unmet(&[takes(), off.clone()], &stream);
+        assert_eq!(u.disabled_fit, Some(1));
+        assert_eq!(u.nearest.unwrap().parameter, CHANNEL_COUNT);
+        // With no enabled set at all there is nothing to compare with.
+        let u = unmet(&[off.clone()], &stream);
+        assert_eq!((u.nearest, u.disabled_fit), (None, Some(0)));
+        // A disabled set that would not fit either is not offered.
+        let stream = StreamParams::audio("audio/L24", 4, Rational::new(48000, 1), 24, Some(1.0));
+        assert_eq!(unmet(&[takes(), off], &stream).disabled_fit, None);
+        // Nothing at all: no set, no hint.
+        let u = unmet(&[], &stream);
+        assert_eq!((u.nearest, u.disabled_fit), (None, None));
+    }
+
+    #[test]
+    fn what_a_constraint_takes_is_written_for_a_person() {
+        let c = ParamConstraint::any_of([ParamValue::String("audio/L24".into())]);
+        assert_eq!(c.to_string(), "audio/L24");
+        let c = ParamConstraint::any_of([r(48000, 1), r(96000, 1)]);
+        assert_eq!(c.to_string(), "48000 or 96000");
+        let c = ParamConstraint::range(Some(ParamValue::Integer(1)), Some(ParamValue::Integer(8)));
+        assert_eq!(c.to_string(), "1 to 8");
+        let c = ParamConstraint::range(Some(ParamValue::Integer(2)), Some(ParamValue::Integer(2)));
+        assert_eq!(c.to_string(), "2");
+        let c = ParamConstraint::range(None, Some(ParamValue::Number(1.0)));
+        assert_eq!(c.to_string(), "at most 1");
+        let c = ParamConstraint::range(Some(r(30000, 1001)), None);
+        assert_eq!(c.to_string(), "at least 30000/1001");
+        assert_eq!(ParamValue::Number(0.125).to_string(), "0.125");
+        assert_eq!(ParamValue::Boolean(true).to_string(), "true");
+        // A device's own text is shown cut and without control characters.
+        let long = ParamValue::String(format!("a\u{0}b\n{}", "x".repeat(300)));
+        let shown = long.to_string();
+        assert!(shown.starts_with("a b ") && shown.chars().count() <= 64);
     }
 }

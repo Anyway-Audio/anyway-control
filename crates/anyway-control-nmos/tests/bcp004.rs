@@ -108,10 +108,7 @@ fn amwa_level_bx_example_takes_what_it_says() {
             preference: 0
         }
     );
-    assert_eq!(
-        evaluate(&sets, &stream(8, 96000, 1.0)),
-        Verdict::NotSatisfied
-    );
+    assert!(!evaluate(&sets, &stream(8, 96000, 1.0)).is_satisfied());
     assert_eq!(
         evaluate(&sets, &stream(4, 96000, 1.0)),
         Verdict::Satisfied {
@@ -119,10 +116,7 @@ fn amwa_level_bx_example_takes_what_it_says() {
             preference: 0
         }
     );
-    assert_eq!(
-        evaluate(&sets, &stream(16, 48000, 1.0)),
-        Verdict::NotSatisfied
-    );
+    assert!(!evaluate(&sets, &stream(16, 48000, 1.0)).is_satisfied());
     // With the packet time unknown, the rest decides.
     let mut unknown = stream(8, 48000, 1.0);
     unknown.0.remove(PACKET_TIME);
