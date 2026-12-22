@@ -2415,6 +2415,7 @@ mod control_network {
         r.host.lock().set_control_network(ControlNetworkFacts {
             port: 65000,
             interfaces: vec![interface()],
+            ..Default::default()
         });
         let mut p = r.peer(Role::Viewer);
         let on = objects::CONTROL_NETWORK;
@@ -2435,10 +2436,6 @@ mod control_network {
             (roles,)
         };
         assert_eq!(path, [numbers::roles::CONTROL_NETWORK]);
-        let (list,): (Vec<Vec<u8>>,) = p
-            .call(&mut r.dev, on, an::GET_SYSTEM_INTERFACES, &())
-            .unwrap();
-        assert_eq!(list.len(), 1);
         let i = interface();
         let mut params = Vec::new();
         1u16.encode(&mut params).unwrap();
@@ -2456,9 +2453,46 @@ mod control_network {
         let mut address = Vec::new();
         i.address.encode(&mut address).unwrap();
         65000u16.encode(&mut address).unwrap();
+        // The 2018 structure: two blobs, no length before them.
         let mut expected = to_bytes(&params).unwrap();
         expected.extend(to_bytes(&address).unwrap());
-        assert_eq!(list[0], expected);
+        let mut raw = vec![0u8, 1];
+        raw.extend(&expected);
+        assert_eq!(raw_interfaces(&mut r, &mut p), raw);
+    }
+
+    /// The parameter bytes of GetSystemInterfaces' response, as on the wire.
+    fn raw_interfaces(r: &mut Rig, p: &mut Peer) -> Vec<u8> {
+        use anyway_control_device::ocp1::{decode_pdu, encode_pdu, Command, Pdu};
+        let mut buf = Vec::new();
+        let command = Command::with_params(
+            9,
+            objects::CONTROL_NETWORK,
+            an::GET_SYSTEM_INTERFACES,
+            &(),
+            &mut buf,
+        )
+        .unwrap();
+        let mut pdu = Vec::new();
+        encode_pdu(
+            &Pdu::Commands {
+                response_required: true,
+                messages: vec![command],
+            },
+            &mut pdu,
+        )
+        .unwrap();
+        for back in p.send_raw(&mut r.dev, &pdu) {
+            let decoded = decode_pdu(&back).unwrap();
+            if let Pdu::Responses(rs) = decoded.pdu {
+                if let Some(x) = rs.iter().find(|x| x.handle == 9) {
+                    assert_eq!(x.status, 0);
+                    assert_eq!(x.param_count, 1);
+                    return x.params.to_vec();
+                }
+            }
+        }
+        panic!("no response");
     }
 
     #[test]
@@ -2499,5 +2533,52 @@ mod control_network {
         // Nothing changed.
         let (label,): (String,) = viewer.call(&mut r.dev, on, an::GET_LABEL, &()).unwrap();
         assert_eq!(label, numbers::roles::CONTROL_NETWORK);
+    }
+
+    fn service_of(r: &mut Rig, p: &mut Peer) -> String {
+        let (id,): (Vec<u8>,) = p
+            .call(
+                &mut r.dev,
+                objects::CONTROL_NETWORK,
+                an::GET_SERVICE_ID,
+                &(),
+            )
+            .unwrap();
+        String::from_utf8(id).unwrap()
+    }
+
+    #[test]
+    fn the_service_name_is_the_announced_one_and_follows_a_rename() {
+        let mut r = rig();
+        let mut p = r.peer(Role::Viewer);
+        let name = r.host.lock().settings().name.clone();
+        assert_eq!(service_of(&mut r, &mut p), name);
+        r.host.lock().set_control_network(ControlNetworkFacts {
+            service_name: Some(format!("{name} (2)")),
+            ..Default::default()
+        });
+        assert_eq!(service_of(&mut r, &mut p), format!("{name} (2)"));
+    }
+
+    #[test]
+    fn a_device_name_that_shows_nothing_or_is_long_gets_the_instance_rules() {
+        let mut r = rig();
+        let mut p = r.peer(Role::Viewer);
+        let service = |r: &mut Rig, p: &mut Peer, n: &str| {
+            r.host.lock().set_name_unchecked(n);
+            service_of(r, p)
+        };
+        assert_eq!(service(&mut r, &mut p, ""), "AES70 device");
+        assert_eq!(service(&mut r, &mut p, "   "), "AES70 device");
+        assert_eq!(service(&mut r, &mut p, "\u{200b}\t"), "AES70 device");
+        assert_eq!(service(&mut r, &mut p, "Amp\u{7}1"), "Amp 1");
+        assert_eq!(service(&mut r, &mut p, &"x".repeat(100)).len(), 63);
+        // An announced name that shows nothing is not used.
+        r.host.lock().set_name_unchecked("Amp");
+        r.host.lock().set_control_network(ControlNetworkFacts {
+            service_name: Some("  ".into()),
+            ..Default::default()
+        });
+        assert_eq!(service_of(&mut r, &mut p), "Amp");
     }
 }

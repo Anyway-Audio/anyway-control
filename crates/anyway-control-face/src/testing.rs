@@ -611,6 +611,12 @@ impl VirtualHost {
         self.takes_unicast = on;
     }
 
+    /// Sets the name as it is, with no check and no save, to try what
+    /// reads it with names a rename would refuse.
+    pub fn set_name_unchecked(&mut self, name: &str) {
+        self.settings.name = name.to_string();
+    }
+
     /// Sets what [`Host::control_network`] answers.
     pub fn set_control_network(&mut self, facts: ControlNetworkFacts) {
         self.control = facts;

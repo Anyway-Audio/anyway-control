@@ -35,6 +35,7 @@ pub struct FaceOptions {
 
 /// The face's objects on a device.
 #[derive(Clone, Copy, Debug)]
+#[non_exhaustive]
 pub struct Face {
     pub transport: Handle<Transport>,
     pub device: Handle<AnywayDevice>,

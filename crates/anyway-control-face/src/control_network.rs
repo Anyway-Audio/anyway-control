@@ -15,18 +15,17 @@ use alloc::vec::Vec;
 
 use anyway_control_device::generated::{OcaApplicationNetwork, OcaControlNetwork, OcaRoot};
 use anyway_control_device::model::{
-    OcaApplicationNetworkServiceID, OcaNetworkControlProtocol, OcaNetworkLinkType,
-    OcaNetworkSystemInterfaceDescriptor, OcaStatus, OCA_CONTROL_NETWORK,
+    oca_application_network as an, MethodId, OcaApplicationNetworkServiceID,
+    OcaNetworkControlProtocol, OcaNetworkLinkType, OcaNetworkSystemInterfaceDescriptor, OcaStatus,
+    OCA_CONTROL_NETWORK,
 };
 use anyway_control_device::ocp1::Encode;
-use anyway_control_device::{impl_object, Context, MAX_TEXT_LEN};
+use anyway_control_device::{ClassDispatch, Context, Object, MAX_TEXT_LEN};
+use anyway_control_discovery::instance_name;
 
 use crate::host::{with, Cell};
 use crate::model::SystemInterface;
 use crate::numbers::roles;
-
-/// The longest service name, in bytes: one DNS label (RFC 6763 4.1.1).
-const SERVICE_NAME_MAX: usize = 63;
 
 /// The version of the AES70-3-2018 5.6.4.1 parameters structure.
 const PARAMETERS_VERSION: u16 = 1;
@@ -108,28 +107,17 @@ impl OcaApplicationNetwork for ControlNetwork {
         Ok(cx.tree().parent(cx.this()).unwrap_or(0))
     }
 
-    /// The device's name as its DNS-SD instance name is cut (AES70-3-2018
-    /// 5.3 names the service after this property); a conflict rename of the
-    /// announcement is not followed.
+    /// The DNS-SD service name the device announces (AES70-3-2018 5.2.2
+    /// registers the service under this property's value): the host's
+    /// `service_name`, which follows a conflict rename, else the instance
+    /// name the device's name gives ([`instance_name`]).
     fn get_service_id(
         &mut self,
         _cx: &mut Context<'_>,
     ) -> Result<OcaApplicationNetworkServiceID, OcaStatus> {
         Ok(with(&*self.cell, |h| {
-            cut(h.name(), SERVICE_NAME_MAX).as_bytes().to_vec()
+            service_name(h.control_network().service_name, h.name()).into_bytes()
         }))
-    }
-
-    fn get_system_interfaces(
-        &mut self,
-        _cx: &mut Context<'_>,
-    ) -> Result<Vec<OcaNetworkSystemInterfaceDescriptor>, OcaStatus> {
-        let facts = with(&*self.cell, |h| h.control_network());
-        facts
-            .interfaces
-            .iter()
-            .map(|i| descriptor(i, facts.port))
-            .collect()
     }
 
     /// From the root block's member down to it, the root block not in it.
@@ -158,4 +146,62 @@ impl OcaControlNetwork for ControlNetwork {
     }
 }
 
-impl_object!(ControlNetwork, OcaControlNetwork, OCA_CONTROL_NETWORK);
+/// The service name: the one the host announces, else the instance name
+/// of the device's name (control characters as spaces, invisible ends
+/// trimmed, cut to one DNS label, a default when nothing shows). A name the
+/// host gives that shows nothing is not used.
+fn service_name(announced: Option<String>, device_name: &str) -> String {
+    match announced {
+        Some(n) if !instance_name(&n, "").is_empty() && n.chars().any(|c| !c.is_whitespace()) => n,
+        _ => instance_name(device_name, ""),
+    }
+}
+
+impl Object for ControlNetwork {
+    fn class(&self) -> &'static anyway_control_device::model::ClassInfo {
+        &OCA_CONTROL_NETWORK
+    }
+
+    /// GetSystemInterfaces is written here: the model types a descriptor
+    /// as one blob, which would put a length before the 2018 structure a
+    /// 2018 controller reads (two blobs, no length of their own). Every
+    /// other method is the generated class dispatch.
+    fn dispatch(
+        &mut self,
+        cx: &mut Context<'_>,
+        method: MethodId,
+        param_count: u8,
+        params: &[u8],
+        out: &mut Vec<u8>,
+    ) -> Result<u8, OcaStatus> {
+        if method != an::GET_SYSTEM_INTERFACES {
+            return <Self as ClassDispatch<dyn OcaControlNetwork>>::dispatch_class(
+                self,
+                cx,
+                method,
+                param_count,
+                params,
+                out,
+            );
+        }
+        if param_count != 0 || !params.is_empty() {
+            return Err(OcaStatus::BadFormat);
+        }
+        let facts = with(&*self.cell, |h| h.control_network());
+        let items = facts
+            .interfaces
+            .iter()
+            .map(|i| descriptor(i, facts.port))
+            .collect::<Result<Vec<_>, _>>()?;
+        let count = u16::try_from(items.len()).map_err(|_| OcaStatus::DeviceError)?;
+        count.encode(out).map_err(|_| OcaStatus::DeviceError)?;
+        for item in items {
+            out.extend_from_slice(&item);
+        }
+        Ok(1)
+    }
+
+    fn as_any_mut(&mut self) -> &mut dyn core::any::Any {
+        self
+    }
+}

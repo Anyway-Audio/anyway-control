@@ -471,6 +471,10 @@ pub struct ControlNetworkFacts {
     /// The TCP port the device listens on for OCP.1; 0 when the host does
     /// not say.
     pub port: u16,
+    /// The DNS-SD service (instance) name the device announces now,
+    /// collision renames included; `None` when the host does not say, and
+    /// the control network object then derives it from the device name.
+    pub service_name: Option<String>,
     /// The system interfaces the device is served on; none when the host
     /// does not say.
     pub interfaces: Vec<SystemInterface>,
