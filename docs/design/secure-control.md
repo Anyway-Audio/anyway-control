@@ -1,7 +1,7 @@
 # Secure control: approved controllers only
 
 What is built, how it works, and what it stops and does not. The code:
-`crates/anyway-trust` (keys, pairing, the store; no I/O) and
+`anyway-trust` (keys, pairing, the store; no I/O; a crate of Anyway Base) and
 `anyway-control-net`, feature `secure` (the transport and the rules). **Off
 by default**: a server without a `Security` is as it was, and a new
 `Security` is in the open mode, which is as it was but for what
@@ -173,82 +173,22 @@ over plain loopback, which this does not touch. Telling the accounts of one
 machine apart would not change that. Sessions already open are served
 throughout, up to 32 ms late at 2,000 a second.
 
-## Pairing: the six digits
+## Pairing
 
-The two ends already have a TLS session, so nobody can read or change what
-they say. What they do not know is *whose* key is at the other end. Someone
-in the middle would hold two sessions, one to each. The digits find that
-out.
+The controller shows six digits; someone who already controls the device
+types them there. Both ends make them from their keys, the TLS session and
+two random numbers, one of which the controller commits to first, so someone
+in the middle cannot search for a match: each request is one chance in a
+million, and there are at most 8 in the life of one code. A device can also
+make a line to paste or show as a QR code, which names its key and holds a
+one-time secret. The protocol, its reasons, limits and formats are in
+`anyway-trust`'s design, [pairing.md](https://github.com/Anyway-Audio/anyway-base/blob/main/docs/design/pairing.md).
+What is this side's:
 
-The protocol is a short authentication string with a commitment, as in
-ZRTP (RFC 6189, 4.4.1.1) and Bluetooth's numeric comparison (S. Vaudenay,
-"Secure Communications over Insecure Channels Based on Short Authenticated
-Strings", CRYPTO 2005). SHA-256 and HMAC come from the RustCrypto crates.
-
-1. The controller picks 32 random bytes `Nr` and sends their hash `C`, its
-   name and what the pairing is for.
-2. The device answers with 32 random bytes `Na`.
-3. The controller sends `Nr`. The device checks it against `C`.
-4. Both compute the digits: the first 8 bytes of
-   `H("anyway-trust pair code v1", purpose, device fingerprint, controller
-   fingerprint, exporter, name, C, Na, Nr)`, modulo 1,000,000.
-
-`H(label, fields...)` is SHA-256 over the label and then each field, each
-behind its length as 8 bytes, big-endian. `C` is
-`H("anyway-trust pair commit v1", Nr)`. The exporter is 32 bytes of the TLS
-session (RFC 8446 7.5) under `EXPORTER-anyway-pairing-v1`.
-
-**Why someone in the middle cannot guess.** To get in, its two sessions
-must show the same digits. In the session with the controller it must send
-`Na` before it sees `Nr`; in the session with the device it must commit to
-`Nr` before it sees `Na`. So in each it is bound before it can compute the
-digits, and cannot search: each request is one draw at one in a million.
-**Without the commitment it could search**: the digits would depend on
-values it may still choose after it knows the target, and a million hashes
-find a match. The first design had the digits come from the two keys and
-the exporter only, which has exactly that fault: whoever plays the TLS
-server chooses its random bytes after it has seen the client's. The
-commitment is the correction.
-
-**Limits.** Digits live 120 s on both ends. A device takes 6 requests from
-strangers in a burst, then one a minute, so an attacker gets at most 8 draws
-in the life of one code: 8 in a million for each time a person pairs. At
-most 4 requests wait. Three wrong codes in a row drop every request and
-pause pairing for 60 s; a wrong code 10 minutes after the last one counts as
-the first. Typed digits are compared in constant time and
-against every waiting request; two requests with the same digits are both
-left out. All of this is in memory and by a clock that only goes forward.
-
-**The digits are not a secret.** They can be read out on any telephone. That
-is why this is not a password-authenticated exchange (SPAKE2, CPace), where
-whoever hears the digits in time gets in, and whose Rust crates say
-themselves that nobody has audited them.
-
-**Both ends must be sure.** Typing the digits on the device tells the
-*device* that the key is the controller's. The controller has only the
-device's word that they were accepted, and someone in the middle can say
-that too. So the controller must ask its person "does the other screen say
-approved?" before it keeps the device's key; the API gives the key only
-through `Pairing::confirm`. It is one more press, once.
-
-### The pairing line
-
-A device can make a line of text, to paste or show as a QR code:
-`anyway-pair:` and base64url of: kind `0x20`, version `1`, purpose, the
-device's fingerprint (32 bytes), a one-time secret (16 bytes), a count and
-up to 4 addresses (`4`, `6` or `1` for a name; then the address; then the
-port), and 4 check bytes of SHA-256 that find a slip in copying.
-
-The controller refuses to go on when the key it meets is not the line's. It
-proves that it holds the line by an HMAC-SHA-256 with the secret over
-everything the digits cover but the nonces, checked in constant time. A
-request with a line is not held up by strangers' requests. A line is good
-for one pairing, five tries and at most 24 hours, and ends when the program
-does. A pairing for an audio link always needs one, and gives no role on
-the controls: the purpose is part of the proof and of the digits.
-
-The digits are still asked for: they stop someone who stole or replaced the
-line on its way.
+- The exporter's label is `EXPORTER-anyway-pairing-v1` (RFC 8446 7.5).
+- Only an approved admin or this machine may type the digits.
+- The controller asks its person "does the other screen say approved?" before
+  it keeps the device's key.
 
 ## What is kept
 
@@ -261,7 +201,7 @@ one that cannot be saved is not made.
 
 - `device.key`: the private key, PKCS #8, not encrypted.
 - `device.rotations`: the signed changes of this device's key.
-- `trust.json`: the mode, the device lock, the approved peers (key, name,
+- `trust.json`: the mode and the device lock (`settings`), the approved peers (key, name,
   what for, role, when, by whom, earlier keys, last address) and the removed keys. JSON,
   `"anyway_trust": 1`. Read strictly: an unknown field, a key twice or a
   list too long makes the whole file damaged. One exception: when an older

@@ -48,7 +48,7 @@ cargo check -p anyway-control-nmos-net --no-default-features
 # the workspace's build a dev-dependency's features are unified for all
 # (anyway-control-discovery's anyway-control-net with controller, say), which could hide a
 # feature another crate forgot to ask for.
-for crate in anyway-trust anyway-control-model anyway-control-ocp1 anyway-control-device anyway-control-client anyway-control-net anyway-control-web anyway-control-discovery anyway-control-nmos anyway-control-nmos-net anyway-control-face anyway-control-gen anyway-control-cli anyway-nmos-registry; do
+for crate in anyway-control-model anyway-control-ocp1 anyway-control-device anyway-control-client anyway-control-net anyway-control-web anyway-control-discovery anyway-control-nmos anyway-control-nmos-net anyway-control-face anyway-control-gen anyway-control-cli anyway-nmos-registry; do
     cargo check -p "$crate" --tests
 done
 cargo check -p anyway-control-cli --tests --features test-hooks
@@ -64,7 +64,6 @@ cargo test -p anyway-control-net --all-features
 cargo test -p anyway-control-discovery --all-features
 RUSTDOCFLAGS="-D warnings" cargo doc --no-deps -p anyway-control-model -p anyway-control-ocp1
 RUSTDOCFLAGS="-D warnings" cargo doc --no-deps -p anyway-control-device -p anyway-control-client
-RUSTDOCFLAGS="-D warnings" cargo doc --no-deps -p anyway-trust
 RUSTDOCFLAGS="-D warnings" cargo doc --no-deps -p anyway-control-net --all-features
 RUSTDOCFLAGS="-D warnings" cargo doc --no-deps -p anyway-control-web --all-features
 RUSTDOCFLAGS="-D warnings" cargo doc --no-deps -p anyway-control-discovery
@@ -103,7 +102,6 @@ elif [ "${AES70_REQUIRE_MODEL:-}" = "1" ]; then
 else
     echo "SKIP: reference model absent"
 fi
-cargo build -p anyway-trust --target thumbv7em-none-eabihf
 cargo build -p anyway-control-model --target thumbv7em-none-eabihf
 cargo build -p anyway-control-ocp1 --target thumbv7em-none-eabihf
 cargo build -p anyway-control-device --target thumbv7em-none-eabihf
@@ -116,7 +114,6 @@ cargo build -p anyway-control-face --features engine --target thumbv7em-none-eab
 # must keep building for wasm32-unknown-unknown, with and without std.
 wasm_targets="$(rustup target list --installed 2>/dev/null || true)"
 if grep -qx 'wasm32-unknown-unknown' <<<"$wasm_targets"; then
-    cargo build -p anyway-trust --target wasm32-unknown-unknown
     cargo build -p anyway-control-model --target wasm32-unknown-unknown
     cargo build -p anyway-control-ocp1 --target wasm32-unknown-unknown
     cargo build -p anyway-control-device --target wasm32-unknown-unknown

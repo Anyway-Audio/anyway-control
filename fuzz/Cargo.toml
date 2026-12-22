@@ -4,8 +4,7 @@
 # cargo-fuzz targets for everything that reads bytes or text from outside:
 # the OCP.1 decoder, the device and the controller fed a hostile peer, the
 # web listener's head and WebSocket, stored data, the discovery inputs, and
-# the NMOS registry's readers of network input, and anyway-trust's pairing,
-# key changes and store.
+# the NMOS registry's readers of network input.
 # Its own workspace: it is not a member of the repository's, and has a
 # lockfile of its own.
 [package]
@@ -31,7 +30,6 @@ anyway-control-discovery = { path = "../crates/anyway-control-discovery" }
 # which have no other public way in.
 anyway-control-net = { path = "../crates/anyway-control-net", features = ["web", "fuzzing"] }
 serde_json = "1"
-anyway-trust = { path = "../crates/anyway-trust" }
 anyway-control-nmos = { path = "../crates/anyway-control-nmos", features = ["registry"] }
 anyway-control-nmos-net = { path = "../crates/anyway-control-nmos-net" }
 tokio = { version = "1.44", default-features = false, features = ["io-util", "rt", "time", "macros", "test-util"] }
@@ -129,45 +127,6 @@ test = false
 doc = false
 bench = false
 
-[[bin]]
-name = "pairing_line"
-path = "fuzz_targets/pairing_line.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
-name = "pairing_messages"
-path = "fuzz_targets/pairing_messages.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
-name = "pairing_limits"
-path = "fuzz_targets/pairing_limits.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
-name = "key_change"
-path = "fuzz_targets/key_change.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
-name = "trust_book"
-path = "fuzz_targets/trust_book.rs"
-test = false
-doc = false
-bench = false
-
 [[example]]
 name = "make_seeds"
 path = "examples/make_seeds.rs"
-
-[[example]]
-name = "make_trust_seeds"
-path = "examples/make_trust_seeds.rs"

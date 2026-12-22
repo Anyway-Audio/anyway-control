@@ -4,11 +4,12 @@
 //! The rules of one device: its mode, its approved peers, its lock, the
 //! sessions it serves and what each may do now.
 
+use super::book::{Book, DeviceLock, Mode, Role as Stored, Roles, Terms};
 use super::object::{AnywaySecurity, SECURITY_ONO, SECURITY_ROLE};
 use super::trust::{
     Address, ApproveError, Approver, BookError, By, Challenge, Channel, Code, Decision, DeviceKey,
-    DeviceLock, Fingerprint, Hello, Invite, InviteId, Mode, Outcome, PairingError, Peer, PeerBook,
-    Purpose, Request, RequestId, Reveal, Role as Stored, Rotation, MAX_CHAIN,
+    Fingerprint, Hello, Invite, InviteId, Outcome, PairingError, Peer, Purpose, Request, RequestId,
+    Reveal, Rotation, MAX_CHAIN,
 };
 use super::{rng, Folder, Identity};
 use anyway_control_device::model::{
@@ -110,13 +111,13 @@ pub enum Event {
     /// pairing pauses.
     WrongCode { by: By, paused: bool },
     /// A controller was approved.
-    Approved { peer: Peer, by: By },
+    Approved { peer: Peer<Terms>, by: By },
     /// A controller was removed; its sessions are closed.
-    Removed { peer: Peer, by: By },
+    Removed { peer: Peer<Terms>, by: By },
     /// A controller's role was changed.
-    RoleChanged { peer: Peer, by: By },
+    RoleChanged { peer: Peer<Terms>, by: By },
     /// A controller changed its key.
-    PeerRotated { peer: Peer },
+    PeerRotated { peer: Peer<Terms> },
     /// The mode was changed, on this machine.
     ModeChanged(Mode),
     /// The device lock was set (true) or taken off.
@@ -154,7 +155,7 @@ struct State {
     rotations: Vec<Rotation>,
     tls: Arc<rustls::ServerConfig>,
     name: String,
-    book: PeerBook,
+    book: Book,
     approver: Approver,
     keeper: Box<dyn Keeper>,
     trust_this_machine: bool,
@@ -212,7 +213,7 @@ impl fmt::Debug for Security {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let s = self.state();
         f.debug_struct("Security")
-            .field("mode", &s.book.mode)
+            .field("mode", &s.book.settings.mode)
             .field("key", &s.key)
             .field("peers", &s.book.peers().len())
             .finish_non_exhaustive()
@@ -236,22 +237,21 @@ fn role_of(r: Stored) -> Role {
 }
 
 impl State {
-    fn way_in(&self, book: &PeerBook) -> bool {
-        book.mode == Mode::Open
+    fn way_in(&self, book: &Book) -> bool {
+        book.settings.mode == Mode::Open
             || (self.trust_this_machine && self.reached_here)
             || book.has_admin()
     }
 
     /// Makes `book` the store: checked for a way in, saved, then in force.
-    fn commit(&mut self, book: PeerBook) -> Result<(), ChangeError> {
+    fn commit(&mut self, book: Book) -> Result<(), ChangeError> {
         // A device that already has no way in may still change (a peer
         // removed from a device that came up so).
         if !self.way_in(&book) && self.way_in(&self.book) {
             return Err(ChangeError::LastWayIn);
         }
-        self.keeper
-            .save_book(&book.to_json())
-            .map_err(ChangeError::Save)?;
+        let text = book.to_json().map_err(ChangeError::Book)?;
+        self.keeper.save_book(&text).map_err(ChangeError::Save)?;
         self.book = book;
         Ok(())
     }
@@ -272,7 +272,9 @@ impl State {
         let due = |at: Instant| at.elapsed() >= SAVE_SEEN_EVERY;
         if news && self.seen_saved.is_none_or(due) {
             self.seen_saved = Some(Instant::now());
-            let _ = self.keeper.save_book(&self.book.to_json());
+            if let Ok(text) = self.book.to_json() {
+                let _ = self.keeper.save_book(&text);
+            }
         }
     }
 
@@ -288,7 +290,7 @@ impl State {
     fn grant(&self, facts: &Facts) -> Option<(Principal, Role, bool)> {
         let mut principal = facts.base.principal.clone();
         let Some(channel) = &facts.channel else {
-            return match self.book.mode {
+            return match self.book.settings.mode {
                 _ if facts.trusted => Some((principal, facts.base.role, facts.base.assigned)),
                 Mode::Open => Some((principal, facts.base.role, facts.base.assigned)),
                 Mode::Secure => Some((principal, facts.base.role.min(Role::Viewer), false)),
@@ -302,11 +304,11 @@ impl State {
             principal.kind = PrincipalKind::Paired;
             principal.name = Some(peer.name.clone());
         }
-        let assigned = match self.book.mode {
+        let assigned = match self.book.settings.mode {
             Mode::Open => role == Some(Role::Admin),
             _ => role.is_some(),
         };
-        let role = match (self.book.mode, role) {
+        let role = match (self.book.settings.mode, role) {
             (Mode::Open, _) => facts.base.role,
             (_, Some(role)) => role,
             (_, None) if facts.trusted => facts.base.role,
@@ -339,7 +341,7 @@ impl State {
     /// Whether a stranger over the secure transport is kept from
     /// everything but asking to pair.
     fn only_pairing(&self, session: SessionId) -> bool {
-        self.book.mode == Mode::SecureStrict
+        self.book.settings.mode == Mode::SecureStrict
             && self.sessions.get(&session).is_none_or(|s| {
                 !s.facts.trusted
                     && !s
@@ -385,7 +387,7 @@ impl Authorizer for Rule {
         let (locked, only_pairing, owner, approved_admin) = {
             let s = self.security.state();
             (
-                s.book.lock.is_some(),
+                s.book.settings.lock.is_some(),
                 s.only_pairing(req.session),
                 s.speaks_for_the_owner(req.session),
                 s.is_approved_admin(req.session),
@@ -428,7 +430,7 @@ impl Security {
         name: &str,
         key: DeviceKey,
         rotations: Vec<Rotation>,
-        book: PeerBook,
+        book: Book,
         keeper: impl Keeper + 'static,
     ) -> io::Result<Security> {
         Security::build(name, key, rotations, book, Box::new(keeper), None)
@@ -438,7 +440,7 @@ impl Security {
         name: &str,
         key: DeviceKey,
         rotations: Vec<Rotation>,
-        book: PeerBook,
+        book: Book,
         keeper: Box<dyn Keeper>,
         fault: Option<&'static str>,
     ) -> io::Result<Security> {
@@ -535,7 +537,7 @@ impl Security {
 
     /// Who may change the device.
     pub fn mode(&self) -> Mode {
-        self.state().book.mode
+        self.state().book.settings.mode
     }
 
     /// Whether someone may change the device back: always while open; else
@@ -551,11 +553,11 @@ impl Security {
     /// network, not even for an admin.
     pub fn set_mode(&self, mode: Mode) -> Result<(), ChangeError> {
         let mut s = self.state();
-        if s.book.mode == mode {
+        if s.book.settings.mode == mode {
             return Ok(());
         }
         let mut book = s.book.clone();
-        book.mode = mode;
+        book.settings.mode = mode;
         s.commit(book)?;
         s.event(Event::ModeChanged(mode));
         self.changed(s);
@@ -573,7 +575,7 @@ impl Security {
 
     /// The device lock, when on.
     pub fn device_lock(&self) -> Option<DeviceLock> {
-        self.state().book.lock.clone()
+        self.state().book.settings.lock.clone()
     }
 
     /// Sets or takes off the device lock: while on, operators change
@@ -584,11 +586,11 @@ impl Security {
 
     pub(super) fn set_device_lock_by(&self, by: By, on: bool) -> Result<(), ChangeError> {
         let mut s = self.state();
-        if s.book.lock.is_some() == on {
+        if s.book.settings.lock.is_some() == on {
             return Ok(());
         }
         let mut book = s.book.clone();
-        book.lock = on.then(|| DeviceLock::new(by.clone(), today()));
+        book.settings.lock = on.then(|| DeviceLock::new(by.clone(), today()));
         s.commit(book)?;
         s.event(Event::Lock { on, by });
         self.changed(s);
@@ -632,7 +634,7 @@ impl Security {
 
     /// Approves the controller that shows `code`, with `role`. Its open
     /// session has the role at once.
-    pub fn approve(&self, code: &Code, role: Stored) -> Result<Peer, ChangeError> {
+    pub fn approve(&self, code: &Code, role: Stored) -> Result<Peer<Terms>, ChangeError> {
         self.approve_by(By::ThisMachine, code, role)
     }
 
@@ -641,7 +643,7 @@ impl Security {
         by: By,
         code: &Code,
         role: Stored,
-    ) -> Result<Peer, ChangeError> {
+    ) -> Result<Peer<Terms>, ChangeError> {
         let now = self.now();
         let mut s = self.state();
         let approval = match s.approver.approve(now, code) {
@@ -655,7 +657,7 @@ impl Security {
                 return Err(ChangeError::Code(e));
             }
         };
-        let peer = approval.peer(role, today(), by.clone());
+        let peer = approval.peer(Terms::new(role), today(), by.clone());
         let mut book = s.book.clone();
         book.approve(peer.clone()).map_err(ChangeError::Book)?;
         s.commit(book)?;
@@ -680,17 +682,17 @@ impl Security {
     }
 
     /// The approved peers.
-    pub fn peers(&self) -> Vec<Peer> {
+    pub fn peers(&self) -> Vec<Peer<Terms>> {
         self.state().book.peers().to_vec()
     }
 
     /// Removes the peer that holds or ever held `key`, and closes its
     /// sessions. It is a stranger from then on.
-    pub fn remove(&self, key: &Fingerprint) -> Result<Peer, ChangeError> {
+    pub fn remove(&self, key: &Fingerprint) -> Result<Peer<Terms>, ChangeError> {
         self.remove_by(By::ThisMachine, key)
     }
 
-    pub(super) fn remove_by(&self, by: By, key: &Fingerprint) -> Result<Peer, ChangeError> {
+    pub(super) fn remove_by(&self, by: By, key: &Fingerprint) -> Result<Peer<Terms>, ChangeError> {
         let mut s = self.state();
         let mut book = s.book.clone();
         let peer = book.remove(key, today()).ok_or(ChangeError::Unknown)?;
@@ -759,8 +761,8 @@ impl Security {
     /// everyone out: then it is refused.
     pub fn start_over(&self) -> Result<Fingerprint, ChangeError> {
         let mut s = self.state();
-        let mut book = PeerBook::new();
-        book.mode = s.book.mode;
+        let mut book = Book::default();
+        book.settings.mode = s.book.settings.mode;
         // The peers go first: a crash between leaves the old key and
         // nobody approved.
         s.commit(book)?;
@@ -890,9 +892,9 @@ impl Security {
 
     pub(super) fn info(&self) -> super::object::SecurityInfo {
         let s = self.state();
-        let by = s.book.lock.as_ref().map(|l| &l.by);
+        let by = s.book.settings.lock.as_ref().map(|l| &l.by);
         super::object::SecurityInfo {
-            mode: match s.book.mode {
+            mode: match s.book.settings.mode {
                 Mode::Open => 0,
                 Mode::Secure => 1,
                 // Mode has no other: a new one is to be numbered here.
@@ -900,7 +902,7 @@ impl Security {
             },
             fingerprint: s.key.fingerprint().to_string(),
             port: s.port,
-            locked: s.book.lock.is_some(),
+            locked: s.book.settings.lock.is_some(),
             locked_by: by.map(By::to_string).unwrap_or_default(),
             locked_by_kind: super::object::by_kind(by),
             has_admin: s.book.has_admin(),
@@ -962,7 +964,7 @@ impl Security {
     /// strict mode, unless it is this machine's.
     pub(crate) fn drops_plain(&self, this_machine: bool) -> bool {
         let s = self.state();
-        s.book.mode == Mode::SecureStrict && !(this_machine && s.trust_this_machine)
+        s.book.settings.mode == Mode::SecureStrict && !(this_machine && s.trust_this_machine)
     }
 
     /// The facts of a session about to open; `vouched`: the host said who
