@@ -322,10 +322,11 @@ pub use served::AnywaySecurity;
 
 #[cfg(feature = "device")]
 mod served {
+    use super::super::book::{Role as Stored, Terms};
     use super::super::state::{ChangeError, FollowError, Security};
     use super::super::trust::{
         name_ok, ApproveError, BookError, By, Fingerprint, Hello, PairingError, RequestId, Reveal,
-        Role as Stored, Use,
+        Use,
     };
     use super::*;
     use anyway_control_device::generated::{dispatch_oca_agent, OcaRoot};
@@ -552,7 +553,7 @@ mod served {
                         .peers()
                         .into_iter()
                         .filter_map(|p| {
-                            let Use::Control { role } = p.r#use else {
+                            let Use::Control(Terms { role, .. }) = p.r#use else {
                                 return None;
                             };
                             Some(ApprovedPeer {
@@ -562,7 +563,6 @@ mod served {
                                     Stored::Viewer => 1,
                                     Stored::Operator => 2,
                                     Stored::Admin => 3,
-                                    _ => 0,
                                 },
                                 added: p.added,
                                 added_by: p.added_by.to_string(),

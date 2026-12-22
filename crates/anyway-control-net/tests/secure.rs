@@ -24,9 +24,9 @@ use anyway_control_net::secure::controller::{
 };
 use anyway_control_net::secure::object::{self as o, ApprovedPeer, PairingRequest, SecurityInfo};
 use anyway_control_net::secure::trust::{
-    Address, ApproveError, By, Code, DeviceKey, Fingerprint, Peer, PeerBook, Role, Rotation, Use,
+    Address, ApproveError, By, Code, DeviceKey, Fingerprint, Peer, Rotation, Use,
 };
-use anyway_control_net::secure::{ChangeError, Event, Keeper, Memory, Mode, Security};
+use anyway_control_net::secure::{Book, ChangeError, Event, Keeper, Memory, Mode, Role, Security};
 use std::io;
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
@@ -70,7 +70,7 @@ struct Rig {
 }
 
 fn fresh() -> Security {
-    Security::new("Hall rack", key(), Vec::new(), PeerBook::new(), Memory).unwrap()
+    Security::new("Hall rack", key(), Vec::new(), Book::default(), Memory).unwrap()
 }
 
 async fn serve(security: Security) -> Rig {
@@ -805,8 +805,8 @@ async fn the_wire_is_tls_and_the_listener_is_bounded() {
 
 // ---- Keys that change ----
 
-fn known(device: Fingerprint) -> PeerBook {
-    let mut book = PeerBook::new();
+fn known(device: Fingerprint) -> Book {
+    let mut book = Book::default();
     book.approve(Peer::new(
         device,
         "Hall rack",
@@ -1016,7 +1016,7 @@ async fn what_is_not_saved_is_not_changed() {
     }
     let full = Arc::new(AtomicBool::new(false));
     let keeper = Failing(Arc::clone(&full));
-    let security = Security::new("Hall rack", key(), Vec::new(), PeerBook::new(), keeper).unwrap();
+    let security = Security::new("Hall rack", key(), Vec::new(), Book::default(), keeper).unwrap();
     let rig = serve(security.trust_this_machine(false)).await;
     let admin = pair(&rig, &key(), "FOH", Role::Admin).await;
     rig.security.set_mode(Mode::Secure).unwrap();
