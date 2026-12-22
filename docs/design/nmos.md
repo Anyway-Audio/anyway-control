@@ -441,14 +441,40 @@ listener are shared logic: Route serves a node with them, Control's registry
 program serves a registry with them, and Stream may later. They belong in
 Base, so that each product switches once.
 
-**Order** (the project manager's ruling of 2026-12-22):
+**Two crates, not one** (the project manager's rulings of 2026-12-22). The
+HTTP parts are not NMOS: reading a request head under bounds, the `Host` and
+`Origin` guard, the peer filter, the pool of connections and the serving of
+a page's files with `ETag`s. Route's page listener (today the `web` module of
+`anyway-control-net`) needs the same parts. They become one crate of their
+own in Base, `anyway-http` (the name was free on crates.io on 2026-12-22),
+with one listener in a process as its goal: one accept loop and one set of
+bounds, on which a program mounts the page, the NMOS APIs and the WebSocket
+upgrades it serves (architecture review, R-arc-6). NMOS's own network glue
+(the registry's listener, its WebSocket connections, its DNS-SD
+advertisement) goes into `anyway-control-nmos` behind `net` features and
+uses that crate. The OCP.1 WebSocket upgrade and the grants of AES70 stay in
+Control, behind a hook of the HTTP crate.
 
-1. This pull request is finished and merged in Control.
-2. The crates move to Base, with their history, under the names they have.
-3. Only then does Route change: from its own listener to the shared one.
+**Order**, after this pull request merges in Control:
 
-Until step 3, phase 2's Control work (the node listener, BCP-004-01) is kept
-as a branch and nothing in Route changes.
+1. A pull request in Base with `anyway-http`, made by merging the parts of
+   `anyway-control-net`'s `web.rs` with `anyway-control-nmos-net`'s `http`,
+   `peer` and `guard`, with both test suites
+   ([the plan](plans/base-http-crate.md)).
+2. A pull request in Base that moves `anyway-control-nmos` with its history,
+   its listener behind `net` features, on `anyway-http`.
+3. Control's `anyway-control-net` takes `anyway-http` in place of its own
+   `web.rs` parts.
+4. Route: its page listener and its NMOS listener become one, on
+   `anyway-http`.
+
+Until step 4 nothing in Route changes, and phase 2's Control work (the node
+listener, BCP-004-01) is kept as a branch.
+
+A local preparation of step 2 (not pushed, and made before this ruling, so
+with the HTTP parts still inside the NMOS crate) showed what the table below
+says: the model builds with `alloc` only for both targets after the changes
+listed, and Base's gates pass.
 
 **What Base asks, and what it takes to meet it.**
 
@@ -456,12 +482,13 @@ as a branch and nothing in Route changes.
 |---|---|---|
 | Builds with no standard library (CI builds each crate for `thumbv7em-none-eabihf` and `wasm32-unknown-unknown`) | Uses `std` throughout, though for little: `BTreeMap`, `BTreeSet`, `VecDeque`, `String`, `Duration`, `IpAddr`, `std::error::Error` | `#![no_std]` with `alloc`; `alloc::collections`, `core::time::Duration`, `core::net` (Rust 1.77 and later) and `core::error::Error` (1.81) in place of the `std` paths; `serde` and `serde_json` with `default-features = false` and `alloc`. No type in the public API changes |
 | No I/O unless a feature says so | None in the model. The registry (`registry` feature) has none either, but its schema validator (`boon`) needs `std` | `registry` implies a `std` feature. A registry on a small device would need a validator with no `std`, which is not planned |
-| The I/O behind a feature, not in a crate of its own that is all I/O | `anyway-control-nmos-net` is all I/O (tokio) | It becomes the `net` feature of the model crate (as `anyway-dns` keeps its socket driver behind `std`), or stays a crate whose every module is behind its `net` feature; Base's maintainers choose. Its `registry` and `announce` features stay as they are |
+| The I/O behind a feature, not in a crate of its own that is all I/O | `anyway-control-nmos-net` is all I/O (tokio) | Its NMOS parts (`registry`, `announce`) become the module `net` of the model crate, behind the features `net`, `net-registry` and `announce`. Its HTTP parts (`http`, `peer`) and the model's `guard` go to `anyway-http`, whose no-I/O half (the head parser, the guard, the prefix arithmetic) builds with no standard library and whose listener is behind a feature |
 | Nothing in Base names a crate of a product | The model depends on `serde`, `serde_json`, `sha1` and, optionally, `boon`; the listener on `tokio`, `httparse`, `tokio-tungstenite`, `futures-util`, `if-addrs` and `anyway-dns` (already in Base) | Nothing. `anyway-nmos-registry`, a program, stays in Control and depends on Base |
 | One version and one release for all Base crates; caret requirements from the products | Exact pins (`=0.1.0-beta.7`) inside Control | The crates take Base's version at the move; Control and Route depend on them by caret |
 | Fuzz targets for readers of network input live with the crate | `fuzz/` here: the head, the query string, RQL, a registration body | They move with the crates |
 
 The peer filter (`peer::PeerFilter`) and Control's AES70 listener filter
-(`anyway-control-net`) do the same job twice today; at the move they become
-one.
+(`anyway-control-net`, `peer.rs`) do the same job twice today; in
+`anyway-http` they become one (`IpPrefix`, the local subnets, admission by
+prefix). What `peer.rs` does with AES70's grants stays in Control.
 
