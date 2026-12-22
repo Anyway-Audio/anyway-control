@@ -209,14 +209,19 @@ fn fixture(cors: Cors) -> Fixture {
 
 impl Fixture {
     fn req(&mut self, method: &str, path: &str) -> HttpResponse {
-        self.api
-            .handle(&Request::new(method, path), NOW, &mut self.face)
+        self.api.handle(
+            &Request::new(method, path).with_host("192.0.2.10"),
+            NOW,
+            &mut self.face,
+        )
     }
 
     fn body(&mut self, method: &str, path: &str, body: Value) -> HttpResponse {
         let b = body.to_string();
         self.api.handle(
-            &Request::new(method, path).with_body(b.as_bytes()),
+            &Request::new(method, path)
+                .with_host("192.0.2.10")
+                .with_json(b.as_bytes()),
             NOW,
             &mut self.face,
         )
@@ -434,9 +439,10 @@ fn cors_only_for_listed_origins() {
         r.header("Access-Control-Allow-Methods"),
         Some("GET, HEAD, PATCH, OPTIONS")
     );
+    // A fixed list: what the request asked for is not echoed.
     assert_eq!(
         r.header("Access-Control-Allow-Headers"),
-        Some("content-type")
+        Some("Content-Type, Accept")
     );
     assert_eq!(r.header("Access-Control-Allow-Origin"), Some(page));
     let r = f.api.handle(
@@ -882,7 +888,9 @@ fn bodies_that_are_not_json_objects_are_400() {
         b"{\"extra\": true}",
     ] {
         let r = f.api.handle(
-            &Request::new("PATCH", &path).with_body(body),
+            &Request::new("PATCH", &path)
+                .with_host("192.0.2.10")
+                .with_json(body),
             NOW,
             &mut f.face,
         );
@@ -963,4 +971,194 @@ fn add_refuses_resources_the_node_does_not_have() {
     f.api.set_sender_active(s, p, NOW);
     assert_eq!(f.api.resources().senders[0].core.version, v);
     assert!(f.api.take_changed().is_empty());
+}
+
+// A page of another site, open in the browser of someone on the audio
+// network, sends a POST with a text/plain body: no preflight is made for it
+// (it is a "simple" request), so the handler itself must refuse it. Before
+// this check the bulk POST below activated the Sender.
+#[test]
+fn a_web_page_cannot_change_anything_without_being_let() {
+    let evil = "http://evil.example";
+    let host = "192.0.2.10";
+    for cors in [
+        Cors::default(),
+        Cors::Listed(vec!["http://desk.example".into()]),
+        Cors::AnyRead(vec!["http://desk.example".into()]),
+    ] {
+        let mut f = fixture(cors.clone());
+        let s = f.sender;
+        let rid = f.receiver;
+        let before = f.api.sender(s).unwrap().staged().clone();
+        let bulk = format!(
+            r#"[{{"id":"{s}","params":{{"master_enable":false,"activation":{{"mode":"activate_immediate"}}}}}}]"#
+        );
+        let single = r#"{"master_enable":false,"activation":{"mode":"activate_immediate"}}"#;
+        let staged = format!("/x-nmos/connection/v1.1/single/senders/{s}/staged");
+        let rstaged = format!("/x-nmos/connection/v1.2/single/receivers/{rid}/staged");
+        let target = format!("/x-nmos/node/v1.3/receivers/{rid}/target");
+        let cases: Vec<(&str, &str, &str, Option<&str>, Option<&str>, u16)> = vec![
+            // The no-preflight request of the finding.
+            (
+                "POST",
+                "/x-nmos/connection/v1.1/bulk/senders",
+                &bulk,
+                Some(evil),
+                Some("text/plain"),
+                403,
+            ),
+            (
+                "POST",
+                "/x-nmos/connection/v1.2/bulk/receivers",
+                "[]",
+                Some(evil),
+                Some("text/plain"),
+                403,
+            ),
+            // With the JSON type too (a preflight would have been refused).
+            (
+                "POST",
+                "/x-nmos/connection/v1.1/bulk/senders",
+                &bulk,
+                Some(evil),
+                Some("application/json"),
+                403,
+            ),
+            (
+                "PATCH",
+                &staged,
+                single,
+                Some(evil),
+                Some("application/json"),
+                403,
+            ),
+            (
+                "PATCH",
+                &rstaged,
+                single,
+                Some("null"),
+                Some("application/json"),
+                403,
+            ),
+            (
+                "PUT",
+                &target,
+                "{}",
+                Some(evil),
+                Some("application/json"),
+                403,
+            ),
+            // No Origin, but not JSON: a form or a script that is not a controller.
+            (
+                "POST",
+                "/x-nmos/connection/v1.1/bulk/senders",
+                &bulk,
+                None,
+                None,
+                415,
+            ),
+            (
+                "POST",
+                "/x-nmos/connection/v1.1/bulk/senders",
+                &bulk,
+                None,
+                Some("text/plain"),
+                415,
+            ),
+            (
+                "PATCH",
+                &staged,
+                single,
+                None,
+                Some("application/x-www-form-urlencoded"),
+                415,
+            ),
+        ];
+        for (method, path, body, origin, ct, want) in cases {
+            let mut req = Request::new(method, path)
+                .with_host(host)
+                .with_body(body.as_bytes());
+            req.origin = origin;
+            req.content_type = ct;
+            let r = f.api.handle(&req, NOW, &mut f.face);
+            assert_eq!(r.status, want, "{cors:?} {method} {path} {origin:?} {ct:?}");
+            assert_eq!(r.header("Access-Control-Allow-Origin"), None);
+        }
+        // A name that is not ours (DNS rebinding), and no Host at all.
+        let r = f.api.handle(
+            &Request::new("PATCH", &staged)
+                .with_host("evil.example")
+                .with_json(single.as_bytes()),
+            NOW,
+            &mut f.face,
+        );
+        assert_eq!(r.status, 403);
+        let r = f.api.handle(
+            &Request::new("GET", "/x-nmos/node/v1.3/self").with_host("evil.example:3212"),
+            NOW,
+            &mut f.face,
+        );
+        assert_eq!(r.status, 403);
+        let r = f.api.handle(
+            &Request::new("PATCH", &staged).with_json(single.as_bytes()),
+            NOW,
+            &mut f.face,
+        );
+        assert_eq!(r.status, 400);
+        // Nothing was staged and nothing reached the face.
+        assert!(f.face.activated.is_empty(), "{cors:?}");
+        assert_eq!(f.api.sender(s).unwrap().staged(), &before, "{cors:?}");
+        // The page's preflight for the PATCH is refused, or offers reads only.
+        let r = f.api.handle(
+            &Request::new("OPTIONS", &staged)
+                .with_host(host)
+                .with_origin(evil),
+            NOW,
+            &mut f.face,
+        );
+        match cors {
+            Cors::AnyRead(_) => assert_eq!(
+                (r.status, r.header("Access-Control-Allow-Methods")),
+                (200, Some("GET, HEAD, OPTIONS"))
+            ),
+            _ => assert_eq!(r.status, 403),
+        }
+        // A controller (no Origin, JSON) still works, by address or by a listed name.
+        f.api.set_host_names(vec!["engine.example".into()]);
+        let r = f.api.handle(
+            &Request::new("PATCH", &staged)
+                .with_host("engine.example:3212")
+                .with_json(single.as_bytes()),
+            NOW,
+            &mut f.face,
+        );
+        assert_eq!(r.status, 200, "{cors:?}");
+        assert_eq!(f.face.activated.len(), 1);
+    }
+    // A listed page may write; under AnyRead another page reads with `*`.
+    let mut f = fixture(Cors::AnyRead(vec!["http://desk.example".into()]));
+    let staged = format!("/x-nmos/connection/v1.1/single/senders/{}/staged", f.sender);
+    let r = f.api.handle(
+        &Request::new("PATCH", &staged)
+            .with_host(host)
+            .with_origin("http://desk.example")
+            .with_json(br#"{"master_enable":false}"#),
+        NOW,
+        &mut f.face,
+    );
+    assert_eq!(
+        (r.status, r.header("Access-Control-Allow-Origin")),
+        (200, Some("http://desk.example"))
+    );
+    let r = f.api.handle(
+        &Request::new("GET", &staged)
+            .with_host(host)
+            .with_origin(evil),
+        NOW,
+        &mut f.face,
+    );
+    assert_eq!(
+        (r.status, r.header("Access-Control-Allow-Origin")),
+        (200, Some("*"))
+    );
 }
