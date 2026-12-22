@@ -77,21 +77,44 @@ fn set_gain(p: &mut Peer, dev: &mut Device, g: u32, value: f32) -> Result<(), Oc
 
 /// 3.8 on event 1.1 of `ono`, delivery mode Normal, no destination.
 fn subscribe(p: &mut Peer, dev: &mut Device, ono: u32) {
-    let event = OcaEvent {
+    try_subscribe(p, dev, ono).unwrap();
+}
+
+fn try_subscribe(p: &mut Peer, dev: &mut Device, ono: u32) -> Result<(), OcaStatus> {
+    p.call(
+        dev,
+        SUBSCRIPTION_MANAGER,
+        sm::ADD_SUBSCRIPTION2,
+        &(
+            property_changed_of(ono),
+            OcaNotificationDeliveryMode::Normal,
+            Vec::<u8>::new(),
+        ),
+    )
+}
+
+fn unsubscribe(p: &mut Peer, dev: &mut Device, ono: u32) -> Result<(), OcaStatus> {
+    p.call(
+        dev,
+        SUBSCRIPTION_MANAGER,
+        sm::REMOVE_SUBSCRIPTION2,
+        &(
+            property_changed_of(ono),
+            OcaNotificationDeliveryMode::Normal,
+            Vec::<u8>::new(),
+        ),
+    )
+}
+
+/// Event 1.1 (PropertyChanged) of `ono`.
+fn property_changed_of(ono: u32) -> OcaEvent {
+    OcaEvent {
         emitter_o_no: ono,
         event_id: OcaEventID {
             def_level: 1,
             event_index: 1,
         },
-    };
-    let () = p
-        .call(
-            dev,
-            SUBSCRIPTION_MANAGER,
-            sm::ADD_SUBSCRIPTION2,
-            &(event, OcaNotificationDeliveryMode::Normal, Vec::<u8>::new()),
-        )
-        .unwrap();
+    }
 }
 
 /// The lock states announced to `p` since it last looked: the value of
@@ -897,4 +920,296 @@ fn a_property_change_subscription_is_sent_the_withheld_value_when_the_lock_ends(
     let left = a.session();
     dev.disconnect(left);
     assert_eq!(notified(&mut b, &mut dev), [(g, gain_changed(7.0))]);
+}
+
+fn gain_property() -> OcaPropertyID {
+    OcaPropertyID {
+        def_level: 4,
+        property_index: 1,
+    }
+}
+
+/// 3.11 and 3.12 on the gain (property 4.1) of `ono`, delivery mode Normal.
+fn subscribe_to_gain(p: &mut Peer, dev: &mut Device, ono: u32) -> Result<(), OcaStatus> {
+    p.call(
+        dev,
+        SUBSCRIPTION_MANAGER,
+        sm::ADD_PROPERTY_CHANGE_SUBSCRIPTION2,
+        &(
+            ono,
+            gain_property(),
+            OcaNotificationDeliveryMode::Normal,
+            Vec::<u8>::new(),
+        ),
+    )
+}
+
+fn unsubscribe_from_gain(p: &mut Peer, dev: &mut Device, ono: u32) -> Result<(), OcaStatus> {
+    p.call(
+        dev,
+        SUBSCRIPTION_MANAGER,
+        sm::REMOVE_PROPERTY_CHANGE_SUBSCRIPTION2,
+        &(
+            ono,
+            gain_property(),
+            OcaNotificationDeliveryMode::Normal,
+            Vec::<u8>::new(),
+        ),
+    )
+}
+
+fn disable_notifications(p: &mut Peer, dev: &mut Device) -> Result<(), OcaStatus> {
+    p.call(dev, SUBSCRIPTION_MANAGER, sm::DISABLE_NOTIFICATIONS, &())
+}
+
+fn enable_notifications(p: &mut Peer, dev: &mut Device) -> Result<(), OcaStatus> {
+    p.call(dev, SUBSCRIPTION_MANAGER, sm::RE_ENABLE_NOTIFICATIONS, &())
+}
+
+/// The gains `p` was told of since it last looked, in order.
+fn gains_told(p: &mut Peer, dev: &mut Device) -> Vec<(u32, f32)> {
+    notified(p, dev)
+        .into_iter()
+        .filter_map(|(ono, data)| match data.as_slice() {
+            [0, 4, 0, 1, a, b, c, d, 1] => Some((ono, f32::from_be_bytes([*a, *b, *c, *d]))),
+            _ => None,
+        })
+        .collect()
+}
+
+/// A value changed again while notifications were off is not the withheld
+/// one any more: the lock's end must not send the older value as if it
+/// were the latest.
+#[test]
+fn a_change_while_notifications_are_off_ends_what_a_lock_withheld() {
+    let (mut dev, g) = device();
+    let mut a = Peer::connect(&mut dev);
+    let mut b = Peer::connect(&mut dev);
+    subscribe_to_gain(&mut b, &mut dev, g).unwrap();
+    lock_no_read_write(&mut a, &mut dev, g).unwrap();
+    set_gain(&mut a, &mut dev, g, 3.0).unwrap();
+    disable_notifications(&mut a, &mut dev).unwrap();
+    set_gain(&mut a, &mut dev, g, 4.0).unwrap();
+    enable_notifications(&mut a, &mut dev).unwrap();
+    unlock(&mut a, &mut dev, g).unwrap();
+    assert_eq!(gains_told(&mut b, &mut dev), [], "3.0 is not the value");
+}
+
+/// A value changed while nobody was subscribed to it is still the latest:
+/// the lock's end sends that one, not the one withheld before.
+#[test]
+fn a_change_with_no_subscriber_replaces_what_a_lock_withheld() {
+    let (mut dev, g) = device();
+    let mut a = Peer::connect(&mut dev);
+    let mut b = Peer::connect(&mut dev);
+    subscribe_to_gain(&mut b, &mut dev, g).unwrap();
+    lock_no_read_write(&mut a, &mut dev, g).unwrap();
+    set_gain(&mut a, &mut dev, g, 3.0).unwrap();
+    unsubscribe_from_gain(&mut b, &mut dev, g).unwrap();
+    set_gain(&mut a, &mut dev, g, 4.0).unwrap();
+    subscribe_to_gain(&mut b, &mut dev, g).unwrap();
+    unlock(&mut a, &mut dev, g).unwrap();
+    assert_eq!(gains_told(&mut b, &mut dev), [(g, 4.0)]);
+}
+
+/// A gain whose change to 99 dB is announced with a value too long to
+/// encode (a list of more than 65535 items), so that event is dropped.
+struct Unsayable(f32);
+impl OcaRoot for Unsayable {}
+impl OcaWorker for Unsayable {}
+impl OcaActuator for Unsayable {}
+impl OcaGain for Unsayable {
+    fn get_gain(&mut self, _cx: &mut Context<'_>) -> Result<(OcaDB, OcaDB, OcaDB), OcaStatus> {
+        Ok((self.0, -80.0, 99.0))
+    }
+    fn set_gain(&mut self, cx: &mut Context<'_>, gain: OcaDB) -> Result<(), OcaStatus> {
+        self.0 = gain;
+        if gain == 99.0 {
+            cx.property_changed(oca_gain::PROP_GAIN, &vec![0u8; 70_000]);
+        } else {
+            cx.property_changed(oca_gain::PROP_GAIN, &gain);
+        }
+        Ok(())
+    }
+}
+impl_object!(Unsayable, OcaGain, anyway_control_model::OCA_GAIN);
+
+/// A change whose event could not be encoded is still a change: what the
+/// lock withheld before it is not sent at the lock's end.
+#[test]
+fn a_change_that_does_not_encode_ends_what_a_lock_withheld() {
+    let mut dev = Device::new(DeviceInfo::default(), Limits::default());
+    let g = dev.add(dev.root(), "gain", Unsayable(0.0)).unwrap().ono();
+    let mut a = Peer::connect(&mut dev);
+    let mut b = Peer::connect(&mut dev);
+    subscribe_to_gain(&mut b, &mut dev, g).unwrap();
+    lock_no_read_write(&mut a, &mut dev, g).unwrap();
+    set_gain(&mut a, &mut dev, g, 3.0).unwrap();
+    set_gain(&mut a, &mut dev, g, 99.0).unwrap();
+    assert_eq!(dev.dropped_events(), 1);
+    unlock(&mut a, &mut dev, g).unwrap();
+    assert_eq!(gains_told(&mut b, &mut dev), [], "3.0 is not the value");
+}
+
+/// A xorshift generator: the same seed always gives the same numbers.
+struct Rng(u64);
+
+impl Rng {
+    fn below(&mut self, n: usize) -> usize {
+        let mut x = self.0;
+        x ^= x >> 12;
+        x ^= x << 25;
+        x ^= x >> 27;
+        self.0 = x;
+        (x.wrapping_mul(0x2545_f491_4f6c_dd1d) % n as u64) as usize
+    }
+}
+
+/// Random locks, unlocks, changes, subscriptions, notifications turned off
+/// and on, and sessions ending, over three gains and the device manager:
+/// whatever a session is told of a gain, at any time, is the gain's value
+/// at that time. Every change sets a value never used before, so an old
+/// value sent late (at a lock's end, say) cannot pass for the present one.
+///
+/// Deterministic: seeds 1 to 40, 1,500 steps each;
+/// `AES70_LOCK_SEED` and `AES70_LOCK_STEPS` run one other seed or length.
+#[test]
+fn no_session_is_ever_told_an_old_value() {
+    let steps: usize = std::env::var("AES70_LOCK_STEPS")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(1_500);
+    let seeds: Vec<u64> = match std::env::var("AES70_LOCK_SEED") {
+        Ok(s) => vec![s.parse().expect("a seed")],
+        Err(_) => (1..=40).collect(),
+    };
+    let mut told = 0usize;
+    let mut after_a_lock = 0usize;
+    for seed in seeds {
+        let (t, l) = one_random_run(seed, steps);
+        told += t;
+        after_a_lock += l;
+    }
+    // The run must reach what it is about, or it proves nothing.
+    assert!(told > 1_000, "only {told} values were told");
+    assert!(
+        after_a_lock > 100,
+        "only {after_a_lock} values were sent at a lock's end"
+    );
+}
+
+/// One run; the values told, and those told by a step that changed no gain
+/// (so sent late: at a lock's end).
+fn one_random_run(seed: u64, steps: usize) -> (usize, usize) {
+    let mut rng = Rng(seed);
+    let mut dev = Device::new(DeviceInfo::default(), Limits::default());
+    let handles: Vec<_> = ["a", "b", "c"]
+        .iter()
+        .map(|role| dev.add(dev.root(), role, TestGain(0.0)).unwrap())
+        .collect();
+    let gains: Vec<u32> = handles.iter().map(|h| h.ono()).collect();
+    let manager = dev.device_manager().ono();
+    let mut present: std::collections::BTreeMap<u32, f32> =
+        gains.iter().map(|&g| (g, 0.0)).collect();
+    let mut peers: Vec<Peer> = (0..3).map(|_| Peer::connect(&mut dev)).collect();
+    let mut next = 0.0f32;
+    let mut told = 0usize;
+    let mut after_a_lock = 0usize;
+    let mut trail: std::collections::VecDeque<String> = std::collections::VecDeque::new();
+    for step in 0..steps {
+        let p = rng.below(peers.len());
+        let g = gains[rng.below(gains.len())];
+        // A lock is on a gain, or now and then on the device manager.
+        let lockable = if rng.below(4) == 0 { manager } else { g };
+        let mut changed = false;
+        let what = match rng.below(15) {
+            0 | 1 => {
+                next += 1.0;
+                if set_gain(&mut peers[p], &mut dev, g, next).is_ok() {
+                    present.insert(g, next);
+                    changed = true;
+                }
+                format!("session {p} sets {g} to {next}")
+            }
+            2 => {
+                next += 1.0;
+                let h = handles[gains.iter().position(|&o| o == g).unwrap()];
+                dev.with(h, |t, cx| t.set_gain(cx, next)).unwrap();
+                present.insert(g, next);
+                changed = true;
+                format!("the device sets {g} to {next}")
+            }
+            3 | 4 => {
+                let r = lock_no_read_write(&mut peers[p], &mut dev, lockable);
+                format!("session {p} locks {lockable}: {r:?}")
+            }
+            5 => {
+                let r = lock_no_write(&mut peers[p], &mut dev, lockable);
+                format!("session {p} locks {lockable} against writing: {r:?}")
+            }
+            6 | 7 => {
+                let r = unlock(&mut peers[p], &mut dev, lockable);
+                format!("session {p} unlocks {lockable}: {r:?}")
+            }
+            8 => format!(
+                "the device releases {lockable}: {}",
+                dev.release_lock(lockable)
+            ),
+            9 => {
+                let r = subscribe_to_gain(&mut peers[p], &mut dev, g);
+                format!("session {p} subscribes to the gain of {g}: {r:?}")
+            }
+            10 => {
+                let r = try_subscribe(&mut peers[p], &mut dev, g);
+                format!("session {p} subscribes to the changes of {g}: {r:?}")
+            }
+            11 => {
+                let r = unsubscribe_from_gain(&mut peers[p], &mut dev, g);
+                format!("session {p} unsubscribes from the gain of {g}: {r:?}")
+            }
+            12 => {
+                let r = unsubscribe(&mut peers[p], &mut dev, g);
+                format!("session {p} unsubscribes from the changes of {g}: {r:?}")
+            }
+            13 => {
+                let r = if rng.below(2) == 0 {
+                    disable_notifications(&mut peers[p], &mut dev)
+                } else {
+                    enable_notifications(&mut peers[p], &mut dev)
+                };
+                format!("session {p} turns notifications off or on: {r:?}")
+            }
+            _ => {
+                // Rarely: the session ends, and another takes its place.
+                if rng.below(4) == 0 {
+                    dev.disconnect(peers[p].session());
+                    peers[p] = Peer::connect(&mut dev);
+                    format!("session {p} ends; a new one connects")
+                } else {
+                    "nothing".to_string()
+                }
+            }
+        };
+        trail.push_back(format!("{step}: {what}"));
+        if trail.len() > 30 {
+            trail.pop_front();
+        }
+        for (i, peer) in peers.iter_mut().enumerate() {
+            for (ono, value) in gains_told(peer, &mut dev) {
+                told += 1;
+                if !changed {
+                    after_a_lock += 1;
+                }
+                assert_eq!(
+                    value,
+                    present[&ono],
+                    "seed {seed}, step {step}: session {i} was told {ono} is {value}, \
+                     but it is {}. The last steps:\n{}",
+                    present[&ono],
+                    trail.iter().cloned().collect::<Vec<_>>().join("\n")
+                );
+            }
+        }
+    }
+    (told, after_a_lock)
 }

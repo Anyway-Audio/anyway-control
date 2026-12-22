@@ -429,21 +429,34 @@ impl Subscriptions {
     }
 
     /// Whether any subscription, of any session, matches an event
-    /// `event` of `emitter` with data `data` (two lookups).
+    /// `event` of `emitter` with data `data`, or a lock withheld an earlier
+    /// change of the same property (three lookups).
     pub(crate) fn wants(&self, emitter: u32, event: EventId, data: &[u8]) -> bool {
         self.held_back(emitter)
             || self.by_key.contains_key(&(emitter, event, None))
-            || changed_property(event, data)
-                .is_some_and(|p| self.by_key.contains_key(&(emitter, event, Some(p))))
+            || changed_property(event, data).is_some_and(|p| {
+                self.by_key.contains_key(&(emitter, event, Some(p)))
+                    || self.withheld.contains_key(&(emitter, p))
+            })
     }
 
-    /// Whether any subscription matches a change of property `property`
-    /// of `emitter` (two lookups).
+    /// Whether a change of property `property` of `emitter` must be
+    /// raised: a subscription matches it, or a lock withheld an earlier
+    /// change of it, which this one replaces even when nobody is subscribed
+    /// now (three lookups).
     pub(crate) fn wants_change(&self, emitter: u32, property: PropertyId) -> bool {
         let event = oca_root::EVENT_PROPERTY_CHANGED;
         self.held_back(emitter)
             || self.by_key.contains_key(&(emitter, event, None))
             || self.by_key.contains_key(&(emitter, event, Some(property)))
+            || self.withheld.contains_key(&(emitter, property))
+    }
+
+    /// Property `property` of `emitter` changed and the change could not
+    /// be raised (its value did not encode): what a lock withheld of it is
+    /// no longer its latest change.
+    pub(crate) fn change_lost(&mut self, emitter: u32, property: PropertyId) {
+        self.forget_withheld((emitter, property));
     }
 
     /// Queues a notification of each of `events`, in order, for every
@@ -472,7 +485,12 @@ impl Subscriptions {
         for raised in events {
             if self.held_back(raised.emitter) {
                 // Notifications are off: the event is not sent, only noted.
+                // What a lock withheld of that property is no longer its
+                // latest change, and is not to be sent at the lock's end.
                 self.changed.insert(raised.emitter);
+                if let Some(p) = changed_property(raised.event, &raised.data) {
+                    self.forget_withheld((raised.emitter, p));
+                }
                 continue;
             }
             let property = changed_property(raised.event, &raised.data);

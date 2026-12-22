@@ -108,7 +108,9 @@ impl<'a> Context<'a> {
     /// Raises `OcaRoot.PropertyChanged` (event 1.1) from this object: property
     /// `id` has the current value `value` (change type `CurrentChanged`).
     ///
-    /// When no subscription matches the change, nothing is encoded or kept.
+    /// When no subscription matches the change, nothing is encoded or kept;
+    /// but for a property of which a lock withheld an earlier change, which
+    /// this one replaces.
     pub fn property_changed<T: Encode>(&mut self, id: PropertyId, value: &T) {
         if let Some(s) = self.subscriptions.as_deref() {
             if !s.wants_change(self.this, id) {
@@ -116,6 +118,11 @@ impl<'a> Context<'a> {
             }
         }
         let data = property_changed_data(id, value);
+        if data.is_err() {
+            if let Some(s) = self.subscriptions.as_deref_mut() {
+                s.change_lost(self.this, id);
+            }
+        }
         self.raise(oca_root::EVENT_PROPERTY_CHANGED, data);
     }
 
