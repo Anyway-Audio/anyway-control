@@ -83,7 +83,7 @@ pub use basic::{
 };
 pub use standard::{
     rate_48k, AudioLevelSensor, CounterSetAgent, FilterClassical, IdentificationActuator,
-    MediaClock3, TimeSource, MAX_COUNTERS, METER_MIN_INTERVAL_MS,
+    MediaClock3, NumericObserverList, TimeSource, MAX_COUNTERS, METER_MIN_INTERVAL_MS,
 };
 pub use text::{BitstringActuator, BitstringSensor, StringActuator, StringSensor};
 

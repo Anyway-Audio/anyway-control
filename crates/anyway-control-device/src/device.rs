@@ -821,6 +821,13 @@ impl Device {
         self.sessions.get(&s)?.heartbeat_ms()
     }
 
+    /// Whether any session holds a subscription to any event of object
+    /// `ono`, `PropertyChanged` included: a device that measures something
+    /// only for whoever watches it asks this. One lookup.
+    pub fn subscribed(&self, ono: u32) -> bool {
+        self.subscriptions.any_of(ono)
+    }
+
     /// How many sessions are open.
     pub fn sessions_open(&self) -> usize {
         self.sessions.len()

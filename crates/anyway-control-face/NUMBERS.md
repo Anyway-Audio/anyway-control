@@ -41,6 +41,12 @@ object 4096), `Anyway Device`, `Anyway Engine`, `Control Network` (the standard
 OcaControlNetwork, class ID 1.4.1, object 4099), `Anyway Security`. Controllers find objects
 by role; object numbers are not contract (`objects`).
 
+A device that measures levels (`meters::Meters`) has the block `Meters`
+in the root block, and in it the OcaNumericObserverList objects `Input
+Levels`, `Output Levels`, `Receive Levels` and `Send Levels`, and the
+OcaAudioLevelSensor objects they observe, `Input 1 Peak`, `Input 1 RMS`,
+`Send 1 Channel 1 Peak` and so on. Standard classes: no number of ours.
+
 ## AnywayDevice members (level 3)
 
 | ID | Member | Need |

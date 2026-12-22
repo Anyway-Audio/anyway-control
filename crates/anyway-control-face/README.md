@@ -15,6 +15,10 @@ serves:
 | 4098 | `Anyway Engine` | AnywayEngine (class index 3, feature `engine`) | Streams seen and devices found (paged), the page's URL, alerts, health, clock history, events (paged) |
 | 4099 | `Control Network` | OcaControlNetwork (class ID 1.4.1, deprecated in AES70-2-2024) | The OCP.1 control protocol, the service name, and the control port with its system interfaces as the host says them; read-only |
 
+A device that measures levels adds `meters::Meters`: the block `Meters`,
+the standard's sensors per channel and an observer list per group. It is
+not part of `build`: a device without it says nothing of levels.
+
 Every edit is one `Change`. The face checks its input, then that the
 session's role meets `Change::need()`, then asks `Host::authorize`; only
 then does `Host::apply` see it, and the host saves it before it answers.
@@ -96,6 +100,7 @@ AES70-2-2024, so no second object describes the same streams.
 - SetPortName on the transport object is Administer, as an endpoint's label is; a port the device does not have is ParameterOutOfRange; the ports are raised whole when a name changes
 - AddPort and DeletePort on the transport object are Administer; they answer InvalidRequest unless the device has capability bit 17 (settable ports, a virtual sound card); AddPort adds after the last port of its direction and answers its ID, BufferOverflow past 64 in a direction; DeletePort removes only the last port of its direction (another is InvalidRequest, one the device does not have ParameterOutOfRange); the ports are raised whole after either
 - AddEndpoint for a send, on a host that takes a send's address or only a unicast one, may name a unicast address as its group (anyway-route-send 1's group line; not 0.0.0.0/8 or 240.0.0.0/4): only the session's own peer address (IPv4, or IPv4-mapped IPv6), unless the session may administer the device, else PermissionDenied, as for Lightweight notifications; and only from a session that has set a keep-alive of at most 10 s, else ParameterError; the keep-alive is checked when the send is asked for and a session may change it afterwards, so the host ends such a send when its session's keep-alive (Device::keep_alive_ms) is no longer at most 10 s or the session is gone; a host that takes only a unicast address is given nothing else of the text, and text that asks for no unicast address is not refused
+- the level meters (face::meters) are OcaAudioLevelSensor objects in a block of role Meters, two a channel (law Peak and law RMS), and four OcaNumericObserverList objects there (Input Levels, Output Levels, Receive Levels, Send Levels) that observe their readings: each list holds the peak then the RMS of each channel in order, tells one Observation every 100 ms whatever the channel count, and has no threshold and no setter; a channel that is not measured has reading state Unknown and is NaN in the list, never a low reading; Underrange is below -144 dBFS, Overrange on a peak sensor full scale reached; RMS is over the period, unweighted, a full-scale sine reading -3.01; a device measures only while a session is subscribed to a list or a sensor, or read one in the last 5 s; all the sensors together raise at most about 100 readings a second to a controller that subscribes to each
 
 ## Licence
 

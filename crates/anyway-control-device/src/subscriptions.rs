@@ -416,6 +416,21 @@ impl Subscriptions {
             || self.by_key.contains_key(&(emitter, event, Some(property)))
     }
 
+    /// Whether any session holds a subscription to any event of `emitter`
+    /// (one lookup).
+    pub(crate) fn any_of(&self, emitter: u32) -> bool {
+        let first = EventId { level: 0, index: 0 };
+        self.by_key
+            .range((emitter, first, None)..)
+            .next()
+            .is_some_and(|((e, _, _), _)| *e == emitter)
+    }
+
+    /// Whether any subscription matches event `event` of `emitter`.
+    pub(crate) fn wants_event(&self, emitter: u32, event: EventId) -> bool {
+        self.held_back(emitter) || self.by_key.contains_key(&(emitter, event, None))
+    }
+
     /// Queues a notification of each of `events`, in order, for every
     /// matching subscription, unless notifications are off (then the emitter
     /// is only noted for `enable`). Returns the

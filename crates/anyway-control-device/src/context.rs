@@ -125,6 +125,16 @@ impl<'a> Context<'a> {
         self.raise(id, data);
     }
 
+    /// Whether any session is subscribed to event `id` of this object: an
+    /// object that raises an event many times a second need not make its
+    /// data when none is. (For `PropertyChanged`,
+    /// [`Context::property_changed`] looks by itself.)
+    pub fn subscribed(&self, id: EventId) -> bool {
+        self.subscriptions
+            .as_deref()
+            .is_none_or(|s| s.wants_event(self.this, id))
+    }
+
     /// Events dropped so far through this context because their data could
     /// not be encoded (a value too long for its count, for example). A debug
     /// aid: such an event is never sent, and raising it never panics. A

@@ -12,19 +12,24 @@ use super::{worker, Bounded};
 use crate::base::set_property;
 use crate::generated::{
     OcaActuator, OcaAudioLevelSensor, OcaCounterSetAgent, OcaFilterClassical,
-    OcaIdentificationActuator, OcaLevelSensor, OcaMediaClock3, OcaRoot, OcaSensor, OcaTimeSource,
+    OcaIdentificationActuator, OcaLevelSensor, OcaMediaClock3, OcaNumericObserverList, OcaRoot,
+    OcaSensor, OcaTimeSource,
 };
 use crate::{impl_agent, impl_object, impl_worker, AgentBase, Context, WorkerBase};
 use alloc::string::String;
+use alloc::sync::Arc;
 use alloc::vec::Vec;
 use anyway_control_model::{
     oca_filter_classical, oca_identification_actuator, oca_level_sensor, oca_media_clock3,
-    oca_time_source, OcaClassicalFilterShape, OcaCounter, OcaCounterSet, OcaDB, OcaFilterPassband,
-    OcaLevelMeterLaw, OcaMap, OcaMediaClockAvailability, OcaMediaClockRate, OcaParameterMask,
-    OcaSensorReadingState, OcaStatus, OcaTime, OcaTimeDeliveryMechanism, OcaTimeReferenceType,
-    OcaTimeSourceAvailability, OcaTimeSourceSyncStatus,
+    oca_numeric_observer_list, oca_sensor, oca_time_source, OcaClassicalFilterShape, OcaCounter,
+    OcaCounterSet, OcaDB, OcaFilterPassband, OcaLevelMeterLaw, OcaMap, OcaMediaClockAvailability,
+    OcaMediaClockRate, OcaObservationListEventData, OcaObserverState, OcaParameterMask,
+    OcaProperty, OcaRelationalOperator, OcaSensorReadingState, OcaStatus, OcaTime,
+    OcaTimeDeliveryMechanism, OcaTimeReferenceType, OcaTimeSourceAvailability,
+    OcaTimeSourceSyncStatus,
 };
 use core::ops::RangeInclusive;
+use core::sync::atomic::{AtomicBool, Ordering};
 
 /// A ready-made `OcaIdentificationActuator`: `Active` true while the
 /// device shows itself (its LED blinks the identify pattern). A controller
@@ -283,11 +288,18 @@ pub const METER_MIN_INTERVAL_MS: u64 = 100;
 /// The device's code feeds it with [`AudioLevelSensor::set_reading`] at
 /// whatever rate it measures, and calls [`AudioLevelSensor::tick`] now and
 /// then so that a held peak is told once its interval has passed.
-/// `GetReading` answers the latest reading; the law is `Peak`.
+/// `GetReading` answers the latest reading; the law is `Peak` unless
+/// [`AudioLevelSensor::with_law`] says another, and the reading state
+/// `Valid` until [`AudioLevelSensor::set_measured`] says otherwise.
 #[derive(Debug)]
 pub struct AudioLevelSensor {
     base: WorkerBase,
     reading: Bounded<OcaDB>,
+    law: OcaLevelMeterLaw,
+    state: OcaSensorReadingState,
+    told_state: OcaSensorReadingState,
+    min_interval_ms: u64,
+    asked: Option<Arc<AtomicBool>>,
     /// The peak not yet told.
     held: Option<OcaDB>,
     /// When the last PropertyChanged was raised.
@@ -300,8 +312,78 @@ impl AudioLevelSensor {
         AudioLevelSensor {
             base: worker(label),
             reading: Bounded::sensor(range),
+            law: OcaLevelMeterLaw::Peak,
+            state: OcaSensorReadingState::Valid,
+            told_state: OcaSensorReadingState::Valid,
+            min_interval_ms: METER_MIN_INTERVAL_MS,
+            asked: None,
             held: None,
             told_at: None,
+        }
+    }
+
+    /// The same meter with another law, as `GetLaw` then answers.
+    #[must_use]
+    pub fn with_law(mut self, law: OcaLevelMeterLaw) -> AudioLevelSensor {
+        self.law = law;
+        self
+    }
+
+    /// The same meter starting in reading state `state` (`Unknown` for one
+    /// that has measured nothing yet).
+    #[must_use]
+    pub fn with_state(mut self, state: OcaSensorReadingState) -> AudioLevelSensor {
+        self.state = state;
+        self.told_state = state;
+        self
+    }
+
+    /// The same meter setting `asked` whenever a controller reads its
+    /// reading or its state, for a device that measures on request.
+    #[must_use]
+    pub fn with_asked(mut self, asked: Arc<AtomicBool>) -> AudioLevelSensor {
+        self.asked = Some(asked);
+        self
+    }
+
+    /// The reading state.
+    pub fn state(&self) -> OcaSensorReadingState {
+        self.state
+    }
+
+    /// The shortest time between two notifications of this meter, never
+    /// below [`METER_MIN_INTERVAL_MS`]: a device with many meters raises it
+    /// so that all of them together stay within a rate.
+    pub fn set_min_interval(&mut self, ms: u64) {
+        self.min_interval_ms = ms.max(METER_MIN_INTERVAL_MS);
+    }
+
+    /// A new reading at `now_ms` with its state: as
+    /// [`AudioLevelSensor::set_reading`], and a change of state is told with
+    /// it, under the same rate. With state `Unknown` there is no reading: it
+    /// goes to the low end of the range and nothing held is told.
+    pub fn set_measured(
+        &mut self,
+        cx: &mut Context<'_>,
+        now_ms: u64,
+        state: OcaSensorReadingState,
+        reading: OcaDB,
+    ) {
+        self.state = state;
+        if state == OcaSensorReadingState::Unknown {
+            self.reading.value = self.reading.min;
+            self.held = None;
+            self.tick(cx, now_ms);
+        } else if reading.is_finite() {
+            self.set_reading(cx, now_ms, reading);
+        } else {
+            self.tick(cx, now_ms);
+        }
+    }
+
+    fn note_asked(&self) {
+        if let Some(asked) = &self.asked {
+            asked.store(true, Ordering::Relaxed);
         }
     }
 
@@ -327,11 +409,18 @@ impl AudioLevelSensor {
     pub fn tick(&mut self, cx: &mut Context<'_>, now_ms: u64) {
         let due = self
             .told_at
-            .is_none_or(|t| now_ms.saturating_sub(t) >= METER_MIN_INTERVAL_MS);
-        if let (true, Some(peak)) = (due, self.held) {
+            .is_none_or(|t| now_ms.saturating_sub(t) >= self.min_interval_ms);
+        if !due {
+            return;
+        }
+        if self.state != self.told_state {
+            cx.property_changed(oca_sensor::PROP_READING_STATE, &self.state);
+            self.told_state = self.state;
+            self.told_at = Some(now_ms);
+        }
+        if let Some(peak) = self.held.take() {
             cx.property_changed(oca_level_sensor::PROP_READING, &peak);
             self.told_at = Some(now_ms);
-            self.held = None;
         }
     }
 }
@@ -344,19 +433,21 @@ impl OcaSensor for AudioLevelSensor {
         &mut self,
         _cx: &mut Context<'_>,
     ) -> Result<OcaSensorReadingState, OcaStatus> {
-        Ok(OcaSensorReadingState::Valid)
+        self.note_asked();
+        Ok(self.state)
     }
 }
 
 impl OcaLevelSensor for AudioLevelSensor {
     fn get_reading(&mut self, _cx: &mut Context<'_>) -> Result<(OcaDB, OcaDB, OcaDB), OcaStatus> {
+        self.note_asked();
         Ok(self.reading.get())
     }
 }
 
 impl OcaAudioLevelSensor for AudioLevelSensor {
     fn get_law(&mut self, _cx: &mut Context<'_>) -> Result<OcaLevelMeterLaw, OcaStatus> {
-        Ok(OcaLevelMeterLaw::Peak)
+        Ok(self.law)
     }
 }
 
@@ -364,6 +455,124 @@ impl_object!(
     AudioLevelSensor,
     OcaAudioLevelSensor,
     anyway_control_model::OCA_AUDIO_LEVEL_SENSOR
+);
+
+/// A ready-made `OcaNumericObserverList` that tells the values of a fixed
+/// kind of property of many objects in one `Observation` each period
+/// (AES70-1-2024 8.6.4 and 9.5): the readings of a device's meters, so that
+/// a controller gets the same number of notifications a second for two
+/// channels as for sixty-four.
+///
+/// The device's code says what it observes and gives the values; it has no
+/// threshold (`GetOperator` answers `None`, `GetState` `NotTriggered`), and
+/// nothing of it is a controller's to set: the setters answer
+/// `NotImplemented`. A value that is not known is NaN (Provisional).
+#[derive(Debug)]
+pub struct NumericObserverList {
+    base: AgentBase,
+    observed: Vec<OcaProperty>,
+    last: Vec<f64>,
+    period_s: f32,
+    asked: Option<Arc<AtomicBool>>,
+}
+
+impl NumericObserverList {
+    /// An observer labelled `label` of nothing yet, telling every
+    /// `period_s` seconds.
+    pub fn new(label: impl Into<String>, period_s: f32) -> NumericObserverList {
+        NumericObserverList {
+            base: AgentBase::new(label),
+            observed: Vec::new(),
+            last: Vec::new(),
+            period_s,
+            asked: None,
+        }
+    }
+
+    /// The same observer setting `asked` whenever a controller reads its
+    /// last observation.
+    #[must_use]
+    pub fn with_asked(mut self, asked: Arc<AtomicBool>) -> NumericObserverList {
+        self.asked = Some(asked);
+        self
+    }
+
+    /// What it observes.
+    pub fn observed(&self) -> &[OcaProperty] {
+        &self.observed
+    }
+
+    /// Sets what it observes, raising `PropertyChanged` when that differs;
+    /// every value is then not known until the next
+    /// [`NumericObserverList::observe`].
+    pub fn set_observed(&mut self, cx: &mut Context<'_>, observed: Vec<OcaProperty>) {
+        if self.observed == observed {
+            return;
+        }
+        self.last.clear();
+        self.last.resize(observed.len(), f64::NAN);
+        set_property(
+            cx,
+            &mut self.observed,
+            observed,
+            oca_numeric_observer_list::PROP_OBSERVED_PROPERTIES,
+        );
+    }
+
+    /// The values now, one for each property observed, in that order:
+    /// kept for `GetLastObservation`, and told to whoever is subscribed.
+    /// Values missing count as not known, and values beyond the properties
+    /// are left out. The caller keeps the period.
+    pub fn observe(&mut self, cx: &mut Context<'_>, values: impl IntoIterator<Item = f64>) {
+        let n = self.observed.len();
+        self.last.clear();
+        self.last.extend(values.into_iter().take(n));
+        self.last.resize(n, f64::NAN);
+        if cx.subscribed(oca_numeric_observer_list::EVENT_OBSERVATION) {
+            let data = OcaObservationListEventData {
+                reading: core::mem::take(&mut self.last),
+            };
+            cx.event(oca_numeric_observer_list::EVENT_OBSERVATION, &data);
+            self.last = data.reading;
+        }
+    }
+}
+
+impl OcaRoot for NumericObserverList {}
+impl_agent!(NumericObserverList, base);
+
+impl OcaNumericObserverList for NumericObserverList {
+    fn get_last_observation(&mut self, _cx: &mut Context<'_>) -> Result<Vec<f64>, OcaStatus> {
+        if let Some(asked) = &self.asked {
+            asked.store(true, Ordering::Relaxed);
+        }
+        Ok(self.last.clone())
+    }
+
+    fn get_state(&mut self, _cx: &mut Context<'_>) -> Result<OcaObserverState, OcaStatus> {
+        Ok(OcaObserverState::NotTriggered)
+    }
+
+    fn get_observed_properties(
+        &mut self,
+        _cx: &mut Context<'_>,
+    ) -> Result<Vec<OcaProperty>, OcaStatus> {
+        Ok(self.observed.clone())
+    }
+
+    fn get_operator(&mut self, _cx: &mut Context<'_>) -> Result<OcaRelationalOperator, OcaStatus> {
+        Ok(OcaRelationalOperator::None)
+    }
+
+    fn get_period(&mut self, _cx: &mut Context<'_>) -> Result<f32, OcaStatus> {
+        Ok(self.period_s)
+    }
+}
+
+impl_object!(
+    NumericObserverList,
+    OcaNumericObserverList,
+    anyway_control_model::OCA_NUMERIC_OBSERVER_LIST
 );
 
 /// A ready-made `OcaTimeSource` for PTP: delivery mechanism IEEE 1588-2019,
