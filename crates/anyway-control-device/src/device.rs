@@ -8,8 +8,8 @@ use crate::session::{Due, QueueError, Session};
 use crate::subscriptions::Subscriptions;
 use crate::{
     Access, AddError, Authorizer, AuthzRequest, Block, Context, Decision, DeviceInfo,
-    DeviceManager, Grant, Handle, Limits, Object, RaisedEvent, Role, RoleAuthorizer, SessionId,
-    SubscriptionManager, Tree,
+    DeviceManager, Grant, Handle, Limits, Object, Principal, RaisedEvent, Role, RoleAuthorizer,
+    SessionId, SubscriptionManager, Tree,
 };
 use alloc::boxed::Box;
 use alloc::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -308,11 +308,7 @@ impl Device {
         if !self.tree.set_lockable(ono, lockable) || lockable {
             return;
         }
-        if self.tree.locks_mut().release(ono) {
-            let mut events = Vec::new();
-            lock_changed(&self.tree, ono, OcaLockState::NoLock, &mut events);
-            self.deliver(&events);
-        }
+        self.release_lock(ono);
     }
 
     /// Opens a session at `now` with [`Access::Full`]: as
@@ -387,15 +383,25 @@ impl Device {
         };
         // One address holds `max_sessions_per_address` sessions at most:
         // past it the newcomer may take only the place of a dead session
-        // of its own address.
+        // of its own address. Not for a peer someone decided about (an
+        // approved controller): strangers behind its address (one NAT)
+        // would keep it out.
+        let limited = !grant.assigned;
         let crowd = grant
             .seat_address()
+            .filter(|_| limited)
             .zip(self.limits.max_sessions_per_address)
             .filter(|&(ip, most)| self.sessions_from(ip).count() >= most.max(1))
             .map(|(ip, _)| ip);
+        // One key holds `max_sessions_per_key` at most, whoever it is.
+        let key = grant.principal.id;
+        let by_key = |s: &Session| key.is_some() && s.grant.principal.id == key;
+        let key_full = self.limits.max_sessions_per_key.is_some_and(|most| {
+            self.sessions.values().filter(|s| by_key(s)).count() >= most.max(1)
+        });
         // One IPv6 /64 holds `ipv6_subnet_sessions` at most, whatever
         // its addresses: the same rule, among the sessions of that /64.
-        let subnet_crowd = grant.seat_subnet().filter(|&net| {
+        let subnet_crowd = grant.seat_subnet().filter(|_| limited).filter(|&net| {
             let held = self
                 .sessions
                 .values()
@@ -403,7 +409,9 @@ impl Device {
                 .count();
             held >= self.limits.ipv6_subnet_sessions()
         });
-        if let Some(ip) = crowd {
+        if key_full {
+            evicted = Some(self.idle_session_of(now, by_key)?);
+        } else if let Some(ip) = crowd {
             evicted = Some(self.idle_session_of(now, |s| s.grant.seat_address() == Some(ip))?);
         } else if let Some(net) = subnet_crowd {
             evicted = Some(self.idle_session_of(now, |s| s.grant.seat_subnet() == Some(net))?);
@@ -578,6 +586,56 @@ impl Device {
     /// (Provisional.)
     pub fn set_authorizer(&mut self, authorizer: impl Authorizer + 'static) {
         self.authorizer = Box::new(authorizer);
+    }
+
+    /// As [`Device::set_authorizer`], keeping the one set before: `wrap`
+    /// gets it and answers the one to use (one more rule asked first, say).
+    /// (Provisional.)
+    pub fn wrap_authorizer(
+        &mut self,
+        wrap: impl FnOnce(Box<dyn Authorizer>) -> Box<dyn Authorizer>,
+    ) {
+        let before = core::mem::replace(&mut self.authorizer, Box::new(RoleAuthorizer));
+        self.authorizer = wrap(before);
+    }
+
+    /// Changes who open session `s` speaks for and its role, from its next
+    /// command on (a pairing approved, a mode changed): [`Device::set_role`]
+    /// and the grant's principal. `assigned`: as [`Grant::assigned`]. Its way
+    /// and peer stay. Whether the session is open. (Provisional.)
+    pub fn set_principal(
+        &mut self,
+        s: SessionId,
+        principal: Principal,
+        role: Role,
+        assigned: bool,
+    ) -> bool {
+        if let Some(session) = self.sessions.get_mut(&s) {
+            session.grant.principal = principal;
+            session.grant.assigned = assigned;
+        }
+        self.set_role(s, role)
+    }
+
+    /// Ends the lock on object `ono`, whichever session holds it, and
+    /// announces it; whether there was one. For the device's own code (an
+    /// admin asking to break a lock left behind): AES70 itself lets only the
+    /// holder unlock (AES70-1-2024 26). (Provisional.)
+    pub fn release_lock(&mut self, ono: u32) -> bool {
+        let released = self.tree.locks_mut().release(ono);
+        if released {
+            let mut events = Vec::new();
+            lock_changed(&self.tree, ono, OcaLockState::NoLock, &mut events);
+            self.deliver(&events);
+        }
+        released
+    }
+
+    /// Ends every lock, as [`Device::release_lock`] ends one. (Provisional.)
+    pub fn release_locks(&mut self) {
+        for ono in self.tree.locks().objects() {
+            self.release_lock(ono);
+        }
     }
 
     /// Takes bytes received on session `s`. Each whole PDU is handled in

@@ -552,12 +552,12 @@ mod tests {
         handed: usize,
     ) -> (
         Arc<std::sync::Mutex<Vec<Instant>>>,
-        Arc<std::sync::Mutex<Option<TcpStream>>>,
+        Arc<std::sync::Mutex<Option<Wire>>>,
         Arc<Notify>,
         impl Fn() -> core::future::Ready<io::Result<Wire>> + Send + 'static,
     ) {
         let times = Arc::new(std::sync::Mutex::new(Vec::new()));
-        let ready = Arc::new(std::sync::Mutex::new(None::<TcpStream>));
+        let ready = Arc::new(std::sync::Mutex::new(None::<Wire>));
         let attempted = Arc::new(Notify::new());
         let (t, r, a) = (
             Arc::clone(&times),
@@ -574,9 +574,7 @@ mod tests {
             };
             a.notify_one();
             core::future::ready(
-                stream
-                    .map(Wire::stream)
-                    .ok_or_else(|| io::Error::from(io::ErrorKind::ConnectionRefused)),
+                stream.ok_or_else(|| io::Error::from(io::ErrorKind::ConnectionRefused)),
             )
         };
         (times, ready, attempted, connect)
@@ -652,20 +650,26 @@ mod tests {
         assert!(fifth.len() >= MIRRORS / 2, "{fifth:?}");
     }
 
-    /// A device of no objects served on loopback, stopped by aborting the
-    /// task returned.
+    /// A device of no objects and the controller's end of a connection to
+    /// it, stopped by aborting the task returned.
+    ///
+    /// Over an in-memory pipe, not TCP: a paused clock jumps to the next
+    /// timer whenever the runtime waits on a socket, so a loopback that
+    /// delivers late would let it pass `STABLE_LIVE_MS`. A pipe is never
+    /// waited on with something in it.
     #[cfg(feature = "device")]
-    async fn empty_device() -> (std::net::SocketAddr, tokio::task::JoinHandle<()>) {
+    async fn empty_device() -> (Wire, tokio::task::JoinHandle<()>) {
         let info = anyway_control_device::DeviceInfo::default();
         let dev =
             anyway_control_device::Device::new(info, anyway_control_device::Limits::default());
         let (server, dev) = crate::device::serve_tcp(dev, "127.0.0.1:0").await.unwrap();
-        core::mem::forget(dev);
-        let addr = server.local_addr();
         let server = tokio::spawn(async move {
             let _ = server.run().await;
         });
-        (addr, server)
+        let (ours, theirs) = tokio::io::duplex(64 << 10);
+        assert!(dev.accept_stream(theirs).await, "the server runs");
+        core::mem::forget(dev);
+        (Wire::stream(ours), server)
     }
 
     /// Three attempts fail, the fourth reaches `Live`, stays `Live` for
@@ -675,7 +679,7 @@ mod tests {
     async fn wait_after_a_loss(live_for: Duration, seed: u64) -> (Vec<u128>, u128, u32) {
         use anyway_control_client::mirror::Change;
         let (times, ready, attempted, connect) = recorder(4);
-        let (addr, server) = empty_device().await;
+        let (stream, server) = empty_device().await;
         // Limits is non_exhaustive outside its crate: set field by field.
         let mut limits = anyway_control_client::Limits::default();
         limits.keep_alive_ms = 0;
@@ -688,7 +692,7 @@ mod tests {
             ..MirrorOptions::default()
         };
         // Made before the task starts, so that no attempt waits on it.
-        *ready.lock().unwrap() = Some(tcp(addr.to_string()).await.unwrap());
+        *ready.lock().unwrap() = Some(stream);
         let (handle, _task) = start(connect, options);
         // Changes left untaken keep `changed` ready: take them each time.
         while handle.read(Mirror::state) != MirrorState::Live {
@@ -784,7 +788,7 @@ mod tests {
         use anyway_control_client::reconnect::STABLE_LIVE_MS;
         use std::sync::atomic::{AtomicUsize, Ordering};
         let (times, ready, _attempted, connect) = recorder(2);
-        let (addr, _server) = empty_device().await;
+        let (stream, _server) = empty_device().await;
         let mut limits = anyway_control_client::Limits::default();
         limits.keep_alive_ms = 0;
         limits.command_timeout_ms = u64::MAX;
@@ -794,7 +798,7 @@ mod tests {
             seed: Some(3),
             ..MirrorOptions::default()
         };
-        *ready.lock().unwrap() = Some(tcp(addr.to_string()).await.unwrap());
+        *ready.lock().unwrap() = Some(stream);
         let (handle, _task) = start(connect, options);
         while handle.read(Mirror::state) != MirrorState::Live {
             handle.take_changes();

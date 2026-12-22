@@ -1,0 +1,419 @@
+# Secure control: approved controllers only
+
+What is built, how it works, and what it stops and does not. The code:
+`crates/anyway-trust` (keys, pairing, the store; no I/O) and
+`anyway-control-net`, feature `secure` (the transport and the rules). **Off
+by default**: a server without a `Security` is as it was, and a new
+`Security` is in the open mode, which is as it was but for what
+acts on every controller at once (below).
+
+## In one paragraph
+
+Every device and every controller has one P-256 key and is known by its
+fingerprint. A controller connects over TLS 1.3 on a port of its own, both
+ends proving their keys. Unknown, it may read, and ask to be approved: it
+shows six digits, and someone who already controls the device types them
+there. From then on its key has a role: viewer, operator or admin. Other
+makers' controllers keep plain AES70 and, once the device is secured, read
+and subscribe but change nothing. The device's own machine stays an admin.
+
+## Modes
+
+| Mode | Plain AES70 from the network | Secure transport, unknown key | Secure transport, approved key | This machine (loopback) |
+|---|---|---|---|---|
+| `Open` (default) | as before | as before | as before | as before |
+| `Secure` | reads | reads, may ask | its role | admin |
+| `SecureStrict` | closed at once | may ask, reads nothing else | its role | admin |
+
+"As before" is what the host's access policy gives, full control unless it
+says otherwise. The mode is changed on the device's own machine
+(`Security::set_mode`), never over AES70, and holds for open sessions at
+once.
+
+Every command passes the one authorizer hook. In order: a stranger in the
+strict mode; who may change the list of approved controllers (below); the
+role against the method's need; the device lock, which answers `Locked` to
+an operator's change while an admin may still make it. AES70's own locks
+come after, unchanged (AES70-1-2024 26).
+
+**While the device is open, everyone is an admin of it, but not of the list
+of approved controllers.** That list, the requests, the device lock and the
+breaking of locks are for an approved admin or this machine in every mode.
+Otherwise a stranger could approve its own key today and still be there
+after the owner secures the device.
+
+**What acts on every controller at once** is for an approved admin alone, in
+every mode, the open one included. Anyone else is answered
+`PermissionDenied`, a loopback session too: that it comes from this machine
+is a label, not a person's approval. Two cases:
+
+- *Silencing the device.* `OcaSubscriptionManager.DisableNotifications`
+  (AES70-2-2024, method 3.3) stops the notifications of every controller for
+  as long as the caller stays connected. They would go on showing old values
+  as current. An approved admin who does it is undone when it disconnects,
+  is removed or loses the role. `ReEnableNotifications` keeps its ordinary
+  need.
+- *Locking everyone out.* A lock on the device manager locks the whole
+  device (AES70-1-2024 26 rule 10), and `SetLockNoReadWrite` stops reads as
+  well. Whoever held it could keep it by talking. So only they may lock the
+  device manager, any other manager or the root block. An object of
+  `OcaLockManager`, which nothing here has, would have to hold its
+  `LockWait` to the same rule: the hook does not see which object it asks
+  for.
+
+An approved admin can still lock the whole device, and then no other session
+gets through, this machine's included: rule 10 leaves no exception, and the
+AnywaySecurity object is locked with the rest. The way past it is not AES70:
+`Security::break_lock(1)`, or `break_locks()` for all of them, called by the
+device's own program for a local command; `recover` does it too. Removing
+that admin on the machine also ends its locks, and so does five minutes of
+its silence.
+
+**What a lock keeps to itself.** Ruled, and built apart from this: while an
+object is held under a `NoReadWrite` lock, only the holder may read it
+(AES70-1-2024 26 rule 5), so its `PropertyChanged` values go to the holder
+alone. The other sessions' mirrors show what they had as stale, "locked by
+another controller", never as current, and read the object again when the
+lock ends, however it ends (`Security::break_lock` included). Nor may anyone
+learn the value another way: not from the history, a meter or a viewer's log.
+
+**Before `FaceOptions::lock_everything` can default to on**
+(`anyway-control-face`), all of this must hold, and the change of default
+and the rule must land in one release:
+
+- Only an approved admin (a key a person approved; not the default grant,
+  not `PrincipalKind::Local` by label alone) may call `SetLockNoWrite` and
+  `SetLockNoReadWrite` on the device manager (object 1), the subscription
+  manager (object 4) and the root block (object 100). Every other session is
+  answered `PermissionDenied` there. The reason is rule 10 above: such a
+  lock takes the whole device, reads included for `SetLockNoReadWrite`, for
+  as long as its holder keeps talking, since `Limits::lock_silence_ms` ends
+  only a silent holder's.
+- Tested with the three lockable, as that option leaves them: an ordinary
+  session's lock on each is refused and a second session still reads; an
+  approved admin's is taken, and another approved admin's `Unlock` is
+  answered `Locked`, which is AES70's own rule.
+
+The rule and the test are here, for a server that is given a `Security`. A
+server without one has no such rule, so the option stays off there.
+
+## AES70's own security
+
+- Access control is outside AES70 and left to the application, which may
+  use AES70's security to protect it (AES70-1-2024 clause 25, Note 2). The
+  refusals are the model's own statuses, `PermissionDenied` and `Locked`.
+- A device may offer secure and insecure control side by side
+  (AES70-1-2024 6.1 item 3, clause 25). Plain `_oca._tcp` and `_ocaws._tcp`
+  stay as they are, so any maker's controller still connects, reads,
+  subscribes and meters a secured device, and controls an open one.
+- AES70's own TLS session type is TLS 1.2 with a pre-shared key and one
+  cipher suite (AES70-3-2024 8.4.3.2.2). It is not built: rustls does not
+  have that suite, and one shared key names nobody and cannot be taken from
+  one controller. Nothing here is in its way: it is another transport type
+  with its own port (8.4.2) and service name, `_ocasec._tcp` (Table 4), and
+  the Security Manager's object number stays free (AES70-1-2024 8.2, Table
+  3). Our transport is never announced under that name, because a standard
+  controller would try its pre-shared key there and fail.
+- Lightweight notifications are datagrams in clear, which AES70-3-2024
+  8.4.3.2.4 notes as a loophole of a TLS session. A session over the secure
+  transport is answered `NotImplemented` for them.
+
+## The secure transport
+
+TLS 1.3 only (rustls, on ring). ALPN `anyway-ocp1/1`. Each end shows one
+self-signed certificate on its P-256 key; its names, dates and issuer are
+not looked at, so a wrong clock breaks nothing. The fingerprint is the
+SHA-256 of the key's SubjectPublicKeyInfo with the point uncompressed. No
+session is resumed and no early data is taken: every connection proves both
+keys again. Inside is OCP.1, unchanged.
+
+A connection first waits, for 1 s at most, until its whole first message is
+there, which costs the device next to nothing. Then it runs its handshake,
+for 5 s at most, which costs a signature. For strangers there are 80 places
+to wait (40 from one address) and 32 to run (16 from one address). Nobody
+queues for a place: when they are taken, the oldest connection of the
+address with the most goes. An honest one is through within milliseconds on
+a local network, so it is lost only when as many others arrive in that time.
+**This machine, and the addresses approved controllers were last seen at,
+have places of their own** (40 and 16) and are served first. The address is
+kept in the store for this, and nothing gives it out.
+
+**What this can't do.** Who a connection is from is known only at the end of
+its handshake, so an attacker *at the same address* as a controller (behind
+one NAT, or on this machine) shares its places. It must send whole first
+messages, not just open connections, and fast. Measured on a desktop
+computer, over loopback, 40 connections each (`measure_floods`; the flood
+ran on the same computer, and a small device gives way sooner):
+
+| Flood, a second | A stranger | An approved controller, at another address than the flood | One at the flood's address | This machine, flooded from itself |
+|---|---|---|---|---|
+| Connections that say nothing or five bytes, 10,000 (first two columns also 20,000) | 0 lost | 0 lost | 0 lost | 0 lost |
+| Whole first messages, 200 | 0 | not measured | 0 | 0 |
+| Whole first messages, 800 | 0 | 0 | 0 | not measured |
+| Whole first messages, 2,000 | 7 lost | 0 | 34 lost | 40 lost |
+
+Said plainly, two things:
+
+- **About 2,000 whole first messages a second, from many addresses, can
+  still block a first pairing.** At that rate 7 of 40 strangers were lost
+  here, and 38 of 40 in the reviewer's run. Each message costs the device a
+  signature. An approved controller at its own address lost none.
+- **At the same address, an honest first message must arrive before 24 newer
+  connections from there do** (40 for an address where no approved
+  controller was seen). On a local network that is milliseconds; over a slow
+  radio link it is less sure.
+
+So a program on the device's machine can shut the secure listener to that
+machine. It is no more than such a program can do already: it is an admin
+over plain loopback, which this does not touch. Telling the accounts of one
+machine apart would not change that. Sessions already open are served
+throughout, up to 32 ms late at 2,000 a second.
+
+## Pairing: the six digits
+
+The two ends already have a TLS session, so nobody can read or change what
+they say. What they do not know is *whose* key is at the other end. Someone
+in the middle would hold two sessions, one to each. The digits find that
+out.
+
+The protocol is a short authentication string with a commitment, as in
+ZRTP (RFC 6189, 4.4.1.1) and Bluetooth's numeric comparison (S. Vaudenay,
+"Secure Communications over Insecure Channels Based on Short Authenticated
+Strings", CRYPTO 2005). SHA-256 and HMAC come from the RustCrypto crates.
+
+1. The controller picks 32 random bytes `Nr` and sends their hash `C`, its
+   name and what the pairing is for.
+2. The device answers with 32 random bytes `Na`.
+3. The controller sends `Nr`. The device checks it against `C`.
+4. Both compute the digits: the first 8 bytes of
+   `H("anyway-trust pair code v1", purpose, device fingerprint, controller
+   fingerprint, exporter, name, C, Na, Nr)`, modulo 1,000,000.
+
+`H(label, fields...)` is SHA-256 over the label and then each field, each
+behind its length as 8 bytes, big-endian. `C` is
+`H("anyway-trust pair commit v1", Nr)`. The exporter is 32 bytes of the TLS
+session (RFC 8446 7.5) under `EXPORTER-anyway-pairing-v1`.
+
+**Why someone in the middle cannot guess.** To get in, its two sessions
+must show the same digits. In the session with the controller it must send
+`Na` before it sees `Nr`; in the session with the device it must commit to
+`Nr` before it sees `Na`. So in each it is bound before it can compute the
+digits, and cannot search: each request is one draw at one in a million.
+**Without the commitment it could search**: the digits would depend on
+values it may still choose after it knows the target, and a million hashes
+find a match. The first design had the digits come from the two keys and
+the exporter only, which has exactly that fault: whoever plays the TLS
+server chooses its random bytes after it has seen the client's. The
+commitment is the correction.
+
+**Limits.** Digits live 120 s on both ends. A device takes 6 requests from
+strangers in a burst, then one a minute, so an attacker gets at most 8 draws
+in the life of one code: 8 in a million for each time a person pairs. At
+most 4 requests wait. Three wrong codes in a row drop every request and
+pause pairing for 60 s; a wrong code 10 minutes after the last one counts as
+the first. Typed digits are compared in constant time and
+against every waiting request; two requests with the same digits are both
+left out. All of this is in memory and by a clock that only goes forward.
+
+**The digits are not a secret.** They can be read out on any telephone. That
+is why this is not a password-authenticated exchange (SPAKE2, CPace), where
+whoever hears the digits in time gets in, and whose Rust crates say
+themselves that nobody has audited them.
+
+**Both ends must be sure.** Typing the digits on the device tells the
+*device* that the key is the controller's. The controller has only the
+device's word that they were accepted, and someone in the middle can say
+that too. So the controller must ask its person "does the other screen say
+approved?" before it keeps the device's key; the API gives the key only
+through `Pairing::confirm`. It is one more press, once.
+
+### The pairing line
+
+A device can make a line of text, to paste or show as a QR code:
+`anyway-pair:` and base64url of: kind `0x20`, version `1`, purpose, the
+device's fingerprint (32 bytes), a one-time secret (16 bytes), a count and
+up to 4 addresses (`4`, `6` or `1` for a name; then the address; then the
+port), and 4 check bytes of SHA-256 that find a slip in copying.
+
+The controller refuses to go on when the key it meets is not the line's. It
+proves that it holds the line by an HMAC-SHA-256 with the secret over
+everything the digits cover but the nonces, checked in constant time. A
+request with a line is not held up by strangers' requests. A line is good
+for one pairing, five tries and at most 24 hours, and ends when the program
+does. A pairing for an audio link always needs one, and gives no role on
+the controls: the purpose is part of the proof and of the digits.
+
+The digits are still asked for: they stop someone who stole or replaced the
+line on its way.
+
+## What is kept
+
+`Security::open_folder` keeps three files, on Unix with mode 0600 in a
+folder with mode 0700; files others can read or write are refused, as are
+symbolic links and files of another account. A folder that is already there
+must be this account's, and nobody else may write in it. Each file is
+replaced whole. A change is saved before it holds;
+one that cannot be saved is not made.
+
+- `device.key`: the private key, PKCS #8, not encrypted.
+- `device.rotations`: the signed changes of this device's key.
+- `trust.json`: the mode, the device lock, the approved peers (key, name,
+  what for, role, when, by whom, earlier keys, last address) and the removed keys. JSON,
+  `"anyway_trust": 1`. Read strictly: an unknown field, a key twice or a
+  list too long makes the whole file damaged. One exception: when an older
+  program meets a peer approved for something it does not know in every
+  detail (a new use, a new role, a new condition), that one peer gets
+  nothing, the others keep what they have, and its entry is written back as
+  it was. A kind of "who did it" that it does not know is written back too.
+  Anything else unknown, a mode or a field of the file, makes the file
+  damaged for the older program: guessing at a mode could open the device.
+  **Going back to an older version may therefore need the backup made
+  before the upgrade**; without it the device comes up secured with nobody
+  approved, and the newer file is kept as `trust.json.bad`. At most 64 peers and 256 removed keys.
+
+Who did something is kept as what it is (`By`): this machine, an approved
+peer with its key, or anyone else. A controller that calls itself "this
+computer" is still shown as a peer, with its key beside the name, and AES70
+gives the kind as a number.
+
+**A store that cannot be opened stops the server.** When the folder or a
+file in it is not this account's alone, or the key does not read, there is
+nothing to serve with, and serving without it would be a device open to
+everyone. `ServerBuilder::security` takes the answer of `open_folder` as it
+is; given an error, `start` fails with it before it binds a port. (A store
+that opens but is damaged or gone is the other case, below: the device
+serves, secured, with nobody approved.) An error that keeps a device off
+the network is noticed and put right; one that opens it is not.
+
+**An old copy put back is believed.** Whoever can write the folder, or
+restores a backup of it, brings back what it says: a controller removed
+since is approved again. Nothing in the file can tell, since every part of
+it is as old as the rest. After restoring a backup, look through the
+approved peers. A count kept outside the file (in the operating system's
+key store, or in hardware) would show it; there is none yet.
+
+A device with other storage implements `secure::Keeper`. Keychain (macOS,
+iOS) and DPAPI (Windows) are not built; on Windows the files have the
+folder's rights.
+
+## Removing, and changing keys
+
+**Removing** a controller closes its sessions at once and makes it a
+stranger, by its present key or any earlier one. It may ask again; the
+request says it was removed. The list is each device's own: a device that
+was off keeps the controller until it is removed there too.
+
+**Changing a key** without pairing again: the old key signs for the new and
+the new for the old. A device follows such a chain (8 changes at most) only
+in a session that proves the last key, and only from a key it has approved
+now. Anyone may show it one, so it checks no signature before it knows that
+the chain leads from an approved key to the session's, and takes 4 a session
+at most; the old key is a stranger's from then on. A controller does the same
+with a device it knows (`connect_known`). Whoever stole a key can also sign
+for a key of their own, so for a stolen key the answer is removal, or
+`start_over` for the device: a new key nothing vouches for, and nobody
+approved.
+
+## Nobody is locked out
+
+- An upgrade leaves the device open to everyone it was open to; only what
+  acts on every controller at once needs an approved admin. Controllers can be approved while the device
+  is still open, and the mode is changed after.
+- `set_mode`, removing a peer and lowering a role are refused when they
+  would leave no approved admin and no working loopback admin. "Working" is
+  checked: a listener must take loopback connections, and the host's access
+  policy must make them admins.
+- This machine (loopback) is an admin in every mode. A host behind a proxy
+  or a port forward, where strangers arrive from loopback, says so with
+  `trust_this_machine(false)`.
+- A device that stalled (a sleeping machine, a busy one) reads what is
+  waiting before it closes anyone for silence.
+- `Security::recover`, for a local command: open, unlocked, every AES70
+  lock broken, peers kept.
+- A store that is damaged, from a newer version or gone beside a key never
+  opens the device: it comes up in `Secure` with nobody approved, says so
+  (`Security::fault`), keeps the damaged file, and its own machine puts it
+  right.
+
+## Threats
+
+| Who | What it stops | What it does not |
+|---|---|---|
+| **Someone on the same network** (a guest, a stranger at a venue jack) with any AES70 controller | Secured: every change, the clock's settings included, on TCP and WebSocket. | In `Open`, nothing: the network must be trusted. In `Secure`, they read names, routes and levels (`SecureStrict` stops that). |
+| **Someone on the network who wants to blind or freeze the device for all** (`DisableNotifications`, a lock on the device manager) | Both, in every mode. | In `Open`, a stranger can still lock single controls, and change anything. An approved admin can do both; the machine itself breaks the lock. |
+| **Someone who listens** | Over the secure transport, reading what is said. | Plain sessions are in clear. Who talks to whom, when and how much always shows. No post-quantum key exchange: traffic recorded now could be read by a future quantum computer. |
+| **Someone in the middle** (ARP spoofing, a rogue access point) | Changing or replaying what an approved controller says; posing as a device to a controller that knows it (`IdentityChanged`); pairing in the middle, but for 8 chances in a million each time. | Cutting the connection. Changing what a *plain* controller reads. Someone who does not check that the other screen says "approved" may trust an impostor. |
+| **A stranger who guesses** digits, or floods with requests | Guessing: the limits above. Strangers cannot keep out a controller with a pairing line, or an admin's session. | Strangers can use up the requests, so that a controller *without* a line waits. |
+| **A stolen pairing line** | Getting in: the digits. | One wasted request, which the admin sees. |
+| **A stolen laptop or phone** | After removal: everything, at once, at each device that was told. | Until then it has its role. There is no list shared between devices yet. |
+| **A stolen or copied device** (its disk, a backup) | It does not hold any other device's key. | Its key: someone can pose as that device to its controllers until they forget it. Files are not encrypted. An old copy of the store, put back, approves again whoever was removed since. |
+| **An account on the device's machine** | Nothing, on purpose: that is the owner's way back. | A local program is an admin over loopback. |
+| **A proxy or port forward on the device's machine** | With `trust_this_machine(false)`: its clients are strangers. | By default they arrive from loopback and are admins. |
+| **A web page in someone's browser** | Another site: the web listener's `Host` and `Origin` rules, as before. A page of another host open on the device's *own* machine, over loopback: a stranger. | A page over plain HTTP cannot be approved yet, so in `Secure` the control page changes things only on the device's own machine. |
+| **An operator** | Changing settings, names, the clock, who is approved; changing anything while the device lock is on; locking a block or the whole device. | It can lock what it may operate; an admin breaks that lock (`BreakLock`). |
+| **An approved admin gone bad** | Changing the mode or taking the last way in. | Everything else, approving friends included. The host's events say who did what. |
+| **Broken or hostile input** | Every parser is bounded, tested with any input and fuzzed; `unsafe` is forbidden in both crates. | A fault in ring, rustls or p256. p256 states that it has not been audited; it signs and checks key changes and makes the key, and the TLS session does not use it. |
+| **Floods** | Handshakes, requests, sessions and lines are bounded. This machine and the addresses of approved controllers have places of their own to connect, an approved controller has a claim to a session that strangers at its own address cannot take, and one key holds 4 sessions at most, a stolen admin's included. | Enough traffic still fills a network, and handshakes cost processor time in the task that serves control: on a small device a flood of them slows every controller. A flood from a controller's own address, or on the machine itself, can keep new connections from there out while it lasts. |
+| **PTP, SAP, mDNS, NMOS** | Nothing. | Not covered here. NMOS is the host's to hold to the mode. Discovery says where to look, never whom to trust. |
+
+## What a host does (Anyway Route, others)
+
+1. Turn on feature `secure`; `Security::open_folder` beside its settings,
+   its answer, the error too, to `ServerBuilder::security`, and
+   `secure_tcp`. **Never start the control listener without it because it
+   did not open.** Show `fault()`.
+2. Give local commands, and a page on the device's own machine, for: who
+   asks, approve (digits and role), refuse, list, remove, role, mode, device
+   lock, break locks, pairing line, change key, start over, recover. Never offer the mode
+   or `recover` to the network.
+3. Write `on_event` in its history; show who asks as a banner ("Kitchen
+   phone asks to control: type the digits it shows").
+4. Hold everything that is not AES70 to the mode itself, NMOS above all: a
+   change by an NMOS client is an unknown stranger's, so refuse it unless the
+   mode is `Open`.
+5. With a `Security` on its server, it can drop a refusal of its own of
+   `DisableNotifications`, and may build the face with `lock_everything`.
+6. Announce the port (`GetSecurityInfo` gives it over plain AES70, but not
+   in the strict mode) and set capability bit 13 and state bits 0 and 1 of
+   the register.
+7. List only the pages of approved devices as WebSocket origins once
+   secured.
+8. As a controller: `connect_known` for approved devices, and never plain
+   AES70 for them without asking the person.
+9. Say in words what the mode does not cover.
+
+## Before secure mode may be on by default
+
+- One key holds only a few sessions (`Limits::max_sessions_per_key`, 4):
+  **done.** The seat kept for an admin is then a last resort only.
+- Hosts give their owner the way back by the in-process API (`recover`,
+  `break_locks`, `approve`), not by AES70 alone, and show
+  `Security::fault()`.
+- A run on a small device: what 2,000 whole first messages a second do to
+  the sessions already open.
+- An old `trust.json` put back is noticed.
+- `p256` has had an independent audit, or is replaced.
+- The control page can be approved (first of the open points).
+
+## Open points
+
+- **The page.** Secure sessions inside a WebSocket (`x-anyway-ocp1-tls`) are
+  still refused. Until they are built, securing a device makes the control
+  page read-only on every other machine, which is why `Secure` must not
+  become a default yet.
+- **The default grant stays admin until secure control is on by default.** A
+  server without it cannot tell who anyone is, so an operator by default
+  would break today's controllers and protect nothing. The two change
+  together: then a stranger gets less, and admin comes only from an
+  approval, the host's own policy or loopback.
+- **One approval for several devices** (a site with a key of its own, signed
+  credentials, removals that spread). The store is versioned for it; none
+  of it is here.
+- **ring or aws-lc-rs.** rustls now marks its ring provider as lacking
+  post-quantum key exchange. It does not weaken who may change a device.
+  Weigh it before audio keys cross this channel.
+- **`p256` has had no independent audit** (it says so itself). It makes the
+  key and signs and checks key changes; TLS uses ring. Weigh it again with
+  ring.
+- **An old store put back** is not noticed (above): a count outside the file.
+- Key stores of macOS, iOS and Windows.

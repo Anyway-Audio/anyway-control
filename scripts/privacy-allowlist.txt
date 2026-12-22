@@ -155,6 +155,7 @@ match fe80::1%25eth0 crates/anyway-control-net/src/web_tests.rs 3 -- synthetic a
 match fe80::1%eth0 crates/anyway-control-net/src/web_tests.rs 1 -- synthetic address in the tests or docs of the listener's Host, Origin and peer rules (the range is what is tested)
 match febf::1 crates/anyway-control-net/src/web_tests.rs 1 -- synthetic address in the tests or docs of the listener's Host, Origin and peer rules (the range is what is tested)
 match engine-2.local crates/anyway-control-net/tests/web_listener.rs 7 -- synthetic host name in the tests or docs of the listener's Host, Origin and peer rules (the range is what is tested)
+match evil.local crates/anyway-control-net/tests/secure.rs 1 -- synthetic host name in the test of a foreign page over loopback (the name has to pass the Host rule)
 match evil-engine-2.local crates/anyway-control-net/tests/web_listener.rs 1 -- synthetic host name in the tests or docs of the listener's Host, Origin and peer rules (the range is what is tested)
 match x.local crates/anyway-control-net/tests/web_listener.rs 1 -- synthetic host name in the tests or docs of the listener's Host, Origin and peer rules (the range is what is tested)
 match 10.0.0.7 crates/anyway-control-net/tests/web_listener.rs 2 -- synthetic address in the tests or docs of the listener's Host, Origin and peer rules (the range is what is tested)

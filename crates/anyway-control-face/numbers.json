@@ -92,6 +92,7 @@
     "AnywayEngine": 3,
     "reserved: card": 4,
     "reserved: hub": 5,
+    "AnywaySecurity": 6,
     "testing: first": 65280,
     "testing: last": 65534
   },
@@ -99,7 +100,8 @@
     "Streams": 4096,
     "Anyway Device": 4097,
     "Anyway Engine": 4098,
-    "Control Network": 4099
+    "Control Network": 4099,
+    "Anyway Security": 64000
   },
   "caps": {
     "sends": 0,

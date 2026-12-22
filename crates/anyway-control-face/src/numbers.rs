@@ -48,6 +48,9 @@ pub mod class_index {
     pub const RESERVED_CARD: u16 = 4;
     /// Reserved for the hub's aggregate class.
     pub const RESERVED_HUB: u16 = 5;
+    /// AnywaySecurity: who is approved, pairing and the device lock. The
+    /// class is in `anyway-control-net` (feature `secure`).
+    pub const SECURITY: u16 = 6;
     /// The first index kept for testing (AES70-1-2024 6.2.2.5.3 Table 1).
     pub const TESTING_FIRST: u16 = 0xFF00;
     /// The last index kept for testing.
@@ -87,6 +90,8 @@ pub mod roles {
     pub const ENGINE: &str = "Anyway Engine";
     /// The OcaControlNetwork object (AES70-1-2018 7.3.1 requires one).
     pub const CONTROL_NETWORK: &str = "Control Network";
+    /// The AnywaySecurity object.
+    pub const SECURITY: &str = "Anyway Security";
 }
 
 /// The object numbers a new device gives the face's objects. Controllers
@@ -100,6 +105,9 @@ pub mod objects {
     pub const ENGINE: u32 = 4098;
     /// The OcaControlNetwork object.
     pub const CONTROL_NETWORK: u32 = 4099;
+    /// The AnywaySecurity object. Contract, unlike the others: a controller
+    /// that may read nothing yet has to find it.
+    pub const SECURITY: u32 = 64_000;
 }
 
 const fn m(index: u16) -> MethodId {
@@ -436,6 +444,7 @@ fn groups() -> Vec<(&'static str, Vec<(&'static str, u64)>)> {
                 ("AnywayEngine", s(class_index::ENGINE)),
                 ("reserved: card", s(class_index::RESERVED_CARD)),
                 ("reserved: hub", s(class_index::RESERVED_HUB)),
+                ("AnywaySecurity", s(class_index::SECURITY)),
                 ("testing: first", s(class_index::TESTING_FIRST)),
                 ("testing: last", s(class_index::TESTING_LAST)),
             ],
@@ -447,6 +456,7 @@ fn groups() -> Vec<(&'static str, Vec<(&'static str, u64)>)> {
                 ("Anyway Device", u(objects::DEVICE)),
                 ("Anyway Engine", u(objects::ENGINE)),
                 ("Control Network", u(objects::CONTROL_NETWORK)),
+                ("Anyway Security", u(objects::SECURITY)),
             ],
         ),
         (

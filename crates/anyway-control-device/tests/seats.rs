@@ -326,3 +326,47 @@ fn review2_a_default_admin_does_not_take_the_kept_seat() {
     assert_eq!(hog(Role::Admin, four), (15, [600, 0, 0]));
     assert_eq!(hog(Role::Operator, four), (15, [600, 0, 0]));
 }
+
+/// Strangers behind one address (a NAT) take its share of the seats, with
+/// heartbeats, and an approved controller at the same address, of any role,
+/// still gets in: its grant is assigned.
+#[test]
+fn strangers_at_its_address_do_not_keep_an_approved_controller_out() {
+    let mut dev = Device::new(DeviceInfo::default(), Limits::default());
+    for port in 0..4 {
+        let a = dev.connect_as(0, from(7, port, Role::Viewer)).unwrap();
+        Peer::adopt(a.session).keep_alive(&mut dev, KeepAlive::Seconds(1));
+    }
+    assert!(dev.connect_as(0, from(7, 50, Role::Operator)).is_none());
+    for role in [Role::Viewer, Role::Operator, Role::Admin] {
+        let approved = dev.connect_as(0, from(7, 51, role).assigned());
+        assert!(approved.expect("approved").evicted.is_none());
+    }
+}
+
+/// One key holds `max_sessions_per_key` sessions, from whatever addresses,
+/// its grant assigned or not; past it only its own dead session makes way.
+#[test]
+fn one_key_holds_a_few_seats() {
+    let with_key = |key: u8, host: u8, port: u16| {
+        let mut g = from(host, port, Role::Admin).assigned();
+        g.principal.id = Some([key; 32]);
+        g
+    };
+    let mut dev = Device::new(DeviceInfo::default(), Limits::default());
+    let mut held = Vec::new();
+    for host in 0..4 {
+        let a = dev.connect_as(0, with_key(1, host, 1)).unwrap();
+        let mut p = Peer::adopt(a.session);
+        // The first says nothing more.
+        if host > 0 {
+            p.keep_alive(&mut dev, KeepAlive::Seconds(30));
+        }
+        held.push(a.session);
+    }
+    assert!(dev.connect_as(0, with_key(1, 9, 1)).is_none());
+    assert!(dev.connect_as(0, with_key(2, 9, 1)).is_some());
+    let late = Limits::default().min_idle_evict_ms;
+    let again = dev.connect_as(late, with_key(1, 9, 2)).unwrap();
+    assert_eq!(again.evicted, Some(held[0]));
+}

@@ -7,8 +7,8 @@
 for everything in Anyway Control that reads bytes or text from outside: a
 controller's or a device's OCP.1, a browser's HTTP head and WebSocket
 frames, data a device stores and serves, DNS-SD answers, JSON from a
-page or a command line, and what the NMOS registry reads from the
-network. A workspace of its own, not published. It uses the crates'
+page or a command line, what the NMOS registry reads from the network,
+and what `anyway-trust` reads from another device, a clipboard or the disk. A workspace of its own, not published. It uses the crates'
 public API, and for the web listener the two hidden functions of
 `anyway-control-net`'s feature `fuzzing` (the listener's routing and its
 connection handling have no other way in).
@@ -57,6 +57,11 @@ Each must never panic, overflow, hang or allocate without bound.
 | `registry_query` | the NMOS registry's Query API given a query string, whole: basic queries, paging, downgrade, ancestry, RQL | the status is 200, 400, 409 or 501; a `Link` header holds nothing that ends its URL |
 | `registry_rql` | an RQL expression, in a query and in a subscription | the status |
 | `registration` | any bytes as the body of `POST /resource`, at v1.0 to v1.3 | the status; an error answer is at most 8 KiB; the resource bound holds |
+| `pairing_line` | `anyway-trust`'s `Invite::from_line`: a pasted pairing line | one that reads is written the same |
+| `pairing_messages` | its four pairing messages, and typed digits | the same |
+| `pairing_limits` | its `Approver`, given any order of requests, codes, refusals and waiting | its bounds; only digits revealed in their own channel, in time, approve |
+| `key_change` | `PeerBook::rotate`, `Rotation::decode_chain`: a chain of signed key changes | one that leads from nobody approved changes nothing |
+| `trust_book` | `PeerBook::from_json`: the store of approved peers | one that reads is written to one that reads the same |
 
 The DNS wire format itself is `anyway-dns`'s, a crate of the Anyway Stream
 repository, fuzzed there (`dns_wire`, `dns_message`). WebSocket framing is
@@ -68,4 +73,6 @@ tungstenite's; `web_connection` runs it as this crate configures it.
 names; no capture of a real network is used. Those of the first nine
 targets are written by the crates' own writers; to make them again:
 `cargo +nightly run --example make_seeds -- corpus`. Those of the four
-NMOS targets are written by hand.
+NMOS targets are written by hand, and those of `anyway-trust`'s five by
+`cargo +nightly run --example make_trust_seeds`, the same at every run, with
+no real key.

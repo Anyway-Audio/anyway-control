@@ -69,7 +69,9 @@ pub fn serve(
     (refused, run)
 }
 
-async fn connection(mut stream: TcpStream, peer: SocketAddr, handler: Handler, refused: Refused) {
+async fn connection(stream: TcpStream, peer: SocketAddr, handler: Handler, refused: Refused) {
+    // In pieces: see `http::Pieces` (Windows takes a write whole).
+    let mut stream = http::Pieces::new(stream);
     let mut carry = Vec::new();
     loop {
         let request = match http::read_request(&mut stream, &mut carry).await {
