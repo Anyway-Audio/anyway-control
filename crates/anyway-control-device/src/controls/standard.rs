@@ -9,11 +9,11 @@
 #![allow(deprecated)]
 
 use super::{worker, Bounded};
-use crate::base::set_property;
+use crate::base::{self, set_property};
 use crate::generated::{
-    OcaActuator, OcaAudioLevelSensor, OcaCounterSetAgent, OcaFilterClassical,
+    OcaActuator, OcaAgent, OcaAudioLevelSensor, OcaCounterSetAgent, OcaFilterClassical,
     OcaIdentificationActuator, OcaLevelSensor, OcaMediaClock3, OcaNumericObserverList, OcaRoot,
-    OcaSensor, OcaTimeSource,
+    OcaSensor, OcaTimeSource, OcaWorker,
 };
 use crate::{impl_agent, impl_object, impl_worker, AgentBase, Context, WorkerBase};
 use alloc::string::String;
@@ -21,12 +21,12 @@ use alloc::sync::Arc;
 use alloc::vec::Vec;
 use anyway_control_model::{
     oca_filter_classical, oca_identification_actuator, oca_level_sensor, oca_media_clock3,
-    oca_numeric_observer_list, oca_sensor, oca_time_source, OcaClassicalFilterShape, OcaCounter,
-    OcaCounterSet, OcaDB, OcaFilterPassband, OcaLevelMeterLaw, OcaMap, OcaMediaClockAvailability,
-    OcaMediaClockRate, OcaObservationListEventData, OcaObserverState, OcaParameterMask,
-    OcaProperty, OcaRelationalOperator, OcaSensorReadingState, OcaStatus, OcaTime,
-    OcaTimeDeliveryMechanism, OcaTimeReferenceType, OcaTimeSourceAvailability,
-    OcaTimeSourceSyncStatus,
+    oca_numeric_observer_list, oca_sensor, oca_time_source, oca_worker, OcaClassicalFilterShape,
+    OcaCounter, OcaCounterSet, OcaDB, OcaFilterPassband, OcaLevelMeterLaw, OcaMap,
+    OcaMediaClockAvailability, OcaMediaClockRate, OcaObservationListEventData, OcaObserverState,
+    OcaParameterMask, OcaProperty, OcaRelationalOperator, OcaSensorReadingState, OcaStatus,
+    OcaTime, OcaTimeDeliveryMechanism, OcaTimeInterval, OcaTimeReferenceType,
+    OcaTimeSourceAvailability, OcaTimeSourceSyncStatus,
 };
 use core::ops::RangeInclusive;
 use core::sync::atomic::{AtomicBool, Ordering};
@@ -299,6 +299,7 @@ pub struct AudioLevelSensor {
     state: OcaSensorReadingState,
     told_state: OcaSensorReadingState,
     min_interval_ms: u64,
+    read_only: bool,
     asked: Option<Arc<AtomicBool>>,
     /// The peak not yet told.
     held: Option<OcaDB>,
@@ -316,6 +317,7 @@ impl AudioLevelSensor {
             state: OcaSensorReadingState::Valid,
             told_state: OcaSensorReadingState::Valid,
             min_interval_ms: METER_MIN_INTERVAL_MS,
+            read_only: false,
             asked: None,
             held: None,
             told_at: None,
@@ -335,6 +337,16 @@ impl AudioLevelSensor {
     pub fn with_state(mut self, state: OcaSensorReadingState) -> AudioLevelSensor {
         self.state = state;
         self.told_state = state;
+        self
+    }
+
+    /// The same meter with nothing a controller can set: SetEnabled,
+    /// SetLabel and SetLatency answer `NotImplemented`. Only a read-only
+    /// object may say that it is not lockable (AES70-2-2024 B.3.1), as a
+    /// device says of it with `Device::set_lockable`.
+    #[must_use]
+    pub fn read_only(mut self) -> AudioLevelSensor {
+        self.read_only = true;
         self
     }
 
@@ -360,8 +372,9 @@ impl AudioLevelSensor {
 
     /// A new reading at `now_ms` with its state: as
     /// [`AudioLevelSensor::set_reading`], and a change of state is told with
-    /// it, under the same rate. With state `Unknown` there is no reading: it
-    /// goes to the low end of the range and nothing held is told.
+    /// it, under the same rate. With state `Unknown` there is no reading:
+    /// `reading` is not looked at, `GetReading` answers NaN, that is what is
+    /// told, and nothing held is.
     pub fn set_measured(
         &mut self,
         cx: &mut Context<'_>,
@@ -369,10 +382,13 @@ impl AudioLevelSensor {
         state: OcaSensorReadingState,
         reading: OcaDB,
     ) {
-        self.state = state;
+        let was = core::mem::replace(&mut self.state, state);
         if state == OcaSensorReadingState::Unknown {
             self.reading.value = self.reading.min;
-            self.held = None;
+            // Told once: that there is no reading any more.
+            if was != state {
+                self.held = Some(OcaDB::NAN);
+            }
             self.tick(cx, now_ms);
         } else if reading.is_finite() {
             self.set_reading(cx, now_ms, reading);
@@ -387,9 +403,15 @@ impl AudioLevelSensor {
         }
     }
 
-    /// The latest reading.
+    /// The latest reading; NaN while the state is `Unknown`, as
+    /// `GetReading` answers (the low end of the range is a reading, of
+    /// silence).
     pub fn reading(&self) -> OcaDB {
-        self.reading.value
+        if self.state == OcaSensorReadingState::Unknown {
+            OcaDB::NAN
+        } else {
+            self.reading.value
+        }
     }
 
     /// A new reading at `now_ms` (clamped into the range; a non-finite one
@@ -401,6 +423,7 @@ impl AudioLevelSensor {
         }
         let r = reading.clamp(self.reading.min, self.reading.max);
         self.reading.value = r;
+        // (The larger of a number and NaN is the number.)
         self.held = Some(self.held.map_or(r, |h| h.max(r)));
         self.tick(cx, now_ms);
     }
@@ -426,7 +449,65 @@ impl AudioLevelSensor {
 }
 
 impl OcaRoot for AudioLevelSensor {}
-impl_worker!(AudioLevelSensor, base);
+
+impl AudioLevelSensor {
+    /// `Err` for a controller's set on a read-only meter.
+    fn settable(&self) -> Result<(), OcaStatus> {
+        if self.read_only {
+            Err(OcaStatus::NotImplemented)
+        } else {
+            Ok(())
+        }
+    }
+}
+
+// As `impl_worker!` has it, but for the setters of a read-only meter.
+impl OcaWorker for AudioLevelSensor {
+    fn get_enabled(&mut self, _cx: &mut Context<'_>) -> Result<bool, OcaStatus> {
+        Ok(self.base.enabled)
+    }
+
+    fn set_enabled(&mut self, cx: &mut Context<'_>, enabled: bool) -> Result<(), OcaStatus> {
+        self.settable()?;
+        set_property(
+            cx,
+            &mut self.base.enabled,
+            enabled,
+            oca_worker::PROP_ENABLED,
+        );
+        Ok(())
+    }
+
+    fn get_label(&mut self, _cx: &mut Context<'_>) -> Result<String, OcaStatus> {
+        Ok(self.base.label.clone())
+    }
+
+    fn set_label(&mut self, cx: &mut Context<'_>, label: String) -> Result<(), OcaStatus> {
+        self.settable()?;
+        base::set_label(cx, &mut self.base.label, label, oca_worker::PROP_LABEL)
+    }
+
+    fn get_owner(&mut self, cx: &mut Context<'_>) -> Result<u32, OcaStatus> {
+        Ok(base::owner(cx))
+    }
+
+    fn get_latency(&mut self, _cx: &mut Context<'_>) -> Result<OcaTimeInterval, OcaStatus> {
+        self.base.latency.ok_or(OcaStatus::NotImplemented)
+    }
+
+    fn set_latency(
+        &mut self,
+        cx: &mut Context<'_>,
+        latency: OcaTimeInterval,
+    ) -> Result<(), OcaStatus> {
+        self.settable()?;
+        base::set_latency(cx, &mut self.base.latency, latency)
+    }
+
+    fn get_path(&mut self, cx: &mut Context<'_>) -> Result<(Vec<String>, Vec<u32>), OcaStatus> {
+        Ok(base::path(cx))
+    }
+}
 
 impl OcaSensor for AudioLevelSensor {
     fn get_reading_state(
@@ -441,7 +522,8 @@ impl OcaSensor for AudioLevelSensor {
 impl OcaLevelSensor for AudioLevelSensor {
     fn get_reading(&mut self, _cx: &mut Context<'_>) -> Result<(OcaDB, OcaDB, OcaDB), OcaStatus> {
         self.note_asked();
-        Ok(self.reading.get())
+        let (_, min, max) = self.reading.get();
+        Ok((self.reading(), min, max))
     }
 }
 
@@ -463,10 +545,16 @@ impl_object!(
 /// a controller gets the same number of notifications a second for two
 /// channels as for sixty-four.
 ///
-/// The device's code says what it observes and gives the values; it has no
-/// threshold (`GetOperator` answers `None`, `GetState` `NotTriggered`), and
-/// nothing of it is a controller's to set: the setters answer
-/// `NotImplemented`. A value that is not known is NaN (Provisional).
+/// The device's code says what it observes and gives the values. It observes
+/// by period alone, one of the ways the class allows (AES70-2-2024 Annex A,
+/// OcaNumericObserverList, Observation and Period), so nothing triggers it:
+/// `GetOperator` answers `None`, `GetState` `NotTriggered`, `GetTwoWay`
+/// false, and `GetThreshold` and `GetHysteresis` 0. (That operator `None` is
+/// the one for this is the enumeration's plain reading; Annex A does not
+/// describe the item. Provisional.) Nothing of it is a controller's to set:
+/// the setters answer `NotImplemented`. A value that is not known is NaN, as
+/// every value is before the first Observation (Annex A,
+/// GetLastObservation).
 #[derive(Debug)]
 pub struct NumericObserverList {
     base: AgentBase,
@@ -539,7 +627,21 @@ impl NumericObserverList {
 }
 
 impl OcaRoot for NumericObserverList {}
-impl_agent!(NumericObserverList, base);
+
+// As `impl_agent!` has it, but for SetLabel: it is read-only.
+impl OcaAgent for NumericObserverList {
+    fn get_label(&mut self, _cx: &mut Context<'_>) -> Result<String, OcaStatus> {
+        Ok(self.base.label.clone())
+    }
+
+    fn get_owner(&mut self, cx: &mut Context<'_>) -> Result<u32, OcaStatus> {
+        Ok(base::owner(cx))
+    }
+
+    fn get_path(&mut self, cx: &mut Context<'_>) -> Result<(Vec<String>, Vec<u32>), OcaStatus> {
+        Ok(base::path(cx))
+    }
+}
 
 impl OcaNumericObserverList for NumericObserverList {
     fn get_last_observation(&mut self, _cx: &mut Context<'_>) -> Result<Vec<f64>, OcaStatus> {
@@ -560,8 +662,20 @@ impl OcaNumericObserverList for NumericObserverList {
         Ok(self.observed.clone())
     }
 
+    fn get_threshold(&mut self, _cx: &mut Context<'_>) -> Result<f64, OcaStatus> {
+        Ok(0.0)
+    }
+
     fn get_operator(&mut self, _cx: &mut Context<'_>) -> Result<OcaRelationalOperator, OcaStatus> {
         Ok(OcaRelationalOperator::None)
+    }
+
+    fn get_two_way(&mut self, _cx: &mut Context<'_>) -> Result<bool, OcaStatus> {
+        Ok(false)
+    }
+
+    fn get_hysteresis(&mut self, _cx: &mut Context<'_>) -> Result<f64, OcaStatus> {
+        Ok(0.0)
     }
 
     fn get_period(&mut self, _cx: &mut Context<'_>) -> Result<f32, OcaStatus> {

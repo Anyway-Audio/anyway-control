@@ -10,8 +10,8 @@ note were written under the old names and stay as written.
 ## Unreleased
 
 - **Added: level meters** by the standard's own classes (AES70-1-2024 8.5.2, 8.6.4, 9.5).
-  - `anyway-control-face`: `meters::Meters`, which a device that measures levels adds beside the face: a block `Meters` with a peak and an RMS `OcaAudioLevelSensor` per channel (inputs, outputs, received per output, sends) and four `OcaNumericObserverList`, each telling its group's readings in one notification every 100 ms: 40 notifications a second for two channels or sixty-four (about 42 kB/s at sixty-four of each kind). A channel not measured is `Unknown`, and NaN in a list. `Meters::watched` says whether anybody watches, so that the device measures only then.
-  - `anyway-control-device`: `controls::NumericObserverList`; `AudioLevelSensor::with_law`, `with_state`, `with_asked`, `state`, `set_min_interval` and `set_measured` (a meter made without them is as before); `Device::subscribed` and `Context::subscribed`.
+  - `anyway-control-face`: `meters::Meters`, which a device that measures levels adds beside the face: a block `Meters` with a peak and an RMS `OcaAudioLevelSensor` per channel (inputs, outputs, received per output, sends) and four `OcaNumericObserverList`, each telling its group's readings in one notification every 100 ms: 40 notifications a second for two channels or sixty-four (about 42 kB/s at sixty-four of each kind). A channel not measured is `Unknown` and reads NaN, on its sensors and in a list. `Meters::watched` says whether anybody watches (and is told: notifications are on), so that the device measures only then, and makes every value unknown when nobody does. The sensors and lists are read-only and not lockable.
+  - `anyway-control-device`: `controls::NumericObserverList`; `AudioLevelSensor::with_law`, `with_state`, `with_asked`, `state`, `set_min_interval`, `set_measured` and `read_only` (a meter made without them is as before); `Device::subscribed`, `Device::notifications_on` and `Context::subscribed`.
 
 ## 0.1.0-beta.8 (2026-12-22), secure control (off by default), session limits, the mirror on a silent connection, an NMOS guard and registry
 

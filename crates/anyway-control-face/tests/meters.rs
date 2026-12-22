@@ -5,10 +5,10 @@
 //! how often, and that what is not measured is never a low reading.
 
 use anyway_control_device::model::{
-    oca_audio_level_sensor, oca_level_sensor, oca_numeric_observer_list as ol, oca_root,
-    oca_sensor, oca_subscription_manager as sm, EventId, OcaEvent, OcaEventID, OcaLevelMeterLaw,
-    OcaNotificationDeliveryMode, OcaObservationListEventData, OcaProperty, OcaSensorReadingState,
-    OcaStatus,
+    oca_agent, oca_audio_level_sensor, oca_level_sensor, oca_numeric_observer_list as ol, oca_root,
+    oca_sensor, oca_subscription_manager as sm, oca_worker, EventId, OcaEvent, OcaEventID,
+    OcaLevelMeterLaw, OcaNotificationDeliveryMode, OcaObservationListEventData, OcaProperty,
+    OcaSensorReadingState, OcaStatus,
 };
 use anyway_control_device::ocp1::{decode_pdu, from_bytes, Pdu};
 use anyway_control_device::testing::Peer;
@@ -85,19 +85,19 @@ fn frame() -> MeterFrame {
 fn nobody_watches_until_a_session_subscribes_and_again_once_it_has_gone() {
     let (mut dev, mut m) = rig();
     m.refresh(&mut dev, 0, &frame().unmeasured()).unwrap();
-    assert!(!m.watched(&dev, 0));
+    assert!(!m.watched(&mut dev, 0));
     let mut p = Peer::connect(&mut dev);
-    assert!(!m.watched(&dev, 0), "a session alone does not watch");
+    assert!(!m.watched(&mut dev, 0), "a session alone does not watch");
     let sends = find(&dev, roles::SENDS);
     subscribe(&mut p, &mut dev, sends, ol::EVENT_OBSERVATION);
-    assert!(m.watched(&dev, 0));
+    assert!(m.watched(&mut dev, 0));
     dev.disconnect(p.session());
-    assert!(!m.watched(&dev, 0));
+    assert!(!m.watched(&mut dev, 0));
     // A generic controller that follows one sensor's property watches too.
     let mut p = Peer::connect(&mut dev);
     let one = find(&dev, "Send 2 Channel 2 RMS");
     subscribe(&mut p, &mut dev, one, oca_root::EVENT_PROPERTY_CHANGED);
-    assert!(m.watched(&dev, 0));
+    assert!(m.watched(&mut dev, 0));
 }
 
 #[test]
@@ -114,15 +114,20 @@ fn a_controller_that_only_reads_keeps_the_measuring_on_for_a_while() {
         OcaSensorReadingState::Unknown,
         "nothing measured yet"
     );
-    assert!(m.watched(&dev, 1_000));
+    assert!(m.watched(&mut dev, 1_000));
     m.refresh(&mut dev, 1_100, &frame()).unwrap();
     let got: (f32, f32, f32) = p
         .call(&mut dev, x, oca_level_sensor::GET_READING, &())
         .unwrap();
     assert_eq!(got, (-6.0, -144.0, 0.0));
-    assert!(m.watched(&dev, 1_200));
-    assert!(m.watched(&dev, 1_199 + ASKED_KEEPS_MS));
-    assert!(!m.watched(&dev, 1_200 + ASKED_KEEPS_MS));
+    assert!(m.watched(&mut dev, 1_200));
+    assert!(m.watched(&mut dev, 1_199 + ASKED_KEEPS_MS));
+    // The reading ends: what it said last is not said any more.
+    assert!(!m.watched(&mut dev, 1_200 + ASKED_KEEPS_MS));
+    let (reading, _, _): (f32, f32, f32) = p
+        .call(&mut dev, x, oca_level_sensor::GET_READING, &())
+        .unwrap();
+    assert!(reading.is_nan(), "{reading}");
 }
 
 #[test]
@@ -169,8 +174,12 @@ fn a_list_tells_peak_then_rms_of_each_channel_and_nan_for_one_not_measured() {
 #[test]
 fn each_sensors_state_says_silent_clipped_and_not_measured_apart() {
     let (mut dev, mut m) = rig();
-    m.refresh(&mut dev, 0, &frame()).unwrap();
+    m.refresh(&mut dev, 0, &frame().unmeasured()).unwrap();
     let mut p = Peer::connect(&mut dev);
+    let one = find(&dev, "Input 1 Peak");
+    subscribe(&mut p, &mut dev, one, oca_root::EVENT_PROPERTY_CHANGED);
+    assert!(m.watched(&mut dev, 0));
+    m.refresh(&mut dev, 0, &frame()).unwrap();
     let mut state = |dev: &mut Device, role: &str| -> OcaSensorReadingState {
         let x = find(dev, role);
         let (s,) = p.call(dev, x, oca_sensor::GET_READING_STATE, &()).unwrap();
@@ -233,6 +242,7 @@ fn ten_seconds(channels: usize, lists_only: bool) -> (usize, usize) {
         for l in f.inputs.iter_mut().chain(&mut f.outputs) {
             *l = level(-6.0 - (k % 7) as f32, -9.0 - (k % 5) as f32);
         }
+        assert!(m.watched(&mut dev, k * PERIOD_MS));
         m.refresh(&mut dev, k * PERIOD_MS, &f).unwrap();
         let (got, b) = told(&mut p, &mut dev);
         n += got.len();
@@ -281,6 +291,113 @@ fn a_channel_that_goes_leaves_the_list_and_its_sensors_say_nothing_more() {
     let objects = dev.tree().objects().count();
     m.refresh(&mut dev, 200, &frame()).unwrap();
     assert_eq!(dev.tree().objects().count(), objects);
+}
+
+/// Every meter object: the lists and the sensors.
+fn meters_of(dev: &Device) -> Vec<u32> {
+    let block = find(dev, roles::METERS);
+    dev.tree().children(block).to_vec()
+}
+
+#[test]
+fn no_meter_can_be_locked_or_set() {
+    let (mut dev, mut m) = rig();
+    m.refresh(&mut dev, 0, &frame()).unwrap();
+    let mut p = Peer::connect(&mut dev);
+    let all = meters_of(&dev);
+    assert_eq!(all.len(), 4 + 2 * 7);
+    for ono in all {
+        let role = dev.tree().role(ono).unwrap().to_string();
+        let lockable: (bool,) = p.call(&mut dev, ono, oca_root::GET_LOCKABLE, &()).unwrap();
+        assert_eq!(lockable, (false,), "{role}");
+        for lock in [
+            oca_root::SET_LOCK_NO_READ_WRITE,
+            oca_root::SET_LOCK_NO_WRITE,
+        ] {
+            let r = p.call::<_, ()>(&mut dev, ono, lock, &());
+            assert_eq!(r, Err(OcaStatus::NotImplemented), "{role}");
+        }
+        // Read-only, which B.3.1 asks of what is not lockable.
+        let set_label = if role.ends_with(" Levels") {
+            oca_agent::SET_LABEL
+        } else {
+            let r = p.call::<_, ()>(&mut dev, ono, oca_worker::SET_ENABLED, &(false,));
+            assert_eq!(r, Err(OcaStatus::NotImplemented), "{role}");
+            let r = p.call::<_, ()>(&mut dev, ono, oca_worker::SET_LATENCY, &(1.0f32,));
+            assert_eq!(r, Err(OcaStatus::NotImplemented), "{role}");
+            oca_worker::SET_LABEL
+        };
+        let r = p.call::<_, ()>(&mut dev, ono, set_label, &("x".to_string(),));
+        assert_eq!(r, Err(OcaStatus::NotImplemented), "{role}");
+    }
+}
+
+#[test]
+fn the_lists_forget_their_values_when_the_last_watcher_goes() {
+    let (mut dev, mut m) = rig();
+    let mut p = Peer::connect(&mut dev);
+    let list = find(&dev, roles::OUTPUTS);
+    subscribe(&mut p, &mut dev, list, ol::EVENT_OBSERVATION);
+    assert!(m.watched(&mut dev, 0));
+    m.refresh(&mut dev, 0, &frame()).unwrap();
+    dev.disconnect(p.session());
+    // The host is not asked to do it: it only stops measuring.
+    assert!(!m.watched(&mut dev, 100));
+    let mut p = Peer::connect(&mut dev);
+    let (last,): (Vec<f64>,) = p
+        .call(&mut dev, list, ol::GET_LAST_OBSERVATION, &())
+        .unwrap();
+    assert!(
+        last.len() == 2 && last.iter().all(|v| v.is_nan()),
+        "{last:?}"
+    );
+}
+
+#[test]
+fn nothing_is_measured_while_notifications_are_off() {
+    let (mut dev, mut m) = rig();
+    let mut p = Peer::connect(&mut dev);
+    for role in [roles::OUTPUTS, roles::SENDS] {
+        let list = find(&dev, role);
+        subscribe(&mut p, &mut dev, list, ol::EVENT_OBSERVATION);
+    }
+    assert!(m.watched(&mut dev, 0));
+    p.call::<_, ()>(&mut dev, 4, sm::DISABLE_NOTIFICATIONS, &())
+        .unwrap();
+    assert!(!m.watched(&mut dev, 100), "nobody would be told");
+    p.call::<_, ()>(&mut dev, 4, sm::RE_ENABLE_NOTIFICATIONS, &())
+        .unwrap();
+    assert!(m.watched(&mut dev, 200), "the subscriptions stand");
+}
+
+#[test]
+fn the_sensors_are_left_alone_while_only_the_lists_are_watched() {
+    let (mut dev, mut m) = rig();
+    let mut p = Peer::connect(&mut dev);
+    let list = find(&dev, roles::RECEIVES);
+    subscribe(&mut p, &mut dev, list, ol::EVENT_OBSERVATION);
+    assert!(m.watched(&mut dev, 0));
+    m.refresh(&mut dev, 0, &frame()).unwrap();
+    let x = find(&dev, "Receive 1 RMS");
+    let read = |p: &mut Peer, dev: &mut Device| -> (OcaSensorReadingState, f32) {
+        let (state,) = p.call(dev, x, oca_sensor::GET_READING_STATE, &()).unwrap();
+        let (reading, _, _): (f32, f32, f32) =
+            p.call(dev, x, oca_level_sensor::GET_READING, &()).unwrap();
+        (state, reading)
+    };
+    let (state, reading) = read(&mut p, &mut dev);
+    assert!(state == OcaSensorReadingState::Unknown && reading.is_nan());
+    // Having been read, they are set from the next period on.
+    assert!(m.watched(&mut dev, 100));
+    m.refresh(&mut dev, 100, &frame()).unwrap();
+    assert_eq!(read(&mut p, &mut dev), (OcaSensorReadingState::Valid, -3.0));
+    // And unknown again, not standing at that, once nobody reads them.
+    assert!(m.watched(&mut dev, 200));
+    let later = 300 + ASKED_KEEPS_MS;
+    assert!(m.watched(&mut dev, later), "the list is watched still");
+    m.refresh(&mut dev, later, &frame()).unwrap();
+    let (state, reading) = read(&mut p, &mut dev);
+    assert!(state == OcaSensorReadingState::Unknown && reading.is_nan());
 }
 
 #[test]

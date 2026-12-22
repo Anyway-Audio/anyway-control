@@ -10,8 +10,15 @@
 //!
 //! The host measures only while [`Meters::watched`] says so, and calls
 //! [`Meters::refresh`] each [`PERIOD_MS`] with what it measured. A channel
-//! it did not measure is `None`: its sensors' state is `Unknown` and its
-//! values in the lists NaN, never the reading of silence.
+//! it did not measure is `None`: its sensors' state is `Unknown`, and its
+//! readings and its values in the lists NaN, never the reading of silence.
+//! When nobody watches any more, `watched` makes every value unknown itself:
+//! no level stands that nobody measures.
+//!
+//! The sensors and the lists are read-only and not lockable (AES70-2-2024
+//! B.3.1): a lock on a sensor would keep its reading from a session that a
+//! list tells it to, and one on a list would leave every other watcher with
+//! nothing while the host measures on.
 //!
 //! The order of a list is the peak then the RMS of each channel, the
 //! channels in port order; in [`roles::SENDS`] the sends in the order of the
@@ -145,6 +152,14 @@ pub struct Meters {
     /// A controller read a meter.
     asked: Arc<AtomicBool>,
     asked_until: Option<u64>,
+    /// Somebody watched when last asked.
+    was_watched: bool,
+    /// A sensor is subscribed to, or a meter was read: the sensors are set
+    /// too, not the lists alone.
+    sensors_wanted: bool,
+    /// The sensors hold readings.
+    sensors_set: bool,
+    /// Sensors made.
     sensors: u64,
 }
 
@@ -199,8 +214,10 @@ impl Meters {
         let mut group = |role: &str| -> Result<Group, AddError> {
             let list =
                 NumericObserverList::new(role, PERIOD_MS as f32 / 1000.0).with_asked(asked.clone());
+            let list = device.add(block, role, list)?;
+            device.set_lockable(list.ono(), false);
             Ok(Group {
-                list: device.add(block, role, list)?,
+                list,
                 pairs: Vec::new(),
                 shape: Vec::new(),
             })
@@ -216,34 +233,70 @@ impl Meters {
             groups,
             asked,
             asked_until: None,
+            was_watched: false,
+            sensors_wanted: false,
+            sensors_set: false,
             sensors: 0,
         })
     }
 
     /// Whether anybody watches at `now_ms`: a session is subscribed to a
-    /// list or a sensor, or read one within [`ASKED_KEEPS_MS`]. (The first
-    /// read finds `Unknown`: nothing was measured before it.)
-    pub fn watched(&mut self, device: &Device, now_ms: u64) -> bool {
+    /// list or a sensor and the device's notifications are on, or one was
+    /// read within [`ASKED_KEEPS_MS`]. (The first read finds `Unknown`:
+    /// nothing was measured before it.) Ask it before each period, and stop
+    /// measuring when it says no: it has then made every value unknown.
+    pub fn watched(&mut self, device: &mut Device, now_ms: u64) -> bool {
         if self.asked.swap(false, Ordering::Relaxed) {
             self.asked_until = Some(now_ms.saturating_add(ASKED_KEEPS_MS));
         }
-        if self.asked_until.is_some_and(|t| now_ms < t) {
-            return true;
+        let asked = self.asked_until.is_some_and(|t| now_ms < t);
+        if !asked {
+            self.asked_until = None;
         }
-        self.asked_until = None;
-        self.groups.iter().any(|g| device.subscribed(g.list.ono()))
-            || self
+        let told = device.notifications_on();
+        let sensors = told
+            && self
                 .groups
                 .iter()
                 .flat_map(|g| g.pairs.iter().flatten())
-                .any(|p| device.subscribed(p.peak.ono()) || device.subscribed(p.rms.ono()))
+                .any(|p| device.subscribed(p.peak.ono()) || device.subscribed(p.rms.ono()));
+        let lists = told && self.groups.iter().any(|g| device.subscribed(g.list.ono()));
+        self.sensors_wanted = asked || sensors;
+        let watched = self.sensors_wanted || lists;
+        if self.was_watched && !watched {
+            self.forget(device, now_ms);
+        }
+        self.was_watched = watched;
+        watched
+    }
+
+    /// Makes every value unknown.
+    fn forget(&mut self, device: &mut Device, now_ms: u64) {
+        self.forget_sensors(device, now_ms);
+        for group in &self.groups {
+            device.with(group.list, |o, cx| o.observe(cx, core::iter::empty()));
+        }
+    }
+
+    fn forget_sensors(&mut self, device: &mut Device, now_ms: u64) {
+        if !core::mem::take(&mut self.sensors_set) {
+            return;
+        }
+        for pair in self.groups.iter().flat_map(|g| g.pairs.iter().flatten()) {
+            for sensor in [pair.peak, pair.rms] {
+                device.with(sensor, |s, cx| {
+                    s.set_measured(cx, now_ms, OcaSensorReadingState::Unknown, f32::NAN);
+                });
+            }
+        }
     }
 
     /// Takes what was measured up to `now_ms`: adds sensors for new
-    /// channels, sets every sensor and tells each list to its subscribers,
-    /// once each. Call it every [`PERIOD_MS`] while watched; and once with
-    /// nothing measured ([`MeterFrame::unmeasured`]) when the watching ends
-    /// or the channels change.
+    /// channels, tells each list to its subscribers, once each, and sets the
+    /// sensors when somebody wants one of them. Call it every [`PERIOD_MS`]
+    /// while watched; and once with nothing measured
+    /// ([`MeterFrame::unmeasured`]) when the channels change while nobody
+    /// watches.
     ///
     /// # Errors
     ///
@@ -265,8 +318,29 @@ impl Meters {
         for (g, channels) in now.iter().enumerate() {
             self.fit(device, g, channels)?;
         }
-        let interval = (self.sensors * 1000 / SENSOR_CHANGES_PER_S).max(PERIOD_MS);
+        if self.sensors_wanted {
+            self.set_sensors(device, now_ms, &now);
+        } else {
+            self.forget_sensors(device, now_ms);
+        }
         for (group, channels) in self.groups.iter().zip(&now) {
+            device.with(group.list, |o, cx| {
+                o.observe(cx, channels.iter().flatten().flat_map(|l| values(*l)));
+            });
+        }
+        Ok(())
+    }
+
+    /// Sets every sensor to `now`, by group.
+    fn set_sensors(
+        &mut self,
+        device: &mut Device,
+        now_ms: u64,
+        now: &[Vec<Vec<Option<Level>>>; 4],
+    ) {
+        self.sensors_set = true;
+        let interval = (self.sensors * 1000 / SENSOR_CHANGES_PER_S).max(PERIOD_MS);
+        for (group, channels) in self.groups.iter().zip(now) {
             for (i, pairs) in group.pairs.iter().enumerate() {
                 for (ch, pair) in pairs.iter().enumerate() {
                     let l = channels.get(i).and_then(|c| c.get(ch)).copied().flatten();
@@ -274,7 +348,7 @@ impl Meters {
                         let state = state_of(db, max);
                         device.with(h, |s, cx| {
                             s.set_min_interval(interval);
-                            s.set_measured(cx, now_ms, state, db.unwrap_or(MIN_DBFS).max(MIN_DBFS));
+                            s.set_measured(cx, now_ms, state, db.unwrap_or(f32::NAN).max(MIN_DBFS));
                         });
                     };
                     set(pair.peak, l.map(|l| l.peak_db), CLIP_DBFS);
@@ -282,11 +356,7 @@ impl Meters {
                     set(pair.rms, l.map(|l| l.rms_db), f32::MIN_POSITIVE);
                 }
             }
-            device.with(group.list, |o, cx| {
-                o.observe(cx, channels.iter().flatten().flat_map(|l| values(*l)));
-            });
         }
-        Ok(())
     }
 
     /// Makes group `g` observe `channels`' channels.
@@ -311,8 +381,11 @@ impl Meters {
                     let sensor = AudioLevelSensor::new(role.as_str(), MIN_DBFS..=MAX_DBFS)
                         .with_law(law)
                         .with_state(OcaSensorReadingState::Unknown)
-                        .with_asked(self.asked.clone());
-                    device.add(self.block, &role, sensor)
+                        .with_asked(self.asked.clone())
+                        .read_only();
+                    let sensor = device.add(self.block, &role, sensor)?;
+                    device.set_lockable(sensor.ono(), false);
+                    Ok::<_, AddError>(sensor)
                 };
                 let peak = add("Peak", OcaLevelMeterLaw::Peak)?;
                 let rms = add("RMS", OcaLevelMeterLaw::RMS)?;

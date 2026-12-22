@@ -823,9 +823,17 @@ impl Device {
 
     /// Whether any session holds a subscription to any event of object
     /// `ono`, `PropertyChanged` included: a device that measures something
-    /// only for whoever watches it asks this. One lookup.
+    /// only for whoever watches it asks this (and
+    /// [`Device::notifications_on`]). One lookup.
     pub fn subscribed(&self, ono: u32) -> bool {
         self.subscriptions.any_of(ono)
+    }
+
+    /// Whether the device sends notifications: false while a controller
+    /// has them turned off for everyone (OcaSubscriptionManager's
+    /// `DisableNotifications`).
+    pub fn notifications_on(&self) -> bool {
+        self.subscriptions.disabler().is_none()
     }
 
     /// How many sessions are open.
