@@ -2,8 +2,9 @@
 // Copyright (C) 2026 Chase Fiore
 
 //! `anyway_control_ocp1::decode_value` for every type the model
-//! describes: the first two bytes choose a class and one of its properties
-//! or method parameters, the rest is read as a value of that type. A value
+//! describes: the first byte chooses a class and the next two (a number,
+//! low byte first, so that no count of types is out of reach) one of its
+//! properties or method parameters, the rest is read as a value of that type. A value
 //! that decodes is written again and read back equal, and `skip_value`
 //! agrees with `decode_value` on how many bytes the value takes. Also the
 //! special notification readers.
@@ -25,7 +26,7 @@ fn types(class: usize) -> Vec<&'static TypeDesc> {
 }
 
 fuzz_target!(|data: &[u8]| {
-    let [class, member, bytes @ ..] = data else {
+    let [class, m0, m1, bytes @ ..] = data else {
         return;
     };
     let _ = PropertyChangedRaw::parse(bytes);
@@ -33,7 +34,7 @@ fuzz_target!(|data: &[u8]| {
     if types.is_empty() {
         return;
     }
-    let desc = types[usize::from(*member) % types.len()];
+    let desc = types[usize::from(u16::from_le_bytes([*m0, *m1])) % types.len()];
     let mut r = Reader::new(bytes);
     let decoded = decode_value(desc, &mut r);
     let used = bytes.len() - r.remaining();

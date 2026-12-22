@@ -153,7 +153,7 @@ fn main() {
         ("event", to_bytes(&root_changed).unwrap()),
     ] {
         for class in [0u8, 3, 40, 90, 150] {
-            let mut seed = vec![class, 1];
+            let mut seed = vec![class, 1, 0];
             seed.extend_from_slice(&bytes);
             out.put("ocp1_value", &format!("{name}_{class}"), &seed);
         }
@@ -318,7 +318,7 @@ fn main() {
         ("null", "null"),
     ] {
         for (class, member) in [(0u8, 0u8), (3, 0), (40, 1), (90, 2)] {
-            let mut seed = vec![class, member];
+            let mut seed = vec![class, member, 0];
             seed.extend_from_slice(text.as_bytes());
             out.put("json", &format!("{name}_{class}"), &seed);
         }

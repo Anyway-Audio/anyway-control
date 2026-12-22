@@ -39,8 +39,8 @@ fuzz_target!(|data: &[u8]| {
         assert!(events <= 1 << 16, "{events} events from one chunk");
         while mirror.poll_change().is_some() {}
         assert!(
-            mirror.objects().count() <= 64 + 16,
-            "the mirror outgrew its limit"
+            mirror.objects().count() <= 64,
+            "the mirror outgrew max_objects, which counts the managers too"
         );
         now += n as u64 * 3;
         conn.handle_timeout(now);

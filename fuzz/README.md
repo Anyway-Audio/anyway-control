@@ -26,9 +26,12 @@ Nothing here touches the network: inputs are bytes in memory, and the web
 connection runs over an in-memory pipe. The workflow "Fuzz nightly"
 (`.github/workflows/fuzz-nightly.yml`) runs each target for 5 minutes
 every night, one job per target; the corpus is carried between nights in
-the Actions cache (`fuzz-corpus-<target>-*`); a crash fails the job, is
-printed as a hex dump in the log, and is kept as the artifact
-`fuzz-crash-<target>` for 14 days.
+the Actions cache (`fuzz-corpus-<target>-*`). A crash fails the job and
+is reported by the target's name only: the log and the artifacts of a
+public repository are public, so the crashing input is neither printed
+nor kept. Run the target at the same commit on a machine of your own to
+find it again. `scripts/check.sh`, and so every pull request, checks that
+the targets still build (`cargo check` in `fuzz/`).
 
 ## Targets
 

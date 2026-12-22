@@ -5,9 +5,10 @@
 # 5 minutes each night, as Anyway Stream's are. Each target is its own
 # matrix job so one crash does not hide another. The corpus of each target
 # is carried from night to night in the Actions cache (the checked-in seeds
-# stay as they are); a crashing input is printed as a hex dump in the log
-# and kept as an artifact for 14 days. A fuzz run only: nothing touches the
-# network.
+# stay as they are). A crash is reported by the target's name only: the
+# log and the artifacts of a public repository are public, so the input is
+# neither printed nor kept, and is found again by running the target at the
+# same commit elsewhere. A fuzz run only: nothing touches the network.
 name: Fuzz nightly
 
 on:
@@ -54,24 +55,19 @@ jobs:
       - name: Build the target
         working-directory: fuzz
         run: cargo +nightly-2026-12-01 fuzz build ${{ matrix.target }}
+      # Nothing of the run is printed but its counts: libFuzzer prints a
+      # crashing input, and a panic's message may hold one, and this log is
+      # public. Nor is the input kept as an artifact, for the same reason.
       - name: Run for 5 minutes
         working-directory: fuzz
+        env:
+          TARGET: ${{ matrix.target }}
         run: |
-          mkdir -p "$RUNNER_TEMP/corpus/${{ matrix.target }}"
-          cargo +nightly-2026-12-01 fuzz run ${{ matrix.target }} "$RUNNER_TEMP/corpus/${{ matrix.target }}" "corpus/${{ matrix.target }}" -- -max_total_time=300
-      - name: The crashing inputs, if any
-        if: ${{ failure() }}
-        working-directory: fuzz
-        run: |
-          for f in artifacts/*/*; do
-            [ -f "$f" ] && { echo "::group::$f"; xxd "$f" | head -50; echo "::endgroup::"; }
-          done
-          true
-      - name: Keep the crashing inputs
-        if: ${{ failure() }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: fuzz-crash-${{ matrix.target }}
-          path: fuzz/artifacts/${{ matrix.target }}/
-          retention-days: 14
-          if-no-files-found: ignore
+          mkdir -p "$RUNNER_TEMP/corpus/$TARGET"
+          status=0
+          cargo +nightly-2026-12-01 fuzz run "$TARGET" "$RUNNER_TEMP/corpus/$TARGET" "corpus/$TARGET" -- -max_total_time=300 -print_final_stats=1 > "$RUNNER_TEMP/fuzz.log" 2>&1 || status=$?
+          grep -E '^(Done [0-9]+ runs in [0-9]+ second|stat::[a-z_]+: +[0-9]+$)' "$RUNNER_TEMP/fuzz.log" || true
+          if [ "$status" -ne 0 ]; then
+            echo "::error::The fuzz target $TARGET crashed or did not run. The input is not published: run the target at this commit on a machine of the project's to find it again (fuzz/README.md)."
+            exit 1
+          fi

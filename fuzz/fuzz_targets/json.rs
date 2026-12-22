@@ -2,7 +2,8 @@
 // Copyright (C) 2026 Chase Fiore
 
 //! The JSON a page or a command line gives: `json::parse`, then the value
-//! read as each AES70 type the first two bytes choose
+//! read as each AES70 type the first three bytes choose (a class, then a
+//! property's number in two bytes, low first)
 //! (`json::value::from_json`), written again (`to_json`) and read back
 //! to the same value. Depth and size are the reader's to bound.
 
@@ -13,7 +14,7 @@ use anyway_control_model::{TypeDesc, CLASSES};
 use libfuzzer_sys::fuzz_target;
 
 fuzz_target!(|data: &[u8]| {
-    let [class, member, text @ ..] = data else {
+    let [class, m0, m1, text @ ..] = data else {
         return;
     };
     let Ok(text) = core::str::from_utf8(text) else {
@@ -27,7 +28,7 @@ fuzz_target!(|data: &[u8]| {
     if types.is_empty() {
         return;
     }
-    let desc = types[usize::from(*member) % types.len()];
+    let desc = types[usize::from(u16::from_le_bytes([*m0, *m1])) % types.len()];
     let Ok(v) = value::from_json(&j, desc) else {
         return;
     };

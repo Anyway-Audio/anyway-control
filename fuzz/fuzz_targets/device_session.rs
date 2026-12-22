@@ -70,11 +70,9 @@ fuzz_target!(|data: &[u8]| {
         assert!(datagrams.len() <= 4096);
     }
     // The other session is still served.
-    if !dev.is_open(good) {
-        // Evicted for nobody: only its own silence closes it.
-        assert!(now >= 1, "the good session closed at once");
-        return;
-    }
+    // It has no keep-alive, lock or subscription, so nothing closes it:
+    // not time, and nothing the other session does.
+    assert!(dev.is_open(good), "the quiet session was closed");
     let mut params = Vec::new();
     let command = Command::with_params(1, 1, oca_device_manager::GET_OCA_VERSION, &(), &mut params)
         .expect("a command");
