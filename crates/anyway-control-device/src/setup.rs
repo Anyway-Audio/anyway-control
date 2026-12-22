@@ -85,13 +85,28 @@ pub struct Limits {
     /// otherwise; see [`Device::connect_with`](crate::Device::connect_with).
     pub max_read_only_sessions: Option<usize>,
     /// Seats kept for admin sessions ([`Role::Admin`](crate::Role)), at
-    /// most (default 0: none kept). While fewer admins than this are open,
-    /// a newcomer that is not an admin sees the table as full that many
-    /// seats early, less the admins open: it is admitted only by taking a
-    /// seat under the rules of a full table, so an admin can always reach a
-    /// device that viewers and operators have filled. Never more than
-    /// `max_sessions`. (Provisional.)
+    /// most (default 1; 0: none kept). While fewer admins than this are
+    /// open, a newcomer that is not an admin sees the table as full that
+    /// many seats early, less the admins open: it is admitted only by
+    /// taking a seat under the rules of a full table, so an admin can
+    /// always reach a device that viewers and operators have filled. Never
+    /// more than `max_sessions` less one: the last seat is anyone's, so a
+    /// device of one session serves whoever comes. (Provisional.)
     pub admin_seats: usize,
+    /// Sessions one network address may hold at once (default `Some(4)`;
+    /// `None`: no limit), so that one peer cannot hold every seat by
+    /// keeping its sessions busy. Counted by the address of the session's
+    /// grant ([`Grant::peer`](crate::Grant), the port left out, an
+    /// IPv4-mapped IPv6 address as its IPv4 address). A session from a
+    /// loopback address, or whose grant has no address, is not counted: a
+    /// proxy or forward on this machine may carry many controllers. A
+    /// newcomer from an address at its limit takes the place of that
+    /// address's own session without a trusted heartbeat that has been
+    /// silent longest, if silent at least `min_idle_evict_ms` (a
+    /// controller that crashed and came back), and is refused otherwise;
+    /// nobody else's session is closed for it. A limit of 0 counts as 1.
+    /// (Provisional.)
+    pub max_sessions_per_address: Option<usize>,
     /// How long a session that holds a lock may stay silent (nothing
     /// received), in ms, before its locks are released and their end
     /// announced (default `Some(300_000)`, 5 minutes; `None`: never). The
@@ -151,7 +166,8 @@ impl Default for Limits {
             min_idle_evict_ms: 30_000,
             max_trusted_keep_alive_ms: 60_000,
             max_read_only_sessions: None,
-            admin_seats: 0,
+            admin_seats: 1,
+            max_sessions_per_address: Some(4),
             lock_silence_ms: Some(300_000),
             unique_roles: true,
         }

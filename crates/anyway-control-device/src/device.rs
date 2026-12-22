@@ -380,10 +380,25 @@ impl Device {
                 .count();
             self.limits
                 .admin_seats
-                .min(self.limits.max_sessions)
+                // The last seat is anyone's.
+                .min(self.limits.max_sessions.saturating_sub(1))
                 .saturating_sub(admins)
         };
-        if read_only && read_only_open >= self.limits.read_only_seats() {
+        // One address holds `max_sessions_per_address` sessions at most:
+        // past it the newcomer may take only the place of a dead session
+        // of its own address.
+        let crowd = grant
+            .peer
+            .map(|peer| peer.ip().to_canonical())
+            .filter(|ip| !ip.is_loopback())
+            .zip(self.limits.max_sessions_per_address)
+            .filter(|&(ip, most)| self.sessions_from(ip).count() >= most.max(1))
+            .map(|(ip, _)| ip);
+        if let Some(ip) = crowd {
+            evicted = Some(self.idle_session_of(now, |s| {
+                s.grant.peer.map(|p| p.ip().to_canonical()) == Some(ip)
+            })?);
+        } else if read_only && read_only_open >= self.limits.read_only_seats() {
             evicted = Some(self.idle_session(now, true)?);
         } else if self.sessions.len() + kept >= self.limits.max_sessions {
             // PROVISIONAL: a read-only newcomer may take only an idle
@@ -431,10 +446,23 @@ impl Device {
     /// when `read_only`): without a trusted heartbeat, silent longest
     /// (lowest id on a tie), and silent at least `min_idle_evict_ms`.
     fn idle_session(&self, now: u64, read_only: bool) -> Option<SessionId> {
+        self.idle_session_of(now, |session| !read_only || session.read_only())
+    }
+
+    /// The open sessions whose grant names address `ip`.
+    fn sessions_from(&self, ip: core::net::IpAddr) -> impl Iterator<Item = &Session> + '_ {
+        self.sessions
+            .values()
+            .filter(move |s| s.grant.peer.map(|p| p.ip().to_canonical()) == Some(ip))
+    }
+
+    /// The session among those `among` accepts that the idle rule may
+    /// evict at `now`.
+    fn idle_session_of(&self, now: u64, among: impl Fn(&Session) -> bool) -> Option<SessionId> {
         let (&oldest, session) = self
             .sessions
             .iter()
-            .filter(|(_, session)| !read_only || session.read_only())
+            .filter(|(_, session)| among(session))
             // A heartbeat longer than trusted shields nobody.
             .filter(|(_, session)| {
                 session

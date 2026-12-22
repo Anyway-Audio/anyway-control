@@ -65,6 +65,18 @@ impl Peer {
         }
     }
 
+    /// A peer for `session`, which the caller opened itself (with
+    /// [`Device::connect_as`], to see whether it is admitted).
+    pub fn adopt(session: SessionId) -> Peer {
+        Peer {
+            session,
+            next_handle: 1,
+            framer: Framer::default(),
+            notifications: Vec::new(),
+            now: 0,
+        }
+    }
+
     /// The session's id on the device.
     pub fn session(&self) -> SessionId {
         self.session

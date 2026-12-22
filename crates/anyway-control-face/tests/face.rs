@@ -44,7 +44,11 @@ fn rig_with(h: VirtualHost) -> Rig {
 fn rig_on(host: MutexCell<VirtualHost>) -> Rig {
     let mut info = DeviceInfo::default();
     info.name = host.lock().settings().name.clone();
-    let mut dev = Device::new(info, Limits::small());
+    // These tests open many sessions from one address; the seats are
+    // the device core's to test.
+    let mut limits = Limits::small();
+    limits.max_sessions_per_address = None;
+    let mut dev = Device::new(info, limits);
     let face = build(&mut dev, host.clone(), FaceOptions::default()).unwrap();
     // What the boot said is not news to a controller that connects later.
     host.lock().take_notices(&mut Vec::new());

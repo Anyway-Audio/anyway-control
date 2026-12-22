@@ -1266,8 +1266,7 @@ impl State {
         // Streams shutting down: dropped once their shutdown ends (well or
         // not) or their time is up.
         let at = Instant::now();
-        self.closing
-            .retain_mut(|c| c.until > at && c.poll(cx));
+        self.closing.retain_mut(|c| c.until > at && c.poll(cx));
         if let Some(first) = self.closing.first() {
             if self.closing_timer_at != Some(first.until) {
                 self.closing_timer.as_mut().reset(first.until);
