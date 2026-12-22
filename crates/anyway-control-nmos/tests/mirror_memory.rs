@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use anyway_control_nmos::controller::mirror::{
-    Api, Call, Config, Freshness, HttpAnswer, Mirror, Outcome, SocketId, Source,
+    Api, Call, Config, Freshness, HttpAnswer, Mirror, Outcome, Source,
 };
 use anyway_control_nmos::controller::Kind;
 use serde_json::{json, Value};
@@ -81,9 +81,13 @@ fn receiver(n: u32) -> Value {
     })
 }
 
-fn subscribe(m: &mut Mirror) -> Vec<SocketId> {
+/// Drives the six subscriptions, one at a time as the mirror asks, and
+/// gives each its first Grain: `last` for the Receivers (the sixth),
+/// nothing for the others. Sets the peak count to the count just before
+/// the Receivers' Grain.
+fn sync(m: &mut Mirror, last: &str) {
     let now = Duration::ZERO;
-    let mut sockets = Vec::new();
+    let mut opened = 0;
     while let Some(call) = m.poll(now) {
         match call {
             Call::Http { id, .. } => {
@@ -97,12 +101,17 @@ fn subscribe(m: &mut Mirror) -> Vec<SocketId> {
             }
             Call::Open { socket, .. } => {
                 m.opened(now, socket);
-                sockets.push(socket);
+                opened += 1;
+                if opened == 6 {
+                    PEAK.store(NOW.load(Ordering::Relaxed), Ordering::Relaxed);
+                    m.grain(now, socket, last);
+                } else {
+                    m.grain(now, socket, r#"{"grain":{"data":[]}}"#);
+                }
             }
             Call::Close { .. } => {}
         }
     }
-    sockets
 }
 
 #[test]
@@ -116,7 +125,6 @@ fn what_is_held_costs_little_more_than_its_text() {
         .collect();
     let first_grain = json!({"grain": {"data": items}}).to_string();
     drop(items);
-    let empty = r#"{"grain":{"data":[]}}"#;
     let source = Source {
         api: Api::Query,
         addr: "192.0.2.5:8010".parse().unwrap(),
@@ -124,12 +132,7 @@ fn what_is_held_costs_little_more_than_its_text() {
 
     let before = NOW.load(Ordering::Relaxed);
     let mut m = Mirror::new(source, Config::default(), 1);
-    let sockets = subscribe(&mut m);
-    for socket in &sockets[..5] {
-        m.grain(Duration::ZERO, *socket, empty);
-    }
-    PEAK.store(NOW.load(Ordering::Relaxed), Ordering::Relaxed);
-    m.grain(Duration::ZERO, sockets[5], &first_grain);
+    sync(&mut m, &first_grain);
     let peak = PEAK.load(Ordering::Relaxed) - before;
     let _ = m.take_events();
     let held = NOW.load(Ordering::Relaxed) - before;

@@ -44,6 +44,11 @@
 //!   ([`Config::full_min`], [`WalkStats::next_in`]). Until a full walk,
 //!   a deletion is not seen.
 //!
+//! A registry that does not page (its answers have no `X-Paging-Until`)
+//! gives each list whole; there is then nowhere to go on from, and it is
+//! read by full walks only. A whole list over the page's bytes is not
+//! read: counted ([`Mirror::too_large`]), with the other kinds read.
+//!
 //! A Node API has no paging: each kind is one read, as a full walk, on
 //! the same growing interval from [`Config::poll_min`].
 //!
@@ -59,14 +64,29 @@
 //! # A registry that restarts
 //!
 //! A registry that has just started holds nothing until its Nodes come
-//! back, a heartbeat later. IS-04 gives a registry no identity to
-//! compare, so the sign is the order of events: a loss, then a sync that
-//! lacks what was held. So after any loss, what the new sync does not
-//! hold is not removed: it is kept, not confirmed
-//! ([`Mirror::unconfirmed`]), for [`Config::grace`] counted from the end
-//! of that sync. What comes back in that time was never gone, and gives
-//! no event unless it changed. What has not come back when the time ends
-//! is removed then. A sync with no loss before it removes at once.
+//! back, a heartbeat later. Every Grain carries the `source_id` of the
+//! Query API instance that made it, and the mirror keeps the one of its
+//! last whole sync. After a loss, a first Grain with the same
+//! `source_id` is the same instance: what it does not hold is removed at
+//! once, as in any sync. A first Grain with another `source_id` or none
+//! (and any full walk of a polled source, which has no identity) may be
+//! a registry that has just started: what it does not hold is kept, not
+//! confirmed ([`Mirror::unconfirmed`]), for [`Config::grace`] counted
+//! from the end of that sync. What comes back in that time was never
+//! gone, and gives no event unless it changed. What has not come back
+//! when the time ends is removed then, whether the mirror is live or
+//! stale at that moment. The time never starts again for a resource that
+//! already waits: each sync after a loss has a deadline of its own, for
+//! what it was the first not to hold, so a link that flaps cannot keep a
+//! ghost for ever.
+//!
+//! # A small device
+//!
+//! [`Config::small`] holds far less than a large registry does, so such
+//! a mirror is often full and says so. What its owner uses itself is
+//! pinned ([`Mirror::set_pinned`]): never left out because the mirror is
+//! full, and read first, by ID, in every full walk. The six first
+//! Grains are asked for one at a time, so only one is ever in memory.
 //!
 //! # What the source cannot do
 //!
@@ -506,6 +526,9 @@ impl Sub {
 /// What one call of a walk asks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Step {
+    /// One pinned resource, by ID, before anything else of a full walk:
+    /// its place in the list of them.
+    Pinned(usize),
     /// The newest update time of a kind, before a full walk of it: from
     /// there the asks for what changed go on.
     Cursor,
@@ -539,6 +562,24 @@ struct Sweep {
     after: Option<Uuid>,
 }
 
+/// A sweep that waits: of a sync that followed a loss.
+#[derive(Clone, Debug)]
+struct Held {
+    sweep: Sweep,
+    /// When the source was lost.
+    since: Duration,
+    /// When it runs; `None` until its sync is whole.
+    until: Option<Duration>,
+}
+
+/// The most sweeps that wait at once. One more, and the oldest of its
+/// kind gives way (its deadline is kept by the one after it: nothing
+/// waits longer for it).
+const MAX_HELD: usize = 24;
+
+/// The most resources pinned.
+pub const MAX_PINNED: usize = 256;
+
 /// The mirror of one source.
 #[derive(Clone, Debug)]
 pub struct Mirror {
@@ -565,13 +606,16 @@ pub struct Mirror {
     cursors: [Option<TaiTime>; 6],
     last_walk: Option<WalkStats>,
     sweeps: VecDeque<Sweep>,
-    /// Sweeps of a sync that followed a loss: run when the grace time
-    /// ends.
-    held_sweeps: Vec<Sweep>,
+    /// Sweeps of syncs that followed a loss: each runs at its deadline.
+    held: Vec<Held>,
     /// A loss since the last whole sync, and when.
     lost: Option<Duration>,
-    /// The loss the held sweeps follow, and when they run.
-    grace: Option<(Duration, Duration)>,
+    /// The `source_id` of the Grains of the sync under way or done, and
+    /// the one of the last whole sync before the loss.
+    instance: Option<Box<str>>,
+    instance_before: Option<Box<str>>,
+    /// What its owner uses: never left out for fullness, read first.
+    pinned: Vec<(Kind, Uuid)>,
     /// When a later Grain was last too large.
     grain_over: Option<Duration>,
     queue: VecDeque<Call>,
@@ -720,6 +764,49 @@ impl<'de, S: DeserializeSeed<'de>> Visitor<'de> for Keyed<S> {
     }
 }
 
+/// Reads a Grain: its `grain` (with the seed for `data`) and its
+/// `source_id`, whichever comes first; every other key is passed over.
+struct GrainSeed<'m> {
+    data: Keyed<Elements<'m>>,
+}
+
+impl<'de> DeserializeSeed<'de> for GrainSeed<'_> {
+    type Value = (Option<usize>, Option<Box<str>>);
+    fn deserialize<D: serde::Deserializer<'de>>(self, d: D) -> Result<Self::Value, D::Error> {
+        d.deserialize_map(self)
+    }
+}
+
+impl<'de> Visitor<'de> for GrainSeed<'_> {
+    type Value = (Option<usize>, Option<Box<str>>);
+    fn expecting(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str("a Grain")
+    }
+    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+        let mut data = Some(self.data);
+        let mut found = None;
+        let mut instance = None;
+        while let Some(key) = map.next_key::<std::borrow::Cow<'de, str>>()? {
+            if key == "grain" {
+                let Some(seed) = data.take() else {
+                    return Err(serde::de::Error::duplicate_field("grain"));
+                };
+                found = map.next_value_seed(seed)?;
+                continue;
+            }
+            let raw = map.next_value::<&'de RawValue>()?.get();
+            // A string of an ID's length: nothing else is kept.
+            if key == "source_id" && raw.starts_with('"') && raw.len() <= 66 {
+                instance = serde_json::from_str::<String>(raw)
+                    .ok()
+                    .filter(|id| !id.is_empty())
+                    .map(String::into_boxed_str);
+            }
+        }
+        Ok((found, instance))
+    }
+}
+
 impl Mirror {
     /// A mirror of `source`, holding nothing. `seed` varies the backoff
     /// between mirrors (any number; zero is taken as one).
@@ -750,9 +837,11 @@ impl Mirror {
             cursors: [None; 6],
             last_walk: None,
             sweeps: VecDeque::new(),
-            held_sweeps: Vec::new(),
+            held: Vec::new(),
             lost: None,
-            grace: None,
+            instance: None,
+            instance_before: None,
+            pinned: Vec::new(),
             grain_over: None,
             queue: VecDeque::new(),
             next_id: 1,
@@ -843,18 +932,39 @@ impl Mirror {
         self.last_walk
     }
 
-    /// What the sync after a loss did not hold and is kept for now (see
+    /// Says which resources this mirror's owner uses itself (the Senders
+    /// a device receives from, and what they hang on): at most
+    /// [`MAX_PINNED`], the rest of the list is dropped. A pinned resource
+    /// is never left out because the mirror is full (it is taken over
+    /// the budget, by at most the bound for one resource each), and in a
+    /// polled registry it is read by ID before any page of a full walk.
+    pub fn set_pinned(&mut self, pinned: &[(Kind, Uuid)]) {
+        self.pinned = pinned.iter().copied().take(MAX_PINNED).collect();
+        self.pinned.sort_unstable();
+        self.pinned.dedup();
+    }
+
+    /// The `source_id` of the Query API instance whose Grains the mirror
+    /// last read (cut to 64 characters); `None` when polled.
+    pub fn instance(&self) -> Option<&str> {
+        self.instance.as_deref()
+    }
+
+    /// What a sync after a loss did not hold and is kept for now (see
     /// the module, "A registry that restarts"); `None` when nothing is.
+    /// `since` is the earliest loss of those that wait, and `until` the
+    /// next deadline.
     pub fn unconfirmed(&self) -> Option<Unconfirmed> {
-        let (since, until) = self.grace?;
-        let count: usize = self
-            .held_sweeps
-            .iter()
-            .map(|s| {
-                let i = s.kind.index();
-                self.store[i].len() - self.confirmed[i]
-            })
-            .sum();
+        let since = self.held.iter().map(|h| h.since).min()?;
+        let until = self.held.iter().filter_map(|h| h.until).min()?;
+        // What the latest sweep of each kind would remove.
+        let mut count = 0;
+        for kind in Kind::ALL {
+            let i = kind.index();
+            if self.held.iter().any(|h| h.sweep.kind == kind) {
+                count += self.store[i].len() - self.confirmed[i];
+            }
+        }
         (count > 0).then_some(Unconfirmed {
             count,
             since,
@@ -938,9 +1048,11 @@ impl Mirror {
         let held = self.store[i].get_mut(&id);
         let old = held.as_ref().map_or(0, |e| e.text.len());
         let too_large = raw.len() > self.config.max_resource_bytes;
-        let fits = !too_large
-            && self.bytes - old + raw.len() <= self.config.max_bytes
+        // What the owner uses itself is never left out for fullness.
+        let pinned = self.pinned.binary_search(&(kind, id)).is_ok();
+        let room = self.bytes - old + raw.len() <= self.config.max_bytes
             && (old > 0 || self.count < self.config.max_resources);
+        let fits = !too_large && (room || pinned);
         if !fits {
             // What was held of it stays, marked as seen: it is still
             // there, and an old copy is better than none.
@@ -1027,29 +1139,74 @@ impl Mirror {
     }
 
     /// Everything of `kind` not seen in its current generation goes, a
-    /// budget's worth at each poll; or, after a loss, when the grace
-    /// time ends.
-    fn sweep(&mut self, kind: Kind) {
+    /// budget's worth at each poll. `wait`: if this reading followed a
+    /// loss it may be of a source that has just started, so it goes when
+    /// the grace time ends.
+    fn sweep(&mut self, kind: Kind, wait: bool) {
         let sweep = Sweep {
             kind,
             generation: self.generation[kind.index()],
             after: None,
         };
-        self.sweeps.retain(|s| s.kind != kind);
-        let held = self.held_sweeps.iter().position(|s| s.kind == kind);
+        // A reading of a kind whose removals wait is no proof either
+        // (the Nodes may not be back yet): it waits with them, till the
+        // latest deadline there is for the kind, and no longer.
+        let latest = self
+            .held
+            .iter()
+            .filter(|h| h.sweep.kind == kind)
+            .map(|h| (h.since, h.until))
+            .max_by_key(|(_, until)| *until);
+        let held = match (self.lost, latest) {
+            (Some(since), _) if wait => Some(Held {
+                sweep: sweep.clone(),
+                since,
+                until: None,
+            }),
+            (None, Some((since, until))) => Some(Held {
+                sweep: sweep.clone(),
+                since,
+                until,
+            }),
+            _ => None,
+        };
         match held {
-            // A later reading of a kind whose removals wait: it waits
-            // with them.
-            Some(at) => self.held_sweeps[at] = sweep,
-            None if self.lost.is_some() => self.held_sweeps.push(sweep),
-            None => self.sweeps.push_back(sweep),
+            Some(held) => {
+                if self.held.len() >= MAX_HELD {
+                    // The oldest of the kind gives way: its deadline is
+                    // kept by the one after it.
+                    if let Some(at) = self.held.iter().position(|h| h.sweep.kind == kind) {
+                        let gone = self.held.remove(at);
+                        if let Some(next) = self.held.iter_mut().find(|h| h.sweep.kind == kind) {
+                            next.until = match (next.until, gone.until) {
+                                (Some(a), Some(b)) => Some(a.min(b)),
+                                (a, b) => a.or(b),
+                            };
+                            next.since = next.since.min(gone.since);
+                        }
+                    }
+                }
+                self.held.push(held);
+            }
+            None => {
+                // Proof that what is absent is gone: nothing of the
+                // kind waits any longer.
+                self.held.retain(|h| h.sweep.kind != kind);
+                self.sweeps.retain(|s| s.kind != kind);
+                self.sweeps.push_back(sweep);
+            }
         }
     }
 
     fn run_sweeps(&mut self, now: Duration) {
-        if self.grace.is_some_and(|(_, until)| until <= now) {
-            self.grace = None;
-            self.sweeps.extend(self.held_sweeps.drain(..));
+        let mut i = 0;
+        while i < self.held.len() {
+            if self.held[i].until.is_some_and(|until| until <= now) {
+                let due = self.held.remove(i);
+                self.sweeps.push_back(due.sweep);
+            } else {
+                i += 1;
+            }
         }
         let mut budget = self.config.sweep_budget.max(1);
         while budget > 0 {
@@ -1120,10 +1277,16 @@ impl Mirror {
     fn fail(&mut self, now: Duration, reason: StaleReason) {
         self.stale(now, reason);
         self.drop_connections();
-        // What the next sync does not hold is kept for the grace time;
-        // removals that waited for an earlier one wait again.
-        let since = self.grace.take().map_or(now, |(since, _)| since);
-        self.lost.get_or_insert(since);
+        // What the next sync does not hold may be kept for the grace
+        // time. The sweeps of the sync that just failed never got a
+        // deadline: it was not whole. Those of earlier syncs keep
+        // theirs.
+        self.held.retain(|h| h.until.is_some());
+        self.lost.get_or_insert(now);
+        if self.instance_before.is_none() {
+            self.instance_before = self.instance.take();
+        }
+        self.instance = None;
         let wait = self.jitter(self.backoff);
         self.retry_at = Some(now + wait);
         self.next_full = now + wait;
@@ -1134,10 +1297,12 @@ impl Mirror {
     fn live(&mut self, now: Duration) {
         self.freshness = Freshness::Live;
         self.backoff = self.config.backoff_first;
-        if let Some(since) = self.lost.take() {
-            if !self.held_sweeps.is_empty() {
-                self.grace = Some((since, now + self.config.grace));
-            }
+        self.lost = None;
+        self.instance_before = None;
+        // The grace time starts now, at the whole sync, for what this
+        // sync was the first not to hold.
+        for held in &mut self.held {
+            held.until.get_or_insert(now + self.config.grace);
         }
     }
 
@@ -1157,8 +1322,10 @@ impl Mirror {
         }
         let mut at: Option<Duration> = None;
         let mut sooner = |d: Duration| at = Some(at.map_or(d, |a| a.min(d)));
-        if let Some((_, until)) = self.grace {
-            sooner(until);
+        for held in &self.held {
+            if let Some(until) = held.until {
+                sooner(until);
+            }
         }
         for sub in &self.subs {
             if let Sub::Syncing(_, deadline) = sub {
@@ -1169,7 +1336,7 @@ impl Mirror {
             Some(retry) => sooner(retry),
             None => match self.mode {
                 Mode::Subscribed => {
-                    if self.subs.contains(&Sub::Idle) {
+                    if self.next_subscription().is_some() {
                         sooner(now);
                     }
                 }
@@ -1215,8 +1382,18 @@ impl Mirror {
         }
     }
 
+    /// The kind to subscribe to next: one at a time, so that only one
+    /// first Grain is ever in memory.
+    fn next_subscription(&self) -> Option<usize> {
+        let under_way = |s: &Sub| !matches!(s, Sub::Idle | Sub::Live(_));
+        if self.subs.iter().any(under_way) {
+            return None;
+        }
+        self.subs.iter().position(|s| *s == Sub::Idle)
+    }
+
     fn poll_subscribed(&mut self) -> Option<Call> {
-        let i = self.subs.iter().position(|s| *s == Sub::Idle)?;
+        let i = self.next_subscription()?;
         if self.subs.iter().all(|s| *s == Sub::Idle) {
             // A sync of everything begins.
             self.left_out = 0;
@@ -1259,6 +1436,16 @@ impl Mirror {
         }
     }
 
+    /// How a walk begins: a full walk of a registry reads what is pinned
+    /// first.
+    fn opening_step(&self, full: bool) -> Step {
+        if full && self.source.api == Api::Query && !self.pinned.is_empty() {
+            Step::Pinned(0)
+        } else {
+            self.first_step(full)
+        }
+    }
+
     fn poll_walk(&mut self, now: Duration) -> Option<Call> {
         if self.walk.is_none() {
             let full = if now >= self.next_full {
@@ -1278,7 +1465,7 @@ impl Mirror {
                 full,
                 started: now,
                 kind: 0,
-                step: self.first_step(full),
+                step: self.opening_step(full),
                 since: if full {
                     TaiTime::ZERO
                 } else {
@@ -1301,6 +1488,10 @@ impl Mirror {
         let kind = Kind::ALL[walk.kind];
         let order = if walk.full { "create" } else { "update" };
         let target = match (self.source.api, kind, walk.step) {
+            (_, _, Step::Pinned(at)) => {
+                let (kind, id) = self.pinned.get(at).copied()?;
+                format!("/x-nmos/query/v1.3/{}/{id}", kind.plural())
+            }
             (Api::Node, Kind::Node, _) => "/x-nmos/node/v1.3/self".to_string(),
             (Api::Node, _, _) => format!("/x-nmos/node/v1.3/{}", kind.plural()),
             (Api::Query, _, Step::Cursor) => format!(
@@ -1388,10 +1579,15 @@ impl Mirror {
             self.too_large += 1;
             return self.next_kind(now, false);
         }
+        if let Step::Pinned(at) = walk.step {
+            // One resource, too large: it is met again in its page.
+            walk.step = Step::Pinned(at + 1);
+            return self.after_pinned();
+        }
         if walk.step == Step::Cursor {
-            // One resource was asked for, for the head only.
-            let until = paging_until.and_then(|u| u.parse::<TaiTime>().ok());
-            self.cursors[walk.kind] = Some(until.unwrap_or(TaiTime::ZERO));
+            // One resource was asked for, for the head only. No head, no
+            // paging: see `page`.
+            self.cursors[walk.kind] = paging_until.and_then(|u| u.parse::<TaiTime>().ok());
             walk.step = Step::Page;
             return;
         }
@@ -1414,7 +1610,13 @@ impl Mirror {
                 self.too_large += 1;
             }
             Some(_) => self.fail(now, StaleReason::PagingStuck),
-            None => self.fail(now, StaleReason::Call(Failure::TooLarge)),
+            // No way past it (a registry that does not page, and a list
+            // too large whole): this kind is not read, what is held of
+            // it stays, and the other kinds are read.
+            None => {
+                self.too_large += 1;
+                self.next_kind(now, false);
+            }
         }
     }
 
@@ -1425,6 +1627,17 @@ impl Mirror {
             Outcome::Failed(failure) => return self.fail(now, StaleReason::Call(failure)),
             Outcome::Answer(answer) => answer,
         };
+        let pinned = matches!(self.walk.as_ref().map(|w| w.step), Some(Step::Pinned(_)));
+        if answer.status == 404 && pinned {
+            // What was pinned is not there: its page will say so too.
+            if let Some(walk) = self.walk.as_mut() {
+                walk.call = None;
+                if let Step::Pinned(at) = walk.step {
+                    walk.step = Step::Pinned(at + 1);
+                }
+            }
+            return self.after_pinned();
+        }
         if answer.status != 200 {
             return self.fail(now, StaleReason::Status(answer.status));
         }
@@ -1438,12 +1651,24 @@ impl Mirror {
         walk.bytes += answer.body.len();
         let kind = Kind::ALL[walk.kind];
         let until = answer.paging_until.map(|u| u.parse::<TaiTime>());
+        if let Step::Pinned(at) = walk.step {
+            walk.step = Step::Pinned(at + 1);
+            if let Some((kind, _)) = self.pinned.get(at).copied() {
+                if let Ok(text) = core::str::from_utf8(&answer.body) {
+                    self.upsert(kind, text.trim(), None);
+                }
+            }
+            return self.after_pinned();
+        }
         if walk.step == Step::Cursor {
-            // Only the head is wanted: the newest update there is.
-            let Some(Ok(until)) = until else {
-                return self.fail(now, StaleReason::BadAnswer);
+            // Only the head is wanted: the newest update there is. With
+            // no such head the registry does not page: there is nowhere
+            // to go on from, and no ask for what changed.
+            self.cursors[walk.kind] = match until {
+                Some(Ok(until)) => Some(until),
+                Some(Err(_)) => return self.fail(now, StaleReason::BadAnswer),
+                None => None,
             };
-            self.cursors[walk.kind] = Some(until);
             walk.step = Step::Page;
             return;
         }
@@ -1471,7 +1696,9 @@ impl Mirror {
         };
         // More of this kind? Only a Query API pages, and only by its
         // `X-Paging-Until`: no `Link` is followed.
-        if self.source.api == Api::Query && items > 0 {
+        // No `X-Paging-Until`: the registry does not page, and this was
+        // the whole list.
+        if self.source.api == Api::Query && items > 0 && until.is_some() {
             let Some(Ok(until)) = until else {
                 return self.fail(now, StaleReason::BadAnswer);
             };
@@ -1492,6 +1719,18 @@ impl Mirror {
         self.next_kind(now, true);
     }
 
+    /// The pinned resources are read one after another; then the walk
+    /// itself begins.
+    fn after_pinned(&mut self) {
+        let first = self.first_step(true);
+        let pinned = self.pinned.len();
+        if let Some(walk) = self.walk.as_mut() {
+            if matches!(walk.step, Step::Pinned(at) if at >= pinned) {
+                walk.step = first;
+            }
+        }
+    }
+
     /// The walk has done with a kind. `read`: all of it was read, so
     /// what a full walk did not meet goes.
     fn next_kind(&mut self, now: Duration, read: bool) {
@@ -1500,7 +1739,8 @@ impl Mirror {
         };
         let (full, at) = (walk.full, walk.kind);
         if full && read {
-            self.sweep(Kind::ALL[at]);
+            // A polled source has no identity: after a loss, wait.
+            self.sweep(Kind::ALL[at], true);
         }
         let step = self.first_step(full);
         let next = at + 1;
@@ -1607,10 +1847,10 @@ impl Mirror {
             // The first Grain holds everything of its kind.
             self.begin(kind);
         }
-        // `{"grain": {"data": [...]}}`, each change taken as it is read.
-        let seed = Keyed {
-            key: "grain",
-            inner: Keyed {
+        // `{"grain": {"data": [...]}, "source_id": "..."}`, each change
+        // taken as it is read.
+        let seed = GrainSeed {
+            data: Keyed {
                 key: "data",
                 inner: Elements {
                     mirror: self,
@@ -1622,13 +1862,18 @@ impl Mirror {
         let mut de = serde_json::Deserializer::from_str(text);
         let read = seed.deserialize(&mut de).and_then(|found| {
             de.end()?;
-            Ok(found.flatten().is_some())
+            Ok(found)
         });
-        if !matches!(read, Ok(true)) {
+        let Ok((Some(_), instance)) = read else {
             return self.fail(now, StaleReason::BadGrain);
-        }
+        };
         if first {
-            self.sweep(kind);
+            // The same instance as before the loss lost nothing: what
+            // it does not hold is gone. Another, or one that does not
+            // say, may have just started.
+            let same = instance.is_some() && instance == self.instance_before;
+            self.instance = instance;
+            self.sweep(kind, !same);
             self.subs[i] = Sub::Live(socket);
             if self.subs.iter().all(|s| matches!(s, Sub::Live(_))) {
                 self.live(now);

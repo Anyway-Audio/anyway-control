@@ -471,25 +471,15 @@ fn a_lost_socket_is_said_as_stale_and_ends_in_a_full_sync() {
         b.m.get(Kind::Receiver, id_of(&receiver)).is_some(),
         "kept while stale"
     );
-    // After the backoff: a sync from the start, then live. What the sync
-    // did not hold is kept for the grace time (the registry may have
-    // restarted), and said to be not confirmed.
+    // After the backoff: a sync from the start, then live. It is the
+    // same registry (its Grains carry the same `source_id`), which lost
+    // nothing: what it no longer holds is gone, at once.
     b.pass(Duration::from_millis(700));
     assert_eq!(b.m.freshness(), Freshness::Live);
-    let live_at = b.mono();
-    assert!(b.m.get(Kind::Receiver, id_of(&receiver)).is_some());
-    assert!(!b.m.is_confirmed(Kind::Receiver, id_of(&receiver)));
-    assert!(b.m.is_confirmed(Kind::Source, id_of(&numbered(3, ""))));
-    let unconfirmed = b.m.unconfirmed().unwrap();
-    assert_eq!((unconfirmed.count, unconfirmed.since), (1, lost_at));
-    assert_eq!(unconfirmed.until, live_at + Duration::from_secs(30));
-    assert_eq!(b.m.wake_at(b.mono()), Some(unconfirmed.until));
-    b.pass(Duration::from_secs(29));
-    assert!(b.m.get(Kind::Receiver, id_of(&receiver)).is_some());
-    // Then it goes, and the mirror is the registry again.
-    b.pass(Duration::from_secs(2));
+    assert!(b.m.instance().is_some());
     assert!(b.m.get(Kind::Receiver, id_of(&receiver)).is_none());
     assert_eq!(b.m.unconfirmed(), None);
+    assert!(b.m.is_confirmed(Kind::Source, id_of(&numbered(3, ""))));
     b.assert_equal();
 }
 
@@ -731,9 +721,17 @@ fn the_interval_grows_with_the_time_and_the_size_of_a_walk() {
     }
 }
 
-/// Drives a mirror through its six subscription requests, answering each
-/// with `ws_href`, and gives back the sockets it asked to open.
-fn subscribe_all(m: &mut Mirror, now: Duration, ws_href: &str) -> Vec<SocketId> {
+/// Drives a mirror through its subscriptions, answering each request
+/// with `ws_href`. The mirror asks for one kind at a time and goes on
+/// when that kind's first Grain has come: `first` gives it (by the
+/// kind's place), or, with none, the mirror is left waiting for the
+/// first. Gives back the sockets it asked to open.
+fn drive(
+    m: &mut Mirror,
+    now: Duration,
+    ws_href: &str,
+    first: Option<&dyn Fn(usize) -> String>,
+) -> Vec<SocketId> {
     let mut sockets = Vec::new();
     for _ in 0..100 {
         match m.poll(now) {
@@ -753,6 +751,9 @@ fn subscribe_all(m: &mut Mirror, now: Duration, ws_href: &str) -> Vec<SocketId> 
                 assert_eq!(first_message_limit, m.config().sync_grain_bytes);
                 assert_eq!(message_limit, m.config().grain_bytes);
                 m.opened(now, socket);
+                if let Some(first) = first {
+                    m.grain(now, socket, &first(sockets.len()));
+                }
                 sockets.push(socket);
             }
             Some(Call::Close { .. }) => {}
@@ -760,6 +761,33 @@ fn subscribe_all(m: &mut Mirror, now: Duration, ws_href: &str) -> Vec<SocketId> 
             None => break,
         }
     }
+    sockets
+}
+
+/// Subscribes, and leaves the mirror waiting for its first Grain.
+fn subscribe_all(m: &mut Mirror, now: Duration, ws_href: &str) -> Vec<SocketId> {
+    drive(m, now, ws_href, None)
+}
+
+/// A whole sync: `things` as the Nodes, nothing of the other kinds, from
+/// the Query API instance `instance` (none: the Grains do not say).
+fn sync_nodes(
+    m: &mut Mirror,
+    now: Duration,
+    things: &[Value],
+    instance: Option<&str>,
+) -> Vec<SocketId> {
+    let first = |i: usize| {
+        let all = if i == 0 { things } else { &[] };
+        let mut g: Value = serde_json::from_str(&sync_of(all)).unwrap();
+        if let Some(instance) = instance {
+            g["source_id"] = json!(instance);
+        }
+        g.to_string()
+    };
+    let sockets = drive(m, now, WS, Some(&first));
+    assert_eq!(sockets.len(), 6);
+    assert_eq!(m.freshness(), Freshness::Live);
     sockets
 }
 
@@ -783,12 +811,7 @@ const WS: &str = "ws://192.0.2.5:8010/x-nmos/query/v1.3/subscriptions/s/ws";
 fn live_with(config: Config, things: &[Value]) -> (Mirror, Vec<SocketId>) {
     let mut m = Mirror::new(source(Api::Query), config, 5);
     let now = Duration::from_secs(1);
-    let sockets = subscribe_all(&mut m, now, WS);
-    assert_eq!(sockets.len(), 6);
-    m.grain(now, sockets[0], &sync_of(things));
-    for socket in &sockets[1..] {
-        m.grain(now, *socket, &sync_of(&[]));
-    }
+    let sockets = sync_nodes(&mut m, now, things, None);
     while m.poll(now).is_some() {}
     assert_eq!(m.freshness(), Freshness::Live);
     (m, sockets)
@@ -948,7 +971,8 @@ fn a_first_grain_too_large_turns_the_mirror_to_polling_not_to_a_loop() {
     let now = Duration::from_secs(1);
     let sockets = subscribe_all(&mut m, now, WS);
     // Told by the caller, which read no more than the limit...
-    m.closed(now, sockets[2], Closed::TooLarge);
+    assert_eq!(sockets.len(), 1, "one kind at a time");
+    m.closed(now, sockets[0], Closed::TooLarge);
     assert_eq!(m.mode(), Mode::Polled(PolledWhy::GrainTooLarge));
     assert_eq!(
         m.freshness(),
@@ -957,16 +981,8 @@ fn a_first_grain_too_large_turns_the_mirror_to_polling_not_to_a_loop() {
             reason: StaleReason::ChangingToPolling
         }
     );
-    // ...the five other sockets are closed, and the walk begins at once.
-    let mut closes = 0;
-    let target = loop {
-        match m.poll(now) {
-            Some(Call::Close { .. }) => closes += 1,
-            Some(Call::Http { target, .. }) => break target,
-            other => panic!("{other:?}"),
-        }
-    };
-    assert_eq!(closes, 5);
+    // ...and the walk begins at once.
+    let (_, target) = http(&mut m, now);
     assert_eq!(
         target,
         "/x-nmos/query/v1.3/nodes?paging.order=update&paging.limit=1"
@@ -999,13 +1015,8 @@ fn a_later_grain_too_large_syncs_again_once_then_polls() {
     assert_eq!(m.len(), 1);
     // The sync succeeds (the first Grain has its own, larger bound).
     let later = m.wake_at(now).unwrap().max(now + Duration::from_secs(1));
-    let sockets = subscribe_all(&mut m, later, WS);
     let twenty: Vec<Value> = (1..=20).map(thing).collect();
-    for (i, socket) in sockets.iter().enumerate() {
-        let all = if i == 0 { &twenty[..] } else { &[] };
-        m.grain(later, *socket, &sync_of(all));
-    }
-    assert_eq!(m.freshness(), Freshness::Live);
+    let sockets = sync_nodes(&mut m, later, &twenty, None);
     assert_eq!(m.len(), 20);
     // Again within ten minutes: this registry's changes do not fit, and
     // it is read by polling. Seen here this time, not told.
@@ -1028,10 +1039,7 @@ fn a_later_grain_too_large_syncs_again_once_then_polls() {
     let (mut m, sockets) = live_with(config, &[thing(1)]);
     m.closed(now, sockets[0], Closed::TooLarge);
     let later = now + Duration::from_secs(700);
-    let sockets = subscribe_all(&mut m, later, WS);
-    for socket in &sockets {
-        m.grain(later, *socket, &sync_of(&[]));
-    }
+    let sockets = sync_nodes(&mut m, later, &[], None);
     m.closed(later, sockets[0], Closed::TooLarge);
     assert_eq!(m.mode(), Mode::Subscribed);
 }
@@ -1040,16 +1048,29 @@ fn a_later_grain_too_large_syncs_again_once_then_polls() {
 fn a_first_grain_that_never_comes_is_stale() {
     let mut m = Mirror::new(source(Api::Query), Config::default(), 5);
     let now = Duration::from_secs(1);
-    let sockets = subscribe_all(&mut m, now, WS);
-    for socket in &sockets[1..] {
-        m.grain(now, *socket, &sync_of(&[]));
+    // The first Grain of the Nodes comes; the Devices' never does.
+    let first = |i: usize| if i == 0 { sync_of(&[]) } else { "".into() };
+    let mut sockets = Vec::new();
+    while sockets.len() < 2 {
+        match m.poll(now) {
+            Some(Call::Http { id, .. }) => m.answer(now, id, ok(json!({"ws_href": WS}))),
+            Some(Call::Open { socket, .. }) => {
+                m.opened(now, socket);
+                if sockets.is_empty() {
+                    m.grain(now, socket, &first(0));
+                }
+                sockets.push(socket);
+            }
+            other => panic!("{other:?}"),
+        }
     }
     assert_eq!(m.freshness(), Freshness::Syncing);
-    // (One poll does the removals the five first Grains left to do.)
+    // Nothing more is asked for meanwhile: one first Grain at a time.
     assert_eq!(m.poll(now), None);
     assert_eq!(m.wake_at(now), Some(now + Duration::from_secs(30)));
     assert_eq!(m.poll(now + Duration::from_secs(29)), None);
     let late = now + Duration::from_secs(30);
+    assert!(matches!(m.poll(late), Some(Call::Close { .. })));
     assert!(matches!(m.poll(late), Some(Call::Close { .. })));
     assert_eq!(
         m.freshness(),
@@ -1282,12 +1303,9 @@ fn a_page_too_large_is_asked_for_again_with_half_as_many() {
         m.answer(now, id, page(json!([thing(limit)]), until));
     }
     assert_eq!(m.len(), 3);
-    // A page of one too large whose head does not say where it ends, or
-    // says it ends where it began: there is no way past it.
-    for (until, reason) in [
-        (None, StaleReason::Call(Failure::TooLarge)),
-        (Some("0:0"), StaleReason::PagingStuck),
-    ] {
+    // A page of one too large whose head says it ends where it began:
+    // there is no way past it.
+    let stuck = |until: Option<&str>| {
         let mut config = Config::default();
         config.page_limit = 1;
         let mut m = Mirror::new(source(Api::Query), config, 5);
@@ -1301,14 +1319,20 @@ fn a_page_too_large_is_asked_for_again_with_half_as_many() {
         cursor(&mut m, now, "nodes");
         let (id, _) = http(&mut m, now);
         m.answer(now, id, too_large(until));
-        assert_eq!(
-            m.freshness(),
-            Freshness::Stale {
-                since: None,
-                reason
-            }
-        );
-    }
+        m
+    };
+    assert_eq!(
+        stuck(Some("0:0")).freshness(),
+        Freshness::Stale {
+            since: None,
+            reason: StaleReason::PagingStuck
+        }
+    );
+    // One whose head does not say where it ends: the kind is not read,
+    // it is counted, and the walk goes on with the next kind.
+    let mut m = stuck(None);
+    assert_eq!(m.too_large(), 1);
+    cursor(&mut m, now, "devices");
     // A registry that only ever says "too large" ends at the bound on
     // pages, not never.
     let mut config = Config::default();
@@ -1605,47 +1629,251 @@ fn what_does_not_come_back_after_a_restart_goes_when_the_grace_time_ends() {
 }
 
 #[test]
-fn a_second_loss_within_the_grace_time_keeps_what_waits() {
+fn a_flapping_link_cannot_keep_a_ghost_for_ever() {
+    // Second review of 12-22, point 4. Each sync after a loss has its
+    // own deadline, for what it was the first not to hold; a deadline
+    // never starts again.
     let things: Vec<Value> = (1..=3).map(thing).collect();
-    let (mut m, sockets) = live_with(Config::default(), &things);
-    let resync = |m: &mut Mirror, at: Duration, held: &[Value]| {
-        let sockets = subscribe_all(m, at, WS);
-        for (i, socket) in sockets.iter().enumerate() {
-            let all = if i == 0 { held } else { &[] };
-            m.grain(at, *socket, &sync_of(all));
-        }
-        assert_eq!(m.freshness(), Freshness::Live);
-        sockets
-    };
+    let (mut m, mut sockets) = live_with(Config::default(), &things);
     let secs = Duration::from_secs;
-    // Lost at 10 s; back at 12 s with one of three.
+    // Lost at 10 s; back at 12 s without thing 3 (deadline 42 s). Then
+    // the link flaps every 20 s for ever, and thing 3 never comes back.
     m.closed(secs(10), sockets[0], Closed::Other);
-    let sockets = resync(&mut m, secs(12), &things[..1]);
+    sockets = sync_nodes(&mut m, secs(12), &things[..2], None);
+    let waiting = m.unconfirmed().unwrap();
+    assert_eq!(
+        (waiting.count, waiting.since, waiting.until),
+        (1, secs(10), secs(42))
+    );
+    // Lost again just before the deadline, and still away at it: thing 3
+    // goes all the same.
+    let lost = Duration::from_millis(41_800);
+    m.closed(lost, sockets[0], Closed::Other);
+    assert_eq!(m.len(), 3);
+    while let Some(call) = m.poll(secs(42)) {
+        assert!(matches!(call, Call::Close { .. }), "{call:?}");
+    }
+    assert!(matches!(m.freshness(), Freshness::Stale { .. }));
+    assert_eq!(m.len(), 2);
+    assert!(m.get(Kind::Node, id_of(&thing(3))).is_none());
+
+    // What the second sync is the first not to hold has its own time.
+    let (mut m, sockets) = live_with(Config::default(), &things);
+    m.closed(secs(10), sockets[0], Closed::Other);
+    let sockets = sync_nodes(&mut m, secs(12), &things[..2], None);
+    m.closed(secs(20), sockets[0], Closed::Other);
+    let _ = sync_nodes(&mut m, secs(25), &things[..1], None);
     let waiting = m.unconfirmed().unwrap();
     assert_eq!(
         (waiting.count, waiting.since, waiting.until),
         (2, secs(10), secs(42))
     );
-    // Lost again at 20 s; back at 25 s with two of three. The time
-    // starts again, and what waited still waits.
-    m.closed(secs(20), sockets[0], Closed::Other);
-    assert_eq!(m.unconfirmed(), None, "stale says it now");
-    assert_eq!(m.len(), 3);
-    resync(&mut m, secs(25), &things[..2]);
-    assert_eq!(m.len(), 3);
-    let waiting = m.unconfirmed().unwrap();
-    assert_eq!(
-        (waiting.count, waiting.since, waiting.until),
-        (1, secs(10), secs(55))
-    );
-    // Past the first time's end, before the second's: still held.
+    while m.poll(secs(42)).is_some() {}
+    assert_eq!(m.len(), 2, "thing 3 went at the first deadline");
     while m.poll(secs(54)).is_some() {}
-    assert_eq!(m.len(), 3);
-    while m.poll(secs(55)).is_some() {}
     assert_eq!(m.len(), 2);
-    assert!(m.get(Kind::Node, id_of(&thing(3))).is_none());
-    // A sync with no loss before it would remove at once: a first sync
-    // has nothing to keep, and holds nothing back.
+    while m.poll(secs(55)).is_some() {}
+    assert_eq!(m.len(), 1, "thing 2 at the second");
+    assert_eq!(m.unconfirmed(), None);
+    // A first sync has nothing to keep, and holds nothing back.
     let (m, _) = live_with(Config::default(), &things);
     assert_eq!(m.unconfirmed(), None);
+}
+
+#[test]
+fn the_same_registry_after_a_loss_removes_at_once_and_another_waits() {
+    // Point 4: a Grain's `source_id` is the Query API instance.
+    let things: Vec<Value> = (1..=3).map(thing).collect();
+    let secs = Duration::from_secs;
+    let start = |instance: Option<&str>| {
+        let mut m = Mirror::new(source(Api::Query), Config::default(), 5);
+        let sockets = sync_nodes(&mut m, secs(1), &things, instance);
+        while m.poll(secs(1)).is_some() {}
+        m.closed(secs(10), sockets[0], Closed::Other);
+        m
+    };
+    let settle = |m: &mut Mirror| while m.poll(secs(12)).is_some() {};
+    // The same instance: it lost nothing, so what it lacks is gone.
+    let mut m = start(Some("a1"));
+    assert_eq!(m.instance(), None, "not known while lost");
+    sync_nodes(&mut m, secs(12), &things[..1], Some("a1"));
+    settle(&mut m);
+    assert_eq!((m.len(), m.unconfirmed()), (1, None));
+    assert_eq!(m.instance(), Some("a1"));
+    // Another instance: it may have just started.
+    let mut m = start(Some("a1"));
+    sync_nodes(&mut m, secs(12), &things[..1], Some("b2"));
+    settle(&mut m);
+    assert_eq!(m.len(), 3);
+    assert_eq!(m.unconfirmed().map(|u| u.count), Some(2));
+    assert_eq!(m.instance(), Some("b2"));
+    // A registry that does not say, before or after: wait.
+    for (before, after) in [(None, None), (Some("a1"), None), (None, Some("a1"))] {
+        let mut m = start(before);
+        sync_nodes(&mut m, secs(12), &things[..1], after);
+        settle(&mut m);
+        assert_eq!(m.len(), 3, "{before:?} {after:?}");
+    }
+    // Two losses in a row, the same instance throughout.
+    let mut m = start(Some("a1"));
+    let id = loop {
+        match m.poll(secs(12)) {
+            Some(Call::Http { id, .. }) => break id,
+            Some(Call::Close { .. }) => {}
+            other => panic!("{other:?}"),
+        }
+    };
+    m.answer(secs(12), id, Outcome::Failed(Failure::NoConnection));
+    sync_nodes(&mut m, secs(20), &things[..1], Some("a1"));
+    while m.poll(secs(20)).is_some() {}
+    assert_eq!(m.len(), 1);
+    // A `source_id` that is no short string is none.
+    let mut m = start(Some("a1"));
+    let long = "x".repeat(100);
+    sync_nodes(&mut m, secs(12), &things[..1], Some(&long));
+    assert_eq!(m.instance(), None);
+}
+
+#[test]
+fn what_the_owner_uses_is_never_left_out_and_is_read_first() {
+    // Point 5: a small device against a registry larger than it holds.
+    let things: Vec<Value> = (1..=6).map(thing).collect();
+    let mut config = Config::small();
+    config.max_resources = 3;
+    let mut m = Mirror::new(source(Api::Query), config.clone(), 5);
+    m.set_pinned(&[
+        (Kind::Node, id_of(&thing(6))),
+        (Kind::Node, id_of(&thing(5))),
+    ]);
+    sync_nodes(&mut m, Duration::from_secs(1), &things, None);
+    // Three by the order met, and the two pinned over the budget.
+    assert_eq!((m.len(), m.left_out()), (5, 1));
+    assert!(m.get(Kind::Node, id_of(&thing(5))).is_some());
+    assert!(m.get(Kind::Node, id_of(&thing(6))).is_some());
+    assert!(m.get(Kind::Node, id_of(&thing(4))).is_none());
+
+    // Polled: the pinned are asked for by ID before anything else.
+    let mut m = Mirror::new(source(Api::Query), config, 5);
+    m.set_pinned(&[
+        (Kind::Node, id_of(&thing(6))),
+        (Kind::Sender, id_of(&thing(7))),
+    ]);
+    let now = Duration::ZERO;
+    let (id, _) = http(&mut m, now);
+    let none = HttpAnswer {
+        status: 404,
+        paging_until: None,
+        body: Vec::new(),
+    };
+    m.answer(now, id, Outcome::Answer(none.clone()));
+    let (id, target) = http(&mut m, now);
+    assert_eq!(
+        target,
+        format!(
+            "/x-nmos/query/v1.3/nodes/{}",
+            thing(6)["id"].as_str().unwrap()
+        )
+    );
+    m.answer(now, id, ok(thing(6)));
+    assert_eq!(m.len(), 1);
+    // One that is not there (404) is no failure.
+    let (id, target) = http(&mut m, now);
+    assert!(
+        target.starts_with("/x-nmos/query/v1.3/senders/"),
+        "{target}"
+    );
+    m.answer(now, id, Outcome::Answer(none));
+    // Then the walk itself.
+    cursor(&mut m, now, "nodes");
+    let (_, target) = http(&mut m, now);
+    assert!(target.contains("/nodes?paging.order=create"), "{target}");
+    // At most 256 are pinned.
+    let many: Vec<(Kind, Uuid)> = (0..1_000).map(|n| (Kind::Flow, id_of(&thing(n)))).collect();
+    let mut m = Mirror::new(source(Api::Query), Config::small(), 5);
+    m.set_pinned(&many);
+    let mut gets = 0;
+    let (id, _) = http(&mut m, now);
+    m.answer(
+        now,
+        id,
+        Outcome::Answer(HttpAnswer {
+            status: 404,
+            paging_until: None,
+            body: Vec::new(),
+        }),
+    );
+    loop {
+        let (id, target) = http(&mut m, now);
+        if !target.contains("/flows/") {
+            break;
+        }
+        gets += 1;
+        m.answer(now, id, Outcome::Failed(Failure::TooLarge));
+    }
+    assert_eq!(gets, 256);
+}
+
+#[test]
+fn a_registry_without_paging_is_read_whole_by_full_walks_only() {
+    // Point 5: no `X-Paging-Until` anywhere.
+    let mut m = Mirror::new(source(Api::Query), Config::default(), 5);
+    let now = Duration::ZERO;
+    let (id, _) = http(&mut m, now);
+    let none = HttpAnswer {
+        status: 501,
+        paging_until: None,
+        body: Vec::new(),
+    };
+    m.answer(now, id, Outcome::Answer(none));
+    let lists = [
+        json!([thing(1), thing(2), thing(3)]),
+        json!([thing(4)]),
+        json!([]),
+        json!([]),
+        json!([]),
+        json!([]),
+    ];
+    for (i, list) in lists.iter().enumerate() {
+        // The ask for where the updates stand gets the whole list too.
+        let (id, target) = http(&mut m, now);
+        assert!(
+            target.ends_with("paging.order=update&paging.limit=1"),
+            "{target}"
+        );
+        m.answer(now, id, ok(list.clone()));
+        let (id, _) = http(&mut m, now);
+        // The Devices' list is too large whole: not read, counted.
+        if i == 1 {
+            m.answer(now, id, Outcome::TooLarge { paging_until: None });
+            // (Asked again in halves down to one, to no avail.)
+            for _ in 0..4 {
+                let (id, target) = http(&mut m, now);
+                assert!(target.contains("/devices?"), "{target}");
+                m.answer(now, id, Outcome::TooLarge { paging_until: None });
+            }
+        } else {
+            m.answer(now, id, ok(list.clone()));
+        }
+    }
+    assert_eq!(m.freshness(), Freshness::Live);
+    assert_eq!((m.len(), m.too_large()), (3, 1));
+    // No ask for what changed: the next call is the next full walk.
+    let next_in = m.last_walk().unwrap().next_in;
+    assert_eq!(next_in, Duration::from_secs(30));
+    assert_eq!(m.poll(now + Duration::from_secs(29)), None);
+    assert_eq!(m.wake_at(now), Some(now + next_in));
+    let then = now + next_in;
+    let (id, target) = http(&mut m, then);
+    assert!(target.ends_with("/nodes?paging.order=update&paging.limit=1"));
+    // This time the Nodes' list is too large whole: the three that were
+    // held stay, since nothing says they are gone.
+    m.answer(then, id, Outcome::TooLarge { paging_until: None });
+    for _ in 0..5 {
+        let (id, target) = http(&mut m, then);
+        assert!(target.contains("/nodes?"), "{target}");
+        m.answer(then, id, Outcome::TooLarge { paging_until: None });
+    }
+    let (_, target) = http(&mut m, then);
+    assert!(target.contains("/devices?"), "{target}");
+    assert_eq!((m.len(), m.too_large()), (3, 1));
 }
