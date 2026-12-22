@@ -119,6 +119,28 @@ fn the_lockholder_leaving_reads_the_values_again() {
     assert_eq!(rig.state(g, GAIN), ValueState::Current(db(-20.0)));
 }
 
+/// The device's own code breaking the lock (`Device::release_lock`, what
+/// secure control's `Security::break_lock` calls) ends it as Unlock does:
+/// what was withheld is read again.
+#[test]
+fn a_lock_the_device_breaks_reads_the_values_again() {
+    let (dev, ch) = amp();
+    let mut rig = Rig::live(dev, MirrorLimits::default());
+    let g = ch[0].gain.ono();
+    rig.watch(g);
+    let mut other = Other::new(&mut rig);
+    other.call(&mut rig, calls::set_lock_no_read_write(g));
+    set_on_device(&mut rig, &ch[0], -20.0);
+    assert_eq!(rig.state(g, GAIN), ValueState::Stale(db(0.0)));
+    assert!(rig.link.dev.release_lock(g));
+    rig.pump();
+    assert!(!rig.mirror.locked_by_another(g));
+    assert_eq!(rig.state(g, GAIN), ValueState::Current(db(-20.0)));
+    // The session that held it is still there, and no longer alone.
+    set_on_device(&mut rig, &ch[0], -30.0);
+    assert_eq!(rig.state(g, GAIN), ValueState::Current(db(-30.0)));
+}
+
 /// The mirror's own connection holds the lock: it reads, it is notified,
 /// nothing is stale.
 #[test]
