@@ -4,6 +4,7 @@
 //! API versions, resource types, and the translation of a resource to an
 //! earlier minor version (IS-04 "Upgrade Path", "Version Translations").
 
+use std::borrow::Cow;
 use std::fmt;
 use std::str::FromStr;
 
@@ -214,13 +215,27 @@ pub fn view(
     asked: ApiVersion,
     downgrade: Option<ApiVersion>,
 ) -> Option<Value> {
+    view_ref(kind, data, held, asked, downgrade).map(Cow::into_owned)
+}
+
+/// As [`view`], without a copy when the resource is shown as it is held.
+pub(crate) fn view_ref<'a>(
+    kind: ResourceType,
+    data: &'a Value,
+    held: ApiVersion,
+    asked: ApiVersion,
+    downgrade: Option<ApiVersion>,
+) -> Option<Cow<'a, Value>> {
     if held.major != asked.major {
         return None;
     }
     if held < asked {
         return downgrade
             .is_some_and(|d| d.major == asked.major && held >= d)
-            .then(|| data.clone());
+            .then_some(Cow::Borrowed(data));
+    }
+    if held == asked {
+        return Some(Cow::Borrowed(data));
     }
     let mut out = data.clone();
     let mut minor = held.minor;
@@ -235,7 +250,7 @@ pub fn view(
         );
         minor -= 1;
     }
-    Some(out)
+    Some(Cow::Owned(out))
 }
 
 #[cfg(test)]

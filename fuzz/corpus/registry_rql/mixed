@@ -1,0 +1,1 @@
+or(and(eq(label,string:a),ge(grain_rate.numerator,number:1)),matches(label,x),ne(tags.site,(a,b)))

@@ -108,6 +108,20 @@ pub(crate) struct Query {
     pub kept: Vec<(String, String)>,
 }
 
+/// A query key or value written for a URL: every byte but the unreserved
+/// ones (RFC 3986 section 2.3) as `%XX`.
+pub(crate) fn encode(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for b in text.bytes() {
+        if b.is_ascii_alphanumeric() || b"-._~".contains(&b) {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
 fn bad(what: &str, value: &str) -> NmosError {
     NmosError::bad_request(format!("{what} is not valid")).with_debug(value.to_string())
 }
@@ -502,6 +516,10 @@ pub(crate) fn page<T>(
     limit: usize,
 ) -> Page<T> {
     let zero = TaiTime::default();
+    // An `until` later than anything held is the end of what is held: a
+    // page that claimed to reach a time yet to come would make the client
+    // skip what is registered before then.
+    let until = until.map(|u| u.min(latest.max(since.unwrap_or(zero))));
     let mut within: Vec<(TaiTime, T)> = sorted
         .into_iter()
         .filter(|(t, _)| since.is_none_or(|s| *t > s) && until.is_none_or(|u| *t <= u))

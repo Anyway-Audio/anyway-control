@@ -45,8 +45,24 @@ pub struct Request {
     /// Whether the connection ends after the answer (`Connection: close`,
     /// or HTTP/1.0 without `keep-alive`).
     pub close: bool,
+    /// The client waits for `100 Continue` before it sends the body.
+    pub expect_continue: bool,
     /// The body.
     pub body: Vec<u8>,
+}
+
+impl Request {
+    /// The request as the NMOS model takes it: the method, the target,
+    /// the body and the headers its guard reads.
+    pub fn as_api(&self) -> anyway_control_nmos::api::Request<'_> {
+        let mut r = anyway_control_nmos::api::Request::new(&self.method, &self.target)
+            .with_body(&self.body);
+        r.host = self.host.as_deref();
+        r.origin = self.origin.as_deref();
+        r.content_type = self.content_type.as_deref();
+        r.request_headers = self.request_headers.as_deref();
+        r
+    }
 }
 
 /// Why no request was read.
@@ -126,6 +142,13 @@ pub fn parse_head(head: &[u8]) -> Result<(Request, usize), u16> {
                 connection_upgrade |= has_token(value, "upgrade");
             }
             "upgrade" => upgrade |= has_token(value, "websocket"),
+            // The one expectation there is (RFC 9110 section 10.1.1).
+            "expect" => {
+                if !value.eq_ignore_ascii_case("100-continue") {
+                    return Err(417);
+                }
+                r.expect_continue = true;
+            }
             "sec-websocket-version" => ws_version = value == "13",
             "sec-websocket-key" => once(&mut key)?,
             _ => {}
@@ -150,10 +173,19 @@ pub fn parse_head(head: &[u8]) -> Result<(Request, usize), u16> {
 
 /// Reads one request. `carry` holds bytes already read past the last
 /// request, and is left holding any read past this one.
-pub async fn read_request<S: AsyncRead + Unpin>(
+///
+/// A connection may wait [`IDLE_TIMEOUT`] for the first byte of a request.
+/// From that byte the whole head must arrive within [`READ_TIMEOUT`],
+/// however the bytes are spread (a client that sends one byte at a time
+/// gains nothing), and then the whole body within [`READ_TIMEOUT`] again.
+/// A client that sent `Expect: 100-continue` is told to go on before the
+/// body is read.
+pub async fn read_request<S: AsyncRead + AsyncWrite + Unpin>(
     stream: &mut S,
     carry: &mut Vec<u8>,
 ) -> Result<Request, ReadError> {
+    let mut head_by: Option<tokio::time::Instant> =
+        (!carry.is_empty()).then(|| tokio::time::Instant::now() + READ_TIMEOUT);
     let end = loop {
         if let Some(i) = carry.windows(4).position(|w| w == b"\r\n\r\n") {
             break i + 4;
@@ -161,24 +193,37 @@ pub async fn read_request<S: AsyncRead + Unpin>(
         if carry.len() >= MAX_HEAD_BYTES {
             return Err(ReadError::Refused(431));
         }
-        // Nothing yet: wait as an idle connection; a head begun must
-        // finish in the read time.
-        let wait = if carry.is_empty() {
-            IDLE_TIMEOUT
-        } else {
-            READ_TIMEOUT
-        };
         let mut buf = [0u8; 2048];
         let room = (MAX_HEAD_BYTES - carry.len()).min(buf.len());
-        match timeout(wait, stream.read(&mut buf[..room])).await {
-            Ok(Ok(0)) | Ok(Err(_)) => return Err(ReadError::Closed),
-            Ok(Ok(n)) => carry.extend_from_slice(&buf[..n]),
-            Err(_) if carry.is_empty() => return Err(ReadError::Closed),
-            Err(_) => return Err(ReadError::Refused(408)),
+        let read = stream.read(&mut buf[..room]);
+        let got = match head_by {
+            // Nothing yet: an idle connection.
+            None => match timeout(IDLE_TIMEOUT, read).await {
+                Ok(r) => r,
+                Err(_) => return Err(ReadError::Closed),
+            },
+            // A head begun finishes by its one deadline.
+            Some(by) => match tokio::time::timeout_at(by, read).await {
+                Ok(r) => r,
+                Err(_) => return Err(ReadError::Refused(408)),
+            },
+        };
+        match got {
+            Ok(0) | Err(_) => return Err(ReadError::Closed),
+            Ok(n) => {
+                carry.extend_from_slice(&buf[..n]);
+                head_by.get_or_insert_with(|| tokio::time::Instant::now() + READ_TIMEOUT);
+            }
         }
     };
     let (mut request, length) = parse_head(&carry[..end]).map_err(ReadError::Refused)?;
     carry.drain(..end);
+    if request.expect_continue
+        && carry.len() < length
+        && !write_all(stream, b"HTTP/1.1 100 Continue\r\n\r\n").await
+    {
+        return Err(ReadError::Closed);
+    }
     let read = async {
         while carry.len() < length {
             let mut buf = [0u8; 8192];
@@ -214,6 +259,7 @@ fn reason(status: u16) -> &'static str {
         409 => "Conflict",
         411 => "Length Required",
         413 => "Content Too Large",
+        417 => "Expectation Failed",
         415 => "Unsupported Media Type",
         423 => "Locked",
         426 => "Upgrade Required",
@@ -341,10 +387,17 @@ mod tests {
         assert_eq!(r.websocket_key.as_deref(), Some("dGhlIHNhbXBsZSBub25jZQ=="));
     }
 
+    /// A stream on which `bytes` were sent, and then closed.
+    async fn sent(bytes: &[u8]) -> tokio::io::DuplexStream {
+        let (mut client, server) = tokio::io::duplex(bytes.len().max(1));
+        client.write_all(bytes).await.unwrap();
+        server
+    }
+
     #[tokio::test]
     async fn requests_are_read_one_after_another() {
         let text = b"POST /a HTTP/1.1\r\nHost: a\r\nContent-Length: 3\r\n\r\nabcGET /b HTTP/1.1\r\nHost: a\r\n\r\n";
-        let mut stream = &text[..];
+        let mut stream = sent(text).await;
         let mut carry = Vec::new();
         let r = read_request(&mut stream, &mut carry).await.unwrap();
         assert_eq!((r.target.as_str(), r.body.as_slice()), ("/a", &b"abc"[..]));
@@ -355,14 +408,14 @@ mod tests {
             Err(ReadError::Closed)
         );
         // A body that ends early.
-        let mut stream = &b"POST /a HTTP/1.1\r\nHost: a\r\nContent-Length: 9\r\n\r\nabc"[..];
+        let mut stream = sent(b"POST /a HTTP/1.1\r\nHost: a\r\nContent-Length: 9\r\n\r\nabc").await;
         assert_eq!(
             read_request(&mut stream, &mut Vec::new()).await,
             Err(ReadError::Closed)
         );
         // A head with no end.
         let long = vec![b'a'; MAX_HEAD_BYTES + 10];
-        let mut stream = &long[..];
+        let mut stream = sent(&long).await;
         assert_eq!(
             read_request(&mut stream, &mut Vec::new()).await,
             Err(ReadError::Refused(431))
@@ -399,6 +452,80 @@ mod tests {
         assert!(
             text.starts_with("HTTP/1.1 413 Content Too Large\r\n")
                 && text.ends_with("\"debug\":null}")
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_head_sent_a_byte_at_a_time_runs_out_of_time() {
+        // One byte a second keeps a per-read timeout fresh for ever; the
+        // head has one deadline from its first byte.
+        let (mut client, mut server) = tokio::io::duplex(64);
+        let feeder = tokio::spawn(async move {
+            for b in b"GET /x-nmos/query/v1.3/nodes HTTP/1.1\r\nHost: 192.0.2.1\r\n" {
+                if client.write_all(&[*b]).await.is_err() {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_secs(1)).await;
+            }
+            client
+        });
+        let started = tokio::time::Instant::now();
+        let mut carry = Vec::new();
+        let r = read_request(&mut server, &mut carry).await;
+        assert!(matches!(r, Err(ReadError::Refused(408))), "{r:?}");
+        let took = started.elapsed();
+        assert!(
+            took >= READ_TIMEOUT && took < READ_TIMEOUT + Duration::from_secs(2),
+            "{took:?}"
+        );
+        feeder.abort();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_idle_connection_is_closed_and_a_slow_body_refused() {
+        let (_client, mut server) = tokio::io::duplex(64);
+        let mut carry = Vec::new();
+        let started = tokio::time::Instant::now();
+        assert!(matches!(
+            read_request(&mut server, &mut carry).await,
+            Err(ReadError::Closed)
+        ));
+        assert_eq!(started.elapsed(), IDLE_TIMEOUT);
+
+        let (mut client, mut server) = tokio::io::duplex(256);
+        client
+            .write_all(b"POST / HTTP/1.1\r\nHost: a\r\nContent-Length: 10\r\n\r\nabc")
+            .await
+            .unwrap();
+        let mut carry = Vec::new();
+        assert!(matches!(
+            read_request(&mut server, &mut carry).await,
+            Err(ReadError::Refused(408))
+        ));
+    }
+
+    #[tokio::test]
+    async fn a_client_that_waits_for_100_continue_is_told_to_go_on() {
+        let (mut client, mut server) = tokio::io::duplex(1024);
+        let reading = tokio::spawn(async move {
+            let mut carry = Vec::new();
+            read_request(&mut server, &mut carry).await.map(|r| r.body)
+        });
+        client
+            .write_all(
+                b"POST / HTTP/1.1\r\nHost: a\r\nExpect: 100-continue\r\nContent-Length: 2\r\n\r\n",
+            )
+            .await
+            .unwrap();
+        let mut interim = [0u8; 25];
+        client.read_exact(&mut interim).await.unwrap();
+        assert_eq!(&interim, b"HTTP/1.1 100 Continue\r\n\r\n");
+        client.write_all(b"{}").await.unwrap();
+        assert_eq!(reading.await.unwrap().unwrap(), b"{}");
+        // Any other expectation cannot be met.
+        assert_eq!(
+            head("POST / HTTP/1.1\nHost: a\nExpect: a-miracle\n\n").unwrap_err(),
+            417
         );
     }
 }

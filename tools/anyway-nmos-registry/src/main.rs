@@ -36,7 +36,9 @@ struct Args {
     no_local_subnets: bool,
     /// Let the browser page of this origin read and change the registry.
     /// Repeatable. `*` lets every page of every site do both: for a test
-    /// bench only.
+    /// bench only. `null` is the origin of a sandboxed or local page, and
+    /// of the AMWA testing tool: any page can send it, so it too is for a
+    /// test bench only.
     #[arg(long, value_name = "ORIGIN")]
     allow_origin: Vec<String>,
     /// Let every browser page read (not change) the registry.
@@ -50,10 +52,15 @@ struct Args {
     /// _nmos-query._tcp) on the interface of the --listen address.
     #[arg(long)]
     announce: bool,
-    /// The priority advertised: 0 to 99 for a live registry (0 the
-    /// highest), 100 and over for development.
+    /// The priority advertised with --announce. Nodes pick the registry
+    /// with the lowest number from 0 to 99, and take one of 100 or more
+    /// only when they are set up for development. The default is 100:
+    /// give 0 to 99 for a registry that Nodes in use are to find.
     #[arg(long, default_value_t = 100)]
     priority: u32,
+    /// Print the licences of what the program holds, and stop.
+    #[arg(long)]
+    licences: bool,
     /// Seconds without a heartbeat after which a Node is removed.
     #[arg(long, default_value_t = 12, value_parser = clap::value_parser!(u64).range(1..=3600))]
     expiry: u64,
@@ -75,6 +82,13 @@ fn instance_id(listen: SocketAddr) -> Uuid {
 }
 
 async fn run(args: Args) -> Result<(), String> {
+    if args.licences {
+        println!("anyway-nmos-registry is licensed AGPL-3.0-or-later (https://www.gnu.org/licenses/agpl-3.0.html).\n");
+        println!("It holds the JSON schemas of AMWA IS-04 v1.0.3, v1.1.3, v1.2.2 and v1.3.3, unchanged, under the Apache License 2.0:\n");
+        println!("{}", anyway_control_nmos::registry::SCHEMAS_NOTICE);
+        println!("{}", anyway_control_nmos::registry::SCHEMAS_LICENSE);
+        return Ok(());
+    }
     let mut config = Config::new(instance_id(args.listen));
     config.expiry = Duration::from_secs(args.expiry);
     config.default_host = args.listen.to_string();
@@ -86,6 +100,12 @@ async fn run(args: Args) -> Result<(), String> {
         .filter(|o| *o != "*")
         .cloned()
         .collect();
+    if listed.iter().any(|o| o.eq_ignore_ascii_case("null")) {
+        eprintln!("warning: --allow-origin null: any page of any site can make its requests carry this origin, and so read and change the registry; for a test bench only");
+    }
+    if args.announce && args.priority >= 100 {
+        eprintln!("note: --priority {}: a development priority; Nodes in use pick only registries of priority 0 to 99", args.priority);
+    }
     config.cors = if any {
         eprintln!("warning: --allow-origin '*': every page of every site may read and change the registry; for a test bench only");
         Cors::Any
@@ -119,7 +139,7 @@ async fn run(args: Args) -> Result<(), String> {
             format!(", and {} more prefix(es)", args.allow.len())
         }
     );
-    let _advertised = if args.announce {
+    let mut _advertised = if args.announce {
         let IpAddr::V4(interface) = at.ip() else {
             return Err("--announce needs an IPv4 --listen address".into());
         };
@@ -140,13 +160,27 @@ async fn run(args: Args) -> Result<(), String> {
         None
     };
     let (_handle, serving) = serve(listener, registry, options);
+    // SIGTERM (a service manager, a container) ends the program as
+    // Ctrl-C does: by returning, so that the advertisement is dropped and
+    // its goodbye sent.
+    #[cfg(unix)]
+    let mut terminate = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+        .map_err(|e| format!("cannot wait for SIGTERM: {e}"))?;
+    #[cfg(unix)]
+    let terminated = terminate.recv();
+    #[cfg(not(unix))]
+    let terminated = std::future::pending::<Option<()>>();
     tokio::select! {
-        _ = serving => Ok(()),
-        _ = tokio::signal::ctrl_c() => {
-            eprintln!("stopping");
-            Ok(())
-        }
+        _ = serving => {}
+        _ = tokio::signal::ctrl_c() => eprintln!("stopping"),
+        _ = terminated => eprintln!("stopping (SIGTERM)"),
     }
+    // The goodbye of each service is sent as its registration is dropped;
+    // give the packets a moment to leave.
+    if _advertised.take().is_some() {
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+    Ok(())
 }
 
 #[tokio::main(flavor = "current_thread")]

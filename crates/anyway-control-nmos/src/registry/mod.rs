@@ -28,7 +28,8 @@ mod subscription;
 mod validate;
 mod version;
 
-use std::collections::BTreeMap;
+use std::borrow::Cow;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 use serde_json::Value;
@@ -39,8 +40,11 @@ use crate::is05::NmosError;
 use crate::tai::TaiTime;
 
 pub use crate::api::Request;
+pub use schema_files::{LICENSE as SCHEMAS_LICENSE, NOTICE as SCHEMAS_NOTICE};
 pub use subscription::{ConnectionId, Outgoing};
 pub use version::{view, ApiVersion, ApiVersionError, ResourceType, VERSIONS};
+
+use version::view_ref;
 
 use query::Query;
 use subscription::Subscription;
@@ -73,6 +77,23 @@ pub struct Config {
     pub host_names: Vec<String>,
     /// The `host[:port]` of `ws_href` when a request has no `Host`.
     pub default_host: String,
+    /// The most bytes of resources held, counted as each resource's JSON
+    /// text; a registration past it is refused (503).
+    pub max_bytes: usize,
+    /// The largest one resource may be, as JSON text; a larger one is
+    /// refused (413).
+    pub max_resource_bytes: usize,
+    /// The most bytes of changes that may wait in one subscription for
+    /// its next Grain. Past it the subscription's connections are closed:
+    /// a client connects again and is sent the whole state.
+    pub max_pending_bytes: usize,
+    /// The most query parameters a subscription may hold.
+    pub max_subscription_params: usize,
+    /// The most resources removed in one [`Registry::poll`]; the rest go
+    /// in the next, which is due at once. It bounds how long one call
+    /// takes, so that the caller reads the heartbeats that are waiting
+    /// between two calls.
+    pub max_removed_per_poll: usize,
 }
 
 impl Config {
@@ -89,11 +110,57 @@ impl Config {
             cors: Cors::default(),
             host_names: Vec::new(),
             default_host: "localhost".into(),
+            max_bytes: 64 * 1024 * 1024,
+            max_resource_bytes: 64 * 1024,
+            max_pending_bytes: 1024 * 1024,
+            max_subscription_params: 16,
+            max_removed_per_poll: 4096,
         }
     }
 }
 
+/// The time a call is made at, by two clocks.
+///
+/// `tai` stamps what is shown (paging timestamps, Grains, a heartbeat's
+/// answer). `mono` measures every interval (a Node's expiry, a
+/// subscription's update rate and idle time): it is the time since any
+/// fixed start by a clock that never steps, so that setting the wall clock
+/// removes no Node.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Now {
+    /// TAI time.
+    pub tai: TaiTime,
+    /// Monotonic time since a start the caller keeps.
+    pub mono: Duration,
+}
+
+impl Now {
+    /// The two readings together.
+    pub const fn new(tai: TaiTime, mono: Duration) -> Now {
+        Now { tai, mono }
+    }
+}
+
+/// The length of a value's JSON text.
+fn json_len(v: &Value) -> usize {
+    struct Count(usize);
+    impl std::io::Write for Count {
+        fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+            self.0 += b.len();
+            Ok(b.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let mut c = Count(0);
+    let _ = serde_json::to_writer(&mut c, v);
+    c.0
+}
+
 struct Stored {
+    /// The length of `data` as JSON text.
+    bytes: usize,
     kind: ResourceType,
     api: ApiVersion,
     data: Value,
@@ -118,8 +185,15 @@ pub struct Registry {
     config: Config,
     validator: Validator,
     resources: BTreeMap<Uuid, Stored>,
-    /// Each Node's last heartbeat.
-    health: BTreeMap<Uuid, TaiTime>,
+    /// The resources below each resource that has any.
+    children: BTreeMap<Uuid, BTreeSet<Uuid>>,
+    /// The bytes of all resources held.
+    bytes: usize,
+    /// Each Node's last heartbeat: when by the monotonic clock, and the
+    /// TAI second shown.
+    health: BTreeMap<Uuid, (Duration, u64)>,
+    /// The Nodes by the monotonic time of their last heartbeat.
+    by_heartbeat: BTreeSet<(Duration, Uuid)>,
     last_stamp: TaiTime,
     subscriptions: Vec<Subscription>,
     made_subscriptions: u64,
@@ -140,7 +214,10 @@ impl Registry {
             config,
             validator: Validator::new()?,
             resources: BTreeMap::new(),
+            children: BTreeMap::new(),
+            bytes: 0,
             health: BTreeMap::new(),
+            by_heartbeat: BTreeSet::new(),
             last_stamp: TaiTime::default(),
             subscriptions: Vec::new(),
             made_subscriptions: 0,
@@ -157,6 +234,11 @@ impl Registry {
     /// How many resources are held.
     pub fn len(&self) -> usize {
         self.resources.len()
+    }
+
+    /// The bytes of the resources held, as JSON text.
+    pub fn bytes(&self) -> usize {
+        self.bytes
     }
 
     /// Whether no resource is held.
@@ -184,9 +266,16 @@ impl Registry {
         pre: Option<(&Value, ApiVersion)>,
         post: Option<(&Value, ApiVersion)>,
     ) {
+        let max = self.config.max_pending_bytes;
         for s in self.subscriptions.iter_mut().filter(|s| s.kind == kind) {
-            s.record(id, pre, post);
+            if s.record(id, pre, post) > max {
+                self.closed.extend(s.overflow());
+            }
         }
+        // A subscription that lost its connections this way goes as one
+        // whose last connection closed.
+        self.subscriptions
+            .retain(|s| s.persist || !s.connections.is_empty() || !s.connected_once);
     }
 
     /// The parent a resource names, and the kind it must be.
@@ -216,8 +305,19 @@ impl Registry {
         api: ApiVersion,
         kind: ResourceType,
         data: &Value,
-        now: TaiTime,
+        now: Now,
     ) -> Result<Registered, NmosError> {
+        let bytes = json_len(data);
+        if bytes > self.config.max_resource_bytes {
+            return Err(NmosError::new(
+                413,
+                format!(
+                    "the {} is larger than {} bytes",
+                    kind.singular(),
+                    self.config.max_resource_bytes
+                ),
+            ));
+        }
         self.validator
             .check(api, Schema::Resource(kind), data)
             .map_err(|e| {
@@ -270,6 +370,10 @@ impl Registry {
         } else if self.resources.len() >= self.config.max_resources {
             return Err(NmosError::new(503, "the registry is full"));
         }
+        let held_bytes = self.resources.get(&id).map_or(0, |h| h.bytes);
+        if self.bytes - held_bytes + bytes > self.config.max_bytes {
+            return Err(NmosError::new(503, "the registry is full"));
+        }
         if let Some((p, want)) = parent {
             match self.resources.get(&p) {
                 Some(found) if found.kind == want => {}
@@ -287,12 +391,14 @@ impl Registry {
                 }
             }
         }
-        let stamp = self.stamp(now);
+        let stamp = self.stamp(now.tai);
         let parent = parent.map(|(p, _)| p);
+        self.bytes = self.bytes - held_bytes + bytes;
         match self.resources.remove(&id) {
             Some(mut held) => {
                 let pre = std::mem::replace(&mut held.data, data.clone());
                 held.updated = stamp;
+                held.bytes = bytes;
                 self.notify(kind, id, Some((&pre, api)), Some((data, api)));
                 self.resources.insert(id, held);
                 Ok(Registered::Updated)
@@ -302,6 +408,7 @@ impl Registry {
                 self.resources.insert(
                     id,
                     Stored {
+                        bytes,
                         kind,
                         api,
                         data: data.clone(),
@@ -310,8 +417,11 @@ impl Registry {
                         updated: stamp,
                     },
                 );
+                if let Some(p) = parent {
+                    self.children.entry(p).or_default().insert(id);
+                }
                 if kind == ResourceType::Node {
-                    self.health.insert(id, now);
+                    self.beat(id, now);
                 }
                 Ok(Registered::Created)
             }
@@ -332,21 +442,52 @@ impl Registry {
         }
     }
 
-    /// Removes a resource and, at once, everything below it ("Referential
-    /// Integrity"), children first.
-    fn remove_tree(&mut self, id: Uuid) {
-        let children: Vec<Uuid> = self
-            .resources
-            .iter()
-            .filter(|(_, s)| s.parent == Some(id))
-            .map(|(k, _)| *k)
-            .collect();
-        for c in children {
-            self.remove_tree(c);
+    /// Notes a Node's heartbeat.
+    fn beat(&mut self, node: Uuid, now: Now) {
+        if let Some((was, _)) = self.health.insert(node, (now.mono, now.tai.secs())) {
+            self.by_heartbeat.remove(&(was, node));
         }
-        if let Some(s) = self.resources.remove(&id) {
-            self.health.remove(&id);
+        self.by_heartbeat.insert((now.mono, node));
+    }
+
+    /// Removes a resource and, at once, everything below it ("Referential
+    /// Integrity"), children first. Returns how many were removed.
+    fn remove_tree(&mut self, id: Uuid) -> usize {
+        // Every resource below, parents before children; then removed
+        // from the end, so children go first.
+        let mut order = vec![id];
+        let mut i = 0;
+        while i < order.len() {
+            if let Some(below) = self.children.remove(&order[i]) {
+                order.extend(below);
+            }
+            i += 1;
+        }
+        let mut removed = 0;
+        for id in order.into_iter().rev() {
+            let Some(s) = self.resources.remove(&id) else {
+                continue;
+            };
+            removed += 1;
+            self.bytes -= s.bytes;
+            if let Some((was, _)) = self.health.remove(&id) {
+                self.by_heartbeat.remove(&(was, id));
+            }
             self.notify(s.kind, id, Some((&s.data, s.api)), None);
+        }
+        removed
+    }
+
+    /// Takes a resource out of its parent's list of children.
+    fn orphan(&mut self, id: Uuid) {
+        let Some(parent) = self.resources.get(&id).and_then(|s| s.parent) else {
+            return;
+        };
+        if let Some(list) = self.children.get_mut(&parent) {
+            list.remove(&id);
+            if list.is_empty() {
+                self.children.remove(&parent);
+            }
         }
     }
 
@@ -359,65 +500,64 @@ impl Registry {
         id: Uuid,
     ) -> Result<(), NmosError> {
         self.held(api, kind, id)?;
+        self.orphan(id);
         self.remove_tree(id);
         Ok(())
     }
 
-    /// A Node's heartbeat: the time recorded, in seconds. 404 for a Node
-    /// that is not held (it registers again), 409 at another version.
-    pub fn heartbeat(
-        &mut self,
-        api: ApiVersion,
-        node: Uuid,
-        now: TaiTime,
-    ) -> Result<u64, NmosError> {
+    /// A Node's heartbeat: the TAI second recorded. 404 for a Node that
+    /// is not held (it registers again), 409 at another version.
+    pub fn heartbeat(&mut self, api: ApiVersion, node: Uuid, now: Now) -> Result<u64, NmosError> {
         self.held(api, ResourceType::Node, node)?;
-        self.health.insert(node, now);
-        Ok(now.secs())
+        self.beat(node, now);
+        Ok(now.tai.secs())
     }
 
-    /// The time of a Node's last heartbeat, in seconds.
+    /// The time of a Node's last heartbeat, in TAI seconds.
     pub fn health(&self, api: ApiVersion, node: Uuid) -> Result<u64, NmosError> {
         self.held(api, ResourceType::Node, node)?;
-        Ok(self.health.get(&node).map_or(0, |t| t.secs()))
+        Ok(self.health.get(&node).map_or(0, |(_, secs)| *secs))
     }
 
-    /// Removes every Node whose last heartbeat is older than
-    /// [`Config::expiry`], with its resources. Returns the Nodes removed.
-    pub fn collect(&mut self, now: TaiTime) -> Vec<Uuid> {
-        let expiry = TaiTime::from_duration(self.config.expiry);
-        let dead: Vec<Uuid> = self
-            .health
-            .iter()
-            .filter(|(_, last)| now.checked_sub(**last).is_some_and(|age| age > expiry))
-            .map(|(id, _)| *id)
-            .collect();
-        for id in &dead {
-            self.remove_tree(*id);
+    /// Removes Nodes whose last heartbeat is older than [`Config::expiry`]
+    /// by the monotonic clock, with their resources, oldest first, until
+    /// [`Config::max_removed_per_poll`] resources have gone (the Node that
+    /// passes it is still removed whole). Returns the Nodes removed; more
+    /// may be due, as [`next_deadline`](Self::next_deadline) then says.
+    pub fn collect(&mut self, now: Now) -> Vec<Uuid> {
+        let mut dead = Vec::new();
+        let mut removed = 0;
+        while removed < self.config.max_removed_per_poll {
+            let Some(&(last, id)) = self.by_heartbeat.first() else {
+                break;
+            };
+            if now.mono.saturating_sub(last) <= self.config.expiry {
+                break;
+            }
+            removed += self.remove_tree(id);
+            dead.push(id);
         }
         dead
     }
 
     /// When the next Node expires, if no heartbeat comes.
-    fn next_expiry(&self) -> Option<TaiTime> {
-        let expiry = TaiTime::from_duration(self.config.expiry);
-        self.health
-            .values()
-            .min()
-            .and_then(|oldest| oldest.checked_add(expiry))
-            .and_then(|t| t.checked_add(TaiTime::from_duration(Duration::from_nanos(1))))
+    fn next_expiry(&self) -> Option<Duration> {
+        self.by_heartbeat
+            .first()
+            .map(|(oldest, _)| *oldest + self.config.expiry + Duration::from_nanos(1))
     }
 
     /// The resources of a kind that a query sees, oldest first by the
     /// paging timestamp of `order`, and the newest such timestamp of the
-    /// whole kind (before the query's filters).
+    /// whole kind (before the query's filters). A resource shown as it is
+    /// held is borrowed: only the page that is answered is copied.
     fn select(
         &self,
         kind: ResourceType,
         asked: ApiVersion,
         q: &Query,
         by_creation: bool,
-    ) -> (Vec<(TaiTime, Value)>, TaiTime) {
+    ) -> (Vec<(TaiTime, Cow<'_, Value>)>, TaiTime) {
         let family = q.ancestry.as_ref().map(|a| self.family(kind, a));
         let mut latest = TaiTime::default();
         let mut out = Vec::new();
@@ -427,7 +567,7 @@ impl Registry {
             if family.as_ref().is_some_and(|f| !f.contains(id)) {
                 continue;
             }
-            if let Some(v) = view(kind, &s.data, s.api, asked, q.downgrade) {
+            if let Some(v) = view_ref(kind, &s.data, s.api, asked, q.downgrade) {
                 if q.matches(&v) {
                     out.push((stamp, v));
                 }
@@ -438,45 +578,44 @@ impl Registry {
     }
 
     /// The parents or children of a Source or Flow, to the generations
-    /// asked, without the resource itself ("Ancestry Queries").
-    fn family(&self, kind: ResourceType, a: &query::Ancestry) -> Vec<Uuid> {
-        let parents = |id: &Uuid| -> Vec<Uuid> {
-            self.resources
-                .get(id)
-                .filter(|s| s.kind == kind)
-                .and_then(|s| s.data.get("parents"))
+    /// asked, without the resource itself ("Ancestry Queries"). One pass
+    /// over the kind, then a walk of what is found.
+    fn family(&self, kind: ResourceType, a: &query::Ancestry) -> BTreeSet<Uuid> {
+        let parents = |s: &Stored| -> Vec<Uuid> {
+            s.data
+                .get("parents")
                 .and_then(Value::as_array)
                 .map(|p| p.iter().filter_map(|v| v.as_str()?.parse().ok()).collect())
                 .unwrap_or_default()
         };
-        let mut found: Vec<Uuid> = Vec::new();
+        // Who is next to whom, in the direction asked.
+        let mut next: BTreeMap<Uuid, Vec<Uuid>> = BTreeMap::new();
+        for (id, s) in self.resources.iter().filter(|(_, s)| s.kind == kind) {
+            for p in parents(s) {
+                if a.children {
+                    next.entry(p).or_default().push(*id);
+                } else {
+                    next.entry(*id).or_default().push(p);
+                }
+            }
+        }
+        let mut found = BTreeSet::new();
         let mut frontier = vec![a.id];
         for _ in 0..a.generations {
-            let next: Vec<Uuid> = if a.children {
-                self.resources
-                    .iter()
-                    .filter(|(_, s)| s.kind == kind)
-                    .filter(|(id, _)| parents(id).iter().any(|p| frontier.contains(p)))
-                    .map(|(id, _)| *id)
-                    .collect()
-            } else {
-                frontier.iter().flat_map(&parents).collect()
-            };
-            let fresh: Vec<Uuid> = next
-                .into_iter()
-                .filter(|id| *id != a.id && !found.contains(id))
-                .collect();
+            let mut fresh = Vec::new();
+            for id in &frontier {
+                for n in next.get(id).into_iter().flatten() {
+                    // Only what is registered as this kind is shown.
+                    let held = self.resources.get(n).is_some_and(|s| s.kind == kind);
+                    if *n != a.id && held && found.insert(*n) {
+                        fresh.push(*n);
+                    }
+                }
+            }
             if fresh.is_empty() {
                 break;
             }
-            let mut fresh_unique: Vec<Uuid> = Vec::new();
-            for id in fresh {
-                if !fresh_unique.contains(&id) {
-                    fresh_unique.push(id);
-                }
-            }
-            found.extend(fresh_unique.iter().copied());
-            frontier = fresh_unique;
+            frontier = fresh;
         }
         found
     }
@@ -509,7 +648,7 @@ impl Registry {
     pub fn connect(
         &mut self,
         subscription: Uuid,
-        now: TaiTime,
+        now: Now,
     ) -> Option<(ConnectionId, Vec<Outgoing>)> {
         let instance = self.config.instance;
         let i = self
@@ -529,7 +668,7 @@ impl Registry {
         self.next_connection += 1;
         out.push(Outgoing {
             connection,
-            text: s.sync(instance, now, seen),
+            text: s.sync(instance, now.tai, seen),
         });
         self.subscriptions[i].connections.push(connection);
         self.subscriptions[i].connected_once = true;
@@ -549,13 +688,11 @@ impl Registry {
 
     /// Collects expired Nodes and idle subscriptions, and returns the
     /// Grains that are due.
-    pub fn poll(&mut self, now: TaiTime) -> Vec<Outgoing> {
+    pub fn poll(&mut self, now: Now) -> Vec<Outgoing> {
         self.collect(now);
-        let idle = TaiTime::from_duration(self.config.idle_subscription);
+        let idle = self.config.idle_subscription;
         self.subscriptions.retain(|s| {
-            s.persist
-                || !s.connections.is_empty()
-                || now.checked_sub(s.created).is_none_or(|age| age <= idle)
+            s.persist || !s.connections.is_empty() || now.mono.saturating_sub(s.created) <= idle
         });
         let instance = self.config.instance;
         let mut out = Vec::new();
@@ -571,14 +708,22 @@ impl Registry {
         std::mem::take(&mut self.closed)
     }
 
-    /// When [`poll`](Self::poll) next has something to do, if nothing
-    /// else happens: a Node expiring, or Grains held back by a
-    /// subscription's `max_update_rate_ms`.
-    pub fn next_deadline(&self) -> Option<TaiTime> {
+    /// When [`poll`](Self::poll) next has something to do, by the
+    /// monotonic clock, if nothing else happens: a Node expiring, Grains
+    /// held back by a subscription's `max_update_rate_ms`, or a
+    /// subscription that was never connected to going.
+    pub fn next_deadline(&self) -> Option<Duration> {
+        let idle = self.config.idle_subscription;
+        let unused = self
+            .subscriptions
+            .iter()
+            .filter(|s| !s.persist && s.connections.is_empty())
+            .map(|s| s.created + idle + Duration::from_nanos(1));
         self.subscriptions
             .iter()
             .filter_map(Subscription::due)
             .chain(self.next_expiry())
+            .chain(unused)
             .min()
     }
 }

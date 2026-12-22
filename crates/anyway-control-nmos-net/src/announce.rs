@@ -42,8 +42,10 @@ pub fn txt(priority: u32) -> Vec<String> {
 
 /// The running advertisements; dropping it withdraws them.
 pub struct Advertised {
-    _mdns: Mdns,
+    // Dropped in this order: each service's goodbye is sent while the
+    // driver still runs.
     _services: Vec<Registration>,
+    _mdns: Mdns,
 }
 
 /// Advertises the registry at `port` on the interface that holds
@@ -66,8 +68,8 @@ pub fn start(
         services.push(mdns.register(spec).map_err(|e| e.to_string())?);
     }
     Ok(Advertised {
-        _mdns: mdns,
         _services: services,
+        _mdns: mdns,
     })
 }
 

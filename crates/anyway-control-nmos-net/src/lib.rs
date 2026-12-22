@@ -9,6 +9,7 @@
 pub mod announce;
 pub mod http;
 pub mod peer;
+#[cfg(feature = "registry")]
 pub mod registry;
 
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -26,4 +27,28 @@ pub fn tai_now() -> TaiTime {
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default();
     TaiTime::from_duration(utc + std::time::Duration::from_secs(TAI_OFFSET_SECS))
+}
+
+/// The two clocks a registry is driven by: TAI for what is shown, and a
+/// monotonic clock, which no setting of the system clock moves, for every
+/// interval (a Node's expiry, a subscription's update rate).
+#[cfg(feature = "registry")]
+#[derive(Clone, Copy, Debug)]
+pub struct Clock {
+    start: std::time::Instant,
+}
+
+#[cfg(feature = "registry")]
+impl Clock {
+    /// A clock whose monotonic time starts now.
+    pub fn start() -> Clock {
+        Clock {
+            start: std::time::Instant::now(),
+        }
+    }
+
+    /// The time by both clocks.
+    pub fn now(&self) -> anyway_control_nmos::registry::Now {
+        anyway_control_nmos::registry::Now::new(tai_now(), self.start.elapsed())
+    }
 }

@@ -12,12 +12,16 @@ v1.3. The design is [design/nmos.md](design/nmos.md).
 | `--listen ADDR:PORT` | where to listen | `127.0.0.1:8010` |
 | `--allow PREFIX` | answer peers on this prefix too (repeatable) | loopback and the local subnets |
 | `--no-local-subnets` | answer loopback and the `--allow` prefixes only | off |
-| `--allow-origin ORIGIN` | let the browser page of this origin read and change the registry (repeatable); `*` lets every page of every site do both, for a test bench only | none |
+| `--allow-origin ORIGIN` | let the browser page of this origin read and change the registry (repeatable); `*` lets every page of every site do both, and so does `null` (any page can send it): both for a test bench only | none |
 | `--allow-any-origin-to-read` | let every browser page read, never change | off |
 | `--host-name NAME` | a host name the registry is reached by, besides IP addresses and `localhost` (repeatable) | none |
 | `--announce` | advertise by multicast DNS on the interface of `--listen`: `_nmos-register._tcp`, `_nmos-query._tcp` and the legacy `_nmos-registration._tcp` | off |
-| `--priority N` | the `pri` advertised: 0 to 99 live (0 the highest), 100 and over development | 100 |
+| `--priority N` | the `pri` advertised. Nodes pick the lowest number from 0 to 99 and take 100 or more only when set up for development: **give 0 to 99 for a registry that Nodes in use are to find** | 100 (development) |
 | `--expiry SECONDS` | a Node with no heartbeat for this long is removed with everything it registered | 12 |
+| `--licences` | print the licences of what the program holds (AMWA's schemas, Apache-2.0), and stop | |
+
+Ctrl-C or SIGTERM stops it; with `--announce` the multicast DNS goodbye is
+sent first.
 
 ## What it does
 
@@ -26,12 +30,14 @@ v1.3. The design is [design/nmos.md](design/nmos.md).
   is checked against the AMWA schema of the version in the path, and a child
   is refused before its parent. A resource held at another version answers
   409. Removing a resource removes what belongs to it.
-- **Query API**: every resource list and single resource; resources registered
-  at an older version are translated up, and those of a newer version are
-  shown only with `query.downgrade`. Basic queries, RQL (`query.rql`),
+- **Query API**: every resource list and single resource. A query at one
+  version also sees what was registered at a later one, with the keys that
+  version lacks removed; what was registered at an earlier version is shown
+  only when the query asks for it with `query.downgrade`. Basic queries, RQL (`query.rql`),
   ancestry queries and paging (`paging.since`, `paging.until`, `paging.limit`,
   `paging.order`, the `Link` and `X-Paging-*` headers; 10 a page by default,
-  100 at most).
+  100 at most). RQL has `and`, `or`, `not`, `eq`, `ne`, `gt`, `ge`, `lt`,
+  `le`, `in` and `out`; `matches` and anything else answer 501.
 - **Subscriptions**: `POST /subscriptions`, then a WebSocket at the `ws_href`
   answered; it is sent the present state, then each change, no more often
   than `max_update_rate_ms`. A subscription that is not `persist` goes when
@@ -41,9 +47,18 @@ v1.3. The design is [design/nmos.md](design/nmos.md).
 
 - State is in memory: a restart empties the registry, and Nodes register
   again when their heartbeat is answered 404.
-- At most 65,536 resources, 256 subscriptions, 512 connections (64 from one
-  address); requests of at most 8 KiB of headers and 256 KiB of body. A
-  WebSocket connection with 64 Grains waiting is closed.
+- At most 65,536 resources and 64 MiB of them, 64 KiB each; 256 subscriptions
+  of 16 query parameters each; 512 connections, 64 from one IPv4 address or
+  one IPv6 /64.
+- A request has 8 KiB of headers and 256 KiB of body at most. Its headers
+  must arrive within 5 s of their first byte and its body within 5 s more; a
+  connection may wait 15 s between requests. A body must have a
+  `Content-Length`: a chunked body is answered 411.
+- A WebSocket connection that falls behind (64 Grains or 4 MiB waiting, or
+  256 MiB waiting for all connections together), or that answers no ping
+  for a minute, is closed; a client connects again and is sent the whole state.
+- Expiry and update rates are measured by a clock that does not step:
+  setting the computer's clock removes no Node.
 - One registry: it does not share state with another instance.
 - **No TLS and no authorization** (BCP-003-01, IS-10): plain HTTP. Whoever the
   peer filter answers can register, delete and subscribe. Keep it on a
@@ -53,8 +68,6 @@ v1.3. The design is [design/nmos.md](design/nmos.md).
   `Content-Type: application/json`, and a `Host` the registry is known by.
 - No unicast DNS-SD advertisement (that is a zone file on the DNS server), no
   IS-09 System API.
-- RQL operators other than `and`, `or`, `not`, `eq`, `ne`, `gt`, `ge`, `lt`,
-  `le`, `in`, `out` answer 501.
 - Times are the system clock moved to TAI by a fixed 37 s, not PTP.
 
 ## Tested with the AMWA NMOS Testing Tool
@@ -81,7 +94,13 @@ The tests that did not run:
 - **Could Not Test**: `GET` (and at v1.3 `OPTIONS`) on
   `/resource/{resourceType}/{resourceId}` of the Registration API, for which
   the tool found no resource to ask for (the path answers; our own tests read
-  it).
+  it). It is the tool's result for any registry, not a gap here: the same
+  tool commit, run the same way at v1.3 against the registry of Sony's
+  nmos-cpp (the public image `rhastie/nmos-cpp`, built from nmos-cpp
+  `b6c8367`, used as a black box), reports the same two tests as Could Not
+  Test. That run: 73 Pass, 0 Fail, 2 Could Not Test, 1 Not Implemented
+  (`test_25`, ancestry queries, which this registry passes), 16 Test
+  Disabled, 1 Manual, 3 Not Applicable, of 96.
 - **Manual** (`test_25_1`, ancestry queries over WebSockets): the tool leaves
   it to the tester. Not done by hand.
 - **Not Applicable**: the tool's own set-up and tear-down steps; the 409 test

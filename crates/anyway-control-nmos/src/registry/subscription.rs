@@ -8,8 +8,10 @@ use serde_json::{json, Map, Value};
 
 use super::query::Query;
 use super::version::{view, ApiVersion, ResourceType};
+use super::{json_len, Now};
 use crate::id::Uuid;
 use crate::tai::TaiTime;
+use std::time::Duration;
 
 /// One WebSocket connection to a subscription, numbered by the registry.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -28,6 +30,8 @@ pub struct Outgoing {
 /// removal, `post` only for an addition, both for a modification.
 struct Event {
     id: Uuid,
+    /// The bytes of `pre` and `post` as JSON text.
+    bytes: usize,
     pre: Option<Value>,
     post: Option<Value>,
 }
@@ -41,14 +45,17 @@ pub(crate) struct Subscription {
     pub secure: bool,
     pub authorization: bool,
     pub params: Map<String, Value>,
-    pub ws_href: String,
     pub query: Query,
-    pub created: TaiTime,
+    /// When it was made, by the monotonic clock.
+    pub created: Duration,
     pub connections: Vec<ConnectionId>,
     /// Whether a connection was ever made.
     pub connected_once: bool,
     pending: Vec<Event>,
-    last_sent: Option<TaiTime>,
+    /// The bytes of what is pending.
+    pending_bytes: usize,
+    /// When the last Grain of changes went, by the monotonic clock.
+    last_sent: Option<Duration>,
 }
 
 impl Subscription {
@@ -61,8 +68,7 @@ impl Subscription {
         persist: bool,
         params: Map<String, Value>,
         query: Query,
-        ws_href: String,
-        created: TaiTime,
+        created: Duration,
     ) -> Subscription {
         Subscription {
             id,
@@ -73,22 +79,28 @@ impl Subscription {
             secure: false,
             authorization: false,
             params,
-            ws_href,
             query,
             created,
             connections: Vec::new(),
             connected_once: false,
             pending: Vec::new(),
+            pending_bytes: 0,
             last_sent: None,
         }
     }
 
     /// The subscription as the Query API of its version shows it (`secure`
-    /// from v1.1, `authorization` from v1.3).
-    pub(crate) fn json(&self) -> Value {
+    /// from v1.1, `authorization` from v1.3) to a client that reached the
+    /// API at `host` (`host[:port]`): the `ws_href` is at the address the
+    /// asker itself used, never at one another client gave.
+    pub(crate) fn json(&self, host: &str) -> Value {
+        let ws_href = format!(
+            "ws://{host}/x-nmos/query/{}/subscriptions/{}/ws",
+            self.api, self.id
+        );
         let mut o = Map::new();
         o.insert("id".into(), json!(self.id));
-        o.insert("ws_href".into(), json!(self.ws_href));
+        o.insert("ws_href".into(), json!(ws_href));
         o.insert("max_update_rate_ms".into(), json!(self.max_update_rate_ms));
         o.insert("persist".into(), json!(self.persist));
         if self.api >= ApiVersion::V1_1 {
@@ -113,61 +125,76 @@ impl Subscription {
 
     /// Notes a change to a resource of this subscription's kind. Changes
     /// to one resource between two Grains are merged: the first `pre` and
-    /// the last `post`.
+    /// the last `post`. Returns the bytes now pending.
     pub(crate) fn record(
         &mut self,
         id: Uuid,
         pre: Option<(&Value, ApiVersion)>,
         post: Option<(&Value, ApiVersion)>,
-    ) {
+    ) -> usize {
         if self.connections.is_empty() {
-            return;
+            return 0;
         }
         let pre = pre.and_then(|(v, held)| self.sees(v, held));
         let post = post.and_then(|(v, held)| self.sees(v, held));
         if pre.is_none() && post.is_none() {
-            return;
+            return self.pending_bytes;
         }
+        let size = |v: &Option<Value>| v.as_ref().map_or(0, json_len);
         match self.pending.iter().position(|e| e.id == id) {
             Some(i) => {
-                self.pending[i].post = post;
-                if self.pending[i].pre.is_none() && self.pending[i].post.is_none() {
+                let e = &mut self.pending[i];
+                self.pending_bytes -= e.bytes;
+                e.post = post;
+                e.bytes = size(&e.pre) + size(&e.post);
+                self.pending_bytes += e.bytes;
+                if e.pre.is_none() && e.post.is_none() {
                     self.pending.remove(i);
                 }
             }
-            None => self.pending.push(Event { id, pre, post }),
+            None => {
+                let bytes = size(&pre) + size(&post);
+                self.pending_bytes += bytes;
+                self.pending.push(Event {
+                    id,
+                    bytes,
+                    pre,
+                    post,
+                });
+            }
         }
+        self.pending_bytes
     }
 
-    /// When the pending changes may be sent: now if none was sent before,
-    /// else `max_update_rate_ms` after the last Grain.
-    pub(crate) fn due(&self) -> Option<TaiTime> {
+    /// Drops what is pending and the connections (the registry closes
+    /// them): the changes waiting were more than may be held.
+    pub(crate) fn overflow(&mut self) -> Vec<ConnectionId> {
+        self.pending.clear();
+        self.pending_bytes = 0;
+        std::mem::take(&mut self.connections)
+    }
+
+    /// When the pending changes may be sent, by the monotonic clock: at
+    /// once if none was sent before, else `max_update_rate_ms` after the
+    /// last Grain.
+    pub(crate) fn due(&self) -> Option<Duration> {
         if self.pending.is_empty() {
             return None;
         }
         Some(match self.last_sent {
-            None => TaiTime::default(),
-            Some(last) => last
-                .checked_add(TaiTime::from_duration(std::time::Duration::from_millis(
-                    self.max_update_rate_ms,
-                )))
-                .unwrap_or(last),
+            None => Duration::ZERO,
+            Some(last) => last.saturating_add(Duration::from_millis(self.max_update_rate_ms)),
         })
     }
 
     /// The Grain of the pending changes, for every connection. `force`:
     /// whatever the rate (before a new connection is given its sync).
-    pub(crate) fn flush(
-        &mut self,
-        instance: Uuid,
-        now: TaiTime,
-        force: bool,
-        out: &mut Vec<Outgoing>,
-    ) {
+    pub(crate) fn flush(&mut self, instance: Uuid, now: Now, force: bool, out: &mut Vec<Outgoing>) {
         let Some(due) = self.due() else { return };
-        if !force && due > now {
+        if !force && due > now.mono {
             return;
         }
+        self.pending_bytes = 0;
         let data: Vec<Value> = self
             .pending
             .drain(..)
@@ -183,8 +210,8 @@ impl Subscription {
                 Value::Object(o)
             })
             .collect();
-        self.last_sent = Some(now);
-        let text = grain(instance, self.id, self.kind, now, data);
+        self.last_sent = Some(now.mono);
+        let text = grain(instance, self.id, self.kind, now.tai, data);
         for c in &self.connections {
             out.push(Outgoing {
                 connection: *c,

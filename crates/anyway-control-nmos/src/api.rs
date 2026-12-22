@@ -66,6 +66,7 @@ const READ: &[&str] = &["GET", "HEAD", "OPTIONS"];
 
 /// One HTTP request, as the caller's parser read it.
 #[derive(Clone, Copy, Debug)]
+#[non_exhaustive]
 pub struct Request<'a> {
     /// The method, as sent (`GET`, `PATCH`...). Compared exactly, as HTTP
     /// methods are case-sensitive.

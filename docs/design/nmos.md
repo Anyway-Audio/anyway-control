@@ -113,16 +113,40 @@ only.
 `registry::Registry` holds, per resource: its JSON as registered, its type, the
 API version it was registered at, and two paging timestamps (created, updated),
 each unique and strictly increasing per registry (IS-04 "APIs: Query
-Parameters", "Pagination"). Per Node: the time of its last heartbeat.
+Parameters", "Pagination"). Per Node: the time of its last heartbeat. Per
+resource that has any: the resources below it, so that removing a Node costs
+what the Node holds and not a pass over the store for each resource.
+
+**Two clocks.** Every call is given the time twice (`registry::Now`): TAI, for
+what is shown (paging timestamps, Grains, a heartbeat's answer), and a
+monotonic reading, for every interval (a Node's expiry, a subscription's
+update rate and idle time). Setting the wall clock therefore removes no Node
+and holds back no Grain. Paging timestamps only increase, whatever TAI does.
 
 The store keeps JSON values, not the typed `is04` structures: a registry must
 hold video, data and mux resources and attributes defined outside IS-04, which
 the typed audio model does not carry.
 
-Bounds: a configured maximum of resources (default 65,536), of subscriptions
-(256) and of Grains waiting for one WebSocket connection (64; a connection
-that falls behind is closed, so the client connects again and is sent the full
-state). All fixed at start; nothing grows without limit.
+Bounds, all fixed at start, so that nothing grows without limit:
+
+| What | Default | Past it |
+|---|---|---|
+| resources | 65,536 | 503 |
+| bytes of all resources (as JSON text) | 64 MiB | 503 |
+| bytes of one resource | 64 KiB | 413 |
+| text of a schema error in an answer | 2,048 bytes | cut |
+| subscriptions | 256 | 503 |
+| query parameters in one subscription | 16 | 400 |
+| RQL expression | 2,048 bytes, 16 deep | 400 |
+| bytes of changes waiting in one subscription for its next Grain | 1 MiB | its connections are closed |
+| Grains waiting for one WebSocket connection | 64, and 4 MiB after the first | the connection is closed |
+| bytes of Grains waiting for all connections | 256 MiB | the connection whose Grain would pass it is closed |
+| resources removed by one `poll` | 4,096 (the Node that passes it is finished) | the rest in the next call, due at once |
+
+A connection that is closed for falling behind connects again and is sent the
+whole state. The last bound keeps one call short: the listener lets waiting
+requests (the heartbeats of live Nodes among them) go between two calls, so a
+very large Node expiring cannot make the others look dead.
 
 ### 4.2 Registration API
 
@@ -166,9 +190,9 @@ IS-04 Query API (RAML), "Behaviour: Querying", "APIs: Query Parameters",
   `prev`, `first`, `last`), `X-Paging-Limit`, `X-Paging-Since` and
   `X-Paging-Until`, following the examples and edge cases of "Pagination".
   Filters are applied before paging.
-- **RQL** (`query.rql`): the suggested operators (`eq`, `ne`, `gt`, `ge`, `lt`,
-  `le`, `and`, `or`, `not`, `in`, `out`, and `matches`), bounded in depth and
-  length (400 beyond); anything else 501.
+- **RQL** (`query.rql`): `eq`, `ne`, `gt`, `ge`, `lt`, `le`, `and`, `or`,
+  `not`, `in` and `out`, bounded in depth and length (400 beyond). Anything
+  else is 501, `matches` included (no regular expression engine is built in).
 - **Ancestry** (`query.ancestry_id`, `_type`, `_generations`) for Sources and
   Flows, with `X-Ancestry-Generations`.
 - **Subscriptions.** `POST /subscriptions` (201 new, 200 when one with the same
@@ -177,7 +201,10 @@ IS-04 Query API (RAML), "Behaviour: Querying", "APIs: Query Parameters",
   true or `authorization` true is 400 until phase 7. A subscription is seen
   only at the API version it was made at.
 - **WebSocket.** `ws_href` is
-  `ws://<host>/x-nmos/query/{version}/subscriptions/{id}/ws`. On connection:
+  `ws://<host>/x-nmos/query/{version}/subscriptions/{id}/ws`, where `<host>`
+  is the `Host` of the request being answered (checked by the guard), worked
+  out for each answer and never stored: one client cannot set the address
+  another is sent to. On connection:
   one grain with every matching resource as a sync event (`pre` equals `post`).
   Then grains of added (`post`), removed (`pre`) and modified (both) events,
   no more often than `max_update_rate_ms`; several changes to one resource in
@@ -395,3 +422,36 @@ What changes:
 | BCP-008-01 and BCP-008-02 (status) move from the round after the node to the IS-12 phase | with BCP-004-01 and IS-08 | both are defined as MS-05-02 monitor classes reached over IS-12; there is nothing to serve them on before IS-12 exists. BCP-004-01 and IS-08 stay where they were, ahead of it |
 | A request that changes state is refused by its `Origin`, `Content-Type` and `Host`, in the handler itself; a third CORS policy (any origin reads, listed origins write) | CORS headers withheld from unlisted origins, checks left to the program | a review on 2026-12-22 found that withholding headers does not stop a "simple" cross-site `POST`; the rule had to live where every program gets it |
 | Route's NMOS listener is to move into `anyway-control-nmos-net` (phase 2) | written in Route | the one-base rule of 2026-12-20: the registry needs the same bounded listener, so it is written once. It stays separate from the page's listener |
+
+## 15. Moving to Anyway Base
+
+Anyway Base (the repository of the crates every Anyway product shares) went
+live on 2026-12-22. The NMOS model, its guard, the peer filter and the HTTP
+listener are shared logic: Route serves a node with them, Control's registry
+program serves a registry with them, and Stream may later. They belong in
+Base, so that each product switches once.
+
+**Order** (the project manager's ruling of 2026-12-22):
+
+1. This pull request is finished and merged in Control.
+2. The crates move to Base, with their history, under the names they have.
+3. Only then does Route change: from its own listener to the shared one.
+
+Until step 3, phase 2's Control work (the node listener, BCP-004-01) is kept
+as a branch and nothing in Route changes.
+
+**What Base asks, and what it takes to meet it.**
+
+| Base's rule | `anyway-control-nmos` today | What it takes |
+|---|---|---|
+| Builds with no standard library (CI builds each crate for `thumbv7em-none-eabihf` and `wasm32-unknown-unknown`) | Uses `std` throughout, though for little: `BTreeMap`, `BTreeSet`, `VecDeque`, `String`, `Duration`, `IpAddr`, `std::error::Error` | `#![no_std]` with `alloc`; `alloc::collections`, `core::time::Duration`, `core::net` (Rust 1.77 and later) and `core::error::Error` (1.81) in place of the `std` paths; `serde` and `serde_json` with `default-features = false` and `alloc`. No type in the public API changes |
+| No I/O unless a feature says so | None in the model. The registry (`registry` feature) has none either, but its schema validator (`boon`) needs `std` | `registry` implies a `std` feature. A registry on a small device would need a validator with no `std`, which is not planned |
+| The I/O behind a feature, not in a crate of its own that is all I/O | `anyway-control-nmos-net` is all I/O (tokio) | It becomes the `net` feature of the model crate (as `anyway-dns` keeps its socket driver behind `std`), or stays a crate whose every module is behind its `net` feature; Base's maintainers choose. Its `registry` and `announce` features stay as they are |
+| Nothing in Base names a crate of a product | The model depends on `serde`, `serde_json`, `sha1` and, optionally, `boon`; the listener on `tokio`, `httparse`, `tokio-tungstenite`, `futures-util`, `if-addrs` and `anyway-dns` (already in Base) | Nothing. `anyway-nmos-registry`, a program, stays in Control and depends on Base |
+| One version and one release for all Base crates; caret requirements from the products | Exact pins (`=0.1.0-beta.7`) inside Control | The crates take Base's version at the move; Control and Route depend on them by caret |
+| Fuzz targets for readers of network input live with the crate | `fuzz/` here: the head, the query string, RQL, a registration body | They move with the crates |
+
+The peer filter (`peer::PeerFilter`) and Control's AES70 listener filter
+(`anyway-control-net`) do the same job twice today; at the move they become
+one.
+

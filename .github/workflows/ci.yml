@@ -287,6 +287,49 @@ jobs:
       - name: Breaking changes against crates.io
         run: scripts/semver-report.sh
 
+  # The registry's readers of network input (fuzz/README.md), each run for
+  # 10 s on a pull request and 60 s on main. cargo-fuzz needs a nightly
+  # compiler: a dated one, installed with rustup and cargo (no third-party
+  # action). Memory only: nothing touches the network. Ported from the
+  # Stream repository's job of the same name.
+  fuzz:
+    name: Fuzz targets (${{ github.event_name == 'pull_request' && '10' || '60' }} s each)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Nightly toolchain and cargo-fuzz
+        run: |
+          rustup toolchain install nightly-2026-12-01 --profile minimal
+          cargo install cargo-fuzz --version 0.13.2 --locked
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: fuzz
+      - name: Build every target
+        working-directory: fuzz
+        run: cargo +nightly-2026-12-01 fuzz build
+      # Each runs on a scratch copy of its seeds, so the checked-in corpus
+      # stays the seeds. A crash fails the step and prints its input.
+      - name: Run each target
+        working-directory: fuzz
+        env:
+          SECONDS_EACH: ${{ github.event_name == 'pull_request' && '10' || '60' }}
+        run: |
+          for target in http_head registry_query registry_rql registration; do
+            mkdir -p "$RUNNER_TEMP/corpus/$target"
+            cargo +nightly-2026-12-01 fuzz run "$target" "$RUNNER_TEMP/corpus/$target" "corpus/$target" -- -max_total_time="$SECONDS_EACH"
+          done
+      - name: The crashing inputs, if any
+        if: ${{ failure() }}
+        working-directory: fuzz
+        run: |
+          for f in artifacts/*/*; do
+            [ -f "$f" ] && { echo "::group::$f"; xxd "$f" | head -50; echo "::endgroup::"; }
+          done
+          true
+
   # cargo-deny against deny.toml: advisories (RustSec: a vulnerability, an
   # unmaintained or unsound crate, a yanked version), licences (deny.toml's
   # list, read against every crate in Cargo.lock), bans (duplicate versions

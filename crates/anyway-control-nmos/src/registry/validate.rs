@@ -51,6 +51,9 @@ pub(crate) struct Validator {
     index: BTreeMap<(ApiVersion, Schema), boon::SchemaIndex>,
 }
 
+/// The most bytes of a schema error given back.
+pub(crate) const MAX_ERROR_BYTES: usize = 2048;
+
 impl Validator {
     /// Compiles the schemas. An error names the file that did not compile,
     /// which cannot happen with the files this crate is built with (the
@@ -93,8 +96,19 @@ impl Validator {
         let Some(i) = self.index.get(&(v, schema)) else {
             return Err(format!("no schema for {v}"));
         };
-        self.schemas
-            .validate(value, *i)
-            .map_err(|e| format!("{e:#}"))
+        self.schemas.validate(value, *i).map_err(|e| {
+            // The whole report repeats the value at each fault: megabytes
+            // for a large body. The start says what is wrong.
+            let mut text = format!("{e:#}");
+            if text.len() > MAX_ERROR_BYTES {
+                let mut cut = MAX_ERROR_BYTES;
+                while !text.is_char_boundary(cut) {
+                    cut -= 1;
+                }
+                text.truncate(cut);
+                text.push_str(" ...");
+            }
+            text
+        })
     }
 }

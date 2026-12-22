@@ -9,6 +9,12 @@
 //! `schema_tables_list_every_file` (tests/registry_schemas.rs) fails when a
 //! file and the table differ.
 
+/// The licence of the schemas: the Apache License 2.0, as AMWA ships it
+/// with IS-04 `v1.3.3`.
+pub const LICENSE: &str = include_str!("../../schemas/is-04-v1.3.3/LICENSE");
+/// AMWA's NOTICE for the schemas (IS-04 `v1.3.3`).
+pub const NOTICE: &str = include_str!("../../schemas/is-04-v1.3.3/NOTICE");
+
 /// One schema file: its name and its text.
 pub type SchemaFile = (&'static str, &'static str);
 

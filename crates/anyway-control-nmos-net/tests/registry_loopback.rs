@@ -36,12 +36,17 @@ fn node(label: &str, version: &str) -> Value {
 }
 
 async fn start(cors: Cors) -> SocketAddr {
+    start_with(cors, Duration::from_secs(20)).await
+}
+
+async fn start_with(cors: Cors, ping: Duration) -> SocketAddr {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let at = listener.local_addr().unwrap();
     let mut config = Config::new(Uuid::new_v4([7; 16]));
     config.cors = cors;
     let mut options = Options::default();
     options.peers = PeerFilter::loopback();
+    options.ping_interval = ping;
     let (_handle, serving) = serve(listener, Registry::new(config).unwrap(), options);
     tokio::spawn(serving);
     at
@@ -342,4 +347,127 @@ async fn what_is_refused_over_the_wire() {
     })
     .await;
     assert!(closed.is_ok(), "the connection was not closed");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_subscriber_that_never_answers_a_ping_is_closed() {
+    let at = start_with(Cors::default(), Duration::from_millis(100)).await;
+    let mut c = TcpStream::connect(at).await.unwrap();
+    let ask =
+        json!({"max_update_rate_ms": 10, "persist": true, "resource_path": "/nodes", "params": {}});
+    let (_, _, sub) = send(
+        &mut c,
+        at,
+        "POST",
+        "/x-nmos/query/v1.3/subscriptions",
+        JSON,
+        &ask.to_string(),
+    )
+    .await;
+    let path = sub["ws_href"]
+        .as_str()
+        .unwrap()
+        .split_once(&at.to_string())
+        .unwrap()
+        .1
+        .to_string();
+    // The handshake by hand, and then silence: no pong is ever sent.
+    let mut raw = TcpStream::connect(at).await.unwrap();
+    raw.write_all(
+        format!("GET {path} HTTP/1.1\r\nHost: {at}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n")
+            .as_bytes(),
+    )
+    .await
+    .unwrap();
+    let started = std::time::Instant::now();
+    let mut seen = Vec::new();
+    let end = tokio::time::timeout(Duration::from_secs(5), raw.read_to_end(&mut seen)).await;
+    assert!(end.is_ok(), "the connection was left open");
+    assert!(String::from_utf8_lossy(&seen).starts_with("HTTP/1.1 101 "));
+    // Two intervals of grace, not for ever and not at once.
+    let took = started.elapsed();
+    assert!(took >= Duration::from_millis(200), "{took:?}");
+
+    // One that does answer (the client library pongs) stays.
+    let href = sub["ws_href"].as_str().unwrap().to_string();
+    let (mut ws, _) =
+        tokio_tungstenite::client_async(href.as_str(), TcpStream::connect(at).await.unwrap())
+            .await
+            .unwrap();
+    next_grain(&mut ws).await;
+    let quiet = tokio::time::timeout(Duration::from_millis(600), async {
+        loop {
+            match ws.next().await {
+                None | Some(Err(_)) | Some(Ok(Message::Close(_))) => break,
+                Some(Ok(_)) => {}
+            }
+        }
+    })
+    .await;
+    assert!(quiet.is_err(), "a live subscriber was closed");
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_large_node_expiring_does_not_take_the_others_with_it() {
+    // 10,000 Sources under a Node that stops; a second Node that keeps
+    // its heartbeat. On one thread, so that a long removal would hold
+    // every request back.
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let at = listener.local_addr().unwrap();
+    let mut config = Config::new(Uuid::new_v4([7; 16]));
+    config.expiry = Duration::from_secs(1);
+    let mut registry = Registry::new(config).unwrap();
+    let clock = anyway_control_nmos_net::Clock::start();
+    let id = |n: u32| format!("5a5a5a5a-0000-4000-8000-{n:012x}");
+    let mut put = |kind: &str, data: Value| {
+        let body = json!({"type": kind, "data": data}).to_string();
+        let a = registry.handle(
+            &anyway_control_nmos::api::Request::new("POST", "/x-nmos/registration/v1.3/resource")
+                .with_host("127.0.0.1")
+                .with_json(body.as_bytes()),
+            clock.now(),
+        );
+        assert_eq!(a.status, 201, "{}", String::from_utf8_lossy(&a.body));
+    };
+    let mut big = node("big", "1:0")["data"].clone();
+    big["id"] = json!(id(1));
+    put("node", big);
+    put(
+        "device",
+        json!({"id": id(2), "version": "1:0", "label": "", "description": "", "tags": {},
+            "type": "urn:x-nmos:device:generic", "node_id": id(1), "senders": [], "receivers": [], "controls": []}),
+    );
+    for n in 0..10_000 {
+        put(
+            "source",
+            json!({"id": id(100 + n), "version": "1:0", "label": "", "description": "", "tags": {},
+                "format": "urn:x-nmos:format:audio", "caps": {}, "device_id": id(2), "parents": [],
+                "clock_name": null, "channels": [{"label": "L"}]}),
+        );
+    }
+    put("node", node("small", "1:0")["data"].clone());
+    let mut options = Options::default();
+    options.peers = PeerFilter::loopback();
+    let (_handle, serving) = serve(listener, registry, options);
+    tokio::spawn(serving);
+
+    let mut c = TcpStream::connect(at).await.unwrap();
+    let beat = format!("/x-nmos/registration/v1.3/health/nodes/{NODE}");
+    let started = std::time::Instant::now();
+    let mut slowest = Duration::ZERO;
+    while started.elapsed() < Duration::from_secs(3) {
+        let asked = std::time::Instant::now();
+        let (status, _, _) = send(&mut c, at, "POST", &beat, JSON, "").await;
+        assert_eq!(status, 200, "the live Node was removed");
+        slowest = slowest.max(asked.elapsed());
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(
+        slowest < Duration::from_millis(500),
+        "a heartbeat waited {slowest:?}"
+    );
+    let (status, _, sources) = send(&mut c, at, "GET", "/x-nmos/query/v1.3/sources", "", "").await;
+    assert_eq!((status, sources.as_array().map(Vec::len)), (200, Some(0)));
+    let (_, _, nodes) = send(&mut c, at, "GET", "/x-nmos/query/v1.3/nodes", "", "").await;
+    assert_eq!(nodes.as_array().unwrap().len(), 1);
 }

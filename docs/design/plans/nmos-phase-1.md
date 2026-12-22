@@ -20,6 +20,8 @@ each step. Phase 1 is one pull request in Anyway Control.
 | 11 | The program | `tools/anyway-nmos-registry` | `nmos-testing` IS-04-02 | done |
 | 12 | `nmos-testing` IS-04-02 at v1.0 to v1.3, in a network namespace that holds only loopback | `docs/nmos-registry.md` | the table there | done |
 | 13 | BCP-004-01 receiver capabilities in the model | `anyway-control-nmos` | schema tests, then IS-04-01 test_27 | **moved to phase 2**: it is proved only with a node under the tool, and the node is Anyway Route |
+| 14 | The review's findings: removal that costs what is removed, with a budget for one call; a monotonic clock for every interval; `ws_href` made for each request; bounds in bytes; one deadline for a request head; the pong checked; SIGTERM | `registry/`, `anyway-control-nmos-net`, the program | `a_large_node_expires_in_time_for_the_others_to_be_heard`, `a_step_of_the_wall_clock_removes_no_node_and_holds_no_grain`, `each_client_is_given_a_ws_href_at_the_address_it_used`, `bytes_are_bounded`, `a_head_sent_a_byte_at_a_time_runs_out_of_time`, `a_full_queue_drops_its_connection_and_counts_nothing_twice`, `a_subscriber_that_never_answers_a_ping_is_closed` | done |
+| 15 | Fuzz targets for the request head, the query string, RQL and a registration body | `fuzz/` | CI job "Fuzz targets" | done |
 
 ## Not in phase 1
 
@@ -36,6 +38,9 @@ each step. Phase 1 is one pull request in Anyway Control.
 - Persistence, more than one registry instance, TLS, authorization.
 
 ## Phase 2, in order
+
+Before any of it: this pull request is merged, and the crates move to Anyway
+Base ([the design, section 15](../nmos.md)). Route changes only after that.
 
 1. Route's NMOS listener replaced by `anyway-control-nmos-net` (the Node API
    and Connection API served by the shared listener; Route's registry calls

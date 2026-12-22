@@ -10,7 +10,7 @@ use super::query::{self, Order, Query};
 use super::subscription::Subscription;
 use super::validate::Schema;
 use super::version::{view, ApiVersion, ResourceType, VERSIONS};
-use super::{Registered, Registry};
+use super::{Now, Registered, Registry};
 use crate::api::{HttpResponse, Request};
 use crate::guard;
 use crate::id::Uuid;
@@ -66,9 +66,9 @@ fn json_body(req: &Request<'_>) -> Result<Value, NmosError> {
 
 impl Registry {
     /// Answers one request to the Registration API or the Query API at
-    /// TAI time `now`. A WebSocket request for a subscription is not for
+    /// time `now`. A WebSocket request for a subscription is not for
     /// this function: see [`Registry::websocket_target`].
-    pub fn handle(&mut self, req: &Request<'_>, now: TaiTime) -> HttpResponse {
+    pub fn handle(&mut self, req: &Request<'_>, now: Now) -> HttpResponse {
         let checked = guard::Checked {
             method: req.method,
             host: req.host,
@@ -118,7 +118,7 @@ impl Registry {
         req: &Request<'_>,
         seg: &[&str],
         raw_query: &str,
-        now: TaiTime,
+        now: Now,
     ) -> HttpResponse {
         let versions: Vec<String> = VERSIONS.iter().map(|v| format!("{v}/")).collect();
         let versions: Vec<&str> = versions.iter().map(String::as_str).collect();
@@ -149,7 +149,7 @@ impl Registry {
         req: &Request<'_>,
         v: ApiVersion,
         rest: &[&str],
-        now: TaiTime,
+        now: Now,
     ) -> HttpResponse {
         match rest {
             [] => self.read(req, list(&["resource/", "health/"])),
@@ -210,7 +210,7 @@ impl Registry {
         }
     }
 
-    fn post_resource(&mut self, req: &Request<'_>, v: ApiVersion, now: TaiTime) -> HttpResponse {
+    fn post_resource(&mut self, req: &Request<'_>, v: ApiVersion, now: Now) -> HttpResponse {
         let body = match json_body(req) {
             Ok(b) => b,
             Err(e) => return err(e),
@@ -252,7 +252,7 @@ impl Registry {
         v: ApiVersion,
         rest: &[&str],
         raw_query: &str,
-        now: TaiTime,
+        now: Now,
     ) -> HttpResponse {
         match rest {
             [] => self.read(
@@ -272,11 +272,12 @@ impl Registry {
                 match req.method {
                     "OPTIONS" => self.config.cors.preflight(req.origin, ALLOW),
                     "GET" | "HEAD" => {
+                        let host = req.host.unwrap_or(&self.config.default_host);
                         let all: Vec<Value> = self
                             .subscriptions
                             .iter()
                             .filter(|s| s.api == v)
-                            .map(Subscription::json)
+                            .map(|s| s.json(host))
                             .collect();
                         HttpResponse::json(200, &all)
                     }
@@ -311,7 +312,8 @@ impl Registry {
                     return r;
                 }
                 if req.method != "DELETE" {
-                    return HttpResponse::json(200, &s.json());
+                    let host = req.host.unwrap_or(&self.config.default_host);
+                    return HttpResponse::json(200, &s.json(host));
                 }
                 if !s.persist {
                     // "Subscriptions": a non-persistent one is the
@@ -382,8 +384,19 @@ impl Registry {
         let host = req.host.unwrap_or(&self.config.default_host);
         let base = format!("http://{host}/x-nmos/query/{v}/{}", kind.plural());
         let link = |rel: &str, cursor: Option<(&str, TaiTime)>| {
-            let mut parts: Vec<String> =
-                q.kept.iter().map(|(k, val)| format!("{k}={val}")).collect();
+            // Written again from their decoded form: nothing a client
+            // put in its query can end the URL or the header value.
+            let mut parts: Vec<String> = q
+                .kept
+                .iter()
+                .map(|(k, val)| {
+                    format!(
+                        "{}={}",
+                        query::encode(k),
+                        query::encode(&query::decode(val, true))
+                    )
+                })
+                .collect();
             if let Some((name, t)) = cursor {
                 parts.push(format!("paging.{name}={t}"));
             }
@@ -445,12 +458,7 @@ impl Registry {
         }
     }
 
-    fn post_subscription(
-        &mut self,
-        req: &Request<'_>,
-        v: ApiVersion,
-        now: TaiTime,
-    ) -> HttpResponse {
+    fn post_subscription(&mut self, req: &Request<'_>, v: ApiVersion, now: Now) -> HttpResponse {
         let body = match json_body(req) {
             Ok(b) => b,
             Err(e) => return err(e),
@@ -484,6 +492,12 @@ impl Registry {
                 )));
             }
         }
+        if params.len() > self.config.max_subscription_params {
+            return err(NmosError::bad_request(format!(
+                "a subscription may hold {} query parameters at most",
+                self.config.max_subscription_params
+            )));
+        }
         let pairs: Result<Vec<(String, String)>, NmosError> = params
             .iter()
             .map(|(k, val)| {
@@ -509,8 +523,11 @@ impl Registry {
                 "ancestry queries are not available in subscriptions",
             ));
         }
+        // The address the asker itself reached the API at (its Host was
+        // checked by the guard), never one kept from another client.
+        let host = req.host.unwrap_or(&self.config.default_host).to_string();
         let answer = |s: &Subscription, status: u16| {
-            let mut r = HttpResponse::json(status, &s.json());
+            let mut r = HttpResponse::json(status, &s.json(&host));
             r.headers.push((
                 "Location",
                 format!("/x-nmos/query/{v}/subscriptions/{}", s.id),
@@ -535,9 +552,7 @@ impl Registry {
             &self.config.instance,
             format!("subscription:{}", self.made_subscriptions).as_bytes(),
         );
-        let host = req.host.unwrap_or(&self.config.default_host);
-        let ws_href = format!("ws://{host}/x-nmos/query/{v}/subscriptions/{id}/ws");
-        let s = Subscription::new(id, v, kind, rate, persist, params, q, ws_href, now);
+        let s = Subscription::new(id, v, kind, rate, persist, params, q, now.mono);
         let r = answer(&s, 201);
         self.subscriptions.push(s);
         r
