@@ -38,7 +38,7 @@ device.with(gains[0], |gain, cx| gain.set(cx, -6.0)).expect("in range");
 # Ok::<(), anyway_control_device::AddError>(())
 ```
 
-To serve this device over TCP, hand it to `anyway_control_net::device::serve_tcp` (or
+To serve this device over TCP, hand it to `anyway_control_net::device::Server` (or
 the `ServerBuilder` for several listeners); the served example is in the
 `anyway-control-net` README, where it is tested.
 
@@ -328,7 +328,7 @@ session is full, so nothing changes for a device that sets nothing.
   whether a controller or local code made it.
 - `WorkerBase` and `impl_worker!`, `AgentBase` and `impl_agent!`: the
   properties every worker or agent has.
-- Serving it is `anyway-control-net`'s job (`anyway_control_net::device`): `serve_tcp` binds a
+- Serving it is `anyway-control-net`'s job (`anyway_control_net::device`): `Server` binds a
   port for a `Device`; `Server::run` serves it, one session per connection,
   and keeps its time with or without traffic; a `DeviceHandle` runs local code
   on the device from other tasks. Objects are `Send`. Adds coalesce per

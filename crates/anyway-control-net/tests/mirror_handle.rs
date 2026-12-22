@@ -20,7 +20,7 @@ use anyway_control_client::{CloseReason, Error};
 use anyway_control_device::controls::Gain;
 use anyway_control_device::Device;
 use anyway_control_net::controller::{mirror_tcp, MirrorHandle, MirrorOptions};
-use anyway_control_net::device::{serve_tcp, DeviceHandle};
+use anyway_control_net::device::{DeviceHandle, Server};
 use std::future::Future;
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -39,7 +39,11 @@ async fn soon<T>(what: &str, fut: impl Future<Output = T>) -> T {
 
 /// Serves `device` on `addr` of 127.0.0.1 in a task of its own.
 async fn serve(device: Device, addr: &str) -> (SocketAddr, DeviceHandle) {
-    let (server, handle) = serve_tcp(device, addr).await.unwrap();
+    let (server, handle) = Server::open_to_everyone(device)
+        .tcp(addr.parse().unwrap())
+        .start()
+        .await
+        .unwrap();
     let addr = server.local_addr();
     tokio::spawn(async move {
         let _ = server.run().await;

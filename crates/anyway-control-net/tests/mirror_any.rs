@@ -48,7 +48,11 @@ async fn serve(db: f32) -> (SocketAddr, DeviceHandle, Handle<Gain>, JoinHandle<(
         .add(device.root(), "Gain", Gain::new("Gain", -80.0..=12.0, db))
         .unwrap();
     let any: SocketAddr = "127.0.0.1:0".parse().unwrap();
-    let (server, handle) = Server::builder(device).tcp(any).start().await.unwrap();
+    let (server, handle) = Server::open_to_everyone(device)
+        .tcp(any)
+        .start()
+        .await
+        .unwrap();
     let addr = server.local_addr();
     let task = tokio::spawn(async move {
         let _ = server.run().await;
@@ -168,7 +172,11 @@ async fn a_mirror_over_a_one_byte_pipe() {
         .unwrap();
     let ono = gain.ono();
     let any: SocketAddr = "127.0.0.1:0".parse().unwrap();
-    let (server, dev) = Server::builder(device).tcp(any).start().await.unwrap();
+    let (server, dev) = Server::open_to_everyone(device)
+        .tcp(any)
+        .start()
+        .await
+        .unwrap();
     let addr = server.local_addr();
     tokio::spawn(server.run());
 

@@ -360,7 +360,11 @@ mod tests {
                 dev.add(root, &std::format!("G{i}"), g).unwrap().ono()
             })
             .collect();
-        let (server, handle) = crate::device::serve_tcp(dev, "127.0.0.1:0").await.unwrap();
+        let (server, handle) = crate::device::Server::open_to_everyone(dev)
+            .tcp("127.0.0.1:0".parse().unwrap())
+            .start()
+            .await
+            .unwrap();
         let addr = std::format!("{}", server.local_addr());
         tokio::spawn(async move {
             let _ = server.run().await;
@@ -662,7 +666,11 @@ mod tests {
         let info = anyway_control_device::DeviceInfo::default();
         let dev =
             anyway_control_device::Device::new(info, anyway_control_device::Limits::default());
-        let (server, dev) = crate::device::serve_tcp(dev, "127.0.0.1:0").await.unwrap();
+        let (server, dev) = crate::device::Server::open_to_everyone(dev)
+            .tcp("127.0.0.1:0".parse().unwrap())
+            .start()
+            .await
+            .unwrap();
         let server = tokio::spawn(async move {
             let _ = server.run().await;
         });
