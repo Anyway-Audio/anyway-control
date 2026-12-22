@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Chase Fiore
 
 #![doc = include_str!("../README.md")]
+#![forbid(unsafe_code)]
 
 #[cfg(feature = "wasm")]
 pub mod bindings;

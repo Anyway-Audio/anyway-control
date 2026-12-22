@@ -53,6 +53,7 @@ use core::ops::RangeInclusive;
 
 /// A setting of a preamp channel, as the hook saves it.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub enum PreampItem {
     /// The pad (true: -20 dB).
     Pad(bool),
@@ -80,6 +81,7 @@ pub struct LowCut {
 
 /// Who holds the device lock (state bit 1).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum DeviceLock {
     /// Off.
     #[default]
@@ -135,6 +137,7 @@ pub trait PreampHook: Send + 'static {
 
 /// Which switch a [`PreampSwitch`] is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum SwitchKind {
     /// Positions `["0 dB", "-20 dB"]`.
     Pad,

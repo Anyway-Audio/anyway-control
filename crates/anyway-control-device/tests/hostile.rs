@@ -481,6 +481,16 @@ fn hostile_session(dev: &mut Device, bytes: &[u8], rng: &mut Rng, now: &mut u64)
         sent += 1;
     }
     let closed = !dev.is_open(p.session());
+    // As a transport does for a session the device ended: its last words
+    // (Exception notifications) are taken, and are well-formed.
+    let mut last_words = Vec::new();
+    dev.take_last_words(p.session(), &mut last_words);
+    let mut framer = anyway_control_ocp1::Framer::new(1 << 16);
+    framer.push(&last_words);
+    while let Some(pdu) = framer.next_pdu().expect("last words that do not frame") {
+        decode_pdu(&pdu).expect("the device's last words do not decode");
+        sent += 1;
+    }
     dev.disconnect(p.session());
     (sent, closed)
 }
