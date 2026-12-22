@@ -47,9 +47,14 @@ sent first.
 
 - State is in memory: a restart empties the registry, and Nodes register
   again when their heartbeat is answered 404.
-- At most 65,536 resources and 64 MiB of them, 64 KiB each; 256 subscriptions
+- At most 65,536 resources and 64 MiB of them, 64 KiB each (a larger
+  registration is answered 413); 256 subscriptions
   of 16 query parameters each; 512 connections, 64 from one IPv4 address or
   one IPv6 /64.
+- A Node that expires is removed with everything under it, at most 4,096
+  resources at a time (the Node that passes the number is finished);
+  between two such steps the requests that are waiting are answered, so a
+  very large Node going away does not hold up the heartbeats of the others.
 - A request has 8 KiB of headers and 256 KiB of body at most. Its headers
   must arrive within 5 s of their first byte and its body within 5 s more; a
   connection may wait 15 s between requests. A body must have a
@@ -69,6 +74,34 @@ sent first.
 - No unicast DNS-SD advertisement (that is a zone file on the DNS server), no
   IS-09 System API.
 - Times are the system clock moved to TAI by a fixed 37 s, not PTP.
+
+## Running the AMWA NMOS Testing Tool against it
+
+Start the registry for the tool with:
+
+```sh
+anyway-nmos-registry --listen 127.0.0.1:8010 --announce --priority 0 \
+  --allow-origin null --allow-origin http://127.0.0.1:8010
+```
+
+(with the address and port the tool is given), or with `--allow-origin '*'`.
+Why each flag, as measured with `nmos-testing` commit `017b7d8`:
+
+- `--allow-origin null`: the tool sends `Origin: null` with its HTTP
+  requests. With no origin allowed, the registry refuses every one that
+  changes something (403), and 48 tests fail. That is the guard working.
+- `--allow-origin http://<address>:<port>` (the registry's own): the tool
+  opens its WebSocket connections with the registry's own address as
+  `Origin`. With only `null` listed those handshakes are refused (403) and
+  four tests fail (`test_22_2`, `test_23_1`, `test_24_1`, `test_31`).
+- `--priority 0` (any of 0 to 99): at 100 the tool warns that the registry
+  is advertised as a development one.
+- `--announce`: the tool looks for the DNS-SD advertisements.
+
+Both forms give the same results. Both let any web page change the
+registry (any page can make its requests carry `Origin: null`), so they are
+for a test bench: run the tool and the registry where no browser reaches
+them, as here in a network namespace that holds only loopback.
 
 ## Tested with the AMWA NMOS Testing Tool
 
