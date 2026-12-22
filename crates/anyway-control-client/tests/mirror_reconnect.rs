@@ -15,7 +15,9 @@ use anyway_control_model::{
 };
 use anyway_control_ocp1::Value;
 use std::cell::Cell;
-use support::mirror::{amp, base, member, one, Rig, Scripted, GET_MEMBERS, GET_ROLE, ROOT};
+use support::mirror::{
+    amp, base, member, one, Rig, Scripted, GET_MEMBERS, GET_ROLE, OWN_SUBSCRIPTIONS, ROOT,
+};
 use support::{Script, Sent};
 
 #[test]
@@ -31,12 +33,15 @@ fn watch_while_lost_is_carried_out_by_the_recovery() {
     rig.pump();
     let e = rig.mirror.object(g).unwrap();
     assert!(e.watched && e.followed);
-    assert_eq!(rig.link.dev.subscriptions_held(rig.link.session), 4);
+    assert_eq!(
+        rig.link.dev.subscriptions_held(rig.link.session),
+        4 + OWN_SUBSCRIPTIONS
+    );
     rig.mirror.unwatch(&mut rig.link.conn, g, rig.link.now);
     rig.pump();
     assert_eq!(
         rig.link.dev.subscriptions_held(rig.link.session),
-        3,
+        3 + OWN_SUBSCRIPTIONS,
         "the gain's subscription is gone"
     );
 }

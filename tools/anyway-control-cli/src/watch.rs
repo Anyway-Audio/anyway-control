@@ -134,6 +134,9 @@ struct Run {
     paths: Option<(u64, BTreeMap<u32, String>)>,
     /// How many times `paths` was built.
     path_builds: usize,
+    /// Objects printed whose notifications the device ended, until they
+    /// are followed again.
+    ended: BTreeSet<u32>,
 }
 
 impl Run {
@@ -151,6 +154,7 @@ impl Run {
             shown: BTreeMap::new(),
             paths: None,
             path_builds: 0,
+            ended: BTreeSet::new(),
         }
     }
 
@@ -163,6 +167,36 @@ impl Run {
             json_text(&serde_json::json!({ "event": what }), false)
         } else {
             format!("# {what}")
+        };
+        Line {
+            text,
+            change: false,
+        }
+    }
+
+    /// How `ono` is printed (see [`printed_path`]).
+    fn path_of(&mut self, m: &Mirror, ono: u32) -> String {
+        let generation = m.tree_generation();
+        if self.paths.as_ref().is_some_and(|(g, _)| *g != generation) {
+            self.paths = None;
+        }
+        let (_, paths) = self.paths.get_or_insert_with(|| {
+            self.path_builds += 1;
+            (generation, m.role_paths())
+        });
+        printed_path(paths, ono)
+    }
+
+    /// As [`Run::note`], about object `ono`.
+    fn note_of(&mut self, what: &str, m: &Mirror, ono: u32) -> Line {
+        let path = self.path_of(m, ono);
+        let text = if self.json {
+            json_text(
+                &serde_json::json!({ "event": what, "ono": ono, "path": path }),
+                false,
+            )
+        } else {
+            format!("# {what}: {}", escape(&path))
         };
         Line {
             text,
@@ -185,15 +219,7 @@ impl Run {
         let (label, info) = readable(entry.class)
             .into_iter()
             .find(|(_, p)| p.id == id)?;
-        let generation = m.tree_generation();
-        if self.paths.as_ref().is_some_and(|(g, _)| *g != generation) {
-            self.paths = None;
-        }
-        let (_, paths) = self.paths.get_or_insert_with(|| {
-            self.path_builds += 1;
-            (generation, m.role_paths())
-        });
-        let path = printed_path(paths, ono);
+        let path = self.path_of(m, ono);
         let text = if self.json {
             let mut line = serde_json::json!({
                 "ono": ono,
@@ -281,6 +307,7 @@ impl Run {
                         });
                     }
                     self.phase = MirrorState::Lost;
+                    self.ended.clear();
                 }
                 Change::State(state) => self.phase = state,
                 Change::Property { ono, id } if self.relevant(ono) => {
@@ -289,6 +316,30 @@ impl Run {
                     } else {
                         self.pending.insert((ono, id));
                     }
+                }
+                Change::Notifications { on: false } if self.ever_live => {
+                    lines.push(self.note("notifications off"));
+                }
+                Change::Notifications { on: true } if self.ever_live => {
+                    lines.push(self.note("notifications back"));
+                    if self.started {
+                        lines.extend(self.all_values(m, true));
+                    }
+                }
+                // Told once until they are back: a device may end them
+                // again and again.
+                Change::Exception(ono)
+                    if self.relevant(ono)
+                        && m.object(ono).is_some_and(|e| !e.followed)
+                        && self.ended.insert(ono) =>
+                {
+                    lines.push(self.note_of("notifications ended", m, ono));
+                }
+                Change::Object(ono)
+                    if self.ended.contains(&ono) && m.object(ono).is_some_and(|e| e.followed) =>
+                {
+                    self.ended.remove(&ono);
+                    lines.push(self.note_of("notifications back", m, ono));
                 }
                 Change::Overflow => {
                     lines.push(self.note("missed changes"));

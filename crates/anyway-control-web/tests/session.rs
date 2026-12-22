@@ -858,3 +858,29 @@ fn a_stale_subscription_answer_is_ignored() {
         .iter()
         .any(|e| matches!(e, Event::Notification(_))));
 }
+
+/// The mirror's slow re-read runs on the session's own deadlines, with no
+/// keep-alives to call it: a change the device did not tell of (its
+/// notifications were off before this session came) is found.
+#[test]
+fn a_change_not_told_is_found_on_the_sessions_deadlines() {
+    use anyway_control_client::generated::calls::oca_subscription_manager as sm;
+    let mut options = Options::new(1);
+    options.limits.keep_alive_ms = 0;
+    let (mut dev, ch) = amp("Bench");
+    let other = dev.connect(0).unwrap().session;
+    let mut conn = anyway_control_client::Connection::new(Default::default(), 0);
+    conn.send(sm::disable_notifications(4), 0).unwrap();
+    dev.receive(other, &conn.transmit(), 0);
+    let mut b = Bench::with_device(options, dev, ch);
+    assert!(b.until(5_000, |b| b.s.state() == State::Live));
+    let gain = b.ch[0].gain;
+    b.s.watch(gain.ono(), b.now);
+    b.pump();
+    b.dev.with(gain, |g, cx| g.set(cx, -12.0)).unwrap();
+    let found = b.until(121_000, |b| {
+        let object = b.s.mirror().object(gain.ono()).unwrap();
+        object.property(GAIN).unwrap().state == ValueState::Current(Value::F32(-12.0))
+    });
+    assert!(found);
+}

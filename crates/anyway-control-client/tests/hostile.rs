@@ -494,7 +494,11 @@ fn huge_tree_is_truncated() {
     const BLOCKS: u32 = 4;
     const EACH: u32 = 50_000;
     let limits = MirrorLimits::default();
-    let mut s = Scripted::new(limits.clone());
+    // Every command out is answered before the events are taken, up to eight
+    // of these lists at once.
+    let mut conn = Limits::default();
+    conn.max_pending_event_bytes = 16 << 20;
+    let mut s = Scripted::with_limits(conn, limits.clone());
     let blocks: Vec<_> = (0..BLOCKS)
         .map(|b| member(200 + b, OCA_BLOCK.class_id))
         .collect();

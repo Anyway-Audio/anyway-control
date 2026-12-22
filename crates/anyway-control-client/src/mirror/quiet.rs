@@ -1,0 +1,394 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 Chase Fiore
+
+//! A connection that lives while its notifications do not. The keep-alives
+//! prove the connection only, so the mirror also:
+//!
+//! - follows the subscription manager's `NotificationsDisabled` (3.1) and
+//!   `SynchronizeState` (3.2) (AES70-2-2024 Annex A, OcaSubscriptionManager,
+//!   methods 3.3 and 3.4: any controller may turn notifications off for
+//!   all): while they are off every value is `Stale`, and once they are
+//!   back the objects listed are read again;
+//! - subscribes again, with a bounded back-off, to an object whose
+//!   subscription the device ended with an Exception notification
+//!   (AES70-1-2024 9.2.3 and 9.2.4.1; AES70-3-2024 6.2.4.7), its values
+//!   `Stale` until then;
+//! - reads every watched value again, slowly, whatever the device says of
+//!   its notifications.
+
+use super::sync::{Started, Work, MAX_STARTED};
+use super::{Change, Mirror, MirrorState, ObjectEntry, ValueState};
+use crate::{Connection, Error, Notification};
+use alloc::collections::{BTreeMap, BTreeSet};
+use alloc::vec::Vec;
+use anyway_control_model::object_numbers::SUBSCRIPTION_MANAGER;
+use anyway_control_model::{
+    oca_subscription_manager as sm, EventId, OcaObjectListEventData, PropertyId,
+};
+use anyway_control_ocp1::{from_bytes, ExceptionData};
+
+/// The subscription manager's events the mirror follows.
+pub(super) const MANAGER_EVENTS: [EventId; 2] = [
+    sm::EVENT_NOTIFICATIONS_DISABLED,
+    sm::EVENT_SYNCHRONIZE_STATE,
+];
+
+/// The wait before the first round of subscribing again, in ms; it doubles
+/// after each round up to [`MAX_RETRY_MS`].
+const FIRST_RETRY_MS: u64 = 1_000;
+
+/// The longest wait between rounds of subscribing again, in ms; after as
+/// long without an ended or refused subscription it starts over.
+const MAX_RETRY_MS: u64 = 60_000;
+
+/// The least time between two of the slow re-reads, in ms: at most ten a
+/// second, however many objects are watched.
+const MIN_CHECK_SPACING_MS: u64 = 100;
+
+/// A property change this long after `NotificationsDisabled`, in ms, says
+/// that notifications are back without a `SynchronizeState`; one sooner may
+/// have been on its way.
+const GRACE_MS: u64 = 1_000;
+
+/// What the mirror knows of its connection's notifications, and the timed
+/// work it does about them.
+#[derive(Debug, Default)]
+pub(super) struct Quiet {
+    /// The latest time given.
+    clock: u64,
+    /// Since when the device's notifications are off.
+    off_since: Option<u64>,
+    /// Objects whose subscription the device ended, until it is made
+    /// again: whether the mirror asks for it by itself.
+    lapsed: BTreeMap<u32, bool>,
+    /// The manager's events whose subscription the device ended.
+    lapsed_events: BTreeSet<EventId>,
+    /// When the lapsed subscriptions are asked for again.
+    retry_at: Option<u64>,
+    /// The wait before the round after the next.
+    retry_wait: u64,
+    /// The latest round, or ended or refused subscription.
+    trouble_at: u64,
+    /// When the next slow re-read is due; `None` while nothing is watched.
+    check_at: Option<u64>,
+    /// The time between two of them.
+    check_every: u64,
+    /// The number of watched properties may have changed.
+    recount: bool,
+    /// The property last re-read; `None` at the start of a pass.
+    cursor: Option<(u32, PropertyId)>,
+    /// A slow re-read is on the connection.
+    checking: bool,
+}
+
+/// Makes every `Current` value of `e` `Stale`; the properties it did so to.
+pub(super) fn make_stale(e: &mut ObjectEntry) -> Vec<PropertyId> {
+    let mut made = Vec::new();
+    for p in &mut e.properties {
+        p.state = match core::mem::replace(&mut p.state, ValueState::NotRead) {
+            ValueState::Current(v) => {
+                made.push(p.info.id);
+                ValueState::Stale(v)
+            }
+            other => other,
+        };
+    }
+    made
+}
+
+impl Mirror {
+    /// Whether the device sends notifications, as far as it has said: false
+    /// from its `NotificationsDisabled` (another controller turned them off
+    /// for all) until its `SynchronizeState`, every value being `Stale`
+    /// meanwhile. True again after a loss: a new connection starts over. A
+    /// device whose notifications were off already when the connection was
+    /// made does not say so; its values are then as old as the latest slow
+    /// re-read ([`MirrorLimits::recheck_ms`](super::MirrorLimits::recheck_ms)).
+    pub fn notifications_on(&self) -> bool {
+        self.quiet.off_since.is_none()
+    }
+
+    /// When [`Mirror::turn`] next has timed work to do (a slow re-read,
+    /// subscribing again after an exception), on the clock given to it;
+    /// `None` when there is none. Never in the past after a `turn` at the
+    /// present time.
+    pub fn next_timeout(&self) -> Option<u64> {
+        if self.state != MirrorState::Live {
+            return None;
+        }
+        let check = self.quiet.check_at.filter(|_| !self.quiet.checking);
+        self.quiet.retry_at.into_iter().chain(check).min()
+    }
+
+    /// Takes the caller's time.
+    pub(super) fn advance(&mut self, now: u64) {
+        self.quiet.clock = self.quiet.clock.max(now);
+    }
+
+    /// Nothing of the old connection is kept.
+    pub(super) fn quiet_reset(&mut self) {
+        self.quiet = Quiet::default();
+    }
+
+    /// The number of watched properties may have changed.
+    pub(super) fn recount_checks(&mut self) {
+        self.quiet.recount = true;
+    }
+
+    /// Object `o` needs no subscription any more, or has one.
+    pub(super) fn lapse_over(&mut self, o: u32) {
+        self.quiet.lapsed.remove(&o);
+    }
+
+    /// Whether values of `o` cannot be relied on to be kept up to date
+    /// though a subscription was had: they are `Stale`, not `Current`.
+    pub(super) fn is_quiet(&self, o: u32) -> bool {
+        self.quiet.off_since.is_some() || self.quiet.lapsed.contains_key(&o)
+    }
+
+    /// Takes a notification of the subscription manager's own events 3.1
+    /// and 3.2; false when `n` is another.
+    pub(super) fn manager_notification(&mut self, n: &Notification) -> bool {
+        if n.emitter != SUBSCRIPTION_MANAGER || !MANAGER_EVENTS.contains(&n.event) {
+            return false;
+        }
+        if n.exception {
+            if may_try_again(n) && self.quiet.lapsed_events.insert(n.event) {
+                self.trouble();
+            }
+        } else if n.event == sm::EVENT_NOTIFICATIONS_DISABLED {
+            self.notifications_off();
+        } else {
+            // A list that does not decode says nothing of which: all.
+            let list = from_bytes::<OcaObjectListEventData>(&n.data).ok();
+            self.notifications_back(list.map(|l| l.object_list.into_iter().collect()));
+        }
+        true
+    }
+
+    fn notifications_off(&mut self) {
+        if self.quiet.off_since.is_some() {
+            return;
+        }
+        self.quiet.off_since = Some(self.quiet.clock);
+        for e in self.objects.values_mut() {
+            make_stale(e);
+        }
+        self.feed.push(Change::Notifications { on: false });
+    }
+
+    /// A property change came while notifications were said to be off: past
+    /// the grace time they are back, and what was missed is not known.
+    pub(super) fn heard_a_change(&mut self) {
+        if let Some(since) = self.quiet.off_since {
+            if self.quiet.clock >= since.saturating_add(GRACE_MS) {
+                self.notifications_back(None);
+            }
+        }
+    }
+
+    /// Notifications are back (or were turned off before the connection was
+    /// made, and now on): the objects of `changed` (`None`: all) are
+    /// read again, and the other values are `Current`, for they raised no
+    /// event meanwhile.
+    fn notifications_back(&mut self, changed: Option<BTreeSet<u32>>) {
+        self.quiet.off_since = None;
+        let mut again = Vec::new();
+        for (&o, e) in &mut self.objects {
+            if changed.as_ref().is_none_or(|c| c.contains(&o)) {
+                again.push((o, e.members.is_some()));
+            } else if !self.quiet.lapsed.contains_key(&o) {
+                for p in &mut e.properties {
+                    p.state = match core::mem::replace(&mut p.state, ValueState::NotRead) {
+                        ValueState::Stale(v) => ValueState::Current(v),
+                        other => other,
+                    };
+                }
+            }
+        }
+        self.feed.push(Change::Notifications { on: true });
+        for (o, block) in again {
+            if block {
+                self.push(Work::Members(o));
+                self.push(Work::Label(o));
+            }
+            // One whose subscribe is not answered is read after it.
+            if !self.jobs.awaiting.contains(&o) {
+                self.queue_reads(o);
+            }
+        }
+    }
+
+    /// The device ended the subscription to object `o`, by exception
+    /// notification `n`: it is not followed and its values are `Stale`
+    /// until the subscription is made again, which the mirror asks for
+    /// unless the device says not to try. Nothing when the mirror held none,
+    /// or has asked for another already.
+    pub(super) fn subscription_lapsed(&mut self, o: u32, n: &Notification) {
+        if !self.subscription_settled(o) || !self.subscribed.remove(&o) {
+            return;
+        }
+        self.jobs.confirmed.remove(&o);
+        let again = may_try_again(n);
+        self.quiet.lapsed.insert(o, again);
+        let stale = self.objects.get_mut(&o).map(make_stale);
+        for id in stale.into_iter().flatten() {
+            self.feed.push(Change::Property { ono: o, id });
+        }
+        self.set_followed(o);
+        if again {
+            self.trouble();
+        }
+    }
+
+    /// The device refused to make the lapsed subscription to `o` again.
+    pub(super) fn lapse_goes_on(&mut self, o: u32) {
+        if self.quiet.lapsed.get(&o) == Some(&true) {
+            self.trouble();
+        }
+    }
+
+    /// A subscription is to be asked for again: with the next round.
+    fn trouble(&mut self) {
+        let q = &mut self.quiet;
+        if q.retry_wait == 0 || q.clock.saturating_sub(q.trouble_at) >= MAX_RETRY_MS {
+            q.retry_wait = FIRST_RETRY_MS;
+        }
+        q.trouble_at = q.clock;
+        if q.retry_at.is_none() {
+            q.retry_at = Some(q.clock.saturating_add(q.retry_wait));
+        }
+    }
+
+    /// Asks for every lapsed subscription again, when due: one round for
+    /// all of them, so the rounds, not the objects, are what backs off.
+    pub(super) fn run_retries(&mut self) {
+        let q = &mut self.quiet;
+        if self.state != MirrorState::Live || q.retry_at.is_none_or(|at| q.clock < at) {
+            return;
+        }
+        q.retry_at = None;
+        q.trouble_at = q.clock;
+        q.retry_wait = q.retry_wait.saturating_mul(2).min(MAX_RETRY_MS);
+        for event in core::mem::take(&mut q.lapsed_events) {
+            self.push(Work::Listen(event));
+        }
+        let lapsed: Vec<u32> = self
+            .quiet
+            .lapsed
+            .iter()
+            .filter(|(o, &again)| again && !self.subscribed.contains(o))
+            .map(|(&o, _)| o)
+            .collect();
+        for o in lapsed {
+            self.request_subscribe(o);
+            if self.objects.get(&o).is_some_and(|e| e.watched) {
+                self.jobs.awaiting.insert(o);
+            }
+        }
+    }
+
+    /// The slow re-read has ended.
+    pub(super) fn check_done(&mut self) {
+        self.quiet.checking = false;
+    }
+
+    /// Reads the next watched value again, when due: one at a time, only
+    /// while `Live` with no other work waiting, each value at most once per
+    /// `MirrorLimits::recheck_ms` and never two within
+    /// `MIN_CHECK_SPACING_MS`.
+    pub(super) fn run_checks(&mut self, conn: &mut Connection, now: u64) {
+        let every = self.limits.recheck_ms;
+        if self.state != MirrorState::Live || every == 0 || self.quiet.checking {
+            return;
+        }
+        let clock = self.quiet.clock;
+        let due = self.quiet.check_at.is_some_and(|at| clock >= at);
+        if self.quiet.check_at.is_some() && !due {
+            return;
+        }
+        if self.quiet.recount || (due && self.quiet.cursor.is_none()) {
+            self.quiet.recount = false;
+            let n: usize = self
+                .objects
+                .values()
+                .map(|e| {
+                    let read = |p: &&super::PropertyEntry| p.info.getter.is_some();
+                    e.properties.iter().filter(read).count()
+                })
+                .sum();
+            let Some(spacing) = every.checked_div(u64::try_from(n).unwrap_or(u64::MAX)) else {
+                self.quiet.check_at = None;
+                return;
+            };
+            self.quiet.check_every = spacing.max(MIN_CHECK_SPACING_MS);
+        } else if !due {
+            return;
+        }
+        self.quiet.check_at = Some(clock.saturating_add(self.quiet.check_every));
+        if !due || !self.jobs.idle() || self.jobs.started.len() >= MAX_STARTED {
+            return;
+        }
+        let next = self
+            .check_after(self.quiet.cursor)
+            .or_else(|| self.check_after(None));
+        self.quiet.cursor = next;
+        let Some((o, id)) = next else {
+            return;
+        };
+        match self.begin(conn, Work::Check(o, id), now) {
+            Ok(Some((id, started))) => {
+                self.jobs.started.insert(id, (started, false));
+                self.quiet.checking = true;
+            }
+            Err(Error::Closed(reason)) => self.lost(Error::Closed(reason)),
+            // No room, or no such value any more: its next turn comes.
+            _ => {}
+        }
+        if self.check_after(next).is_none() {
+            self.quiet.cursor = None;
+        }
+    }
+
+    /// The first watched value after `at` in (object, property) order that
+    /// a slow re-read may refresh: one read before, not one the device
+    /// refused.
+    fn check_after(&self, at: Option<(u32, PropertyId)>) -> Option<(u32, PropertyId)> {
+        let from = at.map_or(0, |(o, _)| o);
+        self.objects.range(from..).find_map(|(&o, e)| {
+            e.properties
+                .iter()
+                .filter(|p| p.info.getter.is_some())
+                .filter(|p| matches!(p.state, ValueState::Current(_) | ValueState::Stale(_)))
+                .map(|p| (o, p.info.id))
+                .filter(|&k| at.is_none_or(|at| k > at))
+                .min()
+        })
+    }
+}
+
+/// Whether the device lets the subscription exception `n` ended be made
+/// again (AES70-3-2024 6.2.4.7, TryAgain); data that does not decode does
+/// not forbid it.
+fn may_try_again(n: &Notification) -> bool {
+    from_bytes::<ExceptionData>(&n.data).map_or(true, |e| e.try_again)
+}
+
+impl Mirror {
+    /// Subscribes to the manager's events, before anything is read.
+    pub(super) fn listen(&mut self) {
+        for event in MANAGER_EVENTS {
+            self.push(Work::Listen(event));
+        }
+    }
+
+    /// The command that subscribes to the manager's `event`.
+    pub(super) fn begin_listen(
+        conn: &mut Connection,
+        event: EventId,
+        now: u64,
+    ) -> Result<(crate::CommandId, Started), Error> {
+        let id = conn.subscribe(SUBSCRIPTION_MANAGER, event, now)?;
+        Ok((id, Started::Listen(event)))
+    }
+}
