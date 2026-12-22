@@ -7,6 +7,20 @@ release may break the API; each break is marked "Breaking".
 Primo Mobile was renamed Anyway Control on 2026-12-17. Entries below this
 note were written under the old names and stay as written.
 
+## Unreleased
+
+- `anyway-dns` now comes from Anyway Base
+  (https://github.com/Anyway-Audio/anyway-base), the repository of the
+  crates the Anyway products share; its name on crates.io is the same.
+  `anyway-control-discovery` and `anyway-control-cli` require it as
+  `0.1.0-beta.4` (that version or any later `0.1`), no longer
+  `=0.1.0-beta.4`: Anyway Base promises that its API only grows within
+  `0.1` and checks it in CI. A new `anyway-dns` therefore no longer needs
+  a release of Anyway Control (as `0.1.0-beta.6` was), and Anyway Control
+  and Anyway Stream build in one tree whichever `anyway-dns` each was
+  released against. Nothing changes in behaviour or API. Dependabot now
+  proposes `anyway-dns` updates.
+
 ## 0.1.0-beta.7 (2026-12-22), OcaControlNetwork, served DeviceRole, AnywayEngine v3 PTP guards
 
 - `.github/workflows/publish.yml` takes a required `tag` input and publishes that tag's code (annotated, on main's history, every listed version equal to the tag's), as Anyway Route's does; docs/RELEASING.md says so. `anyway-dns` stays at `=0.1.0-beta.4` (its source is not in this repository).

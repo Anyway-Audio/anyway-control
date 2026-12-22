@@ -82,7 +82,7 @@ jobs:
         env:
           AES70_REQUIRE_WEB: "1"
         run: scripts/web-size.sh
-      # Multicast DNS on loopback only, as the Stream repository's CI runs anyway-dns's
+      # Multicast DNS on loopback only, as Anyway Base's CI runs anyway-dns's
       # driver_loopback: anyway-control-discovery's announcer and browser, then
       # virtual amplifiers and anyway-control browse / anyway-control by name in two processes,
       # every driver through anyway-dns's test hook (Mdns::start_for_test:
@@ -135,7 +135,7 @@ jobs:
         run: scripts/check.sh
       # The same multicast DNS tests on loopback as the Linux job (lo0 only,
       # 239.255.70.1 to .4, ports 47701 to 47704, never 224.0.0.251 or
-      # 5353, time to live 0), as the Stream repository's macOS job runs anyway-dns's
+      # 5353, time to live 0), as Anyway Base's macOS job runs anyway-dns's
       # driver_loopback. Not yet known to work on GitHub's macOS runners
       # (the Stream repository's own run is the first evidence; they refuse multicast on
       # a real interface): if it fails, the job fails, and says so.
