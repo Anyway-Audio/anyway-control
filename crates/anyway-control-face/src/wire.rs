@@ -264,6 +264,16 @@ impl From<&HistoryLine> for HistoryEntry {
 }
 
 impl HistoryEntry {
+    /// The line without who made the change and from where (the source's
+    /// name, principal ID and peer): what a session below Operator, and
+    /// every HistoryAdded event, is given. The kind and the way in stay.
+    pub(crate) fn without_who(mut self) -> HistoryEntry {
+        self.source.principal = String::new();
+        self.source.name = String::new();
+        self.source.peer = String::new();
+        self
+    }
+
     /// Its encoded length.
     pub(crate) fn wire_len(&self) -> usize {
         let s = &self.source;

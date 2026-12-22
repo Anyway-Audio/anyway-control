@@ -4,10 +4,12 @@
 //! HTTP/1.1 for the NMOS request handlers: one request read under bounds,
 //! one answer written.
 
+use std::pin::Pin;
+use std::task::{Context, Poll};
 use std::time::Duration;
 
 use anyway_control_nmos::api::HttpResponse;
-use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadBuf};
 use tokio::time::timeout;
 
 /// The longest request head read.
@@ -22,6 +24,67 @@ pub const READ_TIMEOUT: Duration = Duration::from_secs(5);
 pub const IDLE_TIMEOUT: Duration = Duration::from_secs(15);
 /// How long an answer may take to write.
 pub const WRITE_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// The most bytes offered to a socket in one write ([`Pieces`]).
+pub const MAX_WRITE_BYTES: usize = 64 * 1024;
+
+/// A stream that is offered at most [`MAX_WRITE_BYTES`] in one write.
+///
+/// A socket that is not blocking takes what its send buffer has room for
+/// on Linux and macOS, so an answer to a client that does not read stays
+/// in this program, where it is counted and given up after
+/// [`WRITE_TIMEOUT`]. Windows takes one write whole whatever its size
+/// when its send buffer is not full (measured on Windows 11 loopback: one
+/// write of 64,000,000 bytes to a peer that never reads is taken in one
+/// call), and the bytes are then held by the system, counted by nobody,
+/// for as long as the connection lives. Offered in pieces, the system
+/// holds its send buffer and about one piece more (measured: 458,752
+/// bytes with these pieces), and the rest waits here under the bounds.
+#[derive(Debug)]
+pub struct Pieces<S> {
+    inner: S,
+}
+
+impl<S> Pieces<S> {
+    /// `inner`, written in pieces.
+    pub fn new(inner: S) -> Pieces<S> {
+        Pieces { inner }
+    }
+
+    /// The stream itself.
+    pub fn into_inner(self) -> S {
+        self.inner
+    }
+}
+
+impl<S: AsyncRead + Unpin> AsyncRead for Pieces<S> {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &mut ReadBuf<'_>,
+    ) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.inner).poll_read(cx, buf)
+    }
+}
+
+impl<S: AsyncWrite + Unpin> AsyncWrite for Pieces<S> {
+    fn poll_write(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &[u8],
+    ) -> Poll<std::io::Result<usize>> {
+        let piece = &buf[..buf.len().min(MAX_WRITE_BYTES)];
+        Pin::new(&mut self.inner).poll_write(cx, piece)
+    }
+
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.inner).poll_flush(cx)
+    }
+
+    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.inner).poll_shutdown(cx)
+    }
+}
 
 /// A request as read.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -325,6 +388,44 @@ pub async fn write_all<S: AsyncWrite + Unpin>(stream: &mut S, bytes: &[u8]) -> b
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A writer that takes whatever it is given, as Windows does, and
+    /// notes the most it was given at once.
+    #[derive(Default)]
+    struct Greedy {
+        taken: usize,
+        largest: usize,
+    }
+
+    impl AsyncWrite for Greedy {
+        fn poll_write(
+            mut self: Pin<&mut Self>,
+            _: &mut Context<'_>,
+            buf: &[u8],
+        ) -> Poll<std::io::Result<usize>> {
+            self.taken += buf.len();
+            self.largest = self.largest.max(buf.len());
+            Poll::Ready(Ok(buf.len()))
+        }
+        fn poll_flush(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+            Poll::Ready(Ok(()))
+        }
+        fn poll_shutdown(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+            Poll::Ready(Ok(()))
+        }
+    }
+
+    #[tokio::test]
+    async fn a_large_answer_is_offered_to_the_socket_in_pieces() {
+        let mut out = Pieces::new(Greedy::default());
+        let big = vec![0x5au8; 6_000_000];
+        assert!(write_all(&mut out, &big).await);
+        let inner = out.into_inner();
+        assert_eq!(inner.taken, big.len());
+        assert_eq!(inner.largest, MAX_WRITE_BYTES);
+        // Vectored writes would go round the bound: not offered.
+        assert!(!Pieces::new(Greedy::default()).is_write_vectored());
+    }
 
     fn head(text: &str) -> Result<(Request, usize), u16> {
         parse_head(text.replace('\n', "\r\n").as_bytes())

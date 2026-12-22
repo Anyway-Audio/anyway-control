@@ -523,7 +523,8 @@ impl AnywayDevice {
         for line in lines {
             if line.seq > self.told_seq {
                 self.told_seq = line.seq;
-                cx.event(d::EVENT_HISTORY_ADDED, &line);
+                // To every subscriber alike, a Viewer too: without who.
+                cx.event(d::EVENT_HISTORY_ADDED, &line.without_who());
             }
         }
     }
@@ -690,10 +691,15 @@ impl Object for AnywayDevice {
                     2 => inputs::<(u16, u64)>(param_count, params)?,
                     _ => inputs::<(u16,)>(param_count, params).map(|(c,)| (c, u64::MAX))?,
                 };
-                output(
-                    out,
-                    &with(&*self.cell, |h| history_page(&*h, count, before)),
-                )
+                // Who administered the device, and from where, is for a
+                // session that may at least operate it (and the device's
+                // own code).
+                let who = cx.grant().is_none_or(|g| g.role >= Role::Operator);
+                let mut page = with(&*self.cell, |h| history_page(&*h, count, before));
+                if !who {
+                    page = page.into_iter().map(HistoryEntry::without_who).collect();
+                }
+                output(out, &page)
             }
             d::GET_MY_ACCESS => {
                 none(param_count, params)?;

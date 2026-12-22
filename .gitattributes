@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 Chase Fiore
+
+# Every file is checked out byte for byte as it is stored, on every system:
+# no line-ending conversion. Tests read the READMEs and compare text (a
+# Windows checkout with CRLF failed them), and the fuzz seeds are bytes.
+* -text

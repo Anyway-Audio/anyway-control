@@ -41,7 +41,7 @@
 //! handle is dropped and the task has ended, live bytes
 //! are back within 64 KiB of the baseline taken before the first round.
 //!
-//! Deterministic input: seed 7 and 200 rounds; `AES70_HOSTILE_SEED` and
+//! Deterministic input: seed 11 and 200 rounds; `AES70_HOSTILE_SEED` and
 //! `AES70_HOSTILE_ROUNDS` change them.
 
 mod support;
@@ -98,7 +98,12 @@ unsafe impl GlobalAlloc for Counting {
 #[global_allocator]
 static ALLOCATOR: Counting = Counting;
 
-const SEED: u64 = 7;
+/// Chosen so that the default run does every damage of
+/// [`REVALUED_BRANCHES`] at least once (checked at the end): what the seed
+/// draws depends on the recording, so it is chosen again when the mirror's
+/// start changes what is recorded (11 since the mirror reads the device's
+/// versions first; it was 7).
+const SEED: u64 = 11;
 /// Rounds run by default; see the module docs.
 const ROUNDS: usize = 200;
 /// Long enough never to pass on a healthy run.

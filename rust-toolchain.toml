@@ -1,4 +1,10 @@
+# One dated release, not `stable`: fmt and clippy run with warnings denied,
+# so a new Rust release would otherwise turn every pull request red the day
+# it comes out. To move it: change the version here and in
+# .github/workflows/ci.yml (every `toolchain:`), run scripts/check.sh, and
+# fix what the new lints find in the same pull request. The crates' own
+# rust-version (1.95) is a separate thing, checked by scripts/msrv.sh.
 [toolchain]
-channel = "stable"
+channel = "1.100.1"
 components = ["rustfmt", "clippy"]
 targets = ["thumbv7em-none-eabihf"]

@@ -205,6 +205,13 @@ pub enum Refusal {
     PermissionDenied,
     /// The device is locked against this change: `Locked` (3).
     Locked,
+    /// The device does not have this method: `NotImplemented` (8). For a
+    /// method the standard does not require of the class, which by
+    /// AES70-2-2024 B.3.0 is still there and answers so; a host that
+    /// chooses not to have one the device core implements
+    /// (DisableNotifications, say, which silences the device for every
+    /// controller) answers it here, for every session alike.
+    NotImplemented,
 }
 
 impl Refusal {
@@ -213,6 +220,7 @@ impl Refusal {
         match self {
             Refusal::PermissionDenied => OcaStatus::PermissionDenied,
             Refusal::Locked => OcaStatus::Locked,
+            Refusal::NotImplemented => OcaStatus::NotImplemented,
         }
     }
 }

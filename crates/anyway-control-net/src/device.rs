@@ -199,9 +199,22 @@ async fn bind_listener(
             }
             Err(e) => return Err(e),
         }
-        at = (at + 1) % span;
+        at = next_port(at, span);
     }
     Err(last.unwrap_or_else(|| io::Error::from(io::ErrorKind::AddrInUse)))
+}
+
+/// Between one port tried and the next. Odd, so that the walk meets every
+/// port of a range of a power of two; and wide, so that the tries for one
+/// listener are spread: Windows keeps runs of hundreds of ports in this
+/// range from programs, and a walk of one port at a time that began in
+/// such a run spent every try there.
+const PORT_STEP: u32 = 61;
+
+/// The port to try after `at`, both counted from the start of a range of
+/// `span` ports.
+fn next_port(at: u32, span: u32) -> u32 {
+    (at + PORT_STEP) % span
 }
 
 /// Where in a range of `span` ports to start looking: varies from call to
@@ -1441,6 +1454,42 @@ impl Server {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Windows keeps runs of ports from programs (a host with Hyper-V or
+    /// WSL has runs of 100 side by side, 300 and more in a row; a bind in
+    /// one is PermissionDenied). The ports tried for one listener are
+    /// spread over the range, so that no run of 1024 ports holds more
+    /// than a sixteenth of them, wherever the search starts; walking up
+    /// one port at a time, a start inside such a run spent every try in it.
+    #[test]
+    fn the_ports_tried_are_spread_over_the_range() {
+        let span = u32::from(*DYNAMIC_PORTS.end() - *DYNAMIC_PORTS.start()) + 1;
+        for start in (0..span).step_by(97) {
+            let mut tried = Vec::new();
+            let mut at = start;
+            for _ in 0..PORT_TRIES {
+                // Never past the range's last port, 65535.
+                assert!(at < span, "{at} from {start}");
+                assert!(u32::from(*DYNAMIC_PORTS.start()) + at <= u32::from(u16::MAX));
+                tried.push(at);
+                at = next_port(at, span);
+            }
+            let mut sorted = tried.clone();
+            sorted.sort_unstable();
+            sorted.dedup();
+            assert_eq!(sorted.len(), tried.len(), "a port tried twice from {start}");
+            for &from in &tried {
+                let inside = tried
+                    .iter()
+                    .filter(|&&p| (p + span - from) % span < 1024)
+                    .count();
+                assert!(
+                    inside <= usize::from(PORT_TRIES) / 16 + 1,
+                    "{inside} tries in the 1024 ports from {from} (start {start})"
+                );
+            }
+        }
+    }
 
     #[test]
     fn accept_errors_are_sorted() {
