@@ -150,6 +150,11 @@ Bounds, all fixed at start, so that nothing grows without limit:
 A Grain counts as waiting until it has been written, not only until a
 connection's task has taken it. A client that is cut connects again to a persistent subscription and is sent the whole state; a non-persistent subscription is removed when its last connection closes, so its client makes a new one (`POST /subscriptions`) and connects to that.
 
+With a store near full, a first Grain is over 100 MiB and counts against the
+256 MiB while it is written: only two clients can take it at once, and two
+that never read keep the others out until their writes are given up (5 s).
+Accepted for now: the peer filter decides who may connect at all.
+
 Memory: the bounds are on JSON text. Held as parsed values, a full store of
 64 MiB took 563 MB of RAM when the reviewer measured it (2026-12-22); allow
 about nine times the text.

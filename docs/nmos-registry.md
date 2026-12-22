@@ -70,6 +70,13 @@ sent first.
   sent the whole state. A non-persistent subscription is removed when its
   last connection closes: its client makes a new one
   (`POST /subscriptions`) and connects to that.
+- The first Grain of a connection is the whole state its subscription
+  sees, and it counts against the 256 MiB while it is written. With a store
+  near full that Grain is over 100 MiB, so only two clients can be sent it
+  at once, and a third is closed and must try again. Two clients that ask
+  for everything and never read can so keep others from connecting, for
+  the 5 s after which a write is given up, and again each time they
+  return. The peer filter is what keeps such clients out.
 - Expiry and update rates are measured by a clock that does not step:
   setting the computer's clock removes no Node.
 - One registry: it does not share state with another instance.

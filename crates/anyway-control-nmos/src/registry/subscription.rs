@@ -159,6 +159,7 @@ impl Subscription {
                 if e.pre.is_none() && e.post.is_none() {
                     self.pending[i] = None;
                     self.pending_at.remove(&id);
+                    self.compact();
                 }
             }
             None => {
@@ -174,6 +175,27 @@ impl Subscription {
             }
         }
         self.pending_bytes
+    }
+
+    /// Frees the places of changes that cancelled out: all of them when
+    /// nothing is pending, and otherwise once they outnumber the changes
+    /// held, so that the list is never more than twice what it holds
+    /// (and a removal costs a pass only that often).
+    fn compact(&mut self) {
+        if self.pending_at.is_empty() {
+            self.pending.clear();
+        } else if self.pending.len() > 2 * self.pending_at.len() {
+            self.pending.retain(Option::is_some);
+            for (i, e) in self.pending.iter().enumerate() {
+                if let Some(e) = e {
+                    self.pending_at.insert(e.id, i);
+                }
+            }
+        }
+        // A list that was long once does not keep its room for ever.
+        if self.pending.capacity() > 64 && self.pending.capacity() > 4 * self.pending.len() {
+            self.pending.shrink_to(2 * self.pending.len());
+        }
     }
 
     /// Drops what is pending and the connections (the registry closes
@@ -270,4 +292,62 @@ fn grain(
         },
     })
     .to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn id(n: u64) -> Uuid {
+        format!("5a5a5a5a-0000-4000-8000-{n:012x}").parse().unwrap()
+    }
+
+    #[test]
+    fn changes_that_cancel_out_leave_nothing_behind() {
+        // A subscription whose next Grain is far off, while resources are
+        // added and removed: each pair cancels out, and must not leave a
+        // place in the list that is freed only at the next Grain.
+        let mut s = Subscription::new(
+            id(0),
+            ApiVersion::V1_3,
+            ResourceType::Source,
+            u64::MAX / 2,
+            true,
+            Map::new(),
+            Query::default(),
+            Duration::ZERO,
+        );
+        s.connections.push(ConnectionId(1));
+        let v = json!({"id": "x", "label": "a source"});
+        for n in 1..=10_000 {
+            assert!(s.record(id(n), None, Some((&v, ApiVersion::V1_3))) > 0);
+            assert_eq!(s.record(id(n), Some((&v, ApiVersion::V1_3)), None), 0);
+            assert!(
+                s.pending.is_empty(),
+                "{} slots after {n} pairs",
+                s.pending.len()
+            );
+        }
+        // With one change that stays, the empty places are still bounded:
+        // no more of them than changes held, and their order is kept.
+        s.record(id(1), None, Some((&v, ApiVersion::V1_3)));
+        for n in 2..=10_000 {
+            s.record(id(n), None, Some((&v, ApiVersion::V1_3)));
+            s.record(id(n), Some((&v, ApiVersion::V1_3)), None);
+        }
+        s.record(id(20_000), None, Some((&v, ApiVersion::V1_3)));
+        assert!(
+            s.pending.len() <= 4,
+            "{} slots for 2 changes",
+            s.pending.len()
+        );
+        let held: Vec<Uuid> = s.pending.iter().flatten().map(|e| e.id).collect();
+        assert_eq!(held, vec![id(1), id(20_000)]);
+        for (i, e) in s.pending.iter().enumerate() {
+            if let Some(e) = e {
+                assert_eq!(s.pending_at[&e.id], i);
+            }
+        }
+        assert_eq!(s.pending_at.len(), 2);
+    }
 }
