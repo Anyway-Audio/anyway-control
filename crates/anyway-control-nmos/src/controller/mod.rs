@@ -10,10 +10,13 @@
 //! they give are untrusted input: each piece has a `Config` of bounds,
 //! and what is over a bound is left out and counted, never kept.
 //!
+//! - [`link`]: the one reader of every link a source gives, and what it
+//!   refuses.
 //! - [`mirror`]: a copy of what one registry's Query API, or one Node's
 //!   Node API, holds, kept up to date, and said to be stale when it is
 //!   not.
 
+pub mod link;
 pub mod mirror;
 
 /// One of the six kinds of IS-04 resource.

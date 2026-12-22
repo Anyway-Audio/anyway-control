@@ -22,17 +22,30 @@
 //! # Two ways to stay current
 //!
 //! **Subscribed** (a registry): one subscription for each kind of
-//! resource. The first Grain on each WebSocket holds everything of its
-//! kind and replaces what was held; each later Grain is applied as it
-//! comes. When every kind has had its first Grain the mirror is
-//! [`Freshness::Live`].
+//! resource, and no page walk beside it. The first Grain on each
+//! WebSocket holds everything of its kind and replaces what was held;
+//! each later Grain is applied as it comes. When every kind has had its
+//! first Grain the mirror is [`Freshness::Live`]. The first Grain is as
+//! large as the registry is full, so it has a bound of its own
+//! ([`Config::sync_grain_bytes`]); a later Grain is a change
+//! ([`Config::grain_bytes`]).
 //!
 //! **Polled** (a Node's Node API, which has no subscriptions; a registry
-//! that has none either; and a registry whose Grain is larger than this
-//! mirror takes): every resource is read again, page by page, and what
-//! was not seen is removed. A walk never overlaps the next: the next
-//! begins after the last has ended, by an interval that grows with how
-//! long the walk took and how many bytes it read ([`Config::poll_min`]).
+//! that has none either; a registry whose Grains are larger than this
+//! mirror takes). A registry is read by two walks:
+//!
+//! - *what changed*: every [`Config::poll_min`], each kind is asked for
+//!   what was updated since the last answer (`paging.order=update`,
+//!   `paging.since`). It costs what changed, and cannot show a deletion.
+//! - *what is gone*: a full walk in order of creation, after which what
+//!   was not met is removed. A walk never overlaps the next: the next
+//!   begins after the last has ended, by an interval that grows with
+//!   how long the walk took and how many bytes it read
+//!   ([`Config::full_min`], [`WalkStats::next_in`]). Until a full walk,
+//!   a deletion is not seen.
+//!
+//! A Node API has no paging: each kind is one read, as a full walk, on
+//! the same growing interval from [`Config::poll_min`].
 //!
 //! # Stale
 //!
@@ -43,28 +56,56 @@
 //! [`Config::backoff_first`] to [`Config::backoff_max`]. It is `Live`
 //! again only when a whole sync has succeeded.
 //!
+//! # A registry that restarts
+//!
+//! A registry that has just started holds nothing until its Nodes come
+//! back, a heartbeat later. IS-04 gives a registry no identity to
+//! compare, so the sign is the order of events: a loss, then a sync that
+//! lacks what was held. So after any loss, what the new sync does not
+//! hold is not removed: it is kept, not confirmed
+//! ([`Mirror::unconfirmed`]), for [`Config::grace`] counted from the end
+//! of that sync. What comes back in that time was never gone, and gives
+//! no event unless it changed. What has not come back when the time ends
+//! is removed then. A sync with no loss before it removes at once.
+//!
 //! # What the source cannot do
 //!
 //! Everything a source sends is untrusted. The bounds are in [`Config`]:
-//! the bytes of each answer and each Grain (enforced by the caller while
-//! reading, from the limit each [`Call`] carries, and checked again
-//! here); how many resources and bytes are held, and the bytes of one
-//! resource (what is over is left out and counted,
-//! [`Mirror::left_out`]); how many pages one walk reads, each of which
-//! must move on; where a `ws_href` may point (the source's own address,
-//! scheme `ws`, an address literal: no name is ever looked up, and no
-//! `Link` header is followed); how many changes are held for the caller
-//! (merged for each resource; past the bound the caller is told to read
-//! the whole store again). Labels are cut and cleaned of control
-//! characters before they are given out.
+//!
+//! - the bytes of each answer and each Grain: enforced by the caller
+//!   while reading, from the limits each [`Call`] carries, and checked
+//!   again here;
+//! - how many resources and bytes are held, for all the mirrors of a
+//!   program together when their owner says so
+//!   ([`Mirror::set_budget`]); what is over is left out and counted
+//!   ([`Mirror::left_out`]), and nothing held is ever put out for it;
+//! - the bytes of one resource: a larger one is passed over and counted
+//!   ([`Mirror::too_large`]), in a Grain and in a page, and everything
+//!   else is still read. A page over its limit is asked for again with
+//!   half as many resources, down to one; a page of one that is still
+//!   too large is passed over by the `X-Paging-Until` of its head;
+//! - how many pages one walk reads, each of which must move on;
+//! - where a `ws_href` may point ([`super::link`]); no `Link` header is
+//!   followed;
+//! - how many changes are held for the caller (merged for each resource;
+//!   past the bound the caller is told to read the whole store again).
+//!
+//! A resource is kept as the text it came in, once, with its ID, label
+//! and version read out of it; it is never built as a tree of values, so
+//! what is held costs little more than its text. Labels are cut and
+//! cleaned of control characters before they are given out.
 
 use std::collections::{BTreeMap, VecDeque};
-use std::net::{IpAddr, SocketAddr};
+use std::net::SocketAddr;
 use std::ops::Bound;
 use std::time::Duration;
 
-use serde_json::Value;
+use serde::de::{DeserializeSeed, IgnoredAny, MapAccess, SeqAccess, Visitor};
+use serde::Deserialize;
+use serde_json::value::RawValue;
 
+pub use super::link::LinkFault;
+use super::link::{self, Link};
 use super::Kind;
 use crate::id::Uuid;
 use crate::tai::TaiTime;
@@ -73,20 +114,29 @@ use crate::tai::TaiTime;
 #[non_exhaustive]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Config {
-    /// The most resources held (default 65,536, as the registry's own).
+    /// The most resources held (default 65,536, as the registry's own;
+    /// 4,096 small). See [`Mirror::set_budget`].
     pub max_resources: usize,
-    /// The most bytes of JSON text held (default 64 MiB).
+    /// The most bytes of resource text held (default 64 MiB; 4 MiB
+    /// small).
     pub max_bytes: usize,
-    /// The most bytes of one resource (default 256 KiB).
+    /// The most bytes of one resource (default 256 KiB; 64 KiB small).
     pub max_resource_bytes: usize,
-    /// How many resources a page asks for (default 100).
+    /// How many resources a page asks for (default 16). A page that is
+    /// too large is asked for again with half as many.
     pub page_limit: usize,
-    /// The most pages read of one kind in one walk (default 2,048).
+    /// The most pages read of one kind in one walk (default 8,192).
     pub max_pages: usize,
-    /// The most bytes of one page (default 1 MiB).
+    /// The most bytes of one page (default 1 MiB; 256 KiB small).
     pub page_bytes: usize,
-    /// The most bytes of one Grain (default 1 MiB). A registry whose
-    /// Grain is larger is polled instead.
+    /// The most bytes of the first Grain of a subscription, which holds
+    /// everything of its kind (default 16 MiB; 1 MiB small). A registry
+    /// whose first Grain is larger is polled instead.
+    pub sync_grain_bytes: usize,
+    /// The most bytes of a later Grain (default 1 MiB; 256 KiB small).
+    /// One over it closes the connection and syncs again; a second
+    /// within twice [`Config::poll_max`], and the registry is polled
+    /// instead.
     pub grain_bytes: usize,
     /// The most bytes of the answer to a subscription request (default
     /// 16 KiB).
@@ -97,16 +147,22 @@ pub struct Config {
     /// How long after a WebSocket opens its first Grain may take
     /// (default 30 s).
     pub sync_timeout: Duration,
-    /// The least time between the end of one walk and the start of the
-    /// next (default 5 s). The interval used is the greatest of this,
-    /// ten times what the last walk took, and the time the last walk's
-    /// bytes take at [`Config::poll_bytes_per_sec`]; at most
-    /// [`Config::poll_max`].
+    /// How long after a sync that followed a loss what it did not hold
+    /// is kept (default 30 s: two of IS-04's 12 s expiry and a margin).
+    pub grace: Duration,
+    /// When polled: the time between two asks for what changed, and the
+    /// least time between two reads of a Node API (default 5 s).
     pub poll_min: Duration,
-    /// The most time between two walks (default 5 min).
+    /// When a registry is polled: the least time between the end of one
+    /// full walk and the start of the next (default 30 s). The interval
+    /// used is the greatest of this, ten times what the last walk took,
+    /// and the time the last walk's bytes take at
+    /// [`Config::poll_bytes_per_sec`]; at most [`Config::poll_max`].
+    pub full_min: Duration,
+    /// The most time between two full walks (default 5 min).
     pub poll_max: Duration,
-    /// The rate, in bytes a second, that polling stays under on average
-    /// (default 256 KiB/s).
+    /// The rate, in bytes a second, that full walks stay under on
+    /// average (default 256 KiB/s).
     pub poll_bytes_per_sec: usize,
     /// The first backoff after a failure (default 1 s).
     pub backoff_first: Duration,
@@ -131,14 +187,17 @@ impl Default for Config {
             max_resources: 65_536,
             max_bytes: 64 << 20,
             max_resource_bytes: 256 << 10,
-            page_limit: 100,
-            max_pages: 2_048,
+            page_limit: 16,
+            max_pages: 8_192,
             page_bytes: 1 << 20,
+            sync_grain_bytes: 16 << 20,
             grain_bytes: 1 << 20,
             subscription_bytes: 16 << 10,
             call_timeout: Duration::from_secs(5),
             sync_timeout: Duration::from_secs(30),
+            grace: Duration::from_secs(30),
             poll_min: Duration::from_secs(5),
+            full_min: Duration::from_secs(30),
             poll_max: Duration::from_secs(300),
             poll_bytes_per_sec: 256 << 10,
             backoff_first: Duration::from_secs(1),
@@ -147,6 +206,25 @@ impl Default for Config {
             max_update_rate_ms: 100,
             label_chars: 64,
             sweep_budget: 1_024,
+        }
+    }
+}
+
+impl Config {
+    /// The bounds for a small device: 4,096 resources and 4 MiB in all,
+    /// 64 KiB a resource, 256 KiB a page and a later Grain, 1 MiB a
+    /// first Grain. A registry too large for these is read by polling,
+    /// and what does not fit is left out and counted.
+    pub fn small() -> Config {
+        Config {
+            max_resources: 4_096,
+            max_bytes: 4 << 20,
+            max_resource_bytes: 64 << 10,
+            page_bytes: 256 << 10,
+            sync_grain_bytes: 1 << 20,
+            grain_bytes: 256 << 10,
+            max_events: 1_024,
+            ..Config::default()
         }
     }
 }
@@ -209,8 +287,10 @@ pub enum Call {
         addr: SocketAddr,
         /// The request target.
         target: String,
-        /// The most bytes of one message: a larger one closes the
+        /// The most bytes of the first message: a larger one closes the
         /// socket with [`Closed::TooLarge`], unread.
+        first_message_limit: usize,
+        /// The most bytes of each later message, likewise.
         message_limit: usize,
         /// The time to open it.
         timeout: Duration,
@@ -230,7 +310,8 @@ pub enum Failure {
     NoConnection,
     /// The call's time ran out.
     Timeout,
-    /// The answer was larger than the call's limit.
+    /// The answer was larger than the call's limit. Told with
+    /// [`Outcome::TooLarge`], which keeps what the head said.
     TooLarge,
     /// The answer was not HTTP, or was cut short.
     Unreadable,
@@ -252,6 +333,13 @@ pub struct HttpAnswer {
 pub enum Outcome {
     /// An answer, whatever its status.
     Answer(HttpAnswer),
+    /// The answer's body was larger than the call's limit and was not
+    /// read. The head was: a page of one resource that is too large is
+    /// passed over by it.
+    TooLarge {
+        /// The `X-Paging-Until` header, if any.
+        paging_until: Option<String>,
+    },
     /// None.
     Failed(Failure),
 }
@@ -264,20 +352,6 @@ pub enum Closed {
     /// Anything else: it could not be opened, the peer closed it, it
     /// went silent, the connection failed.
     Other,
-}
-
-/// What is wrong with a `ws_href`.
-#[non_exhaustive]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum LinkFault {
-    /// Its scheme is not `ws` (this crate has no TLS).
-    NotWs,
-    /// Its host is not an IP address literal: no name is looked up.
-    NotAnAddress,
-    /// It points at another address than the source's own.
-    Elsewhere,
-    /// Its path is empty, too long, or holds a control character.
-    BadPath,
 }
 
 /// Why a mirror is not live.
@@ -296,6 +370,8 @@ pub enum StaleReason {
     SocketClosed,
     /// A Grain was not the JSON it should be.
     BadGrain,
+    /// A Grain after the first was larger than [`Config::grain_bytes`].
+    GrainTooLarge,
     /// A WebSocket opened and its first Grain did not come in time.
     NoFirstGrain,
     /// A page did not move on from the one before.
@@ -334,7 +410,8 @@ pub enum PolledWhy {
     /// The registry has no subscriptions (404, 405 or 501 to the
     /// request for one).
     NoSubscriptions,
-    /// A Grain was larger than [`Config::grain_bytes`].
+    /// A first Grain was larger than [`Config::sync_grain_bytes`], or
+    /// later Grains were larger than [`Config::grain_bytes`] twice.
     GrainTooLarge,
 }
 
@@ -350,11 +427,11 @@ pub enum Mode {
 /// One resource held.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Entry {
-    /// The resource as compact JSON text, as the source gave it.
-    pub text: String,
+    /// The resource as JSON text, as the source gave it.
+    pub text: Box<str>,
     /// Its `label`, cut to [`Config::label_chars`], control characters
     /// replaced by spaces: fit to show.
-    pub label: String,
+    pub label: Box<str>,
     /// Its `version`, if it has one that reads.
     pub version: Option<TaiTime>,
     seen: u64,
@@ -381,7 +458,7 @@ pub struct Events {
     pub overflowed: bool,
 }
 
-/// The last finished walk of a polled mirror.
+/// The last finished full walk of a polled mirror.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct WalkStats {
     /// How long it took.
@@ -390,8 +467,21 @@ pub struct WalkStats {
     pub bytes: usize,
     /// How many calls it made.
     pub calls: usize,
-    /// How long after its end the next begins.
+    /// How long after its end the next begins: a deletion is seen at
+    /// most this much, and one walk, late.
     pub next_in: Duration,
+}
+
+/// What a sync after a loss did not hold, and is kept for now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Unconfirmed {
+    /// How many resources.
+    pub count: usize,
+    /// When the source was lost (the monotonic time given to the
+    /// mirror).
+    pub since: Duration,
+    /// When those that have not come back are removed.
+    pub until: Duration,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -413,14 +503,29 @@ impl Sub {
     }
 }
 
+/// What one call of a walk asks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Step {
+    /// The newest update time of a kind, before a full walk of it: from
+    /// there the asks for what changed go on.
+    Cursor,
+    /// A page.
+    Page,
+}
+
 #[derive(Clone, Debug)]
 struct Walk {
+    /// A full walk (what is gone), or an ask for what changed.
+    full: bool,
     started: Duration,
     /// Index into [`Kind::ALL`].
     kind: usize,
+    step: Step,
     since: TaiTime,
-    /// Pages read of this kind.
+    /// Pages asked of this kind.
     pages: usize,
+    /// How many resources the next page asks for.
+    limit: usize,
     bytes: usize,
     calls: usize,
     call: Option<CallId>,
@@ -443,17 +548,32 @@ pub struct Mirror {
     bytes: usize,
     count: usize,
     left_out: usize,
+    too_large: usize,
     malformed: usize,
-    /// The generation each kind's entries are marked with now.
+    /// The generation each kind's entries are marked with now, and how
+    /// many of its entries have been seen in it.
     generation: [u64; 6],
+    confirmed: [usize; 6],
     next_generation: u64,
     mode: Mode,
     freshness: Freshness,
     subs: [Sub; 6],
     walk: Option<Walk>,
-    next_walk: Duration,
+    next_full: Duration,
+    next_changes: Duration,
+    /// Where the asks for what changed go on from, for each kind.
+    cursors: [Option<TaiTime>; 6],
     last_walk: Option<WalkStats>,
     sweeps: VecDeque<Sweep>,
+    /// Sweeps of a sync that followed a loss: run when the grace time
+    /// ends.
+    held_sweeps: Vec<Sweep>,
+    /// A loss since the last whole sync, and when.
+    lost: Option<Duration>,
+    /// The loss the held sweeps follow, and when they run.
+    grace: Option<(Duration, Duration)>,
+    /// When a later Grain was last too large.
+    grain_over: Option<Duration>,
     queue: VecDeque<Call>,
     next_id: u64,
     backoff: Duration,
@@ -463,67 +583,141 @@ pub struct Mirror {
     overflowed: bool,
 }
 
-fn clean_label(value: &Value, chars: usize) -> String {
-    value
-        .get("label")
-        .and_then(Value::as_str)
-        .unwrap_or("")
+fn clean_label(label: &str, chars: usize) -> Box<str> {
+    label
         .chars()
         .take(chars)
         .map(|c| if c.is_control() { ' ' } else { c })
         .collect()
 }
 
-/// Whether two addresses are the same host (an IPv4 address and its
-/// IPv4-mapped IPv6 form are).
-fn same_host(a: IpAddr, b: IpAddr) -> bool {
-    let plain = |ip: IpAddr| match ip {
-        IpAddr::V6(v6) => v6.to_ipv4_mapped().map_or(ip, IpAddr::V4),
-        v4 => v4,
-    };
-    plain(a) == plain(b)
+/// What the mirror reads out of a resource: nothing else of it is ever
+/// parsed into values.
+struct Head {
+    id: Uuid,
+    label: Option<String>,
+    version: Option<TaiTime>,
 }
 
-/// Reads a `ws_href` and lets it through only if it is `ws://` at an IP
-/// address literal that is `own`'s. Gives the address to connect to (the
-/// literal's port, 80 if none) and the request target.
-pub fn check_ws_href(href: &str, own: IpAddr) -> Result<(SocketAddr, String), LinkFault> {
-    let rest = href
-        .get(..5)
-        .filter(|scheme| scheme.eq_ignore_ascii_case("ws://"))
-        .map(|_| &href[5..])
-        .ok_or(LinkFault::NotWs)?;
-    let (authority, path) = match rest.find('/') {
-        Some(at) => rest.split_at(at),
-        None => (rest, ""),
-    };
-    // An address literal with an optional port, and nothing else: no
-    // user, no name.
-    let addr: SocketAddr = match authority.parse::<SocketAddr>() {
-        Ok(addr) => addr,
-        Err(_) => {
-            let host = authority
-                .strip_prefix('[')
-                .and_then(|h| h.strip_suffix(']'))
-                .filter(|h| h.contains(':'))
-                .unwrap_or(authority);
-            let ip: IpAddr = host.parse().map_err(|_| LinkFault::NotAnAddress)?;
-            if ip.is_ipv6() != authority.starts_with('[') {
-                return Err(LinkFault::NotAnAddress);
-            }
-            SocketAddr::new(ip, 80)
+impl Head {
+    fn read(raw: &str) -> Option<Head> {
+        #[derive(Deserialize)]
+        struct Fields<'a> {
+            #[serde(borrow)]
+            id: Option<&'a RawValue>,
+            #[serde(borrow)]
+            label: Option<&'a RawValue>,
+            #[serde(borrow)]
+            version: Option<&'a RawValue>,
         }
-    };
-    if !same_host(addr.ip(), own) {
-        return Err(LinkFault::Elsewhere);
+        // An object only: the derive would take an array by position.
+        if !raw.starts_with('{') {
+            return None;
+        }
+        let fields: Fields = serde_json::from_str(raw).ok()?;
+        let text = |v: Option<&RawValue>| -> Option<String> {
+            let raw = v?.get();
+            // Only a string, and never a long one parsed for nothing.
+            (raw.starts_with('"') && raw.len() <= 4_096)
+                .then(|| serde_json::from_str::<String>(raw).ok())
+                .flatten()
+        };
+        Some(Head {
+            id: text(fields.id)?.parse().ok()?,
+            label: text(fields.label),
+            version: text(fields.version).and_then(|v| v.parse().ok()),
+        })
     }
-    if path.is_empty()
-        || path.len() > 1_024
-        || path.chars().any(|c| c.is_control() || c == ' ' || c == '#')
-    {
-        return Err(LinkFault::BadPath);
+}
+
+/// One change of a Grain's `data`.
+#[derive(Deserialize)]
+struct Item<'a> {
+    #[serde(borrow)]
+    path: Option<&'a RawValue>,
+    #[serde(borrow, default)]
+    post: Option<&'a RawValue>,
+}
+
+/// Reads an array, giving each element to the mirror as it is read: the
+/// array is never held whole.
+struct Elements<'m> {
+    mirror: &'m mut Mirror,
+    kind: Kind,
+    /// The elements are a Grain's changes; otherwise resources.
+    changes: bool,
+}
+
+impl<'de> DeserializeSeed<'de> for Elements<'_> {
+    type Value = usize;
+    fn deserialize<D: serde::Deserializer<'de>>(self, d: D) -> Result<usize, D::Error> {
+        d.deserialize_seq(self)
     }
-    Ok((addr, path.to_string()))
+}
+
+impl<'de> Visitor<'de> for Elements<'_> {
+    type Value = usize;
+    fn expecting(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str("an array")
+    }
+    fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<usize, A::Error> {
+        let mut n = 0;
+        if self.changes {
+            while let Some(raw) = seq.next_element::<&'de RawValue>()? {
+                // One change that is not one is passed over, counted.
+                match serde_json::from_str::<Item<'de>>(raw.get()) {
+                    Ok(item) if raw.get().starts_with('{') => self.mirror.change(self.kind, &item),
+                    _ => self.mirror.malformed += 1,
+                }
+                n += 1;
+            }
+        } else {
+            while let Some(raw) = seq.next_element::<&'de RawValue>()? {
+                self.mirror.upsert(self.kind, raw.get(), None);
+                n += 1;
+            }
+        }
+        Ok(n)
+    }
+}
+
+/// Reads `{"<key>": <inner>}`, passing over every other key. Gives
+/// whether the key was there.
+struct Keyed<S> {
+    key: &'static str,
+    inner: S,
+}
+
+impl<'de, S: DeserializeSeed<'de>> DeserializeSeed<'de> for Keyed<S> {
+    type Value = Option<S::Value>;
+    fn deserialize<D: serde::Deserializer<'de>>(self, d: D) -> Result<Self::Value, D::Error> {
+        d.deserialize_map(self)
+    }
+}
+
+impl<'de, S: DeserializeSeed<'de>> Visitor<'de> for Keyed<S> {
+    type Value = Option<S::Value>;
+    fn expecting(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str("an object")
+    }
+    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+        let mut inner = Some(self.inner);
+        let mut found = None;
+        while let Some(key) = map.next_key::<std::borrow::Cow<'de, str>>()? {
+            match inner.take() {
+                Some(seed) if key == self.key => found = Some(map.next_value_seed(seed)?),
+                other => {
+                    // A second key of the name is a fault of the sender.
+                    if key == self.key {
+                        return Err(serde::de::Error::duplicate_field(self.key));
+                    }
+                    inner = other;
+                    map.next_value::<IgnoredAny>()?;
+                }
+            }
+        }
+        Ok(found)
+    }
 }
 
 impl Mirror {
@@ -542,16 +736,24 @@ impl Mirror {
             bytes: 0,
             count: 0,
             left_out: 0,
+            too_large: 0,
             malformed: 0,
             generation: [0; 6],
+            confirmed: [0; 6],
             next_generation: 1,
             mode,
             freshness: Freshness::Syncing,
             subs: [Sub::Idle; 6],
             walk: None,
-            next_walk: Duration::ZERO,
+            next_full: Duration::ZERO,
+            next_changes: Duration::ZERO,
+            cursors: [None; 6],
             last_walk: None,
             sweeps: VecDeque::new(),
+            held_sweeps: Vec::new(),
+            lost: None,
+            grace: None,
+            grain_over: None,
             queue: VecDeque::new(),
             next_id: 1,
             retry_at: None,
@@ -569,6 +771,16 @@ impl Mirror {
     /// The bounds.
     pub fn config(&self) -> &Config {
         &self.config
+    }
+
+    /// Sets the most resources and bytes this mirror may hold from now
+    /// on: its share of what all the mirrors of a program may hold
+    /// together, as their owner divides it. A share under what is held
+    /// puts nothing out; the mirror takes nothing new until it is under
+    /// it again.
+    pub fn set_budget(&mut self, max_resources: usize, max_bytes: usize) {
+        self.config.max_resources = max_resources;
+        self.config.max_bytes = max_bytes;
     }
 
     /// Whether what is held is what the source holds.
@@ -607,21 +819,57 @@ impl Mirror {
     }
 
     /// How many times a resource was left out because the mirror was
-    /// full or the resource too large, since the last sync began. Not
-    /// zero means: the source holds more than is shown.
+    /// full, since the last sync or full walk began. Not zero means:
+    /// the source holds more than is shown.
     pub fn left_out(&self) -> usize {
         self.left_out
     }
 
+    /// How many times a resource was passed over because it was larger
+    /// than [`Config::max_resource_bytes`] (or a Node API's whole list
+    /// larger than a page), since the last sync or full walk began.
+    pub fn too_large(&self) -> usize {
+        self.too_large
+    }
+
     /// How many items were skipped because they had no readable ID,
-    /// since the last sync began.
+    /// since the last sync or full walk began.
     pub fn malformed(&self) -> usize {
         self.malformed
     }
 
-    /// The last finished walk, when polled.
+    /// The last finished full walk, when polled.
     pub fn last_walk(&self) -> Option<WalkStats> {
         self.last_walk
+    }
+
+    /// What the sync after a loss did not hold and is kept for now (see
+    /// the module, "A registry that restarts"); `None` when nothing is.
+    pub fn unconfirmed(&self) -> Option<Unconfirmed> {
+        let (since, until) = self.grace?;
+        let count: usize = self
+            .held_sweeps
+            .iter()
+            .map(|s| {
+                let i = s.kind.index();
+                self.store[i].len() - self.confirmed[i]
+            })
+            .sum();
+        (count > 0).then_some(Unconfirmed {
+            count,
+            since,
+            until,
+        })
+    }
+
+    /// Whether a resource held is one the source's last sync or full
+    /// walk held (or one that changed since). Not so while a sync is
+    /// under way, and for what [`Mirror::unconfirmed`] counts.
+    pub fn is_confirmed(&self, kind: Kind, id: Uuid) -> bool {
+        let i = kind.index();
+        self.store[i]
+            .get(&id)
+            .is_some_and(|e| e.seen == self.generation[i])
     }
 
     /// The changes since this was last called.
@@ -672,67 +920,101 @@ impl Mirror {
         }
     }
 
-    /// Takes one resource as the source gave it.
-    fn upsert(&mut self, kind: Kind, value: &Value) {
-        let Some(id) = value
-            .get("id")
-            .and_then(Value::as_str)
-            .and_then(|s| s.parse::<Uuid>().ok())
-        else {
+    /// Takes one resource as the source gave it. `filed` is the ID a
+    /// Grain filed it under: a resource filed under another's ID is not
+    /// taken.
+    fn upsert(&mut self, kind: Kind, raw: &str, filed: Option<Uuid>) {
+        let Some(head) = Head::read(raw) else {
             self.malformed += 1;
             return;
         };
-        if !value.is_object() {
+        let id = head.id;
+        if filed.is_some_and(|filed| filed != id) {
             self.malformed += 1;
             return;
         }
-        let text = value.to_string();
-        let generation = self.generation[kind.index()];
-        let held = self.store[kind.index()].get_mut(&id);
+        let i = kind.index();
+        let generation = self.generation[i];
+        let held = self.store[i].get_mut(&id);
         let old = held.as_ref().map_or(0, |e| e.text.len());
-        let fits = text.len() <= self.config.max_resource_bytes
-            && self.bytes - old + text.len() <= self.config.max_bytes
+        let too_large = raw.len() > self.config.max_resource_bytes;
+        let fits = !too_large
+            && self.bytes - old + raw.len() <= self.config.max_bytes
             && (old > 0 || self.count < self.config.max_resources);
         if !fits {
             // What was held of it stays, marked as seen: it is still
             // there, and an old copy is better than none.
             if let Some(e) = held {
-                e.seen = generation;
+                if e.seen != generation {
+                    e.seen = generation;
+                    self.confirmed[i] += 1;
+                }
             }
-            self.left_out += 1;
+            if too_large {
+                self.too_large += 1;
+            } else {
+                self.left_out += 1;
+            }
             return;
         }
+        let label = clean_label(head.label.as_deref().unwrap_or(""), self.config.label_chars);
         match held {
             Some(e) => {
-                e.seen = generation;
-                if e.text != text {
-                    e.label = clean_label(value, self.config.label_chars);
-                    e.version = version_of(value);
-                    e.text = text;
-                    self.bytes = self.bytes - old + e.text.len();
+                if e.seen != generation {
+                    e.seen = generation;
+                    self.confirmed[i] += 1;
+                }
+                if *e.text != *raw {
+                    e.label = label;
+                    e.version = head.version;
+                    e.text = raw.into();
+                    self.bytes = self.bytes - old + raw.len();
                     self.note(kind, id, Change::Changed);
                 }
             }
             None => {
-                self.bytes += text.len();
+                self.bytes += raw.len();
                 self.count += 1;
+                self.confirmed[i] += 1;
                 let entry = Entry {
-                    label: clean_label(value, self.config.label_chars),
-                    version: version_of(value),
-                    text,
+                    label,
+                    version: head.version,
+                    text: raw.into(),
                     seen: generation,
                 };
-                self.store[kind.index()].insert(id, entry);
+                self.store[i].insert(id, entry);
                 self.note(kind, id, Change::Added);
             }
         }
     }
 
     fn remove(&mut self, kind: Kind, id: Uuid) {
-        if let Some(e) = self.store[kind.index()].remove(&id) {
+        let i = kind.index();
+        if let Some(e) = self.store[i].remove(&id) {
             self.bytes -= e.text.len();
             self.count -= 1;
+            if e.seen == self.generation[i] {
+                self.confirmed[i] -= 1;
+            }
             self.note(kind, id, Change::Removed);
+        }
+    }
+
+    /// One change of a Grain.
+    fn change(&mut self, kind: Kind, item: &Item<'_>) {
+        let id = item
+            .path
+            .map(RawValue::get)
+            .filter(|raw| raw.starts_with('"') && raw.len() <= 64)
+            .and_then(|raw| serde_json::from_str::<String>(raw).ok())
+            .and_then(|path| path.parse::<Uuid>().ok());
+        let Some(id) = id else {
+            self.malformed += 1;
+            return;
+        };
+        match item.post {
+            Some(post) => self.upsert(kind, post.get(), Some(id)),
+            None => self.remove(kind, id),
         }
     }
 
@@ -740,21 +1022,35 @@ impl Mirror {
     /// with it.
     fn begin(&mut self, kind: Kind) {
         self.generation[kind.index()] = self.next_generation;
+        self.confirmed[kind.index()] = 0;
         self.next_generation += 1;
     }
 
     /// Everything of `kind` not seen in its current generation goes, a
-    /// budget's worth at each poll.
+    /// budget's worth at each poll; or, after a loss, when the grace
+    /// time ends.
     fn sweep(&mut self, kind: Kind) {
-        self.sweeps.retain(|s| s.kind != kind);
-        self.sweeps.push_back(Sweep {
+        let sweep = Sweep {
             kind,
             generation: self.generation[kind.index()],
             after: None,
-        });
+        };
+        self.sweeps.retain(|s| s.kind != kind);
+        let held = self.held_sweeps.iter().position(|s| s.kind == kind);
+        match held {
+            // A later reading of a kind whose removals wait: it waits
+            // with them.
+            Some(at) => self.held_sweeps[at] = sweep,
+            None if self.lost.is_some() => self.held_sweeps.push(sweep),
+            None => self.sweeps.push_back(sweep),
+        }
     }
 
-    fn run_sweeps(&mut self) {
+    fn run_sweeps(&mut self, now: Duration) {
+        if self.grace.is_some_and(|(_, until)| until <= now) {
+            self.grace = None;
+            self.sweeps.extend(self.held_sweeps.drain(..));
+        }
         let mut budget = self.config.sweep_budget.max(1);
         while budget > 0 {
             let Some(sweep) = self.sweeps.front().cloned() else {
@@ -824,20 +1120,31 @@ impl Mirror {
     fn fail(&mut self, now: Duration, reason: StaleReason) {
         self.stale(now, reason);
         self.drop_connections();
+        // What the next sync does not hold is kept for the grace time;
+        // removals that waited for an earlier one wait again.
+        let since = self.grace.take().map_or(now, |(since, _)| since);
+        self.lost.get_or_insert(since);
         let wait = self.jitter(self.backoff);
         self.retry_at = Some(now + wait);
+        self.next_full = now + wait;
         self.backoff = (self.backoff * 2).min(self.config.backoff_max);
     }
 
-    fn live(&mut self) {
+    /// A whole sync, or a full walk, has succeeded.
+    fn live(&mut self, now: Duration) {
         self.freshness = Freshness::Live;
         self.backoff = self.config.backoff_first;
+        if let Some(since) = self.lost.take() {
+            if !self.held_sweeps.is_empty() {
+                self.grace = Some((since, now + self.config.grace));
+            }
+        }
     }
 
     fn turn_to_polling(&mut self, now: Duration, why: PolledWhy) {
         self.drop_connections();
         self.mode = Mode::Polled(why);
-        self.next_walk = now;
+        self.next_full = now;
         self.retry_at = None;
         self.stale(now, StaleReason::ChangingToPolling);
     }
@@ -850,6 +1157,9 @@ impl Mirror {
         }
         let mut at: Option<Duration> = None;
         let mut sooner = |d: Duration| at = Some(at.map_or(d, |a| a.min(d)));
+        if let Some((_, until)) = self.grace {
+            sooner(until);
+        }
         for sub in &self.subs {
             if let Sub::Syncing(_, deadline) = sub {
                 sooner(*deadline);
@@ -864,7 +1174,12 @@ impl Mirror {
                     }
                 }
                 Mode::Polled(_) => match &self.walk {
-                    None => sooner(self.next_walk),
+                    None => {
+                        sooner(self.next_full);
+                        if self.asks_changes() {
+                            sooner(self.next_changes);
+                        }
+                    }
                     Some(walk) if walk.call.is_none() => sooner(now),
                     Some(_) => {}
                 },
@@ -879,7 +1194,7 @@ impl Mirror {
         if let Some(call) = self.queue.pop_front() {
             return Some(call);
         }
-        self.run_sweeps();
+        self.run_sweeps(now);
         let late = self
             .subs
             .iter()
@@ -905,6 +1220,7 @@ impl Mirror {
         if self.subs.iter().all(|s| *s == Sub::Idle) {
             // A sync of everything begins.
             self.left_out = 0;
+            self.too_large = 0;
             self.malformed = 0;
         }
         let kind = Kind::ALL[i];
@@ -927,19 +1243,49 @@ impl Mirror {
         })
     }
 
+    /// Whether this mirror asks for what changed between full walks: a
+    /// polled registry that has had a full walk.
+    fn asks_changes(&self) -> bool {
+        self.source.api == Api::Query
+            && self.freshness == Freshness::Live
+            && self.cursors.iter().all(Option::is_some)
+    }
+
+    fn first_step(&self, full: bool) -> Step {
+        if full && self.source.api == Api::Query {
+            Step::Cursor
+        } else {
+            Step::Page
+        }
+    }
+
     fn poll_walk(&mut self, now: Duration) -> Option<Call> {
         if self.walk.is_none() {
-            if now < self.next_walk {
+            let full = if now >= self.next_full {
+                true
+            } else if self.asks_changes() && now >= self.next_changes {
+                false
+            } else {
                 return None;
+            };
+            if full {
+                self.left_out = 0;
+                self.too_large = 0;
+                self.malformed = 0;
+                self.begin(Kind::ALL[0]);
             }
-            self.left_out = 0;
-            self.malformed = 0;
-            self.begin(Kind::ALL[0]);
             self.walk = Some(Walk {
+                full,
                 started: now,
                 kind: 0,
-                since: TaiTime::ZERO,
+                step: self.first_step(full),
+                since: if full {
+                    TaiTime::ZERO
+                } else {
+                    self.cursors[0].unwrap_or(TaiTime::ZERO)
+                },
                 pages: 0,
+                limit: self.config.page_limit.max(1),
                 bytes: 0,
                 calls: 0,
                 call: None,
@@ -953,13 +1299,18 @@ impl Mirror {
         walk.call = Some(id);
         walk.calls += 1;
         let kind = Kind::ALL[walk.kind];
-        let target = match (self.source.api, kind) {
-            (Api::Node, Kind::Node) => "/x-nmos/node/v1.3/self".to_string(),
-            (Api::Node, _) => format!("/x-nmos/node/v1.3/{}", kind.plural()),
-            (Api::Query, _) => format!(
-                "/x-nmos/query/v1.3/{}?paging.limit={}&paging.since={}",
+        let order = if walk.full { "create" } else { "update" };
+        let target = match (self.source.api, kind, walk.step) {
+            (Api::Node, Kind::Node, _) => "/x-nmos/node/v1.3/self".to_string(),
+            (Api::Node, _, _) => format!("/x-nmos/node/v1.3/{}", kind.plural()),
+            (Api::Query, _, Step::Cursor) => format!(
+                "/x-nmos/query/v1.3/{}?paging.order=update&paging.limit=1",
+                kind.plural()
+            ),
+            (Api::Query, _, Step::Page) => format!(
+                "/x-nmos/query/v1.3/{}?paging.order={order}&paging.limit={}&paging.since={}",
                 kind.plural(),
-                self.config.page_limit,
+                walk.limit,
                 walk.since
             ),
         };
@@ -986,6 +1337,9 @@ impl Mirror {
     fn subscribed(&mut self, now: Duration, i: usize, outcome: Outcome) {
         let answer = match outcome {
             Outcome::Failed(failure) => return self.fail(now, StaleReason::Call(failure)),
+            Outcome::TooLarge { .. } => {
+                return self.fail(now, StaleReason::Call(Failure::TooLarge));
+            }
             Outcome::Answer(answer) => answer,
         };
         match answer.status {
@@ -997,21 +1351,23 @@ impl Mirror {
         if answer.body.len() > self.config.subscription_bytes {
             return self.fail(now, StaleReason::Call(Failure::TooLarge));
         }
-        let href = serde_json::from_slice::<Value>(&answer.body)
-            .ok()
-            .and_then(|v| v.get("ws_href").and_then(Value::as_str).map(str::to_string));
-        let Some(href) = href else {
+        #[derive(Deserialize)]
+        struct Subscription {
+            ws_href: String,
+        }
+        let Ok(Subscription { ws_href }) = serde_json::from_slice(&answer.body) else {
             return self.fail(now, StaleReason::BadAnswer);
         };
-        match check_ws_href(&href, self.source.addr.ip()) {
+        match link::check_ws(&ws_href, self.source.addr.ip()) {
             Err(fault) => self.fail(now, StaleReason::Link(fault)),
-            Ok((addr, target)) => {
+            Ok(Link { addr, target }) => {
                 let socket = SocketId(self.id());
                 self.subs[i] = Sub::Opening(socket);
                 self.queue.push_back(Call::Open {
                     socket,
                     addr,
                     target,
+                    first_message_limit: self.config.sync_grain_bytes,
                     message_limit: self.config.grain_bytes,
                     timeout: self.config.call_timeout,
                 });
@@ -1019,8 +1375,53 @@ impl Mirror {
         }
     }
 
+    /// A page was too large to read.
+    fn page_too_large(&mut self, now: Duration, paging_until: Option<String>) {
+        let api = self.source.api;
+        let Some(walk) = self.walk.as_mut() else {
+            return;
+        };
+        walk.call = None;
+        if api == Api::Node {
+            // No paging: this kind of this Node is not read, what is
+            // held of it stays, and the other kinds are read.
+            self.too_large += 1;
+            return self.next_kind(now, false);
+        }
+        if walk.step == Step::Cursor {
+            // One resource was asked for, for the head only.
+            let until = paging_until.and_then(|u| u.parse::<TaiTime>().ok());
+            self.cursors[walk.kind] = Some(until.unwrap_or(TaiTime::ZERO));
+            walk.step = Step::Page;
+            return;
+        }
+        walk.pages += 1;
+        if walk.pages >= self.config.max_pages {
+            return self.fail(now, StaleReason::TooManyPages);
+        }
+        if walk.limit > 1 {
+            walk.limit /= 2;
+            return;
+        }
+        // One resource, too large: passed over by what the head said.
+        let since = walk.since;
+        match paging_until.and_then(|u| u.parse::<TaiTime>().ok()) {
+            Some(until) if until > since => {
+                walk.since = until;
+                if !walk.full {
+                    self.cursors[walk.kind] = Some(until);
+                }
+                self.too_large += 1;
+            }
+            Some(_) => self.fail(now, StaleReason::PagingStuck),
+            None => self.fail(now, StaleReason::Call(Failure::TooLarge)),
+        }
+    }
+
     fn page(&mut self, now: Duration, outcome: Outcome) {
         let answer = match outcome {
+            Outcome::Failed(Failure::TooLarge) => return self.page_too_large(now, None),
+            Outcome::TooLarge { paging_until } => return self.page_too_large(now, paging_until),
             Outcome::Failed(failure) => return self.fail(now, StaleReason::Call(failure)),
             Outcome::Answer(answer) => answer,
         };
@@ -1028,31 +1429,50 @@ impl Mirror {
             return self.fail(now, StaleReason::Status(answer.status));
         }
         if answer.body.len() > self.config.page_bytes {
-            return self.fail(now, StaleReason::Call(Failure::TooLarge));
+            return self.page_too_large(now, answer.paging_until);
         }
         let Some(walk) = self.walk.as_mut() else {
             return;
         };
         walk.call = None;
         walk.bytes += answer.body.len();
-        walk.pages += 1;
         let kind = Kind::ALL[walk.kind];
-        let since = walk.since;
-        let pages = walk.pages;
-        let single = self.source.api == Api::Node && kind == Kind::Node;
-        let items = match serde_json::from_slice::<Value>(&answer.body) {
-            Ok(Value::Array(items)) if !single => items,
-            Ok(one @ Value::Object(_)) if single => vec![one],
-            _ => return self.fail(now, StaleReason::BadAnswer),
-        };
-        for item in &items {
-            self.upsert(kind, item);
+        let until = answer.paging_until.map(|u| u.parse::<TaiTime>());
+        if walk.step == Step::Cursor {
+            // Only the head is wanted: the newest update there is.
+            let Some(Ok(until)) = until else {
+                return self.fail(now, StaleReason::BadAnswer);
+            };
+            self.cursors[walk.kind] = Some(until);
+            walk.step = Step::Page;
+            return;
         }
+        walk.pages += 1;
+        let (since, pages, full, at) = (walk.since, walk.pages, walk.full, walk.kind);
+        walk.limit = (walk.limit * 2).min(self.config.page_limit.max(1));
+        let Ok(text) = core::str::from_utf8(&answer.body) else {
+            return self.fail(now, StaleReason::BadAnswer);
+        };
+        let single = self.source.api == Api::Node && kind == Kind::Node;
+        let read = if single {
+            self.upsert(kind, text.trim(), None);
+            Ok(1)
+        } else {
+            let seed = Elements {
+                mirror: self,
+                kind,
+                changes: false,
+            };
+            let mut de = serde_json::Deserializer::from_str(text);
+            seed.deserialize(&mut de).and_then(|n| de.end().map(|()| n))
+        };
+        let Ok(items) = read else {
+            return self.fail(now, StaleReason::BadAnswer);
+        };
         // More of this kind? Only a Query API pages, and only by its
         // `X-Paging-Until`: no `Link` is followed.
-        let paged = self.source.api == Api::Query && !items.is_empty();
-        if let Some(until) = answer.paging_until.filter(|_| paged) {
-            let Ok(until) = until.parse::<TaiTime>() else {
+        if self.source.api == Api::Query && items > 0 {
+            let Some(Ok(until)) = until else {
                 return self.fail(now, StaleReason::BadAnswer);
             };
             if until <= since {
@@ -1064,41 +1484,73 @@ impl Mirror {
             if let Some(walk) = self.walk.as_mut() {
                 walk.since = until;
             }
+            if !full {
+                self.cursors[at] = Some(until);
+            }
             return;
         }
-        // This kind is read: what was not seen goes.
-        self.sweep(kind);
+        self.next_kind(now, true);
+    }
+
+    /// The walk has done with a kind. `read`: all of it was read, so
+    /// what a full walk did not meet goes.
+    fn next_kind(&mut self, now: Duration, read: bool) {
+        let Some(walk) = self.walk.as_ref() else {
+            return;
+        };
+        let (full, at) = (walk.full, walk.kind);
+        if full && read {
+            self.sweep(Kind::ALL[at]);
+        }
+        let step = self.first_step(full);
+        let next = at + 1;
+        let since = match Kind::ALL.get(next) {
+            Some(_) if !full => self.cursors[next].unwrap_or(TaiTime::ZERO),
+            _ => TaiTime::ZERO,
+        };
+        let limit = self.config.page_limit.max(1);
         let Some(walk) = self.walk.as_mut() else {
             return;
         };
-        walk.kind += 1;
-        walk.since = TaiTime::ZERO;
+        walk.kind = next;
+        walk.step = step;
+        walk.since = since;
         walk.pages = 0;
-        if let Some(next) = Kind::ALL.get(walk.kind).copied() {
-            self.begin(next);
+        walk.limit = limit;
+        if let Some(next) = Kind::ALL.get(next).copied() {
+            if full {
+                self.begin(next);
+            }
             return;
         }
-        // The walk is over. The next begins after an interval that grows
-        // with what this one cost, counted from now: they never overlap.
+        // The walk is over.
         let took = now.saturating_sub(walk.started);
         let (bytes, calls) = (walk.bytes, walk.calls);
+        self.walk = None;
+        self.next_changes = now + self.config.poll_min;
+        if !full {
+            return;
+        }
+        // The next full walk begins after an interval that grows with
+        // what this one cost, counted from now: they never overlap.
+        let least = match self.source.api {
+            Api::Query => self.config.full_min,
+            Api::Node => self.config.poll_min,
+        };
         let by_size =
             Duration::from_secs_f64(bytes as f64 / self.config.poll_bytes_per_sec.max(1) as f64);
-        let next_in = self
-            .config
-            .poll_min
+        let next_in = least
             .max(took.saturating_mul(10))
             .max(by_size)
-            .min(self.config.poll_max.max(self.config.poll_min));
-        self.walk = None;
-        self.next_walk = now + next_in;
+            .min(self.config.poll_max.max(least));
+        self.next_full = now + next_in;
         self.last_walk = Some(WalkStats {
             took,
             bytes,
             calls,
             next_in,
         });
-        self.live();
+        self.live(now);
     }
 
     /// A WebSocket opened: its first Grain is now due.
@@ -1108,17 +1560,30 @@ impl Mirror {
         }
     }
 
+    /// A Grain was over its bound: the first of a subscription, or a
+    /// later one.
+    fn grain_too_large(&mut self, now: Duration, first: bool) {
+        // The next first Grain would be as large: no loop of syncs.
+        let again = self
+            .grain_over
+            .is_some_and(|at| now.saturating_sub(at) <= self.config.poll_max * 2);
+        if first || again {
+            return self.turn_to_polling(now, PolledWhy::GrainTooLarge);
+        }
+        self.grain_over = Some(now);
+        self.fail(now, StaleReason::GrainTooLarge);
+    }
+
     /// A WebSocket ended. One the mirror has already closed is ignored.
     pub fn closed(&mut self, now: Duration, socket: SocketId, why: Closed) {
-        if !self.subs.iter().any(|s| s.socket() == Some(socket)) {
+        let Some(sub) = self.subs.iter_mut().find(|s| s.socket() == Some(socket)) else {
             return;
-        }
+        };
+        let first = !matches!(sub, Sub::Live(_));
         // It is gone: nothing to close.
-        if let Some(sub) = self.subs.iter_mut().find(|s| s.socket() == Some(socket)) {
-            *sub = Sub::Idle;
-        }
+        *sub = Sub::Idle;
         match why {
-            Closed::TooLarge => self.turn_to_polling(now, PolledWhy::GrainTooLarge),
+            Closed::TooLarge => self.grain_too_large(now, first),
             Closed::Other => self.fail(now, StaleReason::SocketClosed),
         }
     }
@@ -1128,118 +1593,85 @@ impl Mirror {
         let Some(i) = self.subs.iter().position(|s| s.socket() == Some(socket)) else {
             return;
         };
-        if text.len() > self.config.grain_bytes {
-            return self.turn_to_polling(now, PolledWhy::GrainTooLarge);
+        let first = !matches!(self.subs[i], Sub::Live(_));
+        let limit = if first {
+            self.config.sync_grain_bytes
+        } else {
+            self.config.grain_bytes
+        };
+        if text.len() > limit {
+            return self.grain_too_large(now, first);
         }
         let kind = Kind::ALL[i];
-        let grain: Option<Value> = serde_json::from_str(text).ok();
-        let data = grain
-            .as_ref()
-            .and_then(|g| g.get("grain"))
-            .and_then(|g| g.get("data"))
-            .and_then(Value::as_array);
-        let Some(data) = data else {
-            return self.fail(now, StaleReason::BadGrain);
-        };
-        let first = !matches!(self.subs[i], Sub::Live(_));
         if first {
             // The first Grain holds everything of its kind.
             self.begin(kind);
         }
-        for item in data {
-            let id = item
-                .get("path")
-                .and_then(Value::as_str)
-                .and_then(|s| s.parse::<Uuid>().ok());
-            let Some(id) = id else {
-                self.malformed += 1;
-                continue;
-            };
-            match item.get("post") {
-                Some(post) if !post.is_null() => {
-                    // A resource filed under another's ID is not taken.
-                    let own = post.get("id").and_then(Value::as_str);
-                    if own.and_then(|s| s.parse::<Uuid>().ok()) == Some(id) {
-                        self.upsert(kind, post);
-                    } else {
-                        self.malformed += 1;
-                    }
-                }
-                _ => self.remove(kind, id),
-            }
+        // `{"grain": {"data": [...]}}`, each change taken as it is read.
+        let seed = Keyed {
+            key: "grain",
+            inner: Keyed {
+                key: "data",
+                inner: Elements {
+                    mirror: self,
+                    kind,
+                    changes: true,
+                },
+            },
+        };
+        let mut de = serde_json::Deserializer::from_str(text);
+        let read = seed.deserialize(&mut de).and_then(|found| {
+            de.end()?;
+            Ok(found.flatten().is_some())
+        });
+        if !matches!(read, Ok(true)) {
+            return self.fail(now, StaleReason::BadGrain);
         }
         if first {
             self.sweep(kind);
             self.subs[i] = Sub::Live(socket);
             if self.subs.iter().all(|s| matches!(s, Sub::Live(_))) {
-                self.live();
+                self.live(now);
             }
         }
     }
-}
-
-fn version_of(value: &Value) -> Option<TaiTime> {
-    value.get("version")?.as_str()?.parse().ok()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn own() -> IpAddr {
-        "192.0.2.5".parse().unwrap()
-    }
-
-    #[test]
-    fn a_ws_href_is_used_only_at_the_sources_own_address() {
-        let ok = |href: &str| check_ws_href(href, own());
-        assert_eq!(
-            ok("ws://192.0.2.5:8010/x-nmos/query/v1.3/subscriptions/a/ws"),
-            Ok((
-                "192.0.2.5:8010".parse().unwrap(),
-                "/x-nmos/query/v1.3/subscriptions/a/ws".into()
-            ))
-        );
-        // Another port of the same host, no port, any case of scheme.
-        assert_eq!(ok("WS://192.0.2.5/ws").unwrap().0.port(), 80);
-        assert_eq!(ok("ws://192.0.2.5:9/ws").unwrap().0.port(), 9);
-        for (href, fault) in [
-            ("wss://192.0.2.5/ws", LinkFault::NotWs),
-            ("http://192.0.2.5/ws", LinkFault::NotWs),
-            ("ws:/192.0.2.5/ws", LinkFault::NotWs),
-            ("", LinkFault::NotWs),
-            ("ws://registry.example/ws", LinkFault::NotAnAddress),
-            ("ws://192.0.2.5@198.51.100.7/ws", LinkFault::NotAnAddress),
-            ("ws://user:pw@192.0.2.5/ws", LinkFault::NotAnAddress),
-            ("ws://192.0.2.5:99999/ws", LinkFault::NotAnAddress),
-            ("ws://0xc0.0.2.5/ws", LinkFault::NotAnAddress),
-            ("ws://3221225989/ws", LinkFault::NotAnAddress),
-            ("ws://2001:db8::1/ws", LinkFault::NotAnAddress),
-            ("ws://[192.0.2.5]/ws", LinkFault::NotAnAddress),
-            ("ws://198.51.100.7/ws", LinkFault::Elsewhere),
-            ("ws://127.0.0.1/ws", LinkFault::Elsewhere),
-            ("ws://[2001:db8::1]:80/ws", LinkFault::Elsewhere),
-            ("ws://192.0.2.5", LinkFault::BadPath),
-            ("ws://192.0.2.5/a b", LinkFault::BadPath),
-            ("ws://192.0.2.5/a\r\nX: y", LinkFault::BadPath),
-            ("ws://192.0.2.5/a#b", LinkFault::BadPath),
-        ] {
-            assert_eq!(ok(href), Err(fault), "{href:?}");
-        }
-        let long = format!("ws://192.0.2.5/{}", "a".repeat(1_024));
-        assert_eq!(ok(&long), Err(LinkFault::BadPath));
-        // An IPv6 source, and an IPv4 source seen as mapped.
-        let v6: IpAddr = "2001:db8::1".parse().unwrap();
-        assert!(check_ws_href("ws://[2001:db8::1]:8010/ws", v6).is_ok());
-        let mapped: IpAddr = "::ffff:192.0.2.5".parse().unwrap();
-        assert!(check_ws_href("ws://192.0.2.5/ws", mapped).is_ok());
-    }
-
     #[test]
     fn a_label_is_cut_and_cleaned() {
-        let v = serde_json::json!({"label": "a\u{1b}[31mb\nc\u{85}d"});
-        assert_eq!(clean_label(&v, 64), "a [31mb c d");
-        assert_eq!(clean_label(&v, 3), "a [");
-        assert_eq!(clean_label(&serde_json::json!({"label": 5}), 64), "");
+        let label = "a\u{1b}[31mb\nc\u{85}d";
+        assert_eq!(&*clean_label(label, 64), "a [31mb c d");
+        assert_eq!(&*clean_label(label, 3), "a [");
+    }
+
+    #[test]
+    fn a_resources_head_is_read_without_its_body() {
+        let head = Head::read(r#"{"label":"L","x":[1,{"id":"no"}],"id":"5a5a5a5a-0000-4000-8000-000000000001","version":"7:5"}"#).unwrap();
+        assert_eq!(head.id.to_string(), "5a5a5a5a-0000-4000-8000-000000000001");
+        assert_eq!(
+            (head.label.as_deref(), head.version),
+            (Some("L"), "7:5".parse().ok())
+        );
+        // A label or a version of another type is no label, not a fault.
+        let head =
+            Head::read(r#"{"id":"5a5a5a5a-0000-4000-8000-000000000001","label":5,"version":[]}"#)
+                .unwrap();
+        assert_eq!((head.label, head.version), (None, None));
+        for bad in [
+            "[]",
+            r#"["5a5a5a5a-0000-4000-8000-000000000001"]"#,
+            "{}",
+            r#"{"id":5}"#,
+            r#"{"id":"x"}"#,
+            r#"{"id":"5a5a5a5a-0000-4000-8000-000000000001","id":"5a5a5a5a-0000-4000-8000-000000000002"}"#,
+            r#"{"id":"5a5a5a5a-0000-4000-8000-000000000001""#,
+            "null",
+        ] {
+            assert!(Head::read(bad).is_none(), "{bad}");
+        }
     }
 }

@@ -1,0 +1,296 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 Chase Fiore
+
+//! Every link a registry or a Node gives is read here, whatever it is
+//! for: a subscription's `ws_href`, a Node's `href` and
+//! `api.endpoints`, a Device's `controls[].href`, a Sender's
+//! `manifest_href`.
+//!
+//! A link is somebody else's text that tells this program where to
+//! connect, so a hostile source could aim it at a third party, or at
+//! this machine itself. A link is used only when:
+//!
+//! - its scheme is the one expected (`http` or `ws`; this crate has no
+//!   TLS);
+//! - it has no userinfo (`user@host`);
+//! - it has no control character, space or backslash anywhere;
+//! - its host is an IP address literal, written the plain way: no name
+//!   is ever looked up for a link;
+//! - its host is not a loopback address, unless the source it came from
+//!   was itself reached on loopback, and is never the unspecified
+//!   address.
+//!
+//! Two rules are the caller's, because they need what this crate does
+//! not have: the address must be one its peer filter admits (the local
+//! subnets and what a person allowed), and no redirect is followed. And
+//! nothing is fetched on sight: a `manifest_href` or a `controls[].href`
+//! is called only when a person acts on that resource.
+
+use std::net::{IpAddr, SocketAddr};
+
+/// The scheme a link must have.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Scheme {
+    /// `http://`.
+    Http,
+    /// `ws://`.
+    Ws,
+}
+
+/// Why a link is not used.
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LinkFault {
+    /// A control character, a space or a backslash in it.
+    Character,
+    /// Not the scheme expected.
+    Scheme,
+    /// It has userinfo (`user@`).
+    Userinfo,
+    /// Its host is not an IP address literal with an optional port, or
+    /// is the unspecified address.
+    NotAnAddress,
+    /// It points at a loopback address, and its source was not reached
+    /// on loopback.
+    Loopback,
+    /// It must point at its source's own address, and points elsewhere.
+    Elsewhere,
+    /// Its path is too long or has a fragment, or it has none where one
+    /// is needed.
+    BadPath,
+}
+
+impl core::fmt::Display for LinkFault {
+    /// For a person: "link refused: ...".
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str(match self {
+            LinkFault::Character => "link refused: a character that has no place in a link",
+            LinkFault::Scheme => "link refused: not http or ws",
+            LinkFault::Userinfo => "link refused: userinfo",
+            LinkFault::NotAnAddress => "link refused: not an address",
+            LinkFault::Loopback => "link refused: loopback",
+            LinkFault::Elsewhere => "link refused: not at its registry's address",
+            LinkFault::BadPath => "link refused: its path",
+        })
+    }
+}
+
+/// A link that may be used.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Link {
+    /// Where to connect (port 80 when the link names none).
+    pub addr: SocketAddr,
+    /// The request target: the link's path and query, `/` when it has
+    /// none.
+    pub target: String,
+}
+
+/// An IPv4-mapped IPv6 address as the IPv4 address it is.
+fn plain(ip: IpAddr) -> IpAddr {
+    match ip {
+        IpAddr::V6(v6) => v6.to_ipv4_mapped().map_or(ip, IpAddr::V4),
+        v4 => v4,
+    }
+}
+
+/// Whether two addresses are the same host.
+pub(crate) fn same_host(a: IpAddr, b: IpAddr) -> bool {
+    plain(a) == plain(b)
+}
+
+/// The longest request target taken from a link.
+pub const MAX_TARGET_BYTES: usize = 1_024;
+
+/// Reads `href`, which came from the source reached at `from`, and lets
+/// it through only by the rules of this module.
+pub fn check(href: &str, scheme: Scheme, from: IpAddr) -> Result<Link, LinkFault> {
+    if href
+        .chars()
+        .any(|c| c.is_control() || c.is_whitespace() || c == '\\')
+    {
+        return Err(LinkFault::Character);
+    }
+    let prefix = match scheme {
+        Scheme::Http => "http://",
+        Scheme::Ws => "ws://",
+    };
+    let rest = href
+        .get(..prefix.len())
+        .filter(|s| s.eq_ignore_ascii_case(prefix))
+        .map(|_| &href[prefix.len()..])
+        .ok_or(LinkFault::Scheme)?;
+    let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let (authority, tail) = rest.split_at(end);
+    if authority.contains('@') {
+        return Err(LinkFault::Userinfo);
+    }
+    // An address literal with an optional port, as `std` reads them:
+    // four decimal parts, or brackets around IPv6. No other spelling of
+    // an address (hex, one number, a zone) is taken.
+    let addr: SocketAddr = match authority.parse::<SocketAddr>() {
+        Ok(addr) => addr,
+        Err(_) => {
+            let bracketed = authority
+                .strip_prefix('[')
+                .and_then(|h| h.strip_suffix(']'));
+            let ip: IpAddr = bracketed
+                .unwrap_or(authority)
+                .parse()
+                .map_err(|_| LinkFault::NotAnAddress)?;
+            if ip.is_ipv6() != bracketed.is_some() {
+                return Err(LinkFault::NotAnAddress);
+            }
+            SocketAddr::new(ip, 80)
+        }
+    };
+    let ip = plain(addr.ip());
+    if ip.is_unspecified() || addr.port() == 0 {
+        return Err(LinkFault::NotAnAddress);
+    }
+    if ip.is_loopback() && !plain(from).is_loopback() {
+        return Err(LinkFault::Loopback);
+    }
+    if tail.len() > MAX_TARGET_BYTES || tail.contains('#') {
+        return Err(LinkFault::BadPath);
+    }
+    let target = match tail.chars().next() {
+        None => "/".to_string(),
+        Some('/') => tail.to_string(),
+        // A query with no path.
+        Some(_) => format!("/{tail}"),
+    };
+    Ok(Link { addr, target })
+}
+
+/// Reads a subscription's `ws_href`: by [`check`], and at the address of
+/// the registry that gave it (`own`), whatever the port. It must have a
+/// path.
+pub fn check_ws(href: &str, own: IpAddr) -> Result<Link, LinkFault> {
+    let link = check(href, Scheme::Ws, own)?;
+    if !same_host(link.addr.ip(), own) {
+        return Err(LinkFault::Elsewhere);
+    }
+    if link.target == "/" && !href.ends_with('/') {
+        return Err(LinkFault::BadPath);
+    }
+    Ok(link)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn own() -> IpAddr {
+        "192.0.2.5".parse().unwrap()
+    }
+
+    #[test]
+    fn a_ws_href_is_used_only_at_the_sources_own_address() {
+        let ok = |href: &str| check_ws(href, own());
+        assert_eq!(
+            ok("ws://192.0.2.5:8010/x-nmos/query/v1.3/subscriptions/a/ws"),
+            Ok(Link {
+                addr: "192.0.2.5:8010".parse().unwrap(),
+                target: "/x-nmos/query/v1.3/subscriptions/a/ws".into()
+            })
+        );
+        // Another port of the same host (other makers' registries serve
+        // their WebSockets on one), no port, any case of scheme.
+        assert_eq!(ok("WS://192.0.2.5/ws").unwrap().addr.port(), 80);
+        assert_eq!(ok("ws://192.0.2.5:9/ws").unwrap().addr.port(), 9);
+        for (href, fault) in [
+            ("wss://192.0.2.5/ws", LinkFault::Scheme),
+            ("http://192.0.2.5/ws", LinkFault::Scheme),
+            ("ws:/192.0.2.5/ws", LinkFault::Scheme),
+            ("", LinkFault::Scheme),
+            ("ws://registry.example/ws", LinkFault::NotAnAddress),
+            ("ws://192.0.2.5@198.51.100.7/ws", LinkFault::Userinfo),
+            ("ws://user:pw@192.0.2.5/ws", LinkFault::Userinfo),
+            ("ws://@192.0.2.5/ws", LinkFault::Userinfo),
+            ("ws://192.0.2.5:99999/ws", LinkFault::NotAnAddress),
+            ("ws://192.0.2.5:0/ws", LinkFault::NotAnAddress),
+            ("ws://0xc0.0.2.5/ws", LinkFault::NotAnAddress),
+            ("ws://3221225989/ws", LinkFault::NotAnAddress),
+            ("ws://192.0.2.05/ws", LinkFault::NotAnAddress),
+            ("ws://2001:db8::1/ws", LinkFault::NotAnAddress),
+            ("ws://[192.0.2.5]/ws", LinkFault::NotAnAddress),
+            ("ws://[2001:db8::1%eth0]/ws", LinkFault::NotAnAddress),
+            ("ws://0.0.0.0/ws", LinkFault::NotAnAddress),
+            ("ws://[::]/ws", LinkFault::NotAnAddress),
+            ("ws://198.51.100.7/ws", LinkFault::Elsewhere),
+            ("ws://[2001:db8::1]:80/ws", LinkFault::Elsewhere),
+            ("ws://127.0.0.1/ws", LinkFault::Loopback),
+            ("ws://[::1]/ws", LinkFault::Loopback),
+            ("ws://[::ffff:127.0.0.1]/ws", LinkFault::Loopback),
+            ("ws://127.8.9.10/ws", LinkFault::Loopback),
+            ("ws://192.0.2.5", LinkFault::BadPath),
+            ("ws://192.0.2.5/a#b", LinkFault::BadPath),
+            ("ws://192.0.2.5/a b", LinkFault::Character),
+            ("ws://192.0.2.5/a\r\nX: y", LinkFault::Character),
+            ("ws://192.0.2.5/a\u{85}", LinkFault::Character),
+            ("ws://192.0.2.5\\@198.51.100.7/ws", LinkFault::Character),
+            ("ws://192.0.2.5/\u{a0}", LinkFault::Character),
+            (" ws://192.0.2.5/ws", LinkFault::Character),
+        ] {
+            assert_eq!(ok(href), Err(fault), "{href:?}");
+        }
+        let long = format!("ws://192.0.2.5/{}", "a".repeat(MAX_TARGET_BYTES));
+        assert_eq!(ok(&long), Err(LinkFault::BadPath));
+        // An IPv6 source, and an IPv4 source seen as mapped.
+        let v6: IpAddr = "2001:db8::1".parse().unwrap();
+        assert!(check_ws("ws://[2001:db8::1]:8010/ws", v6).is_ok());
+        let mapped: IpAddr = "::ffff:192.0.2.5".parse().unwrap();
+        assert!(check_ws("ws://192.0.2.5/ws", mapped).is_ok());
+    }
+
+    #[test]
+    fn loopback_is_taken_only_from_a_source_on_loopback() {
+        // The review of 12-22, finding 6: a registry on the network could
+        // send this program to its own machine.
+        let lan = own();
+        let local: IpAddr = "127.0.0.1".parse().unwrap();
+        let local6: IpAddr = "::1".parse().unwrap();
+        for href in [
+            "http://127.0.0.1:8080/x-nmos/connection/v1.1/",
+            "http://[::1]:8080/sdp",
+            "http://127.0.0.2/",
+        ] {
+            assert_eq!(check(href, Scheme::Http, lan), Err(LinkFault::Loopback));
+            assert!(check(href, Scheme::Http, local).is_ok(), "{href}");
+            assert!(check(href, Scheme::Http, local6).is_ok(), "{href}");
+        }
+        // A registry on loopback may name a device on the network: the
+        // caller's peer filter decides that.
+        assert!(check("http://192.0.2.9/sdp", Scheme::Http, local).is_ok());
+        // An `http` link may point at another host than its source (a
+        // Device's controls are on its Node, not on the registry).
+        let link = check("http://198.51.100.7:3212/x?y=1", Scheme::Http, lan).unwrap();
+        assert_eq!(link.addr, "198.51.100.7:3212".parse().unwrap());
+        assert_eq!(link.target, "/x?y=1");
+        // No path is `/`; a query alone keeps its place.
+        assert_eq!(
+            check("http://192.0.2.9", Scheme::Http, lan).unwrap().target,
+            "/"
+        );
+        assert_eq!(
+            check("http://192.0.2.9?a=b", Scheme::Http, lan)
+                .unwrap()
+                .target,
+            "/?a=b"
+        );
+        assert_eq!(
+            check("http://u@192.0.2.9/", Scheme::Http, lan),
+            Err(LinkFault::Userinfo)
+        );
+        assert_eq!(
+            check("https://192.0.2.9/", Scheme::Http, lan),
+            Err(LinkFault::Scheme)
+        );
+        assert_eq!(
+            check("ws://192.0.2.9/", Scheme::Http, lan),
+            Err(LinkFault::Scheme)
+        );
+        // What a person reads.
+        assert_eq!(LinkFault::Loopback.to_string(), "link refused: loopback");
+    }
+}
