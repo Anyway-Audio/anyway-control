@@ -34,7 +34,7 @@ use anyway_control_device::ocp1::{
     decode_pdu, encode_pdu, Command, Framer, KeepAlive, Params, Pdu,
 };
 use anyway_control_device::{Block, Device, DeviceInfo, Handle, Limits};
-use anyway_control_net::device::{serve_tcp, DeviceHandle};
+use anyway_control_net::device::{DeviceHandle, Server};
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicIsize, Ordering};
 use std::time::{Duration, Instant};
@@ -578,7 +578,11 @@ async fn hostile_tcp_peers_beside_a_good_one() {
     let pdus = session(&dev, &channels);
     let root = dev.root().ono();
     let gain = channels[0].gain.ono();
-    let (server, handle) = serve_tcp(dev, "127.0.0.1:0").await.unwrap();
+    let (server, handle) = Server::open_to_everyone(dev)
+        .tcp("127.0.0.1:0".parse().unwrap())
+        .start()
+        .await
+        .unwrap();
     let addr = server.local_addr();
     let run = tokio::spawn(server.run());
 

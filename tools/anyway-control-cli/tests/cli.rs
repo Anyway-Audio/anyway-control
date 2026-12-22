@@ -57,7 +57,7 @@ fn amp_both() -> (SocketAddr, SocketAddr) {
                     .unwrap();
             }
             let loopback: SocketAddr = "127.0.0.1:0".parse().unwrap();
-            let (server, _handle) = Server::builder(device)
+            let (server, _handle) = Server::open_to_everyone(device)
                 .tcp(loopback)
                 .web(loopback, WebOptions::new(&[]))
                 .start()

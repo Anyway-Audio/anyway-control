@@ -279,7 +279,7 @@ gives the kind as a number.
 **A store that cannot be opened stops the server.** When the folder or a
 file in it is not this account's alone, or the key does not read, there is
 nothing to serve with, and serving without it would be a device open to
-everyone. `ServerBuilder::security` takes the answer of `open_folder` as it
+everyone. `Server::secured` takes the answer of `open_folder` as it
 is; given an error, `start` fails with it before it binds a port. (A store
 that opens but is damaged or gone is the other case, below: the device
 serves, secured, with nobody approved.) An error that keeps a device off
@@ -359,7 +359,7 @@ approved.
 ## What a host does (Anyway Route, others)
 
 1. Turn on feature `secure`; `Security::open_folder` beside its settings,
-   its answer, the error too, to `ServerBuilder::security`, and
+   its answer, the error too, to `Server::secured`, and
    `secure_tcp`. **Never start the control listener without it because it
    did not open.** Show `fault()`.
 2. Give local commands, and a page on the device's own machine, for: who

@@ -181,7 +181,7 @@ struct Shared {
     fault: Option<&'static str>,
 }
 
-/// What [`ServerBuilder::security`](crate::device::ServerBuilder::security)
+/// What [`Server::secured`](crate::device::Server::secured)
 /// takes: a [`Security`], or the answer of [`Security::open_folder`] as it
 /// is, so that a store that did not open stops the server and is not passed
 /// over.
@@ -200,7 +200,7 @@ impl From<io::Result<Security>> for Opened {
 }
 
 /// A device's secure control: hand it to
-/// [`ServerBuilder::security`](crate::device::ServerBuilder::security) and
+/// [`Server::secured`](crate::device::Server::secured) and
 /// keep a clone for the host's own commands. Its methods are the device's
 /// own machine speaking: call them only for someone who has an account on
 /// it (a local command, a settings window), never for a request that came
@@ -476,9 +476,9 @@ impl Security {
     /// not read, a folder that is not this account's alone to write, or a
     /// file others can read is an error. **Do not serve without it then**:
     /// that would be a device open to everyone. Pass the answer, the error
-    /// too, to [`ServerBuilder::security`](crate::device::ServerBuilder::security),
+    /// too, to [`Server::secured`](crate::device::Server::secured),
     /// which refuses to start.
-    #[must_use = "a server without it is open to everyone: pass it to ServerBuilder::security, the error too"]
+    #[must_use = "a server without it is open to everyone: pass it to Server::secured, the error too"]
     pub fn open_folder(name: &str, path: impl Into<PathBuf>) -> io::Result<Security> {
         let mut folder = Folder::new(path)?;
         let l = folder.load()?;

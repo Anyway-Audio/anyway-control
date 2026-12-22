@@ -306,10 +306,14 @@ pub struct DeviceHandle {
     refused: Arc<AtomicU64>,
 }
 
-/// Binds `addr` for `device`: [`Server::builder`] with one TCP
-/// listener, at the first of the addresses `addr` resolves to that binds,
+/// Binds `addr` for `device`, open to everyone who may connect
+/// ([`Server::open_to_everyone`]), with one TCP listener, at the first of the addresses `addr` resolves to that binds,
 /// under the port rule of [`ServerBuilder::tcp`]. Nothing is accepted
 /// until [`Server::run`] runs.
+#[deprecated(
+    since = "0.1.0-beta.8",
+    note = "say who may change the device: `Server::secured(device, security).tcp(addr).start()` for approved controllers (feature `secure`), or `Server::open_to_everyone(device).tcp(addr).start()` for what this does"
+)]
 pub async fn serve_tcp(
     device: Device,
     addr: impl ToSocketAddrs,
@@ -317,7 +321,12 @@ pub async fn serve_tcp(
     let mut last = None;
     for a in tokio::net::lookup_host(addr).await? {
         match bind_listener(a, ListenerKind::Tcp, false).await {
-            Ok(listener) => return Server::builder(device).tcp_listener(listener).start().await,
+            Ok(listener) => {
+                return Server::open_to_everyone(device)
+                    .tcp_listener(listener)
+                    .start()
+                    .await
+            }
             Err(e) => last = Some(e),
         }
     }
@@ -446,30 +455,9 @@ impl ServerBuilder {
         })
     }
 
-    /// Holds the server to `security`: who may change the device
-    /// ([`Security`](crate::secure::Security), feature `secure`). A new one
-    /// leaves the device open until its owner turns it on
-    /// ([`Mode::Open`](crate::secure::Mode)), but lets only an
-    /// approved admin silence it or lock its managers or root block. Once on, it decides over the
-    /// access policy: a peer that is neither approved nor this machine gets
-    /// at most a read-only session, a stream handed over with
-    /// [`DeviceHandle::accept_stream`] included (say who it is with
-    /// [`DeviceHandle::accept_stream_as`]). Its rule is asked before the
-    /// device's authorizer, and its object is added to the device.
-    ///
-    /// Give it what [`Security::open_folder`](crate::secure::Security::open_folder)
-    /// answered as it is, the error too: [`ServerBuilder::start`] then fails
-    /// with it and binds nothing. A host whose store does not open must not
-    /// serve without one, which would be open to everyone.
-    #[cfg(feature = "secure")]
-    pub fn security(mut self, security: impl Into<crate::secure::Opened>) -> Self {
-        self.security = Some(security.into().0);
-        self
-    }
-
     /// Adds a secure listener to bind at `addr`: OCP.1 over TLS 1.3 with
     /// both ends' keys proved (feature `secure`). It needs
-    /// [`ServerBuilder::security`]; the port rule is
+    /// [`Server::secured`]; the port rule is
     /// [`ServerBuilder::tcp`]'s.
     #[cfg(feature = "secure")]
     pub fn secure_tcp(mut self, addr: SocketAddr) -> Self {
@@ -561,7 +549,7 @@ impl ServerBuilder {
                     continue;
                 }
                 Wanted::Tls(_) => {
-                    let e = "a secure listener needs ServerBuilder::security";
+                    let e = "a secure listener needs Server::secured";
                     return Err(io::Error::new(io::ErrorKind::InvalidInput, e));
                 }
                 w => w,
@@ -1595,9 +1583,38 @@ impl State {
 }
 
 impl Server {
-    /// A server for `device`, with the listeners to be added to the
-    /// builder.
-    pub fn builder(device: Device) -> ServerBuilder {
+    /// A server for `device` that approved controllers only may change:
+    /// `security` says who ([`Security`](crate::secure::Security), feature
+    /// `secure`). Add its listeners to the builder.
+    ///
+    /// Give it what [`Security::open_folder`](crate::secure::Security::open_folder)
+    /// answered as it is, the error too: [`ServerBuilder::start`] then fails
+    /// with it and binds nothing. A host whose store does not open must not
+    /// fall back to [`Server::open_to_everyone`].
+    ///
+    /// A new `Security` leaves the device open until its owner turns it on
+    /// ([`Mode::Open`](crate::secure::Mode)), but lets only an approved admin
+    /// silence it or lock its managers or root block. Once on, it decides
+    /// over the access policy: a peer that is neither approved nor this
+    /// machine gets at most a read-only session, a stream handed over with
+    /// [`DeviceHandle::accept_stream`] included (say who it is with
+    /// [`DeviceHandle::accept_stream_as`]). Its rule is asked before the
+    /// device's authorizer, and its object is added to the device.
+    #[cfg(feature = "secure")]
+    pub fn secured(device: Device, security: impl Into<crate::secure::Opened>) -> ServerBuilder {
+        ServerBuilder {
+            security: Some(security.into().0),
+            ..Server::open_to_everyone(device)
+        }
+    }
+
+    /// A server for `device` that **everyone who may connect can change**,
+    /// with no login: by default this machine and every host on its local
+    /// subnets. Add its listeners to the builder.
+    /// [`ServerBuilder::peer_filter`] and [`ServerBuilder::access_policy`]
+    /// narrow it by address, which a host on the same network can forge. For
+    /// approved controllers only, `Server::secured` (feature `secure`).
+    pub fn open_to_everyone(device: Device) -> ServerBuilder {
         ServerBuilder {
             device,
             wanted: Vec::new(),
@@ -1609,6 +1626,15 @@ impl Server {
             streams_only: false,
             closing: (DEFAULT_MAX_CLOSING, DEFAULT_MAX_LAST_BYTES),
         }
+    }
+
+    /// [`Server::open_to_everyone`], under the name it had.
+    #[deprecated(
+        since = "0.1.0-beta.8",
+        note = "say who may change the device: `Server::secured(device, security)` for approved controllers (feature `secure`), or `Server::open_to_everyone(device)` for what this does"
+    )]
+    pub fn builder(device: Device) -> ServerBuilder {
+        Server::open_to_everyone(device)
     }
 
     /// Every listener, in the order the builder was given them, with the

@@ -11,7 +11,7 @@ use anyway_control_device::ocp1::{
     decode_pdu, encode_pdu, Command, Framer, KeepAlive, Params, Pdu,
 };
 use anyway_control_device::{Device, DeviceInfo, Limits};
-use anyway_control_net::device::{serve_tcp, Bound, ListenerKind, Server};
+use anyway_control_net::device::{Bound, ListenerKind, Server};
 use std::future::Future;
 use std::net::SocketAddr;
 use std::pin::Pin;
@@ -177,7 +177,7 @@ fn one_session(min_idle_evict_ms: u64) -> Limits {
 /// `Pending` between them) is served end to end.
 #[tokio::test]
 async fn a_one_byte_pipe_is_served() {
-    let (server, handle) = Server::builder(device(Limits::default()))
+    let (server, handle) = Server::open_to_everyone(device(Limits::default()))
         .streams_only()
         .start()
         .await
@@ -214,7 +214,7 @@ async fn a_one_byte_pipe_is_served() {
 /// silently.
 #[tokio::test]
 async fn accept_stream_after_the_server_stopped_is_false() {
-    let (server, handle) = Server::builder(device(Limits::default()))
+    let (server, handle) = Server::open_to_everyone(device(Limits::default()))
         .streams_only()
         .start()
         .await
@@ -232,7 +232,7 @@ async fn accept_stream_after_the_server_stopped_is_false() {
 #[tokio::test]
 async fn two_listeners_share_one_session_table() {
     let local: SocketAddr = "127.0.0.1:0".parse().unwrap();
-    let (server, _handle) = Server::builder(device(one_session(30_000)))
+    let (server, _handle) = Server::open_to_everyone(device(one_session(30_000)))
         .tcp(local)
         .tcp(local)
         .start()
@@ -262,7 +262,7 @@ async fn a_listener_that_cannot_bind_fails_start_and_leaves_nothing_bound() {
     let held = in_range();
     let taken = held.local_addr().unwrap();
     let free = in_range().local_addr().unwrap();
-    let e = Server::builder(device(Limits::default()))
+    let e = Server::open_to_everyone(device(Limits::default()))
         .tcp(free)
         .tcp(taken)
         .start()
@@ -277,7 +277,9 @@ async fn a_listener_that_cannot_bind_fails_start_and_leaves_nothing_bound() {
 /// (a window far longer than the test). No timing is relied on.
 #[tokio::test]
 async fn a_full_table_refuses_a_newcomer_while_the_session_is_fresh() {
-    let (server, _handle) = serve_tcp(device(one_session(3_600_000)), "127.0.0.1:0")
+    let (server, _handle) = Server::open_to_everyone(device(one_session(3_600_000)))
+        .tcp("127.0.0.1:0".parse().unwrap())
+        .start()
         .await
         .unwrap();
     let addr = server.local_addr();
@@ -296,7 +298,9 @@ async fn a_full_table_refuses_a_newcomer_while_the_session_is_fresh() {
 /// Only more time passing than the window is relied on.
 #[tokio::test]
 async fn eviction_closes_the_evicted_socket_and_serves_the_newcomer() {
-    let (server, _handle) = serve_tcp(device(one_session(50)), "127.0.0.1:0")
+    let (server, _handle) = Server::open_to_everyone(device(one_session(50)))
+        .tcp("127.0.0.1:0".parse().unwrap())
+        .start()
         .await
         .unwrap();
     let addr = server.local_addr();
@@ -367,7 +371,9 @@ impl AsyncRead for Endless {
 #[test]
 fn an_always_ready_stream_does_not_starve_the_runtime() {
     within_real_time(|| async {
-        let (server, handle) = serve_tcp(device(Limits::default()), "127.0.0.1:0")
+        let (server, handle) = Server::open_to_everyone(device(Limits::default()))
+            .tcp("127.0.0.1:0".parse().unwrap())
+            .start()
             .await
             .unwrap();
         let addr = server.local_addr();
@@ -459,7 +465,9 @@ impl AsyncWrite for Interrupting {
 #[test]
 fn a_stream_interrupted_for_ever_does_not_hang_the_server() {
     within_real_time(|| async {
-        let (server, handle) = serve_tcp(device(Limits::default()), "127.0.0.1:0")
+        let (server, handle) = Server::open_to_everyone(device(Limits::default()))
+            .tcp("127.0.0.1:0".parse().unwrap())
+            .start()
             .await
             .unwrap();
         let addr = server.local_addr();
@@ -480,7 +488,9 @@ fn a_stream_interrupted_for_ever_does_not_hang_the_server() {
 #[test]
 fn a_stream_interrupted_for_ever_is_given_up() {
     within_real_time(|| async {
-        let (server, handle) = serve_tcp(device(Limits::default()), "127.0.0.1:0")
+        let (server, handle) = Server::open_to_everyone(device(Limits::default()))
+            .tcp("127.0.0.1:0".parse().unwrap())
+            .start()
             .await
             .unwrap();
         tokio::spawn(server.run());
@@ -542,7 +552,7 @@ impl AsyncWrite for Recording {
 /// (so a TLS stream can send its close) before dropping it.
 #[tokio::test]
 async fn a_closed_session_s_stream_is_shut_down() {
-    let (server, handle) = Server::builder(device(Limits::default()))
+    let (server, handle) = Server::open_to_everyone(device(Limits::default()))
         .streams_only()
         .start()
         .await
@@ -571,7 +581,7 @@ async fn a_closed_session_s_stream_is_shut_down() {
 /// reads leaves, outside every bound of the device.
 #[tokio::test]
 async fn a_large_answer_is_offered_in_pieces() {
-    let (server, handle) = Server::builder(device(Limits::default()))
+    let (server, handle) = Server::open_to_everyone(device(Limits::default()))
         .streams_only()
         .start()
         .await
@@ -596,7 +606,9 @@ async fn a_large_answer_is_offered_in_pieces() {
 /// A session with a heartbeat is never the one evicted.
 #[tokio::test]
 async fn a_peer_with_a_heartbeat_keeps_its_seat() {
-    let (server, _handle) = serve_tcp(device(one_session(50)), "127.0.0.1:0")
+    let (server, _handle) = Server::open_to_everyone(device(one_session(50)))
+        .tcp("127.0.0.1:0".parse().unwrap())
+        .start()
         .await
         .unwrap();
     let addr = server.local_addr();
@@ -614,8 +626,10 @@ async fn a_peer_with_a_heartbeat_keeps_its_seat() {
 }
 
 #[tokio::test]
-async fn serve_tcp_is_the_builder_with_one_listener() {
-    let (server, _handle) = serve_tcp(device(Limits::default()), "127.0.0.1:0")
+async fn one_tcp_listener_is_bound() {
+    let (server, _handle) = Server::open_to_everyone(device(Limits::default()))
+        .tcp("127.0.0.1:0".parse().unwrap())
+        .start()
         .await
         .unwrap();
     let addr = server.local_addr();
@@ -646,7 +660,7 @@ async fn tcp_ports_are_held_to_the_dynamic_range() {
     assert!(!port_allowed(ListenerKind::Tcp, 49151));
     assert!(!port_allowed(ListenerKind::Tcp, 80));
     for port in [1u16, 8080, 49151] {
-        let e = Server::builder(device(Limits::default()))
+        let e = Server::open_to_everyone(device(Limits::default()))
             .tcp(SocketAddr::from(([127, 0, 0, 1], port)))
             .start()
             .await
@@ -662,7 +676,7 @@ async fn tcp_ports_are_held_to_the_dynamic_range() {
         .ok()
     });
     if let Some(listener) = outside {
-        let e = Server::builder(device(Limits::default()))
+        let e = Server::open_to_everyone(device(Limits::default()))
             .tcp_listener(listener)
             .start()
             .await
@@ -670,14 +684,16 @@ async fn tcp_ports_are_held_to_the_dynamic_range() {
         assert_eq!(e.kind(), std::io::ErrorKind::InvalidInput);
     }
     for _ in 0..16 {
-        let (server, _) = Server::builder(device(Limits::default()))
+        let (server, _) = Server::open_to_everyone(device(Limits::default()))
             .tcp("127.0.0.1:0".parse().unwrap())
             .start()
             .await
             .unwrap();
         assert!(DYNAMIC_PORTS.contains(&server.local_addr().port()));
         let (server, _) =
-            anyway_control_net::device::serve_tcp(device(Limits::default()), "127.0.0.1:0")
+            anyway_control_net::device::Server::open_to_everyone(device(Limits::default()))
+                .tcp("127.0.0.1:0".parse().unwrap())
+                .start()
                 .await
                 .unwrap();
         assert!(DYNAMIC_PORTS.contains(&server.local_addr().port()));
@@ -690,14 +706,14 @@ async fn tcp_ports_are_held_to_the_dynamic_range() {
 /// it is given (`streams_only`: the embedder then does the listening).
 #[tokio::test]
 async fn r74_a_server_with_no_listener_is_refused() {
-    let e = Server::builder(device(Limits::default()))
+    let e = Server::open_to_everyone(device(Limits::default()))
         .start()
         .await
         .expect_err("a server with no listener");
     assert_eq!(e.kind(), std::io::ErrorKind::InvalidInput);
     assert!(e.to_string().contains("8.4.2"), "{e}");
 
-    let (server, _handle) = Server::builder(device(Limits::default()))
+    let (server, _handle) = Server::open_to_everyone(device(Limits::default()))
         .streams_only()
         .start()
         .await
@@ -705,10 +721,26 @@ async fn r74_a_server_with_no_listener_is_refused() {
     assert!(server.bound().is_empty());
 
     // With a listener, saying so changes nothing.
-    let (server, _handle) = Server::builder(device(Limits::default()))
+    let (server, _handle) = Server::open_to_everyone(device(Limits::default()))
         .tcp(SocketAddr::from(([127, 0, 0, 1], 0)))
         .start()
         .await
         .unwrap();
     assert_eq!(server.bound().len(), 1);
+}
+
+/// The names before the choice had to be said still work until 1.0, and
+/// serve as `Server::open_to_everyone` does.
+#[allow(deprecated)]
+#[tokio::test]
+async fn the_old_names_still_serve() {
+    let old = anyway_control_net::device::serve_tcp(device(Limits::default()), "127.0.0.1:0");
+    let (server, _handle) = old.await.unwrap();
+    assert_eq!(server.bound().len(), 1);
+    let (server, _handle) = Server::builder(device(Limits::default()))
+        .tcp("127.0.0.1:0".parse().unwrap())
+        .start()
+        .await
+        .unwrap();
+    assert_eq!(server.bound()[0].kind, ListenerKind::Tcp);
 }

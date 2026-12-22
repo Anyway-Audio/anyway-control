@@ -18,7 +18,7 @@ use anyway_control_device::{
     Device, DeviceInfo, Grant, Limits, Principal, PrincipalKind, Role as DeviceRole, Via,
 };
 use anyway_control_net::controller::{connect_stream, connect_tcp, Client};
-use anyway_control_net::device::{DeviceHandle, ListenerKind, PeerFilter, Server};
+use anyway_control_net::device::{DeviceHandle, ListenerKind, PeerFilter, Server, ServerBuilder};
 use anyway_control_net::secure::controller::{
     ask_to_pair, connect_known, connect_unverified, show_key_change, SecureError,
 };
@@ -82,10 +82,9 @@ async fn serve(security: Security) -> Rig {
         .add(dev.root(), "Gain", Gain::new("Gain", -80.0..=12.0, 0.0))
         .unwrap()
         .ono();
-    let (server, handle) = Server::builder(dev)
+    let (server, handle) = Server::secured(dev, security.clone())
         .tcp((Ipv4Addr::LOCALHOST, 0).into())
         .secure_tcp((Ipv4Addr::LOCALHOST, 0).into())
-        .security(security.clone())
         .start()
         .await
         .unwrap();
@@ -293,30 +292,32 @@ async fn this_machine_is_the_way_back() {
 /// loopback read-only.
 #[tokio::test]
 async fn a_way_in_is_one_that_works() {
-    for builder in [
-        Server::builder(Device::new(DeviceInfo::default(), Limits::default()))
-            .tcp((Ipv4Addr::LOCALHOST, 0).into())
-            .peer_filter(PeerFilter::Prefixes(Vec::new())),
-        Server::builder(Device::new(DeviceInfo::default(), Limits::default()))
-            .tcp((Ipv4Addr::LOCALHOST, 0).into())
-            .access_policy(|_| anyway_control_device::Access::ReadOnly),
-    ] {
+    type Listen = fn(ServerBuilder) -> ServerBuilder;
+    let unreachable: [Listen; 2] = [
+        |b| b.peer_filter(PeerFilter::Prefixes(Vec::new())),
+        |b| b.access_policy(|_| anyway_control_device::Access::ReadOnly),
+    ];
+    for listen in unreachable {
         let security = fresh();
-        let (server, _handle) = builder.security(security.clone()).start().await.unwrap();
+        let dev = Device::new(DeviceInfo::default(), Limits::default());
+        let builder = Server::secured(dev, security.clone()).tcp((Ipv4Addr::LOCALHOST, 0).into());
+        let (server, _handle) = listen(builder).start().await.unwrap();
         assert!(security.has_way_in());
         assert!(matches!(
             security.set_mode(Mode::Secure),
             Err(ChangeError::LastWayIn)
         ));
         // One server each.
-        let twice = Server::builder(Device::new(DeviceInfo::default(), Limits::default()))
-            .security(security)
-            .start()
-            .await;
+        let twice = Server::secured(
+            Device::new(DeviceInfo::default(), Limits::default()),
+            security,
+        )
+        .start()
+        .await;
         assert!(twice.is_err());
         drop(server);
     }
-    let alone = Server::builder(Device::new(DeviceInfo::default(), Limits::default()))
+    let alone = Server::open_to_everyone(Device::new(DeviceInfo::default(), Limits::default()))
         .secure_tcp((Ipv4Addr::LOCALHOST, 0).into())
         .start()
         .await;
@@ -1072,9 +1073,8 @@ async fn a_foreign_page_over_loopback_is_a_stranger() {
     use tokio_tungstenite::tungstenite::handshake::client::generate_key;
     let dev = Device::new(DeviceInfo::default(), Limits::default());
     let security = fresh();
-    let (server, handle) = Server::builder(dev)
+    let (server, handle) = Server::secured(dev, security.clone())
         .web((Ipv4Addr::LOCALHOST, 0).into(), WebOptions::default())
-        .security(security.clone())
         .start()
         .await
         .unwrap();
@@ -1301,11 +1301,13 @@ async fn no_store_no_server() {
     drop(dir.open().unwrap());
     let key = dir.0.join("device.key");
     std::fs::set_permissions(&key, std::fs::Permissions::from_mode(0o644)).unwrap();
-    let started = Server::builder(Device::new(DeviceInfo::default(), Limits::default()))
-        .tcp((Ipv4Addr::LOCALHOST, 0).into())
-        .security(dir.open())
-        .start()
-        .await;
+    let started = Server::secured(
+        Device::new(DeviceInfo::default(), Limits::default()),
+        dir.open(),
+    )
+    .tcp((Ipv4Addr::LOCALHOST, 0).into())
+    .start()
+    .await;
     let e = started.unwrap_err().to_string();
     assert!(e.contains("chmod 600"), "{e}");
 }

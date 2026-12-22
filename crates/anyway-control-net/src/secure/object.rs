@@ -335,7 +335,7 @@ mod served {
         impl_agent, AgentBase, Context, Need, Object, PrincipalKind, SessionId, Via,
     };
 
-    /// The object. [`ServerBuilder::security`](crate::device::ServerBuilder::security)
+    /// The object. [`Server::secured`](crate::device::Server::secured)
     /// puts it on the device.
     pub struct AnywaySecurity {
         base: AgentBase,
