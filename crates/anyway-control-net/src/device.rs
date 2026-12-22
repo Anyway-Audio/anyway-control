@@ -1468,6 +1468,9 @@ mod tests {
             let mut tried = Vec::new();
             let mut at = start;
             for _ in 0..PORT_TRIES {
+                // Never past the range's last port, 65535.
+                assert!(at < span, "{at} from {start}");
+                assert!(u32::from(*DYNAMIC_PORTS.start()) + at <= u32::from(u16::MAX));
                 tried.push(at);
                 at = next_port(at, span);
             }
