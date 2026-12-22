@@ -11,6 +11,7 @@ use super::version::{view, ApiVersion, ResourceType};
 use super::{json_len, Now};
 use crate::id::Uuid;
 use crate::tai::TaiTime;
+use std::collections::BTreeMap;
 use std::time::Duration;
 
 /// One WebSocket connection to a subscription, numbered by the registry.
@@ -51,7 +52,11 @@ pub(crate) struct Subscription {
     pub connections: Vec<ConnectionId>,
     /// Whether a connection was ever made.
     pub connected_once: bool,
-    pending: Vec<Event>,
+    /// The changes waiting, in the order they were first made; a slot is
+    /// emptied when its changes cancel out.
+    pending: Vec<Option<Event>>,
+    /// Where each resource's change is in `pending`.
+    pending_at: BTreeMap<Uuid, usize>,
     /// The bytes of what is pending.
     pending_bytes: usize,
     /// When the last Grain of changes went, by the monotonic clock.
@@ -84,6 +89,7 @@ impl Subscription {
             connections: Vec::new(),
             connected_once: false,
             pending: Vec::new(),
+            pending_at: BTreeMap::new(),
             pending_bytes: 0,
             last_sent: None,
         }
@@ -141,26 +147,30 @@ impl Subscription {
             return self.pending_bytes;
         }
         let size = |v: &Option<Value>| v.as_ref().map_or(0, json_len);
-        match self.pending.iter().position(|e| e.id == id) {
+        match self.pending_at.get(&id).copied() {
             Some(i) => {
-                let e = &mut self.pending[i];
+                let Some(e) = self.pending[i].as_mut() else {
+                    return self.pending_bytes;
+                };
                 self.pending_bytes -= e.bytes;
                 e.post = post;
                 e.bytes = size(&e.pre) + size(&e.post);
                 self.pending_bytes += e.bytes;
                 if e.pre.is_none() && e.post.is_none() {
-                    self.pending.remove(i);
+                    self.pending[i] = None;
+                    self.pending_at.remove(&id);
                 }
             }
             None => {
                 let bytes = size(&pre) + size(&post);
                 self.pending_bytes += bytes;
-                self.pending.push(Event {
+                self.pending_at.insert(id, self.pending.len());
+                self.pending.push(Some(Event {
                     id,
                     bytes,
                     pre,
                     post,
-                });
+                }));
             }
         }
         self.pending_bytes
@@ -170,6 +180,7 @@ impl Subscription {
     /// them): the changes waiting were more than may be held.
     pub(crate) fn overflow(&mut self) -> Vec<ConnectionId> {
         self.pending.clear();
+        self.pending_at.clear();
         self.pending_bytes = 0;
         std::mem::take(&mut self.connections)
     }
@@ -178,7 +189,7 @@ impl Subscription {
     /// once if none was sent before, else `max_update_rate_ms` after the
     /// last Grain.
     pub(crate) fn due(&self) -> Option<Duration> {
-        if self.pending.is_empty() {
+        if self.pending_at.is_empty() {
             return None;
         }
         Some(match self.last_sent {
@@ -195,9 +206,11 @@ impl Subscription {
             return;
         }
         self.pending_bytes = 0;
+        self.pending_at.clear();
         let data: Vec<Value> = self
             .pending
             .drain(..)
+            .flatten()
             .map(|e| {
                 let mut o = Map::new();
                 o.insert("path".into(), json!(e.id));

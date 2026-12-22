@@ -19,6 +19,36 @@ pub(crate) const MAX_RQL_DEPTH: usize = 16;
 pub(crate) const MAX_GENERATIONS: usize = 64;
 /// The generations walked when a query names none.
 pub(crate) const DEFAULT_GENERATIONS: usize = 16;
+/// The longest attribute path of a basic query or an RQL comparison, in
+/// bytes. (The longest in IS-04 v1.3 is under 60.)
+pub(crate) const MAX_PATH_BYTES: usize = 256;
+/// The most parts (`a.b.c` has three) of an attribute path.
+pub(crate) const MAX_PATH_DEPTH: usize = 16;
+/// The longest value a basic query compares with, in bytes.
+pub(crate) const MAX_VALUE_BYTES: usize = 2048;
+
+/// A dotted attribute path, split once when the query is read, so that
+/// matching a resource costs the path's depth and not its text again.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Path(Vec<String>);
+
+impl Path {
+    /// 400 for a path over [`MAX_PATH_BYTES`] or [`MAX_PATH_DEPTH`].
+    pub(crate) fn parse(text: &str) -> Result<Path, NmosError> {
+        if text.len() > MAX_PATH_BYTES {
+            return Err(NmosError::bad_request(format!(
+                "an attribute path may be {MAX_PATH_BYTES} bytes at most"
+            )));
+        }
+        let parts: Vec<String> = text.split('.').map(str::to_string).collect();
+        if parts.len() > MAX_PATH_DEPTH {
+            return Err(NmosError::bad_request(format!(
+                "an attribute path may have {MAX_PATH_DEPTH} parts at most"
+            )));
+        }
+        Ok(Path(parts))
+    }
+}
 
 /// Splits a request target into its path and its raw query string.
 pub(crate) fn split_target(target: &str) -> (&str, &str) {
@@ -95,7 +125,7 @@ pub(crate) struct Ancestry {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct Query {
     /// Basic queries: a dotted path and the text its value must equal.
-    pub filters: Vec<(String, String)>,
+    pub filters: Vec<(Path, String)>,
     pub downgrade: Option<ApiVersion>,
     pub rql: Option<Rql>,
     pub ancestry: Option<Ancestry>,
@@ -216,7 +246,14 @@ impl Query {
                 k if k.starts_with("query.") || k.starts_with("paging.") => {
                     return Err(unsupported(k));
                 }
-                _ => q.filters.push((key.clone(), value)),
+                _ => {
+                    if value.len() > MAX_VALUE_BYTES {
+                        return Err(NmosError::bad_request(format!(
+                            "the value of a query parameter may be {MAX_VALUE_BYTES} bytes at most"
+                        )));
+                    }
+                    q.filters.push((Path::parse(key)?, value))
+                }
             }
         }
         if let (Some(since), Some(until)) = (q.since, q.until) {
@@ -248,19 +285,15 @@ impl Query {
     pub(crate) fn matches(&self, v: &Value) -> bool {
         self.filters.iter().all(|(path, want)| {
             let mut found = Vec::new();
-            find(v, &segments(path), &mut found);
+            find(v, &path.0, &mut found);
             found.iter().any(|x| text_eq(x, want))
         }) && self.rql.as_ref().is_none_or(|r| r.matches(v))
     }
 }
 
-fn segments(path: &str) -> Vec<&str> {
-    path.split('.').collect()
-}
-
 /// The values at a dotted path: into objects by key, through arrays to each
 /// element; an array at the end gives its elements.
-fn find<'a>(v: &'a Value, path: &[&str], out: &mut Vec<&'a Value>) {
+fn find<'a>(v: &'a Value, path: &[String], out: &mut Vec<&'a Value>) {
     match v {
         Value::Array(items) => {
             for item in items {
@@ -269,7 +302,7 @@ fn find<'a>(v: &'a Value, path: &[&str], out: &mut Vec<&'a Value>) {
         }
         _ if path.is_empty() => out.push(v),
         Value::Object(o) => {
-            if let Some(next) = o.get(path[0]) {
+            if let Some(next) = o.get(path[0].as_str()) {
                 find(next, &path[1..], out);
             }
         }
@@ -305,9 +338,9 @@ pub(crate) enum Rql {
     And(Vec<Rql>),
     Or(Vec<Rql>),
     Not(Box<Rql>),
-    Compare(Op, String, String),
+    Compare(Op, Path, String),
     /// `in()`, or `out()` when the flag is true.
-    In(String, Vec<String>, bool),
+    In(Path, Vec<String>, bool),
 }
 
 struct Parser<'a> {
@@ -387,7 +420,7 @@ impl Parser<'_> {
             }
             "not" => Rql::Not(Box::new(self.call(depth + 1)?)),
             "eq" | "ne" | "gt" | "ge" | "lt" | "le" => {
-                let path = self.token()?;
+                let path = Path::parse(&self.token()?)?;
                 self.expect(b',')?;
                 let value = self.token()?;
                 let op = match name.as_str() {
@@ -401,7 +434,7 @@ impl Parser<'_> {
                 Rql::Compare(op, path, value)
             }
             "in" | "out" => {
-                let path = self.token()?;
+                let path = Path::parse(&self.token()?)?;
                 self.expect(b',')?;
                 self.expect(b'(')?;
                 let mut values = vec![self.token()?];
@@ -470,7 +503,7 @@ impl Rql {
             Rql::Not(inner) => !inner.matches(v),
             Rql::Compare(op, path, want) => {
                 let mut found = Vec::new();
-                find(v, &segments(path), &mut found);
+                find(v, &path.0, &mut found);
                 match op {
                     Op::Eq => found.iter().any(|x| text_eq(x, want)),
                     Op::Ne => !found.iter().any(|x| text_eq(x, want)),
@@ -486,7 +519,7 @@ impl Rql {
             }
             Rql::In(path, values, negate) => {
                 let mut found = Vec::new();
-                find(v, &segments(path), &mut found);
+                find(v, &path.0, &mut found);
                 let any = found.iter().any(|x| values.iter().any(|w| text_eq(x, w)));
                 any != *negate
             }

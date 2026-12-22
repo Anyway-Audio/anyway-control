@@ -30,11 +30,16 @@ use crate::Clock;
 pub const MAX_WAITING_GRAINS: usize = 64;
 /// The bytes of Grains that may wait for one WebSocket connection. A
 /// Grain is always taken by a connection with nothing waiting (its first
-/// Grain is the whole state, whatever its size).
+/// Grain is the whole state, bounded by [`MAX_FIRST_GRAIN_BYTES`]).
 pub const MAX_WAITING_BYTES: usize = 4 * 1024 * 1024;
 /// The bytes of Grains that may wait for all connections together. A
 /// connection whose next Grain would pass it is closed.
 pub const MAX_WAITING_BYTES_TOTAL: usize = 256 * 1024 * 1024;
+/// The largest first Grain (the whole state a subscription sees) a
+/// connection is sent; one whose state is larger is closed. It holds a
+/// full store of 64 MiB, whose Grain names each resource twice (`pre` and
+/// `post`).
+pub const MAX_FIRST_GRAIN_BYTES: usize = 160 * 1024 * 1024;
 /// The longest message read from a WebSocket client (it has nothing to
 /// say; this bounds what it can make the server hold).
 pub const MAX_CLIENT_MESSAGE: usize = 4096;
@@ -50,9 +55,14 @@ pub struct Options {
     pub peers: PeerFilter,
     /// The most connections at once (HTTP and WebSocket together).
     pub max_connections: usize,
-    /// The most connections at once from one address (IPv4) or one /64
-    /// (IPv6: a host has a whole /64 of addresses to connect from).
+    /// The most connections at once from one address.
     pub max_per_peer: usize,
+    /// The most connections at once from the addresses of one IPv6 /64
+    /// together (link-local addresses are one /64). A host can give
+    /// itself any address of its /64, so one address's limit alone would
+    /// not hold it; but a LAN is normally one /64, so this is larger than
+    /// one address's share.
+    pub max_per_ipv6_subnet: usize,
     /// How often a WebSocket connection is sent a ping. One that has said
     /// nothing (no pong, no message) for two intervals is closed.
     pub ping_interval: Duration,
@@ -64,6 +74,7 @@ impl Default for Options {
             peers: PeerFilter::default(),
             max_connections: 512,
             max_per_peer: 64,
+            max_per_ipv6_subnet: 256,
             ping_interval: PING_INTERVAL,
         }
     }
@@ -79,7 +90,7 @@ struct Shared {
     clock: Clock,
     /// Woken after each request: there may be Grains to send.
     changed: Notify,
-    per_peer: Mutex<HashMap<IpAddr, usize>>,
+    seats: Mutex<Seats>,
     options: Options,
 }
 
@@ -90,16 +101,59 @@ struct Queue {
     bytes: Arc<AtomicUsize>,
 }
 
-/// The address a peer is counted under: an IPv4 address, or the /64 of an
-/// IPv6 address.
-fn counted_as(ip: IpAddr) -> IpAddr {
+/// The /64 of an IPv6 peer, which has a limit of its own; none for an
+/// IPv4 peer (an IPv4-mapped address is its IPv4 address).
+fn subnet_of(ip: IpAddr) -> Option<IpAddr> {
     match canonical(ip) {
         IpAddr::V6(v6) => {
             let mut s = v6.segments();
             s[4..].fill(0);
-            IpAddr::V6(s.into())
+            Some(IpAddr::V6(s.into()))
         }
-        v4 => v4,
+        IpAddr::V4(_) => None,
+    }
+}
+
+/// The connections open, by address and by IPv6 /64.
+#[derive(Default)]
+struct Seats {
+    by_address: HashMap<IpAddr, usize>,
+    by_subnet: HashMap<IpAddr, usize>,
+}
+
+impl Seats {
+    /// Takes a seat for `ip`, unless its address or its /64 is full.
+    fn take(&mut self, ip: IpAddr, options: &Options) -> bool {
+        let ip = canonical(ip);
+        let subnet = subnet_of(ip);
+        if self.by_address.get(&ip).copied().unwrap_or(0) >= options.max_per_peer
+            || subnet.is_some_and(|s| {
+                self.by_subnet.get(&s).copied().unwrap_or(0) >= options.max_per_ipv6_subnet
+            })
+        {
+            return false;
+        }
+        *self.by_address.entry(ip).or_insert(0) += 1;
+        if let Some(s) = subnet {
+            *self.by_subnet.entry(s).or_insert(0) += 1;
+        }
+        true
+    }
+
+    fn leave(&mut self, ip: IpAddr) {
+        let ip = canonical(ip);
+        for (map, key) in [
+            (&mut self.by_address, Some(ip)),
+            (&mut self.by_subnet, subnet_of(ip)),
+        ] {
+            let Some(key) = key else { continue };
+            if let Some(n) = map.get_mut(&key) {
+                *n -= 1;
+                if *n == 0 {
+                    map.remove(&key);
+                }
+            }
+        }
     }
 }
 
@@ -113,7 +167,8 @@ impl Shared {
     /// Hands Grains to their connections. One that cannot take its Grain
     /// (too many waiting, or too many bytes, for it or for all) is
     /// dropped: its task then closes it, and the client connects again
-    /// for the whole state.
+    /// for the whole state (to a new subscription, if its own was not
+    /// persistent and so went with the connection).
     ///
     /// Called with the registry locked, so that Grains reach each queue in
     /// the order the registry made them, whatever thread made them.
@@ -125,8 +180,11 @@ impl Shared {
             };
             let len = o.text.len();
             let mine = q.bytes.load(Ordering::Relaxed);
-            let fits = (mine == 0 || mine + len <= MAX_WAITING_BYTES)
-                && self.waiting.load(Ordering::Relaxed) + len <= MAX_WAITING_BYTES_TOTAL;
+            let fits = if mine == 0 {
+                len <= MAX_FIRST_GRAIN_BYTES
+            } else {
+                mine + len <= MAX_WAITING_BYTES
+            } && self.waiting.load(Ordering::Relaxed) + len <= MAX_WAITING_BYTES_TOTAL;
             // Counted before it is sent: the receiver takes it away.
             q.bytes.fetch_add(len, Ordering::Relaxed);
             self.waiting.fetch_add(len, Ordering::Relaxed);
@@ -163,6 +221,12 @@ pub struct Handle {
 }
 
 impl Handle {
+    /// The bytes of Grains held for the WebSocket connections: those
+    /// waiting, and those being written.
+    pub fn waiting_bytes(&self) -> usize {
+        self.shared.waiting.load(Ordering::Relaxed)
+    }
+
     /// The registry, to read or change it from the program.
     pub fn registry(&self) -> MutexGuard<'_, Registry> {
         lock(&self.shared.registry)
@@ -182,7 +246,7 @@ pub fn serve(
         waiting: AtomicUsize::new(0),
         clock: Clock::start(),
         changed: Notify::new(),
-        per_peer: Mutex::new(HashMap::new()),
+        seats: Mutex::new(Seats::default()),
         options,
     });
     let handle = Handle {
@@ -196,17 +260,18 @@ async fn run(listener: TcpListener, shared: Arc<Shared>) {
         let shared = shared.clone();
         async move {
             loop {
-                // Requests that are waiting go first: after a stall (the
-                // machine was busy, the process stopped) the heartbeats
-                // that arrived meanwhile are read before any Node is
-                // judged by them.
+                // The other tasks that are ready run first, and the
+                // runtime looks at its sockets: connections whose
+                // requests have arrived (the heartbeats of live Nodes
+                // among them) are served before the next step of a long
+                // removal. It is one turn, not a wait: a heartbeat still
+                // on its way is not waited for.
                 tokio::task::yield_now().await;
                 let wait = shared.pump();
                 match wait {
                     // More is due at once (a large Node is being removed
-                    // in parts): let the requests that are waiting, the
-                    // heartbeats of live Nodes among them, go first.
-                    Some(Duration::ZERO) => tokio::task::yield_now().await,
+                    // in parts): round again, through the yield above.
+                    Some(Duration::ZERO) => {}
                     Some(d) => {
                         tokio::select! {
                             _ = shared.changed.notified() => {}
@@ -232,19 +297,9 @@ async fn run(listener: TcpListener, shared: Arc<Shared>) {
                 // Closed unanswered.
                 continue;
             }
-            let ip = counted_as(peer.ip());
-            let over = {
-                let mut per_peer = lock(&shared.per_peer);
-                let n = per_peer.entry(ip).or_insert(0);
-                if tasks.len() >= shared.options.max_connections
-                    || *n >= shared.options.max_per_peer
-                {
-                    true
-                } else {
-                    *n += 1;
-                    false
-                }
-            };
+            let ip = peer.ip();
+            let over = tasks.len() >= shared.options.max_connections
+                || !lock(&shared.seats).take(ip, &shared.options);
             if over {
                 let mut stream = stream;
                 tasks.spawn(async move {
@@ -255,13 +310,7 @@ async fn run(listener: TcpListener, shared: Arc<Shared>) {
             let shared = shared.clone();
             tasks.spawn(async move {
                 connection(stream, peer, &shared).await;
-                let mut per_peer = lock(&shared.per_peer);
-                if let Some(n) = per_peer.get_mut(&ip) {
-                    *n -= 1;
-                    if *n == 0 {
-                        per_peer.remove(&ip);
-                    }
-                }
+                lock(&shared.seats).leave(ip);
             });
         }
     };
@@ -378,9 +427,13 @@ async fn websocket(
         tokio::select! {
             grain = rx.recv() => match grain {
                 Some(text) => {
-                    waiting.fetch_sub(text.len(), Ordering::Relaxed);
-                    shared.waiting.fetch_sub(text.len(), Ordering::Relaxed);
+                    // Counted until it has been written: a Grain being
+                    // written to a client that does not read is held in
+                    // memory as much as one that waits.
+                    let len = text.len();
                     let sent = tokio::time::timeout(http::WRITE_TIMEOUT, ws.send(Message::text(text))).await;
+                    waiting.fetch_sub(len, Ordering::Relaxed);
+                    shared.waiting.fetch_sub(len, Ordering::Relaxed);
                     if !matches!(sent, Ok(Ok(()))) {
                         break;
                     }
@@ -432,7 +485,7 @@ mod tests {
             waiting: AtomicUsize::new(0),
             clock: Clock::start(),
             changed: Notify::new(),
-            per_peer: Mutex::new(HashMap::new()),
+            seats: Mutex::new(Seats::default()),
             options: Options::default(),
         }
     }
@@ -479,8 +532,21 @@ mod tests {
         assert!(rx.try_recv().is_err());
         assert_eq!(s.waiting.load(Ordering::Relaxed), 20);
 
-        // Too many bytes for one connection; the first Grain may be of
-        // any size (the whole state).
+        // The first Grain (the whole state) has a bound of its own.
+        let s = shared();
+        let (_rx, bytes) = queue(&s, 5, 8);
+        s.deliver(vec![grain(5, MAX_FIRST_GRAIN_BYTES + 1)]);
+        assert!(!lock(&s.grains).contains_key(&ConnectionId(5)));
+        assert_eq!(
+            (
+                bytes.load(Ordering::Relaxed),
+                s.waiting.load(Ordering::Relaxed)
+            ),
+            (0, 0)
+        );
+
+        // Too many bytes for one connection; the first Grain may be
+        // larger than what may wait after it.
         let s = shared();
         let (_rx, bytes) = queue(&s, 2, 8);
         s.deliver(vec![grain(2, MAX_WAITING_BYTES + 1)]);
@@ -504,22 +570,43 @@ mod tests {
     }
 
     #[test]
-    fn ipv6_peers_are_counted_by_their_64() {
+    fn an_address_has_its_seats_and_an_ipv6_subnet_a_larger_share() {
         let ip = |s: &str| s.parse::<IpAddr>().unwrap();
+        let options = Options {
+            max_per_peer: 2,
+            max_per_ipv6_subnet: 5,
+            ..Options::default()
+        };
+        let mut seats = Seats::default();
+        // One address: its two, whatever the family.
+        for a in ["192.0.2.7", "2001:db8:1:2::1"] {
+            assert!(seats.take(ip(a), &options) && seats.take(ip(a), &options));
+            assert!(!seats.take(ip(a), &options), "{a}");
+        }
+        // Its neighbours on the same /64 are not held to its share: a LAN
+        // is one /64, link-local addresses too.
+        assert!(seats.take(ip("2001:db8:1:2::2"), &options));
+        assert!(seats.take(ip("2001:db8:1:2::2"), &options));
+        assert!(seats.take(ip("2001:db8:1:2::3"), &options));
+        // But the /64 together holds five: a host that gives itself new
+        // addresses cannot take every seat.
+        assert!(!seats.take(ip("2001:db8:1:2::4"), &options));
+        assert!(!seats.take(ip("2001:db8:1:2:ffff:ffff:ffff:ffff"), &options));
+        // Another /64 is another; IPv4 is in none, mapped or not.
+        assert!(seats.take(ip("2001:db8:1:3::1"), &options));
+        assert!(seats.take(ip("192.0.2.8"), &options));
+        assert!(!seats.take(ip("::ffff:192.0.2.7"), &options));
+        assert_eq!(subnet_of(ip("::ffff:192.0.2.7")), None);
         assert_eq!(
-            counted_as(ip("2001:db8:1:2:aaaa:bbbb:cccc:dddd")),
-            ip("2001:db8:1:2::")
+            subnet_of(ip("2001:db8:9:9::1")),
+            subnet_of(ip("2001:db8:9:9:ffff::2"))
         );
-        assert_eq!(
-            counted_as(ip("2001:db8:1:2::1")),
-            counted_as(ip("2001:db8:1:2:ffff:ffff:ffff:ffff"))
-        );
-        assert_ne!(
-            counted_as(ip("2001:db8:1:2::1")),
-            counted_as(ip("2001:db8:1:3::1"))
-        );
-        assert_eq!(counted_as(ip("192.0.2.7")), ip("192.0.2.7"));
-        // An IPv4 peer on a dual-stack socket is its IPv4 address.
-        assert_eq!(counted_as(ip("::ffff:192.0.2.7")), ip("192.0.2.7"));
+        // A seat left is free again, and nothing is kept for nobody.
+        seats.leave(ip("2001:db8:1:2::3"));
+        assert!(seats.take(ip("2001:db8:1:2::4"), &options));
+        for a in ["192.0.2.7", "192.0.2.7", "192.0.2.8"] {
+            seats.leave(ip(a));
+        }
+        assert!(seats.by_address.keys().all(|k| matches!(k, IpAddr::V6(_))));
     }
 }

@@ -84,8 +84,10 @@ pub struct Config {
     /// refused (413).
     pub max_resource_bytes: usize,
     /// The most bytes of changes that may wait in one subscription for
-    /// its next Grain. Past it the subscription's connections are closed:
-    /// a client connects again and is sent the whole state.
+    /// its next Grain. Past it the subscription's connections are closed.
+    /// A client of a persistent subscription connects again and is sent
+    /// the whole state; a non-persistent subscription is removed with its
+    /// last connection, so its client makes a new one.
     pub max_pending_bytes: usize,
     /// The most query parameters a subscription may hold.
     pub max_subscription_params: usize,
@@ -111,7 +113,8 @@ impl Config {
             host_names: Vec::new(),
             default_host: "localhost".into(),
             max_bytes: 64 * 1024 * 1024,
-            max_resource_bytes: 64 * 1024,
+            // A Device that lists 1,700 Senders is about 70 KiB.
+            max_resource_bytes: 256 * 1024,
             max_pending_bytes: 1024 * 1024,
             max_subscription_params: 16,
             max_removed_per_poll: 4096,

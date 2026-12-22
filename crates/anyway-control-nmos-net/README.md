@@ -16,11 +16,12 @@ AMWA NMOS over the network, with tokio. The rules and the answers are
   `anyway_control_nmos::registry::Registry`, the WebSocket connections of
   its subscriptions, and the timer that removes Nodes whose heartbeats
   stopped and sends the data Grains that are due. Connections are capped
-  in all and per peer (an IPv4 address, or an IPv6 /64). Expiry and update
+  in all, per address, and per IPv6 /64 (a larger share). Expiry and update
   rates run on a monotonic clock. A connection that does not take its
   Grains (64 or 4 MiB waiting, or 256 MiB waiting for all), or answers no
-  ping for two intervals, is closed: the client connects again and is sent
-  the whole state.
+  ping for two intervals, is closed: the client of a persistent subscription
+  connects again and is sent the whole state; one of a non-persistent
+  subscription makes a new subscription first.
 - **DNS-SD** (feature `announce`): the registry's `_nmos-register._tcp`,
   `_nmos-query._tcp` and legacy `_nmos-registration._tcp` advertisements by
   multicast DNS, through `anyway-dns`. Only when the program asks for it.

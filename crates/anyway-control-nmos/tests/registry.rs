@@ -1479,3 +1479,125 @@ fn an_unused_subscription_has_a_deadline() {
         Some(made + Duration::from_secs(60) + Duration::from_nanos(1))
     );
 }
+
+#[test]
+fn a_query_path_is_bounded_and_costs_its_depth_not_its_text() {
+    let mut b = bench();
+    register_all(&mut b);
+    let sub = |key: String, value: String| {
+        json!({"max_update_rate_ms": 100, "persist": true, "resource_path": "/sources",
+            "params": {key: value}})
+    };
+    // 240 KB of dots in one key: read again for every resource it was
+    // 38.6 s at 20,000 Sources. Refused when it is read.
+    for key in ["a.".repeat(120_000), "a".repeat(257), "a.".repeat(16) + "a"] {
+        let r = b.send(
+            "POST",
+            "/x-nmos/query/v1.3/subscriptions",
+            &sub(key, "x".into()),
+        );
+        assert_eq!(r.status, 400, "{}", String::from_utf8_lossy(&r.body));
+        assert!(r.body.len() < 1024);
+    }
+    let r = b.send(
+        "POST",
+        "/x-nmos/query/v1.3/subscriptions",
+        &sub("label".into(), "x".repeat(2049)),
+    );
+    assert_eq!(r.status, 400);
+    // The longest that may be asked is taken.
+    let deepest = "a.".repeat(15) + "a";
+    let r = b.send(
+        "POST",
+        "/x-nmos/query/v1.3/subscriptions",
+        &sub(deepest.clone(), "x".into()),
+    );
+    assert_eq!(r.status, 201);
+    // The same bounds on a query, and on the paths inside RQL.
+    assert_eq!(
+        b.get(&format!("/x-nmos/query/v1.3/sources?{deepest}=x"))
+            .status,
+        200
+    );
+    assert_eq!(
+        b.get(&format!("/x-nmos/query/v1.3/sources?{deepest}.a=x"))
+            .status,
+        400
+    );
+    assert_eq!(
+        b.get(&format!(
+            "/x-nmos/query/v1.3/sources?query.rql=eq({deepest}.a,x)"
+        ))
+        .status,
+        400
+    );
+    assert_eq!(
+        b.get(&format!(
+            "/x-nmos/query/v1.3/sources?query.rql=in({},(x))",
+            "a".repeat(257)
+        ))
+        .status,
+        400
+    );
+}
+
+#[test]
+fn a_large_store_with_every_subscription_stays_quick() {
+    // The cost of a change must not grow with the store times the
+    // subscriptions' text, nor a removal with the square of what waits.
+    // 5,000 Sources, and 60 subscriptions with the longest filters there
+    // may be, each with a connection. The times are generous (a debug
+    // build on a busy machine); before the fixes they were tens of
+    // seconds.
+    let mut b = bench();
+    let all = resources();
+    assert_eq!(b.post("v1.3", "node", &all[0].1).status, 201);
+    assert_eq!(b.post("v1.3", "device", &all[1].1).status, 201);
+    for i in 0..60 {
+        let mut params = serde_json::Map::new();
+        for k in 0..15 {
+            params.insert(
+                format!("{}{i}x{k}", "t.".repeat(15)),
+                json!("v".repeat(100)),
+            );
+        }
+        params.insert("format".into(), json!("urn:x-nmos:format:audio"));
+        let ask = json!({"max_update_rate_ms": 60000, "persist": true,
+            "resource_path": "/sources", "params": params});
+        let r = b.send("POST", "/x-nmos/query/v1.3/subscriptions", &ask);
+        assert_eq!(r.status, 201, "{}", String::from_utf8_lossy(&r.body));
+        // A second kind of subscriber: every Source, by nothing.
+        let ask = json!({"max_update_rate_ms": 60000 + i, "persist": true,
+            "resource_path": "/sources", "params": {}});
+        let r = b.send("POST", "/x-nmos/query/v1.3/subscriptions", &ask);
+        let sid: Uuid = body(&r)["id"].as_str().unwrap().parse().unwrap();
+        b.r.connect(sid, n(b.now)).unwrap();
+    }
+    let started = std::time::Instant::now();
+    for i in 0..5_000 {
+        assert_eq!(
+            b.post("v1.3", "source", &numbered_source(&all[2].1, i))
+                .status,
+            201
+        );
+    }
+    let registered = started.elapsed();
+    assert!(
+        registered < Duration::from_secs(60),
+        "registering took {registered:?}"
+    );
+    // The Node goes, and all 5,000 with it, each a change for every
+    // subscriber that is connected.
+    let started = std::time::Instant::now();
+    let gone = b.delete(&format!(
+        "/x-nmos/registration/v1.3/resource/nodes/{}",
+        id(&all[0].1)
+    ));
+    assert_eq!(gone.status, 204);
+    let removed = started.elapsed();
+    assert!(
+        removed < Duration::from_secs(20),
+        "removing took {removed:?}"
+    );
+    assert_eq!(b.ids("/x-nmos/query/v1.3/sources").len(), 0);
+}

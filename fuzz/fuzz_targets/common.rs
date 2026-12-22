@@ -15,7 +15,10 @@ use serde_json::json;
 pub const HOST: &str = "192.0.2.1:8010";
 
 pub fn now() -> Now {
-    Now::new(TaiTime::new(1_800_000_000, 0).unwrap(), Duration::from_secs(1))
+    Now::new(
+        TaiTime::new(1_800_000_000, 0).unwrap(),
+        Duration::from_secs(1),
+    )
 }
 
 fn id(n: u32) -> String {
@@ -57,7 +60,12 @@ fn filled() -> Registry {
                 .with_json(body.as_bytes()),
             now(),
         );
-        assert_eq!(answer.status, 201, "{}", String::from_utf8_lossy(&answer.body));
+        assert_eq!(
+            answer.status,
+            201,
+            "{}",
+            String::from_utf8_lossy(&answer.body)
+        );
     }
     r
 }
@@ -72,7 +80,5 @@ pub fn registry() -> &'static Mutex<Registry> {
 /// no space (the listener's head parser lets none through).
 pub fn target_text(data: &[u8]) -> Option<&str> {
     let text = std::str::from_utf8(data).ok()?;
-    text.bytes()
-        .all(|b| b > 0x20 && b != 0x7f)
-        .then_some(text)
+    text.bytes().all(|b| b > 0x20 && b != 0x7f).then_some(text)
 }

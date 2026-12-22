@@ -47,10 +47,14 @@ sent first.
 
 - State is in memory: a restart empties the registry, and Nodes register
   again when their heartbeat is answered 404.
-- At most 65,536 resources and 64 MiB of them, 64 KiB each (a larger
-  registration is answered 413); 256 subscriptions
-  of 16 query parameters each; 512 connections, 64 from one IPv4 address or
-  one IPv6 /64.
+- At most 65,536 resources and 64 MiB of them (as JSON text), 256 KiB each
+  (a larger registration is answered 413). In memory a full store took
+  563 MB when measured in review: allow about nine times the text.
+- At most 256 subscriptions, of 16 query parameters each. An attribute
+  path in a query (`a.b.c`, also inside RQL) may be 256 bytes and 16 parts,
+  and the value it is compared with 2,048 bytes (400 beyond).
+- At most 512 connections: 64 from one address, and 256 from the addresses
+  of one IPv6 /64 together.
 - A Node that expires is removed with everything under it, at most 4,096
   resources at a time (the Node that passes the number is finished);
   between two such steps the requests that are waiting are answered, so a
@@ -60,8 +64,12 @@ sent first.
   connection may wait 15 s between requests. A body must have a
   `Content-Length`: a chunked body is answered 411.
 - A WebSocket connection that falls behind (64 Grains or 4 MiB waiting, or
-  256 MiB waiting for all connections together), or that answers no ping
-  for a minute, is closed; a client connects again and is sent the whole state.
+  256 MiB held for all connections together, counted until written), whose
+  first Grain would be over 160 MiB, or that answers no ping for a minute,
+  is closed. The client of a persistent subscription connects again and is
+  sent the whole state. A non-persistent subscription is removed when its
+  last connection closes: its client makes a new one
+  (`POST /subscriptions`) and connects to that.
 - Expiry and update rates are measured by a clock that does not step:
   setting the computer's clock removes no Node.
 - One registry: it does not share state with another instance.

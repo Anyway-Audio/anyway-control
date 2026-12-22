@@ -133,18 +133,28 @@ Bounds, all fixed at start, so that nothing grows without limit:
 |---|---|---|
 | resources | 65,536 | 503 |
 | bytes of all resources (as JSON text) | 64 MiB | 503 |
-| bytes of one resource | 64 KiB | 413 |
+| bytes of one resource | 256 KiB (a Device that lists 1,700 Senders is about 70 KiB) | 413 |
 | text of a schema error in an answer | 2,048 bytes | cut |
 | subscriptions | 256 | 503 |
 | query parameters in one subscription | 16 | 400 |
 | RQL expression | 2,048 bytes, 16 deep | 400 |
 | bytes of changes waiting in one subscription for its next Grain | 1 MiB | its connections are closed |
+| an attribute path in a query (a basic query's key, a path in RQL) | 256 bytes, 16 parts; split once when the query is read | 400 |
+| the value a basic query compares with | 2,048 bytes | 400 |
 | Grains waiting for one WebSocket connection | 64, and 4 MiB after the first | the connection is closed |
+| the first Grain of a connection (the whole state it sees) | 160 MiB | the connection is closed |
+| connections | 512; 64 from one address; 256 from one IPv6 /64 | 503 |
 | bytes of Grains waiting for all connections | 256 MiB | the connection whose Grain would pass it is closed |
 | resources removed by one `poll` | 4,096 (the Node that passes it is finished) | the rest in the next call, due at once |
 
-A connection that is closed for falling behind connects again and is sent the
-whole state. The last bound keeps one call short: the listener lets waiting
+A Grain counts as waiting until it has been written, not only until a
+connection's task has taken it. A client that is cut connects again to a persistent subscription and is sent the whole state; a non-persistent subscription is removed when its last connection closes, so its client makes a new one (`POST /subscriptions`) and connects to that.
+
+Memory: the bounds are on JSON text. Held as parsed values, a full store of
+64 MiB took 563 MB of RAM when the reviewer measured it (2026-12-22); allow
+about nine times the text.
+
+The last bound keeps one call short: the listener lets waiting
 requests (the heartbeats of live Nodes among them) go between two calls, so a
 very large Node expiring cannot make the others look dead.
 

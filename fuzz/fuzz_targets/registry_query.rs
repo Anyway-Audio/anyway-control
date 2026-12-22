@@ -20,7 +20,10 @@ fuzz_target!(|data: &[u8]| {
     let mut r = common::registry().lock().unwrap();
     for kind in ["sources", "nodes"] {
         let target = format!("/x-nmos/query/v1.3/{kind}?{query}");
-        let answer = r.handle(&Request::new("GET", &target).with_host(common::HOST), common::now());
+        let answer = r.handle(
+            &Request::new("GET", &target).with_host(common::HOST),
+            common::now(),
+        );
         assert!(
             matches!(answer.status, 200 | 400 | 409 | 501),
             "{} for {target}",

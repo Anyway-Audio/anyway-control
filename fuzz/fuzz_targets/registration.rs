@@ -30,7 +30,9 @@ fuzz_target!(|data: &[u8]| {
     for v in ["v1.0", "v1.1", "v1.2", "v1.3"] {
         let target = format!("/x-nmos/registration/{v}/resource");
         let answer = r.handle(
-            &Request::new("POST", &target).with_host(common::HOST).with_json(data),
+            &Request::new("POST", &target)
+                .with_host(common::HOST)
+                .with_json(data),
             common::now(),
         );
         assert!(

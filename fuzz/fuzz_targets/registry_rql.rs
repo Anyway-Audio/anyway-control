@@ -22,8 +22,15 @@ fuzz_target!(|data: &[u8]| {
     }
     let mut r = common::registry().lock().unwrap();
     let target = format!("/x-nmos/query/v1.3/sources?query.rql={rql}");
-    let answer = r.handle(&Request::new("GET", &target).with_host(common::HOST), common::now());
-    assert!(matches!(answer.status, 200 | 400 | 501), "{} for {rql}", answer.status);
+    let answer = r.handle(
+        &Request::new("GET", &target).with_host(common::HOST),
+        common::now(),
+    );
+    assert!(
+        matches!(answer.status, 200 | 400 | 501),
+        "{} for {rql}",
+        answer.status
+    );
     let body = json!({
         "max_update_rate_ms": 100, "persist": true, "resource_path": "/sources",
         "params": {"query.rql": rql},

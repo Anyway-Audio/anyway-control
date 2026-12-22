@@ -471,3 +471,81 @@ async fn a_large_node_expiring_does_not_take_the_others_with_it() {
     let (_, _, nodes) = send(&mut c, at, "GET", "/x-nmos/query/v1.3/nodes", "", "").await;
     assert_eq!(nodes.as_array().unwrap().len(), 1);
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_grain_being_written_to_a_client_that_does_not_read_is_still_counted() {
+    // About 6 MB of Sources, and a subscriber that asks for them and
+    // never reads: the Grain cannot leave, and it is held in memory. The
+    // count of held bytes must say so until it is written or given up.
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let at = listener.local_addr().unwrap();
+    let mut registry = Registry::new(Config::new(Uuid::new_v4([7; 16]))).unwrap();
+    let clock = anyway_control_nmos_net::Clock::start();
+    let id = |n: u32| format!("5a5a5a5a-0000-4000-8000-{n:012x}");
+    let mut put = |kind: &str, data: Value| {
+        let body = json!({"type": kind, "data": data}).to_string();
+        let a = registry.handle(
+            &anyway_control_nmos::api::Request::new("POST", "/x-nmos/registration/v1.3/resource")
+                .with_host("127.0.0.1")
+                .with_json(body.as_bytes()),
+            clock.now(),
+        );
+        assert_eq!(a.status, 201, "{}", String::from_utf8_lossy(&a.body));
+    };
+    put("node", node("big", "1:0")["data"].clone());
+    put(
+        "device",
+        json!({"id": id(2), "version": "1:0", "label": "", "description": "", "tags": {},
+            "type": "urn:x-nmos:device:generic", "node_id": NODE, "senders": [], "receivers": [], "controls": []}),
+    );
+    let filler = "x".repeat(3000);
+    for n in 0..1000 {
+        put(
+            "source",
+            json!({"id": id(100 + n), "version": "1:0", "label": "", "description": filler, "tags": {},
+                "format": "urn:x-nmos:format:audio", "caps": {}, "device_id": id(2), "parents": [],
+                "clock_name": null, "channels": [{"label": "L"}]}),
+        );
+    }
+    let mut options = Options::default();
+    options.peers = PeerFilter::loopback();
+    let (handle, serving) = serve(listener, registry, options);
+    tokio::spawn(serving);
+
+    let mut c = TcpStream::connect(at).await.unwrap();
+    let ask = json!({"max_update_rate_ms": 100, "persist": true, "resource_path": "/sources", "params": {}});
+    let (_, _, sub) = send(
+        &mut c,
+        at,
+        "POST",
+        "/x-nmos/query/v1.3/subscriptions",
+        JSON,
+        &ask.to_string(),
+    )
+    .await;
+    let path = sub["ws_href"]
+        .as_str()
+        .unwrap()
+        .split_once(&at.to_string())
+        .unwrap()
+        .1
+        .to_string();
+    let mut raw = TcpStream::connect(at).await.unwrap();
+    raw.write_all(
+        format!("GET {path} HTTP/1.1\r\nHost: {at}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n")
+            .as_bytes(),
+    )
+    .await
+    .unwrap();
+    // Nothing is read from `raw`. While the registry tries to write:
+    tokio::time::sleep(Duration::from_millis(1000)).await;
+    assert!(
+        handle.waiting_bytes() > 5_000_000,
+        "a Grain being written is not counted: {}",
+        handle.waiting_bytes()
+    );
+    // Given up after the write timeout, and no longer counted.
+    tokio::time::sleep(Duration::from_millis(5500)).await;
+    assert_eq!(handle.waiting_bytes(), 0);
+    drop(raw);
+}
