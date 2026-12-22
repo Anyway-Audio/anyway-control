@@ -382,13 +382,14 @@ in each string setting.
   `anyway-control-net`).
 - No TLS and no secure sessions; a read-only access level per session
   ("Read-only sessions"), not yet tied to any identity.
-- Not checked against the text of the standard: it follows the class model and
+- Read against the text of AES70-1, -2 and -3 (2024) by its authors, with no
+  conformance claimed. It follows the class model and
   the wire-format notes. Where they leave a rule open, the crate makes a
   choice and lists it in `PROVISIONAL` (below); those are the rules that may
   change.
 - Checked against one controller only (AES70py, by `scripts/device-check.sh`);
-  not yet against AES70 Explorer, other controllers, real devices or the
-  compliance tool.
+  not yet against AES70 Explorer, other controllers or real devices. No
+  outside body has tested or certified it.
 - A 2018-era controller calling `GetMembersRecursive` (3.6) gets the 2024
   list (`OcaBlockMember`), not the 2018 one (`OcaObjectSearchResult`): the
   model reuses the method ID with another result type and a request carries
