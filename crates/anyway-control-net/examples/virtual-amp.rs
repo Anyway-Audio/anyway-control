@@ -699,7 +699,14 @@ mod tests {
         expected.push(security_headers()[0].clone());
         expected.push(format!("Content-Length: {}", want.len()));
         expected.extend(security_headers().into_iter().skip(1));
-        assert_eq!(head, expected.as_slice());
+        // First, the tag of the bytes sent: their length, then a hash.
+        let tag = format!("ETag: \"{:x}-", want.len());
+        assert!(
+            head[0].starts_with(&tag) && head[0].len() == tag.len() + 17,
+            "{}",
+            head[0]
+        );
+        assert_eq!(&head[1..], expected.as_slice());
         assert_eq!(body, want);
     }
 

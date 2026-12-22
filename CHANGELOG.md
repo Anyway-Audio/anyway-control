@@ -19,7 +19,8 @@ note were written under the old names and stay as written.
 - **Added**: `anyway-control-nmos-net` (not published yet): an HTTP/1.1 reader with bounds (`http`), a peer filter (`peer`), and, with feature `registry`, the listener, the WebSocket connections and the timer of a registry; its DNS-SD advertisement with feature `announce`. `anyway-nmos-registry` (`tools/`, not published): the registry as a program.
 - AMWA `nmos-testing` IS-04-02 (Registry APIs) against `anyway-nmos-registry`, at v1.0 to v1.3: no test fails (`docs/nmos-registry.md`).
 - `docs/design/nmos.md`: the design for the whole NMOS family, and `docs/design/plans/nmos-phase-1.md`.
-- `fuzz/`: cargo-fuzz targets for the registry's readers of network input (the request head, the query string, RQL, a registration body); CI runs each for 60 s.
+- `fuzz/`: cargo-fuzz targets for the registry's readers of network input (the request head, the query string, RQL, a registration body); CI runs each for 10 s on a pull request and 60 s on `main`.
+- `anyway-control-net` (feature `web`): a file is sent with an `ETag` (a strong tag of its bytes: its length and an FNV-1a hash, each form of a path its own), and a request whose `If-None-Match` names it, or is `*`, is answered `304 Not Modified` with the file's head and no body or `Content-Length`. Every answer is still `Cache-Control: no-cache`, so a browser asks each time and a file it holds is not sent again (Anyway Route's F40: a page of about 430 KB is fetched once, not at each open). No API change.
 
 ## 0.1.0-beta.7 (2026-12-22), OcaControlNetwork, served DeviceRole, AnywayEngine v3 PTP guards
 
