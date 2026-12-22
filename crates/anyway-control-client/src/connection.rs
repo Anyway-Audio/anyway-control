@@ -708,8 +708,9 @@ impl Connection {
                     });
                 }
             }
-            // Provisional: commands from a device are ignored.
-            Pdu::Commands { .. } | Pdu::KeepAlive(_) => {}
+            // Provisional: commands from a device are ignored, as a kind
+            // of PDU a later version adds is.
+            _ => {}
         }
     }
 

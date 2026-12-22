@@ -41,6 +41,8 @@ table=(
     "anyway-control-discovery|1.95.0|extra|--all-features"
     "anyway-control-discovery|1.95.0|extra|--features net"
     "anyway-control-nmos|1.95.0||--tests"
+    "anyway-control-nmos|1.95.0|extra|--all-features --tests"
+    "anyway-control-nmos-net|1.95.0||--all-features"
     "anyway-control-face|1.95.0||--all-features"
 )
 
@@ -71,7 +73,7 @@ for row in "${table[@]}"; do
 done
 while read -r crate version; do
     # Programs built from this repository, not libraries (not published).
-    case $crate in anyway-control-cli | anyway-control-gen) continue ;; esac
+    case $crate in anyway-control-cli | anyway-control-gen | anyway-nmos-registry) continue ;; esac
     if ! printf '%s\n' "${table[@]}" | grep -q "^$crate|$version||"; then
         echo "error: $crate declares rust-version $version and scripts/msrv.sh has no entry for it" >&2
         bad=1

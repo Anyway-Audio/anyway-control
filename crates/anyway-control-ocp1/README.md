@@ -78,14 +78,13 @@ The standard's text was read for these (Table 2 of 6.3.2.3, and the clauses name
 `anyway_control_ocp1::PROVISIONAL` lists these. They are not settled by the text of the standard that was read; do not rely on them.
 
 - `OcaArray1D` (unsized): no count on the wire, as the type table gives it; how a reader finds its length is not in the standard, so the rule is this crate's own: it is written only as the last value of a parameter list (`EncodeError::UnsizedArrayNotLast` otherwise, also inside a list, array, map or before the last field of a described struct) and read as everything left.
-- Notification exception data: exception kind u8, try-again boolean, then a blob. The field order and types are confirmed by 6.2.4.7; the width of the exception-kind enum on the wire is not in AES70-3 (it is in the external model), so `kind` stays a raw `u8`.
+- Notification exception data: exception kind u8, try-again boolean, then a blob. The field order and types are confirmed by 6.2.4.7; the width of the exception-kind enum on the wire is not in AES70-3 (it is in the external model), so `kind` stays a raw `u8` (`ExceptionData::CANCELLED_BY_DEVICE` and the three other values of 6.2.4.7 are constants). `anyway-control-device` sends them from 0.1.0-beta.8 on, with the type in one byte, as the two other enumerations of AES70-3 (the PDU type and the notification type) are written.
 - Extra parameters ignored: more parameters than the method declares are skipped rather than rejected. AES70-3 6.2.2.5 binds only the sender; no receiver rule was found.
 - Unknown enum values read dynamically: `decode_value` reads an enum value the model does not list as `Value::Enum` with the number received, so that a controller keeps reading what a device of a newer edition sends (AES70-1-2024 0.2); the typed decoders refuse it (`DecodeError::UnknownEnumValue`), and `encode_value` will not write it.
 
 ## Not implemented
 
 - Notifications over UDP (Lightweight delivery) are not this crate's: `anyway-control-device` makes the datagrams and `anyway-control-net` sends them.
-- Exception notifications: a device never sends a notification with the exception flag set.
 
 ## Where the format came from
 

@@ -5,7 +5,7 @@
 //! was told before the loss, and what of it a recovery reports again.
 
 use super::sync::{Jobs, Work};
-use super::{Change, Mirror, MirrorState, ValueState};
+use super::{Change, Mirror, MirrorState};
 use crate::{Error, IdentityRead, IdentityReader};
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec::Vec;
@@ -47,15 +47,11 @@ impl Mirror {
             });
         }
         self.members_failed.clear();
+        self.quiet_reset();
         for e in self.objects.values_mut() {
             e.followed = false;
             e.members_read = false;
-            for p in &mut e.properties {
-                p.state = match core::mem::replace(&mut p.state, ValueState::NotRead) {
-                    ValueState::Current(v) => ValueState::Stale(v),
-                    other => other,
-                };
-            }
+            super::quiet::make_stale(e);
         }
         self.set_state(MirrorState::Lost);
         self.fail_all_writes(&error);
@@ -71,6 +67,7 @@ impl Mirror {
         self.subscribed.clear();
         self.identity = IdentityReader::default();
         self.truncated = false;
+        self.listen();
         for r in IdentityRead::FIRST {
             self.push(Work::Identity(r));
         }

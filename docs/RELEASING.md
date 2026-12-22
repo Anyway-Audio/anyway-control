@@ -38,9 +38,13 @@ against its latest version on crates.io, as the others.
 
 **Stability.** Nothing is frozen until 1.0: every crate may break its API in any beta, and each break is listed in
 CHANGELOG.md, marked "Breaking", with a migration note.
-`scripts/semver-report.sh` reports breaks and blocks none (its `frozen`
-list is empty). Which crates are stable at 1.0 is decided for that
-release.
+`scripts/semver-report.sh` blocks a break that CHANGELOG.md does not list
+(under "## Unreleased", or under the heading of the version being released:
+a line naming the crate and each broken item in backquotes, marked "Breaking");
+`anyway-control-nmos` is reported only. When a release is made, the
+"## Unreleased" heading becomes the version's ("## 0.1.0-beta.8 (date), ..."),
+which the check reads until that version is on crates.io. Which crates are
+stable at 1.0 is decided for that release.
 
 The crates require each other at exact versions (`version = "=0.1.0-alpha.10"`
 beside the `path`). To change the version: the `version` of
@@ -52,7 +56,11 @@ history stays), and `Cargo.lock` (`cargo update --workspace`), in one
 commit.
 
 `anyway-control-discovery` and `anyway-control-cli` depend on `anyway-dns`
-`=0.1.0-beta.4` from crates.io. Of the published crates only
+from crates.io, a crate of Anyway Base
+(https://github.com/Anyway-Audio/anyway-base), by an ordinary requirement
+(`0.1.0-beta.4`: that version or any later 0.1), not `=`. A release of
+Anyway Base therefore needs no release here; `Cargo.lock` takes a newer
+`anyway-dns` when `cargo update` or Dependabot moves it. Of the published crates only
 `anyway-control-discovery` depends on it. `anyway-control-discovery`'s
 features `server` and `server-web` depend on `anyway-control-net` and
 `anyway-control-device`, so it is published after them. `anyway-control-net`

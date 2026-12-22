@@ -75,6 +75,10 @@ jobs:
       # is part of scripts/check.sh, in scripts/web-node-test.sh.)
       - name: Controllers recover after the device process restarts
         run: scripts/recovery-check.sh
+      # The 8-hour endurance run (gate M-B-13) is made by hand; here only that
+      # its script fails when the changes stop or its outputs are replaced.
+      - name: The endurance script notices a run that stops
+        run: scripts/test-endurance.sh
       # The wasm size budget (gate M-B-11): anyway-control-web's module after
       # wasm-bindgen, gzipped -9, at most 200,000 bytes. Measured 186,601
       # on 2026-12-17 (wasm-bindgen 0.2.130, stable Rust of that day), so
@@ -85,7 +89,7 @@ jobs:
         env:
           AES70_REQUIRE_WEB: "1"
         run: scripts/web-size.sh
-      # Multicast DNS on loopback only, as the Stream repository's CI runs anyway-dns's
+      # Multicast DNS on loopback only, as Anyway Base's CI runs anyway-dns's
       # driver_loopback: anyway-control-discovery's announcer and browser, then
       # virtual amplifiers and anyway-control browse / anyway-control by name in two processes,
       # every driver through anyway-dns's test hook (Mdns::start_for_test:
@@ -140,7 +144,7 @@ jobs:
         run: scripts/check.sh
       # The same multicast DNS tests on loopback as the Linux job (lo0 only,
       # 239.255.70.1 to .4, ports 47701 to 47704, never 224.0.0.251 or
-      # 5353, time to live 0), as the Stream repository's macOS job runs anyway-dns's
+      # 5353, time to live 0), as Anyway Base's macOS job runs anyway-dns's
       # driver_loopback. Not yet known to work on GitHub's macOS runners
       # (the Stream repository's own run is the first evidence; they refuse multicast on
       # a real interface): if it fails, the job fails, and says so.
@@ -271,13 +275,13 @@ jobs:
             bash scripts/check-cla.sh < "$RUNNER_TEMP/authors.tsv"
 
   # cargo-semver-checks against the last version of each published library
-  # crate on crates.io (scripts/semver-report.sh says which and why). A
-  # report: nothing is frozen until 1.0,
-  # so the script's frozen list is empty and a break found is a warning,
-  # listed in CHANGELOG.md as "Breaking". A check that could not run (the
-  # tool, a build, crates.io) fails the job, so a broken tool is never read
-  # as "nothing found". The job's name is a required check of main's
-  # ruleset and is kept as it is until the owner renames it there.
+  # crate on crates.io (scripts/semver-report.sh says which and why). Until
+  # 1.0 a release may break the API, but not silently: a break found in a
+  # frozen crate fails the job unless CHANGELOG.md lists it under
+  # "## Unreleased" (a line naming the crate and each broken item in
+  # backquotes, marked "Breaking"). A check that could not run (the tool, a build, crates.io)
+  # fails the job too, so a broken tool is never read as "nothing found".
+  # The job's name is a required check of main's ruleset.
   semver:
     name: Semver (blocking for the frozen crates from beta)
     runs-on: warp-ubuntu-2604-x64-4x
@@ -291,6 +295,49 @@ jobs:
         run: cargo install --locked cargo-semver-checks@0.52.0
       - name: Breaking changes against crates.io
         run: scripts/semver-report.sh
+
+  # The registry's readers of network input (fuzz/README.md), each run for
+  # 10 s on a pull request and 60 s on main. cargo-fuzz needs a nightly
+  # compiler: a dated one, installed with rustup and cargo (no third-party
+  # action). Memory only: nothing touches the network. Ported from the
+  # Stream repository's job of the same name.
+  fuzz:
+    name: Fuzz targets (${{ github.event_name == 'pull_request' && '10' || '60' }} s each)
+    runs-on: warp-ubuntu-2604-x64-4x
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Nightly toolchain and cargo-fuzz
+        run: |
+          rustup toolchain install nightly-2026-12-01 --profile minimal
+          cargo install cargo-fuzz --version 0.13.2 --locked
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: fuzz
+      - name: Build every target
+        working-directory: fuzz
+        run: cargo +nightly-2026-12-01 fuzz build
+      # Each runs on a scratch copy of its seeds, so the checked-in corpus
+      # stays the seeds. A crash fails the step and prints its input.
+      - name: Run each target
+        working-directory: fuzz
+        env:
+          SECONDS_EACH: ${{ github.event_name == 'pull_request' && '10' || '60' }}
+        run: |
+          for target in http_head registry_query registry_rql registration; do
+            mkdir -p "$RUNNER_TEMP/corpus/$target"
+            cargo +nightly-2026-12-01 fuzz run "$target" "$RUNNER_TEMP/corpus/$target" "corpus/$target" -- -max_total_time="$SECONDS_EACH"
+          done
+      - name: The crashing inputs, if any
+        if: ${{ failure() }}
+        working-directory: fuzz
+        run: |
+          for f in artifacts/*/*; do
+            [ -f "$f" ] && { echo "::group::$f"; xxd "$f" | head -50; echo "::endgroup::"; }
+          done
+          true
 
   # cargo-deny against deny.toml: advisories (RustSec: a vulnerability, an
   # unmaintained or unsound crate, a yanked version), licences (deny.toml's

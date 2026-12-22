@@ -14,6 +14,7 @@
 mod answer;
 mod apply;
 mod feed;
+mod quiet;
 mod recover;
 mod state;
 mod sync;
@@ -80,6 +81,14 @@ pub struct MirrorLimits {
     /// included; a watched object's label property is still read and
     /// followed as one of its properties.
     pub read_labels: bool,
+    /// How often each watched value is read again though nothing said it
+    /// changed, in ms (default 600,000; 0: never), so that a device that
+    /// stops notifying without saying so is not believed for ever. One read
+    /// at a time, at least 5 s apart, and only while nothing else waits:
+    /// with N values watched a pass takes `recheck_ms` or N x 5 s,
+    /// whichever is longer. What cannot change (a role, a serial number) is
+    /// not read again. Only a value that differs is announced.
+    pub recheck_ms: u64,
 }
 
 impl Default for MirrorLimits {
@@ -91,6 +100,7 @@ impl Default for MirrorLimits {
             max_total_bytes: 64 << 20,
             max_changes: 4096,
             read_labels: true,
+            recheck_ms: 600_000,
         }
     }
 }
@@ -122,7 +132,8 @@ pub enum ValueState {
     /// The value the device last gave.
     Current(Value),
     /// A value that may no longer be the device's: the connection was
-    /// lost.
+    /// lost, notifications are off ([`Mirror::notifications_on`]), or the
+    /// device ended the object's subscription with an exception.
     Stale(Value),
     /// The read failed this way. It is not retried by itself; a
     /// [`Mirror::watch`] of the watched object reads again those that
@@ -264,7 +275,21 @@ pub enum Change {
     /// exception data, not a change, so no value, limit or label held
     /// changes (the property it concerns cannot be known). Given once
     /// while one for the object waits unread, in any state but `Lost`.
+    /// It ends the object's subscription (AES70-3-2024 6.2.4.7): an object
+    /// that was `followed` no longer is, and its values are `Stale` (a
+    /// `Property` change each), until the mirror has subscribed again, which
+    /// it tries after 1 s, then after waits doubling to 60 s, unless the
+    /// device says not to try (a [`Mirror::watch`] still does).
     Exception(u32),
+    /// The device's notifications went off for every controller (its
+    /// `NotificationsDisabled`) or came back (its `SynchronizeState`): `on`
+    /// only after an "off" on the same connection.
+    /// Off: every `Current` value is now `Stale`, with no change per
+    /// property, as for `State(Lost)`. On: every value is `Current` again
+    /// but those of the objects the device listed as changed, which are
+    /// read again, each giving `Property`. See
+    /// [`Mirror::notifications_on`].
+    Notifications { on: bool },
     /// The feed passed `MirrorLimits::max_changes` and lost changes:
     /// re-read every object shown.
     Overflow,
@@ -290,7 +315,8 @@ pub enum Change {
 ///
 /// 1. [`Mirror::start`] on each new connection; then every event of the
 ///    connection to [`Mirror::handle`], and [`Mirror::turn`] whenever
-///    the connection has room again. Every call that takes a connection
+///    the connection has room again and when [`Mirror::next_timeout`] is
+///    due. Every call that takes a connection
 ///    does nothing (or is `Err(NotLive)`) unless it is the connection the
 ///    mirror was last started on.
 /// 2. A write taken by a handle: [`Mirror::check_write`] at once (the
@@ -338,6 +364,10 @@ pub struct Mirror {
     told_identity: Option<Identity>,
     /// The ID of the connection the mirror was last started on.
     conn: Option<u32>,
+    /// Whether the notifications come, and the timed work about it.
+    quiet: quiet::Quiet,
+    /// A slow re-read's answer is being stored.
+    checking_quietly: bool,
     /// Moves when an object is added or removed, a role changes or a
     /// block's member list changes; see [`Mirror::tree_generation`].
     tree_generation: u64,
@@ -365,6 +395,8 @@ impl Mirror {
             recovery: None,
             told_identity: None,
             conn: None,
+            quiet: quiet::Quiet::default(),
+            checking_quietly: false,
             tree_generation: 0,
         }
     }
@@ -410,6 +442,7 @@ impl Mirror {
         if !self.is_on(conn) {
             return false;
         }
+        self.advance(now);
         let mine = match event {
             Event::Answer { id, result } => self.answer(*id, result),
             Event::Notification(n) => {

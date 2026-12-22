@@ -45,7 +45,11 @@ async fn amp() -> (DeviceHandle, Handle<Gain>) {
     let gain = device
         .add(device.root(), "Gain", Gain::new("Gain", -80.0..=12.0, 0.0))
         .unwrap();
-    let (server, handle) = Server::builder(device).start().await.unwrap();
+    let (server, handle) = Server::builder(device)
+        .streams_only()
+        .start()
+        .await
+        .unwrap();
     tokio::spawn(server.run());
     (handle, gain)
 }
@@ -124,7 +128,11 @@ async fn a_generated_proxy_subscribes_through_the_net_client() {
             Echo::new(&anyway_control_client::model::OCA_COUNTER_NOTIFIER, 1),
         )
         .unwrap();
-    let (server, handle) = Server::builder(device).start().await.unwrap();
+    let (server, handle) = Server::builder(device)
+        .streams_only()
+        .start()
+        .await
+        .unwrap();
     tokio::spawn(server.run());
     let client = over_pipe(&handle, 4096).await;
     let proxy: OcaCounterNotifierProxy<Client> = client.object(notifier.ono());

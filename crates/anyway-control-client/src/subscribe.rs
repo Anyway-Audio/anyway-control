@@ -21,6 +21,7 @@ const PROPERTY_CHANGED: EventId = EventId { level: 1, index: 1 };
 
 /// Which subscription methods a device takes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Style {
     /// AES70-2024's `AddSubscription2` (3.8) and `RemoveSubscription2` (3.9).
     New,

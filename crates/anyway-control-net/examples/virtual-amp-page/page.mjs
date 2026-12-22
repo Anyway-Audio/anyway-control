@@ -685,6 +685,13 @@ function start() {
         }
         break;
       }
+      case "notifications":
+        // Off for every controller: the values shown may be old.
+        for (const s of strips) {
+          s.el.classList.toggle("stale", !c.on);
+          readAll(s);
+        }
+        break;
       case "overflow":
         for (const s of strips) readAll(s);
         break;

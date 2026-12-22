@@ -174,7 +174,17 @@ sessions" in the `anyway-control-device` README): who it is, its role
 (viewer, operator, admin), how it came. `Admission::grant(access)` is the
 grant a server gives today: a local principal from loopback, else an
 anonymous one; the role of `access`; `Via::Tcp` or `Via::WebSocket`; the
-peer's address. `access_policy` and `network_access` are this with today's
+peer's address. Such a grant is the default every peer gets, so its Admin
+role has no claim to the seat the device keeps for an admin
+(`Limits::admin_seats`): only a loopback peer has, or a peer whose grant a
+policy marks with `Grant::assigned()` because it knows that peer. One
+address holds at most four sessions (`Limits::max_sessions_per_address`):
+a fifth session from it is refused unless one of its own sessions sends no
+keep-alive and has been silent for 30 s (`Limits::min_idle_evict_ms`),
+which the newcomer then replaces. The addresses of one IPv6 /64 hold
+together at most three quarters of the sessions, 12 of 16
+(`Limits::max_sessions_per_ipv6_subnet`), under the same rule. Loopback is
+not counted. `access_policy` and `network_access` are this with today's
 two levels, so nothing changes for a server that sets neither. The device's
 authorizer then decides each command from the grant
 (`Device::set_authorizer`). `DeviceHandle::accept_stream_as` hands over a
@@ -457,6 +467,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 let mut info = DeviceInfo::default();
 info.name = "Amp 1".into();
 let (server, handle) = Server::builder(Device::new(info, Limits::default()))
+    .streams_only()
     .start()
     .await?;
 tokio::spawn(server.run());

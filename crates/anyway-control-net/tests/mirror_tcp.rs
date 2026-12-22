@@ -512,3 +512,82 @@ async fn without_reconnect_the_task_ends_at_the_first_loss() {
     assert_eq!(handle.read(|m| m.state()), MirrorState::Lost);
     assert!(handle.client().is_none());
 }
+
+/// Another controller turns the device's notifications off for everyone,
+/// and stays (AES70-2-2024 Annex A, OcaSubscriptionManager 3.3): the
+/// connection lives on, and the value held is `Stale`, not shown as
+/// current; when that controller goes, the device turns them on and the
+/// value is read again.
+#[tokio::test]
+async fn a_live_connection_without_notifications_shows_no_old_value_as_current() {
+    use anyway_control_client::generated::calls::oca_subscription_manager as sm;
+    use anyway_control_client::Caller;
+    use anyway_control_net::controller::connect_tcp;
+    let (addr, device, gain, _task) = serve("127.0.0.1:0", 0.0).await;
+    let ono = gain.ono();
+    let handle = live(addr, ono, MirrorOptions::default()).await;
+    let state = |m: &Mirror| gain_state(m, ono);
+    let current = |db| Some(ValueState::Current(Value::F32(db)));
+    until(&handle, "read", |m| state(m) == current(0.0)).await;
+
+    let other = connect_tcp(addr, Limits::default()).await.unwrap();
+    soon("off", other.call(sm::disable_notifications(4)))
+        .await
+        .unwrap();
+    until(&handle, "told", |m| !m.notifications_on()).await;
+    set_on_device(&device, gain, -20.0).await;
+    assert_eq!(handle.read(Mirror::state), MirrorState::Live);
+    assert!(matches!(handle.read(state), Some(ValueState::Stale(_))));
+
+    drop(other);
+    until(&handle, "back", |m| state(m) == current(-20.0)).await;
+    assert!(handle.read(Mirror::notifications_on));
+}
+
+/// The mirror's own timed work is done by its task with no traffic to wake
+/// it (no keep-alives): a change that raised no event is found.
+///
+/// Over in-memory pipes, not TCP: a paused clock jumps to the next timer
+/// whenever the runtime waits on a socket, however far that timer is
+/// ([`untimed`]'s command timeout: tokio's longest, 2^36 ms), and a loopback
+/// that delivers late (macOS) lets it. A pipe is never waited on with
+/// bytes in it, so the clock moves only when nothing but a timer is left.
+#[tokio::test(start_paused = true)]
+async fn the_task_does_the_slow_re_reads_when_due() {
+    use anyway_control_client::Caller;
+    use anyway_control_net::controller::{connect_stream, mirror};
+    let _watchdog = watchdog("the slow re-reads");
+    let (_, device, gain, _task) = serve("127.0.0.1:0", 0.0).await;
+    let ono = gain.ono();
+    let mut options = MirrorOptions::default();
+    options.limits = untimed();
+    options.mirror.recheck_ms = 60_000;
+    let pipe = {
+        let device = device.clone();
+        move || {
+            let device = device.clone();
+            async move {
+                let (ours, theirs) = tokio::io::duplex(64 << 10);
+                assert!(device.accept_stream(theirs).await, "the server runs");
+                std::io::Result::Ok(ours)
+            }
+        }
+    };
+    // Turned off before the mirror comes, so nothing tells it.
+    let other = connect_stream(pipe().await.unwrap(), untimed());
+    let off =
+        anyway_control_client::generated::calls::oca_subscription_manager::disable_notifications(4);
+    other.call(off).await.unwrap();
+    let handle = mirror(pipe, options);
+    handle.watch(ono);
+    let is = |m: &Mirror, db| gain_state(m, ono) == Some(ValueState::Current(Value::F32(db)));
+    until_unbounded(&handle, |m| m.state() == MirrorState::Live && is(m, 0.0)).await;
+    let start = Instant::now();
+    set_on_device(&device, gain, -20.0).await;
+    until_unbounded(&handle, |m| is(m, -20.0)).await;
+    let taken = start.elapsed();
+    // Within a pass, and by a timer: no byte came to wake the task.
+    let pass = Duration::from_secs(1)..=Duration::from_secs(121);
+    assert!(pass.contains(&taken), "{taken:?}");
+    drop(other);
+}

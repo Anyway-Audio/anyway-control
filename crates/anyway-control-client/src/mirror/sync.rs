@@ -12,11 +12,14 @@ use alloc::collections::{BTreeMap, BTreeSet, VecDeque};
 use alloc::string::String;
 use alloc::vec::Vec;
 use anyway_control_model::object_numbers::DEVICE_MANAGER;
-use anyway_control_model::{oca_root, OcaManagerDescriptor, PropertyId, OCA_BLOCK, ROOT_BLOCK_ONO};
+use anyway_control_model::object_numbers::SUBSCRIPTION_MANAGER;
+use anyway_control_model::{
+    oca_root, EventId, OcaManagerDescriptor, PropertyId, OCA_BLOCK, ROOT_BLOCK_ONO,
+};
 
 /// Commands of the mirror's own on the connection at once; the rest wait
 /// in the mirror, leaving the connection's queue to its other users.
-const MAX_STARTED: usize = 32;
+pub(super) const MAX_STARTED: usize = 32;
 
 /// Label reads started at once, at most: half the connection's default
 /// window, so that labels a device never answers leave room for the rest.
@@ -32,7 +35,11 @@ pub(super) enum Work {
     Members(u32),
     Subscribe(u32),
     Unsubscribe(u32),
+    /// Subscribe to an event of the subscription manager (`quiet`).
+    Listen(EventId),
     Read(u32, PropertyId),
+    /// A slow re-read of a value held (`quiet`), started without a queue.
+    Check(u32, PropertyId),
     /// The value waiting for this property.
     Write(u32, PropertyId),
 }
@@ -40,7 +47,10 @@ pub(super) enum Work {
 impl Work {
     /// Subscription work, which has a queue of its own.
     fn is_subscription(self) -> bool {
-        matches!(self, Work::Subscribe(_) | Work::Unsubscribe(_))
+        matches!(
+            self,
+            Work::Subscribe(_) | Work::Unsubscribe(_) | Work::Listen(_)
+        )
     }
 }
 
@@ -67,7 +77,9 @@ pub(super) enum Started {
     Members(u32, Token<Vec<Member>>),
     Subscribe(u32),
     Unsubscribe(u32),
+    Listen(EventId),
     Read(u32, PropertyId, Token<Reading>),
+    Check(u32, PropertyId, Token<Reading>),
     /// A write, with its serial.
     Write(u32, PropertyId, u64, Token<()>),
 }
@@ -141,6 +153,7 @@ impl Mirror {
 
     /// The sync's first work: identity, managers, and the root block.
     pub(super) fn begin_sync(&mut self) {
+        self.listen();
         for r in IdentityRead::FIRST {
             self.push(Work::Identity(r));
         }
@@ -152,6 +165,9 @@ impl Mirror {
     pub(super) fn done(&mut self, work: Work, sync: bool) {
         if sync {
             self.jobs.sync_left -= 1;
+        }
+        if let Work::Check(..) = work {
+            self.check_done();
         }
         if let Work::Label(_) = work {
             self.jobs.labels_started = self.jobs.labels_started.saturating_sub(1);
@@ -176,17 +192,21 @@ impl Mirror {
     /// Nothing is done unless syncing or `Live` on the mirror's own
     /// connection.
     pub(super) fn pump(&mut self, conn: &mut Connection, now: u64) {
+        self.advance(now);
         let working = matches!(self.state, MirrorState::Syncing | MirrorState::Live);
         if !working || !self.is_on(conn) {
             return;
         }
+        self.run_retries();
         self.run_queue(conn, now, true);
         self.run_queue(conn, now, false);
         if self.state == MirrorState::Syncing && self.jobs.sync_left == 0 {
             self.end_recovery();
             self.set_state(MirrorState::Live);
+            self.recount_checks();
         }
         self.run_labels(conn, now);
+        self.run_checks(conn, now);
     }
 
     /// Object `o` is gone: its label is not to be read.
@@ -277,6 +297,9 @@ impl Mirror {
                             self.cannot_subscribe(o);
                         }
                     }
+                    Work::Listen(e) if !conn.can_subscribe(SUBSCRIPTION_MANAGER, e) => {
+                        self.done(job.work, job.sync);
+                    }
                     _ => {
                         self.mark(job.work);
                         if subscriptions {
@@ -332,6 +355,7 @@ impl Mirror {
     fn cannot_subscribe(&mut self, o: u32) {
         self.subscribed.remove(&o);
         self.jobs.awaiting.remove(&o);
+        self.lapse_over(o);
         if let Some(followed) = self
             .objects
             .get(&o)
@@ -349,7 +373,7 @@ impl Mirror {
 
     /// Sends the command for `work`; `None` when there is nothing to send
     /// (its object is gone, or it is not watched any more).
-    fn begin(
+    pub(super) fn begin(
         &mut self,
         conn: &mut Connection,
         work: Work,
@@ -392,7 +416,8 @@ impl Mirror {
                 conn.unsubscribe(o, oca_root::EVENT_PROPERTY_CHANGED, now)?,
                 Started::Unsubscribe(o),
             ),
-            Work::Read(o, id) => {
+            Work::Listen(event) => Self::begin_listen(conn, event, now)?,
+            Work::Read(o, id) | Work::Check(o, id) => {
                 let Some(entry) = self.objects.get(&o).filter(|e| e.watched) else {
                     return Ok(None);
                 };
@@ -403,7 +428,11 @@ impl Mirror {
                     return Ok(None);
                 };
                 let t = conn.send(call, now)?;
-                (t.id(), Started::Read(o, id, t))
+                let started = match work {
+                    Work::Check(..) => Started::Check,
+                    _ => Started::Read,
+                };
+                (t.id(), started(o, id, t))
             }
             Work::Write(o, id) => {
                 let Some(call) = self.write_call(o, id) else {
@@ -440,6 +469,11 @@ impl Mirror {
 mod tests;
 
 impl Jobs {
+    /// Nothing waits to be started, labels included.
+    pub(super) fn idle(&self) -> bool {
+        self.commands.is_empty() && self.subscriptions.is_empty() && self.labels.is_empty()
+    }
+
     /// The commands started and not yet answered.
     pub(super) fn started_ids(&self) -> impl Iterator<Item = CommandId> + '_ {
         self.started.keys().copied()
@@ -457,7 +491,9 @@ impl Started {
             Started::Members(b, _) => Work::Members(*b),
             Started::Subscribe(o) => Work::Subscribe(*o),
             Started::Unsubscribe(o) => Work::Unsubscribe(*o),
+            Started::Listen(e) => Work::Listen(*e),
             Started::Read(o, id, _) => Work::Read(*o, *id),
+            Started::Check(o, id, _) => Work::Check(*o, *id),
             Started::Write(o, id, _, _) => Work::Write(*o, *id),
         }
     }

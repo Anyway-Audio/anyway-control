@@ -42,10 +42,11 @@ ignore = []
 # (e.g. Apache-1.1, BSD-4-Clause, SSPL); never a "commercial use"
 # restriction. A new licence is added here only after it is read.
 allow = [
-    "AGPL-3.0-or-later",  # this project's own crates, and anyway-dns
+    "AGPL-3.0-or-later",  # this project's own crates, and Anyway Base's anyway-dns
     "Apache-2.0",         # with MIT in most crates
     "BSD-3-Clause",       # encoding_rs: "(Apache-2.0 OR MIT) AND BSD-3-Clause" (anyway-control-gen)
     "MIT",                # many, alone or as one choice
+    "MIT-0",              # borrow-or-share (fluent-uri, boon: anyway-control-nmos, feature registry): MIT with no attribution condition
     "Unicode-3.0",        # unicode-ident: "(MIT OR Apache-2.0) AND Unicode-3.0"
 ]
 confidence-threshold = 0.93
