@@ -219,6 +219,7 @@ check anyway-control-client --default-features --features std
 check anyway-control-net --default-features --features controller,device,websocket,web
 check anyway-control-web --default-features
 check_if_published anyway-control-discovery --default-features --features net,server,server-web
+check_if_published anyway-trust --default-features
 check_if_published anyway-control-nmos --default-features
 check_if_published anyway-control-face --default-features --features std,engine
 

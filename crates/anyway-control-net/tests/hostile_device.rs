@@ -487,6 +487,24 @@ impl Good {
         }
     }
 
+    /// Keeps the heartbeat G promised (a KeepAlive every second; the device
+    /// closes a session silent for three of them) for as long as `work`
+    /// takes: on a busy machine one hostile round can take over 3 s.
+    async fn beat_during(&mut self, work: impl std::future::Future<Output = ()>) {
+        tokio::pin!(work);
+        let mut beat = tokio::time::interval(Duration::from_millis(250));
+        loop {
+            tokio::select! {
+                () = &mut work => return,
+                _ = beat.tick() => self
+                    .stream
+                    .write_all(&keep_alive(KeepAlive::Seconds(1)))
+                    .await
+                    .expect("G's heartbeat"),
+            }
+        }
+    }
+
     /// G's check: a gain set and read back, with its limits.
     async fn check(&mut self, gain: u32) {
         let () = self.call(gain, oca_gain::SET_GAIN, &(-3.0f32,)).await;
@@ -597,7 +615,8 @@ async fn hostile_tcp_peers_beside_a_good_one() {
         let kind = below(&mut rng, 5);
         kinds[kind] += 1;
         PEAK.store(LIVE.load(Ordering::Relaxed), Ordering::Relaxed);
-        hostile_round(addr, kind, &pdus, &flood, &mut rng).await;
+        good.beat_during(hostile_round(addr, kind, &pdus, &flood, &mut rng))
+            .await;
         assert!(
             !run.is_finished(),
             "round {round} (kind {kind}): the server task ended"

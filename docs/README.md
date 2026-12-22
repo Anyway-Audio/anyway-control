@@ -5,6 +5,7 @@ The reference documents for this repository. The [README](../README.md) is the s
 - [what-exists.md](what-exists.md): every crate and tool, and what the library does and does not do yet.
 - [nmos-registry.md](nmos-registry.md): the NMOS IS-04 registry program, its limits, and its results with the AMWA NMOS Testing Tool. The design for the whole NMOS family is [design/nmos.md](design/nmos.md), phase 1's plan [design/plans/nmos-phase-1.md](design/plans/nmos-phase-1.md), and the plan for the shared HTTP crate [design/plans/base-http-crate.md](design/plans/base-http-crate.md).
 - [trust-and-security.md](trust-and-security.md): who can control a device, the limits that exist, and what is reserved but not built. To report a fault, see [SECURITY.md](../SECURITY.md).
+- [design/secure-control.md](design/secure-control.md): approved controllers only: the modes, the pairing, what is kept, and the table of what it stops and does not.
 - [help-wanted.md](help-wanted.md): what could not be tried, each a gate for 1.0.
 - [development.md](development.md): the layout of the repository, the full check, regenerating the generated code, and the model file.
 - [changes.md](changes.md): the long form of the changes in each alpha, `0.1.0-alpha.1` to `0.1.0-alpha.7`. The short form is [CHANGELOG.md](../CHANGELOG.md).

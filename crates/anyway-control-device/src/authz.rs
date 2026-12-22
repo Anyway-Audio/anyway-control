@@ -32,8 +32,8 @@ pub enum PrincipalKind {
     Local,
     /// A peer that presented no key: plain AES70, a plain WebSocket.
     Anonymous,
-    /// A controller whose key is pinned on this device (reserved: nothing
-    /// pairs yet).
+    /// A controller whose key is approved on this device
+    /// (`anyway-control-net`, feature `secure`).
     Paired,
     /// A controller with a credential signed by this device's site
     /// (reserved).
@@ -50,8 +50,7 @@ pub enum PrincipalKind {
 pub struct Principal {
     /// What kind of party it is.
     pub kind: PrincipalKind,
-    /// Its key's fingerprint; `None` when it presented no key (today,
-    /// always).
+    /// Its key's fingerprint; `None` when it presented no key.
     pub id: Option<[u8; 32]>,
     /// A name to show for it ("Kitchen phone"), when one is known.
     pub name: Option<String>,
@@ -92,7 +91,7 @@ pub enum Via {
     Tcp,
     /// OCP.1 over a WebSocket (a page).
     WebSocket,
-    /// OCP.1 over TLS over TCP (reserved).
+    /// OCP.1 over the secure transport (TLS 1.3 over TCP).
     Tls,
     /// OCP.1 over TLS inside a WebSocket (reserved).
     WebSocketTls,
@@ -123,7 +122,9 @@ pub struct Grant {
     /// that knows the peer, a pairing), not by a default every peer gets.
     /// Only such an admin, one on a loopback address or one with no
     /// address has a claim to the seats kept for admins
-    /// ([`Limits::admin_seats`](crate::Limits)). False unless
+    /// ([`Limits::admin_seats`](crate::Limits)), and only such a peer, of
+    /// any role, is not held to its address's share of the seats
+    /// ([`Limits::max_sessions_per_address`](crate::Limits)). False unless
     /// [`Grant::assigned`] says so.
     pub assigned: bool,
 }
@@ -290,6 +291,16 @@ pub trait Authorizer: Send {
     /// Does nothing by default.
     fn observe(&self, req: &AuthzRequest<'_>, decision: &Decision) {
         let _ = (req, decision);
+    }
+}
+
+impl Authorizer for alloc::boxed::Box<dyn Authorizer> {
+    fn decide(&self, req: &AuthzRequest<'_>) -> Decision {
+        (**self).decide(req)
+    }
+
+    fn observe(&self, req: &AuthzRequest<'_>, decision: &Decision) {
+        (**self).observe(req, decision);
     }
 }
 

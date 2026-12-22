@@ -243,7 +243,6 @@ const OPERATE: &[(&str, &[&str])] = &[
     (
         "OcaMediaRecorderPlayer",
         &[
-            "Open",
             "Close",
             "Play",
             "Stop",
@@ -287,7 +286,9 @@ const ACTUATOR_ADMINISTER: &[(&str, &[&str])] = &[
 /// The lock methods of an object: [`Need::Operate`] on an object that has
 /// an everyday change (a method that needs [`Need::Operate`]), so that an
 /// operator may lock and unlock what it may operate; [`Need::Administer`]
-/// on every other object (a block, a manager).
+/// on every other object, and on every block, though a block has everyday
+/// changes (its recalls): a lock on the root block, held by an operator,
+/// would keep every admin out of it.
 const LOCKS: &[(&str, &[&str])] = &[
     (
         "OcaRoot",
@@ -313,14 +314,16 @@ fn listed(list: &[(&str, &[&str])], owner: &str, name: &str) -> bool {
 ///   `ApplyParamSet` and `ApplyParamDataset` (recalls; not
 ///   `ApplyParameterData`, whose data can reach any member's settings);
 ///   `OcaMatrix.SetCurrentXY`; media transport routing, by one rule in every
-///   model (see below); `OcaMediaRecorderPlayer`'s open, close, play, stop,
-///   record, position and play option; `OcaRamper`'s control and ramp
-///   settings (not its target);
+///   model (see below); `OcaMediaRecorderPlayer`'s close, play, stop,
+///   record, position and play option (not its open, which names a file: an
+///   object that opens nothing but its own media may say
+///   [`Need::Operate`] for it); `OcaRamper`'s control and ramp settings (not
+///   its target);
 /// - the lock methods (`OcaRoot`'s `SetLockNoWrite`, `SetLockNoReadWrite`,
 ///   `Unlock`, and `OcaMatrix`'s `SetCurrentXYLock` and `UnlockCurrent`):
 ///   [`Need::Operate`] on a class that has a method needing
 ///   [`Need::Operate`], so an operator may lock and unlock what it may
-///   operate, and [`Need::Administer`] on any other;
+///   operate, and [`Need::Administer`] on any other and on every block;
 /// - [`Need::Administer`] for everything else, a method the class does not
 ///   define included: labels and names, structure, configuration, every
 ///   manager's writes, `OcaLockManager`'s waits.
@@ -349,7 +352,7 @@ pub fn method_access(class: &ClassInfo, method: MethodId) -> Need {
         return Need::Administer;
     };
     let operate = if listed(LOCKS, owner.name, name) {
-        has_operate(class)
+        !class.is_a(&anyway_control_model::OCA_BLOCK) && has_operate(class)
     } else {
         operates(owner, name)
     };
@@ -456,6 +459,15 @@ mod tests {
         );
         assert_eq!(
             method_access(&OCA_SUBSCRIPTION_MANAGER, oca_root::SET_LOCK_NO_WRITE),
+            Need::Administer
+        );
+        // A block has everyday changes, and still is an admin's to lock.
+        assert_eq!(
+            method_access(&OCA_BLOCK, oca_block::APPLY_PARAM_DATASET),
+            Need::Operate
+        );
+        assert_eq!(
+            method_access(&OCA_BLOCK, oca_root::SET_LOCK_NO_READ_WRITE),
             Need::Administer
         );
         assert_eq!(
