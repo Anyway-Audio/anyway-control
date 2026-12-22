@@ -9,6 +9,7 @@ note were written under the old names and stay as written.
 
 ## Unreleased
 
+- `anyway-control-net` (feature `web`): a file is sent with an `ETag` (a strong tag of its bytes: its length and an FNV-1a hash, each form of a path its own), and a request whose `If-None-Match` names it, or is `*`, is answered `304 Not Modified` with the file's head and no body or `Content-Length`. Every answer is still `Cache-Control: no-cache`, so a browser asks each time and a file it holds is not sent again (Anyway Route's F40: a page of about 430 KB is fetched once, not at each open). No API change.
 - `anyway-dns` now comes from Anyway Base
   (https://github.com/Anyway-Audio/anyway-base), the repository of the
   crates the Anyway products share; its name on crates.io is the same.
