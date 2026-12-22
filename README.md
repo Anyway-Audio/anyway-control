@@ -32,7 +32,7 @@ What the first beta promises, and what it does not (in full:
 
 - Nothing is frozen until 1.0: any crate may change its API in any beta. Each
   breaking change is in [CHANGELOG.md](CHANGELOG.md), marked "Breaking".
-- Tested on Linux and macOS in CI; Windows is never built or run. What has run
+- Tested on Linux, macOS and Windows in CI. What has run
   outside CI, and what has not, is in [docs/help-wanted.md](docs/help-wanted.md).
 - A published version is yanked only when it is harmful, never for an API
   change ([docs/RELEASING.md](docs/RELEASING.md)).
@@ -67,10 +67,12 @@ two-channel amplifier you can control with it. See the
   `anyway-control-discovery`.
 - The device side has been driven by one outside controller, AES70py. The
   controller side has read the public AES70 test devices.
-- Nothing has been checked against the text of the standard, a real maker's
-  device or the AES70 compliance tool. Discovery has run on loopback, against
-  a simulated engine and once on a wired network beside Avahi on Linux. Nothing
-  has run on Windows.
+- The crates have been read against the text of AES70-1, AES70-2 and AES70-3
+  (2024), clause by clause; what was found and changed is in the
+  [CHANGELOG](CHANGELOG.md). That is our own reading: no conformance is claimed,
+  and nothing has been tried against a real maker's device. Discovery has run on loopback, against
+  a simulated engine and once on a wired network beside Avahi on Linux. Windows
+  has run the tests in CI only.
 - **There is no login and no encryption.** Anyone who can reach a device's
   listener can control it. Run a device only on a network you trust
   ([docs/trust-and-security.md](docs/trust-and-security.md)).

@@ -447,8 +447,9 @@ measures a mirror of about 100,000 objects against `max_total_bytes`.
 - No networking at all in this crate: TCP and any byte stream are in
   `anyway-control-net`; no UDP, no WebSocket, no TLS.
 - Checked against `anyway-control-device` and, read-only with `anyway-control`, the public
-  AES70 test devices (`scripts/controller-check.sh --outside`); not against
-  the text of the standard or the AES70 compliance tool.
+  AES70 test devices (`scripts/controller-check.sh --outside`); read
+  against the text of AES70-1, -2 and -3 (2024) by its authors, with no
+  conformance claimed.
 
 ## Changes in 0.1.0-alpha.6
 

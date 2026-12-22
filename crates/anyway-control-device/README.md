@@ -382,7 +382,8 @@ in each string setting.
   `anyway-control-net`).
 - No TLS and no secure sessions; a read-only access level per session
   ("Read-only sessions"), not yet tied to any identity.
-- Not checked against the text of the standard: it follows the class model and
+- Read against the text of AES70-1, -2 and -3 (2024) by its authors, with no
+  conformance claimed. It follows the class model and
   the wire-format notes. Where they leave a rule open, the crate makes a
   choice and lists it in `PROVISIONAL` (below); those are the rules that may
   change.
