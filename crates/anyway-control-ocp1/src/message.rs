@@ -221,6 +221,7 @@ pub enum KeepAlive {
 
 /// The contents of one PDU.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub enum Pdu<'a> {
     Commands {
         response_required: bool,

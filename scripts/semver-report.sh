@@ -3,19 +3,24 @@
 # Copyright (C) 2026 Chase Fiore
 
 # Runs `cargo semver-checks` on each published library crate against its
-# latest version on crates.io, and says what it finds. It is a report: a
-# breaking change found is a warning, and the script exits 0 for it. Nothing is
-# frozen until 1.0: every crate may
-# change until then, and each break is listed in CHANGELOG.md, marked
-# "Breaking". The mechanism for frozen crates stays (the `frozen` list
-# below, empty): a crate named there BLOCKS (exit 1) when both its version
-# in this tree and the baseline's are beta or later. It exits 1 whenever a
-# check could not run (no tool, a failed build, no crates.io), so "could
-# not run" never looks like "nothing found". See CONTRIBUTING.md, "Semver
-# checks".
+# latest version on crates.io, and says what it finds. Until 1.0 any release
+# may break the API, but never silently: a breaking change found in a
+# frozen crate BLOCKS (exit 1) unless CHANGELOG.md says so, in its
+# "## Unreleased" section (or the section of the version this tree is being
+# released as), on a line that names the crate in backquotes and
+# carries the word "Breaking" (the form every such entry has had:
+# "- `anyway-control-net`, **Breaking:** ..."). The tool reports that a
+# break exists, not that the entry describes it: the reviewer reads that.
+# A break in a frozen crate blocks only when both its version in this tree
+# and the baseline's are beta or later. It exits 1 whenever a check could
+# not run (no tool, a failed build, no crates.io), so "could not run" never
+# looks like "nothing found". See CONTRIBUTING.md, "Semver checks".
 #
-# Frozen crates: none until 1.0.
-# Reported only: every crate below, anyway-control-net with its tokio-tungstenite
+# Frozen crates (the `frozen` list below): every crate checked, but
+# anyway-control-nmos, which is reported only while its API is being built.
+# At 1.0 the acknowledgement goes away: a break then needs a new major
+# version.
+# Checked: every crate below, anyway-control-net with its tokio-tungstenite
 # types exempt. anyway-control-nmos's first version on crates.io,
 # 0.1.0-beta.1, is its first baseline. A crate
 # that is not on crates.io yet
@@ -27,7 +32,8 @@
 # .github/workflows/ci.yml) and network access to crates.io.
 
 set -uo pipefail
-frozen=" "
+frozen=" anyway-control-model anyway-control-ocp1 anyway-control-device anyway-control-client anyway-control-net anyway-control-web anyway-control-discovery anyway-control-face "
+changelog=${SEMVER_CHANGELOG:-CHANGELOG.md}
 root=$(git rev-parse --show-toplevel 2>/dev/null || pwd)
 cd "$root"
 
@@ -51,12 +57,28 @@ tree_version() {
   printf '%s\n' "${id##*@}"
 }
 
+# Whether CHANGELOG.md lists a break in crate $1: a line that names the
+# crate in backquotes and says "Breaking", in the "## Unreleased" section
+# or, when $2 (this tree's version) is given, in that version's section
+# (the release being prepared: its heading starts "## $2 "). Returns 0 for
+# yes.
+acknowledged() {
+  awk -v version="$2" '
+    /^## / { on = ($0 ~ /^## Unreleased/) || (version != "" && index($0, "## " version " ") == 1) }
+    on' "$changelog" 2>/dev/null |
+    grep -F -- "\`$1\`" | grep -q 'Breaking'
+}
+
 # Whether a breaking change in crate $1, found against baseline version
 # $2 (empty if unknown), blocks. Returns 0 for yes.
 blocks() {
   case $frozen in *" $1 "*) ;; *) return 1 ;; esac
-  local mine
+  local mine release=""
   mine=$(tree_version "$1") || mine=""
+  # A tree whose version is already published is not a release in
+  # preparation: only "## Unreleased" counts then.
+  [ -n "$mine" ] && [ "$mine" != "$2" ] && release=$mine
+  acknowledged "$1" "$release" && return 1
   is_alpha "$mine" && return 1
   # Cannot tell: block (fail closed) rather than wave a break through.
   { [ -z "$mine" ] || [ -z "$2" ]; } && return 0
@@ -107,7 +129,7 @@ check() { # $1 = crate, rest = arguments for cargo semver-checks
     broken+=("$crate")
     if blocks "$crate" "$baseline"; then
       blocked+=("$crate")
-      echo "::error title=semver-checks::$crate: breaking changes against its last published version, $baseline, which a frozen crate may not make (see the log)"
+      echo "::error title=semver-checks::$crate: breaking changes against its last published version, $baseline, that CHANGELOG.md does not list: add a line naming \`$crate\` and marked Breaking under \"## Unreleased\" (see the log)"
     else
       echo "::warning title=semver-checks::$crate: breaking changes against its last published version (see the log)"
     fi
@@ -145,11 +167,13 @@ check_if_published anyway-control-face --default-features --features std,engine
   fi
   if [ ${#blocked[@]} -gt 0 ]; then
     echo
-    echo "BLOCKING: ${blocked[*]} (frozen, and beta or later on both sides)."
-  else
+    echo "BLOCKING: ${blocked[*]}: a breaking change that CHANGELOG.md's"
+    echo "\"## Unreleased\" section does not list (a line naming the crate in"
+    echo "backquotes, marked \"Breaking\")."
+  elif [ ${#broken[@]} -gt 0 ]; then
     echo
-    echo "Not blocking: no crate is frozen until 1.0; every break is listed in"
-    echo "CHANGELOG.md, marked \"Breaking\"."
+    echo "Not blocking: each is listed under \"## Unreleased\" in CHANGELOG.md,"
+    echo "marked \"Breaking\", or is in a crate that is reported only."
   fi
 } | tee -a "$summary"
 
@@ -159,7 +183,7 @@ if [ ${#failed[@]} -gt 0 ]; then
   exit 1
 fi
 if [ ${#blocked[@]} -gt 0 ]; then
-  echo "::error title=semver-checks::breaking changes in frozen crates: ${blocked[*]}"
+  echo "::error title=semver-checks::breaking changes CHANGELOG.md does not list, in: ${blocked[*]}"
   exit 1
 fi
 exit 0

@@ -1051,8 +1051,8 @@ impl Device {
                 }
             }
             // Responses and notifications from a controller are ignored
-            // (Provisional).
-            Pdu::Responses(_) | Pdu::Notifications1(_) | Pdu::Notifications2(_) => {}
+            // (Provisional), as a kind of PDU a later version adds is.
+            _ => {}
         }
         Ok(())
     }

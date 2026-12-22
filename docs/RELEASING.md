@@ -38,9 +38,13 @@ against its latest version on crates.io, as the others.
 
 **Stability.** Nothing is frozen until 1.0: every crate may break its API in any beta, and each break is listed in
 CHANGELOG.md, marked "Breaking", with a migration note.
-`scripts/semver-report.sh` reports breaks and blocks none (its `frozen`
-list is empty). Which crates are stable at 1.0 is decided for that
-release.
+`scripts/semver-report.sh` blocks a break that CHANGELOG.md does not list
+(under "## Unreleased", or under the heading of the version being released:
+a line naming the crate in backquotes, marked "Breaking");
+`anyway-control-nmos` is reported only. When a release is made, the
+"## Unreleased" heading becomes the version's ("## 0.1.0-beta.8 (date), ..."),
+which the check reads until that version is on crates.io. Which crates are
+stable at 1.0 is decided for that release.
 
 The crates require each other at exact versions (`version = "=0.1.0-alpha.10"`
 beside the `path`). To change the version: the `version` of

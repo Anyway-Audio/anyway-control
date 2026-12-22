@@ -138,6 +138,7 @@ pub struct SendAdaptation {
 /// Why a send's adaptation data was refused: text that is not the format (ParameterError), or
 /// a value of the format out of its range (ParameterOutOfRange).
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum SendDataError {
     Malformed(String),
     OutOfRange(String),

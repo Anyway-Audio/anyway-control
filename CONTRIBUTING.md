@@ -77,11 +77,14 @@ A pull request runs it on Linux and on macOS, without the model file.
 ## Semver checks
 
 `scripts/semver-report.sh` runs `cargo semver-checks` on each published
-library crate against its latest version on crates.io. Nothing is frozen
-until 1.0, so a break found is a warning,
-not a failure; a check that cannot run fails. Every break goes in
-CHANGELOG.md marked "Breaking", with what to change in code that used the
-old form. CI installs the tool; you need not.
+library crate against its latest version on crates.io. Until 1.0 a release
+may break the API, but not silently: a break found fails the check unless
+CHANGELOG.md lists it under "## Unreleased", on a line that names the crate
+in backquotes and is marked "Breaking" (for example
+"- `anyway-control-net`, **Breaking:** ..."), with what to change in code
+that used the old form. `anyway-control-nmos` is reported only, while its
+API is being built. A check that cannot run fails. CI installs the tool;
+you need not.
 
 ## Dependencies
 

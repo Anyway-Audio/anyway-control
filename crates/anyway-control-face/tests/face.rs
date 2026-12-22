@@ -3047,7 +3047,7 @@ fn review_3_text_with_a_line_break_is_refused_and_served_data_parses() {
 
     // A send's label is its name, which goes into its adaptation data.
     let mut s = send_ep("Mix", &[1]);
-    s.user_label = String::from("Mix\ngroup: 10.9.9.9:5004");
+    s.user_label = String::from("Mix\ngroup: 203.0.113.9:5004");
     assert_eq!(add(&mut p, &mut r, s), Err(OcaStatus::ParameterError));
 
     // What is good still goes in, and is served as it was given.
@@ -3102,7 +3102,12 @@ fn review_3_adaptation_data_written_always_parses() {
         Some("abc\u{fffd}name: Forged\u{fffd}\u{fffd}v=0 forged")
     );
     assert_eq!(back.sdp, a.sdp);
-    let send = adaptation::write_send("Mix\ngroup: 10.9.9.9:5004", "u\n1", "239.1.2.3:5004", None);
+    let send = adaptation::write_send(
+        "Mix\ngroup: 203.0.113.9:5004",
+        "u\n1",
+        "239.1.2.3:5004",
+        None,
+    );
     let send = String::from_utf8(send).unwrap();
     assert_eq!(send.lines().count(), 4, "{send:?}");
     assert_eq!(send.lines().filter(|l| l.starts_with("group: ")).count(), 1);

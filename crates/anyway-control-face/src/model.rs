@@ -311,6 +311,7 @@ pub struct ClockStatus {
 
 /// One endpoint's latency.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Latency {
     /// A receiver's link offset, in microseconds (a kept setting).
     LinkOffset(u32),
@@ -344,6 +345,7 @@ impl DeviceLimits {
 
 /// Where a time comes from ([`numbers::time_source`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub enum TimeSource {
     #[default]
     NotSet,

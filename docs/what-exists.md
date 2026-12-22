@@ -38,9 +38,9 @@ What the first beta promises, and what it does not.
 - **Nothing is frozen until 1.0.** Every crate may still change its API, on
   the wire too, in any beta. Each breaking change is listed in
   [CHANGELOG.md](../CHANGELOG.md), marked "Breaking", with what to change in
-  code that used the old form. `scripts/semver-report.sh` reports breaking
-  changes in CI against the last release on crates.io; it does not block
-  them. Which crates become stable at 1.0, and what "stable" covers, is
+  code that used the old form. `scripts/semver-report.sh` finds breaking
+  changes in CI against the last release on crates.io, and blocks one that
+  the changelog does not list. Which crates become stable at 1.0, and what "stable" covers, is
   decided for the 1.0 release.
 - **Tested, and how.** CI on Linux and macOS runs `scripts/check.sh` (the
   tests, clippy, documentation with `-D warnings`, each crate on its
