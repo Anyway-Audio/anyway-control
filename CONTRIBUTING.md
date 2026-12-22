@@ -80,9 +80,11 @@ A pull request runs it on Linux and on macOS, without the model file.
 library crate against its latest version on crates.io. Until 1.0 a release
 may break the API, but not silently: a break found fails the check unless
 CHANGELOG.md lists it under "## Unreleased", on a line that names the crate
-in backquotes and is marked "Breaking" (for example
-"- `anyway-control-net`, **Breaking:** ..."), with what to change in code
-that used the old form. `anyway-control-nmos` is reported only, while its
+and the broken item in backquotes and is marked "Breaking" (for example
+"- `anyway-control-net`, **Breaking:** `ServerBuilder::start` ..."), with
+what to change in code that used the old form. Every item the tool names
+must be named so (its own name, or for a member its type's): one entry
+does not cover the rest of its crate. `anyway-control-nmos` is reported only, while its
 API is being built. A check that cannot run fails. CI installs the tool;
 you need not.
 

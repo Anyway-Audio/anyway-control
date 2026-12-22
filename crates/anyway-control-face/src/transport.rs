@@ -1185,8 +1185,11 @@ impl OcaMediaTransportApplication for Transport {
         check_text(a.identity.as_deref().unwrap_or_default())?;
         self.edit(cx, |h| {
             check_stream(h, a.sdp.as_deref())?;
-            let Some((r, 0)) = find(h, endpoint_id) else {
-                return Err(OcaStatus::ParameterOutOfRange);
+            let r = match find(h, endpoint_id) {
+                Some((r, 0)) => r,
+                // A second path has no stream of its own to set.
+                Some(_) => return Err(OcaStatus::InvalidRequest),
+                None => return Err(OcaStatus::ParameterOutOfRange),
             };
             Ok(Change::SetSource {
                 id: r.id,

@@ -75,6 +75,7 @@ match spoof.local crates/anyway-control-discovery/tests/rules.rs 5 -- synthetic 
 match x.local crates/anyway-control-discovery/tests/rules.rs 1 -- synthetic host name in the unit, rules or loopback tests of discovery
 match Ipv6Addr::new(0xfe80 crates/anyway-control-device/tests/lightweight.rs 1 -- synthetic link-local subscriber in the Lightweight scope test (the range is what is tested)
 match fe80::5 crates/anyway-control-device/tests/lightweight.rs 1 -- synthetic link-local subscriber in the Lightweight scope test (the range is what is tested)
+match Ipv6Addr::new(0xfe80 crates/anyway-control-device/tests/seats.rs 1 -- synthetic link-local peers in the seat-limit test (the range is what is tested)
 match Ipv6Addr::new(0xfe80 crates/anyway-control-discovery/tests/rules.rs 1 -- synthetic address in the unit, rules or loopback tests of discovery
 match amp-1.local crates/anyway-control-net/README.md 1 -- example host name in the documentation
 match engine-2.local crates/anyway-control-net/README.md 5 -- example host name in the documentation

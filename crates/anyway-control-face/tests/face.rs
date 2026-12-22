@@ -48,6 +48,7 @@ fn rig_on(host: MutexCell<VirtualHost>) -> Rig {
     // the device core's to test.
     let mut limits = Limits::small();
     limits.max_sessions_per_address = None;
+    limits.admin_seats = 0;
     let mut dev = Device::new(info, limits);
     let face = build(&mut dev, host.clone(), FaceOptions::default()).unwrap();
     // What the boot said is not news to a controller that connects later.
@@ -2984,6 +2985,21 @@ fn review_1_a_command_on_the_second_path_leaves_the_other_leg_alone() {
             objects::STREAMS,
             mta::SET_ENDPOINT_CHANNEL_MAP,
             &(second.id_internal, OcaMultiMap(vec![(1u16, out(2))])),
+        ),
+        Err(OcaStatus::InvalidRequest)
+    );
+    // Nor is its stream: the answer is its siblings', not an unknown ID's.
+    let data = adaptation::write(&Adaptation {
+        name: String::from("Desk"),
+        identity: None,
+        sdp: Some(sdp("Desk", 2)),
+    });
+    assert_eq!(
+        p.call::<_, ()>(
+            &mut r.dev,
+            objects::STREAMS,
+            mta::SET_ENDPOINT_ADAPTATION_DATA,
+            &(second.id_internal, data),
         ),
         Err(OcaStatus::InvalidRequest)
     );

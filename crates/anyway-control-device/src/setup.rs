@@ -85,19 +85,31 @@ pub struct Limits {
     /// otherwise; see [`Device::connect_with`](crate::Device::connect_with).
     pub max_read_only_sessions: Option<usize>,
     /// Seats kept for admin sessions ([`Role::Admin`](crate::Role)), at
-    /// most (default 1; 0: none kept). While fewer admins than this are
-    /// open, a newcomer that is not an admin sees the table as full that
-    /// many seats early, less the admins open: it is admitted only by
-    /// taking a seat under the rules of a full table, so an admin can
-    /// always reach a device that viewers and operators have filled. Never
-    /// more than `max_sessions` less one: the last seat is anyone's, so a
-    /// device of one session serves whoever comes. (Provisional.)
+    /// most (default 1; 0: none kept). While fewer such admins than this
+    /// are open, any other newcomer sees the table as full that many seats
+    /// early, less those admins open: it is admitted only by taking a seat
+    /// under the rules of a full table, so an admin can always reach a
+    /// device that others have filled. The admins a seat is kept for are
+    /// those whose grant is assigned ([`Grant::assigned`](crate::Grant):
+    /// a decision about that peer), comes from a loopback address or has
+    /// no address. An Admin role that every peer gets by default (a server
+    /// with no policy) is no claim to it: such a session neither takes a
+    /// kept seat nor counts as an admin open. Never more than
+    /// `max_sessions` less one: the last seat is anyone's, so a device of
+    /// one session serves whoever comes. (Provisional.)
     pub admin_seats: usize,
     /// Sessions one network address may hold at once (default `Some(4)`;
     /// `None`: no limit), so that one peer cannot hold every seat by
     /// keeping its sessions busy. Counted by the address of the session's
     /// grant ([`Grant::peer`](crate::Grant), the port left out, an
-    /// IPv4-mapped IPv6 address as its IPv4 address). A session from a
+    /// IPv4-mapped IPv6 address as its IPv4 address, any other IPv6
+    /// address as its /64: a host can give itself any number of addresses
+    /// in its subnet, so all the IPv6 peers of one subnet, link-local ones
+    /// too, share this limit; raise it where many controllers come by
+    /// IPv6). Several IPv4 addresses on one host cannot be told from
+    /// several hosts: such a host holds the limit once for each, up to
+    /// every seat not kept for an admin, and only knowing who the peers
+    /// are (a policy that assigns roles) closes that. A session from a
     /// loopback address, or whose grant has no address, is not counted: a
     /// proxy or forward on this machine may carry many controllers. A
     /// newcomer from an address at its limit takes the place of that

@@ -14,7 +14,7 @@ use anyway_control_device::ocp1::{
     decode_pdu, encode_pdu, Command, Framer, KeepAlive, Params, Pdu,
 };
 use anyway_control_device::{Device, DeviceInfo, Limits};
-use anyway_control_net::device::{serve_tcp, DeviceHandle};
+use anyway_control_net::device::{serve_tcp, DeviceHandle, Server};
 use std::net::SocketAddr;
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -507,4 +507,29 @@ async fn r26_last_words_nobody_reads_hold_nobody_up() {
     let mut last = Client::connect(addr).await;
     let (version,): (u16,) = last.call(1, m(3, 1), &()).await.unwrap();
     assert_eq!(version, anyway_control_device::model::OCA_VERSION);
+}
+
+/// The review of #82: what the closing streams hold is a limit a small
+/// device can lower. With no last bytes allowed
+/// (`ServerBuilder::closing_limits`), an evicted controller is closed at
+/// once, without the Exception notification; the default gives it (the
+/// tests above).
+#[tokio::test]
+async fn r26_a_small_device_may_keep_no_last_bytes() {
+    let mut limits = Limits::default();
+    limits.max_sessions = 1;
+    limits.min_idle_evict_ms = 0;
+    let (server, _handle) = Server::builder(device(limits))
+        .tcp("127.0.0.1:0".parse().unwrap())
+        .closing_limits(2, 0)
+        .start()
+        .await
+        .unwrap();
+    let addr = server.local_addr();
+    tokio::spawn(server.run());
+    let mut a = Client::connect(addr).await;
+    subscribe_to_root(&mut a).await;
+    let mut b = Client::connect(addr).await;
+    let _: (u16,) = b.call(1, m(3, 1), &()).await.unwrap();
+    assert!(a.next_pdu().await.is_none(), "last bytes were sent");
 }
