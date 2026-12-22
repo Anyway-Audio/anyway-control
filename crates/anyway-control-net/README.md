@@ -706,7 +706,10 @@ show it).
 Files: `GET` and `HEAD` only (405 otherwise, with `Allow`), the path
 matched exactly (404), `/` served as `WebOptions::index`
 (`/index.html`); gzip when the request takes it, 406 when only a gzipped
-form exists and it does not. Every answer has `Content-Length`,
+form exists and it does not. A file has an `ETag` of its bytes, and a
+request that names it in `If-None-Match` is answered 304 with no body, so
+a browser that holds a file does not fetch it again. Every answer but a
+304 has `Content-Length`; every answer has
 `Cache-Control: no-cache`, `X-Content-Type-Options: nosniff` and
 `Referrer-Policy: no-referrer`, `Cross-Origin-Resource-Policy:
 same-origin` and `Connection: close`; files have the `Content-Security-Policy`
