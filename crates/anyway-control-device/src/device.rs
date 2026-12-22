@@ -8,8 +8,8 @@ use crate::session::{Due, QueueError, Session};
 use crate::subscriptions::Subscriptions;
 use crate::{
     Access, AddError, Authorizer, AuthzRequest, Block, Context, Decision, DeviceInfo,
-    DeviceManager, Grant, Handle, Limits, Object, RaisedEvent, Role, RoleAuthorizer, SessionId,
-    SubscriptionManager, Tree,
+    DeviceManager, Grant, Handle, Limits, Object, Principal, RaisedEvent, Role, RoleAuthorizer,
+    SessionId, SubscriptionManager, Tree,
 };
 use alloc::boxed::Box;
 use alloc::collections::{BTreeMap, BTreeSet};
@@ -294,11 +294,7 @@ impl Device {
         if !self.tree.set_lockable(ono, lockable) || lockable {
             return;
         }
-        if self.tree.locks_mut().release(ono) {
-            let mut events = Vec::new();
-            lock_changed(&self.tree, ono, OcaLockState::NoLock, &mut events);
-            self.deliver(&events);
-        }
+        self.release_lock(ono);
     }
 
     /// Opens a session at `now` with [`Access::Full`]: as
@@ -524,6 +520,42 @@ impl Device {
     /// (Provisional.)
     pub fn set_authorizer(&mut self, authorizer: impl Authorizer + 'static) {
         self.authorizer = Box::new(authorizer);
+    }
+
+    /// As [`Device::set_authorizer`], keeping the one set before: `wrap`
+    /// gets it and answers the one to use (one more rule asked first, say).
+    /// (Provisional.)
+    pub fn wrap_authorizer(
+        &mut self,
+        wrap: impl FnOnce(Box<dyn Authorizer>) -> Box<dyn Authorizer>,
+    ) {
+        let before = core::mem::replace(&mut self.authorizer, Box::new(RoleAuthorizer));
+        self.authorizer = wrap(before);
+    }
+
+    /// Changes who open session `s` speaks for and its role, from its next
+    /// command on (a pairing approved, a mode changed): [`Device::set_role`]
+    /// and the grant's principal. Its way and peer stay. Whether the session
+    /// is open. (Provisional.)
+    pub fn set_principal(&mut self, s: SessionId, principal: Principal, role: Role) -> bool {
+        if let Some(session) = self.sessions.get_mut(&s) {
+            session.grant.principal = principal;
+        }
+        self.set_role(s, role)
+    }
+
+    /// Ends the lock on object `ono`, whichever session holds it, and
+    /// announces it; whether there was one. For the device's own code (an
+    /// admin asking to break a lock left behind): AES70 itself lets only the
+    /// holder unlock (AES70-1-2024 26). (Provisional.)
+    pub fn release_lock(&mut self, ono: u32) -> bool {
+        let released = self.tree.locks_mut().release(ono);
+        if released {
+            let mut events = Vec::new();
+            lock_changed(&self.tree, ono, OcaLockState::NoLock, &mut events);
+            self.deliver(&events);
+        }
+        released
     }
 
     /// Takes bytes received on session `s`. Each whole PDU is handled in

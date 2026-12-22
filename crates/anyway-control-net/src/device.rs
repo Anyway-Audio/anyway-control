@@ -112,6 +112,10 @@ pub enum ListenerKind {
     /// HTTP: a page's files, and OCP.1 over WebSocket (feature `web`).
     #[cfg(feature = "web")]
     WebSocket,
+    /// OCP.1 over the secure transport (feature `secure`): not AES70's TLS
+    /// session type, and never announced as an AES70 transport.
+    #[cfg(feature = "secure")]
+    Tls,
 }
 
 /// One listener of a [`Server`], as bound.
@@ -147,6 +151,8 @@ pub fn port_allowed(kind: ListenerKind, port: u16) -> bool {
         ListenerKind::Tcp => DYNAMIC_PORTS.contains(&port),
         #[cfg(feature = "web")]
         ListenerKind::WebSocket => port == WEB_SOCKET_HTTP_PORT || DYNAMIC_PORTS.contains(&port),
+        #[cfg(feature = "secure")]
+        ListenerKind::Tls => DYNAMIC_PORTS.contains(&port),
     }
 }
 
@@ -158,6 +164,8 @@ fn port_refused(kind: ListenerKind, port: u16) -> io::Error {
         ListenerKind::WebSocket => {
             "an OCP.1 WebSocket listener uses 80 or 49152 to 65535 (AES70-3-2024 8.4.3.4.1); a page's own listener is WebOptions::private"
         }
+        #[cfg(feature = "secure")]
+        ListenerKind::Tls => "a secure listener uses 49152 to 65535, as AES70's do",
     };
     io::Error::new(io::ErrorKind::InvalidInput, format!("port {port}: {rule}"))
 }
@@ -223,6 +231,8 @@ enum Wanted {
     /// A web listener at the first address, else at the second.
     #[cfg(feature = "web")]
     Web(SocketAddr, Option<SocketAddr>, Box<WebOptions>),
+    #[cfg(feature = "secure")]
+    Tls(SocketAddr),
 }
 
 /// What a [`Server`] is to bind; [`ServerBuilder::start`] binds it.
@@ -233,6 +243,7 @@ pub struct ServerBuilder {
     reporter: Reporter,
     policy: Option<Policy>,
     lightweight: bool,
+    security: Secured,
 }
 
 impl core::fmt::Debug for ServerBuilder {
@@ -254,6 +265,7 @@ pub struct Server {
     jobs: mpsc::Receiver<Job>,
     gate: Gate,
     policy: Option<Policy>,
+    security: Secured,
 }
 
 impl core::fmt::Debug for Server {
@@ -413,6 +425,31 @@ impl ServerBuilder {
         })
     }
 
+    /// Holds the server to `security`: who may change the device
+    /// ([`Security`](crate::secure::Security), feature `secure`). A new one
+    /// changes nothing until its owner turns it on
+    /// ([`Mode::Open`](crate::secure::Mode)). Once on, it decides over the
+    /// access policy: a peer that is neither approved nor this machine gets
+    /// at most a read-only session, a stream handed over with
+    /// [`DeviceHandle::accept_stream`] included (say who it is with
+    /// [`DeviceHandle::accept_stream_as`]). Its rule is asked before the
+    /// device's authorizer, and its object is added to the device.
+    #[cfg(feature = "secure")]
+    pub fn security(mut self, security: crate::secure::Security) -> Self {
+        self.security = Some(security);
+        self
+    }
+
+    /// Adds a secure listener to bind at `addr`: OCP.1 over TLS 1.3 with
+    /// both ends' keys proved (feature `secure`). It needs
+    /// [`ServerBuilder::security`]; the port rule is
+    /// [`ServerBuilder::tcp`]'s.
+    #[cfg(feature = "secure")]
+    pub fn secure_tcp(mut self, addr: SocketAddr) -> Self {
+        self.wanted.push(Wanted::Tls(addr));
+        self
+    }
+
     /// Whether Lightweight notifications are sent (default yes): UDP
     /// datagrams to the address a subscription gives, as AES70-3-2024 6.1,
     /// 8.4.3.1.3 and 8.4.3.4.3 have every OCP.1 transport offer. With
@@ -437,10 +474,29 @@ impl ServerBuilder {
             reporter,
             policy,
             lightweight,
+            security,
         } = self;
         let mut listeners = Vec::with_capacity(wanted.len());
         let mut bound = Vec::with_capacity(wanted.len());
         for w in wanted {
+            #[cfg(feature = "secure")]
+            let w = match w {
+                Wanted::Tls(addr) if security.is_some() => {
+                    let listener = bind_listener(addr, ListenerKind::Tls, false).await?;
+                    bound.push(Bound {
+                        kind: ListenerKind::Tls,
+                        addr: listener.local_addr()?,
+                        private: false,
+                    });
+                    listeners.push((listener, None));
+                    continue;
+                }
+                Wanted::Tls(_) => {
+                    let e = "a secure listener needs ServerBuilder::security";
+                    return Err(io::Error::new(io::ErrorKind::InvalidInput, e));
+                }
+                w => w,
+            };
             // On an error the listeners bound so far are dropped: closed.
             let (listener, web) = match w {
                 Wanted::Tcp(addr) => (bind_listener(addr, ListenerKind::Tcp, false).await?, None),
@@ -468,6 +524,9 @@ impl ServerBuilder {
                     };
                     (listener, Some(*options))
                 }
+                // Taken above.
+                #[cfg(feature = "secure")]
+                Wanted::Tls(_) => continue,
             };
             bound.push(Bound {
                 kind: match &web {
@@ -489,6 +548,20 @@ impl ServerBuilder {
         device.set_lightweight(udp.is_some());
         let (tx, rx) = mpsc::channel(JOB_QUEUE);
         let refused = Arc::new(AtomicU64::new(0));
+        let gate = Gate::new(filter, reporter, Arc::clone(&refused));
+        #[cfg(feature = "secure")]
+        if let Some(security) = &security {
+            // This machine has a way in when a listener takes loopback
+            // connections and the host's own policy makes them admins.
+            let here = SocketAddr::from((Ipv4Addr::LOCALHOST, 0));
+            let reached_here = bound.iter().any(|&b| {
+                gate.admits_this_machine(b.addr.ip())
+                    && grant_of(&policy, here, b, None, None).role
+                        == anyway_control_device::Role::Admin
+            });
+            let port = bound.iter().find(|b| b.kind == ListenerKind::Tls);
+            security.attach(&mut device, port.map_or(0, |b| b.addr.port()), reached_here)?;
+        }
         Ok((
             Server {
                 listeners,
@@ -496,8 +569,9 @@ impl ServerBuilder {
                 udp,
                 device,
                 jobs: rx,
-                gate: Gate::new(filter, reporter, Arc::clone(&refused)),
+                gate,
                 policy,
+                security,
             },
             DeviceHandle { jobs: tx, refused },
         ))
@@ -818,6 +892,12 @@ type Web = Option<WebOptions>;
 #[cfg(not(feature = "web"))]
 type Web = Option<core::convert::Infallible>;
 
+/// The server's secure control, when it has one.
+#[cfg(feature = "secure")]
+type Secured = Option<crate::secure::Security>;
+#[cfg(not(feature = "secure"))]
+type Secured = Option<core::convert::Infallible>;
+
 /// One TCP listener and its pause after an accept error.
 struct Listener {
     listener: TcpListener,
@@ -829,6 +909,9 @@ struct Listener {
     /// sessions.
     #[cfg(feature = "web")]
     web: Option<crate::web::Pool>,
+    /// For a secure listener, its connections not yet sessions.
+    #[cfg(feature = "secure")]
+    tls: crate::secure::Handshakes,
 }
 
 /// Milliseconds since `start`, the device's clock.
@@ -946,6 +1029,7 @@ struct State {
     jobs: Option<mpsc::Receiver<Job>>,
     gate: Gate,
     policy: Option<Policy>,
+    security: Secured,
     connections: Vec<Connection>,
     /// Streams of ended sessions, oldest first, being shut down.
     closing: Vec<Closing>,
@@ -959,6 +1043,46 @@ struct State {
     timer_at: Option<Instant>,
 }
 
+/// Who a session is opened for.
+struct Newcomer<'a> {
+    /// What the access policy, or who handed the stream over, grants.
+    grant: Grant,
+    security: &'a Secured,
+    /// What its handshake proved.
+    #[cfg(feature = "secure")]
+    channel: Option<crate::secure::trust::Channel>,
+    /// The host handed the stream over and said who it is.
+    #[cfg(feature = "secure")]
+    vouched: bool,
+    /// The page that opened it, when one did, is not this machine's own.
+    #[cfg(feature = "secure")]
+    foreign_page: bool,
+}
+
+impl<'a> Newcomer<'a> {
+    fn new(grant: Grant, security: &'a Secured) -> Newcomer<'a> {
+        Newcomer {
+            grant,
+            security,
+            #[cfg(feature = "secure")]
+            channel: None,
+            #[cfg(feature = "secure")]
+            vouched: false,
+            #[cfg(feature = "secure")]
+            foreign_page: false,
+        }
+    }
+
+    /// For a stream handed over: an anonymous grant vouches for nobody.
+    fn handed_over(grant: Grant, security: &'a Secured) -> Newcomer<'a> {
+        Newcomer {
+            #[cfg(feature = "secure")]
+            vouched: grant.principal.kind != anyway_control_device::PrincipalKind::Anonymous,
+            ..Newcomer::new(grant, security)
+        }
+    }
+}
+
 /// Gives a stream a session, as for every accepted connection: past the
 /// session limit (nobody to evict) it is shut down and dropped at once; a
 /// session evicted for it has its connection's stream shut down now.
@@ -968,10 +1092,10 @@ fn admit(
     closing: &mut Vec<Closing>,
     stream: Box<dyn ByteStream>,
     bad_data: Option<BadData>,
-    grant: Grant,
+    who: Newcomer<'_>,
     now: u64,
 ) {
-    match seat(device, connections, closing, grant, now) {
+    match seat(device, connections, closing, who, now) {
         Some(session) => connections.push(Connection::new(session, stream, bad_data)),
         None => retire(closing, stream),
     }
@@ -984,6 +1108,7 @@ fn grant_of(
     from: SocketAddr,
     listener: Bound,
     origin: Option<&str>,
+    peer_key: Option<[u8; 32]>,
 ) -> Grant {
     let admission = Admission {
         peer: PeerInfo {
@@ -992,7 +1117,7 @@ fn grant_of(
         },
         port: from.port(),
         origin,
-        peer_key: None,
+        peer_key,
     };
     match policy {
         None => admission.grant(Access::Full),
@@ -1000,21 +1125,42 @@ fn grant_of(
     }
 }
 
-/// A session for a newcomer holding `grant`, the connection of a session evicted for it
-/// shut down now; `None` past the session limit with nobody to evict.
+/// A session for a newcomer, the connection of a session evicted for it
+/// shut down now; `None` past the session limit with nobody to evict, or
+/// when secure control does not let it in.
 fn seat(
     device: &mut Device,
     connections: &mut Vec<Connection>,
     closing: &mut Vec<Closing>,
-    grant: Grant,
+    who: Newcomer<'_>,
     now: u64,
 ) -> Option<SessionId> {
+    #[cfg(feature = "secure")]
+    let (grant, facts) = match who.security {
+        Some(security) => {
+            let facts = security.facts(who.grant, who.channel, who.vouched, who.foreign_page);
+            (security.admits(&facts)?, Some((security, facts)))
+        }
+        None => (who.grant, None),
+    };
+    #[cfg(not(feature = "secure"))]
+    let grant = match who.security {
+        None => who.grant,
+        Some(never) => match *never {},
+    };
     let admitted = device.connect_as(now, grant)?;
     if let Some(evicted) = admitted.evicted {
         if let Some(i) = connections.iter().position(|c| c.session == evicted) {
             let c = connections.remove(i);
             retire(closing, c.stream);
         }
+    }
+    #[cfg(feature = "secure")]
+    if let Some((security, facts)) = facts {
+        if admitted.evicted.is_some() {
+            security.closed(device);
+        }
+        security.opened(admitted.session, facts);
     }
     Some(admitted.session)
 }
@@ -1026,10 +1172,19 @@ impl State {
     /// source otherwise; `Ready(Err)` for a fatal accept error.
     fn poll_turn(&mut self, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
         let mut progressed = false;
+        // First, so that a change made since the last turn holds for all
+        // that follows.
+        #[cfg(feature = "secure")]
+        if let Some(security) = &self.security {
+            security.wake_by(cx.waker());
+            progressed |= security.settle(&mut self.device);
+        }
         for c in &mut self.connections {
             progressed |= c.poll_flush(cx, &mut self.device);
         }
         // A flush can close a session flushed before it in this pass.
+        #[cfg(feature = "secure")]
+        let served = self.connections.len();
         let mut i = 0;
         while let Some(c) = self.connections.get(i) {
             if c.open && self.device.is_open(c.session) {
@@ -1039,6 +1194,12 @@ impl State {
             let c = self.connections.remove(i);
             if !c.failed {
                 retire(&mut self.closing, c.stream);
+            }
+        }
+        #[cfg(feature = "secure")]
+        if let Some(security) = &self.security {
+            if self.connections.len() < served {
+                security.closed(&self.device);
             }
         }
 
@@ -1067,6 +1228,18 @@ impl State {
                         drop(stream);
                         continue;
                     }
+                    #[cfg(feature = "secure")]
+                    if let Some(security) = &self.security {
+                        if l.bound.kind == ListenerKind::Tls {
+                            let _ = stream.set_nodelay(true);
+                            l.tls.offer(stream, from, security);
+                            continue;
+                        }
+                        if security.drops_plain(from.ip().to_canonical().is_loopback()) {
+                            self.gate.count();
+                            continue;
+                        }
+                    }
                     // Without it the session still works, only slower.
                     let _ = stream.set_nodelay(true);
                     #[cfg(feature = "web")]
@@ -1074,14 +1247,14 @@ impl State {
                         pool.offer(stream, from);
                         continue;
                     }
-                    let grant = grant_of(&self.policy, from, l.bound, None);
+                    let grant = grant_of(&self.policy, from, l.bound, None, None);
                     admit(
                         &mut self.device,
                         &mut self.connections,
                         &mut self.closing,
                         Box::new(stream),
                         None,
-                        grant,
+                        Newcomer::new(grant, &self.security),
                         now,
                     );
                 }
@@ -1100,6 +1273,30 @@ impl State {
             }
         }
 
+        // Handshakes: finished ones are sessions.
+        #[cfg(feature = "secure")]
+        for l in &mut self.listeners {
+            let (device, connections, closing) =
+                (&mut self.device, &mut self.connections, &mut self.closing);
+            let (policy, security, bound) = (&self.policy, &self.security, l.bound);
+            progressed |= l.tls.poll(cx, |stream, from, channel| {
+                let key = Some(channel.peer.0);
+                let who = Newcomer {
+                    channel: Some(channel),
+                    ..Newcomer::new(grant_of(policy, from, bound, None, key), security)
+                };
+                admit(
+                    device,
+                    connections,
+                    closing,
+                    Box::new(stream),
+                    None,
+                    who,
+                    now,
+                );
+            });
+        }
+
         // Web connections: answered, or handed over as sessions. Polled
         // after the accepts, so that a new one registers its wakers now.
         #[cfg(feature = "web")]
@@ -1107,16 +1304,21 @@ impl State {
             let Some(pool) = &mut l.web else {
                 continue;
             };
-            let (device, connections, closing, policy) = (
+            let (device, connections, closing, policy, security) = (
                 &mut self.device,
                 &mut self.connections,
                 &mut self.closing,
                 &self.policy,
+                &self.security,
             );
             let bound = l.bound;
             progressed |= pool.poll(cx, |mut ws, from, origin| {
-                let grant = grant_of(policy, from, bound, origin);
-                match seat(device, connections, closing, grant, now) {
+                let who = Newcomer {
+                    #[cfg(feature = "secure")]
+                    foreign_page: origin.is_some_and(|o| !crate::secure::is_own_page(o)),
+                    ..Newcomer::new(grant_of(policy, from, bound, origin, None), security)
+                };
+                match seat(device, connections, closing, who, now) {
                     Some(session) => {
                         let bad_data = Some(ws.bad_data());
                         connections.push(Connection::new(session, Box::new(ws), bad_data))
@@ -1152,7 +1354,7 @@ impl State {
                         &mut self.closing,
                         stream,
                         bad_data,
-                        grant,
+                        Newcomer::handed_over(grant, &self.security),
                         now,
                     );
                 }
@@ -1199,6 +1401,12 @@ impl State {
 
         for c in &mut self.connections {
             progressed |= c.poll_read(cx, &mut self.device, &mut self.buf, now);
+            // At once: a controller removed by this one's command does
+            // nothing more, whatever it has sent already.
+            #[cfg(feature = "secure")]
+            if let Some(security) = &self.security {
+                progressed |= security.settle(&mut self.device);
+            }
         }
 
         // Last, so that what this turn raised goes now.
@@ -1225,6 +1433,7 @@ impl Server {
             reporter: report_to_stderr(),
             policy: None,
             lightweight: true,
+            security: None,
         }
     }
 
@@ -1275,6 +1484,7 @@ impl Server {
             jobs,
             gate,
             policy,
+            security,
         } = self;
         let start = Instant::now();
         let mut state = State {
@@ -1292,6 +1502,8 @@ impl Server {
                         paused: false,
                         #[cfg(feature = "web")]
                         web: web.map(crate::web::Pool::new),
+                        #[cfg(feature = "secure")]
+                        tls: Default::default(),
                     }
                 })
                 .collect(),
@@ -1299,6 +1511,7 @@ impl Server {
             jobs: Some(jobs),
             gate,
             policy,
+            security,
             connections: Vec::new(),
             closing: Vec::new(),
             closing_timer: Box::pin(sleep_until(start)),

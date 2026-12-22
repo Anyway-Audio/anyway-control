@@ -4,6 +4,7 @@ The reference documents for this repository. The [README](../README.md) is the s
 
 - [what-exists.md](what-exists.md): every crate and tool, and what the library does and does not do yet.
 - [trust-and-security.md](trust-and-security.md): who can control a device, the limits that exist, and what is reserved but not built. To report a fault, see [SECURITY.md](../SECURITY.md).
+- [design/secure-control.md](design/secure-control.md): approved controllers only: the modes, the pairing, what is kept, and the table of what it stops and does not.
 - [help-wanted.md](help-wanted.md): what could not be tried, each a gate for 1.0.
 - [development.md](development.md): the layout of the repository, the full check, regenerating the generated code, and the model file.
 - [changes.md](changes.md): the long form of the changes in each alpha, `0.1.0-alpha.1` to `0.1.0-alpha.7`. The short form is [CHANGELOG.md](../CHANGELOG.md).

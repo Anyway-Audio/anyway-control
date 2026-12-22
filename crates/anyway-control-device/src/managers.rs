@@ -620,7 +620,12 @@ fn delivery(
     match mode {
         OcaNotificationDeliveryMode::Normal if destination.is_empty() => Ok(Delivery::Session),
         OcaNotificationDeliveryMode::Lightweight => {
-            if !cx.subscriptions().is_some_and(|t| t.lightweight()) {
+            // Datagrams are not encrypted: AES70-3-2024 8.4.3.2.4 calls them
+            // a loophole of a TLS session, so a secure session has none.
+            let secure = cx
+                .grant()
+                .is_some_and(|g| matches!(g.via, crate::Via::Tls | crate::Via::WebSocketTls));
+            if secure || !cx.subscriptions().is_some_and(|t| t.lightweight()) {
                 return Err(OcaStatus::NotImplemented);
             }
             let peer = cx.grant().and_then(|g| g.peer);

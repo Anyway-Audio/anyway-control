@@ -395,3 +395,18 @@ fn lightweight_to_a_link_local_subscriber_keeps_its_scope() {
         assert_eq!((*v6.ip(), v6.scope_id()), (link_local, 3), "{to:?}");
     }
 }
+
+/// Datagrams are in clear, so a session over the secure transport has none
+/// (AES70-3-2024 8.4.3.2.4 calls them a loophole there).
+#[test]
+fn lightweight_is_refused_on_a_secure_session() {
+    let (mut dev, g) = device();
+    for via in [Via::Tls, Via::WebSocketTls] {
+        let grant = Grant::new(Principal::anonymous(), Role::Admin, via).with_peer(PEER);
+        let mut p = Peer::connect_as(&mut dev, grant);
+        assert_eq!(
+            add2(&mut p, &mut dev, g, destination("192.0.2.10", 50_000)),
+            Err(OcaStatus::NotImplemented)
+        );
+    }
+}

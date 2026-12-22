@@ -21,7 +21,7 @@ const TABLE: &str = include_str!("access_table.txt");
 fn table() -> BTreeMap<&'static str, &'static str> {
     TABLE
         .lines()
-        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        .filter(|l| !l.is_empty() && !l.starts_with('#') && !l.contains(".(lock) "))
         .map(|l| l.split_once(' ').expect("\"Class.Method need\""))
         .collect()
 }
@@ -330,4 +330,67 @@ fn operator_to_viewer_releases_locks() {
     assert!(dev.set_role(op.session(), Role::Viewer));
     assert!(dev.tree().lock(gain.ono()).1.is_none());
     assert_eq!(Principal::anonymous().id, None);
+}
+
+/// The device's own code breaks a lock its holder left behind; an operator
+/// cannot lock a block at all (BACKLOG B25).
+#[test]
+fn an_operator_cannot_lock_the_root_block_and_the_host_breaks_a_lock() {
+    let mut dev = Device::new(DeviceInfo::default(), Limits::default());
+    let root = dev.root();
+    let gain = dev
+        .add(root, "Gain", Gain::new("Gain", -80.0..=12.0, 0.0))
+        .unwrap()
+        .ono();
+    let grant = |role| Grant::new(Principal::new(PrincipalKind::Paired), role, Via::Tls);
+    let mut operator = Peer::connect_as(&mut dev, grant(Role::Operator));
+    let mut admin = Peer::connect_as(&mut dev, grant(Role::Admin));
+    for lock in [
+        oca_root::SET_LOCK_NO_WRITE,
+        oca_root::SET_LOCK_NO_READ_WRITE,
+    ] {
+        assert_eq!(
+            operator.call::<(), ()>(&mut dev, root.ono(), lock, &()),
+            Err(OcaStatus::PermissionDenied)
+        );
+    }
+    let set = |p: &mut Peer, dev: &mut Device| {
+        p.call::<(f32,), ()>(dev, gain, oca_gain::SET_GAIN, &(-6.0,))
+    };
+    operator
+        .call::<(), ()>(&mut dev, gain, oca_root::SET_LOCK_NO_READ_WRITE, &())
+        .unwrap();
+    assert_eq!(set(&mut admin, &mut dev), Err(OcaStatus::Locked));
+    assert!(dev.release_lock(gain));
+    assert!(!dev.release_lock(gain));
+    set(&mut admin, &mut dev).unwrap();
+}
+
+/// A rule put before the one in force; and a session's principal changed.
+#[test]
+fn an_authorizer_is_wrapped_and_a_principal_changes() {
+    struct Freeze(Box<dyn Authorizer>);
+    impl Authorizer for Freeze {
+        fn decide(&self, req: &AuthzRequest<'_>) -> Decision {
+            match self.0.decide(req) {
+                Decision::Allow if req.need == Need::Operate => Decision::Deny(Refusal::Locked),
+                d => d,
+            }
+        }
+    }
+    let mut dev = Device::new(DeviceInfo::default(), Limits::default());
+    let gain = dev
+        .add(dev.root(), "Gain", Gain::new("Gain", -80.0..=12.0, 0.0))
+        .unwrap()
+        .ono();
+    dev.wrap_authorizer(|before| Box::new(Freeze(before)));
+    let mut p = Peer::connect_with(&mut dev, Access::ReadOnly);
+    let set = |p: &mut Peer, dev: &mut Device| {
+        p.call::<(f32,), ()>(dev, gain, oca_gain::SET_GAIN, &(-6.0,))
+    };
+    assert_eq!(set(&mut p, &mut dev), Err(OcaStatus::PermissionDenied));
+    let paired = Principal::new(PrincipalKind::Paired).with_name("FOH");
+    assert!(dev.set_principal(p.session(), paired.clone(), Role::Operator));
+    assert_eq!(set(&mut p, &mut dev), Err(OcaStatus::Locked));
+    assert_eq!(dev.grant(p.session()).unwrap().principal, paired);
 }

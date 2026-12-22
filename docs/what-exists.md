@@ -10,6 +10,7 @@ release is `0.1.0-alpha.8`. [CHANGELOG.md](../CHANGELOG.md) lists every
 release; [changes.md](changes.md) has the long form up to `0.1.0-alpha.7`.
 
 - `tools/anyway-control-gen`: a generator that reads the official class model and writes Rust source.
+- `crates/anyway-trust`: device keys, pairing by six digits and a pasted line, the store of approved peers, removal and key changes, with no I/O; `no_std` (with `alloc`). See its README and [design/secure-control.md](design/secure-control.md).
 - `crates/anyway-control-model`: the generated crate. It is `no_std` (with `alloc`), has no dependencies, and holds the AES70 data types and the class ID tables.
 - `crates/anyway-control-ocp1`: the OCP.1 wire protocol. It is `no_std` (with `alloc`) and depends only on `anyway-control-model`. It encodes and decodes every data type, builds and parses PDUs of all message types, and cuts a byte stream into PDUs. A few encodings rest on thin sources and are listed as Provisional in its README.
 - `crates/anyway-control-device`: the device side. Its core is `no_std` (with `alloc`): one generated trait per class for a device maker to implement, a `Device` holding the object tree and the controllers' sessions (subscriptions, keep-alives, locks), and ready-made blocks, managers and controls (gain, mute, level sensor and more). It has no networking: `anyway-control-net` serves a device over TCP. The `virtual-amp` example of `anyway-control-net` is a two-channel amplifier. See its README for what is missing.
@@ -21,7 +22,9 @@ release; [changes.md](changes.md) has the long form up to `0.1.0-alpha.7`.
 - `tools/anyway-control-cli`: `anyway-control`, a command-line controller built on it (`info`, `tree`, `get`, `set`, `call`, `watch`, and `browse`, the devices announced on the network; a device is given by address or by name); built from this repository (`cargo run -p anyway-control-cli -- ...`), not published. See its README.
 
 Both sides speak OCP.1 over TCP, or over a byte stream you supply (a TLS
-stream, a pipe): no UDP, no TLS of its own. Announcement and discovery
+stream, a pipe). `anyway-control-net`'s feature `secure` adds a TLS 1.3
+transport of our own for approved controllers, off by default; AES70's own
+TLS session type is not built. Announcement and discovery
 (mDNS / DNS-SD) are in `anyway-control-discovery` with feature `net`: the
 `virtual-amp` example announces itself with it, and `anyway-control browse` and `anyway-control`
 by name find devices with it (run on loopback, against a simulated engine,

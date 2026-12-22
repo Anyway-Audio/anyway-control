@@ -1,0 +1,257 @@
+# Secure control: approved controllers only
+
+What is built, how it works, and what it stops and does not. The code:
+`crates/anyway-trust` (keys, pairing, the store; no I/O) and
+`anyway-control-net`, feature `secure` (the transport and the rules). **Off
+by default**: a server without a `Security` is as it was, and a new
+`Security` is in the open mode, which is as it was too.
+
+## In one paragraph
+
+Every device and every controller has one P-256 key and is known by its
+fingerprint. A controller connects over TLS 1.3 on a port of its own, both
+ends proving their keys. Unknown, it may read, and ask to be approved: it
+shows six digits, and someone who already controls the device types them
+there. From then on its key has a role: viewer, operator or admin. Other
+makers' controllers keep plain AES70 and, once the device is secured, read
+and subscribe but change nothing. The device's own machine stays an admin.
+
+## Modes
+
+| Mode | Plain AES70 from the network | Secure transport, unknown key | Secure transport, approved key | This machine (loopback) |
+|---|---|---|---|---|
+| `Open` (default) | as before | as before | as before | as before |
+| `Secure` | reads | reads, may ask | its role | admin |
+| `SecureStrict` | closed at once | may ask, reads nothing else | its role | admin |
+
+"As before" is what the host's access policy gives, full control unless it
+says otherwise. The mode is changed on the device's own machine
+(`Security::set_mode`), never over AES70, and holds for open sessions at
+once.
+
+Every command passes the one authorizer hook. In order: a stranger in the
+strict mode; who may change the list of approved controllers (below); the
+role against the method's need; the device lock, which answers `Locked` to
+an operator's change while an admin may still make it. AES70's own locks
+come after, unchanged (AES70-1-2024 26).
+
+**While the device is open, everyone is an admin of it, but not of the list
+of approved controllers.** That list, the requests, the device lock and the
+breaking of locks are for an approved admin or this machine in every mode.
+Otherwise a stranger could approve its own key today and still be there
+after the owner secures the device.
+
+## AES70's own security
+
+- Access control is outside AES70 and left to the application, which may
+  use AES70's security to protect it (AES70-1-2024 clause 25, Note 2). The
+  refusals are the model's own statuses, `PermissionDenied` and `Locked`.
+- A device may offer secure and insecure control side by side
+  (AES70-1-2024 6.1 item 3, clause 25). Plain `_oca._tcp` and `_ocaws._tcp`
+  stay as they are, so any maker's controller still connects, reads,
+  subscribes and meters a secured device, and controls an open one.
+- AES70's own TLS session type is TLS 1.2 with a pre-shared key and one
+  cipher suite (AES70-3-2024 8.4.3.2.2). It is not built: rustls does not
+  have that suite, and one shared key names nobody and cannot be taken from
+  one controller. Nothing here is in its way: it is another transport type
+  with its own port (8.4.2) and service name, `_ocasec._tcp` (Table 4), and
+  the Security Manager's object number stays free (AES70-1-2024 8.2, Table
+  3). Our transport is never announced under that name, because a standard
+  controller would try its pre-shared key there and fail.
+- Lightweight notifications are datagrams in clear, which AES70-3-2024
+  8.4.3.2.4 notes as a loophole of a TLS session. A session over the secure
+  transport is answered `NotImplemented` for them.
+
+## The secure transport
+
+TLS 1.3 only (rustls, on ring). ALPN `anyway-ocp1/1`. Each end shows one
+self-signed certificate on its P-256 key; its names, dates and issuer are
+not looked at, so a wrong clock breaks nothing. The fingerprint is the
+SHA-256 of the key's SubjectPublicKeyInfo with the point uncompressed. No
+session is resumed and no early data is taken: every connection proves both
+keys again. At most 16 handshakes run at once on a listener, 4 from one
+address, 5 s each. Inside is OCP.1, unchanged.
+
+## Pairing: the six digits
+
+The two ends already have a TLS session, so nobody can read or change what
+they say. What they do not know is *whose* key is at the other end. Someone
+in the middle would hold two sessions, one to each. The digits find that
+out.
+
+The protocol is a short authentication string with a commitment, as in
+ZRTP (RFC 6189, 4.4.1.1) and Bluetooth's numeric comparison (S. Vaudenay,
+"Secure Communications over Insecure Channels Based on Short Authenticated
+Strings", CRYPTO 2005). SHA-256 and HMAC come from the RustCrypto crates.
+
+1. The controller picks 32 random bytes `Nr` and sends their hash `C`, its
+   name and what the pairing is for.
+2. The device answers with 32 random bytes `Na`.
+3. The controller sends `Nr`. The device checks it against `C`.
+4. Both compute the digits: the first 8 bytes of
+   `H("anyway-trust pair code v1", purpose, device fingerprint, controller
+   fingerprint, exporter, name, C, Na, Nr)`, modulo 1,000,000.
+
+`H(label, fields...)` is SHA-256 over the label and then each field, each
+behind its length as 8 bytes, big-endian. `C` is
+`H("anyway-trust pair commit v1", Nr)`. The exporter is 32 bytes of the TLS
+session (RFC 8446 7.5) under `EXPORTER-anyway-pairing-v1`.
+
+**Why someone in the middle cannot guess.** To get in, its two sessions
+must show the same digits. In the session with the controller it must send
+`Na` before it sees `Nr`; in the session with the device it must commit to
+`Nr` before it sees `Na`. So in each it is bound before it can compute the
+digits, and cannot search: each request is one draw at one in a million.
+**Without the commitment it could search**: the digits would depend on
+values it may still choose after it knows the target, and a million hashes
+find a match. The first design had the digits come from the two keys and
+the exporter only, which has exactly that fault: whoever plays the TLS
+server chooses its random bytes after it has seen the client's. The
+commitment is the correction.
+
+**Limits.** Digits live 120 s on both ends. A device takes 6 requests from
+strangers in a burst, then one a minute, so an attacker gets at most 8 draws
+in the life of one code: 8 in a million for each time a person pairs. At
+most 4 requests wait. Three wrong codes in a row drop every request and
+pause pairing for 60 s. Typed digits are compared in constant time and
+against every waiting request; two requests with the same digits are both
+left out. All of this is in memory and by a clock that only goes forward.
+
+**The digits are not a secret.** They can be read out on any telephone. That
+is why this is not a password-authenticated exchange (SPAKE2, CPace), where
+whoever hears the digits in time gets in, and whose Rust crates say
+themselves that nobody has audited them.
+
+**Both ends must be sure.** Typing the digits on the device tells the
+*device* that the key is the controller's. The controller has only the
+device's word that they were accepted, and someone in the middle can say
+that too. So the controller must ask its person "does the other screen say
+approved?" before it keeps the device's key; the API gives the key only
+through `Pairing::confirm`. It is one more press, once.
+
+### The pairing line
+
+A device can make a line of text, to paste or show as a QR code:
+`anyway-pair:` and base64url of: kind `0x20`, version `1`, purpose, the
+device's fingerprint (32 bytes), a one-time secret (16 bytes), a count and
+up to 4 addresses (`4`, `6` or `1` for a name; then the address; then the
+port), and 4 check bytes of SHA-256 that find a slip in copying.
+
+The controller refuses to go on when the key it meets is not the line's. It
+proves that it holds the line by an HMAC-SHA-256 with the secret over
+everything the digits cover but the nonces, checked in constant time. A
+request with a line is not held up by strangers' requests. A line is good
+for one pairing, five tries and at most 24 hours, and ends when the program
+does. A pairing for an audio link always needs one, and gives no role on
+the controls: the purpose is part of the proof and of the digits.
+
+The digits are still asked for: they stop someone who stole or replaced the
+line on its way.
+
+## What is kept
+
+`Security::open_folder` keeps three files, on Unix with mode 0600 in a
+folder with mode 0700; files others can read or write are refused, as are
+symbolic links. Each is replaced whole. A change is saved before it holds;
+one that cannot be saved is not made.
+
+- `device.key`: the private key, PKCS #8, not encrypted.
+- `device.rotations`: the signed changes of this device's key.
+- `trust.json`: the mode, the device lock, the approved peers (key, name,
+  what for, role, when, by whom, earlier keys) and the removed keys. JSON,
+  `"anyway_trust": 1`. Read strictly: an unknown field or role, a key twice
+  or a list too long makes the whole file damaged. At most 64 peers and 256
+  removed keys.
+
+A device with other storage implements `secure::Keeper`. Keychain (macOS,
+iOS) and DPAPI (Windows) are not built; on Windows the files have the
+folder's rights.
+
+## Removing, and changing keys
+
+**Removing** a controller closes its sessions at once and makes it a
+stranger, by its present key or any earlier one. It may ask again; the
+request says it was removed. The list is each device's own: a device that
+was off keeps the controller until it is removed there too.
+
+**Changing a key** without pairing again: the old key signs for the new and
+the new for the old. A device follows such a chain (8 changes at most) only
+in a session that proves the last key, and only from a key it has approved
+now; the old key is a stranger's from then on. A controller does the same
+with a device it knows (`connect_known`). Whoever stole a key can also sign
+for a key of their own, so for a stolen key the answer is removal, or
+`start_over` for the device: a new key nothing vouches for, and nobody
+approved.
+
+## Nobody is locked out
+
+- An upgrade changes nothing. Controllers can be approved while the device
+  is still open, and the mode is changed after.
+- `set_mode`, removing a peer and lowering a role are refused when they
+  would leave no approved admin and no working loopback admin. "Working" is
+  checked: a listener must take loopback connections, and the host's access
+  policy must make them admins.
+- This machine (loopback) is an admin in every mode. A host behind a proxy
+  or a port forward, where strangers arrive from loopback, says so with
+  `trust_this_machine(false)`.
+- `Security::recover`, for a local command: open, unlocked, peers kept.
+- A store that is damaged, from a newer version or gone beside a key never
+  opens the device: it comes up in `Secure` with nobody approved, says so
+  (`Security::fault`), keeps the damaged file, and its own machine puts it
+  right.
+
+## Threats
+
+| Who | What it stops | What it does not |
+|---|---|---|
+| **Someone on the same network** (a guest, a stranger at a venue jack) with any AES70 controller | Secured: every change, the clock's settings included, on TCP and WebSocket. | In `Open`, nothing: the network must be trusted. In `Secure`, they read names, routes and levels (`SecureStrict` stops that). |
+| **Someone who listens** | Over the secure transport, reading what is said. | Plain sessions are in clear. Who talks to whom, when and how much always shows. No post-quantum key exchange: traffic recorded now could be read by a future quantum computer. |
+| **Someone in the middle** (ARP spoofing, a rogue access point) | Changing or replaying what an approved controller says; posing as a device to a controller that knows it (`IdentityChanged`); pairing in the middle, but for 8 chances in a million each time. | Cutting the connection. Changing what a *plain* controller reads. Someone who does not check that the other screen says "approved" may trust an impostor. |
+| **A stranger who guesses** digits, or floods with requests | Guessing: the limits above. Strangers cannot keep out a controller with a pairing line, or an admin's session. | Strangers can use up the requests, so that a controller *without* a line waits. |
+| **A stolen pairing line** | Getting in: the digits. | One wasted request, which the admin sees. |
+| **A stolen laptop or phone** | After removal: everything, at once, at each device that was told. | Until then it has its role. There is no list shared between devices yet. |
+| **A stolen or copied device** (its disk, a backup) | It does not hold any other device's key. | Its key: someone can pose as that device to its controllers until they forget it. Files are not encrypted. |
+| **An account on the device's machine** | Nothing, on purpose: that is the owner's way back. | A local program is an admin over loopback. |
+| **A proxy or port forward on the device's machine** | With `trust_this_machine(false)`: its clients are strangers. | By default they arrive from loopback and are admins. |
+| **A web page in someone's browser** | Another site: the web listener's `Host` and `Origin` rules, as before. A page of another host open on the device's *own* machine, over loopback: a stranger. | A page over plain HTTP cannot be approved yet, so in `Secure` the control page changes things only on the device's own machine. |
+| **An operator** | Changing settings, names, the clock, who is approved; changing anything while the device lock is on; locking a block or the whole device. | It can lock what it may operate; an admin breaks that lock (`BreakLock`). |
+| **An approved admin gone bad** | Changing the mode or taking the last way in. | Everything else, approving friends included. The host's events say who did what. |
+| **Broken or hostile input** | Every parser is bounded, tested with any input and fuzzed; `unsafe` is forbidden in both crates. | A fault in ring, rustls or p256. p256 states that it has not been audited; it signs and checks key changes and makes the key, and the TLS session does not use it. |
+| **Floods** | Handshakes, requests, sessions and lines are bounded, and approved controllers keep their share of the sessions. | Enough traffic still fills a network, and handshakes cost processor time in the task that serves control: on a small device a flood of them slows every controller. |
+| **PTP, SAP, mDNS, NMOS** | Nothing. | Not covered here. NMOS is the host's to hold to the mode. Discovery says where to look, never whom to trust. |
+
+## What a host does (Anyway Route, others)
+
+1. Turn on feature `secure`; `Security::open_folder` beside its settings,
+   `ServerBuilder::security`, `secure_tcp`. Show `fault()`.
+2. Give local commands, and a page on the device's own machine, for: who
+   asks, approve (digits and role), refuse, list, remove, role, mode, device
+   lock, pairing line, change key, start over, recover. Never offer the mode
+   or `recover` to the network.
+3. Write `on_event` in its history; show who asks as a banner ("Kitchen
+   phone asks to control: type the digits it shows").
+4. Hold everything that is not AES70 to the mode itself, NMOS above all: a
+   change by an NMOS client is an unknown stranger's, so refuse it unless the
+   mode is `Open`.
+5. Announce the port (`GetSecurityInfo` gives it over plain AES70, but not
+   in the strict mode) and set capability bit 13 and state bits 0 and 1 of
+   the register.
+6. List only the pages of approved devices as WebSocket origins once
+   secured.
+7. As a controller: `connect_known` for approved devices, and never plain
+   AES70 for them without asking the person.
+8. Say in words what the mode does not cover.
+
+## Open points
+
+- **The page.** Secure sessions inside a WebSocket (`x-anyway-ocp1-tls`) are
+  still refused. Until they are built, securing a device makes the control
+  page read-only on every other machine, which is why `Secure` must not
+  become a default yet.
+- **One approval for several devices** (a site with a key of its own, signed
+  credentials, removals that spread). The store is versioned for it; none
+  of it is here.
+- **ring or aws-lc-rs.** rustls now marks its ring provider as lacking
+  post-quantum key exchange. It does not weaken who may change a device.
+  Weigh it before audio keys cross this channel.
+- Key stores of macOS, iOS and Windows.

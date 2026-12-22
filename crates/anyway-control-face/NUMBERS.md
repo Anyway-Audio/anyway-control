@@ -33,11 +33,12 @@ in `numbers.json` stays `true` while no ID is registered. Class version 1 for An
 | 3 | AnywayEngine | Only with capability bit 4; role `Anyway Engine`, object 4098 |
 | 4 | Reserved | The sound card's own class, if it needs one |
 | 5 | Reserved | The hub's aggregate class |
+| 6 | AnywaySecurity | Only on a server with secure control (`anyway-control-net`, feature `secure`, where the class is); role `Anyway Security`, object 64000, which is contract: a controller that may read nothing yet has to find it |
 | 0xFF00 to 0xFFFE | Testing | AES70-1-2024 6.2.2.5.3 Table 1 |
 
 Roles: `Streams` (the transport object, OcaMediaTransportApplication,
 object 4096), `Anyway Device`, `Anyway Engine`, `Control Network` (the standard
-OcaControlNetwork, class ID 1.4.1, object 4099). Controllers find objects
+OcaControlNetwork, class ID 1.4.1, object 4099), `Anyway Security`. Controllers find objects
 by role; object numbers are not contract (`objects`).
 
 ## AnywayDevice members (level 3)
@@ -112,6 +113,31 @@ name) needs Administer, as an endpoint's label does. So do AddPort and
 DeletePort (AES70's own methods 3.1 and 3.2), which a device answers only
 with capability bit 17: AddPort adds a port after the last of its direction
 (at most `max_settable_ports`, 64, in each), DeletePort removes the last.
+
+## AnywaySecurity members (level 3)
+
+Class version 1. The blobs are the messages of the crate `anyway-trust`.
+Needs marked "owner" are met only by an approved admin or the device's own
+machine, in the open mode too.
+
+| ID | Member | Need |
+|---|---|---|
+| m 3.1 | GetSecurityInfo | Read. Mode (0 open, 1 secure, 2 secure-strict), fingerprint, secure port (0 none), locked, by whom, whether an admin is approved |
+| m 3.2 | RequestPairing(hello) | Read, over the secure transport only |
+| m 3.3 | RevealPairing(reveal) | Read, over the secure transport only |
+| m 3.4 | GetPairingDecision | Read, over the secure transport only |
+| m 3.5 | GetRequests | Administer, owner |
+| m 3.6 | ApprovePairing(code, role) | Administer, owner. Role 1 viewer, 2 operator, 3 admin |
+| m 3.7 | DenyPairing(ID) | Administer, owner |
+| m 3.8 | GetPeers | Administer, owner |
+| m 3.9 | RemovePeer(fingerprint) | Administer, owner |
+| m 3.10 | SetPeerRole(fingerprint, role) | Administer, owner |
+| m 3.11 | SetDeviceLock(on) | Administer, owner |
+| m 3.12 | BreakLock(object) | Administer, owner |
+| m 3.13 | FollowKeyChange(key changes) | Read, over the secure transport only |
+| m 3.14 | GetKeyChanges | Read |
+| p 3.1 | SecurityInfo | Raised when it changes |
+| p 3.2 | RequestsWaiting | Raised when it changes; no getter |
 
 ## TXT keys
 

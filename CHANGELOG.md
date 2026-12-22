@@ -7,6 +7,16 @@ release may break the API; each break is marked "Breaking".
 Primo Mobile was renamed Anyway Control on 2026-12-17. Entries below this
 note were written under the old names and stay as written.
 
+## Unreleased
+
+- **Added: secure control**, approved controllers only, off by default (docs/design/secure-control.md). It has not had an independent review yet.
+  - `anyway-trust`, a new crate with no I/O: device keys (P-256), pairing by six digits with a commitment and by a pasted line or QR text, the store of approved peers, removal, key changes. New on crates.io: it must be published before `anyway-control-net`.
+  - `anyway-control-net`, feature `secure`: `secure::Security` with `ServerBuilder::security` and `ServerBuilder::secure_tcp` (OCP.1 over TLS 1.3, both keys proved), the modes open, secure and secure-strict, roles, the device lock, the AnywaySecurity object (64000), and `secure::controller` for the other end. Without the feature, or with a new `Security`, nothing changes. `Admission::peer_key` is now filled over the secure transport.
+  - `anyway-control-device`: `Device::wrap_authorizer`, `Device::set_principal` and `Device::release_lock`. Lightweight subscriptions are answered NotImplemented on a session that came by `Via::Tls` or `Via::WebSocketTls`.
+  - `anyway-control-face`: the register has class index 6 (AnywaySecurity) and its object and members.
+- **Changed** (`anyway-control-device`, sessions with `Role::Operator` only, which no default gives): locking a block needs Administer, so an operator can no longer lock the root block; `OcaMediaRecorderPlayer.Open` needs Administer unless the object says otherwise. tests/access_table.txt now pins the need of the lock methods for every class.
+- Fuzz targets for every parser of `anyway-trust` (`fuzz/`), run in CI.
+
 ## 0.1.0-beta.7 (2026-12-22), OcaControlNetwork, served DeviceRole, AnywayEngine v3 PTP guards
 
 - `.github/workflows/publish.yml` takes a required `tag` input and publishes that tag's code (annotated, on main's history, every listed version equal to the tag's), as Anyway Route's does; docs/RELEASING.md says so. `anyway-dns` stays at `=0.1.0-beta.4` (its source is not in this repository).

@@ -1,0 +1,56 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 Chase Fiore
+
+# cargo-fuzz targets. Its own workspace: it is not a member of the
+# repository's, and has a lockfile of its own.
+[package]
+name = "anyway-control-fuzz"
+version = "0.0.0"
+edition = "2024"
+license = "AGPL-3.0-or-later"
+publish = false
+description = "Fuzz targets for Anyway Control's parsers. Not published."
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+anyway-trust = { path = "../crates/anyway-trust" }
+
+[workspace]
+
+[[bin]]
+name = "pairing_line"
+path = "fuzz_targets/pairing_line.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "pairing_messages"
+path = "fuzz_targets/pairing_messages.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "pairing_limits"
+path = "fuzz_targets/pairing_limits.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "key_change"
+path = "fuzz_targets/key_change.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "trust_book"
+path = "fuzz_targets/trust_book.rs"
+test = false
+doc = false
+bench = false

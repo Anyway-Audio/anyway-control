@@ -40,7 +40,7 @@ cargo test --workspace
 # the workspace's build a dev-dependency's features are unified for all
 # (anyway-control-discovery's anyway-control-net with controller, say), which could hide a
 # feature another crate forgot to ask for.
-for crate in anyway-control-model anyway-control-ocp1 anyway-control-device anyway-control-client anyway-control-net anyway-control-web anyway-control-discovery anyway-control-nmos anyway-control-face anyway-control-gen anyway-control-cli; do
+for crate in anyway-trust anyway-control-model anyway-control-ocp1 anyway-control-device anyway-control-client anyway-control-net anyway-control-web anyway-control-discovery anyway-control-nmos anyway-control-face anyway-control-gen anyway-control-cli; do
     cargo check -p "$crate" --tests
 done
 cargo check -p anyway-control-cli --tests --features test-hooks
@@ -56,6 +56,7 @@ cargo test -p anyway-control-net --all-features
 cargo test -p anyway-control-discovery --all-features
 RUSTDOCFLAGS="-D warnings" cargo doc --no-deps -p anyway-control-model -p anyway-control-ocp1
 RUSTDOCFLAGS="-D warnings" cargo doc --no-deps -p anyway-control-device -p anyway-control-client
+RUSTDOCFLAGS="-D warnings" cargo doc --no-deps -p anyway-trust
 RUSTDOCFLAGS="-D warnings" cargo doc --no-deps -p anyway-control-net --all-features
 RUSTDOCFLAGS="-D warnings" cargo doc --no-deps -p anyway-control-web --all-features
 RUSTDOCFLAGS="-D warnings" cargo doc --no-deps -p anyway-control-discovery
@@ -72,6 +73,9 @@ cargo check -p anyway-control-net --no-default-features --features controller
 cargo check -p anyway-control-net --no-default-features --features websocket
 cargo check -p anyway-control-net --no-default-features --features web
 cargo check -p anyway-control-net --no-default-features --features websocket,unstable-tungstenite
+# Secure control on each side alone.
+cargo clippy -p anyway-control-net --no-default-features --features secure,device -- -D warnings
+cargo clippy -p anyway-control-net --no-default-features --features secure,controller -- -D warnings
 cargo test -p anyway-control-net --no-default-features --features web,controller
 # Each library crate on the rust-version it declares, with all its
 # features (the table and its checks against Cargo.toml are in the script).
@@ -85,6 +89,7 @@ elif [ "${AES70_REQUIRE_MODEL:-}" = "1" ]; then
 else
     echo "SKIP: reference model absent"
 fi
+cargo build -p anyway-trust --target thumbv7em-none-eabihf
 cargo build -p anyway-control-model --target thumbv7em-none-eabihf
 cargo build -p anyway-control-ocp1 --target thumbv7em-none-eabihf
 cargo build -p anyway-control-device --target thumbv7em-none-eabihf
@@ -97,6 +102,7 @@ cargo build -p anyway-control-face --features engine --target thumbv7em-none-eab
 # must keep building for wasm32-unknown-unknown, with and without std.
 wasm_targets="$(rustup target list --installed 2>/dev/null || true)"
 if grep -qx 'wasm32-unknown-unknown' <<<"$wasm_targets"; then
+    cargo build -p anyway-trust --target wasm32-unknown-unknown
     cargo build -p anyway-control-model --target wasm32-unknown-unknown
     cargo build -p anyway-control-ocp1 --target wasm32-unknown-unknown
     cargo build -p anyway-control-device --target wasm32-unknown-unknown

@@ -51,6 +51,13 @@ fn classified() -> BTreeMap<String, &'static str> {
             );
             map.insert(format!("{}.{}", class.name, m.name), need_name(need));
         }
+        // OcaRoot's lock methods, whose need depends on the class they are
+        // called on.
+        let lock = method_access(class, oca_root::SET_LOCK_NO_WRITE);
+        for m in [oca_root::SET_LOCK_NO_READ_WRITE, oca_root::UNLOCK] {
+            assert_eq!(method_access(class, m), lock, "{}", class.name);
+        }
+        map.insert(format!("{}.(lock)", class.name), need_name(lock));
     }
     map
 }

@@ -1,0 +1,1101 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 Chase Fiore
+
+#![cfg(all(feature = "secure", feature = "device", feature = "controller"))]
+
+//! Secure control end to end over 127.0.0.1: the upgrade from an open
+//! device, pairing, roles, removal, the device lock, the strict mode, key
+//! changes, and the ways back. A server told not to trust this machine
+//! treats the tests' own connections as a stranger's on the network.
+
+use anyway_control_client::model::{oca_gain, oca_root, MethodId, OcaStatus};
+use anyway_control_client::ocp1::Params;
+use anyway_control_client::{Call, Caller, Error, Limits as ClientLimits};
+use anyway_control_device::controls::Gain;
+use anyway_control_device::{
+    Device, DeviceInfo, Grant, Limits, Principal, PrincipalKind, Role as DeviceRole, Via,
+};
+use anyway_control_net::controller::{connect_stream, connect_tcp, Client};
+use anyway_control_net::device::{DeviceHandle, ListenerKind, Server};
+use anyway_control_net::secure::controller::{
+    ask_to_pair, connect_known, connect_unverified, show_key_change, SecureError,
+};
+use anyway_control_net::secure::object::{self as o, ApprovedPeer, PairingRequest, SecurityInfo};
+use anyway_control_net::secure::trust::{
+    Address, ApproveError, Code, DeviceKey, Fingerprint, Peer, PeerBook, Role, Rotation, Use,
+};
+use anyway_control_net::secure::{ChangeError, Event, Keeper, Memory, Mode, Security};
+use std::io;
+use std::net::{Ipv4Addr, SocketAddr};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpStream;
+use tokio::time::{sleep, timeout};
+
+const PATIENCE: Duration = Duration::from_secs(20);
+
+fn key() -> DeviceKey {
+    struct Sys;
+    use anyway_control_net::secure::trust::rand_core::{TryCryptoRng, TryRng};
+    impl TryRng for Sys {
+        type Error = std::convert::Infallible;
+        fn try_next_u32(&mut self) -> Result<u32, Self::Error> {
+            Ok(getrandom::u32().unwrap())
+        }
+        fn try_next_u64(&mut self) -> Result<u64, Self::Error> {
+            Ok(getrandom::u64().unwrap())
+        }
+        fn try_fill_bytes(&mut self, dst: &mut [u8]) -> Result<(), Self::Error> {
+            getrandom::fill(dst).unwrap();
+            Ok(())
+        }
+    }
+    impl TryCryptoRng for Sys {}
+    DeviceKey::generate(&mut Sys)
+}
+
+/// A served device with one gain.
+struct Rig {
+    plain: SocketAddr,
+    secure: SocketAddr,
+    gain: u32,
+    security: Security,
+    handle: DeviceHandle,
+    events: Arc<Mutex<Vec<Event>>>,
+}
+
+fn fresh() -> Security {
+    Security::new("Hall rack", key(), Vec::new(), PeerBook::new(), Memory).unwrap()
+}
+
+async fn serve(security: Security) -> Rig {
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let log = Arc::clone(&events);
+    let security = security.on_event(move |e| log.lock().unwrap().push(e.clone()));
+    let mut dev = Device::new(DeviceInfo::default(), Limits::default());
+    let gain = dev
+        .add(dev.root(), "Gain", Gain::new("Gain", -80.0..=12.0, 0.0))
+        .unwrap()
+        .ono();
+    let (server, handle) = Server::builder(dev)
+        .tcp((Ipv4Addr::LOCALHOST, 0).into())
+        .secure_tcp((Ipv4Addr::LOCALHOST, 0).into())
+        .security(security.clone())
+        .start()
+        .await
+        .unwrap();
+    let at = |kind| server.bound().iter().find(|b| b.kind == kind).unwrap().addr;
+    let (plain, secure) = (at(ListenerKind::Tcp), at(ListenerKind::Tls));
+    tokio::spawn(server.run());
+    Rig {
+        plain,
+        secure,
+        gain,
+        security,
+        handle,
+        events,
+    }
+}
+
+/// A device that takes this machine's connections for strangers'.
+async fn on_the_network() -> Rig {
+    serve(fresh().trust_this_machine(false)).await
+}
+
+async fn call<P: Params, R: Params + Send + 'static>(
+    c: &Client,
+    ono: u32,
+    method: MethodId,
+    params: &P,
+) -> Result<R, Error> {
+    let call = Call::new(ono, method, params, |n, b| R::decode_params(n, b));
+    timeout(PATIENCE, c.call(call)).await.expect("no answer")
+}
+
+/// The status a call was refused with.
+fn refused<T: std::fmt::Debug>(r: Result<T, Error>) -> OcaStatus {
+    match r {
+        Err(Error::Status(s)) => s,
+        other => panic!("not refused: {other:?}"),
+    }
+}
+
+async fn set(c: &Client, gain: u32) -> Result<(), Error> {
+    call::<_, ()>(c, gain, oca_gain::SET_GAIN, &(-6.0f32,)).await
+}
+
+async fn get(c: &Client, gain: u32) -> Result<(f32, f32, f32), Error> {
+    call(c, gain, oca_gain::GET_GAIN, &()).await
+}
+
+async fn plain(rig: &Rig) -> Client {
+    connect_tcp(rig.plain, ClientLimits::default())
+        .await
+        .unwrap()
+}
+
+/// A controller's secure session, with its key whatever it is worth.
+async fn tls(rig: &Rig, k: &DeviceKey) -> Client {
+    let (stream, _) = connect_unverified(rig.secure, k).await.unwrap();
+    connect_stream(stream, ClientLimits::default())
+}
+
+/// Pairs `k` with `role`, the digits typed on the device's own machine.
+async fn pair(rig: &Rig, k: &DeviceKey, name: &str, role: Role) -> Client {
+    let asking = ask_to_pair(rig.secure, k, name, None, ClientLimits::default())
+        .await
+        .unwrap();
+    let typed = asking.code().unwrap().to_string();
+    rig.security.approve(&typed.parse().unwrap(), role).unwrap();
+    let (pairing, client) = timeout(PATIENCE, asking.answer()).await.unwrap().unwrap();
+    assert_eq!(pairing.name(), "Hall rack");
+    assert_eq!(pairing.confirm().0, rig.security.fingerprint());
+    client
+}
+
+async fn is_closed(c: &Client) {
+    timeout(PATIENCE, c.closed()).await.expect("still open");
+}
+
+// ---- The upgrade ----
+
+/// A server given secure control is as open as before, on every way in,
+/// until its owner turns it on: then strangers read, and only read. The
+/// sessions open at that moment too.
+#[tokio::test]
+async fn open_until_the_owner_says_so_and_nobody_is_locked_out() {
+    let rig = on_the_network().await;
+    assert_eq!(rig.security.mode(), Mode::Open);
+    let old = plain(&rig).await;
+    set(&old, rig.gain).await.unwrap();
+    call::<_, ()>(&old, rig.gain, oca_root::SET_LOCK_NO_WRITE, &())
+        .await
+        .unwrap();
+    let laptop = key();
+    let stranger = tls(&rig, &key()).await;
+    assert_eq!(refused(set(&stranger, rig.gain).await), OcaStatus::Locked);
+
+    // No admin yet, and this machine has no say here: refused, and still
+    // open.
+    let r = rig.security.set_mode(Mode::Secure);
+    assert!(matches!(r, Err(ChangeError::LastWayIn)), "{r:?}");
+    set(&old, rig.gain).await.unwrap();
+    // An operator is not enough.
+    let paired = pair(&rig, &laptop, "FOH laptop", Role::Operator).await;
+    assert!(rig.security.set_mode(Mode::SecureStrict).is_err());
+    // Pairing works while open, before anything is closed.
+    rig.security
+        .set_role(&laptop.fingerprint(), Role::Admin)
+        .unwrap();
+    rig.security.set_mode(Mode::Secure).unwrap();
+
+    // The stranger's lock went with its rights.
+    set(&paired, rig.gain).await.unwrap();
+    for c in [
+        &old,
+        &stranger,
+        &plain(&rig).await,
+        &tls(&rig, &key()).await,
+    ] {
+        assert_eq!(refused(set(c, rig.gain).await), OcaStatus::PermissionDenied);
+        assert_eq!(get(c, rig.gain).await.unwrap().0, -6.0);
+    }
+    // And back.
+    rig.security.set_mode(Mode::Open).unwrap();
+    set(&old, rig.gain).await.unwrap();
+}
+
+/// While the device is open everyone may do everything, except settle who
+/// will be approved once it is not: a stranger who approved itself then
+/// would still be there afterwards.
+#[tokio::test]
+async fn nobody_approves_themselves_while_it_is_open() {
+    let rig = on_the_network().await;
+    let k = key();
+    let asking = ask_to_pair(rig.secure, &k, "Mallory", None, ClientLimits::default())
+        .await
+        .unwrap();
+    let code = asking.code().unwrap().to_string();
+    let operator = pair(&rig, &key(), "Stage", Role::Operator).await;
+    for c in [&plain(&rig).await, &tls(&rig, &k).await, &operator] {
+        set(c, rig.gain).await.unwrap();
+        let mine = (code.clone(), 3u8);
+        let r = call::<_, (String,)>(c, o::SECURITY_ONO, o::APPROVE_PAIRING, &mine).await;
+        assert_eq!(refused(r), OcaStatus::PermissionDenied);
+        for m in [oca_root::SET_LOCK_NO_READ_WRITE, o::GET_PEERS] {
+            let r = call::<_, ()>(c, o::SECURITY_ONO, m, &()).await;
+            assert_eq!(refused(r), OcaStatus::PermissionDenied);
+        }
+        let r = call::<_, ()>(c, o::SECURITY_ONO, o::SET_DEVICE_LOCK, &(true,)).await;
+        assert_eq!(refused(r), OcaStatus::PermissionDenied);
+    }
+    assert_eq!(rig.security.peers().len(), 1);
+}
+
+/// Another maker's controller, plain AES70 with no idea of any of this,
+/// still reads, subscribes and is told, in the secure mode.
+#[tokio::test]
+async fn another_makers_controller_still_reads_and_meters() {
+    let rig = on_the_network().await;
+    let admin = pair(&rig, &key(), "FOH", Role::Admin).await;
+    rig.security.set_mode(Mode::Secure).unwrap();
+    let other = plain(&rig).await;
+    let mut watch = other
+        .subscribe(rig.gain, oca_root::EVENT_PROPERTY_CHANGED)
+        .await
+        .unwrap();
+    set(&admin, rig.gain).await.unwrap();
+    timeout(PATIENCE, watch.next())
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    // It cannot lock anyone else out.
+    assert_eq!(
+        refused(call::<_, ()>(&other, 1, oca_root::SET_LOCK_NO_WRITE, &()).await),
+        OcaStatus::PermissionDenied
+    );
+}
+
+/// The loopback way back: this machine is an admin in every mode, unless
+/// it was told not to be trusted.
+#[tokio::test]
+async fn this_machine_is_the_way_back() {
+    let rig = serve(fresh()).await;
+    for mode in [Mode::Secure, Mode::SecureStrict] {
+        rig.security.set_mode(mode).unwrap();
+        let c = plain(&rig).await;
+        set(&c, rig.gain).await.unwrap();
+        call::<_, ()>(&c, o::SECURITY_ONO, o::SET_DEVICE_LOCK, &(true,))
+            .await
+            .unwrap();
+        set(&c, rig.gain).await.unwrap();
+    }
+    assert_eq!(rig.security.device_lock().unwrap().by, "this computer");
+    rig.security.recover().unwrap();
+    assert_eq!(
+        (rig.security.mode(), rig.security.device_lock()),
+        (Mode::Open, None)
+    );
+}
+
+/// A server this machine cannot reach by loopback has no loopback way in,
+/// and says so before it is too late; nor has one whose own policy keeps
+/// loopback read-only.
+#[tokio::test]
+async fn a_way_in_is_one_that_works() {
+    for builder in [
+        Server::builder(Device::new(DeviceInfo::default(), Limits::default())),
+        Server::builder(Device::new(DeviceInfo::default(), Limits::default()))
+            .tcp((Ipv4Addr::LOCALHOST, 0).into())
+            .access_policy(|_| anyway_control_device::Access::ReadOnly),
+    ] {
+        let security = fresh();
+        let (server, _handle) = builder.security(security.clone()).start().await.unwrap();
+        assert!(security.has_way_in());
+        assert!(matches!(
+            security.set_mode(Mode::Secure),
+            Err(ChangeError::LastWayIn)
+        ));
+        // One server each.
+        let twice = Server::builder(Device::new(DeviceInfo::default(), Limits::default()))
+            .security(security)
+            .start()
+            .await;
+        assert!(twice.is_err());
+        drop(server);
+    }
+    let alone = Server::builder(Device::new(DeviceInfo::default(), Limits::default()))
+        .secure_tcp((Ipv4Addr::LOCALHOST, 0).into())
+        .start()
+        .await;
+    assert_eq!(alone.unwrap_err().kind(), io::ErrorKind::InvalidInput);
+}
+
+// ---- Pairing and roles ----
+
+#[tokio::test]
+async fn roles_hold_over_the_secure_transport() {
+    let rig = on_the_network().await;
+    let admin = pair(&rig, &key(), "FOH", Role::Admin).await;
+    rig.security.set_mode(Mode::Secure).unwrap();
+    let (viewer_key, operator_key) = (key(), key());
+    let viewer = pair(&rig, &viewer_key, "Lobby", Role::Viewer).await;
+    let operator = pair(&rig, &operator_key, "Stage", Role::Operator).await;
+
+    assert_eq!(
+        refused(set(&viewer, rig.gain).await),
+        OcaStatus::PermissionDenied
+    );
+    set(&operator, rig.gain).await.unwrap();
+    let label = MethodId { level: 2, index: 9 };
+    let rename = ("Main".to_string(),);
+    assert_eq!(
+        refused(call::<_, ()>(&operator, rig.gain, label, &rename).await),
+        OcaStatus::PermissionDenied
+    );
+    // Only an admin sees or changes who is approved.
+    for m in [o::GET_PEERS, o::GET_REQUESTS] {
+        for c in [&viewer, &operator, &plain(&rig).await] {
+            let r = call::<_, (Vec<u8>,)>(c, o::SECURITY_ONO, m, &()).await;
+            assert_eq!(refused(r), OcaStatus::PermissionDenied);
+        }
+    }
+    let (peers,): (Vec<ApprovedPeer>,) = call(&admin, o::SECURITY_ONO, o::GET_PEERS, &())
+        .await
+        .unwrap();
+    let list: Vec<_> = peers.iter().map(|p| (p.name.as_str(), p.role)).collect();
+    assert_eq!(list, [("FOH", 3), ("Lobby", 1), ("Stage", 2)]);
+
+    // The grant names the peer, for the host's history.
+    let grants: Vec<Grant> = rig
+        .handle
+        .with(|d| d.grants().map(|(_, g)| g.clone()).collect())
+        .await
+        .unwrap();
+    let stage = grants
+        .iter()
+        .find(|g| g.principal.name.as_deref() == Some("Stage"))
+        .unwrap();
+    assert_eq!(stage.principal.kind, PrincipalKind::Paired);
+    assert_eq!(stage.principal.id, Some(operator_key.fingerprint().0));
+    assert_eq!(stage.via, Via::Tls);
+
+    // A role changed holds in the open session.
+    let to = |k: &DeviceKey, role: u8| (k.fingerprint().to_string(), role);
+    call::<_, ()>(
+        &admin,
+        o::SECURITY_ONO,
+        o::SET_PEER_ROLE,
+        &to(&operator_key, 1),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        refused(set(&operator, rig.gain).await),
+        OcaStatus::PermissionDenied
+    );
+    // The last admin cannot take itself out.
+    let own = peers[0].fingerprint.clone();
+    assert_eq!(
+        refused(
+            call::<_, ()>(
+                &admin,
+                o::SECURITY_ONO,
+                o::SET_PEER_ROLE,
+                &(own.clone(), 2u8)
+            )
+            .await
+        ),
+        OcaStatus::InvalidRequest
+    );
+    assert_eq!(
+        refused(call::<_, ()>(&admin, o::SECURITY_ONO, o::REMOVE_PEER, &(own,)).await),
+        OcaStatus::InvalidRequest
+    );
+}
+
+/// A second controller, approved from one that is approved already.
+#[tokio::test]
+async fn an_admin_approves_over_aes70() {
+    let rig = on_the_network().await;
+    let admin = pair(&rig, &key(), "FOH", Role::Admin).await;
+    rig.security.set_mode(Mode::Secure).unwrap();
+    let mut waiting = admin
+        .subscribe(o::SECURITY_ONO, oca_root::EVENT_PROPERTY_CHANGED)
+        .await
+        .unwrap();
+    let phone = key();
+    let asking = ask_to_pair(rig.secure, &phone, "Phone", None, ClientLimits::default())
+        .await
+        .unwrap();
+    timeout(PATIENCE, waiting.next())
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    let (requests,): (Vec<PairingRequest>,) = call(&admin, o::SECURITY_ONO, o::GET_REQUESTS, &())
+        .await
+        .unwrap();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].name, "Phone");
+    assert_eq!(requests[0].fingerprint, phone.fingerprint().to_string());
+    assert!(!requests[0].was_removed);
+
+    let approve = |code: Code| (code.to_string(), 2u8);
+    let right = asking.code().unwrap();
+    let digits: u32 = right.to_string().replace(' ', "").parse().unwrap();
+    let wrong: Code = format!("{:06}", (digits + 1) % 1_000_000).parse().unwrap();
+    // The phone cannot approve itself, nor anyone on the network.
+    let stranger = tls(&rig, &phone).await;
+    for c in [&stranger, &plain(&rig).await] {
+        let r = call::<_, (String,)>(c, o::SECURITY_ONO, o::APPROVE_PAIRING, &approve(right)).await;
+        assert_eq!(refused(r), OcaStatus::PermissionDenied);
+    }
+    let r =
+        call::<_, (String,)>(&admin, o::SECURITY_ONO, o::APPROVE_PAIRING, &approve(wrong)).await;
+    assert_eq!(refused(r), OcaStatus::ParameterOutOfRange);
+    let (name,): (String,) = call(&admin, o::SECURITY_ONO, o::APPROVE_PAIRING, &approve(right))
+        .await
+        .unwrap();
+    assert_eq!(name, "Phone");
+    let (pairing, client) = timeout(PATIENCE, asking.answer()).await.unwrap().unwrap();
+    let _ = pairing.confirm();
+    set(&client, rig.gain).await.unwrap();
+    let events = rig.events.lock().unwrap().clone();
+    assert!(events
+        .iter()
+        .any(|e| matches!(e, Event::Approved { peer, by } if peer.name == "Phone" && by == "FOH")));
+    assert!(events
+        .iter()
+        .any(|e| matches!(e, Event::WrongCode { by, paused: false } if by == "FOH")));
+}
+
+/// Asking to pair works over the secure transport only.
+#[tokio::test]
+async fn no_pairing_in_clear() {
+    let rig = on_the_network().await;
+    let c = plain(&rig).await;
+    for m in [o::REQUEST_PAIRING, o::REVEAL_PAIRING, o::FOLLOW_KEY_CHANGE] {
+        let r = call::<_, (Vec<u8>,)>(&c, o::SECURITY_ONO, m, &(vec![1u8, 1],)).await;
+        assert_eq!(refused(r), OcaStatus::PermissionDenied);
+    }
+    let (info,): (SecurityInfo,) = call(&c, o::SECURITY_ONO, o::GET_SECURITY_INFO, &())
+        .await
+        .unwrap();
+    assert_eq!(info.mode, 0);
+    assert_eq!(info.port, rig.secure.port());
+    assert_eq!(info.fingerprint, rig.security.fingerprint().to_string());
+    assert!(!info.has_admin);
+}
+
+/// Someone in the middle: a relay that ends the secure transport on both
+/// sides with a key of its own. The digits it gets from the device are not
+/// the ones the phone shows, and typing the phone's approves nobody.
+#[tokio::test]
+async fn a_relay_in_the_middle_gets_nothing() {
+    let rig = on_the_network().await;
+    // The phone's side ends at the attacker's own device.
+    let attacker = serve(fresh().trust_this_machine(false)).await;
+    let phone = ask_to_pair(
+        attacker.secure,
+        &key(),
+        "Phone",
+        None,
+        ClientLimits::default(),
+    )
+    .await
+    .unwrap();
+    // The attacker asks the real device under the phone's name.
+    let relay = ask_to_pair(rig.secure, &key(), "Phone", None, ClientLimits::default())
+        .await
+        .unwrap();
+    assert_ne!(phone.code(), relay.code(), "one in a million");
+    let r = rig.security.approve(&phone.code().unwrap(), Role::Admin);
+    assert!(matches!(
+        r,
+        Err(ChangeError::Code(ApproveError::Wrong { left: 2 }))
+    ));
+    assert!(rig.security.peers().is_empty());
+    // Asking again and again runs into the limit.
+    let mut asked = 1;
+    loop {
+        match ask_to_pair(rig.secure, &key(), "Phone", None, ClientLimits::default()).await {
+            Ok(_) => asked += 1,
+            Err(SecureError::Device(Error::Status(OcaStatus::Busy))) => break,
+            Err(e) => panic!("{e}"),
+        }
+    }
+    assert!(asked <= 6, "{asked}");
+}
+
+#[tokio::test]
+async fn a_pairing_line_names_the_device() {
+    let rig = on_the_network().await;
+    let at = vec![Address::Ip(rig.secure.ip(), rig.secure.port())];
+    let (id, line) = rig.security.open_line(at.clone(), 60_000).unwrap();
+    // Another device at the address: nothing is asked of it.
+    let elsewhere = serve(fresh()).await;
+    let r = ask_to_pair(
+        elsewhere.secure,
+        &key(),
+        "x",
+        Some(&line),
+        ClientLimits::default(),
+    )
+    .await;
+    assert!(matches!(r, Err(SecureError::Pairing(_))));
+    let asking = ask_to_pair(
+        rig.secure,
+        &key(),
+        "x",
+        Some(&line),
+        ClientLimits::default(),
+    )
+    .await
+    .unwrap();
+    rig.security
+        .approve(&asking.code().unwrap(), Role::Viewer)
+        .unwrap();
+    assert!(!rig.security.close_line(id), "used up");
+    let r = ask_to_pair(
+        rig.secure,
+        &key(),
+        "x",
+        Some(&line),
+        ClientLimits::default(),
+    )
+    .await;
+    assert!(matches!(
+        r,
+        Err(SecureError::Device(Error::Status(
+            OcaStatus::PermissionDenied
+        )))
+    ));
+}
+
+// ---- Removal ----
+
+/// The lost laptop: removed from another controller, its session ends at
+/// once, and it comes back as a stranger.
+#[tokio::test]
+async fn a_removed_controller_is_out_at_once() {
+    let rig = on_the_network().await;
+    let admin = pair(&rig, &key(), "FOH", Role::Admin).await;
+    let lost = key();
+    let laptop = pair(&rig, &lost, "Lost laptop", Role::Admin).await;
+    rig.security.set_mode(Mode::Secure).unwrap();
+    set(&laptop, rig.gain).await.unwrap();
+    call::<_, ()>(
+        &admin,
+        o::SECURITY_ONO,
+        o::REMOVE_PEER,
+        &(lost.fingerprint().to_string(),),
+    )
+    .await
+    .unwrap();
+    is_closed(&laptop).await;
+    let back = tls(&rig, &lost).await;
+    assert_eq!(
+        refused(set(&back, rig.gain).await),
+        OcaStatus::PermissionDenied
+    );
+    // Asking again is possible, and flagged.
+    let _asking = ask_to_pair(
+        rig.secure,
+        &lost,
+        "FOH laptop 2",
+        None,
+        ClientLimits::default(),
+    )
+    .await
+    .unwrap();
+    let (requests,): (Vec<PairingRequest>,) = call(&admin, o::SECURITY_ONO, o::GET_REQUESTS, &())
+        .await
+        .unwrap();
+    assert!(requests[0].was_removed);
+}
+
+// ---- The locks ----
+
+#[tokio::test]
+async fn the_device_lock_stops_operators_not_admins() {
+    let rig = on_the_network().await;
+    let admin = pair(&rig, &key(), "FOH", Role::Admin).await;
+    let operator = pair(&rig, &key(), "Stage", Role::Operator).await;
+    rig.security.set_mode(Mode::Secure).unwrap();
+    let lock = |on: bool| (on,);
+    assert_eq!(
+        refused(call::<_, ()>(&operator, o::SECURITY_ONO, o::SET_DEVICE_LOCK, &lock(true)).await),
+        OcaStatus::PermissionDenied
+    );
+    call::<_, ()>(&admin, o::SECURITY_ONO, o::SET_DEVICE_LOCK, &lock(true))
+        .await
+        .unwrap();
+    assert_eq!(refused(set(&operator, rig.gain).await), OcaStatus::Locked);
+    get(&operator, rig.gain).await.unwrap();
+    set(&admin, rig.gain).await.unwrap();
+    // A stranger learns that it may not, not that it is locked.
+    let stranger = plain(&rig).await;
+    assert_eq!(
+        refused(set(&stranger, rig.gain).await),
+        OcaStatus::PermissionDenied
+    );
+    let (info,): (SecurityInfo,) = call(&stranger, o::SECURITY_ONO, o::GET_SECURITY_INFO, &())
+        .await
+        .unwrap();
+    assert_eq!((info.locked, info.locked_by.as_str()), (true, "FOH"));
+    call::<_, ()>(&admin, o::SECURITY_ONO, o::SET_DEVICE_LOCK, &lock(false))
+        .await
+        .unwrap();
+    set(&operator, rig.gain).await.unwrap();
+}
+
+/// BACKLOG B25: an operator's AES70 lock left behind is an admin's to
+/// break.
+#[tokio::test]
+async fn an_admin_breaks_a_lock_left_behind() {
+    let rig = on_the_network().await;
+    let admin = pair(&rig, &key(), "FOH", Role::Admin).await;
+    let operator = pair(&rig, &key(), "Stage", Role::Operator).await;
+    rig.security.set_mode(Mode::Secure).unwrap();
+    let root = 100;
+    assert_eq!(
+        refused(call::<_, ()>(&operator, root, oca_root::SET_LOCK_NO_READ_WRITE, &()).await),
+        OcaStatus::PermissionDenied
+    );
+    call::<_, ()>(&operator, rig.gain, oca_root::SET_LOCK_NO_READ_WRITE, &())
+        .await
+        .unwrap();
+    assert_eq!(refused(set(&admin, rig.gain).await), OcaStatus::Locked);
+    assert_eq!(
+        refused(call::<_, ()>(&operator, o::SECURITY_ONO, o::BREAK_LOCK, &(rig.gain,)).await),
+        OcaStatus::PermissionDenied
+    );
+    call::<_, ()>(&admin, o::SECURITY_ONO, o::BREAK_LOCK, &(rig.gain,))
+        .await
+        .unwrap();
+    set(&admin, rig.gain).await.unwrap();
+}
+
+// ---- The strict mode, and what the host hands over ----
+
+#[tokio::test]
+async fn strict_shows_strangers_nothing_but_the_pairing() {
+    let rig = on_the_network().await;
+    let watcher = plain(&rig).await;
+    let k = key();
+    let admin = pair(&rig, &k, "FOH", Role::Admin).await;
+    rig.security.set_mode(Mode::SecureStrict).unwrap();
+    // Plain: closed at once, open sessions too, with no byte sent.
+    is_closed(&watcher).await;
+    let mut raw = TcpStream::connect(rig.plain).await.unwrap();
+    let _ = raw.write_all(&[0x3b]).await;
+    let n = timeout(PATIENCE, raw.read(&mut [0; 8])).await.unwrap();
+    assert!(!matches!(n, Ok(1..)), "{n:?}");
+    set(&admin, rig.gain).await.unwrap();
+    // Secure, unknown: it reads nothing but the way to ask.
+    let phone = key();
+    let stranger = tls(&rig, &phone).await;
+    assert_eq!(
+        refused(get(&stranger, rig.gain).await),
+        OcaStatus::PermissionDenied
+    );
+    let (_,): (SecurityInfo,) = call(&stranger, o::SECURITY_ONO, o::GET_SECURITY_INFO, &())
+        .await
+        .unwrap();
+    let paired = pair(&rig, &phone, "Phone", Role::Viewer).await;
+    get(&paired, rig.gain).await.unwrap();
+}
+
+/// A stream the host hands over without saying whose it is gets what a
+/// stranger gets, so a forgotten side door is not one.
+#[tokio::test]
+async fn handed_over_streams_are_strangers_unless_vouched_for() {
+    let rig = on_the_network().await;
+    let _admin = pair(&rig, &key(), "FOH", Role::Admin).await;
+    rig.security.set_mode(Mode::Secure).unwrap();
+    let (ours, theirs) = tokio::io::duplex(4096);
+    assert!(rig.handle.accept_stream(theirs).await);
+    let c = connect_stream(ours, ClientLimits::default());
+    assert_eq!(
+        refused(set(&c, rig.gain).await),
+        OcaStatus::PermissionDenied
+    );
+    let (ours, theirs) = tokio::io::duplex(4096);
+    let own = Grant::new(Principal::local(), DeviceRole::Admin, Via::Local);
+    assert!(rig.handle.accept_stream_as(theirs, own).await);
+    let c = connect_stream(ours, ClientLimits::default());
+    set(&c, rig.gain).await.unwrap();
+}
+
+// ---- The transport ----
+
+/// What is on the wire is TLS 1.3 and never OCP.1; a peer with no
+/// certificate, one that speaks plain OCP.1, and garbage get nothing; a
+/// handful of connections that say nothing do not keep a good one out.
+#[tokio::test]
+async fn the_wire_is_tls_and_the_listener_is_bounded() {
+    let rig = on_the_network().await;
+    // A relay that records.
+    let relay = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
+        .await
+        .unwrap();
+    let at = relay.local_addr().unwrap();
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let (log, to) = (Arc::clone(&seen), rig.secure);
+    tokio::spawn(async move {
+        let (mut a, _) = relay.accept().await.unwrap();
+        let mut b = TcpStream::connect(to).await.unwrap();
+        let (mut x, mut y) = ([0; 4096], [0; 4096]);
+        loop {
+            tokio::select! {
+                n = a.read(&mut x) => {
+                    let Ok(n @ 1..) = n else { break };
+                    log.lock().unwrap().extend_from_slice(&x[..n]);
+                    b.write_all(&x[..n]).await.unwrap();
+                }
+                n = b.read(&mut y) => {
+                    let Ok(n @ 1..) = n else { break };
+                    log.lock().unwrap().extend_from_slice(&y[..n]);
+                    a.write_all(&y[..n]).await.unwrap();
+                }
+            }
+        }
+    });
+    let (stream, _) = connect_unverified(at, &key()).await.unwrap();
+    let c = connect_stream(stream, ClientLimits::default());
+    let name = "a name that would show on the wire".to_string();
+    let label = MethodId { level: 2, index: 9 };
+    call::<_, ()>(&c, rig.gain, label, &(name.clone(),))
+        .await
+        .unwrap();
+    {
+        let bytes = seen.lock().unwrap();
+        assert!(bytes.len() > 500);
+        assert!(!bytes.windows(name.len()).any(|w| w == name.as_bytes()));
+        // The certificate of neither end is in clear either (TLS 1.3).
+        assert!(!bytes.windows(8).any(|w| w == b"\x0c\x06anyway"));
+    }
+
+    for junk in [
+        &b"\x3b\x00\x01\x00\x00\x00\x09\x04"[..],
+        &[0xff; 600],
+        b"GET / HTTP/1.1\r\n\r\n",
+    ] {
+        let mut s = TcpStream::connect(rig.secure).await.unwrap();
+        s.write_all(junk).await.unwrap();
+        let mut answer = Vec::new();
+        // Closed, with at most a TLS alert.
+        let _ = timeout(PATIENCE, s.read_to_end(&mut answer)).await.unwrap();
+        assert!(answer.len() < 32, "{answer:?}");
+    }
+    let mut quiet = Vec::new();
+    for _ in 0..3 {
+        quiet.push(TcpStream::connect(rig.secure).await.unwrap());
+    }
+    get(&tls(&rig, &key()).await, rig.gain).await.unwrap();
+    // Past an address's share the newcomer is dropped, not the server.
+    for _ in 0..50 {
+        quiet.push(TcpStream::connect(rig.secure).await.unwrap());
+    }
+    get(&c, rig.gain).await.unwrap();
+    drop(quiet);
+    let mut tries = 0;
+    while connect_unverified(rig.secure, &key()).await.is_err() {
+        tries += 1;
+        assert!(tries < 100);
+        sleep(Duration::from_millis(50)).await;
+    }
+}
+
+// ---- Keys that change ----
+
+fn known(device: Fingerprint) -> PeerBook {
+    let mut book = PeerBook::new();
+    book.approve(Peer {
+        key: device,
+        name: "Hall rack".into(),
+        r#use: Use::Device {},
+        added: 0,
+        added_by: "me".into(),
+        was: Vec::new(),
+    })
+    .unwrap();
+    book
+}
+
+#[tokio::test]
+async fn a_device_that_changed_its_key_is_followed_and_an_impostor_is_not() {
+    let rig = on_the_network().await;
+    let k = key();
+    let first = rig.security.fingerprint();
+    drop(pair(&rig, &k, "FOH", Role::Admin).await);
+    let mut book = known(first);
+    let limits = ClientLimits::default;
+    connect_known(rig.secure, &k, &mut book, &first, limits())
+        .await
+        .unwrap();
+    rig.security.rotate_key().unwrap();
+    let now = rig.security.rotate_key().unwrap();
+    assert_ne!(now, first);
+    let c = connect_known(rig.secure, &k, &mut book, &first, limits())
+        .await
+        .unwrap();
+    set(&c, rig.gain).await.unwrap();
+    assert_eq!(book.get(&now).unwrap().was.len(), 2);
+    connect_known(rig.secure, &k, &mut book, &now, limits())
+        .await
+        .unwrap();
+
+    // Another device, and this one after it started over.
+    let impostor = serve(fresh()).await;
+    let r = connect_known(impostor.secure, &k, &mut book, &now, limits()).await;
+    assert!(matches!(r, Err(SecureError::IdentityChanged { .. })));
+    rig.security.start_over().unwrap();
+    is_closed(&c).await;
+    let before = book.clone();
+    let r = connect_known(rig.secure, &k, &mut book, &now, limits()).await;
+    assert!(matches!(r, Err(SecureError::IdentityChanged { .. })));
+    assert_eq!(book, before);
+    assert!(rig.security.peers().is_empty());
+}
+
+#[tokio::test]
+async fn a_controller_that_changed_its_key_keeps_its_role() {
+    let rig = on_the_network().await;
+    let _admin = pair(&rig, &key(), "FOH", Role::Admin).await;
+    let (old, new) = (key(), key());
+    drop(pair(&rig, &old, "Stage", Role::Operator).await);
+    rig.security.set_mode(Mode::Secure).unwrap();
+    let chain = [Rotation::sign(&old, &new)];
+    let c = tls(&rig, &new).await;
+    assert_eq!(
+        refused(set(&c, rig.gain).await),
+        OcaStatus::PermissionDenied
+    );
+    // Shown by someone else, it does nothing.
+    let thief = tls(&rig, &key()).await;
+    assert!(show_key_change(&thief, &chain).await.is_err());
+    show_key_change(&c, &chain).await.unwrap();
+    set(&c, rig.gain).await.unwrap();
+    let was = tls(&rig, &old).await;
+    assert_eq!(
+        refused(set(&was, rig.gain).await),
+        OcaStatus::PermissionDenied
+    );
+}
+
+// ---- What is kept ----
+
+/// A folder of its own for one test, removed at the end.
+struct Dir(PathBuf);
+
+impl Dir {
+    fn new(name: &str) -> Dir {
+        let at = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!(
+            "secure-{name}-{}-{}",
+            std::process::id(),
+            getrandom::u32().unwrap()
+        ));
+        Dir(at)
+    }
+    fn open(&self) -> io::Result<Security> {
+        Security::open_folder("Hall rack", &self.0)
+    }
+}
+
+impl Drop for Dir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+#[tokio::test]
+async fn a_restart_keeps_everything() {
+    let dir = Dir::new("restart");
+    let k = key();
+    let device = {
+        let rig = serve(dir.open().unwrap().trust_this_machine(false)).await;
+        assert_eq!(
+            (rig.security.mode(), rig.security.fault()),
+            (Mode::Open, None)
+        );
+        pair(&rig, &k, "FOH", Role::Admin).await;
+        rig.security.rotate_key().unwrap();
+        rig.security.set_mode(Mode::Secure).unwrap();
+        rig.security.set_device_lock(true).unwrap();
+        rig.security.fingerprint()
+    };
+    let rig = serve(dir.open().unwrap().trust_this_machine(false)).await;
+    assert_eq!(rig.security.fingerprint(), device);
+    assert_eq!(rig.security.mode(), Mode::Secure);
+    assert!(rig.security.device_lock().is_some() && rig.security.fault().is_none());
+    set(&tls(&rig, &k).await, rig.gain).await.unwrap();
+    assert!(set(&plain(&rig).await, rig.gain).await.is_err());
+    // The chain is kept too.
+    let chain: (Vec<u8>,) = call(&plain(&rig).await, o::SECURITY_ONO, o::GET_KEY_CHANGES, &())
+        .await
+        .unwrap();
+    assert_eq!(
+        Rotation::decode_chain(&chain.0).unwrap()[0].new_key(),
+        device
+    );
+}
+
+/// A store that does not read, or is gone, never opens the device; its own
+/// machine still has it.
+#[tokio::test]
+async fn a_damaged_store_fails_closed_with_a_way_back() {
+    let dir = Dir::new("damaged");
+    let first = dir.open().unwrap().fingerprint();
+    let book = dir.0.join("trust.json");
+    let spoil: [&dyn Fn(); 3] = [
+        &|| std::fs::write(&book, b"{\"anyway_trust\": 1, \"mode\": \"open\"").unwrap(),
+        &|| std::fs::write(&book, b"{\"anyway_trust\": 99}").unwrap(),
+        &|| std::fs::remove_file(&book).unwrap(),
+    ];
+    for spoil in spoil {
+        spoil();
+        let rig = serve(dir.open().unwrap()).await;
+        assert_eq!(rig.security.mode(), Mode::Secure);
+        assert!(rig.security.fault().is_some());
+        assert_eq!(rig.security.fingerprint(), first);
+        set(&plain(&rig).await, rig.gain).await.unwrap();
+        rig.security.recover().unwrap();
+        assert_eq!(dir.open().unwrap().mode(), Mode::Open);
+    }
+    // Behind a proxy it comes up with no way in but the host's own
+    // command, which works.
+    std::fs::write(&book, b"").unwrap();
+    let rig = serve(dir.open().unwrap().trust_this_machine(false)).await;
+    assert!(!rig.security.has_way_in());
+    assert!(set(&plain(&rig).await, rig.gain).await.is_err());
+    rig.security.recover().unwrap();
+    set(&plain(&rig).await, rig.gain).await.unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn files_others_can_read_are_refused() {
+    use std::os::unix::fs::{symlink, PermissionsExt};
+    let dir = Dir::new("modes");
+    drop(dir.open().unwrap());
+    let mode = |p: &std::path::Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode(&dir.0), 0o700);
+    for f in ["device.key", "trust.json"] {
+        let p = dir.0.join(f);
+        assert_eq!(mode(&p), 0o600, "{f}");
+        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o644)).unwrap();
+        let e = dir.open().unwrap_err().to_string();
+        assert!(e.contains("chmod 600"), "{e}");
+        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o600)).unwrap();
+    }
+    let p = dir.0.join("device.key");
+    std::fs::rename(&p, dir.0.join("elsewhere")).unwrap();
+    symlink(dir.0.join("elsewhere"), &p).unwrap();
+    assert!(dir.open().is_err());
+}
+
+/// A change that cannot be saved is not made: nothing holds now that a
+/// restart would undo.
+#[tokio::test]
+async fn what_is_not_saved_is_not_changed() {
+    struct Failing(Arc<AtomicBool>);
+    impl Failing {
+        fn answer(&self) -> io::Result<()> {
+            if self.0.load(Ordering::Relaxed) {
+                return Err(io::Error::other("disk full"));
+            }
+            Ok(())
+        }
+    }
+    impl Keeper for Failing {
+        fn save_book(&mut self, _: &str) -> io::Result<()> {
+            self.answer()
+        }
+        fn save_key(&mut self, _: &DeviceKey, _: &[Rotation]) -> io::Result<()> {
+            self.answer()
+        }
+    }
+    let full = Arc::new(AtomicBool::new(false));
+    let keeper = Failing(Arc::clone(&full));
+    let security = Security::new("Hall rack", key(), Vec::new(), PeerBook::new(), keeper).unwrap();
+    let rig = serve(security.trust_this_machine(false)).await;
+    let admin = pair(&rig, &key(), "FOH", Role::Admin).await;
+    rig.security.set_mode(Mode::Secure).unwrap();
+    let k = key();
+    let asking = ask_to_pair(rig.secure, &k, "Phone", None, ClientLimits::default())
+        .await
+        .unwrap();
+    full.store(true, Ordering::Relaxed);
+    let was = rig.security.fingerprint();
+    assert!(matches!(
+        rig.security.approve(&asking.code().unwrap(), Role::Admin),
+        Err(ChangeError::Save(_))
+    ));
+    assert!(matches!(
+        timeout(PATIENCE, asking.answer()).await.unwrap(),
+        Err(SecureError::Pairing(_))
+    ));
+    assert!(rig.security.set_mode(Mode::Open).is_err() && rig.security.rotate_key().is_err());
+    assert_eq!(
+        refused(call::<_, ()>(&admin, o::SECURITY_ONO, o::SET_DEVICE_LOCK, &(true,)).await),
+        OcaStatus::ProcessingFailed
+    );
+    assert_eq!(
+        (rig.security.mode(), rig.security.fingerprint()),
+        (Mode::Secure, was)
+    );
+    assert_eq!(rig.security.peers().len(), 1);
+}
+
+/// The object is the one in the register of numbers
+/// (`anyway-control-face`), read here as its file: this crate does not
+/// depend on that one.
+#[test]
+fn the_object_is_in_the_register() {
+    let register = include_str!("../../anyway-control-face/numbers.json");
+    assert_eq!(o::ANYWAY_SECURITY.class_id, &[1, 2, 65535, 0, 0, 6]);
+    assert!(register.contains("\"AnywaySecurity\": 6"));
+    let object = format!("\"{}\": {}", o::SECURITY_ROLE, o::SECURITY_ONO);
+    assert!(register.contains(&object), "{object}");
+    let table = include_str!("../../anyway-control-face/NUMBERS.md");
+    for m in o::ANYWAY_SECURITY.methods {
+        let row = format!("| m 3.{} | {}", m.id.index, m.name);
+        assert!(table.contains(&row), "{row}");
+    }
+}
+
+/// A page of another host, opened in a browser on the device's own machine
+/// (it points its own name at 127.0.0.1), comes over loopback and is still
+/// a stranger's; the machine's own page is not.
+#[cfg(all(feature = "web", feature = "websocket"))]
+#[tokio::test]
+async fn a_foreign_page_over_loopback_is_a_stranger() {
+    use anyway_control_net::web::WebOptions;
+    use tokio_tungstenite::tungstenite::handshake::client::generate_key;
+    let dev = Device::new(DeviceInfo::default(), Limits::default());
+    let security = fresh();
+    let (server, handle) = Server::builder(dev)
+        .web((Ipv4Addr::LOCALHOST, 0).into(), WebOptions::default())
+        .security(security.clone())
+        .start()
+        .await
+        .unwrap();
+    let at = server.local_addr();
+    tokio::spawn(server.run());
+    security.set_mode(Mode::Secure).unwrap();
+    let mut roles = Vec::new();
+    for host in ["evil.local", "127.0.0.1", "localhost"] {
+        let host = format!("{host}:{}", at.port());
+        let mut s = TcpStream::connect(at).await.unwrap();
+        let head = format!(
+            "GET / HTTP/1.1\r\nHost: {host}\r\nOrigin: http://{host}\r\nUpgrade: websocket\r\n\
+             Connection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: {}\r\n\
+             Sec-WebSocket-Protocol: AES70-OCP.1\r\n\r\n",
+            generate_key()
+        );
+        s.write_all(head.as_bytes()).await.unwrap();
+        let mut answer = [0; 12];
+        timeout(PATIENCE, s.read_exact(&mut answer))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(&answer, b"HTTP/1.1 101", "{host}");
+        let role = handle
+            .with(|d| d.grants().map(|(_, g)| g.role).collect::<Vec<_>>())
+            .await
+            .unwrap();
+        roles.push(role);
+        drop(s);
+        while handle.with(|d| d.sessions_open()).await.unwrap() > 0 {
+            sleep(Duration::from_millis(10)).await;
+        }
+    }
+    let (viewer, admin) = (vec![DeviceRole::Viewer], vec![DeviceRole::Admin]);
+    assert_eq!(roles, [viewer, admin.clone(), admin]);
+}

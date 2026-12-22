@@ -22,6 +22,7 @@ This crate is early: expect its API to change between alpha releases.
 | `unstable-tungstenite` (with `websocket`) | `anyway_control_net::ws` | `WsStream::new`, `WsStream::into_inner`, `config` and the re-export `ws::tokio_tungstenite`: tungstenite's own types, exempt from semver (they change when this crate moves to another tokio-tungstenite) |
 | `websocket` with `controller` | `anyway_control_net::controller` | `connect_ws`, `mirror_ws`, `check_ws_url`, `WsConnectError`, `WsUrlError`, `WS_CONNECT_TIMEOUT`, `WS_MAX_RESPONSE_HEAD_BYTES`, `MAX_URL_BYTES`: a controller and the live mirror over a WebSocket to a device's web listener (`ws://host[:port][/path]`) |
 | `web` (with `websocket`) | `anyway_control_net::web` | `WebOptions`, `File`, `OriginPolicy`, `OriginList`, `BadOrigin`; `ServerBuilder::web` and `web_or`, `ListenerKind::WebSocket`: a web listener serving a page's files and the WebSocket upgrade on one HTTP port, to pages from the local network only |
+| `secure` (with `device`, `controller` or both) | `anyway_control_net::secure` | `Security`, `Mode`, `Event`, `Keeper`, `Folder`; `ServerBuilder::security` and `secure_tcp`, `ListenerKind::Tls`; `secure::controller`: approved controllers only, over TLS 1.3 (rustls on ring) |
 
 No feature is on by default. Each feature brings in tokio (`net`,
 `rt`, `sync`, `time`); with no feature the crate is empty but for
@@ -156,7 +157,8 @@ full controller out.
 Loopback means this machine to both the filter and `network_access`: a
 remote peer arriving through a proxy or forward on the device's machine (a
 container runtime's userland proxy, an SSH `-L` forward, a reverse proxy)
-comes from 127.0.0.1 and is accepted with full access, and a local program
+comes from 127.0.0.1 and is accepted with full access (feature `secure` has
+`Security::trust_this_machine` for such a machine), and a local program
 that connects to one of the machine's network addresses is treated as the
 network. An IPv4 peer on a dual-stack listener counts as its IPv4 address,
 so `Prefixes` needs IPv4 prefixes for it (`::/0` does not hold it). A
@@ -168,8 +170,8 @@ stream with the access you choose.
 asked, as each session opens, with an `Admission`: the peer (`PeerInfo`:
 address and listener), its port, the WebSocket upgrade's `Origin` as sent
 (`None` over TCP or when there is none; it has passed the origin rule
-already) and the peer's key fingerprint (reserved: `None` until a secure
-transport exists). It answers the session's `Grant` (see "Read-only
+already) and the fingerprint of the key the peer proved, over the secure
+transport (feature `secure`; `None` over any other). It answers the session's `Grant` (see "Read-only
 sessions" in the `anyway-control-device` README): who it is, its role
 (viewer, operator, admin), how it came. `Admission::grant(access)` is the
 grant a server gives today: a local principal from loopback, else an
@@ -205,6 +207,56 @@ assert_eq!(handle.refused_connections(), 0);
 # #[cfg(not(feature = "device"))]
 # fn main() {}
 ```
+
+## Approved controllers only (feature `secure`)
+
+Give the server a `secure::Security` and a secure listener:
+
+```rust
+# #[cfg(all(feature = "secure", feature = "device"))]
+async fn serve(device: anyway_control_device::Device) -> std::io::Result<()> {
+    use anyway_control_net::{device::Server, secure::Security};
+
+    // The device's key and its approved controllers, kept in this folder.
+    let security = Security::open_folder("Hall rack", "/var/lib/hall-rack")?;
+    if let Some(fault) = security.fault() {
+        eprintln!("{fault}");
+    }
+    let (server, _handle) = Server::builder(device)
+        .tcp(([0, 0, 0, 0], 50000).into())
+        .secure_tcp(([0, 0, 0, 0], 50001).into())
+        .security(security.clone())
+        .start()
+        .await?;
+    // From the device's own commands, later:
+    //   security.requests()                            who asks
+    //   security.approve(&"482913".parse()?, role)     the digits they show
+    //   security.set_mode(Mode::Secure)                now it counts
+    //   security.recover()                             the way back
+    server.run().await
+}
+# fn main() {}
+```
+
+**Nothing changes until `set_mode`.** In `Mode::Open` everyone who can reach
+the device controls it, as without this; controllers can already be
+approved. In `Mode::Secure` an approved controller has its role over the
+secure transport, this machine (loopback) stays an admin, and everybody
+else, any other maker's controller included, reads and subscribes over
+plain AES70 but changes nothing. `Mode::SecureStrict` shows strangers
+nothing. `set_mode` refuses to lock everyone out.
+
+A controller (features `secure` and `controller`) calls
+`secure::controller::ask_to_pair`, shows the six digits of `Asking::code`,
+waits in `Asking::answer`, asks the person whether the device said yes, and
+keeps the key `Pairing::confirm` gives. From then on
+`secure::controller::connect_known` connects, and refuses any other device
+in its place. Keep approved devices off `connect_tcp`: nothing in this crate
+falls back to it.
+
+The keys, the digits and the store are the crate `anyway-trust`. The
+protocol, what all this stops and what it does not are in
+[`docs/design/secure-control.md`](https://github.com/Anyway-Audio/anyway-control/blob/main/docs/design/secure-control.md).
 
 ## Connecting a controller
 
@@ -763,7 +815,8 @@ reads.
 
 ## What is not there
 
-- No TLS itself: hand a TLS stream to `accept_stream` or
+- No TLS but feature `secure`'s own transport, and not AES70's TLS session
+  type: hand a TLS stream to `accept_stream` or
   `connect_stream`.
 - No OCP.1 over UDP (`_oca._udp`); UDP carries Lightweight notifications
   only.
@@ -972,3 +1025,9 @@ AES70-3 (its text is not in hand):
 - the WebSocket subprotocol x-anyway-ocp1-tls (ws::SECURE_SUBPROTOCOL) is reserved for secure page sessions: an upgrade that offers it without AES70-OCP.1 is refused with 400 and the body "secure page sessions are not built yet"
 - a listener asked on port 0 binds the first free port of 49152 to 65535 from a start that varies from call to call, trying at most 256 (passing over ports taken or refused with PermissionDenied), then fails with the last error
 - Lightweight notifications are sent from one UDP socket per address family, bound at start to the unspecified address on a port the system chooses; an IPv4 destination goes from the IPv4 socket (from the IPv6 one, mapped, when there is no IPv4 socket), and a datagram the system refuses is dropped
+- secure control (feature secure) is off until a server is given a secure::Security, and a new one is in Mode::Open, where a server is as it was without; the mode is changed on the device's own machine only, never over AES70
+- the secure transport is TLS 1.3 with a self-signed certificate on a P-256 key at both ends, ALPN anyway-ocp1/1, no session resumption, on a port of its own in 49152 to 65535; it is not AES70's TLS session type (AES70-3-2024 8.4.3.2) and is not announced as _ocasec._tcp; at most 16 handshakes at once on a listener, 4 from one address, 5 s each
+- in Mode::Secure a session is what its approved key's role allows, a loopback one what the access policy gives (unless Security::trust_this_machine is false), and any other at most read-only, streams handed over with an anonymous grant included; Mode::SecureStrict closes other plain connections at once and leaves an unknown key only the AnywaySecurity object's reads
+- the AnywaySecurity object is number 64000; its changes and lists are for an approved admin or this machine in every mode, the open one included, so that a stranger cannot approve itself before the device is secured
+- a change of mode, role or peer that would leave no approved admin and no loopback admin is refused (ChangeError::LastWayIn); every change is saved before it holds, and one that cannot be saved is not made
+- Lightweight subscriptions are answered NotImplemented on a session over the secure transport, as their datagrams are in clear (AES70-3-2024 8.4.3.2.4)
