@@ -16,7 +16,7 @@ use anyway_control_device::{
     Device, DeviceInfo, Grant, Limits, Principal, PrincipalKind, Role as DeviceRole, Via,
 };
 use anyway_control_net::controller::{connect_stream, connect_tcp, Client};
-use anyway_control_net::device::{DeviceHandle, ListenerKind, Server};
+use anyway_control_net::device::{DeviceHandle, ListenerKind, PeerFilter, Server};
 use anyway_control_net::secure::controller::{
     ask_to_pair, connect_known, connect_unverified, show_key_change, SecureError,
 };
@@ -288,7 +288,9 @@ async fn this_machine_is_the_way_back() {
 #[tokio::test]
 async fn a_way_in_is_one_that_works() {
     for builder in [
-        Server::builder(Device::new(DeviceInfo::default(), Limits::default())),
+        Server::builder(Device::new(DeviceInfo::default(), Limits::default()))
+            .tcp((Ipv4Addr::LOCALHOST, 0).into())
+            .peer_filter(PeerFilter::Prefixes(Vec::new())),
         Server::builder(Device::new(DeviceInfo::default(), Limits::default()))
             .tcp((Ipv4Addr::LOCALHOST, 0).into())
             .access_policy(|_| anyway_control_device::Access::ReadOnly),

@@ -463,7 +463,7 @@ mod tests {
         );
         // A block has everyday changes, and still is an admin's to lock.
         assert_eq!(
-            method_access(&OCA_BLOCK, oca_block::APPLY_PARAM_SET),
+            method_access(&OCA_BLOCK, oca_block::APPLY_PARAM_DATASET),
             Need::Operate
         );
         assert_eq!(
