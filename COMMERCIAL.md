@@ -17,8 +17,8 @@ project's Contributor Licence Agreement ([CLA.md](CLA.md)), all of Anyway
 Control's own code can be offered this way.
 
 **A commercial licence for Anyway Control covers Anyway Control's own code
-only.** It does not cover Anyway Stream, Anyway Route, or any other code Anyway Control
-uses (it uses Anyway Stream's `anyway-dns` for discovery): each of those has
+only.** It does not cover Anyway Stream, Anyway Route, Anyway Base, or any other code Anyway Control
+uses (it uses Anyway Base's `anyway-dns` for discovery): each of those has
 its own licence, and its own commercial exception where one is offered,
 agreed separately.
 

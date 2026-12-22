@@ -27,6 +27,17 @@ AES70 conformance (the rows are those of the project's conformance audit) and th
 - `anyway-control watch` prints `# notifications off` and `# notifications back`, and `# notifications ended: <path>` and `# notifications back: <path>` for one object.
 - `scripts/semver-report.sh` blocks again: a breaking change found by cargo-semver-checks in any crate but `anyway-control-nmos` fails CI unless this file lists it under "## Unreleased" (or the heading of the version being released), on a line that names the crate and the broken item in backquotes and is marked "Breaking"; every item the tool names must be named so, so one entry does not cover the rest of its crate. Its frozen list was empty, so nothing blocked. CONTRIBUTING.md, "Semver checks".
 - `anyway-control-net` (feature `web`): a file is sent with an `ETag` (a strong tag of its bytes: its length and an FNV-1a hash, each form of a path its own), and a request whose `If-None-Match` names it, or is `*`, is answered `304 Not Modified` with the file's head and no body or `Content-Length`. Every answer is still `Cache-Control: no-cache`, so a browser asks each time and a file it holds is not sent again (Anyway Route's F40: a page of about 430 KB is fetched once, not at each open). No API change.
+- `anyway-dns` now comes from Anyway Base
+  (https://github.com/Anyway-Audio/anyway-base), the repository of the
+  crates the Anyway products share; its name on crates.io is the same.
+  `anyway-control-discovery` and `anyway-control-cli` require it as
+  `0.1.0-beta.4` (that version or any later `0.1`), no longer
+  `=0.1.0-beta.4`: Anyway Base promises that its API only grows within
+  `0.1` and checks it in CI. A new `anyway-dns` therefore no longer needs
+  a release of Anyway Control (as `0.1.0-beta.6` was), and Anyway Control
+  and Anyway Stream build in one tree whichever `anyway-dns` each was
+  released against. Nothing changes in behaviour or API. Dependabot now
+  proposes `anyway-dns` updates.
 
 ## 0.1.0-beta.7 (2026-12-22), OcaControlNetwork, served DeviceRole, AnywayEngine v3 PTP guards
 
