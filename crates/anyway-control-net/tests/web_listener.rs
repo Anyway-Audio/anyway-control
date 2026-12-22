@@ -885,3 +885,100 @@ async fn the_admission_policy_sees_the_origin() {
     assert_eq!(handle.with(|d| d.read_only_sessions_open()).await, Some(1));
     drop(ws);
 }
+
+/// The value of header `name` in a whole answer.
+fn header<'a>(answer: &'a str, name: &str) -> Option<&'a str> {
+    let head = answer.split("\r\n\r\n").next()?;
+    head.lines()
+        .filter_map(|l| l.split_once(": "))
+        .find(|(n, _)| n.eq_ignore_ascii_case(name))
+        .map(|(_, v)| v)
+}
+
+/// A file has an ETag of its bytes, and a request that names it in
+/// `If-None-Match` is answered 304 with no body: a browser that holds the
+/// file does not fetch it again (every answer is `Cache-Control: no-cache`,
+/// so it asks each time).
+#[tokio::test]
+async fn a_file_held_is_not_sent_again() {
+    static FILES: [File; 3] = [
+        File::new("/index.html", "text/html; charset=utf-8", PAGE),
+        File::new("/app.js", "text/javascript; charset=utf-8", b"plain"),
+        File::gzip("/app.js", "text/javascript; charset=utf-8", b"gzipped"),
+    ];
+    let web = web_with(WebOptions::new(&FILES)).await;
+    let get =
+        |path: &str, extra: &str| format!("GET {path} HTTP/1.1\r\nHost: {web}\r\n{extra}\r\n");
+
+    let first = http(web, &get("/", "")).await;
+    assert!(first.starts_with("HTTP/1.1 200 OK\r\n"), "{first}");
+    let tag = header(&first, "ETag").expect("an ETag").to_string();
+    assert!(
+        tag.len() > 10 && tag.starts_with('"') && tag.ends_with('"') && !tag.starts_with("W/"),
+        "a strong tag: {tag}"
+    );
+    assert_eq!(header(&first, "Cache-Control"), Some("no-cache"));
+    // The same bytes, the same tag: on every request, and under the index's own path.
+    assert_eq!(
+        header(&http(web, &get("/index.html", "")).await, "ETag"),
+        Some(&tag[..])
+    );
+
+    // Held: 304, no body, the tag and the rest of a file's head again.
+    for held in [
+        format!("If-None-Match: {tag}\r\n"),
+        format!("If-None-Match: W/{tag}\r\n"),
+        format!("If-None-Match: \"other\", {tag}\r\n"),
+        format!("If-None-Match: \"other\"\r\nIf-None-Match: {tag}\r\n"),
+        "If-None-Match: *\r\n".to_string(),
+    ] {
+        let again = http(web, &get("/", &held)).await;
+        assert!(
+            again.starts_with("HTTP/1.1 304 Not Modified\r\n"),
+            "{held}: {again}"
+        );
+        assert!(again.ends_with("\r\n\r\n"), "no body: {again}");
+        assert_eq!(header(&again, "ETag"), Some(&tag[..]));
+        assert_eq!(header(&again, "Content-Length"), None, "{again}");
+        assert_eq!(header(&again, "Cache-Control"), Some("no-cache"));
+        assert_eq!(header(&again, "Connection"), Some("close"));
+        assert!(header(&again, "Content-Security-Policy").is_some());
+    }
+    let head = format!("HEAD / HTTP/1.1\r\nHost: {web}\r\nIf-None-Match: {tag}\r\n\r\n");
+    assert!(http(web, &head).await.starts_with("HTTP/1.1 304 "));
+
+    // Another tag (an older copy), or none that parses: the file, whole.
+    for other in [
+        "If-None-Match: \"0-0\"\r\n",
+        "If-None-Match: \r\n",
+        "If-None-Match: nonsense\r\n",
+    ] {
+        let whole = http(web, &get("/", other)).await;
+        assert!(whole.starts_with("HTTP/1.1 200 OK\r\n"), "{other}: {whole}");
+        assert!(whole.ends_with(std::str::from_utf8(PAGE).unwrap()));
+    }
+
+    // Each form of a path has its own tag: the tag is of the bytes sent.
+    let plain = http(web, &get("/app.js", "")).await;
+    let gzipped = http(web, &get("/app.js", "Accept-Encoding: gzip\r\n")).await;
+    let (plain_tag, gzip_tag) = (
+        header(&plain, "ETag").unwrap().to_string(),
+        header(&gzipped, "ETag").unwrap().to_string(),
+    );
+    assert_ne!(plain_tag, gzip_tag);
+    assert_ne!(plain_tag, tag);
+    let held = format!("Accept-Encoding: gzip\r\nIf-None-Match: {gzip_tag}\r\n");
+    let again = http(web, &get("/app.js", &held)).await;
+    assert!(again.starts_with("HTTP/1.1 304 "), "{again}");
+    assert_eq!(header(&again, "Vary"), Some("Accept-Encoding"));
+    // The plain form's tag does not stand for the gzipped form.
+    let crossed = format!("Accept-Encoding: gzip\r\nIf-None-Match: {plain_tag}\r\n");
+    let whole = http(web, &get("/app.js", &crossed)).await;
+    assert!(whole.starts_with("HTTP/1.1 200 OK\r\n"), "{whole}");
+    assert!(whole.ends_with("gzipped"));
+
+    // A path that is no file has no tag, and is 404 whatever the request holds.
+    let missing = http(web, &get("/missing", "If-None-Match: *\r\n")).await;
+    assert!(missing.starts_with("HTTP/1.1 404 "), "{missing}");
+    assert_eq!(header(&missing, "ETag"), None);
+}
