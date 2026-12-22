@@ -310,11 +310,7 @@ fn channel<D>(own: Fingerprint, tls: &rustls::ConnectionCommon<D>) -> Option<Cha
         return None;
     };
     let exporter = tls.export_keying_material([0; 32], EXPORTER, None).ok()?;
-    Some(Channel {
-        own,
-        peer: key_of(certificate).ok()?,
-        exporter,
-    })
+    Some(Channel::new(own, key_of(certificate).ok()?, exporter))
 }
 
 #[cfg(all(test, feature = "device", feature = "web"))]

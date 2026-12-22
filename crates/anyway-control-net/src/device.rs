@@ -84,6 +84,11 @@ const JOBS_PER_TURN: usize = 256;
 /// out of file descriptors or memory, say).
 const ACCEPT_PAUSE: Duration = Duration::from_millis(100);
 
+/// Connections a secure listener accepts in one turn, at most: each only
+/// takes a place to wait, and the oldest makes room.
+#[cfg(feature = "secure")]
+const SECURE_ACCEPTS: usize = 32;
+
 /// A connected byte stream the server can serve.
 trait ByteStream: AsyncRead + AsyncWrite + Unpin + Send {}
 
@@ -1361,6 +1366,21 @@ impl State {
                         if l.bound.kind == ListenerKind::Tls {
                             let _ = stream.set_nodelay(true);
                             l.tls.offer(stream, from, security);
+                            // More of them at once: left in the system's
+                            // queue, a flood would fill it and the system
+                            // would drop whoever comes, known or not. An
+                            // error comes again at the next turn.
+                            for _ in 1..SECURE_ACCEPTS {
+                                let Poll::Ready(Ok((stream, from))) = l.listener.poll_accept(cx)
+                                else {
+                                    break;
+                                };
+                                let local = stream.local_addr().ok();
+                                if self.gate.admit(from, local, l.bound) {
+                                    let _ = stream.set_nodelay(true);
+                                    l.tls.offer(stream, from, security);
+                                }
+                            }
                             continue;
                         }
                         if security.drops_plain(from.ip().to_canonical().is_loopback()) {

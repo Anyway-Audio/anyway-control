@@ -50,11 +50,7 @@ fn main() {
         .unwrap();
     put("pairing_line", "three-addresses", line.to_line().as_bytes());
 
-    let channel = |own, peer| Channel {
-        own,
-        peer,
-        exporter: [3; 32],
-    };
+    let channel = |own, peer| Channel::new(own, peer, [3; 32]);
     for (name, line) in [("hello", None), ("hello-line", Some(&line))] {
         let (r, hello) =
             Requester::start(channel(rt, at), Purpose::Control, "Phone", line, &mut rng).unwrap();

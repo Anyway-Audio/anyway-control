@@ -8,7 +8,7 @@ use super::object::{AnywaySecurity, SECURITY_ONO, SECURITY_ROLE};
 use super::trust::{
     Address, ApproveError, Approver, BookError, By, Challenge, Channel, Code, Decision, DeviceKey,
     DeviceLock, Fingerprint, Hello, Invite, InviteId, Mode, Outcome, PairingError, Peer, PeerBook,
-    Purpose, Request, RequestId, Reveal, Role as Stored, Rotation, MAX_CHAIN, MAX_PEERS,
+    Purpose, Request, RequestId, Reveal, Role as Stored, Rotation, MAX_CHAIN,
 };
 use super::{rng, Folder, Identity};
 use anyway_control_device::model::{
@@ -26,14 +26,15 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::task::Waker;
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// Key changes one session may show, at most: a controller has one chain, and
 /// shows it once.
 const MAX_KEY_CHANGES: u8 = 4;
 
-/// Addresses remembered to keep a place for: one a peer.
-const MAX_SEEN: usize = MAX_PEERS;
+/// How often a controller's new address is by itself a reason to write the
+/// store, at most: storage wears.
+const SAVE_SEEN_EVERY: Duration = Duration::from_secs(600);
 
 /// Events kept for the host between two turns of the server.
 const MAX_EVENTS: usize = 256;
@@ -163,8 +164,8 @@ struct State {
     object: Option<Handle<AnywaySecurity>>,
     port: u16,
     sessions: BTreeMap<SessionId, Open>,
-    /// Where approved controllers were last seen, oldest first.
-    seen: Vec<(Fingerprint, IpAddr)>,
+    /// When an address alone was last a reason to save.
+    seen_saved: Option<Instant>,
     locks_to_break: Vec<u32>,
     break_every_lock: bool,
     events: Vec<Event>,
@@ -255,18 +256,23 @@ impl State {
         Ok(())
     }
 
-    /// Remembers where an approved controller's session comes from.
+    /// Remembers where an approved controller's session comes from, over a
+    /// restart too: its address is written with the store, but by itself no
+    /// more than once in [`SAVE_SEEN_EVERY`], and nothing hangs on whether
+    /// that worked.
     fn saw(&mut self, key: &Fingerprint) {
         let from = self.sessions.values().find_map(|o| {
             let ours = o.facts.channel.as_ref().is_some_and(|c| c.peer == *key);
             o.facts.base.peer.filter(|_| ours)
         });
-        if let (Some(from), Some(_)) = (from, self.book.role(key)) {
-            self.seen.retain(|(k, _)| k != key);
-            if self.seen.len() >= MAX_SEEN {
-                self.seen.remove(0);
-            }
-            self.seen.push((*key, from.ip().to_canonical()));
+        let (Some(from), Some(_)) = (from, self.book.role(key)) else {
+            return;
+        };
+        let news = self.book.saw(key, from.ip().to_canonical());
+        let due = |at: Instant| at.elapsed() >= SAVE_SEEN_EVERY;
+        if news && self.seen_saved.is_none_or(due) {
+            self.seen_saved = Some(Instant::now());
+            let _ = self.keeper.save_book(&self.book.to_json());
         }
     }
 
@@ -447,7 +453,7 @@ impl Security {
                 object: None,
                 port: 0,
                 sessions: BTreeMap::new(),
-                seen: Vec::new(),
+                seen_saved: None,
                 locks_to_break: Vec::new(),
                 break_every_lock: false,
                 events: Vec::new(),
@@ -914,10 +920,9 @@ impl Security {
     pub(crate) fn keeps_a_place(&self, ip: IpAddr) -> bool {
         let ip = ip.to_canonical();
         let s = self.state();
-        (ip.is_loopback() && s.trust_this_machine)
-            || s.seen
-                .iter()
-                .any(|(k, at)| *at == ip && s.book.role(k).is_some())
+        let controls_from_there =
+            |p: &Peer| p.last_address == Some(ip) && s.book.role(&p.key).is_some();
+        (ip.is_loopback() && s.trust_this_machine) || s.book.peers().iter().any(controls_from_there)
     }
 
     /// Puts the rule and the object on the device, as its server starts.

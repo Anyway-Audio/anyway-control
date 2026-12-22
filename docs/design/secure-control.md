@@ -119,16 +119,36 @@ SHA-256 of the key's SubjectPublicKeyInfo with the point uncompressed. No
 session is resumed and no early data is taken: every connection proves both
 keys again. Inside is OCP.1, unchanged.
 
-A connection first waits for its first byte, for 1 s at most, which costs
-the device next to nothing. Then it runs its handshake, for 5 s at most,
-which costs a signature. For strangers there are 64 places to wait (16 from
-one address) and 16 to run (4 from one address); the oldest that says
-nothing makes way for a new one, and so does a handshake older than 0.5 s
-when its place is wanted. **This machine, and the addresses approved
-controllers were last seen at, have places of their own** (32 and 8), which
-no stranger elsewhere can take. A stranger behind the same address as an
-approved controller (one NAT) shares them, and is held by the same rule.
-Where controllers were seen is forgotten at a restart.
+A connection first waits, for 1 s at most, until its whole first message is
+there, which costs the device next to nothing. Then it runs its handshake,
+for 5 s at most, which costs a signature. For strangers there are 80 places
+to wait (40 from one address) and 32 to run (16 from one address). Nobody
+queues for a place: when they are taken, the oldest connection of the
+address with the most goes. An honest one is through within milliseconds on
+a local network, so it is lost only when as many others arrive in that time.
+**This machine, and the addresses approved controllers were last seen at,
+have places of their own** (40 and 16) and are served first. The address is
+kept in the store for this and shown to nobody.
+
+**What this can't do.** Who a connection is from is known only at the end of
+its handshake, so an attacker *at the same address* as a controller (behind
+one NAT, or on this machine) shares its places. It must send whole first
+messages, not just open connections, and fast. Measured on a desktop
+computer, over loopback, 40 connections each (`measure_floods`; the flood
+ran on the same computer, and a small device gives way sooner):
+
+| Flood, a second | A stranger | An approved controller, at another address than the flood | One at the flood's address | This machine, flooded from itself |
+|---|---|---|---|---|
+| Connections that say nothing or five bytes, 10,000 (first two columns also 20,000) | 0 lost | 0 lost | 0 lost | 0 lost |
+| Whole first messages, 200 | 0 | not measured | 0 | 0 |
+| Whole first messages, 800 | 0 | 0 | 0 | not measured |
+| Whole first messages, 2,000 | 7 lost | 0 | 34 lost | 40 lost |
+
+So a program on the device's machine can shut the secure listener to that
+machine. It is no more than such a program can do already: it is an admin
+over plain loopback, which this does not touch. Telling the accounts of one
+machine apart would not change that. Sessions already open are served
+throughout, up to 32 ms late at 2,000 a second.
 
 ## Pairing: the six digits
 
@@ -219,13 +239,18 @@ one that cannot be saved is not made.
 - `device.key`: the private key, PKCS #8, not encrypted.
 - `device.rotations`: the signed changes of this device's key.
 - `trust.json`: the mode, the device lock, the approved peers (key, name,
-  what for, role, when, by whom, earlier keys) and the removed keys. JSON,
+  what for, role, when, by whom, earlier keys, last address) and the removed keys. JSON,
   `"anyway_trust": 1`. Read strictly: an unknown field, a key twice or a
   list too long makes the whole file damaged. One exception: when an older
   program meets a peer approved for something it does not know in every
   detail (a new use, a new role, a new condition), that one peer gets
   nothing, the others keep what they have, and its entry is written back as
-  it was. At most 64 peers and 256 removed keys.
+  it was. A kind of "who did it" that it does not know is written back too.
+  Anything else unknown, a mode or a field of the file, makes the file
+  damaged for the older program: guessing at a mode could open the device.
+  **Going back to an older version may therefore need the backup made
+  before the upgrade**; without it the device comes up secured with nobody
+  approved, and the newer file is kept as `trust.json.bad`. At most 64 peers and 256 removed keys.
 
 Who did something is kept as what it is (`By`): this machine, an approved
 peer with its key, or anyone else. A controller that calls itself "this
@@ -309,7 +334,7 @@ approved.
 | **An operator** | Changing settings, names, the clock, who is approved; changing anything while the device lock is on; locking a block or the whole device. | It can lock what it may operate; an admin breaks that lock (`BreakLock`). |
 | **An approved admin gone bad** | Changing the mode or taking the last way in. | Everything else, approving friends included. The host's events say who did what. |
 | **Broken or hostile input** | Every parser is bounded, tested with any input and fuzzed; `unsafe` is forbidden in both crates. | A fault in ring, rustls or p256. p256 states that it has not been audited; it signs and checks key changes and makes the key, and the TLS session does not use it. |
-| **Floods** | Handshakes, requests, sessions and lines are bounded. This machine and the addresses of approved controllers have places of their own, and an approved controller has a claim to a session that strangers at its own address cannot take. | Enough traffic still fills a network, and handshakes cost processor time in the task that serves control: on a small device a flood of them slows every controller. |
+| **Floods** | Handshakes, requests, sessions and lines are bounded. This machine and the addresses of approved controllers have places of their own to connect, and an approved controller has a claim to a session that strangers at its own address cannot take. | Enough traffic still fills a network, and handshakes cost processor time in the task that serves control: on a small device a flood of them slows every controller. A flood from a controller's own address, or on the machine itself, can keep new connections from there out while it lasts. |
 | **PTP, SAP, mDNS, NMOS** | Nothing. | Not covered here. NMOS is the host's to hold to the mode. Discovery says where to look, never whom to trust. |
 
 ## What a host does (Anyway Route, others)

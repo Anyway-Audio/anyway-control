@@ -919,6 +919,9 @@ async fn a_restart_keeps_everything() {
         rig.security.set_device_lock(true).unwrap();
         rig.security.fingerprint()
     };
+    // Where it was seen, so that its place is kept after a restart.
+    let kept = std::fs::read_to_string(dir.0.join("trust.json")).unwrap();
+    assert!(kept.contains(r#""last_address": "127.0.0.1""#), "{kept}");
     let rig = serve(dir.open().unwrap().trust_this_machine(false)).await;
     assert_eq!(rig.security.fingerprint(), device);
     assert_eq!(rig.security.mode(), Mode::Secure);
@@ -1325,8 +1328,10 @@ fn a_folder_of_others_is_refused() {
     drop(dir.open().unwrap());
 }
 
-/// F2: connections that say nothing, or start and stop, keep nobody out,
-/// not even a controller at the same address (behind one NAT).
+/// F2: connections that say nothing, or begin a message and stop, keep
+/// nobody out, one at the same address (behind one NAT) included. Whole
+/// first messages sent fast enough from its own address do keep one out:
+/// `measure_floods` says how fast.
 #[tokio::test]
 async fn idle_connections_keep_nobody_out() {
     let rig = on_the_network().await;
@@ -1427,4 +1432,189 @@ async fn a_flood_from_many_addresses_leaves_the_approved_their_places() {
     }
     assert!(!flood.is_finished());
     flood.abort();
+}
+
+/// How many of 40 connections fail while others flood the listener, by kind
+/// of flood and of who connects, and how long an open session waits. Not a pass or fail: prints a table. Run it
+/// with `cargo test --release -p anyway-control-net --all-features --test
+/// secure -- --ignored --nocapture measure_floods`.
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "a measurement"]
+fn measure_floods() {
+    use std::sync::atomic::AtomicU64;
+    /// What a flooding connection sends.
+    #[derive(Clone, Copy, Debug)]
+    enum Sends {
+        Nothing,
+        FiveBytes,
+        /// A whole ClientHello, and nothing after.
+        Hello,
+    }
+    /// Who connects: a stranger or an approved controller, each at another
+    /// address than the flood; an approved controller at the flood's; this
+    /// machine, trusted, flooded from itself.
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum Who {
+        Stranger,
+        Approved,
+        ApprovedShared,
+        LoopbackShared,
+    }
+    let runtime = || {
+        let mut b = tokio::runtime::Builder::new_current_thread();
+        b.enable_all().build().unwrap()
+    };
+    // A real first message, to send again.
+    let hello = runtime().block_on(async {
+        let l = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
+            .await
+            .unwrap();
+        let at = l.local_addr().unwrap();
+        tokio::spawn(async move {
+            let _ = connect_unverified(at, &key()).await;
+        });
+        let (mut s, _) = l.accept().await.unwrap();
+        let mut head = [0; 5];
+        s.read_exact(&mut head).await.unwrap();
+        let mut rest = vec![0; usize::from(u16::from_be_bytes([head[3], head[4]]))];
+        s.read_exact(&mut rest).await.unwrap();
+        [&head[..], &rest].concat()
+    });
+    // The pause between two connections of one of the four flooding threads.
+    for (who, sends, pause_us) in [
+        (Who::Stranger, Sends::Nothing, 1000_u32),
+        (Who::Stranger, Sends::Nothing, 200_u32),
+        (Who::Stranger, Sends::Nothing, 100_u32),
+        (Who::Stranger, Sends::Hello, 20000_u32),
+        (Who::Stranger, Sends::Hello, 4000_u32),
+        (Who::Stranger, Sends::Hello, 1000_u32),
+        (Who::Approved, Sends::Nothing, 100_u32),
+        (Who::Approved, Sends::Hello, 4000_u32),
+        (Who::Approved, Sends::Hello, 1000_u32),
+        (Who::ApprovedShared, Sends::FiveBytes, 80000_u32),
+        (Who::ApprovedShared, Sends::FiveBytes, 1000_u32),
+        (Who::ApprovedShared, Sends::FiveBytes, 200_u32),
+        (Who::ApprovedShared, Sends::Hello, 80000_u32),
+        (Who::ApprovedShared, Sends::Hello, 20000_u32),
+        (Who::ApprovedShared, Sends::Hello, 4000_u32),
+        (Who::ApprovedShared, Sends::Hello, 1000_u32),
+        (Who::LoopbackShared, Sends::FiveBytes, 80000_u32),
+        (Who::LoopbackShared, Sends::FiveBytes, 200_u32),
+        (Who::LoopbackShared, Sends::Hello, 20000_u32),
+        (Who::LoopbackShared, Sends::Hello, 1000_u32),
+    ] {
+        let shared = matches!(who, Who::ApprovedShared | Who::LoopbackShared);
+        let (tell, told) = std::sync::mpsc::channel();
+        let k = key();
+        let server_key = k.clone();
+        let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+        let server = std::thread::spawn(move || {
+            runtime().block_on(async {
+                let rig = serve(fresh().trust_this_machine(who == Who::LoopbackShared)).await;
+                if matches!(who, Who::Approved | Who::ApprovedShared) {
+                    drop(pair(&rig, &server_key, "FOH", Role::Admin).await);
+                }
+                tell.send((rig.secure, rig.gain)).unwrap();
+                let _ = stopped.await;
+            });
+        });
+        let (to, gain) = told.recv().unwrap();
+        let sent = Arc::new(AtomicU64::new(0));
+        let run = Arc::new(AtomicBool::new(true));
+        let floods: Vec<_> = (0..4u8)
+            .map(|lane| {
+                let (sent, run, hello) = (Arc::clone(&sent), Arc::clone(&run), hello.clone());
+                std::thread::spawn(move || {
+                    runtime().block_on(async {
+                        // Many at once: one whose SYN is dropped waits a
+                        // second, and the flood does not wait for it.
+                        let places = Arc::new(tokio::sync::Semaphore::new(200));
+                        let mut n = 0u32;
+                        while run.load(Ordering::Relaxed) {
+                            n = n.wrapping_add(1);
+                            let from = if shared {
+                                Ipv4Addr::LOCALHOST
+                            } else {
+                                Ipv4Addr::new(127, 1 + lane, (n >> 8) as u8, n as u8)
+                            };
+                            let place = Arc::clone(&places).acquire_owned().await.unwrap();
+                            let (sent, hello) = (Arc::clone(&sent), hello.clone());
+                            tokio::spawn(async move {
+                                let _place = place;
+                                let s = tokio::net::TcpSocket::new_v4().unwrap();
+                                if s.bind((from, 0).into()).is_err() {
+                                    return;
+                                }
+                                let Ok(mut s) = s.connect(to).await else {
+                                    return;
+                                };
+                                let _ = match sends {
+                                    Sends::Nothing => Ok(()),
+                                    Sends::FiveBytes => s.write_all(&hello[..5]).await,
+                                    Sends::Hello => s.write_all(&hello).await,
+                                };
+                                sent.fetch_add(1, Ordering::Relaxed);
+                                // Held until the device closes it.
+                                let _ = s.read_to_end(&mut Vec::new()).await;
+                            });
+                            // Tokio's clock ticks in ms: several a tick.
+                            if n.is_multiple_of(1_000u32.div_ceil(pause_us)) {
+                                sleep(Duration::from_micros(u64::from(pause_us.max(1_000)))).await;
+                            }
+                        }
+                    });
+                })
+            })
+            .collect();
+        std::thread::sleep(Duration::from_millis(500));
+        let before = sent.load(Ordering::Relaxed);
+        let started = std::time::Instant::now();
+        let (failed, slowest, served) = runtime().block_on(async {
+            let (mut failed, mut slowest, mut served) = (0, Duration::ZERO, Duration::ZERO);
+            // In only once the device answers: the client's side of a
+            // handshake ends before the device has seen its key.
+            let enter = || async {
+                let (stream, _) = connect_unverified(to, &k).await.ok()?;
+                let client = connect_stream(stream, ClientLimits::default());
+                let read = Call::new(
+                    gain,
+                    oca_gain::GET_GAIN,
+                    &(),
+                    <(f32, f32, f32)>::decode_params,
+                );
+                client.call(read).await.ok()?;
+                Some(client)
+            };
+            let mut session = None;
+            while session.is_none() {
+                session = enter().await;
+            }
+            let session = session.unwrap();
+            for _ in 0..40 {
+                let one = std::time::Instant::now();
+                match enter().await {
+                    Some(_) => slowest = slowest.max(one.elapsed()),
+                    None => failed += 1,
+                }
+                let one = std::time::Instant::now();
+                get(&session, gain).await.unwrap();
+                served = served.max(one.elapsed());
+                sleep(Duration::from_millis(25)).await;
+            }
+            (failed, slowest, served)
+        });
+        let sent = sent.load(Ordering::Relaxed) - before;
+        let rate = sent as f64 / started.elapsed().as_secs_f64();
+        println!(
+            "{who:?} under {sends:?} at {rate:.0}/s: {failed} of 40 failed, slowest {slowest:?}; \
+             a session open answers within {served:?}"
+        );
+        run.store(false, Ordering::Relaxed);
+        for f in floods {
+            f.join().unwrap();
+        }
+        let _ = stop.send(());
+        server.join().unwrap();
+    }
 }
