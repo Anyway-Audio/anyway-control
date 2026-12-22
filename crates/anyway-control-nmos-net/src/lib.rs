@@ -8,6 +8,8 @@
 #[cfg(feature = "announce")]
 pub mod announce;
 pub mod http;
+#[cfg(feature = "is12")]
+pub mod ncp;
 pub mod peer;
 #[cfg(feature = "registry")]
 pub mod registry;

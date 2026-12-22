@@ -1,0 +1,235 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 Chase Fiore
+
+//! IS-12 sessions over loopback TCP (feature `is12`): the handshake's
+//! refusals, the limits, commands and notifications.
+
+use std::net::SocketAddr;
+use std::time::Duration;
+
+use anyway_control_nmos::api::Cors;
+use anyway_control_nmos::ncp::monitor::{Observation, Reading};
+use anyway_control_nmos::ncp::{Access, Config, Device, Direction, Monitored, NoLabels, PATH};
+use anyway_control_nmos::Uuid;
+use anyway_control_nmos_net::http;
+use anyway_control_nmos_net::ncp::{Ncp, Options};
+use futures_util::{SinkExt, StreamExt};
+use serde_json::{json, Value};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpListener, TcpStream};
+use tokio_tungstenite::tungstenite::protocol::Role;
+use tokio_tungstenite::tungstenite::Message;
+use tokio_tungstenite::WebSocketStream;
+
+fn receiver() -> Uuid {
+    Uuid::new_v4([1; 16])
+}
+
+async fn start(options: Options, access: Access) -> (SocketAddr, Ncp) {
+    let mut device = Device::new(Config::default(), "Desk");
+    device.set_monitors(&[Monitored {
+        id: receiver(),
+        direction: Direction::Receiver,
+        label: "Out 1-2".into(),
+    }]);
+    let ncp = Ncp::new(device, Box::new(NoLabels), options);
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let at = listener.local_addr().unwrap();
+    let serving = ncp.clone();
+    tokio::spawn(async move {
+        loop {
+            let (stream, peer) = listener.accept().await.unwrap();
+            let ncp = serving.clone();
+            tokio::spawn(async move {
+                let mut stream = http::Pieces::new(stream);
+                let request = http::read_request(&mut stream, &mut Vec::new())
+                    .await
+                    .unwrap();
+                ncp.upgrade(stream, &request, peer.ip(), access).await;
+            });
+        }
+    });
+    (at, ncp)
+}
+
+/// Asks for the upgrade; the answer's status, and the stream after its
+/// head.
+async fn ask(at: SocketAddr, path: &str, headers: &str) -> (u16, TcpStream) {
+    let mut s = TcpStream::connect(at).await.unwrap();
+    let head = format!("GET {path} HTTP/1.1\r\n{headers}\r\n");
+    s.write_all(head.as_bytes()).await.unwrap();
+    let mut got = Vec::new();
+    while !got.ends_with(b"\r\n\r\n") {
+        got.push(s.read_u8().await.unwrap());
+    }
+    let text = String::from_utf8(got).unwrap();
+    let status = text.split(' ').nth(1).unwrap().parse().unwrap();
+    if status == 101 {
+        // RFC 6455 section 1.3's example.
+        assert!(text.contains("s3pPLMBiTxaQ9kYGzzhZRbK+xOo="), "{text}");
+    }
+    (status, s)
+}
+
+const UPGRADE: &str = "Upgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n";
+
+fn local(more: &str) -> String {
+    format!("Host: 127.0.0.1\r\n{UPGRADE}{more}")
+}
+
+type Client = WebSocketStream<TcpStream>;
+
+async fn open(at: SocketAddr, more: &str) -> Client {
+    let (status, s) = ask(at, PATH, &local(more)).await;
+    assert_eq!(status, 101);
+    WebSocketStream::from_raw_socket(s, Role::Client, None).await
+}
+
+async fn next(ws: &mut Client) -> Value {
+    loop {
+        let m = tokio::time::timeout(Duration::from_secs(5), ws.next())
+            .await
+            .expect("an answer")
+            .unwrap()
+            .unwrap();
+        if let Message::Text(t) = m {
+            return serde_json::from_str(t.as_str()).unwrap();
+        }
+    }
+}
+
+async fn say(ws: &mut Client, v: Value) -> Value {
+    ws.send(Message::text(v.to_string())).await.unwrap();
+    next(ws).await
+}
+
+fn set_delay(oid: u64) -> Value {
+    json!({"messageType": 0, "commands": [{
+        "handle": 1, "oid": oid, "methodId": {"level": 1, "index": 2},
+        "arguments": {"id": {"level": 3, "index": 3}, "value": 5},
+    }]})
+}
+
+const MONITOR: u64 = 100;
+
+#[tokio::test]
+async fn requests_that_are_refused() {
+    let (at, ncp) = start(Options::default(), Access::Operate).await;
+    for (path, headers, want) in [
+        ("/x-nmos/ncp/v2.0", local(""), 404),
+        ("/", local(""), 404),
+        (PATH, format!("Host: evil.example\r\n{UPGRADE}"), 403),
+        (PATH, local("Origin: http://evil.example\r\n"), 403),
+        (PATH, local("Origin: null\r\n"), 403),
+        (PATH, "Host: 127.0.0.1\r\n".to_string(), 426),
+    ] {
+        assert_eq!(ask(at, path, &headers).await.0, want, "{path} {headers}");
+    }
+    assert_eq!(ncp.sessions(), 0);
+}
+
+#[tokio::test]
+async fn a_page_that_may_only_read_changes_nothing() {
+    let mut options = Options::default();
+    options.cors = Cors::AnyRead(vec!["http://desk.example".into()]);
+    let (at, _ncp) = start(options, Access::Operate).await;
+    for (origin, want) in [
+        ("Origin: http://other.example\r\n", 401),
+        ("Origin: http://desk.example\r\n", 200),
+        ("", 200),
+    ] {
+        let mut ws = open(at, origin).await;
+        let r = say(&mut ws, set_delay(MONITOR)).await;
+        assert_eq!(r["responses"][0]["result"]["status"], want, "{origin}");
+    }
+}
+
+#[tokio::test]
+async fn a_status_that_moves_is_told_and_an_error_keeps_the_socket() {
+    let (at, ncp) = start(Options::default(), Access::Read).await;
+    let mut ws = open(at, "").await;
+    let r = say(&mut ws, json!({"messageType": 9})).await;
+    assert_eq!((&r["messageType"], &r["status"]), (&json!(5), &json!(400)));
+    ws.send(Message::Binary(vec![1, 2].into())).await.unwrap();
+    assert_eq!(next(&mut ws).await["messageType"], 5);
+    let r = say(
+        &mut ws,
+        json!({"messageType": 3, "subscriptions": [MONITOR]}),
+    )
+    .await;
+    assert_eq!(r["subscriptions"], json!([MONITOR]));
+    let o = Observation {
+        active: true,
+        activation: 1,
+        link: Reading::Healthy,
+        connection: Reading::Healthy,
+        synchronization: Reading::NotUsed,
+        source: Some("internal".into()),
+        stream: Reading::Healthy,
+        lost: vec![],
+        late: vec![],
+    };
+    assert!(ncp.with_device(|d, now| d.observe(Direction::Receiver, receiver(), &o, now)));
+    let n = next(&mut ws).await;
+    let overall = &n["notifications"][0]["eventData"];
+    assert_eq!(overall["propertyId"], json!({"level": 3, "index": 1}));
+    assert_eq!(overall["value"], 1);
+}
+
+#[tokio::test]
+async fn sessions_are_limited_and_their_places_given_back() {
+    let mut options = Options::default();
+    options.max_per_peer = 2;
+    let (at, ncp) = start(options, Access::Read).await;
+    let one = open(at, "").await;
+    let _two = open(at, "").await;
+    assert_eq!(ask(at, PATH, &local("")).await.0, 503);
+    assert_eq!(ncp.sessions(), 2);
+    drop(one);
+    for _ in 0..100 {
+        if ncp.sessions() == 1 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let _three = open(at, "").await;
+}
+
+#[tokio::test]
+async fn a_controller_that_does_not_read_is_dropped() {
+    let (at, ncp) = start(Options::default(), Access::Read).await;
+    let mut ws = open(at, "").await;
+    say(&mut ws, json!({"messageType": 3, "subscriptions": [2]})).await;
+    // It never reads again, while the device's name goes on changing.
+    let long = "x".repeat(200_000);
+    let mut ended = false;
+    for i in 0..2_000 {
+        ncp.with_device(|d, _| d.set_name(&format!("{i}{long}")));
+        tokio::task::yield_now().await;
+        if ncp.sessions() == 0 {
+            ended = true;
+            break;
+        }
+        if i > 200 {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+    assert!(ended, "still held");
+}
+
+#[tokio::test]
+async fn a_peer_that_has_gone_is_found_by_the_ping() {
+    let mut options = Options::default();
+    options.ping_interval = Duration::from_millis(100);
+    let (at, ncp) = start(options, Access::Read).await;
+    // A socket that stays open and answers no ping.
+    let (status, _silent) = ask(at, PATH, &local("")).await;
+    assert_eq!(status, 101);
+    for _ in 0..100 {
+        if ncp.sessions() == 0 {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    panic!("still held");
+}

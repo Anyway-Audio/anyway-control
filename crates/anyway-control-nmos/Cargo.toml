@@ -3,8 +3,8 @@ name = "anyway-control-nmos"
 description = "The AMWA NMOS data model with no I/O: IS-04 v1.3 resources (node, device, source, flow, sender, receiver) as their JSON, TAI version strings, name-based IDs, IS-05 v1.1 and v1.2 staged and active parameters for RTP with immediate, scheduled and bulk activation as a clock-free state machine, BCP-002-01 and BCP-002-02 tags, and IS-09 system parameters (read side)."
 edition.workspace = true
 rust-version.workspace = true
-# The code is AGPL-3.0-or-later; schemas/ holds AMWA's IS-04 JSON schemas,
-# unchanged, which are Apache-2.0 (their LICENSE and NOTICE are beside them).
+# The code is AGPL-3.0-or-later; schemas/ holds AMWA's IS-04 JSON schemas and
+# MS-05-02 models, unchanged, which are Apache-2.0 (their LICENSE and NOTICE are beside them).
 license = "AGPL-3.0-or-later AND Apache-2.0"
 version.workspace = true
 repository.workspace = true
@@ -34,6 +34,10 @@ default = []
 # Module registry: the IS-04 Registration API and Query API with no I/O,
 # and the AMWA IS-04 schemas of v1.0 to v1.3 compiled in.
 registry = ["dep:boon"]
+# Module ncp: IS-12 (the NMOS Control Protocol) and the BCP-008 status
+# monitors with no I/O, and the AMWA class and datatype descriptors
+# compiled in.
+is12 = []
 
 [dev-dependencies]
 # A JSON Schema validator (draft-04 to 2020-12) in Rust, MIT OR Apache-2.0:
@@ -47,6 +51,10 @@ regex = "1.13.2"
 [[test]]
 name = "registry"
 required-features = ["registry"]
+
+[[test]]
+name = "ncp"
+required-features = ["is12"]
 
 # As the other published crates.
 [package.metadata.docs.rs]

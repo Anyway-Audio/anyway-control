@@ -12,6 +12,8 @@ pub mod id;
 pub mod is04;
 pub mod is05;
 pub mod is09;
+#[cfg(feature = "is12")]
+pub mod ncp;
 pub mod registration;
 #[cfg(feature = "registry")]
 pub mod registry;
