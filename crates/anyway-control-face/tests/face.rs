@@ -2016,7 +2016,7 @@ fn cleared(p: &mut Peer, r: &mut Rig) -> EventsClearedEntry {
 }
 
 #[test]
-fn the_engine_is_class_version_2_and_says_its_metrics_url() {
+fn the_engine_is_class_version_3_and_says_its_metrics_url() {
     let mut r = engine_rig();
     let mut viewer = r.peer(Role::Viewer);
     let (id,): (OcaClassIdentification,) = viewer
@@ -2027,7 +2027,7 @@ fn the_engine_is_class_version_2_and_says_its_metrics_url() {
             &(),
         )
         .unwrap();
-    assert_eq!(id.class_version, 2);
+    assert_eq!(id.class_version, 3);
     assert_eq!(ANYWAY_DEVICE.version, 1, "AnywayDevice stays at 1");
     let (url,): (String,) = viewer
         .call(
@@ -2351,4 +2351,233 @@ fn the_transport_object_names_the_adaptation() {
         )
         .unwrap();
     assert_eq!(got, id);
+}
+
+const GM_A: &str = "00-1D-C1-FF-FE-12-34-56";
+const GM_B: &str = "AC-DE-48-FF-FE-00-00-01";
+
+fn trusted(p: &mut Peer, r: &mut Rig) -> TrustedLeadersEntry {
+    let (t,): (TrustedLeadersEntry,) = p
+        .call(
+            &mut r.dev,
+            objects::ENGINE,
+            numbers::engine::GET_TRUSTED_LEADERS,
+            &(),
+        )
+        .unwrap();
+    t
+}
+
+fn set_trusted(p: &mut Peer, r: &mut Rig, on: bool, ids: &[&str]) -> Result<(), OcaStatus> {
+    let ids: Vec<String> = ids.iter().map(|s| s.to_string()).collect();
+    p.call(
+        &mut r.dev,
+        objects::ENGINE,
+        numbers::engine::SET_TRUSTED_LEADERS,
+        &(on, ids),
+    )
+}
+
+#[test]
+fn the_trusted_leader_list_is_off_by_default_and_set_by_an_admin() {
+    let mut r = engine_rig();
+    let mut viewer = r.peer(Role::Viewer);
+    subscribe(&mut viewer, &mut r, objects::ENGINE, (1, 1));
+    assert_eq!(trusted(&mut viewer, &mut r), TrustedLeadersEntry::default());
+    assert_eq!(
+        set_trusted(&mut viewer, &mut r, true, &[GM_A]),
+        Err(OcaStatus::PermissionDenied)
+    );
+    let mut op = r.peer(Role::Operator);
+    assert_eq!(
+        set_trusted(&mut op, &mut r, true, &[GM_A]),
+        Err(OcaStatus::PermissionDenied),
+        "Administer, as the clock settings are"
+    );
+    let mut admin = r.peer(Role::Admin);
+    set_trusted(&mut admin, &mut r, true, &[GM_A, GM_B]).unwrap();
+    assert_eq!(
+        r.host.lock().engine_mut().unwrap().trusted_leaders,
+        Some(vec![GM_A.to_string(), GM_B.to_string()]),
+        "the host applies it"
+    );
+    let now = trusted(&mut viewer, &mut r);
+    assert!(now.on);
+    assert_eq!(now.leaders, [GM_A, GM_B]);
+    let told = notified(&mut viewer, &mut r);
+    let raised: TrustedLeadersEntry = value(
+        &told,
+        objects::ENGINE,
+        numbers::engine::PROP_TRUSTED_LEADERS,
+    )
+    .unwrap();
+    assert_eq!(raised, now);
+    // On with an empty list: only this clock itself may lead.
+    set_trusted(&mut admin, &mut r, true, &[]).unwrap();
+    assert_eq!(
+        r.host.lock().engine_mut().unwrap().trusted_leaders,
+        Some(vec![])
+    );
+    // Off.
+    set_trusted(&mut admin, &mut r, false, &[]).unwrap();
+    assert_eq!(r.host.lock().engine_mut().unwrap().trusted_leaders, None);
+    assert_eq!(trusted(&mut viewer, &mut r), TrustedLeadersEntry::default());
+    assert_eq!(
+        Change::SetTrustedLeaders(None).need(),
+        anyway_control_face::engine::method_need(numbers::engine::SET_TRUSTED_LEADERS)
+    );
+    assert_eq!(
+        anyway_control_face::engine::method_need(numbers::engine::GET_TRUSTED_LEADERS),
+        Need::Read
+    );
+}
+
+#[test]
+fn a_trusted_leader_list_is_checked_before_the_host_sees_it() {
+    let mut r = engine_rig();
+    let mut admin = r.peer(Role::Admin);
+    for bad in [
+        "00-1D-C1-FF-FE-12-34",
+        "00-1D-C1-FF-FE-12-34-5G",
+        "001DC1FFFE123456",
+        "00-1D-C1-FF-FE-12-34-56-78",
+        "",
+    ] {
+        assert_eq!(
+            set_trusted(&mut admin, &mut r, true, &[bad]),
+            Err(OcaStatus::ParameterOutOfRange),
+            "{bad:?}"
+        );
+    }
+    // Off carries no list.
+    assert_eq!(
+        set_trusted(&mut admin, &mut r, false, &[GM_A]),
+        Err(OcaStatus::ParameterOutOfRange)
+    );
+    // At most 64, as the engine's list holds.
+    let many: Vec<String> = (0..65)
+        .map(|n| format!("00-00-00-FF-FE-00-00-{n:02X}"))
+        .collect();
+    let refs: Vec<&str> = many.iter().map(String::as_str).collect();
+    assert_eq!(
+        set_trusted(&mut admin, &mut r, true, &refs),
+        Err(OcaStatus::ParameterOutOfRange)
+    );
+    set_trusted(&mut admin, &mut r, true, &refs[..64]).unwrap();
+    // Lower case is read as the same identity, and answered as written.
+    set_trusted(&mut admin, &mut r, true, &["ac-de-48-ff-fe-00-00-01"]).unwrap();
+    assert_eq!(
+        r.host.lock().engine_mut().unwrap().trusted_leaders,
+        Some(vec![GM_B.to_string()])
+    );
+    // The site's policy is asked.
+    r.host.lock().set_refuse(true);
+    assert_eq!(
+        set_trusted(&mut admin, &mut r, true, &[GM_A]),
+        Err(OcaStatus::PermissionDenied)
+    );
+    r.host.lock().set_refuse(false);
+    assert_eq!(
+        r.host.lock().engine_mut().unwrap().trusted_leaders,
+        Some(vec![GM_B.to_string()]),
+        "a refused edit changes nothing"
+    );
+}
+
+fn held(p: &mut Peer, r: &mut Rig) -> HeldStepEntry {
+    let (h,): (HeldStepEntry,) = p
+        .call(
+            &mut r.dev,
+            objects::ENGINE,
+            numbers::engine::GET_HELD_STEP,
+            &(),
+        )
+        .unwrap();
+    h
+}
+
+fn accept(p: &mut Peer, r: &mut Rig, by_ns: i64) -> Result<(), OcaStatus> {
+    p.call(
+        &mut r.dev,
+        objects::ENGINE,
+        numbers::engine::ACCEPT_HELD_STEP,
+        &(by_ns,),
+    )
+}
+
+#[test]
+fn a_held_step_is_shown_and_accepted_only_as_it_reads() {
+    let mut r = engine_rig();
+    let mut viewer = r.peer(Role::Viewer);
+    subscribe(&mut viewer, &mut r, objects::ENGINE, (1, 1));
+    assert_eq!(held(&mut viewer, &mut r), HeldStepEntry::default());
+    let mut admin = r.peer(Role::Admin);
+    assert_eq!(
+        accept(&mut admin, &mut r, 0),
+        Err(OcaStatus::ParameterOutOfRange),
+        "no step is held"
+    );
+    // The guard holds a 200 ms step.
+    r.host.lock().engine_mut().unwrap().step_held = Some(200_000_000);
+    r.announce();
+    let told = notified(&mut viewer, &mut r);
+    let raised: HeldStepEntry =
+        value(&told, objects::ENGINE, numbers::engine::PROP_HELD_STEP).unwrap();
+    assert_eq!(
+        raised,
+        HeldStepEntry {
+            held: true,
+            by_ns: 200_000_000
+        }
+    );
+    assert_eq!(held(&mut viewer, &mut r), raised);
+    // Announced again unchanged: not raised again.
+    r.host.lock().engine_mut().unwrap();
+    r.announce();
+    assert!(value::<HeldStepEntry>(
+        &notified(&mut viewer, &mut r),
+        objects::ENGINE,
+        numbers::engine::PROP_HELD_STEP
+    )
+    .is_none());
+    assert_eq!(
+        accept(&mut viewer, &mut r, 200_000_000),
+        Err(OcaStatus::PermissionDenied)
+    );
+    let mut op = r.peer(Role::Operator);
+    assert_eq!(
+        accept(&mut op, &mut r, 200_000_000),
+        Err(OcaStatus::PermissionDenied),
+        "Administer: following the step moves every stream's time"
+    );
+    // Only the step the controller read.
+    assert_eq!(
+        accept(&mut admin, &mut r, 1_500_000),
+        Err(OcaStatus::ParameterOutOfRange)
+    );
+    r.host.lock().set_refuse(true);
+    assert_eq!(
+        accept(&mut admin, &mut r, 200_000_000),
+        Err(OcaStatus::PermissionDenied)
+    );
+    r.host.lock().set_refuse(false);
+    assert_eq!(
+        r.host.lock().engine_mut().unwrap().step_held,
+        Some(200_000_000)
+    );
+    accept(&mut admin, &mut r, 200_000_000).unwrap();
+    assert_eq!(
+        r.host.lock().engine_mut().unwrap().step_held,
+        None,
+        "the host followed it"
+    );
+    assert_eq!(held(&mut viewer, &mut r), HeldStepEntry::default());
+    let told = notified(&mut viewer, &mut r);
+    let raised: HeldStepEntry =
+        value(&told, objects::ENGINE, numbers::engine::PROP_HELD_STEP).unwrap();
+    assert_eq!(raised, HeldStepEntry::default());
+    assert_eq!(
+        Change::AcceptStep { by_ns: 1 }.need(),
+        anyway_control_face::engine::method_need(numbers::engine::ACCEPT_HELD_STEP)
+    );
 }

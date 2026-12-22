@@ -180,6 +180,27 @@ wire! {
 }
 
 wire! {
+    /// The engine's trusted-leader list (AnywayEngine, class version 3):
+    /// whether it is on, and the grandmasters it lets lead, by clock
+    /// identity (`00-1D-C1-FF-FE-12-34-56`). Off (the default) carries no
+    /// list.
+    TrustedLeadersEntry, TRUSTED_LEADERS, "AnywayTrustedLeaders" {
+        on: bool = "On" => BOOL,
+        leaders: Vec<String> = "Leaders" => TypeDesc::List(&TEXT),
+    }
+}
+
+wire! {
+    /// The step the engine's step guard holds (AnywayEngine, class version
+    /// 3): whether one is held, and how far the grandmaster's time moved,
+    /// new minus old, in nanoseconds (0 when none).
+    HeldStepEntry, HELD_STEP, "AnywayHeldStep" {
+        held: bool = "Held" => BOOL,
+        by_ns: i64 = "By" => I64,
+    }
+}
+
+wire! {
     /// The PTP clock as it runs. A field whose bit in `known`
     /// (`numbers::clock_known`) is clear reads 0 or empty: unknown.
     ClockEntry, CLOCK, "AnywayClock" {

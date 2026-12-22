@@ -1188,6 +1188,31 @@ impl VirtualHost {
                 self.pending = Some(Pending::FactoryReset);
                 return Ok((Applied::Done, 0, String::from("factory reset asked")));
             }
+            #[cfg(feature = "engine")]
+            Change::SetTrustedLeaders(list) => {
+                let e = self.engine.as_mut().ok_or(Refused::NotImplemented)?;
+                let line = match &list {
+                    Some(l) => format!("trusted leaders set: {}", l.len()),
+                    None => String::from("trusted leaders off"),
+                };
+                e.trusted_leaders = list;
+                self.notices.push(Notice::ClockGuards);
+                (Applied::Done, 0, line)
+            }
+            #[cfg(feature = "engine")]
+            Change::AcceptStep { by_ns } => {
+                let e = self.engine.as_mut().ok_or(Refused::NotImplemented)?;
+                if e.step_held != Some(by_ns) {
+                    return Err(Refused::Unknown);
+                }
+                e.step_held = None;
+                self.notices.push(Notice::ClockGuards);
+                (
+                    Applied::Done,
+                    0,
+                    format!("held step of {by_ns} ns accepted"),
+                )
+            }
             // The face keeps counter offsets itself: never applied here.
             _ => return Err(Refused::NotImplemented),
         })
@@ -1218,6 +1243,7 @@ impl VirtualHost {
             Notice::DevicesFound,
             Notice::Alerts,
             Notice::Event,
+            Notice::ClockGuards,
         ]);
         Some(e)
     }
@@ -1240,6 +1266,11 @@ pub struct VirtualEngine {
     pub events: Vec<crate::wire::EventEntry>,
     pub events_generation: u32,
     pub metrics_url: String,
+    /// The trusted-leader list ([`Change::SetTrustedLeaders`]); `None`,
+    /// off.
+    pub trusted_leaders: Option<Vec<String>>,
+    /// The step the step guard holds, in nanoseconds.
+    pub step_held: Option<i64>,
 }
 
 #[cfg(feature = "engine")]
@@ -1329,6 +1360,20 @@ impl crate::engine::EngineFacts for VirtualEngine {
 
     fn metrics_url(&self) -> &str {
         &self.metrics_url
+    }
+
+    fn trusted_leaders(&self, out: &mut Vec<String>) -> bool {
+        match &self.trusted_leaders {
+            Some(list) => {
+                out.extend_from_slice(list);
+                true
+            }
+            None => false,
+        }
+    }
+
+    fn step_held(&self) -> Option<i64> {
+        self.step_held
     }
 }
 
@@ -1506,6 +1551,8 @@ impl Host for VirtualHost {
                 | Change::AddPort { .. }
                 | Change::DeletePort(_)
                 | Change::SetObjectLabel { .. }
+                | Change::SetTrustedLeaders(_)
+                | Change::AcceptStep { .. }
         );
         let before = self.settings.clone();
         let names = (self.outputs.clone(), self.inputs.clone());

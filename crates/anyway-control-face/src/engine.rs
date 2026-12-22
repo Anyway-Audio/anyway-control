@@ -12,6 +12,12 @@
 //! (each as its text read) and the events' cutoff (ClearEvents hides the
 //! events up to the newest; the log is never touched); and the engine's
 //! metrics URL.
+//!
+//! Class version 3 adds the engine's PTP guards, both off by default: the
+//! trusted-leader list (follow only the grandmasters listed) and the step
+//! guard's held step (a step of the grandmaster's time beyond the engine's
+//! limit, held until accepted). The engine keeps them; the face checks
+//! what a controller sends and passes it to the host as a [`Change`].
 
 use alloc::collections::BTreeMap;
 use alloc::string::String;
@@ -31,8 +37,9 @@ use crate::numbers::{self, class_index, engine as g, roles};
 use crate::transport::permit;
 use crate::wire::{
     output, output_page, AcknowledgedAlertEntry, AlertEntry, ClockPointEntry, EventEntry,
-    EventsClearedEntry, FoundDeviceEntry, HealthEntry, StreamSeenEntry, ACKNOWLEDGED_ALERT, ALERT,
-    CLOCK_POINT, EVENT, EVENTS_CLEARED, FOUND_DEVICE, HEALTH, STREAM_SEEN,
+    EventsClearedEntry, FoundDeviceEntry, HealthEntry, HeldStepEntry, StreamSeenEntry,
+    TrustedLeadersEntry, ACKNOWLEDGED_ALERT, ALERT, CLOCK_POINT, EVENT, EVENTS_CLEARED,
+    FOUND_DEVICE, HEALTH, HELD_STEP, STREAM_SEEN, TRUSTED_LEADERS,
 };
 
 /// The most items one page carries.
@@ -41,6 +48,9 @@ pub const PAGE_MAX: u16 = 64;
 pub const ALERTS_MAX: usize = 64;
 /// The most points GetClockHistory answers.
 pub const CLOCK_HISTORY_MAX: u16 = 300;
+/// The most grandmasters a trusted-leader list holds (as Anyway Stream's
+/// allow-list does).
+pub const TRUSTED_LEADERS_MAX: usize = 64;
 
 /// A list's total and generation, with a page.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -74,6 +84,59 @@ pub trait EngineFacts {
     fn metrics_url(&self) -> &str {
         ""
     }
+    /// The trusted-leader list, as [`Change::SetTrustedLeaders`] set it:
+    /// fills `out` with the grandmasters listed (`00-1D-C1-FF-FE-12-34-56`)
+    /// and answers whether the list is on. Off (the default) answers false
+    /// with nothing in `out`.
+    fn trusted_leaders(&self, out: &mut Vec<String>) -> bool {
+        let _ = out;
+        false
+    }
+    /// The step the step guard holds, new minus old, in nanoseconds;
+    /// `None` (the default) when none is held or the guard is off. A host
+    /// pushes [`Notice::ClockGuards`](crate::model::Notice::ClockGuards)
+    /// when it changes.
+    fn step_held(&self) -> Option<i64> {
+        None
+    }
+}
+
+pub(crate) fn trusted_of(e: &dyn EngineFacts) -> TrustedLeadersEntry {
+    let mut leaders = Vec::new();
+    let on = e.trusted_leaders(&mut leaders);
+    if !on {
+        leaders.clear();
+    }
+    leaders.truncate(TRUSTED_LEADERS_MAX);
+    TrustedLeadersEntry { on, leaders }
+}
+
+pub(crate) fn held_of(e: &dyn EngineFacts) -> HeldStepEntry {
+    match e.step_held() {
+        Some(by_ns) => HeldStepEntry { held: true, by_ns },
+        None => HeldStepEntry::default(),
+    }
+}
+
+/// A clock identity as eight hex bytes joined by `-`
+/// (`00-1D-C1-FF-FE-12-34-56`), either case, in upper case; `None` for
+/// any other text.
+pub fn clock_identity(text: &str) -> Option<String> {
+    let b = text.as_bytes();
+    if b.len() != 23 {
+        return None;
+    }
+    for (i, c) in b.iter().enumerate() {
+        let ok = if i % 3 == 2 {
+            *c == b'-'
+        } else {
+            c.is_ascii_hexdigit()
+        };
+        if !ok {
+            return None;
+        }
+    }
+    Some(text.to_ascii_uppercase())
 }
 
 const CLASS_ID: [u16; 6] = numbers::class_id(class_index::ENGINE);
@@ -199,6 +262,20 @@ pub static ANYWAY_ENGINE: ClassInfo = ClassInfo {
             TypeDesc::String,
             g::GET_METRICS_URL,
         ),
+        property(
+            "TrustedLeaders",
+            g::PROP_TRUSTED_LEADERS,
+            "AnywayTrustedLeaders",
+            TypeDesc::Struct(&TRUSTED_LEADERS),
+            g::GET_TRUSTED_LEADERS,
+        ),
+        property(
+            "HeldStep",
+            g::PROP_HELD_STEP,
+            "AnywayHeldStep",
+            TypeDesc::Struct(&HELD_STEP),
+            g::GET_HELD_STEP,
+        ),
     ],
     methods: &[
         method(
@@ -311,6 +388,45 @@ pub static ANYWAY_ENGINE: ClassInfo = ClassInfo {
             &[],
             &[param("URL", "OcaString", TypeDesc::String)],
         ),
+        method(
+            "GetTrustedLeaders",
+            g::GET_TRUSTED_LEADERS,
+            &[],
+            &[param(
+                "Leaders",
+                "AnywayTrustedLeaders",
+                TypeDesc::Struct(&TRUSTED_LEADERS),
+            )],
+        ),
+        method(
+            "SetTrustedLeaders",
+            g::SET_TRUSTED_LEADERS,
+            &[
+                param("On", "OcaBoolean", TypeDesc::Bool),
+                param(
+                    "Leaders",
+                    "Vec<OcaString>",
+                    TypeDesc::List(&TypeDesc::String),
+                ),
+            ],
+            &[],
+        ),
+        method(
+            "GetHeldStep",
+            g::GET_HELD_STEP,
+            &[],
+            &[param(
+                "Step",
+                "AnywayHeldStep",
+                TypeDesc::Struct(&HELD_STEP),
+            )],
+        ),
+        method(
+            "AcceptHeldStep",
+            g::ACCEPT_HELD_STEP,
+            &[param("By", "OcaInt64", TypeDesc::I64)],
+            &[],
+        ),
     ],
     events: &[EventInfo {
         name: "EventAdded",
@@ -341,6 +457,8 @@ pub(crate) struct EngineShown {
     pub devices_found: Option<u32>,
     pub alerts: Option<Vec<AlertEntry>>,
     pub events: Vec<EventEntry>,
+    pub trusted: Option<TrustedLeadersEntry>,
+    pub held: Option<HeldStepEntry>,
 }
 
 /// The alerts of `standing` acknowledged as their text reads now, in
@@ -370,6 +488,8 @@ pub struct AnywayEngine {
     acknowledged: BTreeMap<u64, String>,
     told_acknowledged: Vec<AcknowledgedAlertEntry>,
     cleared: EventsClearedEntry,
+    told_trusted: TrustedLeadersEntry,
+    told_held: HeldStepEntry,
 }
 
 impl AnywayEngine {
@@ -382,6 +502,26 @@ impl AnywayEngine {
             acknowledged: BTreeMap::new(),
             told_acknowledged: Vec::new(),
             cleared: EventsClearedEntry::default(),
+            told_trusted: TrustedLeadersEntry::default(),
+            told_held: HeldStepEntry::default(),
+        }
+    }
+
+    /// Raises the trusted-leader list and the held step when they differ
+    /// from what was last raised.
+    fn settle_guards(
+        &mut self,
+        cx: &mut Context<'_>,
+        trusted: Option<TrustedLeadersEntry>,
+        held: Option<HeldStepEntry>,
+    ) {
+        if let Some(t) = trusted.filter(|t| *t != self.told_trusted) {
+            cx.property_changed(g::PROP_TRUSTED_LEADERS, &t);
+            self.told_trusted = t;
+        }
+        if let Some(h) = held.filter(|h| *h != self.told_held) {
+            cx.property_changed(g::PROP_HELD_STEP, &h);
+            self.told_held = h;
         }
     }
 
@@ -397,6 +537,24 @@ impl AnywayEngine {
             cx.property_changed(g::PROP_ACKNOWLEDGED_ALERTS, &now);
             self.told_acknowledged = now;
         }
+    }
+
+    /// One edit of the PTP guards: `check` against the engine's facts
+    /// (an input the facts refuse is refused before the hook), then the
+    /// checks of every change and the host; answers the guards as they
+    /// read after.
+    fn edit(
+        &self,
+        cx: &mut Context<'_>,
+        change: Change,
+        check: impl FnOnce(&dyn EngineFacts) -> Result<(), OcaStatus>,
+    ) -> Result<(TrustedLeadersEntry, HeldStepEntry), OcaStatus> {
+        let src = ChangeSource::of(cx.grant());
+        with(&*self.cell, |h| {
+            facts(&*h, check)??;
+            crate::transport::submit(h, &src, change)?;
+            facts(&*h, |e| (trusted_of(e), held_of(e)))
+        })
     }
 
     pub(crate) fn told_event(&self) -> u64 {
@@ -418,6 +576,7 @@ impl AnywayEngine {
             self.settle_acknowledged(cx, &a);
             self.told_alerts = Some(a);
         }
+        self.settle_guards(cx, shown.trusted, shown.held);
         for e in shown.events {
             if e.seq > self.told_event {
                 self.told_event = e.seq;
@@ -432,10 +591,13 @@ fn inputs<P: Params>(param_count: u8, params: &[u8]) -> Result<P, OcaStatus> {
 }
 
 /// What a method of AnywayEngine needs: reads are Read; acknowledging an
-/// alert and clearing the events are Operate, as routing is.
+/// alert and clearing the events are Operate, as routing is; the PTP
+/// guards (the trusted-leader list, accepting a held step) are
+/// Administer, as the clock settings are.
 pub fn method_need(method: MethodId) -> anyway_control_device::Need {
     match method {
         g::ACKNOWLEDGE_ALERT | g::CLEAR_EVENTS => anyway_control_device::Need::Operate,
+        g::SET_TRUSTED_LEADERS | g::ACCEPT_HELD_STEP => anyway_control_device::Need::Administer,
         _ => anyway_control_device::method_access(&ANYWAY_ENGINE, method),
     }
 }
@@ -583,6 +745,44 @@ impl Object for AnywayEngine {
                 inputs::<()>(param_count, params)?;
                 let url: String = with(&*self.cell, |h| facts(&*h, |e| e.metrics_url().into()))?;
                 output(out, &url)
+            }
+            g::GET_TRUSTED_LEADERS => {
+                inputs::<()>(param_count, params)?;
+                output(out, &with(&*self.cell, |h| facts(&*h, trusted_of))?)
+            }
+            g::SET_TRUSTED_LEADERS => {
+                let (on, leaders) = inputs::<(bool, Vec<String>)>(param_count, params)?;
+                // Checked before the hook: off carries no list; on, at most
+                // TRUSTED_LEADERS_MAX identities, each well formed.
+                if (!on && !leaders.is_empty()) || leaders.len() > TRUSTED_LEADERS_MAX {
+                    return Err(OcaStatus::ParameterOutOfRange);
+                }
+                let leaders = leaders
+                    .iter()
+                    .map(|t| clock_identity(t))
+                    .collect::<Option<Vec<String>>>()
+                    .ok_or(OcaStatus::ParameterOutOfRange)?;
+                let change = Change::SetTrustedLeaders(on.then_some(leaders));
+                let trusted = self.edit(cx, change, |_| Ok(()))?;
+                self.settle_guards(cx, Some(trusted.0), Some(trusted.1));
+                Ok(0)
+            }
+            g::GET_HELD_STEP => {
+                inputs::<()>(param_count, params)?;
+                output(out, &with(&*self.cell, |h| facts(&*h, held_of))?)
+            }
+            g::ACCEPT_HELD_STEP => {
+                let (by_ns,) = inputs::<(i64,)>(param_count, params)?;
+                // Only the step held now, as the controller read it.
+                let after = self.edit(cx, Change::AcceptStep { by_ns }, |e| {
+                    if e.step_held() == Some(by_ns) {
+                        Ok(())
+                    } else {
+                        Err(OcaStatus::ParameterOutOfRange)
+                    }
+                })?;
+                self.settle_guards(cx, Some(after.0), Some(after.1));
+                Ok(0)
             }
             GET_LABEL => {
                 inputs::<()>(param_count, params)?;

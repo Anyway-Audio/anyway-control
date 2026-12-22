@@ -254,6 +254,10 @@ pub fn announce<C: HostCell>(dev: &mut Device, face: &Face, host: &C) {
             if any(&[Notice::Event]) {
                 e.events_since(since_event, &mut s.events);
             }
+            if any(&[Notice::ClockGuards]) {
+                s.trusted = Some(crate::engine::trusted_of(e));
+                s.held = Some(crate::engine::held_of(e));
+            }
             s
         });
         #[cfg(not(feature = "engine"))]
