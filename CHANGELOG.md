@@ -15,6 +15,7 @@ note were written under the old names and stay as written.
   - `anyway-control-device`: `Device::wrap_authorizer`, `Device::set_principal`, `Device::release_lock` and `Device::release_locks`. Lightweight subscriptions are answered NotImplemented on a session that came by `Via::Tls` or `Via::WebSocketTls`.
   - `anyway-control-face`: the register has class index 6 (AnywaySecurity) and its object and members.
 - **Changed** (`anyway-control-device`, sessions with `Role::Operator` only, which no default gives): locking a block needs Administer, so an operator can no longer lock the root block; `OcaMediaRecorderPlayer.Open` needs Administer unless the object says otherwise. tests/access_table.txt now pins the need of the lock methods for every class.
+- **Changed** (`anyway-control-net`, feature `device`): a server reads what is waiting before it closes a session for silence, so a machine that slept or was busy no longer closes controllers whose keep-alives have arrived.
 - Fuzz targets for every parser of `anyway-trust` (`fuzz/`), run in CI.
 - `anyway-control-net` (feature `web`): a file is sent with an `ETag` (a strong tag of its bytes: its length and an FNV-1a hash, each form of a path its own), and a request whose `If-None-Match` names it, or is `*`, is answered `304 Not Modified` with the file's head and no body or `Content-Length`. Every answer is still `Cache-Control: no-cache`, so a browser asks each time and a file it holds is not sent again (Anyway Route's F40: a page of about 430 KB is fetched once, not at each open). No API change.
 

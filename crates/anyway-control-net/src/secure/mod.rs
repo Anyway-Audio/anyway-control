@@ -51,7 +51,7 @@ pub use folder::Folder;
 #[cfg(feature = "device")]
 pub(crate) use handshake::Handshakes;
 #[cfg(feature = "device")]
-pub use state::{ChangeError, Event, Keeper, Memory, Security};
+pub use state::{ChangeError, Event, Keeper, Memory, Opened, Security};
 #[cfg(feature = "device")]
 pub use trust::Mode;
 

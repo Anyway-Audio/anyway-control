@@ -243,7 +243,7 @@ pub struct ServerBuilder {
     reporter: Reporter,
     policy: Option<Policy>,
     lightweight: bool,
-    security: Secured,
+    security: Choice,
 }
 
 impl core::fmt::Debug for ServerBuilder {
@@ -435,9 +435,14 @@ impl ServerBuilder {
     /// [`DeviceHandle::accept_stream`] included (say who it is with
     /// [`DeviceHandle::accept_stream_as`]). Its rule is asked before the
     /// device's authorizer, and its object is added to the device.
+    ///
+    /// Give it what [`Security::open_folder`](crate::secure::Security::open_folder)
+    /// answered as it is, the error too: [`ServerBuilder::start`] then fails
+    /// with it and binds nothing. A host whose store does not open must not
+    /// serve without one, which would be open to everyone.
     #[cfg(feature = "secure")]
-    pub fn security(mut self, security: crate::secure::Security) -> Self {
-        self.security = Some(security);
+    pub fn security(mut self, security: impl Into<crate::secure::Opened>) -> Self {
+        self.security = Some(security.into().0);
         self
     }
 
@@ -477,6 +482,10 @@ impl ServerBuilder {
             lightweight,
             security,
         } = self;
+        // Before anything is bound: a store that did not open is no reason
+        // to serve without one.
+        #[cfg(feature = "secure")]
+        let security = security.transpose()?;
         let mut listeners = Vec::with_capacity(wanted.len());
         let mut bound = Vec::with_capacity(wanted.len());
         for w in wanted {
@@ -899,6 +908,12 @@ type Secured = Option<crate::secure::Security>;
 #[cfg(not(feature = "secure"))]
 type Secured = Option<core::convert::Infallible>;
 
+/// What the builder was given for it: perhaps why it did not open.
+#[cfg(feature = "secure")]
+type Choice = Option<io::Result<crate::secure::Security>>;
+#[cfg(not(feature = "secure"))]
+type Choice = Secured;
+
 /// One TCP listener and its pause after an accept error.
 struct Listener {
     listener: TcpListener,
@@ -1280,7 +1295,11 @@ impl State {
             let (device, connections, closing) =
                 (&mut self.device, &mut self.connections, &mut self.closing);
             let (policy, security, bound) = (&self.policy, &self.security, l.bound);
-            progressed |= l.tls.poll(cx, |stream, from, channel| {
+            // Only a server with a Security has a secure listener.
+            let Some(rules) = security else {
+                continue;
+            };
+            progressed |= l.tls.poll(cx, rules, |stream, from, channel| {
                 let key = Some(channel.peer.0);
                 let who = Newcomer {
                     channel: Some(channel),
@@ -1368,23 +1387,6 @@ impl State {
             }
         }
 
-        let deadline = self
-            .device
-            .next_timeout()
-            .and_then(|ms| self.start.checked_add(Duration::from_millis(ms)));
-        if let Some(deadline) = deadline {
-            if self.timer_at != Some(deadline) {
-                self.timer.as_mut().reset(deadline);
-                self.timer_at = Some(deadline);
-            }
-            if self.timer.as_mut().poll(cx).is_ready() {
-                progressed = true;
-                // The time now, not the turn's start: the deadline has
-                // passed by this clock.
-                self.device.handle_timeout(millis_since(self.start));
-            }
-        }
-
         // Streams shutting down: dropped once their shutdown ends (well or
         // not) or their time is up.
         let at = Instant::now();
@@ -1400,6 +1402,9 @@ impl State {
             }
         }
 
+        // The time now: a job, or a machine that slept, may have taken long
+        // since the turn's start.
+        let now = millis_since(self.start);
         for c in &mut self.connections {
             progressed |= c.poll_read(cx, &mut self.device, &mut self.buf, now);
             // At once: a controller removed by this one's command does
@@ -1407,6 +1412,26 @@ impl State {
             #[cfg(feature = "secure")]
             if let Some(security) = &self.security {
                 progressed |= security.settle(&mut self.device);
+            }
+        }
+
+        // After the reads: a server that did not run for a while (a sleeping
+        // machine, a busy one) finds its controllers' keep-alives waiting, and
+        // must not close them for its own silence.
+        let deadline = self
+            .device
+            .next_timeout()
+            .and_then(|ms| self.start.checked_add(Duration::from_millis(ms)));
+        if let Some(deadline) = deadline {
+            if self.timer_at != Some(deadline) {
+                self.timer.as_mut().reset(deadline);
+                self.timer_at = Some(deadline);
+            }
+            if self.timer.as_mut().poll(cx).is_ready() {
+                progressed = true;
+                // The time now, not the turn's start: the deadline has
+                // passed by this clock.
+                self.device.handle_timeout(millis_since(self.start));
             }
         }
 

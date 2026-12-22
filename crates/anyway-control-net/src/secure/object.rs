@@ -106,8 +106,12 @@ wire! {
         port: u16 = "SecurePort" => TypeDesc::U16,
         /// The device lock.
         locked: bool = "Locked" => TypeDesc::Bool,
-        /// Who set it.
+        /// Who set it, to show; a controller's name is its own claim, so
+        /// go by the kind.
         locked_by: String = "LockedBy" => TypeDesc::String,
+        /// 0 nobody or unknown, 1 the device's own machine, 2 an approved
+        /// controller, 3 anyone else.
+        locked_by_kind: u8 = "LockedByKind" => TypeDesc::U8,
         /// Whether an admin is approved.
         has_admin: bool = "HasAdmin" => TypeDesc::Bool,
     }
@@ -141,8 +145,10 @@ wire! {
         /// When it was approved, in seconds since 1970 by the device's
         /// clock.
         added: u64 = "Added" => TypeDesc::U64,
-        /// Who approved it.
+        /// Who approved it, to show.
         added_by: String = "AddedBy" => TypeDesc::String,
+        /// As `SecurityInfo::locked_by_kind`.
+        added_by_kind: u8 = "AddedByKind" => TypeDesc::U8,
     }
 }
 
@@ -310,20 +316,24 @@ pub static ANYWAY_SECURITY: ClassInfo = ClassInfo {
 };
 
 #[cfg(feature = "device")]
+pub(super) use served::by_kind;
+#[cfg(feature = "device")]
 pub use served::AnywaySecurity;
 
 #[cfg(feature = "device")]
 mod served {
-    use super::super::state::{ChangeError, Security};
+    use super::super::state::{ChangeError, FollowError, Security};
     use super::super::trust::{
-        ApproveError, BookError, Fingerprint, Hello, PairingError, RequestId, Reveal,
-        Role as Stored, Rotation, Use,
+        name_ok, ApproveError, BookError, By, Fingerprint, Hello, PairingError, RequestId, Reveal,
+        Role as Stored, Use,
     };
     use super::*;
     use anyway_control_device::generated::{dispatch_oca_agent, OcaRoot};
     use anyway_control_device::model::OcaStatus;
     use anyway_control_device::ocp1::Params;
-    use anyway_control_device::{impl_agent, AgentBase, Context, Need, Object, SessionId, Via};
+    use anyway_control_device::{
+        impl_agent, AgentBase, Context, Need, Object, PrincipalKind, SessionId, Via,
+    };
 
     /// The object. [`ServerBuilder::security`](crate::device::ServerBuilder::security)
     /// puts it on the device.
@@ -391,16 +401,37 @@ mod served {
             .ok_or(OcaStatus::PermissionDenied)
     }
 
-    /// Who asks, for the history: the peer's name, or the kind of session.
-    fn who(cx: &Context<'_>) -> String {
+    /// Who asks. By what the session proved or where it comes from, never by
+    /// what it calls itself.
+    fn who(cx: &Context<'_>) -> By {
+        // The device's own code.
         let Some(grant) = cx.grant() else {
-            return "this device".into();
+            return By::ThisMachine;
         };
-        match (&grant.principal.name, grant.peer) {
-            (Some(name), _) => name.clone(),
-            (None, Some(peer)) if peer.ip().is_loopback() => "this computer".into(),
-            (None, Some(peer)) => peer.ip().to_string(),
-            (None, None) => "a controller".into(),
+        let (kind, name) = (grant.principal.kind, grant.principal.name.clone());
+        let name = name.filter(|n| name_ok(n));
+        match (kind, grant.principal.id, grant.peer) {
+            (PrincipalKind::Paired, Some(key), _) => By::Peer {
+                name: name.unwrap_or_else(|| "controller".into()),
+                key: Fingerprint(key),
+            },
+            (PrincipalKind::Local, ..) => By::ThisMachine,
+            (_, _, Some(peer)) => By::Other {
+                name: peer.ip().to_string(),
+            },
+            _ => By::Other {
+                name: name.unwrap_or_else(|| "a controller".into()),
+            },
+        }
+    }
+
+    /// The register's number of who did something.
+    pub(in super::super) fn by_kind(by: Option<&By>) -> u8 {
+        match by {
+            Some(By::ThisMachine) => 1,
+            Some(By::Peer { .. }) => 2,
+            Some(By::Other { .. }) => 3,
+            _ => 0,
         }
     }
 
@@ -503,7 +534,7 @@ mod served {
                     let (code, as_role) = inputs::<(String, u8)>(count, params)?;
                     let code = code.parse().map_err(|_| OcaStatus::ParameterOutOfRange)?;
                     let peer = s
-                        .approve_by(&who(cx), &code, role(as_role)?)
+                        .approve_by(who(cx), &code, role(as_role)?)
                         .map_err(refused)?;
                     output(out, &peer.name)
                 }
@@ -531,9 +562,11 @@ mod served {
                                     Stored::Viewer => 1,
                                     Stored::Operator => 2,
                                     Stored::Admin => 3,
+                                    _ => 0,
                                 },
                                 added: p.added,
-                                added_by: p.added_by,
+                                added_by: p.added_by.to_string(),
+                                added_by_kind: by_kind(Some(&p.added_by)),
                             })
                         })
                         .collect();
@@ -541,19 +574,18 @@ mod served {
                 }
                 REMOVE_PEER => {
                     let (fingerprint,) = inputs::<(String,)>(count, params)?;
-                    s.remove_by(&who(cx), &key(&fingerprint)?)
-                        .map_err(refused)?;
+                    s.remove_by(who(cx), &key(&fingerprint)?).map_err(refused)?;
                     Ok(0)
                 }
                 SET_PEER_ROLE => {
                     let (fingerprint, to) = inputs::<(String, u8)>(count, params)?;
-                    s.set_role_by(&who(cx), &key(&fingerprint)?, role(to)?)
+                    s.set_role_by(who(cx), &key(&fingerprint)?, role(to)?)
                         .map_err(refused)?;
                     Ok(0)
                 }
                 SET_DEVICE_LOCK => {
                     let (on,) = inputs::<(bool,)>(count, params)?;
-                    s.set_device_lock_by(&who(cx), on).map_err(refused)?;
+                    s.set_device_lock_by(who(cx), on).map_err(refused)?;
                     Ok(0)
                 }
                 BREAK_LOCK => {
@@ -567,9 +599,10 @@ mod served {
                 FOLLOW_KEY_CHANGE => {
                     let session = secure(cx)?;
                     let (chain,) = inputs::<(Vec<u8>,)>(count, params)?;
-                    let chain = Rotation::decode_chain(&chain).map_err(|_| OcaStatus::BadFormat)?;
-                    s.follow(session, &chain)
-                        .map_err(|_| OcaStatus::PermissionDenied)?;
+                    s.follow(session, &chain).map_err(|e| match e {
+                        FollowError::TooMany => OcaStatus::Busy,
+                        FollowError::Refused => OcaStatus::PermissionDenied,
+                    })?;
                     Ok(0)
                 }
                 GET_KEY_CHANGES => {

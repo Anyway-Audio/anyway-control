@@ -6,10 +6,9 @@
 
 use super::object::{AnywaySecurity, SECURITY_ONO, SECURITY_ROLE};
 use super::trust::{
-    Address, Approval, ApproveError, Approver, BookError, Challenge, Channel, Code, Decision,
-    DeviceKey, DeviceLock, Fingerprint, Hello, Invite, InviteId, Mode, Outcome, PairingError, Peer,
-    PeerBook, Purpose, Request, RequestId, Reveal, Role as Stored, Rotation, RotationError, Use,
-    MAX_CHAIN,
+    Address, ApproveError, Approver, BookError, By, Challenge, Channel, Code, Decision, DeviceKey,
+    DeviceLock, Fingerprint, Hello, Invite, InviteId, Mode, Outcome, PairingError, Peer, PeerBook,
+    Purpose, Request, RequestId, Reveal, Role as Stored, Rotation, MAX_CHAIN, MAX_PEERS,
 };
 use super::{rng, Folder, Identity};
 use anyway_control_device::model::{
@@ -22,14 +21,19 @@ use anyway_control_device::{
 use std::collections::BTreeMap;
 use std::fmt;
 use std::io;
+use std::net::IpAddr;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::task::Waker;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
-/// Who a change made by the host's own code is recorded as.
-const HERE: &str = "this computer";
+/// Key changes one session may show, at most: a controller has one chain, and
+/// shows it once.
+const MAX_KEY_CHANGES: u8 = 4;
+
+/// Addresses remembered to keep a place for: one a peer.
+const MAX_SEEN: usize = MAX_PEERS;
 
 /// Events kept for the host between two turns of the server.
 const MAX_EVENTS: usize = 256;
@@ -92,7 +96,9 @@ impl fmt::Display for ChangeError {
 
 impl std::error::Error for ChangeError {}
 
-/// Something to write in the device's history or show its owner.
+/// Something to write in the device's history or show its owner. Who did it
+/// is a [`By`], whose `Display` never lets a peer's name pass for this
+/// machine.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Event {
@@ -101,19 +107,19 @@ pub enum Event {
     Asked { request: Request, was_removed: bool },
     /// Digits were typed that no request has. `paused`: too many, and
     /// pairing pauses.
-    WrongCode { by: String, paused: bool },
+    WrongCode { by: By, paused: bool },
     /// A controller was approved.
-    Approved { peer: Peer, by: String },
+    Approved { peer: Peer, by: By },
     /// A controller was removed; its sessions are closed.
-    Removed { peer: Peer, by: String },
+    Removed { peer: Peer, by: By },
     /// A controller's role was changed.
-    RoleChanged { peer: Peer, by: String },
+    RoleChanged { peer: Peer, by: By },
     /// A controller changed its key.
     PeerRotated { peer: Peer },
     /// The mode was changed, on this machine.
     ModeChanged(Mode),
     /// The device lock was set (true) or taken off.
-    Lock { on: bool, by: String },
+    Lock { on: bool, by: By },
     /// The device has a new key.
     KeyChanged(Fingerprint),
 }
@@ -138,6 +144,8 @@ struct Open {
     approved: bool,
     /// Its peer was removed: it is to be closed.
     ended: bool,
+    /// Key changes it has shown.
+    key_changes: u8,
 }
 
 struct State {
@@ -155,6 +163,8 @@ struct State {
     object: Option<Handle<AnywaySecurity>>,
     port: u16,
     sessions: BTreeMap<SessionId, Open>,
+    /// Where approved controllers were last seen, oldest first.
+    seen: Vec<(Fingerprint, IpAddr)>,
     locks_to_break: Vec<u32>,
     break_every_lock: bool,
     events: Vec<Event>,
@@ -168,6 +178,24 @@ struct Shared {
     dirty: AtomicBool,
     started: Instant,
     fault: Option<&'static str>,
+}
+
+/// What [`ServerBuilder::security`](crate::device::ServerBuilder::security)
+/// takes: a [`Security`], or the answer of [`Security::open_folder`] as it
+/// is, so that a store that did not open stops the server and is not passed
+/// over.
+pub struct Opened(pub(crate) io::Result<Security>);
+
+impl From<Security> for Opened {
+    fn from(security: Security) -> Opened {
+        Opened(Ok(security))
+    }
+}
+
+impl From<io::Result<Security>> for Opened {
+    fn from(security: io::Result<Security>) -> Opened {
+        Opened(security)
+    }
 }
 
 /// A device's secure control: hand it to
@@ -199,9 +227,10 @@ fn today() -> u64 {
 
 fn role_of(r: Stored) -> Role {
     match r {
-        Stored::Viewer => Role::Viewer,
         Stored::Operator => Role::Operator,
         Stored::Admin => Role::Admin,
+        // A role not known here gives the least.
+        _ => Role::Viewer,
     }
 }
 
@@ -226,6 +255,21 @@ impl State {
         Ok(())
     }
 
+    /// Remembers where an approved controller's session comes from.
+    fn saw(&mut self, key: &Fingerprint) {
+        let from = self.sessions.values().find_map(|o| {
+            let ours = o.facts.channel.as_ref().is_some_and(|c| c.peer == *key);
+            o.facts.base.peer.filter(|_| ours)
+        });
+        if let (Some(from), Some(_)) = (from, self.book.role(key)) {
+            self.seen.retain(|(k, _)| k != key);
+            if self.seen.len() >= MAX_SEEN {
+                self.seen.remove(0);
+            }
+            self.seen.push((*key, from.ip().to_canonical()));
+        }
+    }
+
     fn event(&mut self, event: Event) {
         if self.events.len() < MAX_EVENTS {
             self.events.push(event);
@@ -240,7 +284,8 @@ impl State {
                 _ if facts.trusted => Some((principal, facts.base.role)),
                 Mode::Open => Some((principal, facts.base.role)),
                 Mode::Secure => Some((principal, facts.base.role.min(Role::Viewer))),
-                Mode::SecureStrict => None,
+                // Strict, and any mode not known here.
+                _ => None,
             };
         };
         principal.id = Some(channel.peer.0);
@@ -292,6 +337,15 @@ impl State {
                         .is_some_and(|c| self.book.role(&c.peer).is_some())
             })
     }
+}
+
+/// Why a key change was not followed. Not told in more detail: anyone may
+/// ask.
+pub(super) enum FollowError {
+    /// It does not lead from an approved key here, or was not saved.
+    Refused,
+    /// This session has shown too many.
+    TooMany,
 }
 
 /// Whether a command acts on every other controller at once: silencing the
@@ -391,6 +445,7 @@ impl Security {
                 object: None,
                 port: 0,
                 sessions: BTreeMap::new(),
+                seen: Vec::new(),
                 locks_to_break: Vec::new(),
                 break_every_lock: false,
                 events: Vec::new(),
@@ -406,7 +461,12 @@ impl Security {
     /// A device's secure control kept in the folder at `path`: a new folder
     /// gets a key and an open store ([`Mode::Open`]). A store that does not
     /// read is never taken as open ([`Security::fault`]); a key that does
-    /// not read, or that others can read, is an error.
+    /// not read, a folder that is not this account's alone to write, or a
+    /// file others can read is an error. **Do not serve without it then**:
+    /// that would be a device open to everyone. Pass the answer, the error
+    /// too, to [`ServerBuilder::security`](crate::device::ServerBuilder::security),
+    /// which refuses to start.
+    #[must_use = "a server without it is open to everyone: pass it to ServerBuilder::security, the error too"]
     pub fn open_folder(name: &str, path: impl Into<PathBuf>) -> io::Result<Security> {
         let mut folder = Folder::new(path)?;
         let l = folder.load()?;
@@ -495,7 +555,7 @@ impl Security {
     /// For a local command only.
     pub fn recover(&self) -> Result<(), ChangeError> {
         self.break_locks();
-        self.set_device_lock_by(HERE, false)?;
+        self.set_device_lock_by(By::ThisMachine, false)?;
         self.set_mode(Mode::Open)
     }
 
@@ -507,21 +567,18 @@ impl Security {
     /// Sets or takes off the device lock: while on, operators change
     /// nothing; admins still can.
     pub fn set_device_lock(&self, on: bool) -> Result<(), ChangeError> {
-        self.set_device_lock_by(HERE, on)
+        self.set_device_lock_by(By::ThisMachine, on)
     }
 
-    pub(super) fn set_device_lock_by(&self, by: &str, on: bool) -> Result<(), ChangeError> {
+    pub(super) fn set_device_lock_by(&self, by: By, on: bool) -> Result<(), ChangeError> {
         let mut s = self.state();
         if s.book.lock.is_some() == on {
             return Ok(());
         }
         let mut book = s.book.clone();
-        book.lock = on.then(|| DeviceLock {
-            by: by.into(),
-            at: today(),
-        });
+        book.lock = on.then(|| DeviceLock::new(by.clone(), today()));
         s.commit(book)?;
-        s.event(Event::Lock { on, by: by.into() });
+        s.event(Event::Lock { on, by });
         self.changed(s);
         Ok(())
     }
@@ -564,48 +621,39 @@ impl Security {
     /// Approves the controller that shows `code`, with `role`. Its open
     /// session has the role at once.
     pub fn approve(&self, code: &Code, role: Stored) -> Result<Peer, ChangeError> {
-        self.approve_by(HERE, code, role)
+        self.approve_by(By::ThisMachine, code, role)
     }
 
     pub(super) fn approve_by(
         &self,
-        by: &str,
+        by: By,
         code: &Code,
         role: Stored,
     ) -> Result<Peer, ChangeError> {
         let now = self.now();
         let mut s = self.state();
-        let Approval { request, channel } = match s.approver.approve(now, code) {
+        let approval = match s.approver.approve(now, code) {
             Ok(a) => a,
             Err(e) => {
                 if e != ApproveError::NothingAsks {
                     let paused = e == ApproveError::Paused;
-                    s.event(Event::WrongCode {
-                        by: by.into(),
-                        paused,
-                    });
+                    s.event(Event::WrongCode { by, paused });
                     self.changed(s);
                 }
                 return Err(ChangeError::Code(e));
             }
         };
-        let peer = Peer {
-            key: request.fingerprint,
-            name: request.name,
-            r#use: Use::Control { role },
-            added: today(),
-            added_by: by.into(),
-            was: Vec::new(),
-        };
+        let peer = approval.peer(role, today(), by.clone());
         let mut book = s.book.clone();
         book.approve(peer.clone()).map_err(ChangeError::Book)?;
         s.commit(book)?;
         for open in s.sessions.values_mut() {
-            open.approved |= open.facts.channel.as_ref() == Some(&channel);
+            open.approved |= open.facts.channel.as_ref() == Some(&approval.channel);
         }
+        s.saw(&approval.channel.peer);
         s.event(Event::Approved {
             peer: peer.clone(),
-            by: by.into(),
+            by,
         });
         self.changed(s);
         Ok(peer)
@@ -627,17 +675,17 @@ impl Security {
     /// Removes the peer that holds or ever held `key`, and closes its
     /// sessions. It is a stranger from then on.
     pub fn remove(&self, key: &Fingerprint) -> Result<Peer, ChangeError> {
-        self.remove_by(HERE, key)
+        self.remove_by(By::ThisMachine, key)
     }
 
-    pub(super) fn remove_by(&self, by: &str, key: &Fingerprint) -> Result<Peer, ChangeError> {
+    pub(super) fn remove_by(&self, by: By, key: &Fingerprint) -> Result<Peer, ChangeError> {
         let mut s = self.state();
         let mut book = s.book.clone();
         let peer = book.remove(key, today()).ok_or(ChangeError::Unknown)?;
         s.commit(book)?;
         s.event(Event::Removed {
             peer: peer.clone(),
-            by: by.into(),
+            by,
         });
         // Closed, not lowered: a stolen laptop's session ends.
         for open in s.sessions.values_mut() {
@@ -652,12 +700,12 @@ impl Security {
 
     /// Changes an approved controller's role, its open sessions' too.
     pub fn set_role(&self, key: &Fingerprint, role: Stored) -> Result<(), ChangeError> {
-        self.set_role_by(HERE, key, role)
+        self.set_role_by(By::ThisMachine, key, role)
     }
 
     pub(super) fn set_role_by(
         &self,
-        by: &str,
+        by: By,
         key: &Fingerprint,
         role: Stored,
     ) -> Result<(), ChangeError> {
@@ -668,10 +716,7 @@ impl Security {
         }
         s.commit(book)?;
         if let Some(peer) = s.book.get(key).cloned() {
-            s.event(Event::RoleChanged {
-                peer,
-                by: by.into(),
-            });
+            s.event(Event::RoleChanged { peer, by });
         }
         self.changed(s);
         Ok(())
@@ -788,25 +833,25 @@ impl Security {
         } else {
             Outcome::Refused
         };
-        Decision {
-            outcome,
-            name: s.name.clone(),
-        }
+        Decision::new(outcome, s.name.clone())
     }
 
-    pub(super) fn follow(
-        &self,
-        session: SessionId,
-        chain: &[Rotation],
-    ) -> Result<(), RotationError> {
+    pub(super) fn follow(&self, session: SessionId, chain: &[u8]) -> Result<(), FollowError> {
         let mut s = self.state();
-        let channel = Self::channel(&s, session).ok_or(RotationError::NotTheSession)?;
+        let open = s.sessions.get_mut(&session).ok_or(FollowError::Refused)?;
+        if open.key_changes >= MAX_KEY_CHANGES {
+            return Err(FollowError::TooMany);
+        }
+        open.key_changes += 1;
+        let channel = open.facts.channel.clone().ok_or(FollowError::Refused)?;
         let mut book = s.book.clone();
-        book.rotate(&channel.peer, chain)?;
+        book.rotate(&channel.peer, chain)
+            .map_err(|_| FollowError::Refused)?;
         if book == s.book {
             return Ok(());
         }
-        s.commit(book).map_err(|_| RotationError::Unknown)?;
+        s.commit(book).map_err(|_| FollowError::Refused)?;
+        s.saw(&channel.peer);
         if let Some(peer) = s.book.get(&channel.peer).cloned() {
             s.event(Event::PeerRotated { peer });
         }
@@ -833,21 +878,19 @@ impl Security {
 
     pub(super) fn info(&self) -> super::object::SecurityInfo {
         let s = self.state();
+        let by = s.book.lock.as_ref().map(|l| &l.by);
         super::object::SecurityInfo {
             mode: match s.book.mode {
                 Mode::Open => 0,
                 Mode::Secure => 1,
-                Mode::SecureStrict => 2,
+                // Mode has no other: a new one is to be numbered here.
+                _ => 2,
             },
             fingerprint: s.key.fingerprint().to_string(),
             port: s.port,
             locked: s.book.lock.is_some(),
-            locked_by: s
-                .book
-                .lock
-                .as_ref()
-                .map(|l| l.by.clone())
-                .unwrap_or_default(),
+            locked_by: by.map(By::to_string).unwrap_or_default(),
+            locked_by_kind: super::object::by_kind(by),
             has_admin: s.book.has_admin(),
         }
     }
@@ -862,6 +905,17 @@ impl Security {
     pub(crate) fn tls(&self) -> (Arc<rustls::ServerConfig>, Fingerprint) {
         let s = self.state();
         (Arc::clone(&s.tls), s.key.fingerprint())
+    }
+
+    /// Whether a connection from `ip` has one of the places kept for this
+    /// machine and for where approved controllers were last seen.
+    pub(crate) fn keeps_a_place(&self, ip: IpAddr) -> bool {
+        let ip = ip.to_canonical();
+        let s = self.state();
+        (ip.is_loopback() && s.trust_this_machine)
+            || s.seen
+                .iter()
+                .any(|(k, at)| *at == ip && s.book.role(k).is_some())
     }
 
     /// Puts the rule and the object on the device, as its server starts.
@@ -940,8 +994,14 @@ impl Security {
             facts,
             approved: false,
             ended: false,
+            key_changes: 0,
         };
-        self.state().sessions.insert(session, open);
+        let key = open.facts.channel.as_ref().map(|c| c.peer);
+        let mut s = self.state();
+        s.sessions.insert(session, open);
+        if let Some(key) = key {
+            s.saw(&key);
+        }
     }
 
     /// Has [`Security::settle`] called again when something changes from

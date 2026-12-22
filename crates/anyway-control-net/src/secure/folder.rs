@@ -16,12 +16,18 @@ const BOOK: &str = "trust.json";
 /// A folder holding this device's key (`device.key`, PKCS #8), its key
 /// changes (`device.rotations`) and the store of approved peers
 /// (`trust.json`). On Unix the folder is made with mode 0700 and the files
-/// with 0600, and a key or store that others may read or write is refused.
+/// with 0600. A folder that is there already must be this account's and
+/// writable by nobody else (whoever can write in it can put a key and a
+/// store of their own there); a file must be this account's, and nobody
+/// else's to read or write. Anything else is an error.
 /// On Windows the files take the folder's rights: use a folder of the
 /// program's own account.
 #[derive(Clone, Debug)]
 pub struct Folder {
     path: PathBuf,
+    /// This account, as the owner of the files it makes here.
+    #[cfg(unix)]
+    owner: u32,
 }
 
 /// What a folder held.
@@ -40,7 +46,8 @@ fn bad(path: &Path, what: &str) -> io::Error {
 }
 
 impl Folder {
-    /// The folder at `path`, made when it is not there.
+    /// The folder at `path`, made when it is not there and checked when it
+    /// is.
     pub fn new(path: impl Into<PathBuf>) -> io::Result<Folder> {
         let path = path.into();
         let mut make = fs::DirBuilder::new();
@@ -48,12 +55,45 @@ impl Folder {
         #[cfg(unix)]
         std::os::unix::fs::DirBuilderExt::mode(&mut make, 0o700);
         make.create(&path)?;
-        Ok(Folder { path })
+        #[cfg(unix)]
+        let owner = {
+            use std::os::unix::fs::MetadataExt;
+            let owner = Folder::account(&path)?;
+            let folder = fs::metadata(&path)?;
+            if folder.uid() != owner {
+                return Err(bad(&path, "the folder belongs to another account"));
+            }
+            if folder.mode() & 0o022 != 0 {
+                return Err(bad(&path, "others can write in the folder: chmod 700 it"));
+            }
+            owner
+        };
+        Ok(Folder {
+            path,
+            #[cfg(unix)]
+            owner,
+        })
+    }
+
+    /// The account this program makes files as, seen on a file it makes in
+    /// the folder.
+    #[cfg(unix)]
+    fn account(path: &Path) -> io::Result<u32> {
+        use std::os::unix::fs::MetadataExt;
+        let probe = path.join("account.new");
+        match fs::remove_file(&probe) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+            _ => {}
+        }
+        let file = fs::File::create_new(&probe)?;
+        let owner = file.metadata().map(|m| m.uid());
+        fs::remove_file(&probe)?;
+        owner
     }
 
     /// A file's bytes, `None` when it is not there. Never through a
-    /// symbolic link, never one that others can read or write, never more
-    /// than `most` bytes.
+    /// symbolic link, never one that is another account's or that others can
+    /// read or write, never more than `most` bytes.
     fn read(&self, name: &str, most: usize) -> io::Result<Option<Vec<u8>>> {
         let path = self.path.join(name);
         let meta = match fs::symlink_metadata(&path) {
@@ -67,8 +107,13 @@ impl Folder {
         let file = fs::File::open(&path)?;
         #[cfg(unix)]
         {
-            use std::os::unix::fs::PermissionsExt;
-            if file.metadata()?.permissions().mode() & 0o077 != 0 {
+            use std::os::unix::fs::MetadataExt;
+            // Of the file opened, not of the name.
+            let meta = file.metadata()?;
+            if meta.uid() != self.owner {
+                return Err(bad(&path, "it belongs to another account"));
+            }
+            if meta.mode() & 0o077 != 0 {
                 return Err(bad(&path, "others can read or write it: chmod 600 it"));
             }
         }
@@ -187,5 +232,24 @@ impl Keeper for Folder {
         // First, as `load` drops links the key did not follow.
         self.write(ROTATIONS, &chain)?;
         self.write(KEY, &key.to_pkcs8_der())
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    /// A file or folder of another account is refused; made to look so by
+    /// another idea of who this account is.
+    #[test]
+    fn another_accounts_files_are_refused() {
+        let at = std::env::temp_dir().join(format!("anyway-folder-{}", std::process::id()));
+        let mut folder = Folder::new(&at).unwrap();
+        folder.load().unwrap();
+        folder.load().unwrap();
+        folder.owner = folder.owner.wrapping_add(1);
+        let refused = folder.load().err().map(|e| e.to_string());
+        fs::remove_dir_all(&at).unwrap();
+        assert!(refused.unwrap().contains("another account"));
     }
 }

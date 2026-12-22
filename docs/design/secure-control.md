@@ -117,8 +117,18 @@ self-signed certificate on its P-256 key; its names, dates and issuer are
 not looked at, so a wrong clock breaks nothing. The fingerprint is the
 SHA-256 of the key's SubjectPublicKeyInfo with the point uncompressed. No
 session is resumed and no early data is taken: every connection proves both
-keys again. At most 16 handshakes run at once on a listener, 4 from one
-address, 5 s each. Inside is OCP.1, unchanged.
+keys again. Inside is OCP.1, unchanged.
+
+A connection first waits for its first byte, for 1 s at most, which costs
+the device next to nothing. Then it runs its handshake, for 5 s at most,
+which costs a signature. For strangers there are 64 places to wait (16 from
+one address) and 16 to run (4 from one address); the oldest that says
+nothing makes way for a new one, and so does a handshake older than 0.5 s
+when its place is wanted. **This machine, and the addresses approved
+controllers were last seen at, have places of their own** (32 and 8), which
+no stranger elsewhere can take. A stranger behind the same address as an
+approved controller (one NAT) shares them, and is held by the same rule.
+Where controllers were seen is forgotten at a restart.
 
 ## Pairing: the six digits
 
@@ -161,7 +171,8 @@ commitment is the correction.
 strangers in a burst, then one a minute, so an attacker gets at most 8 draws
 in the life of one code: 8 in a million for each time a person pairs. At
 most 4 requests wait. Three wrong codes in a row drop every request and
-pause pairing for 60 s. Typed digits are compared in constant time and
+pause pairing for 60 s; a wrong code 10 minutes after the last one counts as
+the first. Typed digits are compared in constant time and
 against every waiting request; two requests with the same digits are both
 left out. All of this is in memory and by a clock that only goes forward.
 
@@ -200,16 +211,42 @@ line on its way.
 
 `Security::open_folder` keeps three files, on Unix with mode 0600 in a
 folder with mode 0700; files others can read or write are refused, as are
-symbolic links. Each is replaced whole. A change is saved before it holds;
+symbolic links and files of another account. A folder that is already there
+must be this account's, and nobody else may write in it. Each file is
+replaced whole. A change is saved before it holds;
 one that cannot be saved is not made.
 
 - `device.key`: the private key, PKCS #8, not encrypted.
 - `device.rotations`: the signed changes of this device's key.
 - `trust.json`: the mode, the device lock, the approved peers (key, name,
   what for, role, when, by whom, earlier keys) and the removed keys. JSON,
-  `"anyway_trust": 1`. Read strictly: an unknown field or role, a key twice
-  or a list too long makes the whole file damaged. At most 64 peers and 256
-  removed keys.
+  `"anyway_trust": 1`. Read strictly: an unknown field, a key twice or a
+  list too long makes the whole file damaged. One exception: when an older
+  program meets a peer approved for something it does not know in every
+  detail (a new use, a new role, a new condition), that one peer gets
+  nothing, the others keep what they have, and its entry is written back as
+  it was. At most 64 peers and 256 removed keys.
+
+Who did something is kept as what it is (`By`): this machine, an approved
+peer with its key, or anyone else. A controller that calls itself "this
+computer" is still shown as a peer, with its key beside the name, and AES70
+gives the kind as a number.
+
+**A store that cannot be opened stops the server.** When the folder or a
+file in it is not this account's alone, or the key does not read, there is
+nothing to serve with, and serving without it would be a device open to
+everyone. `ServerBuilder::security` takes the answer of `open_folder` as it
+is; given an error, `start` fails with it before it binds a port. (A store
+that opens but is damaged or gone is the other case, below: the device
+serves, secured, with nobody approved.) An error that keeps a device off
+the network is noticed and put right; one that opens it is not.
+
+**An old copy put back is believed.** Whoever can write the folder, or
+restores a backup of it, brings back what it says: a controller removed
+since is approved again. Nothing in the file can tell, since every part of
+it is as old as the rest. After restoring a backup, look through the
+approved peers. A count kept outside the file (in the operating system's
+key store, or in hardware) would show it; there is none yet.
 
 A device with other storage implements `secure::Keeper`. Keychain (macOS,
 iOS) and DPAPI (Windows) are not built; on Windows the files have the
@@ -225,7 +262,9 @@ was off keeps the controller until it is removed there too.
 **Changing a key** without pairing again: the old key signs for the new and
 the new for the old. A device follows such a chain (8 changes at most) only
 in a session that proves the last key, and only from a key it has approved
-now; the old key is a stranger's from then on. A controller does the same
+now. Anyone may show it one, so it checks no signature before it knows that
+the chain leads from an approved key to the session's, and takes 4 a session
+at most; the old key is a stranger's from then on. A controller does the same
 with a device it knows (`connect_known`). Whoever stole a key can also sign
 for a key of their own, so for a stolen key the answer is removal, or
 `start_over` for the device: a new key nothing vouches for, and nobody
@@ -243,6 +282,8 @@ approved.
 - This machine (loopback) is an admin in every mode. A host behind a proxy
   or a port forward, where strangers arrive from loopback, says so with
   `trust_this_machine(false)`.
+- A device that stalled (a sleeping machine, a busy one) reads what is
+  waiting before it closes anyone for silence.
 - `Security::recover`, for a local command: open, unlocked, every AES70
   lock broken, peers kept.
 - A store that is damaged, from a newer version or gone beside a key never
@@ -261,20 +302,22 @@ approved.
 | **A stranger who guesses** digits, or floods with requests | Guessing: the limits above. Strangers cannot keep out a controller with a pairing line, or an admin's session. | Strangers can use up the requests, so that a controller *without* a line waits. |
 | **A stolen pairing line** | Getting in: the digits. | One wasted request, which the admin sees. |
 | **A stolen laptop or phone** | After removal: everything, at once, at each device that was told. | Until then it has its role. There is no list shared between devices yet. |
-| **A stolen or copied device** (its disk, a backup) | It does not hold any other device's key. | Its key: someone can pose as that device to its controllers until they forget it. Files are not encrypted. |
+| **A stolen or copied device** (its disk, a backup) | It does not hold any other device's key. | Its key: someone can pose as that device to its controllers until they forget it. Files are not encrypted. An old copy of the store, put back, approves again whoever was removed since. |
 | **An account on the device's machine** | Nothing, on purpose: that is the owner's way back. | A local program is an admin over loopback. |
 | **A proxy or port forward on the device's machine** | With `trust_this_machine(false)`: its clients are strangers. | By default they arrive from loopback and are admins. |
 | **A web page in someone's browser** | Another site: the web listener's `Host` and `Origin` rules, as before. A page of another host open on the device's *own* machine, over loopback: a stranger. | A page over plain HTTP cannot be approved yet, so in `Secure` the control page changes things only on the device's own machine. |
 | **An operator** | Changing settings, names, the clock, who is approved; changing anything while the device lock is on; locking a block or the whole device. | It can lock what it may operate; an admin breaks that lock (`BreakLock`). |
 | **An approved admin gone bad** | Changing the mode or taking the last way in. | Everything else, approving friends included. The host's events say who did what. |
 | **Broken or hostile input** | Every parser is bounded, tested with any input and fuzzed; `unsafe` is forbidden in both crates. | A fault in ring, rustls or p256. p256 states that it has not been audited; it signs and checks key changes and makes the key, and the TLS session does not use it. |
-| **Floods** | Handshakes, requests, sessions and lines are bounded, and approved controllers keep their share of the sessions. | Enough traffic still fills a network, and handshakes cost processor time in the task that serves control: on a small device a flood of them slows every controller. |
+| **Floods** | Handshakes, requests, sessions and lines are bounded. This machine and the addresses of approved controllers have places of their own, and approved controllers keep their share of the sessions. | Enough traffic still fills a network, and handshakes cost processor time in the task that serves control: on a small device a flood of them slows every controller. |
 | **PTP, SAP, mDNS, NMOS** | Nothing. | Not covered here. NMOS is the host's to hold to the mode. Discovery says where to look, never whom to trust. |
 
 ## What a host does (Anyway Route, others)
 
 1. Turn on feature `secure`; `Security::open_folder` beside its settings,
-   `ServerBuilder::security`, `secure_tcp`. Show `fault()`.
+   its answer, the error too, to `ServerBuilder::security`, and
+   `secure_tcp`. **Never start the control listener without it because it
+   did not open.** Show `fault()`.
 2. Give local commands, and a page on the device's own machine, for: who
    asks, approve (digits and role), refuse, list, remove, role, mode, device
    lock, break locks, pairing line, change key, start over, recover. Never offer the mode
@@ -307,4 +350,8 @@ approved.
 - **ring or aws-lc-rs.** rustls now marks its ring provider as lacking
   post-quantum key exchange. It does not weaken who may change a device.
   Weigh it before audio keys cross this channel.
+- **`p256` has had no independent audit** (it says so itself). It makes the
+  key and signs and checks key changes; TLS uses ring. Weigh it again with
+  ring.
+- **An old store put back** is not noticed (above): a count outside the file.
 - Key stores of macOS, iOS and Windows.

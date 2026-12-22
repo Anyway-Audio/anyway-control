@@ -118,11 +118,13 @@ with capability bit 17: AddPort adds a port after the last of its direction
 
 Class version 1. The blobs are the messages of the crate `anyway-trust`.
 Needs marked "owner" are met only by an approved admin or the device's own
-machine, in the open mode too.
+machine, in the open mode too. Who did something comes with its kind
+(`LockedByKind`, `AddedByKind`): 0 nobody or unknown, 1 the device's own
+machine, 2 an approved controller, 3 anyone else.
 
 | ID | Member | Need |
 |---|---|---|
-| m 3.1 | GetSecurityInfo | Read. Mode (0 open, 1 secure, 2 secure-strict), fingerprint, secure port (0 none), locked, by whom, whether an admin is approved |
+| m 3.1 | GetSecurityInfo | Read. Mode (0 open, 1 secure, 2 secure-strict), fingerprint, secure port (0 none), locked, by whom, the kind of who, whether an admin is approved |
 | m 3.2 | RequestPairing(hello) | Read, over the secure transport only |
 | m 3.3 | RevealPairing(reveal) | Read, over the secure transport only |
 | m 3.4 | GetPairingDecision | Read, over the secure transport only |

@@ -5,8 +5,8 @@
 
 use anyway_trust::rand_core::{TryCryptoRng, TryRng};
 use anyway_trust::{
-    Address, Approver, Channel, Decision, DeviceKey, DeviceLock, Fingerprint, Mode, Outcome, Peer,
-    PeerBook, Purpose, Requester, Role, Rotation, Use,
+    Address, Approver, By, Channel, Decision, DeviceKey, DeviceLock, Fingerprint, Mode, Outcome,
+    Peer, PeerBook, Purpose, Requester, Role, Rotation, Use,
 };
 use std::fs;
 
@@ -71,10 +71,7 @@ fn main() {
             shown.code(0).unwrap().to_string().as_bytes(),
         );
     }
-    let decision = Decision {
-        outcome: Outcome::Approved,
-        name: "Hall rack".into(),
-    };
+    let decision = Decision::new(Outcome::Approved, "Hall rack");
     put("pairing_messages", "decision", &decision.encode());
     put(
         "pairing_limits",
@@ -88,6 +85,7 @@ fn main() {
         Rotation::sign(&keys[1], &keys[2]),
     ];
     put("key_change", "one", &steps[0].encode());
+    let both = [steps[0].encode(), steps[1].encode()].concat();
     put(
         "key_change",
         "two",
@@ -102,26 +100,25 @@ fn main() {
         Use::Device {},
     ];
     for (n, r#use) in uses.into_iter().enumerate() {
-        let peer = Peer {
-            key: if n == 0 {
-                steps[0].old()
-            } else {
-                Fingerprint([n as u8; 32])
-            },
-            name: "FOH".into(),
-            r#use,
-            added: 1,
-            added_by: "me".into(),
-            was: Vec::new(),
+        let key = if n == 0 {
+            steps[0].old()
+        } else {
+            Fingerprint([n as u8; 32])
         };
+        let peer = Peer::new(key, "FOH", r#use, 1, By::ThisMachine);
         book.approve(peer).unwrap();
     }
-    book.rotate(&steps[1].new_key(), &steps).unwrap();
+    book.rotate(&steps[1].new_key(), &both).unwrap();
     book.remove(&Fingerprint([1; 32]), 2).unwrap();
     book.mode = Mode::Secure;
-    book.lock = Some(DeviceLock {
-        by: "FOH".into(),
-        at: 3,
-    });
+    book.lock = Some(DeviceLock::new(
+        By::Peer {
+            name: "FOH".into(),
+            key: steps[1].new_key(),
+        },
+        3,
+    ));
     put("trust_book", "full", book.to_json().as_bytes());
+    let newer = book.to_json().replace("\"admin\"", "\"steward\"");
+    put("trust_book", "newer", newer.as_bytes());
 }

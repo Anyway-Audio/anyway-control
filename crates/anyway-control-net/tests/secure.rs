@@ -24,7 +24,7 @@ use anyway_control_net::secure::controller::{
 };
 use anyway_control_net::secure::object::{self as o, ApprovedPeer, PairingRequest, SecurityInfo};
 use anyway_control_net::secure::trust::{
-    Address, ApproveError, Code, DeviceKey, Fingerprint, Peer, PeerBook, Role, Rotation, Use,
+    Address, ApproveError, By, Code, DeviceKey, Fingerprint, Peer, PeerBook, Role, Rotation, Use,
 };
 use anyway_control_net::secure::{ChangeError, Event, Keeper, Memory, Mode, Security};
 use std::io;
@@ -115,6 +115,10 @@ async fn call<P: Params, R: Params + Send + 'static>(
 ) -> Result<R, Error> {
     let call = Call::new(ono, method, params, |n, b| R::decode_params(n, b));
     timeout(PATIENCE, c.call(call)).await.expect("no answer")
+}
+
+fn is_foh(by: &By) -> bool {
+    matches!(by, By::Peer { name, .. } if name == "FOH")
 }
 
 /// The status a call was refused with.
@@ -276,7 +280,7 @@ async fn this_machine_is_the_way_back() {
             .unwrap();
         set(&c, rig.gain).await.unwrap();
     }
-    assert_eq!(rig.security.device_lock().unwrap().by, "this computer");
+    assert_eq!(rig.security.device_lock().unwrap().by, By::ThisMachine);
     rig.security.recover().unwrap();
     assert_eq!(
         (rig.security.mode(), rig.security.device_lock()),
@@ -452,10 +456,10 @@ async fn an_admin_approves_over_aes70() {
     let events = rig.events.lock().unwrap().clone();
     assert!(events
         .iter()
-        .any(|e| matches!(e, Event::Approved { peer, by } if peer.name == "Phone" && by == "FOH")));
+        .any(|e| matches!(e, Event::Approved { peer, by } if peer.name == "Phone" && is_foh(by))));
     assert!(events
         .iter()
-        .any(|e| matches!(e, Event::WrongCode { by, paused: false } if by == "FOH")));
+        .any(|e| matches!(e, Event::WrongCode { by, paused: false } if is_foh(by))));
 }
 
 /// Asking to pair works over the secure transport only.
@@ -631,7 +635,7 @@ async fn the_device_lock_stops_operators_not_admins() {
     let (info,): (SecurityInfo,) = call(&stranger, o::SECURITY_ONO, o::GET_SECURITY_INFO, &())
         .await
         .unwrap();
-    assert_eq!((info.locked, info.locked_by.as_str()), (true, "FOH"));
+    assert_eq!((info.locked, info.locked_by_kind), (true, 2));
     call::<_, ()>(&admin, o::SECURITY_ONO, o::SET_DEVICE_LOCK, &lock(false))
         .await
         .unwrap();
@@ -800,14 +804,13 @@ async fn the_wire_is_tls_and_the_listener_is_bounded() {
 
 fn known(device: Fingerprint) -> PeerBook {
     let mut book = PeerBook::new();
-    book.approve(Peer {
-        key: device,
-        name: "Hall rack".into(),
-        r#use: Use::Device {},
-        added: 0,
-        added_by: "me".into(),
-        was: Vec::new(),
-    })
+    book.approve(Peer::new(
+        device,
+        "Hall rack",
+        Use::Device {},
+        0,
+        By::ThisMachine,
+    ))
     .unwrap();
     book
 }
@@ -1232,4 +1235,194 @@ async fn this_machine_by_label_alone_locks_nobody_out() {
     assert_eq!(refused(get(&here, rig.gain).await), OcaStatus::Locked);
     rig.security.break_locks();
     get(&here, rig.gain).await.unwrap();
+}
+
+// ---- What the security review found ----
+
+/// F1: key changes are for approved controllers. A stranger's cost the
+/// device nothing and are taken a few times a session at most.
+#[tokio::test]
+async fn a_strangers_key_changes_cost_nothing() {
+    let rig = on_the_network().await;
+    let keys: Vec<DeviceKey> = (0..9).map(|_| key()).collect();
+    let chain: Vec<u8> = keys
+        .windows(2)
+        .flat_map(|w| Rotation::sign(&w[0], &w[1]).encode())
+        .collect();
+    let stranger = tls(&rig, &keys[8]).await;
+    let mut answers = Vec::new();
+    for _ in 0..10 {
+        let shown = (chain.clone(),);
+        let r = call::<_, ()>(&stranger, o::SECURITY_ONO, o::FOLLOW_KEY_CHANGE, &shown);
+        answers.push(refused(r.await));
+    }
+    assert_eq!(answers[0], OcaStatus::PermissionDenied);
+    assert_eq!(answers[9], OcaStatus::Busy, "{answers:?}");
+}
+
+/// F8: a controller that calls itself "this computer" is on record as the
+/// controller it is, in the store, the events and what others are told.
+#[tokio::test]
+async fn a_name_does_not_pass_for_this_machine() {
+    let rig = on_the_network().await;
+    let k = key();
+    let admin = pair(&rig, &k, "this computer", Role::Admin).await;
+    call::<_, ()>(&admin, o::SECURITY_ONO, o::SET_DEVICE_LOCK, &(true,))
+        .await
+        .unwrap();
+    let by = rig.security.device_lock().unwrap().by;
+    assert!(matches!(&by, By::Peer { key, .. } if *key == k.fingerprint()));
+    let (info,): (SecurityInfo,) = call(&admin, o::SECURITY_ONO, o::GET_SECURITY_INFO, &())
+        .await
+        .unwrap();
+    assert_eq!(info.locked_by_kind, 2);
+    assert_ne!(info.locked_by, By::ThisMachine.to_string());
+    let (peers,): (Vec<ApprovedPeer>,) = call(&admin, o::SECURITY_ONO, o::GET_PEERS, &())
+        .await
+        .unwrap();
+    assert_eq!(peers[0].added_by_kind, 1);
+    let events = rig.events.lock().unwrap().clone();
+    let locked = |e: &Event| matches!(e, Event::Lock { on: true, by: b } if *b == by);
+    assert!(events.iter().any(locked));
+}
+
+/// F6: a store that does not open stops the server, before it binds
+/// anything.
+#[cfg(unix)]
+#[tokio::test]
+async fn no_store_no_server() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = Dir::new("refuses");
+    drop(dir.open().unwrap());
+    let key = dir.0.join("device.key");
+    std::fs::set_permissions(&key, std::fs::Permissions::from_mode(0o644)).unwrap();
+    let started = Server::builder(Device::new(DeviceInfo::default(), Limits::default()))
+        .tcp((Ipv4Addr::LOCALHOST, 0).into())
+        .security(dir.open())
+        .start()
+        .await;
+    let e = started.unwrap_err().to_string();
+    assert!(e.contains("chmod 600"), "{e}");
+}
+
+/// F5: a folder others can write in is not used.
+#[cfg(unix)]
+#[test]
+fn a_folder_of_others_is_refused() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = Dir::new("folder");
+    std::fs::create_dir_all(&dir.0).unwrap();
+    let mode = |m| std::fs::set_permissions(&dir.0, std::fs::Permissions::from_mode(m)).unwrap();
+    for bad in [0o777, 0o770, 0o720] {
+        mode(bad);
+        let e = dir.open().unwrap_err().to_string();
+        assert!(e.contains("others can write"), "{e}");
+    }
+    assert_eq!(std::fs::read_dir(&dir.0).unwrap().count(), 0);
+    mode(0o755);
+    drop(dir.open().unwrap());
+}
+
+/// F2: connections that say nothing, or start and stop, keep nobody out,
+/// not even a controller at the same address (behind one NAT).
+#[tokio::test]
+async fn idle_connections_keep_nobody_out() {
+    let rig = on_the_network().await;
+    let mut idle = Vec::new();
+    for _ in 0..60 {
+        idle.push(TcpStream::connect(rig.secure).await.unwrap());
+    }
+    let started = std::time::Instant::now();
+    for _ in 0..10 {
+        idle.push(TcpStream::connect(rig.secure).await.unwrap());
+        connect_unverified(rig.secure, &key()).await.unwrap();
+    }
+    assert!(started.elapsed() < Duration::from_secs(2));
+    // The start of a TLS record, and no more.
+    for _ in 0..30 {
+        let mut s = TcpStream::connect(rig.secure).await.unwrap();
+        s.write_all(&[0x16, 3, 1, 1, 0]).await.unwrap();
+        idle.push(s);
+    }
+    connect_unverified(rig.secure, &key()).await.unwrap();
+    drop(idle);
+}
+
+/// An engine that stalls (a sleeping laptop, a busy machine) for longer
+/// than three keep-alives does not close a controller whose keep-alives
+/// are there to be read.
+#[tokio::test]
+async fn a_stalled_device_reads_before_it_gives_up() {
+    stalled().await;
+}
+
+/// The same with the runtime's work spread over threads.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_stalled_device_reads_before_it_gives_up_on_threads() {
+    stalled().await;
+}
+
+async fn stalled() {
+    use anyway_control_device::ocp1::{encode_pdu, KeepAlive, Pdu};
+    let rig = serve(fresh()).await;
+    let mut beat = Vec::new();
+    encode_pdu(&Pdu::KeepAlive(KeepAlive::Millis(200)), &mut beat).unwrap();
+    let at = rig.plain;
+    let sent = beat.clone();
+    let (stop, stopped) = std::sync::mpsc::channel::<()>();
+    let controller = std::thread::spawn(move || {
+        use std::io::Write;
+        let mut s = std::net::TcpStream::connect(at).unwrap();
+        while stopped.recv_timeout(Duration::from_millis(100))
+            == Err(std::sync::mpsc::RecvTimeoutError::Timeout)
+        {
+            if s.write_all(&sent).is_err() {
+                break;
+            }
+        }
+    });
+    sleep(Duration::from_millis(500)).await;
+    assert_eq!(rig.handle.with(|d| d.sessions_open()).await, Some(1));
+    rig.handle
+        .with(|_| std::thread::sleep(Duration::from_millis(1500)))
+        .await;
+    sleep(Duration::from_millis(100)).await;
+    let open = rig.handle.with(|d| d.sessions_open()).await;
+    let _ = stop.send(());
+    controller.join().unwrap();
+    assert_eq!(open, Some(1));
+}
+
+/// F2: a flood from many addresses, of connections that say nothing and of
+/// handshakes begun and left, does not take the places kept for where an
+/// approved controller was seen.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_flood_from_many_addresses_leaves_the_approved_their_places() {
+    let rig = on_the_network().await;
+    let k = key();
+    drop(pair(&rig, &k, "FOH", Role::Admin).await);
+    let to = rig.secure;
+    let flood = tokio::spawn(async move {
+        let mut held = std::collections::VecDeque::new();
+        for n in 0..=u32::MAX {
+            let s = tokio::net::TcpSocket::new_v4().unwrap();
+            let from = Ipv4Addr::new(127, 1, (n >> 8) as u8, n as u8);
+            s.bind((from, 0).into()).unwrap();
+            let mut s = s.connect(to).await.unwrap();
+            if n % 2 == 0 {
+                let _ = s.write_all(&[0x16, 3, 1, 1, 0]).await;
+            }
+            held.push_back(s);
+            if held.len() > 400 {
+                held.pop_front();
+            }
+        }
+    });
+    sleep(Duration::from_millis(300)).await;
+    for _ in 0..40 {
+        connect_unverified(rig.secure, &k).await.unwrap();
+    }
+    assert!(!flood.is_finished());
+    flood.abort();
 }

@@ -156,9 +156,7 @@ pub async fn connect_known(
     };
     let chain: Vec<u8> = chain;
     let mut book = known.clone();
-    let followed = Rotation::decode_chain(&chain)
-        .and_then(|c| book.rotate(&found, &c))
-        .is_ok();
+    let followed = book.rotate(&found, &chain).is_ok();
     // The very device asked for, not another one that is known too.
     if !followed || book.get(&found).is_none_or(|p| !p.was.contains(device)) {
         return Err(changed);
