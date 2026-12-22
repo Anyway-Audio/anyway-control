@@ -120,7 +120,8 @@ pub(crate) fn held_of(e: &dyn EngineFacts) -> HeldStepEntry {
 
 /// A clock identity as eight hex bytes joined by `-`
 /// (`00-1D-C1-FF-FE-12-34-56`), either case, in upper case; `None` for
-/// any other text.
+/// any other text, and for all ones (every instance, IEEE 1588-2019
+/// 7.5.2.2.3) and all zero (no clock), which name no one clock.
 pub fn clock_identity(text: &str) -> Option<String> {
     let b = text.as_bytes();
     if b.len() != 23 {
@@ -136,7 +137,11 @@ pub fn clock_identity(text: &str) -> Option<String> {
             return None;
         }
     }
-    Some(text.to_ascii_uppercase())
+    let upper = text.to_ascii_uppercase();
+    if upper == "FF-FF-FF-FF-FF-FF-FF-FF" || upper == "00-00-00-00-00-00-00-00" {
+        return None;
+    }
+    Some(upper)
 }
 
 const CLASS_ID: [u16; 6] = numbers::class_id(class_index::ENGINE);
@@ -494,6 +499,13 @@ pub struct AnywayEngine {
 
 impl AnywayEngine {
     pub(crate) fn new(cell: Cell) -> AnywayEngine {
+        // What the engine boots with is what controllers are told from: a list
+        // on, or a step held, at start is raised when it changes.
+        let (told_trusted, told_held) = with(&*cell, |h| {
+            h.engine()
+                .map(|e| (trusted_of(e), held_of(e)))
+                .unwrap_or_default()
+        });
         AnywayEngine {
             base: AgentBase::new(roles::ENGINE),
             cell,
@@ -502,8 +514,8 @@ impl AnywayEngine {
             acknowledged: BTreeMap::new(),
             told_acknowledged: Vec::new(),
             cleared: EventsClearedEntry::default(),
-            told_trusted: TrustedLeadersEntry::default(),
-            told_held: HeldStepEntry::default(),
+            told_trusted,
+            told_held,
         }
     }
 
@@ -752,16 +764,24 @@ impl Object for AnywayEngine {
             }
             g::SET_TRUSTED_LEADERS => {
                 let (on, leaders) = inputs::<(bool, Vec<String>)>(param_count, params)?;
-                // Checked before the hook: off carries no list; on, at most
-                // TRUSTED_LEADERS_MAX identities, each well formed.
-                if (!on && !leaders.is_empty()) || leaders.len() > TRUSTED_LEADERS_MAX {
-                    return Err(OcaStatus::ParameterOutOfRange);
+                // Checked before the hook: off carries no list (ParameterError);
+                // on, each identity well formed (ParameterError), kept once (the
+                // first of each, in order), at most TRUSTED_LEADERS_MAX
+                // (ParameterOutOfRange).
+                if !on && !leaders.is_empty() {
+                    return Err(OcaStatus::ParameterError);
                 }
-                let leaders = leaders
-                    .iter()
-                    .map(|t| clock_identity(t))
-                    .collect::<Option<Vec<String>>>()
-                    .ok_or(OcaStatus::ParameterOutOfRange)?;
+                let mut kept: Vec<String> = Vec::new();
+                for t in &leaders {
+                    let id = clock_identity(t).ok_or(OcaStatus::ParameterError)?;
+                    if !kept.contains(&id) {
+                        if kept.len() == TRUSTED_LEADERS_MAX {
+                            return Err(OcaStatus::ParameterOutOfRange);
+                        }
+                        kept.push(id);
+                    }
+                }
+                let leaders = kept;
                 let change = Change::SetTrustedLeaders(on.then_some(leaders));
                 let trusted = self.edit(cx, change, |_| Ok(()))?;
                 self.settle_guards(cx, Some(trusted.0), Some(trusted.1));

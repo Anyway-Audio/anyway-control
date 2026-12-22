@@ -87,7 +87,7 @@ authorize hook; a page greys it for an operator.
 | m 3.11 | GetEventsCleared | Class version 2. The cutoff's sequence and time; zero until the first |
 | m 3.12 | GetMetricsURL | Class version 2. The engine's metrics, `http://a.b.c.d:port/path`; empty when none |
 | m 3.13 | GetTrustedLeaders | Class version 3. AnywayTrustedLeaders: On, and the grandmasters listed by clock identity (`00-1D-C1-FF-FE-12-34-56`); off with none by default |
-| m 3.14 | SetTrustedLeaders(on, leaders) | Administer; class version 3. Follow only the grandmasters listed (the engine's own clock always counts as listed), at most 64; off carries no list. The engine applies it |
+| m 3.14 | SetTrustedLeaders(on, leaders) | Administer; class version 3. Follow only the grandmasters listed (the engine's own clock always counts as listed), each once, at most 64, never all ones or all zero; off carries no list. The engine applies it |
 | m 3.15 | GetHeldStep | Class version 3. AnywayHeldStep: Held, and By, the step of the grandmaster's time the step guard holds, new minus old, in ns |
 | m 3.16 | AcceptHeldStep(by) | Administer; class version 3. Follows the held step, only as GetHeldStep reads it now |
 | p 3.1 | StreamsSeen | Raises the generation only |
