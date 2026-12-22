@@ -59,12 +59,17 @@ pub enum Value {
 /// keeps working with a device of a newer edition); the typed decoders and
 /// [`encode_value`] refuse it.
 ///
+/// Every value made, nested ones included, is charged to the reader's
+/// budget of dynamic values (`TooManyValues` when it is spent; see
+/// [`Reader`]): a `Value` holds tens of bytes whatever its wire size.
+///
 /// Items that consume no bytes are charged to the reader's budget (see
 /// [`Reader`]), and a 2-D value with no columns has at most one row, exactly
 /// as in the typed decoders. No reservation is sized from a count alone: each
 /// is at most 4096 bytes and at most one item per byte left, and vectors grow
 /// as items are decoded.
 pub fn decode_value(desc: &TypeDesc, r: &mut Reader<'_>) -> Result<Value, DecodeError> {
+    r.charge_value()?;
     Ok(match desc {
         TypeDesc::Bool => Value::Bool(bool::decode(r)?),
         TypeDesc::U8 => Value::U8(u8::decode(r)?),

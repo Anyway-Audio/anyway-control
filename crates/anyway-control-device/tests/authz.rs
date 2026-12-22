@@ -331,3 +331,73 @@ fn operator_to_viewer_releases_locks() {
     assert!(dev.tree().lock(gain.ono()).1.is_none());
     assert_eq!(Principal::anonymous().id, None);
 }
+
+/// A device that chooses not to have a method the standard does not
+/// require of it: DisableNotifications, which silences the device for
+/// every controller.
+struct NoSilencing;
+
+impl Authorizer for NoSilencing {
+    fn decide(&self, req: &AuthzRequest<'_>) -> Decision {
+        use anyway_control_model::oca_subscription_manager as sm;
+        if req.ono == anyway_control_model::object_numbers::SUBSCRIPTION_MANAGER
+            && req.method == sm::DISABLE_NOTIFICATIONS
+        {
+            Decision::Deny(Refusal::NotImplemented)
+        } else {
+            RoleAuthorizer.decide(req)
+        }
+    }
+}
+
+/// A method a device is not required to have is still there and answers
+/// NotImplemented (AES70-2-2024 B.3.0). `Refusal::NotImplemented` lets a
+/// host say so for a method the device core implements: the command is
+/// answered 8, nothing runs (notifications stay on for everyone), and the
+/// rest of the class is as it was.
+#[test]
+fn an_authorizer_may_answer_not_implemented_for_a_method_it_does_not_have() {
+    use anyway_control_model::oca_subscription_manager as sm;
+    use anyway_control_model::{OcaEvent, OcaEventID, OcaNotificationDeliveryMode};
+    const SM: u32 = anyway_control_model::object_numbers::SUBSCRIPTION_MANAGER;
+    assert_eq!(Refusal::NotImplemented.status(), OcaStatus::NotImplemented);
+    let mut dev = Device::new(DeviceInfo::default(), Limits::default());
+    let gain = dev
+        .add(dev.root(), "Gain", Gain::new("Gain", -80.0..=12.0, 0.0))
+        .unwrap();
+    dev.set_authorizer(NoSilencing);
+    let mut admin = Peer::connect_as(
+        &mut dev,
+        Grant::new(Principal::local(), Role::Admin, Via::Local),
+    );
+    let mut other = Peer::connect(&mut dev);
+    let event = OcaEvent {
+        emitter_o_no: gain.ono(),
+        event_id: OcaEventID {
+            def_level: 1,
+            event_index: 1,
+        },
+    };
+    let () = other
+        .call(
+            &mut dev,
+            SM,
+            sm::ADD_SUBSCRIPTION2,
+            &(event, OcaNotificationDeliveryMode::Normal, Vec::<u8>::new()),
+        )
+        .unwrap();
+    assert_eq!(
+        admin.call::<_, ()>(&mut dev, SM, sm::DISABLE_NOTIFICATIONS, &()),
+        Err(OcaStatus::NotImplemented)
+    );
+    // Nothing ran: a change still reaches the other session.
+    let () = admin
+        .call(&mut dev, gain.ono(), oca_gain::SET_GAIN, &(-3.0f32,))
+        .unwrap();
+    other.poll(&mut dev);
+    assert_eq!(other.take_notifications().len(), 1);
+    // The other half of the pair is untouched.
+    let () = admin
+        .call(&mut dev, SM, sm::RE_ENABLE_NOTIFICATIONS, &())
+        .unwrap();
+}

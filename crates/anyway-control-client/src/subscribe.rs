@@ -127,6 +127,9 @@ pub(crate) struct Subscriptions {
     /// The pair each subscription command on the wire is for.
     wires: BTreeMap<CommandId, Key>,
     style: Option<Style>,
+    /// The style to try first while none is settled: what the device's
+    /// version says (see `DeviceVersion::subscription_style`).
+    first: Option<Style>,
     dropped: u64,
     /// Pairs with users (see `Entry::visible`).
     visible: usize,
@@ -138,6 +141,17 @@ impl Subscriptions {
     /// The style the device takes; `None` until a subscribe has settled it.
     pub(crate) fn style(&self) -> Option<Style> {
         self.style
+    }
+
+    /// The style to try first while none is settled; `None` is the new
+    /// one.
+    pub(crate) fn set_first(&mut self, first: Option<Style>) {
+        self.first = first;
+    }
+
+    /// The style a subscribe is sent in now.
+    fn current(&self) -> Style {
+        self.style.or(self.first).unwrap_or(Style::New)
     }
 
     /// Pairs with users.
@@ -195,7 +209,7 @@ impl Subscriptions {
     /// if any.
     fn plan(&self, target: usize, held: bool, style: Style) -> Option<Wire> {
         match (target > 0, held) {
-            (true, false) => Some(Wire::Add(self.style.unwrap_or(Style::New))),
+            (true, false) => Some(Wire::Add(self.current())),
             (false, true) => Some(Wire::Remove(style)),
             _ => None,
         }
@@ -300,7 +314,9 @@ impl Subscriptions {
     /// Wire command `wire` ended with `result`; `None` when it is not a
     /// subscription command. A new-style subscribe refused `NotImplemented`
     /// or `BadMethod`, before the new style has worked once, switches to
-    /// the old style for good and is sent again. A subscribe that fails
+    /// the old style for good and is sent again; so does, the other way,
+    /// an old-style subscribe sent first because the device's version said
+    /// so. A subscribe that fails
     /// fails its subscribes (an unsubscribe waiting on it is OK) and leaves
     /// the pair with no users; a removal, whatever its result, forgets the
     /// subscription, its result going to the last unsubscribe it serves.
@@ -320,18 +336,24 @@ impl Subscriptions {
                 OcaStatus::NotImplemented | OcaStatus::BadMethod
             ))
         );
-        if op.add && refused && op.style == Style::New && self.style != Some(Style::New) {
-            self.style = Some(Style::Old);
-            entry.style = Style::Old;
-            op.style = Style::Old;
+        // The other style is tried once, unless the style refused is the
+        // one settled on (by its working, or by the other's refusal).
+        if op.add && refused && self.style != Some(op.style) {
+            let other = match op.style {
+                Style::New => Style::Old,
+                Style::Old => Style::New,
+            };
+            self.style = Some(other);
+            entry.style = other;
+            op.style = other;
             op.wire = None;
             entry.op = Some(op);
-            out.next = Some((key, Wire::Add(Style::Old)));
+            out.next = Some((key, Wire::Add(other)));
             return Some(out);
         }
         let result = result.as_ref().map(|_| ()).map_err(Clone::clone);
-        if op.add && result.is_ok() && op.style == Style::New && self.style.is_none() {
-            self.style = Some(Style::New);
+        if op.add && result.is_ok() && self.style.is_none() {
+            self.style = Some(op.style);
         }
         Self::conclude(entry, op, result, &mut out.answers);
         out.next = self.settle(key, &mut out.answers);

@@ -7,7 +7,24 @@ use crate::DecodeError;
 /// produce before counting the input's length.
 pub const EMPTY_ITEMS_BASE: usize = 4096;
 
+/// The dynamic values ([`Value`](crate::Value)) one reader makes unless
+/// [`Reader::with_value_items`] says otherwise: 262,144, which is 8 MiB of
+/// `Value`s on a 64-bit target (32 bytes each) and 6 MiB on wasm32 (24
+/// each), before what strings and blobs hold of their own (their wire
+/// bytes, once).
+pub const VALUE_ITEMS_DEFAULT: usize = 262_144;
+
 /// A cursor over bytes being decoded.
+///
+/// It keeps the budget for dynamic values too: every [`Value`](crate::Value)
+/// that [`decode_value`](crate::decode_value) makes through this reader
+/// (each item of a list, each field of a struct, the list or struct itself)
+/// is charged one unit, from [`VALUE_ITEMS_DEFAULT`] or what
+/// [`Reader::with_value_items`] set; when it runs out the decode fails with
+/// `TooManyValues`. A `Value` is tens of bytes in memory whatever its wire
+/// size, so without the bound a megabyte of one-byte items would decode to
+/// tens of megabytes. `skip_value` decodes and drops, and is charged alike;
+/// the typed decoders are not.
 ///
 /// It also keeps the budget for items that take no bytes on the wire (a
 /// struct with no fields, such as `OcaEmptyEventData`, or a struct of such
@@ -23,6 +40,7 @@ pub const EMPTY_ITEMS_BASE: usize = 4096;
 pub struct Reader<'a> {
     bytes: &'a [u8],
     empty_items_left: usize,
+    values_left: usize,
     rest_taken: bool,
 }
 
@@ -31,8 +49,27 @@ impl<'a> Reader<'a> {
         Reader {
             bytes,
             empty_items_left: EMPTY_ITEMS_BASE.saturating_add(bytes.len()),
+            values_left: VALUE_ITEMS_DEFAULT,
             rest_taken: false,
         }
+    }
+
+    /// The same reader with `items` dynamic values left to make (see
+    /// [`Reader`]): for a caller that knows its memory, smaller or larger
+    /// than [`VALUE_ITEMS_DEFAULT`].
+    #[must_use]
+    pub fn with_value_items(mut self, items: usize) -> Self {
+        self.values_left = items;
+        self
+    }
+
+    /// Charges one dynamic value to the budget.
+    pub(crate) fn charge_value(&mut self) -> Result<(), DecodeError> {
+        self.values_left = self
+            .values_left
+            .checked_sub(1)
+            .ok_or(DecodeError::TooManyValues)?;
+        Ok(())
     }
 
     pub fn remaining(&self) -> usize {

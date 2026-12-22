@@ -1,0 +1,8 @@
+GET / HTTP/1.1
+Host: device.example
+Origin: https://page.example
+Upgrade: websocket
+Connection: Upgrade
+Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==
+Sec-WebSocket-Version: 13
+

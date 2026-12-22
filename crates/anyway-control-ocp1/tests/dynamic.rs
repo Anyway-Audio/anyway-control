@@ -426,3 +426,51 @@ fn unsized_array1d_is_written_only_last() {
         Err(EncodeError::UnsizedArrayNotLast)
     );
 }
+
+/// Review of 2026-12-22, item 16: a dynamic value holds far more memory
+/// than its wire bytes when its items are small (a `Value` per one-byte
+/// item), so one decode makes a bounded number of values:
+/// `VALUE_ITEMS_DEFAULT`, or what the caller sets.
+#[test]
+fn review_16_a_dynamic_decode_makes_a_bounded_number_of_values() {
+    use anyway_control_ocp1::VALUE_ITEMS_DEFAULT;
+    // An OcaList of one-byte items needs a 32-bit count to pass the
+    // budget: an OcaLongBlob of them as a 32-bit list.
+    static BYTES: TypeDesc = TypeDesc::List32(&TypeDesc::U8);
+    let list = |n: usize| {
+        let mut bytes = (n as u32).to_be_bytes().to_vec();
+        bytes.resize(4 + n, 7);
+        bytes
+    };
+    // The list itself is one value: one fewer item fits.
+    let fits = list(VALUE_ITEMS_DEFAULT - 1);
+    let Value::List(items) = decode_value(&BYTES, &mut Reader::new(&fits)).unwrap() else {
+        panic!("a list")
+    };
+    assert_eq!(items.len(), VALUE_ITEMS_DEFAULT - 1);
+    let over = list(VALUE_ITEMS_DEFAULT);
+    assert_eq!(
+        decode_value(&BYTES, &mut Reader::new(&over)),
+        Err(DecodeError::TooManyValues)
+    );
+    // The budget is the reader's: shared by the values read through it,
+    // and the caller's to set.
+    let mut r = Reader::new(&over).with_value_items(VALUE_ITEMS_DEFAULT + 1);
+    assert!(decode_value(&BYTES, &mut r).is_ok());
+    let two = [list(3), list(3)].concat();
+    let mut r = Reader::new(&two).with_value_items(7);
+    assert!(decode_value(&BYTES, &mut r).is_ok());
+    assert_eq!(
+        decode_value(&BYTES, &mut r),
+        Err(DecodeError::TooManyValues)
+    );
+    // Skipping decodes and drops, so it is charged alike.
+    let mut r = Reader::new(&over);
+    assert_eq!(skip_value(&BYTES, &mut r), Err(DecodeError::TooManyValues));
+    // What the bound is for: a value is this many bytes in memory, each.
+    assert!(
+        core::mem::size_of::<Value>() <= 32,
+        "{}",
+        core::mem::size_of::<Value>()
+    );
+}
