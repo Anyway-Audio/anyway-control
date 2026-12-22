@@ -160,20 +160,24 @@ impl Grant {
     }
 
     /// The address the seat limit counts this grant under
-    /// ([`Limits::max_sessions_per_address`](crate::Limits)): none for
-    /// loopback or no address; an IPv4 address (the mapped form too) as
-    /// itself; an IPv6 address as its /64, since a host on an IPv6 subnet
-    /// can give itself any number of addresses in it.
+    /// ([`Limits::max_sessions_per_address`](crate::Limits)): the peer's,
+    /// an IPv4-mapped IPv6 address as its IPv4 address; none for loopback
+    /// or no address.
     pub(crate) fn seat_address(&self) -> Option<core::net::IpAddr> {
-        use core::net::{IpAddr, Ipv6Addr};
         let ip = self.peer?.ip().to_canonical();
-        if ip.is_loopback() {
-            return None;
+        (!ip.is_loopback()).then_some(ip)
+    }
+
+    /// The IPv6 /64 the subnet limit counts this grant under
+    /// ([`Limits::max_sessions_per_ipv6_subnet`](crate::Limits)), as its
+    /// first 64 bits: a host on an IPv6 subnet can give itself any number
+    /// of addresses in it. None for an IPv4 peer (the mapped form too),
+    /// loopback or no address.
+    pub(crate) fn seat_subnet(&self) -> Option<u64> {
+        match self.seat_address()? {
+            core::net::IpAddr::V6(a) => Some((u128::from(a) >> 64) as u64),
+            core::net::IpAddr::V4(_) => None,
         }
-        Some(match ip {
-            IpAddr::V6(a) => IpAddr::V6(Ipv6Addr::from(u128::from(a) & !u128::from(u64::MAX))),
-            v4 => v4,
-        })
     }
 
     /// The same grant, from `peer`.

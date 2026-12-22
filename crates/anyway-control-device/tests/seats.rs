@@ -214,20 +214,102 @@ fn hog(role: Role, addr: impl Fn(u16) -> IpAddr) -> (usize, [u32; 3]) {
 }
 
 /// The review of #82, Important: one host with many IPv6 addresses in one
-/// /64 (as any host on an IPv6 subnet can give itself) is one address to
-/// the seat limit, whatever role every peer is granted by default: it
-/// holds 4 seats, and nobody else is refused.
+/// /64 (as any host on an IPv6 subnet can give itself) cannot take every
+/// seat, whatever role every peer is granted by default. Each address
+/// holds its four, as an IPv4 address does, and the /64 together holds the
+/// table less a quarter: 12 of 16. So an honest subnet of IPv6
+/// controllers is not held to four sessions, and an IPv4 newcomer, an
+/// admin a policy assigned and an admin on loopback still get in on every
+/// try.
 #[test]
-fn review2_an_ipv6_64_is_one_address() {
+fn review2_an_ipv6_64_cannot_take_every_seat() {
     let v6 = |n: u16| IpAddr::V6(Ipv6Addr::new(0x2001, 0xdb8, 0, 1, 0, 0, 0, n));
     for role in [Role::Admin, Role::Operator] {
-        assert_eq!(hog(role, v6), (4, [0, 0, 0]), "{role:?}");
+        assert_eq!(hog(role, v6), (12, [0, 0, 0]), "{role:?}");
     }
-    // Link-local addresses too, and another /64 is another address.
+    // Link-local addresses are one /64 too; another /64 is another.
     let local = |n: u16| IpAddr::V6(Ipv6Addr::new(0xfe80, 0, 0, 0, 0x200, 0, 0, n));
-    assert_eq!(hog(Role::Admin, local), (4, [0, 0, 0]));
+    assert_eq!(hog(Role::Admin, local), (12, [0, 0, 0]));
     let nets = |n: u16| IpAddr::V6(Ipv6Addr::new(0x2001, 0xdb8, 0, n, 0, 0, 0, 1));
     assert_eq!(hog(Role::Operator, nets).0, 15);
+}
+
+/// The /64 limit: by default the table less a quarter and at least 1,
+/// whatever the table's size; a number when the host gives one; counted
+/// apart from the limit of one address, which an IPv6 address has as an
+/// IPv4 one does. At the limit a newcomer takes only the place of a dead
+/// session of the same /64, and nobody else's.
+#[test]
+fn review2_what_the_ipv6_64_limit_counts() {
+    let v6 = |net: u16, n: u16| IpAddr::V6(Ipv6Addr::new(0x2001, 0xdb8, 0, net, 0, 0, 0, n));
+    let fill = |limits: Limits| -> usize {
+        let mut dev = Device::new(DeviceInfo::default(), limits);
+        (0..64u16)
+            .filter(|&i| {
+                dev.connect_as(0, at(v6(1, i), 50_000 + i, Role::Operator))
+                    .is_some()
+            })
+            .count()
+    };
+    assert_eq!(fill(Limits::default()), 12);
+    assert_eq!(fill(Limits::small()), 6, "8 sessions less a quarter");
+    let mut one = Limits::default();
+    one.max_sessions = 1;
+    one.admin_seats = 0;
+    assert_eq!(fill(one), 1, "at least 1");
+    let mut three = Limits::default();
+    three.max_sessions_per_ipv6_subnet = Some(3);
+    assert_eq!(fill(three), 3);
+    let mut none = Limits::default();
+    none.max_sessions_per_ipv6_subnet = Some(usize::MAX);
+    assert_eq!(fill(none), 15, "every seat but the admin's");
+
+    // One IPv6 address holds four, as an IPv4 address does.
+    let mut dev = Device::new(DeviceInfo::default(), Limits::default());
+    let same: Vec<bool> = (0..5u16)
+        .map(|i| {
+            dev.connect_as(0, at(v6(1, 9), 50_000 + i, Role::Operator))
+                .is_some()
+        })
+        .collect();
+    assert_eq!(same, [true, true, true, true, false]);
+
+    // At the /64's limit: only the place of its own dead session.
+    let mut limits = Limits::default();
+    limits.max_sessions_per_ipv6_subnet = Some(2);
+    let mut dev = Device::new(DeviceInfo::default(), limits);
+    let other = dev
+        .connect_as(0, at(v6(2, 1), 1, Role::Operator))
+        .unwrap()
+        .session;
+    let first = dev
+        .connect_as(1, at(v6(1, 1), 1, Role::Operator))
+        .unwrap()
+        .session;
+    let second = dev
+        .connect_as(2, at(v6(1, 2), 1, Role::Operator))
+        .unwrap()
+        .session;
+    // Nobody is dead yet: refused, though the other /64's session is older.
+    assert!(dev.connect_as(3, at(v6(1, 3), 1, Role::Operator)).is_none());
+    let late = 2 + Limits::default().min_idle_evict_ms;
+    let got = dev
+        .connect_as(late, at(v6(1, 3), 1, Role::Operator))
+        .unwrap();
+    assert_eq!(got.evicted, Some(first), "its own /64's, silent longest");
+    assert!(dev.is_open(other) && dev.is_open(second));
+    // An IPv4-mapped address is its IPv4 address, in no /64.
+    let mapped = |n: u8| IpAddr::V6(Ipv4Addr::new(192, 0, 2, n).to_ipv6_mapped());
+    let mut dev = Device::new(DeviceInfo::default(), limits_with_subnet(1));
+    assert!((1..=3).all(|n| dev
+        .connect_as(0, at(mapped(n), 1, Role::Operator))
+        .is_some()));
+}
+
+fn limits_with_subnet(n: usize) -> Limits {
+    let mut limits = Limits::default();
+    limits.max_sessions_per_ipv6_subnet = Some(n);
+    limits
 }
 
 /// The review of #82, Important: the seat kept for an admin is not taken

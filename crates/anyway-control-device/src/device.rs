@@ -393,8 +393,20 @@ impl Device {
             .zip(self.limits.max_sessions_per_address)
             .filter(|&(ip, most)| self.sessions_from(ip).count() >= most.max(1))
             .map(|(ip, _)| ip);
+        // One IPv6 /64 holds `ipv6_subnet_sessions` at most, whatever
+        // its addresses: the same rule, among the sessions of that /64.
+        let subnet_crowd = grant.seat_subnet().filter(|&net| {
+            let held = self
+                .sessions
+                .values()
+                .filter(|s| s.grant.seat_subnet() == Some(net))
+                .count();
+            held >= self.limits.ipv6_subnet_sessions()
+        });
         if let Some(ip) = crowd {
             evicted = Some(self.idle_session_of(now, |s| s.grant.seat_address() == Some(ip))?);
+        } else if let Some(net) = subnet_crowd {
+            evicted = Some(self.idle_session_of(now, |s| s.grant.seat_subnet() == Some(net))?);
         } else if read_only && read_only_open >= self.limits.read_only_seats() {
             evicted = Some(self.idle_session(now, true)?);
         } else if self.sessions.len() + kept >= self.limits.max_sessions {
