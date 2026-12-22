@@ -353,10 +353,13 @@ fn options_are_checked() {
     )
     .unwrap();
     assert!(e.transport().is_some());
-    let o =
-        anyway_control_web::engine::options_from_json(r#"{"maxChanges": 16, "maxEvents": 9}"#, 0)
-            .unwrap();
+    let o = anyway_control_web::engine::options_from_json(
+        r#"{"maxChanges": 16, "maxEvents": 9, "recheckMs": 0}"#,
+        0,
+    )
+    .unwrap();
     assert_eq!((o.mirror.max_changes, o.max_events), (16, 9));
+    assert_eq!(o.mirror.recheck_ms, 0);
     // A size must fit the target's usize: 2^32 does not on wasm32 (the Node
     // test checks it there); 2^53 is past every JavaScript whole number.
     let e = anyway_control_web::engine::options_from_json(r#"{"maxEvents": 9007199254740992}"#, 0)

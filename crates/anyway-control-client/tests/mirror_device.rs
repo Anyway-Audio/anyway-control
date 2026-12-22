@@ -16,7 +16,7 @@ use anyway_control_model::{
     oca_agent, oca_gain, oca_level_sensor, oca_worker, MethodId, PropertyId,
 };
 use anyway_control_ocp1::Value;
-use support::mirror::{amp, Rig, GET_ROLE, SUBSCRIPTION_MANAGER};
+use support::mirror::{amp, Rig, GET_ROLE, OWN_SUBSCRIPTIONS, SUBSCRIPTION_MANAGER};
 
 #[test]
 fn sync_builds_the_tree() {
@@ -54,8 +54,11 @@ fn sync_builds_the_tree() {
     // Root, two blocks, six controls, two managers.
     assert_eq!(m.objects().count(), 11);
     assert!(!m.truncated());
-    // Every block holds a subscription; nothing else does.
-    assert_eq!(rig.link.dev.subscriptions_held(rig.link.session), 3);
+    // Every block holds a subscription; no other object does.
+    assert_eq!(
+        rig.link.dev.subscriptions_held(rig.link.session),
+        3 + OWN_SUBSCRIPTIONS
+    );
     let changes = rig.changes();
     assert_eq!(changes[0], Change::State(MirrorState::Syncing));
     let live = changes

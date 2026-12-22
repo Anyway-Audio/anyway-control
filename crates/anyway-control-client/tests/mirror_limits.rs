@@ -14,7 +14,7 @@ use anyway_control_device::generated::{OcaActuator, OcaGain, OcaRoot, OcaWorker}
 use anyway_control_device::{impl_object, Block, Context, Device, DeviceInfo};
 use anyway_control_model::{oca_gain, ClassInfo, OcaDB, OcaStatus, PropertyId, OCA_GAIN};
 use anyway_control_ocp1::Value;
-use support::mirror::{amp, Rig};
+use support::mirror::{amp, Rig, OWN_SUBSCRIPTIONS};
 
 struct RefusingGain;
 impl OcaRoot for RefusingGain {}
@@ -211,7 +211,7 @@ fn truncations(changes: &[Change]) -> usize {
 #[test]
 fn subscription_limit_still_walks_every_block() {
     let mut conn = Limits::default();
-    conn.max_subscriptions = 2;
+    conn.max_subscriptions = 2 + OWN_SUBSCRIPTIONS;
     let mut rig = Rig::with(four_blocks(), conn, MirrorLimits::default());
     rig.start();
     rig.pump();
@@ -223,14 +223,17 @@ fn subscription_limit_still_walks_every_block() {
     for b in 0..4 {
         assert!(rig.mirror.find(&format!("B{b}/Mute")).is_ok());
     }
-    assert_eq!(rig.link.dev.subscriptions_held(rig.link.session), 2);
+    assert_eq!(
+        rig.link.dev.subscriptions_held(rig.link.session),
+        2 + OWN_SUBSCRIPTIONS
+    );
 }
 
 #[test]
 fn subscription_limit_leaves_watches_unwatched() {
     // Root and four blocks take five; one watch fits.
     let mut conn = Limits::default();
-    conn.max_subscriptions = 6;
+    conn.max_subscriptions = 6 + OWN_SUBSCRIPTIONS;
     let mut rig = Rig::with(four_blocks(), conn, MirrorLimits::default());
     rig.start();
     rig.pump();
@@ -269,7 +272,7 @@ fn subscription_limit_leaves_watches_unwatched() {
         .filter(|o| o.members.is_some())
         .all(|o| o.watched));
     let held = rig.link.dev.subscriptions_held(rig.link.session);
-    assert_eq!(held, 6);
+    assert_eq!(held, 6 + OWN_SUBSCRIPTIONS);
     // An unsubscribe still goes out at the limit.
     rig.mirror
         .unwatch(&mut rig.link.conn, watched[0], rig.link.now);

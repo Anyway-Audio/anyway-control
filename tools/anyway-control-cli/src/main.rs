@@ -77,7 +77,10 @@ enum Command {
     /// Prints the value of each property of an object, or of every
     /// object, then "<role path>.<Property> = <value>" for each change,
     /// with "# lost connection", "# reconnected", "# missed changes" and
-    /// "# incomplete" as they happen; reconnects once the device has been
+    /// "# incomplete" as they happen, "# notifications off" and
+    /// "# notifications back" when the device stops and resumes telling of
+    /// changes, and "# notifications ended: <path>" and "# notifications
+    /// back: <path>" when it does for one object; reconnects once the device has been
     /// reached. An object with no known role path prints as #<number>, a
     /// property that cannot be read as "<path>.<Property> unreadable (why)".
     Watch(watch::Watch),

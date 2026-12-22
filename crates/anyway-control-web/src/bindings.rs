@@ -101,7 +101,8 @@ pub struct WasmEngine(Engine);
 impl WasmEngine {
     /// `new Engine(now, options?)`: options `{keepAliveMs, commandTimeoutMs,
     /// firstRetryMs, maxRetryMs, connectTimeoutMs, reconnect, seed,
-    /// maxObjects, maxTotalBytes, readLabels, maxEvents, maxChanges}`, all optional;
+    /// maxObjects, maxTotalBytes, readLabels, recheckMs, maxEvents,
+    /// maxChanges}`, all optional;
     /// without `seed`, the jitter is seeded from `crypto.getRandomValues`.
     #[wasm_bindgen(constructor)]
     pub fn new(now: JsValue, options: JsValue) -> Result<WasmEngine, JsError> {

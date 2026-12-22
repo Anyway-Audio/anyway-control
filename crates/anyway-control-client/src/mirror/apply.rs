@@ -10,6 +10,7 @@ use crate::generic::{self, Member};
 use crate::Notification;
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec::Vec;
+use anyway_control_model::object_numbers::SUBSCRIPTION_MANAGER;
 use anyway_control_model::{
     oca_block, oca_root, OcaManagerDescriptor, OcaPropertyChangeType, PropertyId, OCA_BLOCK,
 };
@@ -211,22 +212,34 @@ impl Mirror {
     /// A change of an object's label is kept in its entry whether or not
     /// the object is watched (a block's subscription brings it too). An
     /// exception notification (its data exception data, not a change)
-    /// changes nothing held: it gives `Change::Exception`.
+    /// changes no value: it gives `Change::Exception`, and the subscription
+    /// it ended is made again (`quiet`).
     pub(super) fn notification(&mut self, n: &Notification) {
-        if n.event != oca_root::EVENT_PROPERTY_CHANGED || self.state == MirrorState::Lost {
+        if self.state == MirrorState::Lost || self.manager_notification(n) {
             return;
         }
-        let Some(entry) = self.objects.get(&n.emitter) else {
+        if n.event != oca_root::EVENT_PROPERTY_CHANGED {
             return;
-        };
+        }
+        if !self.objects.contains_key(&n.emitter) {
+            return;
+        }
         if n.exception {
             self.feed.push(super::Change::Exception(n.emitter));
+            self.subscription_lapsed(n.emitter, n);
             return;
         }
         let Ok(raw) = PropertyChangedRaw::parse(&n.data) else {
             return;
         };
+        // The manager's own go out while notifications are off.
+        if n.emitter != SUBSCRIPTION_MANAGER {
+            self.heard_a_change();
+        }
         let ono = n.emitter;
+        let Some(entry) = self.objects.get(&ono) else {
+            return;
+        };
         let watched = entry.watched;
         let label = generic::label_property(entry.class).filter(|p| p.id == raw.property);
         if entry.members.is_some() && is_members_property(raw.property) {
