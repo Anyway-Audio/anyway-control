@@ -132,3 +132,65 @@ async fn one_address_holds_only_its_share_of_connections() {
     }
     assert!(ok);
 }
+
+/// A connection from `from` (an address of the loopback network), with one
+/// request answered: it is kept alive, and idle from here on.
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+async fn kept_alive(from: &str, at: SocketAddr) -> TcpStream {
+    let socket = tokio::net::TcpSocket::new_v4().unwrap();
+    socket.bind(format!("{from}:0").parse().unwrap()).unwrap();
+    let mut c = socket.connect(at).await.unwrap();
+    let get = format!("GET /x HTTP/1.1\r\nHost: {at}\r\n\r\n");
+    c.write_all(get.as_bytes()).await.unwrap();
+    assert_eq!(answer(&mut c).await.0, 200, "from {from}");
+    c
+}
+
+// Review of 12-22, finding 4: two addresses with four kept-alive
+// connections each held all eight places, and a third address was answered
+// 503 until one of them timed out. (macOS has one loopback address only.)
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn two_addresses_cannot_hold_every_place() {
+    let (at, refused) = start(4).await;
+    let mut held = Vec::new();
+    for from in ["127.0.0.2", "127.0.0.3"] {
+        for _ in 0..4 {
+            held.push(kept_alive(from, at).await);
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+    }
+    // A third address is served at once: the longest idle connection of
+    // an address that holds the most gives up its place.
+    let third = tokio::time::timeout(
+        std::time::Duration::from_secs(2),
+        kept_alive("127.0.0.4", at),
+    )
+    .await
+    .expect("served at once");
+    assert_eq!(refused.count(), 0);
+    let mut first = held.remove(0);
+    let mut b = [0u8; 8];
+    let closed = tokio::time::timeout(std::time::Duration::from_secs(2), first.read(&mut b)).await;
+    assert!(
+        matches!(closed, Ok(Ok(0))),
+        "the longest idle one is closed: {closed:?}"
+    );
+    // The others are still served.
+    for c in &mut held {
+        let get = format!("GET /y HTTP/1.1\r\nHost: {at}\r\n\r\n");
+        c.write_all(get.as_bytes()).await.unwrap();
+        assert_eq!(answer(c).await.0, 200);
+    }
+    // An address at its own share is refused as before, and takes
+    // nobody's place.
+    let socket = tokio::net::TcpSocket::new_v4().unwrap();
+    socket.bind("127.0.0.3:0".parse().unwrap()).unwrap();
+    let mut over = socket.connect(at).await.unwrap();
+    let mut buf = Vec::new();
+    over.read_to_end(&mut buf).await.unwrap();
+    assert!(buf.starts_with(b"HTTP/1.1 503"));
+    assert_eq!(refused.count(), 1);
+    drop(third);
+    drop(held);
+}

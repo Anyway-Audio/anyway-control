@@ -539,7 +539,7 @@ on it (step 3).
 | Gap | What it takes | From |
 |---|---|---|
 | Receiver capabilities (BCP-004-01) | Each Receiver's constraint sets from what the engine can take: media types L16 and L24, the rates of the sound device, channel counts, packet times | `bcp004` (phase 2, on the branch `feat/nmos-phase2`) |
-| Node API v1.0 to v1.2 | Served by translation, as the registry's Query API does | Section 5 |
+| Node API v1.0 to v1.2 | Not served: the Node speaks IS-04 v1.3 only (sections 5 and 14). "By translation" would not be truthful for a Node: a Sender of ours that has no SDP yet has `manifest_href` null, which v1.3 allows and v1.0 to v1.2 do not, so such a Sender would have to be left out of the older versions, and a controller there would see a Node with Senders missing. A v1.2 controller reads our Node through a registry, whose Query API translates and leaves such a Sender out in the same way | None |
 | Unicast DNS-SD for registries | `--dns-server` and `--dns-domain` used to find `_nmos-register._tcp` | `anyway-dns` |
 | Staged parameters kept across a restart | In the patch file's folder, not in the patch | Route |
 | The second leg applied | An IS-05 activation sets the second path of a subscription | Route, with ST 2022-7 |
