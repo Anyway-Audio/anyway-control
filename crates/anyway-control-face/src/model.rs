@@ -592,4 +592,7 @@ pub enum Notice {
     Event,
     /// The output or input ports' names.
     Ports,
+    /// The PTP guards: the trusted-leader list or the step held
+    /// (AnywayEngine).
+    ClockGuards,
 }

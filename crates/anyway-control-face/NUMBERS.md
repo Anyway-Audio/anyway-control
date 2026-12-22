@@ -23,8 +23,8 @@ for it, until an IEEE Company ID is registered; then the ID changes in one
 release. So AnywayDevice is `1.2.65535.0.0.2` and AnywayEngine
 `1.2.65535.0.0.3`. Releases up to 0.1.0-beta.2 used the placeholder
 `FF FF FF` (`1.2.65535.255.65535.<index>`). `organisation_id_placeholder`
-in `numbers.json` stays `true` while no ID is registered. Class version 1 for AnywayDevice, 2 for AnywayEngine
-(version 2 adds members; version 1's are unchanged).
+in `numbers.json` stays `true` while no ID is registered. Class version 1 for AnywayDevice, 3 for AnywayEngine
+(versions 2 and 3 add members; earlier versions' are unchanged).
 
 | Index | Class | Status |
 |---|---|---|
@@ -87,6 +87,10 @@ authorize hook; a page greys it for an operator.
 | m 3.10 | ClearEvents | Operate; class version 2. The newest event becomes the cutoff; the log is untouched |
 | m 3.11 | GetEventsCleared | Class version 2. The cutoff's sequence and time; zero until the first |
 | m 3.12 | GetMetricsURL | Class version 2. The engine's metrics, `http://a.b.c.d:port/path`; empty when none |
+| m 3.13 | GetTrustedLeaders | Class version 3. AnywayTrustedLeaders: On, and the grandmasters listed by clock identity (`00-1D-C1-FF-FE-12-34-56`); off with none by default |
+| m 3.14 | SetTrustedLeaders(on, leaders) | Administer; class version 3. Follow only the grandmasters listed (the engine's own clock always counts as listed), each once, at most 64, never all ones or all zero; off carries no list. The engine applies it |
+| m 3.15 | GetHeldStep | Class version 3. AnywayHeldStep: Held, and By, the step of the grandmaster's time the step guard holds, new minus old, in ns |
+| m 3.16 | AcceptHeldStep(by) | Administer; class version 3. Follows the held step, only as GetHeldStep reads it now |
 | p 3.1 | StreamsSeen | Raises the generation only |
 | p 3.2 | DevicesFound | Raises the generation only |
 | p 3.3 | WebURL | Never raised |
@@ -95,6 +99,8 @@ authorize hook; a page greys it for an operator.
 | p 3.6 | AcknowledgedAlerts | Raised whole when it changes |
 | p 3.7 | EventsCleared | Raised when it changes |
 | p 3.8 | MetricsURL | Never raised |
+| p 3.9 | TrustedLeaders | Raised when it changes |
+| p 3.10 | HeldStep | Raised when it changes |
 | e 3.1 | EventAdded | One event |
 
 A page carries at most 64 items. The face keeps the acknowledged alerts and

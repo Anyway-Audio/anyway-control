@@ -86,6 +86,17 @@ pub enum Change {
     SetObjectLabel { object: FaceObject, label: String },
     /// The device manager's DeviceRole (3.6). Empty clears it.
     SetDeviceRole(String),
+    /// The engine's trusted-leader list (AnywayEngine): follow only these
+    /// grandmasters, by clock identity in the form
+    /// `00-1D-C1-FF-FE-12-34-56` (upper case, checked by the face), at most
+    /// [`TRUSTED_LEADERS_MAX`](crate::engine::TRUSTED_LEADERS_MAX); the
+    /// engine's own clock always counts as listed. `None` turns the list
+    /// off: the best clock heard leads, as by default.
+    SetTrustedLeaders(Option<Vec<String>>),
+    /// Follows the step the engine's step guard holds (AnywayEngine), the
+    /// one the controller read: `by_ns`, new minus old, in nanoseconds.
+    /// The face checks it is the one held now.
+    AcceptStep { by_ns: i64 },
 }
 
 impl Change {
@@ -117,7 +128,9 @@ impl Change {
             | Change::AddPort { .. }
             | Change::DeletePort(_)
             | Change::SetObjectLabel { .. }
-            | Change::SetDeviceRole(_) => Need::Administer,
+            | Change::SetDeviceRole(_)
+            | Change::SetTrustedLeaders(_)
+            | Change::AcceptStep { .. } => Need::Administer,
         }
     }
 

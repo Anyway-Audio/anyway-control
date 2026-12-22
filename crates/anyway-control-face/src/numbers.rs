@@ -30,8 +30,10 @@ pub const CLASS_VERSION: u16 = 1;
 
 /// The class version of AnywayEngine: 2 adds the acknowledged alerts,
 /// the events' cutoff and the metrics URL (members 3.8 to 3.12,
-/// properties 3.6 to 3.8); version 1's members are unchanged.
-pub const ENGINE_CLASS_VERSION: u16 = 2;
+/// properties 3.6 to 3.8); 3 adds the PTP guards, the trusted-leader list
+/// and the held step (methods 3.13 to 3.16, properties 3.9 and 3.10).
+/// Earlier versions' members are unchanged.
+pub const ENGINE_CLASS_VERSION: u16 = 3;
 
 /// Class indices, the last field of an Anyway class ID.
 pub mod class_index {
@@ -161,6 +163,11 @@ pub mod engine {
     pub const CLEAR_EVENTS: MethodId = m(10);
     pub const GET_EVENTS_CLEARED: MethodId = m(11);
     pub const GET_METRICS_URL: MethodId = m(12);
+    /// Class version 3.
+    pub const GET_TRUSTED_LEADERS: MethodId = m(13);
+    pub const SET_TRUSTED_LEADERS: MethodId = m(14);
+    pub const GET_HELD_STEP: MethodId = m(15);
+    pub const ACCEPT_HELD_STEP: MethodId = m(16);
 
     pub const PROP_STREAMS_SEEN: PropertyId = p(1);
     pub const PROP_DEVICES_FOUND: PropertyId = p(2);
@@ -171,6 +178,9 @@ pub mod engine {
     pub const PROP_ACKNOWLEDGED_ALERTS: PropertyId = p(6);
     pub const PROP_EVENTS_CLEARED: PropertyId = p(7);
     pub const PROP_METRICS_URL: PropertyId = p(8);
+    /// Class version 3.
+    pub const PROP_TRUSTED_LEADERS: PropertyId = p(9);
+    pub const PROP_HELD_STEP: PropertyId = p(10);
 
     pub const EVENT_EVENT_ADDED: EventId = e(1);
 }
@@ -669,6 +679,10 @@ const ENGINE_METHODS: &Members = &[
     ("ClearEvents", (3, 10)),
     ("GetEventsCleared", (3, 11)),
     ("GetMetricsURL", (3, 12)),
+    ("GetTrustedLeaders", (3, 13)),
+    ("SetTrustedLeaders", (3, 14)),
+    ("GetHeldStep", (3, 15)),
+    ("AcceptHeldStep", (3, 16)),
 ];
 
 const ENGINE_PROPERTIES: &Members = &[
@@ -680,6 +694,8 @@ const ENGINE_PROPERTIES: &Members = &[
     ("AcknowledgedAlerts", (3, 6)),
     ("EventsCleared", (3, 7)),
     ("MetricsURL", (3, 8)),
+    ("TrustedLeaders", (3, 9)),
+    ("HeldStep", (3, 10)),
 ];
 
 const ENGINE_EVENTS: &Members = &[("EventAdded", (3, 1))];
