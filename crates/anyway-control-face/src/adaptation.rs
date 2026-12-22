@@ -85,10 +85,28 @@ pub fn parse(bytes: &[u8]) -> Result<Adaptation, String> {
     Ok(a)
 }
 
+/// `text` as one header line's value: a control character in it (a line
+/// break above all) is written as U+FFFD, so that a value can never add a
+/// line. The face refuses such text from a controller; this is for what a
+/// host holds from before, or lets through.
+fn one_line(text: &str) -> alloc::borrow::Cow<'_, str> {
+    if text.chars().any(char::is_control) {
+        text.chars()
+            .map(|c| if c.is_control() { '\u{fffd}' } else { c })
+            .collect::<String>()
+            .into()
+    } else {
+        text.into()
+    }
+}
+
+/// The adaptation data of a receiver. What it writes parses
+/// ([`parse`]) whenever the name is not empty: a control character in the
+/// name or the identity is written as U+FFFD.
 pub fn write(a: &Adaptation) -> Vec<u8> {
-    let mut text = format!("{FIRST_LINE}\nname: {}\n", a.name);
-    if let Some(id) = &a.identity {
-        text.push_str(&format!("identity: {id}\n"));
+    let mut text = format!("{FIRST_LINE}\nname: {}\n", one_line(&a.name));
+    if let Some(id) = a.identity.as_deref().filter(|id| !id.is_empty()) {
+        text.push_str(&format!("identity: {}\n", one_line(id)));
     }
     if let Some(sdp) = &a.sdp {
         text.push('\n');
@@ -98,7 +116,9 @@ pub fn write(a: &Adaptation) -> Vec<u8> {
 }
 
 /// A send's adaptation data: its name, uid and address, and the description while it is open.
+/// A control character in the name, the uid or the address is written as U+FFFD.
 pub fn write_send(name: &str, uid: &str, destination: &str, sdp: Option<&str>) -> Vec<u8> {
+    let (name, uid, destination) = (one_line(name), one_line(uid), one_line(destination));
     let mut text =
         format!("{SEND_FIRST_LINE}\nname: {name}\nidentity: {uid}\ngroup: {destination}\n");
     if let Some(sdp) = sdp {

@@ -491,8 +491,16 @@ pub(crate) fn permit(h: &dyn Host, src: &ChangeSource, change: &Change) -> Resul
 /// What an endpoint ID names.
 #[derive(Clone, Copy)]
 enum Target {
-    /// The receiver a path belongs to.
+    /// A receiver, by its first path's endpoint, which is the receiver's
+    /// own: what is set through it is set for the receiver.
     Receiver(EndpointId),
+    /// The second path of a redundant set. It is not the receiver: its
+    /// state, label and map are the receiver's and are not set through
+    /// it, so that a command meant for one leg never changes the other.
+    SecondPath {
+        /// Whether the receiver it belongs to is enabled.
+        enabled: bool,
+    },
     Send(EndpointId),
 }
 
@@ -500,9 +508,27 @@ fn target(h: &dyn Host, endpoint: u32) -> Result<Target, OcaStatus> {
     if sender(h, endpoint).is_some() {
         return Ok(Target::Send(EndpointId(endpoint)));
     }
-    find(h, endpoint)
-        .map(|(r, _)| Target::Receiver(r.id))
-        .ok_or(OcaStatus::ParameterOutOfRange)
+    match find(h, endpoint) {
+        Some((r, 0)) => Ok(Target::Receiver(r.id)),
+        Some((r, _)) => Ok(Target::SecondPath {
+            enabled: r.config.enabled,
+        }),
+        None => Err(OcaStatus::ParameterOutOfRange),
+    }
+}
+
+/// Text a controller gives that the device keeps and writes into
+/// adaptation data (a stream's name, a unit's identity, a label): no
+/// control character (ParameterError), so that it cannot add lines, and at
+/// most `MAX_TEXT_LEN` bytes (ParameterOutOfRange).
+pub(crate) fn check_text(text: &str) -> Result<(), OcaStatus> {
+    if text.chars().any(char::is_control) {
+        return Err(OcaStatus::ParameterError);
+    }
+    if text.len() > anyway_control_device::MAX_TEXT_LEN {
+        return Err(OcaStatus::ParameterOutOfRange);
+    }
+    Ok(())
 }
 
 /// What a reset subtracts from an endpoint's counters.
@@ -700,6 +726,7 @@ impl Transport {
         if endpoint.user_label.is_empty() {
             return Err(OcaStatus::ParameterError);
         }
+        check_text(&endpoint.user_label)?;
         let grant = cx.grant().cloned();
         let keep_alive = cx.keep_alive_ms();
         let applied = self.edit(cx, |h| {
@@ -1000,6 +1027,9 @@ impl OcaMediaTransportApplication for Transport {
                     .map_err(|_| OcaStatus::ParameterError)?,
             ),
         };
+        check_text(&a.name)?;
+        check_text(identity.as_deref().unwrap_or_default())?;
+        check_text(&endpoint.user_label)?;
         let applied = self.edit(cx, |h| {
             check_stream(h, a.sdp.as_deref())?;
             let max = h.info().limits.max_channels_per_receive;
@@ -1071,9 +1101,18 @@ impl OcaMediaTransportApplication for Transport {
                 return Ok(());
             }
         };
+        // A second path has no state of its own: asking for the state its
+        // receiver is in is done already; anything else would change the
+        // other leg, and is refused. DeleteEndpoint stops one leg.
+        match with(&*self.cell, |h| target(&*h, endpoint_id))? {
+            Target::SecondPath { enabled } if enabled == on => return Ok(()),
+            Target::SecondPath { .. } => return Err(OcaStatus::InvalidRequest),
+            Target::Receiver(_) | Target::Send(_) => {}
+        }
         self.edit(cx, |h| {
             let id = match target(h, endpoint_id)? {
                 Target::Receiver(id) | Target::Send(id) => id,
+                Target::SecondPath { .. } => return Err(OcaStatus::InvalidRequest),
             };
             Ok(Change::SetEnabled { id, on })
         })
@@ -1086,10 +1125,12 @@ impl OcaMediaTransportApplication for Transport {
         endpoint_id: u32,
         label: String,
     ) -> Result<(), OcaStatus> {
+        check_text(&label)?;
         self.edit(cx, |h| {
             // A send's label is its name: the only edit that renames it.
             let id = match target(h, endpoint_id)? {
                 Target::Receiver(id) | Target::Send(id) => id,
+                Target::SecondPath { .. } => return Err(OcaStatus::InvalidRequest),
             };
             Ok(Change::SetLabel { id, label })
         })
@@ -1114,6 +1155,7 @@ impl OcaMediaTransportApplication for Transport {
                         limits.max_channels_per_receive,
                     )?,
                 }),
+                Target::SecondPath { .. } => Err(OcaStatus::InvalidRequest),
                 Target::Send(id) => Ok(Change::SetSenderSources {
                     id,
                     sources: sources_of(
@@ -1139,6 +1181,8 @@ impl OcaMediaTransportApplication for Transport {
             return Err(OcaStatus::ParameterError);
         }
         let a = adaptation::parse(&data).map_err(|_| OcaStatus::ParameterError)?;
+        check_text(&a.name)?;
+        check_text(a.identity.as_deref().unwrap_or_default())?;
         self.edit(cx, |h| {
             check_stream(h, a.sdp.as_deref())?;
             let Some((r, 0)) = find(h, endpoint_id) else {

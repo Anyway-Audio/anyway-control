@@ -2902,3 +2902,204 @@ fn an_edit_and_the_hosts_own_push_after_it_raise_once() {
     );
     assert_eq!(raised_count(&told, numbers::engine::PROP_HELD_STEP), 0);
 }
+
+/// System review 2026-12-22, finding 1: the endpoint of a redundant set's
+/// second path names that path, not the receiver. A command, a label or a
+/// map sent to it must not change the other leg, so what would is refused
+/// (InvalidRequest) and the receiver is left as it was; removing the leg
+/// (DeleteEndpoint) is how it is stopped.
+#[test]
+fn review_1_a_command_on_the_second_path_leaves_the_other_leg_alone() {
+    let mut r = rig();
+    let mut p = r.peer(Role::Admin);
+    let first = add(
+        &mut p,
+        &mut r,
+        endpoint("Desk", Some(sdp("Desk", 2)), &[(1, 1)], 7),
+    )
+    .unwrap();
+    let second = add(
+        &mut p,
+        &mut r,
+        endpoint("Desk", Some(sdp("Desk", 2)), &[], 7),
+    )
+    .unwrap();
+    assert_ne!(first.id_internal, second.id_internal);
+    let rx = |r: &Rig| r.host.lock().settings().receivers[0].1.clone();
+    let before = rx(&r);
+    assert!(before.enabled && before.second_path.is_some());
+    let command = |p: &mut Peer, r: &mut Rig, id: u32, c: Command| -> Result<(), OcaStatus> {
+        p.call(
+            &mut r.dev,
+            objects::STREAMS,
+            mta::APPLY_ENDPOINT_COMMAND,
+            &(id, c),
+        )
+    };
+
+    for c in [
+        Command::Stop,
+        Command::Disconnect,
+        Command::StopAndDisconnect,
+    ] {
+        assert_eq!(
+            command(&mut p, &mut r, second.id_internal, c),
+            Err(OcaStatus::InvalidRequest),
+            "{c:?}"
+        );
+        assert_eq!(rx(&r), before, "{c:?} changed the receiver");
+    }
+    // Asking for what the leg already does changes nothing and is fine.
+    for c in [
+        Command::Start,
+        Command::Connect,
+        Command::ConnectAndStart,
+        Command::SetReady,
+        Command::None,
+    ] {
+        assert_eq!(
+            command(&mut p, &mut r, second.id_internal, c),
+            Ok(()),
+            "{c:?}"
+        );
+        assert_eq!(rx(&r), before, "{c:?} changed the receiver");
+    }
+    // Its label and map are the receiver's: not set through the second path.
+    assert_eq!(
+        p.call::<_, ()>(
+            &mut r.dev,
+            objects::STREAMS,
+            mta::SET_ENDPOINT_USER_LABEL,
+            &(second.id_internal, String::from("leg B")),
+        ),
+        Err(OcaStatus::InvalidRequest)
+    );
+    assert_eq!(
+        p.call::<_, ()>(
+            &mut r.dev,
+            objects::STREAMS,
+            mta::SET_ENDPOINT_CHANNEL_MAP,
+            &(second.id_internal, OcaMultiMap(vec![(1u16, out(2))])),
+        ),
+        Err(OcaStatus::InvalidRequest)
+    );
+    assert_eq!(rx(&r), before);
+
+    // The first path's endpoint is the receiver's: it stops the set, and
+    // then the second path cannot start it alone.
+    command(&mut p, &mut r, first.id_internal, Command::Stop).unwrap();
+    assert!(!rx(&r).enabled);
+    assert_eq!(
+        command(&mut p, &mut r, second.id_internal, Command::Start),
+        Err(OcaStatus::InvalidRequest)
+    );
+    assert!(!rx(&r).enabled);
+    command(&mut p, &mut r, first.id_internal, Command::Start).unwrap();
+
+    // Removing the leg removes only the leg.
+    let () = p
+        .call(
+            &mut r.dev,
+            objects::STREAMS,
+            mta::DELETE_ENDPOINT,
+            &(second.id_internal,),
+        )
+        .unwrap();
+    let after = rx(&r);
+    assert!(after.enabled && after.second_path.is_none());
+    assert_eq!(after.map, before.map);
+}
+
+/// System review 2026-12-22, finding 3: text a controller gives that goes
+/// into the adaptation data (the unit's identity from `id_external`, the
+/// stream's name, a label) is refused with a control character in it, so a
+/// line break cannot add lines; and what is served always parses.
+#[test]
+fn review_3_text_with_a_line_break_is_refused_and_served_data_parses() {
+    let mut r = rig();
+    let mut p = r.peer(Role::Admin);
+    let mut e = endpoint("Desk", Some(sdp("Desk", 2)), &[(1, 1)], 0);
+    e.id_external = b"abc\nname: Forged\n\nv=0 forged".to_vec();
+    assert_eq!(add(&mut p, &mut r, e), Err(OcaStatus::ParameterError));
+    for bad in ["abc\rdef", "abc\u{0}", "tab\there", "\u{85}next"] {
+        let mut e = endpoint("Desk", Some(sdp("Desk", 2)), &[(1, 1)], 0);
+        e.id_external = bad.as_bytes().to_vec();
+        assert_eq!(
+            add(&mut p, &mut r, e),
+            Err(OcaStatus::ParameterError),
+            "{bad:?}"
+        );
+    }
+    let mut e = endpoint("Desk", Some(sdp("Desk", 2)), &[(1, 1)], 0);
+    e.id_external = vec![b'a'; anyway_control_device::MAX_TEXT_LEN + 1];
+    assert_eq!(add(&mut p, &mut r, e), Err(OcaStatus::ParameterOutOfRange));
+    let mut e = endpoint("Desk", Some(sdp("Desk", 2)), &[(1, 1)], 0);
+    e.user_label = String::from("Desk\nin");
+    assert_eq!(add(&mut p, &mut r, e), Err(OcaStatus::ParameterError));
+    assert!(
+        r.host.lock().settings().receivers.is_empty(),
+        "one was added"
+    );
+
+    // A send's label is its name, which goes into its adaptation data.
+    let mut s = send_ep("Mix", &[1]);
+    s.user_label = String::from("Mix\ngroup: 10.9.9.9:5004");
+    assert_eq!(add(&mut p, &mut r, s), Err(OcaStatus::ParameterError));
+
+    // What is good still goes in, and is served as it was given.
+    let mut e = endpoint("Desk", Some(sdp("Desk", 2)), &[(1, 1)], 0);
+    e.id_external = "unit 7 \u{e9}".as_bytes().to_vec();
+    let got = add(&mut p, &mut r, e).unwrap();
+    let a = adaptation::parse(&got.adaptation_data).unwrap();
+    assert_eq!(a.identity.as_deref(), Some("unit 7 \u{e9}"));
+
+    // Later edits are held to the same rule.
+    assert_eq!(
+        p.call::<_, ()>(
+            &mut r.dev,
+            objects::STREAMS,
+            mta::SET_ENDPOINT_USER_LABEL,
+            &(got.id_internal, String::from("a\nb")),
+        ),
+        Err(OcaStatus::ParameterError)
+    );
+    let forged = format!(
+        "{}\nname: Desk\nidentity: x\u{1b}[2J\n",
+        adaptation::FIRST_LINE
+    )
+    .into_bytes();
+    assert_eq!(
+        p.call::<_, ()>(
+            &mut r.dev,
+            objects::STREAMS,
+            mta::SET_ENDPOINT_ADAPTATION_DATA,
+            &(got.id_internal, forged),
+        ),
+        Err(OcaStatus::ParameterError)
+    );
+}
+
+/// System review 2026-12-22, finding 3: data already stored with a line
+/// break in it (written by an earlier version, or by a host that does not
+/// check) is still served as text that parses: the control characters are
+/// written as U+FFFD, never as themselves.
+#[test]
+fn review_3_adaptation_data_written_always_parses() {
+    let a = Adaptation {
+        name: String::from("Desk\r\nidentity: forged"),
+        identity: Some(String::from("abc\nname: Forged\n\nv=0 forged")),
+        sdp: Some(sdp("Desk", 2)),
+    };
+    let text = adaptation::write(&a);
+    let back = adaptation::parse(&text).expect("what is written parses");
+    assert_eq!(back.name, "Desk\u{fffd}\u{fffd}identity: forged");
+    assert_eq!(
+        back.identity.as_deref(),
+        Some("abc\u{fffd}name: Forged\u{fffd}\u{fffd}v=0 forged")
+    );
+    assert_eq!(back.sdp, a.sdp);
+    let send = adaptation::write_send("Mix\ngroup: 10.9.9.9:5004", "u\n1", "239.1.2.3:5004", None);
+    let send = String::from_utf8(send).unwrap();
+    assert_eq!(send.lines().count(), 4, "{send:?}");
+    assert_eq!(send.lines().filter(|l| l.starts_with("group: ")).count(), 1);
+}
