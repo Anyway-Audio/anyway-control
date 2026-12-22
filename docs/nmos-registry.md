@@ -114,6 +114,20 @@ whole system. The registry serves one when it is given the file:
   IS-09 System API.
 - Times are the system clock moved to TAI by a fixed 37 s, not PTP.
 
+### A registry on loopback only, and names
+
+A registry started on a loopback address is meant to be read from this
+machine only. The `Host` check that keeps a web page from reaching it by a
+name of its own takes `.local` names today whatever address the connection
+came to. So somebody on the local network who can answer multicast DNS can
+make a `.local` name resolve to 127.0.0.1 in a browser on this machine,
+and a page of theirs can then read (not change) a loopback-only registry.
+`anyway-http` decides this per connection (a connection that came to a
+loopback address takes loopback names only), and the registry has that
+rule when it moves onto `anyway-http` with anyway-base 0.1.0-beta.10.
+Until then: a loopback-only registry is not a secret from a hostile local
+network.
+
 ## Running the AMWA NMOS Testing Tool against it
 
 Start the registry for the tool with:
@@ -184,5 +198,9 @@ Not tested here: HTTPS (`ENABLE_HTTPS`), unicast DNS-SD (`DNS_SD_MODE`
 unicast), and the registry with real Nodes of other makers.
 
 **The System API** (`--system`): suite IS-09-01 at the same tool commit, in the
-same kind of namespace, on 2026-12-22: of 15 tests, 5 Pass, 0 Fail, 0 Warning,
-7 Test Disabled (authorization), 3 Not Applicable (the tool's own steps).
+same kind of namespace, on 2026-12-22. Of 15 entries 5 tests ran, and all 5
+passed: 0 Fail, 0 Warning. The other 10:
+
+- **Test Disabled** (7): the authorization tests. They run once the System
+  API takes IS-10 tokens and the tool is told so (`ENABLE_AUTH`).
+- **Not Applicable** (3): the tool's own set-up and tear-down steps.
