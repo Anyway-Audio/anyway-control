@@ -392,7 +392,12 @@ pub fn requested_unicast(data: &[u8]) -> Result<SendAt, OcaStatus> {
 /// The longest keep-alive interval a session asking for a send to a
 /// unicast address may have set, in ms: the send is the session's, and a
 /// session is closed after three silent intervals, so a phone that is gone
-/// stops being sent to within 30 s.
+/// stops being sent to within 30 s. The face checks it when the send is
+/// asked for. A session may raise its keep-alive, or turn it off, later
+/// (AES70-3-2024 8.4.3.1.2), and the face is not told: the host that takes
+/// such sends reads `Device::keep_alive_ms` for the send's session as it
+/// runs and ends the send when the interval is no longer within this, as
+/// it does when the session is gone.
 pub const UNICAST_SEND_KEEP_ALIVE_MS: u64 = 10_000;
 
 /// Whether the session holding `grant` (None: the device's own code) may
@@ -646,9 +651,20 @@ impl Transport {
             let applied = submit(h, &src, change)?;
             Ok::<_, OcaStatus>((applied, endpoints(&*h)))
         })?;
+        self.prune_offsets(&list);
         cx.property_changed(mta::PROP_ENDPOINTS, &list);
         self.told_endpoints = Some(list);
         Ok(applied)
+    }
+
+    /// Drops the reset offset of every endpoint that is not in `live`:
+    /// one the host removed on its own never passed DeleteEndpoint, and
+    /// its ID may be given again.
+    fn prune_offsets(&mut self, live: &[OcaMediaStreamEndpoint]) {
+        if !self.offsets.is_empty() {
+            self.offsets
+                .retain(|id, _| live.iter().any(|e| e.id_internal == *id));
+        }
     }
 
     /// Raises what changed since it was last told: called by the
@@ -660,6 +676,7 @@ impl Transport {
         statuses: OcaMap<u32, OcaMediaStreamEndpointStatus>,
     ) {
         if self.told_endpoints.as_ref() != Some(&endpoints) {
+            self.prune_offsets(&endpoints);
             cx.property_changed(mta::PROP_ENDPOINTS, &endpoints);
             self.told_endpoints = Some(endpoints);
         }

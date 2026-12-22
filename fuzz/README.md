@@ -4,10 +4,14 @@
 # Fuzz targets
 
 [cargo-fuzz](https://github.com/rust-fuzz/cargo-fuzz) (libFuzzer) targets
-for what the NMOS registry reads from the network, and for what
-`anyway-trust` reads from another device, a clipboard or the disk. A
-workspace of its own, not published; it uses only the public API of
-`anyway-control-nmos`, `anyway-control-nmos-net` and `anyway-trust`.
+for everything in Anyway Control that reads bytes or text from outside: a
+controller's or a device's OCP.1, a browser's HTTP head and WebSocket
+frames, data a device stores and serves, DNS-SD answers, JSON from a
+page or a command line, what the NMOS registry reads from the network,
+and what `anyway-trust` reads from another device, a clipboard or the disk. A workspace of its own, not published. It uses the crates'
+public API, and for the web listener the two hidden functions of
+`anyway-control-net`'s feature `fuzzing` (the listener's routing and its
+connection handling have no other way in).
 
 ## Run
 
@@ -16,31 +20,59 @@ rustup toolchain install nightly --profile minimal
 cargo install cargo-fuzz --locked
 cd fuzz
 cargo +nightly fuzz build                       # every target
-cargo +nightly fuzz run registry_query -- -max_total_time=60
+cargo +nightly fuzz run ocp1_pdu -- -max_total_time=60
 ```
 
 `cargo fuzz run` adds what it finds to `corpus/<target>/`; to keep the
 checked-in seeds as they are, name a scratch directory first:
-`cargo +nightly fuzz run registry_query /some/scratch corpus/registry_query`.
-Nothing here touches the network: inputs are bytes in memory. CI runs each
-target for 10 s on a pull request and 60 s on `main` (job "Fuzz targets").
+`cargo +nightly fuzz run ocp1_pdu /some/scratch/ocp1_pdu corpus/ocp1_pdu`.
+Nothing here touches the network: inputs are bytes in memory, and the web
+connection runs over an in-memory pipe. CI runs each target for 10 s on a
+pull request and 60 s on `main` (job "Fuzz targets"). The workflow "Fuzz nightly"
+(`.github/workflows/fuzz-nightly.yml`) runs each target for 5 minutes
+every night, one job per target; the corpus is carried between nights in
+the Actions cache (`fuzz-corpus-<target>-*`). In both a crash fails the
+job and is reported by the target's name only: the log and the artifacts
+of a public repository are public, so the crashing input is neither
+printed nor kept. Run the target at the same commit on a machine of your
+own to find it again. `scripts/check.sh` also checks that the targets
+still build (`cargo check` in `fuzz/`).
 
 ## Targets
 
-Each must never panic, overflow or allocate without bound.
+Each must never panic, overflow, hang or allocate without bound.
 
-| Target | What it reads | Also checked |
-|---|---|---|
-| `http_head` | `http::parse_head`: a request head as a peer sends it | the body length is within the bound; there is one `Host` |
-| `registry_query` | a Query API query string, whole: basic queries, paging, downgrade, ancestry, RQL | the status is 200, 400, 409 or 501; a `Link` header holds nothing that ends its URL |
+| Target | Entry point | What must hold |
+| --- | --- | --- |
+| `ocp1_pdu` | `ocp1::decode_pdu`; `ocp1::Framer` fed the bytes in chunks | a PDU that decodes is written (`encode_pdu`) and read back equal; the framer holds only what it was given, at most one PDU's limit, and returns no PDU past it; after an error it is dead and empty |
+| `ocp1_value` | `ocp1::decode_value` and `skip_value` for the type of any property or method parameter of any class of the model; `PropertyChangedRaw::parse` | `skip_value` agrees with `decode_value` on whether and how far the value reads; a value that is written (`encode_value`) reads back to the same bytes |
+| `device_session` | `Device::receive`, `transmit`, `handle_timeout` on a device with the face's objects and two controls, fed a script of chunks from one session | what the device sends frames and decodes; one session's output stays bounded; a second, quiet session is still answered `GetOcaVersion` (OK, or Locked while the first holds a lock on the device manager) |
+| `controller_session` | `client::Connection::receive` with a `Mirror` watching everything, fed a script of chunks as the device's bytes | the mirror holds no more objects than its limit; events and bytes to send stay bounded |
+| `web_head` | `net::web`'s routing of a whole request head (Host, Origin, upgrade headers, file routes), with three option bits; `normalise_origin`, `OriginList::insert` | the answer is a status the listener knows; an upgrade only for a GET; a normalised origin is its own normal form |
+| `web_connection` | one connection to the web listener over an in-memory pipe: head, answer or WebSocket handshake, then frames read through `WsStream` | it ends; no more bytes are read from the WebSocket than were sent |
+| `stored_data` | `face::adaptation::parse`, `parse_send`, `asks_unicast`, `write`; `device::firmware::ImageHeader::parse` | what parses is written and parses to the same; what `write` makes from any text parses |
+| `discovery` | `discovery::Txt::parse`, `Seen`, `DeviceTable::seen` and `lost`, `Transport::from_service_type`, `instance_name`, `numbered_instance` | the table never passes its limits and is empty once every way is lost; a TXT record reads back the same; an instance name fits a DNS label |
+| `json` | `client::json::parse`, `json::value::from_json` as the type of any property of any class | a value that reads is written (`to_json`) and reads back to the same text |
+| `http_head` | `nmos-net`'s `http::parse_head`: a request head as a peer sends it | the body length is within the bound; there is one `Host` |
+| `registry_query` | the NMOS registry's Query API given a query string, whole: basic queries, paging, downgrade, ancestry, RQL | the status is 200, 400, 409 or 501; a `Link` header holds nothing that ends its URL |
 | `registry_rql` | an RQL expression, in a query and in a subscription | the status |
 | `registration` | any bytes as the body of `POST /resource`, at v1.0 to v1.3 | the status; an error answer is at most 8 KiB; the resource bound holds |
-| `pairing_line` | a pasted pairing line | one that reads is written the same |
-| `pairing_messages` | the four pairing messages, and typed digits | the same |
-| `pairing_limits` | any order of requests, codes, refusals and waiting | the approver's bounds; only digits revealed in their own channel, in time, approve |
-| `key_change` | a chain of signed key changes | one that leads from nobody approved changes nothing |
-| `trust_book` | the store of approved peers | one that reads is written to one that reads the same |
+| `pairing_line` | `anyway-trust`'s `Invite::from_line`: a pasted pairing line | one that reads is written the same |
+| `pairing_messages` | its four pairing messages, and typed digits | the same |
+| `pairing_limits` | its `Approver`, given any order of requests, codes, refusals and waiting | its bounds; only digits revealed in their own channel, in time, approve |
+| `key_change` | `PeerBook::rotate`, `Rotation::decode_chain`: a chain of signed key changes | one that leads from nobody approved changes nothing |
+| `trust_book` | `PeerBook::from_json`: the store of approved peers | one that reads is written to one that reads the same |
 
-`cargo run --example make_seeds` writes the seeds of the last five, the same
-at every run; they hold no real key. OCP.1's decoder, the session machine and
-the web request head have no target yet.
+The DNS wire format itself is `anyway-dns`'s, a crate of the Anyway Stream
+repository, fuzzed there (`dns_wire`, `dns_message`). WebSocket framing is
+tungstenite's; `web_connection` runs it as this crate configures it.
+
+## Seeds
+
+`corpus/<target>/` holds seeds with documentation addresses and made-up
+names; no capture of a real network is used. Those of the first nine
+targets are written by the crates' own writers; to make them again:
+`cargo +nightly run --example make_seeds -- corpus`. Those of the four
+NMOS targets are written by hand, and those of `anyway-trust`'s five by
+`cargo +nightly run --example make_trust_seeds`, the same at every run, with
+no real key.

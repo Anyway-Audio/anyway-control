@@ -670,6 +670,86 @@ fn counters_come_from_the_status_and_a_reset_keeps_an_offset() {
     assert_eq!(read(&mut p, &mut r), [2, 0, 0, 1]);
 }
 
+/// Review of 2026-12-22, item 13: a build that cannot place every object
+/// places none, so the device is as it was (here the engine's role is
+/// taken, which the build met only after placing three objects).
+#[test]
+fn review_13_a_build_that_fails_leaves_the_device_as_it_was() {
+    let mut host = VirtualHost::new(AID, 2, 2);
+    host.set_engine(Some(anyway_control_face::testing::VirtualEngine::default()));
+    let host = MutexCell::new(host);
+    let mut dev = Device::new(DeviceInfo::default(), Limits::small());
+    let root = dev.root();
+    dev.add(
+        root,
+        numbers::roles::ENGINE,
+        anyway_control_device::controls::Mute::new("Mute", false),
+    )
+    .unwrap();
+    let before: Vec<u32> = dev.tree().objects().collect();
+    let err = build(&mut dev, host.clone(), FaceOptions::default()).unwrap_err();
+    assert_eq!(err, anyway_control_device::AddError::RoleInUse);
+    assert_eq!(dev.tree().objects().collect::<Vec<_>>(), before);
+    // And a second build on one device is refused whole, too.
+    let mut dev = Device::new(DeviceInfo::default(), Limits::small());
+    build(&mut dev, host.clone(), FaceOptions::default()).unwrap();
+    let before: Vec<u32> = dev.tree().objects().collect();
+    assert_eq!(
+        build(&mut dev, host, FaceOptions::default()).unwrap_err(),
+        anyway_control_device::AddError::RoleInUse
+    );
+    assert_eq!(dev.tree().objects().collect::<Vec<_>>(), before);
+}
+
+/// Review of 2026-12-22, item 12: an endpoint the host removes on its own
+/// (here a factory reset; the face's DeleteEndpoint was not asked) takes its
+/// reset offset with it, so a later endpoint given the same ID counts from
+/// what its status says.
+#[test]
+fn review_12_an_offset_goes_with_an_endpoint_the_host_removed() {
+    let mut r = rig();
+    let mut p = r.peer(Role::Admin);
+    let status = |c: [u64; 4]| ReceiverStatus {
+        fine: Fine::Receiving,
+        counters: c,
+        ..ReceiverStatus::default()
+    };
+    let id = add(&mut p, &mut r, endpoint("Desk", None, &[], 0))
+        .unwrap()
+        .id_internal;
+    r.host
+        .lock()
+        .set_status(EndpointId(id), status([5, 4, 3, 2]));
+    let () = p
+        .call(
+            &mut r.dev,
+            objects::STREAMS,
+            mta::RESET_ENDPOINT_COUNTER_SET,
+            &(id, 0u16),
+        )
+        .unwrap();
+    // The host drops every endpoint and starts its IDs again.
+    r.host.lock().factory_reset();
+    r.announce();
+    let again = add(&mut p, &mut r, endpoint("Desk", None, &[], 0))
+        .unwrap()
+        .id_internal;
+    assert_eq!(again, id, "the host gave the ID again");
+    r.host
+        .lock()
+        .set_status(EndpointId(id), status([9, 8, 7, 6]));
+    let (set,): (OcaCounterSet,) = p
+        .call(
+            &mut r.dev,
+            objects::STREAMS,
+            mta::GET_ENDPOINT_COUNTER_SET,
+            &(id,),
+        )
+        .unwrap();
+    let values: Vec<u64> = set.counters.iter().map(|c| c.value).collect();
+    assert_eq!(values, [9, 8, 7, 6], "the old endpoint's offset was kept");
+}
+
 #[test]
 fn a_sends_counters_start_again_at_each_open() {
     let mut r = rig();
@@ -1439,7 +1519,9 @@ fn subscribers_are_told_once_of_endpoints_statuses_states_and_history() {
         .collect();
     assert_eq!(lines.len(), 1);
     assert_eq!(lines[0].endpoint, id);
-    assert_eq!(lines[0].source.name, "tester");
+    // Who, in an event every subscriber gets, is the kind and the way in.
+    assert_eq!(lines[0].source.name, "");
+    assert_eq!(lines[0].source.via, numbers::via::TCP);
     // A status change is told; nothing new is not.
     r.host.lock().set_status(
         EndpointId(id),
@@ -1487,6 +1569,60 @@ fn get_history_pages_back_by_sequence() {
         .call(&mut r.dev, objects::DEVICE, d::GET_HISTORY, &(100u16,))
         .unwrap();
     assert_eq!(all.len(), 5);
+}
+
+/// Review of 2026-12-22, item 14: who administered the device, and from
+/// where, is not a Viewer's to read. GetHistory gives a session below
+/// Operator each line's source without its name, principal ID and peer;
+/// the HistoryAdded event, which goes to every subscriber alike, never
+/// carries them.
+#[test]
+fn review_14_a_viewer_is_not_told_who_and_from_where() {
+    let mut r = rig();
+    let from: std::net::SocketAddr = "192.0.2.7:40000".parse().unwrap();
+    let mut who = Principal::anonymous().with_name("Front of house");
+    who.id = Some([0xab; 32]);
+    let mut op = Peer::connect_as(
+        &mut r.dev,
+        Grant::new(who, Role::Operator, Via::Tcp).with_peer(from),
+    );
+    let mut viewer = r.peer(Role::Viewer);
+    subscribe(&mut viewer, &mut r, objects::DEVICE, (3, 1));
+    subscribe(&mut op, &mut r, objects::DEVICE, (3, 1));
+    add(&mut op, &mut r, endpoint("Desk", None, &[], 0)).unwrap();
+    r.announce();
+    let read = |p: &mut Peer, r: &mut Rig| -> HistoryEntry {
+        let (lines,): (Vec<HistoryEntry>,) = p
+            .call(&mut r.dev, objects::DEVICE, d::GET_HISTORY, &(1u16,))
+            .unwrap();
+        lines.into_iter().next().unwrap()
+    };
+    let full = read(&mut op, &mut r);
+    assert_eq!(full.source.name, "Front of house");
+    assert_eq!(full.source.principal, "abababababababab");
+    assert_eq!(full.source.peer, "192.0.2.7:40000");
+    let seen = read(&mut viewer, &mut r);
+    assert_eq!(seen.seq, full.seq);
+    assert_eq!(seen.line, full.line);
+    assert_eq!(seen.source.kind, full.source.kind);
+    assert_eq!(seen.source.via, full.source.via);
+    assert_eq!(
+        (
+            &*seen.source.name,
+            &*seen.source.principal,
+            &*seen.source.peer
+        ),
+        ("", "", "")
+    );
+    for p in [&mut viewer, &mut op] {
+        let events: Vec<HistoryEntry> = notified(p, &mut r)
+            .iter()
+            .filter(|(e, ev, _)| *e == objects::DEVICE && *ev == d::EVENT_HISTORY_ADDED)
+            .map(|(_, _, data)| from_bytes(data).unwrap())
+            .collect();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].source, seen.source);
+    }
 }
 
 #[test]
@@ -3127,4 +3263,76 @@ fn review_3_adaptation_data_written_always_parses() {
     let send = String::from_utf8(send).unwrap();
     assert_eq!(send.lines().count(), 4, "{send:?}");
     assert_eq!(send.lines().filter(|l| l.starts_with("group: ")).count(), 1);
+}
+
+/// AES70-1-2024 clause 26 rule 10 and AES70-2-2024 B.3.1 (row M5): built
+/// with `lock_everything` on, the device manager, the subscription manager
+/// and the root block say they are lockable, and a lock on the device
+/// manager locks the whole device against another session, reads
+/// included when it is NoReadWrite (what the option opens).
+#[test]
+fn m5_with_lock_everything_a_lock_on_the_device_manager_locks_the_device() {
+    let host = MutexCell::new(VirtualHost::new(AID, 2, 2));
+    let mut dev = Device::new(DeviceInfo::default(), Limits::small());
+    let mut options = FaceOptions::default();
+    options.lock_everything = true;
+    build(&mut dev, host.clone(), options).unwrap();
+    let mut a = Peer::connect_as(&mut dev, grant(Role::Admin));
+    let mut b = Peer::connect_as(&mut dev, grant(Role::Admin));
+    let manager = dev.device_manager().ono();
+    for ono in [
+        manager,
+        object_numbers::SUBSCRIPTION_MANAGER,
+        dev.root().ono(),
+    ] {
+        let (lockable,): (bool,) = a.call(&mut dev, ono, oca_root::GET_LOCKABLE, &()).unwrap();
+        assert!(lockable, "{ono}");
+    }
+    let x: Result<(), _> = a.call(&mut dev, manager, oca_root::SET_LOCK_NO_WRITE, &());
+    assert_eq!(x, Ok(()));
+    let x: Result<(), _> = b.call(&mut dev, objects::STREAMS, mta::DELETE_ENDPOINT, &(1u32,));
+    assert_eq!(x, Err(OcaStatus::Locked));
+    let x: Result<(Vec<OcaMediaStreamEndpoint>,), _> =
+        b.call(&mut dev, objects::STREAMS, mta::GET_ENDPOINTS, &());
+    assert!(x.is_ok(), "a NoWrite lock leaves reads");
+    let x: Result<(), _> = a.call(&mut dev, manager, oca_root::SET_LOCK_NO_READ_WRITE, &());
+    assert_eq!(x, Ok(()));
+    let x: Result<(Vec<OcaMediaStreamEndpoint>,), _> =
+        b.call(&mut dev, objects::STREAMS, mta::GET_ENDPOINTS, &());
+    assert_eq!(x.err(), Some(OcaStatus::Locked));
+    let x: Result<(), _> = a.call(&mut dev, manager, oca_root::UNLOCK, &());
+    assert_eq!(x, Ok(()));
+}
+
+/// The default, a declared departure: the three objects answer not
+/// lockable and refuse a lock as AES70-1-2024 clause 26 rule 2 says a
+/// non-lockable object does, so no session can lock the whole device.
+#[test]
+fn m5_by_default_the_managers_and_root_are_not_lockable() {
+    let mut r = rig();
+    let mut a = r.peer(Role::Admin);
+    let mut b = r.peer(Role::Admin);
+    assert!(!FaceOptions::default().lock_everything);
+    let manager = r.dev.device_manager().ono();
+    for ono in [
+        manager,
+        object_numbers::SUBSCRIPTION_MANAGER,
+        r.dev.root().ono(),
+    ] {
+        let (lockable,): (bool,) = a
+            .call(&mut r.dev, ono, oca_root::GET_LOCKABLE, &())
+            .unwrap();
+        assert!(!lockable, "{ono}");
+        for lock in [
+            oca_root::SET_LOCK_NO_WRITE,
+            oca_root::SET_LOCK_NO_READ_WRITE,
+        ] {
+            let x: Result<(), _> = a.call(&mut r.dev, ono, lock, &());
+            assert_eq!(x, Err(OcaStatus::NotImplemented));
+        }
+    }
+    // The other session still reads.
+    let x: Result<(Vec<OcaMediaStreamEndpoint>,), _> =
+        b.call(&mut r.dev, objects::STREAMS, mta::GET_ENDPOINTS, &());
+    assert!(x.is_ok());
 }

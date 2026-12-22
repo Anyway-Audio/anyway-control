@@ -32,7 +32,7 @@ pub use message::{
     Notification2, Pdu, Response, MIN_PDU_LEN, PROTOCOL_VERSION, SYNC,
 };
 pub use params::Params;
-pub use reader::{Reader, EMPTY_ITEMS_BASE};
+pub use reader::{Reader, EMPTY_ITEMS_BASE, VALUE_ITEMS_DEFAULT};
 #[cfg(feature = "test-support")]
 pub use sample::{sample, Rng, RoundTripError};
 pub use special::PropertyChangedRaw;

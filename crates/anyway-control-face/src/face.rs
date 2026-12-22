@@ -27,9 +27,26 @@ use crate::wire::HistoryEntry;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct FaceOptions {
-    /// Leave every object lockable (the device's default). Off: the device
-    /// manager, the subscription manager and the root block are not
-    /// lockable, so that no controller can lock the whole device.
+    /// Leave every object lockable, as the standard has it. Off, the
+    /// default: the device manager, the subscription manager and the root
+    /// block are not lockable (they answer so, and refuse a lock with
+    /// NotImplemented), so that no controller can lock the whole device.
+    ///
+    /// Off is a departure a host declares: a lock on the device manager
+    /// locks the device (AES70-1-2024 clause 26 rule 10), and only a
+    /// read-only object may say it is not lockable (AES70-2-2024 B.3.1).
+    /// It is the default because a lock is any session's to take that may
+    /// operate the device, and a device core cannot yet tell an
+    /// administrator a person approved from any program on the network.
+    ///
+    /// What on opens: one session calls SetLockNoReadWrite on the device
+    /// manager and every other controller is answered Locked by every
+    /// object, reads included, for as long as that session keeps talking
+    /// (a holder that goes silent loses its locks after
+    /// `Limits::lock_silence_ms`, 5 minutes by default; one that
+    /// sends keep-alives never does). Turn it on for strict conformance,
+    /// or where the host's authorizer lets only sessions it knows lock
+    /// these three objects.
     pub lock_everything: bool,
 }
 
@@ -56,7 +73,13 @@ pub struct Face {
 ///
 /// # Errors
 ///
-/// [`AddError`] when the device has no free object number left.
+/// [`AddError::RoleInUse`] when the root block already has a member with
+/// one of the face's roles (a second `build` on one device, or a host
+/// object of that name): checked before anything is added, so the device
+/// is then as it was. Any other [`AddError`] (no free object number left)
+/// may come after some of the objects are added: the device has no call
+/// that removes an object, so make a new [`Device`] and do not serve this
+/// one.
 pub fn build<C: HostCell + Clone + Send + 'static>(
     device: &mut Device,
     host: C,
@@ -64,6 +87,26 @@ pub fn build<C: HostCell + Clone + Send + 'static>(
 ) -> Result<Face, AddError> {
     let boxed = |c: &C| -> Cell { Box::new(c.clone()) };
     let root = device.root();
+    #[cfg(feature = "engine")]
+    let with_engine =
+        host.with(|h| h.engine().is_some() && h.info().has_cap(crate::numbers::caps::ENGINE_FACTS));
+    #[cfg(not(feature = "engine"))]
+    let with_engine = false;
+    let wanted = [
+        (roles::STREAMS, true),
+        (roles::DEVICE, true),
+        (roles::CONTROL_NETWORK, true),
+        (roles::ENGINE, with_engine),
+    ];
+    let tree = device.tree();
+    let taken = tree
+        .children(root.ono())
+        .iter()
+        .filter_map(|&ono| tree.role(ono))
+        .any(|role| wanted.iter().any(|&(w, on)| on && w == role));
+    if taken {
+        return Err(AddError::RoleInUse);
+    }
     let transport = place(
         device,
         objects::STREAMS,
@@ -84,9 +127,7 @@ pub fn build<C: HostCell + Clone + Send + 'static>(
     )?;
     #[cfg(feature = "engine")]
     let engine = {
-        let engine = host
-            .with(|h| h.engine().is_some() && h.info().has_cap(crate::numbers::caps::ENGINE_FACTS));
-        if engine {
+        if with_engine {
             Some(place(
                 device,
                 objects::ENGINE,

@@ -6,9 +6,10 @@
 
 use super::sync::{Jobs, Work};
 use super::{Change, Mirror, MirrorState};
-use crate::{Error, IdentityRead, IdentityReader};
+use crate::{Error, IdentityReader};
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec::Vec;
+use anyway_control_model::{OCA_BLOCK, ROOT_BLOCK_ONO};
 
 /// What the reader knew at the loss, kept until a recovery goes `Live`.
 #[derive(Debug, Default)]
@@ -58,20 +59,29 @@ impl Mirror {
     }
 
     /// A recovery's first work, on a new connection: nothing of the old one
-    /// is kept. The identity and the managers are read again, every
-    /// object's role (but a manager's), every block's members, with a
-    /// subscription; every watched object is subscribed and read again.
+    /// is kept. The device's version is read again, then (see
+    /// [`Mirror::recovery_work`]) the rest.
     pub(super) fn begin_recovery(&mut self) {
         self.orphans.clear();
         self.jobs = Jobs::default();
         self.subscribed.clear();
         self.identity = IdentityReader::default();
         self.truncated = false;
+        self.read_version();
+    }
+
+    /// A recovery's work once the version is known: the identity and the
+    /// managers are read again, every object's role (but a manager's),
+    /// every block's members, with a subscription; every watched object is
+    /// subscribed and read again.
+    pub(super) fn recovery_work(&mut self) {
         self.listen();
-        for r in IdentityRead::FIRST {
-            self.push(Work::Identity(r));
+        self.read_identity();
+        // Lost before the first sync knew the device's version: the root
+        // block is still to come.
+        if !self.objects.contains_key(&ROOT_BLOCK_ONO) {
+            self.adopt(ROOT_BLOCK_ONO, OCA_BLOCK.class_id.into(), None, None);
         }
-        self.push(Work::Managers);
         let held: Vec<u32> = self.objects.keys().copied().collect();
         let managers: BTreeSet<u32> = self.managers.iter().copied().collect();
         for o in held {

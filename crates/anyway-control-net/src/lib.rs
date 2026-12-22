@@ -9,6 +9,19 @@
 #[cfg(any(feature = "controller", feature = "device"))]
 mod bad_data;
 
+/// The most bytes offered to a stream in one write. Windows takes one write
+/// whole whatever its size when its send buffer is not full, and then holds
+/// what a peer that never reads does not take, where no bound of ours counts
+/// it. Offered in pieces it holds its send buffer and about one piece more.
+#[cfg(any(feature = "controller", feature = "device"))]
+pub(crate) const MAX_WRITE_BYTES: usize = 64 * 1024;
+
+/// At most [`MAX_WRITE_BYTES`] of `bytes`, from the start.
+#[cfg(any(feature = "controller", feature = "device"))]
+pub(crate) fn piece(bytes: &[u8]) -> &[u8] {
+    &bytes[..bytes.len().min(MAX_WRITE_BYTES)]
+}
+
 #[cfg(feature = "controller")]
 pub mod controller;
 
@@ -59,7 +72,7 @@ pub const PROVISIONAL: &[&str] = &[
     "refused connections are reported at most once every 10 s, each report carrying how many were refused since the previous one without a report; the default report is one line on standard error",
     "streams handed to DeviceHandle::accept_stream are not filtered and get Access::Full (accept_stream_with sets their access, accept_stream_as their grant); the access policy is asked once per accepted session, as it opens (for a WebSocket, once its handshake is done, with its upgrade's Origin); the default policy gives Admission::grant of Access::Full: a local principal from loopback, else an anonymous one, by Via::Tcp or Via::WebSocket",
     "the WebSocket subprotocol x-anyway-ocp1-tls (ws::SECURE_SUBPROTOCOL) is reserved for secure page sessions: an upgrade that offers it without AES70-OCP.1 is refused with 400 and the body \"secure page sessions are not built yet\"",
-    "a listener asked on port 0 binds the first free port of 49152 to 65535 from a start that varies from call to call, trying at most 256 (passing over ports taken or refused with PermissionDenied), then fails with the last error",
+    "a listener asked on port 0 binds the first free port of 49152 to 65535 from a start that varies from call to call, trying at most 256, each 61 ports after the last so that a run of ports kept from programs (Windows' excluded ranges) cannot take every try (passing over ports taken or refused with PermissionDenied), then fails with the last error",
     "Lightweight notifications are sent from one UDP socket per address family, bound at start to the unspecified address on a port the system chooses; an IPv4 destination goes from the IPv4 socket (from the IPv6 one, mapped, when there is no IPv4 socket), and a datagram the system refuses is dropped",
     "secure control (feature secure) is off until a server is given a secure::Security, and a new one is in Mode::Open, where a server is as it was without but for what acts on every controller at once (below); the mode is changed on the device's own machine only, never over AES70",
     "the secure transport is TLS 1.3 with a self-signed certificate on a P-256 key at both ends, ALPN anyway-ocp1/1, no session resumption, on a port of its own in 49152 to 65535; it is not AES70's TLS session type (AES70-3-2024 8.4.3.2) and is not announced as _ocasec._tcp; strangers have 80 places to wait for their whole first message for 1 s (40 from one address) and 32 to run a handshake in 5 s (16 from one address), and loopback and the addresses approved controllers were last seen at have 40 and 16 of their own; when places are taken, the oldest connection of the address with the most goes; one handshake is begun in a turn of the server",

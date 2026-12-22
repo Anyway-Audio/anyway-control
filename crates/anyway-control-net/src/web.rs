@@ -889,6 +889,42 @@ where
     serve_origin(stream, options).await.map(|(ws, _)| ws)
 }
 
+/// For the fuzz targets (feature `fuzzing`; no stability promise): what
+/// the listener makes of a whole request head, as the status it answers
+/// (101 for a WebSocket upgrade it would accept) and whether that is an
+/// upgrade.
+#[cfg(feature = "fuzzing")]
+#[doc(hidden)]
+pub fn fuzz_route(head: &[u8], options: &WebOptions) -> (u16, bool) {
+    match route(head, options) {
+        Route::Answer(a) => (a.status, false),
+        Route::Upgrade { .. } => (101, true),
+    }
+}
+
+/// For the fuzz targets (feature `fuzzing`; no stability promise): serves
+/// one connection as the listener does, from its head to its answer or
+/// its WebSocket, with the listener's own head timeout.
+#[cfg(feature = "fuzzing")]
+#[doc(hidden)]
+pub async fn fuzz_serve<S>(
+    stream: S,
+    options: &WebOptions,
+) -> Option<impl AsyncRead + AsyncWrite + Unpin>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    let deadline = Instant::now() + options.head_timeout;
+    let mark = Mark {
+        headed: Arc::new(AtomicBool::new(false)),
+        answering: Arc::new(AtomicUsize::new(0)),
+        counted: false,
+    };
+    serve_until(stream, options, deadline, mark)
+        .await
+        .map(|(ws, _)| ws)
+}
+
 /// As [`serve`], with the upgrade's `Origin`.
 #[cfg(test)]
 pub(crate) async fn serve_origin<S>(
@@ -1355,7 +1391,9 @@ async fn answer<S: AsyncRead + AsyncWrite + Unpin>(
     let write = async {
         stream.write_all(head.as_bytes()).await?;
         if !a.head_only {
-            stream.write_all(body).await?;
+            for piece in body.chunks(crate::MAX_WRITE_BYTES) {
+                stream.write_all(piece).await?;
+            }
         }
         stream.flush().await?;
         stream.shutdown().await

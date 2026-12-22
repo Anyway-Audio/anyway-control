@@ -59,6 +59,9 @@ secure = ["dep:anyway-trust", "dep:tokio", "dep:rustls", "dep:tokio-rustls", "de
 # ws::tokio_tungstenite: tungstenite's types in this crate's API, exempt from
 # semver (they change when tokio-tungstenite does).
 unstable-tungstenite = ["websocket"]
+# web::fuzz_route and web::fuzz_serve, for the fuzz targets in fuzz/ only:
+# hidden, and no part of the API (no stability promise).
+fuzzing = ["web"]
 
 [dev-dependencies]
 anyway-control-client = { path = "../anyway-control-client", version = "=0.1.0-beta.7" }

@@ -248,7 +248,7 @@ impl Stream {
         loop {
             if self.sent < self.out.len() {
                 let rest = self.out.get(self.sent..).unwrap_or_default();
-                match Pin::new(&mut self.stream).poll_write(cx, rest) {
+                match Pin::new(&mut self.stream).poll_write(cx, crate::piece(rest)) {
                     Poll::Ready(Ok(0)) => {
                         self.failed = true;
                         return Poll::Ready(Err(io::ErrorKind::WriteZero.into()));

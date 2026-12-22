@@ -309,7 +309,8 @@ async fn run(listener: TcpListener, shared: Arc<Shared>) {
             }
             let shared = shared.clone();
             tasks.spawn(async move {
-                connection(stream, peer, &shared).await;
+                // In pieces: see `http::Pieces` (Windows takes a write whole).
+                connection(http::Pieces::new(stream), peer, &shared).await;
                 lock(&shared.seats).leave(ip);
             });
         }
@@ -320,7 +321,7 @@ async fn run(listener: TcpListener, shared: Arc<Shared>) {
     }
 }
 
-async fn connection(mut stream: TcpStream, _peer: SocketAddr, shared: &Arc<Shared>) {
+async fn connection(mut stream: http::Pieces<TcpStream>, _peer: SocketAddr, shared: &Arc<Shared>) {
     let mut carry = Vec::new();
     loop {
         let request = match http::read_request(&mut stream, &mut carry).await {
@@ -349,7 +350,7 @@ async fn connection(mut stream: TcpStream, _peer: SocketAddr, shared: &Arc<Share
 /// must be one that may read), then upgraded and fed its subscription's
 /// Grains until either side closes.
 async fn websocket(
-    mut stream: TcpStream,
+    mut stream: http::Pieces<TcpStream>,
     request: &http::Request,
     key: &str,
     shared: &Arc<Shared>,

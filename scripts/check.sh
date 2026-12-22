@@ -87,6 +87,10 @@ cargo check -p anyway-control-net --no-default-features --features websocket,uns
 cargo clippy -p anyway-control-net --no-default-features --features secure,device -- -D warnings
 cargo clippy -p anyway-control-net --no-default-features --features secure,controller -- -D warnings
 cargo test -p anyway-control-net --no-default-features --features web,controller
+# The fuzz targets and their seed maker still build (fuzz/ is its own
+# workspace, so nothing above sees them). A check only, on this toolchain:
+# running them wants nightly and cargo-fuzz (fuzz/README.md).
+(cd fuzz && cargo check --locked --all-targets)
 # Each library crate on the rust-version it declares, with all its
 # features (the table and its checks against Cargo.toml are in the script).
 # A missing toolchain is a SKIP, and an error with AES70_REQUIRE_TOOLCHAINS=1.
