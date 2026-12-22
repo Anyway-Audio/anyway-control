@@ -182,3 +182,7 @@ The tests that did not run:
 
 Not tested here: HTTPS (`ENABLE_HTTPS`), unicast DNS-SD (`DNS_SD_MODE`
 unicast), and the registry with real Nodes of other makers.
+
+**The System API** (`--system`): suite IS-09-01 at the same tool commit, in the
+same kind of namespace, on 2026-12-22: of 15 tests, 5 Pass, 0 Fail, 0 Warning,
+7 Test Disabled (authorization), 3 Not Applicable (the tool's own steps).
