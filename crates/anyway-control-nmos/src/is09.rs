@@ -1,22 +1,38 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 Chase Fiore
 
-//! IS-09 v1.0 system parameters, the read side: the System API's `/global`
-//! resource and what a node takes from it.
+//! IS-09 v1.0 system parameters: the System API's `/global` resource,
+//! served ([`handle`]) and read ([`Reader`]), and what a node takes from
+//! it.
 //!
 //! Nothing here changes a clock. The PTP domain is reported when it
-//! differs from the node's own; applying it is never automatic.
+//! differs from the node's own; applying it is never automatic. A System
+//! API found on the network has proved nothing about who runs it, so what
+//! it says is never put over what a person has set.
 
 use core::time::Duration;
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
+use crate::api::{guarded, list, method_not_allowed, segments, Cors, HttpResponse, Request};
 use crate::id::Uuid;
 use crate::is04::ResourceCore;
+use crate::is05::NmosError;
 use crate::tai::Version;
 
 /// The System API version read.
 pub const API_VERSION: &str = "v1.0";
+
+/// The DNS-SD service type of a System API ("Discovery").
+pub const SERVICE_TYPE: &str = "_nmos-system._tcp";
+
+/// The path of the global resource.
+pub const GLOBAL_PATH: &str = "/x-nmos/system/v1.0/global";
+
+/// The longest `/global` answer to read.
+pub const MAX_GLOBAL_BYTES: usize = 64 * 1024;
 
 /// The heartbeat interval when no System API is found (IS-04's default
 /// and IS-09's `default`).
@@ -199,6 +215,161 @@ impl SystemChange {
     }
 }
 
+/// Answers one request to the System API (`/x-nmos/system...`), which is
+/// read only: `global`, as it is.
+pub fn handle(
+    req: &Request<'_>,
+    global: &Global,
+    cors: &Cors,
+    host_names: &[String],
+) -> HttpResponse {
+    guarded(req, cors, host_names, |path| {
+        let seg = segments(path).unwrap_or_default();
+        route(
+            req,
+            seg.get(2..).unwrap_or_default(),
+            seg.get(..2),
+            global,
+            cors,
+        )
+    })
+}
+
+fn route(
+    req: &Request<'_>,
+    rest: &[&str],
+    base: Option<&[&str]>,
+    global: &Global,
+    cors: &Cors,
+) -> HttpResponse {
+    const READ: &[&str] = &["GET", "HEAD", "OPTIONS"];
+    let get = match (base, rest) {
+        (Some(["x-nmos", "system"]), []) => list(&["v1.0/"]),
+        (Some(["x-nmos", "system"]), [API_VERSION]) => list(&["global/"]),
+        (Some(["x-nmos", "system"]), [API_VERSION, "global"]) => HttpResponse::json(200, global),
+        _ => return HttpResponse::error(&NmosError::not_found("no such path")),
+    };
+    match req.method {
+        "OPTIONS" => cors.preflight(req.origin, READ),
+        "GET" | "HEAD" => get,
+        _ => method_not_allowed(READ),
+    }
+}
+
+/// A System API found by DNS-SD, as its TXT records describe it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct System {
+    /// The caller's name for it (the DNS-SD instance).
+    pub name: String,
+    /// TXT `pri`: lower is preferred.
+    pub pri: u32,
+}
+
+impl System {
+    /// Reads the TXT records of "Discovery: Operation": `api_proto`,
+    /// `api_ver` and `pri`. `None` for one this crate cannot read (not
+    /// v1.0, HTTPS, or asking for authorization), one with a record
+    /// missing, and, unless `development`, one of priority 100 or more.
+    pub fn from_txt<'a>(
+        name: impl Into<String>,
+        txt: impl IntoIterator<Item = (&'a str, &'a str)>,
+        development: bool,
+    ) -> Option<System> {
+        let txt: BTreeMap<&str, &str> = txt.into_iter().collect();
+        let pri: u32 = txt.get("pri")?.trim().parse().ok()?;
+        let version = txt
+            .get("api_ver")?
+            .split(',')
+            .any(|v| v.trim() == API_VERSION);
+        let plain = *txt.get("api_proto")? == "http" && txt.get("api_auth") != Some(&"true");
+        (version && plain && (pri < 100 || development)).then(|| System {
+            name: name.into(),
+            pri,
+        })
+    }
+}
+
+/// The start-up read of "Behaviour: Node Start-Up", with no I/O: the best
+/// System API is asked for `/global`, the next one if it fails, and all of
+/// them again after a wait that doubles. Once one has answered, nothing
+/// more is asked until the program starts again.
+#[derive(Debug, Default)]
+pub struct Reader {
+    systems: Vec<System>,
+    tried: Vec<String>,
+    asking: Option<String>,
+    again: Option<Duration>,
+    wait: Duration,
+    seed: u64,
+    done: bool,
+}
+
+/// The first wait after every System API failed.
+pub const RETRY_FIRST: Duration = Duration::from_secs(1);
+/// The longest.
+pub const RETRY_MAX: Duration = Duration::from_secs(64);
+
+impl Reader {
+    /// One that knows no System API yet. `seed` chooses among those of one
+    /// priority.
+    pub fn new(seed: u64) -> Reader {
+        Reader {
+            wait: RETRY_FIRST,
+            seed,
+            ..Reader::default()
+        }
+    }
+
+    /// The System APIs found now.
+    pub fn set_systems(&mut self, systems: Vec<System>) {
+        self.systems = systems;
+    }
+
+    /// The System API to ask for [`GLOBAL_PATH`] at monotonic time `now`,
+    /// if one is due. Answer with [`answer`](Self::answer) before asking
+    /// again.
+    pub fn poll(&mut self, now: Duration) -> Option<String> {
+        if self.done || self.asking.is_some() || self.again.is_some_and(|t| now < t) {
+            return None;
+        }
+        self.again = None;
+        let left = |s: &&System| !self.tried.contains(&s.name);
+        let best = self.systems.iter().filter(left).map(|s| s.pri).min()?;
+        let same: Vec<&System> = self
+            .systems
+            .iter()
+            .filter(left)
+            .filter(|s| s.pri == best)
+            .collect();
+        let pick = same[(self.seed % same.len() as u64) as usize].name.clone();
+        self.asking = Some(pick.clone());
+        Some(pick)
+    }
+
+    /// What came of the call [`poll`](Self::poll) asked for: the resource
+    /// was read, or not.
+    pub fn answer(&mut self, now: Duration, read: bool) {
+        let Some(asked) = self.asking.take() else {
+            return;
+        };
+        if read {
+            self.done = true;
+            return;
+        }
+        self.tried.push(asked);
+        if self.systems.iter().all(|s| self.tried.contains(&s.name)) {
+            self.tried.clear();
+            self.again = Some(now + self.wait);
+            self.wait = (self.wait * 2).min(RETRY_MAX);
+        }
+    }
+
+    /// Whether the resource has been read.
+    pub fn is_done(&self) -> bool {
+        self.done
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -292,5 +463,84 @@ mod tests {
         assert_eq!(SystemChange::compare(Some(a), newer), SystemChange::Updated);
         assert_eq!(SystemChange::compare(Some(a), older), SystemChange::Older);
         assert_eq!(SystemChange::compare(Some(a), other), SystemChange::Other);
+    }
+
+    fn named(name: &str, pri: u32) -> System {
+        System {
+            name: name.into(),
+            pri,
+        }
+    }
+
+    #[test]
+    fn txt_records() {
+        let txt = |proto, ver, pri| [("api_proto", proto), ("api_ver", ver), ("pri", pri)];
+        let read = |t: [(&'static str, &'static str); 3], dev| System::from_txt("s", t, dev);
+        assert_eq!(
+            read(txt("http", "v1.0,v2.0", "7"), false),
+            Some(named("s", 7))
+        );
+        assert_eq!(read(txt("https", "v1.0", "7"), false), None);
+        assert_eq!(read(txt("http", "v1.1", "7"), false), None);
+        assert_eq!(read(txt("http", "v1.0", "x"), false), None);
+        assert_eq!(read(txt("http", "v1.0", "100"), false), None);
+        assert!(read(txt("http", "v1.0", "100"), true).is_some());
+        assert_eq!(System::from_txt("s", [("pri", "1")], false), None);
+        let auth = txt("http", "v1.0", "7")
+            .into_iter()
+            .chain([("api_auth", "true")]);
+        assert_eq!(System::from_txt("s", auth, false), None);
+    }
+
+    #[test]
+    fn the_best_is_asked_then_the_next_then_all_again_later() {
+        let s = Duration::from_secs;
+        let mut r = Reader::new(0);
+        assert_eq!(r.poll(s(0)), None, "none found");
+        r.set_systems(vec![named("b", 20), named("a", 10)]);
+        assert_eq!(r.poll(s(0)).as_deref(), Some("a"));
+        assert_eq!(r.poll(s(0)), None, "one call at a time");
+        r.answer(s(0), false);
+        assert_eq!(r.poll(s(0)).as_deref(), Some("b"));
+        r.answer(s(1), false);
+        assert_eq!(r.poll(s(1)), None);
+        assert_eq!(r.poll(s(2)).as_deref(), Some("a"));
+        r.answer(s(2), false);
+        assert_eq!(r.poll(s(2)).as_deref(), Some("b"));
+        r.answer(s(2), false);
+        assert_eq!(r.poll(s(3)), None, "the wait doubles");
+        assert_eq!(r.poll(s(4)).as_deref(), Some("a"));
+        r.answer(s(4), true);
+        assert!(r.is_done());
+        assert_eq!(r.poll(s(1000)), None, "read once");
+    }
+
+    #[test]
+    fn the_system_api() {
+        let g = global(8, 3, 127);
+        let ask = |method, path| {
+            let req = Request::new(method, path).with_host("192.0.2.1");
+            handle(&req, &g, &Cors::default(), &[])
+        };
+        let body = |path| String::from_utf8(ask("GET", path).body).unwrap();
+        assert_eq!(body("/x-nmos/system/"), r#"["v1.0/"]"#);
+        assert_eq!(body("/x-nmos/system/v1.0"), r#"["global/"]"#);
+        assert_eq!(
+            Global::from_json(body(GLOBAL_PATH).as_bytes()),
+            Ok(g.clone())
+        );
+        for gone in [
+            "/",
+            "/x-nmos",
+            "/x-nmos/system/v1.1/",
+            "/x-nmos/system/v1.0/x",
+        ] {
+            assert_eq!(ask("GET", gone).status, 404, "{gone}");
+        }
+        assert_eq!(ask("OPTIONS", GLOBAL_PATH).status, 200);
+        let put = Request::new("PUT", GLOBAL_PATH)
+            .with_host("192.0.2.1")
+            .with_json(b"{}");
+        assert_eq!(handle(&put, &g, &Cors::default(), &[]).status, 405);
     }
 }

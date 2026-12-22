@@ -9,6 +9,11 @@ note were written under the old names and stay as written.
 
 ## Unreleased
 
+- **Added: NMOS IS-08 and IS-09's server** (`anyway-control-nmos`; docs/design/plans/nmos-is08-is09.md).
+  - `is08`: the audio channel map of a device (`Io`, `Action`, every constraint checked), the Channel Mapping API v1.0 as a request handler (`ChannelMapping`, `MapFace`), and a controller's side with no I/O (`is08::client`). `api::Api::set_other_apis` lists it under `/x-nmos/`.
+  - `is09::handle` serves a System API's `/global`; `is09::Reader` reads one at start, the next if it fails.
+  - `anyway-nmos-registry --system FILE` serves a System API beside the registry, advertised as `_nmos-system._tcp` with `--announce`. **Breaking:** `registry::Config` has a field `system`; `anyway_control_nmos_net::announce::start` takes whether to advertise one.
+
 - **Added: secure control**, approved controllers only, off by default (docs/design/secure-control.md). It has not had an independent review yet.
   - `anyway-trust`, a new crate with no I/O: device keys (P-256), pairing by six digits with a commitment and by a pasted line or QR text, the store of approved peers, removal, key changes. New on crates.io: it must be published before `anyway-control-net`.
   - `anyway-control-net`, feature `secure`: `secure::Security` with `ServerBuilder::security` and `ServerBuilder::secure_tcp` (OCP.1 over TLS 1.3, both keys proved), the modes open, secure and secure-strict, roles, the device lock, the AnywaySecurity object (64000), and `secure::controller` for the other end. Without the feature nothing changes. With a new `Security` the device stays open to everyone, but only an approved admin (not a loopback session) may call DisableNotifications or lock the root block or a manager; `Security::break_lock` and `break_locks` break any AES70 lock locally. `Admission::peer_key` is now filled over the secure transport.

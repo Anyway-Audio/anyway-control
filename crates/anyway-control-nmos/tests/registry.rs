@@ -1601,3 +1601,27 @@ fn a_large_store_with_every_subscription_stays_quick() {
     );
     assert_eq!(b.ids("/x-nmos/query/v1.3/sources").len(), 0);
 }
+
+#[test]
+fn a_system_api_is_served_beside_the_registry_only_when_given() {
+    use anyway_control_nmos::is09::{Global, GLOBAL_PATH};
+    let mut b = bench();
+    let get = |b: &mut Bench, path: &str| {
+        let at = n(b.now);
+        b.r.handle(&Request::new("GET", path).with_host(HOST), at)
+    };
+    assert_eq!(get(&mut b, GLOBAL_PATH).status, 404);
+    let example = support::example(support::IS09, "global-get-200.json");
+    let mut config = Config::new(instance());
+    config.system = Some(Global::from_json(example.to_string().as_bytes()).unwrap());
+    b.r = Registry::new(config).unwrap();
+    assert_eq!(body(&get(&mut b, GLOBAL_PATH)), example);
+    assert_eq!(
+        body(&get(&mut b, "/x-nmos/")),
+        json!(["query/", "registration/", "system/"])
+    );
+    assert_eq!(
+        body(&get(&mut b, "/x-nmos/system/v1.0/")),
+        json!(["global/"])
+    );
+}

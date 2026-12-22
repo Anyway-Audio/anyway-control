@@ -233,6 +233,7 @@ dependencies = [
  "anyway-control-nmos",
  "anyway-control-nmos-net",
  "clap",
+ "serde_json",
  "tokio",
 ]
 

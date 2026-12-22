@@ -21,9 +21,16 @@ passed in, and answers come back as values.
   The RTP schemas of the two versions are the same, so one set of types
   serves both.
 - **BCP-002-01** group hints and **BCP-002-02** asset tags.
-- **IS-09 v1.0**, the read side: the System API's `/global` resource, the
-  heartbeat interval, a PTP domain that differs (reported, never applied),
-  and whether the node is in the system it was in before.
+- **IS-08 v1.0** (`is08`): the Channel Mapping API as a request handler,
+  with immediate and scheduled activations and every constraint checked. It
+  keeps no map: the program's face gives the device as it is and takes each
+  change whole (`is08::MapFace`). And a controller's side
+  (`is08::client`): another maker's device read under bounds, its
+  per-channel columns, and what one click on them takes.
+- **IS-09 v1.0** (`is09`): the System API's `/global` resource, served
+  (`is09::handle`) and read once at start (`is09::Reader`): the heartbeat
+  interval, a PTP domain that differs (reported, never applied), and
+  whether the node is in the system it was in before.
 - **The Node API and the Connection API** as a request handler
   (`api::Api`): a parsed request in, a response out. Every path of IS-04
   v1.3's Node API and IS-05's `/single` and `/bulk`, with and without a
@@ -126,8 +133,7 @@ assert!(!sender.locked());
   activation) and the patch stays staged: IS-05 stages before it
   activates. Checks that can refuse beforehand belong in the face's
   `check_sender` and `check_receiver`, which leave staged unchanged.
-- IS-04 v1.2 and older, IS-05 v1.0, BCP-004-01 receiver capabilities,
-  IS-08, IS-10, IS-12: not yet.
+- IS-04 v1.2 and older, IS-05 v1.0, IS-10, IS-12: not yet.
 
 ## Rust version
 

@@ -18,6 +18,7 @@ v1.3. The design is [design/nmos.md](design/nmos.md).
 | `--announce` | advertise by multicast DNS on the interface of `--listen`: `_nmos-register._tcp`, `_nmos-query._tcp` and the legacy `_nmos-registration._tcp` | off |
 | `--priority N` | the `pri` advertised. Nodes pick the lowest number from 0 to 99 and take 100 or more only when set up for development: **give 0 to 99 for a registry that Nodes in use are to find** | 100 (development) |
 | `--expiry SECONDS` | a Node with no heartbeat for this long is removed with everything it registered | 12 |
+| `--system FILE` | serve an IS-09 System API too, from this JSON file (below); with `--announce` it is advertised as `_nmos-system._tcp` | not served |
 | `--licences` | print the licences of what the program holds (AMWA's schemas, Apache-2.0), and stop | |
 
 Ctrl-C or SIGTERM stops it; with `--announce` the multicast DNS goodbye is
@@ -42,6 +43,29 @@ sent first.
   answered; it is sent the present state, then each change, no more often
   than `max_update_rate_ms`. A subscription that is not `persist` goes when
   its last connection does.
+
+## The System API (IS-09)
+
+A Node asks a System API once, at start, for parameters that hold for the
+whole system. The registry serves one when it is given the file:
+
+```json
+{
+  "id": "3b8be755-08ff-452b-b217-c9151eb21193",
+  "label": "Example plant",
+  "is04": { "heartbeat_interval": 5 },
+  "ptp": { "announce_receipt_timeout": 3, "domain_number": 127 }
+}
+```
+
+- `id` is the system's own UUID. Make one (`uuidgen`) and never change it:
+  a Node that sees another ID takes it that it was moved to another system.
+- `version` may be left out: it is then the time the file was last changed.
+  A restart of the registry is not a new version.
+- `syslog` and `syslogv2` (`hostname`, `port`) are optional.
+- Keep `heartbeat_interval` well under `--expiry`.
+- The file is read at start. Change it, then start the registry again.
+- It is served at `/x-nmos/system/v1.0/global`, read only.
 
 ## Limits, and what it does not do
 
