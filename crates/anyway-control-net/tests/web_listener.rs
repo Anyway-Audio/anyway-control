@@ -682,6 +682,7 @@ async fn web_ports_are_held_to_the_rule_unless_private() {
     // A refused port is not a reason to fall back.
     let e = Server::builder(dev())
         .web_or(at(outside), loopback(), WebOptions::default())
+        .streams_only()
         .start()
         .await
         .unwrap_err();
@@ -709,6 +710,7 @@ async fn web_or_falls_back_when_the_port_is_taken() {
     let taken_addr = taken.local_addr().unwrap();
     let (server, _) = Server::builder(Device::new(DeviceInfo::default(), Default::default()))
         .web_or(taken_addr, loopback(), WebOptions::default())
+        .streams_only()
         .start()
         .await
         .unwrap();
@@ -723,6 +725,7 @@ async fn web_or_falls_back_when_the_port_is_taken() {
     let free = in_range().local_addr().unwrap();
     let (server, _) = Server::builder(Device::new(DeviceInfo::default(), Default::default()))
         .web_or(free, taken_addr, WebOptions::default())
+        .streams_only()
         .start()
         .await
         .unwrap();
@@ -731,6 +734,7 @@ async fn web_or_falls_back_when_the_port_is_taken() {
     // Both taken: start fails; web (no fallback) on a taken port fails.
     let err = Server::builder(Device::new(DeviceInfo::default(), Default::default()))
         .web_or(taken_addr, taken_addr, WebOptions::default())
+        .streams_only()
         .start()
         .await
         .unwrap_err();

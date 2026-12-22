@@ -457,6 +457,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 let mut info = DeviceInfo::default();
 info.name = "Amp 1".into();
 let (server, handle) = Server::builder(Device::new(info, Limits::default()))
+    .streams_only()
     .start()
     .await?;
 tokio::spawn(server.run());

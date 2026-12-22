@@ -233,6 +233,7 @@ pub struct ServerBuilder {
     reporter: Reporter,
     policy: Option<Policy>,
     lightweight: bool,
+    streams_only: bool,
 }
 
 impl core::fmt::Debug for ServerBuilder {
@@ -424,11 +425,23 @@ impl ServerBuilder {
         self
     }
 
+    /// Says that this server has no listener on purpose: it serves only
+    /// the streams [`DeviceHandle::accept_stream`] gives it, and whoever
+    /// embeds it does the listening (a tunnel, a test, another server's
+    /// socket). Without it, [`ServerBuilder::start`] refuses a server with
+    /// no listener, since an AES70 device listens on at least one port
+    /// (AES70-3-2024 8.4.2). With a listener it changes nothing.
+    pub fn streams_only(mut self) -> Self {
+        self.streams_only = true;
+        self
+    }
+
     /// Binds everything asked for, in the order given. The first failure
     /// is returned and nothing stays bound; the device goes with the
-    /// builder, so a retry (on another port, say) needs a new one. A server with no listener is
-    /// allowed: it serves only what [`DeviceHandle::accept_stream`] gives
-    /// it. Nothing is accepted until [`Server::run`] runs.
+    /// builder, so a retry (on another port, say) needs a new one. A
+    /// server with no listener is refused (`InvalidInput`; AES70-3-2024
+    /// 8.4.2) unless [`ServerBuilder::streams_only`] was called. Nothing is
+    /// accepted until [`Server::run`] runs.
     pub async fn start(self) -> io::Result<(Server, DeviceHandle)> {
         let ServerBuilder {
             mut device,
@@ -437,7 +450,16 @@ impl ServerBuilder {
             reporter,
             policy,
             lightweight,
+            streams_only,
         } = self;
+        if wanted.is_empty() && !streams_only {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "no listener: an AES70 device listens on at least one port \
+                 (AES70-3-2024 8.4.2); add one, or call streams_only() when \
+                 the streams come from elsewhere",
+            ));
+        }
         let mut listeners = Vec::with_capacity(wanted.len());
         let mut bound = Vec::with_capacity(wanted.len());
         for w in wanted {
@@ -1284,6 +1306,7 @@ impl Server {
             reporter: report_to_stderr(),
             policy: None,
             lightweight: true,
+            streams_only: false,
         }
     }
 

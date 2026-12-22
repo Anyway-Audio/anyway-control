@@ -255,6 +255,7 @@ async fn device_server() -> DeviceHandle {
     let mut info = DeviceInfo::default();
     info.name = "Amp 1".into();
     let (server, handle) = Server::builder(Device::new(info, Limits::default()))
+        .streams_only()
         .start()
         .await
         .unwrap();
