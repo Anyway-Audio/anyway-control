@@ -6,8 +6,8 @@
 mod support;
 
 use anyway_control_nmos::bcp004::{
-    constraint_sets, evaluate, set_constraint_sets, ConstraintSet, StreamParams, Verdict,
-    PACKET_TIME,
+    constraint_sets, evaluate, set_constraint_sets, ConstraintSet, ParamValue, StreamParams,
+    Verdict, CHANNEL_COUNT, PACKET_TIME,
 };
 use anyway_control_nmos::is04::{Rational, Receiver};
 use anyway_control_nmos::TaiTime;
@@ -56,7 +56,10 @@ fn what_we_write_is_valid_by_amwa_schemas() {
     assert!(bcp.validate("receiver_constraint_sets.json", &bad).is_err());
     // And it reads back as it was written.
     let back: Receiver = serde_json::from_value(v).unwrap();
-    assert_eq!(constraint_sets(&back.caps), Ok(Some((sets(), version))));
+    assert_eq!(
+        constraint_sets(&back.caps),
+        Ok(Some((sets(), Some(version))))
+    );
 }
 
 #[test]
@@ -65,10 +68,15 @@ fn amwa_examples_are_read_and_written_back() {
         let example = example(BCP004, &file);
         let listed = example["caps"]["constraint_sets"].as_array().unwrap();
         for set in listed {
-            let read = ConstraintSet::from_json(set).unwrap_or_else(|e| panic!("{file}: {e}"));
+            let read = ConstraintSet::from_json(set);
+            // Every constraint of AMWA's own examples is understood.
+            assert!(!read.malformed, "{file}");
+            for (urn, c) in &read.constraints {
+                assert_eq!(c.not_understood, None, "{file}: {urn}");
+            }
             // Written back, it reads as the same set, and is valid.
             let written = read.to_json();
-            assert_eq!(ConstraintSet::from_json(&written).unwrap(), read, "{file}");
+            assert_eq!(ConstraintSet::from_json(&written), read, "{file}");
             Validator::new(BCP004).check("constraint_set.json", &written);
         }
     }
@@ -81,7 +89,7 @@ fn amwa_level_bx_example_takes_what_it_says() {
         .as_array()
         .unwrap()
         .iter()
-        .map(|s| ConstraintSet::from_json(s).unwrap())
+        .map(ConstraintSet::from_json)
         .collect();
     let stream = |channels, rate, ptime| {
         StreamParams::audio(
@@ -96,7 +104,7 @@ fn amwa_level_bx_example_takes_what_it_says() {
     assert_eq!(
         evaluate(&sets, &stream(8, 48000, 1.0)),
         Verdict::Satisfied {
-            set: 1,
+            set: Some(1),
             preference: 0
         }
     );
@@ -104,7 +112,7 @@ fn amwa_level_bx_example_takes_what_it_says() {
     assert_eq!(
         evaluate(&sets, &stream(8, 96000, 0.125)),
         Verdict::Satisfied {
-            set: 0,
+            set: Some(0),
             preference: 0
         }
     );
@@ -112,15 +120,24 @@ fn amwa_level_bx_example_takes_what_it_says() {
     assert_eq!(
         evaluate(&sets, &stream(4, 96000, 1.0)),
         Verdict::Satisfied {
-            set: 2,
+            set: Some(2),
             preference: 0
         }
     );
     assert!(!evaluate(&sets, &stream(16, 48000, 1.0)).is_satisfied());
-    // With the packet time unknown, the rest decides.
+    // With the packet time unknown it is neither a yes nor a no, and the
+    // verdict names the packet time.
     let mut unknown = stream(8, 48000, 1.0);
     unknown.0.remove(PACKET_TIME);
-    assert!(evaluate(&sets, &unknown).is_satisfied());
+    let Verdict::Unknown { not_evaluated, .. } = evaluate(&sets, &unknown) else {
+        panic!("a verdict without the packet time");
+    };
+    assert_eq!(not_evaluated[0].parameter, PACKET_TIME);
+    // Too many channels for any set is a no all the same.
+    unknown
+        .0
+        .insert(CHANNEL_COUNT.into(), ParamValue::Integer(64));
+    assert!(evaluate(&sets, &unknown).is_refused());
 }
 
 #[test]

@@ -19,7 +19,7 @@ use anyway_control_nmos::api::HttpResponse;
 use tokio::net::{TcpListener, TcpStream};
 
 use crate::http::{self, ReadError, Request};
-use crate::listener::{accept, Limits, Refused};
+use crate::listener::{accept, Limits, Refused, Seat};
 use crate::peer::PeerFilter;
 
 /// How the listener is run.
@@ -28,7 +28,9 @@ use crate::peer::PeerFilter;
 pub struct Options {
     /// The peers answered.
     pub peers: PeerFilter,
-    /// The most connections at once.
+    /// The most connections at once. When all are taken, a newcomer may
+    /// be given the place of the connection that has waited longest for
+    /// a request (see [`crate::listener`]).
     pub max_connections: usize,
     /// The most connections at once from one address.
     pub max_per_peer: usize,
@@ -63,18 +65,36 @@ pub fn serve(
         max_per_peer: options.max_per_peer,
     };
     let counted = refused.clone();
-    let run = accept(listener, limits, refused.clone(), move |stream, peer| {
-        connection(stream, peer, handler.clone(), counted.clone())
-    });
+    let run = accept(
+        listener,
+        limits,
+        refused.clone(),
+        move |stream, peer, seat| connection(stream, peer, seat, handler.clone(), counted.clone()),
+    );
     (refused, run)
 }
 
-async fn connection(stream: TcpStream, peer: SocketAddr, handler: Handler, refused: Refused) {
+async fn connection(
+    stream: TcpStream,
+    peer: SocketAddr,
+    seat: Seat,
+    handler: Handler,
+    refused: Refused,
+) {
     // In pieces: see `http::Pieces` (Windows takes a write whole).
     let mut stream = http::Pieces::new(stream);
     let mut carry = Vec::new();
     loop {
-        let request = match http::read_request(&mut stream, &mut carry).await {
+        // Waiting for a request: the place may be wanted for another
+        // (see `listener`), and then the connection closes.
+        seat.idle();
+        let read = tokio::select! {
+            biased;
+            read = http::read_request(&mut stream, &mut carry) => read,
+            () = seat.wanted() => return,
+        };
+        seat.busy();
+        let request = match read {
             Ok(r) => r,
             Err(ReadError::Closed) => return,
             Err(ReadError::Refused(status)) => {
