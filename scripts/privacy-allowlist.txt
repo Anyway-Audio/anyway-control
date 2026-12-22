@@ -192,3 +192,10 @@ match fe80::1 crates/anyway-control-device/tests/authz.rs 1 -- synthetic link-lo
 
 # The commercial-enquiry address, owner-approved on 2026-12-17 (also on anyway.audio).
 match licensing@anyway.audio COMMERCIAL.md 2 -- the commercial-licensing contact address, owner-approved
+
+# anyway-control-nmos: the guard's Host rule serves `.local` names, so its
+# test names some. All are made up.
+match studio-a.local crates/anyway-control-nmos/src/guard.rs 2 -- synthetic host name in the tests of the Host rule (the form is what is tested)
+match a.b.local crates/anyway-control-nmos/src/guard.rs 1 -- synthetic host name in the tests of the Host rule (the form is what is tested)
+match a_b.local crates/anyway-control-nmos/src/guard.rs 1 -- synthetic host name in the tests of the Host rule (the form is what is tested)
+match studio.local crates/anyway-control-nmos/src/guard.rs 1 -- synthetic host name in the tests of the Host rule (the form is what is tested)
