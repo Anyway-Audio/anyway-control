@@ -160,11 +160,8 @@ impl Query {
                 "paging.since" => q.since = Some(value.parse().map_err(|_| bad(key, &value))?),
                 "paging.until" => q.until = Some(value.parse().map_err(|_| bad(key, &value))?),
                 "paging.limit" => {
-                    let n: usize = value.parse().map_err(|_| bad(key, &value))?;
-                    if n == 0 {
-                        return Err(bad(key, &value));
-                    }
-                    q.limit = Some(n);
+                    // Zero is a page of nothing, with its cursors.
+                    q.limit = Some(value.parse().map_err(|_| bad(key, &value))?);
                 }
                 "paging.order" => {
                     q.order = Some(match value.as_str() {
@@ -206,6 +203,13 @@ impl Query {
                     return Err(unsupported(k));
                 }
                 _ => q.filters.push((key.clone(), value)),
+            }
+        }
+        if let (Some(since), Some(until)) = (q.since, q.until) {
+            if since > until {
+                return Err(NmosError::bad_request(
+                    "paging.since is later than paging.until",
+                ));
             }
         }
         match (ancestry_id, ancestry_children) {
@@ -517,7 +521,15 @@ pub(crate) fn page<T>(
         // The newest `limit` up to `until` (or the end).
         None => {
             let cut = within.len().saturating_sub(limit);
-            let since_out = if truncated { within[cut - 1].0 } else { zero };
+            let since_out = if limit == 0 {
+                // Nothing is returned: the page is the empty range at
+                // its upper end.
+                until.unwrap_or(latest)
+            } else if truncated {
+                within[cut - 1].0
+            } else {
+                zero
+            };
             within.drain(..cut);
             (since_out, until.unwrap_or(latest).max(since_out))
         }
@@ -560,6 +572,16 @@ mod tests {
         assert_eq!((p.items, p.since, p.until), (list(16, 7), t(6), t(16)));
         let p = page(nodes(1..=20), t(20), Some(t(4)), Some(t(16)), 10);
         assert_eq!((p.items, p.since, p.until), (list(14, 5), t(4), t(14)));
+    }
+
+    #[test]
+    fn a_page_of_nothing_keeps_its_place() {
+        let p = page(nodes(1..=20), t(20), Some(t(4)), None, 0);
+        assert_eq!((p.items, p.since, p.until), (vec![], t(4), t(4)));
+        let p = page(nodes(1..=20), t(20), None, None, 0);
+        assert_eq!((p.items, p.since, p.until), (vec![], t(20), t(20)));
+        let p = page(nodes(1..=20), t(20), None, Some(t(7)), 0);
+        assert_eq!((p.items, p.since, p.until), (vec![], t(7), t(7)));
     }
 
     // The same page, "Edge Cases", Examples 1 to 4.
@@ -641,9 +663,15 @@ mod tests {
     #[test]
     fn parameters_are_checked() {
         assert_eq!(parse("paging.limit=x").unwrap_err().code, 400);
-        assert_eq!(parse("paging.limit=0").unwrap_err().code, 400);
+        assert_eq!(parse("paging.limit=0").unwrap().limit, Some(0));
+        assert_eq!(parse("paging.limit=-1").unwrap_err().code, 400);
         assert_eq!(parse("paging.since=12").unwrap_err().code, 400);
         assert_eq!(parse("paging.order=sideways").unwrap_err().code, 400);
+        assert_eq!(
+            parse("paging.since=2:0&paging.until=1:0").unwrap_err().code,
+            400
+        );
+        assert!(parse("paging.since=1:0&paging.until=1:0").is_ok());
         assert_eq!(parse("query.downgrade=v2.0").unwrap_err().code, 400);
         assert_eq!(parse("query.downgrade=1.0").unwrap_err().code, 400);
         assert_eq!(parse("query.other=1").unwrap_err().code, 501);

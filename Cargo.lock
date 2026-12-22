@@ -178,6 +178,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "anyway-control-nmos-net"
+version = "0.1.0-beta.7"
+dependencies = [
+ "anyway-control-nmos",
+ "anyway-dns",
+ "futures-util",
+ "httparse",
+ "if-addrs",
+ "serde_json",
+ "tokio",
+ "tokio-tungstenite",
+]
+
+[[package]]
 name = "anyway-control-ocp1"
 version = "0.1.0-beta.7"
 dependencies = [
@@ -204,6 +218,16 @@ dependencies = [
  "libc",
  "socket2 0.5.10",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "anyway-nmos-registry"
+version = "0.1.0-beta.7"
+dependencies = [
+ "anyway-control-nmos",
+ "anyway-control-nmos-net",
+ "clap",
+ "tokio",
 ]
 
 [[package]]

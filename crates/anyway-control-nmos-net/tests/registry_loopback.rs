@@ -1,0 +1,345 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 Chase Fiore
+
+//! The registry over real sockets, on loopback TCP only (no multicast DNS
+//! is started): registration, a query, a WebSocket subscription and its
+//! Grains, persistent connections, and the refusals.
+
+use std::net::SocketAddr;
+use std::time::Duration;
+
+use anyway_control_nmos::api::Cors;
+use anyway_control_nmos::id::Uuid;
+use anyway_control_nmos::registry::{Config, Registry};
+use anyway_control_nmos_net::peer::PeerFilter;
+use anyway_control_nmos_net::registry::{serve, Options};
+use futures_util::StreamExt;
+use serde_json::{json, Value};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpListener, TcpStream};
+use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+use tokio_tungstenite::tungstenite::Message;
+
+const NODE: &str = "3b8be755-08ff-452b-b217-c9151eb21193";
+
+fn node(label: &str, version: &str) -> Value {
+    json!({
+        "type": "node",
+        "data": {
+            "id": NODE, "version": version, "label": label, "description": "", "tags": {},
+            "href": "http://192.0.2.10:3212/", "hostname": "studio-a", "caps": {},
+            "api": {"versions": ["v1.3"], "endpoints": [{"host": "192.0.2.10", "port": 3212, "protocol": "http"}]},
+            "services": [], "clocks": [{"name": "clk0", "ref_type": "internal"}],
+            "interfaces": [{"name": "en0", "chassis_id": null, "port_id": "02-00-00-00-00-01"}],
+        }
+    })
+}
+
+async fn start(cors: Cors) -> SocketAddr {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let at = listener.local_addr().unwrap();
+    let mut config = Config::new(Uuid::new_v4([7; 16]));
+    config.cors = cors;
+    let mut options = Options::default();
+    options.peers = PeerFilter::loopback();
+    let (_handle, serving) = serve(listener, Registry::new(config).unwrap(), options);
+    tokio::spawn(serving);
+    at
+}
+
+/// One answer read from a persistent connection: status, head, body.
+async fn answer(stream: &mut TcpStream) -> (u16, String, Vec<u8>) {
+    let mut buf = Vec::new();
+    let end = loop {
+        if let Some(i) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+            break i + 4;
+        }
+        let mut b = [0u8; 4096];
+        let n = stream.read(&mut b).await.unwrap();
+        assert!(
+            n > 0,
+            "closed before an answer: {}",
+            String::from_utf8_lossy(&buf)
+        );
+        buf.extend_from_slice(&b[..n]);
+    };
+    let head = String::from_utf8(buf[..end].to_vec()).unwrap();
+    let status: u16 = head[9..12].parse().unwrap();
+    let length: usize = head
+        .lines()
+        .find_map(|l| l.strip_prefix("Content-Length: "))
+        .map_or(0, |v| v.parse().unwrap());
+    let mut body = buf[end..].to_vec();
+    while body.len() < length {
+        let mut b = [0u8; 4096];
+        let n = stream.read(&mut b).await.unwrap();
+        assert!(n > 0);
+        body.extend_from_slice(&b[..n]);
+    }
+    (status, head, body)
+}
+
+async fn send(
+    stream: &mut TcpStream,
+    at: SocketAddr,
+    method: &str,
+    path: &str,
+    headers: &str,
+    body: &str,
+) -> (u16, String, Value) {
+    let text = format!(
+        "{method} {path} HTTP/1.1\r\nHost: {at}\r\n{headers}Content-Length: {}\r\n\r\n{body}",
+        body.len()
+    );
+    stream.write_all(text.as_bytes()).await.unwrap();
+    let (status, head, body) = answer(stream).await;
+    (
+        status,
+        head,
+        serde_json::from_slice(&body).unwrap_or(Value::Null),
+    )
+}
+
+const JSON: &str = "Content-Type: application/json\r\n";
+
+async fn next_grain<S>(ws: &mut tokio_tungstenite::WebSocketStream<S>) -> Value
+where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+{
+    loop {
+        let m = tokio::time::timeout(Duration::from_secs(5), ws.next())
+            .await
+            .expect("a Grain within 5 s")
+            .expect("the connection stays open")
+            .unwrap();
+        if let Message::Text(t) = m {
+            return serde_json::from_str(t.as_str()).unwrap();
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_node_registers_and_a_subscriber_hears_of_it() {
+    let at = start(Cors::default()).await;
+    let mut c = TcpStream::connect(at).await.unwrap();
+    let resource = "/x-nmos/registration/v1.3/resource";
+
+    // Several requests on one connection.
+    let (status, head, _) = send(
+        &mut c,
+        at,
+        "POST",
+        resource,
+        JSON,
+        &node("one", "1:0").to_string(),
+    )
+    .await;
+    assert_eq!(status, 201, "{head}");
+    assert!(head.contains("Connection: keep-alive\r\n"));
+    assert!(head.contains(&format!(
+        "Location: /x-nmos/registration/v1.3/resource/nodes/{NODE}\r\n"
+    )));
+    let (status, _, nodes) = send(&mut c, at, "GET", "/x-nmos/query/v1.3/nodes", "", "").await;
+    assert_eq!((status, nodes[0]["label"].clone()), (200, json!("one")));
+    let (status, _, health) = send(
+        &mut c,
+        at,
+        "POST",
+        &format!("/x-nmos/registration/v1.3/health/nodes/{NODE}"),
+        "",
+        "",
+    )
+    .await;
+    assert_eq!(status, 200);
+    assert!(health["health"].is_string());
+
+    // A subscription and its WebSocket.
+    let ask = json!({"max_update_rate_ms": 10, "persist": false, "resource_path": "/nodes", "params": {}});
+    let (status, _, sub) = send(
+        &mut c,
+        at,
+        "POST",
+        "/x-nmos/query/v1.3/subscriptions",
+        JSON,
+        &ask.to_string(),
+    )
+    .await;
+    assert_eq!(status, 201);
+    let href = sub["ws_href"].as_str().unwrap().to_string();
+    assert!(
+        href.starts_with(&format!("ws://{at}/x-nmos/query/v1.3/subscriptions/")),
+        "{href}"
+    );
+    let (mut ws, _) =
+        tokio_tungstenite::client_async(href.as_str(), TcpStream::connect(at).await.unwrap())
+            .await
+            .unwrap();
+    let g = next_grain(&mut ws).await;
+    assert_eq!(g["flow_id"], sub["id"]);
+    assert_eq!(g["grain"]["topic"], json!("/nodes/"));
+    let data = g["grain"]["data"].as_array().unwrap();
+    assert_eq!(data.len(), 1);
+    assert_eq!(
+        (
+            data[0]["pre"]["label"].clone(),
+            data[0]["post"]["label"].clone()
+        ),
+        (json!("one"), json!("one"))
+    );
+
+    // A change is heard without asking.
+    let (status, _, _) = send(
+        &mut c,
+        at,
+        "POST",
+        resource,
+        JSON,
+        &node("two", "2:0").to_string(),
+    )
+    .await;
+    assert_eq!(status, 200);
+    let g = next_grain(&mut ws).await;
+    let data = &g["grain"]["data"][0];
+    assert_eq!(
+        (data["pre"]["label"].clone(), data["post"]["label"].clone()),
+        (json!("one"), json!("two"))
+    );
+    let (status, _, _) = send(
+        &mut c,
+        at,
+        "DELETE",
+        &format!("{resource}/nodes/{NODE}"),
+        "",
+        "",
+    )
+    .await;
+    assert_eq!(status, 204);
+    let g = next_grain(&mut ws).await;
+    assert!(g["grain"]["data"][0].get("post").is_none());
+
+    // The subscription goes when its connection closes.
+    let path = format!(
+        "/x-nmos/query/v1.3/subscriptions/{}",
+        sub["id"].as_str().unwrap()
+    );
+    assert_eq!(send(&mut c, at, "GET", &path, "", "").await.0, 200);
+    ws.close(None).await.unwrap();
+    drop(ws);
+    let mut gone = false;
+    for _ in 0..50 {
+        if send(&mut c, at, "GET", &path, "", "").await.0 == 404 {
+            gone = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(gone);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn what_is_refused_over_the_wire() {
+    let at = start(Cors::default()).await;
+    let resource = "/x-nmos/registration/v1.3/resource";
+    let body = node("one", "1:0").to_string();
+    // The no-preflight POST of a page of another site.
+    let mut c = TcpStream::connect(at).await.unwrap();
+    let evil = "Origin: http://evil.example\r\nContent-Type: text/plain\r\n";
+    assert_eq!(send(&mut c, at, "POST", resource, evil, &body).await.0, 403);
+    assert_eq!(
+        send(
+            &mut c,
+            at,
+            "POST",
+            resource,
+            "Content-Type: text/plain\r\n",
+            &body
+        )
+        .await
+        .0,
+        415
+    );
+    assert_eq!(send(&mut c, at, "POST", resource, "", &body).await.0, 415);
+    let (status, _, nodes) = send(&mut c, at, "GET", "/x-nmos/query/v1.3/nodes", "", "").await;
+    assert_eq!((status, nodes), (200, json!([])));
+    // A name that is not ours.
+    c.write_all(b"GET /x-nmos/query/v1.3/nodes HTTP/1.1\r\nHost: evil.example\r\n\r\n")
+        .await
+        .unwrap();
+    assert_eq!(answer(&mut c).await.0, 403);
+    // No Host, a chunked body, too large a body: refused and closed.
+    for (text, want) in [
+        ("GET / HTTP/1.1\r\n\r\n".to_string(), 400),
+        (
+            "POST /x HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\n".to_string(),
+            411,
+        ),
+        (
+            "POST /x HTTP/1.1\r\nHost: a\r\nContent-Length: 999999999\r\n\r\n".to_string(),
+            413,
+        ),
+    ] {
+        let mut c = TcpStream::connect(at).await.unwrap();
+        c.write_all(text.as_bytes()).await.unwrap();
+        let (status, head, _) = answer(&mut c).await;
+        assert_eq!(status, want);
+        assert!(head.contains("Connection: close\r\n"));
+        let mut rest = Vec::new();
+        assert_eq!(c.read_to_end(&mut rest).await.unwrap(), 0);
+    }
+
+    // A WebSocket: no such subscription; then a page that may not read.
+    let (mut c2, ask) = (
+        TcpStream::connect(at).await.unwrap(),
+        json!({"max_update_rate_ms": 10, "persist": true, "resource_path": "/nodes", "params": {}}),
+    );
+    let (_, _, sub) = send(
+        &mut c2,
+        at,
+        "POST",
+        "/x-nmos/query/v1.3/subscriptions",
+        JSON,
+        &ask.to_string(),
+    )
+    .await;
+    let href = sub["ws_href"].as_str().unwrap().to_string();
+    let missing = format!("ws://{at}/x-nmos/query/v1.3/subscriptions/{NODE}/ws");
+    let refused = |e: tokio_tungstenite::tungstenite::Error| match e {
+        tokio_tungstenite::tungstenite::Error::Http(r) => r.status().as_u16(),
+        other => panic!("{other}"),
+    };
+    let e =
+        tokio_tungstenite::client_async(missing.as_str(), TcpStream::connect(at).await.unwrap())
+            .await
+            .unwrap_err();
+    assert_eq!(refused(e), 404);
+    let mut request = href.as_str().into_client_request().unwrap();
+    request
+        .headers_mut()
+        .insert("Origin", "http://evil.example".parse().unwrap());
+    let e = tokio_tungstenite::client_async(request, TcpStream::connect(at).await.unwrap())
+        .await
+        .unwrap_err();
+    assert_eq!(refused(e), 403);
+    // With no Origin (a controller) it connects.
+    let (mut ws, _) =
+        tokio_tungstenite::client_async(href.as_str(), TcpStream::connect(at).await.unwrap())
+            .await
+            .unwrap();
+    assert_eq!(next_grain(&mut ws).await["grain"]["data"], json!([]));
+    // Deleting the subscription closes its connection.
+    let path = format!(
+        "/x-nmos/query/v1.3/subscriptions/{}",
+        sub["id"].as_str().unwrap()
+    );
+    assert_eq!(send(&mut c2, at, "DELETE", &path, "", "").await.0, 204);
+    let closed = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            match ws.next().await {
+                None | Some(Err(_)) | Some(Ok(Message::Close(_))) => break,
+                Some(Ok(_)) => {}
+            }
+        }
+    })
+    .await;
+    assert!(closed.is_ok(), "the connection was not closed");
+}

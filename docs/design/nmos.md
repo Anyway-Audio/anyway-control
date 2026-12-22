@@ -8,7 +8,8 @@ extends the first NMOS design (IS-04 Node API and IS-05 on each Anyway Route
 engine, built in December 2026), which ruled a registry of our own out of
 scope. The owner changed that on 2026-12-22: Anyway is to hold a complete NMOS
 implementation in Rust, registry included, with Anyway Route as the controller.
-Where this document and the first design disagree, this one stands.
+Everything else the first design settled stands; section 14 lists what this
+document keeps and the three things it changes.
 
 The AMWA specifications are cited by specification, page and heading (they have
 no clause numbers). They are free to read at <https://specs.amwa.tv>. Their text
@@ -46,7 +47,7 @@ design).
 | IS-04 Registration API | v1.0 to v1.3 | registry | 1 |
 | IS-04 Query API, with WebSocket subscriptions | v1.0 to v1.3 | registry | 1 |
 | IS-04 Node API | v1.3 | node | built; gaps in 1 and 2 |
-| BCP-004-01 Receiver Capabilities | v1.0 | node, controller | 1 (model), 2 (Route's receivers) |
+| BCP-004-01 Receiver Capabilities | v1.0 | node, controller | 2 |
 | IS-05 Connection API, RTP, SDP transport files | v1.1, v1.2 | node | built; second leg and unicast in 2 |
 | IS-04 Query client, IS-05 client | v1.3, v1.1 | controller (Route) | 3 |
 | IS-08 Audio Channel Mapping | v1.0 | node | 4 |
@@ -119,8 +120,8 @@ hold video, data and mux resources and attributes defined outside IS-04, which
 the typed audio model does not carry.
 
 Bounds: a configured maximum of resources (default 65,536), of subscriptions
-(256) and of queued events per WebSocket connection (4,096; a connection that
-falls behind is closed, so the client connects again and is sent the full
+(256) and of Grains waiting for one WebSocket connection (64; a connection
+that falls behind is closed, so the client connects again and is sent the full
 state). All fixed at start; nothing grows without limit.
 
 ### 4.2 Registration API
@@ -189,10 +190,8 @@ IS-04 Query API (RAML), "Behaviour: Querying", "APIs: Query Parameters",
 
 IS-04 "Discovery: Registered Operation". The registry program advertises
 `_nmos-register._tcp` and `_nmos-query._tcp` by mDNS with `api_proto`,
-`api_ver`, `api_auth` and `pri`. It does not advertise the legacy
-`_nmos-registration._tcp`: that name is longer than RFC 6763 section 7.2
-allows, and `anyway-dns` refuses it. A v1.2 node that browses only the legacy
-type is given the registry's address by hand. **Off unless `--announce` is
+`api_ver`, `api_auth` and `pri`, and the legacy `_nmos-registration._tcp`
+that Nodes of v1.2 and older browse for. **Off unless `--announce` is
 given**, and never on a real interface in tests.
 
 Unicast DNS-SD advertisement is a matter of the plant's DNS server, not of the
@@ -212,7 +211,7 @@ registry program; the documentation gives the records to add.
 
 | Gap | Fix | Phase |
 |---|---|---|
-| BCP-004-01 receiver capabilities (`constraint_sets`, caps `version`) are not modelled; `nmos-testing` IS-04-01 test_27 is "Not Implemented" | `bcp004` module: constraint sets, the audio parameter constraints of the NMOS Capabilities register, the meta attributes; a check of a Flow or an SDP's parameters against a Receiver's sets | 1 (model), 2 (Route fills its receivers with what they truly take) |
+| BCP-004-01 receiver capabilities (`constraint_sets`, caps `version`) are not modelled; `nmos-testing` IS-04-01 test_27 is "Not Implemented" | `bcp004` module: constraint sets, the audio parameter constraints of the NMOS Capabilities register, the meta attributes; a check of a Flow or an SDP's parameters against a Receiver's sets; Route fills its receivers with what they truly take | 2 |
 | Only audio Sources, Flows and Receivers | video, data and mux kinds as typed resources | 6 |
 | Unicast DNS-SD for finding a registry | section 3, reuse of `anyway-dns` | 2 |
 | `attached_network_device` (LLDP) | the field exists; reading LLDP is the platform's, and optional in IS-04 | not planned |
@@ -280,9 +279,29 @@ goes through BCP-008 over IS-12 (and AES70), and tally and call keys belong to
 the intercom work, which is not designed. IS-07 is taken up when that work
 names a use; nothing is built for it before.
 
-## 11. Security (phase 7)
+## 11. Security
 
-Named, not started:
+**Done, in every NMOS handler** (`anyway-control-nmos`, module `guard`), because
+CORS alone does not stop a request: a browser sends a "simple" cross-site
+`POST` without asking, and a handler that only withholds the CORS headers has
+already carried it out.
+
+- A request that can change state (any method but `GET`, `HEAD`, `OPTIONS`)
+  with an `Origin` that the policy does not let write: 403, nothing done.
+- A body must say `Content-Type: application/json` (415), which a browser
+  sends cross-site only after a preflight; the preflight is refused for an
+  origin that may not write.
+- The `Host` must be an IP address, `localhost` or a listed name (403), and a
+  state-changing request must have one (400): against DNS rebinding.
+- A WebSocket request is checked the same way (browsers do not apply CORS to
+  WebSockets).
+- CORS answers are what IS-04 and IS-05 ask ("APIs: Server Side Implementation
+  Notes"): three policies, listed origins only (the default, none listed),
+  any origin may read and listed origins may write, and any origin may do
+  both (a test bench; `nmos-testing` needs it, as it sends an `Origin` with
+  every request).
+
+**Phase 7, named, not started:**
 
 - **BCP-003-01**: TLS 1.2 and 1.3 on every listener and client, `api_proto`
   `https`, `wss://` for subscriptions.
@@ -328,8 +347,8 @@ apart from these tables.
 
 | Phase | Content | Repositories |
 |---|---|---|
-| 1 | The registry (Registration and Query APIs, subscriptions), `anyway-control-nmos-net`, the `anyway-nmos-registry` program, BCP-004-01 model, IS-04-02 passing | Control |
-| 2 | Route on the shared listener; BCP-004-01 on Route's Receivers; unicast DNS-SD; IS-09; IS-05 remainders; node suites re-run | Control, Route, Stream (`anyway-dns`) |
+| 1 | The registry (Registration and Query APIs, subscriptions), `anyway-control-nmos-net`, the `anyway-nmos-registry` program, IS-04-02 passing; the cross-site write guard on every NMOS handler | Control |
+| 2 | Route on the shared listener and the new guard; BCP-004-01 (model, then Route's Receivers); unicast DNS-SD; IS-09; IS-05 remainders; node suites re-run | Control, Route, Stream (`anyway-dns`) |
 | 3 | The controller: mirror, connection requests, Route's page using it | Control, Route |
 | 4 | IS-08 | Control, Route |
 | 5 | IS-12, BCP-008-01, BCP-008-02 (own design note first) | Control, Route |
@@ -337,3 +356,42 @@ apart from these tables.
 | 7 | BCP-003-01, IS-10 and BCP-003-02 | all |
 
 The plan of each phase is in `docs/design/plans/`.
+
+## 14. What the first design settled, and what changes
+
+The first design (IS-04 and IS-05, approved by the owner on 2026-12-18) is
+kept. In particular:
+
+- **One source of truth.** A node's resources are computed from the engine's
+  patch each time; NMOS holds only staged parameters and pending activations.
+  The registry does not change that: it holds what Nodes send it, in memory,
+  and is the truth of nothing.
+- **Off unless asked for.** A node serves NMOS only with `--nmos`. The registry
+  is a separate program that someone starts, and it advertises itself only with
+  `--announce`.
+- **The node speaks IS-04 v1.3 only**, and IS-05 v1.1 and v1.2. The registry
+  serves v1.0 to v1.3 because its clients are other makers' Nodes and
+  controllers; that adds nothing to the node.
+- **No TLS and no authorization in the first release, said plainly**; peers on
+  the local subnets and loopback by default, more by an explicit prefix. The
+  registry follows the same rule. TLS and IS-10 come with the secure-control
+  work (phase 7).
+- **CORS for listed origins only; `*` is an opt-in with a warning.** Kept, and
+  made stricter (below).
+- Receivers as fixed stereo output pairs, a connection made over IS-05 pinned
+  to its address, a controller may set a send's group and port, IS-09 read
+  only (its PTP domain reported, never applied; sends held only when the system
+  ID changed), `/target` answers 501, the NMOS listener separate from the
+  page's.
+- `nmos-testing` and third-party registries and controllers are run as black
+  boxes; NMOS suites are gates for 1.0, not for a beta.
+- The crate with no I/O is `anyway-control-nmos`, in Anyway Control.
+
+What changes:
+
+| Change | Was | Why |
+|---|---|---|
+| A registry of our own is built | "never a registry" | the owner asked for it on 2026-12-22 (a complete NMOS implementation in Rust) |
+| BCP-008-01 and BCP-008-02 (status) move from the round after the node to the IS-12 phase | with BCP-004-01 and IS-08 | both are defined as MS-05-02 monitor classes reached over IS-12; there is nothing to serve them on before IS-12 exists. BCP-004-01 and IS-08 stay where they were, ahead of it |
+| A request that changes state is refused by its `Origin`, `Content-Type` and `Host`, in the handler itself; a third CORS policy (any origin reads, listed origins write) | CORS headers withheld from unlisted origins, checks left to the program | a review on 2026-12-22 found that withholding headers does not stop a "simple" cross-site `POST`; the rule had to live where every program gets it |
+| Route's NMOS listener is to move into `anyway-control-nmos-net` (phase 2) | written in Route | the one-base rule of 2026-12-20: the registry needs the same bounded listener, so it is written once. It stays separate from the page's listener |

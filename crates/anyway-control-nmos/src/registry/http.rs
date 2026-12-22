@@ -376,8 +376,7 @@ impl Registry {
         let limit = q
             .limit
             .unwrap_or(self.config.default_limit)
-            .min(self.config.max_limit)
-            .max(1);
+            .min(self.config.max_limit);
         let page = query::page(found, latest, q.since, q.until, limit);
         let mut r = HttpResponse::json(200, &page.items);
         let host = req.host.unwrap_or(&self.config.default_host);

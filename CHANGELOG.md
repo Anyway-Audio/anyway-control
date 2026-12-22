@@ -7,6 +7,19 @@ release may break the API; each break is marked "Breaking".
 Primo Mobile was renamed Anyway Control on 2026-12-17. Entries below this
 note were written under the old names and stay as written.
 
+## Unreleased
+
+- **Security, breaking** (`anyway-control-nmos`): a web page of any site could change a node through the NMOS APIs. A `POST` with a `text/plain` body needs no preflight, and CORS only withheld the answer's headers: the IS-05 bulk `POST` was carried out and activated Senders and Receivers. Every request is now checked before anything is done (new module `guard`):
+  - a method that can change state, sent with an `Origin` the policy does not let write, is 403;
+  - a `Host` that is not an IP address, `localhost` or a listed name (`Api::set_host_names`) is 403, and a state-changing request with no `Host` is 400 (DNS rebinding);
+  - a `PATCH` of `/staged` or a `POST` to `/bulk` without `Content-Type: application/json` is 415.
+
+  `api::Request` has two new fields, `host` and `content_type` (`with_host`, `with_json`, `with_content_type`): a program must pass both headers, or every change is refused. `Cors` is `#[non_exhaustive]` and has a new policy, `AnyRead` (every origin may read, the listed origins may change things). A preflight answers a fixed `Access-Control-Allow-Headers` and no longer echoes the request's.
+- **Added** (`anyway-control-nmos`, feature `registry`): an IS-04 registry with no I/O, `registry::Registry`. The Registration API and the Query API of v1.0 to v1.3 as a request handler: registrations checked against the AMWA schemas of the version asked, referential integrity, 409 across versions, heartbeats and garbage collection (12 s); queries with version translation, `query.downgrade`, basic queries, RQL, ancestry and paging; subscriptions and their data Grains for WebSocket connections. The IS-04 schemas (v1.0.3, v1.1.3, v1.2.2, v1.3.3; AMWA's, Apache-2.0) are in the crate's `schemas/` folder and its package.
+- **Added**: `anyway-control-nmos-net` (not published yet): the HTTP/1.1 listener, the WebSocket connections and the timer for the registry, and its DNS-SD advertisement (feature `announce`). `anyway-nmos-registry` (`tools/`, not published): the registry as a program.
+- AMWA `nmos-testing` IS-04-02 (Registry APIs) against `anyway-nmos-registry`, at v1.0 to v1.3: no test fails (`docs/nmos-registry.md`).
+- `docs/design/nmos.md`: the design for the whole NMOS family, and `docs/design/plans/nmos-phase-1.md`.
+
 ## 0.1.0-beta.7 (2026-12-22), OcaControlNetwork, served DeviceRole, AnywayEngine v3 PTP guards
 
 - `.github/workflows/publish.yml` takes a required `tag` input and publishes that tag's code (annotated, on main's history, every listed version equal to the tag's), as Anyway Route's does; docs/RELEASING.md says so. `anyway-dns` stays at `=0.1.0-beta.4` (its source is not in this repository).
