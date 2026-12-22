@@ -361,6 +361,7 @@ pub struct VirtualHost {
     reset_cause: OcaResetCause,
     takes_address: bool,
     takes_unicast: bool,
+    control: ControlNetworkFacts,
     refuse: bool,
     clock: ClockEntry,
     /// Sends muted until their ramp or settle ends: channel, when.
@@ -423,6 +424,7 @@ impl VirtualHost {
             reset_cause: OcaResetCause::PowerOn,
             takes_address: false,
             takes_unicast: false,
+            control: ControlNetworkFacts::default(),
             refuse: false,
             clock: ClockEntry::default(),
             unmute_at: Vec::new(),
@@ -607,6 +609,11 @@ impl VirtualHost {
     /// adaptation data ([`Host::takes_unicast_send_address`]).
     pub fn set_takes_unicast_send_address(&mut self, on: bool) {
         self.takes_unicast = on;
+    }
+
+    /// Sets what [`Host::control_network`] answers.
+    pub fn set_control_network(&mut self, facts: ControlNetworkFacts) {
+        self.control = facts;
     }
 
     /// Phantom switch of channel `channel` (from 1) is object `ono`.
@@ -1477,6 +1484,10 @@ impl Host for VirtualHost {
 
     fn takes_unicast_send_address(&self) -> bool {
         self.takes_unicast
+    }
+
+    fn control_network(&self) -> ControlNetworkFacts {
+        self.control.clone()
     }
 
     fn device_role(&self) -> &str {

@@ -36,7 +36,8 @@ in `numbers.json` stays `true` while no ID is registered. Class version 1 for An
 | 0xFF00 to 0xFFFE | Testing | AES70-1-2024 6.2.2.5.3 Table 1 |
 
 Roles: `Streams` (the transport object, OcaMediaTransportApplication,
-object 4096), `Anyway Device`, `Anyway Engine`. Controllers find objects
+object 4096), `Anyway Device`, `Anyway Engine`, `Control Network` (the standard
+OcaControlNetwork, class ID 1.4.1, object 4099). Controllers find objects
 by role; object numbers are not contract (`objects`).
 
 ## AnywayDevice members (level 3)

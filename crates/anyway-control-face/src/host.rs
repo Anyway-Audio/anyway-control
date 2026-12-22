@@ -84,6 +84,12 @@ pub trait Host {
         let _ = object;
         None
     }
+    /// The control port and the system interfaces the device is controlled
+    /// over, for the control network object. By default none known: port 0
+    /// and no interface.
+    fn control_network(&self) -> crate::model::ControlNetworkFacts {
+        crate::model::ControlNetworkFacts::default()
+    }
     /// The one edit path. Saves before `Ok`.
     fn apply(
         &mut self,

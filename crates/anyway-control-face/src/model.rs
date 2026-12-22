@@ -440,6 +440,42 @@ pub struct Ports<'a> {
     pub inputs: &'a [String],
 }
 
+/// One system interface the control port is served on, as the host knows
+/// it (AES70-3-2018 5.6.4.1 names what a controller is told of it).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SystemInterface {
+    /// The operating system's interface index.
+    pub index: u32,
+    /// The host name of the interface; empty when none is known.
+    pub hostname: String,
+    /// The interface's IP address as text (dotted decimal or colon
+    /// hexadecimal), where the control port listens; empty when unknown.
+    pub address: String,
+    /// The length of its subnet mask in bits.
+    pub prefix_len: u8,
+    /// Its MAC address.
+    pub mac: [u8; 6],
+    /// Whether its link is up.
+    pub link_up: bool,
+    /// The link speed in bits per second; 0 when unknown.
+    pub speed_bps: u64,
+    /// Whether the link is wireless (else wired Ethernet).
+    pub wireless: bool,
+}
+
+/// What the host knows of how it is controlled: the OCP.1 control port and
+/// the system interfaces it is served on. The host's own words, shown by
+/// the control network object; the face adds nothing to them.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ControlNetworkFacts {
+    /// The TCP port the device listens on for OCP.1; 0 when the host does
+    /// not say.
+    pub port: u16,
+    /// The system interfaces the device is served on; none when the host
+    /// does not say.
+    pub interfaces: Vec<SystemInterface>,
+}
+
 /// What a host reads of a description (the face does not parse SDP).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StreamFacts {

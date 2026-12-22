@@ -15,6 +15,7 @@ use anyway_control_device::model::{
 use anyway_control_device::{AddError, Device, DeviceManagerHook, Grant, Handle, SessionId};
 
 use crate::change::{Change, ChangeSource};
+use crate::control_network::ControlNetwork;
 use crate::device::{self, AnywayDevice};
 use crate::host::{with, Cell, HostCell};
 use crate::model::{DeviceState, Notice};
@@ -37,13 +38,16 @@ pub struct FaceOptions {
 pub struct Face {
     pub transport: Handle<Transport>,
     pub device: Handle<AnywayDevice>,
+    /// The OcaControlNetwork object.
+    pub control_network: Handle<ControlNetwork>,
     #[cfg(feature = "engine")]
     pub engine: Option<Handle<crate::engine::AnywayEngine>>,
 }
 
 /// Builds the face on `device`: the transport object (role `Streams`), the
-/// AnywayDevice object, and, with feature `engine` and a host that has
-/// engine facts and capability bit 4, the AnywayEngine object, at the
+/// AnywayDevice object, the control network object (role `Control
+/// Network`) and, with feature `engine` and a host that has engine facts
+/// and capability bit 4, the AnywayEngine object, at the
 /// register's object numbers when they are free, else at the next free
 /// ones (controllers find them by role: the numbers are not contract); the
 /// device manager's name set through the host ([`Change::Rename`]) and its
@@ -70,6 +74,12 @@ pub fn build<C: HostCell + Clone + Send + 'static>(
         objects::DEVICE,
         roles::DEVICE,
         AnywayDevice::new(boxed(&host)),
+    )?;
+    let control_network = place(
+        device,
+        objects::CONTROL_NETWORK,
+        roles::CONTROL_NETWORK,
+        ControlNetwork::new(boxed(&host)),
     )?;
     #[cfg(feature = "engine")]
     let engine = {
@@ -107,6 +117,7 @@ pub fn build<C: HostCell + Clone + Send + 'static>(
     Ok(Face {
         transport,
         device: anyway,
+        control_network,
         #[cfg(feature = "engine")]
         engine,
     })

@@ -2352,3 +2352,152 @@ fn the_transport_object_names_the_adaptation() {
         .unwrap();
     assert_eq!(got, id);
 }
+
+#[allow(deprecated)]
+mod control_network {
+    use super::*;
+    use anyway_control_device::model::{
+        oca_application_network as an, oca_block, oca_control_network as cn,
+        OcaObjectIdentification, OCA_CONTROL_NETWORK,
+    };
+    use anyway_control_device::ocp1::{to_bytes, Encode};
+
+    fn interface() -> SystemInterface {
+        SystemInterface {
+            index: 2,
+            hostname: "amp1".into(),
+            address: "192.0.2.10".into(),
+            prefix_len: 24,
+            mac: [2, 0, 0, 0, 0, 1],
+            link_up: true,
+            speed_bps: 1_000_000_000,
+            wireless: false,
+        }
+    }
+
+    #[test]
+    fn it_is_a_member_of_the_root_block_with_its_class_id_and_version() {
+        let mut r = rig();
+        let mut p = r.peer(Role::Viewer);
+        let root = r.dev.root().ono();
+        let (members,): (Vec<OcaObjectIdentification>,) = p
+            .call(&mut r.dev, root, oca_block::GET_MEMBERS, &())
+            .unwrap();
+        let ours: Vec<_> = members
+            .iter()
+            .filter(|m| m.o_no == objects::CONTROL_NETWORK)
+            .collect();
+        assert_eq!(ours.len(), 1);
+        assert_eq!(ours[0].class_identification.class_id.0, [1, 4, 1]);
+        assert_eq!(ours[0].class_identification.class_version, 1);
+        let (id,): (OcaClassIdentification,) = p
+            .call(
+                &mut r.dev,
+                objects::CONTROL_NETWORK,
+                oca_root::GET_CLASS_IDENTIFICATION,
+                &(),
+            )
+            .unwrap();
+        assert_eq!(id.class_id.0, OCA_CONTROL_NETWORK.class_id);
+        assert_eq!(id.class_version, OCA_CONTROL_NETWORK.version);
+        assert_eq!(
+            r.dev.tree().role(objects::CONTROL_NETWORK),
+            Some(numbers::roles::CONTROL_NETWORK)
+        );
+        // No other object uses the number.
+        assert_ne!(objects::CONTROL_NETWORK, objects::ENGINE);
+        assert_eq!(r.face.control_network.ono(), objects::CONTROL_NETWORK);
+    }
+
+    #[test]
+    fn its_properties_say_what_the_host_says() {
+        let mut r = rig();
+        r.host.lock().set_control_network(ControlNetworkFacts {
+            port: 65000,
+            interfaces: vec![interface()],
+        });
+        let mut p = r.peer(Role::Viewer);
+        let on = objects::CONTROL_NETWORK;
+        let (protocol,): (u8,) = p
+            .call(&mut r.dev, on, cn::GET_CONTROL_PROTOCOL, &())
+            .unwrap();
+        assert_eq!(protocol, 1);
+        let (label,): (String,) = p.call(&mut r.dev, on, an::GET_LABEL, &()).unwrap();
+        assert_eq!(label, numbers::roles::CONTROL_NETWORK);
+        let (owner,): (u32,) = p.call(&mut r.dev, on, an::GET_OWNER, &()).unwrap();
+        assert_eq!(owner, r.dev.root().ono());
+        let name = r.host.lock().settings().name.clone();
+        let (service,): (Vec<u8>,) = p.call(&mut r.dev, on, an::GET_SERVICE_ID, &()).unwrap();
+        assert_eq!(service, name.as_bytes());
+        let (path,): (Vec<String>,) = {
+            let (roles, _onos): (Vec<String>, Vec<u32>) =
+                p.call(&mut r.dev, on, an::GET_PATH, &()).unwrap();
+            (roles,)
+        };
+        assert_eq!(path, [numbers::roles::CONTROL_NETWORK]);
+        let (list,): (Vec<Vec<u8>>,) = p
+            .call(&mut r.dev, on, an::GET_SYSTEM_INTERFACES, &())
+            .unwrap();
+        assert_eq!(list.len(), 1);
+        let i = interface();
+        let mut params = Vec::new();
+        1u16.encode(&mut params).unwrap();
+        i.hostname.encode(&mut params).unwrap();
+        i.index.encode(&mut params).unwrap();
+        i.prefix_len.encode(&mut params).unwrap();
+        for _ in 0..3 {
+            String::new().encode(&mut params).unwrap();
+        }
+        true.encode(&mut params).unwrap();
+        i.speed_bps.encode(&mut params).unwrap();
+        0u8.encode(&mut params).unwrap();
+        i.mac.encode(&mut params).unwrap();
+        1u8.encode(&mut params).unwrap();
+        let mut address = Vec::new();
+        i.address.encode(&mut address).unwrap();
+        65000u16.encode(&mut address).unwrap();
+        let mut expected = to_bytes(&params).unwrap();
+        expected.extend(to_bytes(&address).unwrap());
+        assert_eq!(list[0], expected);
+    }
+
+    #[test]
+    fn a_host_that_says_nothing_has_no_interface() {
+        let mut r = rig();
+        let mut p = r.peer(Role::Viewer);
+        let (list,): (Vec<Vec<u8>>,) = p
+            .call(
+                &mut r.dev,
+                objects::CONTROL_NETWORK,
+                an::GET_SYSTEM_INTERFACES,
+                &(),
+            )
+            .unwrap();
+        assert!(list.is_empty());
+    }
+
+    #[test]
+    fn it_is_read_only() {
+        let mut r = rig();
+        let mut admin = r.peer(Role::Admin);
+        let on = objects::CONTROL_NETWORK;
+        let x: Result<(), _> = admin.call(&mut r.dev, on, an::SET_LABEL, &("x".to_string(),));
+        assert_eq!(x, Err(OcaStatus::NotImplemented));
+        let x: Result<(), _> = admin.call(&mut r.dev, on, an::SET_SERVICE_ID, &(vec![1u8],));
+        assert_eq!(x, Err(OcaStatus::NotImplemented));
+        let x: Result<(), _> = admin.call(
+            &mut r.dev,
+            on,
+            an::SET_SYSTEM_INTERFACES,
+            &(Vec::<Vec<u8>>::new(),),
+        );
+        assert_eq!(x, Err(OcaStatus::NotImplemented));
+        // A viewer is refused before the object is asked.
+        let mut viewer = r.peer(Role::Viewer);
+        let x: Result<(), _> = viewer.call(&mut r.dev, on, an::SET_LABEL, &("x".to_string(),));
+        assert_eq!(x, Err(OcaStatus::PermissionDenied));
+        // Nothing changed.
+        let (label,): (String,) = viewer.call(&mut r.dev, on, an::GET_LABEL, &()).unwrap();
+        assert_eq!(label, numbers::roles::CONTROL_NETWORK);
+    }
+}
