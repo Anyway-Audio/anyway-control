@@ -107,6 +107,8 @@ pub struct Settings {
     pub next_group: u8,
     /// The Labels set on the face's objects (their SetLabel).
     pub labels: BTreeMap<FaceObject, String>,
+    /// The device manager's DeviceRole.
+    pub role: String,
 }
 
 impl Settings {
@@ -180,6 +182,7 @@ impl Settings {
             out.push(*object as u8);
             text(out, label);
         }
+        text(out, &self.role);
     }
 
     /// The checksum of the settings: FNV-1a over their encoding.
@@ -390,6 +393,7 @@ impl VirtualHost {
             channels: (0..inputs).map(|_| Channel::default()).collect(),
             next_group: 1,
             labels: BTreeMap::new(),
+            role: String::new(),
         };
         let mut host = VirtualHost {
             aid,
@@ -920,6 +924,23 @@ impl VirtualHost {
                 check_text(&name)?;
                 let line = format!("renamed to {name}");
                 self.settings.name = name;
+                (Applied::Done, 0, line)
+            }
+            Change::SetDeviceRole(role) => {
+                if !role.is_empty()
+                    && (role.trim().is_empty() || role.chars().any(char::is_control))
+                {
+                    return Err(Refused::BadText);
+                }
+                if role.len() > anyway_control_device::MAX_TEXT_LEN {
+                    return Err(Refused::TooLong);
+                }
+                let line = if role.is_empty() {
+                    String::from("role cleared")
+                } else {
+                    format!("role set to \"{role}\"")
+                };
+                self.settings.role = role;
                 (Applied::Done, 0, line)
             }
             Change::AddReceiver(config) => {
@@ -1458,6 +1479,10 @@ impl Host for VirtualHost {
         self.takes_unicast
     }
 
+    fn device_role(&self) -> &str {
+        &self.settings.role
+    }
+
     fn object_label(&self, object: FaceObject) -> Option<String> {
         self.settings.labels.get(&object).cloned()
     }
@@ -1471,6 +1496,7 @@ impl Host for VirtualHost {
         let endpoints = !matches!(
             change,
             Change::Rename(_)
+                | Change::SetDeviceRole(_)
                 | Change::SetClock(_)
                 | Change::SetPowerLossRestore { .. }
                 | Change::SetLinkOffset { .. }

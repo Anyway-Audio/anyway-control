@@ -31,6 +31,13 @@ pub trait Host {
     fn now(&self) -> FaceTime;
     /// The device's name.
     fn name(&self) -> &str;
+    /// The device manager's DeviceRole (3.6), set with
+    /// [`Change::SetDeviceRole`]; empty (the
+    /// default) when the host keeps none. A host keeps it within
+    /// `MAX_TEXT_LEN` bytes: a longer one is not served.
+    fn device_role(&self) -> &str {
+        ""
+    }
     /// Every receiver, in the host's order, with its status (`None` before
     /// it has one).
     fn receivers(&self, f: &mut dyn FnMut(EndpointId, &ReceiverConfig, Option<&ReceiverStatus>));

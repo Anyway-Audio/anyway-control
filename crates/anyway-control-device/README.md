@@ -553,7 +553,8 @@ entry on the root block's role below). Breaking, in behaviour: the entries marke
   hook, the other items work: `GetDeviceRole` and `GetMessage` answer the
   value kept (empty before), `GetUserInventoryCode` and
   `GetLoggingEnabled` answer `NotImplemented` until a value is accepted
-  (`GetEnabled` answers `true`).
+  (`GetEnabled` answers `true`). The role, like the name, has a
+  `set_device_role_granted` form that is told the caller's grant.
   `SetResetKey` is deliberately not covered. The hook runs on the device's
   task and must return quickly and never call back into the device (see
   "Saving or refusing the device name" in the aes70-device README). A

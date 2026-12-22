@@ -4,8 +4,10 @@
 //! Building the face on a device, and telling controllers what changed.
 
 use alloc::boxed::Box;
+use alloc::string::ToString;
 use alloc::vec::Vec;
 
+use anyway_control_device::generated::OcaDeviceManager;
 use anyway_control_device::model::object_numbers::SUBSCRIPTION_MANAGER;
 use anyway_control_device::model::{
     OcaDeviceGenericState, OcaDeviceOperationalState, OcaStatus, OcaString,
@@ -86,9 +88,15 @@ pub fn build<C: HostCell + Clone + Send + 'static>(
     };
     let manager = device.device_manager();
     let initial = host.with(|h| operational_state(h.device_states(), h.info().updating));
-    let hook = NameHook { cell: boxed(&host) };
+    let hook = ManagerHook { cell: boxed(&host) };
+    let role = host.with(|h| h.device_role().to_string());
     device.with(manager, |m, cx| {
         m.set_hook(hook);
+        if !role.is_empty() {
+            // The hook sees the host's own value and submits nothing; a
+            // role over the text limit is refused here and not served.
+            let _ = OcaDeviceManager::set_device_role(m, cx, role);
+        }
         m.set_operational_state(cx, initial);
     });
     if !options.lock_everything {
@@ -120,12 +128,12 @@ fn place<T: anyway_control_device::Object>(
     }
 }
 
-/// Sends a set device name through the host: kept only once saved.
-struct NameHook {
+/// Sends a set device name or role through the host: kept only once saved.
+struct ManagerHook {
     cell: Cell,
 }
 
-impl DeviceManagerHook for NameHook {
+impl DeviceManagerHook for ManagerHook {
     fn set_device_name_granted(
         &mut self,
         _from: Option<SessionId>,
@@ -143,6 +151,22 @@ impl DeviceManagerHook for NameHook {
             submit(h, &src, Change::Rename(name.clone())).map(|_| ())
         })?;
         Ok(name)
+    }
+
+    fn set_device_role_granted(
+        &mut self,
+        _from: Option<SessionId>,
+        grant: Option<&Grant>,
+        role: OcaString,
+    ) -> Result<OcaString, OcaStatus> {
+        let src = ChangeSource::of(grant);
+        with(&*self.cell, |h| {
+            if h.device_role() == role {
+                return Ok(());
+            }
+            submit(h, &src, Change::SetDeviceRole(role.clone())).map(|_| ())
+        })?;
+        Ok(role)
     }
 }
 

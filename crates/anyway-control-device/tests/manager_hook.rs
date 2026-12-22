@@ -611,3 +611,44 @@ fn without_a_hook_nothing_changes() {
     assert!(e);
     assert!(changes(&mut w, &mut dev).is_empty());
 }
+
+/// A hook that overrides only `set_device_role_granted`, and records the
+/// role of the grant it was given.
+struct GrantedRole(Arc<Mutex<Vec<Option<anyway_control_device::Role>>>>);
+
+impl DeviceManagerHook for GrantedRole {
+    fn set_device_role_granted(
+        &mut self,
+        _from: Option<SessionId>,
+        grant: Option<&anyway_control_device::Grant>,
+        role: OcaString,
+    ) -> Result<OcaString, OcaStatus> {
+        self.0.lock().unwrap().push(grant.map(|g| g.role));
+        Ok(role)
+    }
+}
+
+#[test]
+fn the_role_hook_is_told_the_callers_grant() {
+    let mut dev = Device::new(info(), Limits::default());
+    let told = Arc::new(Mutex::new(Vec::new()));
+    let h = dev.device_manager();
+    dev.with(h, |m, _| m.set_hook(GrantedRole(told.clone())));
+    let mut p = Peer::connect_with(&mut dev, anyway_control_device::Access::Full);
+    let () = p
+        .call(
+            &mut dev,
+            DM,
+            dm::SET_DEVICE_ROLE,
+            &("FOH Booth / Rack B".to_string(),),
+        )
+        .unwrap();
+    let (role,): (String,) = p.call(&mut dev, DM, dm::GET_DEVICE_ROLE, &()).unwrap();
+    assert_eq!(role, "FOH Booth / Rack B");
+    dev.with(h, |m, cx| m.set_device_role(cx, "Stage".into()))
+        .unwrap();
+    assert_eq!(
+        *told.lock().unwrap(),
+        [Some(anyway_control_device::Role::Admin), None]
+    );
+}

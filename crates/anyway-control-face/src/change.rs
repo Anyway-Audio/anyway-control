@@ -84,6 +84,8 @@ pub enum Change {
     /// AES70-1-2024 8.3.2), at most `MAX_TEXT_LEN` bytes; empty is allowed.
     /// The host keeps it and answers it from [`Host::object_label`](crate::Host::object_label).
     SetObjectLabel { object: FaceObject, label: String },
+    /// The device manager's DeviceRole (3.6). Empty clears it.
+    SetDeviceRole(String),
 }
 
 impl Change {
@@ -114,7 +116,8 @@ impl Change {
             | Change::SetPortName { .. }
             | Change::AddPort { .. }
             | Change::DeletePort(_)
-            | Change::SetObjectLabel { .. } => Need::Administer,
+            | Change::SetObjectLabel { .. }
+            | Change::SetDeviceRole(_) => Need::Administer,
         }
     }
 
