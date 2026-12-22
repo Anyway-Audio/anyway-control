@@ -254,7 +254,7 @@ async fn writes_are_binary_messages_of_at_most_64_kib() {
 async fn device_server() -> DeviceHandle {
     let mut info = DeviceInfo::default();
     info.name = "Amp 1".into();
-    let (server, handle) = Server::builder(Device::new(info, Limits::default()))
+    let (server, handle) = Server::open_to_everyone(Device::new(info, Limits::default()))
         .streams_only()
         .start()
         .await

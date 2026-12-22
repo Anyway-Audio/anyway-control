@@ -17,7 +17,7 @@ use anyway_control_client::{Error, Limits};
 use anyway_control_device::controls::Gain;
 use anyway_control_device::{Device, DeviceInfo, Handle, SessionId};
 use anyway_control_net::controller::{mirror_tcp, Client, MirrorHandle, MirrorOptions};
-use anyway_control_net::device::{serve_tcp, DeviceHandle};
+use anyway_control_net::device::{DeviceHandle, Server};
 use std::future::Future;
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -51,7 +51,11 @@ async fn serve(addr: &str, db: f32) -> (SocketAddr, DeviceHandle, Handle<Gain>, 
     let gain = device
         .add(device.root(), "Gain", Gain::new("Gain", -80.0..=12.0, db))
         .unwrap();
-    let (server, handle) = serve_tcp(device, addr).await.unwrap();
+    let (server, handle) = Server::open_to_everyone(device)
+        .tcp(addr.parse().unwrap())
+        .start()
+        .await
+        .unwrap();
     let addr = server.local_addr();
     let task = tokio::spawn(async move {
         let _ = server.run().await;

@@ -190,6 +190,9 @@ pub(crate) fn members_changed(cx: &mut Context<'_>) {
         return;
     }
     if cx.tree().children(this).len() > MAX_LEN {
+        if let Some(s) = cx.subscriptions() {
+            s.change_lost(this, oca_block::PROP_ACTION_OBJECTS);
+        }
         cx.count_dropped();
         return;
     }

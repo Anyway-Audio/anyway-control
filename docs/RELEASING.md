@@ -10,8 +10,7 @@ token, and a hand publish with a token (a new crate's first version, below,
 
 ## What is published
 
-Ten crates, in publish order: `anyway-trust` (new, not on crates.io yet:
-below, "A new crate"), `anyway-control-model`,
+Nine crates, in publish order: `anyway-control-model`,
 `anyway-control-ocp1`, `anyway-control-device`, `anyway-control-client`,
 `anyway-control-net`, `anyway-control-discovery`, `anyway-control-face`,
 `anyway-control-web`, then `anyway-control-nmos` (the order of
@@ -53,8 +52,9 @@ beside the `path`). To change the version: the `version` of
 (`git grep -n 'version = "=0.1.0' -- '*/Cargo.toml'`), the version named in
 the documents (`git grep -n '0\.1\.0-alpha\.N' -- '*.md' '*.yml'`, N the old
 number: READMEs, SECURITY.md, the bug-report template; CHANGELOG.md's
-history stays), and `Cargo.lock` (`cargo update --workspace`), in one
-commit.
+history stays), `Cargo.lock` (`cargo update --workspace`) and
+`fuzz/Cargo.lock` (the same command in `fuzz/`: `scripts/check.sh` builds
+the fuzz targets with `--locked`), in one commit.
 
 `anyway-control-discovery` and `anyway-control-cli` depend on `anyway-dns`
 from crates.io, a crate of Anyway Base
@@ -139,15 +139,6 @@ others. crates.io's trusted publisher endpoint
 loads the crate before it accepts a configuration (`load_crate` in
 `src/controllers/trustpub/github_configs/create.rs` of rust-lang/crates.io),
 so there is no publisher for a crate that does not exist yet.
-
-### `anyway-trust` (to do, before the next release)
-
-A new crate, first in `PUBLISH_ORDER`: `anyway-control-net` depends on it
-(feature `secure`), so **the next release of the others cannot be published
-before it**. It takes the one-time path below: the owner publishes its first
-version by hand, then adds its trusted publisher. It is meant to move to the
-shared base repository; if it moves first, it is published from there and
-its row here goes.
 
 ### `anyway-control-nmos` (done, `0.1.0-beta.1`)
 

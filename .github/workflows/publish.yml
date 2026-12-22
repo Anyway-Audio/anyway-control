@@ -29,14 +29,14 @@ on:
     inputs:
       tag:
         description: >-
-          The release tag whose code is published (e.g. v0.1.0-beta.7). Run this
+          The release tag whose code is published (e.g. v0.1.0-beta.8). Run this
           workflow on main; it checks out the tag, not main's head.
         required: true
         type: string
       crates:
         description: >-
           Crates to publish, space separated, each name@version, in publish
-          order (e.g. "anyway-control-model@0.1.0-beta.7 anyway-control-ocp1@0.1.0-beta.7").
+          order (e.g. "anyway-control-model@0.1.0-beta.8 anyway-control-ocp1@0.1.0-beta.8").
         required: true
         type: string
       trusted_publishing_configured:
@@ -71,7 +71,7 @@ env:
   # The published crates in dependency order. A list may skip crates but
   # must keep this order.
   PUBLISH_ORDER: >-
-    anyway-trust anyway-control-model anyway-control-ocp1 anyway-control-device
+    anyway-control-model anyway-control-ocp1 anyway-control-device
     anyway-control-client anyway-control-net anyway-control-discovery anyway-control-face
     anyway-control-web anyway-control-nmos
 

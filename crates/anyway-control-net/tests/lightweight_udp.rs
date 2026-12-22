@@ -165,7 +165,8 @@ async fn receive(socket: &UdpSocket) -> (u32, SocketAddr) {
 #[tokio::test]
 async fn lightweight_to_the_address_given() {
     let (dev, gain) = device();
-    let (addr, handle, from) = start(Server::builder(dev), Ipv4Addr::LOCALHOST.into()).await;
+    let (addr, handle, from) =
+        start(Server::open_to_everyone(dev), Ipv4Addr::LOCALHOST.into()).await;
     assert!(!from.is_empty());
     let udp = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
     let port = udp.local_addr().unwrap().port();
@@ -199,7 +200,7 @@ async fn lightweight_to_the_address_given() {
 #[tokio::test]
 async fn lightweight_null_address_is_the_subscriber() {
     let (dev, gain) = device();
-    let (addr, _handle, _) = start(Server::builder(dev), Ipv4Addr::LOCALHOST.into()).await;
+    let (addr, _handle, _) = start(Server::open_to_everyone(dev), Ipv4Addr::LOCALHOST.into()).await;
     let udp = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
     let port = udp.local_addr().unwrap().port();
     let mut c = Client::connect(addr).await;
@@ -221,7 +222,7 @@ async fn lightweight_over_ipv6_loopback() {
         return;
     };
     let (dev, gain) = device();
-    let (addr, _handle, _) = start(Server::builder(dev), Ipv6Addr::LOCALHOST.into()).await;
+    let (addr, _handle, _) = start(Server::open_to_everyone(dev), Ipv6Addr::LOCALHOST.into()).await;
     let port = udp.local_addr().unwrap().port();
     let mut c = Client::connect(addr).await;
     c.subscribe(gain.ono(), destination("", port))
@@ -239,7 +240,7 @@ async fn lightweight_over_ipv6_loopback() {
 #[tokio::test]
 async fn lightweight_off() {
     let (dev, gain) = device();
-    let builder = Server::builder(dev).lightweight(false);
+    let builder = Server::open_to_everyone(dev).lightweight(false);
     let (addr, _handle, from) = start(builder, Ipv4Addr::LOCALHOST.into()).await;
     assert!(from.is_empty());
     let mut c = Client::connect(addr).await;

@@ -16,7 +16,7 @@ Alliance or the Audio Engineering Society.
 
 ## Status
 
-Beta releases, at `0.1.0-beta.7`. Any release may break the
+Beta releases, at `0.1.0-beta.8`. Any release may break the
 API. Each crate pins the others to the exact same version. The library is
 nine published crates (`anyway-control-model`, `-ocp1`, `-device`, `-client`,
 `-net`, `-discovery`, `-web`, `-face`, the device core's AES70 face, and
@@ -40,15 +40,15 @@ What the first beta promises, and what it does not (in full:
 ## Install
 
 The crates are beta releases; name the version, as a pre-release is not
-picked by a plain requirement. These commands install `0.1.0-beta.7`:
+picked by a plain requirement. These commands install `0.1.0-beta.8`:
 
-    cargo add anyway-control-model@=0.1.0-beta.7 anyway-control-ocp1@=0.1.0-beta.7
-    cargo add anyway-control-device@=0.1.0-beta.7 anyway-control-client@=0.1.0-beta.7
-    cargo add anyway-control-net@=0.1.0-beta.7 --features device,controller
-    cargo add anyway-control-discovery@=0.1.0-beta.7 --features net
-    cargo add anyway-control-web@=0.1.0-beta.7
-    cargo add anyway-control-face@=0.1.0-beta.7 --features std,engine
-    cargo add anyway-control-nmos@=0.1.0-beta.7
+    cargo add anyway-control-model@=0.1.0-beta.8 anyway-control-ocp1@=0.1.0-beta.8
+    cargo add anyway-control-device@=0.1.0-beta.8 anyway-control-client@=0.1.0-beta.8
+    cargo add anyway-control-net@=0.1.0-beta.8 --features device,controller
+    cargo add anyway-control-discovery@=0.1.0-beta.8 --features net
+    cargo add anyway-control-web@=0.1.0-beta.8
+    cargo add anyway-control-face@=0.1.0-beta.8 --features std,engine
+    cargo add anyway-control-nmos@=0.1.0-beta.8
 
 ## Quick start
 

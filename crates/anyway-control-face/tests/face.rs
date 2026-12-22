@@ -3336,3 +3336,57 @@ fn m5_by_default_the_managers_and_root_are_not_lockable() {
         b.call(&mut r.dev, objects::STREAMS, mta::GET_ENDPOINTS, &());
     assert!(x.is_ok());
 }
+
+/// AES70-1-2024 clause 26 rule 5, for an event that is not a property
+/// change and for what repeats another object's data: under another
+/// session's LockNoReadWrite on the device object, its history is neither
+/// read nor sent (HistoryAdded), nor are its states; the transport object,
+/// not locked, still tells its own endpoints. The holder gets all of it.
+#[test]
+fn a_no_read_write_lock_on_the_device_object_withholds_its_history_and_states() {
+    let mut r = rig();
+    // The device object is not one an operator operates: its lock is an
+    // administrator's.
+    let mut holder = r.peer(Role::Admin);
+    let mut other = r.peer(Role::Operator);
+    for p in [&mut holder, &mut other] {
+        subscribe(p, &mut r, objects::STREAMS, (1, 1));
+        subscribe(p, &mut r, objects::DEVICE, (1, 1));
+        subscribe(p, &mut r, objects::DEVICE, (3, 1));
+    }
+    let x: Result<(), _> = holder.call(
+        &mut r.dev,
+        objects::DEVICE,
+        oca_root::SET_LOCK_NO_READ_WRITE,
+        &(),
+    );
+    assert_eq!(x, Ok(()));
+    notified(&mut holder, &mut r);
+    notified(&mut other, &mut r);
+    add(&mut holder, &mut r, endpoint("Desk", None, &[], 0)).unwrap();
+    r.announce();
+    let history = |all: &[(u32, EventId, Vec<u8>)]| {
+        all.iter()
+            .filter(|(e, ev, _)| *e == objects::DEVICE && *ev == d::EVENT_HISTORY_ADDED)
+            .count()
+    };
+    let told = notified(&mut holder, &mut r);
+    assert_eq!(history(&told), 1);
+    assert!(changed(&told, objects::DEVICE).contains(&d::PROP_STATES));
+    let told = notified(&mut other, &mut r);
+    assert!(
+        told.iter().all(|(e, _, _)| *e != objects::DEVICE),
+        "{told:?}"
+    );
+    assert!(changed(&told, objects::STREAMS).contains(&mta::PROP_ENDPOINTS));
+    let x: Result<(Vec<HistoryEntry>,), _> =
+        other.call(&mut r.dev, objects::DEVICE, d::GET_HISTORY, &(8u16,));
+    assert_eq!(x.err(), Some(OcaStatus::Locked));
+    // After the lock the history is read, the line with it.
+    let x: Result<(), _> = holder.call(&mut r.dev, objects::DEVICE, oca_root::UNLOCK, &());
+    assert_eq!(x, Ok(()));
+    let (lines,): (Vec<HistoryEntry>,) = other
+        .call(&mut r.dev, objects::DEVICE, d::GET_HISTORY, &(8u16,))
+        .unwrap();
+    assert_eq!(lines.len(), 1);
+}

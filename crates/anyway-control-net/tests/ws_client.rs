@@ -80,7 +80,7 @@ async fn amp() -> Amp {
         .add(ch, "Gain", Gain::new("Gain", -80.0..=12.0, 0.0))
         .unwrap();
     device.add(ch, "Mute", Mute::new("Mute", false)).unwrap();
-    let (server, handle) = Server::builder(device)
+    let (server, handle) = Server::open_to_everyone(device)
         .tcp(loopback())
         .web(loopback(), WebOptions::new(FILES))
         .start()

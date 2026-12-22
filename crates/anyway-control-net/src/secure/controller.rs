@@ -14,7 +14,7 @@
 use super::object as o;
 use super::trust::{
     Challenge, Channel, Code, Decision, DeviceKey, Fingerprint, Invite, Pairing, PairingError,
-    PeerBook, Purpose, Requester, Rotation, ShownCode, Use, WireError,
+    Part, PeerBook, Purpose, Requester, Rotation, ShownCode, Use, WireError,
 };
 use super::{channel, rng, Identity};
 use crate::controller::{connect_stream, Client};
@@ -130,17 +130,17 @@ async fn call<P: Params, R: Params + Send + 'static>(
 /// `known` is changed to it: save it. Any other key is
 /// [`SecureError::IdentityChanged`], and nothing was sent to it but this
 /// controller's own public key.
-pub async fn connect_known(
+pub async fn connect_known<T: Part, S: Part>(
     addr: impl ToSocketAddrs,
     key: &DeviceKey,
-    known: &mut PeerBook,
+    known: &mut PeerBook<T, S>,
     device: &Fingerprint,
     limits: Limits,
 ) -> Result<Client, SecureError> {
     let (stream, channel) = connect_unverified(addr, key).await?;
     let found = channel.peer;
     let changed = SecureError::IdentityChanged { found };
-    let is_device = |b: &PeerBook, k| b.get(k).is_some_and(|p| p.r#use == Use::Device {});
+    let is_device = |b: &PeerBook<T, S>, k| b.get(k).is_some_and(|p| p.r#use == Use::Device {});
     if !is_device(known, device) {
         return Err(changed);
     }

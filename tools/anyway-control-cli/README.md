@@ -134,7 +134,7 @@ holds:
     manufacturer: Anyway Audio
     serial: 0001
     device name: Virtual Amp
-    version: 0.1.0-beta.7
+    version: 0.1.0-beta.8
     objects: 9
 
 With `--json`, one object with keys `model`, `manufacturer`,
@@ -225,7 +225,10 @@ changes`, `# incomplete` (the device holds more than the mirror's
 limits), `# notifications off` and `# notifications back` (another
 controller turned the device's notifications off for all, so nothing
 printed since is known to hold; what changed meanwhile follows the
-second), and `# notifications ended: <path>` and `# notifications back:
+second), `# locked by another controller: <path>` and `# lock ended:
+<path>` (another controller locked that object, or the whole device,
+against reading: nothing is printed for it meanwhile, and its values
+follow the second), and `# notifications ended: <path>` and `# notifications back:
 <path>` (the device ended the subscription to that object, and it has
 been made again). With `--json`, one JSON object per line: `{ono, path, property,
 value}` or `{..., unreadable}`, and `{event}` for a note (with `ono`
