@@ -126,3 +126,46 @@ message and nothing of the message is done. The connection stays open.
 
 No TLS and no authorization (BCP-003, IS-10): as the other NMOS APIs here.
 
+## Tested
+
+On 2026-12-22, on Linux, in network namespaces that hold only loopback (or
+one virtual link), with nothing on a real network.
+
+**AMWA NMOS Testing Tool**, commit `017b7d8`, used as a black box, on its
+own copies of the specifications at the commits above.
+
+| Suite | Against | Pass | Fail | Could Not Test | Manual | Test Disabled | Not Applicable | Total |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| IS-12-01 | `examples/ncp_device`, every access | 118 | 0 | 19 | 0 | 11 | 3 | 151 |
+| IS-12-01, invasive and exhaustive | the same | 121 | 0 | 27 | 0 | 0 | 3 | 151 |
+| BCP-008-01-01 | Anyway Route, null card | 98 | 0 | 0 | 4 | 0 | 3 | 105 |
+| BCP-008-02-01 | Anyway Route, null card | 94 | 0 | 0 | 7 | 0 | 3 | 104 |
+| IS-12-01 | Anyway Route, null card | 98 | **26** | 13 | 0 | 11 | 3 | 151 |
+
+- **The 26 failures against Anyway Route have one cause**: the suite sets
+  user labels, and Anyway Route refuses them (see "What can be changed").
+  The first is `test_11`; every later test that reads the model repeats its
+  message, "expected notifications not received in time".
+- Could Not Test: twelve are the classes and datatypes of the device
+  configuration and identification feature sets, which are not used; the
+  others are for what the model has none of (a class of our own, a
+  deprecated property, a writable sequence). `test_ms05_22` says it found no
+  runtime constraint, though each monitor publishes one: why is not known.
+- Manual: the tool asks a person to force an error, a change of source or a
+  loss. The unit tests of `ncp::monitor` make each of these.
+- Test Disabled: the invasive tests, which the second row turns on.
+- Not Applicable: the suite's own set-up and tear-down.
+- The tool sends an `Origin`: `--allow-origin '*'` or its like is needed, on
+  a bench only.
+
+**Two engines**, one sending to the other over loopback, the receiving
+one's monitor watched over IS-12: healthy at the activation; the sending
+engine frozen for 8 s, "no packets" 0.6 s later; going on again, "packets
+lost" (8,001 lost packets counted, 1 ms each), and healthy 4.7 s later. **A link
+taken down** at its far end: "v0 is down" within the first second.
+
+**Fuzzing**: target `ncp_message`, 284,844 runs in 301 s, no finding.
+
+**Not tested**: another maker's NMOS controller (none is owned), a real
+network interface, PTP locked to a real leader (the readings are unit
+tested), macOS and Windows.

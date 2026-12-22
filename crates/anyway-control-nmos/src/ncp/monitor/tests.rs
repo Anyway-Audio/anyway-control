@@ -136,6 +136,21 @@ fn worse_is_shown_at_once_and_better_only_once_it_has_held() {
 }
 
 #[test]
+fn what_was_not_measured_is_not_recalled_as_a_fault() {
+    let mut m = settled();
+    let o = Observation {
+        stream: Reading::NotMeasured("no packets".into()),
+        ..good()
+    };
+    m.observe(&o, s(11_000));
+    assert_eq!(m.property(4, 12), Some(json!("Not measured: no packets")));
+    m.observe(&good(), s(12_000));
+    m.observe(&good(), s(15_000));
+    assert_eq!(shown(&m)[4], 1);
+    assert_eq!(m.property(4, 12), Some(json!(null)));
+}
+
+#[test]
 fn a_recovery_goes_to_the_best_level_that_held() {
     let mut m = settled();
     let partly = Observation {

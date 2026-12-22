@@ -60,7 +60,7 @@ impl Reading {
         match self {
             Reading::Healthy | Reading::NotUsed => None,
             Reading::PartiallyHealthy(m) | Reading::Unhealthy(m) => Some(m.clone()),
-            Reading::NotMeasured(m) => Some(format!("Not measured: {m}")),
+            Reading::NotMeasured(m) => Some(format!("{NOT_MEASURED}{m}")),
         }
     }
 }
@@ -119,9 +119,13 @@ const SYNC: usize = 2;
 const STREAM: usize = 3;
 const DOMAINS: [&str; 4] = ["Link", "Connection", "Synchronization", "Stream"];
 
-fn previously(message: &str) -> String {
+const NOT_MEASURED: &str = "Not measured: ";
+
+/// What is left of a message after a recovery. That something was not
+/// measured before is no news.
+fn previously(message: &str) -> Option<String> {
     let bare = message.strip_prefix("Previously: ").unwrap_or(message);
-    format!("Previously: {bare}")
+    (!bare.starts_with(NOT_MEASURED)).then(|| format!("Previously: {bare}"))
 }
 
 /// One domain as shown.
@@ -193,7 +197,7 @@ impl Domain {
         if to < shown {
             self.show(to);
             self.message = if to == Level::Healthy || message.is_none() {
-                self.message.as_deref().map(previously)
+                self.message.as_deref().and_then(previously)
             } else {
                 message.clone()
             };
@@ -420,7 +424,7 @@ impl Monitor {
         } else if overall == 0 {
             self.overall_message = None;
         } else if self.overall > 1 {
-            self.overall_message = self.overall_message.as_deref().map(previously);
+            self.overall_message = self.overall_message.as_deref().and_then(previously);
         }
         self.overall = overall;
     }
