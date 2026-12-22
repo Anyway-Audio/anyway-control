@@ -26,7 +26,10 @@
 //! (`multipleOf`, a misspelt `minimum`), a value of the wrong type for
 //! its parameter (a sample rate written `48000.0` or `"48000"`), a zero
 //! denominator, a list longer than [`MAX_ENUM_VALUES`], a parameter of
-//! the stream that is not known. One set that cannot be read does not
+//! the stream that is not known (or is no value: a packet time of zero,
+//! say). One part that was read and fails is a no all the same,
+//! whatever else of its constraint or its set could not be read; and a
+//! constraint with no keyword is met by anything, known or not. One set that cannot be read does not
 //! spoil the others: it is kept in its place, marked
 //! ([`ConstraintSet::malformed`]).
 //!
@@ -290,6 +293,11 @@ impl ParamConstraint {
                     }
                     Some(list) if !list.is_empty() => {
                         c.any_of = list.iter().filter_map(|v| value(v, &mut fault)).collect();
+                        // A list with a value lost says nothing: the
+                        // one lost might have been the one.
+                        if c.any_of.len() != list.len() {
+                            c.any_of.clear();
+                        }
                     }
                     _ => {
                         fault.get_or_insert(NotUnderstood::Value);
@@ -974,7 +982,13 @@ fn packet_time_admitted(
     value: &ParamValue,
     rate: Option<f64>,
 ) -> Option<bool> {
-    let had = number(value)?;
+    // A time that is none (zero, negative, not finite, or under one
+    // frame at the stream's rate) is a value not known: it must not pass
+    // under a maximum.
+    let had = number(value).filter(|ms| ms.is_finite() && *ms > 0.0)?;
+    if rate.is_some_and(|hz| (had * hz / 1000.0).round() < 1.0) {
+        return None;
+    }
     // In whole frames when the rate is known.
     let frames = |ms: f64| rate.map_or(ms, |hz| (ms * hz / 1000.0).round());
     let same = |a: f64, b: f64| match rate {
@@ -1016,9 +1030,6 @@ fn outcome(index: usize, set: &ConstraintSet, stream: &StreamParams) -> SetOutco
         parameter: urn.chars().take(128).collect(),
         why,
     };
-    if set.malformed {
-        return SetOutcome::Unknown(vec![unevaluated("", Why::MalformedSet)]);
-    }
     let rate = stream
         .0
         .get(SAMPLE_RATE)
@@ -1027,31 +1038,34 @@ fn outcome(index: usize, set: &ConstraintSet, stream: &StreamParams) -> SetOutco
     let mut unknown = Vec::new();
     let mut failed: Vec<(&String, &ParamConstraint, &ParamValue)> = Vec::new();
     for (urn, c) in &set.constraints {
-        if let Some(fault) = &c.not_understood {
-            unknown.push(unevaluated(urn, Why::Constraint(fault.clone())));
+        // No keyword at all: unconstrained, whatever the stream has.
+        let bare = c.any_of.is_empty() && c.minimum.is_none() && c.maximum.is_none();
+        if bare && c.not_understood.is_none() {
             continue;
         }
-        let Some(v) = stream.0.get(urn) else {
-            let why = match Type::of(urn) {
-                Some(_) => Why::NoStreamValue,
-                None => Why::UnknownParameter,
-            };
-            unknown.push(unevaluated(urn, why));
-            continue;
-        };
-        let admitted = if urn == PACKET_TIME || urn == MAX_PACKET_TIME {
-            packet_time_admitted(c, v, rate)
-        } else if comparable(c, v) {
-            Some(c.admits(v))
-        } else {
-            None
-        };
-        match admitted {
-            Some(true) => {}
-            Some(false) => failed.push((urn, c, v)),
-            // The stream's value is no value (a zero denominator), or
-            // of another type than the constraint's.
-            None => unknown.push(unevaluated(urn, Why::NoStreamValue)),
+        // What was read of the constraint, against the stream's value.
+        // `None`: no value, or one that is no value (a zero
+        // denominator), or of another type than the constraint's.
+        let value = stream.0.get(urn);
+        let admitted = value.and_then(|v| {
+            if urn == PACKET_TIME || urn == MAX_PACKET_TIME {
+                packet_time_admitted(c, v, rate)
+            } else if comparable(c, v) {
+                Some(c.admits(v))
+            } else {
+                None
+            }
+        });
+        match (admitted, value, &c.not_understood) {
+            // One part that was read fails: a no, whatever else of the
+            // constraint could not be read.
+            (Some(false), Some(v), _) => failed.push((urn, c, v)),
+            (_, _, Some(fault)) => unknown.push(unevaluated(urn, Why::Constraint(fault.clone()))),
+            (Some(_), _, None) => {}
+            (None, None, None) if Type::of(urn).is_none() => {
+                unknown.push(unevaluated(urn, Why::UnknownParameter));
+            }
+            (None, _, None) => unknown.push(unevaluated(urn, Why::NoStreamValue)),
         }
     }
     let place = |urn: &str| {
@@ -1072,6 +1086,9 @@ fn outcome(index: usize, set: &ConstraintSet, stream: &StreamParams) -> SetOutco
             takes: (*c).clone(),
             failed: count,
         }),
+        // Nothing read of the set fails, and the set itself could not
+        // be read whole.
+        None if set.malformed => SetOutcome::Unknown(vec![unevaluated("", Why::MalformedSet)]),
         None if unknown.is_empty() => SetOutcome::Met,
         None => SetOutcome::Unknown(unknown),
     }
@@ -1519,6 +1536,132 @@ mod tests {
             .0
             .insert(MAX_PACKET_TIME.into(), ParamValue::Number(1.09));
         assert!(evaluate(&max, &stream).is_satisfied());
+    }
+
+    #[test]
+    fn one_part_that_fails_decides_whatever_else_cannot_be_read() {
+        // Second review of 12-22, point 1: each of these was "Unknown".
+        let stream = l24(8, 48000, Some(1.0));
+        // 8 channels against a maximum of 2, beside an unknown keyword.
+        let set = ConstraintSet::from_json(&json!({
+            CHANNEL_COUNT: {"maximum": 2, "multipleOf": 2},
+        }));
+        let f = unmet(&[set], &stream).nearest.unwrap();
+        assert_eq!((f.parameter.as_str(), f.failed), (CHANNEL_COUNT, 1));
+        // ...and beside a value that cannot be read.
+        let set = ConstraintSet::from_json(&json!({
+            CHANNEL_COUNT: {"minimum": "one", "maximum": 2},
+        }));
+        assert!(evaluate(&[set], &stream).is_refused());
+        // A whole `enum` beside an unknown keyword decides too.
+        let set = ConstraintSet::from_json(&json!({
+            SAMPLE_DEPTH: {"enum": [16], "pattern": "x"},
+        }));
+        assert!(evaluate(&[set], &stream).is_refused());
+        // An L16-only set with a bad label: the stream is L24.
+        let set = ConstraintSet::from_json(&json!({
+            META_LABEL: 3,
+            MEDIA_TYPE: {"enum": ["audio/L16"]},
+        }));
+        assert!(set.malformed);
+        let f = unmet(&[set], &stream).nearest.unwrap();
+        assert_eq!(f.parameter, MEDIA_TYPE);
+        // A failed part beside a parameter nobody here knows.
+        let set = ConstraintSet::labelled("x").channel_count(1, 2).with(
+            "urn:x-example:cap:colour",
+            ParamConstraint::any_of([ParamValue::String("blue".into())]),
+        );
+        assert!(evaluate(&[set], &stream).is_refused());
+
+        // But what passes the parts that were read is still not a yes...
+        let two = l24(2, 48000, Some(1.0));
+        let set = ConstraintSet::from_json(&json!({
+            CHANNEL_COUNT: {"maximum": 2, "multipleOf": 2},
+        }));
+        let (_, missing) = unknown(&[set], &two);
+        assert_eq!(
+            missing[0].why,
+            Why::Constraint(NotUnderstood::Keyword("multipleOf".into()))
+        );
+        let set = ConstraintSet::from_json(&json!({
+            META_LABEL: 3,
+            MEDIA_TYPE: {"enum": ["audio/L24"]},
+        }));
+        assert_eq!(unknown(&[set], &two).1[0].why, Why::MalformedSet);
+        // ...and an `enum` of which a value could not be read decides
+        // nothing: the value lost might have been the one.
+        let set = ConstraintSet::from_json(&json!({
+            SAMPLE_DEPTH: {"enum": [16, "24"]},
+        }));
+        assert!(set.constraints[SAMPLE_DEPTH].any_of.is_empty());
+        assert!(!evaluate(&[set], &two).is_refused());
+    }
+
+    #[test]
+    fn a_constraint_with_no_keyword_is_met_by_anything() {
+        // Point 1, the clear yes: `{}` constrains nothing ("Constraint
+        // Keywords"), whether the stream's value is known or not, and
+        // whether this crate knows the parameter or not.
+        let set = ConstraintSet::from_json(&json!({
+            MEDIA_TYPE: {"enum": ["audio/L24"]},
+            PACKET_TIME: {},
+            "urn:x-nmos:cap:transport:hkep": {},
+            "urn:x-example:cap:colour": {},
+        }));
+        assert_eq!(
+            evaluate(&[set], &l24(2, 48000, None)),
+            Verdict::Satisfied {
+                set: Some(0),
+                preference: 0
+            }
+        );
+    }
+
+    #[test]
+    fn a_packet_time_that_is_no_time_is_not_known() {
+        // Point 2: each of these was a yes under `maximum: 1`.
+        let max = [ConstraintSet::labelled("m").with(
+            PACKET_TIME,
+            ParamConstraint::range(None, Some(ParamValue::Number(1.0))),
+        )];
+        let with = |rate: Option<i64>, ptime: f64| {
+            let mut s = l24(2, rate.unwrap_or(48000), Some(ptime));
+            if rate.is_none() {
+                s.0.remove(SAMPLE_RATE);
+            }
+            s
+        };
+        for (rate, ptime) in [
+            (Some(48000), -1.0),
+            (Some(48000), 0.0),
+            (None, -1.0),
+            (None, 0.0),
+            (None, f64::INFINITY),
+            (None, f64::NEG_INFINITY),
+            (None, f64::NAN),
+            (Some(48000), f64::NAN),
+            // A rate so low that the time is no whole frame.
+            (Some(1), 1.0),
+            (Some(100), 4.0),
+        ] {
+            let (_, missing) = unknown(&max, &with(rate, ptime));
+            assert_eq!(
+                missing,
+                [Unevaluated {
+                    parameter: PACKET_TIME.into(),
+                    why: Why::NoStreamValue
+                }],
+                "{rate:?} {ptime}"
+            );
+        }
+        // An integer packet time is a time; one frame is a time.
+        let mut s = l24(2, 48000, None);
+        s.0.insert(PACKET_TIME.into(), ParamValue::Integer(1));
+        assert!(evaluate(&max, &s).is_satisfied());
+        s.0.insert(PACKET_TIME.into(), ParamValue::Integer(0));
+        assert!(!evaluate(&max, &s).is_satisfied());
+        assert!(evaluate(&max, &with(Some(1000), 1.0)).is_satisfied());
+        assert!(evaluate(&max, &with(Some(48000), 2.0)).is_refused());
     }
 
     #[test]
