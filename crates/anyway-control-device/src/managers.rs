@@ -374,7 +374,8 @@ impl OcaDeviceManager for DeviceManager {
 
     fn set_device_role(&mut self, cx: &mut Context<'_>, role: OcaString) -> Result<(), OcaStatus> {
         let hook = self.hook()?;
-        let role = decided_text(hook.set_device_role_granted(cx.session(), cx.grant(), checked(role)?))?;
+        let role =
+            decided_text(hook.set_device_role_granted(cx.session(), cx.grant(), checked(role)?))?;
         keep(
             cx,
             oca_device_manager::PROP_DEVICE_ROLE,

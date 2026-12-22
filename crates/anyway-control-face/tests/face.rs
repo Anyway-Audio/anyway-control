@@ -37,7 +37,11 @@ fn rig() -> Rig {
 }
 
 fn rig_with(h: VirtualHost) -> Rig {
-    let host = MutexCell::new(h);
+    rig_on(MutexCell::new(h))
+}
+
+/// A new device and face on a host that already exists (a restart).
+fn rig_on(host: MutexCell<VirtualHost>) -> Rig {
     let mut info = DeviceInfo::default();
     info.name = host.lock().settings().name.clone();
     let mut dev = Device::new(info, Limits::small());
@@ -1031,6 +1035,104 @@ fn a_repick_gives_a_new_group_and_raises_the_send_states() {
     let x: Result<(String,), _> =
         viewer.call(&mut r.dev, objects::DEVICE, d::REPICK_SEND_GROUP, &(id,));
     assert_eq!(x, Err(OcaStatus::PermissionDenied));
+}
+
+fn set_role(p: &mut Peer, r: &mut Rig, role: &str) -> Result<(), OcaStatus> {
+    p.call(
+        &mut r.dev,
+        object_numbers::DEVICE_MANAGER,
+        dm::SET_DEVICE_ROLE,
+        &(role.to_string(),),
+    )
+}
+
+fn get_role(p: &mut Peer, r: &mut Rig) -> String {
+    let (role,): (String,) = p
+        .call(
+            &mut r.dev,
+            object_numbers::DEVICE_MANAGER,
+            dm::GET_DEVICE_ROLE,
+            &(),
+        )
+        .unwrap();
+    role
+}
+
+#[test]
+fn the_device_role_is_set_through_the_host_by_an_admin() {
+    let mut r = rig();
+    let mut admin = r.peer(Role::Admin);
+    let before = r.writes();
+    set_role(&mut admin, &mut r, "FOH Booth / Rack B").unwrap();
+    assert_eq!(r.host.lock().settings().role, "FOH Booth / Rack B");
+    assert_eq!(r.writes(), before + 1);
+    let lines = r.host.lock().history().len();
+    set_role(&mut admin, &mut r, "FOH Booth / Rack B").unwrap();
+    assert_eq!(r.writes(), before + 1);
+    assert_eq!(r.host.lock().history().len(), lines);
+    assert_eq!(
+        set_role(&mut admin, &mut r, "two\nlines"),
+        Err(OcaStatus::ParameterError)
+    );
+    assert_eq!(
+        set_role(&mut admin, &mut r, "  "),
+        Err(OcaStatus::ParameterError)
+    );
+    assert_eq!(
+        set_role(&mut admin, &mut r, &"x".repeat(256)),
+        Err(OcaStatus::ParameterOutOfRange)
+    );
+    assert_eq!(get_role(&mut admin, &mut r), "FOH Booth / Rack B");
+    set_role(&mut admin, &mut r, "").unwrap();
+    assert_eq!(r.host.lock().settings().role, "");
+    r.host.lock().store_mut().fail = true;
+    assert_eq!(
+        set_role(&mut admin, &mut r, "Gone"),
+        Err(OcaStatus::DeviceError)
+    );
+    assert_eq!(r.host.lock().settings().role, "");
+    r.host.lock().store_mut().fail = false;
+    set_role(&mut admin, &mut r, "Stage").unwrap();
+    assert_eq!(get_role(&mut admin, &mut r), "Stage");
+    let mut op = r.peer(Role::Operator);
+    assert_eq!(
+        set_role(&mut op, &mut r, "Op"),
+        Err(OcaStatus::PermissionDenied)
+    );
+}
+
+#[test]
+fn a_role_set_by_one_session_is_told_once_to_another() {
+    let mut r = rig();
+    let mut viewer = r.peer(Role::Viewer);
+    subscribe(&mut viewer, &mut r, object_numbers::DEVICE_MANAGER, (1, 1));
+    let mut admin = r.peer(Role::Admin);
+    set_role(&mut admin, &mut r, "Stage").unwrap();
+    let all = notified(&mut viewer, &mut r);
+    assert_eq!(
+        changed(&all, object_numbers::DEVICE_MANAGER),
+        vec![dm::PROP_DEVICE_ROLE]
+    );
+    assert_eq!(
+        value::<String>(&all, object_numbers::DEVICE_MANAGER, dm::PROP_DEVICE_ROLE).as_deref(),
+        Some("Stage")
+    );
+    set_role(&mut admin, &mut r, "Stage").unwrap();
+    let all = notified(&mut viewer, &mut r);
+    assert!(changed(&all, object_numbers::DEVICE_MANAGER).is_empty());
+}
+
+#[test]
+fn the_role_the_host_keeps_is_served_from_build() {
+    let mut r = rig();
+    let mut admin = r.peer(Role::Admin);
+    set_role(&mut admin, &mut r, "Stage").unwrap();
+    let writes = r.writes();
+    let host = r.host.clone();
+    let mut r2 = rig_on(host);
+    let mut admin2 = r2.peer(Role::Admin);
+    assert_eq!(get_role(&mut admin2, &mut r2), "Stage");
+    assert_eq!(r2.writes(), writes);
 }
 
 #[test]

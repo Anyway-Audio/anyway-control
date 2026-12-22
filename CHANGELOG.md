@@ -10,6 +10,7 @@ note were written under the old names and stay as written.
 ## Unreleased
 
 - `anyway-control-device`: `DeviceManagerHook::set_device_role_granted`, the role with the caller's grant (default: `set_device_role`).
+- `anyway-control-face`: the device manager's DeviceRole is served through the host: `Change::SetDeviceRole` (Administer) and `Host::device_role` (default empty), raised to subscribers when set and served again from `build`. A host that does not handle `Change::SetDeviceRole` answers SetDeviceRole as its `apply` refuses it.
 
 ## 0.1.0-beta.6 (2026-12-21), anyway-dns 0.1.0-beta.4
 
