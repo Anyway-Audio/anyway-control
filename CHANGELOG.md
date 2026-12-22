@@ -12,6 +12,8 @@ note were written under the old names and stay as written.
 - `anyway-control-device`: `DeviceManagerHook::set_device_role_granted`, the role with the caller's grant (default: `set_device_role`).
 - `anyway-control-face`: the device manager's DeviceRole is served through the host: `Change::SetDeviceRole` (Administer) and `Host::device_role` (default empty), raised to subscribers when set and served again from `build`. A host that does not handle `Change::SetDeviceRole` answers SetDeviceRole as its `apply` refuses it.
 
+- `anyway-control-face`: AnywayEngine class version 3, the engine's PTP guards (both off by default; Anyway Route's F61 and F66): GetTrustedLeaders and SetTrustedLeaders (methods 3.13 and 3.14, property TrustedLeaders 3.9) set the grandmasters the engine may follow, by clock identity, at most 64; GetHeldStep and AcceptHeldStep (methods 3.15 and 3.16, property HeldStep 3.10) show the step the step guard holds and follow it, only as read. Both setters are Administer and reach the host as `Change::SetTrustedLeaders` and `Change::AcceptStep`; the engine answers them from the new `EngineFacts::trusted_leaders` and `EngineFacts::step_held` (default off, none held) and pushes the new `Notice::ClockGuards` when they change. Earlier versions' members are unchanged. `testing::VirtualEngine` gains the public fields `trusted_leaders` and `step_held`: code that builds one with a struct expression and no `..Default::default()` must add them (it is not made `#[non_exhaustive]`, which would stop tests outside the crate from building one at all).
+
 ## 0.1.0-beta.6 (2026-12-21), anyway-dns 0.1.0-beta.4
 
 - Released so that Anyway Control builds in one tree with Anyway Stream
