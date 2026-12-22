@@ -1180,6 +1180,8 @@ async fn a_stranger_cannot_lock_everyone_out_and_the_machine_breaks_such_a_lock(
                 for lock in locks {
                     let r = call::<_, ()>(c, ono, lock, &()).await;
                     assert_eq!(refused(r), OcaStatus::PermissionDenied, "{mode:?} {ono}");
+                    // A second session still reads.
+                    get(&second, rig.gain).await.unwrap();
                 }
             }
         }
@@ -1189,6 +1191,9 @@ async fn a_stranger_cannot_lock_everyone_out_and_the_machine_breaks_such_a_lock(
     // Reads, and the object that breaks locks, are locked with the rest.
     assert_eq!(refused(get(&second, rig.gain).await), OcaStatus::Locked);
     let r = call::<_, ()>(&second, o::SECURITY_ONO, o::BREAK_LOCK, &(1u32,)).await;
+    assert_eq!(refused(r), OcaStatus::Locked);
+    // Only its holder unlocks it over AES70, not even another admin.
+    let r = call::<_, ()>(&second, 1, oca_root::UNLOCK, &()).await;
     assert_eq!(refused(r), OcaStatus::Locked);
     rig.security.break_lock(1);
     set(&second, rig.gain).await.unwrap();
@@ -1203,17 +1208,28 @@ async fn a_stranger_cannot_lock_everyone_out_and_the_machine_breaks_such_a_lock(
     }
 }
 
-/// The same from a session of this machine: it may, and is locked out like
-/// anyone by an admin's lock, until the program breaks it.
+/// Coming from this machine is not an approval: a loopback session is an
+/// admin of the device, and still may not lock or silence it for everyone.
+/// An approved admin's lock keeps it out until the program breaks it.
 #[tokio::test]
-async fn this_machine_may_lock_the_device_and_break_a_lock_on_it() {
+async fn this_machine_by_label_alone_locks_nobody_out() {
     let rig = serve(fresh()).await;
-    rig.security.set_mode(Mode::Secure).unwrap();
-    let (a, b) = (plain(&rig).await, plain(&rig).await);
-    call::<_, ()>(&a, 1, oca_root::SET_LOCK_NO_READ_WRITE, &())
-        .await
-        .unwrap();
-    assert_eq!(refused(get(&b, rig.gain).await), OcaStatus::Locked);
+    let admin = pair(&rig, &key(), "FOH", Role::Admin).await;
+    let everything = oca_root::SET_LOCK_NO_READ_WRITE;
+    let here = plain(&rig).await;
+    for mode in [Mode::Open, Mode::Secure] {
+        rig.security.set_mode(mode).unwrap();
+        for ono in EVERYONES {
+            let r = call::<_, ()>(&here, ono, everything, &()).await;
+            assert_eq!(refused(r), OcaStatus::PermissionDenied, "{mode:?} {ono}");
+        }
+        let silence = oca_subscription_manager::DISABLE_NOTIFICATIONS;
+        let r = call::<_, ()>(&here, 4, silence, &()).await;
+        assert_eq!(refused(r), OcaStatus::PermissionDenied);
+        set(&here, rig.gain).await.unwrap();
+    }
+    call::<_, ()>(&admin, 1, everything, &()).await.unwrap();
+    assert_eq!(refused(get(&here, rig.gain).await), OcaStatus::Locked);
     rig.security.break_locks();
-    get(&b, rig.gain).await.unwrap();
+    get(&here, rig.gain).await.unwrap();
 }

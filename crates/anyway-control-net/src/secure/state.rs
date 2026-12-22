@@ -259,6 +259,14 @@ impl State {
         Some((principal, role))
     }
 
+    /// Whether a session proved the key of an approved admin.
+    fn is_approved_admin(&self, session: SessionId) -> bool {
+        self.sessions.get(&session).is_some_and(|s| {
+            let key = s.facts.channel.as_ref().map(|c| &c.peer);
+            key.and_then(|k| self.book.role(k)) == Some(Stored::Admin)
+        })
+    }
+
     /// Whether a session may say who is approved, in any mode: this
     /// machine's (or one the host vouched for), or an approved admin's.
     fn speaks_for_the_owner(&self, session: SessionId) -> bool {
@@ -308,12 +316,13 @@ struct Rule {
 
 impl Authorizer for Rule {
     fn decide(&self, req: &AuthzRequest<'_>) -> Verdict {
-        let (locked, only_pairing, owner) = {
+        let (locked, only_pairing, owner, approved_admin) = {
             let s = self.security.state();
             (
                 s.book.lock.is_some(),
                 s.only_pairing(req.session),
                 s.speaks_for_the_owner(req.session),
+                s.is_approved_admin(req.session),
             )
         };
         let asks = req.ono == SECURITY_ONO;
@@ -322,7 +331,9 @@ impl Authorizer for Rule {
             // of this: a stranger would approve its own key, and be there
             // after the owner secures the device.
             || (asks && req.need != Need::Read && !owner)
-            || (acts_on_everyone(req) && !owner)
+            // Never for the label `Local`: loopback is where a session
+            // comes from, not a person's approval.
+            || (acts_on_everyone(req) && !approved_admin)
         {
             return Verdict::Deny(Refusal::PermissionDenied);
         }

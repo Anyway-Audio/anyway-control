@@ -239,8 +239,8 @@ async fn serve(device: anyway_control_device::Device) -> std::io::Result<()> {
 ```
 
 **Until `set_mode`, one thing changes.** In `Mode::Open` everyone who can
-reach the device controls it, as without this, but only an approved admin or
-this machine may silence it for all controllers (DisableNotifications) or
+reach the device controls it, as without this, but only an approved admin
+may silence it for all controllers (DisableNotifications) or
 lock the root block or a manager. Controllers can already be approved. In `Mode::Secure` an approved controller has its role over the
 secure transport, this machine (loopback) stays an admin, and everybody
 else, any other maker's controller included, reads and subscribes over
@@ -1035,4 +1035,4 @@ AES70-3 (its text is not in hand):
 - the AnywaySecurity object is number 64000; its changes and lists are for an approved admin or this machine in every mode, the open one included, so that a stranger cannot approve itself before the device is secured
 - a change of mode, role or peer that would leave no approved admin and no loopback admin is refused (ChangeError::LastWayIn); every change is saved before it holds, and one that cannot be saved is not made
 - Lightweight subscriptions are answered NotImplemented on a session over the secure transport, as their datagrams are in clear (AES70-3-2024 8.4.3.2.4)
-- silencing the device (DisableNotifications) and locking the root block or a manager are for an approved admin or this machine in every mode, the open one included, and answered PermissionDenied to anyone else; Security::break_lock and break_locks end any AES70 lock from the device's own program, past a lock on the device manager too
+- silencing the device (DisableNotifications) and locking the root block or a manager are for an approved admin in every mode, the open one included, and answered PermissionDenied to anyone else, a loopback session too; Security::break_lock and break_locks end any AES70 lock from the device's own program, past a lock on the device manager too

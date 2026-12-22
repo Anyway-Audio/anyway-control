@@ -4,8 +4,8 @@ What is built, how it works, and what it stops and does not. The code:
 `crates/anyway-trust` (keys, pairing, the store; no I/O) and
 `anyway-control-net`, feature `secure` (the transport and the rules). **Off
 by default**: a server without a `Security` is as it was, and a new
-`Security` is in the open mode, which is as it was but for three commands
-that act on every controller at once (below).
+`Security` is in the open mode, which is as it was but for what
+acts on every controller at once (below).
 
 ## In one paragraph
 
@@ -42,9 +42,10 @@ breaking of locks are for an approved admin or this machine in every mode.
 Otherwise a stranger could approve its own key today and still be there
 after the owner secures the device.
 
-**What acts on every controller at once** is for an approved admin or this
-machine in every mode too, the open one included; anyone else is answered
-`PermissionDenied`. Two cases:
+**What acts on every controller at once** is for an approved admin alone, in
+every mode, the open one included. Anyone else is answered
+`PermissionDenied`, a loopback session too: that it comes from this machine
+is a label, not a person's approval. Two cases:
 
 - *Silencing the device.* `OcaSubscriptionManager.DisableNotifications`
   (AES70-2-2024, method 3.3) stops the notifications of every controller for
@@ -67,6 +68,26 @@ AnywaySecurity object is locked with the rest. The way past it is not AES70:
 device's own program for a local command; `recover` does it too. Removing
 that admin on the machine also ends its locks, and so does five minutes of
 its silence.
+
+**Before `FaceOptions::lock_everything` can default to on**
+(`anyway-control-face`), all of this must hold, and the change of default
+and the rule must land in one release:
+
+- Only an approved admin (a key a person approved; not the default grant,
+  not `PrincipalKind::Local` by label alone) may call `SetLockNoWrite` and
+  `SetLockNoReadWrite` on the device manager (object 1), the subscription
+  manager (object 4) and the root block (object 100). Every other session is
+  answered `PermissionDenied` there. The reason is rule 10 above: such a
+  lock takes the whole device, reads included for `SetLockNoReadWrite`, for
+  as long as its holder keeps talking, since `Limits::lock_silence_ms` ends
+  only a silent holder's.
+- Tested with the three lockable, as that option leaves them: an ordinary
+  session's lock on each is refused and a second session still reads; an
+  approved admin's is taken, and another approved admin's `Unlock` is
+  answered `Locked`, which is AES70's own rule.
+
+The rule and the test are here, for a server that is given a `Security`. A
+server without one has no such rule, so the option stays off there.
 
 ## AES70's own security
 
@@ -212,8 +233,8 @@ approved.
 
 ## Nobody is locked out
 
-- An upgrade leaves the device open to everyone it was open to; only the
-  three commands above are refused to strangers. Controllers can be approved while the device
+- An upgrade leaves the device open to everyone it was open to; only what
+  acts on every controller at once needs an approved admin. Controllers can be approved while the device
   is still open, and the mode is changed after.
 - `set_mode`, removing a peer and lowering a role are refused when they
   would leave no approved admin and no working loopback admin. "Working" is
