@@ -553,6 +553,7 @@ async fn the_task_does_the_slow_re_reads_when_due() {
     let ono = gain.ono();
     let mut options = MirrorOptions::default();
     options.limits = untimed();
+    options.mirror.recheck_ms = 60_000;
     // Turned off before the mirror comes, so nothing tells it.
     let other = {
         use anyway_control_client::Caller;

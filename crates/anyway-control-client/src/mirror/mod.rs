@@ -82,11 +82,12 @@ pub struct MirrorLimits {
     /// followed as one of its properties.
     pub read_labels: bool,
     /// How often each watched value is read again though nothing said it
-    /// changed, in ms (default 60,000; 0: never), so that a device that
+    /// changed, in ms (default 600,000; 0: never), so that a device that
     /// stops notifying without saying so is not believed for ever. One read
-    /// at a time, at least 100 ms apart, and only while nothing else waits:
-    /// with N values watched a pass takes `recheck_ms` or N / 10 seconds,
-    /// whichever is longer. Only a value that differs is announced.
+    /// at a time, at least 5 s apart, and only while nothing else waits:
+    /// with N values watched a pass takes `recheck_ms` or N x 5 s,
+    /// whichever is longer. What cannot change (a role, a serial number) is
+    /// not read again. Only a value that differs is announced.
     pub recheck_ms: u64,
 }
 
@@ -99,7 +100,7 @@ impl Default for MirrorLimits {
             max_total_bytes: 64 << 20,
             max_changes: 4096,
             read_labels: true,
-            recheck_ms: 60_000,
+            recheck_ms: 600_000,
         }
     }
 }
@@ -281,7 +282,8 @@ pub enum Change {
     /// device says not to try (a [`Mirror::watch`] still does).
     Exception(u32),
     /// The device's notifications went off for every controller (its
-    /// `NotificationsDisabled`) or came back (its `SynchronizeState`).
+    /// `NotificationsDisabled`) or came back (its `SynchronizeState`): `on`
+    /// only after an "off" on the same connection.
     /// Off: every `Current` value is now `Stale`, with no change per
     /// property, as for `State(Lost)`. On: every value is `Current` again
     /// but those of the objects the device listed as changed, which are

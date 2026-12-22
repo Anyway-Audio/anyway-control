@@ -16,10 +16,11 @@ use anyway_control_client::mirror::{Change, MirrorLimits, MirrorState, ValueStat
 use anyway_control_client::{Connection, Limits};
 use anyway_control_device::SessionId;
 use anyway_control_model::{
-    oca_gain, oca_subscription_manager as sm, OcaObjectListEventData, OcaStatus, OCA_GAIN,
+    oca_gain, oca_root, oca_subscription_manager as sm, oca_worker, OcaObjectListEventData,
+    OcaStatus, OCA_GAIN,
 };
 use anyway_control_ocp1::{to_bytes, ExceptionData, Value};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use support::mirror::{
     amp, base, changed, gain_reply, member, one, refuse, subscribed_to, Channel, Reply, Rig,
     Scripted, GET_MEMBERS, GET_ROLE, PROPERTY_CHANGED, ROOT, SUBSCRIPTION_MANAGER,
@@ -392,7 +393,7 @@ fn flapping_is_bounded() {
 fn a_silent_change_is_found_by_the_slow_re_read() {
     let mut s = watched(1, MirrorLimits::default());
     let mut now = 0;
-    while let Some(at) = s.mirror.next_timeout().filter(|&t| t <= 130_000) {
+    while let Some(at) = s.mirror.next_timeout().filter(|&t| t <= 1_300_000) {
         now = at;
         serve_at(&mut s, now, gains(1, 0.0));
     }
@@ -401,7 +402,7 @@ fn a_silent_change_is_found_by_the_slow_re_read() {
     let moved = now;
     while gain(&s, 4096) == ValueState::Current(db(0.0)) {
         now = s.mirror.next_timeout().unwrap();
-        assert!(now <= moved + 61_000, "not found within a pass");
+        assert!(now <= moved + 601_000, "not found within a pass");
         serve_at(&mut s, now, gains(1, -20.0));
     }
     assert_eq!(gain(&s, 4096), ValueState::Current(db(-20.0)));
@@ -409,36 +410,102 @@ fn a_silent_change_is_found_by_the_slow_re_read() {
     assert_eq!(s.changes(), [Change::Property { ono: 4096, id }]);
 }
 
-/// 500 objects watched: at most ten re-reads a second, each value once a
-/// pass, and a pass takes the values' number over ten seconds.
+/// The slow re-reads cost a small device little however many controllers
+/// it has: on 300 gains one mirror sends a command every 5 s, so sixteen
+/// send 3.2 a second in all; and what never changes (Lockable, Role,
+/// Owner) is not read again.
 #[test]
-fn the_slow_re_read_is_bounded_on_a_large_device() {
-    const N: u32 = 500;
-    let mut s = watched(N, MirrorLimits::default());
-    // What a re-read can refresh: the values read before.
-    let held: usize = s
-        .mirror
-        .objects()
-        .flat_map(|o| &o.properties)
-        .filter(|p| matches!(p.state, ValueState::Current(_)))
-        .count();
-    assert!(held >= 2 * N as usize, "{held}");
-    let (mut per_second, mut reads) = (BTreeMap::new(), BTreeMap::new());
-    let pass = held as u64 * 100;
+fn the_slow_re_read_is_gentle_on_an_idle_device() {
+    const N: u32 = 300;
+    let answer = |c: &Sent| match c.method {
+        // Every getter answers, so that only the choice keeps one out.
+        oca_root::GET_LOCKABLE | oca_worker::GET_ENABLED => one(&true),
+        oca_root::GET_LOCK_STATE => one(&0u8),
+        oca_worker::GET_OWNER if c.target != ROOT => one(&ROOT),
+        oca_worker::GET_LABEL => one(&String::from("L")),
+        _ => gains(N, 0.0)(c),
+    };
+    let mut conn = Limits::default();
+    conn.keep_alive_ms = 0;
+    let mut s = Scripted::with_limits(conn, MirrorLimits::default());
+    s.mirror.watch_all(&mut s.conn, 0);
+    serve_at(&mut s, 0, answer);
+    let mut reads = BTreeMap::new();
+    // One pass: 300 gains of 4 values, and the root's.
+    let pass = 1_210 * 5_000;
     while let Some(at) = s.mirror.next_timeout().filter(|&t| t <= pass) {
-        for c in serve_at(&mut s, at, gains(N, 0.0)) {
-            *per_second.entry(at / 1000).or_insert(0) += 1;
-            *reads.entry((c.target, c.method)).or_insert(0) += 1;
+        let sent = serve_at(&mut s, at, answer);
+        assert!(sent.len() <= 1, "one at a time");
+        for c in sent {
+            *reads.entry((c.target, c.method)).or_insert(0u32) += 1;
         }
     }
-    assert_eq!(per_second.values().max(), Some(&10));
-    let gains_read: BTreeSet<u32> = reads
-        .keys()
-        .filter(|(_, m)| *m == oca_gain::GET_GAIN)
-        .map(|(o, _)| *o)
-        .collect();
-    assert_eq!(gains_read.len(), N as usize);
-    assert!(reads.values().all(|&n| n == 1), "each once in a pass");
+    let commands: u32 = reads.values().sum();
+    let sixteen = 16.0 * f64::from(commands) / (pass as f64 / 1000.0);
+    assert!(sixteen <= 3.3, "{sixteen} a second from 16 controllers");
+    for o in 4096..4096 + N {
+        for m in [
+            oca_gain::GET_GAIN,
+            oca_worker::GET_LABEL,
+            oca_worker::GET_ENABLED,
+            oca_root::GET_LOCK_STATE,
+        ] {
+            assert!(reads.contains_key(&(o, m)), "{o} {m:?} read in a pass");
+        }
+    }
+    let fixed = [
+        oca_root::GET_LOCKABLE,
+        oca_root::GET_ROLE,
+        oca_worker::GET_OWNER,
+    ];
+    assert!(reads.keys().all(|(_, m)| !fixed.contains(m)));
+}
+
+/// `SynchronizeState` while a new connection is being read, with no
+/// `NotificationsDisabled` on it before: what was known before the loss
+/// stays `Stale` until it is read, and nothing says "on".
+#[test]
+fn a_back_during_a_recovery_makes_nothing_current() {
+    let mut s = watched(2, no_recheck());
+    s.mirror.connection_lost();
+    s.reconnect();
+    s.start();
+    // Subscribed to the manager; the values are not read yet.
+    let sent = s.script.read(&mut s.conn);
+    for c in sent.iter().filter(|c| c.target == SUBSCRIPTION_MANAGER) {
+        s.conn.receive(&Script::answer(c.handle, 0, 0, &[]), 0);
+    }
+    s.changes();
+    notify_at(&mut s, 0, &back(vec![]));
+    assert_eq!(s.mirror.state(), MirrorState::Syncing);
+    assert_eq!(gain(&s, 4096), ValueState::Stale(db(0.0)));
+    assert!(!s.changes().contains(&Change::Notifications { on: true }));
+}
+
+/// Off and back within a recovery: every value is read before it is
+/// `Current`, whatever the list says, for the old ones are from before the
+/// loss.
+#[test]
+fn off_and_back_during_a_recovery_reads_everything() {
+    let mut s = watched(2, no_recheck());
+    s.mirror.connection_lost();
+    s.reconnect();
+    s.start();
+    let sent = s.script.read(&mut s.conn);
+    for c in sent.iter() {
+        let (status, count, params) = gains(2, 7.0)(c);
+        s.conn
+            .receive(&Script::answer(c.handle, status, count, &params), 0);
+    }
+    notify_at(&mut s, 0, &off());
+    notify_at(&mut s, 0, &back(vec![]));
+    assert_eq!(s.mirror.state(), MirrorState::Syncing);
+    assert_eq!(gain(&s, 4096), ValueState::Stale(db(0.0)));
+    serve_at(&mut s, 0, gains(2, 7.0));
+    assert_eq!(s.mirror.state(), MirrorState::Live);
+    for o in [4096, 4097] {
+        assert_eq!(gain(&s, o), ValueState::Current(db(7.0)));
+    }
 }
 
 /// A re-read not answered in time leaves the value as it was, and one the

@@ -867,6 +867,7 @@ fn a_change_not_told_is_found_on_the_sessions_deadlines() {
     use anyway_control_client::generated::calls::oca_subscription_manager as sm;
     let mut options = Options::new(1);
     options.limits.keep_alive_ms = 0;
+    options.mirror.recheck_ms = 60_000;
     let (mut dev, ch) = amp("Bench");
     let other = dev.connect(0).unwrap().session;
     let mut conn = anyway_control_client::Connection::new(Default::default(), 0);

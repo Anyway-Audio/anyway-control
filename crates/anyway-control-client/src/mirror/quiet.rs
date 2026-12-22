@@ -17,7 +17,7 @@
 //!   its notifications.
 
 use super::sync::{Started, Work, MAX_STARTED};
-use super::{Change, Mirror, MirrorState, ObjectEntry, ValueState};
+use super::{Change, Mirror, MirrorState, ObjectEntry, PropertyEntry, ValueState};
 use crate::{Connection, Error, Notification};
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec::Vec;
@@ -41,9 +41,61 @@ const FIRST_RETRY_MS: u64 = 1_000;
 /// long without an ended or refused subscription it starts over.
 const MAX_RETRY_MS: u64 = 60_000;
 
-/// The least time between two of the slow re-reads, in ms: at most ten a
-/// second, however many objects are watched.
-const MIN_CHECK_SPACING_MS: u64 = 100;
+/// The least time between two of the slow re-reads, in ms, however many
+/// objects are watched: sixteen controllers send a device 3.2 commands a
+/// second in all, which a small one can bear for ever.
+const MIN_CHECK_SPACING_MS: u64 = 5_000;
+
+/// Properties without a setter that stay as they are while a device runs
+/// (what it is, what it can do), by their names in the model: not read
+/// again. One missing here costs a read a pass, no more.
+const FIXED: &[&str] = &[
+    "AvailableDecodingSchemes",
+    "AvailableEncodingSchemes",
+    "BlockFactoryONo",
+    "ClockSourceTypesSupported",
+    "Configurability",
+    "ControlProtocol",
+    "CoordinateSystem",
+    "DeviceRevisionID",
+    "GlobalType",
+    "LinkType",
+    "Lockable",
+    "Manufacturer",
+    "MaxChannelsPerEndpoint",
+    "MaxLen",
+    "MaxOrder",
+    "MaxPinsPerConnector",
+    "MaxPortsPerChannel",
+    "MaxPortsPerPin",
+    "MaxSinkConnectors",
+    "MaxSourceConnectors",
+    "MediaProtocol",
+    "ModelDescription",
+    "ModelGUID",
+    "ModelInfo",
+    "OcaVersion",
+    "Owner",
+    "PositionDescriptorFieldFlags",
+    "Product",
+    "Protocol",
+    "RatesSupported",
+    "ResetCause",
+    "Role",
+    "SerialNumber",
+    "SupportedRates",
+    "TFMaxLength",
+    "TFMinLength",
+    "Type",
+];
+
+/// Whether a slow re-read may refresh `p`: it has a getter, can change, and
+/// the device has not refused to give it.
+fn worth_checking(p: &PropertyEntry) -> bool {
+    p.info.getter.is_some()
+        && (p.info.setter.is_some() || !FIXED.contains(&p.info.name))
+        && !matches!(p.state, ValueState::Unreadable(_))
+}
 
 /// A property change this long after `NotificationsDisabled`, in ms, says
 /// that notifications are back without a `SynchronizeState`; one sooner may
@@ -189,15 +241,18 @@ impl Mirror {
 
     /// Notifications are back (or were turned off before the connection was
     /// made, and now on): the objects of `changed` (`None`: all) are
-    /// read again, and the other values are `Current`, for they raised no
-    /// event meanwhile.
+    /// read again. The other values, `Stale` since the device said "off",
+    /// are `Current`: they raised no event meanwhile. During a recovery
+    /// they are not, for what is held is from before the loss: all are read.
     fn notifications_back(&mut self, changed: Option<BTreeSet<u32>>) {
-        self.quiet.off_since = None;
+        let was_off = self.quiet.off_since.take().is_some();
+        let recovering = self.recovery.is_some();
+        let changed = changed.filter(|_| !(was_off && recovering));
         let mut again = Vec::new();
         for (&o, e) in &mut self.objects {
             if changed.as_ref().is_none_or(|c| c.contains(&o)) {
                 again.push((o, e.members.is_some()));
-            } else if !self.quiet.lapsed.contains_key(&o) {
+            } else if was_off && !self.quiet.lapsed.contains_key(&o) {
                 for p in &mut e.properties {
                     p.state = match core::mem::replace(&mut p.state, ValueState::NotRead) {
                         ValueState::Stale(v) => ValueState::Current(v),
@@ -206,7 +261,9 @@ impl Mirror {
                 }
             }
         }
-        self.feed.push(Change::Notifications { on: true });
+        if was_off {
+            self.feed.push(Change::Notifications { on: true });
+        }
         for (o, block) in again {
             if block {
                 self.push(Work::Members(o));
@@ -312,10 +369,7 @@ impl Mirror {
             let n: usize = self
                 .objects
                 .values()
-                .map(|e| {
-                    let read = |p: &&super::PropertyEntry| p.info.getter.is_some();
-                    e.properties.iter().filter(read).count()
-                })
+                .map(|e| e.properties.iter().filter(|p| worth_checking(p)).count())
                 .sum();
             let Some(spacing) = every.checked_div(u64::try_from(n).unwrap_or(u64::MAX)) else {
                 self.quiet.check_at = None;
@@ -351,15 +405,14 @@ impl Mirror {
     }
 
     /// The first watched value after `at` in (object, property) order that
-    /// a slow re-read may refresh: one read before, not one the device
-    /// refused.
+    /// a slow re-read may refresh (see [`worth_checking`]), once it has been
+    /// read.
     fn check_after(&self, at: Option<(u32, PropertyId)>) -> Option<(u32, PropertyId)> {
         let from = at.map_or(0, |(o, _)| o);
         self.objects.range(from..).find_map(|(&o, e)| {
             e.properties
                 .iter()
-                .filter(|p| p.info.getter.is_some())
-                .filter(|p| matches!(p.state, ValueState::Current(_) | ValueState::Stale(_)))
+                .filter(|p| worth_checking(p) && p.state != ValueState::NotRead)
                 .map(|p| (o, p.info.id))
                 .filter(|&k| at.is_none_or(|at| k > at))
                 .min()

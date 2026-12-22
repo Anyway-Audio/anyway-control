@@ -307,13 +307,15 @@ changes. So that an old value is never shown as `Current` for long:
   object no longer `followed` and its values `Stale` until the mirror has
   subscribed again, which it tries by itself after 1 s, then after waits
   doubling to 60 s, unless the device says not to.
-- For the device that says nothing, every watched value is read again
-  every `MirrorLimits::recheck_ms` (60 s; 0: never), one at a time, at most
-  ten a second in all: N values take the longer of 60 s and N / 10 s, so
-  500 gains of 9 values each take 7.5 minutes. Until it is read again such
-  a value is still `Current`: this is the limit, and also what covers a
-  controller that connects while notifications are already off, which
-  AES70 gives no way to ask.
+- For the device that says nothing, every watched value that can change is
+  read again every `MirrorLimits::recheck_ms` (10 min; 0: never), one at a
+  time and never two within 5 s, so that sixteen controllers cost a device
+  3.2 commands a second at most. N values take the longer of 10 min and
+  N x 5 s: 300 gains of 4 such values each take 100 minutes. Until it is
+  read again such a value is still `Current`: this is the limit, and also
+  what covers a controller that connects while notifications are already
+  off, which AES70 gives no way to ask. A host that needs it sooner reads
+  what it shows.
 
 This covers the mirror only. A subscription made with
 `Connection::subscribe`, `Session::subscribe` or a client's own ends with
@@ -673,9 +675,9 @@ the model nor the wire-format notes settle, one line each:
 - a label never fails and never delays the tree: the mirror reads each object's label, when its class has one (by name, the nearest Label with a getter: OcaWorker 2.3, OcaAgent 2.1), only once Live, after all other work, at most 4 at once; each label read that changes the entry gives Change::Object; a refusal by status (BadONo included) or an answer past max_value_bytes leaves it None and truncates nothing; after a label read times out no more are asked on that connection and what was known is kept; a label PropertyChanged from any object held updates it
 - an exception notification of PropertyChanged (Notification2 with the exception flag) changes no value the mirror holds, the property it concerns being unknown; it gives Change::Exception, once while one for the object waits unread, and the object is no longer followed, its values Stale
 - after an exception ended a subscription of the mirror's it subscribes again, unless TryAgain is false: every one ended in one round, 1 s later, then after waits doubling to 60 s while the device refuses, from 1 s again once 60 s pass without an ended or refused one; exception data that does not decode does not forbid it
-- the mirror subscribes to the subscription manager's NotificationsDisabled and SynchronizeState before it reads anything, and goes without when the device refuses; from the first until the second every value is Stale, a value read meanwhile too; then the objects listed (all, for a list that does not decode) are read again and the others' values are Current without a read
+- the mirror subscribes to the subscription manager's NotificationsDisabled and SynchronizeState before it reads anything, and goes without when the device refuses; from the first until the second every value is Stale, a value read meanwhile too; then the objects listed (all, for a list that does not decode) are read again and the others' values are Current without a read, except during a recovery, when all are read; a SynchronizeState with no NotificationsDisabled before it only has the objects listed read again
 - a PropertyChanged from any object but the subscription manager 1 s or more after NotificationsDisabled means that notifications are back without a SynchronizeState: every watched value and member list is read again
-- while Live with no other work waiting the mirror reads each watched value it holds again every MirrorLimits::recheck_ms (60 s), one at a time and at least 100 ms apart, so at most ten a second; it announces only a value that differs, and keeps the value when the read times out
+- while Live with no other work waiting the mirror reads each watched value it holds that can change (not a role, an owner, a serial number and the like) again every MirrorLimits::recheck_ms (10 min), one at a time and at least 5 s apart, so at most twelve a minute; it announces only a value that differs, and keeps the value when the read times out
 - a block's members are read again whenever it becomes followed
 - a subscribe, a block's member list or the manager list of the mirror's that times out is sent again once; a subscribe timing out again counts as a refusal
 - a block's member list or the manager list the mirror cannot read (refused, not decoding, or timed out twice) truncates the mirror; the block keeps the list it had, with members_read false, and once Live gives Change::Object
