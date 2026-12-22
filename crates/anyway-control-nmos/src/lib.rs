@@ -7,6 +7,7 @@
 
 pub mod api;
 pub mod bcp002;
+pub mod bcp004;
 pub mod guard;
 pub mod id;
 pub mod is04;
