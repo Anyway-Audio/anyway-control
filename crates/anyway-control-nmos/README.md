@@ -148,4 +148,5 @@ The IS-04 schemas (v1.0.3, v1.1.3, v1.2.2, v1.3.3) are the exception: the
 registry checks registrations with them, so they are in `schemas/`,
 unchanged, each set with AMWA's LICENSE and NOTICE, and they are part of
 the published package. They are Apache-2.0; the rest of the crate is
-AGPL-3.0-or-later.
+AGPL-3.0-or-later, so the package's licence is
+`AGPL-3.0-or-later AND Apache-2.0`.

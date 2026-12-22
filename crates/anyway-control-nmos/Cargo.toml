@@ -3,7 +3,9 @@ name = "anyway-control-nmos"
 description = "The AMWA NMOS data model with no I/O: IS-04 v1.3 resources (node, device, source, flow, sender, receiver) as their JSON, TAI version strings, name-based IDs, IS-05 v1.1 and v1.2 staged and active parameters for RTP with immediate, scheduled and bulk activation as a clock-free state machine, BCP-002-01 and BCP-002-02 tags, and IS-09 system parameters (read side)."
 edition.workspace = true
 rust-version.workspace = true
-license.workspace = true
+# The code is AGPL-3.0-or-later; schemas/ holds AMWA's IS-04 JSON schemas,
+# unchanged, which are Apache-2.0 (their LICENSE and NOTICE are beside them).
+license = "AGPL-3.0-or-later AND Apache-2.0"
 version.workspace = true
 repository.workspace = true
 homepage.workspace = true
