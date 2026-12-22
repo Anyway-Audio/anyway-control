@@ -12,6 +12,9 @@ use super::trust::{
     MAX_CHAIN,
 };
 use super::{rng, Folder, Identity};
+use anyway_control_device::model::{
+    oca_root, oca_subscription_manager, OCA_MANAGER, OCA_SUBSCRIPTION_MANAGER, ROOT_BLOCK_ONO,
+};
 use anyway_control_device::{
     Authorizer, AuthzRequest, Decision as Verdict, Device, Grant, Handle, Need, Principal,
     PrincipalKind, Refusal, Role, SessionId,
@@ -153,6 +156,7 @@ struct State {
     port: u16,
     sessions: BTreeMap<SessionId, Open>,
     locks_to_break: Vec<u32>,
+    break_every_lock: bool,
     events: Vec<Event>,
     tell: Option<Tell>,
     waker: Option<Waker>,
@@ -282,6 +286,19 @@ impl State {
     }
 }
 
+/// Whether a command acts on every other controller at once: silencing the
+/// device's notifications, or locking the root block or a manager (a lock on
+/// the device manager locks the whole device, AES70-1-2024 26 rule 10).
+fn acts_on_everyone(req: &AuthzRequest<'_>) -> bool {
+    let locks = [
+        oca_root::SET_LOCK_NO_WRITE,
+        oca_root::SET_LOCK_NO_READ_WRITE,
+    ];
+    (locks.contains(&req.method) && (req.ono == ROOT_BLOCK_ONO || req.class.is_a(&OCA_MANAGER)))
+        || (req.method == oca_subscription_manager::DISABLE_NOTIFICATIONS
+            && req.class.is_a(&OCA_SUBSCRIPTION_MANAGER))
+}
+
 /// The rule asked before the device's own: strangers in the strict mode,
 /// who may say who is approved, and the device lock.
 struct Rule {
@@ -305,6 +322,7 @@ impl Authorizer for Rule {
             // of this: a stranger would approve its own key, and be there
             // after the owner secures the device.
             || (asks && req.need != Need::Read && !owner)
+            || (acts_on_everyone(req) && !owner)
         {
             return Verdict::Deny(Refusal::PermissionDenied);
         }
@@ -363,6 +381,7 @@ impl Security {
                 port: 0,
                 sessions: BTreeMap::new(),
                 locks_to_break: Vec::new(),
+                break_every_lock: false,
                 events: Vec::new(),
                 tell: None,
                 waker: None,
@@ -461,8 +480,10 @@ impl Security {
     }
 
     /// The way back for an owner who is locked out: [`Mode::Open`] and no
-    /// device lock, the approved peers kept. For a local command only.
+    /// device lock, the approved peers kept, and every AES70 lock broken.
+    /// For a local command only.
     pub fn recover(&self) -> Result<(), ChangeError> {
+        self.break_locks();
         self.set_device_lock_by(HERE, false)?;
         self.set_mode(Mode::Open)
     }
@@ -782,9 +803,20 @@ impl Security {
         Ok(())
     }
 
-    pub(super) fn break_lock(&self, ono: u32) {
+    /// Breaks the AES70 lock on object `ono`, whoever holds it. This is
+    /// the way past a lock on the device manager (object 1), which keeps
+    /// everyone but its holder from every object, this device's own
+    /// AnywaySecurity included: it does not go through AES70.
+    pub fn break_lock(&self, ono: u32) {
         let mut s = self.state();
         s.locks_to_break.push(ono);
+        self.changed(s);
+    }
+
+    /// Breaks every AES70 lock, as [`Security::break_lock`].
+    pub fn break_locks(&self) {
+        let mut s = self.state();
+        s.break_every_lock = true;
         self.changed(s);
     }
 
@@ -919,7 +951,7 @@ impl Security {
         }
         // Nothing of the device is called while the state is held: its
         // objects and rule take it too.
-        let (object, grants, locks, events, tell) = {
+        let (object, grants, locks, every_lock, events, tell) = {
             let mut s = self.state();
             self.forget_closed(&mut s, device);
             let grants: Vec<_> = s
@@ -931,6 +963,7 @@ impl Security {
                 s.object,
                 grants,
                 std::mem::take(&mut s.locks_to_break),
+                std::mem::take(&mut s.break_every_lock),
                 std::mem::take(&mut s.events),
                 s.tell.clone(),
             )
@@ -950,6 +983,9 @@ impl Security {
         }
         for ono in locks {
             device.release_lock(ono);
+        }
+        if every_lock {
+            device.release_locks();
         }
         let waiting = u16::try_from(self.requests().len()).unwrap_or(u16::MAX);
         let info = self.info();

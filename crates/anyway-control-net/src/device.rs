@@ -427,8 +427,9 @@ impl ServerBuilder {
 
     /// Holds the server to `security`: who may change the device
     /// ([`Security`](crate::secure::Security), feature `secure`). A new one
-    /// changes nothing until its owner turns it on
-    /// ([`Mode::Open`](crate::secure::Mode)). Once on, it decides over the
+    /// leaves the device open until its owner turns it on
+    /// ([`Mode::Open`](crate::secure::Mode)), but keeps strangers from
+    /// silencing it or locking its managers or root block. Once on, it decides over the
     /// access policy: a peer that is neither approved nor this machine gets
     /// at most a read-only session, a stream handed over with
     /// [`DeviceHandle::accept_stream`] included (say who it is with

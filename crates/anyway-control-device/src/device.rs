@@ -558,6 +558,13 @@ impl Device {
         released
     }
 
+    /// Ends every lock, as [`Device::release_lock`] ends one. (Provisional.)
+    pub fn release_locks(&mut self) {
+        for ono in self.tree.locks().objects() {
+            self.release_lock(ono);
+        }
+    }
+
     /// Takes bytes received on session `s`. Each whole PDU is handled in
     /// turn; bytes that do not frame, or a PDU that does not decode, close
     /// the session. Every whole PDU counts as activity on the session.

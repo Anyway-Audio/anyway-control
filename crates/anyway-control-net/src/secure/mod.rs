@@ -7,7 +7,9 @@
 //!
 //! **Off by default.** A server without a [`Security`] is as it was; one
 //! with a new [`Security`] is in [`Mode::Open`]: everyone who can reach it
-//! controls it, as before, and controllers can already be approved. The
+//! controls it, as before, and controllers can already be approved. Only what
+//! acts on every controller at once (silencing the device, locking a manager
+//! or the root block) is kept from strangers already then. The
 //! owner turns it on with [`Security::set_mode`], from the machine itself.
 //!
 //! The transport is TLS 1.3 only, both ends showing a self-signed

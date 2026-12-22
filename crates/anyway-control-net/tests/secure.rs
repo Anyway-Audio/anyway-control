@@ -8,7 +8,9 @@
 //! changes, and the ways back. A server told not to trust this machine
 //! treats the tests' own connections as a stranger's on the network.
 
-use anyway_control_client::model::{oca_gain, oca_root, MethodId, OcaStatus};
+use anyway_control_client::model::{
+    oca_gain, oca_root, oca_subscription_manager, MethodId, OcaStatus,
+};
 use anyway_control_client::ocp1::Params;
 use anyway_control_client::{Call, Caller, Error, Limits as ClientLimits};
 use anyway_control_device::controls::Gain;
@@ -1100,4 +1102,118 @@ async fn a_foreign_page_over_loopback_is_a_stranger() {
     }
     let (viewer, admin) = (vec![DeviceRole::Viewer], vec![DeviceRole::Admin]);
     assert_eq!(roles, [viewer, admin.clone(), admin]);
+}
+
+/// The managers and the root block, as a face built with
+/// `lock_everything` leaves them: lockable.
+const EVERYONES: [u32; 3] = [1, 4, 100];
+
+/// One session on the network cannot silence the device for every
+/// controller, in any mode; an approved admin can, and it ends with its
+/// role.
+#[tokio::test]
+async fn a_stranger_cannot_silence_the_device() {
+    const SILENCE: MethodId = oca_subscription_manager::DISABLE_NOTIFICATIONS;
+    let rig = on_the_network().await;
+    let k = key();
+    let admin = pair(&rig, &k, "FOH", Role::Admin).await;
+    let other = pair(&rig, &key(), "Second", Role::Admin).await;
+    let operator = pair(&rig, &key(), "Stage", Role::Operator).await;
+    let mut watch = other
+        .subscribe(rig.gain, oca_root::EVENT_PROPERTY_CHANGED)
+        .await
+        .unwrap();
+    // A new value each time: an unchanged one is not told.
+    let change = |c: Client, to: f32| {
+        let gain = rig.gain;
+        async move {
+            call::<_, ()>(&c, gain, oca_gain::SET_GAIN, &(to,))
+                .await
+                .unwrap()
+        }
+    };
+    for (mode, to) in [(Mode::Open, -1.0), (Mode::Secure, -2.0)] {
+        rig.security.set_mode(mode).unwrap();
+        for c in [&plain(&rig).await, &tls(&rig, &key()).await, &operator] {
+            let r = call::<_, ()>(c, 4, SILENCE, &()).await;
+            assert_eq!(refused(r), OcaStatus::PermissionDenied, "{mode:?}");
+        }
+        // The others still hear.
+        change(admin.clone(), to).await;
+        timeout(PATIENCE, watch.next())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+    }
+    call::<_, ()>(&admin, 4, SILENCE, &()).await.unwrap();
+    change(admin.clone(), -3.0).await;
+    let quiet = timeout(Duration::from_millis(300), watch.next()).await;
+    assert!(quiet.is_err(), "an admin may");
+    rig.security.remove(&k.fingerprint()).unwrap();
+    is_closed(&admin).await;
+    change(other.clone(), -4.0).await;
+    timeout(PATIENCE, watch.next())
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+}
+
+/// One session on the network cannot lock everyone out, in any mode; an
+/// approved admin can lock the whole device, this machine's sessions
+/// included, and the device's own program breaks it.
+#[tokio::test]
+async fn a_stranger_cannot_lock_everyone_out_and_the_machine_breaks_such_a_lock() {
+    let rig = on_the_network().await;
+    let admin = pair(&rig, &key(), "FOH", Role::Admin).await;
+    let second = pair(&rig, &key(), "Second", Role::Admin).await;
+    let operator = pair(&rig, &key(), "Stage", Role::Operator).await;
+    let locks = [
+        oca_root::SET_LOCK_NO_WRITE,
+        oca_root::SET_LOCK_NO_READ_WRITE,
+    ];
+    for mode in [Mode::Open, Mode::Secure] {
+        rig.security.set_mode(mode).unwrap();
+        for c in [&plain(&rig).await, &tls(&rig, &key()).await, &operator] {
+            for ono in EVERYONES {
+                for lock in locks {
+                    let r = call::<_, ()>(c, ono, lock, &()).await;
+                    assert_eq!(refused(r), OcaStatus::PermissionDenied, "{mode:?} {ono}");
+                }
+            }
+        }
+    }
+    let everything = oca_root::SET_LOCK_NO_READ_WRITE;
+    call::<_, ()>(&admin, 1, everything, &()).await.unwrap();
+    // Reads, and the object that breaks locks, are locked with the rest.
+    assert_eq!(refused(get(&second, rig.gain).await), OcaStatus::Locked);
+    let r = call::<_, ()>(&second, o::SECURITY_ONO, o::BREAK_LOCK, &(1u32,)).await;
+    assert_eq!(refused(r), OcaStatus::Locked);
+    rig.security.break_lock(1);
+    set(&second, rig.gain).await.unwrap();
+
+    for ono in EVERYONES {
+        call::<_, ()>(&admin, ono, everything, &()).await.unwrap();
+    }
+    rig.security.recover().unwrap();
+    set(&second, rig.gain).await.unwrap();
+    for ono in EVERYONES {
+        call::<_, ()>(&second, ono, everything, &()).await.unwrap();
+    }
+}
+
+/// The same from a session of this machine: it may, and is locked out like
+/// anyone by an admin's lock, until the program breaks it.
+#[tokio::test]
+async fn this_machine_may_lock_the_device_and_break_a_lock_on_it() {
+    let rig = serve(fresh()).await;
+    rig.security.set_mode(Mode::Secure).unwrap();
+    let (a, b) = (plain(&rig).await, plain(&rig).await);
+    call::<_, ()>(&a, 1, oca_root::SET_LOCK_NO_READ_WRITE, &())
+        .await
+        .unwrap();
+    assert_eq!(refused(get(&b, rig.gain).await), OcaStatus::Locked);
+    rig.security.break_locks();
+    get(&b, rig.gain).await.unwrap();
 }

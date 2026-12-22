@@ -4,7 +4,8 @@ What is built, how it works, and what it stops and does not. The code:
 `crates/anyway-trust` (keys, pairing, the store; no I/O) and
 `anyway-control-net`, feature `secure` (the transport and the rules). **Off
 by default**: a server without a `Security` is as it was, and a new
-`Security` is in the open mode, which is as it was too.
+`Security` is in the open mode, which is as it was but for three commands
+that act on every controller at once (below).
 
 ## In one paragraph
 
@@ -40,6 +41,32 @@ of approved controllers.** That list, the requests, the device lock and the
 breaking of locks are for an approved admin or this machine in every mode.
 Otherwise a stranger could approve its own key today and still be there
 after the owner secures the device.
+
+**What acts on every controller at once** is for an approved admin or this
+machine in every mode too, the open one included; anyone else is answered
+`PermissionDenied`. Two cases:
+
+- *Silencing the device.* `OcaSubscriptionManager.DisableNotifications`
+  (AES70-2-2024, method 3.3) stops the notifications of every controller for
+  as long as the caller stays connected. They would go on showing old values
+  as current. An approved admin who does it is undone when it disconnects,
+  is removed or loses the role. `ReEnableNotifications` keeps its ordinary
+  need.
+- *Locking everyone out.* A lock on the device manager locks the whole
+  device (AES70-1-2024 26 rule 10), and `SetLockNoReadWrite` stops reads as
+  well. Whoever held it could keep it by talking. So only they may lock the
+  device manager, any other manager or the root block. An object of
+  `OcaLockManager`, which nothing here has, would have to hold its
+  `LockWait` to the same rule: the hook does not see which object it asks
+  for.
+
+An approved admin can still lock the whole device, and then no other session
+gets through, this machine's included: rule 10 leaves no exception, and the
+AnywaySecurity object is locked with the rest. The way past it is not AES70:
+`Security::break_lock(1)`, or `break_locks()` for all of them, called by the
+device's own program for a local command; `recover` does it too. Removing
+that admin on the machine also ends its locks, and so does five minutes of
+its silence.
 
 ## AES70's own security
 
@@ -185,7 +212,8 @@ approved.
 
 ## Nobody is locked out
 
-- An upgrade changes nothing. Controllers can be approved while the device
+- An upgrade leaves the device open to everyone it was open to; only the
+  three commands above are refused to strangers. Controllers can be approved while the device
   is still open, and the mode is changed after.
 - `set_mode`, removing a peer and lowering a role are refused when they
   would leave no approved admin and no working loopback admin. "Working" is
@@ -194,7 +222,8 @@ approved.
 - This machine (loopback) is an admin in every mode. A host behind a proxy
   or a port forward, where strangers arrive from loopback, says so with
   `trust_this_machine(false)`.
-- `Security::recover`, for a local command: open, unlocked, peers kept.
+- `Security::recover`, for a local command: open, unlocked, every AES70
+  lock broken, peers kept.
 - A store that is damaged, from a newer version or gone beside a key never
   opens the device: it comes up in `Secure` with nobody approved, says so
   (`Security::fault`), keeps the damaged file, and its own machine puts it
@@ -205,6 +234,7 @@ approved.
 | Who | What it stops | What it does not |
 |---|---|---|
 | **Someone on the same network** (a guest, a stranger at a venue jack) with any AES70 controller | Secured: every change, the clock's settings included, on TCP and WebSocket. | In `Open`, nothing: the network must be trusted. In `Secure`, they read names, routes and levels (`SecureStrict` stops that). |
+| **Someone on the network who wants to blind or freeze the device for all** (`DisableNotifications`, a lock on the device manager) | Both, in every mode. | In `Open`, a stranger can still lock single controls, and change anything. An approved admin can do both; the machine itself breaks the lock. |
 | **Someone who listens** | Over the secure transport, reading what is said. | Plain sessions are in clear. Who talks to whom, when and how much always shows. No post-quantum key exchange: traffic recorded now could be read by a future quantum computer. |
 | **Someone in the middle** (ARP spoofing, a rogue access point) | Changing or replaying what an approved controller says; posing as a device to a controller that knows it (`IdentityChanged`); pairing in the middle, but for 8 chances in a million each time. | Cutting the connection. Changing what a *plain* controller reads. Someone who does not check that the other screen says "approved" may trust an impostor. |
 | **A stranger who guesses** digits, or floods with requests | Guessing: the limits above. Strangers cannot keep out a controller with a pairing line, or an admin's session. | Strangers can use up the requests, so that a controller *without* a line waits. |
@@ -226,21 +256,23 @@ approved.
    `ServerBuilder::security`, `secure_tcp`. Show `fault()`.
 2. Give local commands, and a page on the device's own machine, for: who
    asks, approve (digits and role), refuse, list, remove, role, mode, device
-   lock, pairing line, change key, start over, recover. Never offer the mode
+   lock, break locks, pairing line, change key, start over, recover. Never offer the mode
    or `recover` to the network.
 3. Write `on_event` in its history; show who asks as a banner ("Kitchen
    phone asks to control: type the digits it shows").
 4. Hold everything that is not AES70 to the mode itself, NMOS above all: a
    change by an NMOS client is an unknown stranger's, so refuse it unless the
    mode is `Open`.
-5. Announce the port (`GetSecurityInfo` gives it over plain AES70, but not
+5. With a `Security` on its server, it can drop a refusal of its own of
+   `DisableNotifications`, and may build the face with `lock_everything`.
+6. Announce the port (`GetSecurityInfo` gives it over plain AES70, but not
    in the strict mode) and set capability bit 13 and state bits 0 and 1 of
    the register.
-6. List only the pages of approved devices as WebSocket origins once
+7. List only the pages of approved devices as WebSocket origins once
    secured.
-7. As a controller: `connect_known` for approved devices, and never plain
+8. As a controller: `connect_known` for approved devices, and never plain
    AES70 for them without asking the person.
-8. Say in words what the mode does not cover.
+9. Say in words what the mode does not cover.
 
 ## Open points
 

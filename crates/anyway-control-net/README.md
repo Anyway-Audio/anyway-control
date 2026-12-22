@@ -238,9 +238,10 @@ async fn serve(device: anyway_control_device::Device) -> std::io::Result<()> {
 # fn main() {}
 ```
 
-**Nothing changes until `set_mode`.** In `Mode::Open` everyone who can reach
-the device controls it, as without this; controllers can already be
-approved. In `Mode::Secure` an approved controller has its role over the
+**Until `set_mode`, one thing changes.** In `Mode::Open` everyone who can
+reach the device controls it, as without this, but only an approved admin or
+this machine may silence it for all controllers (DisableNotifications) or
+lock the root block or a manager. Controllers can already be approved. In `Mode::Secure` an approved controller has its role over the
 secure transport, this machine (loopback) stays an admin, and everybody
 else, any other maker's controller included, reads and subscribes over
 plain AES70 but changes nothing. `Mode::SecureStrict` shows strangers
@@ -1028,9 +1029,10 @@ AES70-3 (its text is not in hand):
 - the WebSocket subprotocol x-anyway-ocp1-tls (ws::SECURE_SUBPROTOCOL) is reserved for secure page sessions: an upgrade that offers it without AES70-OCP.1 is refused with 400 and the body "secure page sessions are not built yet"
 - a listener asked on port 0 binds the first free port of 49152 to 65535 from a start that varies from call to call, trying at most 256 (passing over ports taken or refused with PermissionDenied), then fails with the last error
 - Lightweight notifications are sent from one UDP socket per address family, bound at start to the unspecified address on a port the system chooses; an IPv4 destination goes from the IPv4 socket (from the IPv6 one, mapped, when there is no IPv4 socket), and a datagram the system refuses is dropped
-- secure control (feature secure) is off until a server is given a secure::Security, and a new one is in Mode::Open, where a server is as it was without; the mode is changed on the device's own machine only, never over AES70
+- secure control (feature secure) is off until a server is given a secure::Security, and a new one is in Mode::Open, where a server is as it was without but for what acts on every controller at once (below); the mode is changed on the device's own machine only, never over AES70
 - the secure transport is TLS 1.3 with a self-signed certificate on a P-256 key at both ends, ALPN anyway-ocp1/1, no session resumption, on a port of its own in 49152 to 65535; it is not AES70's TLS session type (AES70-3-2024 8.4.3.2) and is not announced as _ocasec._tcp; at most 16 handshakes at once on a listener, 4 from one address, 5 s each
 - in Mode::Secure a session is what its approved key's role allows, a loopback one what the access policy gives (unless Security::trust_this_machine is false), and any other at most read-only, streams handed over with an anonymous grant included; Mode::SecureStrict closes other plain connections at once and leaves an unknown key only the AnywaySecurity object's reads
 - the AnywaySecurity object is number 64000; its changes and lists are for an approved admin or this machine in every mode, the open one included, so that a stranger cannot approve itself before the device is secured
 - a change of mode, role or peer that would leave no approved admin and no loopback admin is refused (ChangeError::LastWayIn); every change is saved before it holds, and one that cannot be saved is not made
 - Lightweight subscriptions are answered NotImplemented on a session over the secure transport, as their datagrams are in clear (AES70-3-2024 8.4.3.2.4)
+- silencing the device (DisableNotifications) and locking the root block or a manager are for an approved admin or this machine in every mode, the open one included, and answered PermissionDenied to anyone else; Security::break_lock and break_locks end any AES70 lock from the device's own program, past a lock on the device manager too
