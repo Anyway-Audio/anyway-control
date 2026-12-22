@@ -537,20 +537,57 @@ async fn round(
     options.reconnect = false;
     options.limits.command_timeout_ms = 500;
     options.limits.keep_alive_ms = KEEP_ALIVE_MS;
-    let handle = mirror_tcp(addr.to_string(), options);
-    handle.watch_all();
-    // Held by the waker, so by the task's shared state: back to one
-    // holder once the task has ended and the handle is gone.
-    let token = Arc::new(());
-    let held = Arc::clone(&token);
-    handle.set_waker(move || {
-        let _ = &held;
-    });
-
-    let (stream, _) = tokio::time::timeout(PATIENCE, listener.accept())
-        .await
-        .expect("the mirror connects")
-        .expect("accept");
+    // The mirror makes one attempt (no reconnecting), cut at its connect
+    // timeout of 10 s. An attempt the system fails is not the mirror's
+    // fault and is made again, twice at most: when this test failed on
+    // 2026-12-22 the machine's connection tracking table was full for
+    // those 40 s (the kernel log: "nf_conntrack: table full, dropping
+    // packet"), the loopback SYN and its retries were dropped, the
+    // attempt ended at 10 s and the test waited 30 s for a connection
+    // nobody was making. A mirror that does not try, or that is still
+    // trying after 30 s, fails the test, with what it says of itself.
+    let mut attempts = 0;
+    let (handle, token, stream) = loop {
+        attempts += 1;
+        let handle = mirror_tcp(addr.to_string(), options.clone());
+        handle.watch_all();
+        // Held by the waker, so by the task's shared state: back to one
+        // holder once the task has ended and the handle is gone.
+        let token = Arc::new(());
+        let held = Arc::clone(&token);
+        handle.set_waker(move || {
+            let _ = &held;
+        });
+        let ended = async {
+            while handle.is_running() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        };
+        let accepted = tokio::select! {
+            biased;
+            accepted = listener.accept() => Some(accepted.expect("accept").0),
+            () = ended => None,
+            () = tokio::time::sleep(PATIENCE) => None,
+        };
+        if let Some(stream) = accepted {
+            break (handle, token, stream);
+        }
+        let said = format!(
+            "running {}, state {:?}, loss {:?}, failed attempts {}",
+            handle.is_running(),
+            handle.read(Mirror::state),
+            handle.last_loss(),
+            handle.failed_attempts()
+        );
+        // Only an attempt that failed before any connection is made again.
+        let refused =
+            !handle.is_running() && handle.last_loss().is_none() && handle.failed_attempts() == 1;
+        assert!(
+            refused && attempts < 3,
+            "{kind:?}: the mirror did not connect (attempt {attempts}): {said}"
+        );
+        eprintln!("{kind:?}: the system failed the mirror's connection attempt {attempts}: {said}");
+    };
     // Small writes in turn with the mirror's: Nagle's wait for an
     // acknowledgement would add 40 ms to each.
     stream.set_nodelay(true).unwrap();
