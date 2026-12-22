@@ -3,7 +3,7 @@
 # Copyright (C) 2026 Chase Fiore
 # Tests scripts/endurance.sh with samples a second apart: a run left alone
 # passes; one that stops changing, or whose outputs git replaces (the run of
-# 2026-12-19), fails and says which. Linux only; loopback; about 25 s.
+# 2026-12-19), fails and says which. Linux only; loopback; about 45 s.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 work="$(mktemp -d "${TMPDIR:-/tmp}/test-endurance.XXXXXX")"
