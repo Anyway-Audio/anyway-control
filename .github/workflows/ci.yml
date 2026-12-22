@@ -72,6 +72,10 @@ jobs:
       # is part of scripts/check.sh, in scripts/web-node-test.sh.)
       - name: Controllers recover after the device process restarts
         run: scripts/recovery-check.sh
+      # The 8-hour endurance run (gate M-B-13) is made by hand; here only that
+      # its script fails when the changes stop or its outputs are replaced.
+      - name: The endurance script notices a run that stops
+        run: scripts/test-endurance.sh
       # The wasm size budget (gate M-B-11): anyway-control-web's module after
       # wasm-bindgen, gzipped -9, at most 200,000 bytes. Measured 186,601
       # on 2026-12-17 (wasm-bindgen 0.2.130, stable Rust of that day), so
