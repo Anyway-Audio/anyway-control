@@ -44,10 +44,22 @@ impl Validator {
         let mut compiler = boon::Compiler::new();
         compiler.set_default_draft(boon::Draft::V4);
         compiler.enable_format_assertions();
-        let dir = fixtures().join(set).join("schemas");
+        // The IS-04 schemas are part of the crate (schemas/, which the
+        // registry compiles in); the others are test fixtures.
+        let packaged = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("schemas")
+            .join(set);
+        let dir = if packaged.is_dir() {
+            packaged
+        } else {
+            fixtures().join(set).join("schemas")
+        };
         let mut n = 0;
         for e in fs::read_dir(&dir).unwrap() {
             let p = e.unwrap().path();
+            if p.extension().and_then(|x| x.to_str()) != Some("json") {
+                continue;
+            }
             let name = p.file_name().unwrap().to_str().unwrap().to_string();
             let v: Value = serde_json::from_slice(&fs::read(&p).unwrap()).unwrap();
             compiler.add_resource(&url(set, &name), v).unwrap();

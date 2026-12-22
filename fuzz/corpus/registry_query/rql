@@ -1,0 +1,1 @@
+query.rql=and(eq(label,source%203),not(in(format,(urn%3Ax-nmos%3Aformat%3Aaudio,x))))

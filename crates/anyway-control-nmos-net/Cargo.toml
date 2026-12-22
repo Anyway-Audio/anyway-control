@@ -1,0 +1,50 @@
+[package]
+name = "anyway-control-nmos-net"
+description = "AMWA NMOS over the network with tokio: one HTTP/1.1 listener with peer, size and time bounds for the request handlers of anyway-control-nmos, the WebSocket connections of an IS-04 registry's subscriptions, and its DNS-SD advertisement."
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+version.workspace = true
+repository.workspace = true
+homepage.workspace = true
+keywords = ["nmos", "is-04", "registry", "broadcast", "audio"]
+categories = ["multimedia::audio", "network-programming"]
+# Not on crates.io yet: it is published with the release that first uses it
+# outside this repository.
+publish = false
+readme = "README.md"
+
+[dependencies]
+anyway-control-nmos = { path = "../anyway-control-nmos", version = "=0.1.0-beta.7" }
+tokio = { version = "1.44", default-features = false, features = ["io-util", "macros", "net", "rt", "sync", "time"] }
+# Reads the request head. MIT OR Apache-2.0.
+httparse = "=1.10.1"
+# The WebSocket protocol, handshake only: no client connect, no TLS. MIT.
+tokio-tungstenite = { version = "=0.30.0", default-features = false, features = ["handshake"], optional = true }
+# send and next on the WebSocket stream.
+futures-util = { version = "=0.3.34", default-features = false, features = ["sink"], optional = true }
+# The local subnets of the peer filter. MIT OR BSD-3-Clause.
+if-addrs = "=0.16.0"
+# DNS-SD advertisement (feature announce): AGPL-3.0-or-later.
+anyway-dns = { version = "=0.1.0-beta.4", features = ["std"], optional = true }
+
+[features]
+default = []
+# Module registry: an IS-04 registry on a listener, with the WebSocket
+# connections of its subscriptions. Brings the AMWA schemas (and their
+# validator) in through anyway-control-nmos's feature of the same name.
+registry = ["anyway-control-nmos/registry", "dep:tokio-tungstenite", "dep:futures-util"]
+# Module announce: the registry's _nmos-register._tcp and _nmos-query._tcp
+# advertisements by multicast DNS.
+announce = ["registry", "dep:anyway-dns"]
+
+[dev-dependencies]
+tokio = { version = "1.44", default-features = false, features = ["io-util", "macros", "net", "rt", "rt-multi-thread", "sync", "test-util", "time"] }
+serde_json = "1.0.157"
+
+[[test]]
+name = "registry_loopback"
+required-features = ["registry"]
+
+[package.metadata.docs.rs]
+all-features = true

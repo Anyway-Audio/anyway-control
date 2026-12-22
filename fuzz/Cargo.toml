@@ -1,0 +1,52 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 Chase Fiore
+
+# cargo-fuzz targets for the NMOS registry's readers of network input. Its
+# own workspace: it is not a member of the repository's, and has a lockfile
+# of its own.
+[package]
+name = "anyway-control-fuzz"
+version = "0.0.0"
+edition = "2021"
+license = "AGPL-3.0-or-later"
+publish = false
+description = "Fuzz targets for Anyway Control's readers of network input. Not published."
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+serde_json = "1"
+anyway-control-nmos = { path = "../crates/anyway-control-nmos", features = ["registry"] }
+anyway-control-nmos-net = { path = "../crates/anyway-control-nmos-net" }
+
+[workspace]
+
+[[bin]]
+name = "http_head"
+path = "fuzz_targets/http_head.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "registry_query"
+path = "fuzz_targets/registry_query.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "registry_rql"
+path = "fuzz_targets/registry_rql.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "registration"
+path = "fuzz_targets/registration.rs"
+test = false
+doc = false
+bench = false

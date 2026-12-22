@@ -11,7 +11,9 @@ the Apache License 2.0 (each folder's `LICENSE`), with each repository's
 | `is-05-v1.2.0` | <https://github.com/AMWA-TV/is-05> | `v1.2.0` |
 | `is-09-v1.0.0` | <https://github.com/AMWA-TV/is-09> | `v1.0.0` |
 
-`schemas/` holds the repository's `APIs/schemas/` unchanged.
+`schemas/` holds the repository's `APIs/schemas/` unchanged. The IS-04
+schemas are not here: they are part of the crate, in its `schemas/` folder
+(the registry compiles them in), and the tests read them from there.
 
 `examples/` holds a selection of the repository's `examples/` (IS-05: all of
 them), **changed** as follows, and in no other way:
