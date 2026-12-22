@@ -15,7 +15,7 @@ use anyway_control_net::device::{serve_tcp, Bound, ListenerKind, Server};
 use std::future::Future;
 use std::net::SocketAddr;
 use std::pin::Pin;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::task::{Context, Poll};
 use std::time::Duration;
@@ -502,10 +502,12 @@ fn a_stream_interrupted_for_ever_is_given_up() {
     });
 }
 
-/// A duplex end that records whether `poll_shutdown` was called.
+/// A duplex end that records whether `poll_shutdown` was called, and the
+/// longest write it was offered.
 struct Recording {
     inner: tokio::io::DuplexStream,
     shut_down: Arc<AtomicBool>,
+    longest: Arc<AtomicUsize>,
 }
 
 impl AsyncRead for Recording {
@@ -524,6 +526,7 @@ impl AsyncWrite for Recording {
         cx: &mut Context<'_>,
         buf: &[u8],
     ) -> Poll<std::io::Result<usize>> {
+        self.longest.fetch_max(buf.len(), Ordering::SeqCst);
         Pin::new(&mut self.inner).poll_write(cx, buf)
     }
     fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
@@ -550,6 +553,7 @@ async fn a_closed_session_s_stream_is_shut_down() {
     let stream = Recording {
         inner: theirs,
         shut_down: shut_down.clone(),
+        longest: Arc::default(),
     };
     assert!(handle.accept_stream(stream).await);
     let mut c = Client::over(ours);
@@ -560,6 +564,33 @@ async fn a_closed_session_s_stream_is_shut_down() {
         shut_down.load(Ordering::SeqCst),
         "poll_shutdown was never called"
     );
+}
+
+/// A large answer is offered to a stream 64 KiB at a time: Windows takes a
+/// write whole whatever its size, and would hold what a peer that never
+/// reads leaves, outside every bound of the device.
+#[tokio::test]
+async fn a_large_answer_is_offered_in_pieces() {
+    let (server, handle) = Server::builder(device(Limits::default()))
+        .streams_only()
+        .start()
+        .await
+        .unwrap();
+    tokio::spawn(server.run());
+    let (mut ours, theirs) = tokio::io::duplex(1 << 20);
+    let longest = Arc::new(AtomicUsize::new(0));
+    let stream = Recording {
+        inner: theirs,
+        shut_down: Arc::default(),
+        longest: longest.clone(),
+    };
+    assert!(handle.accept_stream(stream).await);
+    // 10,000 answers of 17 bytes and more, in one PDU.
+    let pdu = command_pdu(0..10_000, 1, m(3, 4), &());
+    soon(ours.write_all(&pdu)).await.unwrap();
+    let mut answer = vec![0; 170_000];
+    soon(ours.read_exact(&mut answer)).await.unwrap();
+    assert_eq!(longest.load(Ordering::SeqCst), 64 << 10);
 }
 
 /// A session with a heartbeat is never the one evicted.

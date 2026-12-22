@@ -248,6 +248,8 @@ impl fmt::Display for Refused {
             ListenerKind::Tcp => "OCP.1",
             #[cfg(feature = "web")]
             ListenerKind::WebSocket => "web",
+            #[cfg(feature = "secure")]
+            ListenerKind::Tls => "secure",
         };
         write!(
             f,
@@ -294,8 +296,7 @@ pub struct PeerInfo {
 
 /// What the access policy is asked with as each accepted session opens
 /// ([`ServerBuilder::admission_policy`](crate::device::ServerBuilder::admission_policy)):
-/// the peer, the listener, the page's `Origin` and (reserved) the peer's
-/// key. Not `Copy`, so that later fields (a credential, a certificate
+/// the peer, the listener, the page's `Origin` and the peer's key. Not `Copy`, so that later fields (a credential, a certificate
 /// chain) need not be. (Provisional.)
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
@@ -313,8 +314,9 @@ pub struct Admission<'a> {
     /// rule the listener's own check and `web::OriginList` use. The default
     /// policy does not read it.
     pub origin: Option<&'a str>,
-    /// The fingerprint of the key the peer proved it holds. Reserved:
-    /// `None` until a secure transport exists.
+    /// The fingerprint of the key the peer proved it holds, over the secure
+    /// transport (feature `secure`); `None` over any other. Proved, not
+    /// approved: `secure::Security` holds who is.
     pub peer_key: Option<[u8; 32]>,
 }
 
@@ -336,7 +338,7 @@ impl Admission<'_> {
     /// is a label for loopback, not proof of a local program (see
     /// `PrincipalKind::Local`).
     pub fn grant(&self, access: Access) -> Grant {
-        let principal = if self.peer.addr.is_loopback() {
+        let mut principal = if self.peer.addr.is_loopback() {
             Principal::local()
         } else {
             Principal::anonymous()
@@ -345,7 +347,10 @@ impl Admission<'_> {
             ListenerKind::Tcp => Via::Tcp,
             #[cfg(feature = "web")]
             ListenerKind::WebSocket => Via::WebSocket,
+            #[cfg(feature = "secure")]
+            ListenerKind::Tls => Via::Tls,
         };
+        principal.id = self.peer_key;
         Grant::new(principal, Role::from(access), via).with_peer(self.peer_addr())
     }
 }
@@ -415,6 +420,25 @@ impl Gate {
         self.reported_at = Some(now);
         (self.reporter)(&report);
         false
+    }
+
+    /// Counts a connection refused for another reason than the filter.
+    #[cfg(feature = "secure")]
+    pub(crate) fn count(&self) {
+        self.refused.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// Whether this machine may connect to a listener at `local`.
+    #[cfg(feature = "secure")]
+    pub(crate) fn admits_this_machine(&self, local: IpAddr) -> bool {
+        let here = [
+            IpAddr::from(Ipv4Addr::LOCALHOST),
+            IpAddr::from(Ipv6Addr::LOCALHOST),
+        ];
+        here.iter().any(|&here| {
+            (local == here || (local.is_unspecified() && local.is_ipv4() == here.is_ipv4()))
+                && allows(&self.filter, here, Some(here), &[])
+        })
     }
 
     /// Reads the interfaces again when the last read is older than

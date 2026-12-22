@@ -1391,7 +1391,9 @@ async fn answer<S: AsyncRead + AsyncWrite + Unpin>(
     let write = async {
         stream.write_all(head.as_bytes()).await?;
         if !a.head_only {
-            stream.write_all(body).await?;
+            for piece in body.chunks(crate::MAX_WRITE_BYTES) {
+                stream.write_all(piece).await?;
+            }
         }
         stream.flush().await?;
         stream.shutdown().await

@@ -36,6 +36,10 @@ fn versions_agree() {
             "anyway-control-client",
             include_str!("../../anyway-control-client/Cargo.toml"),
         ),
+        (
+            "anyway-trust",
+            include_str!("../../anyway-trust/Cargo.toml"),
+        ),
         ("anyway-control-net", include_str!("../Cargo.toml")),
         (
             "anyway-control-web",
@@ -50,7 +54,8 @@ fn versions_agree() {
     let mut pins = 0;
     for (name, manifest) in manifests {
         for line in manifest.lines().map(str::trim) {
-            if line.starts_with('#') || !line.starts_with("anyway-control-") {
+            let sibling = line.starts_with("anyway-control-") || line.starts_with("anyway-trust ");
+            if line.starts_with('#') || !sibling {
                 continue;
             }
             if line.contains("version") {
@@ -59,7 +64,7 @@ fn versions_agree() {
             }
         }
     }
-    // ocp1 1, device 2, controller 3, net 4, web 3, discovery 3 (model, and net and device
+    // ocp1 1, device 2, controller 3, net 5 (anyway-trust too), web 3, discovery 3 (model, and net and device
     // for its server feature); the model has none.
-    assert_eq!(pins, 16, "every sibling dependency of the published crates");
+    assert_eq!(pins, 17, "every sibling dependency of the published crates");
 }

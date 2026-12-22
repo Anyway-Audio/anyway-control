@@ -166,6 +166,11 @@ impl Locks {
         self.held.values().map(|l| l.holder).collect()
     }
 
+    /// The objects locked, in number order.
+    pub(crate) fn objects(&self) -> Vec<u32> {
+        self.held.keys().copied().collect()
+    }
+
     /// Whether any lock is in force.
     pub(crate) fn any(&self) -> bool {
         !self.held.is_empty()

@@ -23,9 +23,13 @@ your own network's addresses and host names first.
   crates, or `anyway-control`, runs: a panic, a hang, unbounded memory or CPU,
   reading or writing outside a buffer.
 
+- Secure control (`anyway-trust`, and `anyway-control-net`'s feature
+  `secure`), once a device's owner has turned it on: anything that gets past
+  what docs/design/secure-control.md says it stops.
+
 Out of scope: what a device built on these crates allows anyone on the
-network to do. There is no TLS of its own, no login and no secure
-sessions: anyone who can reach such a device can control it with any
+network to do while secure control is not turned on, which is the default:
+anyone who can reach such a device can control it with any
 client (another browser, `anyway-control`, any AES70 controller). By default a
 server accepts only this machine and the local subnet, which keeps out
 other networks and not a neighbour (a source address can be forged). The
