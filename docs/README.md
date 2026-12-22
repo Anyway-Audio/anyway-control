@@ -3,6 +3,7 @@
 The reference documents for this repository. The [README](../README.md) is the short version; the [wiki](https://github.com/Anyway-Audio/anyway-control/wiki) has guides. Each crate's own README (in `crates/*/`) is its crates.io page and lists its Provisional rules.
 
 - [what-exists.md](what-exists.md): every crate and tool, and what the library does and does not do yet.
+- [nmos-registry.md](nmos-registry.md): the NMOS IS-04 registry program, its limits, and its results with the AMWA NMOS Testing Tool. The design for the whole NMOS family is [design/nmos.md](design/nmos.md), phase 1's plan [design/plans/nmos-phase-1.md](design/plans/nmos-phase-1.md), and the plan for the shared HTTP crate [design/plans/base-http-crate.md](design/plans/base-http-crate.md).
 - [trust-and-security.md](trust-and-security.md): who can control a device, the limits that exist, and what is reserved but not built. To report a fault, see [SECURITY.md](../SECURITY.md).
 - [help-wanted.md](help-wanted.md): what could not be tried, each a gate for 1.0.
 - [development.md](development.md): the layout of the repository, the full check, regenerating the generated code, and the model file.

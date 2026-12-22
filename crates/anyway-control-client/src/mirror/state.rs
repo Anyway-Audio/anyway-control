@@ -296,6 +296,7 @@ impl Mirror {
             }
             self.members_failed.remove(&x);
             self.request_unsubscribe(x);
+            self.lapse_over(x);
             self.jobs.claims.remove(&x);
             self.jobs.awaiting.remove(&x);
             self.jobs.retried.remove(&(Retry::Members, x));
@@ -322,6 +323,11 @@ impl Mirror {
         max: Option<Value>,
     ) {
         let budget = self.limits.max_total_bytes;
+        let quiet = self.is_quiet(ono);
+        let state = match state {
+            ValueState::Current(v) if quiet => ValueState::Stale(v),
+            other => other,
+        };
         let Some(p) = self
             .objects
             .get_mut(&ono)
@@ -346,9 +352,17 @@ impl Mirror {
         if over {
             self.truncate();
         }
-        if differs || self.recovery.is_none() {
+        if differs || (self.recovery.is_none() && !self.checking_quietly) {
             self.feed.push(Change::Property { ono, id });
         }
+    }
+
+    /// Runs `f`, a slow re-read's answer, with [`Mirror::store`] announcing
+    /// only what differs.
+    pub(super) fn quietly(&mut self, f: impl FnOnce(&mut Mirror)) {
+        self.checking_quietly = true;
+        f(self);
+        self.checking_quietly = false;
     }
 
     /// Watches known object `ono`: builds its property entries (within the
@@ -409,6 +423,7 @@ impl Mirror {
             })
             .collect();
         o.watched = true;
+        self.recount_checks();
         self.request_subscribe(ono);
         if self.jobs.confirmed.contains(&ono) {
             self.queue_reads(ono);
@@ -451,6 +466,7 @@ impl Mirror {
         let block = o.members.is_some();
         self.total_bytes -= freed;
         if !block {
+            self.lapse_over(ono);
             self.request_unsubscribe(ono);
         }
         self.set_followed(ono);

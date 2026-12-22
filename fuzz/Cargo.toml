@@ -3,7 +3,8 @@
 
 # cargo-fuzz targets for everything that reads bytes or text from outside:
 # the OCP.1 decoder, the device and the controller fed a hostile peer, the
-# web listener's head and WebSocket, stored data and the discovery inputs.
+# web listener's head and WebSocket, stored data, the discovery inputs, and
+# the NMOS registry's readers of network input.
 # Its own workspace: it is not a member of the repository's, and has a
 # lockfile of its own.
 [package]
@@ -28,6 +29,9 @@ anyway-control-discovery = { path = "../crates/anyway-control-discovery" }
 # `fuzzing`: the web listener's own head routing and connection handling,
 # which have no other public way in.
 anyway-control-net = { path = "../crates/anyway-control-net", features = ["web", "fuzzing"] }
+serde_json = "1"
+anyway-control-nmos = { path = "../crates/anyway-control-nmos", features = ["registry"] }
+anyway-control-nmos-net = { path = "../crates/anyway-control-nmos-net" }
 tokio = { version = "1.44", default-features = false, features = ["io-util", "rt", "time", "macros", "test-util"] }
 
 [workspace]
@@ -91,6 +95,34 @@ bench = false
 [[bin]]
 name = "json"
 path = "fuzz_targets/json.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "http_head"
+path = "fuzz_targets/http_head.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "registry_query"
+path = "fuzz_targets/registry_query.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "registry_rql"
+path = "fuzz_targets/registry_rql.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "registration"
+path = "fuzz_targets/registration.rs"
 test = false
 doc = false
 bench = false

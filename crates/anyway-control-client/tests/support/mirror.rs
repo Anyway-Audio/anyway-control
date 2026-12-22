@@ -21,6 +21,9 @@ pub const GET_MEMBERS: MethodId = MethodId { level: 3, index: 5 };
 pub const MEMBERS: PropertyId = PropertyId { level: 3, index: 2 };
 pub const SUBSCRIPTION_MANAGER: u32 = 4;
 pub const ROOT: u32 = 100;
+/// The subscriptions a mirror makes for itself: the subscription manager's
+/// NotificationsDisabled and SynchronizeState.
+pub const OWN_SUBSCRIPTIONS: usize = 2;
 
 // ---------------------------------------------------------------------
 // A mirror on a real device.

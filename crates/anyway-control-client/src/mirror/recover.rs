@@ -5,7 +5,7 @@
 //! was told before the loss, and what of it a recovery reports again.
 
 use super::sync::{Jobs, Work};
-use super::{Change, Mirror, MirrorState, ValueState};
+use super::{Change, Mirror, MirrorState};
 use crate::{Error, IdentityReader};
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec::Vec;
@@ -48,15 +48,11 @@ impl Mirror {
             });
         }
         self.members_failed.clear();
+        self.quiet_reset();
         for e in self.objects.values_mut() {
             e.followed = false;
             e.members_read = false;
-            for p in &mut e.properties {
-                p.state = match core::mem::replace(&mut p.state, ValueState::NotRead) {
-                    ValueState::Current(v) => ValueState::Stale(v),
-                    other => other,
-                };
-            }
+            super::quiet::make_stale(e);
         }
         self.set_state(MirrorState::Lost);
         self.fail_all_writes(&error);
@@ -79,6 +75,7 @@ impl Mirror {
     /// every block's members, with a subscription; every watched object is
     /// subscribed and read again.
     pub(super) fn recovery_work(&mut self) {
+        self.listen();
         self.read_identity();
         // Lost before the first sync knew the device's version: the root
         // block is still to come.

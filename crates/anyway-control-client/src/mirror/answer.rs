@@ -8,8 +8,9 @@
 
 use super::sync::{Retry, Started, Work};
 use super::{Mirror, MirrorState, ValueState};
+use crate::generic::Reading;
 use crate::{Answer, CommandId, Error, IdentityAnswer, IdentityRead};
-use anyway_control_model::OcaStatus;
+use anyway_control_model::{OcaStatus, PropertyId};
 
 impl Mirror {
     /// The answer to command `id`; false when it is not the mirror's. A
@@ -99,29 +100,51 @@ impl Mirror {
                 self.subscribe_ended(o, result.is_ok());
             }
             Started::Unsubscribe(_) => {}
-            Started::Read(o, _, _) | Started::Write(o, _, _, _) if gone => self.remove_object(o),
+            Started::Read(o, _, _) | Started::Check(o, _, _) | Started::Write(o, _, _, _)
+                if gone =>
+            {
+                self.remove_object(o)
+            }
             Started::Write(o, id, serial, t) => {
                 self.write_answered(o, id, serial, t.finish(result.clone()));
             }
-            Started::Read(o, id, t) => {
-                if !self.objects.get(&o).is_some_and(|e| e.watched) {
-                    return;
-                }
-                let too_large = result
-                    .as_ref()
-                    .is_ok_and(|a| a.params.len() > self.limits.max_value_bytes);
-                if too_large {
-                    self.label_value(o, id, None);
-                    return self.store(o, id, ValueState::Unreadable(Error::TooLarge), None, None);
-                }
-                match t.finish(result.clone()) {
-                    Ok(r) => {
-                        self.label_value(o, id, Some(&r.value));
-                        self.store(o, id, ValueState::Current(r.value), r.min, r.max);
-                    }
-                    Err(e) => self.store(o, id, ValueState::Unreadable(e), None, None),
-                }
+            // Refused, the mirror goes without: the slow re-reads are left.
+            Started::Listen(_) => {}
+            Started::Read(o, id, t) => self.read_answered(o, id, t.finish(result.clone()), result),
+            // No answer in time says nothing of the value held.
+            Started::Check(..) if timed_out => {}
+            Started::Check(o, id, t) => {
+                let answer = t.finish(result.clone());
+                self.quietly(|m| m.read_answered(o, id, answer, result));
             }
+        }
+    }
+
+    /// The value of property `id` of `o` was read: `answer`, decoded from
+    /// `result`.
+    fn read_answered(
+        &mut self,
+        o: u32,
+        id: PropertyId,
+        answer: Result<Reading, Error>,
+        result: &Result<Answer, Error>,
+    ) {
+        if !self.objects.get(&o).is_some_and(|e| e.watched) {
+            return;
+        }
+        let too_large = result
+            .as_ref()
+            .is_ok_and(|a| a.params.len() > self.limits.max_value_bytes);
+        if too_large {
+            self.label_value(o, id, None);
+            return self.store(o, id, ValueState::Unreadable(Error::TooLarge), None, None);
+        }
+        match answer {
+            Ok(r) => {
+                self.label_value(o, id, Some(&r.value));
+                self.store(o, id, ValueState::Current(r.value), r.min, r.max);
+            }
+            Err(e) => self.store(o, id, ValueState::Unreadable(e), None, None),
         }
     }
 
@@ -146,6 +169,7 @@ impl Mirror {
         }
         if ok && self.subscribed.contains(&o) {
             self.jobs.confirmed.insert(o);
+            self.lapse_over(o);
             let was = self.objects.get(&o).is_some_and(|e| e.followed);
             self.set_followed(o);
             let block = self
@@ -157,6 +181,7 @@ impl Mirror {
             }
         } else if !ok {
             self.subscribed.remove(&o);
+            self.lapse_goes_on(o);
             if let Some(e) = self.objects.get_mut(&o) {
                 e.followed = false;
                 if self.state == MirrorState::Live {
