@@ -22,6 +22,17 @@ serde_json = "1.0.157"
 # Name-based (version 5) UUIDs, RFC 9562 section 5.5.
 sha1 = { version = "0.11", default-features = false }
 
+# The registry's check of each registration against the AMWA schemas
+# (feature registry): a JSON Schema validator (draft-04 to 2020-12) in
+# Rust, MIT OR Apache-2.0.
+boon = { version = "0.6.1", optional = true }
+
+[features]
+default = []
+# Module registry: the IS-04 Registration API and Query API with no I/O,
+# and the AMWA IS-04 schemas of v1.0 to v1.3 compiled in.
+registry = ["dep:boon"]
+
 [dev-dependencies]
 # A JSON Schema validator (draft-04 to 2020-12) in Rust, MIT OR Apache-2.0:
 # checks every resource this crate writes against the AMWA schemas in
@@ -31,6 +42,10 @@ boon = "0.6.1"
 # what the hand-written check admits (tests/multicast_pattern.rs).
 regex = "1.13.2"
 
-# As the other published crates (this one has no features yet).
+[[test]]
+name = "registry"
+required-features = ["registry"]
+
+# As the other published crates.
 [package.metadata.docs.rs]
 all-features = true

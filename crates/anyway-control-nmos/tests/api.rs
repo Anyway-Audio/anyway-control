@@ -978,6 +978,7 @@ fn add_refuses_resources_the_node_does_not_have() {
 // (it is a "simple" request), so the handler itself must refuse it. Before
 // this check the bulk POST below activated the Sender.
 #[test]
+#[allow(clippy::type_complexity)]
 fn a_web_page_cannot_change_anything_without_being_let() {
     let evil = "http://evil.example";
     let host = "192.0.2.10";

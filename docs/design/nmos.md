@@ -1,0 +1,339 @@
+# Full NMOS in Rust: design
+
+Status: draft, 2026-12-22. Phase 1 is built in the same pull request as this
+document; the phases after it are plans, not code.
+
+This is the design for the whole AMWA NMOS family in the Anyway projects. It
+extends the first NMOS design (IS-04 Node API and IS-05 on each Anyway Route
+engine, built in December 2026), which ruled a registry of our own out of
+scope. The owner changed that on 2026-12-22: Anyway is to hold a complete NMOS
+implementation in Rust, registry included, with Anyway Route as the controller.
+Where this document and the first design disagree, this one stands.
+
+The AMWA specifications are cited by specification, page and heading (they have
+no clause numbers). They are free to read at <https://specs.amwa.tv>. Their text
+is CC BY-ND and is not copied here; their JSON schemas and examples are
+Apache-2.0 and are used as data, with AMWA's LICENSE and NOTICE kept beside
+them. Sony's `nmos-cpp` (Apache-2.0) was not read for this work: the code is
+written from the specifications. AMWA's `nmos-testing` is run as a black box:
+its documentation and its results are read, never its test code.
+
+**UNVERIFIED** marks what was not confirmed from a specification or from a run.
+
+## 1. What exists today
+
+| Piece | Where | State |
+|---|---|---|
+| IS-04 v1.3 resources (audio kinds), TAI versions, IDs | `anyway-control-nmos` (`is04`, `tai`, `id`) | built |
+| Node API and Connection API request handler, no I/O | `anyway-control-nmos` (`api`) | built |
+| IS-05 v1.1 and v1.2 for RTP: staged, active, constraints, activations, bulk | `anyway-control-nmos` (`is05`) | built |
+| Registration client state machine | `anyway-control-nmos` (`registration`) | built |
+| BCP-002-01 and BCP-002-02 tags | `anyway-control-nmos` (`bcp002`) | built |
+| IS-09 read side | `anyway-control-nmos` (`is09`) | built, not yet used by Route |
+| The NMOS listener, registry calls, DNS-SD glue | Anyway Route's program (`anyway-route-cli`, `nmos.rs`) | built, but in a platform, not shared |
+| A registry, a Query API, a controller, BCP-004-01, IS-08, IS-12, TLS, authorization | nowhere | not built |
+
+Results on record before this work (Route, `nmos-testing` at commit `017b7d8`):
+IS-04-01 49 pass, 0 fail; IS-04-03 17 pass, 0 fail; IS-05-01 57 pass, 4 fail
+(the tool's own exception on a session-level `c=` line, since changed in
+Stream); IS-05-02 53 pass, 2 fail (unicast on a multicast Sender, refused by
+design).
+
+## 2. Target
+
+| Specification | Version | Role | Phase |
+|---|---|---|---|
+| IS-04 Registration API | v1.0 to v1.3 | registry | 1 |
+| IS-04 Query API, with WebSocket subscriptions | v1.0 to v1.3 | registry | 1 |
+| IS-04 Node API | v1.3 | node | built; gaps in 1 and 2 |
+| BCP-004-01 Receiver Capabilities | v1.0 | node, controller | 1 (model), 2 (Route's receivers) |
+| IS-05 Connection API, RTP, SDP transport files | v1.1, v1.2 | node | built; second leg and unicast in 2 |
+| IS-04 Query client, IS-05 client | v1.3, v1.1 | controller (Route) | 3 |
+| IS-08 Audio Channel Mapping | v1.0 | node | 4 |
+| IS-09 System API | v1.0 | node (read), registry host (serve) | 2 |
+| BCP-002-01, BCP-002-02 | v1.0 | node | built |
+| IS-12 Control Protocol, MS-05-02, BCP-008-01, BCP-008-02 | v1.0 | node | 5 |
+| IS-11 Stream Compatibility Management | v1.0 | node | 6, with video (IPMX) |
+| BCP-003-01 TLS, BCP-003-02 and IS-10 authorization | v1.0 | all | 7, the security phase |
+| IS-07 Events and Tally | v1.0 | none yet | not planned: section 10 |
+
+Out of scope everywhere: MQTT transports, IS-06 (network control), IS-13
+(annotation), IS-14 (device configuration) until a use is named.
+
+## 3. The one-base rule, applied
+
+The logic is written once, in crates with no I/O. A platform (the Route engine,
+the desktop app, a small device, the registry program, the browser page through
+WebAssembly) only wires sockets, timers and storage to it.
+
+| Layer | Crate | Holds | Depends on |
+|---|---|---|---|
+| Model and rules, no I/O | `anyway-control-nmos` | every resource, every API as a request handler (a parsed request in, a response out), every state machine (registration client, activations, the registry's store, subscriptions and grains, garbage collection), driven by the time the caller passes in | `serde`, `serde_json`, `sha1`; `boon` (JSON Schema) only with the `registry` feature |
+| Wiring, tokio | `anyway-control-nmos-net` (new in phase 1) | one HTTP/1.1 listener with the peer, Host, origin and size rules; the WebSocket upgrade; timers; DNS-SD advertisement through `anyway-dns`; later the outbound HTTP and WebSocket clients | `tokio`, `httparse`, `tokio-tungstenite`, `anyway-dns` |
+| Programs | `anyway-nmos-registry` (new in phase 1); Anyway Route; later devices | flags, logging, the system clock | the two crates above |
+
+Rules that follow:
+
+- **No clock, no random source, no socket in `anyway-control-nmos`.** Times are
+  TAI values passed in. IDs the registry makes (its own instance ID,
+  subscription IDs) are name-based UUIDs under a seed the program passes in.
+- **Features, not forks.** A node on a small device builds
+  `anyway-control-nmos` with no features: it gets the Node API, IS-05 and the
+  registration client, and no JSON Schema engine. The `registry` feature adds
+  the registry and its schemas. Later features: `controller`, `is08`, `is12`.
+- **The listener is shared.** Today Route's program holds the NMOS listener and
+  its rules. Phase 2 moves Route onto `anyway-control-nmos-net`, so the rules
+  (peers, Host, origins, bounds) are one implementation for the node, the
+  registry and every later API.
+- **The page is a view.** The routing page reaches NMOS through the engine
+  (an AES70 method on the engine, which then uses the controller logic), not by
+  calling other makers' APIs from the browser: browsers block that with CORS,
+  mixed content and local-network rules. The controller logic still compiles to
+  WebAssembly (no I/O), so a page can use it when a deployment allows.
+
+### Reuse of Anyway Stream
+
+| Need | Stream code | How |
+|---|---|---|
+| SDP transport files, written | `anyway-stream` SDP writer and description catalogue (`describe_server`) | a Sender's `/transportfile` and `manifest_href` serve exactly the catalogue's bytes; NMOS writes no SDP of its own |
+| SDP transport files, read | `anyway-stream-proto` SDP parser | the platform parses a Receiver's `transport_file` and hands the parameters to `ReceiverPatch::fill_from_transport_file`; the model keeps the text only |
+| mDNS advertisement and browse | `anyway-dns` (`Mdns`, `ServiceSpec`, `Txt`, `browse`) | `_nmos-register._tcp`, `_nmos-query._tcp`, `_nmos-node._tcp`, later `_nmos-system._tcp` and `_nmos-auth._tcp`; one responder per program |
+| Unicast DNS-SD (IS-04 "Discovery", "Unicast vs. Multicast DNS-SD") | `anyway-dns` wide-area browse, today inside Stream's RAVENNA code | to be lifted into `anyway-dns` (a Stream change), then used by `anyway-control-nmos-net`; phase 2 |
+| PTP time for scheduled activations | Stream's PTP status | the platform passes TAI from PTP when locked, else system time plus the TAI offset |
+
+`anyway-control-nmos` does not depend on Stream: SDP text and parsed parameters
+cross the boundary as values. `anyway-control-nmos-net` depends on `anyway-dns`
+only.
+
+## 4. The registry (phase 1)
+
+### 4.1 Store
+
+`registry::Registry` holds, per resource: its JSON as registered, its type, the
+API version it was registered at, and two paging timestamps (created, updated),
+each unique and strictly increasing per registry (IS-04 "APIs: Query
+Parameters", "Pagination"). Per Node: the time of its last heartbeat.
+
+The store keeps JSON values, not the typed `is04` structures: a registry must
+hold video, data and mux resources and attributes defined outside IS-04, which
+the typed audio model does not carry.
+
+Bounds: a configured maximum of resources (default 65,536), of subscriptions
+(256) and of queued events per WebSocket connection (4,096; a connection that
+falls behind is closed, so the client connects again and is sent the full
+state). All fixed at start; nothing grows without limit.
+
+### 4.2 Registration API
+
+IS-04 Registration API (RAML) and "Behaviour: Registration".
+
+| Request | Answer |
+|---|---|
+| `GET /x-nmos/`, `/x-nmos/registration/`, `/{version}/` | the lists |
+| `POST /{version}/resource` | 201 new, 200 update, with `Location`; 400 for: a body that fails the schema of `{version}`; an `id` held by another type; a `version` older than the one held; a changed parent ID; a parent that is absent or of the wrong type ("Referential Integrity"); 409 with `Location` when the resource is held at another API version |
+| `GET /{version}/resource/{type}/{id}` | 200, 404, 409 |
+| `DELETE /{version}/resource/{type}/{id}` | 204, and every child removed at once ("Referential Integrity"); 404; 409 |
+| `POST /{version}/health/nodes/{id}` | 200 `{"health": "<seconds>"}`; 404; 409 |
+| `GET /{version}/health/nodes/{id}` | 200; 404; 409 |
+
+- **Validation.** Each body is checked against the AMWA JSON schemas of the
+  version in the URL (draft-04, `boon`). The four schema sets (v1.0.3, v1.1.3,
+  v1.2.2, v1.3.3) are compiled into the crate under the `registry` feature.
+- **Garbage collection.** A Node with no heartbeat for 12 s (configurable; the
+  default of "Heartbeating") is removed with all its descendants.
+  `Registry::collect(now)` does it; the program calls it on a timer.
+- **Children.** Device by `node_id`; Source, Sender, Receiver by `device_id`;
+  Flow by `device_id`, or by `source_id` at v1.0, where Flows have no
+  `device_id`.
+
+### 4.3 Query API
+
+IS-04 Query API (RAML), "Behaviour: Querying", "APIs: Query Parameters",
+"Upgrade Path".
+
+- **Lists and single resources** for the six types.
+- **Versions.** A request at version Q is answered with the resources
+  registered at Q or later (same major), with the keys added after Q removed
+  ("Upgrade Path", "Version Translations"); translated resources are not
+  validated. `query.downgrade=D` adds the resources registered at D up to Q, as
+  they are. A downgrade across major versions is 400. A single resource held
+  below what the request can see is 409 with `Location`.
+- **Basic queries.** Any attribute, `.` into objects and arrays, exact match on
+  the value's text; an unknown attribute gives an empty list.
+- **Paging.** `paging.since`, `paging.until`, `paging.limit` (default 10,
+  maximum 100), `paging.order` (`update` or `create`), with `Link` (`next`,
+  `prev`, `first`, `last`), `X-Paging-Limit`, `X-Paging-Since` and
+  `X-Paging-Until`, following the examples and edge cases of "Pagination".
+  Filters are applied before paging.
+- **RQL** (`query.rql`): the suggested operators (`eq`, `ne`, `gt`, `ge`, `lt`,
+  `le`, `and`, `or`, `not`, `in`, `out`, and `matches`), bounded in depth and
+  length (400 beyond); anything else 501.
+- **Ancestry** (`query.ancestry_id`, `_type`, `_generations`) for Sources and
+  Flows, with `X-Ancestry-Generations`.
+- **Subscriptions.** `POST /subscriptions` (201 new, 200 when one with the same
+  attributes exists), `GET`, `GET /{id}`, `DELETE /{id}` (204 for a persistent
+  one; 403 for a non-persistent one, as "Subscriptions" requires). `secure`
+  true or `authorization` true is 400 until phase 7. A subscription is seen
+  only at the API version it was made at.
+- **WebSocket.** `ws_href` is
+  `ws://<host>/x-nmos/query/{version}/subscriptions/{id}/ws`. On connection:
+  one grain with every matching resource as a sync event (`pre` equals `post`).
+  Then grains of added (`post`), removed (`pre`) and modified (both) events,
+  no more often than `max_update_rate_ms`; several changes to one resource in
+  that time are merged. Events are seen through the subscription's version,
+  downgrade and filter: a resource that starts to match is an addition, one
+  that stops is a removal. A non-persistent subscription is removed when its
+  last connection closes.
+
+### 4.4 Discovery of the registry
+
+IS-04 "Discovery: Registered Operation". The registry program advertises
+`_nmos-register._tcp` and `_nmos-query._tcp` by mDNS with `api_proto`,
+`api_ver`, `api_auth` and `pri`. It does not advertise the legacy
+`_nmos-registration._tcp`: that name is longer than RFC 6763 section 7.2
+allows, and `anyway-dns` refuses it. A v1.2 node that browses only the legacy
+type is given the registry's address by hand. **Off unless `--announce` is
+given**, and never on a real interface in tests.
+
+Unicast DNS-SD advertisement is a matter of the plant's DNS server, not of the
+registry program; the documentation gives the records to add.
+
+### 4.5 What the registry is not
+
+- Not a cluster. One process, state in memory, lost at restart (nodes register
+  again on the 404 to their next heartbeat, as "Node Encounters HTTP 404 On
+  Heartbeat" requires). Persistence and redundancy ("APIs: Load Balancing &
+  Redundancy") are later work, and need a design of their own.
+- Not secured until phase 7: plain HTTP, no authorization. Anyone who can reach
+  the port can register and delete. The listener's peer filter (loopback and
+  local subnets by default) is the only guard, as for AES70 today.
+
+## 5. The Node API: gaps
+
+| Gap | Fix | Phase |
+|---|---|---|
+| BCP-004-01 receiver capabilities (`constraint_sets`, caps `version`) are not modelled; `nmos-testing` IS-04-01 test_27 is "Not Implemented" | `bcp004` module: constraint sets, the audio parameter constraints of the NMOS Capabilities register, the meta attributes; a check of a Flow or an SDP's parameters against a Receiver's sets | 1 (model), 2 (Route fills its receivers with what they truly take) |
+| Only audio Sources, Flows and Receivers | video, data and mux kinds as typed resources | 6 |
+| Unicast DNS-SD for finding a registry | section 3, reuse of `anyway-dns` | 2 |
+| `attached_network_device` (LLDP) | the field exists; reading LLDP is the platform's, and optional in IS-04 | not planned |
+| The deprecated `/target` | stays 501, as IS-04 v1.3 allows | none |
+| Node API at v1.2 and older | not served; the registry translates for old clients | none |
+| IS-09: use `is04.heartbeat_interval`, report a PTP domain that differs | wire `is09` in Route | 2 |
+
+## 6. IS-05 (built; what remains)
+
+Kept as built: staged and active parameters, constraints, immediate and
+scheduled activations, bulk, `/transportfile`, `/transporttype`, for
+`urn:x-nmos:transport:rtp`. Remaining, phase 2: the Receiver's second leg
+(ST 2022-7) applied; unicast Senders (`rtp.ucast`) once Stream sends unicast;
+`sender_id` kept across restarts; scheduled activations on PTP time.
+
+## 7. The controller (phase 3)
+
+Anyway Route is the controller. Logic in `anyway-control-nmos` (feature
+`controller`), no I/O:
+
+- A **mirror** of a registry: it takes Query API answers and WebSocket grains
+  and holds the six resource lists, consistent after each grain; it asks for a
+  new sync when a connection is lost.
+- **Connection requests**: for a Sender and a Receiver, the IS-05 `PATCH`
+  bodies (the Sender's transport file fetched and passed on, `sender_id` set),
+  the checks before sending (transport, format, BCP-004-01 constraint sets),
+  and the reading of the answers.
+- Peer-to-peer: the same mirror fed from Node APIs found by `_nmos-node._tcp`.
+
+Wiring in `anyway-control-nmos-net`: the HTTP client and the WebSocket client.
+Proved with `nmos-testing` IS-04-04 and IS-05-03 (the controller suites, which
+need an operator or a scripted answer to each question: UNVERIFIED which).
+
+## 8. IS-08 audio channel mapping (phase 4)
+
+IS-08 v1.0, Channel Mapping API. Route's matrix is already a channel map; IS-08
+is a second view of it, never a second state.
+
+- Inputs: each Receiver (and each sound-device input group); outputs: each
+  Sender's Source (and each sound-device output group). `/io`, `/inputs`,
+  `/outputs` with `caps`, `/map/active`, `/map/activations` (immediate and
+  scheduled, on the same activation machine as IS-05).
+- Model and handler in `anyway-control-nmos` (`is08`), the map itself read and
+  written through a trait the platform implements, as `api::Face` does for
+  IS-05. The Device lists `urn:x-nmos:control:cm-ctrl/v1.0`.
+- Proved with IS-08-01 and IS-08-02.
+
+## 9. IS-12 and status (phase 5), IS-11 (phase 6)
+
+- **IS-12** is JSON over WebSocket carrying the MS-05-02 class model. It sits
+  beside AES70 in Control and is mapped onto the same objects the AES70 device
+  serves, so one object tree has two wire forms. BCP-008-01 (receiver status)
+  and BCP-008-02 (sender status) are IS-12 monitors fed from the engine's real
+  states and counters. It needs its own design note before code. Proved with
+  IS-12-01, BCP-008-01-01, BCP-008-02-01.
+- **IS-11** constrains what a Sender may send to what a Receiver or a sink can
+  take. Its main use is video and IPMX; it follows the video resource kinds.
+  Proved with IS-11-01.
+
+## 10. IS-07: no use yet
+
+IS-07 carries events (boolean, number, string) from a data Source to
+subscribers. Anyway has no producer or consumer of such events today: status
+goes through BCP-008 over IS-12 (and AES70), and tally and call keys belong to
+the intercom work, which is not designed. IS-07 is taken up when that work
+names a use; nothing is built for it before.
+
+## 11. Security (phase 7)
+
+Named, not started:
+
+- **BCP-003-01**: TLS 1.2 and 1.3 on every listener and client, `api_proto`
+  `https`, `wss://` for subscriptions.
+- **IS-10 and BCP-003-02**: the node and the registry as resource servers
+  (tokens checked against the authorization server's keys, found by
+  `_nmos-auth._tcp`), and as clients where they call out.
+- **BCP-003-03** certificate provisioning, if a plant asks.
+
+Until then every program says at start, and every document says, that NMOS is
+plain HTTP with no authorization, and registries or nodes that require either
+are skipped. The TLS and token libraries are dependency decisions for that
+phase.
+
+## 12. Proof: the AMWA testing tool
+
+`nmos-testing` (github.com/AMWA-TV/nmos-testing), run on one machine, in a
+container or a network namespace that holds only loopback, so nothing it or we
+announce reaches a network. Its mock registries, mock nodes and mDNS run inside
+the same namespace.
+
+| API | Suite | Phase | Bar |
+|---|---|---|---|
+| Registration and Query APIs | IS-04-02 | 1 | zero Fail; each other state listed with its reason |
+| Node API | IS-04-01, IS-04-03 | built; re-run in 2 | zero Fail; test_27 (BCP-004-01) passing |
+| Connection API | IS-05-01, IS-05-02 | built; re-run in 2 | zero Fail, or each stated as a departure |
+| Controller | IS-04-04, IS-05-03 | 3 | zero Fail |
+| Channel mapping | IS-08-01, IS-08-02 | 4 | zero Fail |
+| System API | IS-09-01 (serve), IS-09-02 (discovery) | 2 | zero Fail |
+| IS-12, status | IS-12-01, BCP-008-01-01, BCP-008-02-01 | 5 | zero Fail |
+| Stream compatibility | IS-11-01 | 6 | zero Fail |
+| TLS, authorization | BCP-003-01, IS-10-01 | 7 | zero Fail |
+
+Beside the tool, in the crates' own tests: every answer is checked against the
+AMWA schemas; the AMWA examples are read and written back; each state machine
+is driven with a passed-in clock through every case its specification page
+lists.
+
+What the tool cannot show: behaviour with other makers' nodes and controllers
+on a real network. That is an interoperability run on the bench, recorded
+apart from these tables.
+
+## 13. Phases
+
+| Phase | Content | Repositories |
+|---|---|---|
+| 1 | The registry (Registration and Query APIs, subscriptions), `anyway-control-nmos-net`, the `anyway-nmos-registry` program, BCP-004-01 model, IS-04-02 passing | Control |
+| 2 | Route on the shared listener; BCP-004-01 on Route's Receivers; unicast DNS-SD; IS-09; IS-05 remainders; node suites re-run | Control, Route, Stream (`anyway-dns`) |
+| 3 | The controller: mirror, connection requests, Route's page using it | Control, Route |
+| 4 | IS-08 | Control, Route |
+| 5 | IS-12, BCP-008-01, BCP-008-02 (own design note first) | Control, Route |
+| 6 | Video, data and mux resource kinds; IS-11 (with IPMX) | Control, Stream, Route |
+| 7 | BCP-003-01, IS-10 and BCP-003-02 | all |
+
+The plan of each phase is in `docs/design/plans/`.

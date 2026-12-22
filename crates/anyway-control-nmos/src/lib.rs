@@ -13,6 +13,8 @@ pub mod is04;
 pub mod is05;
 pub mod is09;
 pub mod registration;
+#[cfg(feature = "registry")]
+pub mod registry;
 mod serde_util;
 pub mod tai;
 
