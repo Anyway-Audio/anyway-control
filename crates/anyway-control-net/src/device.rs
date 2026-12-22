@@ -312,7 +312,7 @@ pub struct DeviceHandle {
 /// until [`Server::run`] runs.
 #[deprecated(
     since = "0.1.0-beta.8",
-    note = "say who may change the device: `Server::secured(device, security).tcp(addr).start()` for approved controllers (feature `secure`), or `Server::open_to_everyone(device).tcp(addr).start()` for what this does"
+    note = "say who may change the device: `Server::secured(device, security).tcp(addr).start()` for approved controllers only once the owner turns that on (feature `secure`), or `Server::open_to_everyone(device).tcp(addr).start()` for what this does"
 )]
 pub async fn serve_tcp(
     device: Device,
@@ -1583,8 +1583,12 @@ impl State {
 }
 
 impl Server {
-    /// A server for `device` that approved controllers only may change:
-    /// `security` says who ([`Security`](crate::secure::Security), feature
+    /// A server for `device` that approved controllers only may change
+    /// **once its owner turns that on**
+    /// ([`Security::set_mode`](crate::secure::Security::set_mode)); until
+    /// then everyone who may connect can change it, as with
+    /// [`Server::open_to_everyone`]. `security` says who is approved and
+    /// whether it is on ([`Security`](crate::secure::Security), feature
     /// `secure`). Add its listeners to the builder.
     ///
     /// Give it what [`Security::open_folder`](crate::secure::Security::open_folder)
@@ -1613,7 +1617,8 @@ impl Server {
     /// subnets. Add its listeners to the builder.
     /// [`ServerBuilder::peer_filter`] and [`ServerBuilder::access_policy`]
     /// narrow it by address, which a host on the same network can forge. For
-    /// approved controllers only, `Server::secured` (feature `secure`).
+    /// approved controllers only, `Server::secured` (feature `secure`),
+    /// once its owner has turned that on.
     pub fn open_to_everyone(device: Device) -> ServerBuilder {
         ServerBuilder {
             device,
@@ -1631,7 +1636,7 @@ impl Server {
     /// [`Server::open_to_everyone`], under the name it had.
     #[deprecated(
         since = "0.1.0-beta.8",
-        note = "say who may change the device: `Server::secured(device, security)` for approved controllers (feature `secure`), or `Server::open_to_everyone(device)` for what this does"
+        note = "say who may change the device: `Server::secured(device, security)` for approved controllers only once the owner turns that on (feature `secure`), or `Server::open_to_everyone(device)` for what this does"
     )]
     pub fn builder(device: Device) -> ServerBuilder {
         Server::open_to_everyone(device)

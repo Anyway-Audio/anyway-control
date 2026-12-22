@@ -139,6 +139,12 @@ impl Locks {
     /// manager counts for every object (rule 10), beside the object's own
     /// (rule 11): two holders, and nobody reads it.
     pub(crate) fn readers(&self, ono: u32) -> Readers {
+        // The subscription manager's events (NotificationsDisabled,
+        // SynchronizeState) carry no value of a locked object, and a
+        // controller that missed them would not know what to read again.
+        if ono == anyway_control_model::object_numbers::SUBSCRIPTION_MANAGER {
+            return Readers::All;
+        }
         let holder = |o: u32| {
             self.held
                 .get(&o)

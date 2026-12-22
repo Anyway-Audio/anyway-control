@@ -257,6 +257,8 @@ impl Mirror {
         }
         if watched && raw.property == oca_root::PROP_LOCK_STATE {
             self.lock_state_changed(ono);
+        } else if watched {
+            self.told_a_change(ono);
         }
         let Some(p) = self
             .objects

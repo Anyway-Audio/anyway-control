@@ -151,6 +151,13 @@ pub(super) struct Quiet {
     /// The watched objects a read of which the device refused as Locked:
     /// under another controller's `LockNoReadWrite`.
     locked: BTreeSet<u32>,
+    /// Of those not locked now, the ones taken as readable again because
+    /// the device sent a change of theirs, no read answered since.
+    told: BTreeSet<u32>,
+    /// The objects whose device sends changes while it refuses reads as
+    /// Locked (it does not withhold them): a change of theirs says
+    /// nothing of the lock.
+    told_under_lock: BTreeSet<u32>,
 }
 
 /// Makes every `Current` value of `e` `Stale`; the properties it did so to.
@@ -236,6 +243,9 @@ impl Mirror {
     /// A read of watched object `o` was refused as Locked: its values are
     /// `Stale` from now.
     pub(super) fn read_locked(&mut self, o: u32) {
+        if self.quiet.told.remove(&o) {
+            self.quiet.told_under_lock.insert(o);
+        }
         if !self.quiet.locked.insert(o) {
             return;
         }
@@ -252,6 +262,7 @@ impl Mirror {
     /// A read of `o` was answered: no lock keeps this controller from it.
     /// After one that did, every value is read again.
     pub(super) fn read_unlocked(&mut self, o: u32) {
+        self.quiet.told.remove(&o);
         if self.quiet.locked.remove(&o) {
             self.feed.push(Change::Locked {
                 ono: o,
@@ -264,6 +275,27 @@ impl Mirror {
     /// Object `o` is not watched any more, or gone.
     pub(super) fn lock_forget(&mut self, o: u32) {
         self.quiet.locked.remove(&o);
+        self.quiet.told.remove(&o);
+        self.quiet.told_under_lock.remove(&o);
+    }
+
+    /// The device sent a change of a property of watched object `o`. A
+    /// device that withholds a locked object's changes (AES70-1-2024
+    /// clause 26 rule 5) sends one only to a controller that may read the
+    /// object, so a lock that kept this controller from it has ended: the
+    /// values are read again, before the change is taken. A device found
+    /// to send changes under the lock is not believed a second time.
+    pub(super) fn told_a_change(&mut self, o: u32) {
+        if !self.quiet.locked.contains(&o) || self.quiet.told_under_lock.contains(&o) {
+            return;
+        }
+        self.quiet.locked.remove(&o);
+        self.quiet.told.insert(o);
+        self.feed.push(Change::Locked {
+            ono: o,
+            locked: false,
+        });
+        self.queue_reads(o);
     }
 
     /// The lock state of watched object `o` changed: what this controller

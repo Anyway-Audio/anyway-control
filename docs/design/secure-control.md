@@ -74,8 +74,12 @@ object is held under a `NoReadWrite` lock, only the holder may read it
 (AES70-1-2024 26 rule 5), so its `PropertyChanged` values go to the holder
 alone. The other sessions' mirrors show what they had as stale, "locked by
 another controller", never as current, and read the object again when the
-lock ends, however it ends (`Security::break_lock` included). Nor may anyone
-learn the value another way: not from the history, a meter or a viewer's log.
+lock ends, however it ends (`Security::break_lock` included). The device
+then sends the last value it withheld of each property to those it withheld
+it from, so that a controller subscribed to one property's changes, which is
+sent no lock state, learns it too. Nor may anyone learn the value another
+way meanwhile: not from the history, a meter or a viewer's log. The
+subscription manager's own events are withheld by no lock.
 
 **Before `FaceOptions::lock_everything` can default to on**
 (`anyway-control-face`), all of this must hold, and the change of default

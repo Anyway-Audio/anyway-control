@@ -35,9 +35,10 @@ alone (`cargo tree -e normal`); `web` adds no package beyond those
 
 ## Serving a device
 
-`Server::open_to_everyone` lets everyone who may connect change the device,
-`Server::secured` approved controllers only (feature `secure`): every server
-says which. `ServerBuilder::start` binds its listeners; `Server::run` serves the device until
+`Server::open_to_everyone` lets everyone who may connect change the device;
+`Server::secured` (feature `secure`) lets approved controllers only, once the
+device's owner has turned that on with `Security::set_mode`, and until then
+everyone as well: every server says which. `ServerBuilder::start` binds its listeners; `Server::run` serves the device until
 a listener becomes unusable. Local code reaches the device through the
 `DeviceHandle`, in the server's task, so the device needs no lock.
 
@@ -225,7 +226,9 @@ assert_eq!(handle.refused_connections(), 0);
 
 ## Approved controllers only (feature `secure`)
 
-Give the server a `secure::Security` and a secure listener:
+Give the server a `secure::Security` and a secure listener. **That alone
+protects nothing**: a new `Security` is in `Mode::Open`, and the device
+takes changes from everyone until its owner calls `set_mode` (below).
 
 ```rust
 # #[cfg(all(feature = "secure", feature = "device"))]

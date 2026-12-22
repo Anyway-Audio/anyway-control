@@ -9,7 +9,7 @@ use anyway_control_device::testing::Peer;
 use anyway_control_device::{impl_object, Context, Device, DeviceInfo, Limits, SessionId};
 use anyway_control_model::{
     oca_gain, oca_root, oca_subscription_manager as sm, MethodId, OcaClassIdentification, OcaDB,
-    OcaEvent, OcaEventID, OcaLockState, OcaNotificationDeliveryMode, OcaStatus,
+    OcaEvent, OcaEventID, OcaLockState, OcaNotificationDeliveryMode, OcaPropertyID, OcaStatus,
 };
 use anyway_control_ocp1::{decode_pdu, encode_pdu, Command, KeepAlive, Pdu};
 
@@ -620,13 +620,28 @@ fn a_no_read_write_lock_withholds_values_from_other_sessions() {
         ]
     );
     assert_eq!(notified(&mut b, &mut dev), [(g, lock_changed(2))]);
-    // The lock ends: told to all, and values go to all again. What was
-    // withheld is not sent late: the others read.
+    // The lock ends: told to all, and values go to all again. The last
+    // value withheld is sent, once, after the lock state, to those it was
+    // withheld from: the holder had it.
     unlock(&mut a, &mut dev, g).unwrap();
     set_gain(&mut b, &mut dev, g, 5.0).unwrap();
-    let after = [(g, lock_changed(0)), (g, gain_changed(5.0))];
-    assert_eq!(notified(&mut a, &mut dev), after);
-    assert_eq!(notified(&mut b, &mut dev), after);
+    assert_eq!(
+        notified(&mut a, &mut dev),
+        [(g, lock_changed(0)), (g, gain_changed(5.0))]
+    );
+    assert_eq!(
+        notified(&mut b, &mut dev),
+        [
+            (g, lock_changed(0)),
+            (g, gain_changed(4.0)),
+            (g, gain_changed(5.0))
+        ]
+    );
+    // Nothing is kept to be sent again at the next lock's end.
+    lock_no_read_write(&mut a, &mut dev, g).unwrap();
+    unlock(&mut a, &mut dev, g).unwrap();
+    let again = [(g, lock_changed(2)), (g, lock_changed(0))];
+    assert_eq!(notified(&mut b, &mut dev), again);
     assert_eq!(get_gain(&mut b, &mut dev, g), Ok(5.0));
 }
 
@@ -679,16 +694,24 @@ fn a_no_read_write_lock_on_the_device_manager_withholds_every_value() {
     // reads it, alone.
     let left = c.session();
     dev.disconnect(left);
-    assert_eq!(notified(&mut a, &mut dev), [(g, lock_changed(0))]);
+    // It is sent what nobody was: the value set meanwhile.
+    assert_eq!(
+        notified(&mut a, &mut dev),
+        [(g, lock_changed(0)), (g, gain_changed(1.0))]
+    );
     set(&mut dev, 2.0);
     assert_eq!(notified(&mut a, &mut dev), [(g, gain_changed(2.0))]);
     assert_eq!(notified(&mut b, &mut dev), [(g, lock_changed(0))]);
+    // The device's lock ends: the other is sent the latest value it was
+    // not, once (1.0 was superseded), and the holder nothing again.
     unlock(&mut a, &mut dev, manager).unwrap();
-    set(&mut dev, 3.0);
     assert_eq!(
         notified(&mut b, &mut dev),
-        [(manager, lock_changed(0)), (g, gain_changed(3.0))]
+        [(manager, lock_changed(0)), (g, gain_changed(2.0))]
     );
+    assert_eq!(notified(&mut a, &mut dev), [(manager, lock_changed(0))]);
+    set(&mut dev, 3.0);
+    assert_eq!(notified(&mut b, &mut dev), [(g, gain_changed(3.0))]);
 }
 
 /// The lock in force when the notifications are queued decides, and they
@@ -772,4 +795,106 @@ fn lock_rules_are_provisional() {
     ] {
         assert!(p.iter().any(|r| r.contains(needle)), "{needle}: {p:#?}");
     }
+}
+
+/// The subscription manager's own events are not withheld by a lock on the
+/// device manager: NotificationsDisabled (3.1) and SynchronizeState (3.2)
+/// carry no value of a locked object, and a controller that missed them
+/// would show old values as current once the lock ends.
+#[test]
+fn a_device_manager_lock_does_not_withhold_the_subscription_managers_events() {
+    let mut dev = Device::new(DeviceInfo::default(), Limits::default());
+    let manager = dev.device_manager().ono();
+    let mut a = Peer::connect(&mut dev);
+    let mut b = Peer::connect(&mut dev);
+    for event_index in [1, 2] {
+        let event = OcaEvent {
+            emitter_o_no: SUBSCRIPTION_MANAGER,
+            event_id: OcaEventID {
+                def_level: 3,
+                event_index,
+            },
+        };
+        let () = b
+            .call(
+                &mut dev,
+                SUBSCRIPTION_MANAGER,
+                sm::ADD_SUBSCRIPTION2,
+                &(event, OcaNotificationDeliveryMode::Normal, Vec::<u8>::new()),
+            )
+            .unwrap();
+    }
+    lock_no_read_write(&mut a, &mut dev, manager).unwrap();
+    notified(&mut b, &mut dev);
+    let () = a
+        .call(
+            &mut dev,
+            SUBSCRIPTION_MANAGER,
+            sm::DISABLE_NOTIFICATIONS,
+            &(),
+        )
+        .unwrap();
+    let told: Vec<u32> = notified(&mut b, &mut dev).iter().map(|n| n.0).collect();
+    assert_eq!(told, [SUBSCRIPTION_MANAGER], "NotificationsDisabled");
+    let () = a
+        .call(
+            &mut dev,
+            SUBSCRIPTION_MANAGER,
+            sm::RE_ENABLE_NOTIFICATIONS,
+            &(),
+        )
+        .unwrap();
+    let told: Vec<u32> = notified(&mut b, &mut dev).iter().map(|n| n.0).collect();
+    assert_eq!(told, [SUBSCRIPTION_MANAGER], "SynchronizeState");
+}
+
+/// A controller that subscribed to one property's changes
+/// (AddPropertyChangeSubscription2) is sent no lock state: it hears of a
+/// change made under the lock by the value itself, sent when the lock ends,
+/// however it ends.
+#[test]
+fn a_property_change_subscription_is_sent_the_withheld_value_when_the_lock_ends() {
+    let mut dev = Device::new(DeviceInfo::default(), Limits::default());
+    let h = dev.add(dev.root(), "gain", TestGain(0.0)).unwrap();
+    let g = h.ono();
+    let mut a = Peer::connect(&mut dev);
+    let mut b = Peer::connect(&mut dev);
+    let gain = OcaPropertyID {
+        def_level: 4,
+        property_index: 1,
+    };
+    let () = b
+        .call(
+            &mut dev,
+            SUBSCRIPTION_MANAGER,
+            sm::ADD_PROPERTY_CHANGE_SUBSCRIPTION2,
+            &(
+                g,
+                gain,
+                OcaNotificationDeliveryMode::Normal,
+                Vec::<u8>::new(),
+            ),
+        )
+        .unwrap();
+    lock_no_read_write(&mut a, &mut dev, g).unwrap();
+    set_gain(&mut a, &mut dev, g, 3.0).unwrap();
+    set_gain(&mut a, &mut dev, g, 4.0).unwrap();
+    assert_eq!(
+        notified(&mut b, &mut dev),
+        [],
+        "withheld, and no lock state"
+    );
+    unlock(&mut a, &mut dev, g).unwrap();
+    assert_eq!(notified(&mut b, &mut dev), [(g, gain_changed(4.0))]);
+    // The device's own code ending the lock does the same.
+    lock_no_read_write(&mut a, &mut dev, g).unwrap();
+    set_gain(&mut a, &mut dev, g, 6.0).unwrap();
+    assert!(dev.release_lock(g));
+    assert_eq!(notified(&mut b, &mut dev), [(g, gain_changed(6.0))]);
+    // And the holder leaving.
+    lock_no_read_write(&mut a, &mut dev, g).unwrap();
+    set_gain(&mut a, &mut dev, g, 7.0).unwrap();
+    let left = a.session();
+    dev.disconnect(left);
+    assert_eq!(notified(&mut b, &mut dev), [(g, gain_changed(7.0))]);
 }

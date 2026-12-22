@@ -52,7 +52,7 @@ use anyway_control_client::ocp1::{decode_pdu, encode_pdu, Framer, KeepAlive, Not
 use anyway_control_client::{CloseReason, Connection, Limits};
 use anyway_control_net::controller::{mirror_tcp, MirrorHandle, MirrorOptions};
 use std::alloc::{GlobalAlloc, Layout, System};
-use std::sync::atomic::{AtomicIsize, Ordering};
+use std::sync::atomic::{AtomicIsize, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use support::amp;
@@ -524,6 +524,9 @@ enum Kind {
 /// the changes drained; the task's end awaited. The mirror's state when
 /// the device had sent all it was to send and fell quiet, why the
 /// connection was lost, and how many bytes a flood wrote (0 otherwise).
+/// The rounds whose first connection attempt failed and was made again.
+static RETRIED: AtomicUsize = AtomicUsize::new(0);
+
 async fn round(
     listener: &TcpListener,
     kind: Kind,
@@ -587,6 +590,9 @@ async fn round(
             "{kind:?}: the mirror did not connect (attempt {attempts}): {said}"
         );
         eprintln!("{kind:?}: the system failed the mirror's connection attempt {attempts}: {said}");
+        if attempts == 1 {
+            RETRIED.fetch_add(1, Ordering::Relaxed);
+        }
     };
     // Small writes in turn with the mirror's: Nagle's wait for an
     // acknowledgement would add 40 ms to each.
@@ -844,6 +850,19 @@ async fn a_hostile_tcp_device_cannot_grow_or_hang_a_mirror() {
         );
         worst_left = worst_left.max(left.abs());
     }
+    // A connection attempt the system failed is made again (see `round`),
+    // and counted: a mirror whose every first attempt fails has a fault of
+    // its own, which a line on stderr would hide.
+    let retried = RETRIED.load(Ordering::Relaxed);
+    println!(
+        "rounds whose first connection attempt failed: {retried} of {}",
+        rounds + 1
+    );
+    assert!(
+        retried <= rounds / 2,
+        "{retried} of {} rounds needed their connection made again: the mirror's first attempt fails",
+        rounds + 1
+    );
     let hits: Vec<(&str, usize)> = REVALUED_BRANCHES
         .iter()
         .zip(&REVALUED_HITS)
