@@ -791,7 +791,46 @@ struct Closing {
     stream: Box<dyn ByteStream>,
     /// Dropped at this time if its shutdown has not finished.
     until: Instant,
+    /// The session's last bytes, written before the shutdown: what was
+    /// being written when it ended, then the device's last words (the
+    /// Exception notifications of its subscriptions, AES70-3-2024 6.2.4.7).
+    last: Vec<u8>,
+    /// How many bytes of `last` are written.
+    sent: usize,
+    /// Whether `last` is written and flushed (true when it is empty).
+    flushed: bool,
 }
+
+impl Closing {
+    /// Writes the last bytes, then shuts the stream down; whether there is
+    /// more to do (`false`: drop the stream). A stream that fails is
+    /// dropped; one that is not ready is waited for until `until`.
+    fn poll(&mut self, cx: &mut Context<'_>) -> bool {
+        while !self.flushed {
+            let Some(rest) = self.last.get(self.sent..).filter(|r| !r.is_empty()) else {
+                match Pin::new(&mut self.stream).poll_flush(cx) {
+                    Poll::Ready(Ok(())) => self.flushed = true,
+                    Poll::Ready(Err(_)) => return false,
+                    Poll::Pending => return true,
+                }
+                continue;
+            };
+            match Pin::new(&mut self.stream).poll_write(cx, rest) {
+                Poll::Ready(Ok(n)) if n > 0 => self.sent = self.sent.saturating_add(n),
+                // Failed, or interrupted: the last words are given up, not
+                // tried for ever.
+                Poll::Ready(_) => return false,
+                Poll::Pending => return true,
+            }
+        }
+        Pin::new(&mut self.stream).poll_shutdown(cx).is_pending()
+    }
+}
+
+/// The most last bytes a closing stream is given: a session whose unwritten
+/// output and last words together pass it is closed without them, so that
+/// [`MAX_CLOSING`] streams being closed hold a bounded amount.
+const MAX_LAST_BYTES: usize = 128 * 1024;
 
 /// How long a stream may take to shut down before it is dropped anyway.
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
@@ -800,15 +839,37 @@ const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
 /// without waiting.
 const MAX_CLOSING: usize = 256;
 
-/// Puts a stream whose session has ended on the closing list.
-fn retire(closing: &mut Vec<Closing>, stream: Box<dyn ByteStream>) {
+/// Puts a stream whose session has ended on the closing list, to be
+/// written `last` and shut down.
+fn retire(closing: &mut Vec<Closing>, stream: Box<dyn ByteStream>, last: Vec<u8>) {
     if closing.len() >= MAX_CLOSING {
         closing.remove(0);
     }
     closing.push(Closing {
         stream,
         until: Instant::now() + SHUTDOWN_TIMEOUT,
+        flushed: last.is_empty(),
+        last,
+        sent: 0,
     });
+}
+
+/// Retires the connection of a session that has ended. When the device
+/// ended it and has last words for it ([`Device::take_last_words`]), they
+/// follow what was being written; a stream that failed is dropped.
+fn retire_connection(device: &mut Device, closing: &mut Vec<Closing>, c: Connection) {
+    let mut words = Vec::new();
+    let any = device.take_last_words(c.session, &mut words);
+    if c.failed {
+        return;
+    }
+    let unwritten = c.out.get(c.sent..).unwrap_or_default();
+    let last = if any && unwritten.len().saturating_add(words.len()) <= MAX_LAST_BYTES {
+        [unwritten, &words].concat()
+    } else {
+        Vec::new()
+    };
+    retire(closing, c.stream, last);
 }
 
 /// What a listener serves beside OCP.1 over TCP: `None` for that, the web
@@ -973,7 +1034,7 @@ fn admit(
 ) {
     match seat(device, connections, closing, grant, now) {
         Some(session) => connections.push(Connection::new(session, stream, bad_data)),
-        None => retire(closing, stream),
+        None => retire(closing, stream, Vec::new()),
     }
 }
 
@@ -1013,7 +1074,7 @@ fn seat(
     if let Some(evicted) = admitted.evicted {
         if let Some(i) = connections.iter().position(|c| c.session == evicted) {
             let c = connections.remove(i);
-            retire(closing, c.stream);
+            retire_connection(device, closing, c);
         }
     }
     Some(admitted.session)
@@ -1037,9 +1098,7 @@ impl State {
                 continue;
             }
             let c = self.connections.remove(i);
-            if !c.failed {
-                retire(&mut self.closing, c.stream);
-            }
+            retire_connection(&mut self.device, &mut self.closing, c);
         }
 
         let now = millis_since(self.start);
@@ -1124,7 +1183,7 @@ impl State {
                     // No seat: closed with 1013, try again later.
                     None => {
                         ws.refuse();
-                        retire(closing, Box::new(ws));
+                        retire(closing, Box::new(ws), Vec::new());
                     }
                 }
             });
@@ -1186,7 +1245,7 @@ impl State {
         // not) or their time is up.
         let at = Instant::now();
         self.closing
-            .retain_mut(|c| c.until > at && Pin::new(&mut c.stream).poll_shutdown(cx).is_pending());
+            .retain_mut(|c| c.until > at && c.poll(cx));
         if let Some(first) = self.closing.first() {
             if self.closing_timer_at != Some(first.until) {
                 self.closing_timer.as_mut().reset(first.until);

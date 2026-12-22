@@ -6,7 +6,10 @@
 //! The tokio TCP adapter, driven by raw sockets on 127.0.0.1.
 
 use anyway_control_device::generated::OcaDeviceManager;
-use anyway_control_device::model::{MethodId, OcaClassID, OcaClassIdentification, OcaStatus};
+use anyway_control_device::model::{
+    MethodId, OcaClassID, OcaClassIdentification, OcaEvent, OcaEventID,
+    OcaNotificationDeliveryMode, OcaStatus,
+};
 use anyway_control_device::ocp1::{
     decode_pdu, encode_pdu, Command, Framer, KeepAlive, Params, Pdu,
 };
@@ -413,4 +416,95 @@ async fn adds_from_queued_with_calls_coalesce_per_output() {
     }
     assert!(notifications >= 1);
     assert!(notifications <= 16, "{notifications} member notifications");
+}
+
+/// 3.8 (`AddSubscription2`) on event 1.1 (`PropertyChanged`) of the root
+/// block, Normal delivery.
+async fn subscribe_to_root(c: &mut Client) {
+    let event = OcaEvent {
+        emitter_o_no: 100,
+        event_id: OcaEventID {
+            def_level: 1,
+            event_index: 1,
+        },
+    };
+    let () = c
+        .call(
+            4,
+            m(3, 8),
+            &(event, OcaNotificationDeliveryMode::Normal, Vec::<u8>::new()),
+        )
+        .await
+        .unwrap();
+}
+
+/// Whether `pdu` is one Exception notification for event 1.1 of the root
+/// block.
+fn is_root_exception(pdu: &[u8]) -> bool {
+    let Pdu::Notifications2(ns) = decode_pdu(pdu).unwrap().pdu else {
+        return false;
+    };
+    ns.len() == 1 && ns[0].exception && ns[0].emitter == 100 && ns[0].data == [1, 1, 0, 0]
+}
+
+/// R26 (AES70-3-2024 6.2.4.7), over a real connection: a controller whose
+/// session the device ends for a newcomer reads the Exception notification
+/// of its subscription, and then the close.
+#[tokio::test]
+async fn r26_an_evicted_controller_reads_the_exception_then_the_close() {
+    let mut limits = Limits::default();
+    limits.max_sessions = 1;
+    limits.min_idle_evict_ms = 0;
+    let (addr, _handle) = start(limits).await;
+    let mut a = Client::connect(addr).await;
+    subscribe_to_root(&mut a).await;
+
+    // The newcomer takes the only seat.
+    let mut b = Client::connect(addr).await;
+    let _: (u16,) = b.call(1, m(3, 1), &()).await.unwrap();
+
+    let pdu = a.next_pdu().await.expect("closed with no Exception");
+    assert!(is_root_exception(&pdu), "{pdu:02x?}");
+    assert!(a.next_pdu().await.is_none(), "not closed after it");
+}
+
+/// R26: so does a controller closed for silence past its heartbeat, after
+/// the keep-alives it was sent, should it still be reading.
+#[tokio::test]
+async fn r26_a_silent_controller_reads_the_exception_then_the_close() {
+    let (addr, _handle) = start(Limits::default()).await;
+    let mut c = Client::connect(addr).await;
+    subscribe_to_root(&mut c).await;
+    c.send(&keep_alive(KeepAlive::Millis(200))).await;
+    let mut last = None;
+    timeout(Duration::from_secs(10), async {
+        while let Some(pdu) = c.next_pdu().await {
+            last = Some(pdu);
+        }
+    })
+    .await
+    .expect("the silent peer was not closed within 10 s");
+    let last = last.expect("closed with nothing sent");
+    assert!(is_root_exception(&last), "{last:02x?}");
+}
+
+/// R26: a controller sent the Exception notification and not reading it
+/// does not keep the device waiting: nothing but its own connection is
+/// held up, and the next controller is served.
+#[tokio::test]
+async fn r26_last_words_nobody_reads_hold_nobody_up() {
+    let mut limits = Limits::default();
+    limits.max_sessions = 1;
+    limits.min_idle_evict_ms = 0;
+    let (addr, _handle) = start(limits).await;
+    let mut held = Vec::new();
+    for _ in 0..20 {
+        let mut c = Client::connect(addr).await;
+        subscribe_to_root(&mut c).await;
+        // Never read again.
+        held.push(c);
+    }
+    let mut last = Client::connect(addr).await;
+    let (version,): (u16,) = last.call(1, m(3, 1), &()).await.unwrap();
+    assert_eq!(version, anyway_control_device::model::OCA_VERSION);
 }

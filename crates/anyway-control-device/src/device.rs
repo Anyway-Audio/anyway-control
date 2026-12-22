@@ -12,7 +12,7 @@ use crate::{
     SubscriptionManager, Tree,
 };
 use alloc::boxed::Box;
-use alloc::collections::{BTreeMap, BTreeSet};
+use alloc::collections::{BTreeMap, BTreeSet, VecDeque};
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use anyway_control_model::{
@@ -79,6 +79,15 @@ const DEVICE_MANAGER_ROLE: &str = "DeviceManager";
 /// Role (and name in `GetManagers`) of the subscription manager. Provisional.
 const SUBSCRIPTION_MANAGER_ROLE: &str = "SubscriptionManager";
 
+/// Who ended a session.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum End {
+    /// Its connection is gone: nothing more can be sent on it.
+    Peer,
+    /// The device, on a connection that may still carry its last words.
+    Device,
+}
+
 /// What [`Device::connect`] did.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
@@ -113,6 +122,10 @@ pub struct Device {
     bad_pdu: Option<SessionId>,
     /// The latest time given by the caller, in ms.
     clock: u64,
+    /// For sessions the device ended itself, the Exception notifications
+    /// that announce the end of their subscriptions, oldest first, until
+    /// the transport takes them ([`Device::take_last_words`]).
+    last_words: VecDeque<(SessionId, Vec<u8>)>,
     /// Asked about every command from a session.
     authorizer: Box<dyn Authorizer>,
 }
@@ -144,6 +157,7 @@ impl Device {
             stale_members: BTreeSet::new(),
             bad_pdu: None,
             clock: 0,
+            last_words: VecDeque::new(),
             authorizer: Box::new(RoleAuthorizer),
         };
         device.place(ROOT_BLOCK_ONO, ROOT_ROLE, None, Box::new(Block::new()));
@@ -392,7 +406,7 @@ impl Device {
         if let Some(oldest) = evicted {
             // Closing it can close others too (a queue its lock release
             // overflows): they are told by `is_open`, as after any close.
-            self.close(oldest);
+            self.close(oldest, End::Device);
         }
         // Fewer sessions are open than there are ids, so this ends.
         let mut id = SessionId(self.next_session);
@@ -403,6 +417,8 @@ impl Device {
         if self.bad_pdu == Some(id) {
             self.bad_pdu = None;
         }
+        // What an earlier session of this number left is not this one's.
+        self.last_words.retain(|(s, _)| *s != id);
         self.sessions
             .insert(id, Session::new(self.limits.max_pdu_len, now, grant));
         Some(Admitted {
@@ -680,7 +696,7 @@ impl Device {
             }
         }
         for s in closing {
-            self.close(s);
+            self.close(s, End::Device);
         }
     }
 
@@ -720,9 +736,48 @@ impl Device {
     }
 
     /// Ends session `s`, dropping what was queued for it and its
-    /// subscriptions.
+    /// subscriptions: for the transport to call when the session's
+    /// connection is gone (the controller closed it, or it failed), so
+    /// nothing more can be sent on it. Its Lightweight subscriptions, which
+    /// do not go by that connection, still end with an Exception
+    /// notification ([`Device::take_datagrams`]).
     pub fn disconnect(&mut self, s: SessionId) {
-        self.close(s);
+        self.close(s, End::Peer);
+    }
+
+    /// For a session the device ended itself (evicted for a newcomer,
+    /// silent past its heartbeat, sent malformed data, or its queue
+    /// overflowed): appends to `out` the Exception notifications that
+    /// announce the end of its Normal new-style subscriptions (AES70-3-2024
+    /// 6.2.4.7; AES70-1-2024 9.2.3), as whole PDUs, and forgets them; whether
+    /// there were any. The transport writes them on the session's
+    /// connection, after the bytes it has already taken for it, and then
+    /// closes it. Nothing for a session that is open, that
+    /// [`Device::disconnect`] ended, or that held no such subscription.
+    ///
+    /// Each says type 1 (the device cancelled the subscription), that it
+    /// may be made again, and carries no data. What was queued for the
+    /// session and not yet taken is dropped, as before. At most
+    /// `Limits::max_queued_bytes` wait, device-wide, for at most as many
+    /// ended sessions as `Limits::max_sessions`: past either the oldest
+    /// are dropped, so a transport that never asks costs nothing more.
+    /// (Provisional.)
+    pub fn take_last_words(&mut self, s: SessionId, out: &mut Vec<u8>) -> bool {
+        let Some(i) = self.last_words.iter().position(|(id, _)| *id == s) else {
+            return false;
+        };
+        let taken = self.last_words.remove(i);
+        if self.last_words.is_empty() {
+            // Nothing is held while nothing waits.
+            self.last_words = VecDeque::new();
+        }
+        match taken {
+            Some((_, mut bytes)) => {
+                out.append(&mut bytes);
+                true
+            }
+            None => false,
+        }
     }
 
     /// Whether session `s` was the latest to be closed for malformed OCP.1
@@ -745,7 +800,7 @@ impl Device {
         if self.sessions.contains_key(&s) {
             self.bad_pdu = Some(s);
         }
-        self.close(s);
+        self.close(s, End::Device);
     }
 
     /// Records an object; the caller has checked the number and parent.
@@ -840,13 +895,20 @@ impl Device {
     /// Ends session `s` and frees what it held: its queue, its
     /// subscriptions and its locks. The end of each lock is announced; a
     /// session that announcement would take past `Limits::max_queued_bytes`
-    /// is closed in turn.
-    fn close(&mut self, s: SessionId) {
-        let mut closing = alloc::vec![s];
-        while let Some(s) = closing.pop() {
-            self.sessions.remove(&s);
+    /// is closed in turn. The end of each new-style subscription is
+    /// announced with an Exception notification where one can still be
+    /// delivered (see [`Device::take_last_words`]).
+    fn close(&mut self, s: SessionId, end: End) {
+        let mut closing = alloc::vec![(s, end)];
+        while let Some((s, end)) = closing.pop() {
+            let was_open = self.sessions.remove(&s).is_some();
             let was_disabler = self.subscriptions.disabler() == Some(s);
-            self.subscriptions.remove_session(s);
+            let last_words = self.subscriptions.remove_session(
+                s,
+                was_open && end == End::Device,
+                self.limits.max_queued_bytes,
+            );
+            self.keep_last_words(s, last_words);
             let mut events = Vec::new();
             if was_disabler {
                 // Its notifications-off ends with it, as ReEnableNotifications
@@ -866,7 +928,31 @@ impl Device {
             {
                 fm.session_closed(s);
             }
-            closing.extend(self.queue_events(&events));
+            // A queue the announcements overflow is the device's to close.
+            closing.extend(
+                self.queue_events(&events)
+                    .into_iter()
+                    .map(|s| (s, End::Device)),
+            );
+        }
+    }
+
+    /// Keeps `bytes`, the last words of ended session `s`, for
+    /// [`Device::take_last_words`], within its bounds.
+    fn keep_last_words(&mut self, s: SessionId, bytes: Vec<u8>) {
+        if bytes.is_empty() {
+            return;
+        }
+        self.last_words.retain(|(id, _)| *id != s);
+        self.last_words.push_back((s, bytes));
+        let mut held: usize = self.last_words.iter().map(|(_, b)| b.len()).sum();
+        while self.last_words.len() > self.limits.max_sessions
+            || held > self.limits.max_queued_bytes
+        {
+            match self.last_words.pop_front() {
+                Some((_, dropped)) => held = held.saturating_sub(dropped.len()),
+                None => break,
+            }
         }
     }
 
@@ -886,7 +972,7 @@ impl Device {
     /// take past `Limits::max_queued_bytes` is closed.
     fn deliver(&mut self, events: &[RaisedEvent]) {
         for s in self.queue_events(events) {
-            self.close(s);
+            self.close(s, End::Device);
         }
     }
 
@@ -986,7 +1072,7 @@ impl Device {
                     // then the session is closed.
                     drop(answers);
                     self.deliver(&events);
-                    self.close(s);
+                    self.close(s, End::Device);
                     return;
                 }
                 answers.push(answer);
@@ -1035,7 +1121,7 @@ impl Device {
         let raised = core::mem::take(events);
         self.deliver(&raised);
         if !fits {
-            self.close(s);
+            self.close(s, End::Device);
         }
         self.sessions.contains_key(&s)
     }
