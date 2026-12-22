@@ -72,7 +72,7 @@ env:
   # must keep this order.
   PUBLISH_ORDER: >-
     anyway-control-model anyway-control-ocp1 anyway-control-device
-    anyway-control-face anyway-control-client anyway-control-net anyway-control-discovery
+    anyway-control-client anyway-control-net anyway-control-discovery anyway-control-face
     anyway-control-web anyway-control-nmos
 
 jobs:
@@ -132,6 +132,17 @@ jobs:
           set -f
           meta=$(cargo metadata --format-version 1 --no-deps --locked)
           read -r -a order <<<"$PUBLISH_ORDER"
+          # PUBLISH_ORDER itself must put every crate after the published
+          # crates it depends on, or cargo publish cannot find them.
+          for i in "${!order[@]}"; do
+            for dep in $(jq -r --arg n "${order[$i]}" '.packages[] | select(.name == $n) | .dependencies[] | select(.kind == null or .kind == "build") | .name' <<<"$meta"); do
+              for j in "${!order[@]}"; do
+                if [ "${order[$j]}" = "$dep" ] && [ "$j" -ge "$i" ]; then
+                  echo "::error::PUBLISH_ORDER puts ${order[$i]} before $dep, which it depends on"; exit 1
+                fi
+              done
+            done
+          done
           last=-1
           : > publish-list.txt
           # shellcheck disable=SC2086

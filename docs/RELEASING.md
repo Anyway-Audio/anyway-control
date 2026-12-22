@@ -11,8 +11,8 @@ token, and a hand publish with a token (a new crate's first version, below,
 ## What is published
 
 Nine crates, in publish order: `anyway-control-model`,
-`anyway-control-ocp1`, `anyway-control-device`, `anyway-control-face`,
-`anyway-control-client`, `anyway-control-net`, `anyway-control-discovery`,
+`anyway-control-ocp1`, `anyway-control-device`, `anyway-control-client`,
+`anyway-control-net`, `anyway-control-discovery`, `anyway-control-face`,
 `anyway-control-web`, then `anyway-control-nmos` (the order of
 `PUBLISH_ORDER` in `.github/workflows/publish.yml`). `anyway-control-face` was published by
 hand, like `anyway-control-discovery` before it, at `0.1.0-alpha.10`; the
