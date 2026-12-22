@@ -9,8 +9,8 @@ gear:
   device has been driven by AES70py (`scripts/device-check.sh`), and that is
   all. No maker's device has been tried, either side. Send `anyway-control info` and
   `anyway-control tree` output, and what a set did.
-- **The AES70 compliance tool.** Not owned, and its terms are not known to
-  us. `virtual-amp` has not been run against it.
+- **Conformance to AES70.** No conformance is claimed, and no outside body has
+  tested or certified the project.
 - **A second independent controller**, a maker's app. Only AES70py has
   driven our device.
 - **Browsers and phones.** The control page was run in headless Firefox on
