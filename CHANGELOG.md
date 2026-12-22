@@ -9,6 +9,11 @@ note were written under the old names and stay as written.
 
 ## Unreleased
 
+- `anyway-control-device`, **Breaking (behaviour):** what an object under LockNoReadWrite raises is sent to the lockholder's subscriptions only (AES70-1-2024 clause 26 rule 5: only the lockholder reads the object), every event of it; a LockNoReadWrite on the device manager does so for every object (rule 10). Until now every subscriber was sent the values. The change of the lock state itself (property 1.6) still goes to all. What was withheld is not sent when the lock ends: a controller reads again. What to change: a controller that follows values by its own subscriptions must read an object again when its lock state (or the device manager's) changes; one that uses the mirror needs no change.
+- `anyway-control-client`: the mirror and another controller's LockNoReadWrite. The object's values are `Stale`, never `Current`; `Mirror::locked_by_another(ono)` and the new `Change::Locked { ono, locked }` say when; every value is read again when the lock ends. Learnt at once when the object (or the device manager) is watched, otherwise by the slow re-reads.
+- `anyway-control-web`: a `locked` change (`ono`, `locked`). `anyway-control watch` prints `# locked by another controller: <path>` and `# lock ended: <path>`.
+- `anyway-control-face`: a new rule says what a lock on the transport object alone does not cover (the device object's history, states and sends); tested that a LockNoReadWrite on the device object withholds its history, read and notified.
+
 AES70 conformance (the rows are those of the project's conformance audit) and the findings of the system review of 2026-12-22.
 
 - `anyway-control-device`: Exception notifications (AES70-3-2024 6.2.4.7; AES70-1-2024 9.2.3; rows R26, R27, M27). A session the device ends itself (evicted for a newcomer, silent past its heartbeat, malformed data, a queue it does not read) is sent an Exception notification for each event it held a Normal new-style subscription to: `Device::take_last_words` gives them to the transport, which writes them before it closes the connection. A Lightweight subscription's goes as a datagram to its destination however the session ended. Each says CancelledByDevice (type 1, in one byte), TryAgain true, no data. An old-style subscription has no Exception form and ends unannounced.

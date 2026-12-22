@@ -327,6 +327,22 @@ changes. So that an old value is never shown as `Current` for long:
   off, which AES70 gives no way to ask. A host that needs it sooner reads
   what it shows.
 
+### Another controller's lock
+
+Under another controller's LockNoReadWrite only the lockholder reads the
+object (AES70-1-2024 clause 26 rule 5), and a lock on the device manager
+is one on every object (rule 10). A device of this project then sends
+the other controllers none of the object's changes, so the mirror does
+not go on showing what it holds: the object's values are `Stale`,
+`Mirror::locked_by_another(ono)` is true and `Change::Locked { ono,
+locked }` says when that begins and ends. When the lock ends every value
+is read again. The mirror learns of both at once when the object is
+watched (or, for the device manager's lock, the device manager is):
+their lock state is told to every controller. Otherwise it learns from
+its slow re-reads, so within `recheck_ms`. The values of an object first
+watched under the lock are `Unreadable(Status(Locked))` until then.
+LockNoWrite changes nothing here: reads and notifications go on.
+
 This covers the mirror only. A subscription made with
 `Connection::subscribe`, `Session::subscribe` or a client's own ends with
 its exception notification, and it is for its user to make again.
@@ -687,6 +703,7 @@ the model nor the wire-format notes settle, one line each:
 - after an exception ended a subscription of the mirror's it subscribes again, unless TryAgain is false: every one ended in one round, 1 s later, then after waits doubling to 60 s while the device refuses, from 1 s again once 60 s pass without an ended or refused one; exception data that does not decode does not forbid it
 - the mirror subscribes to the subscription manager's NotificationsDisabled and SynchronizeState before it reads anything, and goes without when the device refuses; from the first until the second every value is Stale, a value read meanwhile too; then the objects listed (all, for a list that does not decode) are read again and the others' values are Current without a read, except during a recovery, when all are read; a SynchronizeState with no NotificationsDisabled before it only has the objects listed read again
 - a PropertyChanged from any object but the subscription manager 1 s or more after NotificationsDisabled means that notifications are back without a SynchronizeState: every watched value and member list is read again
+- a watched object whose read the device refuses as Locked is under another controller's LockNoReadWrite (AES70-1-2024 clause 26 rules 5 and 10; its own lock or the device manager's): Mirror::locked_by_another is true, Change::Locked says so, every value the mirror holds of it is Stale (never Current, the device sending this controller none of its changes), a value never read is Unreadable(Status(Locked)), and what an earlier read found unreadable stays as it was; the first read of it answered afterwards, by any getter but the four a device answers under any lock (GetClassIdentification, GetLockable, GetRole, GetLockState), ends that and every value is read again; a change of a watched object's lock state (property 1.6) has the object read again at once, a change of the watched device manager's every watched object; with neither watched the lock and its end are found by the slow re-reads, which also read a value Unreadable(Status(Locked)); the lockholder's own mirror sees none of this
 - while Live with no other work waiting the mirror reads each watched value it holds that can change (not a role, an owner, a serial number and the like) again every MirrorLimits::recheck_ms (10 min), one at a time and at least 5 s apart, so at most twelve a minute; it announces only a value that differs, and keeps the value when the read times out
 - a block's members are read again whenever it becomes followed
 - a subscribe, a block's member list or the manager list of the mirror's that times out is sent again once; a subscribe timing out again counts as a refusal

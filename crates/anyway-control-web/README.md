@@ -314,6 +314,13 @@ reach `maxEvents`, so at most 2 × `maxEvents` + 1 of these changes wait
   `property` change each; on: every value is `current` but those being
   read again, which come as `property`. Read again what is shown; what you
   follow with `subscribe` was not told of either.
+- `locked` (`ono`, `locked`): another controller holds, or no longer
+  holds, a lock against reading on the watched object (or on the device
+  manager, which locks every object). While it does the object's values
+  are `stale` (one never read is `unreadable`, error Locked) and the
+  device sends none of its changes; show it as locked by another
+  controller, not as its last value. When it ends the values are read
+  again and come as `property`.
 - `exception` (`ono`), `overflow` (changes were lost: read again what is
   shown), `truncated` (the device has more than the limits let the mirror
   hold), `ended` (the last change after `close()`).

@@ -548,27 +548,200 @@ fn lock_release_that_overflows_closes_and_releases_in_turn() {
     assert_eq!(lock_changes(&mut c, &mut dev), [0, 0]);
 }
 
-/// Subscriptions and notifications ignore locks: an object under another
-/// session's LockNoReadWrite still takes subscriptions through object 4 and
-/// still notifies, values included.
+/// Every notification `p` was sent since it last looked, as (emitter,
+/// data).
+fn notified(p: &mut Peer, dev: &mut Device) -> Vec<(u32, Vec<u8>)> {
+    p.poll(dev);
+    let mut all = Vec::new();
+    for pdu in p.take_notifications() {
+        let Pdu::Notifications2(ns) = decode_pdu(&pdu).unwrap().pdu else {
+            panic!("a new-style notification")
+        };
+        all.extend(ns.into_iter().map(|n| (n.emitter, n.data.to_vec())));
+    }
+    all
+}
+
+/// Property 4.1 (the gain) now `value`, CurrentChanged.
+fn gain_changed(value: f32) -> Vec<u8> {
+    let mut data = vec![0, 4, 0, 1];
+    data.extend_from_slice(&value.to_be_bytes());
+    data.push(1);
+    data
+}
+
+/// Property 1.6 (the lock state) now `state`, CurrentChanged.
+fn lock_changed(state: u8) -> Vec<u8> {
+    vec![0, 1, 0, 6, state, 1]
+}
+
+/// Subscriptions ignore locks: an object under another session's
+/// LockNoReadWrite still takes subscriptions through object 4.
 #[test]
-fn subscriptions_and_notifications_ignore_locks() {
+fn subscriptions_ignore_locks() {
     let (mut dev, g) = device();
     let mut a = Peer::connect(&mut dev);
     let mut b = Peer::connect(&mut dev);
     lock_no_read_write(&mut a, &mut dev, g).unwrap();
     assert_eq!(get_gain(&mut b, &mut dev, g), Err(OcaStatus::Locked));
     subscribe(&mut b, &mut dev, g);
+    unlock(&mut a, &mut dev, g).unwrap();
     set_gain(&mut a, &mut dev, g, 3.0).unwrap();
-    b.poll(&mut dev);
-    let got = b.take_notifications();
-    assert_eq!(got.len(), 1);
-    let Pdu::Notifications2(ns) = decode_pdu(&got[0]).unwrap().pdu else {
-        panic!("a new-style notification")
+    assert_eq!(
+        notified(&mut b, &mut dev),
+        [(g, lock_changed(0)), (g, gain_changed(3.0))]
+    );
+}
+
+/// AES70-1-2024 clause 26 rule 5: under LockNoReadWrite only the
+/// lockholder reads the object. A notification is a read: the values the
+/// object raises go to the holder's subscriptions only. The lock state
+/// itself is told to all (any session may call GetLockState), so that the
+/// others know when to read again.
+#[test]
+fn a_no_read_write_lock_withholds_values_from_other_sessions() {
+    let mut dev = Device::new(DeviceInfo::default(), Limits::default());
+    let h = dev.add(dev.root(), "gain", TestGain(0.0)).unwrap();
+    let g = h.ono();
+    let mut a = Peer::connect(&mut dev);
+    let mut b = Peer::connect(&mut dev);
+    subscribe(&mut a, &mut dev, g);
+    subscribe(&mut b, &mut dev, g);
+    lock_no_read_write(&mut a, &mut dev, g).unwrap();
+    set_gain(&mut a, &mut dev, g, 3.0).unwrap();
+    // The device's own code changes it too.
+    dev.with(h, |t, cx| t.set_gain(cx, 4.0)).unwrap();
+    assert_eq!(
+        notified(&mut a, &mut dev),
+        [
+            (g, lock_changed(2)),
+            (g, gain_changed(3.0)),
+            (g, gain_changed(4.0))
+        ]
+    );
+    assert_eq!(notified(&mut b, &mut dev), [(g, lock_changed(2))]);
+    // The lock ends: told to all, and values go to all again. What was
+    // withheld is not sent late: the others read.
+    unlock(&mut a, &mut dev, g).unwrap();
+    set_gain(&mut b, &mut dev, g, 5.0).unwrap();
+    let after = [(g, lock_changed(0)), (g, gain_changed(5.0))];
+    assert_eq!(notified(&mut a, &mut dev), after);
+    assert_eq!(notified(&mut b, &mut dev), after);
+    assert_eq!(get_gain(&mut b, &mut dev, g), Ok(5.0));
+}
+
+/// LockNoWrite leaves reads to all, and so notifications.
+#[test]
+fn a_no_write_lock_withholds_nothing() {
+    let (mut dev, g) = device();
+    let mut a = Peer::connect(&mut dev);
+    let mut b = Peer::connect(&mut dev);
+    subscribe(&mut b, &mut dev, g);
+    lock_no_write(&mut a, &mut dev, g).unwrap();
+    set_gain(&mut a, &mut dev, g, 3.0).unwrap();
+    assert_eq!(
+        notified(&mut b, &mut dev),
+        [(g, lock_changed(1)), (g, gain_changed(3.0))]
+    );
+}
+
+/// A LockNoReadWrite on the device manager locks every object (clause 26
+/// rule 10): the values of every object are withheld from the others,
+/// and an object's own lock by a third session withholds them from the
+/// device's lockholder too (rule 11: nobody reads it then).
+#[test]
+fn a_no_read_write_lock_on_the_device_manager_withholds_every_value() {
+    let mut dev = Device::new(DeviceInfo::default(), Limits::default());
+    let h = dev.add(dev.root(), "gain", TestGain(0.0)).unwrap();
+    let g = h.ono();
+    let manager = dev.device_manager().ono();
+    let mut a = Peer::connect(&mut dev);
+    let mut b = Peer::connect(&mut dev);
+    let mut c = Peer::connect(&mut dev);
+    for p in [&mut a, &mut b, &mut c] {
+        subscribe(p, &mut dev, g);
+        subscribe(p, &mut dev, manager);
+    }
+    lock_no_read_write(&mut c, &mut dev, g).unwrap();
+    lock_no_read_write(&mut a, &mut dev, manager).unwrap();
+    let locks = [(g, lock_changed(2)), (manager, lock_changed(2))];
+    for p in [&mut a, &mut b, &mut c] {
+        assert_eq!(notified(p, &mut dev), locks);
+    }
+    let set = |dev: &mut Device, v: f32| {
+        dev.with(h, |t, cx| t.set_gain(cx, v)).unwrap();
     };
-    // Property 4.1, 3.0, CurrentChanged.
-    assert_eq!(ns[0].emitter, g);
-    assert_eq!(ns[0].data, [0, 4, 0, 1, 0x40, 0x40, 0, 0, 1]);
+    set(&mut dev, 1.0);
+    for p in [&mut a, &mut b, &mut c] {
+        assert_eq!(notified(p, &mut dev), [], "nobody may read it");
+    }
+    // The gain's own lock ends (its holder leaves): the device's holder
+    // reads it, alone.
+    let left = c.session();
+    dev.disconnect(left);
+    assert_eq!(notified(&mut a, &mut dev), [(g, lock_changed(0))]);
+    set(&mut dev, 2.0);
+    assert_eq!(notified(&mut a, &mut dev), [(g, gain_changed(2.0))]);
+    assert_eq!(notified(&mut b, &mut dev), [(g, lock_changed(0))]);
+    unlock(&mut a, &mut dev, manager).unwrap();
+    set(&mut dev, 3.0);
+    assert_eq!(
+        notified(&mut b, &mut dev),
+        [(manager, lock_changed(0)), (g, gain_changed(3.0))]
+    );
+}
+
+/// The lock in force when the notifications are queued decides, and they
+/// are queued after every command of a PDU: a value set and then locked
+/// in one PDU is withheld; one set under a lock the same PDU ends is sent.
+#[test]
+fn the_lock_at_the_end_of_a_pdu_decides_what_is_sent() {
+    let (mut dev, g) = device();
+    let mut a = Peer::connect(&mut dev);
+    let mut b = Peer::connect(&mut dev);
+    subscribe(&mut b, &mut dev, g);
+    let gain = 3.0f32.to_be_bytes();
+    let command = |handle, method, params: &'static [u8]| Command {
+        handle,
+        target: g,
+        method,
+        param_count: u8::from(!params.is_empty()),
+        params,
+    };
+    let send = |a: &mut Peer, dev: &mut Device, messages: Vec<Command<'_>>| {
+        let mut pdu = Vec::new();
+        encode_pdu(
+            &Pdu::Commands {
+                response_required: true,
+                messages,
+            },
+            &mut pdu,
+        )
+        .unwrap();
+        a.send_raw(dev, &pdu);
+    };
+    let gain: &'static [u8] = Vec::leak(gain.to_vec());
+    send(
+        &mut a,
+        &mut dev,
+        vec![
+            command(1, oca_gain::SET_GAIN, gain),
+            command(2, oca_root::SET_LOCK_NO_READ_WRITE, &[]),
+        ],
+    );
+    assert_eq!(notified(&mut b, &mut dev), [(g, lock_changed(2))]);
+    send(
+        &mut a,
+        &mut dev,
+        vec![
+            command(3, oca_gain::SET_GAIN, gain),
+            command(4, oca_root::UNLOCK, &[]),
+        ],
+    );
+    assert_eq!(
+        notified(&mut b, &mut dev),
+        [(g, gain_changed(3.0)), (g, lock_changed(0))]
+    );
 }
 
 #[test]
@@ -593,7 +766,7 @@ fn lock_rules_are_provisional() {
         "Device::with",
         "LockState",
         "when its session ends, however",
-        "notifications ignore locks",
+        "goes to the lockholder's subscriptions only",
         "subscriptions ignore locks",
         "delivered before the session is closed",
     ] {

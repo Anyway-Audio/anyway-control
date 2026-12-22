@@ -4,6 +4,7 @@
 //! The subscription table, and delivering raised events to it as
 //! notifications.
 
+use crate::locks::{Locks, Readers};
 use crate::session::{QueueError, Session};
 use crate::{RaisedEvent, SessionId};
 use alloc::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -426,6 +427,7 @@ impl Subscriptions {
         &mut self,
         events: &[RaisedEvent],
         sessions: &mut BTreeMap<SessionId, Session>,
+        locks: &Locks,
         max_queued_bytes: usize,
         now: u64,
     ) -> (Vec<SessionId>, u32) {
@@ -443,11 +445,24 @@ impl Subscriptions {
                 self.changed.insert(raised.emitter);
                 continue;
             }
+            let property = changed_property(raised.event, &raised.data);
+            // Under another session's LockNoReadWrite only the lockholder
+            // reads the object, and so only it is sent what the object
+            // raises; but for the lock state, which any session may read
+            // (GetLockState), and whose change says when to read again.
+            let readers = if property == Some(oca_root::PROP_LOCK_STATE) {
+                Readers::All
+            } else {
+                locks.readers(raised.emitter)
+            };
+            if readers == Readers::Nobody {
+                continue;
+            }
             let plain = Some((raised.emitter, raised.event, None));
-            let filtered = changed_property(raised.event, &raised.data)
-                .map(|p| (raised.emitter, raised.event, Some(p)));
+            let filtered = property.map(|p| (raised.emitter, raised.event, Some(p)));
             for key in [plain, filtered].into_iter().flatten() {
                 if let Some(holders) = self.by_key.get(&key) {
+                    let holders = Self::of_readers(holders, readers);
                     let target = Target {
                         sessions: &mut *sessions,
                         full: &mut full,
@@ -465,17 +480,36 @@ impl Subscriptions {
         (full.into_iter().collect(), dropped)
     }
 
+    /// `holders` with the one session to walk them for, when `readers` is
+    /// one session.
+    fn of_readers(
+        holders: &BTreeMap<Holder, Held>,
+        readers: Readers,
+    ) -> (&BTreeMap<Holder, Held>, Option<SessionId>) {
+        match readers {
+            Readers::Only(s) => (holders, Some(s)),
+            _ => (holders, None),
+        }
+    }
+
     /// Queues `raised` for `holders` (all under one key); the number of
     /// notifications that did not encode. A session that is gone or is full is passed over with one jump past its
     /// holders, not a walk through them.
     fn deliver_one(
         raised: &RaisedEvent,
-        holders: &BTreeMap<Holder, Held>,
+        (holders, only): (&BTreeMap<Holder, Held>, Option<SessionId>),
         target: Target<'_>,
     ) -> u32 {
         let mut dropped: u32 = 0;
-        let mut rest = holders.range::<Holder, _>(..);
+        // One session's holders are side by side: only they are walked.
+        let mut rest = match only {
+            Some(s) => holders.range(Holder::first_of(s)..),
+            None => holders.range::<Holder, _>(..),
+        };
         while let Some((holder, held)) = rest.next() {
+            if only.is_some_and(|s| s != holder.session) {
+                break;
+            }
             #[cfg(test)]
             tests::count_visit();
             let session = match target.sessions.get_mut(&holder.session) {
@@ -854,7 +888,7 @@ mod tests {
             })
             .collect();
         let (v0, c0) = (visits(), comparisons());
-        let (closing, dropped) = t.deliver(&events, &mut sessions, LIMIT, 0);
+        let (closing, dropped) = t.deliver(&events, &mut sessions, &Locks::new(), LIMIT, 0);
         let (spent_visits, spent_comparisons) = (visits() - v0, comparisons() - c0);
         assert_eq!((closing, dropped), (full, 0));
         let mut framer = anyway_control_ocp1::Framer::new(LIMIT);

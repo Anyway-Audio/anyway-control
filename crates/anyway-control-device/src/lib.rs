@@ -168,7 +168,7 @@ pub const PROVISIONAL: &[&str] = &[
     "a lock ends when its session ends, however the session ends",
     "a command PDU's events are delivered before the session is closed for passing max_queued_bytes, so the end of its locks is announced last",
     "subscriptions ignore locks: an object under another session's lock still takes subscriptions through the subscription manager",
-    "notifications ignore locks: an object under another session's LockNoReadWrite still notifies every subscriber, property values included",
+    "what an object under LockNoReadWrite raises goes to the lockholder's subscriptions only (AES70-1-2024 clause 26 rule 5: only the lockholder reads it, and a notification is a read), every event of it and not property changes alone; a LockNoReadWrite on the device manager does so for every object (rule 10), and an object's own lock by another session then leaves nobody to be sent it (rule 11); the change of the lock state itself (property 1.6) is sent to every subscriber, as any session may call GetLockState; what was withheld is not sent once the lock ends: the others read again; LockNoWrite withholds nothing; the lock in force when the notifications are queued decides, which is after every command of the PDU that raised them",
     "a worker or agent in no block (the root block) answers owner 0",
     "a worker or agent in no block has empty role and object-number paths",
     "a path runs from the root block's member down to the object; the root block is not in it",
