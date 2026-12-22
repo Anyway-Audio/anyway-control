@@ -44,6 +44,8 @@ cargo clippy -p anyway-control-nmos-net --all-targets --all-features -- -D warni
 cargo test -p anyway-control-nmos --all-features
 cargo test -p anyway-control-nmos-net --all-features
 cargo check -p anyway-control-nmos-net --no-default-features
+# IS-12 without the registry (and its schemas and their validator).
+cargo check -p anyway-control-nmos-net --no-default-features --features is12
 # Each crate alone, with only its own features and dev-dependencies: in
 # the workspace's build a dev-dependency's features are unified for all
 # (anyway-control-discovery's anyway-control-net with controller, say), which could hide a
