@@ -17,7 +17,11 @@
 //! forms: the gzipped one is sent, with `Content-Encoding: gzip`, when the
 //! request's `Accept-Encoding` takes gzip, the plain one otherwise; when
 //! only the gzipped one exists and the request does not take gzip, the
-//! answer is 406. Every answer has `Content-Length`,
+//! answer is 406. A file is sent with an `ETag` of its bytes (each form of
+//! a path has its own), and a request whose `If-None-Match` names it (or
+//! is `*`) is answered 304 with no body: with `Cache-Control: no-cache` a
+//! browser asks each time, and a file it holds is not sent again. Every
+//! answer but a 304 has `Content-Length`; every answer has
 //! `Cache-Control: no-cache`, `X-Content-Type-Options: nosniff`,
 //! `Referrer-Policy: no-referrer`, `Cross-Origin-Resource-Policy:
 //! same-origin` and `Connection: close`: one request per connection, no
@@ -1282,6 +1286,7 @@ fn reason(status: u16) -> &'static str {
         403 => "Forbidden",
         404 => "Not Found",
         405 => "Method Not Allowed",
+        304 => "Not Modified",
         406 => "Not Acceptable",
         408 => "Request Timeout",
         426 => "Upgrade Required",
@@ -1308,7 +1313,9 @@ async fn answer<S: AsyncRead + AsyncWrite + Unpin>(
     let _ = write!(head, "HTTP/1.1 {} {}\r\n", a.status, reason(a.status));
     match a.file {
         Some(file) => {
-            body = file.bytes;
+            // A 304 has the file's head and no body.
+            body = if a.status == 304 { &[] } else { file.bytes };
+            let _ = write!(head, "ETag: {}\r\n", etag(file));
             let _ = write!(head, "Content-Type: {}\r\n", file.content_type);
             if file.gzip {
                 head.push_str("Content-Encoding: gzip\r\n");
@@ -1336,7 +1343,9 @@ async fn answer<S: AsyncRead + AsyncWrite + Unpin>(
             head.push_str("Content-Type: text/plain; charset=utf-8\r\n");
         }
     }
-    let _ = write!(head, "Content-Length: {}\r\n", body.len());
+    if a.status != 304 {
+        let _ = write!(head, "Content-Length: {}\r\n", body.len());
+    }
     if !a.extra.is_empty() {
         let _ = write!(head, "{}\r\n", a.extra);
     }
@@ -1434,6 +1443,38 @@ fn tokens<'h>(
             .split(',')
             .map(|t| t.trim_matches([' ', '\t']))
     })
+}
+
+/// At most this many files' tags are kept (a server's files are few; past it a tag is worked
+/// out anew on each request).
+const ETAGS_KEPT: usize = 1024;
+
+/// A file's entity tag, a strong one: `"<length>-<hash>"` in hexadecimal, the hash FNV-1a
+/// (64 bits) of its bytes as sent (the gzipped form's tag is of the gzipped bytes). It tells
+/// one build of a file from the next, not a forged file from the true one. Worked out once for
+/// each file (its bytes are `'static`, so their place and length name them) and kept.
+fn etag(file: &File) -> String {
+    use std::collections::HashMap;
+    use std::sync::{Mutex, OnceLock};
+    static KEPT: OnceLock<Mutex<HashMap<(usize, usize), u64>>> = OnceLock::new();
+    let key = (file.bytes.as_ptr() as usize, file.bytes.len());
+    let kept = KEPT.get_or_init(Default::default);
+    let known = kept
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .get(&key)
+        .copied();
+    let hash = known.unwrap_or_else(|| {
+        let hash = file.bytes.iter().fold(0xcbf2_9ce4_8422_2325_u64, |h, &b| {
+            (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
+        });
+        let mut kept = kept.lock().unwrap_or_else(|p| p.into_inner());
+        if kept.len() < ETAGS_KEPT {
+            kept.insert(key, hash);
+        }
+        hash
+    });
+    format!("\"{:x}-{hash:016x}\"", file.bytes.len())
 }
 
 /// Whether the `Accept-Encoding` fields take gzip.
@@ -1606,8 +1647,13 @@ fn route(head: &[u8], options: &WebOptions) -> Route {
         (_, Some(p)) => p,
         (Some(_), None) => return refuse(406),
     };
+    // Held by the client as it is (RFC 9110 13.1.2: `*`, or a tag that names these bytes; the
+    // comparison is weak, so `W/` is dropped): not sent again.
+    let tag = etag(file);
+    let held = tokens(headers, "if-none-match")
+        .any(|t| t == "*" || t.strip_prefix("W/").unwrap_or(t) == tag);
     Route::Answer(Answer {
-        status: 200,
+        status: if held { 304 } else { 200 },
         head_only,
         file: Some(file),
         made: None,

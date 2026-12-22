@@ -7,6 +7,10 @@ release may break the API; each break is marked "Breaking".
 Primo Mobile was renamed Anyway Control on 2026-12-17. Entries below this
 note were written under the old names and stay as written.
 
+## Unreleased
+
+- `anyway-control-net` (feature `web`): a file is sent with an `ETag` (a strong tag of its bytes: its length and an FNV-1a hash, each form of a path its own), and a request whose `If-None-Match` names it, or is `*`, is answered `304 Not Modified` with the file's head and no body or `Content-Length`. Every answer is still `Cache-Control: no-cache`, so a browser asks each time and a file it holds is not sent again (Anyway Route's F40: a page of about 430 KB is fetched once, not at each open). No API change.
+
 ## 0.1.0-beta.7 (2026-12-22), OcaControlNetwork, served DeviceRole, AnywayEngine v3 PTP guards
 
 - `.github/workflows/publish.yml` takes a required `tag` input and publishes that tag's code (annotated, on main's history, every listed version equal to the tag's), as Anyway Route's does; docs/RELEASING.md says so. `anyway-dns` stays at `=0.1.0-beta.4` (its source is not in this repository).
