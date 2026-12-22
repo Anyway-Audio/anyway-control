@@ -90,6 +90,20 @@ sent first.
   IS-09 System API.
 - Times are the system clock moved to TAI by a fixed 37 s, not PTP.
 
+### A registry on loopback only, and names
+
+A registry started on a loopback address is meant to be read from this
+machine only. The `Host` check that keeps a web page from reaching it by a
+name of its own takes `.local` names today whatever address the connection
+came to. So somebody on the local network who can answer multicast DNS can
+make a `.local` name resolve to 127.0.0.1 in a browser on this machine,
+and a page of theirs can then read (not change) a loopback-only registry.
+`anyway-http` decides this per connection (a connection that came to a
+loopback address takes loopback names only), and the registry has that
+rule when it moves onto `anyway-http` with anyway-base 0.1.0-beta.10.
+Until then: a loopback-only registry is not a secret from a hostile local
+network.
+
 ## Running the AMWA NMOS Testing Tool against it
 
 Start the registry for the tool with:

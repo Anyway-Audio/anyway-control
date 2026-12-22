@@ -126,8 +126,14 @@ assert!(!sender.locked());
   activation) and the patch stays staged: IS-05 stages before it
   activates. Checks that can refuse beforehand belong in the face's
   `check_sender` and `check_receiver`, which leave staged unchanged.
-- IS-04 v1.2 and older, IS-05 v1.0, BCP-004-01 receiver capabilities,
-  IS-08, IS-10, IS-12: not yet.
+- IS-04 v1.2 and older for a Node (the registry serves them), IS-05
+  v1.0, IS-08, IS-10, IS-12: not yet.
+- BCP-004-01 (`bcp004`): a verdict is "satisfied" only when every
+  constraint of a set was evaluated, and "not satisfied" only when one
+  was evaluated and failed. A constraint on a parameter the crate has no
+  name for, an unknown keyword or a malformed value gives "unknown",
+  with what was not evaluated. The caller gives the stream's parameters
+  (`StreamParams`); the crate does not read an SDP for them.
 
 ## Rust version
 

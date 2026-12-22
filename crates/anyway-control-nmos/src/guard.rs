@@ -58,8 +58,9 @@ pub fn is_json(content_type: Option<&str>) -> bool {
 }
 
 /// Whether a `Host` header names this server: an IPv4 address, an IPv6
-/// address in brackets, `localhost`, or one of `names` (ASCII case
-/// ignored, a final dot ignored), each with or without a port.
+/// address in brackets, `localhost`, a `.local` name (multicast DNS), or
+/// one of `names` (ASCII case ignored, a final dot ignored), each with or
+/// without a port.
 pub fn host_allowed(host: &str, names: &[String]) -> bool {
     let name = if let Some(rest) = host.strip_prefix('[') {
         let Some((inside, after)) = rest.split_once(']') else {
@@ -84,6 +85,14 @@ pub fn host_allowed(host: &str, names: &[String]) -> bool {
         return true;
     }
     let name = name.strip_suffix('.').unwrap_or(name);
+    // A multicast DNS name: it is answered on the link only, so a page
+    // elsewhere cannot make one point here.
+    let lower = name.to_ascii_lowercase();
+    if let Some(labels) = lower.strip_suffix(".local") {
+        let label_ok =
+            |l: &str| !l.is_empty() && l.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-');
+        return labels.split('.').all(label_ok);
+    }
     name.eq_ignore_ascii_case("localhost")
         || names
             .iter()
@@ -169,6 +178,9 @@ mod tests {
             "LOCALHOST:8080",
             "desk.example",
             "desk.example.:80",
+            "studio-a.local",
+            "Studio-A.LOCAL:3212",
+            "a.b.local.",
         ] {
             assert!(host_allowed(ok, &names), "{ok}");
         }
@@ -185,6 +197,11 @@ mod tests {
             "[192.0.2.1]",
             "localhost.evil.example",
             "desk.example.evil.example",
+            ".local",
+            "a..local",
+            "a_b.local",
+            "studio.local.evil.example",
+            "studio.localx",
         ] {
             assert!(!host_allowed(bad, &names), "{bad}");
         }
