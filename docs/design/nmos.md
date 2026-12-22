@@ -296,6 +296,9 @@ is a second view of it, never a second state.
   Sender's Source (and each sound-device output group). `/io`, `/inputs`,
   `/outputs` with `caps`, `/map/active`, `/map/activations` (immediate and
   scheduled, on the same activation machine as IS-05).
+- Built on 2026-12-22, with a controller's side and IS-09's server:
+  [the design and plan](plans/nmos-is08-is09.md), which goes before this
+  section where they differ (what the Inputs and Outputs are).
 - Model and handler in `anyway-control-nmos` (`is08`), the map itself read and
   written through a trait the platform implements, as `api::Face` does for
   IS-05. The Device lists `urn:x-nmos:control:cm-ctrl/v1.0`.
