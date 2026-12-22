@@ -145,7 +145,9 @@ own copies of the specifications at the commits above.
 - **The 26 failures against Anyway Route have one cause**: the suite sets
   user labels, and Anyway Route refuses them (see "What can be changed").
   The first is `test_11`; every later test that reads the model repeats its
-  message, "expected notifications not received in time".
+  message, "expected notifications not received in time". Anyway Route
+  changed to take labels, for this one run only, gives 118 Pass and 0 Fail,
+  as the example does.
 - Could Not Test: twelve are the classes and datatypes of the device
   configuration and identification feature sets, which are not used; the
   others are for what the model has none of (a class of our own, a
