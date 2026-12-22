@@ -34,6 +34,9 @@ default = []
 # Module registry: the IS-04 Registration API and Query API with no I/O,
 # and the AMWA IS-04 schemas of v1.0 to v1.3 compiled in.
 registry = ["dep:boon"]
+# Module controller: the controller's side with no I/O (the mirror of a
+# registry or a Node, and what follows it).
+controller = []
 
 [dev-dependencies]
 # A JSON Schema validator (draft-04 to 2020-12) in Rust, MIT OR Apache-2.0:
@@ -47,6 +50,10 @@ regex = "1.13.2"
 [[test]]
 name = "registry"
 required-features = ["registry"]
+
+[[test]]
+name = "mirror"
+required-features = ["controller", "registry"]
 
 # As the other published crates.
 [package.metadata.docs.rs]

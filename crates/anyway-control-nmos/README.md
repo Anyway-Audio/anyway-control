@@ -37,6 +37,13 @@ passed in, and answers come back as values.
   409 and 5xx cases, failover with a heartbeat first, exponential backoff,
   unregistration children first; registries picked from their TXT records.
 
+- **A controller's mirror** (feature `controller`,
+  `controller::mirror::Mirror`): a copy of what a registry's Query API,
+  or one Node's Node API, holds, kept current by subscriptions or by
+  reading it again, and said to be stale when it is not. No I/O: it
+  gives out the calls to make and is given their answers. Everything a
+  source sends is bounded (`controller::mirror::Config`).
+
 - **An IS-04 registry** (feature `registry`, `registry::Registry`): the
   Registration API and the Query API of v1.0 to v1.3 as a request handler,
   still with no I/O. Registrations are checked against the AMWA schemas of

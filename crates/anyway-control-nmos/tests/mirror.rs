@@ -1,0 +1,1091 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 Chase Fiore
+
+//! The mirror against this crate's own registry, both with no I/O: every
+//! call the mirror asks for is answered by `Registry::handle`, and every
+//! Grain the registry gives is fed to the mirror. Then against made-up
+//! answers, for what a hostile or broken source does.
+
+mod support;
+
+use std::collections::BTreeMap;
+use std::time::Duration;
+
+use anyway_control_nmos::api::Request;
+use anyway_control_nmos::controller::mirror::{
+    Api, Call, CallId, Change, Closed, Config, Failure, Freshness, HttpAnswer, LinkFault, Mirror,
+    Mode, Outcome, PolledWhy, SocketId, Source, StaleReason,
+};
+use anyway_control_nmos::controller::Kind;
+use anyway_control_nmos::id::Uuid;
+use anyway_control_nmos::registry::{self, ConnectionId, Now, Outgoing, Registry};
+use anyway_control_nmos::TaiTime;
+use serde_json::{json, Value};
+use support::{engine, t};
+
+const HOST: &str = "192.0.2.5:8010";
+
+fn source(api: Api) -> Source {
+    Source {
+        api,
+        addr: HOST.parse().unwrap(),
+    }
+}
+
+fn base() -> TaiTime {
+    t(1_800_000_000, 0)
+}
+
+/// A registry, a mirror of it, and the wires between them.
+struct Rig {
+    r: Registry,
+    m: Mirror,
+    now: TaiTime,
+    sockets: BTreeMap<SocketId, ConnectionId>,
+    /// The registry answers 404 to a request for a subscription.
+    no_subscriptions: bool,
+    /// Every call the mirror asked for.
+    calls: Vec<Call>,
+}
+
+fn resources() -> Vec<(&'static str, Value)> {
+    let e = engine();
+    fn j<T: serde::Serialize>(v: &T) -> Value {
+        serde_json::to_value(v).unwrap()
+    }
+    let mut out = vec![("node", j(&e.node)), ("device", j(&e.device))];
+    out.extend(e.sources.iter().map(|x| ("source", j(x))));
+    out.extend(e.flows.iter().map(|x| ("flow", j(x))));
+    out.extend(e.senders.iter().map(|x| ("sender", j(x))));
+    out.extend(e.receivers.iter().map(|x| ("receiver", j(x))));
+    out
+}
+
+/// A Source of the engine's Device, numbered.
+fn numbered(n: u32, label: &str) -> Value {
+    let template = resources()
+        .into_iter()
+        .find(|(kind, _)| *kind == "source")
+        .unwrap()
+        .1;
+    let mut s = template;
+    s["id"] = json!(format!("5a5a5a5a-0000-4000-8000-{n:012x}"));
+    s["label"] = json!(label);
+    s
+}
+
+fn rig_with(api: Api, config: Config) -> Rig {
+    let mut rc = registry::Config::new(Uuid::new_v4([0x77; 16]));
+    // No Node of these tests sends heartbeats.
+    rc.expiry = Duration::from_secs(86_400);
+    Rig {
+        r: Registry::new(rc).unwrap(),
+        m: Mirror::new(source(api), config, 7),
+        now: base(),
+        sockets: BTreeMap::new(),
+        no_subscriptions: false,
+        calls: Vec::new(),
+    }
+}
+
+fn rig() -> Rig {
+    rig_with(Api::Query, Config::default())
+}
+
+impl Rig {
+    fn mono(&self) -> Duration {
+        self.now.checked_sub(base()).unwrap().as_duration()
+    }
+
+    fn at(&self) -> Now {
+        Now::new(self.now, self.mono())
+    }
+
+    fn advance(&mut self, d: Duration) {
+        self.now = self.now.checked_add(TaiTime::from_duration(d)).unwrap();
+    }
+
+    fn tick(&mut self) -> Now {
+        self.advance(Duration::from_millis(1));
+        self.at()
+    }
+
+    fn post(&mut self, kind: &str, data: &Value) {
+        let now = self.tick();
+        let text = json!({"type": kind, "data": data}).to_string();
+        let r = self.r.handle(
+            &Request::new("POST", "/x-nmos/registration/v1.3/resource")
+                .with_host(HOST)
+                .with_json(text.as_bytes()),
+            now,
+        );
+        assert!(
+            r.status == 200 || r.status == 201,
+            "{kind}: {}",
+            String::from_utf8_lossy(&r.body)
+        );
+    }
+
+    fn delete(&mut self, plural: &str, id: &str) {
+        let now = self.tick();
+        let path = format!("/x-nmos/registration/v1.3/resource/{plural}/{id}");
+        let r = self
+            .r
+            .handle(&Request::new("DELETE", &path).with_host(HOST), now);
+        assert_eq!(r.status, 204, "{path}");
+    }
+
+    fn register_all(&mut self) {
+        for (kind, data) in resources() {
+            self.post(kind, &data);
+        }
+    }
+
+    fn deliver(&mut self, out: Vec<Outgoing>) {
+        for o in out {
+            let socket = self
+                .sockets
+                .iter()
+                .find(|(_, c)| **c == o.connection)
+                .map(|(s, _)| *s);
+            if let Some(socket) = socket {
+                let now = self.mono();
+                self.m.grain(now, socket, &o.text);
+            }
+        }
+    }
+
+    /// Does one thing the mirror asked for.
+    fn perform(&mut self, call: Call) {
+        self.calls.push(call.clone());
+        match call {
+            Call::Http {
+                id,
+                method,
+                target,
+                body,
+                ..
+            } => {
+                let now = self.tick();
+                let mut req = Request::new(method, &target).with_host(HOST);
+                let body = body.unwrap_or_default();
+                if method == "POST" {
+                    req = req.with_json(&body);
+                }
+                let outcome = if self.no_subscriptions && target.ends_with("/subscriptions") {
+                    Outcome::Answer(HttpAnswer {
+                        status: 404,
+                        paging_until: None,
+                        body: Vec::new(),
+                    })
+                } else {
+                    let r = self.r.handle(&req, now);
+                    Outcome::Answer(HttpAnswer {
+                        status: r.status,
+                        paging_until: r
+                            .headers
+                            .iter()
+                            .find(|(name, _)| *name == "X-Paging-Until")
+                            .map(|(_, v)| v.clone()),
+                        body: r.body,
+                    })
+                };
+                let now = self.mono();
+                self.m.answer(now, id, outcome);
+            }
+            Call::Open { socket, target, .. } => {
+                let now = self.tick();
+                let mono = self.mono();
+                match self.r.websocket_target(&target) {
+                    Some(subscription) => {
+                        let (connection, out) = self.r.connect(subscription, now).unwrap();
+                        self.sockets.insert(socket, connection);
+                        self.m.opened(mono, socket);
+                        self.deliver(out);
+                    }
+                    None => self.m.closed(mono, socket, Closed::Other),
+                }
+            }
+            Call::Close { socket } => {
+                if let Some(connection) = self.sockets.remove(&socket) {
+                    self.r.disconnect(connection);
+                }
+            }
+        }
+    }
+
+    /// Runs both sides until neither has anything to do at this time.
+    fn settle(&mut self) {
+        for _ in 0..10_000 {
+            let now = self.mono();
+            if let Some(call) = self.m.poll(now) {
+                self.perform(call);
+                continue;
+            }
+            let at = self.at();
+            let out = self.r.poll(at);
+            if out.is_empty() {
+                return;
+            }
+            self.deliver(out);
+        }
+        panic!("the mirror and the registry never settled");
+    }
+
+    /// Lets time pass, then settles.
+    fn pass(&mut self, d: Duration) {
+        self.advance(d);
+        self.settle();
+    }
+
+    /// What the registry's Query API lists for `kind`, by ID.
+    fn listed(&mut self, kind: Kind) -> BTreeMap<String, Value> {
+        let now = self.tick();
+        let path = format!("/x-nmos/query/v1.3/{}?paging.limit=1000", kind.plural());
+        let r = self
+            .r
+            .handle(&Request::new("GET", &path).with_host(HOST), now);
+        assert_eq!(r.status, 200);
+        let items: Vec<Value> = serde_json::from_slice(&r.body).unwrap();
+        items
+            .into_iter()
+            .map(|v| (v["id"].as_str().unwrap().to_string(), v))
+            .collect()
+    }
+
+    fn held(&self, kind: Kind) -> BTreeMap<String, Value> {
+        self.m
+            .iter(kind)
+            .map(|(id, e)| (id.to_string(), serde_json::from_str(&e.text).unwrap()))
+            .collect()
+    }
+
+    /// The mirror holds exactly what a fresh read of the registry gives.
+    fn assert_equal(&mut self) {
+        let mut count = 0;
+        for kind in Kind::ALL {
+            let listed = self.listed(kind);
+            assert_eq!(self.held(kind), listed, "{kind:?}");
+            count += listed.len();
+        }
+        assert_eq!(self.m.len(), count);
+        let bytes: usize = Kind::ALL
+            .iter()
+            .flat_map(|k| self.m.iter(*k))
+            .map(|(_, e)| e.text.len())
+            .sum();
+        assert_eq!(self.m.bytes(), bytes);
+    }
+}
+
+fn id_of(v: &Value) -> Uuid {
+    v["id"].as_str().unwrap().parse().unwrap()
+}
+
+#[test]
+fn a_subscribed_mirror_holds_what_the_registry_holds_and_follows_it() {
+    let mut b = rig();
+    b.register_all();
+    assert_eq!(b.m.freshness(), Freshness::Syncing);
+    b.settle();
+    assert_eq!(b.m.freshness(), Freshness::Live);
+    assert_eq!(b.m.mode(), Mode::Subscribed);
+    b.assert_equal();
+    assert_eq!(b.m.len(), resources().len());
+    // Six subscriptions were asked for, one for each kind, and six
+    // WebSockets opened at the registry's own address.
+    let posts = b
+        .calls
+        .iter()
+        .filter(|c| matches!(c, Call::Http { method: "POST", .. }));
+    assert_eq!(posts.count(), 6);
+    let opens: Vec<_> = b
+        .calls
+        .iter()
+        .filter_map(|c| match c {
+            Call::Open { addr, .. } => Some(*addr),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(opens, vec![HOST.parse().unwrap(); 6]);
+    // Everything is new to the caller, once.
+    let events = b.m.take_events();
+    assert!(!events.overflowed);
+    assert_eq!(events.changes.len(), resources().len());
+    assert!(events.changes.iter().all(|(_, _, c)| *c == Change::Added));
+    assert!(b.m.take_events().changes.is_empty());
+
+    // A change, an addition and a removal come as Grains.
+    let all = resources();
+    let (_, mut sender) = all.iter().find(|(k, _)| *k == "sender").unwrap().clone();
+    sender["label"] = json!("renamed\u{7}");
+    sender["version"] = json!("1800000100:0");
+    b.post("sender", &sender);
+    let extra = numbered(1, "one more");
+    b.post("source", &extra);
+    let (_, receiver) = all.iter().find(|(k, _)| *k == "receiver").unwrap().clone();
+    b.delete("receivers", receiver["id"].as_str().unwrap());
+    b.pass(Duration::from_millis(200));
+    b.assert_equal();
+    assert_eq!(b.m.freshness(), Freshness::Live);
+    let entry = b.m.get(Kind::Sender, id_of(&sender)).unwrap();
+    assert_eq!(entry.label, "renamed ");
+    assert_eq!(entry.version, Some(t(1_800_000_100, 0)));
+    let mut changes = b.m.take_events().changes;
+    changes.sort_by_key(|(kind, _, _)| *kind);
+    assert_eq!(
+        changes,
+        vec![
+            (Kind::Source, id_of(&extra), Change::Added),
+            (Kind::Sender, id_of(&sender), Change::Changed),
+            (Kind::Receiver, id_of(&receiver), Change::Removed),
+        ]
+    );
+}
+
+/// After any sequence of changes, fed as the Grains the registry sends,
+/// the mirror equals a fresh read.
+#[test]
+fn after_any_sequence_of_grains_the_mirror_equals_a_fresh_read() {
+    for seed in 1..=20u64 {
+        let mut b = rig();
+        b.register_all();
+        b.settle();
+        let mut rng = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1;
+        let mut next = move || {
+            rng ^= rng << 13;
+            rng ^= rng >> 7;
+            rng ^= rng << 17;
+            rng
+        };
+        let mut present = [false; 12];
+        for step in 0..120 {
+            let n = (next() % 12) as usize;
+            match next() % 4 {
+                0 | 1 => {
+                    b.post("source", &numbered(n as u32, &format!("s{n} at {step}")));
+                    present[n] = true;
+                }
+                2 if present[n] => {
+                    let id = format!("5a5a5a5a-0000-4000-8000-{n:012x}");
+                    b.delete("sources", &id);
+                    present[n] = false;
+                }
+                // Now and then, the Grains are let through mid-way.
+                _ => b.pass(Duration::from_millis(next() % 150)),
+            }
+        }
+        b.pass(Duration::from_millis(200));
+        b.assert_equal();
+        assert_eq!(b.m.freshness(), Freshness::Live, "seed {seed}");
+    }
+}
+
+#[test]
+fn a_lost_socket_is_said_as_stale_and_ends_in_a_full_sync() {
+    let mut b = rig();
+    b.register_all();
+    b.settle();
+    let lost_at = b.mono();
+    // One of the six WebSockets closes.
+    let (socket, connection) = b.sockets.iter().next().map(|(s, c)| (*s, *c)).unwrap();
+    b.r.disconnect(connection);
+    b.sockets.remove(&socket);
+    b.m.closed(lost_at, socket, Closed::Other);
+    assert_eq!(
+        b.m.freshness(),
+        Freshness::Stale {
+            since: Some(lost_at),
+            reason: StaleReason::SocketClosed
+        }
+    );
+    // What was held is kept, and nothing is asked before the backoff
+    // (half a second to a second) but the closing of the other five.
+    assert_eq!(b.m.len(), resources().len());
+    b.calls.clear();
+    b.settle();
+    assert_eq!(b.calls.len(), 5);
+    assert!(b.calls.iter().all(|c| matches!(c, Call::Close { .. })));
+    let wake = b.m.wake_at(b.mono()).unwrap();
+    let wait = wake - b.mono();
+    assert!(wait >= Duration::from_millis(500) && wait <= Duration::from_secs(1));
+    // Meanwhile the registry changes.
+    let (_, receiver) = resources()
+        .into_iter()
+        .find(|(k, _)| *k == "receiver")
+        .unwrap();
+    b.delete("receivers", receiver["id"].as_str().unwrap());
+    b.post("source", &numbered(3, "while away"));
+    b.pass(Duration::from_millis(400));
+    assert!(matches!(b.m.freshness(), Freshness::Stale { .. }));
+    assert!(
+        b.m.get(Kind::Receiver, id_of(&receiver)).is_some(),
+        "kept while stale"
+    );
+    // After the backoff: a sync from the start, then live and equal.
+    b.pass(Duration::from_millis(700));
+    assert_eq!(b.m.freshness(), Freshness::Live);
+    b.assert_equal();
+    assert!(b.m.get(Kind::Receiver, id_of(&receiver)).is_none());
+}
+
+#[test]
+fn the_backoff_doubles_to_its_bound() {
+    let mut m = Mirror::new(source(Api::Query), Config::default(), 3);
+    let mut now = Duration::ZERO;
+    let mut waits = Vec::new();
+    for _ in 0..9 {
+        let Some(Call::Http { id, .. }) = m.poll(now) else {
+            panic!("a subscription request was due");
+        };
+        // The other five are asked for too; one failure ends them all.
+        while m.poll(now).is_some() {}
+        m.answer(now, id, Outcome::Failed(Failure::NoConnection));
+        assert_eq!(
+            m.freshness(),
+            Freshness::Stale {
+                since: None,
+                reason: StaleReason::Call(Failure::NoConnection)
+            }
+        );
+        assert_eq!(m.poll(now), None);
+        let wake = m.wake_at(now).unwrap();
+        waits.push(wake - now);
+        now = wake;
+    }
+    for (i, wait) in waits.iter().enumerate() {
+        let full = Duration::from_secs(1 << i.min(6));
+        assert!(*wait >= full / 2 && *wait <= full, "{i}: {wait:?}");
+    }
+}
+
+#[test]
+fn a_registry_without_subscriptions_is_read_by_pages() {
+    let mut config = Config::default();
+    config.page_limit = 3;
+    let mut b = rig_with(Api::Query, config);
+    b.no_subscriptions = true;
+    b.register_all();
+    for n in 0..10 {
+        b.post("source", &numbered(n, &format!("s{n}")));
+    }
+    b.settle();
+    assert_eq!(b.m.mode(), Mode::Polled(PolledWhy::NoSubscriptions));
+    assert_eq!(b.m.freshness(), Freshness::Live);
+    b.assert_equal();
+    let stats = b.m.last_walk().unwrap();
+    // Twelve Sources in pages of three: four pages and the empty one.
+    let gets = b.calls.iter().filter(
+        |c| matches!(c, Call::Http { method: "GET", target, .. } if target.contains("/sources?")),
+    );
+    assert_eq!(gets.count(), 5);
+    assert!(stats.calls >= 11 && stats.bytes > 0);
+    assert_eq!(stats.next_in, Duration::from_secs(5));
+    // No `Link` was followed: every target is of the mirror's own making.
+    assert!(b.calls.iter().all(|c| match c {
+        Call::Http { target, .. } => target.starts_with("/x-nmos/query/v1.3/"),
+        _ => true,
+    }));
+
+    // Nothing is asked until the next walk is due; then a removal and a
+    // change are found.
+    b.delete("sources", "5a5a5a5a-0000-4000-8000-000000000004");
+    b.post("source", &numbered(5, "changed"));
+    b.calls.clear();
+    b.pass(Duration::from_secs(4));
+    assert!(b.calls.is_empty());
+    assert_eq!(b.m.wake_at(b.mono()).map(|w| w > b.mono()), Some(true));
+    b.pass(Duration::from_secs(2));
+    b.assert_equal();
+    assert_eq!(b.m.freshness(), Freshness::Live);
+}
+
+// ---- Made-up answers. ----
+
+fn ok(body: Value) -> Outcome {
+    Outcome::Answer(HttpAnswer {
+        status: 200,
+        paging_until: None,
+        body: body.to_string().into_bytes(),
+    })
+}
+
+fn page(body: Value, until: &str) -> Outcome {
+    Outcome::Answer(HttpAnswer {
+        status: 200,
+        paging_until: Some(until.into()),
+        body: body.to_string().into_bytes(),
+    })
+}
+
+fn thing(n: u32) -> Value {
+    json!({"id": format!("00000000-0000-4000-8000-{n:012x}"), "label": format!("thing {n}"), "version": "1:0"})
+}
+
+fn http(m: &mut Mirror, now: Duration) -> (CallId, String) {
+    match m.poll(now) {
+        Some(Call::Http { id, target, .. }) => (id, target),
+        other => panic!("an HTTP call was due, not {other:?}"),
+    }
+}
+
+/// A Node API walk: `self` is one object, the five lists are not paged.
+fn node_walk(m: &mut Mirror, now: Duration, lists: [Value; 5]) {
+    let (id, target) = http(m, now);
+    assert_eq!(target, "/x-nmos/node/v1.3/self");
+    m.answer(now, id, ok(thing(1)));
+    for (list, name) in
+        lists
+            .into_iter()
+            .zip(["devices", "sources", "flows", "senders", "receivers"])
+    {
+        let (id, target) = http(m, now);
+        assert_eq!(target, format!("/x-nmos/node/v1.3/{name}"));
+        m.answer(now, id, ok(list));
+    }
+    // The removals of what was not seen are done in the polls after.
+    while m.poll(now).is_some() {}
+}
+
+#[test]
+fn a_node_api_is_walked_and_what_is_gone_is_removed() {
+    let mut m = Mirror::new(source(Api::Node), Config::default(), 1);
+    assert_eq!(m.mode(), Mode::Polled(PolledWhy::NodeApi));
+    let now = Duration::from_secs(10);
+    let empty = || json!([]);
+    node_walk(
+        &mut m,
+        now,
+        [
+            json!([thing(2)]),
+            json!([thing(3), thing(4)]),
+            empty(),
+            empty(),
+            json!([thing(5)]),
+        ],
+    );
+    assert_eq!(m.freshness(), Freshness::Live);
+    assert_eq!(m.len(), 5);
+    assert_eq!(m.iter(Kind::Source).count(), 2);
+    assert_eq!(m.take_events().changes.len(), 5);
+    // Not before the interval.
+    assert_eq!(m.poll(now + Duration::from_secs(4)), None);
+    assert_eq!(m.wake_at(now), Some(now + Duration::from_secs(5)));
+    // The next walk: a Source is gone, the Receiver changed.
+    let later = now + Duration::from_secs(5);
+    let mut changed = thing(5);
+    changed["label"] = json!("other");
+    node_walk(
+        &mut m,
+        later,
+        [
+            json!([thing(2)]),
+            json!([thing(4)]),
+            empty(),
+            empty(),
+            json!([changed]),
+        ],
+    );
+    assert_eq!(m.len(), 4);
+    let id = |n: u32| id_of(&thing(n));
+    assert_eq!(
+        m.take_events().changes,
+        vec![
+            (Kind::Source, id(3), Change::Removed),
+            (Kind::Receiver, id(5), Change::Changed),
+        ]
+    );
+}
+
+#[test]
+fn the_interval_grows_with_the_time_and_the_size_of_a_walk() {
+    // A walk that took 3 s: the next begins 30 s after its end.
+    let mut m = Mirror::new(source(Api::Node), Config::default(), 1);
+    let start = Duration::from_secs(100);
+    let (id, _) = http(&mut m, start);
+    m.answer(start, id, ok(thing(1)));
+    for step in 1..=5u64 {
+        let now = start + Duration::from_millis(600 * step);
+        let (id, _) = http(&mut m, now);
+        m.answer(now, id, ok(json!([])));
+    }
+    let end = start + Duration::from_secs(3);
+    let stats = m.last_walk().unwrap();
+    assert_eq!(stats.took, Duration::from_secs(3));
+    assert_eq!(stats.next_in, Duration::from_secs(30));
+    assert_eq!(m.poll(end + Duration::from_secs(29)), None);
+    assert!(m.poll(end + Duration::from_secs(30)).is_some());
+
+    // A walk of 4 MiB at 256 KiB/s: 16 s. And never more than the bound
+    // (the same walk at 1 KiB/s would be over an hour: 300 s).
+    for (rate, want) in [(256usize << 10, 16), (1 << 10, 300)] {
+        let bytes = 4usize << 20;
+        let mut config = Config::default();
+        config.poll_bytes_per_sec = rate;
+        config.page_bytes = bytes + 1024;
+        config.max_resource_bytes = bytes + 1024;
+        let mut m = Mirror::new(source(Api::Node), config, 1);
+        let (id, _) = http(&mut m, start);
+        let mut big = thing(1);
+        big["description"] = json!("x".repeat(bytes));
+        m.answer(start, id, ok(big));
+        for _ in 0..5 {
+            let (id, _) = http(&mut m, start);
+            m.answer(start, id, ok(json!([])));
+        }
+        let next_in = m.last_walk().unwrap().next_in;
+        assert_eq!(next_in.as_secs(), want, "{rate}");
+    }
+}
+
+/// Drives a mirror through its six subscription requests, answering each
+/// with `ws_href`, and gives back the sockets it asked to open.
+fn subscribe_all(m: &mut Mirror, now: Duration, ws_href: &str) -> Vec<SocketId> {
+    let mut sockets = Vec::new();
+    for _ in 0..100 {
+        match m.poll(now) {
+            Some(Call::Http {
+                id, method: "POST", ..
+            }) => {
+                m.answer(now, id, ok(json!({"ws_href": ws_href})));
+            }
+            Some(Call::Open {
+                socket,
+                addr,
+                message_limit,
+                ..
+            }) => {
+                assert_eq!(addr.ip(), source(Api::Query).addr.ip());
+                assert_eq!(message_limit, m.config().grain_bytes);
+                m.opened(now, socket);
+                sockets.push(socket);
+            }
+            Some(Call::Close { .. }) => {}
+            Some(other) => panic!("{other:?}"),
+            None => break,
+        }
+    }
+    sockets
+}
+
+fn grain(items: Vec<Value>) -> String {
+    json!({"grain_type": "event", "grain": {"type": "urn:x-nmos:format:data.event", "topic": "/x/", "data": items}})
+        .to_string()
+}
+
+fn sync_of(things: &[Value]) -> String {
+    grain(
+        things
+            .iter()
+            .map(|v| json!({"path": v["id"], "pre": v, "post": v}))
+            .collect(),
+    )
+}
+
+const WS: &str = "ws://192.0.2.5:8010/x-nmos/query/v1.3/subscriptions/s/ws";
+
+/// A live subscribed mirror holding `things` as Nodes.
+fn live_with(config: Config, things: &[Value]) -> (Mirror, Vec<SocketId>) {
+    let mut m = Mirror::new(source(Api::Query), config, 5);
+    let now = Duration::from_secs(1);
+    let sockets = subscribe_all(&mut m, now, WS);
+    assert_eq!(sockets.len(), 6);
+    m.grain(now, sockets[0], &sync_of(things));
+    for socket in &sockets[1..] {
+        m.grain(now, *socket, &sync_of(&[]));
+    }
+    while m.poll(now).is_some() {}
+    assert_eq!(m.freshness(), Freshness::Live);
+    (m, sockets)
+}
+
+#[test]
+fn a_ws_href_that_points_elsewhere_is_never_opened() {
+    for (href, fault) in [
+        (
+            "ws://198.51.100.7:8010/x-nmos/query/v1.3/subscriptions/s/ws",
+            LinkFault::Elsewhere,
+        ),
+        ("ws://registry.example/ws", LinkFault::NotAnAddress),
+        ("wss://192.0.2.5:8010/ws", LinkFault::NotWs),
+        ("ws://127.0.0.1:22/", LinkFault::Elsewhere),
+    ] {
+        let mut m = Mirror::new(source(Api::Query), Config::default(), 5);
+        let now = Duration::from_secs(1);
+        let sockets = subscribe_all(&mut m, now, href);
+        assert!(sockets.is_empty(), "{href}");
+        assert_eq!(
+            m.freshness(),
+            Freshness::Stale {
+                since: None,
+                reason: StaleReason::Link(fault)
+            }
+        );
+    }
+    // An answer that is not a subscription at all.
+    let mut m = Mirror::new(source(Api::Query), Config::default(), 5);
+    let (id, _) = http(&mut m, Duration::ZERO);
+    m.answer(Duration::ZERO, id, ok(json!({"ws_href": 5})));
+    assert!(matches!(
+        m.freshness(),
+        Freshness::Stale {
+            reason: StaleReason::BadAnswer,
+            ..
+        }
+    ));
+}
+
+#[test]
+fn a_full_mirror_keeps_what_it_has_and_counts_what_it_left_out() {
+    let mut config = Config::default();
+    config.max_resources = 3;
+    config.max_resource_bytes = 200;
+    let things: Vec<Value> = (1..=5).map(thing).collect();
+    let (mut m, sockets) = live_with(config, &things);
+    assert_eq!(m.len(), 3);
+    assert_eq!(m.left_out(), 2);
+    // One that is held may change; a new one is still left out; one too
+    // large is left out, and what was held of it stays.
+    let now = Duration::from_secs(2);
+    let mut renamed = thing(1);
+    renamed["label"] = json!("renamed");
+    let mut huge = thing(2);
+    huge["description"] = json!("x".repeat(500));
+    m.grain(
+        now,
+        sockets[0],
+        &grain(vec![
+            json!({"path": renamed["id"], "pre": thing(1), "post": renamed}),
+            json!({"path": thing(9)["id"], "post": thing(9)}),
+            json!({"path": huge["id"], "pre": thing(2), "post": huge}),
+        ]),
+    );
+    assert_eq!(m.len(), 3);
+    assert_eq!(m.left_out(), 4);
+    assert_eq!(
+        m.get(Kind::Node, id_of(&thing(1))).unwrap().label,
+        "renamed"
+    );
+    assert_eq!(
+        m.get(Kind::Node, id_of(&thing(2))).unwrap().label,
+        "thing 2"
+    );
+    assert!(m.get(Kind::Node, id_of(&thing(9))).is_none());
+    // A removal makes room.
+    m.grain(
+        now,
+        sockets[0],
+        &grain(vec![
+            json!({"path": thing(3)["id"], "pre": thing(3)}),
+            json!({"path": thing(9)["id"], "post": thing(9)}),
+        ]),
+    );
+    assert!(m.get(Kind::Node, id_of(&thing(9))).is_some());
+    assert_eq!(m.len(), 3);
+
+    // The bytes of the whole are bounded too.
+    let mut config = Config::default();
+    config.max_bytes = 2 * thing(1).to_string().len() + 10;
+    let (m, _) = live_with(config, &things);
+    assert_eq!((m.len(), m.left_out()), (2, 3));
+    assert!(m.bytes() <= m.config().max_bytes);
+}
+
+#[test]
+fn what_cannot_be_read_is_skipped_and_counted_or_ends_in_stale() {
+    let (mut m, sockets) = live_with(Config::default(), &[thing(1)]);
+    let now = Duration::from_secs(2);
+    // Items with no ID, an ID that is not one, a resource filed under
+    // another's ID, a resource that is no object: skipped, counted.
+    m.grain(
+        now,
+        sockets[0],
+        &grain(vec![
+            json!({"post": thing(2)}),
+            json!({"path": "not-an-id", "post": thing(2)}),
+            json!({"path": thing(3)["id"], "post": thing(2)}),
+            json!({"path": thing(4)["id"], "post": "text"}),
+            json!(7),
+        ]),
+    );
+    assert_eq!((m.len(), m.malformed()), (1, 5));
+    assert_eq!(m.freshness(), Freshness::Live);
+    // A removal of what is not held is nothing.
+    m.grain(
+        now,
+        sockets[0],
+        &grain(vec![json!({"path": thing(8)["id"], "pre": thing(8)})]),
+    );
+    assert_eq!(m.len(), 1);
+    // A Grain that is not one: stale, every socket closed, a full sync
+    // after the backoff; what was held is kept.
+    for bad in ["", "{", "[]", "{\"grain\": {\"data\": 5}}", "null"] {
+        let (mut m, sockets) = live_with(Config::default(), &[thing(1)]);
+        m.grain(now, sockets[3], bad);
+        assert_eq!(
+            m.freshness(),
+            Freshness::Stale {
+                since: Some(now),
+                reason: StaleReason::BadGrain
+            },
+            "{bad:?}"
+        );
+        assert_eq!(m.len(), 1);
+        let mut closes = 0;
+        while let Some(call) = m.poll(now) {
+            assert!(matches!(call, Call::Close { .. }));
+            closes += 1;
+        }
+        assert_eq!(closes, 6);
+        // A Grain on a socket that was closed is dropped.
+        m.grain(now, sockets[0], &sync_of(&[]));
+        assert_eq!(m.len(), 1);
+    }
+}
+
+#[test]
+fn a_grain_too_large_turns_the_mirror_to_polling_not_to_a_loop() {
+    let mut config = Config::default();
+    config.grain_bytes = 600;
+    let (mut m, sockets) = live_with(config, &[thing(1)]);
+    let now = Duration::from_secs(2);
+    // Told by the caller, which read no more than the limit...
+    m.closed(now, sockets[2], Closed::TooLarge);
+    assert_eq!(m.mode(), Mode::Polled(PolledWhy::GrainTooLarge));
+    assert_eq!(
+        m.freshness(),
+        Freshness::Stale {
+            since: Some(now),
+            reason: StaleReason::ChangingToPolling
+        }
+    );
+    // ...the five other sockets are closed, and the walk begins at once.
+    let mut closes = 0;
+    let target = loop {
+        match m.poll(now) {
+            Some(Call::Close { .. }) => closes += 1,
+            Some(Call::Http { target, .. }) => break target,
+            other => panic!("{other:?}"),
+        }
+    };
+    assert_eq!(closes, 5);
+    assert!(target.starts_with("/x-nmos/query/v1.3/nodes?paging.limit=100&paging.since=0:0"));
+    // ...or seen here, should the caller have let one through.
+    let (mut m, sockets) = live_with(m.config().clone(), &[thing(1)]);
+    let big: Vec<Value> = (1..=20).map(thing).collect();
+    m.grain(now, sockets[0], &sync_of(&big));
+    assert_eq!(m.mode(), Mode::Polled(PolledWhy::GrainTooLarge));
+    assert_eq!(m.len(), 1);
+}
+
+#[test]
+fn a_first_grain_that_never_comes_is_stale() {
+    let mut m = Mirror::new(source(Api::Query), Config::default(), 5);
+    let now = Duration::from_secs(1);
+    let sockets = subscribe_all(&mut m, now, WS);
+    for socket in &sockets[1..] {
+        m.grain(now, *socket, &sync_of(&[]));
+    }
+    assert_eq!(m.freshness(), Freshness::Syncing);
+    // (One poll does the removals the five first Grains left to do.)
+    assert_eq!(m.poll(now), None);
+    assert_eq!(m.wake_at(now), Some(now + Duration::from_secs(30)));
+    assert_eq!(m.poll(now + Duration::from_secs(29)), None);
+    let late = now + Duration::from_secs(30);
+    assert!(matches!(m.poll(late), Some(Call::Close { .. })));
+    assert_eq!(
+        m.freshness(),
+        Freshness::Stale {
+            since: None,
+            reason: StaleReason::NoFirstGrain
+        }
+    );
+}
+
+/// A polled registry mirror with pages of two, at its first call.
+fn polled() -> Mirror {
+    let mut config = Config::default();
+    config.page_limit = 2;
+    config.max_pages = 4;
+    let mut m = Mirror::new(source(Api::Query), config, 5);
+    let (id, _) = http(&mut m, Duration::ZERO);
+    m.answer(
+        Duration::ZERO,
+        id,
+        Outcome::Answer(HttpAnswer {
+            status: 501,
+            paging_until: None,
+            body: Vec::new(),
+        }),
+    );
+    assert_eq!(m.mode(), Mode::Polled(PolledWhy::NoSubscriptions));
+    m
+}
+
+#[test]
+fn pages_must_move_on_and_end() {
+    let now = Duration::ZERO;
+    // A page that claims to end where it began, or before.
+    for until in ["0:0", "5:0"] {
+        let mut m = polled();
+        let (id, _) = http(&mut m, now);
+        m.answer(now, id, page(json!([thing(1), thing(2)]), "5:0"));
+        let (id, target) = http(&mut m, now);
+        assert!(target.ends_with("paging.since=5:0"), "{target}");
+        m.answer(now, id, page(json!([thing(3)]), until));
+        assert!(matches!(
+            m.freshness(),
+            Freshness::Stale {
+                reason: StaleReason::PagingStuck,
+                ..
+            }
+        ));
+    }
+    // Pages without end.
+    let mut m = polled();
+    for n in 1..=4u32 {
+        let (id, _) = http(&mut m, now);
+        m.answer(now, id, page(json!([thing(n)]), &format!("{n}:0")));
+    }
+    assert!(matches!(
+        m.freshness(),
+        Freshness::Stale {
+            reason: StaleReason::TooManyPages,
+            ..
+        }
+    ));
+    // An `X-Paging-Until` that is no time; a body that is no list; a
+    // status that is not 200; no answer; too large an answer.
+    let bad: [(Outcome, StaleReason); 5] = [
+        (page(json!([thing(1)]), "soon"), StaleReason::BadAnswer),
+        (ok(json!({"id": 1})), StaleReason::BadAnswer),
+        (
+            Outcome::Answer(HttpAnswer {
+                status: 503,
+                paging_until: None,
+                body: vec![],
+            }),
+            StaleReason::Status(503),
+        ),
+        (
+            Outcome::Failed(Failure::Timeout),
+            StaleReason::Call(Failure::Timeout),
+        ),
+        (
+            Outcome::Answer(HttpAnswer {
+                status: 200,
+                paging_until: None,
+                body: vec![b' '; (1 << 20) + 1],
+            }),
+            StaleReason::Call(Failure::TooLarge),
+        ),
+    ];
+    for (outcome, reason) in bad {
+        let mut m = polled();
+        let (id, _) = http(&mut m, now);
+        m.answer(now, id, outcome);
+        assert_eq!(
+            m.freshness(),
+            Freshness::Stale {
+                since: None,
+                reason
+            }
+        );
+        // After the backoff the walk starts again from the first page.
+        let wake = m.wake_at(now).unwrap();
+        assert!(wake > now);
+        let (_, target) = http(&mut m, wake);
+        assert!(target.contains("/nodes?") && target.ends_with("paging.since=0:0"));
+    }
+    // An answer to a call the mirror no longer waits for is dropped.
+    let mut m = polled();
+    let (id, _) = http(&mut m, now);
+    m.answer(now, id, Outcome::Failed(Failure::Timeout));
+    m.answer(now, id, ok(json!([thing(1)])));
+    m.answer(now, CallId(999), ok(json!([thing(1)])));
+    assert!(m.is_empty());
+}
+
+#[test]
+fn changes_are_merged_for_each_resource_and_bounded() {
+    let (mut m, sockets) = live_with(Config::default(), &[thing(1)]);
+    m.take_events();
+    let now = Duration::from_secs(2);
+    let id = |n: u32| id_of(&thing(n));
+    // A resource changed a thousand times is one event.
+    for n in 0..1_000 {
+        let mut v = thing(1);
+        v["label"] = json!(format!("label {n}"));
+        m.grain(
+            now,
+            sockets[0],
+            &grain(vec![json!({"path": v["id"], "post": v})]),
+        );
+    }
+    assert_eq!(
+        m.take_events().changes,
+        vec![(Kind::Node, id(1), Change::Changed)]
+    );
+    // Added then removed is nothing; removed then added is a change;
+    // the same again is nothing.
+    let add = |n: u32| json!({"path": thing(n)["id"], "post": thing(n)});
+    let del = |n: u32| json!({"path": thing(n)["id"], "pre": thing(n)});
+    m.grain(
+        now,
+        sockets[0],
+        &grain(vec![add(2), del(2), del(1), add(1), add(1)]),
+    );
+    assert_eq!(
+        m.take_events().changes,
+        vec![(Kind::Node, id(1), Change::Changed)]
+    );
+    // More resources changed than the bound: the caller is told to read
+    // the store again, once.
+    let mut config = Config::default();
+    config.max_events = 10;
+    let (mut m, sockets) = live_with(config, &[]);
+    m.take_events();
+    m.grain(now, sockets[0], &grain((1..=50).map(add).collect()));
+    let events = m.take_events();
+    assert!(events.overflowed && events.changes.is_empty());
+    assert_eq!(m.len(), 50);
+    m.grain(now, sockets[0], &grain(vec![del(1)]));
+    let events = m.take_events();
+    assert!(!events.overflowed);
+    assert_eq!(events.changes, vec![(Kind::Node, id(1), Change::Removed)]);
+}
+
+#[test]
+fn a_large_removal_is_spread_over_polls() {
+    let mut config = Config::default();
+    config.sweep_budget = 100;
+    let many: Vec<Value> = (1..=1_000).map(thing).collect();
+    let mut m = Mirror::new(source(Api::Query), config, 5);
+    let now = Duration::from_secs(1);
+    let sockets = subscribe_all(&mut m, now, WS);
+    // Too large for one Grain at the default? No: 1,000 small things fit.
+    m.grain(now, sockets[0], &sync_of(&many));
+    for socket in &sockets[1..] {
+        m.grain(now, *socket, &sync_of(&[]));
+    }
+    while m.poll(now).is_some() {}
+    assert_eq!(m.len(), 1_000);
+    // The socket is lost; the next sync holds ten.
+    m.closed(now, sockets[0], Closed::Other);
+    let later = m.wake_at(now).unwrap().max(now + Duration::from_secs(1));
+    let sockets = subscribe_all(&mut m, later, WS);
+    m.grain(later, sockets[0], &sync_of(&many[..10]));
+    // Nothing is removed in the call that brought the Grain...
+    assert_eq!(m.len(), 1_000);
+    // ...and each poll looks at a hundred.
+    assert_eq!(m.wake_at(later), Some(later));
+    let mut polls = 0;
+    while m.len() > 10 {
+        let before = m.len();
+        assert_eq!(m.poll(later), None);
+        assert!(before - m.len() <= 100);
+        polls += 1;
+        assert!(polls <= 20);
+    }
+    assert!(polls >= 9);
+}
