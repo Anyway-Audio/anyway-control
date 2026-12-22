@@ -1618,3 +1618,56 @@ fn measure_floods() {
         server.join().unwrap();
     }
 }
+
+/// One approved key holds a few sessions and no more, in any mode, whatever
+/// its role: neither a viewer's nor an operator's key, nor a stolen
+/// admin's, fills the device and keeps the others out.
+#[tokio::test]
+async fn one_key_does_not_take_every_seat() {
+    for (mode, role) in [
+        (Mode::Open, Role::Viewer),
+        (Mode::Secure, Role::Viewer),
+        (Mode::Secure, Role::Operator),
+        (Mode::Secure, Role::Admin),
+    ] {
+        let rig = on_the_network().await;
+        let (admin, greedy) = (key(), key());
+        drop(pair(&rig, &admin, "FOH", Role::Admin).await);
+        drop(pair(&rig, &greedy, "Greedy", role).await);
+        rig.security.set_mode(mode).unwrap();
+        while rig.handle.with(|d| d.sessions_open()).await.unwrap() > 0 {
+            sleep(Duration::from_millis(5)).await;
+        }
+        let mut held = Vec::new();
+        for _ in 0..16 {
+            let c = tls(&rig, &greedy).await;
+            if get(&c, rig.gain).await.is_ok() {
+                held.push(c);
+            }
+        }
+        assert_eq!(held.len(), 4, "{mode:?} {role:?}");
+        // Everyone else still gets in.
+        get(&tls(&rig, &admin).await, rig.gain).await.unwrap();
+        get(&tls(&rig, &key()).await, rig.gain).await.unwrap();
+        get(&plain(&rig).await, rig.gain).await.unwrap();
+    }
+}
+
+/// While the device is open everyone has the admin role; only a key
+/// approved as an admin has the claim to the seat kept for one.
+#[tokio::test]
+async fn while_open_only_an_approved_admin_claims_the_kept_seat() {
+    let rig = on_the_network().await;
+    let _viewer = pair(&rig, &key(), "Lobby", Role::Viewer).await;
+    let _admin = pair(&rig, &key(), "FOH", Role::Admin).await;
+    set(&_viewer, rig.gain).await.unwrap();
+    let assigned = |name: &'static str| {
+        rig.handle.with(move |d| {
+            let named = |g: &&Grant| g.principal.name.as_deref() == Some(name);
+            let mut all = d.grants().map(|(_, g)| g);
+            all.find(named).map(|g| g.assigned)
+        })
+    };
+    assert_eq!(assigned("Lobby").await.unwrap(), Some(false));
+    assert_eq!(assigned("FOH").await.unwrap(), Some(true));
+}

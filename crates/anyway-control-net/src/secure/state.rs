@@ -283,7 +283,8 @@ impl State {
     }
 
     /// What a session may do now, and who it is; `None`: it may not stay.
-    /// Last, whether the peer is an approved one ([`Grant::assigned`]).
+    /// Last, [`Grant::assigned`]: an approved peer's, once strangers have
+    /// less than it; while everyone is an admin, an approved admin's only.
     fn grant(&self, facts: &Facts) -> Option<(Principal, Role, bool)> {
         let mut principal = facts.base.principal.clone();
         let Some(channel) = &facts.channel else {
@@ -301,7 +302,10 @@ impl State {
             principal.kind = PrincipalKind::Paired;
             principal.name = Some(peer.name.clone());
         }
-        let approved = role.is_some();
+        let assigned = match self.book.mode {
+            Mode::Open => role == Some(Role::Admin),
+            _ => role.is_some(),
+        };
         let role = match (self.book.mode, role) {
             (Mode::Open, _) => facts.base.role,
             (_, Some(role)) => role,
@@ -309,7 +313,7 @@ impl State {
             // In the strict mode the authorizer leaves it only the pairing.
             (_, None) => facts.base.role.min(Role::Viewer),
         };
-        Some((principal, role, approved))
+        Some((principal, role, assigned))
     }
 
     /// Whether a session proved the key of an approved admin.
@@ -920,9 +924,7 @@ impl Security {
     pub(crate) fn keeps_a_place(&self, ip: IpAddr) -> bool {
         let ip = ip.to_canonical();
         let s = self.state();
-        let controls_from_there =
-            |p: &Peer| p.last_address == Some(ip) && s.book.role(&p.key).is_some();
-        (ip.is_loopback() && s.trust_this_machine) || s.book.peers().iter().any(controls_from_there)
+        (ip.is_loopback() && s.trust_this_machine) || s.book.controller_seen_at(ip)
     }
 
     /// Puts the rule and the object on the device, as its server starts.

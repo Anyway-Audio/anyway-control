@@ -121,6 +121,17 @@ pub struct Limits {
     /// held to it, so that strangers at its address cannot keep it out.
     /// (Provisional.)
     pub max_sessions_per_address: Option<usize>,
+    /// Sessions one key may hold at once, by the key its grant's principal
+    /// proved ([`Principal::id`](crate::Principal)), from whatever addresses
+    /// and with whatever role (default `Some(4)`; `None` for no limit). It
+    /// has no exception: an approved controller is spared the limits of its
+    /// address, not this one, so that no one key, a stolen admin's
+    /// included, takes every seat. A newcomer of a key at its limit takes
+    /// only the place of that key's own session, by the rule of
+    /// `max_sessions_per_address`, and is refused otherwise. A session that
+    /// proved no key is not counted. A limit of 0 counts as 1.
+    /// (Provisional.)
+    pub max_sessions_per_key: Option<usize>,
     /// Sessions the addresses of one IPv6 /64 may hold at once, together
     /// (default `None`: `max_sessions` less a quarter of it, at least 1,
     /// so 12 of 16; `Some(n)`: n, 0 counting as 1, and `Some(usize::MAX)`
@@ -206,6 +217,7 @@ impl Default for Limits {
             max_read_only_sessions: None,
             admin_seats: 1,
             max_sessions_per_address: Some(4),
+            max_sessions_per_key: Some(4),
             max_sessions_per_ipv6_subnet: None,
             lock_silence_ms: Some(300_000),
             unique_roles: true,

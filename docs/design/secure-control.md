@@ -136,7 +136,7 @@ address with the most goes. An honest one is through within milliseconds on
 a local network, so it is lost only when as many others arrive in that time.
 **This machine, and the addresses approved controllers were last seen at,
 have places of their own** (40 and 16) and are served first. The address is
-kept in the store for this and shown to nobody.
+kept in the store for this, and nothing gives it out.
 
 **What this can't do.** Who a connection is from is known only at the end of
 its handshake, so an attacker *at the same address* as a controller (behind
@@ -151,6 +151,17 @@ ran on the same computer, and a small device gives way sooner):
 | Whole first messages, 200 | 0 | not measured | 0 | 0 |
 | Whole first messages, 800 | 0 | 0 | 0 | not measured |
 | Whole first messages, 2,000 | 7 lost | 0 | 34 lost | 40 lost |
+
+Said plainly, two things:
+
+- **About 2,000 whole first messages a second, from many addresses, can
+  still block a first pairing.** At that rate 7 of 40 strangers were lost
+  here, and 38 of 40 in the reviewer's run. Each message costs the device a
+  signature. An approved controller at its own address lost none.
+- **At the same address, an honest first message must arrive before 24 newer
+  connections from there do** (40 for an address where no approved
+  controller was seen). On a local network that is milliseconds; over a slow
+  radio link it is less sure.
 
 So a program on the device's machine can shut the secure listener to that
 machine. It is no more than such a program can do already: it is an admin
@@ -342,7 +353,7 @@ approved.
 | **An operator** | Changing settings, names, the clock, who is approved; changing anything while the device lock is on; locking a block or the whole device. | It can lock what it may operate; an admin breaks that lock (`BreakLock`). |
 | **An approved admin gone bad** | Changing the mode or taking the last way in. | Everything else, approving friends included. The host's events say who did what. |
 | **Broken or hostile input** | Every parser is bounded, tested with any input and fuzzed; `unsafe` is forbidden in both crates. | A fault in ring, rustls or p256. p256 states that it has not been audited; it signs and checks key changes and makes the key, and the TLS session does not use it. |
-| **Floods** | Handshakes, requests, sessions and lines are bounded. This machine and the addresses of approved controllers have places of their own to connect, and an approved controller has a claim to a session that strangers at its own address cannot take. | Enough traffic still fills a network, and handshakes cost processor time in the task that serves control: on a small device a flood of them slows every controller. A flood from a controller's own address, or on the machine itself, can keep new connections from there out while it lasts. |
+| **Floods** | Handshakes, requests, sessions and lines are bounded. This machine and the addresses of approved controllers have places of their own to connect, an approved controller has a claim to a session that strangers at its own address cannot take, and one key holds 4 sessions at most, a stolen admin's included. | Enough traffic still fills a network, and handshakes cost processor time in the task that serves control: on a small device a flood of them slows every controller. A flood from a controller's own address, or on the machine itself, can keep new connections from there out while it lasts. |
 | **PTP, SAP, mDNS, NMOS** | Nothing. | Not covered here. NMOS is the host's to hold to the mode. Discovery says where to look, never whom to trust. |
 
 ## What a host does (Anyway Route, others)
@@ -370,6 +381,19 @@ approved.
 8. As a controller: `connect_known` for approved devices, and never plain
    AES70 for them without asking the person.
 9. Say in words what the mode does not cover.
+
+## Before secure mode may be on by default
+
+- One key holds only a few sessions (`Limits::max_sessions_per_key`, 4):
+  **done.** The seat kept for an admin is then a last resort only.
+- Hosts give their owner the way back by the in-process API (`recover`,
+  `break_locks`, `approve`), not by AES70 alone, and show
+  `Security::fault()`.
+- A run on a small device: what 2,000 whole first messages a second do to
+  the sessions already open.
+- An old `trust.json` put back is noticed.
+- `p256` has had an independent audit, or is replaced.
+- The control page can be approved (first of the open points).
 
 ## Open points
 
