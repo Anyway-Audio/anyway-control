@@ -102,23 +102,37 @@ pub struct Limits {
     /// `None`: no limit), so that one peer cannot hold every seat by
     /// keeping its sessions busy. Counted by the address of the session's
     /// grant ([`Grant::peer`](crate::Grant), the port left out, an
-    /// IPv4-mapped IPv6 address as its IPv4 address, any other IPv6
-    /// address as its /64: a host can give itself any number of addresses
-    /// in its subnet, so all the IPv6 peers of one subnet, link-local ones
-    /// too, share this limit; raise it where many controllers come by
-    /// IPv6). Several IPv4 addresses on one host cannot be told from
-    /// several hosts: such a host holds the limit once for each, up to
-    /// every seat not kept for an admin, and only knowing who the peers
-    /// are (a policy that assigns roles) closes that. A session from a
-    /// loopback address, or whose grant has no address, is not counted: a
-    /// proxy or forward on this machine may carry many controllers. A
-    /// newcomer from an address at its limit takes the place of that
-    /// address's own session without a trusted heartbeat that has been
-    /// silent longest, if silent at least `min_idle_evict_ms` (a
-    /// controller that crashed and came back), and is refused otherwise;
-    /// nobody else's session is closed for it. A limit of 0 counts as 1.
-    /// (Provisional.)
+    /// IPv4-mapped IPv6 address as its IPv4 address). Several addresses on
+    /// one host cannot be told from several hosts: such a host holds the
+    /// limit once for each. For IPv6, where any host can give itself any
+    /// number of addresses in its subnet, `max_sessions_per_ipv6_subnet`
+    /// bounds them together; for IPv4 nothing does, and a host with
+    /// several IPv4 addresses can hold every seat not kept for an admin:
+    /// only knowing who the peers are (a policy that assigns roles) closes
+    /// that. A session from a loopback address, or whose grant has no
+    /// address, is not counted: a proxy or forward on this machine may
+    /// carry many controllers. A newcomer from an address at its limit
+    /// takes the place of that address's own session without a trusted
+    /// heartbeat that has been silent longest, if silent at least
+    /// `min_idle_evict_ms` (a controller that crashed and came back), and
+    /// is refused otherwise; nobody else's session is closed for it. A
+    /// limit of 0 counts as 1. (Provisional.)
     pub max_sessions_per_address: Option<usize>,
+    /// Sessions the addresses of one IPv6 /64 may hold at once, together
+    /// (default `None`: `max_sessions` less a quarter of it, at least 1,
+    /// so 12 of 16; `Some(n)`: n, 0 counting as 1, and `Some(usize::MAX)`
+    /// for no limit). A host on an IPv6 subnet can give itself any number
+    /// of addresses in it, each with its own `max_sessions_per_address`;
+    /// this keeps them from taking every seat, so that IPv4 peers,
+    /// loopback and the seat kept for an admin still get in, while an
+    /// honest subnet of IPv6 controllers (link-local addresses are one
+    /// /64) is not held to one address's share. Counted by the first 64
+    /// bits of the grant's address; an IPv4 address (the mapped form
+    /// too), loopback and no address are in no /64. A newcomer from a /64
+    /// at its limit takes only the place of a session of that /64, by the
+    /// rule of `max_sessions_per_address`, and is refused otherwise.
+    /// (Provisional.)
+    pub max_sessions_per_ipv6_subnet: Option<usize>,
     /// How long a session that holds a lock may stay silent (nothing
     /// received), in ms, before its locks are released and their end
     /// announced (default `Some(300_000)`, 5 minutes; `None`: never). The
@@ -143,6 +157,15 @@ impl Limits {
         self.max_read_only_sessions
             .unwrap_or(self.max_sessions / 2)
             .min(self.max_sessions)
+    }
+
+    /// The bound on the sessions of one IPv6 /64 in force:
+    /// `max_sessions_per_ipv6_subnet`, or `max_sessions` less a quarter of
+    /// it when it is `None`. At least 1.
+    pub fn ipv6_subnet_sessions(&self) -> usize {
+        self.max_sessions_per_ipv6_subnet
+            .unwrap_or(self.max_sessions - self.max_sessions / 4)
+            .max(1)
     }
 
     /// The limits of a small device, the device core's minimum (all
@@ -180,6 +203,7 @@ impl Default for Limits {
             max_read_only_sessions: None,
             admin_seats: 1,
             max_sessions_per_address: Some(4),
+            max_sessions_per_ipv6_subnet: None,
             lock_silence_ms: Some(300_000),
             unique_roles: true,
         }
