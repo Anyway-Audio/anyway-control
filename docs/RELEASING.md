@@ -52,8 +52,9 @@ beside the `path`). To change the version: the `version` of
 (`git grep -n 'version = "=0.1.0' -- '*/Cargo.toml'`), the version named in
 the documents (`git grep -n '0\.1\.0-alpha\.N' -- '*.md' '*.yml'`, N the old
 number: READMEs, SECURITY.md, the bug-report template; CHANGELOG.md's
-history stays), and `Cargo.lock` (`cargo update --workspace`), in one
-commit.
+history stays), `Cargo.lock` (`cargo update --workspace`) and
+`fuzz/Cargo.lock` (the same command in `fuzz/`: `scripts/check.sh` builds
+the fuzz targets with `--locked`), in one commit.
 
 `anyway-control-discovery` and `anyway-control-cli` depend on `anyway-dns`
 from crates.io, a crate of Anyway Base
