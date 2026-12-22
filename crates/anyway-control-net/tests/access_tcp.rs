@@ -155,7 +155,7 @@ fn subscribe_gain(gain: u32) -> (OcaEvent, OcaNotificationDeliveryMode, OcaNetwo
 #[tokio::test]
 async fn read_only_session_over_tcp() {
     let (dev, gain) = device(Limits::default());
-    let builder = Server::builder(dev).access_policy(|_: &PeerInfo| Access::ReadOnly);
+    let builder = Server::open_to_everyone(dev).access_policy(|_: &PeerInfo| Access::ReadOnly);
     let (addr, handle) = start(builder).await;
     let mut c = Client::connect(addr).await;
     let g = gain.ono();
@@ -228,7 +228,8 @@ async fn read_only_session_over_tcp() {
 #[tokio::test]
 async fn network_access_leaves_loopback_full() {
     let (dev, gain) = device(Limits::default());
-    let (addr, handle) = start(Server::builder(dev).network_access(Access::ReadOnly)).await;
+    let (addr, handle) =
+        start(Server::open_to_everyone(dev).network_access(Access::ReadOnly)).await;
     let mut c = Client::connect(addr).await;
     c.call::<_, ()>(gain.ono(), oca_gain::SET_GAIN, &(-6.0f32,))
         .await
@@ -242,7 +243,7 @@ async fn the_policy_sees_the_peer() {
     let (dev, _) = device(Limits::default());
     let (tx, rx) = std::sync::mpsc::channel();
     let tx = std::sync::Mutex::new(tx);
-    let builder = Server::builder(dev).access_policy(move |p: &PeerInfo| {
+    let builder = Server::open_to_everyone(dev).access_policy(move |p: &PeerInfo| {
         let _ = tx.lock().unwrap().send(*p);
         Access::Full
     });
@@ -279,7 +280,7 @@ async fn read_only_peers_cannot_fill_the_table() {
     let mut limits = Limits::default();
     limits.max_sessions = 4;
     let (dev, _) = device(limits);
-    let builder = Server::builder(dev).access_policy(|_: &PeerInfo| Access::ReadOnly);
+    let builder = Server::open_to_everyone(dev).access_policy(|_: &PeerInfo| Access::ReadOnly);
     let (addr, handle) = start(builder).await;
     let mut a = Client::connect(addr).await;
     let mut b = Client::connect(addr).await;
@@ -307,7 +308,7 @@ async fn read_only_session_over_websocket() {
     use anyway_control_net::controller::{connect_ws, Client as WsClient};
     use anyway_control_net::web::WebOptions;
     let (dev, gain) = device(Limits::default());
-    let (server, _handle) = Server::builder(dev)
+    let (server, _handle) = Server::open_to_everyone(dev)
         .web((Ipv4Addr::LOCALHOST, 0).into(), WebOptions::default())
         .access_policy(|_: &PeerInfo| Access::ReadOnly)
         .start()
@@ -348,7 +349,7 @@ async fn the_admission_policy_answers_a_grant() {
     let (dev, gain) = device(Limits::default());
     let (tx, rx) = std::sync::mpsc::channel();
     let tx = std::sync::Mutex::new(tx);
-    let builder = Server::builder(dev).admission_policy(move |a: &Admission<'_>| {
+    let builder = Server::open_to_everyone(dev).admission_policy(move |a: &Admission<'_>| {
         let today = a.grant(Access::Full);
         let _ = tx.lock().unwrap().send((
             a.listener(),

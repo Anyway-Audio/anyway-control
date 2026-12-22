@@ -295,7 +295,7 @@ fn reset_peak() {
 #[tokio::test(flavor = "current_thread")]
 async fn hostile_web_peers_beside_a_good_one() {
     let (dev, root, gain) = amp();
-    let (server, handle) = Server::builder(dev)
+    let (server, handle) = Server::open_to_everyone(dev)
         .web("127.0.0.1:0".parse().unwrap(), WebOptions::new(FILES))
         .start()
         .await

@@ -36,7 +36,7 @@ async fn announces_the_bound_listeners_and_follows_the_device_name() {
     info.name = "Amp 1".into();
     info.model = "Virtual Amp".into();
     let device = Device::new(info, Limits::default());
-    let (server, handle) = Server::builder(device)
+    let (server, handle) = Server::open_to_everyone(device)
         .tcp("127.0.0.1:0".parse().unwrap())
         .start()
         .await
@@ -101,7 +101,7 @@ async fn server_web_announces_the_web_listener() {
     info.name = "Amp 1".into();
     let device = Device::new(info, Limits::default());
     let loopback = "127.0.0.1:0".parse().unwrap();
-    let (server, handle) = Server::builder(device)
+    let (server, handle) = Server::open_to_everyone(device)
         .tcp(loopback)
         .web(loopback, WebOptions::new(&[]))
         .start()
@@ -135,7 +135,7 @@ async fn a_private_web_listener_is_not_announced() {
     info.name = "Amp 1".into();
     let device = Device::new(info, Limits::default());
     let loopback = "127.0.0.1:0".parse().unwrap();
-    let (server, handle) = Server::builder(device)
+    let (server, handle) = Server::open_to_everyone(device)
         .tcp(loopback)
         .web(loopback, WebOptions::new(&[]).private())
         .web(loopback, WebOptions::new(&[]))
@@ -167,7 +167,7 @@ async fn keys_that_do_not_validate_are_said_in_the_state_and_good_ones_announced
     let mut info = DeviceInfo::default();
     info.name = "Amp 1".into();
     let device = Device::new(info, Limits::default());
-    let (server, handle) = Server::builder(device)
+    let (server, handle) = Server::open_to_everyone(device)
         .tcp("127.0.0.1:0".parse().unwrap())
         .start()
         .await

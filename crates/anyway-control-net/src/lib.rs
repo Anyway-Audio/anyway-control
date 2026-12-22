@@ -81,6 +81,6 @@ pub const PROVISIONAL: &[&str] = &[
     "a change of mode, role or peer that would leave no approved admin and no loopback admin is refused (ChangeError::LastWayIn); every change is saved before it holds, and one that cannot be saved is not made",
     "Lightweight subscriptions are answered NotImplemented on a session over the secure transport, as their datagrams are in clear (AES70-3-2024 8.4.3.2.4)",
     "silencing the device (DisableNotifications) and locking the root block or a manager are for an approved admin in every mode, the open one included, and answered PermissionDenied to anyone else, a loopback session too; Security::break_lock and break_locks end any AES70 lock from the device's own program, past a lock on the device manager too",
-    "ServerBuilder::security takes what Security::open_folder answered as it is; given its error, start fails with it before anything is bound",
+    "Server::secured takes what Security::open_folder answered as it is; given its error, start fails with it before anything is bound",
     "a server closes a session for silence only after reading what is waiting for it, so that its own stall (a sleeping or busy machine) closes nobody whose keep-alives have arrived",
 ];

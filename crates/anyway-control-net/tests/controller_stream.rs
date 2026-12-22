@@ -45,7 +45,7 @@ async fn amp() -> (DeviceHandle, Handle<Gain>) {
     let gain = device
         .add(device.root(), "Gain", Gain::new("Gain", -80.0..=12.0, 0.0))
         .unwrap();
-    let (server, handle) = Server::builder(device)
+    let (server, handle) = Server::open_to_everyone(device)
         .streams_only()
         .start()
         .await
@@ -128,7 +128,7 @@ async fn a_generated_proxy_subscribes_through_the_net_client() {
             Echo::new(&anyway_control_client::model::OCA_COUNTER_NOTIFIER, 1),
         )
         .unwrap();
-    let (server, handle) = Server::builder(device)
+    let (server, handle) = Server::open_to_everyone(device)
         .streams_only()
         .start()
         .await

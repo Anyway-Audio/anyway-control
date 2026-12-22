@@ -38,7 +38,7 @@ device.with(gains[0], |gain, cx| gain.set(cx, -6.0)).expect("in range");
 # Ok::<(), anyway_control_device::AddError>(())
 ```
 
-To serve this device over TCP, hand it to `anyway_control_net::device::serve_tcp` (or
+To serve this device over TCP, hand it to `anyway_control_net::device::Server` (or
 the `ServerBuilder` for several listeners); the served example is in the
 `anyway-control-net` README, where it is tested.
 
@@ -328,7 +328,7 @@ session is full, so nothing changes for a device that sets nothing.
   whether a controller or local code made it.
 - `WorkerBase` and `impl_worker!`, `AgentBase` and `impl_agent!`: the
   properties every worker or agent has.
-- Serving it is `anyway-control-net`'s job (`anyway_control_net::device`): `serve_tcp` binds a
+- Serving it is `anyway-control-net`'s job (`anyway_control_net::device`): `Server` binds a
   port for a `Device`; `Server::run` serves it, one session per connection,
   and keeps its time with or without traffic; a `DeviceHandle` runs local code
   on the device from other tasks. Objects are `Send`. Adds coalesce per
@@ -671,7 +671,7 @@ nor the wire-format notes settle, one line each:
 - a lock ends when its session ends, however the session ends
 - a command PDU's events are delivered before the session is closed for passing max_queued_bytes, so the end of its locks is announced last
 - subscriptions ignore locks: an object under another session's lock still takes subscriptions through the subscription manager
-- notifications ignore locks: an object under another session's LockNoReadWrite still notifies every subscriber, property values included
+- what an object under LockNoReadWrite raises goes to the lockholder's subscriptions only (AES70-1-2024 clause 26 rule 5: only the lockholder reads it, and a notification is a read), every event of it and not property changes alone; a LockNoReadWrite on the device manager does so for every object (rule 10), and an object's own lock by another session then leaves nobody to be sent it (rule 11); the change of the lock state itself (property 1.6) is sent to every subscriber, as any session may call GetLockState; the last change of each property that was withheld is sent, after the change of the lock state, to each session it was withheld from as soon as the locks let that session read the object again (so a subscription to one property's changes, which is sent no lock state, still learns the value); a later change of that property takes its place, or ends it, also when that change is sent to nobody (notifications are off, nobody is subscribed to it then, or its value does not encode), so that an old value is never sent as the latest; at most 1,024 such changes and 64 KiB of them are kept, and past that the value is learnt by reading; an event that is not a property change is not sent later; the subscription manager's own events are withheld by no lock; LockNoWrite withholds nothing; the lock in force when the notifications are queued decides, which is after every command of the PDU that raised them
 - a worker or agent in no block (the root block) answers owner 0
 - a worker or agent in no block has empty role and object-number paths
 - a path runs from the root block's member down to the object; the root block is not in it
@@ -727,7 +727,7 @@ nor the wire-format notes settle, one line each:
 - one key (the one a session's grant proved) holds at most Limits::max_sessions_per_key sessions (4 by default; None: no limit), whatever its role and addresses and with no exception; a newcomer of a key at its limit takes only the place of that key's own idle session, and is refused otherwise; a grant that is assigned is spared the limits of its address and of its IPv6 /64, not this one
 - the addresses of one IPv6 /64 (its first 64 bits; link-local addresses are one /64) hold together at most Limits::max_sessions_per_ipv6_subnet sessions (None, the default: max_sessions less a quarter of it, 12 of 16; at least 1; Some(usize::MAX): no limit), since a host can give itself any number of addresses in its subnet; a newcomer from a /64 at its limit takes only the place of a session of that /64, by the same rule, and is refused otherwise; an IPv4 address, loopback and a grant with no address are in no /64
 - a session the device ends itself (evicted for a newcomer, silent for three of its heartbeat's intervals, malformed data, a queue it does not read) leaves last words for its transport to write before closing (Device::take_last_words): an Exception notification for each event it held a Normal new-style subscription to, type CancelledByDevice (1, one byte), TryAgain true, an empty blob, at most 56 to a PDU; a Lightweight subscription's Exception notification goes as a datagram to its destination however the session ended, also when its connection is simply gone; an old-style subscription ends unannounced; a subscription the controller removes is not announced; the last words waiting are bounded by max_queued_bytes and max_sessions, the oldest dropped first
-- no object is removed at run time (the device has no call that removes one, and OcaBlock's DeleteMember is not implemented), so no Exception notification of type ObjectDeleted (2) is ever sent; a way to remove an object must send one to each of its subscribers
+- no object is removed at run time (the device has no call that removes one, and OcaBlock's DeleteMember is not implemented), so no Exception notification of type ObjectDeleted (2) is ever sent; a way to remove an object must send one to each of its subscribers, and forget the changes a lock withheld of it
 - Limits::small() is the device core's minimum: 8 sessions, 4 read-only seats, 256 subscriptions per session, 64 KiB queued per session, one admin seat
 - the firmware manager's update runs StartUpdateProcess, BeginActiveImageUpdate, AddImageData (consecutive IDs from the first given, each chunk 1 to max_chunk bytes, 8 KiB by default), VerifyImage, EndActiveImageUpdate, EndUpdateProcess; a step out of that order is InvalidRequest, a new StartUpdateProcess from the same session abandons an open process, a step from another session is InvalidRequest, the process is abandoned when its session closes, every step but GetComponentVersions answers Locked while the host's lock is on and NotImplemented for a hosted program, and BeginPassiveComponentUpdate answers NotImplemented
 - the firmware image header is AWFW, header version 1, model code, component, version, body length and SHA-256 of the body, 60 bytes big-endian; component 1 is the main image; VerifyImage is ProcessingFailed before the host is asked unless the header reads, its model code is the host's, its component is the one begun and the bytes written are the header and the body length it states, and a chunk past that length is ParameterOutOfRange
