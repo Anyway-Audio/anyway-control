@@ -369,14 +369,15 @@ impl Device {
         let mut evicted = None;
         let read_only_open = self.read_only_sessions_open();
         // PROVISIONAL: seats kept for admins, less the admins open, are
-        // not a non-admin's to take.
-        let kept = if grant.role == Role::Admin {
+        // not a non-admin's to take; nor an admin's whose role is the
+        // default every peer gets (see `Grant::kept_seat`).
+        let kept = if grant.kept_seat() {
             0
         } else {
             let admins = self
                 .sessions
                 .values()
-                .filter(|s| s.grant.role == Role::Admin)
+                .filter(|s| s.grant.kept_seat())
                 .count();
             self.limits
                 .admin_seats
@@ -388,16 +389,12 @@ impl Device {
         // past it the newcomer may take only the place of a dead session
         // of its own address.
         let crowd = grant
-            .peer
-            .map(|peer| peer.ip().to_canonical())
-            .filter(|ip| !ip.is_loopback())
+            .seat_address()
             .zip(self.limits.max_sessions_per_address)
             .filter(|&(ip, most)| self.sessions_from(ip).count() >= most.max(1))
             .map(|(ip, _)| ip);
         if let Some(ip) = crowd {
-            evicted = Some(self.idle_session_of(now, |s| {
-                s.grant.peer.map(|p| p.ip().to_canonical()) == Some(ip)
-            })?);
+            evicted = Some(self.idle_session_of(now, |s| s.grant.seat_address() == Some(ip))?);
         } else if read_only && read_only_open >= self.limits.read_only_seats() {
             evicted = Some(self.idle_session(now, true)?);
         } else if self.sessions.len() + kept >= self.limits.max_sessions {
@@ -449,11 +446,12 @@ impl Device {
         self.idle_session_of(now, |session| !read_only || session.read_only())
     }
 
-    /// The open sessions whose grant names address `ip`.
+    /// The open sessions the seat limit counts under address `ip` (see
+    /// `Grant::seat_address`).
     fn sessions_from(&self, ip: core::net::IpAddr) -> impl Iterator<Item = &Session> + '_ {
         self.sessions
             .values()
-            .filter(move |s| s.grant.peer.map(|p| p.ip().to_canonical()) == Some(ip))
+            .filter(move |s| s.grant.seat_address() == Some(ip))
     }
 
     /// The session among those `among` accepts that the idle rule may

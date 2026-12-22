@@ -119,6 +119,13 @@ pub struct Grant {
     pub via: Via,
     /// The peer's address, when it has one.
     pub peer: Option<SocketAddr>,
+    /// The role was given to this peer by a decision about it (a policy
+    /// that knows the peer, a pairing), not by a default every peer gets.
+    /// Only such an admin, one on a loopback address or one with no
+    /// address has a claim to the seats kept for admins
+    /// ([`Limits::admin_seats`](crate::Limits)). False unless
+    /// [`Grant::assigned`] says so.
+    pub assigned: bool,
 }
 
 impl Grant {
@@ -129,7 +136,44 @@ impl Grant {
             role,
             via,
             peer: None,
+            assigned: false,
         }
+    }
+
+    /// The same grant, its role assigned to this peer by a decision about
+    /// it (see [`Grant::assigned`](Grant#structfield.assigned)): what a
+    /// policy says of a peer it knows, never of every peer alike.
+    pub fn assigned(mut self) -> Grant {
+        self.assigned = true;
+        self
+    }
+
+    /// Whether this grant has a claim to a seat kept for admins: an admin
+    /// that was assigned the role, is on a loopback address, or has no
+    /// address (it is inside this process).
+    pub(crate) fn kept_seat(&self) -> bool {
+        self.role == Role::Admin
+            && (self.assigned
+                || self
+                    .peer
+                    .is_none_or(|p| p.ip().to_canonical().is_loopback()))
+    }
+
+    /// The address the seat limit counts this grant under
+    /// ([`Limits::max_sessions_per_address`](crate::Limits)): none for
+    /// loopback or no address; an IPv4 address (the mapped form too) as
+    /// itself; an IPv6 address as its /64, since a host on an IPv6 subnet
+    /// can give itself any number of addresses in it.
+    pub(crate) fn seat_address(&self) -> Option<core::net::IpAddr> {
+        use core::net::{IpAddr, Ipv6Addr};
+        let ip = self.peer?.ip().to_canonical();
+        if ip.is_loopback() {
+            return None;
+        }
+        Some(match ip {
+            IpAddr::V6(a) => IpAddr::V6(Ipv6Addr::from(u128::from(a) & !u128::from(u64::MAX))),
+            v4 => v4,
+        })
     }
 
     /// The same grant, from `peer`.

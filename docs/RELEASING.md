@@ -40,7 +40,7 @@ against its latest version on crates.io, as the others.
 CHANGELOG.md, marked "Breaking", with a migration note.
 `scripts/semver-report.sh` blocks a break that CHANGELOG.md does not list
 (under "## Unreleased", or under the heading of the version being released:
-a line naming the crate in backquotes, marked "Breaking");
+a line naming the crate and each broken item in backquotes, marked "Breaking");
 `anyway-control-nmos` is reported only. When a release is made, the
 "## Unreleased" heading becomes the version's ("## 0.1.0-beta.8 (date), ..."),
 which the check reads until that version is on crates.io. Which crates are

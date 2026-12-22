@@ -269,8 +269,8 @@ jobs:
   # crate on crates.io (scripts/semver-report.sh says which and why). Until
   # 1.0 a release may break the API, but not silently: a break found in a
   # frozen crate fails the job unless CHANGELOG.md lists it under
-  # "## Unreleased" (a line naming the crate in backquotes, marked
-  # "Breaking"). A check that could not run (the tool, a build, crates.io)
+  # "## Unreleased" (a line naming the crate and each broken item in
+  # backquotes, marked "Breaking"). A check that could not run (the tool, a build, crates.io)
   # fails the job too, so a broken tool is never read as "nothing found".
   # The job's name is a required check of main's ruleset.
   semver:

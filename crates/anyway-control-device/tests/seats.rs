@@ -145,7 +145,20 @@ fn review_4_a_seat_is_kept_for_an_admin_by_default() {
         }
     }
     assert_eq!(open, limits.max_sessions - 1, "operators admitted");
-    assert!(dev.connect_as(0, from(200, 1, Role::Admin)).is_some());
+    // The seat is kept for an admin somebody chose, or one on this
+    // machine: an Admin role every peer gets by default is no claim to it.
+    assert!(dev.connect_as(0, from(200, 1, Role::Admin)).is_none());
+    let chosen = dev.connect_as(0, from(200, 1, Role::Admin).assigned());
+    dev.disconnect(chosen.expect("an assigned admin").session);
+    let local = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 1);
+    let local = Grant::new(Principal::anonymous(), Role::Admin, Via::Tcp).with_peer(local);
+    let local = dev.connect_as(0, local).expect("a loopback admin");
+    dev.disconnect(local.session);
+    let inside = Grant::new(Principal::anonymous(), Role::Admin, Via::Other);
+    assert!(
+        dev.connect_as(0, inside).is_some(),
+        "an admin with no address"
+    );
 
     let mut one = Limits::default();
     one.max_sessions = 1;
@@ -154,4 +167,80 @@ fn review_4_a_seat_is_kept_for_an_admin_by_default() {
         dev.connect_as(0, from(1, 1, Role::Operator)).is_some(),
         "the only seat is anyone's"
     );
+}
+
+fn at(ip: IpAddr, port: u16, role: Role) -> Grant {
+    Grant::new(Principal::anonymous(), role, Via::Tcp).with_peer(SocketAddr::new(ip, port))
+}
+
+/// What a host that opens every session it can from addresses `addr(0..16)`
+/// (four tries each) with `role`, and sends a keep-alive on each every
+/// second, holds; and of 600 tries, one a second, how many were refused to
+/// an operator at another address, to an admin there that a policy chose,
+/// and to an admin on loopback.
+fn hog(role: Role, addr: impl Fn(u16) -> IpAddr) -> (usize, [u32; 3]) {
+    let mut dev = Device::new(DeviceInfo::default(), Limits::default());
+    let mut held = Vec::new();
+    for i in 0..64u16 {
+        if let Some(a) = dev.connect_as(0, at(addr(i / 4), 50_000 + i, role)) {
+            let mut p = Peer::adopt(a.session);
+            p.keep_alive(&mut dev, KeepAlive::Seconds(1));
+            held.push(p);
+        }
+    }
+    let mut now = 0u64;
+    let mut refused = [0u32; 3];
+    let owner = IpAddr::V4(Ipv4Addr::new(192, 0, 2, 200));
+    for _ in 0..600 {
+        now += 1000;
+        dev.handle_timeout(now);
+        for p in &mut held {
+            p.now = now;
+            p.keep_alive(&mut dev, KeepAlive::Seconds(1));
+        }
+        let tries = [
+            at(owner, 1, Role::Operator),
+            at(owner, 2, Role::Admin).assigned(),
+            at(IpAddr::V4(Ipv4Addr::LOCALHOST), 3, Role::Admin),
+        ];
+        for (grant, refused) in tries.into_iter().zip(&mut refused) {
+            match dev.connect_as(now, grant) {
+                Some(a) => dev.disconnect(a.session),
+                None => *refused += 1,
+            }
+        }
+    }
+    (held.len(), refused)
+}
+
+/// The review of #82, Important: one host with many IPv6 addresses in one
+/// /64 (as any host on an IPv6 subnet can give itself) is one address to
+/// the seat limit, whatever role every peer is granted by default: it
+/// holds 4 seats, and nobody else is refused.
+#[test]
+fn review2_an_ipv6_64_is_one_address() {
+    let v6 = |n: u16| IpAddr::V6(Ipv6Addr::new(0x2001, 0xdb8, 0, 1, 0, 0, 0, n));
+    for role in [Role::Admin, Role::Operator] {
+        assert_eq!(hog(role, v6), (4, [0, 0, 0]), "{role:?}");
+    }
+    // Link-local addresses too, and another /64 is another address.
+    let local = |n: u16| IpAddr::V6(Ipv6Addr::new(0xfe80, 0, 0, 0, 0x200, 0, 0, n));
+    assert_eq!(hog(Role::Admin, local), (4, [0, 0, 0]));
+    let nets = |n: u16| IpAddr::V6(Ipv6Addr::new(0x2001, 0xdb8, 0, n, 0, 0, 0, 1));
+    assert_eq!(hog(Role::Operator, nets).0, 15);
+}
+
+/// The review of #82, Important: the seat kept for an admin is not taken
+/// by a peer whose Admin role is only the default every peer gets (the
+/// net crate's, with no policy). A host with four IPv4 addresses, which
+/// nothing tells from four hosts, fills every seat but that one: an admin
+/// on loopback, or one a policy assigned, still gets in on every try. The
+/// limit that stays, stated here so that a change shows: an operator
+/// elsewhere is refused while such a host keeps its sessions busy; only
+/// knowing who the peers are closes that.
+#[test]
+fn review2_a_default_admin_does_not_take_the_kept_seat() {
+    let four = |n: u16| IpAddr::V4(Ipv4Addr::new(192, 0, 2, 10 + (n % 4) as u8));
+    assert_eq!(hog(Role::Admin, four), (15, [600, 0, 0]));
+    assert_eq!(hog(Role::Operator, four), (15, [600, 0, 0]));
 }
