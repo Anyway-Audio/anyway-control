@@ -67,7 +67,7 @@ default), to operate, to administer.
   them), and has one set of limits for a monitor, not one for each peer.
 - A reset takes a fault's message from every controller. The program is told
   who made one and what the message was, for its own record (`Host::note`,
-  at most one line in 10 s for a session).
+  at most one line in 10 s for an address, and six for all together).
 - A label is kept by the program before it is shown or answered.
 - A browser page whose origin may only read gets read, whoever its peer is.
   An origin that is not allowed is refused at the handshake (403).
@@ -145,7 +145,8 @@ or Windows while the address stays.
 |---|---|
 | A message from a controller | 64 KiB (413 above, closed above 128 KiB); 256 commands |
 | One answer | 1 MiB of results; commands past it answer 413 and are not carried out |
-| Sessions | 16; 4 from one address. With all 16 taken, a newcomer whose address would have fewer gets the place of the oldest session of the address with the most |
+| Sessions | 16; 4 from one address. With all 16 taken, a newcomer whose address would have fewer gets the place of the oldest session of the address with the most. The last 2 places are for this computer (loopback) |
+| Pings and pongs | 1,000 in a second, then the session is closed |
 | Waiting for a controller that does not read | 64 messages or 4 MiB, then it is closed; 5 s for one write, the answer to a ping included, before anything more is read |
 | A silent peer | Pinged every 20 s, closed after 50 s |
 

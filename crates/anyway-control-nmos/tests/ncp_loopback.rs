@@ -347,3 +347,17 @@ async fn an_address_with_no_session_gets_the_place_of_the_one_with_most() {
     assert_eq!(from(11).await.0, "503");
     assert_eq!(from(12).await.0, "503");
 }
+
+#[tokio::test]
+async fn a_flood_of_pongs_ends_the_session() {
+    let (at, ncp) = start(Options::default(), Access::Read).await;
+    let (status, mut raw) = ask(at, PATH, &local("")).await;
+    assert_eq!(status, 101);
+    // An empty pong, its mask zero. A few are nothing.
+    let pong = [0x8a, 0x80, 0, 0, 0, 0];
+    raw.write_all(&pong.repeat(10)).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(ncp.sessions(), 1);
+    let _ = raw.write_all(&pong.repeat(3_000)).await;
+    until_sessions(&ncp, 0).await;
+}

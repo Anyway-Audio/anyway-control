@@ -90,6 +90,7 @@ struct Shared {
     queues: Mutex<HashMap<SessionId, Queue>>,
     closed: AtomicBool,
     seats: Mutex<HashMap<IpAddr, usize>>,
+    notes: Mutex<Notes>,
     start: Instant,
     options: Options,
 }
@@ -128,8 +129,39 @@ fn websocket_config() -> WebSocketConfig {
 
 /// How often what the program told is looked at for its age.
 const EXPIRE_EVERY: Duration = Duration::from_millis(500);
-/// The least time between two notes of one session ([`Host::note`]).
+/// One address has one note ([`Host::note`]) in this time, however many
+/// sessions it opens, and all together [`NOTES_IN_ALL`].
 const NOTE_EVERY: Duration = Duration::from_secs(10);
+const NOTES_IN_ALL: usize = 6;
+/// More pings and pongs than this in a second end a session.
+const MAX_CONTROL_FRAMES: u32 = 1000;
+/// The places kept for controllers on this computer (loopback).
+const LOCAL_PLACES: usize = 2;
+
+/// Which notes were made of late, to hold back a flood of them.
+#[derive(Default)]
+struct Notes {
+    /// By whom and when, of the last [`NOTE_EVERY`]: at most
+    /// [`NOTES_IN_ALL`].
+    made: Vec<(IpAddr, Instant)>,
+    /// Those held back since the last one made.
+    unsaid: usize,
+}
+
+impl Notes {
+    /// Whether a note of `peer` may be made at `now`; then how many were
+    /// held back before it.
+    fn admit(&mut self, peer: IpAddr, now: Instant) -> Option<usize> {
+        self.made
+            .retain(|(_, at)| now.saturating_duration_since(*at) < NOTE_EVERY);
+        if self.made.len() >= NOTES_IN_ALL || self.made.iter().any(|(p, _)| *p == peer) {
+            self.unsaid += 1;
+            return None;
+        }
+        self.made.push((peer, now));
+        Some(std::mem::take(&mut self.unsaid))
+    }
+}
 
 /// A session's place, given back when it is dropped.
 struct Seat<'a> {
@@ -194,12 +226,24 @@ impl Shared {
     fn seat(&self, peer: IpAddr) -> Option<Seat<'_>> {
         let peer = peer.to_canonical();
         let mut seats = lock(&self.seats);
-        let all: usize = seats.values().sum();
+        // The last places are for this computer only: others count among
+        // themselves, up to the rest.
+        let local = peer.is_loopback();
+        let all: usize = (seats.iter())
+            .filter(|(ip, _)| local || !ip.is_loopback())
+            .map(|(_, n)| n)
+            .sum();
+        let most = self.options.max_sessions;
+        let limit = if local {
+            most
+        } else {
+            most - LOCAL_PLACES.min(most / 2)
+        };
         let mine = seats.get(&peer).copied().unwrap_or(0);
         if self.closed.load(Ordering::SeqCst) || mine >= self.options.max_per_peer {
             return None;
         }
-        if all >= self.options.max_sessions && !self.make_room(mine, all) {
+        if all >= limit && !(all < 2 * limit && self.make_room(mine, local)) {
             return None;
         }
         seats.insert(peer, mine + 1);
@@ -210,14 +254,15 @@ impl Shared {
     /// has the most, for a newcomer whose own address would still have
     /// fewer. So a few addresses cannot keep every other one out. False
     /// when there is no such session.
-    fn make_room(&self, mine: usize, all: usize) -> bool {
-        // Sessions being ended still have their seats, for a few seconds.
-        if all >= 2 * self.options.max_sessions {
-            return false;
-        }
+    /// Sessions being ended keep their seats for a few seconds, so more
+    /// than the limit may be there for so long, and never twice as many.
+    fn make_room(&self, mine: usize, local: bool) -> bool {
         let mut queues = lock(&self.queues);
         let mut held: HashMap<IpAddr, (usize, SessionId)> = HashMap::new();
-        for (id, q) in queues.iter() {
+        for (id, q) in queues
+            .iter()
+            .filter(|(_, q)| local || !q.peer.is_loopback())
+        {
             let e = held.entry(q.peer).or_insert((0, *id));
             e.0 += 1;
             e.1 = e.1.min(*id);
@@ -269,6 +314,7 @@ impl Ncp {
             queues: Mutex::new(HashMap::new()),
             closed: AtomicBool::new(false),
             seats: Mutex::new(HashMap::new()),
+            notes: Mutex::default(),
             start: Instant::now(),
             options,
         }))
@@ -370,8 +416,8 @@ impl Shared {
         let mut heard = tokio::time::Instant::now();
         let mut expire = tokio::time::interval(EXPIRE_EVERY);
         expire.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-        // When this session's last note was made, and those left out since.
-        let (mut noted, mut unsaid) = (None::<Instant>, 0usize);
+        // Pings and pongs in the second that began then.
+        let mut control = (Instant::now(), 0u32);
         loop {
             tokio::select! {
                 text = rx.recv() => {
@@ -397,8 +443,18 @@ impl Shared {
                         // written before anything more is read: a client
                         // that sends pings and never reads would queue one
                         // for each. One that takes no bytes is closed.
-                        Some(Ok(Message::Ping(_))) => {
+                        Some(Ok(frame @ (Message::Ping(_) | Message::Pong(_)))) => {
                             heard = tokio::time::Instant::now();
+                            if control.0.elapsed() >= Duration::from_secs(1) {
+                                control = (Instant::now(), 0);
+                            }
+                            control.1 += 1;
+                            if control.1 > MAX_CONTROL_FRAMES {
+                                break;
+                            }
+                            if frame.is_pong() {
+                                continue;
+                            }
                             if !matches!(tokio::time::timeout(WRITE_TIMEOUT, ws.flush()).await, Ok(Ok(()))) {
                                 break;
                             }
@@ -418,14 +474,10 @@ impl Shared {
                     self.deliver(&mut device);
                     drop(device);
                     for note in notes {
-                        if noted.is_some_and(|t| t.elapsed() < NOTE_EVERY) {
-                            unsaid += 1;
-                            continue;
-                        }
-                        noted = Some(Instant::now());
-                        match std::mem::take(&mut unsaid) {
-                            0 => host.note(peer, &note),
-                            n => host.note(peer, &format!("{note} (and {n} changes before it)")),
+                        match lock(&self.notes).admit(peer.to_canonical(), Instant::now()) {
+                            None => {}
+                            Some(0) => host.note(peer, &note),
+                            Some(n) => host.note(peer, &format!("{note} (and {n} changes by controllers not listed before it)")),
                         }
                     }
                 }
@@ -445,5 +497,61 @@ impl Shared {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ncp::{Config, NoLabels};
+
+    fn ncp(max_sessions: usize) -> Ncp {
+        let options = Options {
+            max_sessions,
+            ..Options::default()
+        };
+        let device = Device::new(Config::default(), "Desk");
+        Ncp::new(device, Box::new(NoLabels), options)
+    }
+
+    fn ip(last: u8) -> IpAddr {
+        [192, 0, 2, last].into()
+    }
+
+    #[test]
+    fn the_last_places_are_for_this_computer() {
+        let ncp = ncp(16);
+        let others: Vec<_> = (1..=14).map(|n| ncp.0.seat(ip(n)).unwrap()).collect();
+        // One session each: nobody to take a place from.
+        assert!(ncp.0.seat(ip(15)).is_none());
+        let here: IpAddr = [127, 0, 0, 1].into();
+        let _a = ncp.0.seat(here).unwrap();
+        let _b = ncp.0.seat(here).unwrap();
+        assert!(ncp.0.seat(here).is_none(), "16 in all");
+        // This computer's own do not count against the others.
+        drop(others);
+        let others: Vec<_> = (1..=14).map(|n| ncp.0.seat(ip(n)).unwrap()).collect();
+        assert_eq!(ncp.sessions(), 16);
+        drop(others);
+        // A table of one has a place for anybody.
+        assert!(self::ncp(1).0.seat(ip(1)).is_some());
+    }
+
+    #[test]
+    fn notes_are_held_back_by_address_and_in_all() {
+        let mut notes = Notes::default();
+        let start = Instant::now();
+        let at = |s: u64| start + Duration::from_secs(s);
+        assert_eq!(notes.admit(ip(1), at(0)), Some(0));
+        // 300 short sessions of one address: no line more.
+        for _ in 0..300 {
+            assert_eq!(notes.admit(ip(1), at(1)), None);
+        }
+        assert_eq!(notes.admit(ip(2), at(2)), Some(300));
+        // Many addresses: six in ten seconds.
+        let said = (3..200).filter(|&n| notes.admit(ip(n), at(3)).is_some());
+        assert_eq!(said.count(), NOTES_IN_ALL - 2);
+        assert!(notes.admit(ip(1), at(10)).is_some());
+        assert!(notes.made.len() <= NOTES_IN_ALL);
     }
 }
