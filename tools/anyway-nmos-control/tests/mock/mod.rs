@@ -37,10 +37,16 @@ pub struct Kind {
     pub sender: bool,
     /// It refuses every change.
     pub refuses: bool,
+    /// Taken off, it goes on showing the file and the group it had, as many
+    /// devices do.
+    pub sticky: bool,
 }
 
 struct Mock {
     refuses: bool,
+    sticky: bool,
+    /// What each Receiver had last.
+    had: std::collections::HashMap<Uuid, ReceiverStaged>,
     sdp: String,
     at: std::net::IpAddr,
 }
@@ -85,7 +91,7 @@ impl Face for Mock {
 
     fn activate_receiver(
         &mut self,
-        _: Uuid,
+        id: Uuid,
         params: &ReceiverStaged,
         at: TaiTime,
     ) -> Result<Applied<ReceiverStaged>, NmosError> {
@@ -98,6 +104,13 @@ impl Face for Mock {
         params.transport_params = legs
             .collect::<Result<Vec<_>, _>>()
             .map_err(|_| NmosError::bad_request("not resolved"))?;
+        if let Some(had) = self.had.get(&id) {
+            if self.sticky && !params.master_enable {
+                params.transport_params = had.transport_params.clone();
+                params.transport_file = had.transport_file.clone();
+            }
+        }
+        self.had.insert(id, params.clone());
         Ok(Applied { params, at })
     }
 
@@ -222,6 +235,8 @@ impl Node {
         }
         let mock = Mock {
             refuses: kind.refuses,
+            sticky: kind.sticky,
+            had: std::collections::HashMap::new(),
             at: at.ip(),
             sdp: format!(
                 "v=0\r\no=- 1 1 IN IP4 {ip}\r\ns={} Mic\r\nt=0 0\r\nm=audio 5004 RTP/AVP 97\r\n\
@@ -260,6 +275,35 @@ impl Node {
             }
         });
         node
+    }
+
+    /// Somebody else connects its first Receiver to a stream of theirs.
+    pub fn is_set_by_another(&self) {
+        let path = format!(
+            "/x-nmos/connection/v1.1/single/receivers/{}/staged",
+            self.receivers[0]
+        );
+        let body = json!({"sender_id": Uuid::new_v4([9; 16]), "master_enable": true,
+            "activation": {"mode": "activate_immediate"},
+            "transport_params": [{"multicast_ip": "239.9.9.9", "destination_port": 5006}]});
+        let body = body.to_string();
+        let mut both = self.lock();
+        let (api, mock) = &mut *both;
+        let mut request = anyway_control_nmos::api::Request::new("PATCH", &path);
+        let host = self.at.to_string();
+        (request.body, request.host) = (body.as_bytes(), Some(host.as_str()));
+        request.content_type = Some("application/json");
+        let answer = api.handle(&request, tai_now(), mock);
+        assert_eq!(answer.status, 200);
+    }
+
+    /// It answers nothing for so long.
+    pub fn holds_up(&self, time: Duration) {
+        let node = self.clone();
+        std::thread::spawn(move || {
+            let _held = node.lock();
+            std::thread::sleep(time);
+        });
     }
 
     /// What this Receiver plays now: the Sender, if it is on.

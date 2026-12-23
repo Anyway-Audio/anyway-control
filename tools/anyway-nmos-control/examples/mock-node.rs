@@ -41,6 +41,9 @@ struct Args {
     /// It refuses every change.
     #[arg(long)]
     refuses: bool,
+    /// Taken off, it goes on showing the file and the group it had.
+    #[arg(long)]
+    sticky: bool,
     /// Register with the Registration API there.
     #[arg(long, value_name = "ADDRESS:PORT")]
     register: Option<SocketAddr>,
@@ -60,6 +63,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             receivers: args.receivers,
             sender: args.sender,
             refuses: args.refuses,
+            sticky: args.sticky,
         },
     );
     if let Some(registry) = args.register {

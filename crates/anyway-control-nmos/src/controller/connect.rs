@@ -90,7 +90,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::net::{IpAddr, SocketAddr};
 
 use serde::de::DeserializeOwned;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 use serde_json::{Map, Value};
 
@@ -1316,13 +1316,10 @@ impl Item {
     /// cancelled. The device's `/staged` is read first, and one
     /// scheduled for another time is another controller's and is left
     /// alone ([`Outcome::ChangedMeanwhile`]).
-    fn cancel(slot: &Slot, time: TaiTime) -> Item {
+    fn cancel(id: Uuid, asked: Box<str>, time: TaiTime) -> Item {
         Item {
-            cancels: Some(Cancels {
-                time,
-                asked: slot.item.patch.clone(),
-            }),
-            ..Item::raw(slot.item.id, Map::new())
+            cancels: Some(Cancels { time, asked }),
+            ..Item::raw(id, Map::new())
         }
     }
 
@@ -1461,6 +1458,14 @@ pub enum Outcome {
         /// shows the change all the same.
         answered: bool,
     },
+    /// An undo that takes a Receiver or Sender off again: the device's
+    /// `/active` shows it off, with the other end it had before. What it
+    /// goes on showing of the change that was undone (a file, a group)
+    /// plays no part while it is off.
+    Off {
+        /// What stayed set: as it is shown, against what was there before.
+        rest: Vec<Difference>,
+    },
     /// "Accepted, not done": the device said yes, and its own `/staged`
     /// or `/active` does not show what was asked.
     AcceptedNotShown {
@@ -1546,6 +1551,9 @@ pub enum Outcome {
     /// does not show the change either: it may have switched, and
     /// somebody changed it since. Nothing was sent.
     NothingWaits,
+    /// The person stopped it before it went out
+    /// ([`Operation::stop_unsent`]). Nothing was sent.
+    Stopped,
     /// An undo would connect a Sender that is held no more
     /// ([`Item::though_gone`]). Nothing was sent.
     OldSenderGone,
@@ -1562,7 +1570,7 @@ impl Outcome {
     pub fn is_shown(&self) -> bool {
         matches!(
             self,
-            Outcome::Staged | Outcome::Active { .. } | Outcome::Cancelled
+            Outcome::Staged | Outcome::Active { .. } | Outcome::Off { .. } | Outcome::Cancelled
         )
     }
 
@@ -1583,6 +1591,15 @@ impl fmt::Display for Outcome {
             Outcome::Accepted => f.write_str("accepted, not done yet"),
             Outcome::Staged => f.write_str("staged"),
             Outcome::Active { answered: true } => f.write_str("active"),
+            Outcome::Off { rest } => {
+                f.write_str("off")?;
+                for (n, d) in rest.iter().enumerate() {
+                    let sep = if n == 0 { "; still set: " } else { ", " };
+                    write!(f, "{sep}{} {}", d.what, d.shown)?;
+                }
+                Ok(())
+            }
+            Outcome::Stopped => f.write_str("not sent: stopped"),
             Outcome::Active { answered: false } => {
                 f.write_str("active (the request got no answer; the device shows it)")
             }
@@ -1998,24 +2015,27 @@ impl Slot {
 
     /// Whether what a device last showed (`shown`) can be put back.
     fn back(&self, shown: &str) -> Back {
-        // (Every text here was within its limit when it was read.)
-        let (Some(before), Some(now)) = (
-            self.before.as_deref().and_then(|t| object(t, usize::MAX)),
-            object(shown, usize::MAX),
-        ) else {
-            return Back::NotOurs;
+        self.before.as_deref().map_or(Back::NotOurs, |before| {
+            back(before, &self.item.patch(), shown)
+        })
+    }
+
+    /// Of an undo that takes it off: whether the device shows it off, with
+    /// the other end that is asked for.
+    fn is_off_again(&self) -> bool {
+        let asked = self.item.patch();
+        let shown = self.after.as_deref().and_then(|t| object(t, usize::MAX));
+        let Some(shown) = shown.filter(|_| self.item.restore) else {
+            return false;
         };
-        let same = |m: &Map<String, Value>, n: &Map<String, Value>| {
-            digest_of(m.clone()) == digest_of(n.clone())
-        };
-        if same(&before, &now) {
-            return Back::Nothing;
-        }
-        if ours(&self.item.patch(), &before, &now) {
-            Back::Ours
-        } else {
-            Back::NotOurs
-        }
+        asked.get("master_enable") == Some(&Value::Bool(false))
+            && ["master_enable", "sender_id", "receiver_id"]
+                .iter()
+                .all(|k| match (asked.get(*k), shown.get(*k)) {
+                    (Some(a), Some(b)) => same(a, b),
+                    (None, _) => true,
+                    (Some(_), None) => false,
+                })
     }
 
     /// It is over: what is kept is its outcome, and what an undo needs.
@@ -2030,7 +2050,7 @@ impl Slot {
         let sent = unknown
             || matches!(
                 self.outcome,
-                Outcome::Active { .. } | Outcome::AcceptedNotShown { .. }
+                Outcome::Active { .. } | Outcome::Off { .. } | Outcome::AcceptedNotShown { .. }
             );
         self.back = match self.after.take() {
             Some(after) if sent => {
@@ -2056,10 +2076,17 @@ impl Slot {
 
     /// What puts back what was there before, held to `held`.
     fn put_back(&self, held: Held) -> Option<Item> {
-        let mut before = object(self.before.as_deref()?, usize::MAX)?;
+        Item::put_back(self.item.id, self.before.as_deref()?, held)
+    }
+}
+
+impl Item {
+    /// What puts back what was active `before`, held to `held`.
+    fn put_back(id: Uuid, before: &str, held: Held) -> Option<Item> {
+        let mut before = object(before, usize::MAX)?;
         before.remove("activation");
         Some(Item {
-            id: self.item.id,
+            id,
             patch: Value::Object(before).to_string().into(),
             held: Some(held),
             shown: None,
@@ -2101,6 +2128,139 @@ impl Undo {
             && self.unread.is_empty()
             && self.pending.is_empty()
             && self.left.is_empty()
+    }
+}
+
+/// What an undo needs of one change, to be kept outside of the program (a
+/// file) before the change goes out: another run of the program can then
+/// put it back, or cancel it.
+///
+/// It holds no more than what was active before and what was asked, and
+/// where. Read again it proves nothing by itself: the device is asked what
+/// it shows now, and only what still is this change is touched
+/// ([`Saved::now`]).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Saved {
+    /// Whether it is a Sender; else a Receiver.
+    pub is_sender: bool,
+    /// Its ID.
+    pub id: Uuid,
+    /// The device's Connection API: its address, version and path.
+    addr: SocketAddr,
+    version: String,
+    base: String,
+    /// The Node that a registry says is there, and its `/self`.
+    node: Option<Uuid>,
+    node_api: Option<(SocketAddr, String)>,
+    /// Its `/active` before (JSON text), and the patch.
+    before: Box<str>,
+    asked: Box<str>,
+    /// When it is to switch, for a scheduled change.
+    pub time: Option<TaiTime>,
+}
+
+/// What is to be done about a [`Saved`] change now.
+#[derive(Clone, Debug, PartialEq)]
+pub enum SavedNow {
+    /// It is active: this puts back what was there before (with
+    /// [`When::Now`]).
+    PutBack(Item),
+    /// It waits for its time: this cancels it (with [`When::Cancel`]).
+    Cancel(Item),
+    /// What was there before is active, and nothing of it waits.
+    Nothing,
+    /// Something else is active, or waits: somebody has changed it since.
+    /// It is left alone.
+    NotOurs,
+}
+
+impl Saved {
+    /// Of a change that is about to be made. `None` when it is not held to
+    /// the `/active` that the person saw ([`Item::held`]): then nobody
+    /// knows yet what to put back.
+    pub fn of(control: &Control, side: Side, item: &Item, when: When) -> Option<Saved> {
+        let Some(Held::Text(before)) = &item.held else {
+            return None;
+        };
+        let who = control.who.as_ref();
+        Some(Saved {
+            is_sender: side == Side::Sender,
+            id: item.id,
+            addr: control.addr,
+            version: control.version.to_string(),
+            base: control.base.clone(),
+            node: who.map(|w| w.node),
+            node_api: who
+                .and_then(|w| w.api.as_ref())
+                .map(|api| (api.addr(), api.target().to_owned())),
+            before: before.clone(),
+            asked: item.patch.clone(),
+            time: match when {
+                When::At { tai, .. } => Some(tai),
+                _ => None,
+            },
+        })
+    }
+
+    /// A Sender or a Receiver.
+    pub fn side(&self) -> Side {
+        if self.is_sender {
+            Side::Sender
+        } else {
+            Side::Receiver
+        }
+    }
+
+    /// The device's Connection API, if `peers` admits it now.
+    pub fn control(&self, peers: &dyn PeerFilter) -> Result<Control, LinkFault> {
+        let link = |addr: SocketAddr, target: &str| {
+            let good = target.starts_with('/')
+                && target.len() <= link::MAX_TARGET_BYTES
+                && target.bytes().all(|b| b.is_ascii_graphic() && b != b'#');
+            let link = link::Link {
+                addr,
+                target: target.to_owned(),
+            };
+            good.then_some(link)
+                .ok_or(LinkFault::BadPath)
+                .and_then(|l| link::admit(l, peers))
+        };
+        let version = ApiVersion::ALL
+            .iter()
+            .find(|v| v.to_string() == self.version)
+            .ok_or(LinkFault::BadPath)?;
+        let mut control = Control::new(link(self.addr, &self.base)?, *version)?;
+        if let Some(node) = self.node {
+            let api = self.node_api.as_ref();
+            // (Asked at the same address only, as `Control::of_node`.)
+            let api = api.filter(|(addr, _)| link::same_host(addr.ip(), self.addr.ip()));
+            let api = api.and_then(|(addr, target)| link(*addr, target).ok());
+            control.who = Some(Who { node, api });
+        }
+        Ok(control)
+    }
+
+    /// What is to be done, by the device's `/active` and, for a scheduled
+    /// change, its `/staged`, as just read.
+    pub fn now(&self, active: &str, staged: Option<&str>, config: &Config) -> SavedNow {
+        let limit = config.resource_bytes;
+        if let (Some(time), Some(staged)) = (self.time, staged) {
+            match waits(staged, limit) {
+                Waits::For(at) if at == time => {
+                    return SavedNow::Cancel(Item::cancel(self.id, self.asked.clone(), time));
+                }
+                Waits::Nothing => {}
+                _ => return SavedNow::NotOurs,
+            }
+        }
+        let asked = object(&self.asked, usize::MAX).unwrap_or_default();
+        let held = digest(active, limit).map(Held::Digest);
+        match (back(&self.before, &asked, active), held) {
+            (Back::Nothing, _) => SavedNow::Nothing,
+            (Back::Ours, Some(held)) => Item::put_back(self.id, &self.before, held)
+                .map_or(SavedNow::NotOurs, SavedNow::PutBack),
+            _ => SavedNow::NotOurs,
+        }
     }
 }
 
@@ -2404,6 +2564,19 @@ impl Operation {
             self.compare(is);
         }
         self.poll(now)
+    }
+
+    /// Sends nothing more: what is not out ends as [`Outcome::Stopped`].
+    /// What is out goes on: its answer is taken, and its result read.
+    pub fn stop_unsent(&mut self) {
+        for slot in self.slots.iter_mut().filter(|s| s.unsent()) {
+            Self::finish(slot, Outcome::Stopped);
+        }
+    }
+
+    /// Whether a request to change is out, and not answered.
+    pub fn is_sending(&self) -> bool {
+        self.requests > 0
     }
 
     /// The device's Connection API.
@@ -3551,6 +3724,9 @@ impl Operation {
                     sent: true,
                 };
             }
+            Ok(rest) if !rest.is_empty() && place == Place::Active && slot.is_off_again() => {
+                Self::finish(slot, Outcome::Off { rest });
+            }
             Ok(d) if d.is_empty() => {
                 let outcome = match place {
                     Place::Staged => Outcome::Staged,
@@ -3681,7 +3857,8 @@ impl Operation {
                     }
             );
             if let (Some(time), true) = (time, under_way || unknown) {
-                undo.pending.push(Item::cancel(s, time));
+                undo.pending
+                    .push(Item::cancel(s.item.id, s.item.patch.clone(), time));
             }
             if under_way {
                 if time.is_none() {
@@ -3691,6 +3868,7 @@ impl Operation {
             }
             match &s.outcome {
                 Outcome::Active { .. }
+                | Outcome::Off { .. }
                 | Outcome::AcceptedNotShown { .. }
                 | Outcome::NoAnswer {
                     stage: Stage::Request | Stage::After,
@@ -3724,6 +3902,22 @@ impl Operation {
         (slot.back(active) == Back::Ours)
             .then(|| slot.put_back(held))
             .flatten()
+    }
+}
+
+/// Whether the change `asked` of what was active `before` can be put back,
+/// by what the device shows now.
+fn back(before: &str, asked: &Map<String, Value>, shown: &str) -> Back {
+    // (Every text here was within its limit when it was read.)
+    let (Some(before), Some(now)) = (object(before, usize::MAX), object(shown, usize::MAX)) else {
+        return Back::NotOurs;
+    };
+    if digest_of(before.clone()) == digest_of(now.clone()) {
+        Back::Nothing
+    } else if ours(asked, &before, &now) {
+        Back::Ours
+    } else {
+        Back::NotOurs
     }
 }
 

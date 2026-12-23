@@ -19,7 +19,7 @@ use anyway_control_nmos::controller::connect::{
     self, connect_patch, control_of, disconnect_patch, manifest_call, manifest_link, read, read_as,
     sdp_legs, Call, CallId, Config, Control, ControlFault, Failure, IdentifiedBy, Item, Leg,
     ManifestFault, Now, Operation, OperationFault, Outcome, Place, ReadFault, Refusal, Reply,
-    Shown, Side, Stage, Target, View, When,
+    Saved, SavedNow, Shown, Side, Stage, Target, View, When,
 };
 use anyway_control_nmos::controller::link::{self, LinkFault, Scheme};
 use anyway_control_nmos::controller::sources::{Conflict, Doubt};
@@ -4418,4 +4418,101 @@ fn active_is_what_the_device_shows_and_undo_touches_only_what_we_set() {
             println!("undo: {}", back.report());
         }
     }
+}
+
+#[test]
+fn what_an_undo_needs_can_be_kept_and_proves_nothing_by_itself() {
+    let time = tai(secs(5));
+    let at = When::At {
+        tai: time,
+        due: secs(5),
+    };
+    let mut n = node();
+    let ids = n.receivers.clone();
+    let before = |n: &Node, id| n.active(id).to_string();
+    let item = connect(ids[0]).held(&before(&n, ids[0]));
+    let control = op(&n, vec![], When::Now).control().clone();
+    let saved = Saved::of(&control, Side::Receiver, &item, at).unwrap();
+    // (Not held to what was seen: nobody knows what to put back.)
+    assert_eq!(
+        Saved::of(&control, Side::Receiver, &connect(ids[0]), at),
+        None
+    );
+    // Through a file, and back.
+    let text = serde_json::to_string(&saved).unwrap();
+    let saved: Saved = serde_json::from_str(&text).unwrap();
+    let back = saved.control(&all).unwrap();
+    assert_eq!(back, control);
+    // Not where nothing may be called.
+    assert!(saved.control(&|_: IpAddr| false).is_err());
+    let config = Config::default();
+    // As the device answers it.
+    let staged = |n: &mut Node, id| {
+        let read = read(
+            &control,
+            Side::Receiver,
+            id,
+            View::Staged,
+            CallId(0),
+            &config,
+        );
+        let Reply::Answer { status: 200, body } = n.answer(&read, tai(secs(1))) else {
+            panic!("no /staged")
+        };
+        String::from_utf8(body).unwrap()
+    };
+    // Not sent yet: there is nothing to undo.
+    let now = saved.now(&before(&n, ids[0]), Some(&staged(&mut n, ids[0])), &config);
+    assert_eq!(now, SavedNow::Nothing);
+
+    // It waits: it is cancelled. One for another time is somebody else's.
+    let waits = json!({"sender_id": sender(), "master_enable": true, "activation": {
+        "mode": "activate_scheduled_absolute", "requested_time": time, "activation_time": null}});
+    let now = saved.now(&before(&n, ids[0]), Some(&waits.to_string()), &config);
+    assert!(matches!(now, SavedNow::Cancel(_)), "{now:?}");
+    let mut other = waits;
+    other["activation"]["requested_time"] = json!(tai(secs(6)));
+    let now = saved.now(&before(&n, ids[0]), Some(&other.to_string()), &config);
+    assert_eq!(now, SavedNow::NotOurs);
+
+    // It has switched: this puts it back, held to what was read just now.
+    let mut o = op(&n, vec![item], When::Now);
+    run(&mut o, &mut [&mut n], secs(1));
+    assert!(o.outcome(ids[0]).unwrap().is_shown());
+    let shown = before(&n, ids[0]);
+    let SavedNow::PutBack(item) = saved.now(&shown, Some(&staged(&mut n, ids[0])), &config) else {
+        panic!("it is ours")
+    };
+    let mut o = op(&n, vec![item.clone()], When::Now);
+    run(&mut o, &mut [&mut n], secs(2));
+    assert!(o.outcome(ids[0]).unwrap().is_shown());
+    assert_eq!(n.active(ids[0])["master_enable"], json!(false));
+    // Somebody else's since: left alone.
+    let mut theirs: Value = serde_json::from_str(&shown).unwrap();
+    theirs["sender_id"] = json!(Uuid::new_v4([0x77; 16]));
+    let now = saved.now(&theirs.to_string(), None, &config);
+    assert_eq!(now, SavedNow::NotOurs);
+    assert_eq!(saved.now("nonsense", None, &config), SavedNow::NotOurs);
+}
+
+#[test]
+fn stopped_nothing_more_goes_out() {
+    let mut n = node();
+    let ids = n.receivers.clone();
+    let mut o = op(&n, vec![connect(ids[0])], When::Now);
+    let call = to_request(&mut o, &mut n, secs(1));
+    assert!(o.is_sending());
+    // What is out goes on, and its answer is taken.
+    o.stop_unsent();
+    assert_eq!(o.outcome(ids[0]), Some(&Outcome::Waiting));
+    let answer = n.answer(&call, tai(secs(1)));
+    o.answer(secs(1), call.id, answer);
+    run(&mut o, &mut [&mut n], secs(1));
+    assert!(o.outcome(ids[0]).unwrap().is_shown());
+    // What is not, does not.
+    let mut o = op(&n, vec![connect(ids[1])], When::Now);
+    o.stop_unsent();
+    assert!(o.is_done() && !o.is_sending() && o.undo().is_empty());
+    assert_eq!(o.outcome(ids[1]), Some(&Outcome::Stopped));
+    assert_eq!(n.active(ids[1])["sender_id"], Value::Null);
 }

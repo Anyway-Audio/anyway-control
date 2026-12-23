@@ -279,6 +279,21 @@ impl Take {
         }
     }
 
+    /// Sends nothing more ([`Operation::stop_unsent`]): for a person who
+    /// changes their mind. What is out goes on; what is scheduled on its
+    /// device already is cancelled with what [`undo`](Self::undo) gives as
+    /// pending.
+    pub fn stop_unsent(&mut self) {
+        for op in &mut self.operations {
+            op.stop_unsent();
+        }
+    }
+
+    /// Whether a request to change is out, and not answered.
+    pub fn is_sending(&self) -> bool {
+        self.operations.iter().any(Operation::is_sending)
+    }
+
     /// Puts the devices last that are known not to answer (a mirror of
     /// their own Node API that is not live, or an earlier Take): said by
     /// their address, before the first [`poll`](Self::poll).

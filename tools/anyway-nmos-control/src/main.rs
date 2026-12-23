@@ -7,15 +7,18 @@
 
 #![forbid(unsafe_code)]
 
+mod journal;
 mod session;
 
+use std::io::IsTerminal;
 use std::net::{Ipv4Addr, SocketAddr};
-use std::process::ExitCode;
+use std::path::PathBuf;
 use std::time::Duration;
 
 use anyway_control_nmos_net::peer::Prefix;
 use clap::Parser;
 use tokio::io::{AsyncBufReadExt, BufReader};
+use tokio::sync::watch;
 
 use session::Session;
 
@@ -48,6 +51,14 @@ pub struct Args {
     /// Seconds to wait for the list before a command gives up.
     #[arg(long, default_value_t = 15, value_parser = clap::value_parser!(u64).range(1..=600))]
     wait: u64,
+    /// Where what an undo needs is kept, instead of the user's own folder
+    /// for such things.
+    #[arg(long, value_name = "FOLDER")]
+    undo_folder: Option<PathBuf>,
+    /// Keep it in this run of the program only: when it ends, nothing can be
+    /// undone.
+    #[arg(long, conflicts_with = "undo_folder")]
+    no_undo_file: bool,
     /// The command, and what it is for.
     #[arg(trailing_var_arg = true)]
     command: Vec<String>,
@@ -74,30 +85,50 @@ fn words(line: &str) -> Vec<String> {
 
 async fn run(args: Args) -> Result<bool, String> {
     let command = args.command.clone();
-    let mut session = Session::start(&args, Duration::from_secs(args.wait))?;
+    let (told, pressed) = watch::channel(0);
+    tokio::spawn(async move {
+        while tokio::signal::ctrl_c().await.is_ok() {
+            told.send_modify(|n| *n += 1);
+        }
+    });
+    let wait = Duration::from_secs(args.wait);
+    let mut session = Session::start(&args, wait, pressed)?;
     if !command.is_empty() {
-        return tokio::select! {
-            done = session.act(&command) => done,
-            _ = tokio::signal::ctrl_c() => Ok(true),
-        };
+        return session.act(&command).await;
     }
     // Commands from a person, or from a file: each is over before the next
     // is read.
+    let person = std::io::stdin().is_terminal();
     let mut lines = BufReader::new(tokio::io::stdin()).lines();
     let mut good = true;
-    while let Some(line) = lines.next_line().await.map_err(|e| e.to_string())? {
+    loop {
+        let line = tokio::select! {
+            line = lines.next_line() => line.map_err(|e| e.to_string())?,
+            () = session.interrupted() => {
+                session.end();
+                return Ok(false);
+            }
+        };
+        let Some(line) = line else { break };
         let words = words(&line);
         match words.first().map(String::as_str) {
             None => {}
             Some(w) if w.starts_with('#') => {}
             Some("quit" | "exit") => break,
-            Some(_) => match session.act(&words).await {
-                Ok(done) => good &= done,
-                Err(e) => {
-                    good = false;
-                    println!("error: {e}");
+            Some(_) => {
+                match session.act(&words).await {
+                    Ok(done) => good &= done,
+                    Err(e) => {
+                        good = false;
+                        println!("error: {e}");
+                    }
                 }
-            },
+                // Whoever stops a file of commands wants none of the rest.
+                if session.is_over() || (session.was_interrupted() && !person) {
+                    good = false;
+                    break;
+                }
+            }
         }
     }
     session.end();
@@ -105,15 +136,18 @@ async fn run(args: Args) -> Result<bool, String> {
 }
 
 #[tokio::main]
-async fn main() -> ExitCode {
-    match run(Args::parse()).await {
-        Ok(true) => ExitCode::SUCCESS,
-        Ok(false) => ExitCode::FAILURE,
+async fn main() {
+    let code = match run(Args::parse()).await {
+        Ok(true) => 0,
+        Ok(false) => 1,
         Err(e) => {
             eprintln!("error: {e}");
-            ExitCode::FAILURE
+            1
         }
-    }
+    };
+    // (Not by returning: a read of the terminal that is still open would
+    // keep the program until the next line.)
+    std::process::exit(code);
 }
 
 #[cfg(test)]

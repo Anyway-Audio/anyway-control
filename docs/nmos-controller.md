@@ -21,6 +21,8 @@ With no command it reads commands, one on each line.
 | `--no-local-subnets` | call the `--allow` prefixes only | off |
 | `--this-machine` | call this computer too | off: a registry's link never leads to a program here |
 | `--wait SECONDS` | how long a command waits for the list | 15 |
+| `--undo-folder FOLDER` | where what an undo needs is kept | the user's state folder (Linux: `~/.local/state/anyway-nmos-control`) |
+| `--no-undo-file` | keep it in this run only | off |
 
 | Command | What it does |
 |---|---|
@@ -31,7 +33,11 @@ With no command it reads commands, one on each line.
 | `held`, `release RECEIVER`, `release all` | what is held; let go of it |
 | `take now` | sends all that is held, each as soon as it can be |
 | `take SECONDS` | the same, to switch together that long from now by the devices' own PTP clocks |
-| `undo` | puts back what the last change did, but for what somebody else has changed since |
+| `undo` | puts back what the last take or connect did, or cancels it if its time has not come; not what somebody else has changed since |
+
+**Ctrl-C during a take** cancels what is not due yet on every device, and says
+for each whether the cancel arrived. A second one ends the program at once,
+and says what is still set to happen.
 
 The program ends with 0 only when everything asked for is done.
 
@@ -48,7 +54,16 @@ The program ends with 0 only when everything asked for is done.
   a change, and again about every second while changes are still to go out.
   Another device at that address gets nothing. A device with no Node API is
   taken by its Connection API's list, and the result says so.
-- **An undo touches nothing that somebody else has set.**
+- **An undo touches nothing that somebody else has set.** What it needs is in
+  a file before the first change goes out, for its owner to read alone, so
+  that a new run of the program can undo or cancel after this one was ended.
+  The file proves nothing by itself: each device is asked what it shows and
+  what waits there, and what is not this change any more is left alone. Where
+  the file cannot be written, nothing is sent. Only the last take can be
+  undone.
+- **Off is off.** Many devices go on showing the file and the group they had
+  when they are taken off. An undo to "off" is done when the device shows it
+  off, and says what stayed.
 - **What a device answers counts more than what is announced.** An
   announcement may add a candidate, and never takes away what works.
 - **Looking announces nothing**, and nothing is sent to a device before you
@@ -84,23 +99,22 @@ As `scripts/nmos-control-check.sh` prints it, with made-up devices
 (`examples/mock-node`), each in a network namespace of its own:
 
 ```text
-held: "In 1" on "Amp 1" from "Mic" on "Stage"
+held: In 1 on Amp 1: Mic from Stage (now Mic from Stage)
 1 held, nothing sent
-held: "In 1" on "Amp 2" from "Mic" on "Stage"
+held: In 1 on Amp 2: Mic from Stage (now off)
 2 held, nothing sent
-held: "In 1" on "Amp 3" from "Mic" on "Stage"
+held: In 1 on Amp 3: Mic from Stage (now off)
 3 held, nothing sent
-held: "In 1" on "Amp 4" from "Mic" on "Stage"
+held: In 1 on Amp 4: Mic from Stage (now off)
 4 held, nothing sent
-held: "In 1" on "Amp 5" from "Mic" on "Stage"
+held: In 1 on Amp 5: Mic from Stage (now off)
 5 held, nothing sent
 4 of 5 done, 1 not done
-not done: receiver 66a9d13a-5cce-52ec-9a3f-8cb8fe51846a at 192.0.2.13:80: the device failed (500: locked by the front panel)
-done: receiver 0f3c9c8f-4d5a-5655-a1ed-38518c134102 at 192.0.2.11:80: active
-done: receiver 8e8aa2a0-6fdf-5335-9ad6-6d4d7c596e15 at 192.0.2.12:80: active
-done: receiver 0c6e5ad4-b09d-569b-99af-bcc5d6238517 at 192.0.2.14:80: active
-done: receiver 991ce622-9811-58af-86c4-27ff645379d6 at 192.0.2.15:80: active
-  (66a9d13a-5cce-52ec-9a3f-8cb8fe51846a is "In 1" on "Amp 3")
+not done: In 1 on Amp 3: the device failed (500: locked by the front panel) (asked: Mic from Stage; it had: off) [receiver 66a9d13a-5cce-52ec-9a3f-8cb8fe51846a at 192.0.2.13:80]
+In 1 on Amp 1: now Mic from Stage (was Mic from Stage) [receiver 0f3c9c8f-4d5a-5655-a1ed-38518c134102 at 192.0.2.11:80]
+In 1 on Amp 2: now Mic from Stage (was off) [receiver 8e8aa2a0-6fdf-5335-9ad6-6d4d7c596e15 at 192.0.2.12:80]
+In 1 on Amp 4: now Mic from Stage (was off) [receiver 0c6e5ad4-b09d-569b-99af-bcc5d6238517 at 192.0.2.14:80]
+In 1 on Amp 5: now Mic from Stage (was off) [receiver 991ce622-9811-58af-86c4-27ff645379d6 at 192.0.2.15:80]
 ```
 
 ## Limits, and what it does not do

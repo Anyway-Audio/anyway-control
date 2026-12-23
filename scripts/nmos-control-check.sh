@@ -78,7 +78,7 @@ node() { # NUMBER NAME ARGUMENTS
     shift 2
     on "$n" "$bin/examples/mock-node" "192.0.2.$n:80" "$name" "$@" >"$work/node$n" 2>&1 &
 }
-control() { on 1 timeout 60 "$bin/anyway-nmos-control" "$@"; }
+control() { on 1 timeout 60 "$bin/anyway-nmos-control" --undo-folder "$work/undo" "$@"; }
 
 # 1. No registry: the nodes that announce themselves are read.
 node 10 Stage --receivers 0 --sender --announce --register 192.0.2.5:8010
@@ -129,7 +129,7 @@ has "$work/3" "read, live" "the registry is read"
 has "$work/3" "5 held, nothing sent" "five are held"
 has "$work/3" "4 of 5 done, 1 not done" "four of five are done"
 has "$work/3" "locked by the front panel" "the one that refused says why"
-has "$work/3" 'is "In 1" on "Amp 3")' "and is named"
+has "$work/3" "not done: In 1 on Amp 3: " "and is named"
 
 # 4. The registry goes, without a goodbye: what was there stays, nothing new
 # is taken; then the nodes are read themselves again.

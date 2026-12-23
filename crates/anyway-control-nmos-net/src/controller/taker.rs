@@ -3,11 +3,12 @@
 
 //! The task that carries out a Take.
 
+use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
 
 use anyway_control_nmos::controller::connect::{
-    AsHeld, Call, CallId, Now, Reply, Shown, Side, Target,
+    AsHeld, Call, CallId, Now, Reply, Shown, Side, Target, When,
 };
 use anyway_control_nmos::controller::link::PeerFilter;
 use anyway_control_nmos::controller::mirror::Failure;
@@ -71,11 +72,33 @@ impl Now for Live {
 /// lets it end, and undoes.
 pub async fn carry_out(
     net: Arc<dyn Transport>,
+    take: Take,
+    start: Instant,
+    is: impl Now,
+    progress: impl FnMut(&Take),
+) -> Take {
+    let never = std::future::pending();
+    carry_out_until(net, take, start, is, progress, never, Duration::ZERO)
+        .await
+        .0
+}
+
+/// [`carry_out`], until `stop` says that the person wants no more of it:
+/// then nothing more is sent, the requests that are out have `landing` to
+/// be answered (what they did is known then, and can be undone), and the Take is given back as it is. `true`: it was
+/// stopped. What is scheduled on a device already still switches at its
+/// time: [`Take::undo`] gives what cancels it.
+pub async fn carry_out_until(
+    net: Arc<dyn Transport>,
     mut take: Take,
     start: Instant,
     is: impl Now,
     mut progress: impl FnMut(&Take),
-) -> Take {
+    stop: impl Future<Output = ()>,
+    landing: Duration,
+) -> (Take, bool) {
+    let mut stop = std::pin::pin!(stop);
+    let mut stopped: Option<Instant> = None;
     let mut calls: Calls<Reply> = Calls::default();
     let (to_us, mut heard) = mpsc::unbounded_channel::<CallId>();
     let mut compared = start.elapsed();
@@ -115,13 +138,26 @@ pub async fn carry_out(
             });
         }
         progress(&take);
-        if take.is_done() {
-            return take;
+        // (A change made at once is read once more, to say how far it got.)
+        let scheduled = |t: &Take| {
+            let mut ops = t.operations().iter();
+            ops.all(|o| matches!(o.when(), When::At { .. }))
+        };
+        let landed = stopped
+            .is_some_and(|at| at.elapsed() >= landing || (!take.is_sending() && scheduled(&take)));
+        if take.is_done() || landed {
+            return (take, stopped.is_some());
         }
         let wake = take.wake_at(start.elapsed());
         let sleep = async {
             match wake {
                 Some(at) => tokio::time::sleep_until(start + at).await,
+                None => std::future::pending().await,
+            }
+        };
+        let landed = async {
+            match stopped {
+                Some(at) => tokio::time::sleep_until(at + landing).await,
                 None => std::future::pending().await,
             }
         };
@@ -132,6 +168,11 @@ pub async fn carry_out(
             }
             Some(id) = heard.recv() => take.heard(start.elapsed(), id),
             () = sleep => {}
+            () = landed => {}
+            () = &mut stop, if stopped.is_none() => {
+                take.stop_unsent();
+                stopped = Some(Instant::now());
+            }
         }
     }
 }
