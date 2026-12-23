@@ -1,0 +1,1218 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 Chase Fiore
+
+//! What the commands do.
+
+use std::collections::{HashMap, HashSet};
+use std::future::Future;
+use std::net::{IpAddr, SocketAddr};
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
+
+use anyway_control_nmos::controller::connect::{
+    self, manifest_call, transport_fit, AsHeld, Call, CallId, Control, Difference, Item, Now,
+    Outcome, Reply, Saved, SavedNow, Shown, Side, Stage, Target, TransportFit, View, When,
+};
+use anyway_control_nmos::controller::link::PeerFilter as Admits;
+use anyway_control_nmos::controller::mirror::{Change, Config, Failure, Freshness};
+use anyway_control_nmos::controller::sources::{Limits, Sources, Standing};
+use anyway_control_nmos::controller::take::{Entry, Line, Report, Silent, Take};
+use anyway_control_nmos::controller::Kind;
+use anyway_control_nmos::{TaiTime, Uuid};
+use anyway_control_nmos_net::controller::browse::{self, Look};
+use anyway_control_nmos_net::controller::client::Network;
+use anyway_control_nmos_net::controller::reader::Reader;
+use anyway_control_nmos_net::controller::taker::{carry_out_until, Live};
+use anyway_control_nmos_net::controller::transport::{HttpCall, HttpEnd, Transport};
+use anyway_control_nmos_net::peer::PeerFilter;
+use anyway_control_nmos_net::tai_now;
+use anyway_dns::driver::{InterfaceChoice, Mdns};
+use anyway_dns::text::shown as plain;
+use anyway_http::client::Client;
+use serde::Deserialize;
+use tokio::sync::watch;
+use tokio::time::Instant;
+
+use crate::journal::{self, Journal};
+use crate::Args;
+
+pub const HELP: &str = "\
+Commands (a receiver or sender by its ID, its label, or \"device/label\"; quote
+one with spaces):
+  list                      the registries, senders and receivers
+  watch [SECONDS]           what changes, until Ctrl-C
+  connect RECEIVER SENDER   connect one now
+  disconnect RECEIVER       take it off now
+  hold RECEIVER SENDER      keep a change here; nothing is sent
+  hold RECEIVER off         the same, to take it off
+  held                      the changes held
+  release RECEIVER|all      let go of them, unsent
+  take now                  send all that is held; each as soon as it can be
+  take SECONDS              the same, to switch together that long from now, by
+                            the devices' own PTP clocks. There is no default:
+                            it must be longer than the slowest device needs
+  undo                      put back what the last take or connect changed, or
+                            cancel it if its time has not come; not what
+                            somebody else has changed since. Works in a new run
+                            of the program too
+  quit
+Ctrl-C stops a take: what is not due yet is cancelled on every device, and it
+says for each whether that arrived. A second one ends the program at once.";
+
+/// How long no more Nodes must have been found for a list to be whole.
+const NO_MORE_NODES: Duration = Duration::from_secs(2);
+const LOOK_AGAIN: Duration = Duration::from_millis(100);
+
+/// Whether an address may be called, looked up once in a second: a list
+/// asks for the same few a thousand times.
+struct Allowed {
+    filter: PeerFilter,
+    this_machine: bool,
+    known: Mutex<(Instant, HashMap<IpAddr, bool>)>,
+}
+
+impl Allowed {
+    fn admits(&self, ip: IpAddr) -> bool {
+        if ip.is_loopback() && !self.this_machine {
+            return false;
+        }
+        let mut known = self.known.lock().unwrap_or_else(PoisonError::into_inner);
+        if known.0.elapsed() > Duration::from_secs(1) || known.1.len() > 10_000 {
+            *known = (Instant::now(), HashMap::new());
+        }
+        let filter = &self.filter;
+        *known.1.entry(ip).or_insert_with(|| filter.admits(ip))
+    }
+}
+
+pub struct Session {
+    net: Arc<Network>,
+    reader: Reader,
+    look: Option<Look>,
+    peers: Arc<dyn Admits + Send + Sync>,
+    wait: Duration,
+    start: Instant,
+    held: Vec<(Entry, Words)>,
+    /// What the last take of this run did, and its file.
+    last: Option<(Option<PathBuf>, Journal)>,
+    /// Where such files are; `None`: none is written.
+    folder: Option<PathBuf>,
+    silent: Silent,
+    /// How often Ctrl-C was pressed, and how often when this command began.
+    pressed: watch::Receiver<u32>,
+    before: u32,
+    over: bool,
+}
+
+/// A change in words, by the names a person knows.
+#[derive(Clone, Debug)]
+struct Words {
+    /// "Out 1-2 on Stagebox".
+    on: String,
+    /// What it had: "Show music from Playback laptop", or "off".
+    before: String,
+    /// What it is given.
+    given: String,
+}
+
+/// How long the requests that are out may take when a take is stopped.
+const LANDING: Duration = Duration::from_secs(1);
+/// How many devices an undo looks at together.
+const LOOKS_AT_ONCE: usize = 32;
+
+/// How a take ended.
+#[derive(Clone, Copy, PartialEq)]
+enum End {
+    Whole,
+    Stopped,
+}
+
+impl Session {
+    pub fn start(
+        args: &Args,
+        wait: Duration,
+        pressed: watch::Receiver<u32>,
+    ) -> Result<Session, String> {
+        let folder = match &args.undo_folder {
+            _ if args.no_undo_file => None,
+            Some(folder) => Some(folder.clone()),
+            None => Some(journal::folder().ok_or(
+                "no folder is known to keep what an undo needs: --undo-folder, or --no-undo-file",
+            )?),
+        };
+        let allowed = Arc::new(Allowed {
+            filter: PeerFilter {
+                local_subnets: !args.no_local_subnets,
+                allow: args.allow.clone(),
+            },
+            this_machine: args.this_machine,
+            known: Mutex::new((Instant::now(), HashMap::new())),
+        });
+        let mut client = {
+            let allowed = Arc::clone(&allowed);
+            Client::new(move |to| allowed.admits(to.ip()))
+        };
+        if args.this_machine {
+            client = client.with_loopback().with_own_addresses();
+        }
+        let net = Arc::new(Network::new(client));
+        let seed = u64::from(std::process::id()) ^ tai_now().secs();
+        let reader = Reader::start(net.clone(), Config::default(), Limits::default(), seed);
+        let mut look = None;
+        if args.registry.is_empty() {
+            let mut config = browse::config();
+            if let Some(interface) = args.interface {
+                config.interfaces = InterfaceChoice::Addresses(vec![interface]);
+            }
+            let mdns = Mdns::start(config).map_err(|e| format!("multicast DNS: {e}"))?;
+            let allowed = Arc::clone(&allowed);
+            let admits: browse::Admits = Arc::new(move |to: SocketAddr| allowed.admits(to.ip()));
+            look = Some(Look::start(&mdns, reader.clone(), admits).map_err(|e| e.to_string())?);
+        } else {
+            let named = args.registry.iter().zip(0..);
+            let named: Vec<_> = named
+                .map(
+                    |(addr, place)| anyway_control_nmos::controller::sources::Found {
+                        addr: *addr,
+                        priority: place,
+                        not_used: None,
+                        named: true,
+                    },
+                )
+                .collect();
+            reader.set_registries(&named);
+        }
+        Ok(Session {
+            net,
+            reader,
+            look,
+            peers: Arc::new(move |ip: IpAddr| allowed.admits(ip)),
+            wait,
+            start: Instant::now(),
+            held: Vec::new(),
+            last: None,
+            folder,
+            silent: Silent::new(),
+            before: 0,
+            pressed,
+            over: false,
+        })
+    }
+
+    pub fn end(&self) {
+        if !self.held.is_empty() {
+            println!("{} held, not sent", self.held.len());
+        }
+    }
+
+    /// Ends when Ctrl-C is pressed.
+    pub async fn interrupted(&self) {
+        self.pressed_times(*self.pressed.borrow() + 1).await;
+    }
+
+    /// Whether it was pressed during the last command.
+    pub fn was_interrupted(&self) -> bool {
+        *self.pressed.borrow() > self.before
+    }
+
+    /// Whether the program is to end at once.
+    pub fn is_over(&self) -> bool {
+        self.over
+    }
+
+    fn pressed_times(&self, times: u32) -> impl Future<Output = ()> + Send + 'static {
+        let mut pressed = self.pressed.clone();
+        async move {
+            if pressed.wait_for(|n| *n >= times).await.is_err() {
+                std::future::pending().await
+            }
+        }
+    }
+
+    /// Something that sends no change, until Ctrl-C.
+    async fn unless_stopped<T>(
+        &self,
+        done: impl Future<Output = Result<T, String>>,
+    ) -> Result<T, String> {
+        tokio::select! {
+            done = done => done,
+            () = self.pressed_times(self.before + 1) => {
+                Err("stopped; nothing was sent".into())
+            }
+        }
+    }
+
+    /// Does a command. `false`: something of it was not done.
+    pub async fn act(&mut self, words: &[String]) -> Result<bool, String> {
+        self.before = *self.pressed.borrow();
+        let words: Vec<&str> = words.iter().map(String::as_str).collect();
+        match words.as_slice() {
+            ["list"] => {
+                let ready = self.unless_stopped(self.ready()).await;
+                self.list();
+                ready.map(|()| true)
+            }
+            ["watch"] => tokio::select! {
+                done = self.watch(None) => done,
+                () = self.interrupted() => Ok(true),
+            },
+            ["watch", secs] => {
+                let secs = secs.parse().map_err(|_| "watch how many seconds?")?;
+                tokio::select! {
+                    done = self.watch(Some(Duration::from_secs(secs))) => done,
+                    () = self.interrupted() => Ok(true),
+                }
+            }
+            ["hold", receiver, "off"] => self.hold(receiver, None).await.map(|()| true),
+            ["hold", receiver, sender] => self.hold(receiver, Some(sender)).await.map(|()| true),
+            ["held"] => {
+                for (_, w) in &self.held {
+                    println!("held: {}: {} (now {})", w.on, w.given, w.before);
+                }
+                println!("{} held", self.held.len());
+                Ok(true)
+            }
+            ["release", "all"] => {
+                self.held.clear();
+                println!("0 held");
+                Ok(true)
+            }
+            ["release", receiver] => {
+                let target = self.find(Side::Receiver, receiver)?;
+                let before = self.held.len();
+                self.held.retain(|(e, _)| e.item.id != target);
+                if self.held.len() == before {
+                    return Err("that one is not held".into());
+                }
+                println!("{} held", self.held.len());
+                Ok(true)
+            }
+            ["take", "now"] => self.take_held(None).await,
+            ["take", secs] => {
+                let lead: f64 = secs
+                    .parse()
+                    .map_err(|_| "take now, or in how many seconds?")?;
+                let lead = Duration::try_from_secs_f64(lead)
+                    .ok()
+                    .filter(|l| !l.is_zero() && *l <= Duration::from_secs(3_600))
+                    .ok_or("take in more than 0 and at most 3600 seconds")?;
+                self.take_held(Some(lead)).await
+            }
+            ["connect", receiver, sender] => self.one(receiver, Some(sender)).await,
+            ["disconnect", receiver] => self.one(receiver, None).await,
+            ["undo"] => self.undo().await,
+            ["help"] => {
+                println!("{HELP}");
+                Ok(true)
+            }
+            _ => Err(format!("no such command: {}\n{HELP}", words.join(" "))),
+        }
+    }
+
+    // ---- The list. ----
+
+    /// Waits until everything that is read has been read whole.
+    async fn ready(&self) -> Result<(), String> {
+        let mut changed = self.reader.changed();
+        let is_ready = || {
+            self.reader.with(|s| {
+                let mut all = s.mirrors().peekable();
+                all.peek().is_some()
+                    && s.mirrors()
+                        .all(|m| !matches!(m.freshness(), Freshness::Syncing))
+            })
+        };
+        // Where Nodes are read themselves nobody says how many there are:
+        // until no more were found for a while.
+        let nodes = || {
+            let n = self.reader.with(|s| s.mirrors().count());
+            (self.reader.wants_nodes() && self.look.is_some()).then_some(n)
+        };
+        let wait = async {
+            let (mut found, mut since) = (nodes(), Instant::now());
+            loop {
+                if nodes() != found {
+                    (found, since) = (nodes(), Instant::now());
+                }
+                if is_ready() && (found.is_none() || since.elapsed() >= NO_MORE_NODES) {
+                    return;
+                }
+                // (Whether time or a change ends this wait is all one.)
+                let _ = tokio::time::timeout(LOOK_AGAIN, changed.changed()).await;
+            }
+        };
+        if tokio::time::timeout(self.wait, wait).await.is_ok() {
+            // A registry that never answered has given no list to look in.
+            let empty = self.reader.with(|s| {
+                let all = s.iter(Kind::Sender).chain(s.iter(Kind::Receiver));
+                { all }.next().is_none()
+            });
+            let away = self.out_of_reach().filter(|_| empty);
+            return away.map_or(Ok(()), Err);
+        }
+        let any = self.reader.with(|s| s.mirrors().next().is_some());
+        Err(if any {
+            format!("nothing was read whole in {} s", self.wait.as_secs())
+        } else {
+            format!(
+                "no registry and no Node was found in {} s; name one with --registry",
+                self.wait.as_secs()
+            )
+        })
+    }
+
+    /// Which registries that are to be read do not answer.
+    fn out_of_reach(&self) -> Option<String> {
+        let all: Vec<_> = self.reader.with(|s| s.registries().collect());
+        let away: Vec<String> = all
+            .iter()
+            .filter(|(_, how)| matches!(how, Standing::Read(Freshness::Stale { .. })))
+            .map(|(f, _)| self.registry_words(f.addr))
+            .collect();
+        let are = if away.len() == 1 { "is" } else { "are" };
+        (!away.is_empty()).then(|| format!("registry {} {are} out of reach", away.join(", ")))
+    }
+
+    fn registry_words(&self, addr: SocketAddr) -> String {
+        let label = self.look.as_ref().and_then(|l| l.label(addr));
+        match label {
+            Some(label) => format!("\"{label}\" at {addr}"),
+            None => addr.to_string(),
+        }
+    }
+
+    fn list(&self) {
+        let registries: Vec<_> = self.reader.with(|s| s.registries().collect());
+        for (found, standing) in &registries {
+            let standing = match standing {
+                Standing::Read(Freshness::Live) => "read, live".to_string(),
+                Standing::Read(Freshness::Syncing) => "being read".to_string(),
+                Standing::Read(Freshness::Stale { .. }) => {
+                    "out of reach; what it had is not confirmed".to_string()
+                }
+                Standing::StandingBy => "standing by".to_string(),
+                Standing::NotUsed(why) => format!("not used ({why:?})"),
+            };
+            println!("registry {}: {standing}", self.registry_words(found.addr));
+        }
+        if let Some(look) = &self.look {
+            for other in look.others_like_it() {
+                println!(
+                    "note: {} has the same priority; devices may be split between the two. Name both with --registry",
+                    self.registry_words(other)
+                );
+            }
+            if look.nodes_not_usable() > 0 {
+                let n = look.nodes_not_usable();
+                println!("note: {n} nodes cannot be read (HTTPS only, no v1.3, or a sign-in)");
+            }
+        }
+        if let Some(words) = self.taken_over() {
+            println!("{words}");
+        }
+        if registries.is_empty() {
+            let n = self.reader.with(|s| s.mirrors().count());
+            println!("no registry: {n} nodes read themselves");
+        }
+        self.reader.with(|s| {
+            for (id, seen) in s.iter(Kind::Sender) {
+                let shown = Shown::of(s, id, &*self.peers);
+                let name = shown.map_or_else(|| label(&seen.entry.label), |s| s.to_string());
+                println!("sender {id} {name}{}", doubt(seen.doubt()));
+            }
+            for (id, seen) in s.iter(Kind::Receiver) {
+                let (name, why) = match Target::of(s, Side::Receiver, id, &*self.peers) {
+                    Ok(t) => (t.to_string(), String::new()),
+                    Err(e) => (label(&seen.entry.label), format!(" ({e})")),
+                };
+                let plays = plays(s, &seen.entry.text);
+                println!("receiver {id} {name}: {plays}{why}{}", doubt(seen.doubt()));
+            }
+        });
+    }
+
+    /// The Sender or Receiver that a person means: one, or none.
+    fn find(&self, side: Side, what: &str) -> Result<Uuid, String> {
+        let away = self.out_of_reach();
+        self.find_in_list(side, what).map_err(|e| match away {
+            Some(away) => format!("{e}; {away}, and may have it"),
+            None => e,
+        })
+    }
+
+    fn find_in_list(&self, side: Side, what: &str) -> Result<Uuid, String> {
+        let (kind, name) = match side {
+            Side::Sender => (Kind::Sender, "sender"),
+            Side::Receiver => (Kind::Receiver, "receiver"),
+        };
+        self.reader.with(|s| {
+            if let Ok(id) = what.parse::<Uuid>() {
+                let held = s.get(kind, id).map(|_| id);
+                return held.ok_or_else(|| format!("no {name} has the ID {id}"));
+            }
+            let is = |id: Uuid, own: &str| {
+                own == what || {
+                    // "device/label".
+                    let device = match side {
+                        Side::Sender => Shown::of(s, id, &*self.peers).map(|s| s.device_label),
+                        Side::Receiver => Target::of(s, side, id, &*self.peers)
+                            .ok()
+                            .map(|t| t.device_label),
+                    };
+                    device.is_some_and(|d| format!("{d}/{own}") == what)
+                }
+            };
+            let all = s.iter(kind).filter(|(id, e)| is(*id, &e.entry.label));
+            let found: Vec<Uuid> = all.map(|(id, _)| id).collect();
+            match found.as_slice() {
+                [] => Err(format!("no {name} is called \"{}\"", plain(what))),
+                [one] => Ok(*one),
+                many => {
+                    let few: Vec<String> = many.iter().take(8).map(Uuid::to_string).collect();
+                    Err(format!(
+                        "{} {name}s are called \"{}\": give an ID: {}",
+                        many.len(),
+                        plain(what),
+                        few.join(", ")
+                    ))
+                }
+            }
+        })
+    }
+
+    async fn watch(&self, secs: Option<Duration>) -> Result<bool, String> {
+        self.ready().await?;
+        self.list();
+        self.reader.take_events();
+        let mut changed = self.reader.changed();
+        let mut before = self.standings();
+        let mut taken_over = self.taken_over();
+        let until = secs.map(|s| Instant::now() + s);
+        loop {
+            let over = async {
+                match until {
+                    Some(at) => tokio::time::sleep_until(at).await,
+                    None => std::future::pending().await,
+                }
+            };
+            tokio::select! {
+                told = changed.changed() => if told.is_err() { return Ok(true) },
+                () = over => return Ok(true),
+            }
+            let now = self.standings();
+            if now != before {
+                for line in now.iter().filter(|l| !before.contains(l)) {
+                    println!("{line}");
+                }
+                before = now;
+            }
+            let words = self.taken_over();
+            if words != taken_over {
+                if let Some(words) = &words {
+                    println!("{words}");
+                }
+                taken_over = words;
+            }
+            let events = self.reader.take_events();
+            if events.overflowed {
+                println!("many changes; the list again:");
+                self.list();
+            }
+            for (kind, id, change) in events.changes {
+                let what = match change {
+                    Change::Added => "new",
+                    Change::Changed => "changed",
+                    Change::Removed => "gone",
+                };
+                let words = self.reader.with(|s| {
+                    s.get(kind, id).map(|e| {
+                        let plays = match kind {
+                            Kind::Receiver => format!(": {}", plays(s, &e.entry.text)),
+                            _ => String::new(),
+                        };
+                        format!(" {}{plays}{}", label(&e.entry.label), doubt(e.doubt()))
+                    })
+                });
+                let kind = format!("{kind:?}").to_lowercase();
+                println!("{what}: {kind} {id}{}", words.unwrap_or_default());
+            }
+        }
+    }
+
+    /// What to say when a registry that was found has taken over, and not
+    /// all that was there is in it.
+    fn taken_over(&self) -> Option<String> {
+        let (reading, missing) = self.reader.with(|s| (s.reading(), s.not_in_it()));
+        let reading = reading.filter(|_| missing > 0)?;
+        let devices = if missing == 1 { "device" } else { "devices" };
+        let are = if missing == 1 { "is" } else { "are" };
+        Some(format!(
+            "Now reading {}. {missing} {devices} seen before {are} not in it. \
+             To read one registry always, name it: --registry ADDRESS:PORT",
+            self.registry_words(reading.addr)
+        ))
+    }
+
+    fn standings(&self) -> Vec<String> {
+        let all: Vec<_> = self.reader.with(|s| s.registries().collect());
+        all.iter()
+            .map(|(f, standing)| {
+                let words = match standing {
+                    Standing::Read(Freshness::Stale { .. }) => "out of reach".to_string(),
+                    other => format!("{other:?}"),
+                };
+                format!("registry {}: {words}", self.registry_words(f.addr))
+            })
+            .collect()
+    }
+
+    // ---- Changes. ----
+
+    async fn call(&self, call: Call) -> Reply {
+        put(Arc::clone(&self.net), call).await
+    }
+
+    /// The change that a person asks for, with all that they saw of it: the
+    /// Receiver and what is active on it, the Sender and its stream.
+    async fn change(&self, receiver: &str, sender: Option<&str>) -> Result<(Entry, Words), String> {
+        self.ready().await?;
+        let id = self.find(Side::Receiver, receiver)?;
+        let of = |s: &Sources| Target::of(s, Side::Receiver, id, &*self.peers);
+        let target = self.reader.with(of).map_err(|e| e.to_string())?;
+        if let Some(why) = target.doubt {
+            return Err(format!("{target}: {why}"));
+        }
+        let config = connect::Config::default();
+        let active = connect::read(
+            &target.control,
+            Side::Receiver,
+            id,
+            View::Active,
+            CallId(0),
+            &config,
+        );
+        let active: serde_json::Value = connect::read_as(&self.call(active).await)
+            .map_err(|e| format!("{target}: its active settings: {e}"))?;
+        let before = self.had(&active);
+        let (item, given) = match sender {
+            None => {
+                let item = Item::receiver(id, &connect::disconnect_patch());
+                (item, "off".to_string())
+            }
+            Some(sender) => {
+                let sender = self.find(Side::Sender, sender)?;
+                let of = |s: &Sources| Shown::of(s, sender, &*self.peers);
+                let shown = self.reader.with(of).ok_or("the sender cannot be read")?;
+                if let Some(why) = shown.doubt {
+                    return Err(format!("{shown}: {why}"));
+                }
+                let link = shown.manifest.as_ref();
+                let link = link.ok_or(format!("{shown} has no transport file to read"))?;
+                let file = match self.call(manifest_call(link, CallId(0), &config)).await {
+                    Reply::Answer { status: 200, body } => {
+                        String::from_utf8(body).map_err(|_| "its transport file is no text")?
+                    }
+                    Reply::Answer { status, .. } => {
+                        return Err(format!("{shown}: its transport file: status {status}"));
+                    }
+                    Reply::Failed(f) => {
+                        return Err(format!("{shown}: its transport file: no answer ({f})"));
+                    }
+                };
+                if self.fit(sender, id) == TransportFit::No {
+                    println!("note: {target} does not take the transport of {shown}");
+                }
+                let given = from(&shown);
+                (Item::connect(id, shown, &file), given)
+            }
+        };
+        let words = Words {
+            on: format!("{} on {}", target.label, target.device_label),
+            before,
+            given,
+        };
+        let entry = Entry {
+            control: target.control.clone(),
+            side: Side::Receiver,
+            item: item.on(target).held(&active.to_string()),
+        };
+        Ok((entry, words))
+    }
+
+    /// What a Receiver has by its own `/active`, in words.
+    fn had(&self, active: &serde_json::Value) -> String {
+        if active["master_enable"] != true {
+            return "off".into();
+        }
+        let id = active["sender_id"].as_str();
+        let Some(id) = id.and_then(|id| id.parse::<Uuid>().ok()) else {
+            return "a stream with no sender named".into();
+        };
+        let shown = self.reader.with(|s| Shown::of(s, id, &*self.peers));
+        shown.map_or_else(|| format!("sender {id}, in no list"), |s| from(&s))
+    }
+
+    fn fit(&self, sender: Uuid, receiver: Uuid) -> TransportFit {
+        #[derive(Deserialize)]
+        struct Of {
+            transport: String,
+        }
+        self.reader.with(|s| {
+            let of = |kind, id| {
+                let text = &s.get(kind, id)?.entry.text;
+                Some(serde_json::from_str::<Of>(text).ok()?.transport)
+            };
+            match (of(Kind::Sender, sender), of(Kind::Receiver, receiver)) {
+                (Some(s), Some(r)) => transport_fit(&s, &r),
+                _ => TransportFit::Unknown,
+            }
+        })
+    }
+
+    async fn hold(&mut self, receiver: &str, sender: Option<&str>) -> Result<(), String> {
+        let change = self.change(receiver, sender);
+        let (entry, words) = self.unless_stopped(change).await?;
+        // One change for a Receiver: the last one asked for.
+        self.held.retain(|(e, _)| e.item.id != entry.item.id);
+        println!("held: {}: {} (now {})", words.on, words.given, words.before);
+        self.held.push((entry, words));
+        println!("{} held, nothing sent", self.held.len());
+        Ok(())
+    }
+
+    async fn one(&mut self, receiver: &str, sender: Option<&str>) -> Result<bool, String> {
+        let change = self.change(receiver, sender);
+        let change = self.unless_stopped(change).await?;
+        self.take(vec![change], When::Now).await
+    }
+
+    async fn take_held(&mut self, lead: Option<Duration>) -> Result<bool, String> {
+        if self.held.is_empty() {
+            return Err("nothing is held".into());
+        }
+        let when = match lead {
+            None => When::Now,
+            Some(lead) => When::At {
+                tai: tai_now()
+                    .checked_add(TaiTime::from_duration(lead))
+                    .ok_or("the clock is out of range")?,
+                due: self.start.elapsed() + lead,
+            },
+        };
+        let done = self.take(self.held.clone(), when).await?;
+        // Sent, or over: what was not done is said, and held no more.
+        self.held.clear();
+        Ok(done)
+    }
+
+    async fn take(&mut self, changes: Vec<(Entry, Words)>, when: When) -> Result<bool, String> {
+        // What an undo needs is on the disk before anything is sent.
+        let saved = changes.iter().filter_map(|(e, w)| {
+            Some(journal::Change {
+                saved: Saved::of(&e.control, e.side, &e.item, when)?,
+                on: w.on.clone(),
+                before: w.before.clone(),
+                given: w.given.clone(),
+            })
+        });
+        let mut done = Journal::new(tai_now(), saved.collect());
+        let path = match &self.folder {
+            Some(folder) => Some(journal::write(folder, &done).map_err(|e| {
+                format!(
+                    "nothing was sent: what an undo needs cannot be written ({e}); \
+                     --no-undo-file goes on without"
+                )
+            })?),
+            None => None,
+        };
+        if let When::At { due, .. } = when {
+            let lead = due.saturating_sub(self.start.elapsed());
+            println!(
+                "{} to switch in {:.1} s; Ctrl-C cancels",
+                changes.len(),
+                lead.as_secs_f64()
+            );
+        }
+        let names = changes.iter().map(|(e, w)| (e.item.id, w.clone()));
+        let names: HashMap<Uuid, Words> = names.collect();
+        let entries = changes.into_iter().map(|(e, _)| e).collect();
+        let age = self.reader.age();
+        let carried = self.carry(entries, when, age, 1, LANDING).await;
+        let (take, end) = match carried {
+            Ok(done) => done,
+            Err(e) => {
+                // (Nothing was sent.)
+                if let Some(path) = &path {
+                    done.changes.clear();
+                    journal::keep(path, &done);
+                }
+                return Err(e);
+            }
+        };
+        let report = take.report();
+        say(&report, &names);
+        // Only what may have changed can be undone.
+        let mut may: HashSet<Uuid> = [&report.not_done, &report.waiting, &report.done]
+            .into_iter()
+            .flatten()
+            .filter(|l| may_have_changed(&l.outcome))
+            .map(|l| l.id)
+            .collect();
+        if end == End::Stopped {
+            let pending = take.undo().pending;
+            for id in self.cancel(pending, when, &names).await? {
+                may.remove(&id);
+            }
+        }
+        done.changes.retain(|c| may.contains(&c.saved.id));
+        if let Some(path) = &path {
+            journal::keep(path, &done);
+        }
+        if !done.changes.is_empty() {
+            if let Some(path) = &path {
+                journal::forget_before(path, tai_now());
+            }
+            self.last = Some((path, done));
+        }
+        Ok(end == End::Whole && report.all_done())
+    }
+
+    /// Cancels what is scheduled, says for each whether that arrived, and
+    /// gives those of which it did. Another Ctrl-C ends it at once, and says
+    /// what is still to happen.
+    async fn cancel(
+        &mut self,
+        pending: Vec<Entry>,
+        when: When,
+        names: &HashMap<Uuid, Words>,
+    ) -> Result<Vec<Uuid>, String> {
+        if pending.is_empty() {
+            return Ok(Vec::new());
+        }
+        println!("cancelling {}", pending.len());
+        let (take, end) = self
+            .carry(pending, When::Cancel, None, 2, Duration::ZERO)
+            .await?;
+        let report = take.report();
+        say(&report, names);
+        if end == End::Stopped {
+            self.over = true;
+            let left = match when {
+                When::At { due, .. } => due.checked_sub(self.start.elapsed()),
+                _ => None,
+            };
+            let time = match left {
+                Some(left) => format!("in {:.1} s", left.as_secs_f64()),
+                None => "by now".into(),
+            };
+            for l in report.waiting.iter().chain(&report.not_done) {
+                if let Some(w) = names.get(&l.id).filter(|_| may_still_switch(&l.outcome)) {
+                    println!("still set to happen: {}: {} {time}{}", w.on, w.given, id(l));
+                }
+            }
+            println!("ended at once; `undo` in a new run cancels or puts back what it can");
+        }
+        let cancelled = report.done.iter().map(|l| l.id);
+        Ok(cancelled.collect())
+    }
+
+    /// Carries out a take until it is over, or Ctrl-C was pressed `times`
+    /// times since the command began.
+    async fn carry(
+        &mut self,
+        entries: Vec<Entry>,
+        when: When,
+        age: Option<Duration>,
+        times: u32,
+        landing: Duration,
+    ) -> Result<(Take, End), String> {
+        let live = self.live();
+        let take = Take::new(entries, when, age, &connect::Config::default(), &live)
+            .map_err(|e| e.to_string())?;
+        let now = self.start.elapsed();
+        let take = take.silent_last(&|ip| {
+            self.silent.contains(now, ip) || self.reader.with(|s| s.is_silent(ip))
+        });
+        let stop = self.pressed_times(self.before + times);
+        let net = self.net.clone();
+        let (take, stopped) =
+            carry_out_until(net, take, self.start, live, |_| (), stop, landing).await;
+        self.silent.learn(self.start.elapsed(), &take);
+        let end = if stopped { End::Stopped } else { End::Whole };
+        Ok((take, end))
+    }
+
+    fn live(&self) -> Live {
+        Live {
+            reader: self.reader.clone(),
+            peers: Arc::clone(&self.peers),
+        }
+    }
+
+    /// What is to be done about each of these changes now, by what its
+    /// device shows; and where it is controlled.
+    async fn look_at(
+        &self,
+        changes: &[journal::Change],
+    ) -> Vec<Result<(Control, SavedNow), String>> {
+        let config = connect::Config::default();
+        let mut out = Vec::new();
+        for some in changes.chunks(LOOKS_AT_ONCE) {
+            let looks: Vec<_> = some
+                .iter()
+                .map(|c| {
+                    let saved = c.saved.clone();
+                    let control = saved.control(&*self.peers);
+                    let now = {
+                        let of = |s: &Sources| Target::of(s, saved.side(), saved.id, &*self.peers);
+                        self.reader.with(of).ok().map(|t| t.control)
+                    };
+                    let (net, config) = (Arc::clone(&self.net), config.clone());
+                    tokio::spawn(async move {
+                        // Where it was; if it is not there, where the list
+                        // has it now.
+                        let mut last = "it cannot be called where it was".to_string();
+                        for control in control.into_iter().chain(now) {
+                            match look(&net, &saved, &control, &config).await {
+                                Ok(now) => return Ok((control, now)),
+                                Err(e) => last = e,
+                            }
+                        }
+                        Err(last)
+                    })
+                })
+                .collect();
+            for look in looks {
+                out.push(look.await.unwrap_or_else(|e| Err(e.to_string())));
+            }
+        }
+        out
+    }
+
+    async fn undo(&mut self) -> Result<bool, String> {
+        let last = match (self.last.take(), &self.folder) {
+            (Some(last), _) => Some(last),
+            (None, Some(folder)) => journal::newest(folder)?.map(|(p, j)| (Some(p), j)),
+            (None, None) => None,
+        };
+        let (path, mut journal) = last.ok_or("nothing to undo")?;
+        let ago = tai_now().checked_sub(journal.taken);
+        println!(
+            "undoing the take of {} ago: {} to look at",
+            ago.map_or("an unknown time".into(), |t| time(t.secs())),
+            journal.changes.len()
+        );
+        let undone = self.undo_these(&mut journal).await;
+        if let Some(path) = &path {
+            journal::keep(path, &journal);
+        }
+        if !journal.changes.is_empty() {
+            self.last = Some((path, journal));
+        }
+        undone
+    }
+
+    /// Undoes what is still these changes' doing, and leaves in `journal`
+    /// what is still to be undone.
+    async fn undo_these(&mut self, journal: &mut Journal) -> Result<bool, String> {
+        // A sender that is put back is compared with the list.
+        if let Err(e) = self.unless_stopped(self.ready()).await {
+            if self.was_interrupted() {
+                return Err(e);
+            }
+            println!("note: {e}; a sender that is in no list is not put back");
+        }
+        let mut good = true;
+        let mut todo = journal.changes.clone();
+        // Twice: a change may switch right before its cancel arrives.
+        for _ in 0..2 {
+            let looks = async { Ok(self.look_at(&todo).await) };
+            let looks = self.unless_stopped(looks).await?;
+            let mut settled: Vec<Uuid> = Vec::new();
+            let (mut cancels, mut backs) = (Vec::new(), Vec::new());
+            let mut names = HashMap::new();
+            for (c, look) in todo.iter().zip(looks) {
+                let (one, is) = (&c.on, c.saved.id);
+                match look {
+                    Err(e) => {
+                        println!("not undone: {one}: {e} [{is}]");
+                        good = false;
+                    }
+                    Ok((_, SavedNow::Nothing)) => {
+                        println!("{one}: has {}, as before [{is}]", c.before);
+                        settled.push(is);
+                    }
+                    Ok((_, SavedNow::NotOurs)) => {
+                        println!("left as it is: {one}: somebody else has changed it since [{is}]");
+                        good = false;
+                        settled.push(is);
+                    }
+                    Ok((control, now)) => {
+                        let (to, item) = match now {
+                            SavedNow::Cancel(item) => (&mut cancels, item),
+                            SavedNow::PutBack(item) => (&mut backs, item),
+                            SavedNow::Nothing | SavedNow::NotOurs => continue,
+                        };
+                        let side = c.saved.side();
+                        to.push(Entry {
+                            control,
+                            side,
+                            item,
+                        });
+                        let words = Words {
+                            on: c.on.clone(),
+                            before: c.before.clone(),
+                            given: c.given.clone(),
+                        };
+                        names.insert(is, words);
+                    }
+                }
+            }
+            let mut switched = Vec::new();
+            if !cancels.is_empty() {
+                let of = |e: &Entry| journal.changes.iter().find(|c| c.saved.id == e.item.id);
+                let tai = cancels.first().and_then(of).and_then(|c| c.saved.time);
+                let left = tai.and_then(|t| t.checked_sub(tai_now()));
+                let left = left.map_or(Duration::ZERO, |t| Duration::from_secs(t.secs()));
+                let when = When::At {
+                    tai: tai.unwrap_or_default(),
+                    due: self.start.elapsed() + left,
+                };
+                let all: Vec<Uuid> = cancels.iter().map(|e| e.item.id).collect();
+                let cancelled = self.cancel(cancels, when, &names).await?;
+                switched = all;
+                switched.retain(|id| !cancelled.contains(id));
+                settled.extend(cancelled);
+            }
+            if !backs.is_empty() && !self.over {
+                // (Said the other way round: now what it had before.)
+                for w in names.values_mut() {
+                    std::mem::swap(&mut w.before, &mut w.given);
+                }
+                let (take, end) = self.carry(backs, When::Now, None, 1, LANDING).await?;
+                let report = take.report();
+                say(&report, &names);
+                good &= end == End::Whole && report.all_done();
+                settled.extend(report.done.iter().map(|l| l.id));
+            }
+            journal.changes.retain(|c| !settled.contains(&c.saved.id));
+            todo.retain(|c| switched.contains(&c.saved.id));
+            if todo.is_empty() || self.was_interrupted() {
+                break;
+            }
+        }
+        Ok(good && todo.is_empty())
+    }
+}
+
+/// `/staged`, then `/active`: the other way round a change that switched in
+/// between would look as if it had never been.
+async fn look(
+    net: &Arc<Network>,
+    saved: &Saved,
+    control: &Control,
+    config: &connect::Config,
+) -> Result<SavedNow, String> {
+    let read = |view, what: &'static str| {
+        let call = connect::read(control, saved.side(), saved.id, view, CallId(0), config);
+        let net = Arc::clone(net);
+        async move {
+            match put(net, call).await {
+                Reply::Answer { status: 200, body } => {
+                    String::from_utf8(body).map_err(|_| format!("its {what} settings are no text"))
+                }
+                Reply::Answer { status, .. } => {
+                    Err(format!("its {what} settings: status {status}"))
+                }
+                Reply::Failed(f) => Err(format!("its {what} settings: no answer ({f})")),
+            }
+        }
+    };
+    let staged = match saved.time {
+        Some(_) => Some(read(View::Staged, "staged").await?),
+        None => None,
+    };
+    let active = read(View::Active, "active").await?;
+    Ok(saved.now(&active, staged.as_deref(), config))
+}
+
+async fn put(net: Arc<Network>, call: Call) -> Reply {
+    let call = HttpCall {
+        addr: call.addr,
+        method: call.method,
+        target: call.target,
+        body: call.body,
+        limit: call.limit,
+        timeout: call.timeout,
+    };
+    match net.http(call, Arc::new(|| ())).await {
+        HttpEnd::Answer(head, body) => Reply::Answer {
+            status: head.status,
+            body,
+        },
+        HttpEnd::TooLarge(_) => Reply::Failed(Failure::TooLarge),
+        HttpEnd::Failed(f) => Reply::Failed(f),
+    }
+}
+
+/// "Band from Stage left".
+fn from(sender: &Shown) -> String {
+    format!("{} from {}", sender.label, sender.device_label)
+}
+
+fn time(secs: u64) -> String {
+    match secs {
+        0..=119 => format!("{secs} s"),
+        120..=7_199 => format!("{} min", secs / 60),
+        7_200..=172_799 => format!("{} h", secs / 3_600),
+        _ => format!("{} days", secs / 86_400),
+    }
+}
+
+/// Whether something of a change may be on its device.
+fn may_have_changed(outcome: &Outcome) -> bool {
+    matches!(
+        outcome,
+        Outcome::Waiting
+            | Outcome::Accepted
+            | Outcome::Active { .. }
+            | Outcome::AcceptedNotShown { .. }
+            | Outcome::NotConfirmed { .. }
+            | Outcome::NoAnswer {
+                stage: Stage::Request | Stage::After,
+                ..
+            }
+    )
+}
+
+/// Whether a change may still switch, by how its cancel ended.
+fn may_still_switch(outcome: &Outcome) -> bool {
+    !matches!(
+        outcome,
+        Outcome::Cancelled | Outcome::AlreadySwitched | Outcome::NothingWaits
+    )
+}
+
+/// The ID behind the names.
+fn id(l: &Line) -> String {
+    let side = match l.side {
+        Side::Sender => "sender",
+        Side::Receiver => "receiver",
+    };
+    format!(" [{side} {} at {}]", l.id, l.addr)
+}
+
+/// "the group 239.69.1.10": a setting that a device kept, for a person.
+fn what_stayed(d: &Difference) -> String {
+    let value = d.shown.trim_matches('"');
+    match d.what.rsplit('.').next().unwrap_or(&d.what) {
+        "transport_file" => "the transport file".into(),
+        "multicast_ip" => format!("the group {value}"),
+        "source_ip" => format!("the source {value}"),
+        "destination_port" => format!("the port {value}"),
+        "interface_ip" => format!("the interface {value}"),
+        _ => format!("{} {value}", d.what),
+    }
+}
+
+/// Prints what became of a take: how many of how many, then each by its
+/// name, what was not done first.
+fn say(report: &Report, names: &HashMap<Uuid, Words>) {
+    let whole = report.to_string();
+    println!("{}", whole.lines().next().unwrap_or_default());
+    for l in &report.not_done {
+        let Some(w) = names.get(&l.id) else { continue };
+        let (outcome, id) = (&l.outcome, id(l));
+        match outcome {
+            Outcome::AlreadySwitched => println!(
+                "not done: {}: the cancel came too late, now {} (was {}){id}",
+                w.on, w.given, w.before
+            ),
+            _ => println!(
+                "not done: {}: {outcome} (asked: {}; it had: {}){id}",
+                w.on, w.given, w.before
+            ),
+        }
+    }
+    for l in &report.waiting {
+        let Some(w) = names.get(&l.id) else { continue };
+        println!(
+            "not over: {}: {} (asked: {}; it had: {}){}",
+            w.on,
+            l.outcome,
+            w.given,
+            w.before,
+            id(l)
+        );
+    }
+    for l in &report.done {
+        let Some(w) = names.get(&l.id) else { continue };
+        let more = match &l.outcome {
+            Outcome::Cancelled => {
+                println!("cancelled: {}: keeps {}{}", w.on, w.before, id(l));
+                continue;
+            }
+            Outcome::Active { answered: false } => {
+                "; the request got no answer, the device shows it".to_string()
+            }
+            Outcome::Off { rest } => {
+                let what: Vec<String> = rest.iter().map(what_stayed).collect();
+                format!(
+                    "; still set there, of no effect while it is off: {}",
+                    what.join(", ")
+                )
+            }
+            _ => String::new(),
+        };
+        println!(
+            "{}: now {} (was {}){more}{}",
+            w.on,
+            w.given,
+            w.before,
+            id(l)
+        );
+    }
+    for line in whole.lines().filter(|l| l.starts_with("note: ")) {
+        println!("{line}");
+    }
+}
+
+fn label(text: &str) -> String {
+    format!("\"{}\"", plain(text))
+}
+
+fn doubt(why: Option<impl std::fmt::Display>) -> String {
+    why.map(|w| format!(" (not confirmed: {w})"))
+        .unwrap_or_default()
+}
+
+/// What a Receiver plays by the word of its registry.
+fn plays(s: &Sources, receiver: &str) -> String {
+    #[derive(Deserialize)]
+    struct Receiver {
+        subscription: Subscription,
+    }
+    #[derive(Deserialize)]
+    struct Subscription {
+        sender_id: Option<Uuid>,
+        #[serde(default)]
+        active: bool,
+    }
+    match serde_json::from_str::<Receiver>(receiver) {
+        Err(_) => "unknown".into(),
+        Ok(r) if !r.subscription.active => "off".into(),
+        Ok(r) => match r.subscription.sender_id {
+            None => "a stream with no sender named".into(),
+            Some(id) => {
+                let everybody = |_: IpAddr| true;
+                let held = AsHeld {
+                    held: s,
+                    peers: &everybody,
+                };
+                held.sender(id)
+                    .map_or(format!("sender {id}, in no list"), |s| format!("{s}"))
+            }
+        },
+    }
+}

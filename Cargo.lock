@@ -194,6 +194,7 @@ version = "0.1.0-beta.11"
 dependencies = [
  "anyway-control-nmos",
  "anyway-dns",
+ "anyway-http",
  "futures-util",
  "httparse",
  "if-addrs",
@@ -249,12 +250,29 @@ dependencies = [
 
 [[package]]
 name = "anyway-http"
-version = "0.1.0-beta.11"
+version = "0.1.0-beta.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4aaea736db4ba89826afb85b2eb7cd2aa0ac266bb924fcb4b73165f426f91812"
+checksum = "45d4e01fe89ed4df68e31b8530c5c1a3520c1ba13057d92ce8b9d72960debded"
 dependencies = [
+ "base64ct",
  "httparse",
  "if-addrs",
+ "ring",
+ "socket2",
+ "tokio",
+]
+
+[[package]]
+name = "anyway-nmos-control"
+version = "0.1.0-beta.11"
+dependencies = [
+ "anyway-control-nmos",
+ "anyway-control-nmos-net",
+ "anyway-dns",
+ "anyway-http",
+ "clap",
+ "serde",
+ "serde_json",
  "tokio",
 ]
 

@@ -108,6 +108,17 @@ impl Reader {
         look(&self.0.shared.lock())
     }
 
+    /// How old what is read may be, by the oldest of its sources
+    /// (`Duration::MAX`: one was never read whole), for the `list_age` of a
+    /// Take; `None` when nothing is read.
+    pub fn age(&self) -> Option<Duration> {
+        let now = self.0.shared.now();
+        self.with(|s| {
+            let ages = s.mirrors().map(|m| m.as_of(now).age(now));
+            ages.map(|age| age.unwrap_or(Duration::MAX)).max()
+        })
+    }
+
     /// The changes since this was last called
     /// ([`Sources::take_events`]). For one caller: another's would miss
     /// them.

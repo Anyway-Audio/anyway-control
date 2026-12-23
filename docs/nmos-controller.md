@@ -1,0 +1,163 @@
+# The NMOS controller
+
+What this repository does on the controller's side of AMWA NMOS: finding
+registries (IS-04), keeping a list of other makers' senders and receivers,
+and connecting them (IS-05). The rules are `anyway-control-nmos`'s module
+`controller`, with no sockets and no clock; `anyway-control-nmos-net` runs
+them over the network. `anyway-nmos-control` is a program for a terminal
+made of both. The design is
+[design/plans/nmos-phase-3.md](design/plans/nmos-phase-3.md).
+
+    cargo run -p anyway-nmos-control -- list
+    cargo run -p anyway-nmos-control -- connect "Amp 1/In 1" Mic
+
+With no command it reads commands, one on each line.
+
+| Flag | Meaning | Default |
+|---|---|---|
+| `--registry ADDR:PORT` | read this registry's Query API and no other (repeatable: a site with several names them all) | one is found by multicast DNS |
+| `--interface ADDR` | look on the interface with this address only | all |
+| `--allow PREFIX` | call devices on this prefix too (repeatable) | the local subnets |
+| `--no-local-subnets` | call the `--allow` prefixes only | off |
+| `--this-machine` | call this computer too | off: a registry's link never leads to a program here |
+| `--wait SECONDS` | how long a command waits for the list | 15 |
+| `--undo-folder FOLDER` | where what an undo needs is kept | the user's state folder (Linux: `~/.local/state/anyway-nmos-control`) |
+| `--no-undo-file` | keep it in this run only | off |
+
+| Command | What it does |
+|---|---|
+| `list` | the registries, senders and receivers, and what each receiver plays by its registry's word |
+| `watch [SECONDS]` | what changes |
+| `connect RECEIVER SENDER`, `disconnect RECEIVER` | one, now |
+| `hold RECEIVER SENDER`, `hold RECEIVER off` | keeps a change here; nothing is sent |
+| `held`, `release RECEIVER`, `release all` | what is held; let go of it |
+| `take now` | sends all that is held, each as soon as it can be |
+| `take SECONDS` | the same, to switch together that long from now by the devices' own PTP clocks |
+| `undo` | puts back what the last take or connect did, or cancels it if its time has not come; not what somebody else has changed since |
+
+**Ctrl-C during a take** cancels what is not due yet on every device, and says
+for each whether the cancel arrived. A second one ends the program at once,
+and says what is still set to happen.
+
+The program ends with 0 only when everything asked for is done.
+
+## What it holds to
+
+- **"Active" is the device's own word.** A change is done when the device's
+  `/active`, read after the request, shows what was asked. A `200` to the
+  request alone is not.
+- **What is connected is what you saw.** A change carries the receiver and
+  the sender as they were shown: label, device, node, address, and the
+  sender's stream. If any of it is another when the change would go out,
+  nothing is sent, and it says "Changed meanwhile: was ..., is now ...".
+- **A device says who it is first.** Its Node API is asked for its ID before
+  a change, and again about every second while changes are still to go out.
+  Another device at that address gets nothing. A device with no Node API is
+  taken by its Connection API's list, and the result says so.
+- **An undo touches nothing that somebody else has set.** What it needs is in
+  a file before the first change goes out, for its owner to read alone, so
+  that a new run of the program can undo or cancel after this one was ended.
+  The file proves nothing by itself: each device is asked what it shows and
+  what waits there, and what is not this change any more is left alone. Where
+  the file cannot be written, nothing is sent. Only the last take can be
+  undone.
+- **Off is off.** Many devices go on showing the file and the group they had
+  when they are taken off. An undo to "off" is done when the device shows it
+  off, and says what stayed.
+- **What a device answers counts more than what is announced.** An
+  announcement may add a candidate, and never takes away what works.
+- **Looking announces nothing**, and nothing is sent to a device before you
+  ask for it.
+
+## Which registry is read
+
+1. Those you name, all of them, and nothing else. Two that say different
+   things of one device are a conflict, and nothing is taken there until
+   they agree or one is removed.
+2. With none named, exactly one that was found: the best priority, as IS-04
+   has it, kept for as long as it answers. The list says which it is. When
+   it has been out for 30 s the next is read.
+3. While no registry answers, the devices themselves, where they announce
+   themselves.
+
+A registry that is found takes over from devices that answer only after it
+has been live for 10 s without a break. What was there and is not in it stays
+for a minute, "not confirmed", and it is said: "Now reading ... N devices
+seen before are not in it".
+
+A registry that is out keeps its devices in the list, "not confirmed", and
+nothing new is taken there. **On a site with more than one registry, and
+wherever strangers are on the network, name yours.** Anybody can announce a
+registry: one that answers is read like any other, and somebody who
+announces a new dead address with a better priority every few seconds keeps
+the right one waiting for as long. With a named registry nothing that is
+announced counts.
+
+## Five held and taken, one refuses
+
+As `scripts/nmos-control-check.sh` prints it, with made-up devices
+(`examples/mock-node`), each in a network namespace of its own:
+
+```text
+held: In 1 on Amp 1: Mic from Stage (now Mic from Stage)
+1 held, nothing sent
+held: In 1 on Amp 2: Mic from Stage (now off)
+2 held, nothing sent
+held: In 1 on Amp 3: Mic from Stage (now off)
+3 held, nothing sent
+held: In 1 on Amp 4: Mic from Stage (now off)
+4 held, nothing sent
+held: In 1 on Amp 5: Mic from Stage (now off)
+5 held, nothing sent
+4 of 5 done, 1 not done
+not done: In 1 on Amp 3: the device failed (500: locked by the front panel) (asked: Mic from Stage; it had: off) [receiver 66a9d13a-5cce-52ec-9a3f-8cb8fe51846a at 192.0.2.13:80]
+In 1 on Amp 1: now Mic from Stage (was Mic from Stage) [receiver 0f3c9c8f-4d5a-5655-a1ed-38518c134102 at 192.0.2.11:80]
+In 1 on Amp 2: now Mic from Stage (was off) [receiver 8e8aa2a0-6fdf-5335-9ad6-6d4d7c596e15 at 192.0.2.12:80]
+In 1 on Amp 4: now Mic from Stage (was off) [receiver 0c6e5ad4-b09d-569b-99af-bcc5d6238517 at 192.0.2.14:80]
+In 1 on Amp 5: now Mic from Stage (was off) [receiver 991ce622-9811-58af-86c4-27ff645379d6 at 192.0.2.15:80]
+```
+
+## Limits, and what it does not do
+
+- **A change can overwrite another controller's.** IS-05 has no "only if it
+  is still as I read it". What reaches a device between our last look at it
+  (at most 1 s before the request; for a device that takes long to answer, as
+  long as that) and our request is overwritten unnoticed.
+- **`take SECONDS` has no default.** It must be longer than the slowest
+  device needs, and nobody has measured that on real devices yet. What is not
+  out by then is not sent. It relies on this computer's clock (moved to TAI
+  by a fixed 37 s) and the devices' PTP agreeing.
+- Two Nodes on one host cannot be told apart by who they are.
+- No HTTPS and no sign-in (BCP-003-01, IS-10): such registries and devices
+  are listed as not used.
+- Registries are found by multicast DNS only, on the local subnets. IS-04
+  prefers unicast DNS-SD for them: a registry in another subnet must be
+  named. A link by a host name, `.local` too, is not followed yet.
+- IPv4 for finding; links may be IPv6.
+- Whether a receiver can play a stream is judged by its transport only, not
+  by its BCP-004 capabilities (the crate can; this program does not show
+  it).
+- No IS-08 (channels inside a device), no BCP-008 status.
+- Bounds of one list: 65,536 resources and 48 MiB of them, 256 KiB each; at
+  most 16 registries listed and 4 named ones read, 1,024 Nodes; 1,024
+  devices in a take, 16 worked on at a time. What does not fit is left out
+  and counted.
+
+## Measured
+
+On Linux, with devices played by a program and not by hardware (2026-12-23):
+
+| What | Figure |
+|---|---|
+| A list of 1,024 devices with 34 resources each | 20.4 MiB held, 24.7 MiB at the peak |
+| 300 devices, a month of 81,600 devices added and removed | 6.0 MiB held at the end of every week, 8.1 MiB at the peak |
+| The most a hostile registry could make it take | 64.0 MiB (its bound: 69.4 MiB) |
+| A take of 300 devices | 2.0 MB; 5.5 MB with answers as large as may be |
+| 300 devices, 40 of them dead, a take 2 s ahead | 260 done in time, the 40 named |
+| A good registry behind 16 dead ones with the same priority | read after 20 s; behind 40 after 4 min |
+
+## Not tested
+
+Real devices of any maker. A real site's network. macOS and Windows (they
+build). The controller suites of the AMWA NMOS Testing Tool. The registry and
+the node of Sony's nmos-cpp. How long before its time a take must be sent.

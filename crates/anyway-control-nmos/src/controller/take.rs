@@ -98,6 +98,16 @@ pub enum TakeFault {
     Operation(OperationFault),
 }
 
+impl fmt::Display for TakeFault {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            TakeFault::TooManyDevices => write!(f, "more than {MAX_DEVICES} devices"),
+            TakeFault::Duplicate(id) => write!(f, "{id} is in it twice"),
+            TakeFault::Operation(fault) => fault.fmt(f),
+        }
+    }
+}
+
 /// What happened to one change.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Line {
@@ -276,6 +286,21 @@ impl Take {
         for op in &mut self.operations {
             op.compare(is);
         }
+    }
+
+    /// Sends nothing more ([`Operation::stop_unsent`]): for a person who
+    /// changes their mind. What is out goes on; what is scheduled on its
+    /// device already is cancelled with what [`undo`](Self::undo) gives as
+    /// pending.
+    pub fn stop_unsent(&mut self) {
+        for op in &mut self.operations {
+            op.stop_unsent();
+        }
+    }
+
+    /// Whether a request to change is out, and not answered.
+    pub fn is_sending(&self) -> bool {
+        self.operations.iter().any(Operation::is_sending)
     }
 
     /// Puts the devices last that are known not to answer (a mirror of

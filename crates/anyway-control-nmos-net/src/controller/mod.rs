@@ -16,6 +16,8 @@
 
 #[cfg(feature = "browse")]
 pub mod browse;
+#[cfg(feature = "client")]
+pub mod client;
 pub mod reader;
 pub mod taker;
 pub mod transport;

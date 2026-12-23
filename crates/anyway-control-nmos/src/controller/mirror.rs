@@ -409,6 +409,17 @@ pub enum Failure {
     Unreadable,
 }
 
+impl core::fmt::Display for Failure {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str(match self {
+            Failure::NoConnection => "no connection",
+            Failure::Timeout => "timed out",
+            Failure::TooLarge => "the answer was too large",
+            Failure::Unreadable => "the answer could not be read",
+        })
+    }
+}
+
 /// The answer to an HTTP call.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HttpAnswer {

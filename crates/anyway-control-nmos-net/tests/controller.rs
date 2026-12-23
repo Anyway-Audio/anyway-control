@@ -16,12 +16,12 @@ use anyway_control_nmos::controller::connect::{
 };
 use anyway_control_nmos::controller::mirror::{Closed, Config, Failure, Freshness};
 use anyway_control_nmos::controller::sources::{Doubt, Found, Limits, Standing};
-use anyway_control_nmos::controller::take::{Entry, Take, TakeFault};
+use anyway_control_nmos::controller::take::{Entry, Line, Take, TakeFault};
 use anyway_control_nmos::controller::Kind;
 use anyway_control_nmos::registry::{self, ConnectionId, Now, Registry};
 use anyway_control_nmos::{TaiTime, Uuid};
 use anyway_control_nmos_net::controller::reader::Reader;
-use anyway_control_nmos_net::controller::taker::{carry_out, Live};
+use anyway_control_nmos_net::controller::taker::{carry_out, carry_out_until, Live};
 use anyway_control_nmos_net::controller::transport::{
     Head, Heard, HttpCall, HttpEnd, Later, Socket, Transport,
 };
@@ -632,4 +632,37 @@ async fn a_take_that_is_dropped_begins_nothing_more() {
     assert_eq!(w.calls.len(), calls);
     assert!(devices.iter().all(|d| w.on.get(d) != Some(&true)));
     assert_eq!(*steps.lock().unwrap(), stepped);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_take_that_is_stopped_sends_nothing_more_and_hears_what_is_out() {
+    let net = Net::new();
+    let devices: Vec<SocketAddr> = (0..20).map(|n| net.device(n)).collect();
+    let r = reader(&net);
+    wait(&net, &r, "live", |r| standing(r) == LIVE).await;
+    net.world.lock().unwrap().slow_patch = ms(300);
+    let is = live(&r);
+    let all: Vec<u32> = (0..20).collect();
+    let all = entries(&r, &all);
+    let take = Take::new(all, When::Now, None, &TakeConfig::default(), &is).unwrap();
+    let start = Instant::now();
+    let stop = tokio::time::sleep(ms(150));
+    let (net2, landing) = (Arc::new(net.clone()), Duration::from_secs(1));
+    let (take, stopped) = carry_out_until(net2, take, start, is, |_| (), stop, landing).await;
+    assert!(stopped && start.elapsed() < Duration::from_secs(1));
+    let report = take.report();
+    // Sixteen are worked on at a time: they were out, and what became of
+    // them is known. The others got nothing.
+    assert_eq!(
+        (report.done.len(), report.not_done.len()),
+        (16, 4),
+        "{report}"
+    );
+    let unsent = |l: &Line| l.outcome == Outcome::Stopped;
+    assert!(report.not_done.iter().all(unsent), "{report}");
+    tokio::time::sleep(Duration::from_secs(30)).await;
+    let w = net.world.lock().unwrap();
+    let on = devices.iter().filter(|d| w.on.get(d) == Some(&true));
+    assert_eq!(on.count(), 16);
+    assert_eq!(w.calls.iter().filter(|(m, _)| m == "PATCH").count(), 16);
 }
