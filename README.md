@@ -89,9 +89,7 @@ two-channel amplifier you can control with it. See the
 
 Copyright (C) 2026 Chase Fiore. Licensed under the
 [GNU Affero General Public License, version 3 or later](LICENSE)
-(AGPL-3.0-or-later) from `0.1.0-alpha.7` on; releases already
-published keep the licence they were published under. Commercial licences are
-offered for products that cannot meet the AGPL ([COMMERCIAL.md](COMMERCIAL.md)).
+(AGPL-3.0-or-later). Commercial licences are offered for products that cannot meet the AGPL ([COMMERCIAL.md](COMMERCIAL.md)).
 The full statement is in [docs/licence.md](docs/licence.md); the names are
 covered by [TRADEMARKS.md](TRADEMARKS.md).
 
