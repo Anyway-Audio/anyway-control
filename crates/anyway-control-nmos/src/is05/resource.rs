@@ -211,6 +211,7 @@ fn read_patch<T: for<'de> Deserialize<'de>>(v: serde_json::Value) -> Result<T, N
 }
 
 fn read_patch_bytes<T: for<'de> Deserialize<'de>>(body: &[u8]) -> Result<T, NmosError> {
+    crate::json_memory::check_body(body)?;
     let v: serde_json::Value = serde_json::from_slice(body)
         .map_err(|e| NmosError::bad_request("the request is not JSON").with_debug(e.to_string()))?;
     read_patch(v)
@@ -223,7 +224,8 @@ impl SenderPatch {
         read_patch(v)
     }
 
-    /// Reads a body from bytes; 400 if it is not JSON, or as
+    /// Reads a body from bytes; 413 if it would take more than 8 MiB of
+    /// memory once read, 400 if it is not JSON, or as
     /// [`from_value`](Self::from_value).
     pub fn from_json(body: &[u8]) -> Result<SenderPatch, NmosError> {
         read_patch_bytes(body)
@@ -237,7 +239,8 @@ impl ReceiverPatch {
         read_patch(v)
     }
 
-    /// Reads a body from bytes; 400 if it is not JSON, or as
+    /// Reads a body from bytes; 413 if it would take more than 8 MiB of
+    /// memory once read, 400 if it is not JSON, or as
     /// [`from_value`](Self::from_value).
     pub fn from_json(body: &[u8]) -> Result<ReceiverPatch, NmosError> {
         read_patch_bytes(body)
