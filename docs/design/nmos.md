@@ -32,7 +32,7 @@ its documentation and its results are read, never its test code.
 | BCP-002-01 and BCP-002-02 tags | `anyway-control-nmos` (`bcp002`) | built |
 | IS-09 read side | `anyway-control-nmos` (`is09`) | built, not yet used by Route |
 | The NMOS listener, registry calls, DNS-SD glue | Anyway Route's program (`anyway-route-cli`, `nmos.rs`) | built, but in a platform, not shared |
-| A registry, a Query API, a controller, BCP-004-01, IS-08, IS-12, TLS, authorization | nowhere | not built |
+| A registry, a Query API, a controller, BCP-004-01, IS-08, TLS, authorization | nowhere | not built |
 
 Results on record before this work (Route, `nmos-testing` at commit `017b7d8`):
 IS-04-01 49 pass, 0 fail; IS-04-03 17 pass, 0 fail; IS-05-01 57 pass, 4 fail

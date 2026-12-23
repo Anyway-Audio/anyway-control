@@ -1163,3 +1163,22 @@ fn a_web_page_cannot_change_anything_without_being_let() {
         (200, Some("*"))
     );
 }
+
+#[test]
+fn one_that_is_removed_takes_nothing_from_the_others() {
+    let mut f = fixture(Cors::default());
+    let (s, rid) = (f.sender, f.receiver);
+    let staged = format!("/x-nmos/connection/v1.2/single/receivers/{rid}/staged");
+    let body = json!({"master_enable": true, "activation": {"mode": "activate_immediate"},
+        "transport_params": [{"multicast_ip": "239.69.0.1"}, {"rtp_enabled": false}]});
+    assert_eq!(f.body("PATCH", &staged, body).status, 200);
+    let before = f.api.receiver_active(rid).cloned().unwrap();
+    assert!(before.activation.activation_time.is_some());
+    assert!(f.api.remove_sender(s));
+    assert!(!f.api.remove_sender(s));
+    let gone = format!("/x-nmos/connection/v1.2/single/senders/{s}/active");
+    assert_eq!(f.req("GET", &gone).status, 404);
+    assert_eq!(f.api.receiver_active(rid), Some(&before));
+    assert!(f.api.remove_receiver(rid));
+    assert!(f.api.receiver_active(rid).is_none());
+}

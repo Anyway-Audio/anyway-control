@@ -500,6 +500,17 @@ impl Api {
         Ok(())
     }
 
+    /// Stops serving a Sender on the Connection API; the others keep all
+    /// they have. False if it was not served.
+    pub fn remove_sender(&mut self, id: Uuid) -> bool {
+        self.senders.remove(&id).is_some()
+    }
+
+    /// The same for a Receiver.
+    pub fn remove_receiver(&mut self, id: Uuid) -> bool {
+        self.receivers.remove(&id).is_some()
+    }
+
     /// A Sender's staging.
     pub fn sender(&self, id: Uuid) -> Option<&Connection<SenderStaged>> {
         self.senders.get(&id).map(|s| &s.connection)

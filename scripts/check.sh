@@ -44,6 +44,12 @@ cargo clippy -p anyway-control-nmos-net --all-targets --all-features -- -D warni
 cargo test -p anyway-control-nmos --all-features
 cargo test -p anyway-control-nmos-net --all-features
 cargo check -p anyway-control-nmos-net --no-default-features
+# The NMOS model does no I/O: only is12-net brings tokio in, on any target.
+cargo check -p anyway-control-nmos --no-default-features --features is12-net
+for f in "" is12 registry,is12; do
+    cargo tree -p anyway-control-nmos --no-default-features --features "$f" -e normal --prefix none --target all |
+        awk '/^(tokio|mio|futures|tungstenite|anyway-http)/ { print "error: anyway-control-nmos (features: '"$f"') pulls in " $0; bad = 1 } END { exit bad }'
+done
 # Each crate alone, with only its own features and dev-dependencies: in
 # the workspace's build a dev-dependency's features are unified for all
 # (anyway-control-discovery's anyway-control-net with controller, say), which could hide a

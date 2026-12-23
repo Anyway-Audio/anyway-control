@@ -49,6 +49,13 @@ passed in, and answers come back as values.
   Subscriptions and their data Grains (sync, added, removed, modified,
   merged within `max_update_rate_ms`) for the WebSocket connections that
   the program holds. `anyway-control-nmos-net` gives it sockets.
+- **IS-12 v1.0 and BCP-008-01/-02** (feature `is12`, `ncp`): the MS-05-02
+  device model with a status monitor for each Receiver and Sender, and the
+  JSON messages of the control protocol. The program gives readings; what it
+  says is not measured is never shown as healthy. Feature `is12-net` adds
+  the sessions over WebSocket (`ncp::net`), the crate's only I/O (tokio): at
+  most 16, 4 from one address; one that does not read (64 messages or 4 MiB
+  waiting, 12 MiB for all together) or answers no ping is closed.
 - **A guard on every request** (`guard`): a request that can change state
   is refused when a browser sent it for a page that may not write (its
   `Origin`), when its body is not `application/json`, or when its `Host` is
@@ -127,7 +134,7 @@ assert!(!sender.locked());
   activates. Checks that can refuse beforehand belong in the face's
   `check_sender` and `check_receiver`, which leave staged unchanged.
 - IS-04 v1.2 and older for a Node (the registry serves them), IS-05
-  v1.0, IS-08, IS-10, IS-12: not yet.
+  v1.0, IS-08, IS-10: not yet.
 - BCP-004-01 (`bcp004`): a verdict is "satisfied" only when every
   constraint of a set was evaluated, and "not satisfied" only when one
   was evaluated and failed. A constraint on a parameter the crate has no

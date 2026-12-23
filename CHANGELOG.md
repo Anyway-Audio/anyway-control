@@ -9,6 +9,8 @@ note were written under the old names and stay as written.
 
 ## Unreleased
 
+- **Added: IS-12 and BCP-008 status monitoring** (docs/design/nmos-is12.md). `anyway-control-nmos`, feature `is12`: module `ncp`, the MS-05-02 device model with a monitor for each Receiver (BCP-008-01) and Sender (BCP-008-02), and the IS-12 messages, with no I/O. What a program does not measure is never shown as healthy. Feature `is12-net`, the one part of the crate that does I/O (tokio): the WebSocket sessions, mounted on a program's own listener. A session may only read unless the program lets it do more. What waits for the sessions has a limit for each and one for all together (`ncp::net::Options`): 23.5 MB measured with everything at its default limit.
+
 ## 0.1.0-beta.9 (2026-12-22), level meters, BCP-004-01 Receiver constraint sets
 
 The nine crates on crates.io move to `0.1.0-beta.9` together, each requiring the others at exactly that version. Nothing breaks: code that builds with `0.1.0-beta.8` builds with this release unchanged (`scripts/semver-report.sh` finds no breaking change in any crate).
