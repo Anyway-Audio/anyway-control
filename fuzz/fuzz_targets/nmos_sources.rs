@@ -219,6 +219,7 @@ fuzz_target!(|data: &[u8]| {
                         priority: if how & 1 != 0 { n as u32 } else { 10 },
                         not_used: (how & 2 != 0 && n == 1).then_some(NotUsed::SignIn),
                         named: how & 12 == 12 && n < 3,
+                        by_dns: how & 16 != 0,
                     })
                     .collect();
                 w.named = found.iter().any(|f| f.named);
