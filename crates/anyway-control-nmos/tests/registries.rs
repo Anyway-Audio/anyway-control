@@ -284,3 +284,77 @@ fn of_two_at_one_address_the_better_word_counts() {
     b.found(s(2), "c", SERVER, with(0, None));
     assert_eq!(one(&b), (false, 10, None));
 }
+
+/// Whatever is found, lost, doubted, let in and answered while this computer
+/// goes from network to network: a host is called only where it was found or
+/// let in, what is said of the list and of a host agrees, and what is kept
+/// is bounded.
+#[test]
+fn whatever_happens_nobody_is_called_in_another_network() {
+    for seed in 1..=300u64 {
+        let mut x = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        let mut below = |n: u64| {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            (x >> 20) % n
+        };
+        let mut b = Registries::default();
+        let (mut now, mut here) = (s(1), 0);
+        b.is_in(now, "net 0", true);
+        // Where each address was found or let in last, by a reading of our own.
+        let mut good: std::collections::BTreeSet<(u64, u8)> = Default::default();
+        let mut live: Option<u8> = None;
+        for _ in 0..400 {
+            now += [Duration::ZERO, s(1), s(30), s(500)][below(4) as usize];
+            let n = below(6) as u8 + 1;
+            // (A name has one address, and an address several names.)
+            let name = format!("{} {}", n, below(3));
+            let way = [SERVER, Way::Multicast][below(2) as usize];
+            match below(9) {
+                0 => {
+                    here = below(3);
+                    let last = below(2) == 0;
+                    b.is_in(now, &format!("net {here}"), last);
+                    live = live.filter(|_| last);
+                }
+                1 | 2 => {
+                    b.found(now, &name, way, said("", &[at(n)]));
+                    good.insert((here, n));
+                }
+                3 => b.lost(now, &name),
+                4 => b.in_doubt(now, &name),
+                5 => b.lost_all(now, |w| w == way),
+                6 if b.let_in(at(n)) => {
+                    good.insert((here, n));
+                }
+                // (It answers only where it may be called.)
+                7 if b.host(at(n).ip()) >= Host::Here => live = Some(n),
+                _ => live = None,
+            }
+            b.review(now, &|a| live.is_some_and(|n| a == at(n)));
+            let list = b.list(now);
+            for n in 1..=6 {
+                let host = b.host(at(n).ip());
+                let may = good.contains(&(here, n));
+                assert!(host < Host::Here || may, "seed {seed}: {n} in {here}");
+                let row = list.iter().find(|f| f.addr == at(n));
+                assert_eq!(row.is_some(), host != Host::Unknown, "seed {seed}");
+                if let Some(row) = row {
+                    let elsewhere = row.not_used == Some(NotUsed::AnotherNetwork);
+                    let goes_on = host == Host::Elsewhere && live == Some(n);
+                    assert_eq!(
+                        elsewhere,
+                        host == Host::Elsewhere && !goes_on,
+                        "seed {seed}"
+                    );
+                    assert!(b.way(at(n)).is_some());
+                }
+            }
+            if let Some(n) = live {
+                assert!(list.iter().any(|f| f.addr == at(n) && f.not_used.is_none()));
+            }
+            assert!(list.len() <= 6);
+        }
+    }
+}

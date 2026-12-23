@@ -193,7 +193,7 @@ async fn a_registry_that_answers_outlives_its_announcement() {
     let live = Arc::new(AtomicU64::new(1));
     let word = Arc::clone(&live);
     let is_live = move |_| word.load(Ordering::Relaxed) == 1;
-    let to = ToRegister::start(&ours, all(), is_live, 1).unwrap();
+    let to = ToRegister::start(&ours, None, &Door::default(), all(), is_live, 1).unwrap();
     let list = to.list();
     let names = || -> Vec<String> { list.borrow().iter().map(|r| r.name.clone()).collect() };
     let hall = announce(&theirs, REGISTER_TYPE, "Hall A", 49130, &GOOD);

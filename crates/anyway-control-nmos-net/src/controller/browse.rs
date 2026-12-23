@@ -58,11 +58,10 @@
 //!
 //! # Not done
 //!
-//! [`ToRegister`] looks by multicast DNS only. IPv6: multicast is browsed
-//! over IPv4.
+//! IPv6: multicast is browsed over IPv4.
 
 use std::net::SocketAddr;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -179,6 +178,69 @@ struct Doorway {
     /// Those that a person named: in whatever network, that person's word
     /// counts, and nothing that was found.
     named: Vec<SocketAddr>,
+    /// When the last pass was.
+    at: Duration,
+    trouble: Option<String>,
+}
+
+/// A registry that is listed, for a screen.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Listed {
+    /// Where it is, its priority, whether a person named it, and why it is
+    /// not used if it is not:
+    /// [`AnotherNetwork`](anyway_control_nmos::controller::sources::NotUsed::AnotherNetwork)
+    /// for one that was found where this computer was before.
+    pub registry: Found,
+    /// The name it is found by. Somebody else's text, with nothing hidden in
+    /// it; empty for one that a person named and that is not found.
+    pub label: String,
+    /// How it was found; `None` for one that a person named and that is not.
+    pub way: Option<Way>,
+    /// How long ago it was last confirmed; `None` for one that is.
+    pub unconfirmed_for: Option<Duration>,
+}
+
+impl Doorway {
+    /// Those a person named, and those found.
+    fn registries(&self, now: Duration) -> Vec<Found> {
+        let named = self.named.iter().enumerate().map(|(place, addr)| Found {
+            addr: *addr,
+            // In the person's order. What it announces does not count:
+            // somebody else may have announced it.
+            priority: u32::try_from(place).unwrap_or(u32::MAX),
+            not_used: None,
+            named: true,
+            by_dns: false,
+        });
+        named.chain(self.known.list(now)).collect()
+    }
+
+    fn label(&self, addr: SocketAddr) -> Option<String> {
+        let label = self.known.label(addr)?;
+        Some(anyway_dns::text::shown(label).to_string())
+    }
+
+    fn found(&self, addr: SocketAddr) -> Option<(Way, Option<Duration>)> {
+        let since = self.known.unconfirmed_since(addr);
+        let ago = since.map(|s| self.at.saturating_sub(s));
+        Some((self.known.way(addr)?, ago))
+    }
+
+    fn listed(&self) -> Vec<Listed> {
+        let all = self.registries(self.at).into_iter();
+        // (One that is both named and found is named.)
+        let all = all.filter(|f| f.named || !self.named.contains(&f.addr));
+        all.map(|registry| {
+            let found = self.found(registry.addr);
+            Listed {
+                registry,
+                label: self.label(registry.addr).unwrap_or_default(),
+                way: found.map(|(way, _)| way),
+                unconfirmed_for: found.and_then(|(_, ago)| ago),
+            }
+        })
+        .collect()
+    }
 }
 
 impl Door {
@@ -238,9 +300,8 @@ impl Search {
     ) -> Search {
         let with_dns = dns.is_some();
         let way = Arc::new(Mutex::new(Doorway {
-            known: Registries::default(),
             config: dns.unwrap_or_default(),
-            named: Vec::new(),
+            ..Doorway::default()
         }));
         lock(&door.0).push(Arc::downgrade(&way));
         Search {
@@ -280,6 +341,14 @@ impl Search {
 
     /// Takes in what came. `true`: as [`where_is_it`](Self::where_is_it).
     fn pass(&mut self, now: Duration) -> bool {
+        let moved = self.take_in(now);
+        let trouble = self.by_dns.as_ref().and_then(|b| b.state().trouble);
+        let mut door = lock(&self.door);
+        (door.at, door.trouble) = (now, trouble);
+        moved
+    }
+
+    fn take_in(&mut self, now: Duration) -> bool {
         let mut moved = self.look.is_due(now) && self.where_is_it(now);
         if self.with_dns && self.by_dns.is_none() {
             // (With no thread for it now, it is tried again.)
@@ -394,11 +463,6 @@ impl Search {
         });
         nothing || now >= since + MULTICAST_AFTER
     }
-
-    /// Why the DNS servers cannot all be asked.
-    fn trouble(&self) -> Option<String> {
-        self.by_dns.as_ref()?.state().trouble
-    }
 }
 
 /// A browse of one type by multicast, and what it found.
@@ -417,14 +481,6 @@ fn value<'a>(txt: &'a Txt, key: &str) -> Option<&'a str> {
 }
 
 impl One {
-    fn registries(mdns: &Mdns, kind: &str) -> Result<One, MdnsError> {
-        Ok(One {
-            handle: browse(mdns, kind)?,
-            announced: Announced::registries(),
-            offer: |info| Offer::of_registry(|k| txt(info, k)),
-        })
-    }
-
     fn nodes(mdns: &Mdns) -> Result<One, MdnsError> {
         Ok(One {
             handle: browse(mdns, NODE_TYPE)?,
@@ -548,18 +604,9 @@ impl Every {
 pub struct Look {
     /// What the search knows.
     door: Arc<Mutex<Doorway>>,
-    seen: Arc<Mutex<Seen>>,
+    nodes_not_usable: Arc<AtomicUsize>,
     reader: Reader,
     worker: Worker,
-}
-
-/// What a screen shows beside the Reader's list.
-#[derive(Default)]
-struct Seen {
-    nodes_not_usable: usize,
-    /// When the last pass was.
-    at: Duration,
-    trouble: Option<String>,
 }
 
 impl Look {
@@ -581,21 +628,21 @@ impl Look {
         mdns.stats()?;
         let search = Search::new(QUERY_TYPE, mdns, dns, door, Arc::clone(&admits));
         let door = Arc::clone(&search.door);
-        let seen: Arc<Mutex<Seen>> = Arc::default();
+        let nodes_not_usable: Arc<AtomicUsize> = Arc::default();
         let mut looking = Looking {
             search,
             nodes: None,
             none_since: Some(Duration::ZERO),
             reader: reader.clone(),
             admits,
-            seen: Arc::clone(&seen),
+            nodes_not_usable: Arc::clone(&nodes_not_usable),
             told: (Vec::new(), Vec::new()),
             review: Every(REVIEW, None),
             check: Every(CHECK, None),
         };
         Ok(Look {
             door,
-            seen,
+            nodes_not_usable,
             reader,
             worker: Worker::start("nmos-look", move |now| looking.pass(now)),
         })
@@ -605,10 +652,12 @@ impl Look {
     /// last confirmed (`None`: it is confirmed). For a screen: "found by DNS
     /// server X, last confirmed 5 min ago".
     pub fn found(&self, addr: SocketAddr) -> Option<(Way, Option<Duration>)> {
-        let at = lock(&self.seen).at;
-        let door = lock(&self.door);
-        let since = door.known.unconfirmed_since(addr);
-        Some((door.known.way(addr)?, since.map(|s| at.saturating_sub(s))))
+        lock(&self.door).found(addr)
+    }
+
+    /// The registries, for a screen: those a person named, then those found.
+    pub fn listed(&self) -> Vec<Listed> {
+        lock(&self.door).listed()
     }
 
     /// A person says that the registry at this address, which was found in
@@ -622,7 +671,7 @@ impl Look {
 
     /// Why the DNS servers cannot all be asked, in words.
     pub fn dns_trouble(&self) -> Option<String> {
-        lock(&self.seen).trouble.clone()
+        lock(&self.door).trouble.clone()
     }
 
     /// The registries that a person named, in the person's order: they are
@@ -635,8 +684,7 @@ impl Look {
     /// The name that the registry at this address announces, to show.
     /// Somebody else's text, with nothing hidden in it.
     pub fn label(&self, addr: SocketAddr) -> Option<String> {
-        let clean = |label: &str| anyway_dns::text::shown(label).to_string();
-        lock(&self.door).known.label(addr).map(clean)
+        lock(&self.door).label(addr)
     }
 
     /// Other registries of the same priority as the one that is read, for
@@ -653,7 +701,7 @@ impl Look {
     /// How many Nodes announce themselves that cannot be read (HTTPS only,
     /// no v1.3, or a sign-in).
     pub fn nodes_not_usable(&self) -> usize {
-        lock(&self.seen).nodes_not_usable
+        self.nodes_not_usable.load(Ordering::Relaxed)
     }
 
     /// Whether it still browses. When the driver has stopped it does not:
@@ -670,7 +718,7 @@ struct Looking {
     none_since: Option<Duration>,
     reader: Reader,
     admits: Admits,
-    seen: Arc<Mutex<Seen>>,
+    nodes_not_usable: Arc<AtomicUsize>,
     told: (Vec<Found>, Vec<SocketAddr>),
     review: Every,
     check: Every,
@@ -695,7 +743,7 @@ impl Looking {
                 nodes.announced.review(now, &live);
             }
         }
-        let registries = registries(&lock(&self.search.door), now);
+        let registries = lock(&self.search.door).registries(now);
         // (By what answers, not by what is announced.)
         if !self.reader.wants_nodes() {
             self.none_since = None;
@@ -709,11 +757,8 @@ impl Looking {
         }
         let nodes = self.nodes.as_ref().map(|n| &n.announced);
         let found = nodes.map(Announced::found_nodes).unwrap_or_default();
-        *lock(&self.seen) = Seen {
-            nodes_not_usable: nodes.map_or(0, Announced::not_usable),
-            at: now,
-            trouble: self.search.trouble(),
-        };
+        let not_usable = nodes.map_or(0, Announced::not_usable);
+        self.nodes_not_usable.store(not_usable, Ordering::Relaxed);
         // (The Nodes first when a registry goes, and last when one comes:
         // the Reader reads them only where there is none.)
         if self.told.1 != found {
@@ -728,59 +773,54 @@ impl Looking {
     }
 }
 
-/// Those a person named, and those found.
-fn registries(door: &Doorway, now: Duration) -> Vec<Found> {
-    let named = door.named.iter().enumerate().map(|(place, addr)| Found {
-        addr: *addr,
-        // In the person's order. What it announces does not count: somebody
-        // else may have announced it.
-        priority: u32::try_from(place).unwrap_or(u32::MAX),
-        not_used: None,
-        named: true,
-        by_dns: false,
-    });
-    named.chain(door.known.list(now)).collect()
-}
-
 /// Finds the registries to register one's own Node with, for a
-/// [`Registrar`](anyway_control_nmos::registration::Registrar). Stops when
-/// dropped, as [`Look`].
+/// [`Registrar`](anyway_control_nmos::registration::Registrar), as [`Look`]
+/// finds those to read. Stops when dropped, as [`Look`].
+///
+/// **In another network** a registry that was found is in the list no more
+/// from when this computer has lost the address it was registered from, and
+/// the program's [`Door`] lets no new connection through to it: not even a
+/// heartbeat, which would tell a stranger the Node's ID. It is registered
+/// with again when it is found there, this computer is back, or a person
+/// says so. One that a person named is contacted in every network.
 pub struct ToRegister {
-    named: Arc<Mutex<Vec<SocketAddr>>>,
+    door: Arc<Mutex<Doorway>>,
     list: watch::Receiver<Vec<Registry>>,
     worker: Worker,
 }
 
 impl ToRegister {
-    /// Starts browsing. `live`: whether this program is registered with the
-    /// registry at an address and is answered there: that one stays listed
-    /// though its announcement ended. `seed`: any number, by which equals
-    /// are put in an order (IS-04 asks for one at random).
+    /// Starts looking; `dns` and `door` as for [`Look::start`]. `live`:
+    /// whether this program is registered with the registry at an address
+    /// and is answered there: that one stays listed though its announcement
+    /// ended. `seed`: any number, by which equals are put in an order (IS-04
+    /// asks for one at random).
     ///
     /// # Errors
     ///
-    /// The driver has stopped, or has no room for another browse.
+    /// The driver has stopped.
     pub fn start(
         mdns: &Mdns,
+        dns: Option<DnsBrowseConfig>,
+        door: &Door,
         admits: Admits,
         live: impl Fn(SocketAddr) -> bool + Send + 'static,
         seed: u64,
     ) -> Result<ToRegister, MdnsError> {
-        let mut one = One::registries(mdns, REGISTER_TYPE)?;
-        let mdns = mdns.clone();
-        let named: Arc<Mutex<Vec<SocketAddr>>> = Arc::default();
-        let from = Arc::clone(&named);
+        mdns.stats()?;
+        let mut search = Search::new(REGISTER_TYPE, mdns, dns, door, admits);
+        let door = Arc::clone(&search.door);
         let (tell, list) = watch::channel(Vec::new());
         let (mut review, mut check) = (Every(REVIEW, None), Every(CHECK, None));
         let worker = Worker::start("nmos-to-register", move |now| {
-            if check.is_due(now) && mdns.stats().is_err() {
+            if check.is_due(now) && search.mdns.stats().is_err() {
                 return false;
             }
-            one.take_in(now, &admits);
+            search.pass(now);
             if review.is_due(now) {
-                one.announced.review(now, &live);
+                search.review(now, &live);
             }
-            let registries = to_register(&lock(&from), &one.announced, seed);
+            let registries = to_register(lock(&search.door).registries(now), seed);
             tell.send_if_modified(|told| {
                 let new = *told != registries;
                 if new {
@@ -790,25 +830,40 @@ impl ToRegister {
             });
             true
         });
-        Ok(ToRegister {
-            named,
-            list,
-            worker,
-        })
+        Ok(ToRegister { door, list, worker })
     }
 
     /// The Registration APIs that a person named: with any, no other is
-    /// listed.
+    /// used. They are contacted in whatever network this computer is.
     pub fn set_named(&self, named: &[SocketAddr]) {
-        *lock(&self.named) = named.to_vec();
+        lock(&self.door).named = named.to_vec();
         self.worker.wake();
     }
 
     /// The list, for
     /// [`Registrar::set_registries`](anyway_control_nmos::registration::Registrar::set_registries).
-    /// Each one's name is its address.
+    /// Each one's name is its address, and its priority its place: those a
+    /// DNS server names come before those that announce themselves.
     pub fn list(&self) -> watch::Receiver<Vec<Registry>> {
         self.list.clone()
+    }
+
+    /// As [`Look::listed`]: also those that are not registered with, and why
+    /// not.
+    pub fn listed(&self) -> Vec<Listed> {
+        lock(&self.door).listed()
+    }
+
+    /// As [`Look::let_in`].
+    pub fn let_in(&self, addr: SocketAddr) -> bool {
+        let any = lock(&self.door).known.let_in(addr);
+        self.worker.wake();
+        any
+    }
+
+    /// As [`Look::dns_trouble`].
+    pub fn dns_trouble(&self) -> Option<String> {
+        lock(&self.door).trouble.clone()
     }
 
     /// As [`Look::is_running`].
@@ -817,26 +872,20 @@ impl ToRegister {
     }
 }
 
-fn to_register(named: &[SocketAddr], announced: &Announced, seed: u64) -> Vec<Registry> {
+/// Those to register with, in the order in which they are tried.
+fn to_register(mut all: Vec<Found>, seed: u64) -> Vec<Registry> {
     use std::hash::{BuildHasher, BuildHasherDefault, DefaultHasher};
-    if !named.is_empty() {
-        return (0..)
-            .zip(named)
-            .map(|(pri, addr)| Registry {
-                name: addr.to_string(),
-                pri,
-            })
-            .collect();
+    if all.iter().any(|f| f.named) {
+        all.retain(|f| f.named);
     }
-    let mut found = announced.found_registries();
-    found.retain(|f| f.not_used.is_none() && f.priority < DEVELOPMENT_PRIORITY);
+    all.retain(|f| f.named || (f.not_used.is_none() && f.priority < DEVELOPMENT_PRIORITY));
     let chance = BuildHasherDefault::<DefaultHasher>::default();
-    found.sort_by_key(|f| (f.priority, chance.hash_one((seed, f.addr))));
-    found
-        .into_iter()
-        .map(|f| Registry {
+    all.sort_by_key(|f| (!f.by_dns, f.priority, chance.hash_one((seed, f.addr))));
+    (0..)
+        .zip(all)
+        .map(|(pri, f)| Registry {
             name: f.addr.to_string(),
-            pri: f.priority,
+            pri,
         })
         .collect()
 }
@@ -844,6 +893,7 @@ fn to_register(named: &[SocketAddr], announced: &Announced, seed: u64) -> Vec<Re
 #[cfg(test)]
 mod tests {
     use super::*;
+    use anyway_control_nmos::controller::sources::NotUsed;
 
     #[test]
     fn a_connection_lasts_while_this_computer_has_its_address() {
@@ -906,33 +956,51 @@ mod tests {
     #[test]
     fn the_registries_to_register_with() {
         let at = |n: u8| SocketAddr::from(([192, 0, 2, n], 80));
-        let mut a = Announced::registries();
-        for (n, priority) in [(1, 20), (2, 10), (3, 10), (4, 100)] {
-            let offer = Offer {
-                priority,
-                not_used: None,
-            };
-            let said = Announcement {
-                label: String::new(),
-                addresses: vec![at(n)],
-                offer,
-            };
-            a.found(Duration::ZERO, (n.to_string(), 1), said);
-        }
-        let of = |named: &[SocketAddr], seed| -> Vec<(String, u32)> {
-            let all = to_register(named, &a, seed).into_iter();
+        let found = |n, priority, by_dns| Found {
+            addr: at(n),
+            priority,
+            not_used: None,
+            named: false,
+            by_dns,
+        };
+        let mut all = vec![
+            found(1, 20, false),
+            found(2, 10, false),
+            found(3, 10, false),
+            found(4, 100, false),
+        ];
+        let of = |all: &[Found], seed| -> Vec<(String, u32)> {
+            let all = to_register(all.to_vec(), seed).into_iter();
             all.map(|r| (r.name, r.pri)).collect()
         };
         let name = |n| at(n).to_string();
         let firsts: std::collections::BTreeSet<String> = (0..20)
             .map(|seed| {
-                let all = of(&[], seed);
-                assert_eq!(all, of(&[], seed));
-                assert_eq!((all.len(), &all[2]), (3, &(name(1), 20)));
-                all[0].0.clone()
+                let list = of(&all, seed);
+                assert_eq!(list, of(&all, seed));
+                assert_eq!((list.len(), &list[2]), (3, &(name(1), 2)));
+                list[0].0.clone()
             })
             .collect();
         assert_eq!(firsts, [name(2), name(3)].into());
-        assert_eq!(of(&[at(9), at(8)], 1), [(name(9), 0), (name(8), 1)]);
+        // The DNS server's before all; but not one of another network, nor
+        // at a public address.
+        all.push(found(5, 90, true));
+        for why in [NotUsed::AnotherNetwork, NotUsed::NotPrivate] {
+            all.push(Found {
+                not_used: Some(why),
+                ..found(6, 0, true)
+            });
+        }
+        assert_eq!(of(&all, 1)[0], (name(5), 0));
+        assert_eq!(of(&all, 1).len(), 4);
+        // A person's word, in the person's order, and no other.
+        for (n, place) in [(9, 0), (8, 1)] {
+            all.push(Found {
+                named: true,
+                ..found(n, place, false)
+            });
+        }
+        assert_eq!(of(&all, 1), [(name(9), 0), (name(8), 1)]);
     }
 }

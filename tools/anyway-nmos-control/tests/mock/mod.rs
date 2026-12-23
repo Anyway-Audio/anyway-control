@@ -25,6 +25,7 @@ use anyway_control_nmos_net::peer::{PeerFilter, Prefix};
 use anyway_control_nmos_net::tai_now;
 use serde_json::{json, Value};
 use tokio::net::TcpListener;
+use tokio::sync::watch;
 
 /// What it is.
 #[derive(Clone, Debug)]
@@ -322,6 +323,23 @@ impl Node {
     /// Registers it with the Registration API at `registry`, and keeps it
     /// registered, for as long as the runtime lives.
     pub fn register(&self, registry: SocketAddr, net: Arc<dyn Transport>) {
+        let one = Registry {
+            name: registry.to_string(),
+            pri: 0,
+        };
+        let (_, list) = watch::channel(vec![one]);
+        self.register_with(list, net, Arc::default());
+    }
+
+    /// Registers it with those of a list that changes, as a program does with
+    /// what `browse::ToRegister` finds. `live` is told which one it is
+    /// registered with.
+    pub fn register_with(
+        &self,
+        mut list: watch::Receiver<Vec<Registry>>,
+        net: Arc<dyn Transport>,
+        live: Arc<Mutex<Option<SocketAddr>>>,
+    ) {
         let node = self.clone();
         tokio::spawn(async move {
             let (resources, own) = {
@@ -333,36 +351,44 @@ impl Node {
             for r in resources {
                 registrar.set(r);
             }
-            registrar.set_registries(vec![Registry {
-                name: registry.to_string(),
-                pri: 0,
-            }]);
+            registrar.set_registries(list.borrow_and_update().clone());
             let start = std::time::Instant::now();
             loop {
+                if list.has_changed().unwrap_or(false) {
+                    registrar.set_registries(list.borrow_and_update().clone());
+                }
                 for changed in node.lock().0.take_changed() {
                     registrar.set(changed);
                 }
-                while let Some(call) = registrar.poll(start.elapsed()) {
-                    let call = HttpCall {
-                        addr: registry,
-                        method: call.method,
-                        target: call.path,
-                        body: call.body,
-                        limit: 64 * 1024,
-                        timeout: call.timeout,
-                    };
-                    let answer = match net.http(call, Arc::new(|| ())).await {
-                        HttpEnd::Answer(head, _) | HttpEnd::TooLarge(head) => {
-                            Answer::Status(head.status)
+                if let Some(call) = registrar.poll(start.elapsed()) {
+                    let answer = match call.registry.parse() {
+                        Err(_) => Answer::Failed,
+                        Ok(addr) => {
+                            let call = HttpCall {
+                                addr,
+                                method: call.method,
+                                target: call.path,
+                                body: call.body,
+                                limit: 64 * 1024,
+                                timeout: call.timeout,
+                            };
+                            match net.http(call, Arc::new(|| ())).await {
+                                HttpEnd::Answer(head, _) | HttpEnd::TooLarge(head) => {
+                                    Answer::Status(head.status)
+                                }
+                                HttpEnd::Failed(_) => Answer::Failed,
+                            }
                         }
-                        HttpEnd::Failed(_) => Answer::Failed,
                     };
                     registrar.answer(start.elapsed(), answer);
+                } else {
+                    tokio::time::sleep(Duration::from_millis(50)).await;
                 }
                 for event in registrar.take_events() {
                     eprintln!("{}: {event:?}", node.at);
                 }
-                tokio::time::sleep(Duration::from_millis(50)).await;
+                let at = registrar.registry().filter(|_| registrar.is_registered());
+                *live.lock().unwrap() = at.and_then(|r| r.name.parse().ok());
             }
         });
     }

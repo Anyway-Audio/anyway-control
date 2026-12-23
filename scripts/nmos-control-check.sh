@@ -193,6 +193,11 @@ zone = {
     (name(hall), 16): txt,
     (name("registry.studio.example"), 1): socket.inet_aton("10.77.0.5"),
 }
+# The same registry, to register with.
+register = "Hall._nmos-register._tcp.studio.example"
+zone[(name("_nmos-register._tcp.studio.example"), 12)] = name(register)
+zone[(name(register), 33)] = zone[(name(hall), 33)]
+zone[(name(register), 16)] = txt
 s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
 s.bind((sys.argv[1], 53))
 while True:
@@ -316,6 +321,40 @@ lacks "$work/stranger8b" CALLED "and the stranger at its address is not called"
 has "$work/stranger8" CALLED "until a person says that it is this one"
 tail -n 3 "$work/8" >"$work/8c"
 has "$work/8c" 'at 192.0.2.5:8010: read, live' "back in the studio it is read again"
+umount /etc/resolv.conf
+
+# 9. A device of ours on tour, whose own Node registers with what is found: in
+# the studio with the registry that the DNS server names; in the hotel the
+# stranger at its address hears nothing of it, not a heartbeat; back in the
+# studio it registers by itself.
+printf 'nameserver 192.0.2.10\nsearch studio.example\n' >"$work/resolv.conf"
+mount --bind "$work/resolv.conf" /etc/resolv.conf
+computer 40 switch 192.0.2.40/24
+on 40 ip route add default via 192.0.2.20
+on 40 "$bin/examples/mock-node" 192.0.2.40:80 Touring --find-registry >"$work/tour" 2>&1 &
+for _ in $(seq 20); do grep -q 'Registered("10.77.0.5:8010")' "$work/tour" && break; sleep 1; done
+has "$work/tour" 'Registered("10.77.0.5:8010")' "our own Node registers with the registry that the DNS server names"
+sleep 6
+ip link set port40 master hotel
+on 40 ip addr flush dev eth0
+on 40 ip addr add 10.77.0.98/24 dev eth0
+printf 'nameserver 10.77.0.1\n' >"$work/resolv.conf"
+sleep 25
+has "$work/tour" 'AnotherNetwork' "in the hotel it is shown as found elsewhere"
+lacks "$work/stranger" "CALLED by 10.77.0.98" "and the stranger at its address hears nothing of our Node"
+registered=$(grep -c 'Registered("10.77.0.5:8010")' "$work/tour")
+ip link set port40 master switch
+on 40 ip addr flush dev eth0
+on 40 ip addr add 192.0.2.40/24 dev eth0
+on 40 ip route add default via 192.0.2.20
+printf 'nameserver 192.0.2.10\nsearch studio.example\n' >"$work/resolv.conf"
+for _ in $(seq 20); do
+    [ "$(grep -c 'Registered("10.77.0.5:8010")' "$work/tour")" -gt "$registered" ] && break
+    sleep 1
+done
+[ "$(grep -c 'Registered("10.77.0.5:8010")' "$work/tour")" -gt "$registered" ] &&
+    ok "back in the studio it registers by itself" || bad "back in the studio it registers by itself"
+cat "$work/tour"
 umount /etc/resolv.conf
 
 if [ "$fail" = 1 ]; then tail -n 5 "$work"/node* "$work/registry"; fi
