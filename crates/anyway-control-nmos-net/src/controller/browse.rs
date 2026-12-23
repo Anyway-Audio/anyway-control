@@ -199,7 +199,10 @@ pub struct Dns {
     /// by multicast once a server has named one, whether it responds or not.
     /// Then anybody on the network can take a site's own registry away, by
     /// announcing one of priority 0, whenever multicast is browsed; and a
-    /// forgotten record leaves the site without one.
+    /// forgotten record leaves the site without one. And where two networks
+    /// have the same addresses and the DNS server is the other one's, what is
+    /// announced in the first is not asked for: the one that the server names
+    /// is called, and no person is asked.
     pub strict: bool,
 }
 
