@@ -39,8 +39,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::net::{IpAddr, SocketAddr};
 
 use super::connect::{
-    Call, CallId, Config, Control, IdentifiedBy, Item, Operation, OperationFault, Outcome, Reply,
-    Shown, Side, When, FILE_EVERY,
+    Call, CallId, Config, Control, IdentifiedBy, Item, Now, Operation, OperationFault, Outcome,
+    Reply, Side, When, FILE_EVERY,
 };
 use crate::id::Uuid;
 
@@ -202,14 +202,13 @@ impl Take {
     /// [`When::At`]: one time for all). `list_age`: how old the list
     /// was that the person decided on, as for
     /// [`Operation::decided_on`]; `None` when they decided on no list
-    /// (an undo). `is`: each Sender as it is held now, as for
-    /// [`Operation::new`].
+    /// (an undo). `is`: what is held now, as for [`Operation::new`].
     pub fn new(
         entries: Vec<Entry>,
         when: When,
         list_age: Option<Duration>,
         config: &Config,
-        is: &dyn Fn(Uuid) -> Option<Shown>,
+        is: &dyn Now,
     ) -> Result<Take, TakeFault> {
         let mut config = config.clone();
         let part = (KEPT_BYTES / entries.len().max(1)).max(4 << 10);
@@ -259,10 +258,12 @@ impl Take {
         })
     }
 
-    /// Compares every Sender not yet sent with what is so now, as
+    /// Compares every change not yet sent with what is so now, as
     /// [`Operation::compare`] does for each device. [`new`](Self::new)
-    /// does it once; call it again whenever the list changes.
-    pub fn compare(&mut self, is: &dyn Fn(Uuid) -> Option<Shown>) {
+    /// does it once; call it again when the list changes, for a change to
+    /// end as soon as that is known. What must hold when a request goes
+    /// out is [`poll_compared`](Self::poll_compared)'s.
+    pub fn compare(&mut self, is: &dyn Now) {
         for op in &mut self.operations {
             op.compare(is);
         }
@@ -280,7 +281,22 @@ impl Take {
 
     /// The next call to make, if any is due at `now`. Call it until it
     /// gives `None`.
+    ///
+    /// It compares nothing: for a caller that has called
+    /// [`compare`](Self::compare) since the list changed.
     pub fn poll(&mut self, now: Duration) -> Option<Call> {
+        self.next_call(now, None)
+    }
+
+    /// [`poll`](Self::poll), with a comparison of the changes of one
+    /// device right before its request goes out
+    /// ([`Operation::poll_compared`]): each is looked up once then, and not
+    /// before every call.
+    pub fn poll_compared(&mut self, now: Duration, is: &dyn Now) -> Option<Call> {
+        self.next_call(now, Some(is))
+    }
+
+    fn next_call(&mut self, now: Duration, is: Option<&dyn Now>) -> Option<Call> {
         let n = self.operations.len();
         let full = self.places(now) >= DEVICES_AT_ONCE;
         for step in 0..n {
@@ -289,7 +305,10 @@ impl Take {
             if full && !op.is_busy() {
                 continue;
             }
-            while let Some(call) = op.poll(now) {
+            while let Some(call) = match is {
+                Some(is) => op.poll_compared(now, is),
+                None => op.poll(now),
+            } {
                 if op.is_file(call.id) {
                     match self.files.read(now, self.turns[turn], &call) {
                         // It goes out.
