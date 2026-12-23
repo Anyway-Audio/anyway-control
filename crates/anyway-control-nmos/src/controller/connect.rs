@@ -56,6 +56,7 @@ use std::net::{IpAddr, SocketAddr};
 
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
+use serde_json::value::RawValue;
 use serde_json::{Map, Value};
 
 use super::link::{self, Admitted, LinkFault, PeerFilter, Scheme};
@@ -66,6 +67,7 @@ use crate::id::Uuid;
 use crate::is05::{
     Activation, ActivationMode, ApiVersion, BulkResult, ReceiverPatch, SenderPatch, TransportFile,
 };
+use crate::serde_util::{weight, First};
 use crate::TaiTime;
 
 /// The bounds of the client. A device's answers are untrusted.
@@ -228,15 +230,17 @@ pub fn control_of(
         href: Option<Box<str>>,
     }
     #[derive(Deserialize)]
-    struct Dev {
-        #[serde(default)]
-        controls: Vec<Value>,
+    struct Dev<'a> {
+        #[serde(borrow, default)]
+        controls: First<&'a RawValue, MAX_CONTROLS>,
     }
     let dev: Dev = serde_json::from_str(device).map_err(|_| ControlFault::Unreadable)?;
     let mut fault = ControlFault::None;
     for version in ApiVersion::ALL.iter().rev() {
-        for c in dev.controls.iter().take(MAX_CONTROLS) {
-            let Ok(c) = Ctl::deserialize(c) else { continue };
+        for c in &dev.controls.0 {
+            let Ok(c) = serde_json::from_str::<Ctl>(c.get()) else {
+                continue;
+            };
             let (Some(kind), Some(href)) = (c.kind, c.href) else {
                 continue;
             };
@@ -441,6 +445,47 @@ impl fmt::Display for Leg {
     }
 }
 
+impl Leg {
+    /// What a device's leg should show as `key` for this path of `sdp`,
+    /// when `shown` is not that. A path to a group: that group; to one
+    /// host: no group. With no source filter: no source, or the address
+    /// of the stream's own origin. A path without an address says
+    /// nothing of one.
+    fn differs(&self, key: &str, shown: Option<&Value>, sdp: &str) -> Option<Value> {
+        let none = shown.is_none_or(Value::is_null);
+        let is = |ip: IpAddr| {
+            shown
+                .and_then(Value::as_str)
+                .and_then(|s| s.parse::<IpAddr>().ok())
+                .is_some_and(|a| link::same_host(a, ip))
+        };
+        let address = |ip: IpAddr| Value::String(ip.to_string());
+        match key {
+            "multicast_ip" => match self.dest {
+                Some(d) if d.is_multicast() => (!is(d)).then(|| address(d)),
+                Some(_) => (!none).then_some(Value::Null),
+                None => None,
+            },
+            "source_ip" => match self.source {
+                Some(s) => (!is(s)).then(|| address(s)),
+                None => (!none && !origin(sdp).is_some_and(is)).then_some(Value::Null),
+            },
+            "destination_port" => {
+                let port = u64::from(self.port);
+                (port != 0 && shown.and_then(Value::as_u64) != Some(port))
+                    .then(|| Value::from(port))
+            }
+            _ => None,
+        }
+    }
+}
+
+/// The address in an SDP's `o=` line: who made the stream.
+fn origin(sdp: &str) -> Option<IpAddr> {
+    let o = sdp.lines().find_map(|l| l.trim_end().strip_prefix("o="))?;
+    o.split_whitespace().nth(5)?.parse().ok()
+}
+
 /// The most media paths read of one SDP.
 pub const MAX_LEGS: usize = 8;
 
@@ -634,7 +679,8 @@ pub enum When {
         due: Duration,
     },
     /// A pending scheduled activation is cancelled, and nothing else is
-    /// changed: for the items of [`Undo::pending`].
+    /// changed: for the items of [`Undo::pending`] ([`Item::cancel`])
+    /// and no others.
     Cancel,
 }
 
@@ -751,6 +797,9 @@ pub struct Item {
     /// Made by an undo: it puts back what a device had, and names no
     /// Sender that a person picked.
     restore: bool,
+    /// It cancels the activation scheduled for this time, and nothing
+    /// else.
+    cancels: Option<TaiTime>,
 }
 
 impl Item {
@@ -783,6 +832,7 @@ impl Item {
             held: None,
             shown: None,
             restore: false,
+            cancels: None,
         }
     }
 
@@ -792,10 +842,16 @@ impl Item {
         Item::receiver(receiver, &connect_patch(sender.sender, sdp)).shown(sender)
     }
 
-    /// Only a pending scheduled activation of this Receiver or Sender
-    /// is cancelled: for an operation with [`When::Cancel`].
-    pub fn cancel(id: Uuid) -> Item {
-        Item::raw(id, Map::new())
+    /// Only the activation of this Receiver or Sender that is scheduled
+    /// for `time` is cancelled: for an operation with [`When::Cancel`].
+    /// The device's `/staged` is read first, and one scheduled for
+    /// another time is another controller's and is left alone
+    /// ([`Outcome::ChangedMeanwhile`]).
+    pub fn cancel(id: Uuid, time: TaiTime) -> Item {
+        Item {
+            cancels: Some(time),
+            ..Item::raw(id, Map::new())
+        }
     }
 
     /// With the Sender as the person saw it when they decided to connect
@@ -969,6 +1025,9 @@ pub enum Outcome {
     /// The device's `/staged` holds no activation any more
     /// ([`When::Cancel`]): nothing will switch.
     Cancelled,
+    /// The change to be cancelled is the one that is active: it switched
+    /// first.
+    AlreadySwitched,
 }
 
 impl Outcome {
@@ -1077,6 +1136,7 @@ impl fmt::Display for Outcome {
             Outcome::TooLate => f.write_str("not sent: its time had passed"),
             Outcome::NotConfirmed { .. } => f.write_str("not confirmed; it may still switch"),
             Outcome::Cancelled => f.write_str("cancelled; nothing will switch"),
+            Outcome::AlreadySwitched => f.write_str("too late to cancel: it has switched"),
         }
     }
 }
@@ -1097,6 +1157,11 @@ pub enum OperationFault {
     /// This item's patch carries a transport file, and the Sender shown
     /// has none to read again.
     NoTransportFile(Uuid),
+    /// [`When::Cancel`] is for the items of [`Undo::pending`]
+    /// ([`Item::cancel`]) and for no others, and they are for nothing
+    /// else: with another [`When`] such an item would activate whatever
+    /// is staged.
+    NotACancel(Uuid),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1120,7 +1185,12 @@ enum Phase {
     Pending {
         call: Option<CallId>,
         differences: Vec<Difference>,
+        /// The failure of the request, when it got no answer.
+        unanswered: Option<Failure>,
     },
+    /// Nothing waits on the device any more: `/active` is read, to see
+    /// whether that is because it was cancelled or because it switched.
+    Switched(Option<CallId>),
     Done,
 }
 
@@ -1279,6 +1349,9 @@ impl Operation {
                         return Err(OperationFault::SenderNotShown(item.id));
                     }
                 }
+            }
+            if item.cancels.is_some() != (when == When::Cancel) {
+                return Err(OperationFault::NotACancel(item.id));
             }
             slots.push(Slot {
                 item,
@@ -1463,7 +1536,12 @@ impl Operation {
             .iter()
             .position(|s| s.phase == Phase::Before(None) && s.changed.is_none())
         {
-            let (id, call) = self.get(i, View::Active);
+            // (Of a cancel: what waits there.)
+            let view = match self.when {
+                When::Cancel => View::Staged,
+                _ => View::Active,
+            };
+            let (id, call) = self.get(i, view);
             self.slots[i].phase = Phase::Before(Some(id));
             return Some(call);
         }
@@ -1564,12 +1642,19 @@ impl Operation {
             return Some(call);
         }
         // 5. A scheduled change that does not show: does it still wait?
-        let i = self
-            .slots
-            .iter()
-            .position(|s| matches!(s.phase, Phase::Pending { call: None, .. }))?;
-        let (id, call) = self.get(i, View::Staged);
-        if let Phase::Pending { call: c, .. } = &mut self.slots[i].phase {
+        // And one that waits no more: did it switch?
+        let i = self.slots.iter().position(|s| {
+            matches!(
+                s.phase,
+                Phase::Pending { call: None, .. } | Phase::Switched(None)
+            )
+        })?;
+        let view = match self.slots[i].phase {
+            Phase::Switched(_) => View::Active,
+            _ => View::Staged,
+        };
+        let (id, call) = self.get(i, view);
+        if let Phase::Pending { call: c, .. } | Phase::Switched(c) = &mut self.slots[i].phase {
             *c = Some(id);
         }
         Some(call)
@@ -1588,7 +1673,10 @@ impl Operation {
             (s.phase == Phase::Before(None) && s.changed.is_none())
                 || (s.unsent() && s.manifest == Manifest::Needed && s.changed.is_none())
                 || (!reads && s.phase == Phase::Ready)
-                || matches!(s.phase, Phase::Pending { call: None, .. })
+                || matches!(
+                    s.phase,
+                    Phase::Pending { call: None, .. } | Phase::Switched(None)
+                )
         }) {
             return Some(now);
         }
@@ -1721,9 +1809,20 @@ impl Operation {
                         .held
                         .as_deref()
                         .is_some_and(|held| !same_but_activation(held, &t, limit));
+                    let waiting = slot.item.cancels.map(|time| (time, waits(&t, limit)));
                     slot.before = Some(t);
-                    if changed {
-                        Self::stop(slot, Outcome::ChangedMeanwhile);
+                    match waiting {
+                        // Ours waits there: it is cancelled.
+                        Some((time, Waits::For(at))) if at == time => {}
+                        // Nothing does: nothing is sent, and whether it
+                        // switched is looked at.
+                        Some((_, Waits::Nothing)) => {
+                            slot.phase = Phase::Switched(None);
+                            return;
+                        }
+                        Some(_) => Self::stop(slot, Outcome::ChangedMeanwhile),
+                        None if changed => Self::stop(slot, Outcome::ChangedMeanwhile),
+                        None => {}
                     }
                 }
                 Err(outcome) => Self::stop(slot, outcome),
@@ -1814,34 +1913,69 @@ impl Operation {
             .position(|s| matches!(s.phase, Phase::Pending { call: Some(c), .. } if c == id))
         {
             self.in_flight -= 1;
+            let time = match self.when {
+                When::At { tai, .. } => Some(tai),
+                _ => None,
+            };
             let waits = match reply {
-                Reply::Answer { status: 200, body } => text(body, limit).is_none_or(|t| {
-                    serde_json::from_str::<Value>(&t)
-                        .ok()
-                        .and_then(|v| {
-                            v.get("activation")?
-                                .get("mode")?
-                                .as_str()
-                                .map(str::to_owned)
-                        })
-                        .is_some_and(|m| m.starts_with("activate_scheduled"))
-                }),
+                // One for another time is another controller's.
+                Reply::Answer { status: 200, body } => {
+                    text(body, limit).is_none_or(|t| match waits(&t, limit) {
+                        Waits::For(at) => Some(at) == time,
+                        Waits::Nothing => false,
+                        Waits::Unknown => true,
+                    })
+                }
                 // Not known: it cannot be said that nothing will switch.
                 _ => true,
             };
             let slot = &mut self.slots[i];
-            let Phase::Pending { differences, .. } =
-                core::mem::replace(&mut slot.phase, Phase::Done)
+            let Phase::Pending {
+                differences,
+                unanswered,
+                ..
+            } = core::mem::replace(&mut slot.phase, Phase::Done)
             else {
                 return;
             };
-            let outcome = if waits {
-                Outcome::NotConfirmed { differences }
-            } else {
-                Outcome::AcceptedNotShown {
+            let outcome = match unanswered {
+                _ if waits => Outcome::NotConfirmed { differences },
+                Some(failure) => Outcome::NoAnswer {
+                    stage: Stage::Request,
+                    failure,
+                },
+                None => Outcome::AcceptedNotShown {
                     place: Place::Active,
                     differences,
+                },
+            };
+            Self::finish(slot, outcome);
+            return;
+        }
+        // Whether what was to be cancelled switched first.
+        if let Some(i) = self
+            .slots
+            .iter()
+            .position(|s| s.phase == Phase::Switched(Some(id)))
+        {
+            self.in_flight -= 1;
+            let read = match reply {
+                Reply::Answer { status: 200, body } => text(body, limit).ok_or(Failure::Unreadable),
+                Reply::Answer { .. } => Err(Failure::Unreadable),
+                Reply::Failed(f) => Err(f),
+            };
+            let slot = &mut self.slots[i];
+            let outcome = match read {
+                Ok(t)
+                    if waits(&t, limit) == slot.item.cancels.map_or(Waits::Nothing, Waits::For) =>
+                {
+                    Outcome::AlreadySwitched
                 }
+                Ok(_) => Outcome::Cancelled,
+                Err(failure) => Outcome::NoAnswer {
+                    stage: Stage::After,
+                    failure,
+                },
             };
             Self::finish(slot, outcome);
             return;
@@ -1870,12 +2004,15 @@ impl Operation {
             Reply::Failed(f) => Err(f),
         };
         let differences = match &read {
-            Ok(t) if self.when == When::Cancel => Ok(still_scheduled(t)),
+            Ok(t) if self.when == When::Cancel => {
+                Ok(still_scheduled(t, self.slots[i].item.cancels, limit))
+            }
             Ok(t) => Ok(differences(
                 &self.slots[i].item.patch,
                 t,
                 place,
                 self.config.max_differences,
+                limit,
             )),
             Err(f) => Err(*f),
         };
@@ -1887,9 +2024,10 @@ impl Operation {
             slot.after = Some(t);
         }
         match differences {
+            // It waits no more: cancelled, or did it switch first?
+            Ok(d) if d.is_empty() && cancel => slot.phase = Phase::Switched(None),
             Ok(d) if d.is_empty() => {
                 let outcome = match place {
-                    _ if cancel => Outcome::Cancelled,
                     Place::Staged => Outcome::Staged,
                     Place::Active => Outcome::Active {
                         answered: unanswered.is_none(),
@@ -1906,6 +2044,13 @@ impl Operation {
                 };
             }
             result => match (unanswered, result) {
+                (_, Ok(differences)) if scheduled => {
+                    slot.phase = Phase::Pending {
+                        call: None,
+                        differences,
+                        unanswered,
+                    };
+                }
                 (Some(failure), _) => Self::finish(
                     slot,
                     Outcome::NoAnswer {
@@ -1913,12 +2058,6 @@ impl Operation {
                         failure,
                     },
                 ),
-                (None, Ok(differences)) if scheduled => {
-                    slot.phase = Phase::Pending {
-                        call: None,
-                        differences,
-                    };
-                }
                 (None, Ok(differences)) => {
                     Self::finish(slot, Outcome::AcceptedNotShown { place, differences });
                 }
@@ -1999,14 +2138,33 @@ impl Operation {
     /// cancelled. For when a person asks.
     pub fn undo(&self) -> Undo {
         let mut undo = Undo::default();
-        if !matches!(self.when, When::Now | When::At { .. }) {
-            return undo;
-        }
+        let time = match self.when {
+            When::Now => None,
+            When::At { tai, .. } => Some(tai),
+            When::Stage | When::Cancel => return undo,
+        };
         for s in &self.slots {
-            match &s.outcome {
-                Outcome::Accepted | Outcome::NotConfirmed { .. } => {
-                    undo.pending.push(Item::cancel(s.item.id));
+            // Sent, and its end not known yet, or never known: the
+            // device may hold the activation.
+            let under_way = !s.unsent() && s.phase != Phase::Done;
+            let unknown = matches!(
+                s.outcome,
+                Outcome::NotConfirmed { .. }
+                    | Outcome::NoAnswer {
+                        stage: Stage::Request | Stage::After,
+                        ..
+                    }
+            );
+            if let (Some(time), true) = (time, under_way || unknown) {
+                undo.pending.push(Item::cancel(s.item.id, time));
+            }
+            if under_way {
+                if time.is_none() {
+                    undo.unread.push(s.item.id);
                 }
+                continue;
+            }
+            match &s.outcome {
                 Outcome::Active { .. }
                 | Outcome::AcceptedNotShown { .. }
                 | Outcome::NoAnswer {
@@ -2050,22 +2208,11 @@ impl Operation {
             // As it was before: there is nothing to put back.
             return Restore::Nothing;
         }
-        let (Ok(Value::Object(mut before)), Ok(Value::Object(now))) = (
-            serde_json::from_str::<Value>(before_text),
-            serde_json::from_str::<Value>(shown),
-        ) else {
+        let (Some(mut before), Some(now)) = (object(before_text, limit), object(shown, limit))
+        else {
             return Restore::NotOurs;
         };
-        // Ours, whole or in part, when it shows every plain value that
-        // was asked (the other end's ID, the enable): another
-        // controller's connection shows another ID.
-        let ours = slot
-            .item
-            .patch
-            .iter()
-            .filter(|(_, v)| !v.is_object() && !v.is_array())
-            .all(|(k, v)| now.get(k).is_some_and(|n| same(n, v)));
-        if !ours {
+        if !ours(&slot.item.patch, &before, &now) {
             return Restore::NotOurs;
         }
         before.remove("activation");
@@ -2075,6 +2222,7 @@ impl Operation {
             held: Some(shown.into()),
             shown: None,
             restore: true,
+            cancels: None,
         }))
     }
 }
@@ -2090,7 +2238,7 @@ enum Restore {
 /// Whether a text is the `/active` of an IS-05 Receiver or Sender: its
 /// enable, its legs, its activation, and the other end.
 fn has_shape(text: &str, side: Side) -> bool {
-    let Ok(Value::Object(m)) = serde_json::from_str::<Value>(text) else {
+    let Some(m) = object(text, usize::MAX) else {
         return false;
     };
     let other = match side {
@@ -2103,28 +2251,74 @@ fn has_shape(text: &str, side: Side) -> bool {
         && m.contains_key(other)
 }
 
-/// What a `/staged` still holds of a scheduled activation: nothing, when
-/// its `activation.mode` is null.
-fn still_scheduled(text: &str) -> Vec<Difference> {
-    let got: Value = serde_json::from_str(text).unwrap_or(Value::Null);
-    let mode = got.get("activation").and_then(|a| a.get("mode"));
-    if mode.is_some_and(Value::is_null) {
-        return Vec::new();
+/// What a `/staged` says still waits there (or an `/active`, what made
+/// it so).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Waits {
+    /// Its `activation.mode` is null, or at once.
+    Nothing,
+    /// An activation for this time.
+    For(TaiTime),
+    /// It cannot be told.
+    Unknown,
+}
+
+fn waits(text: &str, limit: usize) -> Waits {
+    let Some(m) = object(text, limit) else {
+        return Waits::Unknown;
+    };
+    let activation = m.get("activation");
+    match activation.and_then(|a| a.get("mode")) {
+        Some(Value::Null) => Waits::Nothing,
+        Some(Value::String(mode)) if mode == "activate_immediate" => Waits::Nothing,
+        Some(Value::String(mode)) if mode == "activate_scheduled_absolute" => activation
+            .and_then(|a| a.get("requested_time"))
+            .and_then(Value::as_str)
+            .and_then(|t| t.parse().ok())
+            .map_or(Waits::Unknown, Waits::For),
+        _ => Waits::Unknown,
     }
+}
+
+/// What a `/staged` still holds of the activation to be cancelled: the
+/// difference, unless nothing waits there any more.
+fn still_scheduled(text: &str, ours: Option<TaiTime>, limit: usize) -> Vec<Difference> {
+    let shown = match waits(text, limit) {
+        Waits::Nothing => return Vec::new(),
+        // Another controller's, made since: ours is gone.
+        Waits::For(at) if Some(at) != ours => return Vec::new(),
+        Waits::For(at) => at.to_string(),
+        Waits::Unknown => "not readable".into(),
+    };
     vec![Difference {
-        what: "activation.mode".into(),
+        what: "activation".into(),
         asked: "null".into(),
-        shown: shown(mode),
+        shown,
     }]
 }
 
-/// A body as text, if it is within the limit and is a JSON object.
-fn text(body: Vec<u8>, limit: usize) -> Option<Box<str>> {
-    if body.len() > limit {
+/// A device's text as a JSON object, if it is within the limit and
+/// would take no more than [`GROWTH`] times the limit in memory once
+/// read: `{"":0}` and the like take a hundred times their length.
+fn object(t: &str, limit: usize) -> Option<Map<String, Value>> {
+    if t.len() > limit || weight(t) > limit.saturating_mul(GROWTH) {
         return None;
     }
+    match serde_json::from_str(t) {
+        Ok(Value::Object(m)) => Some(m),
+        _ => None,
+    }
+}
+
+/// How many times [`Config::resource_bytes`] one answer may take in
+/// memory while it is read (a real `/active` with its transport file
+/// takes about twice its text).
+const GROWTH: usize = 8;
+
+/// A body as text, if it is within the limit and is a JSON object.
+fn text(body: Vec<u8>, limit: usize) -> Option<Box<str>> {
     let t = String::from_utf8(body).ok()?;
-    matches!(serde_json::from_str::<Value>(&t), Ok(Value::Object(_))).then(|| t.into())
+    object(&t, limit).is_some().then(|| t.into())
 }
 
 /// A device's words for a person: control characters to spaces, cut.
@@ -2160,18 +2354,95 @@ fn same(a: &Value, b: &Value) -> bool {
 /// Whether two `/active` texts say the same but for `activation`.
 fn same_but_activation(a: &str, b: &str, limit: usize) -> bool {
     let read = |t: &str| {
-        if t.len() > limit {
-            return None;
-        }
-        match serde_json::from_str::<Value>(t) {
-            Ok(Value::Object(mut m)) => {
-                m.remove("activation");
-                Some(Value::Object(m))
-            }
-            _ => None,
-        }
+        let mut m = object(t, limit)?;
+        m.remove("activation");
+        Some(Value::Object(m))
     };
     matches!((read(a), read(b)), (Some(x), Some(y)) if same(&x, &y))
+}
+
+/// Whether every difference between what a device showed `before` and
+/// what it shows `now` is this operation's doing (`asked`, its patch),
+/// whole or in part. What it asked is shown as asked, or as it was; and
+/// nothing it did not ask is different, but for what a device chooses
+/// itself. When in doubt it is somebody else's.
+fn ours(asked: &Map<String, Value>, before: &Map<String, Value>, now: &Map<String, Value>) -> bool {
+    let is = |a: Option<&Value>, b: Option<&Value>| match (a, b) {
+        (Some(a), Some(b)) => same(a, b),
+        (None, None) => true,
+        (Some(v), None) | (None, Some(v)) => v.is_null(),
+    };
+    // Every plain value asked (the other end's ID, the enable) is shown:
+    // another controller's connection shows another ID.
+    let plain = asked
+        .iter()
+        .filter(|(_, v)| !v.is_object() && !v.is_array())
+        .all(|(k, v)| is(now.get(k), Some(v)));
+    // And none that was not asked has moved.
+    let quiet = now.keys().chain(before.keys()).all(|k| {
+        asked.contains_key(k)
+            || matches!(k.as_str(), "activation" | "transport_params")
+            || is(now.get(k), before.get(k))
+    });
+    if !plain || !quiet {
+        return false;
+    }
+    // The file: the stream that was sent, or the one before.
+    let sdp = sdp_of(asked);
+    if let (Some(sent), Some(theirs)) = (sdp, sdp_of(now)) {
+        let stream = sdp_legs(theirs);
+        if stream != sdp_legs(sent) && Some(stream) != sdp_of(before).map(sdp_legs) {
+            return false;
+        }
+    }
+    let legs = |m: &Map<String, Value>| match m.get("transport_params") {
+        Some(Value::Array(a)) => a.clone(),
+        _ => Vec::new(),
+    };
+    let (asked_legs, before_legs, now_legs) = (legs(asked), legs(before), legs(now));
+    if before_legs.len() != now_legs.len() {
+        return false;
+    }
+    let stream = sdp.map(sdp_legs).unwrap_or_default();
+    // A device that is taken off may clear its legs.
+    let off = asked.get("master_enable") == Some(&Value::Bool(false));
+    now_legs
+        .iter()
+        .zip(&before_legs)
+        .enumerate()
+        .all(|(n, (now, before))| {
+            let (Some(now), Some(before)) = (now.as_object(), before.as_object()) else {
+                return is(Some(now), Some(before));
+            };
+            let asked = asked_legs.get(n).and_then(Value::as_object);
+            now.keys().chain(before.keys()).all(|k| {
+                let (is_now, was) = (now.get(k), before.get(k));
+                if is(is_now, was) || (off && is_now.is_none_or(Value::is_null)) {
+                    return true;
+                }
+                match asked.and_then(|a| a.get(k)) {
+                    Some(v) if v.as_str() == Some("auto") => return true,
+                    Some(v) => return is(is_now, Some(v)),
+                    None => {}
+                }
+                // The device's own, that follow from the others.
+                if k.starts_with("rtcp") || k.starts_with("fec") {
+                    return true;
+                }
+                if sdp.is_none() {
+                    return false;
+                }
+                match (k.as_str(), stream.get(n)) {
+                    ("multicast_ip" | "source_ip" | "destination_port", Some(leg)) => {
+                        leg.differs(k, is_now, sdp.unwrap_or_default()).is_none()
+                    }
+                    ("multicast_ip" | "source_ip" | "destination_port", None) => false,
+                    // Its interface, and whether the leg is on, follow from
+                    // the file.
+                    _ => true,
+                }
+            })
+        })
 }
 
 /// What of `asked` the device's `/staged` or `/active` (`text`) does not
@@ -2186,8 +2457,9 @@ fn differences(
     text: &str,
     place: Place,
     max: usize,
+    limit: usize,
 ) -> Vec<Difference> {
-    let got: Value = serde_json::from_str(text).unwrap_or(Value::Null);
+    let got = object(text, limit).map_or(Value::Null, Value::Object);
     let mut out = Vec::new();
     let mut differ = |what: String, asked: &Value, got: Option<&Value>| {
         if out.len() < max {
@@ -2252,11 +2524,6 @@ fn differences(
                 .and_then(|l| l.get(k))
                 .is_some()
         };
-        let is_addr = |v: Option<&Value>, ip: IpAddr| {
-            v.and_then(Value::as_str)
-                .and_then(|s| s.parse::<IpAddr>().ok())
-                .is_some_and(|a| link::same_host(a, ip))
-        };
         if have_legs.is_empty() && !legs.is_empty() {
             differ(
                 "transport_params".into(),
@@ -2264,45 +2531,38 @@ fn differences(
                 got.get("transport_params"),
             );
         }
-        for (n, (leg, have)) in legs.iter().zip(have_legs).enumerate() {
-            if let Some(dest) = leg.dest.filter(|d| d.is_multicast()) {
-                let h = have.get("multicast_ip");
-                if !explicit(n, "multicast_ip") && !is_addr(h, dest) {
-                    differ(
-                        format!("transport_params[{n}].multicast_ip"),
-                        &Value::String(dest.to_string()),
-                        h,
-                    );
+        for (n, have) in have_legs.iter().enumerate() {
+            let mut want = |k: &str, want: Value| {
+                differ(format!("transport_params[{n}].{k}"), &want, have.get(k));
+            };
+            let on = have.get("rtp_enabled").and_then(Value::as_bool);
+            let own = explicit(n, "rtp_enabled");
+            let Some(leg) = legs.get(n) else {
+                // A leg the stream has no path for is off (IS-05,
+                // "Behaviour - RTP Transport Type"): one that is on
+                // still plays something else.
+                if on == Some(true) && !own {
+                    want("rtp_enabled", Value::Bool(false));
+                }
+                continue;
+            };
+            for k in ["multicast_ip", "destination_port", "source_ip"] {
+                if explicit(n, k) {
+                    continue;
+                }
+                if let Some(v) = leg.differs(k, have.get(k), sdp) {
+                    want(k, v);
                 }
             }
-            let h = have.get("destination_port");
-            if leg.port != 0
-                && !explicit(n, "destination_port")
-                && h.and_then(Value::as_u64) != Some(u64::from(leg.port))
-            {
-                differ(
-                    format!("transport_params[{n}].destination_port"),
-                    &Value::from(leg.port),
-                    h,
-                );
-            }
-            if let Some(source) = leg.source {
-                let h = have.get("source_ip");
-                if !explicit(n, "source_ip") && !is_addr(h, source) {
-                    differ(
-                        format!("transport_params[{n}].source_ip"),
-                        &Value::String(source.to_string()),
-                        h,
-                    );
-                }
+            if on == Some(false) && !own {
+                want("rtp_enabled", Value::Bool(true));
             }
         }
         // The file the device shows, when it shows one that reads.
         let theirs = got
             .get("transport_file")
             .and_then(|f| f.get("data"))
-            .and_then(Value::as_str)
-            .filter(|t| t.len() <= 64 * 1024);
+            .and_then(Value::as_str);
         if let Some(theirs) = theirs {
             let their_legs = sdp_legs(theirs);
             if !their_legs.is_empty() && their_legs != legs {

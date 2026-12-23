@@ -2105,6 +2105,278 @@ fn no_link_is_called_that_the_peer_filter_does_not_admit() {
     assert_eq!(seen.manifest, None);
 }
 
+/// Runs a click on one Receiver whose `/active` then reads `shows` in
+/// place of its own legs, and gives what is said of it.
+fn said_when_shown(sdp: &str, legs: Value) -> Outcome {
+    let mut n = node();
+    let id = n.receivers[0];
+    let mut item = Item::connect(id, saw(), sdp);
+    item = item.held(&n.active(id).to_string());
+    host(Some(sdp));
+    let mut o = op(&n, vec![item], When::Now);
+    let patch = to_request(&mut o, &mut n, secs(1));
+    o.answer(
+        secs(1),
+        patch.id,
+        Reply::Answer {
+            status: 200,
+            body: Vec::new(),
+        },
+    );
+    n.active_answer = Some(json!({
+        "sender_id": sender().to_string(), "master_enable": true,
+        "transport_file": {"data": sdp, "type": "application/sdp"},
+        "transport_params": legs,
+        "activation": {"mode": "activate_immediate", "requested_time": null, "activation_time": "1:0"},
+    }));
+    run(&mut o, &mut [&mut n], secs(1));
+    o.outcome(id).unwrap().clone()
+}
+
+fn what(out: &Outcome) -> Vec<&str> {
+    match out {
+        Outcome::AcceptedNotShown { differences, .. } => {
+            differences.iter().map(|d| d.what.as_str()).collect()
+        }
+        _ => panic!("{out:?}"),
+    }
+}
+
+#[test]
+fn a_leg_that_is_off_or_still_plays_something_else_is_not_active() {
+    let leg = |group: &str, source: Value, on: bool| {
+        json!({"multicast_ip": group, "source_ip": source, "interface_ip": "192.0.2.10",
+               "destination_port": 5004, "rtp_enabled": on})
+    };
+    let good = || leg("239.69.1.2", json!("192.0.2.99"), true);
+    let active = Outcome::Active { answered: true };
+    assert_eq!(said_when_shown(SDP, json!([good()])), active);
+    // The right group, and the leg is switched off: nothing is heard.
+    let out = said_when_shown(SDP, json!([leg("239.69.1.2", json!("192.0.2.99"), false)]));
+    assert_eq!(what(&out), ["transport_params[0].rtp_enabled"]);
+    // A stream of one path: the second leg still plays the old one.
+    let old = |on| leg("239.69.9.9", json!("192.0.2.77"), on);
+    let out = said_when_shown(SDP, json!([good(), old(true)]));
+    assert_eq!(what(&out), ["transport_params[1].rtp_enabled"]);
+    // Off, as IS-05 asks of it: what it holds does not matter.
+    assert_eq!(said_when_shown(SDP, json!([good(), old(false)])), active);
+
+    // A stream with no source filter: the old one's must not stay. The
+    // address the stream's own origin gives is no other stream.
+    let any = SDP.replace("a=source-filter: incl IN IP4 239.69.1.2 192.0.2.99\r\n", "");
+    let from = |source| json!([leg("239.69.1.2", source, true)]);
+    assert_eq!(said_when_shown(&any, from(Value::Null)), active);
+    assert_eq!(said_when_shown(&any, from(json!("192.0.2.99"))), active);
+    let out = said_when_shown(&any, from(json!("192.0.2.77")));
+    assert_eq!(what(&out), ["transport_params[0].source_ip"]);
+
+    // A stream to one host: no group may stay joined.
+    let unicast = any.replace("239.69.1.2/32", "192.0.2.10");
+    let legs = |group: Value| {
+        json!([{"multicast_ip": group, "source_ip": null, "interface_ip": "192.0.2.10",
+                "destination_port": 5004, "rtp_enabled": true}])
+    };
+    assert_eq!(said_when_shown(&unicast, legs(Value::Null)), active);
+    let out = said_when_shown(&unicast, legs(json!("239.69.9.9")));
+    assert_eq!(what(&out), ["transport_params[0].multicast_ip"]);
+}
+
+/// A change of only some of a Receiver's values, and `/active` as it
+/// reads afterwards: what undo makes of it.
+fn undo_after(patch: Value, before: &Value, after: &Value) -> connect::Undo {
+    let mut n = node();
+    let id = n.receivers[0];
+    let Value::Object(patch) = patch else {
+        panic!("a patch is an object")
+    };
+    n.active_answer = Some(before.clone());
+    let mut o = op(&n, vec![Item::raw(id, patch)], When::Now);
+    let request = to_request(&mut o, &mut n, secs(1));
+    o.answer(
+        secs(1),
+        request.id,
+        Reply::Answer {
+            status: 200,
+            body: Vec::new(),
+        },
+    );
+    n.active_answer = Some(after.clone());
+    run(&mut o, &mut [&mut n], secs(1));
+    o.undo()
+}
+
+#[test]
+fn undo_puts_back_only_what_this_operation_changed() {
+    let shows = |sender: Value, on: bool, group: &str, port: u16| {
+        json!({
+            "sender_id": sender, "master_enable": on,
+            "transport_file": {"data": null, "type": null},
+            "transport_params": [{"multicast_ip": group, "source_ip": null,
+                "interface_ip": "192.0.2.10", "destination_port": port, "rtp_enabled": true}],
+            "activation": {"mode": null, "requested_time": null, "activation_time": null},
+        })
+    };
+    let a = json!(Uuid::new_v4([0xaa; 16]).to_string());
+    let before = shows(a.clone(), true, "239.1.1.1", 5004);
+    let id = node().receivers[0];
+    let counts = |u: &connect::Undo| (u.items.len(), u.left.clone());
+
+    // Only a group was asked for.
+    let group = json!({"transport_params": [{"multicast_ip": "239.2.2.2"}]});
+    let ours = shows(a.clone(), true, "239.2.2.2", 5004);
+    assert_eq!(
+        counts(&undo_after(group.clone(), &before, &ours)),
+        (1, vec![])
+    );
+    for theirs in [
+        // Another controller set another group; or ours and then the
+        // port; or took the Receiver off; or gave it to its own Sender.
+        shows(a.clone(), true, "239.3.3.3", 5004),
+        shows(a.clone(), true, "239.2.2.2", 6000),
+        shows(Value::Null, true, "239.2.2.2", 5004),
+        shows(
+            json!(Uuid::new_v4([0xbb; 16]).to_string()),
+            true,
+            "239.2.2.2",
+            5004,
+        ),
+        shows(a.clone(), false, "239.2.2.2", 5004),
+    ] {
+        let undo = undo_after(group.clone(), &before, &theirs);
+        assert_eq!(counts(&undo), (0, vec![id]), "{theirs}");
+    }
+
+    // Only the enable was asked for, and somebody moved the group.
+    let off = json!({"master_enable": false});
+    let ours = shows(a.clone(), false, "239.1.1.1", 5004);
+    assert_eq!(
+        counts(&undo_after(off.clone(), &before, &ours)),
+        (1, vec![])
+    );
+    let theirs = shows(a, false, "239.3.3.3", 5004);
+    assert_eq!(counts(&undo_after(off, &before, &theirs)), (0, vec![id]));
+}
+
+#[test]
+fn a_scheduled_change_whose_answer_was_lost_can_be_cancelled_too() {
+    let mut n = node();
+    let id = n.receivers[0];
+    let now = secs(10);
+    let when = When::At {
+        tai: tai(now + secs(5)),
+        due: now + secs(5),
+    };
+    let mut o = op(&n, vec![connect(id)], when);
+    let patch = to_request(&mut o, &mut n, now);
+    // On its way: it may have reached the device.
+    assert_eq!(o.undo().pending.len(), 1);
+    n.answer(&patch, tai(now));
+    o.answer(now, patch.id, Reply::Failed(Failure::Timeout));
+    assert_eq!(o.outcome(id), Some(&Outcome::Waiting));
+    let undo = o.undo();
+    assert_eq!((undo.items.len(), undo.pending.len()), (0, 1));
+    let mut cancel = op(&n, undo.pending, When::Cancel);
+    run(&mut cancel, &mut [&mut n], now + secs(1));
+    assert_eq!(cancel.outcome(id), Some(&Outcome::Cancelled));
+    n.api.poll(tai(now + secs(9)), &mut n.face);
+    assert_eq!(n.active(id)["sender_id"], Value::Null, "nothing switched");
+
+    // Lost, and the device's clock is behind: it may still switch, and
+    // "no answer; the device does not show it" would hide that.
+    let mut n = node();
+    n.behind = secs(30);
+    let mut o = op(&n, vec![connect(id)], when);
+    let patch = to_request(&mut o, &mut n, now);
+    n.answer(&patch, tai(now));
+    o.answer(now, patch.id, Reply::Failed(Failure::Timeout));
+    run(&mut o, &mut [&mut n], now);
+    let out = o.outcome(id).unwrap();
+    assert!(matches!(out, Outcome::NotConfirmed { .. }), "{out:?}");
+    assert_eq!(o.undo().pending.len(), 1);
+
+    // Never reached it: there is nothing that waits.
+    let mut n = node();
+    let mut o = op(&n, vec![connect(id)], when);
+    let patch = to_request(&mut o, &mut n, now);
+    o.answer(now, patch.id, Reply::Failed(Failure::NoConnection));
+    run(&mut o, &mut [&mut n], now);
+    assert!(matches!(
+        o.outcome(id),
+        Some(Outcome::NoAnswer {
+            stage: Stage::Request,
+            ..
+        })
+    ));
+}
+
+#[test]
+fn a_cancel_stops_only_the_change_it_is_for() {
+    let mut n = node();
+    let id = n.receivers[0];
+    let now = secs(10);
+    let at = |s: u64| When::At {
+        tai: tai(now + secs(s)),
+        due: now + secs(s),
+    };
+    let start = |n: &mut Node, when| {
+        let mut o = op(n, vec![connect(id)], when);
+        while let Some(call) = o.poll(now) {
+            let reply = n.answer(&call, tai(now));
+            o.answer(now, call.id, reply);
+        }
+        assert_eq!(o.outcome(id), Some(&Outcome::Accepted));
+        o
+    };
+    let ours = start(&mut n, at(5));
+    let pending = ours.undo().pending;
+    // Another controller cancels ours and schedules its own.
+    let mut c = op(&n, pending.clone(), When::Cancel);
+    run(&mut c, &mut [&mut n], now);
+    let theirs = start(&mut n, at(7));
+    let sent = n.sent("PATCH");
+    let mut c = op(&n, pending.clone(), When::Cancel);
+    run(&mut c, &mut [&mut n], now + secs(1));
+    assert_eq!(c.outcome(id), Some(&Outcome::ChangedMeanwhile));
+    assert_eq!(n.sent("PATCH"), sent, "theirs is left alone");
+    drop(theirs);
+
+    // It switched before the cancel: that is not "cancelled".
+    let mut n = node();
+    let ours = start(&mut n, at(5));
+    n.api.poll(tai(now + secs(5)), &mut n.face);
+    let mut c = op(&n, ours.undo().pending, When::Cancel);
+    run(&mut c, &mut [&mut n], now + secs(6));
+    let out = c.outcome(id).unwrap();
+    assert_eq!(*out, Outcome::AlreadySwitched);
+    assert_eq!(out.to_string(), "too late to cancel: it has switched");
+    assert!(out.is_final() && !out.is_shown());
+    assert_eq!(n.sent("PATCH"), 1, "nothing to cancel was sent");
+
+    // A cancel is nothing else, and nothing else is a cancel: with
+    // "now" it would activate whatever is staged.
+    let make = |item: Item, when| {
+        Operation::new(
+            n.control(),
+            Side::Receiver,
+            vec![item],
+            when,
+            CallId(0),
+            Config::default(),
+            &still,
+        )
+        .err()
+    };
+    let cancel = pending[0].clone();
+    assert_eq!(
+        make(cancel, When::Now),
+        Some(OperationFault::NotACancel(id))
+    );
+    assert_eq!(
+        make(Item::receiver(id, &disconnect_patch()), When::Cancel),
+        Some(OperationFault::NotACancel(id))
+    );
+}
+
 /// A small generator of numbers, the same for one seed.
 struct Rng(u64);
 

@@ -64,6 +64,10 @@ required-features = ["controller"]
 name = "mirror_memory"
 required-features = ["controller"]
 
+[[test]]
+name = "connect_memory"
+required-features = ["controller"]
+
 # As the other published crates.
 [package.metadata.docs.rs]
 all-features = true

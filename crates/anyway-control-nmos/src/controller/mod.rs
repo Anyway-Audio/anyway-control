@@ -80,7 +80,7 @@ pub fn node_versions(node: &str) -> Option<Vec<String>> {
     #[derive(serde::Deserialize)]
     struct Api {
         #[serde(default)]
-        versions: Vec<String>,
+        versions: crate::serde_util::First<String, 8>,
     }
     #[derive(serde::Deserialize)]
     struct Node {
@@ -96,8 +96,8 @@ pub fn node_versions(node: &str) -> Option<Vec<String>> {
         None => vec!["v1.0".to_string()],
         Some(api) => api
             .versions
+            .0
             .iter()
-            .take(8)
             .map(|v| v.chars().filter(|c| !c.is_control()).take(8).collect())
             .collect(),
     })
