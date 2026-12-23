@@ -197,8 +197,9 @@ peer filter) come first, as for a plain page.
 - **Whose page it is** counts only for "this machine": a page of another host,
   open on the device's own machine, is a stranger until its key is approved.
 - **In the strict mode** the web listener closes the network's connections at
-  once, this kind included, page and files, as before. An approved controller
-  has the secure port; a browser has none.
+  once, this kind included, page and files, as before. The page belongs to
+  the ordinary secure mode; in the strict one an approved phone uses its app,
+  over the secure port.
 - With no session free it is closed with 1013, after the handshake.
 
 Such a session is `Via::WebSocketTls` in the device's history, and is never
@@ -376,8 +377,6 @@ approved.
   there; no page has the other side yet. Until one does, securing a device
   makes the control page read-only on every other machine, which is why
   `Secure` must not become a default yet.
-- **A page in the strict mode**: none, on any other machine (above). Whether
-  an approved page should be let in there is not decided.
 - **The default grant stays admin until secure control is on by default.** A
   server without it cannot tell who anyone is, so an operator by default
   would break today's controllers and protect nothing. The two change
