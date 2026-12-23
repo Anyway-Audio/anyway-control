@@ -45,10 +45,17 @@
 //! cut and cleaned, and what is kept of it is its text, a bounded number
 //! of bytes for each item.
 //!
-//! IS-05 has no request that says "only if it is still as I read it":
-//! between this module's read of `/active` and its `PATCH`, another
-//! controller's change can still be overwritten. The reads make that
-//! window as short as one call; they cannot close it.
+//! Each change goes out when its own reads are in: a silent device, or a
+//! silent Sender's, holds up nobody else. A read that is older than
+//! [`Config::fresh_for`] when the change could go out is made again
+//! first.
+//!
+//! **The limit of this.** IS-05 has no request that says "only if it is
+//! still as I read it". Another controller's change that a device takes
+//! after our last read of `/active` and before our `PATCH` reaches it is
+//! overwritten, is not noticed, and an undo puts back what was there
+//! before theirs. That time is at most [`Config::fresh_for`] and the way
+//! of the request; it cannot be closed from here.
 
 use core::fmt;
 use core::time::Duration;
@@ -88,6 +95,15 @@ pub struct Config {
     pub max_items: usize,
     /// The most calls to one device at a time.
     pub parallel: usize,
+    /// The most Senders' transport files read at a time.
+    pub sender_reads: usize,
+    /// How old the reads of `/active` and of the Sender's transport file
+    /// may be when a change goes out (default 1 s): older ones are made
+    /// again first.
+    pub fresh_for: Duration,
+    /// How long a change that is ready waits for others of its device,
+    /// to go in one request (default 250 ms).
+    pub gather: Duration,
     /// The most characters kept of what a device says in an error.
     pub error_chars: usize,
     /// How long after a scheduled activation's time `/active` is first
@@ -116,6 +132,9 @@ impl Default for Config {
             sdp_bytes: 16 * 1024,
             max_items: 256,
             parallel: 4,
+            sender_reads: 8,
+            fresh_for: Duration::from_secs(1),
+            gather: Duration::from_millis(250),
             error_chars: 200,
             settle: Duration::from_millis(250),
             confirm_tries: 3,
@@ -424,25 +443,27 @@ pub fn manifest_call(link: &Admitted, call: CallId, config: &Config) -> Call {
 }
 
 /// One media path of a stream, as its SDP gives it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Leg {
     /// Where it is sent: a group, or one host. `None`: not given.
     pub dest: Option<IpAddr>,
     /// The port.
     pub port: u16,
-    /// Who sends it (the SDP's source filter). `None`: not given.
-    pub source: Option<IpAddr>,
+    /// Who may send it (the SDP's source filter for this address), at
+    /// most eight, sorted. Empty: not given.
+    pub sources: Vec<IpAddr>,
 }
 
 impl fmt::Display for Leg {
-    /// `239.1.1.1:5004 from 192.0.2.1`.
+    /// `239.1.1.1:5004 from 192.0.2.1`, or `... from 192.0.2.1 or
+    /// 192.0.2.2`.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self.dest {
             Some(d) => write!(f, "{d}:{}", self.port)?,
             None => write!(f, "port {}", self.port)?,
         }
-        if let Some(s) = self.source {
-            write!(f, " from {s}")?;
+        for (n, s) in self.sources.iter().enumerate() {
+            write!(f, " {} {s}", if n == 0 { "from" } else { "or" })?;
         }
         Ok(())
     }
@@ -469,9 +490,13 @@ impl Leg {
                 Some(_) => (!none).then_some(Value::Null),
                 None => None,
             },
-            "source_ip" => match self.source {
-                Some(s) => (!is(s)).then(|| address(s)),
-                None => (!none && !origin(sdp).is_some_and(is)).then_some(Value::Null),
+            "source_ip" => match self.sources.as_slice() {
+                [] => (!none && !origin(sdp).is_some_and(is)).then_some(Value::Null),
+                [one] => (!is(*one)).then(|| address(*one)),
+                any => (!any.iter().any(|s| is(*s))).then(|| {
+                    let any: Vec<String> = any.iter().map(IpAddr::to_string).collect();
+                    Value::String(any.join(" or "))
+                }),
             },
             "destination_port" => {
                 let port = u64::from(self.port);
@@ -481,12 +506,43 @@ impl Leg {
             _ => None,
         }
     }
+
+    /// Whether a device's leg shows this path.
+    fn is_shown(&self, have: &Value, sdp: &str) -> bool {
+        STREAM_KEYS
+            .iter()
+            .all(|k| self.differs(k, have.get(*k), sdp).is_none())
+    }
+}
+
+/// What of a device's leg says which stream it plays.
+const STREAM_KEYS: [&str; 3] = ["multicast_ip", "destination_port", "source_ip"];
+
+/// Which path of a stream each of a device's legs is for: the first for
+/// the first, and so on. A device with fewer legs than the stream has
+/// paths may play any of them: each leg is for the first path it shows
+/// that no leg before it does, or for the first one free.
+fn paths<'a>(legs: &'a [Leg], have: &[Value], sdp: &str) -> Vec<Option<&'a Leg>> {
+    if have.len() >= legs.len() {
+        return (0..have.len()).map(|n| legs.get(n)).collect();
+    }
+    let mut free: Vec<&Leg> = legs.iter().collect();
+    have.iter()
+        .map(|h| {
+            let at = free.iter().position(|l| l.is_shown(h, sdp)).unwrap_or(0);
+            Some(free.remove(at))
+        })
+        .collect()
 }
 
 /// The address in an SDP's `o=` line: who made the stream.
-fn origin(sdp: &str) -> Option<IpAddr> {
+fn origin_of(sdp: &str) -> Option<&str> {
     let o = sdp.lines().find_map(|l| l.trim_end().strip_prefix("o="))?;
-    o.split_whitespace().nth(5)?.parse().ok()
+    o.split_whitespace().nth(5)
+}
+
+fn origin(sdp: &str) -> Option<IpAddr> {
+    origin_of(sdp)?.parse().ok()
 }
 
 /// The most media paths read of one SDP.
@@ -494,26 +550,48 @@ pub const MAX_LEGS: usize = 8;
 
 /// The media paths an SDP names, at most [`MAX_LEGS`]: for each `m=`
 /// line its port, the address of its `c=` line (or the session's), and
-/// the source of its `a=source-filter` line (or the session's). This is
-/// no SDP parser: only these lines are looked for.
+/// the sources of the `a=source-filter` line for that address (its own,
+/// or the session's: a session may have one for each group). This is no
+/// SDP parser: only these lines are looked for.
 pub fn sdp_legs(sdp: &str) -> Vec<Leg> {
+    /// The address filtered (`None`: `*`, any), and who may send there.
+    type Filter = (Option<IpAddr>, Vec<IpAddr>);
     fn addr(v: &str) -> Option<IpAddr> {
         // `IN IP4 239.1.1.1/32`: the third word, up to a slash.
         v.split_whitespace().nth(2)?.split('/').next()?.parse().ok()
     }
-    fn source(v: &str) -> Option<IpAddr> {
-        // ` incl IN IP4 239.1.1.1 192.0.2.1`: the last word.
+    fn filter(v: &str) -> Option<Filter> {
+        // ` incl IN IP4 239.1.1.1 192.0.2.1 192.0.2.2`.
         let mut words = v.split_whitespace();
         (words.next()? == "incl").then_some(())?;
-        words.last()?.parse().ok()
+        let to = words.nth(2)?;
+        let to = match to {
+            "*" => None,
+            to => Some(to.parse().ok()?),
+        };
+        let mut from: Vec<IpAddr> = words.take(8).filter_map(|w| w.parse().ok()).collect();
+        from.sort_unstable();
+        from.dedup();
+        Some((to, from))
     }
-    let (mut session_dest, mut session_source) = (None, None);
-    let mut legs: Vec<Leg> = Vec::new();
-    let mut given: Vec<(bool, bool)> = Vec::new();
+    fn sources(filters: &[Filter], dest: Option<IpAddr>) -> Option<Vec<IpAddr>> {
+        let exact = |f: &&Filter| f.0.is_some() && f.0 == dest;
+        let any = |f: &&Filter| f.0.is_none();
+        filters
+            .iter()
+            .find(exact)
+            .or_else(|| filters.iter().find(any))
+            .map(|(_, from)| from.clone())
+    }
+    const MAX_FILTERS: usize = 16;
+    let mut session_dest = None;
+    let mut session_filters: Vec<Filter> = Vec::new();
+    // Each path, whether it has a `c=` of its own, and its filters.
+    let mut found: Vec<(Leg, bool, Vec<Filter>)> = Vec::new();
     for line in sdp.lines() {
         let line = line.trim_end();
         if let Some(m) = line.strip_prefix("m=") {
-            if legs.len() >= MAX_LEGS {
+            if found.len() >= MAX_LEGS {
                 break;
             }
             let port = m
@@ -522,45 +600,53 @@ pub fn sdp_legs(sdp: &str) -> Vec<Leg> {
                 .and_then(|p| p.split('/').next())
                 .and_then(|p| p.parse().ok())
                 .unwrap_or(0);
-            legs.push(Leg {
+            let leg = Leg {
                 dest: session_dest,
                 port,
-                source: session_source,
-            });
-            given.push((false, false));
+                sources: Vec::new(),
+            };
+            found.push((leg, false, Vec::new()));
         } else if let Some(c) = line.strip_prefix("c=") {
-            match (legs.last_mut(), given.last_mut()) {
-                (Some(leg), Some(g)) if !g.0 => {
+            match found.last_mut() {
+                Some((leg, own, _)) if !*own => {
                     leg.dest = addr(c);
-                    g.0 = true;
+                    *own = true;
                 }
-                (None, _) => session_dest = addr(c),
+                None => session_dest = addr(c),
                 _ => {}
             }
         } else if let Some(f) = line.strip_prefix("a=source-filter:") {
-            match (legs.last_mut(), given.last_mut()) {
-                (Some(leg), Some(g)) if !g.1 => {
-                    leg.source = source(f);
-                    g.1 = true;
-                }
-                (None, _) => session_source = source(f),
-                _ => {}
+            let filters = match found.last_mut() {
+                Some((_, _, filters)) => filters,
+                None => &mut session_filters,
+            };
+            if filters.len() < MAX_FILTERS {
+                filters.extend(filter(f));
             }
         }
     }
-    legs
+    found
+        .into_iter()
+        .map(|(mut leg, _, filters)| {
+            leg.sources = sources(&filters, leg.dest)
+                .or_else(|| sources(&session_filters, leg.dest))
+                .unwrap_or_default();
+            leg
+        })
+        .collect()
 }
 
 /// What makes a stream this stream and not another, from its SDP: its
-/// media paths, and its formats (`a=rtpmap` lines, at most 16).
-fn stream_of(sdp: &str) -> (Vec<Leg>, Vec<&str>) {
+/// media paths, its formats (`a=rtpmap` lines, at most 16), and the
+/// address of who made it (`o=`): another device may use the same group.
+fn stream_of(sdp: &str) -> (Vec<Leg>, Vec<&str>, Option<&str>) {
     let formats = sdp
         .lines()
         .filter_map(|l| l.trim_end().strip_prefix("a=rtpmap:"))
         .map(str::trim)
         .take(16)
         .collect();
-    (sdp_legs(sdp), formats)
+    (sdp_legs(sdp), formats, origin_of(sdp))
 }
 
 /// A stream's media paths in words: `239.1.1.1:5004 from 192.0.2.1`,
@@ -682,8 +768,7 @@ pub enum When {
         due: Duration,
     },
     /// A pending scheduled activation is cancelled, and nothing else is
-    /// changed: for the items of [`Undo::pending`] ([`Item::cancel`])
-    /// and no others.
+    /// changed: for the items of [`Undo::pending`] and no others.
     Cancel,
 }
 
@@ -866,9 +951,20 @@ pub struct Item {
     /// Made by an undo: it puts back what a device had, and names no
     /// Sender that a person picked.
     restore: bool,
-    /// It cancels the activation scheduled for this time, and nothing
-    /// else.
-    cancels: Option<TaiTime>,
+    /// It puts that back though the Sender it had is gone.
+    though_gone: bool,
+    /// Its stream has no Sender: a person gave the file itself.
+    pasted: bool,
+    /// It cancels a scheduled activation, and nothing else.
+    cancels: Option<Cancels>,
+}
+
+/// The activation a cancel is for.
+#[derive(Clone, Debug, PartialEq)]
+struct Cancels {
+    time: TaiTime,
+    /// The patch it would activate.
+    asked: Box<str>,
 }
 
 impl Item {
@@ -901,6 +997,8 @@ impl Item {
             held: None,
             shown: None,
             restore: false,
+            though_gone: false,
+            pasted: false,
             cancels: None,
         }
     }
@@ -911,16 +1009,44 @@ impl Item {
         Item::receiver(receiver, &connect_patch(sender.sender, sdp)).shown(sender)
     }
 
-    /// Only the activation of this Receiver or Sender that is scheduled
-    /// for `time` is cancelled: for an operation with [`When::Cancel`].
-    /// The device's `/staged` is read first, and one scheduled for
-    /// another time is another controller's and is left alone
-    /// ([`Outcome::ChangedMeanwhile`]).
-    pub fn cancel(id: Uuid, time: TaiTime) -> Item {
+    /// A Receiver connected to a stream that no Sender is named for: the
+    /// person gave the transport file itself, and nothing here can say
+    /// whose it is, or read it again. Every other change that carries a
+    /// file must name its Sender
+    /// ([`OperationFault::StreamWithoutSender`]).
+    pub fn connect_pasted_sdp(receiver: Uuid, sdp: &str) -> Item {
+        let patch = ReceiverPatch {
+            sender_id: Some(None),
+            master_enable: Some(true),
+            transport_file: Some(TransportFile::sdp(sdp)),
+            ..ReceiverPatch::default()
+        };
         Item {
-            cancels: Some(time),
-            ..Item::raw(id, Map::new())
+            pasted: true,
+            ..Item::receiver(receiver, &patch)
         }
+    }
+
+    /// Only the activation of `slot` that is scheduled for `time` is
+    /// cancelled. The device's `/staged` is read first, and one
+    /// scheduled for another time is another controller's and is left
+    /// alone ([`Outcome::ChangedMeanwhile`]).
+    fn cancel(slot: &Slot, time: TaiTime) -> Item {
+        Item {
+            cancels: Some(Cancels {
+                time,
+                asked: slot.item.patch.clone(),
+            }),
+            ..Item::raw(slot.item.id, Map::new())
+        }
+    }
+
+    /// An item of an [`Undo`] that puts back a connection to a Sender
+    /// that is gone, since the person said so
+    /// ([`Outcome::OldSenderGone`]).
+    pub fn though_gone(mut self) -> Item {
+        self.though_gone = true;
+        self
     }
 
     /// With the Sender as the person saw it when they decided to connect
@@ -1097,6 +1223,13 @@ pub enum Outcome {
     /// The change to be cancelled is the one that is active: it switched
     /// first.
     AlreadySwitched,
+    /// Nothing waited on the device when it was to be cancelled, and it
+    /// does not show the change either: it may have switched, and
+    /// somebody changed it since. Nothing was sent.
+    NothingWaits,
+    /// An undo would connect a Sender that is held no more
+    /// ([`Item::though_gone`]). Nothing was sent.
+    OldSenderGone,
 }
 
 impl Outcome {
@@ -1206,6 +1339,12 @@ impl fmt::Display for Outcome {
             Outcome::NotConfirmed { .. } => f.write_str("not confirmed; it may still switch"),
             Outcome::Cancelled => f.write_str("cancelled; nothing will switch"),
             Outcome::AlreadySwitched => f.write_str("too late to cancel: it has switched"),
+            Outcome::NothingWaits => {
+                f.write_str("nothing waits there; not known whether it switched")
+            }
+            Outcome::OldSenderGone => {
+                f.write_str("the sender it had before is gone; left as it is")
+            }
         }
     }
 }
@@ -1226,9 +1365,11 @@ pub enum OperationFault {
     /// This item's patch carries a transport file, and the Sender shown
     /// has none to read again.
     NoTransportFile(Uuid),
-    /// [`When::Cancel`] is for the items of [`Undo::pending`]
-    /// ([`Item::cancel`]) and for no others, and they are for nothing
-    /// else: with another [`When`] such an item would activate whatever
+    /// This Receiver's change carries a transport file and names no
+    /// Sender: [`Item::connect`], or [`Item::connect_pasted_sdp`].
+    StreamWithoutSender(Uuid),
+    /// [`When::Cancel`] is for the items of [`Undo::pending`] and for no
+    /// others, and they are for nothing else: with another [`When`] such an item would activate whatever
     /// is staged.
     NotACancel(Uuid),
 }
@@ -1239,8 +1380,11 @@ enum Phase {
     Before(Option<CallId>),
     /// Read; to be sent.
     Ready,
-    /// The request is out.
-    Sent(CallId),
+    /// The request is out, alone or with others.
+    Sent {
+        call: CallId,
+        bulk: bool,
+    },
     /// The request is over; the device's own word is to be read.
     After {
         call: Option<CallId>,
@@ -1259,7 +1403,11 @@ enum Phase {
     },
     /// Nothing waits on the device any more: `/active` is read, to see
     /// whether that is because it was cancelled or because it switched.
-    Switched(Option<CallId>),
+    Switched {
+        call: Option<CallId>,
+        /// Whether we saw it wait and sent the cancel.
+        sent: bool,
+    },
     Done,
 }
 
@@ -1301,7 +1449,16 @@ struct Slot {
     /// under way: its outcome once that read is in.
     changed: Option<Outcome>,
     manifest: Manifest,
+    /// When `/active`, and the Sender's transport file, were last read,
+    /// and how often they had to be read again.
+    active_at: Duration,
+    manifest_at: Duration,
+    again: u8,
 }
+
+/// How often the reads before a request are made again because they had
+/// grown old. A device so slow gets nothing.
+const MAX_AGAIN: u8 = 5;
 
 impl Slot {
     /// Whether a read of this item is under way.
@@ -1312,6 +1469,21 @@ impl Slot {
     /// Whether it is still before its request.
     fn unsent(&self) -> bool {
         matches!(self.phase, Phase::Before(_) | Phase::Ready)
+    }
+
+    /// Whether every read before its request is in: since when.
+    fn ready_since(&self) -> Option<Duration> {
+        let in_ =
+            self.phase == Phase::Ready && matches!(self.manifest, Manifest::None | Manifest::Same);
+        in_.then(|| match self.manifest {
+            Manifest::Same => self.active_at.max(self.manifest_at),
+            _ => self.active_at,
+        })
+    }
+
+    /// Whether a read before its request is still to come.
+    fn is_reading(&self) -> bool {
+        self.unsent() && self.ready_since().is_none()
     }
 
     /// Whether what a device last showed (`shown`) can be put back.
@@ -1357,12 +1529,15 @@ impl Slot {
             }
             _ => None,
         };
-        // Never read afterwards: `undo_as_read` needs all of it.
-        if !(unknown && self.back.is_none()) {
+        // Never read afterwards: `undo_as_read` needs all of it. And one
+        // that may still wait: a cancel needs what was asked.
+        let waits = matches!(self.outcome, Outcome::NotConfirmed { .. });
+        if !(unknown || waits) {
             self.item.patch = "{}".into();
-            if self.back != Some(Back::Ours) {
-                self.before = None;
-            }
+        }
+        let unread = unknown && self.back.is_none();
+        if !unread && self.back != Some(Back::Ours) {
+            self.before = None;
         }
         self.item.held = None;
         self.item.shown = None;
@@ -1378,6 +1553,8 @@ impl Slot {
             held: Some(held),
             shown: None,
             restore: true,
+            though_gone: false,
+            pasted: false,
             cancels: None,
         })
     }
@@ -1427,7 +1604,8 @@ impl Undo {
 ///
 /// For each item: the device's `/active` is read (and compared with
 /// what the person held); the Sender's transport file is read again and
-/// compared with the one in the patch; the request goes out; and the
+/// compared with the one in the patch; the request goes out, as soon as
+/// these two are in and not older than [`Config::fresh_for`]; and the
 /// device's own `/active` is read until it shows what was asked, or for
 /// [`Config::shown_within`].
 #[derive(Clone, Debug)]
@@ -1438,9 +1616,10 @@ pub struct Operation {
     config: Config,
     slots: Vec<Slot>,
     next_call: u64,
+    /// Calls out to the device, and to Senders' devices.
     in_flight: usize,
+    sender_calls: usize,
     no_bulk: bool,
-    bulk_call: Option<CallId>,
     /// Whether it has asked for anything yet.
     started: bool,
     list_age: Option<Duration>,
@@ -1500,11 +1679,15 @@ impl Operation {
                         manifest = Manifest::Needed;
                     }
                 }
-                None => {
-                    if side == Side::Receiver && named.is_some() && !item.restore {
+                None if side == Side::Receiver && !item.restore => {
+                    if named.is_some() {
                         return Err(OperationFault::SenderNotShown(item.id));
                     }
+                    if sdp.is_some() && !item.pasted {
+                        return Err(OperationFault::StreamWithoutSender(item.id));
+                    }
                 }
+                None => {}
             }
             if item.cancels.is_some() != (when == When::Cancel) {
                 return Err(OperationFault::NotACancel(item.id));
@@ -1512,6 +1695,16 @@ impl Operation {
             if let Some(Held::Text(t)) = &item.held {
                 item.held =
                     Some(digest(t, config.resource_bytes).map_or(Held::Unreadable, Held::Digest));
+            }
+            // An undo that connects a Sender again: is it still there,
+            // and does it still send that stream?
+            let mut gone = false;
+            if let (true, Side::Receiver, Some(Some(sender))) = (item.restore, side, named) {
+                item.shown = is(sender).filter(|s| s.sender == sender);
+                gone = item.shown.is_none() && !item.though_gone;
+                if sdp.is_some() && item.shown.as_ref().is_some_and(|s| s.manifest.is_some()) {
+                    manifest = Manifest::Needed;
+                }
             }
             let mut slot = Slot {
                 item,
@@ -1523,8 +1716,14 @@ impl Operation {
                 back: None,
                 changed: None,
                 manifest,
+                active_at: Duration::ZERO,
+                manifest_at: Duration::ZERO,
+                again: 0,
             };
-            if sdp.is_some_and(|len| len > config.sdp_bytes) {
+            if gone {
+                Self::finish(&mut slot, Outcome::OldSenderGone);
+            }
+            if !gone && sdp.is_some_and(|len| len > config.sdp_bytes) {
                 // It would not be read again whole, so it is not sent.
                 Self::finish(
                     &mut slot,
@@ -1544,8 +1743,8 @@ impl Operation {
             slots,
             next_call: first_call.0,
             in_flight: 0,
+            sender_calls: 0,
             no_bulk: false,
-            bulk_call: None,
             started: false,
             list_age: None,
         };
@@ -1655,7 +1854,8 @@ impl Operation {
     /// call to the answer of its request, and in every read after that,
     /// but not while it waits for its time.
     pub(super) fn is_busy(&self) -> bool {
-        self.in_flight > 0 || (self.started && self.slots.iter().any(Slot::unsent))
+        self.in_flight + self.sender_calls > 0
+            || (self.started && self.slots.iter().any(Slot::unsent))
     }
 
     fn call_id(&mut self) -> CallId {
@@ -1693,13 +1893,53 @@ impl Operation {
         Value::Object(m).to_string()
     }
 
-    /// Whether any item's reads before the request are still to come.
-    fn reads_to_come(&self) -> bool {
-        self.slots.iter().any(|s| {
-            matches!(s.phase, Phase::Before(_))
-                || (s.phase == Phase::Ready
-                    && matches!(s.manifest, Manifest::Needed | Manifest::Out(_)))
-        })
+    /// The changes that go out at `now`, or when the next do. All that
+    /// are ready go together: when no other read is awaited, or when one
+    /// of them has waited for [`Config::gather`].
+    fn sends_at(&self, now: Duration) -> Option<Duration> {
+        let since = self.slots.iter().filter_map(Slot::ready_since).min()?;
+        if !self.slots.iter().any(Slot::is_reading) {
+            return Some(now);
+        }
+        Some((since + self.config.gather).max(now))
+    }
+
+    /// The Senders' files that are to be read, if one more may be.
+    fn sender_read(&self) -> Option<usize> {
+        if self.sender_calls >= self.config.sender_reads.max(1) {
+            return None;
+        }
+        self.slots
+            .iter()
+            .position(|s| s.unsent() && s.manifest == Manifest::Needed && s.changed.is_none())
+    }
+
+    /// Reads before a request that have grown old are to be made again.
+    fn refresh(&mut self, now: Duration) {
+        let old = |at: Duration| now.saturating_sub(at) > self.config.fresh_for;
+        for slot in &mut self.slots {
+            if slot.ready_since().is_none() {
+                continue;
+            }
+            let active = old(slot.active_at);
+            let file = slot.manifest == Manifest::Same && old(slot.manifest_at);
+            if !active && !file {
+                continue;
+            }
+            if slot.again >= MAX_AGAIN {
+                let stage = if active { Stage::Before } else { Stage::Sender };
+                let failure = Failure::Timeout;
+                Self::finish(slot, Outcome::NoAnswer { stage, failure });
+                continue;
+            }
+            slot.again += 1;
+            if active {
+                slot.phase = Phase::Before(None);
+            }
+            if file {
+                slot.manifest = Manifest::Needed;
+            }
+        }
     }
 
     /// The next call to make, if any is due at `now`.
@@ -1711,14 +1951,19 @@ impl Operation {
                 Self::stop(slot, Outcome::TooLate);
             }
         }
-        if self.in_flight >= self.config.parallel.max(1) {
-            return None;
+        self.refresh(now);
+        let room = self.in_flight < self.config.parallel.max(1);
+        // 1. The requests that are ready: one bulk request for several,
+        // a `PATCH` for one (or for each, on a device without bulk).
+        // Before any other read: their own must not grow old.
+        if room && self.sends_at(now).is_some_and(|at| at <= now) {
+            return Some(self.send());
         }
-        // 1. What each item's `/active` is, before anything is sent.
+        // 2. What each item's `/active` is, before anything is sent.
         if let Some(i) = self
             .slots
             .iter()
-            .position(|s| s.phase == Phase::Before(None) && s.changed.is_none())
+            .position(|s| room && s.phase == Phase::Before(None) && s.changed.is_none())
         {
             // (Of a cancel: what waits there.)
             let view = match self.when {
@@ -1729,75 +1974,31 @@ impl Operation {
             self.slots[i].phase = Phase::Before(Some(id));
             return Some(call);
         }
-        // 2. The Sender's transport file, once more: is it still the
-        // stream the person decided on?
-        if let Some(i) = self
-            .slots
-            .iter()
-            .position(|s| s.unsent() && s.manifest == Manifest::Needed && s.changed.is_none())
-        {
-            let link = self.slots[i]
-                .item
-                .shown
-                .as_ref()
-                .and_then(|s| s.manifest.clone());
-            match link {
-                Some(link) => {
+        // 3. The Sender's transport file, once more: is it still the
+        // stream the person decided on? One read for all that need it.
+        if let Some(i) = self.sender_read() {
+            let link = |s: &Slot| s.item.shown.as_ref().and_then(|s| s.manifest.clone());
+            match link(&self.slots[i]) {
+                Some(l) => {
                     let id = self.call_id();
-                    self.in_flight += 1;
-                    self.slots[i].manifest = Manifest::Out(id);
-                    return Some(manifest_call(&link, id, &self.config));
+                    self.sender_calls += 1;
+                    for s in &mut self.slots {
+                        if s.unsent()
+                            && s.manifest == Manifest::Needed
+                            && s.changed.is_none()
+                            && link(s).as_ref() == Some(&l)
+                        {
+                            s.manifest = Manifest::Out(id);
+                        }
+                    }
+                    return Some(manifest_call(&l, id, &self.config));
                 }
                 // `new` lets no such item in.
                 None => self.slots[i].manifest = Manifest::None,
             }
         }
-        // 3. The request, once every read is in: one bulk request for
-        // several, a `PATCH` for one (or for each, on a device without
-        // bulk).
-        let ready: Vec<usize> = (0..self.slots.len())
-            .filter(|i| self.slots[*i].phase == Phase::Ready)
-            .collect();
-        if !self.reads_to_come() && !ready.is_empty() {
-            let id = self.call_id();
-            self.in_flight += 1;
-            let (method, target, body, limit) = if ready.len() >= 2 && !self.no_bulk {
-                let body: Vec<String> = ready
-                    .iter()
-                    .map(|i| {
-                        let id = self.slots[*i].item.id;
-                        format!(r#"{{"id":"{id}","params":{}}}"#, self.body(*i))
-                    })
-                    .collect();
-                for i in &ready {
-                    self.slots[*i].phase = Phase::Sent(id);
-                }
-                self.bulk_call = Some(id);
-                (
-                    "POST",
-                    format!("{}bulk/{}", self.control.base, self.side.plural()),
-                    format!("[{}]", body.join(",")),
-                    self.config.bulk_bytes(ready.len()),
-                )
-            } else {
-                let i = ready[0];
-                self.slots[i].phase = Phase::Sent(id);
-                (
-                    "PATCH",
-                    single(&self.control, self.side, self.slots[i].item.id, "staged"),
-                    self.body(i),
-                    self.config.resource_bytes,
-                )
-            };
-            return Some(Call {
-                id,
-                addr: self.control.addr,
-                method,
-                target,
-                body: Some(body.into_bytes()),
-                limit,
-                timeout: self.config.call_timeout,
-            });
+        if !room {
+            return None;
         }
         // 4. The device's own word, when its time has come.
         let view = match self.when.place() {
@@ -1818,36 +2019,92 @@ impl Operation {
         let i = self.slots.iter().position(|s| {
             matches!(
                 s.phase,
-                Phase::Pending { call: None, .. } | Phase::Switched(None)
+                Phase::Pending { call: None, .. } | Phase::Switched { call: None, .. }
             )
         })?;
         let view = match self.slots[i].phase {
-            Phase::Switched(_) => View::Active,
+            Phase::Switched { .. } => View::Active,
             _ => View::Staged,
         };
         let (id, call) = self.get(i, view);
-        if let Phase::Pending { call: c, .. } | Phase::Switched(c) = &mut self.slots[i].phase {
+        if let Phase::Pending { call: c, .. } | Phase::Switched { call: c, .. } =
+            &mut self.slots[i].phase
+        {
             *c = Some(id);
         }
         Some(call)
     }
 
+    /// Every change that is ready goes out.
+    fn send(&mut self) -> Call {
+        let ready: Vec<usize> = (0..self.slots.len())
+            .filter(|i| self.slots[*i].ready_since().is_some())
+            .collect();
+        let call = self.call_id();
+        self.in_flight += 1;
+        let (method, target, body, limit) = if ready.len() >= 2 && !self.no_bulk {
+            let body: Vec<String> = ready
+                .iter()
+                .map(|i| {
+                    let id = self.slots[*i].item.id;
+                    format!(r#"{{"id":"{id}","params":{}}}"#, self.body(*i))
+                })
+                .collect();
+            for i in &ready {
+                self.slots[*i].phase = Phase::Sent { call, bulk: true };
+            }
+            (
+                "POST",
+                format!("{}bulk/{}", self.control.base, self.side.plural()),
+                format!("[{}]", body.join(",")),
+                self.config.bulk_bytes(ready.len()),
+            )
+        } else {
+            let i = ready[0];
+            self.slots[i].phase = Phase::Sent { call, bulk: false };
+            (
+                "PATCH",
+                single(&self.control, self.side, self.slots[i].item.id, "staged"),
+                self.body(i),
+                self.config.resource_bytes,
+            )
+        };
+        Call {
+            id: call,
+            addr: self.control.addr,
+            method,
+            target,
+            body: Some(body.into_bytes()),
+            limit,
+            timeout: self.config.call_timeout,
+        }
+    }
+
     /// When to call [`poll`](Self::poll) next if nothing is answered
-    /// first: `now` when a call is due, a later time for a read that
-    /// waits for an activation's time, `None` when only answers are
-    /// awaited or it is done.
+    /// first: `now` when a call is due, a later time for a change that
+    /// waits for others or a read that waits for an activation's time,
+    /// `None` when only answers are awaited or it is done.
     pub fn wake_at(&self, now: Duration) -> Option<Duration> {
+        if self.sender_read().is_some() {
+            return Some(now);
+        }
+        // What is not out by its time is over then.
+        let due = match self.when {
+            When::At { due, .. }
+                if self.slots.iter().any(|s| s.unsent() && s.changed.is_none()) =>
+            {
+                Some(due.max(now))
+            }
+            _ => None,
+        };
         if self.in_flight >= self.config.parallel.max(1) {
             return None;
         }
-        let reads = self.reads_to_come();
         if self.slots.iter().any(|s| {
             (s.phase == Phase::Before(None) && s.changed.is_none())
-                || (s.unsent() && s.manifest == Manifest::Needed && s.changed.is_none())
-                || (!reads && s.phase == Phase::Ready)
                 || matches!(
                     s.phase,
-                    Phase::Pending { call: None, .. } | Phase::Switched(None)
+                    Phase::Pending { call: None, .. } | Phase::Switched { call: None, .. }
                 )
         }) {
             return Some(now);
@@ -1862,6 +2119,8 @@ impl Operation {
                 } => Some(not_before.max(now)),
                 _ => None,
             })
+            .chain(self.sends_at(now))
+            .chain(due)
             .min()
     }
 
@@ -1913,6 +2172,55 @@ impl Operation {
                 Self::finish(slot, outcome);
             }
         }
+    }
+
+    /// What ends an item, when the Sender's transport file as just read
+    /// does not name the stream of the one in its patch.
+    fn file_changed(slot: &Slot, reply: &Reply, sdp_bytes: usize) -> Option<Outcome> {
+        let patch = slot.item.patch();
+        let held = sdp_of(&patch).unwrap_or("");
+        let no_answer = |failure| {
+            Some(Outcome::NoAnswer {
+                stage: Stage::Sender,
+                failure,
+            })
+        };
+        let body = match reply {
+            Reply::Answer { status: 200, body } => body,
+            Reply::Answer {
+                status: 404 | 410, ..
+            } => {
+                return Some(Outcome::StreamChanged {
+                    was: stream_words(held),
+                    is: None,
+                });
+            }
+            Reply::Answer { .. } => return no_answer(Failure::Unreadable),
+            Reply::Failed(failure) => return no_answer(*failure),
+        };
+        if body.len() > sdp_bytes {
+            return no_answer(Failure::TooLarge);
+        }
+        let Ok(now) = core::str::from_utf8(body) else {
+            return no_answer(Failure::Unreadable);
+        };
+        if stream_of(now) == stream_of(held) {
+            return None;
+        }
+        let was = stream_words(held);
+        let mut is = stream_words(now);
+        if is == was {
+            is = match origin_of(now) {
+                o if o != origin_of(held) => {
+                    format!("{is} of another device ({})", o.unwrap_or("not named"))
+                }
+                _ => format!("{is} in another format"),
+            };
+        }
+        Some(Outcome::StreamChanged {
+            was,
+            is: Some(clean(&is, 200)),
+        })
     }
 
     fn refused(&self, status: u16, body: &[u8]) -> Outcome {
@@ -1975,6 +2283,7 @@ impl Operation {
             };
             let slot = &mut self.slots[i];
             slot.phase = Phase::Ready;
+            slot.active_at = now;
             match read {
                 Ok(t) => {
                     let changed = match &slot.item.held {
@@ -1982,7 +2291,13 @@ impl Operation {
                         Some(Held::Digest(held)) => digest(&t, limit) != Some(*held),
                         Some(_) => true,
                     };
-                    let waiting = slot.item.cancels.map(|time| (time, waits(&t, limit)));
+                    if slot.item.held.is_none() {
+                        // Read again before it is sent, it must still
+                        // be this.
+                        slot.item.held = digest(&t, limit).map(Held::Digest);
+                    }
+                    let cancels = slot.item.cancels.as_ref();
+                    let waiting = cancels.map(|c| (c.time, waits(&t, limit)));
                     slot.before = Some(t);
                     match waiting {
                         // Ours waits there: it is cancelled.
@@ -1990,7 +2305,10 @@ impl Operation {
                         // Nothing does: nothing is sent, and whether it
                         // switched is looked at.
                         Some((_, Waits::Nothing)) => {
-                            slot.phase = Phase::Switched(None);
+                            slot.phase = Phase::Switched {
+                                call: None,
+                                sent: false,
+                            };
                             return;
                         }
                         Some(_) => Self::stop(slot, Outcome::ChangedMeanwhile),
@@ -2004,64 +2322,45 @@ impl Operation {
             return;
         }
         // The Sender's transport file.
-        if let Some(i) = self
-            .slots
-            .iter()
-            .position(|s| s.manifest == Manifest::Out(id))
-        {
-            self.in_flight -= 1;
-            let sdp_bytes = self.config.sdp_bytes;
-            let slot = &mut self.slots[i];
-            slot.manifest = Manifest::Same;
-            let held = sdp_of(&slot.item.patch()).unwrap_or("").to_owned();
-            let no_answer = |failure| Outcome::NoAnswer {
-                stage: Stage::Sender,
-                failure,
-            };
-            let stopped = match reply {
-                Reply::Answer { status: 200, body } if body.len() <= sdp_bytes => {
-                    match String::from_utf8(body) {
-                        Ok(now_sdp) if stream_of(&now_sdp) == stream_of(&held) => None,
-                        Ok(now_sdp) => {
-                            let was = stream_words(&held);
-                            let mut is = stream_words(&now_sdp);
-                            if is == was {
-                                is.push_str(" in another format");
-                            }
-                            Some(Outcome::StreamChanged {
-                                was,
-                                is: Some(clean(&is, 200)),
-                            })
-                        }
-                        Err(_) => Some(no_answer(Failure::Unreadable)),
-                    }
+        let of: Vec<usize> = (0..self.slots.len())
+            .filter(|i| self.slots[*i].manifest == Manifest::Out(id))
+            .collect();
+        if let Some(first) = of.first() {
+            self.sender_calls -= 1;
+            // A device that says nothing is not asked for its other
+            // files either: each would take as long.
+            let silent = matches!(
+                reply,
+                Reply::Failed(Failure::NoConnection | Failure::Timeout)
+            );
+            let addr = |s: &Slot| Some(s.item.shown.as_ref()?.manifest.as_ref()?.addr());
+            let host = addr(&self.slots[*first]);
+            for slot in &mut self.slots {
+                let same = slot.manifest == Manifest::Out(id);
+                let too = silent
+                    && slot.unsent()
+                    && slot.manifest == Manifest::Needed
+                    && addr(slot) == host;
+                if !same && !too {
+                    continue;
                 }
-                Reply::Answer { status: 200, .. } => Some(no_answer(Failure::TooLarge)),
-                Reply::Answer {
-                    status: 404 | 410, ..
-                } => Some(Outcome::StreamChanged {
-                    was: stream_words(&held),
-                    is: None,
-                }),
-                Reply::Answer { .. } => Some(no_answer(Failure::Unreadable)),
-                Reply::Failed(failure) => Some(no_answer(failure)),
-            };
-            if let Some(outcome) = stopped {
-                Self::stop(slot, outcome);
+                slot.manifest = Manifest::Same;
+                slot.manifest_at = now;
+                if let Some(outcome) = Self::file_changed(slot, &reply, self.config.sdp_bytes) {
+                    Self::stop(slot, outcome);
+                }
+                Self::settle(slot);
             }
-            Self::settle(slot);
             return;
         }
         // The request.
+        let out = |bulk| Phase::Sent { call: id, bulk };
         let sent: Vec<usize> = (0..self.slots.len())
-            .filter(|i| self.slots[*i].phase == Phase::Sent(id))
+            .filter(|i| [out(true), out(false)].contains(&self.slots[*i].phase))
             .collect();
-        if self.bulk_call == Some(id) {
-            self.bulk_call = None;
-            if !sent.is_empty() {
-                self.in_flight -= 1;
-                self.bulk_answered(now, &sent, reply);
-            }
+        if sent.iter().any(|i| self.slots[*i].phase == out(true)) {
+            self.in_flight -= 1;
+            self.bulk_answered(now, &sent, reply);
             return;
         }
         if sent.len() == 1 {
@@ -2129,7 +2428,7 @@ impl Operation {
         if let Some(i) = self
             .slots
             .iter()
-            .position(|s| s.phase == Phase::Switched(Some(id)))
+            .position(|s| matches!(s.phase, Phase::Switched { call: Some(c), .. } if c == id))
         {
             self.in_flight -= 1;
             let read = match reply {
@@ -2138,13 +2437,19 @@ impl Operation {
                 Reply::Failed(f) => Err(f),
             };
             let slot = &mut self.slots[i];
+            let sent = matches!(slot.phase, Phase::Switched { sent: true, .. });
+            let switched = |t: &str| {
+                slot.item.cancels.as_ref().is_some_and(|c| {
+                    let asked = object(&c.asked, usize::MAX).unwrap_or_default();
+                    waits(t, limit) == Waits::For(c.time)
+                        || (!asked.is_empty()
+                            && differences(&asked, t, Place::Active, 1, limit).is_empty())
+                })
+            };
             let outcome = match read {
-                Ok(t)
-                    if waits(&t, limit) == slot.item.cancels.map_or(Waits::Nothing, Waits::For) =>
-                {
-                    Outcome::AlreadySwitched
-                }
-                Ok(_) => Outcome::Cancelled,
+                Ok(t) if switched(&t) => Outcome::AlreadySwitched,
+                Ok(_) if sent => Outcome::Cancelled,
+                Ok(_) => Outcome::NothingWaits,
                 Err(failure) => Outcome::NoAnswer {
                     stage: Stage::After,
                     failure,
@@ -2178,7 +2483,8 @@ impl Operation {
         };
         let differences = match &read {
             Ok(t) if self.when == When::Cancel => {
-                Ok(still_scheduled(t, self.slots[i].item.cancels, limit))
+                let time = self.slots[i].item.cancels.as_ref().map(|c| c.time);
+                Ok(still_scheduled(t, time, limit))
             }
             Ok(t) => Ok(differences(
                 &self.slots[i].item.patch(),
@@ -2198,7 +2504,12 @@ impl Operation {
         }
         match differences {
             // It waits no more: cancelled, or did it switch first?
-            Ok(d) if d.is_empty() && cancel => slot.phase = Phase::Switched(None),
+            Ok(d) if d.is_empty() && cancel => {
+                slot.phase = Phase::Switched {
+                    call: None,
+                    sent: true,
+                };
+            }
             Ok(d) if d.is_empty() => {
                 let outcome = match place {
                     Place::Staged => Outcome::Staged,
@@ -2329,7 +2640,7 @@ impl Operation {
                     }
             );
             if let (Some(time), true) = (time, under_way || unknown) {
-                undo.pending.push(Item::cancel(s.item.id, time));
+                undo.pending.push(Item::cancel(s, time));
             }
             if under_way {
                 if time.is_none() {
@@ -2513,7 +2824,9 @@ fn ours(asked: &Map<String, Value>, before: &Map<String, Value>, now: &Map<Strin
     let sdp = sdp_of(asked);
     if let (Some(sent), Some(theirs)) = (sdp, sdp_of(now)) {
         let stream = sdp_legs(theirs);
-        if stream != sdp_legs(sent) && Some(stream) != sdp_of(before).map(sdp_legs) {
+        let sent = sdp_legs(sent);
+        let ours = !stream.is_empty() && stream.iter().all(|l| sent.contains(l));
+        if !ours && Some(stream) != sdp_of(before).map(sdp_legs) {
             return false;
         }
     }
@@ -2526,6 +2839,7 @@ fn ours(asked: &Map<String, Value>, before: &Map<String, Value>, now: &Map<Strin
         return false;
     }
     let stream = sdp.map(sdp_legs).unwrap_or_default();
+    let paths = paths(&stream, &now_legs, sdp.unwrap_or_default());
     // A device that is taken off may clear its legs.
     let off = asked.get("master_enable") == Some(&Value::Bool(false));
     now_legs
@@ -2547,24 +2861,51 @@ fn ours(asked: &Map<String, Value>, before: &Map<String, Value>, now: &Map<Strin
                     Some(v) => return is(is_now, Some(v)),
                     None => {}
                 }
-                // The device's own, that follow from the others.
-                if k.starts_with("rtcp") || k.starts_with("fec") {
+                if follows(k, is_now, now) {
                     return true;
                 }
                 if sdp.is_none() {
                     return false;
                 }
-                match (k.as_str(), stream.get(n)) {
-                    ("multicast_ip" | "source_ip" | "destination_port", Some(leg)) => {
+                match (k.as_str(), paths[n]) {
+                    ("rtp_enabled", path) => is_now == Some(&Value::Bool(path.is_some())),
+                    (k, Some(leg)) if STREAM_KEYS.contains(&k) => {
                         leg.differs(k, is_now, sdp.unwrap_or_default()).is_none()
                     }
-                    ("multicast_ip" | "source_ip" | "destination_port", None) => false,
-                    // Its interface, and whether the leg is on, follow from
-                    // the file.
-                    _ => true,
+                    // Its interface, once it has a stream to play.
+                    ("interface_ip", Some(_)) => {
+                        was.is_none_or(|w| w.is_null() || w.as_str() == Some("auto"))
+                    }
+                    _ => false,
                 }
             })
         })
+}
+
+/// Whether a value of a leg that nobody asked for is the one that
+/// follows from the others (IS-05, the RTP transport parameters: where
+/// RTCP and FEC go when they are left to the device).
+fn follows(key: &str, now: Option<&Value>, leg: &Map<String, Value>) -> bool {
+    let after = |port: &str, n: u64| {
+        let port = leg.get(port).and_then(Value::as_u64);
+        port.is_some() && now.and_then(Value::as_u64) == port.map(|p| p + n)
+    };
+    match key {
+        "rtcp_destination_port" => after("destination_port", 1),
+        "fec1D_destination_port" => after("destination_port", 2),
+        "fec2D_destination_port" => after("destination_port", 4),
+        "rtcp_source_port" => after("source_port", 1),
+        "fec1D_source_port" => after("source_port", 2),
+        "fec2D_source_port" => after("source_port", 4),
+        "rtcp_destination_ip" | "fec_destination_ip" => {
+            let to = ["multicast_ip", "destination_ip", "interface_ip"]
+                .iter()
+                .filter_map(|k| leg.get(*k))
+                .find(|v| !v.is_null());
+            matches!((now, to), (Some(a), Some(b)) if same(a, b))
+        }
+        _ => false,
+    }
 }
 
 /// What of `asked` the device's `/staged` or `/active` (`text`) does not
@@ -2653,13 +2994,14 @@ fn differences(
                 got.get("transport_params"),
             );
         }
+        let paths = paths(&legs, have_legs, sdp);
         for (n, have) in have_legs.iter().enumerate() {
             let mut want = |k: &str, want: Value| {
                 differ(format!("transport_params[{n}].{k}"), &want, have.get(k));
             };
             let on = have.get("rtp_enabled").and_then(Value::as_bool);
             let own = explicit(n, "rtp_enabled");
-            let Some(leg) = legs.get(n) else {
+            let Some(leg) = paths[n] else {
                 // A leg the stream has no path for is off (IS-05,
                 // "Behaviour - RTP Transport Type"): one that is on
                 // still plays something else.
@@ -2668,7 +3010,7 @@ fn differences(
                 }
                 continue;
             };
-            for k in ["multicast_ip", "destination_port", "source_ip"] {
+            for k in STREAM_KEYS {
                 if explicit(n, k) {
                     continue;
                 }
@@ -2687,7 +3029,8 @@ fn differences(
             .and_then(Value::as_str);
         if let Some(theirs) = theirs {
             let their_legs = sdp_legs(theirs);
-            if !their_legs.is_empty() && their_legs != legs {
+            // (A device may show only the path it plays.)
+            if !their_legs.iter().all(|l| legs.contains(l)) {
                 differ(
                     "transport_file".into(),
                     &Value::String(stream_words(sdp)),
