@@ -67,8 +67,8 @@ use serde_json::value::RawValue;
 use serde_json::{Map, Value};
 
 use super::link::{self, Admitted, LinkFault, PeerFilter, Reached, Scheme};
-use super::mirror::Mirror;
 pub use super::mirror::{CallId, Failure};
+use super::sources::Holds;
 use super::{clean, Kind};
 use crate::id::Uuid;
 use crate::is05::{
@@ -847,15 +847,14 @@ impl Shown {
         })
     }
 
-    /// What a mirror holds of a Sender now, for
+    /// What a mirror, or all sources, hold of a Sender now, for
     /// [`Operation::compare`]: `None` when it holds none. A copy that
     /// is held and not confirmed (its registry is out of reach) counts
     /// as it is held: losing a registry does not stop a Take.
-    pub fn of(mirror: &Mirror, sender: Uuid, peers: &dyn PeerFilter) -> Option<Shown> {
-        let entry = mirror.get(Kind::Sender, sender)?;
-        let from = mirror.source().addr;
+    pub fn of(held: &dyn Holds, sender: Uuid, peers: &dyn PeerFilter) -> Option<Shown> {
+        let (entry, from) = held.find(Kind::Sender, sender)?;
         let mut shown = Shown::read(sender, &entry.text, &entry.label, None, from, peers)?;
-        if let Some(device) = mirror.get(Kind::Device, shown.device) {
+        if let Some((device, _)) = held.find(Kind::Device, shown.device) {
             shown.device_label = device.label.as_ref().into();
         }
         Some(shown)

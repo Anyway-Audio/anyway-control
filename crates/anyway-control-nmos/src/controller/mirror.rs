@@ -758,6 +758,10 @@ pub struct Mirror {
     /// When polling: a subscription being tried, when the next is, how
     /// long after this one, and when one last took the place of polling.
     probe: Option<CallId>,
+    /// The budget there was when something was last left out.
+    full_at: (usize, usize),
+    /// See `hold_sync`.
+    held_back: bool,
     probe_at: Option<Duration>,
     probe_wait: Duration,
     resubscribed: Option<Duration>,
@@ -1059,6 +1063,8 @@ impl Mirror {
             as_of_full: None,
             grain_over: None,
             probe: None,
+            full_at: (0, 0),
+            held_back: false,
             probe_at: None,
             probe_wait: config.resubscribe_after,
             resubscribed: None,
@@ -1090,9 +1096,38 @@ impl Mirror {
     /// together, as their owner divides it. A share under what is held
     /// puts nothing out; the mirror takes nothing new until it is under
     /// it again.
+    ///
+    /// A subscribed mirror that had left something out and is given more
+    /// syncs again to take it, as after a removal.
     pub fn set_budget(&mut self, max_resources: usize, max_bytes: usize) {
+        // (An eighth more, or it would sync for ever little gains.)
+        let more = |new: usize, was: usize| new > was.saturating_add(was / 8);
+        if self.left_out > 0
+            && (more(max_resources, self.full_at.0) || more(max_bytes, self.full_at.1))
+        {
+            self.refill = true;
+        }
         self.config.max_resources = max_resources;
         self.config.max_bytes = max_bytes;
+    }
+
+    /// Its part of what all mirrors of a program share beside that.
+    pub(super) fn set_part(&mut self, pinned_bytes: usize, events: usize, poll_min: Duration) {
+        self.config.pinned_bytes = pinned_bytes;
+        self.config.max_events = events;
+        self.config.poll_min = poll_min;
+    }
+
+    /// While `hold`, no subscription is asked for: another mirror's
+    /// first Grain is on its way.
+    pub(super) fn hold_sync(&mut self, hold: bool) {
+        self.held_back = hold;
+    }
+
+    /// Whether a first Grain is on its way, or was asked for.
+    pub(super) fn is_opening(&self) -> bool {
+        let under_way = |s: &Sub| !matches!(s, Sub::Idle | Sub::Live(_));
+        self.subs.iter().any(under_way)
     }
 
     /// Whether what is held is what the source holds.
@@ -1411,6 +1446,7 @@ impl Mirror {
                 self.too_large += 1;
             } else {
                 self.left_out += 1;
+                self.full_at = (self.config.max_resources, self.config.max_bytes);
             }
             if pinned {
                 self.pinned_left_out += 1;
@@ -1703,7 +1739,9 @@ impl Mirror {
     /// Whether a polled registry is to be asked for a subscription once
     /// it is live: when.
     fn next_probe(&self) -> Option<Duration> {
-        let polled = self.source.api == Api::Query && matches!(self.mode, Mode::Polled(_));
+        let polled = self.source.api == Api::Query
+            && matches!(self.mode, Mode::Polled(_))
+            && !self.held_back;
         (polled && self.probe.is_none() && self.freshness == Freshness::Live)
             .then_some(self.probe_at)?
     }
@@ -1930,8 +1968,7 @@ impl Mirror {
     /// The kind to subscribe to next: one at a time, so that only one
     /// first Grain is ever in memory.
     fn next_subscription(&self) -> Option<usize> {
-        let under_way = |s: &Sub| !matches!(s, Sub::Idle | Sub::Live(_));
-        if self.subs.iter().any(under_way) {
+        if self.held_back || self.is_opening() {
             return None;
         }
         self.subs.iter().position(|s| *s == Sub::Idle)
