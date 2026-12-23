@@ -50,7 +50,9 @@ passed in, and answers come back as values.
   no I/O. A change is done only when the device's own `/active` shows
   it; refused, no answer and "accepted, not done" are said for each
   Receiver; several changes on several devices are taken at one TAI
-  time, and the result says how many of how many.
+  time, and the result says how many of how many. A change carries
+  the Sender as the person saw it and is not sent when that Sender
+  has since become another ("Changed meanwhile: was X, is now Y").
 
 - **An IS-04 registry** (feature `registry`, `registry::Registry`): the
   Registration API and the Query API of v1.0 to v1.3 as a request handler,

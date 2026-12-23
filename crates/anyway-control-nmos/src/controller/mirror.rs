@@ -143,8 +143,9 @@ pub struct Config {
     pub max_bytes: usize,
     /// The most bytes of one resource (default 256 KiB; 64 KiB small).
     pub max_resource_bytes: usize,
-    /// How many resources a page asks for (default 16). A page that is
-    /// too large is asked for again with half as many.
+    /// How many resources a page asks for (default 100; a registry
+    /// gives as many as it will, and says so). A page that is too large
+    /// is asked for again with half as many.
     pub page_limit: usize,
     /// The most pages read of one kind in one walk (default 8,192).
     pub max_pages: usize,
@@ -224,7 +225,7 @@ impl Default for Config {
             max_resources: 65_536,
             max_bytes: 64 << 20,
             max_resource_bytes: 256 << 10,
-            page_limit: 16,
+            page_limit: 100,
             max_pages: 8_192,
             page_bytes: 1 << 20,
             sync_grain_bytes: 16 << 20,
@@ -1484,6 +1485,15 @@ impl Mirror {
         // time. The sweeps of the sync that just failed never got a
         // deadline: it was not whole. Those of earlier syncs keep
         // theirs.
+        if reason == StaleReason::WalkTooLong {
+            // But a walk that ran out of time read some kinds whole,
+            // and a registry too large to walk in time would otherwise
+            // never lose anything here: what those kinds no longer hold
+            // goes after the grace time, as after a whole walk.
+            for held in &mut self.held {
+                held.until.get_or_insert(now + self.config.grace);
+            }
+        }
         self.held.retain(|h| h.until.is_some());
         self.lost.get_or_insert(now);
         if self.instance_before.is_none() {

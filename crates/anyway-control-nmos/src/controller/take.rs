@@ -17,14 +17,19 @@
 //!
 //! There is no default lead time for [`When::At`]: it must exceed the
 //! slowest device's answer, which is to be measured on the network in
-//! use, and the caller gives it.
+//! use, and the caller gives it. A change that is not out when its time
+//! has come is not sent.
+//!
+//! A Receiver or Sender is in a Take once: the same one by two links (a
+//! device's Connection API at two versions) is refused.
 
 use core::fmt;
 use core::time::Duration;
 use std::net::SocketAddr;
 
 use super::connect::{
-    Call, CallId, Config, Control, Item, Operation, OperationFault, Outcome, Reply, Side, When,
+    Call, CallId, Config, Control, Item, Operation, OperationFault, Outcome, Reply, Shown, Side,
+    When,
 };
 use crate::id::Uuid;
 
@@ -48,8 +53,11 @@ pub const MAX_DEVICES: usize = 1_024;
 pub enum TakeFault {
     /// More devices than [`MAX_DEVICES`].
     TooManyDevices,
-    /// A Receiver or Sender of one device twice, or too many of one
-    /// device.
+    /// A Receiver or Sender twice in the Take, by whatever links (a
+    /// device may list one Connection API at two versions).
+    Duplicate(Uuid),
+    /// Too many of one device, or a change that names a Sender without
+    /// what the person saw of it.
     Operation(OperationFault),
 }
 
@@ -153,16 +161,22 @@ impl Take {
     /// [`When::At`]: one time for all). `list_age`: how old the list
     /// was that the person decided on, as for
     /// [`Operation::decided_on`]; `None` when they decided on no list
-    /// (an undo).
+    /// (an undo). `is`: each Sender as it is held now, as for
+    /// [`Operation::new`].
     pub fn new(
         entries: Vec<Entry>,
         when: When,
         list_age: Option<Duration>,
         config: &Config,
+        is: &dyn Fn(Uuid) -> Option<Shown>,
     ) -> Result<Take, TakeFault> {
         let mut groups: Vec<(Control, Side, Vec<Item>)> = Vec::new();
         let mut order = Vec::with_capacity(entries.len());
+        let mut ids = std::collections::BTreeSet::new();
         for e in entries {
+            if !ids.insert((e.side, e.item.id)) {
+                return Err(TakeFault::Duplicate(e.item.id));
+            }
             let at = groups
                 .iter()
                 .position(|(c, s, _)| *c == e.control && *s == e.side);
@@ -182,7 +196,7 @@ impl Take {
         let mut operations = Vec::with_capacity(groups.len());
         for (n, (control, side, items)) in groups.into_iter().enumerate() {
             let first = CallId(n as u64 * CALLS_EACH);
-            let mut op = Operation::new(control, side, items, when, first, config.clone())
+            let mut op = Operation::new(control, side, items, when, first, config.clone(), is)
                 .map_err(TakeFault::Operation)?;
             if let Some(age) = list_age {
                 op = op.decided_on(age);
@@ -196,6 +210,15 @@ impl Take {
             list_age,
             next: 0,
         })
+    }
+
+    /// Compares every Sender not yet sent with what is so now, as
+    /// [`Operation::compare`] does for each device. [`new`](Self::new)
+    /// does it once; call it again whenever the list changes.
+    pub fn compare(&mut self, is: &dyn Fn(Uuid) -> Option<Shown>) {
+        for op in &mut self.operations {
+            op.compare(is);
+        }
     }
 
     /// The next call to make, if any is due at `now`. Call it until it
@@ -267,20 +290,66 @@ impl Take {
         report
     }
 
-    /// The changes that put back what was active before, as
-    /// [`Operation::undo`] gives them for each device: to be taken with
-    /// [`When::Now`] when a person asks. What was refused, never sent or
-    /// changed by another since is not in it.
-    pub fn undo(&self) -> Vec<Entry> {
+    /// What puts back the changes of this Take, as
+    /// [`Operation::undo`] gives it for each device, for when a person
+    /// asks. Nothing is put back blind, and nothing that another has
+    /// changed since.
+    pub fn undo(&self) -> TakeUndo {
+        let mut undo = TakeUndo::default();
+        for op in &self.operations {
+            let entry = |item| Entry {
+                control: op.control().clone(),
+                side: op.side(),
+                item,
+            };
+            let u = op.undo();
+            undo.entries.extend(u.items.into_iter().map(entry));
+            undo.pending.extend(u.pending.into_iter().map(entry));
+            undo.left.extend(
+                u.left
+                    .into_iter()
+                    .map(|id| (op.control().clone(), op.side(), id)),
+            );
+            undo.unread.extend(
+                u.unread
+                    .into_iter()
+                    .map(|id| (op.control().clone(), op.side(), id)),
+            );
+        }
+        undo
+    }
+
+    /// The change that puts back one of [`TakeUndo::unread`], held to
+    /// its `/active` as just read and shown to the person
+    /// ([`Operation::undo_as_read`]).
+    pub fn undo_as_read(&self, side: Side, id: Uuid, active: &str) -> Option<Entry> {
         self.operations
             .iter()
-            .flat_map(|op| {
-                op.undo().into_iter().map(|item| Entry {
+            .filter(|op| op.side() == side)
+            .find_map(|op| {
+                op.undo_as_read(id, active).map(|item| Entry {
                     control: op.control().clone(),
-                    side: op.side(),
+                    side,
                     item,
                 })
             })
-            .collect()
     }
+}
+
+/// What puts back the changes of a [`Take`]: [`Take::undo`].
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct TakeUndo {
+    /// To be taken with [`When::Now`]: each is held to what its device
+    /// last showed, and is left alone if that has changed since.
+    pub entries: Vec<Entry>,
+    /// Changed, perhaps, and never read afterwards: read each
+    /// ([`read`](super::connect::read)), show it to the person, and
+    /// make its entry with [`Take::undo_as_read`].
+    pub unread: Vec<(Control, Side, Uuid)>,
+    /// Scheduled changes that may still be pending: to be taken with
+    /// [`When::Cancel`].
+    pub pending: Vec<Entry>,
+    /// Last shown as neither what was before nor what was asked:
+    /// left as they are.
+    pub left: Vec<(Control, Side, Uuid)>,
 }

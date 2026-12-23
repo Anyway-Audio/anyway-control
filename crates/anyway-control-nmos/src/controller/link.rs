@@ -58,6 +58,8 @@ pub enum LinkFault {
     /// Its path is too long or has a fragment, or it has none where one
     /// is needed.
     BadPath,
+    /// Its address is not one the caller's peer filter admits.
+    NotAdmitted,
 }
 
 impl core::fmt::Display for LinkFault {
@@ -71,6 +73,7 @@ impl core::fmt::Display for LinkFault {
             LinkFault::Loopback => "link refused: loopback",
             LinkFault::Elsewhere => "link refused: not at its registry's address",
             LinkFault::BadPath => "link refused: its path",
+            LinkFault::NotAdmitted => "link refused: not an address that is allowed here",
         })
     }
 }
@@ -83,6 +86,53 @@ pub struct Link {
     /// The request target: the link's path and query, `/` when it has
     /// none.
     pub target: String,
+}
+
+/// The caller's peer filter: the addresses this program may call (the
+/// local subnets, and what a person allowed). This crate has no such
+/// list of its own, so whatever calls a device's link takes one of
+/// these, and gets an [`Admitted`] link only through it.
+pub trait PeerFilter {
+    /// Whether `addr` may be called.
+    fn admits(&self, addr: IpAddr) -> bool;
+}
+
+impl<F: Fn(IpAddr) -> bool> PeerFilter for F {
+    fn admits(&self, addr: IpAddr) -> bool {
+        self(addr)
+    }
+}
+
+/// A [`Link`] whose address the caller's [`PeerFilter`] admits: the only
+/// kind a call to a device is made from. There is no way to one but
+/// [`admit`].
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Admitted {
+    addr: SocketAddr,
+    target: String,
+}
+
+impl Admitted {
+    /// Where to connect.
+    pub fn addr(&self) -> SocketAddr {
+        self.addr
+    }
+
+    /// The request target.
+    pub fn target(&self) -> &str {
+        &self.target
+    }
+}
+
+/// Lets a checked link through the caller's peer filter.
+pub fn admit(link: Link, peers: &dyn PeerFilter) -> Result<Admitted, LinkFault> {
+    if !peers.admits(plain(link.addr.ip())) {
+        return Err(LinkFault::NotAdmitted);
+    }
+    Ok(Admitted {
+        addr: link.addr,
+        target: link.target,
+    })
 }
 
 /// An IPv4-mapped IPv6 address as the IPv4 address it is.

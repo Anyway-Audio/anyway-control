@@ -1917,7 +1917,7 @@ fn a_registry_without_paging_is_read_whole_by_full_walks_only() {
         if i == 1 {
             m.answer(now, id, Outcome::TooLarge { paging_until: None });
             // (Asked again in halves down to one, to no avail.)
-            for _ in 0..4 {
+            for _ in 0..6 {
                 let (id, target) = http(&mut m, now);
                 assert!(target.contains("/devices?"), "{target}");
                 m.answer(now, id, Outcome::TooLarge { paging_until: None });
@@ -1939,7 +1939,7 @@ fn a_registry_without_paging_is_read_whole_by_full_walks_only() {
     // This time the Nodes' list is too large whole: the three that were
     // held stay, since nothing says they are gone.
     m.answer(then, id, Outcome::TooLarge { paging_until: None });
-    for _ in 0..5 {
+    for _ in 0..7 {
         let (id, target) = http(&mut m, then);
         assert!(target.contains("/nodes?"), "{target}");
         m.answer(then, id, Outcome::TooLarge { paging_until: None });
@@ -2104,6 +2104,73 @@ fn a_walk_has_one_deadline_and_no_cap_on_what_it_reads() {
     answer_walk(&mut m, secs(0), &things, "9:0");
     assert_eq!(m.freshness(), Freshness::Live);
     assert_eq!((m.len(), m.left_out()), (3, 3));
+}
+
+#[test]
+fn a_walk_that_runs_out_of_time_still_removes_what_whole_kinds_no_longer_hold() {
+    // Fifth review: a registry too large to walk in five minutes. Every
+    // walk ends stale, and 200 Nodes that had left were still held an
+    // hour later: the removals that waited for the walk's end were
+    // dropped with it.
+    let mut config = Config::default();
+    config.page_limit = 1;
+    config.max_pages = 1_000_000;
+    let mut m = polled_with(config.clone());
+    answer_walk(&mut m, secs(0), &[thing(1)], "9:0");
+    // (One Node to a page: the second comes by the page after.)
+    let two = id_of(&thing(2));
+    let mut now = secs(0);
+    let mut seen_two = false;
+    let mut in_full = false;
+    let mut n = 100u32;
+    let mut calls = 0;
+    let stale = |m: &Mirror| {
+        matches!(
+            m.freshness(),
+            Freshness::Stale {
+                reason: StaleReason::WalkTooLong,
+                ..
+            }
+        )
+    };
+    while !stale(&m) {
+        let Some(Call::Http { id, target, .. }) = m.poll(now) else {
+            now = m.wake_at(now).expect("something is due");
+            continue;
+        };
+        calls += 1;
+        assert!(calls < 2_000, "the walk never ended");
+        let nodes = target.contains("/nodes?");
+        if target.contains("paging.order=update&paging.limit=1") {
+            m.answer(now, id, page(json!([]), "9:0"));
+        } else if !target.contains("paging.") {
+            m.answer(now, id, status(404));
+        } else if nodes && target.ends_with("paging.since=0:0") {
+            // A full walk begins. The first: two Nodes. Every later
+            // one: the second has left.
+            in_full = seen_two;
+            m.answer(now, id, page(json!([thing(1)]), "5:0"));
+        } else if nodes && !seen_two && target.ends_with("paging.since=5:0") {
+            seen_two = true;
+            m.answer(now, id, page(json!([thing(2)]), "6:0"));
+        } else if in_full && !nodes {
+            // The kinds after it never end: one more on every page.
+            n += 1;
+            now += Duration::from_millis(4_900);
+            m.answer(now, id, page(json!([thing(n)]), &format!("{n}:0")));
+        } else {
+            m.answer(now, id, page(json!([]), "9:0"));
+        }
+    }
+    assert!(seen_two && in_full);
+    // Stale, and the Node that left is held for the grace time yet.
+    assert!(m.get(Kind::Node, two).is_some());
+    assert!(!m.is_confirmed(Kind::Node, two));
+    // Then it goes, though no walk has ended since.
+    let later = now + config.grace + secs(1);
+    let _ = m.poll(later);
+    assert!(m.get(Kind::Node, two).is_none(), "still held");
+    assert!(m.get(Kind::Node, id_of(&thing(1))).is_some());
 }
 
 #[test]
@@ -2712,6 +2779,15 @@ fn crews_load_in_and_out_and_the_mirror_holds_what_the_registry_holds() {
 fn a_month_of_weekly_turnover_with_300_devices() {
     turnover(300, 4, 300, false);
     turnover(300, 4, 300, true);
+}
+
+/// The most devices of the ordinary profile, for a memory figure:
+/// `cargo test --release -p anyway-control-nmos --all-features --test mirror -- --ignored a_week_with_1024`
+#[test]
+#[ignore = "a long run, by hand"]
+fn a_week_with_1024_devices() {
+    turnover(1_024, 1, 1_024, false);
+    turnover(1_024, 1, 1_024, true);
 }
 
 #[test]
