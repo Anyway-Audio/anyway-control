@@ -209,8 +209,8 @@ after the review of the same day: the same counts.
 off for less than a second) never show a dead stream as healthy once one
 delay and one grace are over.
 
-**Memory**, by a counting allocator, on a 64-bit machine: the model 4 KB for
-each Receiver or Sender with all its messages at most; about 0.35 MB once
+**Memory**, by a counting allocator, on a 64-bit machine: the model 2.8 KB
+for each Receiver with a message in all four statuses; about 0.35 MB once
 for the descriptors, when a controller first asks for them; a session under
 1 KB in the model, 4 KiB of read buffer, and what waits for it. The largest
 answer (1 MiB) takes 5.7 MB while it is made.
