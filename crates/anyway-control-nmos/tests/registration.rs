@@ -171,6 +171,65 @@ fn registers_in_order_then_heartbeats() {
 }
 
 #[test]
+fn a_registry_that_forgets_the_node_in_a_long_interval_is_not_left_that_long_again() {
+    let (mut r, _) = registrar();
+    r.set_registries(vec![reg("a", 10)]);
+    r.set_heartbeat_interval(secs(1000));
+    drive(&mut r, secs(0), |c| {
+        assert_eq!(c.timeout, DEFAULT_HEARTBEAT, "no call is waited for longer");
+        ok(c)
+    });
+    assert_eq!(r.wake_at(), Some(secs(1000)), "as the system says");
+    let mut forgot = true;
+    drive(&mut r, secs(1000), |c| {
+        if what(c) == "HB" && std::mem::take(&mut forgot) {
+            Answer::Status(404)
+        } else {
+            ok(c)
+        }
+    });
+    assert!(r.is_registered());
+    assert_eq!(r.heartbeat_interval(), DEFAULT_HEARTBEAT);
+    assert_eq!(r.wake_at(), Some(secs(1005)));
+    // The same again from the same system changes nothing; another does.
+    r.set_heartbeat_interval(secs(1000));
+    assert_eq!(r.heartbeat_interval(), DEFAULT_HEARTBEAT);
+    r.set_heartbeat_interval(secs(10));
+    assert_eq!(r.heartbeat_interval(), secs(10));
+    // One under 5 s is not made longer by a 404.
+    r.set_heartbeat_interval(secs(2));
+    drive(&mut r, secs(1005), ok);
+    let mut forgot = true;
+    drive(&mut r, secs(1007), |c| {
+        if what(c) == "HB" && std::mem::take(&mut forgot) {
+            Answer::Status(404)
+        } else {
+            ok(c)
+        }
+    });
+    assert_eq!(r.heartbeat_interval(), secs(2));
+}
+
+#[test]
+fn another_registry_that_does_not_know_the_node_says_nothing_of_the_interval() {
+    let (mut r, _) = registrar();
+    r.set_registries(vec![reg("a", 10), reg("b", 20)]);
+    r.set_heartbeat_interval(secs(60));
+    drive(&mut r, secs(0), ok);
+    let mut asked = Vec::new();
+    drive(&mut r, secs(60), |c| {
+        asked.push(format!("{} {}", c.registry, what(c) == "HB"));
+        match (c.registry.as_str(), what(c) == "HB") {
+            ("a", _) => Answer::Failed,
+            (_, true) => Answer::Status(404),
+            _ => ok(c),
+        }
+    });
+    assert_eq!(asked[..2], ["a true", "b true"]);
+    assert_eq!(r.heartbeat_interval(), secs(60));
+}
+
+#[test]
 fn a_200_on_first_registration_deletes_and_registers_again() {
     let (mut r, all) = registrar();
     r.set_registries(vec![reg("a", 10)]);

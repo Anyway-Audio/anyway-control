@@ -134,6 +134,20 @@ test = false
 doc = false
 bench = false
 
+[[bin]]
+name = "channel_mapping"
+path = "fuzz_targets/channel_mapping.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "channel_map_device"
+path = "fuzz_targets/channel_map_device.rs"
+test = false
+doc = false
+bench = false
+
 [[example]]
 name = "make_seeds"
 path = "examples/make_seeds.rs"

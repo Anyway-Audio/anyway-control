@@ -10,7 +10,9 @@
 //! - The Node first, then Devices, Sources, Flows, Senders, Receivers
 //!   ("Referential Integrity"), then each change as it comes.
 //! - A heartbeat every [`interval`](Registrar::set_heartbeat_interval)
-//!   (5 s by default, or IS-09's `heartbeat_interval`).
+//!   (5 s by default, or IS-09's `heartbeat_interval`). A registry that has
+//!   forgotten the Node by the next one (`404`) keeps it for less than an
+//!   interval above 5 s: it is 5 s from then on, until another is set.
 //! - `200` on the first registration of the Node: the registry still
 //!   holds an old record, so the Node is deleted and registered again.
 //! - `400` (or another undocumented `4xx`): that request is not tried
@@ -65,6 +67,18 @@ pub struct Registry {
     pub pri: u32,
 }
 
+/// The TXT records of a service, the first of each key (RFC 6763 section
+/// 6.4).
+pub(crate) fn first_of_each<'a>(
+    txt: impl IntoIterator<Item = (&'a str, &'a str)>,
+) -> BTreeMap<&'a str, &'a str> {
+    let mut all = BTreeMap::new();
+    for (k, v) in txt {
+        all.entry(k).or_insert(v);
+    }
+    all
+}
+
 /// Why a discovered registry is not used.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Skipped {
@@ -91,7 +105,7 @@ impl Registry {
         txt: impl IntoIterator<Item = (&'a str, &'a str)>,
         development: bool,
     ) -> Result<Registry, Skipped> {
-        let txt: BTreeMap<&str, &str> = txt.into_iter().collect();
+        let txt = first_of_each(txt);
         let pri: u32 = txt
             .get("pri")
             .and_then(|v| v.trim().parse().ok())
@@ -133,7 +147,8 @@ pub struct Call {
     pub body: Option<Vec<u8>>,
     /// Give up after this long and answer [`Answer::Failed`]: the
     /// heartbeat interval, so a failover fits in the registry's garbage
-    /// collection window (IS-04 "Behaviour: Registration").
+    /// collection window (IS-04 "Behaviour: Registration"), and never more
+    /// than [`DEFAULT_HEARTBEAT`].
     pub timeout: Duration,
 }
 
@@ -215,6 +230,8 @@ pub struct Registrar {
     queue: VecDeque<Op>,
     in_flight: Option<Op>,
     interval: Duration,
+    /// As last set: `interval` is less once a registry forgot the Node.
+    interval_set: Duration,
     next_heartbeat: Option<Duration>,
     backoff: Duration,
     retry_at: Option<Duration>,
@@ -265,6 +282,7 @@ impl Registrar {
             queue: VecDeque::new(),
             in_flight: None,
             interval: DEFAULT_HEARTBEAT,
+            interval_set: DEFAULT_HEARTBEAT,
             next_heartbeat: None,
             backoff: BACKOFF_FIRST,
             retry_at: None,
@@ -277,12 +295,16 @@ impl Registrar {
     }
 
     /// The heartbeat interval (IS-09 `is04.heartbeat_interval`). Takes
-    /// effect from the next heartbeat.
+    /// effect from the next heartbeat. One above 5 s that a registry did not
+    /// keep the Node for is not taken up again until another is set.
     pub fn set_heartbeat_interval(&mut self, interval: Duration) {
-        self.interval = interval.max(Duration::from_secs(1));
+        let interval = interval.max(Duration::from_secs(1));
+        if interval != self.interval_set {
+            (self.interval, self.interval_set) = (interval, interval);
+        }
     }
 
-    /// The heartbeat interval.
+    /// The heartbeat interval in use.
     pub fn heartbeat_interval(&self) -> Duration {
         self.interval
     }
@@ -490,6 +512,9 @@ impl Registrar {
             (Op::Heartbeat, 200) if self.link == Link::New => self.up(now, name, false),
             (Op::Heartbeat, 200) => self.next_heartbeat = Some(now + self.interval),
             (Op::Heartbeat, 404) => {
+                if self.link == Link::Up {
+                    self.interval = self.interval.min(DEFAULT_HEARTBEAT);
+                }
                 self.events.push(Event::Forgotten(name));
                 self.reregister();
             }
@@ -676,7 +701,7 @@ impl Registrar {
             method,
             path,
             body,
-            timeout: self.interval,
+            timeout: self.interval.min(DEFAULT_HEARTBEAT),
         }
     }
 }

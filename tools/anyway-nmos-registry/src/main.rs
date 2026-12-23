@@ -8,14 +8,18 @@
 #![forbid(unsafe_code)]
 
 use std::net::{IpAddr, SocketAddr};
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyway_control_nmos::api::Cors;
 use anyway_control_nmos::id::Uuid;
+use anyway_control_nmos::is09::Global;
 use anyway_control_nmos::registry::{Config, Registry};
+use anyway_control_nmos::TaiTime;
 use anyway_control_nmos_net::peer::{PeerFilter, Prefix};
 use anyway_control_nmos_net::registry::{serve, Options};
+use anyway_control_nmos_net::TAI_OFFSET_SECS;
 use clap::Parser;
 
 /// An AMWA NMOS IS-04 registry: the Registration API and the Query API,
@@ -58,6 +62,12 @@ struct Args {
     /// give 0 to 99 for a registry that Nodes in use are to find.
     #[arg(long, default_value_t = 100)]
     priority: u32,
+    /// Serve an IS-09 System API too: the system's parameters, from this
+    /// JSON file (the `global` resource of IS-09: `id`, `label`, `is04`,
+    /// `ptp`...). Its `id` is the system's own UUID, made once and kept.
+    /// With no `version` in it, the time the file was last changed is used.
+    #[arg(long, value_name = "FILE")]
+    system: Option<PathBuf>,
     /// Print the licences of what the program holds, and stop.
     #[arg(long)]
     licences: bool,
@@ -79,6 +89,33 @@ fn instance_id(listen: SocketAddr) -> Uuid {
         &namespace,
         format!("{nanos}:{}:{listen}", std::process::id()).as_bytes(),
     )
+}
+
+/// The global resource of `--system`. What the file may leave out is
+/// filled: `version` from the time the file was last changed, `description`
+/// and `tags` empty.
+fn read_system(path: &Path) -> Result<Global, String> {
+    let fail = |e: String| format!("--system {}: {e}", path.display());
+    let text = std::fs::read(path).map_err(|e| fail(e.to_string()))?;
+    let changed = std::fs::metadata(path)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .unwrap_or_default();
+    system_from(&text, changed).map_err(fail)
+}
+
+fn system_from(text: &[u8], changed: Duration) -> Result<Global, String> {
+    let mut v: serde_json::Value = serde_json::from_slice(text).map_err(|e| e.to_string())?;
+    let o = v.as_object_mut().ok_or("not a JSON object")?;
+    if !o.contains_key("id") {
+        return Err("it has no id: give the system a UUID, made once and kept".into());
+    }
+    let tai = TaiTime::from_duration(changed + Duration::from_secs(TAI_OFFSET_SECS));
+    o.entry("version").or_insert_with(|| tai.to_string().into());
+    o.entry("description").or_insert_with(|| "".into());
+    o.entry("tags").or_insert_with(|| serde_json::json!({}));
+    Global::from_json(v.to_string().as_bytes())
 }
 
 async fn run(args: Args) -> Result<(), String> {
@@ -114,6 +151,20 @@ async fn run(args: Args) -> Result<(), String> {
     } else {
         Cors::Listed(listed)
     };
+    config.system = args.system.as_deref().map(read_system).transpose()?;
+    if let Some(g) = &config.system {
+        eprintln!(
+            "serving an IS-09 System API: system {} (\"{}\"), PTP domain {}, a heartbeat every {} s",
+            g.core.id, g.core.label, g.ptp.domain_number, g.is04.heartbeat_interval
+        );
+        if u64::from(g.is04.heartbeat_interval) * 2 > args.expiry {
+            eprintln!(
+                "warning: Nodes are told to send a heartbeat every {} s and are removed after {} s without one (--expiry): one lost heartbeat may remove a Node",
+                g.is04.heartbeat_interval, args.expiry
+            );
+        }
+    }
+    let system = config.system.is_some();
     let instance = config.instance;
     let registry = Registry::new(config)?;
     let listener = tokio::net::TcpListener::bind(args.listen)
@@ -149,8 +200,13 @@ async fn run(args: Args) -> Result<(), String> {
             );
         }
         let name = format!("Anyway registry {}", &instance.to_string()[..8]);
-        let a =
-            anyway_control_nmos_net::announce::start(interface, at.port(), &name, args.priority)?;
+        let a = anyway_control_nmos_net::announce::start(
+            interface,
+            at.port(),
+            &name,
+            args.priority,
+            system,
+        )?;
         eprintln!(
             "advertising \"{name}\" by multicast DNS on {interface}, priority {}",
             args.priority
@@ -190,6 +246,35 @@ async fn main() -> ExitCode {
         Err(e) => {
             eprintln!("error: {e}");
             ExitCode::FAILURE
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_system_file_says_who_it_is_and_the_rest_is_filled() {
+        let text = br#"{"id": "3b8be755-08ff-452b-b217-c9151eb21193", "label": "Plant",
+            "is04": {"heartbeat_interval": 5},
+            "ptp": {"announce_receipt_timeout": 3, "domain_number": 127}}"#;
+        let g = system_from(text, Duration::from_secs(1_000)).unwrap();
+        assert_eq!(g.core.version.to_string(), "1037:0");
+        let given = String::from_utf8(text.to_vec()).unwrap();
+        let given = given.replacen('{', r#"{"version": "7:0","#, 1);
+        let g = system_from(given.as_bytes(), Duration::from_secs(1_000)).unwrap();
+        assert_eq!(g.core.version.to_string(), "7:0");
+        for bad in [
+            "[]",
+            "{}",
+            r#"{"id": "x"}"#,
+            &given.replace(": 127", ": 128"),
+        ] {
+            assert!(
+                system_from(bad.as_bytes(), Duration::ZERO).is_err(),
+                "{bad}"
+            );
         }
     }
 }

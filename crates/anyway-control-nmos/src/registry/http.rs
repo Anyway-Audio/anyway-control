@@ -15,6 +15,7 @@ use crate::api::{HttpResponse, Request};
 use crate::guard;
 use crate::id::Uuid;
 use crate::is05::NmosError;
+use crate::is09;
 use crate::json_memory::check_body;
 use crate::tai::TaiTime;
 
@@ -78,6 +79,12 @@ impl Registry {
             content_type: req.content_type,
         };
         let (path, raw_query) = query::split_target(req.target);
+        if let Some(global) = &self.config.system {
+            let mut seg = path.split('/').filter(|s| !s.is_empty());
+            if (seg.next(), seg.next()) == (Some("x-nmos"), Some("system")) {
+                return is09::handle(req, global, &self.config.cors, &self.config.host_names);
+            }
+        }
         let mut r = match guard::check_source(&checked, &self.config.cors, &self.config.host_names)
         {
             Err(e) => err(e),
@@ -126,7 +133,11 @@ impl Registry {
         let versions: Vec<&str> = versions.iter().map(String::as_str).collect();
         match seg {
             [] => self.read(req, list(&["x-nmos/"])),
-            ["x-nmos"] => self.read(req, list(&["query/", "registration/"])),
+            ["x-nmos"] => {
+                let mut all = vec!["query/", "registration/"];
+                all.extend(self.config.system.as_ref().map(|_| "system/"));
+                self.read(req, list(&all))
+            }
             ["x-nmos", "registration"] | ["x-nmos", "query"] => self.read(req, list(&versions)),
             ["x-nmos", api @ ("registration" | "query"), v, rest @ ..] => {
                 let Some(v) = v

@@ -1,0 +1,3 @@
+{"inputs":{"rx1":{"properties":{"name":"Rx 1","description":""},"parent":{"id":"5a5a5a5a-0000-4000-8000-000000000001","type":"receiver"},"channels":[{"label":"1"},{"label":"2"}],"caps":{"reordering":false,"block_size":2}}},"outputs":{"spk":{"properties":{"name":"Speakers","description":""},"source_id":null,"channels":[{"label":"L"},{"label":"R"}],"caps":{"routable_inputs":["rx1",null]}}}}
+{"activation":{"mode":null,"requested_time":null,"activation_time":null},"map":{"spk":{"0":{"input":null,"channel_index":null},"1":{"input":null,"channel_index":null}}}}
+{"code":400,"error":"no","debug":null}
