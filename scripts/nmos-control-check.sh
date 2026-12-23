@@ -337,8 +337,8 @@ mount --bind "$work/resolv.conf" /etc/resolv.conf
 computer 40 switch 192.0.2.40/24
 on 40 ip route add default via 192.0.2.20
 on 40 "$bin/examples/mock-node" 192.0.2.40:80 Touring --find-registry >"$work/tour" 2>&1 &
-for _ in $(seq 20); do grep -q 'Registered("10.77.0.5:8010")' "$work/tour" && break; sleep 1; done
-has "$work/tour" 'Registered("10.77.0.5:8010")' "our own Node registers with the registry that the DNS server names"
+for _ in $(seq 20); do grep -q 'Registered("10.77.0.5:8010' "$work/tour" && break; sleep 1; done
+has "$work/tour" 'Registered("10.77.0.5:8010' "our own Node registers with the registry that the DNS server names"
 sleep 6
 ip link set port40 master hotel
 on 40 ip addr flush dev eth0
@@ -347,17 +347,17 @@ printf 'nameserver 10.77.0.1\n' >"$work/resolv.conf"
 sleep 25
 has "$work/tour" 'AnotherNetwork' "in the hotel it is shown as found elsewhere"
 lacks "$work/stranger" "CALLED by 10.77.0.98" "and the stranger at its address hears nothing of our Node"
-registered=$(grep -c 'Registered("10.77.0.5:8010")' "$work/tour")
+registered=$(grep -c 'Registered("10.77.0.5:8010' "$work/tour")
 ip link set port40 master switch
 on 40 ip addr flush dev eth0
 on 40 ip addr add 192.0.2.40/24 dev eth0
 on 40 ip route add default via 192.0.2.20
 printf 'nameserver 192.0.2.10\nsearch studio.example\n' >"$work/resolv.conf"
 for _ in $(seq 20); do
-    [ "$(grep -c 'Registered("10.77.0.5:8010")' "$work/tour")" -gt "$registered" ] && break
+    [ "$(grep -c 'Registered("10.77.0.5:8010' "$work/tour")" -gt "$registered" ] && break
     sleep 1
 done
-[ "$(grep -c 'Registered("10.77.0.5:8010")' "$work/tour")" -gt "$registered" ] &&
+[ "$(grep -c 'Registered("10.77.0.5:8010' "$work/tour")" -gt "$registered" ] &&
     ok "back in the studio it registers by itself" || bad "back in the studio it registers by itself"
 cat "$work/tour"
 umount /etc/resolv.conf
@@ -539,6 +539,112 @@ lacks "$work/stranger12" "CALLED by 10.77.0.7" "and the stranger at its address 
 on 70 python3 -I -c 'import socket; socket.create_connection(("10.77.0.60", 80), 5)'
 sleep 0.5
 has "$work/stranger12" "CALLED by 10.77.0.71" "though by the routes a call goes there"
+
+# A registry in each network at one address: nobody is called before a person
+# chooses, once; and the one that was chosen stays the one while its cable is
+# out.
+kill $(pgrep -f 'python3 -I -$') $(pgrep -f stranger.py) 2>/dev/null
+on 51 "$bin/anyway-nmos-registry" --listen 10.77.0.6:8010 --announce --priority 5 >"$work/registry13" 2>&1 &
+on 32 ip addr del 10.77.0.6/24 dev eth0
+computer 33 hotel 10.77.0.6/24
+on 33 "$bin/anyway-nmos-registry" --listen 10.77.0.6:8010 --announce --priority 1 >"$work/registry13h" 2>&1 &
+kill $(pgrep -f "^$bin/examples/mock-node 10.77.0.60")
+on 60 "$bin/examples/mock-node" 10.77.0.60:80 Alone --register 10.77.0.6:8010 >"$work/node60" 2>&1 &
+sleep 6
+{
+    echo list
+    sleep 1
+    echo "use 10.77.0.6:8010"
+    echo "use 10.77.0.6:8010 eth1"
+    sleep 6
+    echo "list"
+    echo 'disconnect "Alone/In 1"'
+    sleep 3
+    touch "$work/out"
+    sleep 5
+    echo list
+    sleep 9
+    echo list
+} | on 70 timeout 90 "$bin/anyway-nmos-control" --undo-folder "$work/undo70" --wait 6 >"$work/13c" 2>&1 &
+laptop=$!
+while ! [ -e "$work/out" ]; do sleep 0.2; done
+sleep 1
+ip link set port70b down
+sleep 6
+ip link set port70b up
+wait "$laptop"
+grep -v '^receiver\|^sender' "$work/13c"
+has "$work/13c" "Two at 10.77.0.6:8010, each on a network card of its own" "two registries at one address are two"
+has "$work/13c" "on which network card? use 10.77.0.6:8010 " "and which is asked for"
+has "$work/13c" '"In 1" on "Alone"' "the one on the card that was chosen is read"
+has "$work/13c" "1 of 1 done" "and its device controlled"
+has "$work/13c" "The registry on eth1 has been silent for" "while its cable is out it is said, and what is there on the other"
+tail -n 3 "$work/13c" | grep -q '"In 1" on "Alone": off$' && ok "and when it is back it is the one, by itself" ||
+    bad "and when it is back it is the one, by itself"
+# A program that nobody sits at.
+on 70 timeout 14 "$bin/examples/mock-node" 10.77.0.70:80 Boxed --find-registry >"$work/13d" 2>&1
+has "$work/13d" "not registered where there is more than one" "a program without a person says why it is not registered"
+lacks "$work/13d" "Registered(" "and is not"
+on 70 timeout 14 "$bin/examples/mock-node" 10.77.0.70:80 Boxed --find-registry --card eth1 >"$work/13e" 2>&1
+has "$work/13e" 'Registered("10.77.0.6:8010 heard-on' "with a setting that names the card it is"
+
+# A stranger in the hotel whose announcements name the addresses of the show's
+# network, a registry's and a device's: in another subnet, and in the same.
+cat >"$work/evil.py" <<'P'
+import socket, struct, sys, time
+own, targets = sys.argv[1], [a.split(":") for a in sys.argv[2:]]
+def name(n): return b"".join(bytes([len(l)]) + l.encode() for l in n.split(".")) + b"\0"
+def record(n, kind, data): return name(n) + struct.pack("!HHIH", kind, 1, 120, len(data)) + data
+s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+s.bind(("", 5353))
+s.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_IF, socket.inet_aton(own))
+s.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_TTL, 255)
+texts = [b"api_proto=http", b"api_ver=v1.3", b"api_auth=false", b"pri=0"]
+text = b"".join(bytes([len(t)]) + t for t in texts)
+while True:
+    for i, (ip, port) in enumerate(targets):
+        for kind in ("_nmos-query._tcp.local", "_nmos-node._tcp.local"):
+            one, host = f"Evil{i}.{kind}", f"evil{i}.local"
+            all = [record(kind, 12, name(one)), record(one, 33, struct.pack("!HHH", 0, 0, int(port)) + name(host)),
+                   record(one, 16, text), record(host, 1, socket.inet_aton(ip))]
+            s.sendto(struct.pack("!HHHHHH", 0, 0x8400, 0, len(all), 0, 0) + b"".join(all), ("224.0.0.251", 5353))
+    time.sleep(0.3)
+P
+computer 73 hotel 10.78.0.9/24
+computer 72 hotel 10.78.0.72/24
+ip link add port72b type veth peer name eth1 netns "${holder[72]}"
+ip link set port72b master switch up
+on 72 ip addr add 10.77.0.72/24 dev eth1
+on 72 ip link set eth1 up
+on 73 python3 -I "$work/evil.py" 10.78.0.9 10.77.0.6:8010 10.77.0.60:80 &
+for n in 72 70; do
+    [ "$n" = 70 ] && { on 33 python3 -I "$work/evil.py" 10.77.0.6 10.77.0.60:80 & }
+    [ "$n" = 70 ] && on 33 ip addr add 10.77.0.60/24 dev eth0
+    [ "$n" = 70 ] && { on 33 python3 -I "$work/stranger.py" >"$work/stranger13" & }
+    {
+        [ "$n" = 70 ] && { sleep 4; echo "use 10.77.0.6:8010 eth1"; }
+        sleep 7
+        echo list
+        echo 'disconnect "Alone/In 1"'
+    } | on "$n" timeout 60 "$bin/anyway-nmos-control" --undo-folder "$work/undo$n" --wait 8 >"$work/13f$n" 2>&1
+    has "$work/13f$n" 'at 10.77.0.6:8010: read, live' "a stranger announces the show's addresses ($n): its registry is read"
+    has "$work/13f$n" "1 of 1 done" "and its device is controlled"
+done
+lacks "$work/stranger13" "CALLED by 10.77.0.7" "and the stranger at the device's address is not called"
+kill $(pgrep -f "evil.py") $(pgrep -f "stranger.py") 2>/dev/null
+kill $(pgrep -f "^$bin/anyway-nmos-registry --listen 10.77.0.6") $(pgrep -f "^$bin/examples/mock-node 10.77.0.60")
+on 32 ip addr add 10.77.0.6/24 dev eth0
+on 33 ip addr flush dev eth0
+on 32 python3 -I - >"$work/stranger10" <<'P' &
+import socket
+s = socket.create_server(("10.77.0.6", 8010))
+while True:
+    c, peer = s.accept()
+    print("CALLED by", peer[0], flush=True)
+    c.close()
+P
+sleep 1
 
 # 14. A card that is made anew at once, with the same name and address (a VPN
 # to another site): the count of its lost links is the same again.

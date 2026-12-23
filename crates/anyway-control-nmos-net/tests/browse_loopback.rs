@@ -14,6 +14,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use anyway_control_nmos::controller::link::{At, Via};
 use anyway_control_nmos::controller::mirror::{Config, Failure};
 use anyway_control_nmos::controller::sources::{Limits, Standing};
 use anyway_control_nmos_net::controller::browse::{
@@ -65,12 +66,7 @@ impl Transport for Nobody {
         Box::pin(async { HttpEnd::Failed(Failure::NoConnection) })
     }
 
-    fn open(
-        &self,
-        _: SocketAddr,
-        _: String,
-        _: Duration,
-    ) -> Later<'static, Option<Box<dyn Socket>>> {
+    fn open(&self, _: At, _: String, _: Duration) -> Later<'static, Option<Box<dyn Socket>>> {
         Box::pin(async { None })
     }
 }
@@ -98,7 +94,7 @@ const GOOD: [&str; 4] = [
 ];
 
 fn read(r: &Reader) -> Vec<SocketAddr> {
-    r.with(|s| s.mirrors().map(|m| m.source().addr).collect())
+    r.with(|s| s.mirrors().map(|m| m.source().addr.addr).collect())
 }
 
 fn all() -> Admits {
@@ -352,7 +348,10 @@ async fn the_dns_server_is_asked_first_and_multicast_when_it_names_none() {
 
     // The server names one, and it answers: no other is looked for.
     let names = |to: &ToRegister| -> Vec<String> {
-        to.list().borrow().iter().map(|r| r.name.clone()).collect()
+        {
+            let of = |name: &str| At::from_name(name).unwrap().addr.to_string();
+            to.list().borrow().iter().map(|r| of(&r.name)).collect()
+        }
     };
     let by_dns = BY_DNS.to_string();
     let config = dns_server(Arc::new(AtomicU64::new(1)));
@@ -364,7 +363,7 @@ async fn the_dns_server_is_asked_first_and_multicast_when_it_names_none() {
     });
     tokio::time::sleep(MULTICAST_AFTER * 3).await;
     assert_eq!(names(&to), std::slice::from_ref(&by_dns));
-    assert_eq!(door.may_call(BY_DNS.ip()), Some(true));
+    assert!(door.is_named_by_dns(BY_DNS.ip()));
     drop(to);
 
     // It names one that does not answer. Here we depart from IS-04: the other
@@ -379,7 +378,8 @@ async fn the_dns_server_is_asked_first_and_multicast_when_it_names_none() {
     wait("to read: the server's is tried first", || {
         read(&r) == [BY_DNS]
     });
-    let listed = || -> Vec<SocketAddr> { look.listed().iter().map(|l| l.registry.addr).collect() };
+    let listed =
+        || -> Vec<SocketAddr> { look.listed().iter().map(|l| l.registry.addr.addr).collect() };
     wait("to read: both are listed", || {
         listed() == [BY_DNS, at(49210)] || listed() == [at(49210), BY_DNS]
     });
@@ -442,7 +442,14 @@ async fn a_list_and_the_search_do_not_wait_for_each_other() {
             let (rounds, over) = (Arc::clone(&rounds), Arc::clone(&over));
             std::thread::spawn(move || {
                 while over.load(Ordering::Relaxed) == 0 {
-                    r.with(|_| assert_eq!(door.may_call(BY_DNS.ip()), Some(true)));
+                    r.with(|_| assert!(door.is_named_by_dns(BY_DNS.ip())));
+                    let addr = BY_DNS;
+                    r.with(|_| {
+                        door.way(At {
+                            addr,
+                            via: Via::Routes,
+                        })
+                    });
                     rounds.fetch_add(1, Ordering::Relaxed);
                 }
             })

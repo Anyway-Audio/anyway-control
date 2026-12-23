@@ -123,7 +123,6 @@
 //! cleaned of control characters before they are given out.
 
 use std::collections::{BTreeMap, VecDeque};
-use std::net::SocketAddr;
 use std::ops::Bound;
 use std::time::Duration;
 
@@ -131,6 +130,7 @@ use serde::de::{DeserializeSeed, IgnoredAny, MapAccess, SeqAccess, Visitor};
 use serde::Deserialize;
 use serde_json::value::RawValue;
 
+use super::link::At;
 pub use super::link::LinkFault;
 use super::link::{self, Link};
 use super::{clean, Kind};
@@ -338,7 +338,7 @@ pub struct Source {
     /// Its address: a literal, as found by discovery or given by a
     /// person. Every call goes there, and a WebSocket to the same
     /// address only.
-    pub addr: SocketAddr,
+    pub addr: At,
 }
 
 /// An HTTP call, numbered by the mirror.
@@ -376,7 +376,7 @@ pub enum Call {
         /// Its number.
         socket: SocketId,
         /// Where: the source's own IP address.
-        addr: SocketAddr,
+        addr: At,
         /// The request target.
         target: String,
         /// The most bytes of the first message: a larger one closes the

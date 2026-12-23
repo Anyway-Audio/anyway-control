@@ -132,7 +132,7 @@ fn usable(a: &Announced, b: &Registries, now: Duration) -> Vec<SocketAddr> {
     let good = registries.filter(|f| f.not_used.is_none() && f.priority < DEVELOPMENT_PRIORITY);
     a.found_nodes()
         .into_iter()
-        .chain(good.map(|f| f.addr))
+        .chain(good.map(|f| f.addr.addr))
         .collect()
 }
 

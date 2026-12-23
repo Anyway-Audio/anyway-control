@@ -47,12 +47,13 @@
 use core::fmt;
 use core::time::Duration;
 use std::collections::{BTreeMap, BTreeSet};
-use std::net::{IpAddr, SocketAddr};
+use std::net::IpAddr;
 
 use super::connect::{
     Call, CallId, Config, Control, IdentifiedBy, Item, Now, Operation, OperationFault, Outcome,
     Reply, Side, When, FILE_EVERY,
 };
+use super::link::At;
 use crate::id::Uuid;
 
 /// One change of a [`Take`].
@@ -118,7 +119,7 @@ pub struct Line {
     /// Which it is.
     pub side: Side,
     /// Its device's Connection API.
-    pub addr: SocketAddr,
+    pub addr: At,
     /// What happened.
     pub outcome: Outcome,
 }
@@ -141,7 +142,7 @@ pub struct Report {
     /// The devices that could not be asked who they are, and were taken
     /// for the right ones because they list the very Receiver or Sender
     /// ([`IdentifiedBy::ListAlone`]).
-    pub by_list_alone: Vec<SocketAddr>,
+    pub by_list_alone: Vec<At>,
 }
 
 impl Report {
@@ -526,7 +527,7 @@ impl Take {
 /// file that many Receivers need is read once for all of them, and at most
 /// once in [`FILE_EVERY`].
 #[derive(Clone, Debug, Default)]
-struct Files(BTreeMap<(SocketAddr, String), File>);
+struct Files(BTreeMap<(At, String), File>);
 
 #[derive(Clone, Debug)]
 struct File {

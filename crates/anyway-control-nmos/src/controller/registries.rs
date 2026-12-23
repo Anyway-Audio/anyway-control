@@ -315,7 +315,7 @@ impl Registries {
                 let public = by_dns && !is_private(addr.ip());
                 let public = public.then_some(NotUsed::NotPrivate);
                 let found = Found {
-                    addr: *addr,
+                    addr: (*addr).into(),
                     priority: offer.priority,
                     not_used: elsewhere.or(public).or(offer.not_used),
                     named: false,

@@ -55,6 +55,10 @@ struct Args {
     /// servers and by multicast DNS.
     #[arg(long, conflicts_with = "register")]
     find_registry: bool,
+    /// Of registries at one address on two network cards the one on this card
+    /// (its name, or its own address), and none that is found on another.
+    #[arg(long, value_name = "CARD", requires = "find_registry")]
+    card: Option<String>,
     /// Announce it by multicast DNS.
     #[arg(long)]
     announce: bool,
@@ -91,7 +95,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             let door = door.clone();
             move |to: SocketAddr| {
                 let by_filter = || !to.ip().is_loopback() && filter.admits(to.ip());
-                door.may_call(to.ip()).unwrap_or_else(by_filter)
+                by_filter() || door.is_named_by_dns(to.ip())
             }
         };
         let live: Arc<Mutex<Option<SocketAddr>>> = Arc::default();
@@ -107,18 +111,26 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             },
             u64::from(std::process::id()),
         )?;
-        let by = door.clone();
-        let client = Client::new(may).with_interfaces(move |to| by.through(to.ip()));
-        let net = Arc::new(Network::new(client));
+        to.set_card(args.card.as_deref());
+        let ways = Arc::new(move |to| door.way(to));
+        let net = Arc::new(Network::new(Client::new(may)).with_ways(ways));
         node.register_with(to.list(), net, live);
         let to = Arc::new(to);
         let shown = Arc::clone(&to);
         std::thread::spawn(move || {
             // What a screen would show, when it changes.
-            let mut before = Vec::new();
+            let (mut before, mut asks) = (Vec::new(), Vec::new());
             loop {
+                // (Nobody sits here: which one is said by --card.)
+                let now: Vec<_> = (shown.choices().into_iter())
+                    .map(|c| (c.addr, c.away.map(|(card, _)| card), c.there))
+                    .collect();
+                if now != asks {
+                    println!("not registered where there is more than one: {now:?}");
+                    asks = now;
+                }
                 let now: Vec<_> = (shown.listed().into_iter())
-                    .map(|l| (l.registry.addr, l.registry.not_used, l.way))
+                    .map(|l| (l.registry.addr.addr, l.registry.not_used, l.way))
                     .collect();
                 if now != before {
                     println!("registries: {now:?}");

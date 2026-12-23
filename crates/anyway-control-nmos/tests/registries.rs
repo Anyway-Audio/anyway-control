@@ -42,7 +42,7 @@ fn listed_at(b: &Registries, now: Duration) -> Vec<(SocketAddr, Option<NotUsed>)
     let all = b.list(now).into_iter();
     all.map(|f| {
         assert!(!f.named);
-        (f.addr, f.not_used)
+        (f.addr.addr, f.not_used)
     })
     .collect()
 }
@@ -63,7 +63,7 @@ fn with_priority(label: &str, addresses: &[SocketAddr], priority: u32) -> Announ
 
 fn ranked(b: &Registries, now: Duration) -> Vec<(SocketAddr, u32)> {
     let all = b.list(now).into_iter();
-    all.map(|f| (f.addr, f.priority)).collect()
+    all.map(|f| (f.addr.addr, f.priority)).collect()
 }
 
 const NOBODY: fn(SocketAddr) -> bool = |_| false;

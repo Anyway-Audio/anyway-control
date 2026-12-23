@@ -23,3 +23,5 @@ pub mod order;
 pub mod reader;
 pub mod taker;
 pub mod transport;
+#[cfg(feature = "browse")]
+mod ways;
