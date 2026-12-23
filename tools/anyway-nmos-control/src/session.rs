@@ -572,6 +572,11 @@ impl Session {
                 // or a busy computer, is not one that is out.)
                 let early = begun.elapsed() < ASKED_AGAIN;
                 let none = early && self.out_of_reach().is_some() && self.has_nothing();
+                // (Nothing is read before a person has chosen: said at once, and
+                // not after the wait.)
+                if self.is_asking() {
+                    return;
+                }
                 if is_ready() && !none && (found.is_none() || since.elapsed() >= NO_MORE_NODES) {
                     return;
                 }
@@ -580,6 +585,9 @@ impl Session {
             }
         };
         if tokio::time::timeout(self.wait, wait).await.is_ok() {
+            if self.is_asking() {
+                return Err("nothing is read before you choose: list says what".into());
+            }
             // A registry that never answered has given no list to look in.
             let away = self.out_of_reach().filter(|_| self.has_nothing());
             return away.map_or(Ok(()), Err);
@@ -593,6 +601,12 @@ impl Session {
                 self.wait.as_secs()
             )
         })
+    }
+
+    /// Whether nothing is read, for a person has to choose first.
+    fn is_asking(&self) -> bool {
+        let asks = self.look.as_ref().is_some_and(|l| !l.choices().is_empty());
+        asks && self.reader.with(|s| s.mirrors().next().is_none())
     }
 
     /// Whether no sender and no receiver is listed.
