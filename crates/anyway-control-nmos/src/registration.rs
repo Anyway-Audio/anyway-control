@@ -419,6 +419,10 @@ impl Registrar {
             self.link = Link::New;
             self.next_heartbeat = None;
         }
+        if self.current.is_none() && self.pick().is_some() {
+            // One that has not failed: the wait was for those that have.
+            self.retry_at = None;
+        }
         if self.registries.is_empty() {
             self.events.push(Event::NoRegistry);
         }

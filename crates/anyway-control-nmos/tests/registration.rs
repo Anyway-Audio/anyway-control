@@ -878,6 +878,30 @@ fn when_the_registry_in_use_goes_away_the_ones_that_failed_before_are_asked_agai
     }
 }
 
+/// All failed, and a long wait has begun: one that comes back, or a new one,
+/// has not failed, and is asked at the next poll.
+#[test]
+fn a_registry_that_comes_to_the_list_does_not_wait_for_those_that_failed() {
+    for name in ["b", "c"] {
+        let (mut r, _) = registrar();
+        r.set_registries(vec![reg("a", 10), reg("b", 20)]);
+        let dead = |_: &Call| Answer::Failed;
+        let mut now = secs(0);
+        for _ in 0..8 {
+            drive(&mut r, now, dead);
+            now = r.wake_at().unwrap();
+        }
+        drive(&mut r, now, dead);
+        r.set_registries(vec![reg("a", 10)]);
+        assert!(r.wake_at().unwrap() > now + BACKOFF_MAX / 4);
+        assert!(r.poll(now).is_none(), "nothing new: the wait goes on");
+        r.set_registries(vec![reg("a", 10), reg(name, 20)]);
+        let calls = drive(&mut r, now, ok);
+        assert!(calls[0].ends_with(&format!("@{name}")), "{calls:?}");
+        assert!(r.is_registered());
+    }
+}
+
 /// What a registry of the model holds.
 #[derive(Default)]
 struct Held {
@@ -973,6 +997,28 @@ fn with_a_registry_that_answers_the_node_is_registered_in_the_end() {
                     r.answer(now, a);
                 }
                 now += Duration::from_millis(roll(4_000));
+                // One that has come back to the list since it last failed is
+                // asked at the next poll.
+                if roll(4) == 0 && !r.is_registered() {
+                    let i = roll(3) as usize;
+                    listed[i] = false;
+                    list(&mut r, &listed);
+                    (listed[i], up[i]) = (true, true);
+                    list(&mut r, &listed);
+                    let mut asked = false;
+                    for _ in 0..4 {
+                        let Some(c) = r.poll(now) else { break };
+                        asked |= at(&c) == i;
+                        let i = at(&c);
+                        let a = if up[i] {
+                            held[store(i)].answer(&c)
+                        } else {
+                            Answer::Failed
+                        };
+                        r.answer(now, a);
+                    }
+                    assert!(asked || r.is_registered(), "seed {seed}: {i} not asked");
+                }
             }
             // From here on nothing changes. The longest wait, and the
             // heartbeats after it.
