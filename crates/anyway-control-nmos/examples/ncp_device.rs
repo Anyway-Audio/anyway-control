@@ -206,6 +206,7 @@ async fn main() -> std::io::Result<()> {
     });
     loop {
         let (stream, peer) = listener.accept().await?;
+        stream.set_nodelay(true)?;
         let (ncp, api) = (ncp.clone(), api.clone());
         tokio::spawn(async move {
             let mut stream = Pieces::new(stream);

@@ -60,7 +60,7 @@ boon = "0.6.1"
 # what the hand-written check admits (tests/multicast_pattern.rs).
 regex = "1.13.2"
 # The sessions' test and example (feature is12-net).
-tokio = { version = "1.44", default-features = false, features = ["io-util", "macros", "net", "rt", "rt-multi-thread", "time"] }
+tokio = { version = "1.44", default-features = false, features = ["io-util", "macros", "net", "rt", "rt-multi-thread", "test-util", "time"] }
 
 [[test]]
 name = "registry"
