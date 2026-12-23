@@ -10,6 +10,12 @@ note were written under the old names and stay as written.
 ## Unreleased
 
 - **Fixed** (`anyway-control-nmos`): what a registry refused for want of its parent (a Sender whose Device it had refused) is sent once it takes the parent. It stayed missing until it changed itself.
+- **Added** (`anyway-control-nmos`, feature `controller`): before the first change to a device its Node API is asked who it is, and nothing is sent when that is not the Node the registry names; a device without one must list the very Receiver or Sender, and the result says so.
+- **Changed** (`anyway-control-nmos`, feature `controller`): a change says which Receiver or Sender the person saw (`Item::on`, `Target`), and is not sent when that is another by now. `Operation::new`, `Take::new` and `compare` take a `Now` (`AsHeld` for a mirror or all sources) in place of a function. Who answers at a device's address is asked again while changes are still to go out.
+- **Added** (`anyway-control-nmos`, feature `controller`): `controller::sources::Sources`, which registries and Nodes are read. The registries a person named, side by side; with none named exactly one that was found, as IS-04 has it, replaced only when it is out; the Nodes themselves only when there is no registry. What a source that is out holds stays in the list, not confirmed, and nothing is taken there. Two named registries that differ on a device, a transport file or a label are a conflict, and nothing is taken until they agree.
+- **Added** (`anyway-control-nmos-net`, feature `controller`): the tasks that read the registries and Nodes (`controller::reader::Reader`) and carry out a Take (`controller::taker::carry_out`), over a transport given to them.
+- **Added** (`anyway-control-nmos-net`, feature `browse`): `controller::browse` finds registries, and Nodes where there is none, by multicast DNS, and announces nothing. What still answers stays listed when its announcement ends. DNS-SD over unicast DNS is not supported: name such a registry.
+- **Added** (`anyway-control-nmos`): `registration::Registrar::restart`, and `controller::switches::Switches` (feature `controller`): looking and showing, each turned on and off while a program runs, in an order in which nothing is announced that is not served.
 
 ## 0.1.0-beta.11 (2026-12-23), IS-12 status monitoring, IS-08 channel mapping, IS-09 system settings, the controller's side of NMOS (a library, no network client yet)
 

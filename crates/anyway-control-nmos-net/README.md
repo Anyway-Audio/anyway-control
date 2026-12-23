@@ -27,6 +27,16 @@ AMWA NMOS over the network, with tokio. The rules and the answers are
   multicast DNS, through `anyway-dns`. Only when the program asks for it.
   Beside them, if the program serves an IS-09 System API and says so
   (`announce::start`'s `system`), `_nmos-system._tcp`.
+- **The controller's tasks** (feature `controller`): `reader::Reader` reads
+  registries and Nodes and keeps the one list of them current;
+  `taker::carry_out` carries out a Take or an undo. Both work over a
+  `transport::Transport` that the program gives: there is none over real
+  sockets here yet.
+- **Finding** (feature `browse`): `controller::browse::Look` finds
+  registries, and Nodes where there is none, by multicast DNS for the
+  `Reader`; `ToRegister` finds the registries to register one's own Node
+  with. Looking announces nothing. A registry announced by unicast DNS is
+  not found: name it.
 
 ## What it does not do
 

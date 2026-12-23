@@ -15,13 +15,51 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use anyway_control_nmos::controller::connect::{
-    control_of, disconnect_patch, Call, CallId, Config, Control, Failure, Item, Operation, Outcome,
-    Reply, Shown, Side, When,
+    control_of, disconnect_patch, Call, CallId, Config, Control, Failure, Item, Now, Operation,
+    Outcome, Reply, Shown, Side, Target, When,
 };
 use anyway_control_nmos::controller::take::{Entry, Take, DEVICES_AT_ONCE, KEPT_BYTES};
 use anyway_control_nmos::Uuid;
 use counting::{NOW, PEAK};
 use serde_json::json;
+
+/// What is held now: each Sender by this, and every Receiver by the word of
+/// the changes themselves.
+struct Is<F>(F, std::collections::BTreeMap<Uuid, Target>);
+
+impl<F: Fn(Uuid) -> Option<Shown>> Now for Is<F> {
+    fn sender(&self, id: Uuid) -> Option<Shown> {
+        (self.0)(id)
+    }
+
+    fn target(&self, _: Side, id: Uuid) -> Option<Target> {
+        self.1.get(&id).cloned()
+    }
+}
+
+/// A Receiver as a person saw it.
+fn seen(control: &Control, id: Uuid) -> Target {
+    Target {
+        side: Side::Receiver,
+        id,
+        label: "In 1".into(),
+        device: id,
+        device_label: "Amp".into(),
+        control: control.clone(),
+        doubt: None,
+    }
+}
+
+/// Every Receiver of these as it was seen.
+fn all_seen(entries: &mut [Entry]) -> std::collections::BTreeMap<Uuid, Target> {
+    let mut all = std::collections::BTreeMap::new();
+    for e in entries {
+        let target = seen(&e.control, e.item.id);
+        e.item = e.item.clone().on(target.clone());
+        all.insert(e.item.id, target);
+    }
+    all
+}
 
 /// The most memory taken while `f` runs, over what there was before.
 fn peak<T>(f: impl FnOnce() -> T) -> (usize, T) {
@@ -41,25 +79,30 @@ fn filled(head: &str, item: &str, tail: &str, bytes: usize) -> String {
 }
 
 /// A click that takes one Receiver off, on a device that answers `body`
-/// to everything.
+/// to everything it is asked of that Receiver.
 fn click(control: &Control, id: Uuid, body: &str, config: &Config) -> Operation {
     let mut op = Operation::new(
         control.clone(),
         Side::Receiver,
-        vec![Item::receiver(id, &disconnect_patch()).held(body)],
+        vec![Item::receiver(id, &disconnect_patch())
+            .on(seen(control, id))
+            .held(body)],
         When::Now,
         CallId(0),
         config.clone(),
-        &|_| None,
+        &Is(|_| None, [(id, seen(control, id))].into()),
     )
     .unwrap();
     let mut now = Duration::ZERO;
     while !op.is_done() {
         while let Some(call) = op.poll(now) {
-            let reply = Reply::Answer {
-                status: 200,
-                body: body.as_bytes().to_vec(),
+            // (It says that it has the Receiver: who it is comes first.)
+            let body = if call.target.ends_with("/single/receivers/") {
+                json!([format!("{id}/")]).to_string().into_bytes()
+            } else {
+                body.as_bytes().to_vec()
             };
+            let reply = Reply::Answer { status: 200, body };
             op.answer(now, call.id, reply);
         }
         now = op.wake_at(now).unwrap_or(now);
@@ -142,7 +185,7 @@ fn silent_take(devices: usize) -> Take {
                           "manifest_href": format!("http://192.0.2.99/{n}.sdp")});
         Shown::read(sender(n), &text.to_string(), "Mic", None, from, &all).unwrap()
     };
-    let entries = (0..devices)
+    let mut entries: Vec<Entry> = (0..devices)
         .map(|n| {
             let device = json!({"controls": [{"type": "urn:x-nmos:control:sr-ctrl/v1.1",
                 "href": format!("http://10.0.{}.{}/x-nmos/connection/v1.1/", n / 250, n % 250 + 1)}]});
@@ -154,6 +197,7 @@ fn silent_take(devices: usize) -> Take {
         })
         .collect();
     let is = |id: Uuid| (0..devices).find(|n| sender(*n) == id).map(saw);
+    let is = Is(is, all_seen(&mut entries));
     Take::new(entries, When::Now, None, &Config::default(), &is).unwrap()
 }
 
@@ -218,6 +262,15 @@ fn take_of(devices: usize, scheduled: bool, fill: bool) -> (usize, usize) {
                 sdp(name[1..].parse().unwrap())
             } else {
                 let n = device_of(&call);
+                if call.target.ends_with("/single/receivers/") {
+                    let own = json!([format!("{}/", receiver(n))]).to_string();
+                    let reply = Reply::Answer {
+                        status: 200,
+                        body: own.into_bytes(),
+                    };
+                    take.answer(now, call.id, reply);
+                    continue;
+                }
                 if call.method == "PATCH" {
                     on[n] = to;
                 }
@@ -253,7 +306,7 @@ fn take_of(devices: usize, scheduled: bool, fill: bool) -> (usize, usize) {
         .collect();
     // Every Sender is still as it was seen.
     let is = |id: Uuid| (0..devices).find(|n| sender(*n) == id).map(saw);
-    let entries: Vec<Entry> = if fill {
+    let mut entries: Vec<Entry> = if fill {
         // What the person saw was as large as what is read now.
         let part = config
             .resource_bytes
@@ -269,6 +322,7 @@ fn take_of(devices: usize, scheduled: bool, fill: bool) -> (usize, usize) {
     } else {
         entries
     };
+    let is = Is(is, all_seen(&mut entries));
     let mut take = Take::new(entries, when, None, &config, &is).unwrap();
     run(&mut take, &mut on, true, when);
     assert!(on.iter().all(|on| *on));
@@ -335,7 +389,8 @@ fn a_device_cannot_make_the_client_take_many_times_its_answer() {
     }
 
     // Devices that say nothing: 16 with a place and 256 beside, each
-    // with a question to itself and one to its Sender's device.
+    // with two questions to itself (what it plays, and who it is) and one
+    // to its Sender's device.
     let before = NOW.load(Ordering::Relaxed);
     let mut take = silent_take(300);
     let made = NOW.load(Ordering::Relaxed) - before;
@@ -351,7 +406,7 @@ fn a_device_cannot_make_the_client_take_many_times_its_answer() {
     println!(
         "272 silent devices, {calls} calls out: {made} bytes before the first, {asked} with all"
     );
-    assert_eq!(calls, 2 * (16 + 256));
+    assert_eq!(calls, 3 * (16 + 256));
     // (A quarter of a kB each: the list by which the devices of a Take
     // share the reads of a Sender's file.)
     assert!(asked < made + (96 << 10), "{asked}");

@@ -7,6 +7,8 @@
 
 #[cfg(feature = "announce")]
 pub mod announce;
+#[cfg(feature = "controller")]
+pub mod controller;
 pub mod http;
 pub mod listener;
 pub mod node;

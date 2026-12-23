@@ -128,6 +128,7 @@ jobs:
           AES70_MDNS_TESTS: "1"
         run: |
           cargo test -p anyway-control-discovery --features net --test net_loopback -- --ignored --nocapture
+          cargo test -p anyway-control-nmos-net --features browse --test browse_loopback -- --ignored --nocapture
           cargo test -p anyway-control-cli --features test-hooks --test discovery_loopback -- --ignored --nocapture
 
   macos:

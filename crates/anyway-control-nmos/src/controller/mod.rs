@@ -10,6 +10,8 @@
 //! they give are untrusted input: each piece has a `Config` of bounds,
 //! and what is over a bound is left out and counted, never kept.
 //!
+//! - [`announced`]: the registries and Nodes that announce themselves,
+//!   and how long one is kept whose announcement ended.
 //! - [`link`]: the one reader of every link a source gives, and what it
 //!   refuses.
 //! - [`connect`]: the IS-05 client: the requests to one device's
@@ -20,9 +22,12 @@
 //!   Node API, holds, kept up to date, and said to be stale when it is
 //!   not.
 
+pub mod announced;
 pub mod connect;
 pub mod link;
 pub mod mirror;
+pub mod sources;
+pub mod switches;
 pub mod take;
 
 /// One of the six kinds of IS-04 resource.
