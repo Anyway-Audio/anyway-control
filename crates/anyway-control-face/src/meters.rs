@@ -21,7 +21,7 @@
 //! nothing while the host measures on.
 //!
 //! The order of a list is the peak then the RMS of each channel, the
-//! channels in port order; in [`roles::SENDS`] the sends in the order of the
+//! channels in port order; in [`roles::SEND_LEVELS`] the sends in the order of the
 //! transport object's output endpoints, each with its channels in order. A
 //! host that has told an endpoint change before it calls `refresh`
 //! ([`crate::announce`] first) keeps the two in step on every session.
@@ -39,20 +39,7 @@ use anyway_control_device::model::{
 };
 use anyway_control_device::{AddError, Block, Device, Handle};
 
-/// The roles controllers find the meters by: the block, and in it the four
-/// observer lists.
-pub mod roles {
-    /// The block in the root block.
-    pub const METERS: &str = "Meters";
-    /// The card's inputs, by input port.
-    pub const INPUTS: &str = "Input Levels";
-    /// The card's outputs, by output port.
-    pub const OUTPUTS: &str = "Output Levels";
-    /// What is sent, by output endpoint and channel.
-    pub const SENDS: &str = "Send Levels";
-    /// What is received for each output port, before the card.
-    pub const RECEIVES: &str = "Receive Levels";
-}
+use crate::numbers::roles;
 
 /// How often the host measures and [`Meters::refresh`] tells, in ms: ten
 /// times a second.
@@ -67,6 +54,9 @@ pub const CLIP_DBFS: f32 = -0.0003;
 /// How long a read of a meter (rather than a subscription) keeps the
 /// measuring on, in ms.
 pub const ASKED_KEEPS_MS: u64 = 5_000;
+/// How long values stand with no [`Meters::refresh`], in ms (ten periods):
+/// a host held up leaves no old level standing.
+pub const STALE_MS: u64 = 10 * PERIOD_MS;
 /// The most `PropertyChanged` a second all the sensors raise together, for
 /// a controller that subscribes to every one of them: each waits longer the
 /// more there are, holding its peak.
@@ -76,13 +66,24 @@ pub const SENSOR_CHANGES_PER_S: u64 = 100;
 /// root of the mean square (a full-scale sine reads -3.01). Digital silence
 /// is minus infinity.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct Level {
     pub peak_db: f32,
     pub rms_db: f32,
 }
 
+impl Level {
+    /// The level of a channel whose peak and RMS were measured.
+    pub fn new(peak_db: f32, rms_db: f32) -> Level {
+        Level { peak_db, rms_db }
+    }
+}
+
 /// What was measured in one period; `None` for a channel that was not.
+/// Made with [`MeterFrame::default`] (no channels) and its fields set, or
+/// with [`MeterFrame::sized`].
 #[derive(Clone, Debug, Default, PartialEq)]
+#[non_exhaustive]
 pub struct MeterFrame {
     /// By input port.
     pub inputs: Vec<Option<Level>>,
@@ -95,6 +96,18 @@ pub struct MeterFrame {
 }
 
 impl MeterFrame {
+    /// `inputs` inputs and `outputs` outputs, what is received for each
+    /// output, and a send for each of `sends`, of that many channels; none
+    /// measured.
+    pub fn sized(inputs: usize, outputs: usize, sends: &[usize]) -> MeterFrame {
+        MeterFrame {
+            inputs: alloc::vec![None; inputs],
+            outputs: alloc::vec![None; outputs],
+            receives: alloc::vec![None; outputs],
+            sends: sends.iter().map(|&n| alloc::vec![None; n]).collect(),
+        }
+    }
+
     /// Whether `self` and `other` have the same channels.
     pub fn same_shape(&self, other: &MeterFrame) -> bool {
         self.inputs.len() == other.inputs.len()
@@ -159,6 +172,8 @@ pub struct Meters {
     sensors_wanted: bool,
     /// The sensors hold readings.
     sensors_set: bool,
+    /// When the lists were last given values, while they hold them.
+    refreshed: Option<u64>,
     /// Sensors made.
     sensors: u64,
 }
@@ -223,10 +238,10 @@ impl Meters {
             })
         };
         let groups = [
-            group(roles::INPUTS)?,
-            group(roles::OUTPUTS)?,
-            group(roles::RECEIVES)?,
-            group(roles::SENDS)?,
+            group(roles::INPUT_LEVELS)?,
+            group(roles::OUTPUT_LEVELS)?,
+            group(roles::RECEIVE_LEVELS)?,
+            group(roles::SEND_LEVELS)?,
         ];
         Ok(Meters {
             block,
@@ -236,6 +251,7 @@ impl Meters {
             was_watched: false,
             sensors_wanted: false,
             sensors_set: false,
+            refreshed: None,
             sensors: 0,
         })
     }
@@ -244,7 +260,9 @@ impl Meters {
     /// list or a sensor and the device's notifications are on, or one was
     /// read within [`ASKED_KEEPS_MS`]. (The first read finds `Unknown`:
     /// nothing was measured before it.) Ask it before each period, and stop
-    /// measuring when it says no: it has then made every value unknown.
+    /// measuring when it says no: it has then made every value unknown. So
+    /// it does, whatever it answers, when no [`Meters::refresh`] came for
+    /// [`STALE_MS`]: ask it on time even while the measuring is held up.
     pub fn watched(&mut self, device: &mut Device, now_ms: u64) -> bool {
         if self.asked.swap(false, Ordering::Relaxed) {
             self.asked_until = Some(now_ms.saturating_add(ASKED_KEEPS_MS));
@@ -263,7 +281,10 @@ impl Meters {
         let lists = told && self.groups.iter().any(|g| device.subscribed(g.list.ono()));
         self.sensors_wanted = asked || sensors;
         let watched = self.sensors_wanted || lists;
-        if self.was_watched && !watched {
+        let stale = self
+            .refreshed
+            .is_some_and(|t| now_ms.saturating_sub(t) >= STALE_MS);
+        if (self.was_watched && !watched) || stale {
             self.forget(device, now_ms);
         }
         self.was_watched = watched;
@@ -272,6 +293,7 @@ impl Meters {
 
     /// Makes every value unknown.
     fn forget(&mut self, device: &mut Device, now_ms: u64) {
+        self.refreshed = None;
         self.forget_sensors(device, now_ms);
         for group in &self.groups {
             device.with(group.list, |o, cx| o.observe(cx, core::iter::empty()));
@@ -323,6 +345,7 @@ impl Meters {
         } else {
             self.forget_sensors(device, now_ms);
         }
+        self.refreshed = Some(now_ms);
         for (group, channels) in self.groups.iter().zip(&now) {
             device.with(group.list, |o, cx| {
                 o.observe(cx, channels.iter().flatten().flat_map(|l| values(*l)));

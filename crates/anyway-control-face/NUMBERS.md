@@ -45,7 +45,8 @@ A device that measures levels (`meters::Meters`) has the block `Meters`
 in the root block, and in it the OcaNumericObserverList objects `Input
 Levels`, `Output Levels`, `Receive Levels` and `Send Levels`, and the
 OcaAudioLevelSensor objects they observe, `Input 1 Peak`, `Input 1 RMS`,
-`Send 1 Channel 1 Peak` and so on. Standard classes: no number of ours.
+`Send 1 Channel 1 Peak` and so on. Standard classes: no number of ours;
+the block's and the lists' roles are in `roles`.
 
 The lists are by position, so these rules hold from the first release that
 has them:

@@ -13,7 +13,8 @@ use anyway_control_device::model::{
 use anyway_control_device::ocp1::{decode_pdu, from_bytes, Pdu};
 use anyway_control_device::testing::Peer;
 use anyway_control_device::{Device, DeviceInfo, Limits};
-use anyway_control_face::meters::{roles, ASKED_KEEPS_MS, PERIOD_MS};
+use anyway_control_face::meters::{ASKED_KEEPS_MS, PERIOD_MS, STALE_MS};
+use anyway_control_face::numbers::roles;
 use anyway_control_face::{Level, MeterFrame, Meters};
 
 fn rig() -> (Device, Meters) {
@@ -30,7 +31,7 @@ fn find(dev: &Device, role: &str) -> u32 {
 }
 
 fn level(peak_db: f32, rms_db: f32) -> Option<Level> {
-    Some(Level { peak_db, rms_db })
+    Some(Level::new(peak_db, rms_db))
 }
 
 fn subscribe(p: &mut Peer, dev: &mut Device, ono: u32, event: EventId) {
@@ -73,12 +74,12 @@ fn readings(data: &[u8]) -> Vec<f64> {
 }
 
 fn frame() -> MeterFrame {
-    MeterFrame {
-        inputs: vec![level(-6.0, -9.0), None],
-        outputs: vec![level(f32::NEG_INFINITY, f32::NEG_INFINITY)],
-        receives: vec![level(0.0, -3.0)],
-        sends: vec![vec![level(-20.0, -23.0)], vec![None, level(-30.0, -33.0)]],
-    }
+    let mut f = MeterFrame::sized(2, 1, &[1, 2]);
+    f.inputs[0] = level(-6.0, -9.0);
+    f.outputs[0] = level(f32::NEG_INFINITY, f32::NEG_INFINITY);
+    f.receives[0] = level(0.0, -3.0);
+    f.sends = vec![vec![level(-20.0, -23.0)], vec![None, level(-30.0, -33.0)]];
+    f
 }
 
 #[test]
@@ -88,7 +89,7 @@ fn nobody_watches_until_a_session_subscribes_and_again_once_it_has_gone() {
     assert!(!m.watched(&mut dev, 0));
     let mut p = Peer::connect(&mut dev);
     assert!(!m.watched(&mut dev, 0), "a session alone does not watch");
-    let sends = find(&dev, roles::SENDS);
+    let sends = find(&dev, roles::SEND_LEVELS);
     subscribe(&mut p, &mut dev, sends, ol::EVENT_OBSERVATION);
     assert!(m.watched(&mut dev, 0));
     dev.disconnect(p.session());
@@ -134,10 +135,15 @@ fn a_controller_that_only_reads_keeps_the_measuring_on_for_a_while() {
 fn a_list_tells_peak_then_rms_of_each_channel_and_nan_for_one_not_measured() {
     let (mut dev, mut m) = rig();
     let mut p = Peer::connect(&mut dev);
-    let lists: Vec<u32> = [roles::INPUTS, roles::OUTPUTS, roles::RECEIVES, roles::SENDS]
-        .iter()
-        .map(|r| find(&dev, r))
-        .collect();
+    let lists: Vec<u32> = [
+        roles::INPUT_LEVELS,
+        roles::OUTPUT_LEVELS,
+        roles::RECEIVE_LEVELS,
+        roles::SEND_LEVELS,
+    ]
+    .iter()
+    .map(|r| find(&dev, r))
+    .collect();
     for &l in &lists {
         subscribe(&mut p, &mut dev, l, ol::EVENT_OBSERVATION);
     }
@@ -211,12 +217,12 @@ fn each_sensors_state_says_silent_clipped_and_not_measured_apart() {
 }
 
 fn wide(channels: usize) -> MeterFrame {
-    MeterFrame {
-        inputs: vec![level(-6.0, -9.0); channels],
-        outputs: vec![level(-6.0, -9.0); channels],
-        receives: vec![level(-6.0, -9.0); channels],
-        sends: vec![vec![level(-6.0, -9.0); 8]; channels.div_ceil(8)],
-    }
+    let mut f = MeterFrame::default();
+    f.inputs = vec![level(-6.0, -9.0); channels];
+    f.outputs = f.inputs.clone();
+    f.receives = f.inputs.clone();
+    f.sends = vec![vec![level(-6.0, -9.0); 8]; channels.div_ceil(8)];
+    f
 }
 
 /// Notifications and bytes told in ten seconds to a session subscribed to
@@ -277,7 +283,7 @@ fn a_channel_that_goes_leaves_the_list_and_its_sensors_say_nothing_more() {
     fewer.sends.pop();
     m.refresh(&mut dev, 100, &fewer).unwrap();
     let mut p = Peer::connect(&mut dev);
-    let list = find(&dev, roles::SENDS);
+    let list = find(&dev, roles::SEND_LEVELS);
     let (last,): (Vec<f64>,) = p
         .call(&mut dev, list, ol::GET_LAST_OBSERVATION, &())
         .unwrap();
@@ -336,7 +342,7 @@ fn no_meter_can_be_locked_or_set() {
 fn the_lists_forget_their_values_when_the_last_watcher_goes() {
     let (mut dev, mut m) = rig();
     let mut p = Peer::connect(&mut dev);
-    let list = find(&dev, roles::OUTPUTS);
+    let list = find(&dev, roles::OUTPUT_LEVELS);
     subscribe(&mut p, &mut dev, list, ol::EVENT_OBSERVATION);
     assert!(m.watched(&mut dev, 0));
     m.refresh(&mut dev, 0, &frame()).unwrap();
@@ -357,7 +363,7 @@ fn the_lists_forget_their_values_when_the_last_watcher_goes() {
 fn nothing_is_measured_while_notifications_are_off() {
     let (mut dev, mut m) = rig();
     let mut p = Peer::connect(&mut dev);
-    for role in [roles::OUTPUTS, roles::SENDS] {
+    for role in [roles::OUTPUT_LEVELS, roles::SEND_LEVELS] {
         let list = find(&dev, role);
         subscribe(&mut p, &mut dev, list, ol::EVENT_OBSERVATION);
     }
@@ -374,7 +380,7 @@ fn nothing_is_measured_while_notifications_are_off() {
 fn the_sensors_are_left_alone_while_only_the_lists_are_watched() {
     let (mut dev, mut m) = rig();
     let mut p = Peer::connect(&mut dev);
-    let list = find(&dev, roles::RECEIVES);
+    let list = find(&dev, roles::RECEIVE_LEVELS);
     subscribe(&mut p, &mut dev, list, ol::EVENT_OBSERVATION);
     assert!(m.watched(&mut dev, 0));
     m.refresh(&mut dev, 0, &frame()).unwrap();
@@ -404,7 +410,7 @@ fn the_sensors_are_left_alone_while_only_the_lists_are_watched() {
 fn a_controller_can_set_nothing_of_a_list() {
     let (mut dev, _m) = rig();
     let mut p = Peer::connect(&mut dev);
-    let list = find(&dev, roles::SENDS);
+    let list = find(&dev, roles::SEND_LEVELS);
     let r = p.call::<_, ()>(&mut dev, list, ol::SET_PERIOD, &(0.001f32,));
     assert_eq!(r, Err(OcaStatus::NotImplemented));
     let r = p.call::<_, ()>(
@@ -414,4 +420,72 @@ fn a_controller_can_set_nothing_of_a_list() {
         &(Vec::<OcaProperty>::new(),),
     );
     assert_eq!(r, Err(OcaStatus::NotImplemented));
+}
+
+#[test]
+fn a_sensor_says_at_once_that_it_has_no_reading_any_more() {
+    let (mut dev, mut m) = rig();
+    // 512 sensors: each waits 5.12 s between two readings told.
+    let f = wide(64);
+    m.refresh(&mut dev, 0, &f.unmeasured()).unwrap();
+    let mut p = Peer::connect(&mut dev);
+    let x = find(&dev, "Output 64 Peak");
+    subscribe(&mut p, &mut dev, x, oca_root::EVENT_PROPERTY_CHANGED);
+    assert!(m.watched(&mut dev, 0));
+    m.refresh(&mut dev, 100, &f).unwrap();
+    assert_eq!(
+        told(&mut p, &mut dev).0.len(),
+        2,
+        "its state and its reading"
+    );
+    m.refresh(&mut dev, 200, &f.unmeasured()).unwrap();
+    let (got, _) = told(&mut p, &mut dev);
+    assert_eq!(got.len(), 2, "both again, 100 ms after");
+    // Property 3.1 (the state) Unknown, then 4.1 (the reading) NaN.
+    assert_eq!(
+        got[0].2,
+        [0, 3, 0, 1, OcaSensorReadingState::Unknown.value(), 1]
+    );
+    assert_eq!(got[1].2[..4], [0, 4, 0, 1]);
+    let reading = f32::from_be_bytes(got[1].2[4..8].try_into().unwrap());
+    assert!(reading.is_nan(), "{reading}");
+    // Said once; and a flapping channel is held to its interval.
+    for k in 3..20u64 {
+        let now = if k % 2 == 1 { &f } else { &f.unmeasured() };
+        m.refresh(&mut dev, k * 100, now).unwrap();
+    }
+    assert!(told(&mut p, &mut dev).0.is_empty());
+}
+
+#[test]
+fn values_do_not_stand_when_the_host_is_held_up() {
+    let (mut dev, mut m) = rig();
+    let mut p = Peer::connect(&mut dev);
+    let list = find(&dev, roles::SEND_LEVELS);
+    let x = find_after(&mut dev, &mut m, "Send 1 Channel 1 Peak");
+    subscribe(&mut p, &mut dev, list, ol::EVENT_OBSERVATION);
+    subscribe(&mut p, &mut dev, x, oca_root::EVENT_PROPERTY_CHANGED);
+    assert!(m.watched(&mut dev, 0));
+    m.refresh(&mut dev, 0, &frame()).unwrap();
+    told(&mut p, &mut dev);
+    assert!(m.watched(&mut dev, STALE_MS - 1));
+    assert!(told(&mut p, &mut dev).0.is_empty(), "not yet");
+    assert!(m.watched(&mut dev, STALE_MS), "still watched");
+    let (got, _) = told(&mut p, &mut dev);
+    let of_list: Vec<_> = got.iter().filter(|g| g.0 == list).collect();
+    assert_eq!(of_list.len(), 1, "told once that nothing is known");
+    assert!(readings(&of_list[0].2).iter().all(|v| v.is_nan()));
+    assert_eq!(got.iter().filter(|g| g.0 == x).count(), 2);
+    assert!(m.watched(&mut dev, 2 * STALE_MS));
+    assert!(told(&mut p, &mut dev).0.is_empty(), "and not again");
+    m.refresh(&mut dev, 2 * STALE_MS, &frame()).unwrap();
+    let (got, _) = told(&mut p, &mut dev);
+    let again = got.iter().find(|g| g.0 == list).unwrap();
+    assert_eq!(readings(&again.2)[0], -20.0, "it goes on");
+}
+
+/// The sensor of `role`, once the frame's channels have theirs.
+fn find_after(dev: &mut Device, m: &mut Meters, role: &str) -> u32 {
+    m.refresh(dev, 0, &frame().unmeasured()).unwrap();
+    find(dev, role)
 }

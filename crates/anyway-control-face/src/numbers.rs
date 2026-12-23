@@ -92,6 +92,17 @@ pub mod roles {
     pub const CONTROL_NETWORK: &str = "Control Network";
     /// The AnywaySecurity object.
     pub const SECURITY: &str = "Anyway Security";
+    /// The block of a device's level meters (`meters::Meters`), and in it
+    /// the four observer lists.
+    pub const METERS: &str = "Meters";
+    /// The card's inputs, by input port.
+    pub const INPUT_LEVELS: &str = "Input Levels";
+    /// The card's outputs, by output port.
+    pub const OUTPUT_LEVELS: &str = "Output Levels";
+    /// What is received for each output port, before the card.
+    pub const RECEIVE_LEVELS: &str = "Receive Levels";
+    /// What is sent, by output endpoint and channel.
+    pub const SEND_LEVELS: &str = "Send Levels";
 }
 
 /// The object numbers a new device gives the face's objects. Controllers
@@ -805,10 +816,15 @@ pub fn numbers_json() -> String {
     );
     out.push_str("\n  },\n");
     out.push_str(&format!(
-        "  \"roles\": {{\"streams\": {}, \"device\": {}, \"engine\": {}}},\n",
+        "  \"roles\": {{\"streams\": {}, \"device\": {}, \"engine\": {}, \"meters\": {}, \"input_levels\": {}, \"output_levels\": {}, \"receive_levels\": {}, \"send_levels\": {}}},\n",
         quote(roles::STREAMS),
         quote(roles::DEVICE),
-        quote(roles::ENGINE)
+        quote(roles::ENGINE),
+        quote(roles::METERS),
+        quote(roles::INPUT_LEVELS),
+        quote(roles::OUTPUT_LEVELS),
+        quote(roles::RECEIVE_LEVELS),
+        quote(roles::SEND_LEVELS)
     ));
     out.push_str(&format!(
         "  \"txt\": {{\"keys\": [{}, {}, {}, {}, {}], \"fw_max_len\": {}, \"key_max_len\": {}}},\n",
