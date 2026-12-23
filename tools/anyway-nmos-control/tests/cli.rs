@@ -400,6 +400,42 @@ async fn a_closed_terminal_leaves_what_an_undo_needs() {
     assert_eq!(h.on(), [false; 5], "nothing switched");
 }
 
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn ctrl_c_ends_a_watch() {
+    use tokio::io::{AsyncBufReadExt, BufReader};
+    let h = hall().await;
+    for command in [&["watch"][..], &["watch", "60"]] {
+        let mut child = h.spawn(command);
+        let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+        until(&mut lines, "read, live").await;
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        ctrl_c(&child);
+        let end = tokio::time::timeout(Duration::from_secs(5), child.wait());
+        assert!(end.await.expect("one is enough").unwrap().success());
+    }
+}
+
+/// And whatever hangs in it.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_second_ctrl_c_ends_it_whatever_hangs() {
+    let h = hall().await;
+    let mut child = h.spawn(&[]);
+    let mut stdin = child.stdin.take().unwrap();
+    // Nobody reads what it prints: once the pipe is full it hangs there, in
+    // the middle of a command, with the lock of its output held.
+    let much = "help\n".repeat(200);
+    let _ = tokio::time::timeout(Duration::from_secs(3), stdin.write_all(much.as_bytes())).await;
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    ctrl_c(&child);
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(child.try_wait().unwrap().is_none(), "it does hang");
+    ctrl_c(&child);
+    let end = tokio::time::timeout(Duration::from_secs(6), child.wait());
+    assert!(!end.await.expect("it ends").unwrap().success());
+}
+
 /// A second Ctrl-C ends it at once: with the devices held up, so that no
 /// cancel is answered.
 #[cfg(unix)]

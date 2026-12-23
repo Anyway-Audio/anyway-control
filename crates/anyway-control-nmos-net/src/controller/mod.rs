@@ -9,6 +9,7 @@
 //!   them current ([`Sources`](anyway_control_nmos::controller::sources::Sources)).
 //! - [`taker`]: carries out a
 //!   [`Take`](anyway_control_nmos::controller::take::Take) or an undo.
+//! - [`order`]: the locks, and the order they are taken in.
 //! - `browse` (feature `browse`): finds the registries and Nodes by
 //!   multicast DNS.
 //! - [`transport`]: what both ask of the network, as a trait. How requests
@@ -18,6 +19,7 @@
 pub mod browse;
 #[cfg(feature = "client")]
 pub mod client;
+pub mod order;
 pub mod reader;
 pub mod taker;
 pub mod transport;

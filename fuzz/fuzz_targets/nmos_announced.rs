@@ -4,18 +4,19 @@
 //! Any order of announcements, goodbyes and forged ones: what answers on
 //! its own connection counts more. A registry or a Node that answered in
 //! the last two minutes, and could be used before, is still listed, and is
-//! not said to be unusable.
+//! not said to be unusable. And a registry that was not found
+//! since this computer was moved is not called, unless a person let it in.
 
 #![no_main]
 
 mod script;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::net::SocketAddr;
 use std::time::Duration;
 
 use anyway_control_nmos::controller::announced::{Announced, Announcement, Offer, KEPT_FOR};
-use anyway_control_nmos::controller::registries::{Registries, Way};
+use anyway_control_nmos::controller::registries::{Host, Registries, Way};
 use anyway_control_nmos::controller::sources::DEVELOPMENT_PRIORITY;
 use libfuzzer_sys::fuzz_target;
 use script::Script;
@@ -25,16 +26,18 @@ fuzz_target!(|data: &[u8]| {
     let nodes = script.byte() & 1 != 0;
     let mut a = Announced::nodes();
     let mut b = Registries::default();
-    let at = |n: usize| SocketAddr::from(([192, 0, 2, n as u8], 80));
+    let at = |n: usize| SocketAddr::from(([10, 0, 2, n as u8], 80));
     let mut now = Duration::from_secs(1);
     // When each last answered while it was listed as usable.
     let mut answered: BTreeMap<SocketAddr, Duration> = BTreeMap::new();
+    // Those found, or let in, since this computer was moved last.
+    let mut may: BTreeSet<SocketAddr> = BTreeSet::new();
     while !script.is_over() {
         let key = (format!("n{}", script.below(6)), script.below(2) as u32);
-        match script.below(4) {
+        match script.below(7) {
             0 | 1 => {
                 let some = script.byte();
-                let addresses = (0..6).filter(|n| some & (1 << n) != 0).map(at).collect();
+                let addresses: Vec<_> = (0..6).filter(|n| some & (1 << n) != 0).map(at).collect();
                 let values = [
                     script.text(&["http", "https"]),
                     script.text(&["v1.2,v1.3", "v1.2", " v1.3"]),
@@ -60,19 +63,42 @@ fuzz_target!(|data: &[u8]| {
                 if nodes {
                     a.found(now, key, said);
                 } else {
-                    b.found(now, &name(&key), Way::Multicast, said);
+                    may.extend(&said.addresses);
+                    if some & 0x40 == 0 {
+                        b.found(now, &name(&key), Way::Multicast, said);
+                    } else {
+                        // (A DNS server's have no interface.)
+                        let way = Way::DnsServer(([10, 0, 0, 1], 53).into());
+                        b.found(now, &key.0, way, said);
+                    }
                 }
             }
             2 if nodes => a.lost(now, &key),
+            2 if key.1 == 0 => b.lost(now, &key.0),
             2 => b.lost(now, &name(&key)),
+            3 => b.in_doubt(now, &key.0),
+            4 => {
+                b.moved(now, script.byte() & 1 != 0);
+                may.clear();
+                answered.clear();
+            }
+            5 => {
+                let addr = at(script.below(6));
+                if b.let_in(addr) {
+                    may.insert(addr);
+                }
+            }
             _ => {
                 now += Duration::from_secs(u64::from(script.byte()));
                 let live = script.byte();
                 let is_live =
                     |addr: SocketAddr| (0..6).any(|n| live & (1 << n) != 0 && at(n) == addr);
                 for addr in (0..6).map(at).filter(|addr| is_live(*addr)) {
-                    // (One nobody lists is not read, and cannot answer.)
-                    if usable(&a, &b, now).contains(&addr) {
+                    // (One nobody lists is not read, and cannot answer.
+                    // One that goes on from another network ends when it
+                    // does not answer.)
+                    let here = nodes || b.host(addr.ip()) > Host::Elsewhere;
+                    if here && usable(&a, &b, now).contains(&addr) {
                         answered.insert(addr, now);
                     }
                 }
@@ -83,6 +109,13 @@ fuzz_target!(|data: &[u8]| {
         }
         let all = b.list(now);
         assert!(all.windows(2).all(|two| two[0].addr < two[1].addr));
+        for addr in (0..6).map(at) {
+            let called = b.host(addr.ip()) > Host::Elsewhere;
+            assert!(
+                !called || may.contains(&addr),
+                "not found since it was moved"
+            );
+        }
         let usable = usable(&a, &b, now);
         for (addr, last) in &answered {
             let taken = now < *last + KEPT_FOR && !usable.contains(addr);

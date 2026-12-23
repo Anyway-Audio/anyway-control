@@ -7,6 +7,7 @@
 
 #![forbid(unsafe_code)]
 
+mod interrupt;
 mod journal;
 mod session;
 
@@ -53,7 +54,8 @@ pub struct Args {
     /// subnets. Repeatable.
     #[arg(long, value_name = "PREFIX")]
     allow: Vec<Prefix>,
-    /// Call the --allow prefixes only, not the local subnets.
+    /// Call the --allow prefixes and the --registry only: not the local
+    /// subnets, and no registry because a DNS server names it.
     #[arg(long)]
     no_local_subnets: bool,
     /// Call this computer too (a registry or a device that runs here).
@@ -106,6 +108,7 @@ fn words(line: &str) -> Vec<String> {
 
 async fn run(args: Args) -> Result<bool, String> {
     let command = args.command.clone();
+    interrupt::end_at_the_second();
     let (told, pressed) = watch::channel(0);
     tokio::spawn(async move {
         while tokio::signal::ctrl_c().await.is_ok() {

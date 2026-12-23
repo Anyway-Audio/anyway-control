@@ -20,7 +20,7 @@ With no command it reads commands, one on each line.
 | `--no-dns` | ask no DNS server | off |
 | `--interface ADDR` | look on the interface with this address only | all |
 | `--allow PREFIX` | call devices on this prefix too (repeatable) | the local subnets |
-| `--no-local-subnets` | call the `--allow` prefixes only | off |
+| `--no-local-subnets` | call the `--allow` prefixes and `--registry` only: nothing in this computer's subnets, and no registry because a DNS server names it | off |
 | `--this-machine` | call this computer too | off: a registry's link never leads to a program here |
 | `--wait SECONDS` | how long a command waits for the list | 15 |
 | `--undo-folder FOLDER` | where what an undo needs is kept | the user's state folder (Linux: `~/.local/state/anyway-nmos-control`) |
@@ -36,7 +36,7 @@ With no command it reads commands, one on each line.
 | `take now` | sends all that is held, each as soon as it can be |
 | `take SECONDS` | the same, to switch together that long from now by the devices' own PTP clocks |
 | `allow PREFIX` | calls devices in this prefix too, until the program ends |
-| `use ADDR:PORT` | a registry that was found in another network is this one here, too |
+| `use ADDR:PORT` | the registry there is the one that was found before this computer was moved |
 | `undo` | puts back what the last take or connect did, or cancels it if its time has not come; not what somebody else has changed since. The take of another run of the program is named first, and it asks |
 | `undo yes` | the same without asking, for a file of commands |
 
@@ -100,20 +100,31 @@ its registry. With no search domain nothing is asked.
 
 **Where it may be.** A registry that the DNS server names is read at an
 address of a private network in any subnet (10/8, 172.16/12, 192.168/16,
-100.64/10, fc00::/7). At a public address it is shown and not used: name it
+100.64/10, fc00::/7). At any other address it is shown and not used: name it
 yourself. The devices that it lists in other subnets are shown and not called
 until you allow their prefix; the list offers it, with how many devices are
 there and who says so.
 
 **In another network.** What was found in the studio is not called in the
-hotel, where its address is somebody else's. It stays in the list, with when
-it was last confirmed, as "found in another network", until it is found there
-too, you are back, or you say `use ADDR:PORT` for that one. So it is
-for each that was found, through a DNS server or by multicast. "The same
-network" is: this computer has the same addresses with the same prefixes and
-the same DNS servers; a renewed lease changes nothing. A connection that is
-there goes on when a VPN comes; it ends with the address it was made from.
-**A registry that you named is contacted in every network.**
+hotel, where its address is somebody else's. A registry that was found,
+through a DNS server or by multicast, is called only if it was found **since
+this computer was last moved, or may have been**: since it lost a link or an
+address, got another address or another DNS server, or slept. Until then it
+stays in the list, with when it was last confirmed. Where it really is there
+that takes a second or two: it announces itself again when it is asked, or the
+DNS server names it again. Having the same address again is no proof: many
+laptops have one fixed address for every show. If the DNS server is silent
+after a cable was out, and you know that this is the place, say `use
+ADDR:PORT`; that counts for this one address, until the next move.
+
+A connection that is there goes on when a VPN comes; it ends with the address
+or the link. **A registry that you named with `--registry` is contacted in
+every network, and in whatever subnet it is.** With `--no-local-subnets`
+nothing else is called but the `--allow` prefixes, whatever a DNS server says.
+
+What it cannot see: that the switch this computer is plugged into was itself
+carried to another network, with nothing else changed; and on macOS and
+Windows a cable that was out for less than a second.
 
 A registry that is found takes over from devices that answer only after it
 has been live for 10 s without a break. What was there and is not in it stays
