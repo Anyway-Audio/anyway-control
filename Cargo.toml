@@ -8,7 +8,7 @@ edition = "2021"
 # (scripts/msrv.sh checks each crate on it).
 rust-version = "1.95"
 license = "AGPL-3.0-or-later"
-version = "0.1.0-beta.10"
+version = "0.1.0-beta.11"
 repository = "https://github.com/Anyway-Audio/anyway-control"
 homepage = "https://anyway.audio"
 keywords = ["aes70", "oca", "audio", "control", "ocp1"]

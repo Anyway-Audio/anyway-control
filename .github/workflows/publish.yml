@@ -33,14 +33,14 @@ on:
     inputs:
       tag:
         description: >-
-          The release tag whose code is published (e.g. v0.1.0-beta.10). Run this
+          The release tag whose code is published (e.g. v0.1.0-beta.11). Run this
           workflow on main; it checks out the tag, not main's head.
         required: true
         type: string
       crates:
         description: >-
           Crates to publish, space separated, each name@version, in publish
-          order (e.g. "anyway-control-model@0.1.0-beta.10 anyway-control-ocp1@0.1.0-beta.10").
+          order (e.g. "anyway-control-model@0.1.0-beta.11 anyway-control-ocp1@0.1.0-beta.11").
         required: true
         type: string
       trusted_publishing_configured:
