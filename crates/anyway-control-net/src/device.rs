@@ -50,6 +50,8 @@ use crate::peer::{report_to_stderr, Gate, Policy, Reporter};
 pub use crate::peer::{Admission, IpPrefix, PeerFilter, PeerInfo, Refused};
 #[cfg(feature = "web")]
 use crate::web::WebOptions;
+#[cfg(feature = "secure")]
+use anyway_control_device::Via;
 use anyway_control_device::{Access, Datagram, Device, Grant, SessionId};
 use std::collections::VecDeque;
 use std::future::{poll_fn, Future};
@@ -90,7 +92,7 @@ const ACCEPT_PAUSE: Duration = Duration::from_millis(100);
 const SECURE_ACCEPTS: usize = 32;
 
 /// A connected byte stream the server can serve.
-trait ByteStream: AsyncRead + AsyncWrite + Unpin + Send {}
+pub(crate) trait ByteStream: AsyncRead + AsyncWrite + Unpin + Send {}
 
 impl<S: AsyncRead + AsyncWrite + Unpin + Send> ByteStream for S {}
 
@@ -306,10 +308,14 @@ pub struct DeviceHandle {
     refused: Arc<AtomicU64>,
 }
 
-/// Binds `addr` for `device`: [`Server::builder`] with one TCP
-/// listener, at the first of the addresses `addr` resolves to that binds,
+/// Binds `addr` for `device`, open to everyone who may connect
+/// ([`Server::open_to_everyone`]), with one TCP listener, at the first of the addresses `addr` resolves to that binds,
 /// under the port rule of [`ServerBuilder::tcp`]. Nothing is accepted
 /// until [`Server::run`] runs.
+#[deprecated(
+    since = "0.1.0-beta.8",
+    note = "say who may change the device: `Server::secured(device, security).tcp(addr).start()` for approved controllers only once the owner turns that on (feature `secure`), or `Server::open_to_everyone(device).tcp(addr).start()` for what this does"
+)]
 pub async fn serve_tcp(
     device: Device,
     addr: impl ToSocketAddrs,
@@ -317,7 +323,12 @@ pub async fn serve_tcp(
     let mut last = None;
     for a in tokio::net::lookup_host(addr).await? {
         match bind_listener(a, ListenerKind::Tcp, false).await {
-            Ok(listener) => return Server::builder(device).tcp_listener(listener).start().await,
+            Ok(listener) => {
+                return Server::open_to_everyone(device)
+                    .tcp_listener(listener)
+                    .start()
+                    .await
+            }
             Err(e) => last = Some(e),
         }
     }
@@ -446,30 +457,9 @@ impl ServerBuilder {
         })
     }
 
-    /// Holds the server to `security`: who may change the device
-    /// ([`Security`](crate::secure::Security), feature `secure`). A new one
-    /// leaves the device open until its owner turns it on
-    /// ([`Mode::Open`](crate::secure::Mode)), but lets only an
-    /// approved admin silence it or lock its managers or root block. Once on, it decides over the
-    /// access policy: a peer that is neither approved nor this machine gets
-    /// at most a read-only session, a stream handed over with
-    /// [`DeviceHandle::accept_stream`] included (say who it is with
-    /// [`DeviceHandle::accept_stream_as`]). Its rule is asked before the
-    /// device's authorizer, and its object is added to the device.
-    ///
-    /// Give it what [`Security::open_folder`](crate::secure::Security::open_folder)
-    /// answered as it is, the error too: [`ServerBuilder::start`] then fails
-    /// with it and binds nothing. A host whose store does not open must not
-    /// serve without one, which would be open to everyone.
-    #[cfg(feature = "secure")]
-    pub fn security(mut self, security: impl Into<crate::secure::Opened>) -> Self {
-        self.security = Some(security.into().0);
-        self
-    }
-
     /// Adds a secure listener to bind at `addr`: OCP.1 over TLS 1.3 with
     /// both ends' keys proved (feature `secure`). It needs
-    /// [`ServerBuilder::security`]; the port rule is
+    /// [`Server::secured`]; the port rule is
     /// [`ServerBuilder::tcp`]'s.
     #[cfg(feature = "secure")]
     pub fn secure_tcp(mut self, addr: SocketAddr) -> Self {
@@ -561,7 +551,7 @@ impl ServerBuilder {
                     continue;
                 }
                 Wanted::Tls(_) => {
-                    let e = "a secure listener needs ServerBuilder::security";
+                    let e = "a secure listener needs Server::secured";
                     return Err(io::Error::new(io::ErrorKind::InvalidInput, e));
                 }
                 w => w,
@@ -591,7 +581,11 @@ impl ServerBuilder {
                         (Err(_), Some(fallback)) => bind_listener(fallback, kind, private).await?,
                         (Err(e), None) => return Err(e),
                     };
-                    (listener, Some(*options))
+                    let options = WebOptions {
+                        secure: security.is_some(),
+                        ..*options
+                    };
+                    (listener, Some(options))
                 }
                 // Taken above.
                 #[cfg(feature = "secure")]
@@ -896,7 +890,11 @@ impl Connection {
                 self.interrupted(cx, device)
             }
             Poll::Ready(Err(_)) => self.fail(device),
-            Poll::Pending => false,
+            Poll::Pending => {
+                // Nothing waiting, as of this read: what silence is judged by.
+                device.read_empty(self.session, now);
+                false
+            }
         }
     }
 
@@ -1059,9 +1057,6 @@ struct Listener {
     /// sessions.
     #[cfg(feature = "web")]
     web: Option<crate::web::Pool>,
-    /// For a secure listener, its connections not yet sessions.
-    #[cfg(feature = "secure")]
-    tls: crate::secure::Handshakes,
 }
 
 /// Milliseconds since `start`, the device's clock.
@@ -1180,6 +1175,10 @@ struct State {
     gate: Gate,
     policy: Option<Policy>,
     security: Secured,
+    /// The secure transport's connections not yet sessions, however they
+    /// came.
+    #[cfg(feature = "secure")]
+    handshakes: crate::secure::Handshakes,
     connections: Vec<Connection>,
     /// Streams of ended sessions, oldest first, being shut down.
     closing: ClosingList,
@@ -1198,9 +1197,9 @@ struct Newcomer<'a> {
     /// What the access policy, or who handed the stream over, grants.
     grant: Grant,
     security: &'a Secured,
-    /// What its handshake proved.
+    /// What its handshake proved, and the way it came.
     #[cfg(feature = "secure")]
-    channel: Option<crate::secure::trust::Channel>,
+    channel: Option<(crate::secure::trust::Channel, Via)>,
     /// The host handed the stream over and said who it is.
     #[cfg(feature = "secure")]
     vouched: bool,
@@ -1380,7 +1379,7 @@ impl State {
                     if let Some(security) = &self.security {
                         if l.bound.kind == ListenerKind::Tls {
                             let _ = stream.set_nodelay(true);
-                            l.tls.offer(stream, from, security);
+                            self.handshakes.offer(stream, from, l.bound, security);
                             // More of them at once: left in the system's
                             // queue, a flood would fill it and the system
                             // would drop whoever comes, known or not. An
@@ -1393,7 +1392,7 @@ impl State {
                                 let local = stream.local_addr().ok();
                                 if self.gate.admit(from, local, l.bound) {
                                     let _ = stream.set_nodelay(true);
-                                    l.tls.offer(stream, from, security);
+                                    self.handshakes.offer(stream, from, l.bound, security);
                                 }
                             }
                             continue;
@@ -1438,30 +1437,48 @@ impl State {
 
         // Handshakes: finished ones are sessions.
         #[cfg(feature = "secure")]
-        for l in &mut self.listeners {
+        if let Some(rules) = &self.security {
             let (device, connections, closing) =
                 (&mut self.device, &mut self.connections, &mut self.closing);
-            let (policy, security, bound) = (&self.policy, &self.security, l.bound);
-            // Only a server with a Security has a secure listener.
-            let Some(rules) = security else {
-                continue;
-            };
-            progressed |= l.tls.poll(cx, rules, |stream, from, channel| {
-                let key = Some(channel.peer.0);
-                let who = Newcomer {
-                    channel: Some(channel),
-                    ..Newcomer::new(grant_of(policy, from, bound, None, key), security)
-                };
-                admit(
-                    device,
-                    connections,
-                    closing,
-                    Box::new(stream),
-                    None,
-                    who,
-                    now,
-                );
-            });
+            let (policy, security) = (&self.policy, &self.security);
+            progressed |= self
+                .handshakes
+                .poll(cx, rules, |stream, from, way, channel| {
+                    let crate::secure::Way {
+                        bound,
+                        origin,
+                        close,
+                    } = way;
+                    let origin = origin.as_deref();
+                    let key = Some(channel.peer.0);
+                    let way = match bound.kind {
+                        #[cfg(feature = "web")]
+                        ListenerKind::WebSocket => Via::WebSocketTls,
+                        _ => Via::Tls,
+                    };
+                    let who = Newcomer {
+                        channel: Some((channel, way)),
+                        #[cfg(feature = "web")]
+                        foreign_page: origin.is_some_and(|o| !crate::secure::is_own_page(o)),
+                        ..Newcomer::new(grant_of(policy, from, bound, origin, key), security)
+                    };
+                    match seat(device, connections, closing, who, now) {
+                        Some(session) => {
+                            #[cfg(feature = "web")]
+                            if let Some(close) = &close {
+                                close.session();
+                            }
+                            connections.push(Connection::new(session, Box::new(stream), close))
+                        }
+                        None => {
+                            #[cfg(feature = "web")]
+                            if let Some(close) = close {
+                                close.no_seat();
+                            }
+                            retire(closing, Box::new(stream), Vec::new());
+                        }
+                    }
+                });
         }
 
         // Web connections: answered, or handed over as sessions. Polled
@@ -1479,7 +1496,22 @@ impl State {
                 &self.security,
             );
             let bound = l.bound;
-            progressed |= pool.poll(cx, |mut ws, from, origin| {
+            #[cfg(feature = "secure")]
+            let handshakes = &mut self.handshakes;
+            progressed |= pool.poll(cx, |mut ws, from, origin, secure| {
+                // Not a session yet: it waits in the same places as those of
+                // the secure listener, and is polled at the next turn.
+                if secure {
+                    #[cfg(feature = "secure")]
+                    if let Some(security) = security {
+                        ws.waits();
+                        let close = ws.bad_data();
+                        handshakes.offer_ws(Box::new(ws), close, from, bound, origin, security);
+                    }
+                    // Without secure control none is agreed: were one, it
+                    // ends here, and is never a plain session.
+                    return;
+                }
                 let who = Newcomer {
                     #[cfg(feature = "secure")]
                     foreign_page: origin.is_some_and(|o| !crate::secure::is_own_page(o)),
@@ -1548,10 +1580,14 @@ impl State {
             }
         }
 
-        // The time now: a job, or a machine that slept, may have taken long
-        // since the turn's start.
-        let now = millis_since(self.start);
+        // Each connection is read at the time of its own read: a job, or a
+        // machine that slept, or an earlier connection's slow command, may
+        // have taken long since the turn's start. What it sends is stamped
+        // with that time, and silence is judged by reads of its own socket
+        // that found nothing (`Device::read_empty`), never by a clock that
+        // moved on while others were served.
         for c in &mut self.connections {
+            let now = millis_since(self.start);
             progressed |= c.poll_read(cx, &mut self.device, &mut self.buf, now);
             // At once: a controller removed by this one's command does
             // nothing more, whatever it has sent already.
@@ -1575,8 +1611,10 @@ impl State {
             }
             if self.timer.as_mut().poll(cx).is_ready() {
                 progressed = true;
-                // The time now, not the turn's start: the deadline has
-                // passed by this clock.
+                // Silence closes a session only when a read of its own
+                // connection, begun after its deadline, found nothing
+                // (`Device::read_empty`, above): one that is due and not yet
+                // shown is judged by the next turn, which reads first.
                 self.device.handle_timeout(millis_since(self.start));
             }
         }
@@ -1595,9 +1633,43 @@ impl State {
 }
 
 impl Server {
-    /// A server for `device`, with the listeners to be added to the
-    /// builder.
-    pub fn builder(device: Device) -> ServerBuilder {
+    /// A server for `device` that approved controllers only may change
+    /// **once its owner turns that on**
+    /// ([`Security::set_mode`](crate::secure::Security::set_mode)); until
+    /// then everyone who may connect can change it, as with
+    /// [`Server::open_to_everyone`]. `security` says who is approved and
+    /// whether it is on ([`Security`](crate::secure::Security), feature
+    /// `secure`). Add its listeners to the builder.
+    ///
+    /// Give it what [`Security::open_folder`](crate::secure::Security::open_folder)
+    /// answered as it is, the error too: [`ServerBuilder::start`] then fails
+    /// with it and binds nothing. A host whose store does not open must not
+    /// fall back to [`Server::open_to_everyone`].
+    ///
+    /// A new `Security` leaves the device open until its owner turns it on
+    /// ([`Mode::Open`](crate::secure::Mode)), but lets only an approved admin
+    /// silence it or lock its managers or root block. Once on, it decides
+    /// over the access policy: a peer that is neither approved nor this
+    /// machine gets at most a read-only session, a stream handed over with
+    /// [`DeviceHandle::accept_stream`] included (say who it is with
+    /// [`DeviceHandle::accept_stream_as`]). Its rule is asked before the
+    /// device's authorizer, and its object is added to the device.
+    #[cfg(feature = "secure")]
+    pub fn secured(device: Device, security: impl Into<crate::secure::Opened>) -> ServerBuilder {
+        ServerBuilder {
+            security: Some(security.into().0),
+            ..Server::open_to_everyone(device)
+        }
+    }
+
+    /// A server for `device` that **everyone who may connect can change**,
+    /// with no login: by default this machine and every host on its local
+    /// subnets. Add its listeners to the builder.
+    /// [`ServerBuilder::peer_filter`] and [`ServerBuilder::access_policy`]
+    /// narrow it by address, which a host on the same network can forge. For
+    /// approved controllers only, `Server::secured` (feature `secure`),
+    /// once its owner has turned that on.
+    pub fn open_to_everyone(device: Device) -> ServerBuilder {
         ServerBuilder {
             device,
             wanted: Vec::new(),
@@ -1609,6 +1681,15 @@ impl Server {
             streams_only: false,
             closing: (DEFAULT_MAX_CLOSING, DEFAULT_MAX_LAST_BYTES),
         }
+    }
+
+    /// [`Server::open_to_everyone`], under the name it had.
+    #[deprecated(
+        since = "0.1.0-beta.8",
+        note = "say who may change the device: `Server::secured(device, security)` for approved controllers only once the owner turns that on (feature `secure`), or `Server::open_to_everyone(device)` for what this does"
+    )]
+    pub fn builder(device: Device) -> ServerBuilder {
+        Server::open_to_everyone(device)
     }
 
     /// Every listener, in the order the builder was given them, with the
@@ -1677,8 +1758,6 @@ impl Server {
                         paused: false,
                         #[cfg(feature = "web")]
                         web: web.map(crate::web::Pool::new),
-                        #[cfg(feature = "secure")]
-                        tls: Default::default(),
                     }
                 })
                 .collect(),
@@ -1687,6 +1766,8 @@ impl Server {
             gate,
             policy,
             security,
+            #[cfg(feature = "secure")]
+            handshakes: Default::default(),
             connections: Vec::new(),
             closing: ClosingList {
                 list: Vec::new(),

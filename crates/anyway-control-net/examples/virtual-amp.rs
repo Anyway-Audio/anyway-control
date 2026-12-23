@@ -58,7 +58,7 @@ use anyway_control_discovery::net::{
     announce_server, Announcement, AnnouncementEnd, AnnouncementState, AnywayEngine,
     ServerAnnounceOptions,
 };
-use anyway_control_net::device::{serve_tcp, DeviceHandle, Server};
+use anyway_control_net::device::{DeviceHandle, Server};
 use std::f32::consts::PI;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
@@ -146,7 +146,7 @@ fn options(mut args: impl Iterator<Item = String>) -> Result<Options, String> {
 async fn serve(device: Device, o: &Options) -> Result<(Server, DeviceHandle), String> {
     let tcp = SocketAddr::new(o.bind, o.port);
     match o.web {
-        None => serve_tcp(device, tcp)
+        None => Server::open_to_everyone(device).tcp(tcp).start()
             .await
             .map_err(|e| format!("cannot listen on {tcp}: {e}")),
         #[cfg(feature = "web")]
@@ -161,7 +161,7 @@ async fn serve(device: Device, o: &Options) -> Result<(Server, DeviceHandle), St
                 }
                 None => &page::HELP,
             };
-            Server::builder(device)
+            Server::open_to_everyone(device)
                 .tcp(tcp)
                 .web(web, anyway_control_net::web::WebOptions::new(files))
                 .start()

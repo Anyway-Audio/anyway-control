@@ -19,11 +19,11 @@ small demo page built on it (`crates/anyway-control-net/examples/virtual-amp-pag
 
 ```toml
 [dependencies]
-anyway-control-web = "=0.1.0-beta.7"   # add features = ["wasm"] to build the module
+anyway-control-web = "=0.1.0-beta.11"   # add features = ["wasm"] to build the module
 ```
 
 A pre-release version is not chosen by `^` or `*` requirements, so name it
-as above (`cargo add anyway-control-web@=0.1.0-beta.7`). Building the WebAssembly
+as above (`cargo add anyway-control-web@=0.1.0-beta.11`). Building the WebAssembly
 module needs the `wasm32-unknown-unknown` target and the wasm-bindgen
 command-line tool of the exact version in your `Cargo.lock`.
 
@@ -314,6 +314,13 @@ reach `maxEvents`, so at most 2 × `maxEvents` + 1 of these changes wait
   `property` change each; on: every value is `current` but those being
   read again, which come as `property`. Read again what is shown; what you
   follow with `subscribe` was not told of either.
+- `locked` (`ono`, `locked`): another controller holds, or no longer
+  holds, a lock against reading on the watched object (or on the device
+  manager, which locks every object). While it does the object's values
+  are `stale` (one never read is `unreadable`, error Locked) and the
+  device sends none of its changes; show it as locked by another
+  controller, not as its last value. When it ends the values are read
+  again and come as `property`.
 - `exception` (`ono`), `overflow` (changes were lost: read again what is
   shown), `truncated` (the device has more than the limits let the mirror
   hold), `ended` (the last change after `close()`).
@@ -388,6 +395,8 @@ connection; this crate's own code is about 53 KB.
 | Feature | What it brings |
 |---|---|
 | `wasm` | module `bindings`: the wasm-bindgen exports (`Engine`); depends on `wasm-bindgen` |
+| `secure` | module `secure`: a page's end of the secure transport of `anyway-control-net` inside a WebSocket (TLS 1.3 by rustls on ring), with the asking to be approved; its rules are in the repository's `docs/design/secure-control.md` |
+| `secure-wasm` | module `secure_bindings`: `SecureLink`, its JavaScript class, without `Engine`, for a module of its own that a page fetches only when it needs it; ring's C needs a clang that has the target wasm32 |
 
 Without a feature the crate is the pure `Session`, `Engine`, `json` and
 `value`, with no dependency but `anyway-control-client`.

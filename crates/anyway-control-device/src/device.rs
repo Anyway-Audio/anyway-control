@@ -720,6 +720,22 @@ impl Device {
         self.subscriptions.dropped_datagrams()
     }
 
+    /// Tells the device that a read of session `s`'s own connection, begun
+    /// at `at` (the same clock as `now` in [`Device::receive`]), found
+    /// nothing waiting. A host that calls it for each of its sessions at each
+    /// read has silence judged as it should be: a session is closed for
+    /// silence, or its locks released, only when a read begun after its
+    /// deadline found nothing. A server that was slow to run, so that a
+    /// controller's keep-alives wait unread in a socket, then reads before it
+    /// judges, and a slow turn delays the judgement by one read but never
+    /// replaces it. A host that never calls it has silence judged by the
+    /// `now` of [`Device::handle_timeout`] alone, as before. (Provisional.)
+    pub fn read_empty(&mut self, s: SessionId, at: u64) {
+        if let Some(session) = self.sessions.get_mut(&s) {
+            session.read_empty(at);
+        }
+    }
+
     /// The earliest time at which [`Device::handle_timeout`] has something
     /// to do; `None` when no session has a heartbeat.
     ///
@@ -766,7 +782,9 @@ impl Device {
         self.deliver(&[]);
         let silent: Vec<SessionId> = self
             .lock_deadlines()
-            .filter(|&(_, at)| now >= at)
+            .filter(|&(s, at)| {
+                now >= at && self.sessions.get(&s).is_some_and(|x| x.silence_shown(at))
+            })
             .map(|(s, _)| s)
             .collect();
         if !silent.is_empty() {
@@ -819,6 +837,21 @@ impl Device {
     /// value at one call).
     pub fn keep_alive_ms(&self, s: SessionId) -> Option<u64> {
         self.sessions.get(&s)?.heartbeat_ms()
+    }
+
+    /// Whether any session holds a subscription to any event of object
+    /// `ono`, `PropertyChanged` included: a device that measures something
+    /// only for whoever watches it asks this (and
+    /// [`Device::notifications_on`]). One lookup.
+    pub fn subscribed(&self, ono: u32) -> bool {
+        self.subscriptions.any_of(ono)
+    }
+
+    /// Whether the device sends notifications: false while a controller
+    /// has them turned off for everyone (OcaSubscriptionManager's
+    /// `DisableNotifications`).
+    pub fn notifications_on(&self) -> bool {
+        self.subscriptions.disabler().is_none()
     }
 
     /// How many sessions are open.
@@ -1088,6 +1121,7 @@ impl Device {
         let (full, dropped) = self.subscriptions.deliver(
             events,
             &mut self.sessions,
+            self.tree.locks(),
             self.limits.max_queued_bytes,
             self.clock,
         );

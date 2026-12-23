@@ -14,7 +14,11 @@ pub mod guard;
 pub mod id;
 pub mod is04;
 pub mod is05;
+pub mod is08;
 pub mod is09;
+mod json_memory;
+#[cfg(feature = "is12")]
+pub mod ncp;
 pub mod registration;
 #[cfg(feature = "registry")]
 pub mod registry;

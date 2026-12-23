@@ -14,7 +14,7 @@
 use super::object as o;
 use super::trust::{
     Challenge, Channel, Code, Decision, DeviceKey, Fingerprint, Invite, Pairing, PairingError,
-    PeerBook, Purpose, Requester, Rotation, ShownCode, Use, WireError,
+    Part, PeerBook, Purpose, Requester, Rotation, ShownCode, Use, WireError,
 };
 use super::{channel, rng, Identity};
 use crate::controller::{connect_stream, Client};
@@ -23,6 +23,7 @@ use anyway_control_client::{Call, Caller, Error, Limits};
 use std::fmt;
 use std::io;
 use std::time::{Duration, Instant};
+use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::{TcpStream, ToSocketAddrs};
 use tokio::time::timeout;
 use tokio_rustls::client::TlsStream;
@@ -95,19 +96,40 @@ pub async fn connect_unverified(
     addr: impl ToSocketAddrs,
     key: &DeviceKey,
 ) -> io::Result<(TlsStream<TcpStream>, Channel)> {
-    let identity = Identity::new(key)?;
     let connecting = async {
         let stream = TcpStream::connect(addr).await?;
         let _ = stream.set_nodelay(true);
+        prove(stream, key).await
+    };
+    timeout(CONNECT_TIMEOUT, connecting)
+        .await
+        .map_err(|_| io::Error::from(io::ErrorKind::TimedOut))?
+}
+
+/// As [`connect_unverified`], over a stream already connected: a WebSocket
+/// that asked for [`SECURE_SUBPROTOCOL`](crate::ws::SECURE_SUBPROTOCOL),
+/// say.
+pub async fn prove_over<S>(stream: S, key: &DeviceKey) -> io::Result<(TlsStream<S>, Channel)>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    timeout(CONNECT_TIMEOUT, prove(stream, key))
+        .await
+        .map_err(|_| io::Error::from(io::ErrorKind::TimedOut))?
+}
+
+async fn prove<S>(stream: S, key: &DeviceKey) -> io::Result<(TlsStream<S>, Channel)>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    let identity = Identity::new(key)?;
+    let tls = {
         // The name is not sent (no SNI) and not checked: the key is.
         let name = rustls::pki_types::ServerName::try_from("anyway.invalid").expect("a name");
         TlsConnector::from(identity.client()?)
             .connect(name, stream)
-            .await
+            .await?
     };
-    let tls = timeout(CONNECT_TIMEOUT, connecting)
-        .await
-        .map_err(|_| io::Error::from(io::ErrorKind::TimedOut))??;
     let channel = channel(identity.fingerprint(), tls.get_ref().1).ok_or_else(|| {
         io::Error::new(io::ErrorKind::InvalidData, "not an Anyway secure listener")
     })?;
@@ -130,17 +152,17 @@ async fn call<P: Params, R: Params + Send + 'static>(
 /// `known` is changed to it: save it. Any other key is
 /// [`SecureError::IdentityChanged`], and nothing was sent to it but this
 /// controller's own public key.
-pub async fn connect_known(
+pub async fn connect_known<T: Part, S: Part>(
     addr: impl ToSocketAddrs,
     key: &DeviceKey,
-    known: &mut PeerBook,
+    known: &mut PeerBook<T, S>,
     device: &Fingerprint,
     limits: Limits,
 ) -> Result<Client, SecureError> {
     let (stream, channel) = connect_unverified(addr, key).await?;
     let found = channel.peer;
     let changed = SecureError::IdentityChanged { found };
-    let is_device = |b: &PeerBook, k| b.get(k).is_some_and(|p| p.r#use == Use::Device {});
+    let is_device = |b: &PeerBook<T, S>, k| b.get(k).is_some_and(|p| p.r#use == Use::Device {});
     if !is_device(known, device) {
         return Err(changed);
     }
@@ -192,6 +214,20 @@ pub async fn ask_to_pair(
     limits: Limits,
 ) -> Result<Asking, SecureError> {
     let (stream, channel) = connect_unverified(addr, key).await?;
+    ask_over(stream, channel, name, line, limits).await
+}
+
+/// As [`ask_to_pair`], over a stream and what [`prove_over`] found.
+pub async fn ask_over<S>(
+    stream: S,
+    channel: Channel,
+    name: &str,
+    line: Option<&Invite>,
+    limits: Limits,
+) -> Result<Asking, SecureError>
+where
+    S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+{
     let (requester, hello) = Requester::start(channel, Purpose::Control, name, line, &mut rng())?;
     let client = connect_stream(stream, limits);
     let (challenge,): (Vec<u8>,) = call(&client, o::REQUEST_PAIRING, &(hello.encode(),))

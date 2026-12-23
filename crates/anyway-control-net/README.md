@@ -16,13 +16,13 @@ This crate is early: expect its API to change between alpha releases.
 
 | Feature | Module | What it brings |
 |---|---|---|
-| `device` | `anyway_control_net::device` | `Server`, `ServerBuilder`, `DeviceHandle`, `serve_tcp`: a device served over TCP and any byte stream; `PeerFilter`, `IpPrefix`, `Refused`, `PeerInfo`: who may connect and what each session may do |
+| `device` | `anyway_control_net::device` | `Server`, `ServerBuilder`, `DeviceHandle`: a device served over TCP and any byte stream; `PeerFilter`, `IpPrefix`, `Refused`, `PeerInfo`: who may connect and what each session may do |
 | `controller` | `anyway_control_net::controller` | `Client`, `connect_tcp`, `connect_stream`: a controller connected over TCP and any byte stream; `mirror_tcp`, `mirror`, `MirrorHandle`, `MirrorOptions`: the live mirror over either, with reconnection |
 | `websocket` (with `device`) | `anyway_control_net::ws` | `WsStream` (made with `WsStream::from_raw`): a WebSocket, its handshake done, as a byte stream for `DeviceHandle::accept_stream`; `SUBPROTOCOL`, `MAX_MESSAGE_BYTES`, `TEXT_CLOSE_CODE`, `BAD_DATA_CLOSE_CODE`; `DeviceHandle::accept_ws_stream` |
 | `unstable-tungstenite` (with `websocket`) | `anyway_control_net::ws` | `WsStream::new`, `WsStream::into_inner`, `config` and the re-export `ws::tokio_tungstenite`: tungstenite's own types, exempt from semver (they change when this crate moves to another tokio-tungstenite) |
 | `websocket` with `controller` | `anyway_control_net::controller` | `connect_ws`, `mirror_ws`, `check_ws_url`, `WsConnectError`, `WsUrlError`, `WS_CONNECT_TIMEOUT`, `WS_MAX_RESPONSE_HEAD_BYTES`, `MAX_URL_BYTES`: a controller and the live mirror over a WebSocket to a device's web listener (`ws://host[:port][/path]`) |
 | `web` (with `websocket`) | `anyway_control_net::web` | `WebOptions`, `File`, `OriginPolicy`, `OriginList`, `BadOrigin`; `ServerBuilder::web` and `web_or`, `ListenerKind::WebSocket`: a web listener serving a page's files and the WebSocket upgrade on one HTTP port, to pages from the local network only |
-| `secure` (with `device`, `controller` or both) | `anyway_control_net::secure` | `Security`, `Mode`, `Event`, `Keeper`, `Folder`; `ServerBuilder::security` and `secure_tcp`, `ListenerKind::Tls`; `secure::controller`: approved controllers only, over TLS 1.3 (rustls on ring) |
+| `secure` (with `device`, `controller` or both) | `anyway_control_net::secure` | `Security`, `Mode`, `Event`, `Keeper`, `Folder`; `Server::secured` and `ServerBuilder::secure_tcp`, `ListenerKind::Tls`; `secure::controller`: approved controllers only, over TLS 1.3 (rustls on ring) |
 
 No feature is on by default. Each feature brings in tokio (`net`,
 `rt`, `sync`, `time`); with no feature the crate is empty but for
@@ -35,7 +35,10 @@ alone (`cargo tree -e normal`); `web` adds no package beyond those
 
 ## Serving a device
 
-`serve_tcp` binds one TCP listener; `Server::run` serves the device until
+`Server::open_to_everyone` lets everyone who may connect change the device;
+`Server::secured` (feature `secure`) lets approved controllers only, once the
+device's owner has turned that on with `Security::set_mode`, and until then
+everyone as well: every server says which. `ServerBuilder::start` binds its listeners; `Server::run` serves the device until
 a listener becomes unusable. Local code reaches the device through the
 `DeviceHandle`, in the server's task, so the device needs no lock.
 
@@ -43,14 +46,17 @@ a listener becomes unusable. Local code reaches the device through the
 # #[cfg(feature = "device")]
 # fn main() -> std::io::Result<()> {
 use anyway_control_device::{Device, DeviceInfo, Limits};
-use anyway_control_net::device::serve_tcp;
+use anyway_control_net::device::Server;
 
 # tokio::runtime::Builder::new_current_thread().enable_all().build()?.block_on(async {
 let mut info = DeviceInfo::default();
 info.name = "Amp 1".into();
 let device = Device::new(info, Limits::default());
 // Port 0: a free port of 49152 to 65535; 65000 is the usual OCP.1 port.
-let (server, handle) = serve_tcp(device, "127.0.0.1:0").await?;
+let (server, handle) = Server::open_to_everyone(device)
+    .tcp(([127, 0, 0, 1], 0).into())
+    .start()
+    .await?;
 println!("serving on {}", server.local_addr());
 tokio::spawn(server.run());
 let open = handle.with(|device| device.sessions_open()).await;
@@ -100,7 +106,7 @@ let v6: SocketAddr = "[::1]:0".parse().unwrap();
 # // No IPv6 loopback on this machine: nothing to show.
 # if std::net::TcpListener::bind(v6).is_err() { return Ok(()); }
 let device = Device::new(DeviceInfo::default(), Limits::default());
-let (server, _handle) = Server::builder(device).tcp(v4).tcp(v6).start().await?;
+let (server, _handle) = Server::open_to_everyone(device).tcp(v4).tcp(v6).start().await?;
 assert_eq!(server.bound().len(), 2);
 assert!(server.bound().iter().all(|b| b.kind == ListenerKind::Tcp));
 tokio::spawn(server.run());
@@ -185,7 +191,11 @@ a fifth session from it is refused unless one of its own sessions sends no
 keep-alive and has been silent for 30 s (`Limits::min_idle_evict_ms`),
 which the newcomer then replaces. The addresses of one IPv6 /64 hold
 together at most three quarters of the sessions, 12 of 16
-(`Limits::max_sessions_per_ipv6_subnet`), under the same rule. Loopback is
+(`Limits::max_sessions_per_ipv6_subnet`), under the same rule. That share
+grows with `Limits::max_sessions`; a site whose controllers are all in one
+IPv6 /64, a common LAN, gets three quarters of the table and no more unless
+it sets that limit (`Some(usize::MAX)` for none) or makes the table a third
+larger. Loopback is
 not counted. `access_policy` and `network_access` are this with today's
 two levels, so nothing changes for a server that sets neither. The device's
 authorizer then decides each command from the grant
@@ -200,7 +210,7 @@ use anyway_control_net::device::{PeerFilter, Server};
 
 # tokio::runtime::Builder::new_current_thread().enable_all().build()?.block_on(async {
 let device = Device::new(DeviceInfo::default(), Limits::default());
-let (server, handle) = Server::builder(device)
+let (server, handle) = Server::open_to_everyone(device)
     .tcp("127.0.0.1:0".parse().unwrap())
     // The default: loopback, and the subnet each connection arrives on.
     .peer_filter(PeerFilter::LocalSubnets)
@@ -220,7 +230,9 @@ assert_eq!(handle.refused_connections(), 0);
 
 ## Approved controllers only (feature `secure`)
 
-Give the server a `secure::Security` and a secure listener:
+Give the server a `secure::Security` and a secure listener. **That alone
+protects nothing**: a new `Security` is in `Mode::Open`, and the device
+takes changes from everyone until its owner calls `set_mode` (below).
 
 ```rust
 # #[cfg(all(feature = "secure", feature = "device"))]
@@ -233,10 +245,9 @@ async fn serve(device: anyway_control_device::Device) -> std::io::Result<()> {
     if let Some(fault) = security.fault() {
         eprintln!("{fault}");
     }
-    let (server, _handle) = Server::builder(device)
+    let (server, _handle) = Server::secured(device, security.clone())
         .tcp(([0, 0, 0, 0], 50000).into())
         .secure_tcp(([0, 0, 0, 0], 50001).into())
-        .security(security.clone())
         .start()
         .await?;
     // From the device's own commands, later:
@@ -520,7 +531,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 # tokio::runtime::Builder::new_current_thread().enable_all().build()?.block_on(async {
 let mut info = DeviceInfo::default();
 info.name = "Amp 1".into();
-let (server, handle) = Server::builder(Device::new(info, Limits::default()))
+let (server, handle) = Server::open_to_everyone(Device::new(info, Limits::default()))
     .streams_only()
     .start()
     .await?;
@@ -586,7 +597,7 @@ static FILES: &[File] = &[
 # tokio::runtime::Builder::new_current_thread().enable_all().build()?.block_on(async {
 let device = Device::new(DeviceInfo::default(), Limits::default());
 // An engine would bind 0.0.0.0:80, falling back to a high port.
-let (server, _handle) = Server::builder(device)
+let (server, _handle) = Server::open_to_everyone(device)
     .tcp("127.0.0.1:0".parse().unwrap())
     .web_or(
         "127.0.0.1:80".parse().unwrap(),
@@ -681,7 +692,7 @@ use anyway_control_net::web::{OriginList, WebOptions};
 # tokio::runtime::Builder::new_current_thread().enable_all().build()?.block_on(async {
 let engines = OriginList::new();
 let device = Device::new(DeviceInfo::default(), Limits::default());
-let (server, _handle) = Server::builder(device)
+let (server, _handle) = Server::open_to_everyone(device)
     .web("127.0.0.1:0".parse().unwrap(), WebOptions::new(&[]).listed(engines.clone()))
     .start()
     .await?;
@@ -1033,12 +1044,13 @@ AES70-3 (its text is not in hand):
 - a controller connection's stream is shut down in a task of its own, given up to 5 s, unless it failed; at most 256 such shutdowns run at once in the whole process, across every tokio runtime in it, and a stream closed past that is dropped without a shutdown; a shutdown task on a runtime that is not being driven holds its place until that runtime runs it to its end or is dropped
 - a stream that gives Interrupted 1024 times in a row, with no byte read or written between, is taken as failed (the device ends its session; the controller closes with CloseReason::Transport) and dropped without a shutdown; a controller-side shutdown stops retrying Interrupted after 1024
 - over WebSocket the payloads of the binary messages, in order, are one byte stream of OCP.1 PDUs: a message may hold several PDUs or part of one, and an empty message adds nothing; ws::WsStream sends the device's bytes as binary messages of at most 64 KiB, cut wherever that falls
+- over WebSocket each side takes 60 pings, pongs and empty messages from a new connection and 10 more each second, keeping up to 600, and closes one that sends more with 1008
 - the WebSocket subprotocol of OCP.1 is AES70-OCP.1 (ws::SUBPROTOCOL): the web listener echoes it when the client offers it, accepts a client that offers no subprotocol, and refuses with 400 one that offers others but not it
 - the WebSocket client (controller::connect_ws, mirror_ws) offers the subprotocol AES70-OCP.1 and refuses a server that does not echo it, sends no Origin, and sends Host as the URL's host and port (no port for 80): the device's web listener refuses a Host that is not on the local network with 403
 - the peer filter is checked as a connection is accepted, before anything is read from it or written to it, and a refused connection is dropped at once; PeerFilter::LocalSubnets (the default) accepts loopback peers, link-local peers on a connection to a link-local address of the same family, and peers in an interface prefix that also holds the connection's local address; the interfaces are read again at most once a second, and prefixes shorter than /8 (IPv4) or /16 (IPv6) are ignored
 - refused connections are reported at most once every 10 s, each report carrying how many were refused since the previous one without a report; the default report is one line on standard error
 - streams handed to DeviceHandle::accept_stream are not filtered and get Access::Full (accept_stream_with sets their access, accept_stream_as their grant); the access policy is asked once per accepted session, as it opens (for a WebSocket, once its handshake is done, with its upgrade's Origin); the default policy gives Admission::grant of Access::Full: a local principal from loopback, else an anonymous one, by Via::Tcp or Via::WebSocket
-- the WebSocket subprotocol x-anyway-ocp1-tls (ws::SECURE_SUBPROTOCOL) is reserved for secure page sessions: an upgrade that offers it without AES70-OCP.1 is refused with 400 and the body "secure page sessions are not built yet"
+- the WebSocket subprotocol x-anyway-ocp1-tls (ws::SECURE_SUBPROTOCOL) carries the secure transport inside a WebSocket, for a page: the payloads of its binary messages, in order, are the bytes of one TLS 1.3 connection, cut anywhere into messages of at most 20 KiB (a larger one closes it with 1009); a WebSocket that is not yet a session is closed after 8 pings, pongs or empty messages; a web listener whose server has a secure::Security takes it, also where AES70-OCP.1 is offered beside it and in whatever order, and one without refuses it with 400 and the body "this device has no secure control", unless AES70-OCP.1 is offered too
 - a listener asked on port 0 binds the first free port of 49152 to 65535 from a start that varies from call to call, trying at most 256, each 61 ports after the last so that a run of ports kept from programs (Windows' excluded ranges) cannot take every try (passing over ports taken or refused with PermissionDenied), then fails with the last error
 - Lightweight notifications are sent from one UDP socket per address family, bound at start to the unspecified address on a port the system chooses; an IPv4 destination goes from the IPv4 socket (from the IPv6 one, mapped, when there is no IPv4 socket), and a datagram the system refuses is dropped
 - secure control (feature secure) is off until a server is given a secure::Security, and a new one is in Mode::Open, where a server is as it was without but for what acts on every controller at once (below); the mode is changed on the device's own machine only, never over AES70
@@ -1048,5 +1060,5 @@ AES70-3 (its text is not in hand):
 - a change of mode, role or peer that would leave no approved admin and no loopback admin is refused (ChangeError::LastWayIn); every change is saved before it holds, and one that cannot be saved is not made
 - Lightweight subscriptions are answered NotImplemented on a session over the secure transport, as their datagrams are in clear (AES70-3-2024 8.4.3.2.4)
 - silencing the device (DisableNotifications) and locking the root block or a manager are for an approved admin in every mode, the open one included, and answered PermissionDenied to anyone else, a loopback session too; Security::break_lock and break_locks end any AES70 lock from the device's own program, past a lock on the device manager too
-- ServerBuilder::security takes what Security::open_folder answered as it is; given its error, start fails with it before anything is bound
+- Server::secured takes what Security::open_folder answered as it is; given its error, start fails with it before anything is bound
 - a server closes a session for silence only after reading what is waiting for it, so that its own stall (a sleeping or busy machine) closes nobody whose keep-alives have arrived

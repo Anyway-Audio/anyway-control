@@ -1,7 +1,7 @@
 # Secure control: approved controllers only
 
 What is built, how it works, and what it stops and does not. The code:
-`crates/anyway-trust` (keys, pairing, the store; no I/O) and
+`anyway-trust` (keys, pairing, the store; no I/O; a crate of Anyway Base) and
 `anyway-control-net`, feature `secure` (the transport and the rules). **Off
 by default**: a server without a `Security` is as it was, and a new
 `Security` is in the open mode, which is as it was but for what
@@ -74,8 +74,12 @@ object is held under a `NoReadWrite` lock, only the holder may read it
 (AES70-1-2024 26 rule 5), so its `PropertyChanged` values go to the holder
 alone. The other sessions' mirrors show what they had as stale, "locked by
 another controller", never as current, and read the object again when the
-lock ends, however it ends (`Security::break_lock` included). Nor may anyone
-learn the value another way: not from the history, a meter or a viewer's log.
+lock ends, however it ends (`Security::break_lock` included). The device
+then sends the last value it withheld of each property to those it withheld
+it from, so that a controller subscribed to one property's changes, which is
+sent no lock state, learns it too. Nor may anyone learn the value another
+way meanwhile: not from the history, a meter or a viewer's log. The
+subscription manager's own events are withheld by no lock.
 
 **Before `FaceOptions::lock_everything` can default to on**
 (`anyway-control-face`), all of this must hold, and the change of default
@@ -169,82 +173,94 @@ over plain loopback, which this does not touch. Telling the accounts of one
 machine apart would not change that. Sessions already open are served
 throughout, up to 32 ms late at 2,000 a second.
 
-## Pairing: the six digits
+### Inside a WebSocket
 
-The two ends already have a TLS session, so nobody can read or change what
-they say. What they do not know is *whose* key is at the other end. Someone
-in the middle would hold two sessions, one to each. The digits find that
-out.
+A page in a browser has no TCP connection of its own. It asks the web listener
+for the WebSocket subprotocol `x-anyway-ocp1-tls`, and the payloads of the
+binary messages are the bytes of the same TLS connection as on the secure port:
+same keys, same ALPN, same pairing, same roles. How the bytes are cut into
+messages means nothing. The rules of the web listener (`Host`, `Origin`, the
+peer filter) come first, as for a plain page.
 
-The protocol is a short authentication string with a commitment, as in
-ZRTP (RFC 6189, 4.4.1.1) and Bluetooth's numeric comparison (S. Vaudenay,
-"Secure Communications over Insecure Channels Based on Short Authenticated
-Strings", CRYPTO 2005). SHA-256 and HMAC come from the RustCrypto crates.
+- **One count.** After the upgrade a page's connection waits for its first
+  message and runs its handshake in the places of the secure port, under the
+  same 1 s and 5 s, and one handshake begins in a turn of the server, however
+  they came. A second way in is no second budget for a flood.
+- **Its first message is read**, up to 4,101 bytes, where a TCP connection's is
+  only looked at, and given to the handshake again. What is no TLS handshake
+  is closed without an answer.
+- **It may hold and cost little** until it is a session. A message has room for
+  one TLS record (20 KiB; a plain WebSocket's has 64), for as long as it lasts:
+  the page cuts what it sends. It may send 8 pings, pongs or empty messages,
+  and is closed after them; as a session it has the rate that every WebSocket
+  has (`ws::IDLE_FRAMES`). Each ping is answered, and 80 connections that sent
+  5,000 a second each held up an admin's change by 323 ms at the median before
+  that.
+- **Never the plain one by accident.** A client that offers this subprotocol
+  beside the plain one gets this. A server without secure control refuses it,
+  or takes the plain one where that is offered too.
+- **A rule for the page: once it holds a device's key it offers this
+  subprotocol alone, always.** When that is refused, or the device proves
+  another key, it changes nothing and says so. It never goes on in plain.
+- **Whose page it is** counts only for "this machine": a page of another host,
+  open on the device's own machine, is a stranger until its key is approved.
+- **In the strict mode** the web listener closes the network's connections at
+  once, this kind included, page and files, as before. The page belongs to
+  the ordinary secure mode; in the strict one an approved phone uses its app,
+  over the secure port. One that waits or runs its handshake when the mode is
+  turned strict is closed too; a session that is open and approved goes on.
+- With no session free it is closed with 1013, after the handshake.
 
-1. The controller picks 32 random bytes `Nr` and sends their hash `C`, its
-   name and what the pairing is for.
-2. The device answers with 32 random bytes `Na`.
-3. The controller sends `Nr`. The device checks it against `C`.
-4. Both compute the digits: the first 8 bytes of
-   `H("anyway-trust pair code v1", purpose, device fingerprint, controller
-   fingerprint, exporter, name, C, Na, Nr)`, modulo 1,000,000.
+**The page's end** is `anyway-control-web`'s module `secure` (`SecureLink` in
+JavaScript): bytes in and out, for the page's own WebSocket. The page fetches
+it as a file of its own, only when somebody asks to control or it holds a key;
+`scripts/web-secure-size.sh` holds that file to 200,000 bytes gzipped.
 
-`H(label, fields...)` is SHA-256 over the label and then each field, each
-behind its length as 8 bytes, big-endian. `C` is
-`H("anyway-trust pair commit v1", Nr)`. The exporter is 32 bytes of the TLS
-session (RFC 8446 7.5) under `EXPORTER-anyway-pairing-v1`.
+- **Who the device is, is settled there and not in the page's script.** Until
+  it is, nothing can be sent. A device that proves another key than the one
+  the page holds is asked one thing, the changes of its key
+  (`GetKeyChanges`). In the handshake before that, any device that asks gets
+  the page's public key and the proof that the page holds it: an impostor can
+  recognise this browser again, and learns nothing more. When the known key signed for the new one, the page goes
+  on and keeps the new one; else the link is closed to the page for good.
+- **The parts:** TLS is rustls on ring, as at the device. The page's secret key
+  is made and used by ring alone. `p256` reads public keys and checks the
+  signatures of key changes. The certificate that shows the key is the one
+  thing written here. **No outside body has audited how these parts are put
+  together**, and `p256` has had no independent audit.
+- **What it cannot do:** a page that came over plain HTTP can have been changed
+  on its way, and then does what the changer likes. The page's key lies in the
+  browser's storage of the device's address, where any page from that address
+  can read it.
+- **A key that is missing is never a stranger by accident.** `new SecureLink`
+  throws without the device's key; `SecureLink.stranger` is for a device that
+  never had one here. The page keeps its own key and the device's together, in
+  one write, when the person has said yes, and never one alone: its own key
+  without the device's means that the device's was lost, and the page says so
+  and asks again. When the browser lost both, nothing tells it from a new one.
+- The page ends a link that is `Opening` for longer than 5 s: the module has
+  no clock.
 
-**Why someone in the middle cannot guess.** To get in, its two sessions
-must show the same digits. In the session with the controller it must send
-`Na` before it sees `Nr`; in the session with the device it must commit to
-`Nr` before it sees `Na`. So in each it is bound before it can compute the
-digits, and cannot search: each request is one draw at one in a million.
-**Without the commitment it could search**: the digits would depend on
-values it may still choose after it knows the target, and a million hashes
-find a match. The first design had the digits come from the two keys and
-the exporter only, which has exactly that fault: whoever plays the TLS
-server chooses its random bytes after it has seen the client's. The
-commitment is the correction.
+Such a session is `Via::WebSocketTls` in the device's history, whatever the
+host's access policy calls it, and is never told anything over UDP, as one of
+the secure port is not.
 
-**Limits.** Digits live 120 s on both ends. A device takes 6 requests from
-strangers in a burst, then one a minute, so an attacker gets at most 8 draws
-in the life of one code: 8 in a million for each time a person pairs. At
-most 4 requests wait. Three wrong codes in a row drop every request and
-pause pairing for 60 s; a wrong code 10 minutes after the last one counts as
-the first. Typed digits are compared in constant time and
-against every waiting request; two requests with the same digits are both
-left out. All of this is in memory and by a clock that only goes forward.
+## Pairing
 
-**The digits are not a secret.** They can be read out on any telephone. That
-is why this is not a password-authenticated exchange (SPAKE2, CPace), where
-whoever hears the digits in time gets in, and whose Rust crates say
-themselves that nobody has audited them.
+The controller shows six digits; someone who already controls the device
+types them there. Both ends make them from their keys, the TLS session and
+two random numbers, one of which the controller commits to first, so someone
+in the middle cannot search for a match: each request is one chance in a
+million, and there are at most 8 in the life of one code. A device can also
+make a line to paste or show as a QR code, which names its key and holds a
+one-time secret. The protocol, its reasons, limits and formats are in
+`anyway-trust`'s design, [pairing.md](https://github.com/Anyway-Audio/anyway-base/blob/main/docs/design/pairing.md).
+What is this side's:
 
-**Both ends must be sure.** Typing the digits on the device tells the
-*device* that the key is the controller's. The controller has only the
-device's word that they were accepted, and someone in the middle can say
-that too. So the controller must ask its person "does the other screen say
-approved?" before it keeps the device's key; the API gives the key only
-through `Pairing::confirm`. It is one more press, once.
-
-### The pairing line
-
-A device can make a line of text, to paste or show as a QR code:
-`anyway-pair:` and base64url of: kind `0x20`, version `1`, purpose, the
-device's fingerprint (32 bytes), a one-time secret (16 bytes), a count and
-up to 4 addresses (`4`, `6` or `1` for a name; then the address; then the
-port), and 4 check bytes of SHA-256 that find a slip in copying.
-
-The controller refuses to go on when the key it meets is not the line's. It
-proves that it holds the line by an HMAC-SHA-256 with the secret over
-everything the digits cover but the nonces, checked in constant time. A
-request with a line is not held up by strangers' requests. A line is good
-for one pairing, five tries and at most 24 hours, and ends when the program
-does. A pairing for an audio link always needs one, and gives no role on
-the controls: the purpose is part of the proof and of the digits.
-
-The digits are still asked for: they stop someone who stole or replaced the
-line on its way.
+- The exporter's label is `EXPORTER-anyway-pairing-v1` (RFC 8446 7.5).
+- Only an approved admin or this machine may type the digits.
+- The controller asks its person "does the other screen say approved?" before
+  it keeps the device's key.
 
 ## What is kept
 
@@ -257,7 +273,7 @@ one that cannot be saved is not made.
 
 - `device.key`: the private key, PKCS #8, not encrypted.
 - `device.rotations`: the signed changes of this device's key.
-- `trust.json`: the mode, the device lock, the approved peers (key, name,
+- `trust.json`: the mode and the device lock (`settings`), the approved peers (key, name,
   what for, role, when, by whom, earlier keys, last address) and the removed keys. JSON,
   `"anyway_trust": 1`. Read strictly: an unknown field, a key twice or a
   list too long makes the whole file damaged. One exception: when an older
@@ -279,7 +295,7 @@ gives the kind as a number.
 **A store that cannot be opened stops the server.** When the folder or a
 file in it is not this account's alone, or the key does not read, there is
 nothing to serve with, and serving without it would be a device open to
-everyone. `ServerBuilder::security` takes the answer of `open_folder` as it
+everyone. `Server::secured` takes the answer of `open_folder` as it
 is; given an error, `start` fails with it before it binds a port. (A store
 that opens but is damaged or gone is the other case, below: the device
 serves, secured, with nobody approved.) An error that keeps a device off
@@ -349,7 +365,7 @@ approved.
 | **A stolen or copied device** (its disk, a backup) | It does not hold any other device's key. | Its key: someone can pose as that device to its controllers until they forget it. Files are not encrypted. An old copy of the store, put back, approves again whoever was removed since. |
 | **An account on the device's machine** | Nothing, on purpose: that is the owner's way back. | A local program is an admin over loopback. |
 | **A proxy or port forward on the device's machine** | With `trust_this_machine(false)`: its clients are strangers. | By default they arrive from loopback and are admins. |
-| **A web page in someone's browser** | Another site: the web listener's `Host` and `Origin` rules, as before. A page of another host open on the device's *own* machine, over loopback: a stranger. | A page over plain HTTP cannot be approved yet, so in `Secure` the control page changes things only on the device's own machine. |
+| **A web page in someone's browser** | Another site: the web listener's `Host` and `Origin` rules, as before. A page of another host open on the device's *own* machine, over loopback: a stranger. | No page can be approved yet (the device's side is there, the page's is not), so in `Secure` the control page changes things only on the device's own machine. |
 | **An operator** | Changing settings, names, the clock, who is approved; changing anything while the device lock is on; locking a block or the whole device. | It can lock what it may operate; an admin breaks that lock (`BreakLock`). |
 | **An approved admin gone bad** | Changing the mode or taking the last way in. | Everything else, approving friends included. The host's events say who did what. |
 | **Broken or hostile input** | Every parser is bounded, tested with any input and fuzzed; `unsafe` is forbidden in both crates. | A fault in ring, rustls or p256. p256 states that it has not been audited; it signs and checks key changes and makes the key, and the TLS session does not use it. |
@@ -359,7 +375,7 @@ approved.
 ## What a host does (Anyway Route, others)
 
 1. Turn on feature `secure`; `Security::open_folder` beside its settings,
-   its answer, the error too, to `ServerBuilder::security`, and
+   its answer, the error too, to `Server::secured`, and
    `secure_tcp`. **Never start the control listener without it because it
    did not open.** Show `fault()`.
 2. Give local commands, and a page on the device's own machine, for: who
@@ -397,10 +413,10 @@ approved.
 
 ## Open points
 
-- **The page.** Secure sessions inside a WebSocket (`x-anyway-ocp1-tls`) are
-  still refused. Until they are built, securing a device makes the control
-  page read-only on every other machine, which is why `Secure` must not
-  become a default yet.
+- **The page.** The device's side of a secure session inside a WebSocket is
+  there; no page has the other side yet. Until one does, securing a device
+  makes the control page read-only on every other machine, which is why
+  `Secure` must not become a default yet.
 - **The default grant stays admin until secure control is on by default.** A
   server without it cannot tell who anyone is, so an operator by default
   would break today's controllers and protect nothing. The two change

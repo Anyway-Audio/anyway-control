@@ -8,27 +8,53 @@
 name: CI
 
 on:
-  push:
-    branches: [main]
   pull_request:
+    # ready_for_review: marking a draft ready is what starts the tests.
+    types: [opened, synchronize, reopened, ready_for_review]
+  # Nightly, on GitHub's machines (see "Runners and runs" below).
+  schedule:
+    - cron: "17 5 * * *"
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 env:
   CARGO_TERM_COLOR: always
+  # Part of rust-cache's key (it takes in every variable that begins with RUST): a run
+  # by hand keeps a cache of its own.
+  RUST_CACHE_BY_HAND: ${{ github.event_name == 'workflow_dispatch' && 'yes' || 'no' }}
 
-# Runners: WarpBuild's machines, for tests only. GitHub's free plan runs few
-# jobs at once and has no Apple silicon capacity to spare (2026-12-22). Jobs
-# that hold a secret or may write, and every release, stay on GitHub's.
+# Runners and runs. The tests run for a pull request that is ready to merge (not
+# a draft), and by hand: on WarpBuild's machines, which are fast and paid by the
+# minute. So a change is reviewed and tried on its author's machine first, and
+# CI is the last check of a finished batch, not a place to try things.
+# - A draft runs nothing: its jobs are skipped (a draft cannot be merged; a
+#   skipped job counts as passed, so marking it ready is what starts the tests).
+# - A push to main runs nothing: main only takes pull requests that passed.
+# - A pull request from a fork runs on GitHub's machines, which are free for a
+#   public repository, so that nobody else can spend the owner's money; it is
+#   given no secret (this workflow reads none).
+# - Dependabot's own pull requests run nothing: its updates are taken into a
+#   batch, which is tested as any other.
+# - The nightly run is on GitHub's machines: free, and nobody waits for it. It
+#   also keeps main's build cache (rust-cache) for the pull requests to start
+#   from: with no run on main there would be none, and each pull request would
+#   build from nothing, on paid machines. A run by hand has a cache of its own
+#   (RUST_CACHE_BY_HAND below), so that what a WarpBuild machine built on main
+#   is never handed to GitHub's older system.
+# - Each job tests the pull request merged into main as main was at that push
+#   (the checkout's default), not the branch alone.
+# WarpBuild never builds, signs or publishes a release, and is given no secret.
 jobs:
   linux:
     name: Linux
-    runs-on: warp-ubuntu-2604-x64-4x
+    if: ${{ github.event_name != 'pull_request' || (!github.event.pull_request.draft && github.event.pull_request.user.login != 'dependabot[bot]') }}
+    runs-on: ${{ (github.event_name == 'schedule' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork)) && 'ubuntu-latest' || 'warp-ubuntu-2604-x64-4x' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable branch
@@ -89,6 +115,12 @@ jobs:
         env:
           AES70_REQUIRE_WEB: "1"
         run: scripts/web-size.sh
+      # The same for the module of a page's secure connection, which ring's C
+      # needs clang for: at most 200,000 bytes, the owner's limit.
+      - name: wasm size budget, the secure connection's module
+        env:
+          AES70_REQUIRE_WEB: "1"
+        run: scripts/web-secure-size.sh
       # Multicast DNS on loopback only, as Anyway Base's CI runs anyway-dns's
       # driver_loopback: anyway-control-discovery's announcer and browser, then
       # virtual amplifiers and anyway-control browse / anyway-control by name in two processes,
@@ -107,9 +139,8 @@ jobs:
 
   macos:
     name: macOS
-    # WarpBuild, for tests only: GitHub has no Apple silicon capacity to
-    # spare (2026-12-22). Releases stay on GitHub's machines.
-    runs-on: warp-macos-26-arm64-6x
+    if: ${{ github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && !github.event.pull_request.draft && github.event.pull_request.user.login != 'dependabot[bot]') }}
+    runs-on: ${{ (github.event_name == 'schedule' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork)) && 'macos-latest' || 'warp-macos-26-arm64-6x' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable branch
@@ -168,7 +199,8 @@ jobs:
   # 127.0.0.1 only.
   windows:
     name: Windows
-    runs-on: warp-windows-latest-x64-4x
+    if: ${{ github.event_name != 'pull_request' || (!github.event.pull_request.draft && github.event.pull_request.user.login != 'dependabot[bot]') }}
+    runs-on: ${{ (github.event_name == 'schedule' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork)) && 'windows-latest' || 'warp-windows-latest-x64-4x' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable branch
@@ -193,7 +225,8 @@ jobs:
   # LIBRARY-FAULT lines (defects in AES70py, listed by the script) do not.
   aes70py:
     name: AES70py
-    runs-on: warp-ubuntu-2604-x64-4x
+    if: ${{ github.event_name != 'pull_request' || (!github.event.pull_request.draft && github.event.pull_request.user.login != 'dependabot[bot]') }}
+    runs-on: ${{ (github.event_name == 'schedule' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork)) && 'ubuntu-latest' || 'warp-ubuntu-2604-x64-4x' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -220,8 +253,8 @@ jobs:
 
   sign-off:
     name: Commits are signed off
-    if: github.event_name == 'pull_request'
-    runs-on: warp-ubuntu-2604-x64-2x
+    if: ${{ github.event_name == 'pull_request' && !github.event.pull_request.draft && github.event.pull_request.user.login != 'dependabot[bot]' }}
+    runs-on: ${{ (github.event_name == 'schedule' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork)) && 'ubuntu-latest' || 'warp-ubuntu-2604-x64-2x' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -265,8 +298,8 @@ jobs:
   # counsel; the name is meant to stay.
   cla:
     name: CLA signatures
-    if: github.event_name == 'pull_request'
-    runs-on: warp-ubuntu-2604-x64-2x
+    if: ${{ github.event_name == 'pull_request' && !github.event.pull_request.draft && github.event.pull_request.user.login != 'dependabot[bot]' }}
+    runs-on: ${{ (github.event_name == 'schedule' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork)) && 'ubuntu-latest' || 'warp-ubuntu-2604-x64-2x' }}
     permissions:
       contents: read
       pull-requests: read
@@ -310,7 +343,8 @@ jobs:
   # The job's name is a required check of main's ruleset.
   semver:
     name: Semver (blocking for the frozen crates from beta)
-    runs-on: warp-ubuntu-2604-x64-4x
+    if: ${{ github.event_name != 'pull_request' || (!github.event.pull_request.draft && github.event.pull_request.user.login != 'dependabot[bot]') }}
+    runs-on: ${{ (github.event_name == 'schedule' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork)) && 'ubuntu-latest' || 'warp-ubuntu-2604-x64-4x' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable branch
@@ -323,13 +357,14 @@ jobs:
         run: scripts/semver-report.sh
 
   # Every reader of outside input (fuzz/README.md lists the targets), each run for
-  # 10 s on a pull request and 60 s on main. cargo-fuzz needs a nightly
+  # 10 s on a pull request and 60 s at night or by hand. cargo-fuzz needs a nightly
   # compiler: a dated one, installed with rustup and cargo (no third-party
   # action). Memory only: nothing touches the network. Ported from the
   # Stream repository's job of the same name.
   fuzz:
     name: Fuzz targets (${{ github.event_name == 'pull_request' && '10' || '60' }} s each)
-    runs-on: warp-ubuntu-2604-x64-4x
+    if: ${{ github.event_name != 'pull_request' || (!github.event.pull_request.draft && github.event.pull_request.user.login != 'dependabot[bot]') }}
+    runs-on: ${{ (github.event_name == 'schedule' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork)) && 'ubuntu-latest' || 'warp-ubuntu-2604-x64-4x' }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -357,7 +392,7 @@ jobs:
           SECONDS_EACH: ${{ github.event_name == 'pull_request' && '10' || '60' }}
         run: |
           failed=""
-          for target in ocp1_pdu ocp1_value device_session controller_session web_head web_connection stored_data discovery json http_head registry_query registry_rql registration nmos_link nmos_sources nmos_announced nmos_take pairing_line pairing_messages pairing_limits key_change trust_book; do
+          for target in ocp1_pdu ocp1_value device_session controller_session web_head web_connection secure_web stored_data discovery json http_head registry_query registry_rql registration nmos_link nmos_sources nmos_announced nmos_take ncp_message channel_mapping channel_map_device; do
             mkdir -p "$RUNNER_TEMP/corpus/$target"
             status=0
             cargo +nightly-2026-12-01 fuzz run "$target" "$RUNNER_TEMP/corpus/$target" "corpus/$target" -- -max_total_time="$SECONDS_EACH" > "$RUNNER_TEMP/fuzz-$target.log" 2>&1 || status=$?
@@ -377,7 +412,8 @@ jobs:
   # same name.
   deny:
     name: Dependency audit (cargo-deny)
-    runs-on: warp-ubuntu-2604-x64-4x
+    if: ${{ github.event_name != 'pull_request' || (!github.event.pull_request.draft && github.event.pull_request.user.login != 'dependabot[bot]') }}
+    runs-on: ${{ (github.event_name == 'schedule' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork)) && 'ubuntu-latest' || 'warp-ubuntu-2604-x64-4x' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -399,7 +435,8 @@ jobs:
   # name.
   privacy:
     name: Privacy scan and licence notices
-    runs-on: warp-ubuntu-2604-x64-4x
+    if: ${{ github.event_name != 'pull_request' || (!github.event.pull_request.draft && github.event.pull_request.user.login != 'dependabot[bot]') }}
+    runs-on: ${{ (github.event_name == 'schedule' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork)) && 'ubuntu-latest' || 'warp-ubuntu-2604-x64-4x' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:

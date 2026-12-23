@@ -9,8 +9,8 @@ gear:
   device has been driven by AES70py (`scripts/device-check.sh`), and that is
   all. No maker's device has been tried, either side. Send `anyway-control info` and
   `anyway-control tree` output, and what a set did.
-- **The AES70 compliance tool.** Not owned, and its terms are not known to
-  us. `virtual-amp` has not been run against it.
+- **Conformance to AES70.** No conformance is claimed, and no outside body has
+  tested or certified the project.
 - **A second independent controller**, a maker's app. Only AES70py has
   driven our device.
 - **Browsers and phones.** The control page was run in headless Firefox on
@@ -18,8 +18,8 @@ gear:
   desktop browser by a person, in Chrome, Safari, on an iPhone or on
   Android. Send the browser, its version, and which of the page's checks
   failed.
-- **Windows.** CI builds and tests on Linux and macOS only; nothing has run
-  on Windows.
+- **Windows.** CI runs the tests there; nothing has run on a Windows machine on
+  a real network.
 - **Discovery on more real networks.** On 2026-12-17 announcement and
   browsing ran once on a wired network on Linux beside Avahi: `avahi-browse`
   saw our announcement, ours saw Avahi's, a device was reached by name, and

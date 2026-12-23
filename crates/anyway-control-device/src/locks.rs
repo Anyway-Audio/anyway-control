@@ -27,6 +27,14 @@ struct Lock {
     holder: SessionId,
 }
 
+/// The sessions that may be sent an object's notifications.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Readers {
+    All,
+    Only(SessionId),
+    Nobody,
+}
+
 /// The locks in force, by object number.
 #[derive(Debug)]
 pub(crate) struct Locks {
@@ -122,6 +130,34 @@ impl Locks {
                 self.held.remove(&ono);
                 Ok(true)
             }
+        }
+    }
+
+    /// Who may be sent what object `ono` raises (AES70-1-2024 clause 26
+    /// rule 5: under `LockNoReadWrite` only the lockholder reads the
+    /// object, and a notification is a read). The lock on the device
+    /// manager counts for every object (rule 10), beside the object's own
+    /// (rule 11): two holders, and nobody reads it.
+    pub(crate) fn readers(&self, ono: u32) -> Readers {
+        // The subscription manager's events (NotificationsDisabled,
+        // SynchronizeState) carry no value of a locked object, and a
+        // controller that missed them would not know what to read again.
+        if ono == anyway_control_model::object_numbers::SUBSCRIPTION_MANAGER {
+            return Readers::All;
+        }
+        let holder = |o: u32| {
+            self.held
+                .get(&o)
+                .filter(|l| l.kind == OcaLockState::LockNoReadWrite)
+                .map(|l| l.holder)
+        };
+        let own = holder(ono);
+        let device = holder(DEVICE_MANAGER_ONO).filter(|_| ono != DEVICE_MANAGER_ONO);
+        match (own, device) {
+            (None, None) => Readers::All,
+            (Some(s), None) | (None, Some(s)) => Readers::Only(s),
+            (Some(a), Some(b)) if a == b => Readers::Only(a),
+            _ => Readers::Nobody,
         }
     }
 

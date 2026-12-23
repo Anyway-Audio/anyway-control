@@ -36,6 +36,8 @@ use std::fmt;
 use std::io;
 use std::sync::Arc;
 
+#[cfg(feature = "device")]
+mod book;
 #[cfg(feature = "controller")]
 pub mod controller;
 #[cfg(feature = "device")]
@@ -47,13 +49,16 @@ pub mod object;
 mod state;
 
 #[cfg(feature = "device")]
-pub use folder::Folder;
+pub use book::{Book, DeviceLock, Mode, Role, Settings, Terms};
 #[cfg(feature = "device")]
-pub(crate) use handshake::Handshakes;
+pub use folder::Folder;
+#[cfg(all(feature = "device", feature = "fuzzing", feature = "web"))]
+#[doc(hidden)]
+pub use handshake::fuzz_ws;
+#[cfg(feature = "device")]
+pub(crate) use handshake::{Handshakes, Way};
 #[cfg(feature = "device")]
 pub use state::{ChangeError, Event, Keeper, Memory, Opened, Security};
-#[cfg(feature = "device")]
-pub use trust::Mode;
 
 /// The protocol inside the TLS session (ALPN): OCP.1, version 1 of this
 /// transport.

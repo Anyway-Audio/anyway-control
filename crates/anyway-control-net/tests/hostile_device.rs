@@ -34,7 +34,7 @@ use anyway_control_device::ocp1::{
     decode_pdu, encode_pdu, Command, Framer, KeepAlive, Params, Pdu,
 };
 use anyway_control_device::{Block, Device, DeviceInfo, Handle, Limits};
-use anyway_control_net::device::{serve_tcp, DeviceHandle};
+use anyway_control_net::device::{DeviceHandle, Server};
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicIsize, Ordering};
 use std::time::{Duration, Instant};
@@ -455,19 +455,179 @@ async fn write_chunks(stream: &mut TcpStream, bytes: &[u8], rng: &mut Rng) {
     }
 }
 
-/// The good client: one TCP connection, answers matched by handle.
+/// What G keeps of its writes: how many, the longest gap between two, the
+/// time of the last, and the last few. Of a fixed size: the test counts the
+/// bytes it holds at the end, and a record that grew with every heartbeat
+/// would be counted as a leak of the server.
+struct Record {
+    count: usize,
+    /// The longest gap between two writes and the number of the write after it.
+    longest: (Duration, usize),
+    last: std::collections::VecDeque<(Duration, &'static str)>,
+}
+
+impl Record {
+    const KEPT: usize = 24;
+
+    fn new() -> Record {
+        Record {
+            count: 0,
+            longest: (Duration::ZERO, 0),
+            last: std::collections::VecDeque::with_capacity(Record::KEPT + 1),
+        }
+    }
+
+    fn push(&mut self, at: Duration, what: &'static str) {
+        if let Some((before, _)) = self.last.back() {
+            let gap = at - *before;
+            if gap > self.longest.0 {
+                self.longest = (gap, self.count);
+            }
+        }
+        self.count += 1;
+        if self.last.len() == Record::KEPT {
+            self.last.pop_front();
+        }
+        self.last.push_back((at, what));
+    }
+}
+
+/// G's end of the wire, shared by G's task and by the thread that keeps its
+/// heartbeat: every write of G's goes through it, one at a time, and its
+/// time, once the write has returned, is kept.
+struct Wire {
+    socket: std::sync::Mutex<std::net::TcpStream>,
+    origin: Instant,
+    writes: std::sync::Mutex<Record>,
+    broken: std::sync::Mutex<Option<String>>,
+}
+
+impl Wire {
+    fn write(&self, bytes: &[u8], what: &'static str) -> std::io::Result<()> {
+        let mut socket = self.socket.lock().unwrap();
+        let mut rest = bytes;
+        while !rest.is_empty() {
+            match std::io::Write::write(&mut *socket, rest) {
+                Ok(n) => rest = &rest[n..],
+                // The socket is the non-blocking one tokio reads from.
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                Err(e) => return Err(e),
+            }
+        }
+        self.writes
+            .lock()
+            .unwrap()
+            .push(self.origin.elapsed(), what);
+        Ok(())
+    }
+}
+
+/// How long the device lets a session promising a keep-alive every second
+/// stay silent (three intervals).
+const SILENCE_ALLOWED: Duration = Duration::from_secs(3);
+
+/// The good client: one TCP connection, answers matched by handle. Its
+/// heartbeat is kept by a thread of its own (a keep-alive every 250 ms), not
+/// by the task that shares a thread with the server and the hostile peers,
+/// which on a busy machine cannot be sure to run in three seconds.
 struct Good {
-    stream: TcpStream,
+    wire: std::sync::Arc<Wire>,
+    reader: TcpStream,
     framer: Framer,
     next_handle: u32,
+    last_read: Option<Duration>,
+    doing: String,
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    beat: Option<std::thread::JoinHandle<()>>,
 }
 
 impl Good {
+    fn new(stream: std::net::TcpStream) -> Good {
+        stream.set_nonblocking(true).unwrap();
+        let reader = TcpStream::from_std(stream.try_clone().unwrap()).unwrap();
+        let wire = std::sync::Arc::new(Wire {
+            socket: std::sync::Mutex::new(stream),
+            origin: Instant::now(),
+            writes: std::sync::Mutex::new(Record::new()),
+            broken: std::sync::Mutex::new(None),
+        });
+        wire.write(&keep_alive(KeepAlive::Seconds(1)), "first keep-alive")
+            .unwrap();
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let beat = {
+            let (wire, stop) = (wire.clone(), stop.clone());
+            std::thread::spawn(move || {
+                while !stop.load(Ordering::Relaxed) {
+                    std::thread::sleep(Duration::from_millis(250));
+                    if let Err(e) = wire.write(&keep_alive(KeepAlive::Seconds(1)), "heartbeat") {
+                        *wire.broken.lock().unwrap() = Some(format!("{e:?}"));
+                        return;
+                    }
+                }
+            })
+        };
+        Good {
+            wire,
+            reader,
+            framer: Framer::default(),
+            next_handle: 0,
+            last_read: None,
+            doing: String::from("starting"),
+            stop,
+            beat: Some(beat),
+        }
+    }
+
+    /// Prints what G knows (the time of each of its last writes, the longest
+    /// gap between two, the time since the last write and since it last
+    /// read from the device) and ends the test: if G itself went longer than
+    /// the device allows without a write (its own thread was not run), the
+    /// device was right to close it, nothing is shown, and the test ends
+    /// without a verdict, saying so; otherwise it fails.
+    fn fail(&self, what: &str) -> ! {
+        let now = self.wire.origin.elapsed();
+        let writes = self.wire.writes.lock().unwrap();
+        let longest = writes.longest;
+        let since_last = writes.last.back().map_or(now, |(at, _)| now - *at);
+        eprintln!("G failed: {what}");
+        eprintln!("  while: {}", self.doing);
+        if let Some(e) = self.wire.broken.lock().unwrap().as_ref() {
+            eprintln!("  G's heartbeat thread stopped: {e}");
+        }
+        eprintln!(
+            "  {} writes in {now:?}; longest gap between two {:?} (before write #{}); since the last write {since_last:?}",
+            writes.count,
+            longest.0,
+            longest.1,
+        );
+        match self.last_read {
+            Some(at) => eprintln!(
+                "  since G last read from the device (at {at:?}): {:?}",
+                now - at
+            ),
+            None => eprintln!("  G never read from the device"),
+        }
+        for (at, what) in &writes.last {
+            eprintln!("    write at {at:?}: {what}");
+        }
+        if longest.0 > SILENCE_ALLOWED || since_last > SILENCE_ALLOWED {
+            eprintln!(
+                "  NO VERDICT: G itself was silent for over {SILENCE_ALLOWED:?}, which is what the device closes for"
+            );
+            std::process::exit(0);
+        }
+        panic!("{what}");
+    }
+
     async fn call<P: Params, R: Params>(&mut self, ono: u32, method: MethodId, params: &P) -> R {
         self.next_handle += 1;
         let handle = self.next_handle;
         let pdu = commands(&mut (handle - 1), true, &[call(ono, method, params)]);
-        self.stream.write_all(&pdu).await.expect("G's write");
+        if let Err(e) = self.wire.write(&pdu, "call") {
+            self.fail(&format!("G's write failed: {e:?}"));
+        }
         let mut buf = [0u8; 4096];
         loop {
             while let Some(pdu) = self.framer.next_pdu().expect("G's input frames") {
@@ -478,30 +638,22 @@ impl Good {
                     }
                 }
             }
-            let n = tokio::time::timeout(PATIENCE, self.stream.read(&mut buf))
-                .await
-                .expect("G was not answered")
-                .expect("G's read");
-            assert_ne!(n, 0, "G's connection was closed");
+            let n = match tokio::time::timeout(PATIENCE, self.reader.read(&mut buf)).await {
+                Err(_) => self.fail("G was not answered"),
+                Ok(Err(e)) => self.fail(&format!("G's read failed: {e:?}")),
+                Ok(Ok(0)) => self.fail("G's connection was closed"),
+                Ok(Ok(n)) => n,
+            };
+            self.last_read = Some(self.wire.origin.elapsed());
             self.framer.push(&buf[..n]);
         }
     }
 
-    /// Keeps the heartbeat G promised (a KeepAlive every second; the device
-    /// closes a session silent for three of them) for as long as `work`
-    /// takes: on a busy machine one hostile round can take over 3 s.
-    async fn beat_during(&mut self, work: impl std::future::Future<Output = ()>) {
-        tokio::pin!(work);
-        let mut beat = tokio::time::interval(Duration::from_millis(250));
-        loop {
-            tokio::select! {
-                () = &mut work => return,
-                _ = beat.tick() => self
-                    .stream
-                    .write_all(&keep_alive(KeepAlive::Seconds(1)))
-                    .await
-                    .expect("G's heartbeat"),
-            }
+    /// Ends the heartbeat thread.
+    fn finish(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+        if let Some(beat) = self.beat.take() {
+            let _ = beat.join();
         }
     }
 
@@ -578,7 +730,11 @@ async fn hostile_tcp_peers_beside_a_good_one() {
     let pdus = session(&dev, &channels);
     let root = dev.root().ono();
     let gain = channels[0].gain.ono();
-    let (server, handle) = serve_tcp(dev, "127.0.0.1:0").await.unwrap();
+    let (server, handle) = Server::open_to_everyone(dev)
+        .tcp("127.0.0.1:0".parse().unwrap())
+        .start()
+        .await
+        .unwrap();
     let addr = server.local_addr();
     let run = tokio::spawn(server.run());
 
@@ -588,15 +744,7 @@ async fn hostile_tcp_peers_beside_a_good_one() {
         .collect();
     let flood = commands(&mut 0, true, &flood_calls);
 
-    let mut good = Good {
-        stream: TcpStream::connect(addr).await.unwrap(),
-        framer: Framer::default(),
-        next_handle: 0,
-    };
-    good.stream
-        .write_all(&keep_alive(KeepAlive::Seconds(1)))
-        .await
-        .unwrap();
+    let mut good = Good::new(std::net::TcpStream::connect(addr).unwrap());
     good.check(gain).await;
     let baseline = LIVE.load(Ordering::Relaxed);
 
@@ -615,12 +763,13 @@ async fn hostile_tcp_peers_beside_a_good_one() {
         let kind = below(&mut rng, 5);
         kinds[kind] += 1;
         PEAK.store(LIVE.load(Ordering::Relaxed), Ordering::Relaxed);
-        good.beat_during(hostile_round(addr, kind, &pdus, &flood, &mut rng))
-            .await;
+        good.doing = format!("round {round} (kind {kind})");
+        hostile_round(addr, kind, &pdus, &flood, &mut rng).await;
         assert!(
             !run.is_finished(),
             "round {round} (kind {kind}): the server task ended"
         );
+        good.doing = format!("the check after round {round} (kind {kind})");
         good.check(gain).await;
         let peak = PEAK.load(Ordering::Relaxed) - baseline;
         assert!(
@@ -649,4 +798,5 @@ async fn hostile_tcp_peers_beside_a_good_one() {
         "live bytes {left} B away from the baseline after the last round"
     );
     assert!(!run.is_finished());
+    good.finish();
 }

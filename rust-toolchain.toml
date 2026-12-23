@@ -7,4 +7,4 @@
 [toolchain]
 channel = "1.100.1"
 components = ["rustfmt", "clippy"]
-targets = ["thumbv7em-none-eabihf"]
+targets = ["thumbv7em-none-eabihf", "wasm32-unknown-unknown"]

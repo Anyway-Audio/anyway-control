@@ -326,6 +326,14 @@ impl Run {
                         lines.extend(self.all_values(m, true));
                     }
                 }
+                Change::Locked { ono, locked } if self.relevant(ono) && self.ever_live => {
+                    let what = if locked {
+                        "locked by another controller"
+                    } else {
+                        "lock ended"
+                    };
+                    lines.push(self.note_of(what, m, ono));
+                }
                 // Told once until they are back: a device may end them
                 // again and again.
                 Change::Exception(ono)

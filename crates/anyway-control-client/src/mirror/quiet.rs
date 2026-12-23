@@ -21,9 +21,10 @@ use super::{Change, Mirror, MirrorState, ObjectEntry, PropertyEntry, ValueState}
 use crate::{Connection, Error, Notification};
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec::Vec;
-use anyway_control_model::object_numbers::SUBSCRIPTION_MANAGER;
+use anyway_control_model::object_numbers::{DEVICE_MANAGER, SUBSCRIPTION_MANAGER};
 use anyway_control_model::{
-    oca_subscription_manager as sm, EventId, OcaObjectListEventData, PropertyId,
+    oca_root, oca_subscription_manager as sm, EventId, MethodId, OcaObjectListEventData, OcaStatus,
+    PropertyId,
 };
 use anyway_control_ocp1::{from_bytes, ExceptionData};
 
@@ -94,7 +95,23 @@ const FIXED: &[&str] = &[
 fn worth_checking(p: &PropertyEntry) -> bool {
     p.info.getter.is_some()
         && (p.info.setter.is_some() || !FIXED.contains(&p.info.name))
-        && !matches!(p.state, ValueState::Unreadable(_))
+        && !matches!(&p.state, ValueState::Unreadable(e) if !is_locked(e))
+}
+
+/// The getters a device answers to any session whatever the lock
+/// (AES70-1-2024 clause 26: the class, whether it can be locked, the role
+/// and the lock state are not what a lock protects; the device crate's
+/// rule of the same list).
+pub(super) const READ_UNDER_ANY_LOCK: [MethodId; 4] = [
+    oca_root::GET_CLASS_IDENTIFICATION,
+    oca_root::GET_LOCKABLE,
+    oca_root::GET_ROLE,
+    oca_root::GET_LOCK_STATE,
+];
+
+/// The device refused a read because another controller holds the lock.
+pub(super) fn is_locked(e: &Error) -> bool {
+    matches!(e, Error::Status(OcaStatus::Locked))
 }
 
 /// A property change this long after `NotificationsDisabled`, in ms, says
@@ -131,6 +148,16 @@ pub(super) struct Quiet {
     cursor: Option<(u32, PropertyId)>,
     /// A slow re-read is on the connection.
     checking: bool,
+    /// The watched objects a read of which the device refused as Locked:
+    /// under another controller's `LockNoReadWrite`.
+    locked: BTreeSet<u32>,
+    /// Of those not locked now, the ones taken as readable again because
+    /// the device sent a change of theirs, no read answered since.
+    told: BTreeSet<u32>,
+    /// The objects whose device sends changes while it refuses reads as
+    /// Locked (it does not withhold them): a change of theirs says
+    /// nothing of the lock.
+    told_under_lock: BTreeSet<u32>,
 }
 
 /// Makes every `Current` value of `e` `Stale`; the properties it did so to.
@@ -195,7 +222,100 @@ impl Mirror {
     /// Whether values of `o` cannot be relied on to be kept up to date
     /// though a subscription was had: they are `Stale`, not `Current`.
     pub(super) fn is_quiet(&self, o: u32) -> bool {
-        self.quiet.off_since.is_some() || self.quiet.lapsed.contains_key(&o)
+        self.quiet.off_since.is_some()
+            || self.quiet.lapsed.contains_key(&o)
+            || self.quiet.locked.contains(&o)
+    }
+
+    /// Whether watched object `ono` is under another controller's
+    /// `LockNoReadWrite` (its own, or one on the device manager), as far
+    /// as the mirror knows: the device refused a read of it as Locked, and
+    /// none has been answered since. The device sends this controller no
+    /// value of such an object, so its values are `Stale`; they are read
+    /// again when the lock ends, which the mirror learns from the object's
+    /// lock state when the object (or, for a lock on the device manager,
+    /// the device manager) is watched, and otherwise from its slow
+    /// re-reads ([`MirrorLimits::recheck_ms`](super::MirrorLimits::recheck_ms)).
+    pub fn locked_by_another(&self, ono: u32) -> bool {
+        self.quiet.locked.contains(&ono)
+    }
+
+    /// A read of watched object `o` was refused as Locked: its values are
+    /// `Stale` from now.
+    pub(super) fn read_locked(&mut self, o: u32) {
+        if self.quiet.told.remove(&o) {
+            self.quiet.told_under_lock.insert(o);
+        }
+        if !self.quiet.locked.insert(o) {
+            return;
+        }
+        let stale = self.objects.get_mut(&o).map(make_stale);
+        for id in stale.into_iter().flatten() {
+            self.feed.push(Change::Property { ono: o, id });
+        }
+        self.feed.push(Change::Locked {
+            ono: o,
+            locked: true,
+        });
+    }
+
+    /// A read of `o` was answered: no lock keeps this controller from it.
+    /// After one that did, every value is read again.
+    pub(super) fn read_unlocked(&mut self, o: u32) {
+        self.quiet.told.remove(&o);
+        if self.quiet.locked.remove(&o) {
+            self.feed.push(Change::Locked {
+                ono: o,
+                locked: false,
+            });
+            self.queue_reads(o);
+        }
+    }
+
+    /// Object `o` is not watched any more, or gone.
+    pub(super) fn lock_forget(&mut self, o: u32) {
+        self.quiet.locked.remove(&o);
+        self.quiet.told.remove(&o);
+        self.quiet.told_under_lock.remove(&o);
+    }
+
+    /// The device sent a change of a property of watched object `o`. A
+    /// device that withholds a locked object's changes (AES70-1-2024
+    /// clause 26 rule 5) sends one only to a controller that may read the
+    /// object, so a lock that kept this controller from it has ended: the
+    /// values are read again, before the change is taken. A device found
+    /// to send changes under the lock is not believed a second time.
+    pub(super) fn told_a_change(&mut self, o: u32) {
+        if !self.quiet.locked.contains(&o) || self.quiet.told_under_lock.contains(&o) {
+            return;
+        }
+        self.quiet.locked.remove(&o);
+        self.quiet.told.insert(o);
+        self.feed.push(Change::Locked {
+            ono: o,
+            locked: false,
+        });
+        self.queue_reads(o);
+    }
+
+    /// The lock state of watched object `o` changed: what this controller
+    /// may read of it may have, so it is read again; after a change of the
+    /// device manager's, whose lock is the whole device's, every watched
+    /// object.
+    pub(super) fn lock_state_changed(&mut self, o: u32) {
+        if o == DEVICE_MANAGER {
+            let watched: Vec<u32> = self
+                .objects
+                .values()
+                .filter(|e| e.watched)
+                .map(|e| e.ono)
+                .collect();
+            for w in watched {
+                self.queue_reads(w);
+            }
+        } else {
+            self.queue_reads(o);
+        }
     }
 
     /// Takes a notification of the subscription manager's own events 3.1

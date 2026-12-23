@@ -304,6 +304,14 @@ pub enum Change {
     /// Nothing more comes; stop reading. A [`Mirror`] driven by hand never
     /// gives it.
     Ended,
+    /// Object `ono` is, or is no longer, under another controller's
+    /// `LockNoReadWrite`, its own or the device manager's (AES70-1-2024
+    /// clause 26 rules 5 and 10): the device sends this controller none of
+    /// its values and refuses its reads, so what the mirror holds of it is
+    /// `Stale` (a value never read is `Unreadable(Status(Locked))`) until
+    /// the lock ends, when every value is read again. See
+    /// [`Mirror::locked_by_another`].
+    Locked { ono: u32, locked: bool },
 }
 
 /// A local copy of one device, kept up to date through one connection.
