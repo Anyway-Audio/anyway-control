@@ -353,7 +353,7 @@ impl Take {
     pub fn heard(&mut self, now: Duration, id: CallId) {
         let at = usize::try_from(id.0 / CALLS_EACH).unwrap_or(usize::MAX);
         if let Some(op) = self.operations.get_mut(at) {
-            op.heard(now);
+            op.heard(now, id);
         }
     }
 
