@@ -102,6 +102,15 @@ fn templates() -> &'static [String] {
         let group = Some("239.69.1.2");
         let mut wrong_file = active(Some(id(50)), true, group, json!(5004));
         wrong_file["transport_params"][0]["source_ip"] = json!("192.0.2.66");
+        // Nearly active: its leg is off, it has no file, or a further leg
+        // plays something else.
+        let good = active(Some(id(50)), true, group, json!(5004));
+        let (mut leg_off, mut no_file, mut further) = (good.clone(), good.clone(), good);
+        leg_off["transport_params"][0]["rtp_enabled"] = json!(false);
+        no_file["transport_file"]["data"] = Value::Null;
+        let mut leg = further["transport_params"][0].clone();
+        leg["multicast_ip"] = json!("239.9.9.9");
+        further["transport_params"].as_array_mut().unwrap().push(leg);
         let waits = |t: &str| {
             let mut a = active(Some(id(50)), true, group, json!(5004));
             a["activation"] = json!({"mode": "activate_scheduled_absolute", "requested_time": t, "activation_time": null});
@@ -126,6 +135,9 @@ fn templates() -> &'static [String] {
             SDP.into(),
             SDP.replace("239.69.1.2", "239.69.7.7"),
             r#"{"code": 423, "error": "locked", "debug": null}"#.into(),
+            leg_off.to_string(),
+            no_file.to_string(),
+            further.to_string(),
         ]
     })
 }
@@ -158,18 +170,25 @@ fn shows(active: &[u8]) -> bool {
     let Ok(v) = serde_json::from_slice::<Value>(active) else {
         return false;
     };
-    let leg = &v["transport_params"][0];
+    let Some([leg, further @ ..]) = v["transport_params"].as_array().map(Vec::as_slice) else {
+        return false;
+    };
     let is = |v: &Value, want: &str| v.as_str().is_some_and(|s| s.eq_ignore_ascii_case(want));
     is(&v["sender_id"], &id(50).to_string())
         && v["master_enable"] == json!(true)
         && is(&leg["multicast_ip"], "239.69.1.2")
         && is(&leg["source_ip"], "192.0.2.9")
         && leg["destination_port"].as_f64() == Some(5004.0)
+        && leg["rtp_enabled"] != json!(false)
+        && further.iter().all(|l| l["rtp_enabled"] != json!(true))
+        && !v["transport_file"]["data"].is_null()
 }
 
 struct Out {
     call: Call,
     asked: Duration,
+    /// Its place among all calls.
+    place: usize,
 }
 
 #[derive(Default)]
@@ -177,8 +196,11 @@ struct Knows {
     /// For each device: when the word who it is was asked for that came
     /// last, and how long that took; `None` when it was not its own.
     who: BTreeMap<usize, Option<(Duration, Duration)>>,
-    /// The last `/active` of each Receiver that came whole.
-    active: BTreeMap<usize, Vec<u8>>,
+    /// The last `/active` of each Receiver that came whole, and the place
+    /// of its call.
+    active: BTreeMap<usize, (usize, Vec<u8>)>,
+    /// The place of the last change for each.
+    changed: BTreeMap<usize, usize>,
     /// How often a change went out for each Receiver: with others in one
     /// request (`true`), and by itself.
     sent: BTreeMap<(usize, bool), usize>,
@@ -230,7 +252,7 @@ impl Knows {
             }
         } else if target.ends_with("/active") {
             for n in receivers_of(&out.call) {
-                self.active.insert(n, body.clone());
+                self.active.insert(n, (out.place, body.clone()));
             }
         }
     }
@@ -283,13 +305,14 @@ fuzz_target!(|data: &[u8]| {
     let mut old: Vec<CallId> = Vec::new();
     let mut knows = Knows::default();
     let texts: Vec<&str> = templates().iter().map(String::as_str).collect();
-    let mut steps = 0;
+    let (mut steps, mut calls) = (0, 0);
     while !take.is_done() {
         steps += 1;
         assert!(steps < 20_000, "it does not end");
         let mut polls = 0;
         while let Some(call) = take.poll_compared(now, &is) {
             polls += 1;
+            calls += 1;
             assert!(polls < 2_000, "calls without end");
             if call.method != "GET" {
                 let device = device_of(&call).expect("sent to a device of the take");
@@ -309,12 +332,17 @@ fuzz_target!(|data: &[u8]| {
                     assert!(knows.active.contains_key(&n), "sent unread");
                     let bulk = call.target.contains("/bulk/");
                     *knows.sent.entry((n, bulk)).or_default() += 1;
+                    knows.changed.insert(n, calls);
                 }
                 if let When::At { due, .. } = when {
                     assert!(now < due, "sent late");
                 }
             }
-            out.push(Out { call, asked: now });
+            out.push(Out {
+                call,
+                asked: now,
+                place: calls,
+            });
         }
         if take.is_done() {
             break;
@@ -374,7 +402,9 @@ fuzz_target!(|data: &[u8]| {
     for line in &report.done {
         let n = (0..DEVICES * EACH).find(|n| id(*n) == line.id).unwrap();
         assert!(matches!(line.outcome, Outcome::Active { .. }));
-        assert!(shows(&knows.active[&n]), "said to be active");
+        let (asked, active) = &knows.active[&n];
+        assert!(shows(active), "said to be active");
+        assert!(*asked > knows.changed[&n], "read before it was changed");
         assert!(knows.was_sent(n));
     }
     // (Both only where the device does not know the one with others.)
@@ -412,7 +442,7 @@ fn fits(call: &Call, on: u8) -> Vec<u8> {
     } else {
         // It plays it, or not; or nearly: another sender, group, port or
         // source, all else right.
-        texts[[0, 1, 0, 1, 3, 4, 5, 7][usize::from(on & 7)]]
+        texts[[0, 1, 3, 4, 5, 18, 19, 20][usize::from(on & 7)]]
             .clone()
             .into_bytes()
     }

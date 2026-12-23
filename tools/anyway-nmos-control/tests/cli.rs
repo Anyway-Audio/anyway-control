@@ -305,19 +305,31 @@ async fn ctrl_c_cancels_what_is_not_due_and_a_new_run_can_undo() {
     assert!(!ends(child).await.success());
     tokio::time::sleep(Duration::from_secs(5)).await;
     assert_eq!(h.on(), [false; 5], "nothing switched");
-    let (out, good) = h.run(&["undo"], "").await;
+    let (out, good) = h.run(&["undo", "yes"], "").await;
     assert!(!good && out.contains("nothing to undo"), "{out}");
 
     // Killed: a new run cancels it by its file.
     let (mut child, _lines, _stdin) = begin().await;
     child.kill().await.unwrap();
-    let (out, good) = h.run(&["undo"], "").await;
+    let (out, good) = h.run(&["undo", "yes"], "").await;
     println!("{out}");
     assert!(good, "{out}");
     assert_eq!(out.matches("cancelled: In 1 on Amp ").count(), 2, "{out}");
     tokio::time::sleep(Duration::from_secs(5)).await;
     assert_eq!(h.on(), [false; 5], "nothing switched");
     assert_eq!(h.files(), 0);
+
+    // Without a yes the take is named, and nothing is done.
+    let (mut child, _lines, _stdin) = begin().await;
+    child.kill().await.unwrap();
+    let (out, good) = h.run(&["undo"], "").await;
+    println!("{out}");
+    assert!(!good && out.contains("the last take was made in another run of this program, "));
+    assert!(out.contains("  In 1 on Amp 1: Mic from Stage (was off)\n"));
+    assert!(out.contains("to undo it: undo yes") && !out.contains("cancelled"));
+    assert_eq!(h.files(), 1);
+    let (_, good) = h.run(&["undo", "yes"], "").await;
+    assert!(good);
 
     // Killed, and switched since: a new run puts it back. But for the one
     // that somebody else has changed.
@@ -326,7 +338,7 @@ async fn ctrl_c_cancels_what_is_not_due_and_a_new_run_can_undo() {
     tokio::time::sleep(Duration::from_secs(5)).await;
     assert_eq!(h.on(), [true, true, false, false, false]);
     h.amps[1].is_set_by_another();
-    let (out, good) = h.run(&["undo"], "").await;
+    let (out, good) = h.run(&["undo", "yes"], "").await;
     println!("{out}");
     assert!(!good, "one was left as it is");
     assert!(out.contains("left as it is: In 1 on Amp 2: somebody else has changed it since"));
@@ -338,6 +350,40 @@ async fn ctrl_c_cancels_what_is_not_due_and_a_new_run_can_undo() {
     ));
     assert!(!h.on()[0]);
     assert_eq!(h.files(), 0);
+}
+
+/// The terminal is closed, or the program is told to end: it ends, what is on
+/// the devices is on them, and a new run undoes it.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_closed_terminal_leaves_what_an_undo_needs() {
+    use tokio::io::{AsyncBufReadExt, BufReader};
+    let h = hall().await;
+    for signal in ["-HUP", "-TERM"] {
+        let mut child = h.spawn(&[]);
+        let mut stdin = child.stdin.take().unwrap();
+        stdin
+            .write_all(b"hold \"Amp 1/In 1\" Mic\ntake 6\n")
+            .await
+            .unwrap();
+        let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+        until(&mut lines, "Ctrl-C cancels").await;
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        let pid = child.id().unwrap().to_string();
+        let done = std::process::Command::new("kill")
+            .args([signal, &pid])
+            .status();
+        assert!(done.unwrap().success());
+        let end = tokio::time::timeout(Duration::from_secs(3), child.wait());
+        assert!(!end.await.expect("it ends").unwrap().success());
+        let (out, good) = h.run(&["undo", "yes"], "").await;
+        assert!(
+            good && out.contains("cancelled: In 1 on Amp 1: keeps off"),
+            "{out}"
+        );
+    }
+    tokio::time::sleep(Duration::from_secs(6)).await;
+    assert_eq!(h.on(), [false; 5], "nothing switched");
 }
 
 /// A second Ctrl-C ends it at once: with the devices held up, so that no
