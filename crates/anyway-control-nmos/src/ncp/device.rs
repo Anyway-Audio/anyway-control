@@ -98,6 +98,15 @@ pub trait Host {
     fn note(&mut self, _peer: IpAddr, _what: &str) {}
 }
 
+/// What a controller changed of a monitor.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Note {
+    /// Whether it took a count or a message away, not only set something.
+    pub reset: bool,
+    /// What it was, in words.
+    pub text: String,
+}
+
 /// A host that keeps no labels: each is refused.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct NoLabels;
@@ -137,7 +146,7 @@ pub struct Device {
     next_session: u64,
     outgoing: Vec<(SessionId, String)>,
     /// What controllers changed, in words, for the program's own record.
-    notes: Vec<String>,
+    notes: Vec<Note>,
     /// The notifications made since they were last given out.
     changes: Vec<(u32, ElementId, Value)>,
 }
@@ -281,19 +290,19 @@ impl Device {
 
     /// What controllers changed since the last call: a setting of a
     /// monitor, or a reset that took a count or a message away.
-    pub fn take_notes(&mut self) -> Vec<String> {
+    pub fn take_notes(&mut self) -> Vec<Note> {
         std::mem::take(&mut self.notes)
     }
 
-    fn note(&mut self, oid: u32, what: &str) {
+    fn note(&mut self, oid: u32, reset: bool, what: &str) {
         if self.notes.len() < MAX_NOTES {
             let label = self
                 .monitors
                 .get(&oid)
                 .map(|w| w.what.label.clone())
                 .unwrap_or_default();
-            self.notes
-                .push(format!("the status monitor of {label}: {what}"));
+            let text = format!("the status monitor of {label}: {what}");
+            self.notes.push(Note { reset, text });
         }
     }
 
@@ -699,7 +708,7 @@ impl Device {
                 if m.has_history() {
                     let said = m.property(3, 2).and_then(|v| v.as_str().map(String::from));
                     let said = said.map_or(String::new(), |s| format!(" (it said: {s})"));
-                    self.note(oid, &format!("counters and messages reset{said}"));
+                    self.note(oid, true, &format!("counters and messages reset{said}"));
                 }
             }
             self.change_monitor(oid, Monitor::reset);
@@ -875,7 +884,7 @@ impl Device {
                     );
                 };
                 if self.value(oid, DELAY) != json!(seconds) {
-                    self.note(oid, &format!("reporting delay set to {seconds} s"));
+                    self.note(oid, false, &format!("reporting delay set to {seconds} s"));
                 }
                 self.change_monitor(oid, |m| m.set_delay(seconds));
                 Ok(())
@@ -886,7 +895,7 @@ impl Device {
                     return refuse(Status::ParameterError, format!("{name} must be a boolean"));
                 };
                 if self.value(oid, AUTO_RESET) != json!(on) {
-                    self.note(oid, &format!("automatic reset set to {on}"));
+                    self.note(oid, false, &format!("automatic reset set to {on}"));
                 }
                 self.change_monitor(oid, |m| m.set_auto_reset(on));
                 Ok(())

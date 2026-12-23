@@ -67,7 +67,8 @@ default), to operate, to administer.
   them), and has one set of limits for a monitor, not one for each peer.
 - A reset takes a fault's message from every controller. The program is told
   who made one and what the message was, for its own record (`Host::note`,
-  at most one line in 10 s for an address, and six for all together).
+  at most one line for resets and one for settings in 10 s for an address, and
+  six for all together).
 - A label is kept by the program before it is shown or answered.
 - A browser page whose origin may only read gets read, whoever its peer is.
   An origin that is not allowed is refused at the handshake (403).

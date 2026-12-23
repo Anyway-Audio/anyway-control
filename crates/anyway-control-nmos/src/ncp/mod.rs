@@ -24,7 +24,7 @@ pub mod monitor;
 #[cfg(feature = "is12-net")]
 pub mod net;
 
-pub use device::{Config, Device, Direction, Host, Monitored, NoLabels, SessionId};
+pub use device::{Config, Device, Direction, Host, Monitored, NoLabels, Note, SessionId};
 pub use message::ElementId;
 
 /// The control type of an IS-12 endpoint in an IS-04 Device's `controls`.

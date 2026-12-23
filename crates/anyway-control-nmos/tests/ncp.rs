@@ -842,8 +842,12 @@ fn what_a_controller_takes_away_is_noted() {
     b.set(receiver, 3, 3, json!(3));
     b.set(receiver, 3, 3, json!(4));
     b.set(receiver, 4, 14, json!(false));
+    let notes = b.device.take_notes();
+    let resets: Vec<bool> = notes.iter().map(|n| n.reset).collect();
+    assert_eq!(resets, [true, false, false]);
+    let notes: Vec<&str> = notes.iter().map(|n| n.text.as_str()).collect();
     assert_eq!(
-        b.device.take_notes(),
+        notes,
         [
             "the status monitor of Out 1: counters and messages reset (it said: Connection: no packets)",
             "the status monitor of Out 1: reporting delay set to 4 s",

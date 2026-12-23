@@ -129,8 +129,10 @@ fn websocket_config() -> WebSocketConfig {
 
 /// How often what the program told is looked at for its age.
 const EXPIRE_EVERY: Duration = Duration::from_millis(500);
-/// One address has one note ([`Host::note`]) in this time, however many
-/// sessions it opens, and all together [`NOTES_IN_ALL`].
+/// One address has one note of a setting and one of a reset
+/// ([`Host::note`]) in this time, however many sessions it opens, and all
+/// together [`NOTES_IN_ALL`]. Apart, so that setting something first does
+/// not leave a reset unsaid.
 const NOTE_EVERY: Duration = Duration::from_secs(10);
 const NOTES_IN_ALL: usize = 6;
 /// More pings and pongs than this in a second end a session.
@@ -143,7 +145,7 @@ const LOCAL_PLACES: usize = 2;
 struct Notes {
     /// By whom and when, of the last [`NOTE_EVERY`]: at most
     /// [`NOTES_IN_ALL`].
-    made: Vec<(IpAddr, Instant)>,
+    made: Vec<(IpAddr, bool, Instant)>,
     /// Those held back since the last one made.
     unsaid: usize,
 }
@@ -151,14 +153,15 @@ struct Notes {
 impl Notes {
     /// Whether a note of `peer` may be made at `now`; then how many were
     /// held back before it.
-    fn admit(&mut self, peer: IpAddr, now: Instant) -> Option<usize> {
+    fn admit(&mut self, peer: IpAddr, reset: bool, now: Instant) -> Option<usize> {
         self.made
-            .retain(|(_, at)| now.saturating_duration_since(*at) < NOTE_EVERY);
-        if self.made.len() >= NOTES_IN_ALL || self.made.iter().any(|(p, _)| *p == peer) {
+            .retain(|(_, _, at)| now.saturating_duration_since(*at) < NOTE_EVERY);
+        if self.made.len() >= NOTES_IN_ALL || self.made.iter().any(|m| (m.0, m.1) == (peer, reset))
+        {
             self.unsaid += 1;
             return None;
         }
-        self.made.push((peer, now));
+        self.made.push((peer, reset, now));
         Some(std::mem::take(&mut self.unsaid))
     }
 }
@@ -474,10 +477,10 @@ impl Shared {
                     self.deliver(&mut device);
                     drop(device);
                     for note in notes {
-                        match lock(&self.notes).admit(peer.to_canonical(), Instant::now()) {
+                        match lock(&self.notes).admit(peer.to_canonical(), note.reset, Instant::now()) {
                             None => {}
-                            Some(0) => host.note(peer, &note),
-                            Some(n) => host.note(peer, &format!("{note} (and {n} changes by controllers not listed before it)")),
+                            Some(0) => host.note(peer, &note.text),
+                            Some(n) => host.note(peer, &format!("{} (and {n} changes by controllers not listed before it)", note.text)),
                         }
                     }
                 }
@@ -542,16 +545,19 @@ mod tests {
         let mut notes = Notes::default();
         let start = Instant::now();
         let at = |s: u64| start + Duration::from_secs(s);
-        assert_eq!(notes.admit(ip(1), at(0)), Some(0));
+        assert_eq!(notes.admit(ip(1), false, at(0)), Some(0));
         // 300 short sessions of one address: no line more.
         for _ in 0..300 {
-            assert_eq!(notes.admit(ip(1), at(1)), None);
+            assert_eq!(notes.admit(ip(1), false, at(1)), None);
         }
-        assert_eq!(notes.admit(ip(2), at(2)), Some(300));
+        // A reset is said all the same.
+        assert_eq!(notes.admit(ip(1), true, at(1)), Some(300));
+        assert_eq!(notes.admit(ip(1), true, at(2)), None);
+        assert_eq!(notes.admit(ip(2), false, at(2)), Some(1));
         // Many addresses: six in ten seconds.
-        let said = (3..200).filter(|&n| notes.admit(ip(n), at(3)).is_some());
-        assert_eq!(said.count(), NOTES_IN_ALL - 2);
-        assert!(notes.admit(ip(1), at(10)).is_some());
+        let said = (3..200).filter(|&n| notes.admit(ip(n), false, at(3)).is_some());
+        assert_eq!(said.count(), NOTES_IN_ALL - 3);
+        assert!(notes.admit(ip(1), false, at(10)).is_some());
         assert!(notes.made.len() <= NOTES_IN_ALL);
     }
 }
