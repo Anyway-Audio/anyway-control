@@ -4516,3 +4516,37 @@ fn stopped_nothing_more_goes_out() {
     assert_eq!(o.outcome(ids[1]), Some(&Outcome::Stopped));
     assert_eq!(n.active(ids[1])["sender_id"], Value::Null);
 }
+
+#[test]
+fn an_undo_to_off_is_judged_by_the_enable_and_the_sender_and_one_to_on_by_all() {
+    for was_on in [false, true] {
+        let mut n = node();
+        let id = n.receivers[0];
+        if was_on {
+            n.other_connects(id, tai(secs(1)));
+        }
+        let mut o = op(&n, vec![connect(id)], When::Now);
+        run(&mut o, &mut [&mut n], secs(2));
+        assert!(o.outcome(id).unwrap().is_shown());
+        // The device goes on showing the file and the legs it has now.
+        let has = serde_json::from_value(n.active(id)).unwrap();
+        n.face.kept.insert(id, has);
+        n.face.half.insert(id);
+        let items = o.undo().items.into_iter().map(Item::though_gone);
+        let mut back = op(&n, items.collect(), When::Now);
+        run(&mut back, &mut [&mut n], secs(5));
+        assert_eq!(n.active(id)["master_enable"], json!(was_on));
+        let out = back.outcome(id).unwrap();
+        if was_on {
+            // It names the other sender, and plays ours.
+            assert!(matches!(out, Outcome::AcceptedNotShown { .. }), "{out:?}");
+        } else {
+            let Outcome::Off { rest } = out else {
+                panic!("{out:?}")
+            };
+            assert!(out.is_shown());
+            assert!(rest.iter().any(|d| d.what == "transport_file"));
+            assert!(out.to_string().starts_with("off; still set: "));
+        }
+    }
+}
