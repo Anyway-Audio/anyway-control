@@ -1,0 +1,286 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 Chase Fiore
+
+//! Take: several changes, on several devices, at one time, with no I/O.
+//!
+//! A person holds changes (nothing is sent while they are held: a held
+//! change lives in the program, never staged on a device), then takes
+//! them. Making a [`Take`] is that act. The changes are grouped into one
+//! [`Operation`] for each device and side, which sends one bulk request
+//! with one TAI time for all; see [`connect`](super::connect) for what
+//! each goes through and for the three rules kept here too.
+//!
+//! The result is a [`Report`]: every change with what happened to it,
+//! those not done first. It has no single "done": [`Report::all_done`]
+//! is true only when every device's own `/active` shows what was asked
+//! of it, and its words begin with how many of how many.
+//!
+//! There is no default lead time for [`When::At`]: it must exceed the
+//! slowest device's answer, which is to be measured on the network in
+//! use, and the caller gives it.
+
+use core::fmt;
+use core::time::Duration;
+use std::net::SocketAddr;
+
+use super::connect::{
+    Call, CallId, Config, Control, Item, Operation, OperationFault, Outcome, Reply, Side, When,
+};
+use crate::id::Uuid;
+
+/// One change of a [`Take`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct Entry {
+    /// The device's Connection API.
+    pub control: Control,
+    /// A Sender or a Receiver.
+    pub side: Side,
+    /// Which, and its patch; with [`Item::held`], what the person was
+    /// looking at when they held it.
+    pub item: Item,
+}
+
+/// The most devices (and sides) in one [`Take`].
+pub const MAX_DEVICES: usize = 1_024;
+
+/// Why a [`Take`] cannot be made. Nothing was sent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TakeFault {
+    /// More devices than [`MAX_DEVICES`].
+    TooManyDevices,
+    /// A Receiver or Sender of one device twice, or too many of one
+    /// device.
+    Operation(OperationFault),
+}
+
+/// What happened to one change.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Line {
+    /// The Receiver or Sender.
+    pub id: Uuid,
+    /// Which it is.
+    pub side: Side,
+    /// Its device's Connection API.
+    pub addr: SocketAddr,
+    /// What happened.
+    pub outcome: Outcome,
+}
+
+/// What happened to every change of a [`Take`], so far.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Report {
+    /// Final, and the device does not show what was asked: refused, no
+    /// answer, accepted and not done, changed meanwhile. In the order
+    /// given.
+    pub not_done: Vec<Line>,
+    /// Not final yet.
+    pub waiting: Vec<Line>,
+    /// The device's own `/active` (or `/staged`) shows what was asked.
+    pub done: Vec<Line>,
+    /// How old the list was that the person decided on, when that is
+    /// [`SHOW_AGE_AFTER`](super::connect::SHOW_AGE_AFTER) or more
+    /// (`Duration::MAX`: it was never read whole).
+    pub list_age: Option<Duration>,
+}
+
+impl Report {
+    /// How many changes.
+    pub fn len(&self) -> usize {
+        self.not_done.len() + self.waiting.len() + self.done.len()
+    }
+
+    /// Whether there were none.
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// Whether every change is shown by its device. `false` while any
+    /// waits, and for ever once one was not done.
+    pub fn all_done(&self) -> bool {
+        self.not_done.is_empty() && self.waiting.is_empty()
+    }
+}
+
+impl fmt::Display for Report {
+    /// For a person: how many of how many, then what was not done with
+    /// its reason, then what waits, then what was done.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{} of {} done", self.done.len(), self.len())?;
+        if !self.not_done.is_empty() {
+            write!(f, ", {} not done", self.not_done.len())?;
+        }
+        if !self.waiting.is_empty() {
+            write!(f, ", {} waiting", self.waiting.len())?;
+        }
+        match self.list_age {
+            Some(Duration::MAX) => f.write_str("; decided on a list that was never read whole")?,
+            Some(age) => write!(f, "; decided on a list {} s old", age.as_secs())?,
+            None => {}
+        }
+        for (title, lines) in [
+            ("not done", &self.not_done),
+            ("waiting", &self.waiting),
+            ("done", &self.done),
+        ] {
+            for l in lines {
+                let side = match l.side {
+                    Side::Sender => "sender",
+                    Side::Receiver => "receiver",
+                };
+                write!(f, "\n{title}: {side} {} at {}: {}", l.id, l.addr, l.outcome)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Several changes taken at once: a state machine with no I/O, driven
+/// as an [`Operation`] is.
+#[derive(Clone, Debug)]
+pub struct Take {
+    operations: Vec<Operation>,
+    /// For each entry, in the order given: its operation and its ID.
+    order: Vec<(usize, Uuid)>,
+    list_age: Option<Duration>,
+    next: usize,
+}
+
+/// The call numbers of one operation start at its place times this.
+const CALLS_EACH: u64 = 1 << 32;
+
+impl Take {
+    /// Takes `entries`, each to take effect by `when` (for
+    /// [`When::At`]: one time for all). `list_age`: how old the list
+    /// was that the person decided on, as for
+    /// [`Operation::decided_on`]; `None` when they decided on no list
+    /// (an undo).
+    pub fn new(
+        entries: Vec<Entry>,
+        when: When,
+        list_age: Option<Duration>,
+        config: &Config,
+    ) -> Result<Take, TakeFault> {
+        let mut groups: Vec<(Control, Side, Vec<Item>)> = Vec::new();
+        let mut order = Vec::with_capacity(entries.len());
+        for e in entries {
+            let at = groups
+                .iter()
+                .position(|(c, s, _)| *c == e.control && *s == e.side);
+            let at = match at {
+                Some(at) => at,
+                None => {
+                    if groups.len() >= MAX_DEVICES {
+                        return Err(TakeFault::TooManyDevices);
+                    }
+                    groups.push((e.control, e.side, Vec::new()));
+                    groups.len() - 1
+                }
+            };
+            order.push((at, e.item.id));
+            groups[at].2.push(e.item);
+        }
+        let mut operations = Vec::with_capacity(groups.len());
+        for (n, (control, side, items)) in groups.into_iter().enumerate() {
+            let first = CallId(n as u64 * CALLS_EACH);
+            let mut op = Operation::new(control, side, items, when, first, config.clone())
+                .map_err(TakeFault::Operation)?;
+            if let Some(age) = list_age {
+                op = op.decided_on(age);
+            }
+            operations.push(op);
+        }
+        let list_age = operations.first().and_then(Operation::list_age_to_show);
+        Ok(Take {
+            operations,
+            order,
+            list_age,
+            next: 0,
+        })
+    }
+
+    /// The next call to make, if any is due at `now`. Call it until it
+    /// gives `None`.
+    pub fn poll(&mut self, now: Duration) -> Option<Call> {
+        let n = self.operations.len();
+        for step in 0..n {
+            let at = (self.next + step) % n;
+            if let Some(call) = self.operations[at].poll(now) {
+                // The next poll begins at the device after: no device
+                // waits for another's calls.
+                self.next = (at + 1) % n;
+                return Some(call);
+            }
+        }
+        None
+    }
+
+    /// Takes what came of a call.
+    pub fn answer(&mut self, now: Duration, id: CallId, reply: Reply) {
+        let at = usize::try_from(id.0 / CALLS_EACH).unwrap_or(usize::MAX);
+        if let Some(op) = self.operations.get_mut(at) {
+            op.answer(now, id, reply);
+        }
+    }
+
+    /// When to poll next if nothing is answered first.
+    pub fn wake_at(&self, now: Duration) -> Option<Duration> {
+        self.operations.iter().filter_map(|o| o.wake_at(now)).min()
+    }
+
+    /// Whether every change has a final outcome.
+    pub fn is_done(&self) -> bool {
+        self.operations.iter().all(Operation::is_done)
+    }
+
+    /// The operations, one for each device and side.
+    pub fn operations(&self) -> &[Operation] {
+        &self.operations
+    }
+
+    /// What happened to every change, so far.
+    pub fn report(&self) -> Report {
+        let mut report = Report {
+            not_done: Vec::new(),
+            waiting: Vec::new(),
+            done: Vec::new(),
+            list_age: self.list_age,
+        };
+        for (at, id) in &self.order {
+            let op = &self.operations[*at];
+            let Some(outcome) = op.outcome(*id) else {
+                continue;
+            };
+            let line = Line {
+                id: *id,
+                side: op.side(),
+                addr: op.control().addr,
+                outcome: outcome.clone(),
+            };
+            if outcome.is_shown() {
+                report.done.push(line);
+            } else if outcome.is_final() {
+                report.not_done.push(line);
+            } else {
+                report.waiting.push(line);
+            }
+        }
+        report
+    }
+
+    /// The changes that put back what was active before, as
+    /// [`Operation::undo`] gives them for each device: to be taken with
+    /// [`When::Now`] when a person asks. What was refused, never sent or
+    /// changed by another since is not in it.
+    pub fn undo(&self) -> Vec<Entry> {
+        self.operations
+            .iter()
+            .flat_map(|op| {
+                op.undo().into_iter().map(|item| Entry {
+                    control: op.control().clone(),
+                    side: op.side(),
+                    item,
+                })
+            })
+            .collect()
+    }
+}

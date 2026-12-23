@@ -57,6 +57,10 @@ name = "mirror"
 required-features = ["controller", "registry"]
 
 [[test]]
+name = "connect"
+required-features = ["controller"]
+
+[[test]]
 name = "mirror_memory"
 required-features = ["controller"]
 

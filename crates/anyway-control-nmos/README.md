@@ -45,6 +45,13 @@ passed in, and answers come back as values.
   gives out the calls to make and is given their answers. Everything a
   source sends is bounded (`controller::mirror::Config`).
 
+- **A controller's connections** (feature `controller`,
+  `controller::connect` and `controller::take`): the IS-05 client with
+  no I/O. A change is done only when the device's own `/active` shows
+  it; refused, no answer and "accepted, not done" are said for each
+  Receiver; several changes on several devices are taken at one TAI
+  time, and the result says how many of how many.
+
 - **An IS-04 registry** (feature `registry`, `registry::Registry`): the
   Registration API and the Query API of v1.0 to v1.3 as a request handler,
   still with no I/O. Registrations are checked against the AMWA schemas of
