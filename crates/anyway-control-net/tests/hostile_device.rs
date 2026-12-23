@@ -455,13 +455,50 @@ async fn write_chunks(stream: &mut TcpStream, bytes: &[u8], rng: &mut Rng) {
     }
 }
 
+/// What G keeps of its writes: how many, the longest gap between two, the
+/// time of the last, and the last few. Of a fixed size: the test counts the
+/// bytes it holds at the end, and a record that grew with every heartbeat
+/// would be counted as a leak of the server.
+struct Record {
+    count: usize,
+    /// The longest gap between two writes and the number of the write after it.
+    longest: (Duration, usize),
+    last: std::collections::VecDeque<(Duration, &'static str)>,
+}
+
+impl Record {
+    const KEPT: usize = 24;
+
+    fn new() -> Record {
+        Record {
+            count: 0,
+            longest: (Duration::ZERO, 0),
+            last: std::collections::VecDeque::with_capacity(Record::KEPT + 1),
+        }
+    }
+
+    fn push(&mut self, at: Duration, what: &'static str) {
+        if let Some((before, _)) = self.last.back() {
+            let gap = at - *before;
+            if gap > self.longest.0 {
+                self.longest = (gap, self.count);
+            }
+        }
+        self.count += 1;
+        if self.last.len() == Record::KEPT {
+            self.last.pop_front();
+        }
+        self.last.push_back((at, what));
+    }
+}
+
 /// G's end of the wire, shared by G's task and by the thread that keeps its
 /// heartbeat: every write of G's goes through it, one at a time, and its
 /// time, once the write has returned, is kept.
 struct Wire {
     socket: std::sync::Mutex<std::net::TcpStream>,
     origin: Instant,
-    writes: std::sync::Mutex<Vec<(Duration, &'static str)>>,
+    writes: std::sync::Mutex<Record>,
     broken: std::sync::Mutex<Option<String>>,
 }
 
@@ -482,7 +519,7 @@ impl Wire {
         self.writes
             .lock()
             .unwrap()
-            .push((self.origin.elapsed(), what));
+            .push(self.origin.elapsed(), what);
         Ok(())
     }
 }
@@ -513,7 +550,7 @@ impl Good {
         let wire = std::sync::Arc::new(Wire {
             socket: std::sync::Mutex::new(stream),
             origin: Instant::now(),
-            writes: std::sync::Mutex::new(Vec::new()),
+            writes: std::sync::Mutex::new(Record::new()),
             broken: std::sync::Mutex::new(None),
         });
         wire.write(&keep_alive(KeepAlive::Seconds(1)), "first keep-alive")
@@ -552,14 +589,8 @@ impl Good {
     fn fail(&self, what: &str) -> ! {
         let now = self.wire.origin.elapsed();
         let writes = self.wire.writes.lock().unwrap();
-        let mut longest = (Duration::ZERO, 0usize);
-        for (i, w) in writes.windows(2).enumerate() {
-            let gap = w[1].0 - w[0].0;
-            if gap > longest.0 {
-                longest = (gap, i + 1);
-            }
-        }
-        let since_last = writes.last().map_or(now, |(at, _)| now - *at);
+        let longest = writes.longest;
+        let since_last = writes.last.back().map_or(now, |(at, _)| now - *at);
         eprintln!("G failed: {what}");
         eprintln!("  while: {}", self.doing);
         if let Some(e) = self.wire.broken.lock().unwrap().as_ref() {
@@ -567,7 +598,7 @@ impl Good {
         }
         eprintln!(
             "  {} writes in {now:?}; longest gap between two {:?} (before write #{}); since the last write {since_last:?}",
-            writes.len(),
+            writes.count,
             longest.0,
             longest.1,
         );
@@ -578,8 +609,7 @@ impl Good {
             ),
             None => eprintln!("  G never read from the device"),
         }
-        let from = writes.len().saturating_sub(24);
-        for (at, what) in &writes[from..] {
+        for (at, what) in &writes.last {
             eprintln!("    write at {at:?}: {what}");
         }
         if longest.0 > SILENCE_ALLOWED || since_last > SILENCE_ALLOWED {
