@@ -37,7 +37,7 @@
 //! [`Limits::calls`] HTTP calls are out at once.
 
 use std::collections::{BTreeMap, BTreeSet, BinaryHeap};
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::time::Duration;
 
 use core::cmp::Reverse;
@@ -366,6 +366,21 @@ impl Sources {
     pub fn held(&self) -> (usize, usize) {
         self.readers.values().fold((0, 0), |(memory, count), r| {
             (memory + r.mirror.memory(), count + r.mirror.len())
+        })
+    }
+
+    /// Whether a Node at this address is read by itself and did not
+    /// answer last: for [`Take::silent_last`]. A device known from a
+    /// registry alone is never said to be silent; nothing here has asked
+    /// it.
+    ///
+    /// [`Take::silent_last`]: super::take::Take::silent_last
+    pub fn is_silent(&self, ip: IpAddr) -> bool {
+        self.readers.values().any(|r| {
+            let source = r.mirror.source();
+            source.api == Api::Node
+                && source.addr.ip() == ip
+                && matches!(r.mirror.freshness(), Freshness::Stale { .. })
         })
     }
 
