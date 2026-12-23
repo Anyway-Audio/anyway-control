@@ -10,8 +10,8 @@ use std::net::SocketAddr;
 use std::time::Duration;
 
 use anyway_control_nmos::controller::connect::{
-    control_for, CallId, Config as Limits5, ControlFault, Item, Operation, OperationFault,
-    Outcome as Said, Shown, Side, When,
+    control_for, AsHeld, CallId, Config as Limits5, ControlFault, Item, Operation, OperationFault,
+    Outcome as Said, Shown, Side, Target, When,
 };
 use anyway_control_nmos::controller::mirror::{
     Call, Change, Closed, Config, Failure, Freshness, HttpAnswer, Mirror, Outcome, SocketId,
@@ -642,24 +642,35 @@ fn two_named_registries_that_differ_are_in_conflict_until_they_agree() {
     assert_eq!(taken(&n, 10), Ok(()));
 }
 
+fn held(n: &Net) -> AsHeld<'_> {
+    AsHeld {
+        held: &n.s,
+        peers: &all,
+    }
+}
+
 #[test]
 fn nothing_is_taken_from_a_sender_in_doubt() {
     let mut n = Net::new(Config::default());
     half(&mut n, reg(1), 1, 10);
     half(&mut n, reg(1), 2, 20);
+    let receiver =
+        |label: &str| json!({"id": id(22), "version": "1:0", "label": label, "device_id": id(20)});
+    n.put_more(reg(1), Kind::Receiver, id(22), Some(receiver("In 1")));
     n.s.set_registries(n.now, &[found(1, 10)]);
     n.pass(2);
     let shown = Shown::of(&n.s, id(11), &all).unwrap();
-    let control = control_for(&n.s, Side::Sender, id(21), &all).unwrap();
+    let target = Target::of(&n.s, Side::Receiver, id(22), &all).unwrap();
+    assert_eq!(target.to_string(), "\"In 1\" on \"Stagebox\"");
     let make = |n: &Net, shown: &Shown| {
         Operation::new(
-            control.clone(),
+            target.control.clone(),
             Side::Receiver,
-            vec![Item::connect(id(77), shown.clone(), "v=0\r\n")],
+            vec![Item::connect(id(22), shown.clone(), "v=0\r\n").on(target.clone())],
             When::Now,
             CallId(0),
             Limits5::default(),
-            &|id| Shown::of(&n.s, id, &all),
+            &held(n),
         )
     };
     let mut under_way = make(&n, &shown).unwrap();
@@ -668,9 +679,9 @@ fn nothing_is_taken_from_a_sender_in_doubt() {
     // person had looked before.
     n.down(reg(1), true);
     n.pass(1);
-    under_way.compare(&|id| Shown::of(&n.s, id, &all));
-    assert_eq!(under_way.outcome(id(77)), Some(&Said::Waiting));
-    let refused = Some(OperationFault::SenderInDoubt(id(77), Doubt::NotConfirmed));
+    under_way.compare(&held(&n));
+    assert_eq!(under_way.outcome(id(22)), Some(&Said::Waiting));
+    let refused = Some(OperationFault::TargetInDoubt(id(22), Doubt::NotConfirmed));
     assert_eq!(make(&n, &shown).err(), refused);
     let now = Shown::of(&n.s, id(11), &all).unwrap();
     assert_eq!(make(&n, &now).err(), refused);
@@ -678,9 +689,48 @@ fn nothing_is_taken_from_a_sender_in_doubt() {
     n.down(reg(1), false);
     n.put_device(reg(1), 1, 10, "192.0.2.66", 3);
     n.pass(70);
-    under_way.compare(&|id| Shown::of(&n.s, id, &all));
-    let out = under_way.outcome(id(77)).unwrap();
+    under_way.compare(&held(&n));
+    let out = under_way.outcome(id(22)).unwrap();
     assert!(matches!(out, Said::SenderChanged { .. }), "{out:?}");
+    // The Receiver is another, by its name or by where it is controlled:
+    // the review of ac0ee53 found a held Take that went on when "In 1" was
+    // "Main PA" by then.
+    let shown = Shown::of(&n.s, id(11), &all).unwrap();
+    let mut held_take = make(&n, &shown).unwrap();
+    assert_eq!(held_take.outcome(id(22)), Some(&Said::Waiting));
+    n.put_more(reg(1), Kind::Receiver, id(22), Some(receiver("Main PA")));
+    n.pass(1);
+    held_take.compare(&held(&n));
+    assert_eq!(
+        held_take.outcome(id(22)).unwrap().to_string(),
+        "Changed meanwhile: was \"In 1\" on \"Stagebox\", is now \"Main PA\" on \"Stagebox\""
+    );
+    n.put_more(reg(1), Kind::Receiver, id(22), Some(receiver("In 1")));
+    n.put_device(reg(1), 2, 20, "192.0.2.77", 4);
+    n.pass(1);
+    assert_eq!(
+        make(&n, &shown)
+            .unwrap()
+            .outcome(id(22))
+            .unwrap()
+            .to_string(),
+        "Changed meanwhile: was \"In 1\" on \"Stagebox\", is now \"In 1\" on \"Stagebox\" \
+         (controlled at another address, 192.0.2.77:80)"
+    );
+    // The next registry has the Sender, and not its Device yet: the
+    // Device's name is only what the old one said.
+    n.s.set_registries(n.now, &[found(1, 10), found(2, 20)]);
+    n.put(reg(2), 1, Some(1));
+    n.put_device(reg(2), 1, 10, "192.0.2.66", 3);
+    n.put_more(reg(2), Kind::Device, id(10), None);
+    n.down(reg(1), true);
+    n.pass(35);
+    assert!(n.s.get(Kind::Sender, id(11)).unwrap().confirmed);
+    let shown = Shown::of(&n.s, id(11), &all).unwrap();
+    assert_eq!(
+        (&*shown.device_label, shown.doubt),
+        ("Stagebox", Some(Doubt::NotConfirmed))
+    );
 }
 
 #[test]

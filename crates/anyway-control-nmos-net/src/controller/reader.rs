@@ -124,6 +124,7 @@ async fn run(net: Arc<dyn Transport>, shared: Arc<Shared>, tell: watch::Sender<u
     let mut calls: Calls<Outcome> = Calls::default();
     let mut sockets: JoinSet<()> = JoinSet::new();
     let mut open: HashMap<SocketId, AbortHandle> = HashMap::new();
+    let mut ids: HashMap<tokio::task::Id, SocketId> = HashMap::new();
     // One message waits at a time: a socket reads its next one when this
     // one has been taken in.
     let (to_us, mut told) = mpsc::channel::<(SocketId, Told)>(1);
@@ -205,6 +206,7 @@ async fn run(net: Arc<dyn Transport>, shared: Arc<Shared>, tell: watch::Sender<u
                             }
                         }
                     });
+                    ids.insert(task.id(), socket);
                     open.insert(socket, task);
                 }
                 Call::Close { socket } => {
@@ -225,7 +227,19 @@ async fn run(net: Arc<dyn Transport>, shared: Arc<Shared>, tell: watch::Sender<u
                 let outcome = ended.unwrap_or(Outcome::Failed(Failure::Unreadable));
                 shared.lock().answer(shared.now(), id, outcome);
             }
-            Some(_) = sockets.join_next(), if !sockets.is_empty() => {}
+            Some(ended) = sockets.join_next_with_id(), if !sockets.is_empty() => {
+                let (task, panicked) = match ended {
+                    Ok((task, ())) => (task, false),
+                    Err(e) => (e.id(), e.is_panic()),
+                };
+                // One that ends says why. One that panicked could not, and
+                // its registry would be live for ever.
+                if let Some(socket) = ids.remove(&task).filter(|_| panicked) {
+                    if open.remove(&socket).is_some() {
+                        shared.lock().closed(shared.now(), socket, Closed::Other);
+                    }
+                }
+            }
             Some((socket, what)) = told.recv() => {
                 let mut sources = shared.lock();
                 let now = shared.now();

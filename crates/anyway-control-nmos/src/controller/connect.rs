@@ -32,7 +32,11 @@
 //! ([`Outcome::SenderChanged`]), nor when its transport file, read again
 //! at that moment, names another stream than the file in the patch
 //! ([`Outcome::StreamChanged`]): an address or a name reused by another
-//! device connects nothing.
+//! device connects nothing. **And it is connected on exactly the Receiver
+//! that the person saw**: every change carries its [`Target`] (label,
+//! Device, Node, and where it is controlled), compared in the same way
+//! ([`Outcome::TargetChanged`]): "In 1" that is "Main PA" by now, or is at
+//! another address, gets nothing.
 //!
 //! An operation on one Receiver or Sender goes: read `/active` (kept, for
 //! [`Operation::undo`], and compared with what was held if the caller
@@ -52,13 +56,22 @@
 //!
 //! **Who answers there.** An address is not a device: a registry may be
 //! behind, an address is given to another when crews change over, and a
-//! name found by multicast DNS is anybody's word. So before the first
-//! change to a device its Node API is asked who it is (`/self`), and
-//! nothing is sent when that is another Node than the one the registry
-//! names ([`Outcome::AnotherDevice`]). Where no Node API answers at that
+//! name found by multicast DNS is anybody's word. So before a change its
+//! device's Node API is asked who it is (`/self`), and nothing is sent when
+//! that is another Node than the one the registry names
+//! ([`Outcome::AnotherDevice`]). The answer holds as long as a read of
+//! `/active` does ([`Config::fresh_for`]) and is asked for again while
+//! anything is unsent; for a slow device it holds for twice the time it
+//! took to answer. Where no Node API answers at that
 //! address, a change goes out only if the Connection API lists the very
 //! Receiver or Sender it is for, and the result says that it went by that
-//! alone ([`Operation::identified_by`]).
+//! alone ([`Operation::identified_by`]). A device that has said who it is
+//! must say so again: its list alone will not do then.
+//!
+//! `/self` tells hosts apart, and not two Nodes on one host: it says who
+//! has the Node API at an address, and the Connection API at another port
+//! there may be another Node's. IS-05 has nothing by which that one says
+//! whose it is; what is left is that it must have the very Receiver.
 //!
 //! **The limit of this.** IS-05 has no request that says "only if it is
 //! still as I read it". Another controller's change that a device takes
@@ -82,6 +95,7 @@ use serde_json::value::RawValue;
 use serde_json::{Map, Value};
 
 use super::link::{self, Admitted, LinkFault, PeerFilter, Reached, Scheme};
+use super::mirror::Entry;
 pub use super::mirror::{CallId, Failure};
 use super::sources::{Copied, Doubt, Holds};
 use super::{clean, Kind};
@@ -250,6 +264,13 @@ impl Control {
         self
     }
 
+    /// Whether it is the same API of the same Node.
+    fn is_same(&self, other: &Control) -> bool {
+        let node = |c: &Control| c.who.as_ref().map(|w| w.node);
+        (self.addr, self.version, &self.base) == (other.addr, other.version, &other.base)
+            && node(self) == node(other)
+    }
+
     /// The path of the API, with a `/` at its end.
     pub fn base(&self) -> &str {
         &self.base
@@ -287,37 +308,145 @@ impl fmt::Display for ControlFault {
 
 /// Where the Receiver or Sender with this ID is controlled, by the
 /// Device that its own source gives for it: [`control_of`] for what one
-/// mirror or all sources hold.
+/// mirror or all sources hold. [`Target::of`] gives this with all that a
+/// change needs.
 pub fn control_for(
     held: &dyn Holds,
     side: Side,
     id: Uuid,
     peers: &dyn PeerFilter,
 ) -> Result<Control, ControlFault> {
-    #[derive(Deserialize)]
-    struct Of {
-        device_id: Uuid,
+    let target = Target::of(held, side, id, peers)?;
+    match target.doubt {
+        Some(doubt) => Err(ControlFault::InDoubt(doubt)),
+        None => Ok(target.control),
     }
-    #[derive(Deserialize)]
-    struct OfNode {
-        node_id: Uuid,
+}
+
+/// The Device of a resource by the word of the same source, or else of any:
+/// with where that was reached, and why nothing may be taken by it.
+fn device_of(
+    held: &dyn Holds,
+    from: SocketAddr,
+    device: Uuid,
+) -> Option<(&Entry, SocketAddr, Option<Doubt>)> {
+    match held.find_at(from, Kind::Device, device) {
+        Some(entry) => Some((entry, from, None)),
+        None => held
+            .find(Kind::Device, device)
+            .map(|c| (c.entry, c.from, c.doubt)),
     }
-    let kind = match side {
-        Side::Sender => Kind::Sender,
-        Side::Receiver => Kind::Receiver,
-    };
-    let copy = held.find(kind, id).ok_or(ControlFault::NotHeld)?;
-    if let Some(doubt) = copy.doubt {
-        return Err(ControlFault::InDoubt(doubt));
+}
+
+/// The Receiver or the Sender that a person was looking at when they
+/// decided to change it: what [`Shown`] is for the Sender that is
+/// connected, for the one that is changed. A saved set that changes
+/// anything keeps one of these for each change.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Target {
+    /// A Sender or a Receiver.
+    pub side: Side,
+    /// Its ID.
+    pub id: Uuid,
+    /// Its label, as shown.
+    pub label: String,
+    /// The ID of its Device.
+    pub device: Uuid,
+    /// The Device's label, as shown.
+    pub device_label: String,
+    /// Where it is controlled, and which Node that is.
+    pub control: Control,
+    /// Why no change of it is made, as [`Shown::doubt`].
+    pub doubt: Option<Doubt>,
+}
+
+impl Target {
+    /// What a mirror, or all sources, hold of it now.
+    pub fn of(
+        held: &dyn Holds,
+        side: Side,
+        id: Uuid,
+        peers: &dyn PeerFilter,
+    ) -> Result<Target, ControlFault> {
+        #[derive(Deserialize)]
+        struct Of {
+            device_id: Uuid,
+        }
+        #[derive(Deserialize)]
+        struct OfNode {
+            node_id: Uuid,
+        }
+        let kind = match side {
+            Side::Sender => Kind::Sender,
+            Side::Receiver => Kind::Receiver,
+        };
+        let copy = held.find(kind, id).ok_or(ControlFault::NotHeld)?;
+        let of: Of =
+            serde_json::from_str(&copy.entry.text).map_err(|_| ControlFault::Unreadable)?;
+        let (device, from, doubt) =
+            device_of(held, copy.from, of.device_id).ok_or(ControlFault::NotHeld)?;
+        let control = control_of(&device.text, from, peers)?;
+        let of_node: OfNode =
+            serde_json::from_str(&device.text).map_err(|_| ControlFault::Unreadable)?;
+        let node = held.find_at(from, Kind::Node, of_node.node_id);
+        Ok(Target {
+            side,
+            id,
+            label: copy.entry.label.as_ref().into(),
+            device: of.device_id,
+            device_label: device.label.as_ref().into(),
+            control: control.of_node(of_node.node_id, node.map(|n| &*n.text), from, peers),
+            doubt: copy.doubt.or(doubt),
+        })
     }
-    let of: Of = serde_json::from_str(&copy.entry.text).map_err(|_| ControlFault::Unreadable)?;
-    let device = held
-        .find_at(copy.from, Kind::Device, of.device_id)
-        .ok_or(ControlFault::NotHeld)?;
-    let control = control_of(&device.text, copy.from, peers)?;
-    let of: OfNode = serde_json::from_str(&device.text).map_err(|_| ControlFault::Unreadable)?;
-    let node = held.find_at(copy.from, Kind::Node, of.node_id);
-    Ok(control.of_node(of.node_id, node.map(|n| &*n.text), copy.from, peers))
+
+    /// Whether it is still what it was: all but where its Node API is
+    /// asked, which is no part of what a person saw.
+    fn is_still(&self, was: &Target) -> bool {
+        (self.side, self.id, &self.label) == (was.side, was.id, &was.label)
+            && (self.device, &self.device_label) == (was.device, &was.device_label)
+            && self.control.is_same(&was.control)
+            && self.doubt == was.doubt
+    }
+}
+
+impl fmt::Display for Target {
+    /// `"In 1" on "Amp A"`.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        on(f, &self.label, &self.device_label)
+    }
+}
+
+fn on(f: &mut fmt::Formatter<'_>, label: &str, device: &str) -> fmt::Result {
+    write!(f, "\"{}\" on \"{}\"", clean(label, 64), clean(device, 64))
+}
+
+/// What is so now, for the comparison with what a person saw.
+pub trait Now {
+    /// The Sender, as it is held now ([`Shown::of`]); `None`: gone.
+    fn sender(&self, id: Uuid) -> Option<Shown>;
+    /// What is to be changed, as it is held now ([`Target::of`]); `None`:
+    /// gone, or controlled from here no more.
+    fn target(&self, side: Side, id: Uuid) -> Option<Target>;
+}
+
+/// [`Now`] by what a mirror, or all sources, hold.
+#[derive(Clone, Copy)]
+pub struct AsHeld<'a> {
+    /// Who holds it.
+    pub held: &'a dyn Holds,
+    /// The addresses that may be called.
+    pub peers: &'a dyn PeerFilter,
+}
+
+impl Now for AsHeld<'_> {
+    fn sender(&self, id: Uuid) -> Option<Shown> {
+        Shown::of(self.held, id, self.peers)
+    }
+
+    fn target(&self, side: Side, id: Uuid) -> Option<Target> {
+        Target::of(self.held, side, id, self.peers).ok()
+    }
 }
 
 /// The link to a Node's own `/self` at the address `at`, from its IS-04
@@ -1000,14 +1129,13 @@ impl Shown {
     pub fn of(held: &dyn Holds, sender: Uuid, peers: &dyn PeerFilter) -> Option<Shown> {
         let Copied { entry, from, doubt } = held.find(Kind::Sender, sender)?;
         let mut shown = Shown::read(sender, &entry.text, &entry.label, None, from, peers)?;
-        // Its Device by the word of the same source, or else of any.
-        let device = held
-            .find_at(from, Kind::Device, shown.device)
-            .or_else(|| held.find(Kind::Device, shown.device).map(|c| c.entry));
-        if let Some(device) = device {
-            shown.device_label = device.label.as_ref().into();
-        }
         shown.doubt = doubt;
+        if let Some((device, _, doubt)) = device_of(held, from, shown.device) {
+            shown.device_label = device.label.as_ref().into();
+            // (A label that only a registry out of reach has is no more
+            // than that.)
+            shown.doubt = shown.doubt.or(doubt);
+        }
         Some(shown)
     }
 }
@@ -1015,12 +1143,7 @@ impl Shown {
 impl fmt::Display for Shown {
     /// `"Mic 1" on "Stagebox A"`.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "\"{}\" on \"{}\"",
-            clean(&self.label, 64),
-            clean(&self.device_label, 64)
-        )
+        on(f, &self.label, &self.device_label)
     }
 }
 
@@ -1098,6 +1221,7 @@ pub struct Item {
     patch: Box<str>,
     held: Option<Held>,
     shown: Option<Shown>,
+    target: Option<Box<Target>>,
     /// Made by an undo: it puts back what a device had, and names no
     /// Sender that a person picked.
     restore: bool,
@@ -1146,6 +1270,7 @@ impl Item {
             patch: Value::Object(patch).to_string().into(),
             held: None,
             shown: None,
+            target: None,
             restore: false,
             though_gone: false,
             pasted: false,
@@ -1207,6 +1332,20 @@ impl Item {
     pub fn shown(mut self, sender: Shown) -> Item {
         self.shown = Some(sender);
         self
+    }
+
+    /// With the Receiver or Sender that is changed as the person saw it.
+    /// Every change must have this but those of an [`Undo`]
+    /// ([`OperationFault::TargetNotShown`]): it is sent only while that is
+    /// still so.
+    pub fn on(mut self, target: Target) -> Item {
+        self.target = Some(Box::new(target));
+        self
+    }
+
+    /// What [`on`](Self::on) was given.
+    pub fn target(&self) -> Option<&Target> {
+        self.target.as_deref()
     }
 
     /// With the `/active` that a person was looking at when they decided
@@ -1358,6 +1497,14 @@ pub enum Outcome {
         /// What it is now; `None`: gone.
         is: Option<Box<Shown>>,
     },
+    /// What was to be changed is no longer what the person saw: nothing
+    /// was sent.
+    TargetChanged {
+        /// As it was when they decided.
+        was: Box<Target>,
+        /// As it is now; `None`: gone.
+        is: Option<Box<Target>>,
+    },
     /// The Sender's transport file, read again when the change was to
     /// be sent, names another stream than the one the person decided on
     /// (other groups, ports, sources or formats), or is gone. Nothing
@@ -1507,6 +1654,25 @@ impl fmt::Display for Outcome {
                     }
                 }
             }
+            Outcome::TargetChanged { was, is } => {
+                write!(f, "Changed meanwhile: was {was}, is now ")?;
+                let Some(is) = is else {
+                    return f.write_str("gone");
+                };
+                write!(f, "{is}")?;
+                let node = |t: &Target| t.control.who.as_ref().map(|w| w.node);
+                if let Some(doubt) = is.doubt {
+                    write!(f, ", and {doubt}")
+                } else if is.to_string() != was.to_string() {
+                    Ok(())
+                } else if is.device != was.device {
+                    write!(f, " (another device, {})", is.device)
+                } else if let (Some(node), true) = (node(is), node(is) != node(was)) {
+                    write!(f, " (on another node, {node})")
+                } else {
+                    write!(f, " (controlled at another address, {})", is.control.addr)
+                }
+            }
             Outcome::StreamChanged { was, is } => {
                 write!(f, "Changed meanwhile: the stream was {was}, is now ")?;
                 f.write_str(is.as_deref().unwrap_or("gone"))
@@ -1538,6 +1704,15 @@ pub enum OperationFault {
     /// This Receiver's change names a Sender, and does not say what
     /// Sender the person saw ([`Item::shown`]).
     SenderNotShown(Uuid),
+    /// This change does not say what the person saw of the Receiver or
+    /// Sender that it changes ([`Item::on`]).
+    TargetNotShown(Uuid),
+    /// What this item says of that is of another one, or of another
+    /// [`Control`] than the operation's.
+    OtherTarget(Uuid),
+    /// Nothing may be taken by this item's Receiver or Sender now
+    /// ([`Target::doubt`]).
+    TargetInDoubt(Uuid, Doubt),
     /// Nothing may be taken from this item's Sender now
     /// ([`Shown::doubt`]).
     SenderInDoubt(Uuid, Doubt),
@@ -1695,8 +1870,8 @@ pub enum IdentifiedBy {
 }
 
 /// How far the question is who answers at the device's address: asked
-/// once for an operation, beside the first reads, and nothing is sent
-/// before the answer.
+/// beside the first reads, and nothing is sent before the answer. Then it
+/// is asked again before the answer is old ([`Operation::who_until`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Identity {
     NotAsked,
@@ -1836,6 +2011,7 @@ impl Slot {
         }
         self.item.held = None;
         self.item.shown = None;
+        self.item.target = None;
     }
 
     /// What puts back what was there before, held to `held`.
@@ -1847,6 +2023,7 @@ impl Slot {
             patch: Value::Object(before).to_string().into(),
             held: Some(held),
             shown: None,
+            target: None,
             restore: true,
             though_gone: false,
             pasted: false,
@@ -1897,7 +2074,8 @@ impl Undo {
 /// [`is_done`](Self::is_done), every item has a final [`Outcome`], and
 /// nothing more is ever asked for.
 ///
-/// Once, beside the first reads: the device is asked who it is.
+/// Beside the first reads the device is asked who it is, and again while
+/// anything is unsent, before that answer is old.
 ///
 /// For each item: the device's `/active` is read (and compared with
 /// what the person held); the Sender's transport file is read again and
@@ -1928,6 +2106,15 @@ pub struct Operation {
     device_answers: Option<bool>,
     /// Who answers at the device's address.
     identity: Identity,
+    /// By what that was known, last; it stands when a later answer is
+    /// another's.
+    known_by: Option<IdentifiedBy>,
+    /// When the answer that stands was asked for, or the first one.
+    who_read: Check,
+    /// The same question once more, while the answer still stands; and
+    /// that it got none.
+    renewal: Option<(CallId, Duration)>,
+    renewal_lost: bool,
     /// The Senders' files, one for each place there is one
     /// ([`Slot::file`]).
     files: Vec<FileRead>,
@@ -1953,10 +2140,10 @@ fn sdp_of(patch: &Map<String, Value>) -> Option<&str> {
 impl Operation {
     /// A set of changes, each to take effect by `when`. Call numbers
     /// start at `first_call` (for a caller that runs several
-    /// operations). `is` gives each Sender as it is held now
-    /// ([`Shown::of`]; `None`: gone), as for
-    /// [`compare`](Self::compare): an item whose Sender is no longer
-    /// what the person saw is over before anything is called.
+    /// operations). `is` gives what is held now, as for
+    /// [`compare`](Self::compare): an item whose Sender, or whose own
+    /// Receiver, is no longer what the person saw is over before anything
+    /// is called.
     pub fn new(
         control: Control,
         side: Side,
@@ -1964,7 +2151,7 @@ impl Operation {
         when: When,
         first_call: CallId,
         config: Config,
-        is: &dyn Fn(Uuid) -> Option<Shown>,
+        is: &dyn Now,
     ) -> Result<Operation, OperationFault> {
         if items.len() > config.max_items {
             return Err(OperationFault::TooMany);
@@ -1975,6 +2162,19 @@ impl Operation {
         for mut item in items {
             if !seen.insert(item.id) {
                 return Err(OperationFault::Duplicate(item.id));
+            }
+            match &item.target {
+                Some(t) => {
+                    if (t.side, t.id) != (side, item.id) || !t.control.is_same(&control) {
+                        return Err(OperationFault::OtherTarget(item.id));
+                    }
+                    let now = is.target(side, item.id).and_then(|now| now.doubt);
+                    if let Some(doubt) = t.doubt.or(now) {
+                        return Err(OperationFault::TargetInDoubt(item.id, doubt));
+                    }
+                }
+                None if item.restore || item.cancels.is_some() => {}
+                None => return Err(OperationFault::TargetNotShown(item.id)),
             }
             let patch = item.patch();
             let sdp = sdp_of(&patch).map(str::len);
@@ -1989,7 +2189,7 @@ impl Operation {
                         return Err(OperationFault::ShownOtherSender(item.id));
                     }
                     // As it was shown, and as it is held now.
-                    let now = is(shown.sender).and_then(|now| now.doubt);
+                    let now = is.sender(shown.sender).and_then(|now| now.doubt);
                     if let Some(doubt) = shown.doubt.or(now) {
                         return Err(OperationFault::SenderInDoubt(item.id, doubt));
                     }
@@ -2021,7 +2221,7 @@ impl Operation {
             // and does it still send that stream?
             let mut gone = false;
             if let (true, Side::Receiver, Some(Some(sender))) = (item.restore, side, named) {
-                item.shown = is(sender).filter(|s| s.sender == sender);
+                item.shown = is.sender(sender).filter(|s| s.sender == sender);
                 gone = item.shown.is_none() && !item.though_gone;
                 if sdp.is_some() && item.shown.as_ref().is_some_and(|s| s.manifest.is_some()) {
                     manifest = Manifest::Needed;
@@ -2078,6 +2278,10 @@ impl Operation {
             device_answers: None,
             silent_twice: false,
             identity: Identity::NotAsked,
+            known_by: None,
+            who_read: Check::default(),
+            renewal: None,
+            renewal_lost: false,
             files: vec![FileRead::default(); links.len()],
             device_took: Duration::ZERO,
             quiet_since: Duration::ZERO,
@@ -2104,42 +2308,62 @@ impl Operation {
         self.list_age.filter(|age| *age >= SHOW_AGE_AFTER)
     }
 
-    /// Compares the Sender of every item not yet sent with what is so
-    /// now: `is` gives a Sender as held now ([`Shown::of`]), `None` for
-    /// one that is gone. An item whose Sender differs from what the
-    /// person saw ([`Item::shown`]) ends as [`Outcome::SenderChanged`],
-    /// and nothing more is sent for it. [`new`](Self::new) does it
-    /// once; call it again whenever the list changes: it holds up to
-    /// the moment the request goes out.
-    pub fn compare(&mut self, is: &dyn Fn(Uuid) -> Option<Shown>) {
+    /// Compares the Sender of every item not yet sent, and the Receiver or
+    /// Sender that it changes, with what is so now. An item for which
+    /// either differs from what the person saw ([`Item::shown`],
+    /// [`Item::on`]) ends as [`Outcome::SenderChanged`] or
+    /// [`Outcome::TargetChanged`], and nothing more is sent for it.
+    /// [`new`](Self::new) does it once; call it again whenever the list
+    /// changes, or use [`poll_compared`](Self::poll_compared): it holds up
+    /// to the moment the request goes out.
+    pub fn compare(&mut self, is: &dyn Now) {
+        // A registry that goes away while a change is under way says
+        // nothing against it: it is what was confirmed when the person
+        // decided.
+        let known = |doubt: Option<Doubt>| doubt.filter(|d| *d != Doubt::NotConfirmed);
         for slot in &mut self.slots {
             // Out, or over: the device's own answer is what counts.
             if !slot.unsent() {
                 continue;
             }
-            let Some(was) = slot.item.shown.clone() else {
+            if let Some(was) = &slot.item.target {
+                let mut now = is.target(self.side, slot.item.id);
+                if let Some(now) = &mut now {
+                    now.doubt = known(now.doubt);
+                }
+                if !now.as_ref().is_some_and(|now| now.is_still(was)) {
+                    let outcome = Outcome::TargetChanged {
+                        was: was.clone(),
+                        is: now.map(Box::new),
+                    };
+                    Self::stop(slot, outcome);
+                    continue;
+                }
+            }
+            let Some(was) = &slot.item.shown else {
                 continue;
             };
-            let mut now = is(was.sender);
-            if let Some(now) = now
-                .as_mut()
-                .filter(|n| n.doubt == Some(Doubt::NotConfirmed))
-            {
-                // A registry that goes away while a change is under way
-                // says nothing against it: it is the Sender that was
-                // confirmed when the person decided.
-                now.doubt = None;
+            let mut now = is.sender(was.sender);
+            if let Some(now) = &mut now {
+                now.doubt = known(now.doubt);
             }
-            if now.as_ref() != Some(&was) {
-                Self::stop(
-                    slot,
-                    Outcome::SenderChanged {
-                        was: Box::new(was),
-                        is: now.map(Box::new),
-                    },
-                );
+            if now.as_ref() != Some(was) {
+                let outcome = Outcome::SenderChanged {
+                    was: Box::new(was.clone()),
+                    is: now.map(Box::new),
+                };
+                Self::stop(slot, outcome);
             }
         }
+    }
+
+    /// [`poll`](Self::poll), with a comparison right before a request:
+    /// what is sent is what was so at that moment.
+    pub fn poll_compared(&mut self, now: Duration, is: &dyn Now) -> Option<Call> {
+        if self.may_send() && self.sends_at(now).is_some_and(|at| at <= now) {
+            self.compare(is);
+        }
+        self.poll(now)
     }
 
     /// The device's Connection API.
@@ -2203,34 +2427,60 @@ impl Operation {
     }
 
     /// By what the device was known to be the right one; `None` while that
-    /// is not known, and when it was not.
+    /// is not known, and when it never was.
     pub fn identified_by(&self) -> Option<IdentifiedBy> {
+        self.known_by
+    }
+
+    /// Until when it is known who answers there: as long as a read of
+    /// `/active` is good. A device that takes long to say so is asked
+    /// again at once, and the answer stands until the next can be in.
+    fn who_until(&self) -> Duration {
+        let Check { asked, took } = self.who_read;
+        asked + self.config.fresh_for.max(took * 2 + self.config.gather)
+    }
+
+    /// From when the question who answers there is to be asked (again).
+    fn who_from(&self) -> Option<Duration> {
+        let mut unsent = self.slots.iter();
+        if !unsent.any(|s| s.unsent() && s.changed.is_none()) {
+            return None;
+        }
         match self.identity {
-            Identity::Known(by) => Some(by),
+            Identity::NotAsked | Identity::List(None) => Some(Duration::ZERO),
+            Identity::Known(_) if self.renewal.is_none() => {
+                let early = self.who_read.took * 2;
+                let from = self.who_until().saturating_sub(early);
+                Some(from.max(self.who_read.came()))
+            }
             _ => None,
         }
     }
 
-    /// Whether the question who answers there is to be asked now.
-    fn asks_who(&self) -> bool {
-        matches!(self.identity, Identity::NotAsked | Identity::List(None))
-            && self.slots.iter().any(|s| s.unsent() && s.changed.is_none())
-    }
-
-    fn ask_who(&mut self) -> Call {
+    fn ask_who(&mut self, now: Duration) -> Call {
         let id = self.call_id();
         let api = self.control.who.as_ref().and_then(|w| w.api.clone());
-        let (addr, target, limit) = match (self.identity, api) {
-            (Identity::NotAsked, Some(api)) => {
-                self.identity = Identity::Node(id);
-                (
-                    api.addr(),
-                    api.target().to_owned(),
-                    self.config.resource_bytes.max(16 * 1024),
-                )
-            }
-            _ => {
-                self.identity = Identity::List(Some(id));
+        let by_node = matches!(
+            self.identity,
+            Identity::NotAsked | Identity::Known(IdentifiedBy::Node)
+        );
+        let api = api.filter(|_| by_node);
+        if let Identity::Known(_) = self.identity {
+            self.renewal = Some((id, now));
+        } else {
+            self.who_read.ask(now);
+            self.identity = match api {
+                Some(_) => Identity::Node(id),
+                None => Identity::List(Some(id)),
+            };
+        }
+        let (addr, target, limit) = match api {
+            Some(api) => (
+                api.addr(),
+                api.target().to_owned(),
+                self.config.resource_bytes.max(16 * 1024),
+            ),
+            None => {
                 let list = format!("{}single/{}/", self.control.base, self.side.plural());
                 (self.control.addr, list, LIST_BYTES)
             }
@@ -2263,65 +2513,99 @@ impl Operation {
         }
     }
 
+    /// Whether this call is the question who answers there.
+    fn is_who(&self, id: CallId) -> bool {
+        matches!(self.identity, Identity::Node(c) | Identity::List(Some(c)) if c == id)
+            || self.renewal.is_some_and(|(c, _)| c == id)
+    }
+
     /// What the device says it is. `true` when this was that answer.
-    fn told_who(&mut self, id: CallId, reply: &Reply) -> bool {
+    fn told_who(&mut self, now: Duration, id: CallId, reply: &Reply) -> bool {
         #[derive(Deserialize)]
         struct Own {
             id: Uuid,
         }
+        if !self.is_who(id) {
+            return false;
+        }
+        self.identity_calls -= 1;
+        let renewed = self.renewal.take_if(|(c, _)| *c == id);
+        let by = match self.identity {
+            Identity::Node(_) => IdentifiedBy::Node,
+            Identity::Known(by) => by,
+            _ => IdentifiedBy::ListAlone,
+        };
         let node = self.control.who.as_ref().map(|w| w.node);
         let body = match reply {
             Reply::Answer { status: 200, body } => Some(body.as_slice()),
             _ => None,
         };
-        let refuse = |slot: &mut Slot, outcome: Outcome| {
-            if slot.unsent() {
-                Self::stop(slot, outcome);
+        // Whether each item may be sent to who answered; `None`: it did
+        // not say.
+        let said: Option<Vec<Option<Outcome>>> = match by {
+            IdentifiedBy::Node => body
+                .and_then(|b| serde_json::from_slice::<Own>(b).ok())
+                .map(|own| {
+                    let another = Outcome::AnotherDevice {
+                        node,
+                        is: Some(own.id),
+                    };
+                    let another = (Some(own.id) != node).then_some(another);
+                    vec![another; self.slots.len()]
+                }),
+            IdentifiedBy::ListAlone => body
+                .filter(|b| b.len() <= LIST_BYTES)
+                .and_then(|b| serde_json::from_slice::<First<String, MAX_LISTED>>(b).ok())
+                .map(|First(listed)| {
+                    let listed: BTreeSet<Uuid> = listed
+                        .iter()
+                        .filter_map(|l| l.trim_end_matches('/').parse().ok())
+                        .collect();
+                    let another = Outcome::AnotherDevice { node, is: None };
+                    let has = |s: &Slot| listed.contains(&s.item.id);
+                    let each = self.slots.iter();
+                    each.map(|s| (!has(s)).then(|| another.clone())).collect()
+                }),
+        };
+        let said = match (said, renewed) {
+            (Some(said), _) => said,
+            // No Node API there: its list is asked.
+            (None, None) if by == IdentifiedBy::Node => {
+                self.identity = Identity::List(None);
+                return true;
+            }
+            // One lost answer is not another device.
+            (None, Some(_)) if !self.renewal_lost => {
+                self.renewal_lost = true;
+                return true;
+            }
+            (None, _) => {
+                let outcome = match reply {
+                    Reply::Failed(f @ (Failure::NoConnection | Failure::Timeout)) => {
+                        Outcome::NoAnswer {
+                            stage: Stage::Before,
+                            failure: *f,
+                        }
+                    }
+                    _ => Outcome::NotIdentified,
+                };
+                vec![Some(outcome); self.slots.len()]
             }
         };
-        if self.identity == Identity::Node(id) {
-            self.identity_calls -= 1;
-            let is = body
-                .and_then(|b| serde_json::from_slice::<Own>(b).ok())
-                .map(|o| o.id);
-            self.identity = match is {
-                Some(is) if Some(is) == node => Identity::Known(IdentifiedBy::Node),
-                Some(is) => {
-                    for slot in &mut self.slots {
-                        refuse(slot, Outcome::AnotherDevice { node, is: Some(is) });
-                    }
-                    Identity::Refused
-                }
-                None => Identity::List(None),
-            };
-            return true;
+        if let Some((_, asked)) = renewed {
+            self.who_read.ask(asked);
         }
-        if self.identity != Identity::List(Some(id)) {
-            return false;
-        }
-        self.identity_calls -= 1;
-        let listed = body
-            .filter(|b| b.len() <= LIST_BYTES)
-            .and_then(|b| serde_json::from_slice::<First<String, MAX_LISTED>>(b).ok());
+        self.who_read.answered(now);
+        self.renewal_lost = false;
         self.identity = Identity::Refused;
-        match listed {
-            Some(First(listed)) => {
-                let listed: BTreeSet<Uuid> = listed
-                    .iter()
-                    .filter_map(|l| l.trim_end_matches('/').parse().ok())
-                    .collect();
-                for slot in &mut self.slots {
-                    if listed.contains(&slot.item.id) {
-                        self.identity = Identity::Known(IdentifiedBy::ListAlone);
-                    } else {
-                        refuse(slot, Outcome::AnotherDevice { node, is: None });
-                    }
+        for (slot, no) in self.slots.iter_mut().zip(said) {
+            match no {
+                None => {
+                    self.identity = Identity::Known(by);
+                    self.known_by = Some(by);
                 }
-            }
-            None => {
-                for slot in &mut self.slots {
-                    refuse(slot, Outcome::NotIdentified);
-                }
+                Some(outcome) if slot.unsent() => Self::stop(slot, outcome),
+                Some(_) => {}
             }
         }
         true
@@ -2383,8 +2667,13 @@ impl Operation {
     /// are ready go together: when no other read is awaited, or when one
     /// of them has waited for [`Config::gather`].
     fn sends_at(&self, now: Duration) -> Option<Duration> {
-        // Not before it is known who answers there.
-        self.identified_by()?;
+        // Not before it is known who answers there, nor when that is no
+        // longer known.
+        let known = matches!(self.identity, Identity::Known(_));
+        let until = self.who_until();
+        if !known || now > until {
+            return None;
+        }
         let since = self.slots.iter().filter_map(Slot::ready_since).min()?;
         if !self.slots.iter().any(Slot::is_reading) {
             return Some(now);
@@ -2399,7 +2688,7 @@ impl Operation {
                 file.map_or(active, |f| f.min(active))
             })
             .min()?;
-        Some((since + self.config.gather).min(first).max(now))
+        Some((since + self.config.gather).min(first).min(until).max(now))
     }
 
     /// From when an item's `/active` may be asked for before its request:
@@ -2618,8 +2907,8 @@ impl Operation {
             return Some(call);
         }
         // Who is it that answers there? Beside the first reads.
-        if self.asks_who() {
-            return Some(self.ask_who());
+        if self.who_from().is_some_and(|at| at <= now) {
+            return Some(self.ask_who(now));
         }
         // 3. The Sender's transport file, once more: is it still the
         // stream the person decided on? One read for all that need it.
@@ -2731,7 +3020,8 @@ impl Operation {
     /// `None` when only answers are awaited or it is done.
     pub fn wake_at(&self, now: Duration) -> Option<Duration> {
         let file = self.sender_read().map(|(_, at)| at.max(now));
-        if file == Some(now) || self.asks_who() {
+        let who = self.who_from().map(|at| at.max(now));
+        if file == Some(now) || who == Some(now) {
             return Some(now);
         }
         // What is not out by its time is over then.
@@ -2745,7 +3035,7 @@ impl Operation {
         };
         let sends = self.may_send().then(|| self.sends_at(now)).flatten();
         if !self.may_read() {
-            return sends.into_iter().chain(due).chain(file).min();
+            return sends.into_iter().chain(due).chain(file).chain(who).min();
         }
         if self.slots.iter().any(|s| {
             matches!(
@@ -2779,6 +3069,7 @@ impl Operation {
             .chain(file)
             .chain(sends)
             .chain(due)
+            .chain(who)
             .min()
     }
 
@@ -2920,8 +3211,8 @@ impl Operation {
     pub fn answer(&mut self, now: Duration, id: CallId, reply: Reply) {
         self.heard(now);
         // (An answer to a call that is not out says nothing of the device.)
-        let of_the_device = self.slots.iter().any(|s| s.phase.call() == Some(id))
-            || matches!(self.identity, Identity::Node(c) | Identity::List(Some(c)) if c == id);
+        let of_the_device =
+            self.slots.iter().any(|s| s.phase.call() == Some(id)) || self.is_who(id);
         if of_the_device {
             let answered = !matches!(
                 reply,
@@ -2929,7 +3220,7 @@ impl Operation {
             );
             self.device_answers = Some(answered || self.device_answers == Some(true));
         }
-        if self.told_who(id, &reply) {
+        if self.told_who(now, id, &reply) {
             self.give_up_if_dead();
             return;
         }
