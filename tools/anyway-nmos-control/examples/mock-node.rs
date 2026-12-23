@@ -107,7 +107,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             },
             u64::from(std::process::id()),
         )?;
-        let net = Arc::new(Network::new(Client::new(may)));
+        let by = door.clone();
+        let client = Client::new(may).with_interfaces(move |to| by.through(to.ip()));
+        let net = Arc::new(Network::new(client));
         node.register_with(to.list(), net, live);
         let to = Arc::new(to);
         let shown = Arc::clone(&to);

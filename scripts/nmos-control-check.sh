@@ -513,7 +513,53 @@ has "$work/stranger12" CALLED "though it is there, and can be reached"
 umount /etc/resolv.conf
 replug switch 0.1
 
-# 13. 800 receivers, a registry that is found, and one list after another for a
+# 13. Two cards in subnets of the same numbers, a show's network and a hotel's
+# Wi-Fi, and the routes prefer the hotel, where a stranger has the registry's
+# address, and one the Node's. What was heard on a card is called through it.
+mount --bind "$work/empty" /etc/resolv.conf
+on 51 "$bin/anyway-nmos-registry" --listen 10.77.0.6:8010 --announce --priority 1 >"$work/registry13" 2>&1 &
+computer 70 hotel 10.77.0.71/24
+ip link add port70b type veth peer name eth1 netns "${holder[70]}"
+ip link set port70b master switch up
+on 70 ip addr add 10.77.0.70/24 dev eth1
+on 70 ip link set eth1 up
+sleep 2
+route=$(on 70 ip route get 10.77.0.6)
+case $route in *"dev eth0"*) ok "the routes lead to the stranger" ;; *) bad "the routes lead to the stranger: $route" ;; esac
+: >"$work/stranger10"
+on 70 timeout 60 "$bin/anyway-nmos-control" --undo-folder "$work/undo70" --wait 8 watch 12 >"$work/13a" 2>&1
+has "$work/13a" 'at 10.77.0.6:8010: read, live' "the registry is reached through the card it was heard on"
+lacks "$work/stranger10" "CALLED by 10.77.0.7" "and the stranger at its address on the other one is not called"
+kill $(pgrep -f "^$bin/anyway-nmos-registry --listen 10.77.0.6")
+sleep 1
+: >"$work/stranger12"
+on 70 timeout 60 "$bin/anyway-nmos-control" --undo-folder "$work/undo70" --wait 10 list >"$work/13b" 2>&1
+has "$work/13b" '"In 1" on "Alone"' "a Node that announces itself too"
+lacks "$work/stranger12" "CALLED by 10.77.0.7" "and the stranger at its address is not called either"
+on 70 python3 -I -c 'import socket; socket.create_connection(("10.77.0.60", 80), 5)'
+sleep 0.5
+has "$work/stranger12" "CALLED by 10.77.0.71" "though by the routes a call goes there"
+
+# 14. A card that is made anew at once, with the same name and address (a VPN
+# to another site): the count of its lost links is the same again.
+on 51 "$bin/anyway-nmos-registry" --listen 10.77.0.6:8010 --announce --priority 1 >"$work/registry14" 2>&1 &
+sleep 2
+: >"$work/stranger10"
+lists 24 | on 50 unshare --mount sh -c 'mount -t sysfs sysfs /sys && exec "$@"' sh \
+    timeout 90 "$bin/anyway-nmos-control" --undo-folder "$work/undo50" --wait 8 >"$work/14" 2>&1 &
+laptop=$!
+sleep 10
+has "$work/14" 'at 10.77.0.6:8010: read, live' "a registry is read before the card is another"
+ip link del port50
+ip link add port50 type veth peer name eth0 netns "${holder[50]}"
+on 50 ip addr add 10.77.0.50/24 dev eth0
+on 50 ip link set eth0 up
+ip link set port50 master hotel up
+wait "$laptop"
+lacks "$work/stranger10" "CALLED by 10.77.0.50" "a card made anew is another card: the stranger behind it is not called"
+umount /etc/resolv.conf
+
+# 15. 800 receivers, a registry that is found, and one list after another for a
 # minute, while the search goes on: nothing waits for ever.
 mount --bind "$work/empty" /etc/resolv.conf
 for n in 11 12 13 14; do node "$n" "Rack $n" --receivers 200 --register 192.0.2.5:8010; done

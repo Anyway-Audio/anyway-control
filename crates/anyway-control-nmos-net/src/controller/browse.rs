@@ -72,6 +72,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, UdpSocket};
+use std::num::NonZeroU32;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Weak};
 use std::thread::JoinHandle;
@@ -88,11 +89,12 @@ use anyway_dns::driver::{
 use anyway_dns::sd::ServiceType;
 use anyway_dns::unicast::{DomainService, DomainState, UnicastEvent};
 use anyway_dns::Txt;
+use anyway_http::client::{Interface, Through};
 use tokio::sync::watch;
 
 use super::order::{none_is_held, Ordered, Place};
 use super::reader::Reader;
-use crate::peer::canonical;
+use crate::peer::{canonical, Prefix};
 use crate::sleep::Slept;
 
 /// The Query API's service type.
@@ -142,16 +144,36 @@ pub fn config() -> MdnsConfig {
 /// In place of a link's words, for what is on this computer.
 const THIS_COMPUTER: &str = "this computer";
 
-/// This computer's own addresses, on the interfaces that have a link. Of each
-/// some words: the address with its prefix (of an IPv6 one the prefix alone,
-/// since the rest changes by the day), its interface, and on Linux how often
-/// that has lost its link, by which a cable that was out for a moment shows.
-///
-/// **The same words are no proof that it is the same network** when nobody
-/// looked for a while: a laptop with a fixed address has the same one at every
-/// show. Other words are proof that something happened.
+/// One of this computer's own addresses, on an interface that has a link.
+struct Link {
+    ip: IpAddr,
+    prefix: u8,
+    index: Option<NonZeroU32>,
+    /// What tells it from another: the address with its prefix (of an IPv6
+    /// one the prefix alone, since the rest changes by the day), its
+    /// interface with the system's number, which one that is made anew does
+    /// not get again, and on Linux how often that has lost its link, by which
+    /// a cable that was out for a moment shows.
+    ///
+    /// **The same words are no proof that it is the same network** when
+    /// nobody looked for a while: a laptop with a fixed address has the same
+    /// one at every show. Other words are proof that something happened.
+    words: String,
+}
+
+/// All of them.
 #[derive(Default)]
-struct Links(Vec<(IpAddr, String)>);
+struct Links(Vec<Link>);
+
+/// What leads to an address: the link that did when it was found.
+#[derive(Clone, Debug, PartialEq)]
+struct Lead {
+    /// [`Link::words`], or [`THIS_COMPUTER`].
+    link: String,
+    /// The card it was heard on: it is called through that one, whatever the
+    /// routes say. `None`: by the routes, as they were.
+    card: Option<Interface>,
+}
 
 impl Links {
     fn now() -> Links {
@@ -161,29 +183,68 @@ impl Links {
             if ip.is_loopback() || !i.is_oper_up() {
                 continue;
             }
-            let own = match &i.addr {
-                if_addrs::IfAddr::V4(a) => format!("{ip}/{}", a.prefixlen),
+            let (own, prefix) = match &i.addr {
+                if_addrs::IfAddr::V4(a) => (ip, a.prefixlen),
                 if_addrs::IfAddr::V6(a) if a.ip.is_unicast_link_local() => continue,
                 if_addrs::IfAddr::V6(a) => {
                     let host = u32::from(128u8.saturating_sub(a.prefixlen));
                     let mask = u128::MAX.checked_shl(host).unwrap_or(0);
                     let net = Ipv6Addr::from(u128::from(a.ip) & mask);
-                    format!("{net}/{}", a.prefixlen)
+                    (net.into(), a.prefixlen)
                 }
             };
             let lost = links_lost(name).unwrap_or_default();
-            all.push((ip, format!("{own} on {name}, lost {lost} times")));
+            let index = i.index.unwrap_or_default();
+            all.push(Link {
+                ip,
+                prefix,
+                index: NonZeroU32::new(index),
+                words: format!("{own}/{prefix} on {name} ({index}), lost {lost} times"),
+            });
         }
         Links(all)
     }
 
     fn has(&self, link: &str) -> bool {
-        link == THIS_COMPUTER || self.0.iter().any(|(_, words)| words == link)
+        link == THIS_COMPUTER || self.0.iter().any(|l| l.words == link)
+    }
+
+    fn is_own(&self, ip: IpAddr) -> bool {
+        ip.is_loopback() || self.0.iter().any(|l| l.ip == ip)
+    }
+
+    /// By which link this address was heard of on the interface with this
+    /// number.
+    fn heard_on(&self, ip: IpAddr, index: u32) -> Option<Lead> {
+        if self.is_own(ip) {
+            return Some(Lead {
+                link: THIS_COMPUTER.into(),
+                card: None,
+            });
+        }
+        let of_kind = |l: &&Link| {
+            l.index.map(NonZeroU32::get) == Some(index) && l.ip.is_ipv4() == ip.is_ipv4()
+        };
+        // (Of two addresses on that card the one in whose subnet it is.)
+        let mut all: Vec<&Link> = self.0.iter().filter(of_kind).collect();
+        all.sort_by_key(|l| !l.reaches(ip));
+        let link = all.first()?;
+        Some(Lead {
+            link: link.words.clone(),
+            card: Some(Interface::new(link.index?, link.ip)),
+        })
     }
 
     /// The link that leads to this address, by the system's routes; `None`:
     /// none does. Nothing is sent.
-    fn to(&self, ip: IpAddr) -> Option<String> {
+    fn to(&self, ip: IpAddr) -> Option<Lead> {
+        let lead = |link: &str| Lead {
+            link: link.into(),
+            card: None,
+        };
+        if self.is_own(ip) {
+            return Some(lead(THIS_COMPUTER));
+        }
         let any: IpAddr = match ip {
             IpAddr::V4(_) => Ipv4Addr::UNSPECIFIED.into(),
             IpAddr::V6(_) => Ipv6Addr::UNSPECIFIED.into(),
@@ -192,16 +253,24 @@ impl Links {
         // (Any port: a datagram socket's connect only looks up the route.)
         socket.connect((ip, 9)).ok()?;
         let from = socket.local_addr().ok()?.ip();
-        if from.is_loopback() || self.0.iter().any(|(own, _)| *own == canonical(ip)) {
-            return Some(THIS_COMPUTER.into());
-        }
-        let own = self.0.iter().find(|(own, _)| *own == from);
-        own.map(|(_, words)| words.clone())
+        let own = self.0.iter().find(|l| l.ip == from);
+        own.map(|l| lead(&l.words))
     }
 
-    /// Whether the link that led to this address still does.
-    fn still_lead(&self, ip: IpAddr, link: Option<&String>) -> bool {
-        link.is_some() && self.to(ip).as_ref() == link
+    /// Whether what led to this address still does. Of one that is called
+    /// through its card that is so while the card's link is there.
+    fn still_lead(&self, ip: IpAddr, lead: &Lead) -> bool {
+        match lead.card {
+            Some(_) => self.has(&lead.link),
+            None => self.to(ip).as_ref() == Some(lead),
+        }
+    }
+}
+
+impl Link {
+    /// Whether an address is in its subnet.
+    fn reaches(&self, ip: IpAddr) -> bool {
+        Prefix::new(self.ip, self.prefix).is_some_and(|p| p.contains(ip))
     }
 }
 
@@ -224,7 +293,7 @@ fn network(links: &Links, config: &DnsBrowseConfig) -> String {
         let system = system_dns().unwrap_or_default().into_iter();
         system.flat_map(|n| n.servers).collect()
     });
-    let mut all: Vec<String> = links.0.iter().map(|(_, words)| words.clone()).collect();
+    let mut all: Vec<String> = links.0.iter().map(|l| l.words.clone()).collect();
     all.extend(servers.iter().map(|s| format!("DNS {s}")));
     all.sort_unstable();
     all.dedup();
@@ -259,6 +328,25 @@ impl Default for Door {
     }
 }
 
+/// What leads to each address.
+type Leads = BTreeMap<IpAddr, Vec<Lead>>;
+
+/// Another word on what leads to an address: one for each card, and one for
+/// the route.
+fn add_lead(leads: &mut Leads, ip: IpAddr, lead: Option<Lead>) {
+    let all = leads.entry(ip).or_default();
+    if let Some(lead) = lead {
+        let same = |l: &&mut Lead| match (l.card, lead.card) {
+            (Some(a), Some(b)) => a == b,
+            (a, b) => a.is_none() && b.is_none(),
+        };
+        match all.iter_mut().find(same) {
+            Some(old) => *old = lead,
+            None => all.push(lead),
+        }
+    }
+}
+
 /// What one search knows.
 #[derive(Default)]
 struct Doorway {
@@ -267,12 +355,15 @@ struct Doorway {
     /// Those that a person named: in whatever network, that person's word
     /// counts, and nothing that was found.
     named: Vec<SocketAddr>,
-    /// The link that led to each registry when it was found.
-    links: BTreeMap<IpAddr, Option<String>>,
+    /// What leads to each registry: more than one where it was heard on two
+    /// cards. The first that still does counts.
+    leads: Leads,
     /// The Nodes that announced themselves, with the same.
-    nodes: BTreeMap<IpAddr, Option<String>>,
-    /// They are forgotten in a moment: one of those links was lost.
+    nodes: Leads,
+    /// They are forgotten in a moment: one of them has no lead any more.
     nodes_gone: bool,
+    /// The card by which a registry is read or registered with now.
+    in_use: Option<Interface>,
     /// When the last pass was.
     at: Duration,
     slept: Option<Slept>,
@@ -296,7 +387,26 @@ pub struct Listed {
     pub unconfirmed_for: Option<Duration>,
 }
 
+/// What leads to a host, and when it was last looked whether this computer
+/// slept; `None`: a person named it.
+type Known = Option<(Vec<Lead>, Option<Slept>)>;
+
 impl Doorway {
+    /// What is known of a host, if anything is.
+    fn known_of(&self, ip: IpAddr) -> Option<(Host, Known)> {
+        if self.named.iter().any(|a| canonical(a.ip()) == ip) {
+            return Some((Host::Unknown, None));
+        }
+        let (host, leads) = match (self.known.host(ip), self.nodes.get(&ip)) {
+            (Host::Unknown, None) => return None,
+            (Host::Unknown, Some(_)) if self.nodes_gone => (Host::Elsewhere, None),
+            (Host::Unknown, leads) => (Host::Here, leads),
+            (host, _) => (host, self.leads.get(&ip)),
+        };
+        let leads = leads.cloned().unwrap_or_default();
+        Some((host, Some((leads, self.slept))))
+    }
+
     /// Those a person named, and those found.
     fn registries(&self, now: Duration) -> Vec<Found> {
         let named = self.named.iter().enumerate().map(|(place, addr)| Found {
@@ -349,40 +459,18 @@ impl Door {
     pub fn may_call(&self, ip: IpAddr) -> Option<bool> {
         let ip = canonical(ip);
         let mut best = Host::Unknown;
-        let ways: Vec<Arc<Ordered<Doorway>>> = {
-            let mut all = self.0.all.lock();
-            // (A search that has ended knows nothing any more.)
-            all.retain(|way| way.strong_count() > 0);
-            all.iter().filter_map(Weak::upgrade).collect()
-        };
-        for way in ways {
-            let (mut host, link, node, slept) = {
-                let way = way.lock();
-                if way.named.iter().any(|a| canonical(a.ip()) == ip) {
-                    return None;
-                }
-                let (host, link, node) = match (way.known.host(ip), way.nodes.get(&ip)) {
-                    (Host::Unknown, None) => continue,
-                    (Host::Unknown, Some(_)) if way.nodes_gone => (Host::Elsewhere, None, true),
-                    (Host::Unknown, Some(link)) => (Host::Here, link.clone(), true),
-                    (host, _) => (host, way.links.get(&ip).cloned().flatten(), false),
-                };
-                (host, link, node, way.slept)
+        for way in self.ways() {
+            let Some((mut host, leads)) = way.lock().known_of(ip) else {
+                continue;
+            };
+            let Some(leads) = leads else {
+                // (A person named it.)
+                return None;
             };
             // (Asked now, and not only every second: the first connection in
-            // the hotel is one too many. Of a Node, of which there may be a
-            // thousand, only whether its link is there: which one leads to it
-            // is looked up every second.)
-            if host > Host::Elsewhere {
-                let slept = slept.is_some_and(|before| before.before(Slept::now()));
-                let links = self.links();
-                let leads = match &link {
-                    Some(link) if node => links.has(link),
-                    link => links.still_lead(ip, link.as_ref()),
-                };
-                if slept || !leads {
-                    host = Host::Elsewhere;
-                }
+            // the hotel is one too many.)
+            if host > Host::Elsewhere && self.lead(ip, &leads).is_none() {
+                host = Host::Elsewhere;
             }
             best = best.max(host);
         }
@@ -391,6 +479,65 @@ impl Door {
             Host::Elsewhere => Some(false),
             Host::ByDns => Some(true),
         }
+    }
+
+    /// The first of these that still leads there, one heard on a card before
+    /// a route.
+    fn lead(&self, ip: IpAddr, (leads, slept): &(Vec<Lead>, Option<Slept>)) -> Option<Lead> {
+        if slept.is_some_and(|before| before.before(Slept::now())) {
+            return None;
+        }
+        let links = self.links();
+        let by_card = leads.iter().filter(|l| l.card.is_some());
+        let mut all = by_card.chain(leads.iter().filter(|l| l.card.is_none()));
+        all.find(|l| links.still_lead(ip, l)).cloned()
+    }
+
+    /// Which way a connection to this address goes out, for
+    /// [`Client::with_interfaces`](anyway_http::client::Client::with_interfaces):
+    /// by the card that a registry or a Node was heard on. Two cards may be in
+    /// subnets of the same numbers, a show's network and a hotel's Wi-Fi, and
+    /// the routes would lead to whoever has that address on the other. To a
+    /// device of which nothing was heard, at an address that two cards reach,
+    /// by the card by which the registry is read. Everything else by the
+    /// routes; and what [`may_call`](Self::may_call) says no to, not at all.
+    pub fn through(&self, ip: IpAddr) -> Through {
+        let ip = canonical(ip);
+        let mut in_use = None;
+        let mut elsewhere = false;
+        for way in self.ways() {
+            let (known, by) = {
+                let way = way.lock();
+                (way.known_of(ip), way.in_use)
+            };
+            in_use = in_use.or(by);
+            let Some((_, leads)) = known else { continue };
+            let Some(leads) = leads else {
+                // (A person named it.)
+                return Through::Routes;
+            };
+            match self.lead(ip, &leads) {
+                Some(Lead { card: Some(by), .. }) => return Through::Interface(by),
+                Some(_) => return Through::Routes,
+                None => elsewhere = true,
+            }
+        }
+        if elsewhere {
+            return Through::Refuse;
+        }
+        let links = self.links();
+        let reach = links.0.iter().filter(|l| l.reaches(ip)).count();
+        match in_use {
+            Some(by) if reach > 1 && !links.is_own(ip) => Through::Interface(by),
+            _ => Through::Routes,
+        }
+    }
+
+    fn ways(&self) -> Vec<Arc<Ordered<Doorway>>> {
+        let mut all = self.0.all.lock();
+        // (A search that has ended knows nothing any more.)
+        all.retain(|way| way.strong_count() > 0);
+        all.iter().filter_map(Weak::upgrade).collect()
     }
 
     fn links(&self) -> Arc<Links> {
@@ -408,7 +555,8 @@ impl Door {
 
 /// What a browse says of a registry.
 enum Heard {
-    Found(String, Way, Announcement),
+    /// With the number of the interface it was heard on.
+    Found(String, Way, Announcement, Option<u32>),
     InDoubt(String),
     Lost(String),
 }
@@ -425,7 +573,7 @@ impl Heard {
             addresses: all.map(|ip| SocketAddr::new(*ip, s.port)).collect(),
             offer: Offer::of_registry(|k| value(&s.txt, k)),
         };
-        Heard::Found(name, Way::DnsServer(s.server), said)
+        Heard::Found(name, Way::DnsServer(s.server), said, None)
     }
 }
 
@@ -440,7 +588,7 @@ struct Search {
     by_dns: Option<DnsBrowse>,
     by_multicast: Option<BrowseHandle>,
     /// The link that each connection that is there was made from.
-    from: BTreeMap<SocketAddr, Option<String>>,
+    from: BTreeMap<SocketAddr, Option<Lead>>,
     /// In which [`network`] the browses were begun, and when.
     begun: Option<(String, Duration)>,
     look: Every,
@@ -488,47 +636,55 @@ impl Search {
             let door = self.door.lock();
             // (Those that are elsewhere already stay so.)
             let here = |ip: &IpAddr| door.known.host(*ip) != Host::Elsewhere;
-            let mut registries = door.links.clone();
+            let mut registries = door.leads.clone();
             registries.retain(|ip, _| here(ip));
             (registries, door.nodes.clone())
         };
-        let leads = |(ip, link): (&IpAddr, &Option<String>)| {
-            let still = !slept && links.still_lead(*ip, link.as_ref());
-            still.then_some(*ip)
+        let still = |(ip, all): (&IpAddr, &Vec<Lead>)| {
+            let lead = |l: &&Lead| !slept && links.still_lead(*ip, l);
+            (*ip, all.iter().filter(lead).cloned().collect::<Vec<_>>())
         };
-        let lead: BTreeSet<IpAddr> = registries.iter().filter_map(leads).collect();
+        let lead: Leads = registries.iter().map(still).collect();
+        let nodes_lead: Leads = nodes.iter().map(still).collect();
         // (Another route may lead there though every link is as it was.)
-        let known = registries.iter().filter(|(_, link)| link.is_some());
-        // (Of the Nodes one for each link: there may be a thousand.)
-        let one_each: BTreeMap<&String, IpAddr> = nodes
-            .iter()
-            .filter_map(|(ip, link)| Some((link.as_ref()?, *ip)))
-            .collect();
-        let nodes_gone = (one_each.iter())
-            .any(|(link, ip)| slept || !links.has(link) || !links.still_lead(*ip, Some(link)));
-        let as_before = known.count() == lead.len() && !nodes_gone;
+        let as_before = lead == registries && nodes_lead == nodes;
         let begun = self.begun.as_ref().is_some_and(|(n, _)| *n == network);
         if !slept && begun && as_before {
-            // None led there when it was found, and one may by now.
-            let unled = registries.iter().filter(|(_, link)| link.is_none());
+            // No route led to it when a DNS server named it, and one may by
+            // now.
+            let unled = registries.iter().filter(|(_, all)| all.is_empty());
             let led: Vec<_> = unled.map(|(ip, _)| (*ip, links.to(*ip))).collect();
-            self.door.lock().links.extend(led);
+            {
+                let mut door = self.door.lock();
+                for (ip, lead) in led {
+                    if door.known.host(ip) == Host::ByDns {
+                        add_lead(&mut door.leads, ip, lead);
+                    }
+                }
+            }
             if self.with_dns && self.by_dns.is_none() {
                 // (There was no thread for it: it is tried again.)
                 self.by_dns = DnsBrowse::start(self.kind, config).ok();
             }
             return false;
         }
-        let is_there = |link: &String| links.has(link);
         let goes_on = |a: SocketAddr| {
             let from = self.from.get(&a).and_then(Option::as_ref);
-            !slept && from.is_some_and(is_there)
+            !slept && from.is_some_and(|lead| links.has(&lead.link))
         };
         {
             let mut door = self.door.lock();
-            let leads = |a: SocketAddr| lead.contains(&canonical(a.ip()));
+            // (Nothing led to it, and nothing was lost: not another place.)
+            let before = |ip| registries.get(&ip).is_some_and(|all| !all.is_empty());
+            let leads = |a: SocketAddr| {
+                let ip = canonical(a.ip());
+                lead.get(&ip)
+                    .is_some_and(|all| !all.is_empty() || !slept && !before(ip))
+            };
             door.known.moved(now, &leads, &goes_on);
-            door.nodes_gone |= nodes_gone;
+            door.nodes_gone |= nodes_lead.values().any(Vec::is_empty);
+            door.leads.extend(lead);
+            door.nodes = nodes_lead;
         }
         self.by_dns = None;
         if self.with_dns {
@@ -540,8 +696,8 @@ impl Search {
     }
 
     /// Takes in what came. `true`: the browses began anew, for a link of this
-    /// computer is another.
-    fn pass(&mut self, now: Duration) -> bool {
+    /// computer is another. `heard_nodes`: something was heard of Nodes, too.
+    fn pass(&mut self, now: Duration, heard_nodes: bool) -> bool {
         let slept_until = Some(Slept::now());
         let before = std::mem::replace(&mut self.slept, slept_until);
         let slept = matches!((before, slept_until), (Some(a), Some(b)) if a.before(b));
@@ -551,26 +707,40 @@ impl Search {
         let multicast = self.heard_by_multicast();
         let mut heard: Vec<Heard> = dns.into_iter().chain(multicast).collect();
         let mut anew = false;
-        let mut lead = BTreeMap::new();
-        if self.look.is_due(now) || slept || !heard.is_empty() {
+        let mut lead = Vec::new();
+        if self.look.is_due(now) || slept || heard_nodes || !heard.is_empty() {
             let links = Links::now();
             anew = self.looks_around(now, &links, slept);
             if anew {
                 heard.clear();
             }
             for one in &heard {
-                if let Heard::Found(_, _, said) = one {
-                    let hosts = said.addresses.iter().map(|a| canonical(a.ip()));
-                    lead.extend(hosts.map(|ip| (ip, links.to(ip))));
+                if let Heard::Found(_, _, said, on) = one {
+                    for a in &said.addresses {
+                        let ip = canonical(a.ip());
+                        let by = match on {
+                            Some(index) => links.heard_on(ip, *index),
+                            None => links.to(ip),
+                        };
+                        lead.push((ip, by));
+                    }
                 }
             }
         }
         let trouble = self.by_dns.as_ref().and_then(|b| b.state().trouble);
         let mut door = self.door.lock();
-        door.links.extend(lead);
+        // (Found again: what led there before counts no more.)
+        let again = lead.iter().map(|(ip, _)| *ip);
+        let again = again.filter(|ip| door.known.host(*ip) == Host::Elsewhere);
+        for ip in again.collect::<BTreeSet<_>>() {
+            door.leads.remove(&ip);
+        }
+        for (ip, lead) in lead {
+            add_lead(&mut door.leads, ip, lead);
+        }
         for heard in heard {
             match heard {
-                Heard::Found(name, way, said) => door.known.found(now, &name, way, said),
+                Heard::Found(name, way, said, _) => door.known.found(now, &name, way, said),
                 Heard::InDoubt(name) => door.known.in_doubt(now, &name),
                 Heard::Lost(name) => door.known.lost(now, &name),
             }
@@ -595,7 +765,12 @@ impl Search {
                     offer: Offer::of_registry(|k| txt(&info, k)),
                 };
                 let name = on(&info.name, info.interface.0);
-                Some(Heard::Found(name, Way::Multicast, said))
+                Some(Heard::Found(
+                    name,
+                    Way::Multicast,
+                    said,
+                    Some(info.interface.0),
+                ))
             }
             BrowseEvent::Lost {
                 name, interface, ..
@@ -633,20 +808,29 @@ impl Search {
             .filter(|addr| live(*addr))
             .collect();
         self.from.retain(|addr, _| live.contains(addr));
-        if live.iter().any(|addr| !self.from.contains_key(addr)) {
+        let new = live.iter().filter(|addr| !self.from.contains_key(addr));
+        let new: Vec<SocketAddr> = new.copied().collect();
+        if !new.is_empty() {
+            // (The way it was called: `Door::card`.)
             let links = Links::now();
-            for addr in &live {
-                let from = self.from.entry(*addr);
-                from.or_insert_with(|| links.to(canonical(addr.ip())));
+            let leads = self.door.lock().leads.clone();
+            for addr in new {
+                let ip = canonical(addr.ip());
+                let known = leads.get(&ip).into_iter().flatten();
+                let mut by_card = known.filter(|l| l.card.is_some() && links.still_lead(ip, l));
+                let lead = by_card.next().cloned().or_else(|| links.to(ip));
+                self.from.insert(addr, lead);
             }
         }
+        let in_use = self.from.values().flatten().find_map(|lead| lead.card);
         let live = |addr| live.contains(&addr);
         {
             let mut door = self.door.lock();
             door.known.review(now, &live);
             let listed = listed.iter().map(|f| canonical(f.addr.ip()));
             let listed: BTreeSet<IpAddr> = listed.collect();
-            door.links.retain(|ip, _| listed.contains(ip));
+            door.leads.retain(|ip, _| listed.contains(ip));
+            door.in_use = in_use;
         }
         if self.wants_multicast(now, &live) {
             if self.by_multicast.is_none() {
@@ -687,6 +871,8 @@ impl Search {
 /// A browse of one type by multicast, and what it found.
 struct One {
     handle: BrowseHandle,
+    /// What leads to each: the card it was heard on.
+    leads: Leads,
     /// The announcements it told of.
     keys: BTreeSet<Key>,
     /// Those that the browse before it told of and it has not yet, and until
@@ -708,6 +894,7 @@ impl One {
     fn nodes(mdns: &Mdns) -> Result<One, MdnsError> {
         Ok(One {
             handle: browse(mdns, NODE_TYPE)?,
+            leads: Leads::new(),
             keys: BTreeSet::new(),
             before: None,
             announced: Announced::nodes(),
@@ -726,37 +913,53 @@ impl One {
         Ok(())
     }
 
-    /// Takes in what came.
-    fn take_in(&mut self, now: Duration, admits: &Admits) {
+    /// What came.
+    fn heard(&self) -> Vec<BrowseEvent> {
+        none_is_held();
+        let events = std::iter::from_fn(|| self.handle.next_event());
+        events.take(EVENTS).collect()
+    }
+
+    /// Takes it in, on these links: looked at after it was heard.
+    fn take_in(&mut self, now: Duration, heard: Vec<BrowseEvent>, admits: &Admits) {
         none_is_held();
         if let Some((_, before)) = self.before.take_if(|(until, _)| now >= *until) {
             for key in before.difference(&self.keys) {
                 self.announced.lost(now, key);
             }
         }
-        for _ in 0..EVENTS {
-            match self.handle.next_event() {
-                Some(BrowseEvent::Found(info) | BrowseEvent::Updated(info)) => {
+        if heard.is_empty() {
+            return;
+        }
+        let links = Links::now();
+        for event in heard {
+            match event {
+                BrowseEvent::Found(info) | BrowseEvent::Updated(info) => {
                     let all = info.addresses.iter();
-                    let addresses = all.map(|ip| SocketAddr::new(*ip, info.port));
+                    let all = all.map(|ip| SocketAddr::new(*ip, info.port));
+                    let addresses: Vec<_> = all.filter(|a| admits(*a)).collect();
+                    for a in &addresses {
+                        let ip = canonical(a.ip());
+                        let lead = links.heard_on(ip, info.interface.0);
+                        add_lead(&mut self.leads, ip, lead);
+                    }
                     let said = Announcement {
                         label: info.instance.clone(),
-                        addresses: addresses.filter(|a| admits(*a)).collect(),
+                        addresses,
                         offer: (self.offer)(&info),
                     };
                     let key = key(&info.name, info.interface.0);
                     self.keys.insert(key.clone());
                     self.announced.found(now, key, said);
                 }
-                Some(BrowseEvent::Lost {
+                BrowseEvent::Lost {
                     name, interface, ..
-                }) => {
+                } => {
                     let key = key(&name, interface.0);
                     self.keys.remove(&key);
                     self.announced.lost(now, &key);
                 }
-                Some(_) => {}
-                None => return,
+                _ => {}
             }
         }
     }
@@ -974,18 +1177,27 @@ impl Looking {
         if self.check.is_due(now) && self.search.mdns.stats().is_err() {
             return false;
         }
-        if self.search.pass(now) {
-            if self.search.door.lock().nodes_gone {
+        // (What was heard before the links were looked at is a word on the
+        // network behind them only if they are as they were.)
+        let mut heard = self.nodes.as_ref().map(One::heard).unwrap_or_default();
+        if self.search.pass(now, !heard.is_empty()) {
+            heard.clear();
+            let (gone, leads) = {
+                let door = self.search.door.lock();
+                (door.nodes_gone, door.nodes.clone())
+            };
+            if gone {
                 // They are where a link led that is lost.
                 (self.nodes, self.none_since) = (None, None);
             } else if let Some(nodes) = &mut self.nodes {
+                nodes.leads = leads;
                 if nodes.begin_anew(&self.search.mdns, now).is_err() {
                     self.nodes = None;
                 }
             }
         }
         if let Some(nodes) = &mut self.nodes {
-            nodes.take_in(now, &self.admits);
+            nodes.take_in(now, heard, &self.admits);
         }
         if self.review.is_due(now) {
             let live = |addr| self.reader.with(|s| s.is_live(addr));
@@ -1014,17 +1226,22 @@ impl Looking {
         // the Reader reads them only where there is none.)
         if self.told.1 != found {
             self.reader.set_nodes(&found);
-            // (The link by which each was found, and not another one since.)
-            let mut before = self.search.door.lock().nodes.clone();
-            let links = Links::now();
-            let hosts = found.iter().map(|a| canonical(a.ip()));
-            let link = |ip| (ip, before.remove(&ip).unwrap_or_else(|| links.to(ip)));
-            let hosts = hosts.map(link).collect();
-            {
-                let mut door = self.search.door.lock();
-                (door.nodes, door.nodes_gone) = (hosts, false);
-            }
             self.told.1 = found;
+        }
+        // (What leads to those the Reader has now; after it was told, so that
+        // none is unknown to the Door while it is still called.)
+        let leads = self.nodes.as_ref().map(|n| &n.leads);
+        let hosts = self.told.1.iter().map(|a| canonical(a.ip()));
+        let lead = |ip| {
+            (
+                ip,
+                leads.and_then(|l| l.get(&ip)).cloned().unwrap_or_default(),
+            )
+        };
+        let hosts: Leads = hosts.map(lead).collect();
+        {
+            let mut door = self.search.door.lock();
+            (door.nodes, door.nodes_gone) = (hosts, false);
         }
         if self.told.0 != registries {
             self.reader.set_registries(&registries);
@@ -1075,7 +1292,7 @@ impl ToRegister {
             if check.is_due(now) && search.mdns.stats().is_err() {
                 return false;
             }
-            search.pass(now);
+            search.pass(now, false);
             if review.is_due(now) {
                 search.review(now, &live);
             }
@@ -1132,14 +1349,14 @@ impl ToRegister {
     }
 }
 
-/// A person says so, now that this link leads there.
+/// A person says so, now that a route leads there.
 fn let_in(door: &Ordered<Doorway>, addr: SocketAddr) -> bool {
     let ip = canonical(addr.ip());
-    let link = Links::now().to(ip);
+    let lead = Links::now().to(ip);
     let mut door = door.lock();
     let any = door.known.let_in(addr);
     if any {
-        door.links.insert(ip, link);
+        door.leads.insert(ip, lead.into_iter().collect());
     }
     any
 }
@@ -1176,6 +1393,10 @@ mod tests {
         let new = |_| Arc::new(Ordered::new(Place::Rules, Doorway::default()));
         let ways: Vec<Arc<Ordered<Doorway>>> = (0..2).map(new).collect();
         door.0.all.lock().extend(ways.iter().map(Arc::downgrade));
+        let by_route = |link: &str| Lead {
+            link: link.into(),
+            card: None,
+        };
         let found_by = |n: usize, way, link: &str| {
             let offer = Offer {
                 priority: 1,
@@ -1187,7 +1408,7 @@ mod tests {
                 offer,
             };
             let mut inner = ways[n].lock();
-            inner.links.insert(at.ip(), Some(link.into()));
+            inner.leads.insert(at.ip(), vec![by_route(link)]);
             inner.known.found(Duration::ZERO, "hall", way, said);
         };
         let by_dns = Way::DnsServer(at);
@@ -1215,8 +1436,7 @@ mod tests {
         // the same link leads to it.
         let node = IpAddr::from([127, 0, 0, 77]);
         let known_by = |link: &str| {
-            let link = Some(link.into());
-            ways[1].lock().nodes = [(node, link)].into();
+            ways[1].lock().nodes = [(node, vec![by_route(link)])].into();
         };
         known_by(THIS_COMPUTER);
         assert_eq!(door.may_call(node), None);
@@ -1236,6 +1456,75 @@ mod tests {
         assert_eq!(door.may_call(at.ip()), None, "nobody looks any more");
     }
 
+    #[test]
+    fn what_was_heard_on_a_card_is_called_through_that_one() {
+        // Two cards in subnets of the same numbers, and one more.
+        let link = |n: u8, index: u32| Link {
+            ip: IpAddr::from([192, 0, 2, n]),
+            prefix: 24,
+            index: NonZeroU32::new(index),
+            words: format!("card {index}"),
+        };
+        let links = || Links(vec![link(1, 7), link(2, 8)]);
+        let card = |n: u8, index| {
+            let index = NonZeroU32::new(index).unwrap();
+            Interface::new(index, IpAddr::from([192, 0, 2, n]))
+        };
+        let by = |n: u8, index| Through::Interface(card(n, index));
+        let door = Door::default();
+        let now = |links| *door.0.links.lock() = Some((Instant::now(), Arc::new(links)));
+        now(links());
+        let way = Arc::new(Ordered::new(Place::Rules, Doorway::default()));
+        door.0.all.lock().push(Arc::downgrade(&way));
+        let host = |n: u8| IpAddr::from([192, 0, 2, n]);
+        let found = |name: &str, n: u8, index| {
+            let said = Announcement {
+                label: String::new(),
+                addresses: vec![SocketAddr::new(host(n), 80)],
+                offer: Offer {
+                    priority: 1,
+                    not_used: None,
+                },
+            };
+            let mut way = way.lock();
+            add_lead(&mut way.leads, host(n), links().heard_on(host(n), index));
+            way.known.found(Duration::ZERO, name, Way::Multicast, said);
+        };
+        assert_eq!(door.through(host(9)), Through::Routes);
+        found("hall", 9, 8);
+        assert_eq!(
+            (door.may_call(host(9)), door.through(host(9))),
+            (None, by(2, 8))
+        );
+        // Heard on the other one, too: the first goes on, until its link is
+        // lost.
+        found("hall", 9, 7);
+        assert_eq!(door.through(host(9)), by(2, 8));
+        now(Links(vec![link(1, 7)]));
+        assert_eq!(
+            (door.may_call(host(9)), door.through(host(9))),
+            (None, by(1, 7))
+        );
+        now(Links(Vec::new()));
+        assert_eq!(door.may_call(host(9)), Some(false));
+        assert_eq!(door.through(host(9)), Through::Refuse, "and by no route");
+        // A device that nobody announced, where both reach: by the card of
+        // the registry that is read.
+        now(links());
+        way.lock().in_use = Some(card(2, 8));
+        assert_eq!(door.through(host(33)), by(2, 8));
+        assert_eq!(
+            door.through(IpAddr::from([198, 51, 100, 1])),
+            Through::Routes
+        );
+        assert_eq!(door.through(host(1)), Through::Routes, "this computer");
+        now(Links(vec![link(1, 7)]));
+        assert_eq!(door.through(host(33)), Through::Routes, "one card, one way");
+        // One that a person named: by the routes.
+        way.lock().named = vec![SocketAddr::new(host(9), 80)];
+        assert_eq!(door.through(host(9)), Through::Routes);
+    }
+
     /// Not a test: what a list of 1,000 devices costs, each of them asked for.
     #[test]
     #[ignore = "a measurement"]
@@ -1247,7 +1536,8 @@ mod tests {
         let nodes: Vec<IpAddr> = (0..1_000u32)
             .map(|n| IpAddr::from([127, 1, (n >> 8) as u8, n as u8]))
             .collect();
-        way.lock().nodes = nodes.iter().map(|ip| (*ip, links.to(*ip))).collect();
+        let lead = |ip: &IpAddr| (*ip, links.to(*ip).into_iter().collect());
+        way.lock().nodes = nodes.iter().map(lead).collect();
         for _ in 0..5 {
             let from = Instant::now();
             for ip in &nodes {

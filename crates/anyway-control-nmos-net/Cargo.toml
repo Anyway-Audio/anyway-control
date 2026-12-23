@@ -53,7 +53,7 @@ controller = ["anyway-control-nmos/controller"]
 client = ["controller", "dep:anyway-http", "dep:tokio-tungstenite", "dep:futures-util"]
 # Module controller::browse: finds registries and Nodes by multicast DNS
 # for the controller, and announces nothing.
-browse = ["controller", "dep:anyway-dns", "dep:libc", "dep:windows-sys"]
+browse = ["controller", "dep:anyway-dns", "dep:anyway-http", "dep:libc", "dep:windows-sys"]
 
 [dev-dependencies]
 tokio = { version = "1.44", default-features = false, features = ["io-util", "macros", "net", "rt", "rt-multi-thread", "sync", "test-util", "time"] }

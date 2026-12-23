@@ -21,6 +21,7 @@ use std::future::Future;
 use std::io;
 use std::net::SocketAddr;
 use std::pin::Pin;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::task::{ready, Context, Poll};
 use std::time::Duration;
@@ -54,6 +55,7 @@ const CHUNK: usize = 16 * 1024;
 pub struct Network {
     client: Client,
     large: Arc<Semaphore>,
+    refused: Arc<AtomicBool>,
 }
 
 impl Network {
@@ -62,6 +64,22 @@ impl Network {
         Network {
             client,
             large: Arc::new(Semaphore::new(1)),
+            refused: Arc::default(),
+        }
+    }
+
+    /// Whether the last call that had to go out of one card
+    /// ([`Client::with_interfaces`]) could not: the system does not let this
+    /// program choose, or that card is not there now. For a screen: such a
+    /// call is not made, for by another card it might reach somebody else.
+    pub fn is_refused_a_card(&self) -> bool {
+        self.refused.load(Ordering::Relaxed)
+    }
+
+    fn tell<T>(&self, answer: &Result<T, Error>) {
+        let refused = matches!(answer, Err(Error::Interface));
+        if refused || answer.is_ok() {
+            self.refused.store(refused, Ordering::Relaxed);
         }
     }
 }
@@ -79,6 +97,7 @@ fn failure(e: &Error) -> Failure {
     match e {
         Error::Timeout => Failure::Timeout,
         Error::NoConnection
+        | Error::Interface
         | Error::NotAdmitted
         | Error::Certificate
         | Error::NoTls
@@ -89,7 +108,7 @@ fn failure(e: &Error) -> Failure {
 
 impl Transport for Network {
     fn http(&self, call: HttpCall, heard: Heard) -> Later<'static, HttpEnd> {
-        let client = self.client.clone();
+        let net = self.clone();
         Box::pin(async move {
             let Ok(url) = Url::at(Scheme::Http, call.addr, &call.target) else {
                 return HttpEnd::Failed(Failure::Unreadable);
@@ -101,7 +120,9 @@ impl Transport for Network {
             if let Some(body) = call.body {
                 request = request.body("application/json", body);
             }
-            match client.send_telling(request, move |_| heard()).await {
+            let answer = net.client.send_telling(request, move |_| heard()).await;
+            net.tell(&answer);
+            match answer {
                 Ok(answer) => HttpEnd::Answer(head(&answer.head), answer.body),
                 Err(Error::TooLarge(h)) => HttpEnd::TooLarge(head(&h)),
                 Err(e) => HttpEnd::Failed(failure(&e)),
@@ -119,7 +140,9 @@ impl Transport for Network {
         Box::pin(async move {
             let url = Url::at(Scheme::Ws, addr, &target).ok()?;
             let request = Request::get(url).within(timeout);
-            let opened = net.client.websocket(request, &[]).await.ok()?;
+            let opened = net.client.websocket(request, &[]).await;
+            net.tell(&opened);
+            let opened = opened.ok()?;
             let socket: Box<dyn Socket> = Box::new(Wire::Opened {
                 stream: Metered::new(opened.stream, net.large),
                 rest: opened.rest,

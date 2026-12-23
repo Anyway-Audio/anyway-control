@@ -602,3 +602,16 @@ fn what_happens_to_another_link_counts_for_nothing() {
     b.review(s(90_100), &NOBODY);
     assert_eq!(listed(&b)[0], (at(1), ELSEWHERE));
 }
+
+#[test]
+fn a_connection_that_went_is_not_believed_for_another_address() {
+    let mut b = Registries::default();
+    b.found(s(1), "hall", SERVER, said("Hall", &[at(1), at(2)]));
+    b.review(s(2), &|a| a == at(1));
+    // The link to the first is lost, and with it the connection, which still
+    // seems to answer.
+    b.moved(s(3), &|a| a == at(2), &NOBODY);
+    b.review(s(4), &|a| a == at(1));
+    assert_eq!(listed(&b), [(at(1), ELSEWHERE), (at(2), None)]);
+    assert_eq!(b.host(at(1).ip()), Host::Elsewhere);
+}

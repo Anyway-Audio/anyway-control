@@ -125,10 +125,22 @@ made from. **A registry that you named with `--registry` is contacted in every
 network, and in whatever subnet it is.** With `--no-local-subnets` nothing else
 is called but the `--allow` prefixes, whatever a DNS server says.
 
+**Two cards.** What was heard by multicast on one network card is called through
+that card, whatever the system's routes say: a show's network and a hotel's
+Wi-Fi are both 192.168.1.x often enough. A device in the list whose address
+both cards reach is called through the card of the registry that is read.
+Where the system does not let a program choose the card (Linux before 5.7)
+nothing is called, and the list says so. Where Linux drops what comes back by
+another card than its routes prefer (`rp_filter` set to 1), such a call times
+out: set it to 2. A registry that a DNS server names, or that you named, is
+called by the routes.
+
 What it cannot see: that the switch this computer is plugged into was itself
-carried to another network, with nothing else changed; that a virtual machine
-was stopped and started somewhere else; and on macOS and Windows a cable that
-was out for less than a second.
+carried to another network, with nothing else changed; that another gateway
+answers behind the same card, for a registry in another subnet; that a virtual
+machine was stopped and started somewhere else; and on macOS and Windows a
+cable that was out, or a Wi-Fi that was another, for less than a second. A
+change of the DNS server alone is not taken for another network.
 
 A registry that is found takes over from devices that answer only after it
 has been live for 10 s without a break. What was there and is not in it stays

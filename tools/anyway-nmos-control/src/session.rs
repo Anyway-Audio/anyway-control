@@ -235,7 +235,10 @@ impl Session {
         });
         let mut client = {
             let allowed = Arc::clone(&allowed);
-            Client::new(move |to| allowed.may_connect(to.ip()))
+            let door = allowed.door.clone();
+            let may = move |to: SocketAddr| allowed.may_connect(to.ip());
+            // (What was heard on one card is called through that one.)
+            Client::new(may).with_interfaces(move |to| door.through(to.ip()))
         };
         if args.this_machine {
             client = client.with_loopback().with_own_addresses();
@@ -583,6 +586,13 @@ impl Session {
                 let n = look.nodes_not_usable();
                 println!("note: {n} nodes cannot be read (HTTPS only, no v1.3, or a sign-in)");
             }
+        }
+        if self.net.is_refused_a_card() {
+            println!(
+                "note: not every registry or node can be called: what was heard on one network card \
+                 has to be called through that one, and the system does not let this program \
+                 choose it, or it is not there now"
+            );
         }
         if let Some(trouble) = self.look.as_ref().and_then(Look::dns_trouble) {
             println!("note: DNS: {trouble}");
