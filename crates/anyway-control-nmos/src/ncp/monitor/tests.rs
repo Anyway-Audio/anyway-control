@@ -479,6 +479,26 @@ fn a_stream_with_loss_is_not_healthy_because_it_is_taken_again_and_again() {
 }
 
 #[test]
+fn a_stream_with_loss_is_not_healthy_because_it_is_turned_off_for_moments() {
+    // Off for 250 ms every 3 s, for 10 minutes, while packets come.
+    let mut m = settled();
+    let mut seen = [0; 4];
+    for i in 0..2_400u64 {
+        let o = Observation {
+            active: i % 12 != 11,
+            alive: 2 + i,
+            connection: bad("packets lost"),
+            ..good()
+        };
+        m.observe(&o, s(20_000 + i * 250));
+        seen[usize::from(shown(&m)[0])] += 1;
+    }
+    // Healthy for one delay in 30 s at most, inactive while it is off.
+    assert_eq!(seen[0], 200);
+    assert!((1..=21 * 12).contains(&seen[1]), "{seen:?}");
+}
+
+#[test]
 fn every_activation_can_be_a_new_start() {
     let mut m = Monitor::new();
     m.set_every_activation(true);

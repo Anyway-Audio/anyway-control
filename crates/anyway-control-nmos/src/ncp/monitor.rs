@@ -120,8 +120,8 @@ pub const DEFAULT_DELAY: u32 = 3;
 /// holds back a fault after an activation, and anyone who may operate a
 /// monitor may set it, so it is short.
 pub const MAX_DELAY: u32 = 10;
-/// Turned off and on again within this, with no packet since it was last
-/// turned on, it is the same activation: no new time to settle.
+/// Turned off and on again within this counts as on all the while: a new
+/// start only as [`LEAST_AGAIN`] has it.
 pub const LEAST_OFF: Duration = Duration::from_secs(1);
 /// While it is on, an activation that changes nothing, or that comes with no
 /// packet since the last new start, is a new start once in this time.
@@ -440,7 +440,6 @@ impl Monitor {
         // once in a while: otherwise a stream that is dead could be kept
         // healthy by activating it again and again.
         let moment = started
-            && !self.heard
             && self.began.is_some()
             && self
                 .off_since
