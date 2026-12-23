@@ -2,7 +2,8 @@
 
 The AMWA NMOS data model in Rust, with no I/O: no sockets, no threads, no
 clock and no random source. Times are passed in (TAI), random bytes are
-passed in, and answers come back as values.
+passed in, and answers come back as values. One feature is the exception:
+`is12-net`, off by default, holds IS-12's WebSocket sessions.
 
 - **IS-04 v1.3** (tag v1.3.3): the Node, Device, Source, Flow, Sender and
   Receiver resources, read and written as exactly the JSON of the AMWA
@@ -37,12 +38,17 @@ passed in, and answers come back as values.
   trailing slash, 404 and 405 with `Allow`, error bodies, CORS for listed
   origins only, preflights, `/transportfile` and `/transporttype`. The
   program's face checks and applies changes through a trait (`api::Face`);
-  activations fill the IS-04 subscriptions.
+  activations fill the IS-04 subscriptions (a Sender names its Receiver
+  there only while it is active and unicast, as IS-04 asks).
 - **Registration** (`registration::Registrar`): IS-04 "Behaviour:
   Registration" as a state machine, driven by the answers and the time the
   caller passes in. Registration in order, heartbeats, the 200, 400, 404,
   409 and 5xx cases, failover with a heartbeat first, exponential backoff,
   unregistration children first; registries picked from their TXT records.
+  On a 409 the resource is unregistered at the API version the registry's
+  `Location` names, then registered again: hand that header over with
+  `Registrar::answer_at`. With `Registrar::answer`, which has no place for
+  it, a 409 counts as a failure of that registry.
 
 - **A controller's mirror** (feature `controller`,
   `controller::mirror::Mirror`): a copy of what a registry's Query API,
@@ -85,7 +91,10 @@ passed in, and answers come back as values.
   `Origin`), when its body is not `application/json`, or when its `Host` is
   not an IP address, `localhost` or a listed name. `api::Api` and the
   registry apply it themselves: pass them the `Host`, `Origin` and
-  `Content-Type` headers (`api::Request`).
+  `Content-Type` headers (`api::Request`). So do `is08::ChannelMapping`
+  and `is09::handle`.
+- **Bodies are weighed before they are read**: a request whose JSON would
+  take more than 8 MiB of memory is answered 413.
 
 It is a beta, the model for Anyway Route's NMOS node; first on crates.io at
 `0.1.0-beta.1`. Licensed
@@ -130,9 +139,10 @@ assert!(!sender.locked());
 
 ## What it does not do
 
-- No sockets: the HTTP listener and client, DNS-SD and timers belong to
-  the program that serves the node (for Anyway, Anyway Route), as do the
-  peer and size checks on requests. This crate gives it the resources, the
+- No sockets, but for IS-12's sessions (feature `is12-net`): the HTTP
+  listener and client, DNS-SD and timers belong to the program that serves
+  the node (for Anyway, Anyway Route), as do the check of the peer and the
+  limit on a request's length. This crate gives it the resources, the
   answers and the rules.
 - The registry keeps its state in memory, is one instance (no peering with
   another registry), and has no TLS and no authorization. Unknown RQL
@@ -148,10 +158,6 @@ assert!(!sender.locked());
   `is05::sendable_group`; the face's other checks go in
   `Connection::patch_with` (or `api::Face`).
 - The deprecated IS-04 `/target` answers 501, as v1.3 allows.
-- A `409` from a registry (it holds the Node at another API version) is
-  not answered by unregistering at that version, as IS-04 asks: this crate
-  speaks v1.3 only, so the registrar moves on to the next registry. The
-  program should say so in its history.
 - When an immediate activation fails in the face, the answer is the
   face's error (a 500 is what IS-05 allows for a failure caused by
   activation) and the patch stays staged: IS-05 stages before it
@@ -175,15 +181,17 @@ build on it too.
 ## Tests
 
 Every resource and response the crate writes is checked against the AMWA
-JSON schemas (IS-04 v1.3.3, IS-05 v1.1.2 and v1.2.0, IS-09 v1.0.0), and the
-AMWA examples read and write back unchanged. The schemas and examples are
+JSON schemas (IS-04 v1.3.3, IS-05 v1.1.2 and v1.2.0, IS-08 v1.0.1, IS-09
+v1.0.0, IS-12 v1.0.1), and the AMWA examples of IS-04, IS-05 and IS-09
+read and write back unchanged. The schemas and examples are
 copied into `tests/fixtures/amwa` under their own licence (Apache-2.0, with
 the AMWA NOTICE kept; addresses in the examples were changed, see the
 README there). They are not part of the published package.
 
-The IS-04 schemas (v1.0.3, v1.1.3, v1.2.2, v1.3.3) are the exception: the
-registry checks registrations with them, so they are in `schemas/`,
-unchanged, each set with AMWA's LICENSE and NOTICE, and they are part of
-the published package. They are Apache-2.0; the rest of the crate is
-AGPL-3.0-or-later, so the package's licence is
-`AGPL-3.0-or-later AND Apache-2.0`.
+Two sets are the exception: they are in `schemas/`, unchanged, each with
+AMWA's LICENSE and NOTICE, and are part of the published package. The IS-04
+schemas (v1.0.3, v1.1.3, v1.2.2, v1.3.3), with which the registry checks
+registrations; and the class and datatype descriptors of MS-05-02 and of the
+monitoring feature set, which the IS-12 device model shows. They are
+Apache-2.0; the rest of the crate is AGPL-3.0-or-later, so the package's
+licence is `AGPL-3.0-or-later AND Apache-2.0`.
