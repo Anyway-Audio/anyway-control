@@ -34,9 +34,17 @@ start() {
     run=$!
     for _ in $(seq 1 6000); do
         [ "$(wc -l 2>/dev/null <"$work/$1/samples.csv" || echo 0)" -ge 4 ] && return 0
-        kill -0 "$run" 2>/dev/null || return 0
+        kill -0 "$run" 2>/dev/null || break
         sleep 0.1
     done
+    # A run that ended before its third sample (the virtual amplifier did not
+    # start in time on a busy machine, say) has no outputs to work on: say so,
+    # with the run's own log, and stop; do not go on to fail on a missing file.
+    if [ "$(wc -l 2>/dev/null <"$work/$1/samples.csv" || echo 0)" -lt 4 ]; then
+        echo "FAIL $1: the run did not take three samples (it ended, or took over 10 minutes); its log:"
+        sed 's/^/       /' "$work/$1.log"
+        exit 1
+    fi
 }
 finish() {
     status=0
