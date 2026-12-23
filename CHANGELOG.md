@@ -9,6 +9,8 @@ note were written under the old names and stay as written.
 
 ## Unreleased
 
+- **Added** (`anyway-control-face`): a stream that is on and that the device does not run, because its limit is reached, has a state of its own: `Fine::Held` (8), `SendFine::Held` (12), and `ErrorHalt` with code 6 in the endpoint's standard status. Before, a device could only report it as disabled.
+
 ## 0.1.0-beta.11 (2026-12-23), IS-12 status monitoring, IS-08 channel mapping, IS-09 system settings, the controller's side of NMOS (a library, no network client yet)
 
 The nine crates on crates.io move to `0.1.0-beta.11` together, each requiring the others at exactly that version. `anyway-dns`, `anyway-http` and `anyway-trust`, crates of Anyway Base, are now required at `0.1.0-beta.11`.

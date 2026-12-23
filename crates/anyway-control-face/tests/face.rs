@@ -474,6 +474,15 @@ fn each_path_reads_as_its_receiver_unless_it_is_down() {
     assert_eq!(status(&mut p, &mut r, first).state, EpState::Connected);
     set(&mut r, Fine::NoOutputs, 0);
     assert_eq!(status(&mut p, &mut r, first).state, EpState::NotReady);
+    // On and held: never told as switched off, on either path.
+    set(&mut r, Fine::Held, 0);
+    for path in [first, second] {
+        let s = status(&mut p, &mut r, path);
+        assert_eq!(
+            (s.state, s.error_code),
+            (EpState::ErrorHalt, error_halt::HELD)
+        );
+    }
 }
 
 #[test]
@@ -1073,6 +1082,7 @@ fn send_states_and_their_endpoint_statuses() {
             EpState::ErrorHalt,
             error_halt::SEND_NAME,
         ),
+        (SendFine::Held, EpState::ErrorHalt, error_halt::HELD),
         (SendFine::NoClock, EpState::Ready, 0),
     ] {
         r.host.lock().set_send_status(
