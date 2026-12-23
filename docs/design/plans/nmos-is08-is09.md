@@ -49,7 +49,7 @@ card's inputs go to sends.
 |---|---|---|---|
 | Output, one per pair of card outputs | the pair of an IS-04 Receiver ("Out 1-2") | `out-<first output>` | A lock (423) holds one Output: a scheduled change on one pair must not hold up the rest. `sourceid` null |
 | Output, one per send | the send's inputs, in the order of its channels | `send-<uid>` | `sourceid` is the IS-04 Source of the send |
-| Input, one per stream the patch receives | a stream's channels | `stream-` and a name-based UUID of its session name | The patch, and a click on the page, name a stream by its session name; so the identifier outlives the subscription. `parent` is the lowest Receiver that plays it, else null |
+| Input, one per stream the patch receives | a stream's channels | `stream-` and a name-based UUID of its origin address, session number and session name | Two devices may send one session name, and a saved map must never play the other. When only the session number is new, the old identifier still stands for the stream (`MapFace::renamed`). `parent` is the lowest Receiver that plays it, else null |
 | Input `card` | the card's inputs | `card` | parent null |
 
 - `routable_inputs`: a card output takes any stream, or nothing; a send
