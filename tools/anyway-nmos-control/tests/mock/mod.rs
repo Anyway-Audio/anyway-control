@@ -135,7 +135,9 @@ fn typed<T: serde::de::DeserializeOwned>(v: Value) -> T {
 
 impl Node {
     fn lock(&self) -> MutexGuard<'_, (Api, Mock)> {
-        self.inner.lock().unwrap()
+        // (One that is held up keeps only its own thread: on a worker of the
+        // runtime it could keep the one that reads all sockets and clocks.)
+        tokio::task::block_in_place(|| self.inner.lock().unwrap())
     }
 
     /// Serves it on this listener, for as long as the runtime lives.
