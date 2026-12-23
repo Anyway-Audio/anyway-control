@@ -831,8 +831,8 @@ fn two_halves_of_a_site_are_read_side_by_side() {
 fn two_named_registries_that_differ_are_in_conflict_until_they_agree() {
     let conflict = |a, b| {
         Err(Doubt::Conflict(Conflict {
-            shown: reg(a),
-            other: reg(b),
+            shown: reg(a).addr,
+            other: reg(b).addr,
         }))
     };
     let setup = || {

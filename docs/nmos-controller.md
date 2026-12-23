@@ -20,6 +20,7 @@ With no command it reads commands, one on each line.
 | `--no-dns` | ask no DNS server | off |
 | `--interface ADDR` | look on the interface with this address only | all |
 | `--allow PREFIX` | call devices on this prefix too (repeatable) | the local subnets |
+| `--card CARD` | go by this network card alone: its name as the system shows it, or its own address | all |
 | `--no-local-subnets` | call the `--allow` prefixes and `--registry` only: nothing in this computer's subnets, and no registry because a DNS server names it | off |
 | `--this-machine` | call this computer too | off: a registry's link never leads to a program here |
 | `--wait SECONDS` | how long a command waits for the list | 15 |
@@ -36,7 +37,7 @@ With no command it reads commands, one on each line.
 | `take now` | sends all that is held, each as soon as it can be |
 | `take SECONDS` | the same, to switch together that long from now by the devices' own PTP clocks |
 | `allow PREFIX` | calls devices in this prefix too, until the program ends |
-| `use ADDR:PORT` | the registry there is the one that was found before the link to it was lost |
+| `use ADDR:PORT [CARD]` | the registry there is the one that was found before the link to it was lost |
 | `undo` | puts back what the last take or connect did, or cancels it if its time has not come; not what somebody else has changed since. The take of another run of the program is named first, and it asks |
 | `undo yes` | the same without asking, for a file of commands |
 
@@ -125,15 +126,21 @@ made from. **A registry that you named with `--registry` is contacted in every
 network, and in whatever subnet it is.** With `--no-local-subnets` nothing else
 is called but the `--allow` prefixes, whatever a DNS server says.
 
-**Two cards.** What was heard by multicast on one network card is called through
-that card, whatever the system's routes say: a show's network and a hotel's
-Wi-Fi are both 192.168.1.x often enough. A device in the list whose address
-both cards reach is called through the card of the registry that is read.
+**Two cards.** A show's network and a hotel's Wi-Fi are both 192.168.1.x often
+enough. What was heard by multicast on one network card is called through that
+card, and so is what a registry on it tells of, whatever the system's routes
+say. Two registries at one address, each on a card of its own, are two: none is
+called before you choose, once, with `use ADDR:PORT CARD`. The one in use stays
+the one: when its cable is out and another is there on Wi-Fi at the same address,
+the program asks at once ("Use it? y"), and does not go on by itself. `--card
+CARD` goes by one card alone; with `--registry` it says which way that one is.
+With one card, or one registry, nothing of this is asked. The rule is
+[design/nmos-way-to-a-device.md](design/nmos-way-to-a-device.md).
+
 Where the system does not let a program choose the card (Linux before 5.7)
 nothing is called, and the list says so. Where Linux drops what comes back by
 another card than its routes prefer (`rp_filter` set to 1), such a call times
-out: set it to 2. A registry that a DNS server names, or that you named, is
-called by the routes.
+out: set it to 2.
 
 What it cannot see: that the switch this computer is plugged into was itself
 carried to another network, with nothing else changed; that another gateway

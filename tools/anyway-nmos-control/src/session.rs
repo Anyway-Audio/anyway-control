@@ -1595,7 +1595,7 @@ fn quoted(word: &str) -> String {
 }
 
 /// "The registry on Ethernet has been silent for 12 s. There is one on Wi-Fi
-/// at the same address ("Hall", 192.168.1.10:8010). Use it? y"
+/// at the same address ("Hall", 192.0.2.10:8010). Use it? y"
 fn asks_words(c: &Choices, person: bool) -> String {
     let what = if c.nodes { "node" } else { "registry" };
     let of = |t: &browse::Choice| {
@@ -1694,7 +1694,7 @@ mod tests {
         let change = |on: &str, id: u8| -> journal::Change {
             let id = Uuid::new_v4([id; 16]);
             let saved = serde_json::json!({"is_sender": false, "id": id,
-                "addr": "192.0.2.1:80", "version": "v1.1", "base": "/", "node": null,
+                "addr": {"addr": "192.0.2.1:80", "via": "Routes"}, "version": "v1.1", "base": "/", "node": null,
                 "node_api": null, "before": "{}", "asked": "{}", "time": null});
             journal::Change {
                 saved: serde_json::from_value(saved).unwrap(),

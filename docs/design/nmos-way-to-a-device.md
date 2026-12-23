@@ -11,41 +11,55 @@ address alone says nothing about who answers there. The code is
 
 1. **An address and a place.** A registry or a Node is an address and the card
    it was heard on, or "by the routes" when a DNS server or a person named it.
+   **The way travels with the call:** what a registry tells of is called the way
+   the registry was found, and is never looked up by its address again. So no
+   later word on that address changes where a call goes.
 2. **An announcement speaks of its card's network only.** An address outside
    that card's subnet is dropped, unless the routes lead there by that very
    card.
-3. **When a place ends.** It begins when it is heard, after the links were
-   looked at. It ends when that link or address is lost, the card is made anew,
-   the route is another (a place by the routes), or the computer slept. Then it
-   has to be found again.
+3. **When a place ends.** What is heard counts when the links are looked at
+   after it was heard and are the same as when the browse began. A place ends
+   when that link or address is lost, the card is made anew, the route is
+   another (a place by the routes), or the computer slept. Then it has to be
+   heard again. A connection that is there ends with its place, and what it
+   still seems to say is not believed.
 4. **Two places at one address are two rows,** with their cards' names. Only one
-   is ever called.
+   is ever called. When it is another than before, what was read from the first
+   is not the other's, and a change that was held for one is shown again before
+   it goes to the other.
 5. **The one in use stays the one, also while it is away.** Another card's never
-   steps in by itself: a cable that is out for a moment at a show does not hand
-   the registry over to the hotel's. It ends when its card comes back with
-   another address, or a person chooses. While it is away and another is there,
-   the list says both in one line, and how to use the other.
-6. **None in use, and two there:** neither is called until a person chooses. The
-   choice lasts as in 5, and not over a restart. Where only one is heard nobody
-   is asked anything.
-7. **DNS and a person come first.** Their word stands before any announcement at
-   that address, and none changes it.
+   steps in by itself, not even one of the same name: a cable that is out for a
+   moment at a show does not hand the registry over to the hotel's, and the
+   program cannot tell that from Wi-Fi into the same network. The person is
+   asked at once, with one key. It is over when its card has another address, or
+   the routes lead there otherwise: then what is on that card now is taken
+   without a word, and what is on another one after a person chose it.
+6. **None in use, and two there:** neither is called until a person chooses. One
+   is always heard first, so where two cards' subnets hold the address the first
+   waits 3 s for another. The choice lasts as in 5, and not over a restart. With
+   one card, or one registry, nobody is asked anything. A program that nobody
+   sits at has a setting that names the card; without it, and with two at one
+   address, it registers with neither and says why.
+7. **A person comes first, then DNS.** What a person named is called without a
+   word. A DNS server's word goes before an announcement on the card that the
+   routes lead out of; with one at that address on another card both are shown,
+   for the DNS server may be the hotel's.
 8. **A device that did not announce itself** goes the way of what told of it, the
    registry or the Node that is read, where two cards' subnets hold its address;
-   otherwise by the routes. No announcement changes that.
-9. **No way known:** if two cards hold its address and nothing that is read tells
-   which, it is not called, and the program says so.
+   otherwise by the routes. A registry in the hotel can so name a device of the
+   show: who it is, is asked before a change (what this does not cover, below).
+9. **No way known:** if two cards hold its address and nothing tells which, it is
+   not called, and the program says so.
 10. **When it is asked.** Right before the connection, and once more when that
-    stands, before anything is sent. What is forgotten keeps its way until the
-    list has been told.
+    stands, before anything is sent: the way has to be the same, and by the same
+    link. What is forgotten keeps its way until the list has been told.
 
 **One registry on two cards.** A computer with a cable and Wi-Fi in one network
 hears the same registry twice. With the same full name at the same address on
-both it is one, and nobody is asked: it goes by the card it was heard on first,
-and by the other when that link is lost. The price: somebody who takes both the
-name and the address in the other network is taken for it when neither was in
-use, or when its link is lost.
+both, and none in use yet, it is one, and nobody is asked: it goes by the card
+it was heard on first. The price: somebody who takes both the name and the
+address in the other network may be taken for it then. Once it is in use 5 holds.
 
-**What this does not cover.** A device whose cable is moved while a connection
-to it waits: nothing says so of an address that two networks share. Before a
-change a device is asked who it is, and nothing is sent to another one.
+**What this does not cover.** A new call to a device after a move that nothing
+showed (docs/nmos-controller.md lists what that is). Before a change a device is
+asked who it is, and nothing is sent to another one.

@@ -231,11 +231,14 @@ match 10.77.0.5 scripts/nmos-control-check.sh 21 -- synthetic address of another
 match 10.77.0.99 scripts/nmos-control-check.sh 1 -- synthetic address of another private subnet (that it is private is what is tested or shown)
 match 10.77.0.98 scripts/nmos-control-check.sh 2 -- synthetic address of another private subnet (that it is private is what is tested or shown)
 match 10.77.0.50 scripts/nmos-control-check.sh 3 -- synthetic fixed address of the made-up laptop, in network namespaces
-match 10.77.0.6 scripts/nmos-control-check.sh 16 -- synthetic address of a made-up registry and of the stranger that has the same
-match 10.77.0.60 scripts/nmos-control-check.sh 8 -- synthetic address of a made-up Node and of the stranger that has the same
+match 10.77.0.6 scripts/nmos-control-check.sh 33 -- synthetic address of a made-up registry and of the stranger that has the same
+match 10.77.0.60 scripts/nmos-control-check.sh 14 -- synthetic address of a made-up Node and of the stranger that has the same
 match 10.77.0.71 scripts/nmos-control-check.sh 2 -- synthetic address of the made-up laptop on its second card
-match 10.77.0.70 scripts/nmos-control-check.sh 1 -- synthetic address of the made-up laptop on its first card
-match 10.77.0.7 scripts/nmos-control-check.sh 2 -- the start of the two synthetic addresses of the made-up laptop with two cards
+match 10.77.0.70 scripts/nmos-control-check.sh 3 -- synthetic address of the made-up laptop on its first card
+match 10.77.0.7 scripts/nmos-control-check.sh 3 -- the start of the two synthetic addresses of the made-up laptop with two cards
+match 10.78.0.9 scripts/nmos-control-check.sh 2 -- synthetic address of a made-up computer in network namespaces
+match 10.78.0.72 scripts/nmos-control-check.sh 1 -- synthetic address of a made-up computer in network namespaces
+match 10.77.0.72 scripts/nmos-control-check.sh 1 -- synthetic address of a made-up computer in network namespaces
 match 100.64.0.7 crates/anyway-control-nmos-net/tests/browse_loopback.rs 1 -- synthetic address of a registry that nobody has, in the shared range: that a DNS server may name one there is what is tested
 match 172.16.9.10 scripts/nmos-control-check.sh 4 -- synthetic address of a made-up DNS server behind a second card
 match 172.16.9.50 scripts/nmos-control-check.sh 1 -- synthetic address of the made-up laptop on its second card

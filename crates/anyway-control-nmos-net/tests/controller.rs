@@ -268,7 +268,7 @@ impl Transport for Net {
                 drop(w);
                 panic!("on purpose");
             }
-            if call.addr != REGISTRY.parse().unwrap() {
+            if call.addr != REGISTRY.parse::<At>().unwrap() {
                 let (status, body) = Net::device_says(&mut w, &call);
                 let head = Head {
                     status,

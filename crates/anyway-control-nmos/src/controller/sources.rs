@@ -206,9 +206,9 @@ pub enum Standing {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Conflict {
     /// The source of the copy shown.
-    pub shown: At,
+    pub shown: SocketAddr,
     /// The other.
-    pub other: At,
+    pub other: SocketAddr,
 }
 
 /// A resource as the sources hold it together.
@@ -803,8 +803,8 @@ impl Sources {
                 .filter(|(other, _)| other.is_node() == r.is_node())
                 .find(|(other, e)| own.differs(&Said::read(&other.mirror, kind, e, devices)))
                 .map(|(other, _)| Conflict {
-                    shown: r.mirror.source().addr,
-                    other: other.mirror.source().addr,
+                    shown: r.mirror.source().addr.addr,
+                    other: other.mirror.source().addr.addr,
                 });
         }
         Some(Seen {
