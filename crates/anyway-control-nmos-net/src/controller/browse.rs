@@ -524,7 +524,7 @@ fn key(name: &anyway_dns::Name, interface: u32) -> Key {
 
 /// An announcement on one interface.
 fn on(name: &anyway_dns::Name, interface: u32) -> String {
-    format!("{} on {interface}", lower(name))
+    format!("{}\n{interface}", lower(name))
 }
 
 fn browse(mdns: &Mdns, kind: &str) -> Result<BrowseHandle, MdnsError> {

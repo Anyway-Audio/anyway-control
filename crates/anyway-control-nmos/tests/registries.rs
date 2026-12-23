@@ -51,6 +51,21 @@ const SERVER: Way = Way::DnsServer(SocketAddr::new(
     IpAddr::V4(std::net::Ipv4Addr::LOCALHOST),
     53,
 ));
+fn key(name: &str, interface: u32) -> String {
+    format!("{name}\n{interface}")
+}
+
+fn with_priority(label: &str, addresses: &[SocketAddr], priority: u32) -> Announcement {
+    let mut said = said(label, addresses);
+    said.offer.priority = priority;
+    said
+}
+
+fn ranked(b: &Registries, now: Duration) -> Vec<(SocketAddr, u32)> {
+    let all = b.list(now).into_iter();
+    all.map(|f| (f.addr, f.priority)).collect()
+}
+
 const NOBODY: fn(SocketAddr) -> bool = |_| false;
 const ELSEWHERE: Option<NotUsed> = Some(NotUsed::AnotherNetwork);
 
@@ -252,6 +267,175 @@ fn one_that_announces_itself_is_held_to_the_same() {
     assert_eq!(listed(&b), [(at(1), None)]);
     b.review(s(9_012) + KEPT_FOR, &NOBODY);
     assert_eq!(listed(&b), []);
+}
+
+#[test]
+fn a_goodbye_takes_nothing_away_that_answers() {
+    let mut a = Registries::default();
+    a.found(
+        s(1),
+        &key("a", 1),
+        Way::Multicast,
+        with_priority("A", &[at(1)], 10),
+    );
+    a.found(
+        s(1),
+        &key("b", 1),
+        Way::Multicast,
+        with_priority("B", &[at(2)], 20),
+    );
+    a.review(s(2), &|addr| addr == at(1));
+    // Both end. B was never read: it goes at once.
+    a.lost(s(3), &key("a", 1));
+    a.lost(s(3), &key("b", 1));
+    assert_eq!(ranked(&a, s(3)), [(at(1), 10)]);
+    // As long as it answers, and two minutes more.
+    for t in 4..1_000 {
+        a.review(s(t), &|addr| addr == at(1));
+    }
+    assert_eq!(a.label(at(1)), Some("A"));
+    let last = s(999);
+    a.review(last + KEPT_FOR - s(1), &|_| false);
+    assert_eq!(ranked(&a, last + KEPT_FOR - s(1)), [(at(1), 10)]);
+    a.review(last + KEPT_FOR, &|_| false);
+    assert_eq!(ranked(&a, last + KEPT_FOR), []);
+    // One that is announced stays, whether it answers or not.
+    a.found(
+        s(2_000),
+        &key("a", 1),
+        Way::Multicast,
+        with_priority("A", &[at(1)], 11),
+    );
+    a.review(s(9_000), &|_| false);
+    assert_eq!(ranked(&a, s(9_000)), [(at(1), 11)]);
+}
+
+#[test]
+fn one_that_moved_is_at_its_new_address() {
+    let mut a = Registries::default();
+    a.found(
+        s(1),
+        &key("a", 1),
+        Way::Multicast,
+        with_priority("A", &[at(1)], 10),
+    );
+    a.review(s(2), &|_| true);
+    a.found(
+        s(3),
+        &key("a", 1),
+        Way::Multicast,
+        with_priority("A", &[at(2)], 10),
+    );
+    assert_eq!(
+        ranked(&a, s(3)),
+        [(at(1), 10), (at(2), 10)],
+        "the old one answered"
+    );
+    a.review(s(2) + KEPT_FOR, &|addr| addr == at(2));
+    assert_eq!(ranked(&a, s(2) + KEPT_FOR), [(at(2), 10)]);
+}
+
+#[test]
+fn nobody_can_talk_a_registry_down_by_its_address() {
+    let mut a = Registries::default();
+    a.found(
+        s(1),
+        &key("m", 1),
+        Way::Multicast,
+        with_priority("Real", &[at(1)], 10),
+    );
+    for name in ["a", "z"] {
+        let mut bad = with_priority("Bad", &[at(1)], 200);
+        a.found(s(1), &key(name, 1), Way::Multicast, bad.clone());
+        bad.offer.not_used = Some(NotUsed::SignIn);
+        bad.offer.priority = 0;
+        a.found(s(1), &key(&format!("{name}2"), 1), Way::Multicast, bad);
+    }
+    let all = a.list(s(1));
+    assert_eq!((all.len(), all[0].not_used, all[0].priority), (1, None, 10));
+    assert_eq!(a.label(at(1)), Some("Real"));
+}
+
+#[test]
+fn no_announcement_bars_what_answers() {
+    // The review of db52fc4: a goodbye, and then its address with a
+    // sign-in, dropped a live registry. The same for
+    // the registry that this program is registered with.
+    let live = |addr| addr == at(1);
+    for (not_used, priority) in [
+        (Some(NotUsed::SignIn), 10),
+        (Some(NotUsed::Protocol), 10),
+        (Some(NotUsed::Announcement), u32::MAX),
+        (None, 100),
+    ] {
+        {
+            let mut a = Registries::default();
+            a.found(
+                s(1),
+                &key("a", 1),
+                Way::Multicast,
+                with_priority("A", &[at(1)], 10),
+            );
+            a.found(
+                s(1),
+                &key("b", 1),
+                Way::Multicast,
+                with_priority("B", &[at(2)], 10),
+            );
+            a.review(s(2), &live);
+            a.lost(s(3), &key("a", 1));
+            let forged = Offer { priority, not_used };
+            for (name, addr) in [("a", at(1)), ("x", at(1)), ("b", at(2))] {
+                let mut said = with_priority("A", &[addr], 0);
+                said.offer = forged;
+                a.found(s(3), &key(name, 1), Way::Multicast, said);
+            }
+            for t in 4..500 {
+                a.review(s(t), &live);
+                let one = a.list(s(t)).into_iter().find(|f| f.addr == at(1));
+                let one = one.unwrap();
+                assert_eq!((one.not_used, one.priority), (None, 10));
+            }
+            // Of the one that does not answer it counts.
+            let other = a.list(s(499))[1];
+            assert_eq!((other.not_used, other.priority), (not_used, priority));
+            // It answers no more: then it was true, or it is gone.
+            a.review(s(499) + KEPT_FOR, &|_| false);
+            let one = a.list(s(499) + KEPT_FOR)[0];
+            assert_eq!((one.not_used, one.priority), (not_used, priority));
+        }
+    }
+}
+
+#[test]
+fn one_registry_at_two_addresses_is_not_two() {
+    let mut a = Registries::default();
+    // On two networks, each with its own address; and one at two on one.
+    a.found(
+        s(1),
+        &key("a", 1),
+        Way::Multicast,
+        with_priority("A", &[at(1)], 10),
+    );
+    a.found(
+        s(1),
+        &key("a", 2),
+        Way::Multicast,
+        with_priority("A", &[at(2)], 10),
+    );
+    a.found(
+        s(1),
+        &key("b", 1),
+        Way::Multicast,
+        with_priority("B", &[at(3), at(4)], 10),
+    );
+    let all: Vec<SocketAddr> = ranked(&a, s(1)).iter().map(|(addr, _)| *addr).collect();
+    assert_eq!(all, [at(1), at(2), at(3), at(4)]);
+    assert_eq!(a.not_the_same(at(1), &all[1..]), [at(3), at(4)]);
+    assert_eq!(
+        a.not_the_same(at(3), &[at(1), at(2), at(4)]),
+        [at(1), at(2)]
+    );
 }
 
 #[test]

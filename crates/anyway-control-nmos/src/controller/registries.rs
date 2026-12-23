@@ -33,7 +33,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::net::{IpAddr, SocketAddr};
 use std::time::Duration;
 
-use super::announced::{Announcement, KEPT_FOR};
+use super::announced::{Announcement, Offer, KEPT_FOR};
 use super::link::same_host;
 use super::sources::{Found, NotUsed};
 
@@ -88,6 +88,8 @@ pub enum Host {
 #[derive(Clone, Debug)]
 struct Known {
     said: Announcement,
+    /// What was said of it when it could be used and answered.
+    good: Option<Offer>,
     way: Way,
     /// Where it was found.
     network: NetworkId,
@@ -116,6 +118,8 @@ fn kept(k: &Known, now: Duration) -> bool {
 pub struct Registries {
     network: NetworkId,
     known: BTreeMap<String, Known>,
+    /// How many were found at another address than before.
+    moved: u64,
 }
 
 impl Registries {
@@ -142,27 +146,40 @@ impl Registries {
     }
 
     /// It is there, or something of it is another now. `name`: its full name,
-    /// and by which browse it was found, if several may find that name.
+    /// and behind a line break where it was found (an interface), if it may
+    /// be found in several places.
     pub fn found(&mut self, now: Duration, name: &str, way: Way, said: Announcement) {
         let before = self.known.remove(name);
-        let same = before
-            .as_ref()
-            .is_some_and(|k| k.said.addresses == said.addresses);
-        let (last_live, live) = match before {
-            Some(k) if same => (k.last_live, k.live),
-            _ => (None, false),
+        let before = match before {
+            // At another address now, by somebody's word: one that answers at
+            // the old one stays for as long as that is so.
+            Some(mut k) if k.said.addresses != said.addresses => {
+                if k.last_live.is_some() {
+                    k.gone = true;
+                    if k.confirmed {
+                        (k.confirmed, k.at) = (false, now);
+                    }
+                    self.moved += 1;
+                    let was = format!("{name}\n\n{}", self.moved);
+                    self.known.insert(was, k);
+                }
+                None
+            }
+            before => before,
         };
+        let same = before.as_ref();
         self.known.insert(
             name.to_owned(),
             Known {
+                good: same.and_then(|k| k.good),
+                last_live: same.and_then(|k| k.last_live),
+                live: same.is_some_and(|k| k.live),
                 said,
                 way,
                 network: self.network.clone(),
                 confirmed: true,
                 at: now,
                 gone: false,
-                last_live,
-                live,
                 cut: false,
                 let_in: None,
             },
@@ -201,6 +218,7 @@ impl Registries {
             }
             k.gone = true;
         }
+        self.known.retain(|_, k| !k.gone || k.live || kept(k, now));
     }
 
     /// The browse of one way ended: as far as is known none is found so any
@@ -225,6 +243,9 @@ impl Registries {
             k.live = !k.cut && k.said.addresses.iter().any(|a| live(*a));
             if k.live {
                 k.last_live = Some(now);
+                if k.said.offer.is_usable() {
+                    k.good = Some(k.said.offer);
+                }
             }
         }
         self.known.retain(|_, k| !k.gone || kept(k, now));
@@ -264,12 +285,15 @@ impl Registries {
     /// The registries, for the list.
     /// `now` as in [`review`](Self::review).
     pub fn list(&self, now: Duration) -> Vec<Found> {
-        // Of what answers, or did a moment ago, nobody says that it cannot be
-        // used: if that is so, it stops answering.
-        let answers = |k: &Known| kept(k, now);
         let mut best: BTreeMap<SocketAddr, (bool, Found)> = BTreeMap::new();
         for k in self.known.values() {
             let here = self.is_here(k);
+            // Of what answers, or did a moment ago, nobody says that it
+            // cannot be used: if that is so, it stops answering.
+            let offer = match k.good {
+                Some(good) if kept(k, now) && !k.said.offer.is_usable() => good,
+                _ => k.said.offer,
+            };
             for addr in &k.said.addresses {
                 let elsewhere = (!here && !k.live).then_some(NotUsed::AnotherNetwork);
                 let by_dns = matches!(k.way, Way::DnsServer(_));
@@ -277,12 +301,8 @@ impl Registries {
                 let public = public.then_some(NotUsed::NotPrivate);
                 let found = Found {
                     addr: *addr,
-                    priority: k.said.offer.priority,
-                    not_used: elsewhere.or(public).or(k
-                        .said
-                        .offer
-                        .not_used
-                        .filter(|_| !answers(k))),
+                    priority: offer.priority,
+                    not_used: elsewhere.or(public).or(offer.not_used),
                     named: false,
                     by_dns,
                 };
@@ -298,14 +318,25 @@ impl Registries {
         best.into_values().map(|(_, f)| f).collect()
     }
 
-    /// The name of the registry at an address, to show. Somebody else's
-    /// text.
+    /// The name of the registry at an address, to show: of several that are
+    /// said to be there, the one that [`list`](Self::list) goes by. Somebody
+    /// else's text.
     pub fn label(&self, addr: SocketAddr) -> Option<&str> {
-        let mut at = self
+        let at = self
             .known
             .values()
             .filter(|k| k.said.addresses.contains(&addr));
-        at.next().map(|k| k.said.label.as_str())
+        let best = at.min_by_key(|k| {
+            let offer = &k.said.offer;
+            let by_dns = matches!(k.way, Way::DnsServer(_));
+            (
+                !self.is_here(k),
+                offer.not_used.is_some(),
+                !by_dns,
+                offer.priority,
+            )
+        });
+        best.map(|k| k.said.label.as_str())
     }
 
     /// How the registry at an address was found: by the DNS server, if by
@@ -338,18 +369,17 @@ impl Registries {
     }
 
     /// Of `others`, those that are not the registry at `reading` at another
-    /// of its addresses.
+    /// of its addresses, for the warning of
+    /// [`Sources::others_like_it`](super::sources::Sources::others_like_it).
     pub fn not_the_same(&self, reading: SocketAddr, others: &[SocketAddr]) -> Vec<SocketAddr> {
-        let same: BTreeSet<SocketAddr> = self
-            .known
-            .values()
-            .filter(|k| k.said.addresses.contains(&reading))
-            .flat_map(|k| k.said.addresses.iter().copied())
-            .collect();
-        others
-            .iter()
-            .copied()
-            .filter(|o| !same.contains(o))
-            .collect()
+        // (Of one name, on whatever interface it was found.)
+        let of = |name: &str| name.split('\n').next().unwrap_or_default().to_owned();
+        let at = |addr: SocketAddr| {
+            let all = self.known.iter();
+            all.filter(move |(_, k)| k.said.addresses.contains(&addr))
+        };
+        let names: BTreeSet<String> = at(reading).map(|(name, _)| of(name)).collect();
+        let is_it = |addr: SocketAddr| at(addr).any(|(name, _)| names.contains(&of(name)));
+        others.iter().copied().filter(|o| !is_it(*o)).collect()
     }
 }
