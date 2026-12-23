@@ -15,8 +15,11 @@
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+use std::time::Duration;
 
+use anyway_control_nmos::id::Uuid;
 use anyway_control_nmos::ncp::message::{parse, MAX_COMMANDS, MAX_GROWTH};
+use anyway_control_nmos::ncp::monitor::{Observation, Reading};
 use anyway_control_nmos::ncp::net::{Ncp, Options, UncheckedRequest};
 use anyway_control_nmos::ncp::{
     Access, Config, Device, Direction, Host, Monitored, NoLabels, PATH,
@@ -116,13 +119,21 @@ fn most(o: &Options, model: &Model) -> usize {
     // the other commands, in a text that doubles; and that result as values,
     // at most all descriptors.
     let answer = 3 * (o.max_response_bytes + model.result + MAX_COMMANDS * 150);
-    // The commands one message can hold: 4 maps and 6 commas at least.
-    let commands = MAX_COMMANDS.min(MAX_GROWTH * o.max_message_bytes / 3520);
-    // What they change is told in one message: what was sent, in as many
-    // notifications, and at most one with the members of the block.
-    let changes = model.notification + o.max_message_bytes + commands * 200;
-    // That for every session before any is queued, and what it is made of.
-    let notifications = (sessions + 6) * changes;
+    // The commands one message can hold, the shortest: 2 maps and 5 commas.
+    let value = size_of::<serde_json::Value>();
+    let comma = if value > 32 {
+        3 * (value + 32) + 32
+    } else {
+        160
+    };
+    let commands = MAX_COMMANDS.min(MAX_GROWTH * o.max_message_bytes / (2 * 640 + 5 * comma));
+    // What they change, kept once for all sessions: a reset changes 9
+    // properties, as values and then as 1,300 bytes of text; what was sent
+    // as labels; and the members of a block, as values and as text.
+    let changes = commands * 4000 + 2 * o.max_message_bytes + 8 * model.notification;
+    // The message made of it for one session, and its frame: closed at 16
+    // KiB, or one notification.
+    let notifications = changes + 4 * model.notification.max(16 * 1024);
     sessions * session
         + o.max_waiting_total
         + values
@@ -131,6 +142,29 @@ fn most(o: &Options, model: &Model) -> usize {
         + notifications
         // The tables of sessions, addresses and notes.
         + 32 * 1024
+}
+
+/// A session of `ncp`, upgraded.
+async fn connect(ncp: &Ncp) -> DuplexStream {
+    let (mut c, server) = tokio::io::duplex(PIPE);
+    let ncp = ncp.clone();
+    tokio::spawn(async move {
+        let request = UncheckedRequest {
+            method: "GET".into(),
+            target: PATH.into(),
+            host: Some("127.0.0.1".into()),
+            websocket_key: Some("dGhlIHNhbXBsZSBub25jZQ==".into()),
+            ..UncheckedRequest::default()
+        };
+        let peer = [127, 0, 0, 1].into();
+        ncp.upgrade(server, &request, peer, Access::Read).await;
+    });
+    let mut answer = Vec::new();
+    while !answer.ends_with(b"\r\n\r\n") {
+        answer.push(c.read_u8().await.unwrap());
+    }
+    assert!(answer.starts_with(b"HTTP/1.1 101 "));
+    c
 }
 
 /// Fills all there is to fill: the most bytes held meanwhile, what waited in
@@ -163,24 +197,7 @@ async fn filled(options: Options, model: &Model) -> (usize, usize, usize) {
     PEAK.store(before, SeqCst);
     let mut clients = Vec::new();
     for _ in 0..sessions {
-        let (mut c, server) = tokio::io::duplex(PIPE);
-        let ncp = ncp.clone();
-        tokio::spawn(async move {
-            let request = UncheckedRequest {
-                method: "GET".into(),
-                target: PATH.into(),
-                host: Some("127.0.0.1".into()),
-                websocket_key: Some("dGhlIHNhbXBsZSBub25jZQ==".into()),
-                ..UncheckedRequest::default()
-            };
-            let peer = [127, 0, 0, 1].into();
-            ncp.upgrade(server, &request, peer, Access::Read).await;
-        });
-        let mut answer = Vec::new();
-        while !answer.ends_with(b"\r\n\r\n") {
-            answer.push(c.read_u8().await.unwrap());
-        }
-        assert!(answer.starts_with(b"HTTP/1.1 101 "));
+        let mut c = connect(&ncp).await;
         c.write_all(&subscribe).await.unwrap();
         read(&mut c).await;
         // A large answer, read: nothing of it stays.
@@ -310,23 +327,13 @@ async fn every_session_at_its_limits_stays_in_the_budget() {
             result,
             notification,
         };
-        for receivers in [16, 128] {
-            let (peak, list) = many_changes(&options, receivers);
-            let its = Model {
-                descriptors: 0,
-                result: 0,
-                notification: list,
-            };
-            // Everything but what waits for the sessions, which here is not
-            // in their queues.
-            let bound = most(&options, &its) - options.max_waiting_total;
-            assert!(peak <= bound, "{what}, {receivers}: {peak} of {bound}");
-        }
+        many_changes(what, &options, descriptors, result).await;
         let (peak, waited, bound) = filled(options, &model).await;
         println!("{what}: {peak} bytes at most, {waited} waiting of {total}; never over {bound}");
         // Also with serde_json's `preserve_order`, whose values are larger.
         assert!(bound < budget * 1024 * 1024, "{what}: {bound}");
         assert!(peak <= bound, "{what}: {peak} of {bound}");
+        assert!(peak > waited, "{what}: {peak}, {waited} waiting");
         // By the size of the messages, not by any clock: within one of each.
         assert!(waited > total * 9 / 10, "filled: {waited} of {total}");
     }
@@ -341,56 +348,151 @@ impl Host for Labels {
     }
 }
 
-/// As many changes of one Receiver's label as one message takes, each of
-/// which changes its block's list of members too, with `sessions` that are
-/// told: the most memory it takes, and the longest list.
-fn many_changes(o: &Options, receivers: u32) -> (usize, usize) {
+/// Commands of one message, each made by `one` with its number: as many as
+/// are taken, at most `most`.
+fn as_many(o: &Options, most: usize, one: impl Fn(usize) -> String) -> (usize, String) {
+    let message = |n: usize| {
+        let all: Vec<String> = (0..n).map(&one).collect();
+        format!(r#"{{"messageType":0,"commands":[{}]}}"#, all.join(","))
+    };
+    (1..=most.min(MAX_COMMANDS))
+        .rev()
+        .map(|n| (n, message(n)))
+        .find(|(_, text)| parse(text, o.max_message_bytes).is_ok())
+        .unwrap()
+}
+
+/// The first object ID of a monitor.
+const FIRST: usize = 100;
+
+/// Receivers with a fault behind them: something in every message and
+/// counter.
+fn faulty(receivers: usize) -> Device {
+    let id = |n: usize| -> Uuid { format!("5c5c5c5c-0000-4000-8000-{n:012x}").parse().unwrap() };
     let mut device = Device::new(Config::default(), "Desk");
-    device.set_max_message(o.max_message_bytes);
-    device.set_max_response(o.max_response_bytes);
     let monitors: Vec<Monitored> = (0..receivers)
         .map(|n| Monitored {
-            id: format!("5c5c5c5c-0000-4000-8000-{n:012x}").parse().unwrap(),
+            id: id(n),
             direction: Direction::Receiver,
             label: format!("Out {n}"),
         })
         .collect();
     device.set_monitors(&monitors);
-    let all: Vec<_> = (0..o.max_sessions).map(|_| device.connect()).collect();
-    for s in &all {
-        let subscribe = r#"{"messageType":3,"subscriptions":[4,100]}"#;
-        device.receive(*s, subscribe, Access::Administer, &mut Labels);
-    }
-    let taken = device.take_outgoing();
-    assert!(taken[0].1.contains("[4,100]"), "{}", taken[0].1);
-    let message = |n: usize| {
-        let set = |i| {
-            format!(
-                r#"{{"handle":1,"oid":100,"methodId":{{"level":1,"index":2}},"arguments":{{"id":{{"level":1,"index":6}},"value":"{i}"}}}}"#
-            )
-        };
-        let sets: Vec<String> = (0..n).map(set).collect();
-        format!(r#"{{"messageType":0,"commands":[{}]}}"#, sets.join(","))
+    let look = |alive: u64, reading: Reading| Observation {
+        active: true,
+        activation: 1,
+        alive,
+        link: reading.clone(),
+        connection: reading.clone(),
+        synchronization: reading.clone(),
+        source: Some("internal".into()),
+        stream: reading,
+        lost: vec![],
+        late: vec![],
     };
-    let n = (1..=MAX_COMMANDS)
-        .rev()
-        .find(|&n| parse(&message(n), o.max_message_bytes).is_ok())
-        .unwrap();
-    let text = message(n);
+    for n in 0..receivers {
+        for (at, reading) in [
+            (0, Reading::Healthy),
+            (20, Reading::Healthy),
+            (40, Reading::Unhealthy("a fault".into())),
+            (60, Reading::Unhealthy("a fault".into())),
+        ] {
+            let now = Duration::from_secs(at);
+            device.observe(Direction::Receiver, id(n), &look(at, reading), now);
+        }
+    }
+    device.take_outgoing();
+    device
+}
+
+/// Commands of one session, told to all sessions: the most it takes with
+/// what then waits, and what waits.
+async fn told(o: &Options, device: Device, text: &str) -> (usize, usize) {
+    let sessions = o.max_sessions;
+    let oids: Vec<String> = (FIRST..FIRST + 256).map(|n| n.to_string()).collect();
+    let subscribe = format!(
+        r#"{{"messageType":3,"subscriptions":[4,{}]}}"#,
+        oids.join(",")
+    );
+    let ncp = Ncp::new(device, Box::new(NoLabels), o.clone());
+    let mut clients = Vec::new();
+    for _ in 0..sessions {
+        let mut c = connect(&ncp).await;
+        c.write_all(&frame(subscribe.as_bytes())).await.unwrap();
+        read(&mut c).await;
+        clients.push(c);
+    }
+    settle().await;
     let before = LIVE.load(SeqCst);
     PEAK.store(before, SeqCst);
-    device.receive(all[0], &text, Access::Administer, &mut Labels);
-    let told = device.take_outgoing();
+    ncp.with_device(|d, _| {
+        let s = d.connect();
+        d.receive(s, text, Access::Administer, &mut Labels);
+        d.disconnect(s);
+    });
     let peak = PEAK.load(SeqCst) - before;
-    // One answer, and one message for each session with the last label and
-    // the members once.
-    assert_eq!(told.len(), 1 + all.len());
-    let last = &told[1].1;
-    assert_eq!(last.matches("propertyId").count(), 2, "{last}");
-    assert!(last.contains(&format!("\"userLabel\":\"{}\"", n - 1)));
-    println!(
-        "{n} labels, {receivers} Receivers, {} told: {peak}",
-        all.len()
-    );
-    (peak, last.len())
+    assert_eq!(ncp.sessions(), sessions, "all are open");
+    let waits = ncp.waiting_bytes();
+    // Gone before anything else is measured.
+    drop(clients);
+    settle().await;
+    assert_eq!(ncp.sessions(), 0);
+    (peak, waits)
+}
+
+/// The messages that change most, with everybody told: resets, each of
+/// another Receiver, and labels of one, each of which changes its block's
+/// list of members too.
+async fn many_changes(what: &str, o: &Options, descriptors: usize, result: usize) {
+    for receivers in [16, 256] {
+        let resets = as_many(o, receivers, |n| {
+            let oid = FIRST + n;
+            format!(r#"{{"handle":1,"oid":{oid},"methodId":{{"level":4,"index":3}}}}"#)
+        });
+        let labels = as_many(o, MAX_COMMANDS, |n| {
+            format!(
+                r#"{{"handle":1,"oid":{FIRST},"methodId":{{"level":1,"index":2}},"arguments":{{"id":{{"level":1,"index":6}},"value":"{n}"}}}}"#
+            )
+        });
+        for (which, (n, text)) in [("resets", resets), ("labels", labels)] {
+            // What one session is told.
+            let mut device = faulty(receivers);
+            let s = device.connect();
+            let all: Vec<String> = (FIRST..FIRST + receivers).map(|n| n.to_string()).collect();
+            let subscribe = format!(
+                r#"{{"messageType":3,"subscriptions":[4,{}]}}"#,
+                all.join(",")
+            );
+            device.receive(s, &subscribe, Access::Administer, &mut Labels);
+            device.take_outgoing();
+            device.receive(s, &text, Access::Administer, &mut Labels);
+            let out = device.take_outgoing();
+            let count = |k: &str| -> usize { out.iter().map(|(_, t)| t.matches(k).count()).sum() };
+            assert_eq!(count("\"status\":200"), n, "{which}");
+            let longest = out[1..].iter().map(|(_, t)| t.len()).max().unwrap();
+            if which == "resets" {
+                assert_eq!(count("propertyId"), 9 * n);
+                assert!(longest <= 16 * 1024 + 2, "{longest}");
+            } else {
+                // The last label, and the members once.
+                assert_eq!(count("propertyId"), 2);
+                assert_eq!(count(&format!("\"userLabel\":\"{}\"", n - 1)), 1);
+            }
+            drop((device, out));
+
+            let (peak, waits) = told(o, faulty(receivers), &text).await;
+            println!("{what}, {n} {which}, {receivers} Receivers: {peak}, {waits} waiting");
+            let model = Model {
+                descriptors,
+                result,
+                notification: longest,
+            };
+            // What waits is counted in the sum whole.
+            let bound = most(o, &model) - o.max_waiting_total + waits;
+            assert!(peak <= bound, "{which}, {receivers}: {peak} of {bound}");
+            // Nor does it need the sessions' own share, which is idle here.
+            let idle = 2 * o.max_sessions * (5 * (o.max_message_bytes + 1024) + 12 * 1024);
+            assert!(peak <= bound - idle, "{which}, {receivers}: {peak}");
+        }
+    }
 }

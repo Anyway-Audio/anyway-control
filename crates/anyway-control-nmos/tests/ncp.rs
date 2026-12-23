@@ -768,6 +768,34 @@ fn a_session_is_told_of_what_it_subscribed_to_and_nothing_else() {
     assert!(see(&mut b, &observation(), 90).is_empty());
 }
 
+/// A program that takes the messages late: a change is told by what was
+/// subscribed to when it was made known, whatever is subscribed to since.
+#[test]
+fn changes_are_told_by_the_subscriptions_of_their_time() {
+    let mut b = Bench::new();
+    let say = |b: &mut Bench, text: &str| {
+        b.device
+            .receive(b.session, text, Access::Read, &mut NoLabels);
+    };
+    say(&mut b, r#"{"messageType":3,"subscriptions":[2]}"#);
+    b.device.set_name("One");
+    say(&mut b, r#"{"messageType":3,"subscriptions":[]}"#);
+    b.device.set_name("Two");
+    say(&mut b, r#"{"messageType":3,"subscriptions":[2]}"#);
+    b.device.set_name("Three");
+    let kinds: Vec<(Value, bool)> = b
+        .device
+        .take_outgoing()
+        .iter()
+        .map(|(_, t)| {
+            let v: Value = serde_json::from_str(t).unwrap();
+            (v["messageType"].clone(), t.contains("Two"))
+        })
+        .collect();
+    let told = |n: i32| (json!(n), false);
+    assert_eq!(kinds, [told(4), told(2), told(4), told(4), told(2)]);
+}
+
 #[test]
 fn receivers_and_senders_come_and_go() {
     let mut b = Bench::new();

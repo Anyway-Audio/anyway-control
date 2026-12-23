@@ -184,6 +184,9 @@ struct Queue {
     messages: VecDeque<Waiting>,
     /// The bytes of the texts in `messages`.
     bytes: usize,
+    /// Whether nothing waited when the last message came, or the first of
+    /// those it goes on with.
+    was_empty: bool,
     signal: Arc<Signal>,
 }
 
@@ -219,12 +222,20 @@ impl Queues {
         true
     }
 
-    /// Takes a message for a session, within the limits.
-    fn push(&mut self, id: SessionId, text: String, options: &Options) {
+    /// Takes a message for a session, within the limits. One that `goes_on`
+    /// with the notifications of the last is taken as that one was: all that
+    /// changed at once counts as one message for the session's own limits.
+    fn push(&mut self, id: SessionId, text: String, goes_on: bool, options: &Options) {
         let len = text.len();
-        let Some(q) = self.of.get(&id) else { return };
-        if q.messages.len() >= MAX_WAITING_MESSAGES
-            || (q.bytes > 0 && q.bytes + len > options.max_waiting_bytes)
+        let Some(q) = self.of.get_mut(&id) else {
+            return;
+        };
+        if !goes_on {
+            q.was_empty = q.messages.is_empty();
+        }
+        if !q.was_empty
+            && (q.messages.len() >= MAX_WAITING_MESSAGES
+                || q.bytes + len > options.max_waiting_bytes)
         {
             self.end(id, End::Behind);
             return;
@@ -525,14 +536,10 @@ impl Shared {
     /// order. A session that cannot take its message is ended; its task
     /// then closes it.
     fn deliver(&self, device: &mut Device) {
-        let out = device.take_outgoing();
-        if out.is_empty() {
-            return;
-        }
         let mut queues = lock(&self.queues);
-        for (session, text) in out {
-            queues.push(session, text, &self.options);
-        }
+        device.each_outgoing(|session, text, goes_on| {
+            queues.push(session, text, goes_on, &self.options);
+        });
     }
 
     fn seat(&self, peer: IpAddr) -> Option<Seat<'_>> {
@@ -761,6 +768,7 @@ impl Shared {
                 peer: peer.to_canonical(),
                 messages: VecDeque::new(),
                 bytes: 0,
+                was_empty: true,
                 signal: signal.clone(),
             };
             let mut queues = lock(&self.queues);
@@ -849,6 +857,8 @@ impl Shared {
                     let mut device = lock(&self.device);
                     let mut host = lock(&self.host);
                     device.expire(self.start.elapsed());
+                    // Told before the message is read into memory.
+                    self.deliver(&mut device);
                     device.receive(session.id, text.as_str(), access, &mut **host);
                     let notes = device.take_notes();
                     self.deliver(&mut device);
@@ -960,7 +970,7 @@ mod tests {
         for len in [1, 125, 126, 1019, 1020, 1021, 65_535, 65_536, 100_000] {
             let text = "x".repeat(len);
             let (mut q, _) = queues(1);
-            q.push(SessionId(1), text.clone(), &Options::default());
+            q.push(SessionId(1), text.clone(), false, &Options::default());
             let mut to = Offered {
                 writes: 0,
                 taken: Vec::new(),
@@ -984,7 +994,7 @@ mod tests {
     fn a_session_ended_in_the_middle_of_a_message_holds_nothing_of_it() {
         let mut cx = Context::from_waker(std::task::Waker::noop());
         let (mut q, signals) = queues(2);
-        q.push(SessionId(1), "x".repeat(5000), &Options::default());
+        q.push(SessionId(1), "x".repeat(5000), false, &Options::default());
         let mut to = Offered {
             writes: 0,
             taken: Vec::new(),
@@ -999,7 +1009,7 @@ mod tests {
         let next = q.poll_write(SessionId(1), &mut to, &mut cx);
         assert!(matches!(next, Poll::Ready(None)));
         // Ended between two messages, it can be told why.
-        q.push(SessionId(2), "x".into(), &Options::default());
+        q.push(SessionId(2), "x".into(), false, &Options::default());
         q.end(SessionId(2), End::Full);
         assert!(!signals[1].end.get().unwrap().midway);
     }
@@ -1015,6 +1025,7 @@ mod tests {
                 peer: ip(i as u8),
                 messages: VecDeque::new(),
                 bytes: 0,
+                was_empty: true,
                 signal,
             };
             queues.of.insert(SessionId(i), queue);
@@ -1032,27 +1043,27 @@ mod tests {
         let text = |n: usize| "x".repeat(n);
         let (mut q, signals) = queues(4);
         let end = |i: usize| signals[i - 1].end.get().map(|e| e.why);
-        q.push(SessionId(1), text(300), &options);
-        q.push(SessionId(2), text(400), &options);
-        q.push(SessionId(3), text(250), &options);
+        q.push(SessionId(1), text(300), false, &options);
+        q.push(SessionId(2), text(400), false, &options);
+        q.push(SessionId(3), text(250), false, &options);
         assert_eq!((q.bytes, q.of.len()), (950, 4));
         // No room: 2 has the most, not the one the message is for.
-        q.push(SessionId(4), text(100), &options);
+        q.push(SessionId(4), text(100), false, &options);
         assert_eq!((q.bytes, end(2), end(4)), (650, Some(End::Full), None));
         // Its own limit: a message more than it may have.
-        q.push(SessionId(3), text(251), &options);
+        q.push(SessionId(3), text(251), false, &options);
         assert_eq!((q.bytes, end(3)), (400, Some(End::Behind)));
         // Nothing waits for 4 but 100: larger than its limit, taken only
         // with nothing waiting, and counted until it is written.
         assert_eq!(q.bytes, 400);
         q.written(SessionId(4));
-        q.push(SessionId(4), text(700), &options);
+        q.push(SessionId(4), text(700), false, &options);
         assert_eq!((q.bytes, end(4), end(1)), (1000, None, None));
         // Larger than all there is room for: nobody else pays but in turn.
-        q.push(SessionId(1), text(1), &options);
+        q.push(SessionId(1), text(1), false, &options);
         assert_eq!((q.bytes, end(4)), (301, Some(End::Full)));
         let (mut q, signals) = queues(1);
-        q.push(SessionId(1), text(1001), &options);
+        q.push(SessionId(1), text(1001), false, &options);
         assert_eq!((q.bytes, q.of.len()), (0, 0));
         assert_eq!(
             signals[0].end.get().map(|e| (e.why, e.bytes)),
@@ -1061,12 +1072,37 @@ mod tests {
         // Too many messages, however short.
         let (mut q, signals) = queues(1);
         for _ in 0..=MAX_WAITING_MESSAGES {
-            q.push(SessionId(1), String::new(), &options);
+            q.push(SessionId(1), String::new(), false, &options);
         }
         assert_eq!(
             signals[0].end.get().map(|e| (e.why, e.bytes)),
             Some((End::Behind, 0))
         );
+    }
+
+    #[test]
+    fn notifications_that_go_on_are_one_message_for_a_session_s_own_limits() {
+        let options = Options {
+            max_waiting_bytes: 500,
+            max_waiting_total: 100_000,
+            ..Options::default()
+        };
+        let text = || "x".repeat(400);
+        let (mut q, signals) = queues(2);
+        // Nothing waited: all of it is taken, however many parts.
+        for i in 0..MAX_WAITING_MESSAGES + 6 {
+            q.push(SessionId(1), text(), i > 0, &options);
+        }
+        assert_eq!(q.bytes, 400 * (MAX_WAITING_MESSAGES + 6));
+        // The next is another message.
+        q.push(SessionId(1), text(), false, &options);
+        assert_eq!(signals[0].end.get().map(|e| e.why), Some(End::Behind));
+        // Something waited: the parts are counted.
+        q.push(SessionId(2), "x".into(), false, &options);
+        q.push(SessionId(2), text(), false, &options);
+        assert!(signals[1].end.get().is_none());
+        q.push(SessionId(2), text(), true, &options);
+        assert_eq!(signals[1].end.get().map(|e| e.why), Some(End::Behind));
     }
 
     #[test]
