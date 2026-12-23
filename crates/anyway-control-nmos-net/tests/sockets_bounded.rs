@@ -61,7 +61,7 @@ fn every_websocket_has_a_bound_on_what_waits_to_be_written() {
         }
         makers += 1;
         assert!(
-            code.contains("max_write_buffer_size(") || code.contains("::client_config()"),
+            code.contains("max_write_buffer_size(") || code.contains("Some(client_config())"),
             "{} makes a WebSocket and sets no max_write_buffer_size",
             f.display()
         );
