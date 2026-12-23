@@ -86,10 +86,13 @@ pub use tokio_tungstenite;
 /// The WebSocket subprotocol of OCP.1 (PROVISIONAL: see the module).
 pub const SUBPROTOCOL: &str = "AES70-OCP.1";
 
-/// Reserved: the WebSocket subprotocol of OCP.1 over TLS inside the
-/// WebSocket, for a page that pairs. Not built yet: the web listener
-/// refuses an upgrade that offers it without [`SUBPROTOCOL`] with 400 and
-/// the body "secure page sessions are not built yet". (PROVISIONAL name.)
+/// The WebSocket subprotocol of the secure transport (feature `secure`)
+/// inside a WebSocket, for a page: its binary messages carry the bytes of
+/// a TLS 1.3 connection, as a secure listener's TCP connection does, cut
+/// anywhere into messages of at most 20 KiB. A web listener takes it when its server has a
+/// `secure::Security`, also where [`SUBPROTOCOL`] is offered beside it: a
+/// controller that can be secure is. Without one the upgrade is refused
+/// with 400, unless [`SUBPROTOCOL`] is offered too. (PROVISIONAL name.)
 pub const SECURE_SUBPROTOCOL: &str = "x-anyway-ocp1-tls";
 
 /// The largest WebSocket message, in and out: 64 KiB. A larger one coming
@@ -119,6 +122,20 @@ pub const IDLE_FRAMES_PER_SECOND: u32 = 10;
 /// How many it may have kept, so that what waited while the receiver stood
 /// still (a sleeping machine) closes nobody: a minute of them.
 pub const IDLE_FRAMES_KEPT: u32 = 600;
+
+/// How many a WebSocket may send that is to be a secure session and is not
+/// one yet: it is new, and says who it is before anything else. A page's
+/// script can send no ping.
+#[cfg(all(feature = "secure", feature = "web"))]
+const IDLE_FRAMES_WAITING: u32 = 8;
+
+/// The largest message, and frame, of a WebSocket that carries the secure
+/// transport ([`SECURE_SUBPROTOCOL`]): room for one whole TLS record, and no
+/// more, as it is taken from who has not said who it is. Larger ones close
+/// it with 1009: a page sends each TLS record in a message of its own, or
+/// cuts it.
+#[cfg(all(feature = "secure", feature = "web"))]
+pub const MAX_SECURE_MESSAGE_BYTES: usize = 20 * 1024;
 
 /// The frames with nothing in them that a WebSocket may still send.
 #[derive(Debug)]
@@ -181,6 +198,14 @@ pub(crate) fn server_config() -> WebSocketConfig {
         .max_frame_size(Some(MAX_MESSAGE_BYTES))
 }
 
+/// The server's for a WebSocket that carries the secure transport.
+#[cfg(all(feature = "secure", feature = "web"))]
+pub(crate) fn secure_config() -> WebSocketConfig {
+    server_config()
+        .max_message_size(Some(MAX_SECURE_MESSAGE_BYTES))
+        .max_frame_size(Some(MAX_SECURE_MESSAGE_BYTES))
+}
+
 /// The configuration of the client side (`controller::connect_ws`): the
 /// same bounds as the server's.
 #[cfg(feature = "controller")]
@@ -216,6 +241,9 @@ pub struct WsStream<S> {
     /// malformed OCP.1 data: the close frame is then 1007.
     bad_data: BadData,
     idle: Idle,
+    /// How many more of [`IDLE_FRAMES_WAITING`], while it is no session.
+    #[cfg(all(feature = "secure", feature = "web"))]
+    waiting: Option<u32>,
 }
 
 impl<S: AsyncRead + AsyncWrite + Unpin> WsStream<S> {
@@ -256,11 +284,33 @@ impl<S> WsStream<S> {
             close_flushed: false,
             bad_data: BadData::default(),
             idle: Idle::new(IDLE_FRAMES),
+            #[cfg(all(feature = "secure", feature = "web"))]
+            waiting: None,
         }
+    }
+
+    /// It is to be a secure session: until its handle says that it is one
+    /// ([`BadData::session`]) it may send [`IDLE_FRAMES_WAITING`].
+    #[cfg(all(feature = "secure", feature = "web"))]
+    pub(crate) fn waits(&mut self) {
+        self.waiting = Some(IDLE_FRAMES_WAITING);
     }
 
     /// A frame with nothing in it came.
     fn idle_frame(&mut self) {
+        #[cfg(all(feature = "secure", feature = "web"))]
+        match self.waiting {
+            Some(_) if self.bad_data.is_session() => {
+                self.waiting = None;
+                self.idle = Idle::new(IDLE_FRAMES);
+            }
+            Some(0) => return self.end_with(CloseCode::Policy, "no secure session yet"),
+            Some(n) => {
+                self.waiting = Some(n - 1);
+                return;
+            }
+            None => {}
+        }
         if !self.idle.take() {
             self.end_with(CloseCode::Policy, "too many pings or empty messages");
         }
@@ -386,6 +436,10 @@ impl<S: AsyncRead + AsyncWrite + Unpin> AsyncWrite for WsStream<S> {
 
     fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
         let this = &mut *self;
+        #[cfg(all(feature = "secure", feature = "web"))]
+        if this.bad_data.is_no_seat() {
+            this.refuse();
+        }
         if !this.close_sent {
             match Pin::new(&mut this.ws).poll_ready(cx) {
                 Poll::Pending => return Poll::Pending,

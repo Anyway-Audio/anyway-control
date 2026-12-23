@@ -395,6 +395,8 @@ connection; this crate's own code is about 53 KB.
 | Feature | What it brings |
 |---|---|
 | `wasm` | module `bindings`: the wasm-bindgen exports (`Engine`); depends on `wasm-bindgen` |
+| `secure` | module `secure`: a page's end of the secure transport of `anyway-control-net` inside a WebSocket (TLS 1.3 by rustls on ring), with the asking to be approved; its rules are in the repository's `docs/design/secure-control.md` |
+| `secure-wasm` | module `secure_bindings`: `SecureLink`, its JavaScript class, without `Engine`, for a module of its own that a page fetches only when it needs it; ring's C needs a clang that has the target wasm32 |
 
 Without a feature the crate is the pure `Session`, `Engine`, `json` and
 `value`, with no dependency but `anyway-control-client`.

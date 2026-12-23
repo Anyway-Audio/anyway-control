@@ -27,6 +27,7 @@ scripts/no-real-mdns.sh
 cargo clippy --workspace --all-targets -- -D warnings
 cargo clippy -p anyway-control-net --all-targets --all-features -- -D warnings
 cargo clippy -p anyway-control-web --all-targets --features wasm -- -D warnings
+cargo clippy -p anyway-control-web --all-targets --features secure -- -D warnings
 # anyway-control-discovery's network side (features net and server);
 # without them it is in the workspace runs above.
 cargo clippy -p anyway-control-discovery --all-targets --all-features -- -D warnings

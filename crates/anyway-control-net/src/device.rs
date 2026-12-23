@@ -50,6 +50,8 @@ use crate::peer::{report_to_stderr, Gate, Policy, Reporter};
 pub use crate::peer::{Admission, IpPrefix, PeerFilter, PeerInfo, Refused};
 #[cfg(feature = "web")]
 use crate::web::WebOptions;
+#[cfg(feature = "secure")]
+use anyway_control_device::Via;
 use anyway_control_device::{Access, Datagram, Device, Grant, SessionId};
 use std::collections::VecDeque;
 use std::future::{poll_fn, Future};
@@ -90,7 +92,7 @@ const ACCEPT_PAUSE: Duration = Duration::from_millis(100);
 const SECURE_ACCEPTS: usize = 32;
 
 /// A connected byte stream the server can serve.
-trait ByteStream: AsyncRead + AsyncWrite + Unpin + Send {}
+pub(crate) trait ByteStream: AsyncRead + AsyncWrite + Unpin + Send {}
 
 impl<S: AsyncRead + AsyncWrite + Unpin + Send> ByteStream for S {}
 
@@ -579,7 +581,11 @@ impl ServerBuilder {
                         (Err(_), Some(fallback)) => bind_listener(fallback, kind, private).await?,
                         (Err(e), None) => return Err(e),
                     };
-                    (listener, Some(*options))
+                    let options = WebOptions {
+                        secure: security.is_some(),
+                        ..*options
+                    };
+                    (listener, Some(options))
                 }
                 // Taken above.
                 #[cfg(feature = "secure")]
@@ -1051,9 +1057,6 @@ struct Listener {
     /// sessions.
     #[cfg(feature = "web")]
     web: Option<crate::web::Pool>,
-    /// For a secure listener, its connections not yet sessions.
-    #[cfg(feature = "secure")]
-    tls: crate::secure::Handshakes,
 }
 
 /// Milliseconds since `start`, the device's clock.
@@ -1172,6 +1175,10 @@ struct State {
     gate: Gate,
     policy: Option<Policy>,
     security: Secured,
+    /// The secure transport's connections not yet sessions, however they
+    /// came.
+    #[cfg(feature = "secure")]
+    handshakes: crate::secure::Handshakes,
     connections: Vec<Connection>,
     /// Streams of ended sessions, oldest first, being shut down.
     closing: ClosingList,
@@ -1190,9 +1197,9 @@ struct Newcomer<'a> {
     /// What the access policy, or who handed the stream over, grants.
     grant: Grant,
     security: &'a Secured,
-    /// What its handshake proved.
+    /// What its handshake proved, and the way it came.
     #[cfg(feature = "secure")]
-    channel: Option<crate::secure::trust::Channel>,
+    channel: Option<(crate::secure::trust::Channel, Via)>,
     /// The host handed the stream over and said who it is.
     #[cfg(feature = "secure")]
     vouched: bool,
@@ -1372,7 +1379,7 @@ impl State {
                     if let Some(security) = &self.security {
                         if l.bound.kind == ListenerKind::Tls {
                             let _ = stream.set_nodelay(true);
-                            l.tls.offer(stream, from, security);
+                            self.handshakes.offer(stream, from, l.bound, security);
                             // More of them at once: left in the system's
                             // queue, a flood would fill it and the system
                             // would drop whoever comes, known or not. An
@@ -1385,7 +1392,7 @@ impl State {
                                 let local = stream.local_addr().ok();
                                 if self.gate.admit(from, local, l.bound) {
                                     let _ = stream.set_nodelay(true);
-                                    l.tls.offer(stream, from, security);
+                                    self.handshakes.offer(stream, from, l.bound, security);
                                 }
                             }
                             continue;
@@ -1430,30 +1437,48 @@ impl State {
 
         // Handshakes: finished ones are sessions.
         #[cfg(feature = "secure")]
-        for l in &mut self.listeners {
+        if let Some(rules) = &self.security {
             let (device, connections, closing) =
                 (&mut self.device, &mut self.connections, &mut self.closing);
-            let (policy, security, bound) = (&self.policy, &self.security, l.bound);
-            // Only a server with a Security has a secure listener.
-            let Some(rules) = security else {
-                continue;
-            };
-            progressed |= l.tls.poll(cx, rules, |stream, from, channel| {
-                let key = Some(channel.peer.0);
-                let who = Newcomer {
-                    channel: Some(channel),
-                    ..Newcomer::new(grant_of(policy, from, bound, None, key), security)
-                };
-                admit(
-                    device,
-                    connections,
-                    closing,
-                    Box::new(stream),
-                    None,
-                    who,
-                    now,
-                );
-            });
+            let (policy, security) = (&self.policy, &self.security);
+            progressed |= self
+                .handshakes
+                .poll(cx, rules, |stream, from, way, channel| {
+                    let crate::secure::Way {
+                        bound,
+                        origin,
+                        close,
+                    } = way;
+                    let origin = origin.as_deref();
+                    let key = Some(channel.peer.0);
+                    let way = match bound.kind {
+                        #[cfg(feature = "web")]
+                        ListenerKind::WebSocket => Via::WebSocketTls,
+                        _ => Via::Tls,
+                    };
+                    let who = Newcomer {
+                        channel: Some((channel, way)),
+                        #[cfg(feature = "web")]
+                        foreign_page: origin.is_some_and(|o| !crate::secure::is_own_page(o)),
+                        ..Newcomer::new(grant_of(policy, from, bound, origin, key), security)
+                    };
+                    match seat(device, connections, closing, who, now) {
+                        Some(session) => {
+                            #[cfg(feature = "web")]
+                            if let Some(close) = &close {
+                                close.session();
+                            }
+                            connections.push(Connection::new(session, Box::new(stream), close))
+                        }
+                        None => {
+                            #[cfg(feature = "web")]
+                            if let Some(close) = close {
+                                close.no_seat();
+                            }
+                            retire(closing, Box::new(stream), Vec::new());
+                        }
+                    }
+                });
         }
 
         // Web connections: answered, or handed over as sessions. Polled
@@ -1471,7 +1496,22 @@ impl State {
                 &self.security,
             );
             let bound = l.bound;
-            progressed |= pool.poll(cx, |mut ws, from, origin| {
+            #[cfg(feature = "secure")]
+            let handshakes = &mut self.handshakes;
+            progressed |= pool.poll(cx, |mut ws, from, origin, secure| {
+                // Not a session yet: it waits in the same places as those of
+                // the secure listener, and is polled at the next turn.
+                if secure {
+                    #[cfg(feature = "secure")]
+                    if let Some(security) = security {
+                        ws.waits();
+                        let close = ws.bad_data();
+                        handshakes.offer_ws(Box::new(ws), close, from, bound, origin, security);
+                    }
+                    // Without secure control none is agreed: were one, it
+                    // ends here, and is never a plain session.
+                    return;
+                }
                 let who = Newcomer {
                     #[cfg(feature = "secure")]
                     foreign_page: origin.is_some_and(|o| !crate::secure::is_own_page(o)),
@@ -1718,8 +1758,6 @@ impl Server {
                         paused: false,
                         #[cfg(feature = "web")]
                         web: web.map(crate::web::Pool::new),
-                        #[cfg(feature = "secure")]
-                        tls: Default::default(),
                     }
                 })
                 .collect(),
@@ -1728,6 +1766,8 @@ impl Server {
             gate,
             policy,
             security,
+            #[cfg(feature = "secure")]
+            handshakes: Default::default(),
             connections: Vec::new(),
             closing: ClosingList {
                 list: Vec::new(),

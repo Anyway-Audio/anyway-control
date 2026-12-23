@@ -396,7 +396,9 @@ mod served {
 
     /// The calling session, when it came over the secure transport.
     fn secure(cx: &Context<'_>) -> Result<SessionId, OcaStatus> {
-        let tls = cx.grant().is_some_and(|g| g.via == Via::Tls);
+        let tls = cx
+            .grant()
+            .is_some_and(|g| matches!(g.via, Via::Tls | Via::WebSocketTls));
         cx.session()
             .filter(|_| tls)
             .ok_or(OcaStatus::PermissionDenied)
