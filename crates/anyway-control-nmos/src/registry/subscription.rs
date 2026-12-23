@@ -4,14 +4,17 @@
 //! Query API subscriptions and their data Grains (IS-04 "Behaviour:
 //! Querying", "Subscriptions" and "WebSocket Messages").
 
+use serde::{Serialize, Serializer};
+use serde_json::value::{to_raw_value, RawValue};
 use serde_json::{json, Map, Value};
 
 use super::query::Query;
-use super::version::{view, ApiVersion, ResourceType};
-use super::{json_len, Now};
+use super::version::{view_ref, ApiVersion, ResourceType};
+use super::Now;
 use crate::id::Uuid;
 use crate::tai::TaiTime;
 use std::collections::BTreeMap;
+use std::sync::Arc;
 use std::time::Duration;
 
 /// One WebSocket connection to a subscription, numbered by the registry.
@@ -29,13 +32,42 @@ pub struct Outgoing {
 
 /// One change to a resource, as a subscription sees it: `pre` only for a
 /// removal, `post` only for an addition, both for a modification.
-struct Event {
+///
+/// Each is kept as its JSON text, which takes the bytes it is counted with;
+/// as values it would take many times as many.
+#[derive(Serialize)]
+pub(crate) struct Event {
+    #[serde(rename = "path")]
     id: Uuid,
-    /// The bytes of `pre` and `post` as JSON text.
-    bytes: usize,
-    pre: Option<Value>,
-    post: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none", serialize_with = "text")]
+    post: Option<Arc<RawValue>>,
+    #[serde(skip_serializing_if = "Option::is_none", serialize_with = "text")]
+    pre: Option<Arc<RawValue>>,
 }
+
+fn text<S: Serializer>(v: &Option<Arc<RawValue>>, s: S) -> Result<S::Ok, S::Error> {
+    v.as_deref().serialize(s)
+}
+
+impl Event {
+    /// A resource that has not changed, for a first Grain.
+    pub(crate) fn same(id: Uuid, seen: Arc<RawValue>) -> Event {
+        Event {
+            id,
+            post: Some(seen.clone()),
+            pre: Some(seen),
+        }
+    }
+
+    /// The bytes held.
+    fn bytes(&self) -> usize {
+        let size = |v: &Option<Arc<RawValue>>| v.as_ref().map_or(0, |v| v.get().len());
+        EVENT_PLACES + size(&self.pre) + size(&self.post)
+    }
+}
+
+/// The memory of a change's places in the tables, beside its texts.
+const EVENT_PLACES: usize = 256;
 
 pub(crate) struct Subscription {
     pub id: Uuid,
@@ -124,9 +156,13 @@ impl Subscription {
     }
 
     /// A resource as this subscription sees it, if it does.
-    pub(crate) fn sees(&self, data: &Value, held: ApiVersion) -> Option<Value> {
-        view(self.kind, data, held, self.api, self.query.downgrade)
-            .filter(|v| self.query.matches(v))
+    pub(crate) fn sees(&self, data: &Value, held: ApiVersion) -> Option<Arc<RawValue>> {
+        let v = view_ref(self.kind, data, held, self.api, self.query.downgrade)?;
+        if !self.query.matches(&v) {
+            return None;
+        }
+        // Writing a value as text does not fail.
+        to_raw_value(&*v).ok().map(Arc::from)
     }
 
     /// Notes a change to a resource of this subscription's kind. Changes
@@ -146,32 +182,26 @@ impl Subscription {
         if pre.is_none() && post.is_none() {
             return self.pending_bytes;
         }
-        let size = |v: &Option<Value>| v.as_ref().map_or(0, json_len);
         match self.pending_at.get(&id).copied() {
             Some(i) => {
                 let Some(e) = self.pending[i].as_mut() else {
                     return self.pending_bytes;
                 };
-                self.pending_bytes -= e.bytes;
+                self.pending_bytes -= e.bytes();
                 e.post = post;
-                e.bytes = size(&e.pre) + size(&e.post);
-                self.pending_bytes += e.bytes;
                 if e.pre.is_none() && e.post.is_none() {
                     self.pending[i] = None;
                     self.pending_at.remove(&id);
                     self.compact();
+                } else {
+                    self.pending_bytes += e.bytes();
                 }
             }
             None => {
-                let bytes = size(&pre) + size(&post);
-                self.pending_bytes += bytes;
+                let e = Event { id, post, pre };
+                self.pending_bytes += e.bytes();
                 self.pending_at.insert(id, self.pending.len());
-                self.pending.push(Some(Event {
-                    id,
-                    bytes,
-                    pre,
-                    post,
-                }));
+                self.pending.push(Some(e));
             }
         }
         self.pending_bytes
@@ -229,24 +259,9 @@ impl Subscription {
         }
         self.pending_bytes = 0;
         self.pending_at.clear();
-        let data: Vec<Value> = self
-            .pending
-            .drain(..)
-            .flatten()
-            .map(|e| {
-                let mut o = Map::new();
-                o.insert("path".into(), json!(e.id));
-                if let Some(pre) = e.pre {
-                    o.insert("pre".into(), pre);
-                }
-                if let Some(post) = e.post {
-                    o.insert("post".into(), post);
-                }
-                Value::Object(o)
-            })
-            .collect();
+        let data: Vec<Event> = self.pending.drain(..).flatten().collect();
         self.last_sent = Some(now.mono);
-        let text = grain(instance, self.id, self.kind, now.tai, data);
+        let text = self.grain(instance, now.tai, &data);
         for c in &self.connections {
             out.push(Outgoing {
                 connection: *c,
@@ -255,43 +270,55 @@ impl Subscription {
         }
     }
 
-    /// The first Grain of a connection: every resource given, as an
-    /// unchanged (sync) event.
-    pub(crate) fn sync(&self, instance: Uuid, now: TaiTime, seen: Vec<(Uuid, Value)>) -> String {
-        let data = seen
-            .into_iter()
-            .map(|(id, v)| json!({"path": id, "pre": v, "post": v}))
-            .collect();
-        grain(instance, self.id, self.kind, now, data)
+    /// A data Grain (`queryapi-subscriptions-websocket.json`): `source_id`
+    /// is the Query API instance, `flow_id` the subscription; the three
+    /// timestamps are the same.
+    pub(crate) fn grain(&self, instance: Uuid, now: TaiTime, data: &[Event]) -> String {
+        #[derive(Serialize)]
+        struct Changes<'a> {
+            data: &'a [Event],
+            topic: String,
+            r#type: &'a str,
+        }
+        #[derive(Serialize)]
+        struct Rate {
+            denominator: u32,
+            numerator: u32,
+        }
+        #[derive(Serialize)]
+        struct Grain<'a> {
+            creation_timestamp: TaiTime,
+            duration: Rate,
+            flow_id: Uuid,
+            grain: Changes<'a>,
+            grain_type: &'a str,
+            origin_timestamp: TaiTime,
+            rate: Rate,
+            source_id: Uuid,
+            sync_timestamp: TaiTime,
+        }
+        let none = || Rate {
+            denominator: 1,
+            numerator: 0,
+        };
+        let grain = Grain {
+            creation_timestamp: now,
+            duration: none(),
+            flow_id: self.id,
+            grain: Changes {
+                data,
+                topic: format!("/{}/", self.kind.plural()),
+                r#type: "urn:x-nmos:format:data.event",
+            },
+            grain_type: "event",
+            origin_timestamp: now,
+            rate: none(),
+            source_id: instance,
+            sync_timestamp: now,
+        };
+        // Text, numbers and maps with text keys: writing them does not fail.
+        serde_json::to_string(&grain).unwrap_or_default()
     }
-}
-
-/// A data Grain (`queryapi-subscriptions-websocket.json`): `source_id` is
-/// the Query API instance, `flow_id` the subscription; the three
-/// timestamps are the same.
-fn grain(
-    instance: Uuid,
-    subscription: Uuid,
-    kind: ResourceType,
-    now: TaiTime,
-    data: Vec<Value>,
-) -> String {
-    json!({
-        "grain_type": "event",
-        "source_id": instance,
-        "flow_id": subscription,
-        "origin_timestamp": now,
-        "sync_timestamp": now,
-        "creation_timestamp": now,
-        "rate": {"numerator": 0, "denominator": 1},
-        "duration": {"numerator": 0, "denominator": 1},
-        "grain": {
-            "type": "urn:x-nmos:format:data.event",
-            "topic": format!("/{}/", kind.plural()),
-            "data": data,
-        },
-    })
-    .to_string()
 }
 
 #[cfg(test)]
