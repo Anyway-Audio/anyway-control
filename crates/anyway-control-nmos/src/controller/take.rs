@@ -33,14 +33,9 @@
 //! A Receiver or Sender is in a Take once: the same one by two links (a
 //! device's Connection API at two versions) is refused.
 //!
-//! **Two things it does not check yet.** It goes by a device's address and
-//! does not ask who answers there: another device that has taken the
-//! address and has a Receiver of the same ID is changed in its place. And
-//! it does not stop when a *Receiver* has another label, or belongs to
-//! another device, than the person was shown (for a Sender it does). The
-//! next release asks before every change; [`Operation::new`] and
-//! [`Take::new`] will change for it. Until then, do not build the controls
-//! of a live system on this module.
+//! **What it was tried with:** this repository's own Nodes, Anyway Route's
+//! engine and devices played by a program, honest and hostile ones. Not yet
+//! with a device of another maker: try it on yours before a show.
 
 use core::fmt;
 use core::time::Duration;
