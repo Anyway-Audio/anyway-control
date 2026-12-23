@@ -536,6 +536,97 @@ fn a_resource_changed_at_a_registry_that_restarted_empty_is_registered_again() {
     assert_eq!(drive(&mut r, secs(10), bad), ["HB@a"]);
 }
 
+/// A registry that takes a resource only when it holds its parent, and none of
+/// `bad` (as `what` writes them).
+struct Strict {
+    held: Vec<String>,
+    bad: Vec<String>,
+}
+
+impl Strict {
+    fn answer(&mut self, c: &Call) -> Answer {
+        let w = what(c);
+        if w == "HB" {
+            return Answer::Status(200);
+        }
+        let kind = w.split(' ').nth(1).unwrap();
+        let parent = match kind {
+            "node" => None,
+            "device" => Some("node"),
+            _ => Some("device"),
+        };
+        let there = |p: &str| self.held.iter().any(|h| h == p);
+        if self.bad.contains(&w) || parent.is_some_and(|p| !there(p)) {
+            return Answer::Status(400);
+        }
+        self.held.push(kind.to_string());
+        Answer::Status(201)
+    }
+}
+
+#[test]
+fn what_was_refused_for_want_of_its_parent_is_sent_once_the_parent_is_taken() {
+    let (mut r, all) = registrar();
+    r.set_registries(vec![reg("a", 10)]);
+    let name = |x: &Registration| format!("POST {} {}", type_of(x), x.core().id);
+    let (device, sender) = (sorted(&all)[1].clone(), sorted(&all)[6].clone());
+    assert_eq!((device.plural(), sender.plural()), ("devices", "senders"));
+    let mut registry = Strict {
+        held: Vec::new(),
+        // The Device; and one Sender on its own account.
+        bad: vec![name(&device), name(&sender)],
+    };
+    // All are tried, once, and refused but for the Node.
+    let calls = drive(&mut r, secs(0), |c| registry.answer(c));
+    assert_eq!(calls, posts_in_order(&all, "a"));
+    assert_eq!(registry.held, ["node"]);
+    for n in 1..4 {
+        let calls = drive(&mut r, secs(5 * n), |c| registry.answer(c));
+        assert_eq!(calls, ["HB@a"], "not again as they are");
+    }
+    // The Device has changed and is taken: what is below it follows, in order.
+    registry.bad.remove(0);
+    r.set(device.clone());
+    let calls = drive(&mut r, secs(16), |c| registry.answer(c));
+    assert_eq!(calls, posts_in_order(&all, "a")[1..]);
+    assert_eq!(registry.held.len(), all.len() - 1);
+    // The Sender was refused with its parent there: on its own account, so not
+    // sent again, also when the Device changes once more.
+    r.set(device.clone());
+    let calls = drive(&mut r, secs(17), |c| registry.answer(c));
+    assert_eq!(calls, [format!("{}@a", name(&device))]);
+    registry.bad.clear();
+    r.set(sender.clone());
+    let calls = drive(&mut r, secs(18), |c| registry.answer(c));
+    assert_eq!(calls, [format!("{}@a", name(&sender))]);
+    assert_eq!(registry.held.len(), all.len() + 1);
+}
+
+#[test]
+fn what_is_changed_or_removed_while_its_parent_is_refused_is_sent_as_it_is_then() {
+    let (mut r, all) = registrar();
+    r.set_registries(vec![reg("a", 10)]);
+    let s = sorted(&all);
+    let (device, gone, changed) = (s[1].clone(), s[7].clone(), s[8].clone());
+    let name = |x: &Registration| format!("POST {} {}", type_of(x), x.core().id);
+    let mut registry = Strict {
+        held: Vec::new(),
+        bad: vec![name(&device)],
+    };
+    drive(&mut r, secs(0), |c| registry.answer(c));
+    // One goes; one changes, and is refused again.
+    r.remove(gone.core().id);
+    r.set(changed.clone());
+    let calls = drive(&mut r, secs(1), |c| registry.answer(c));
+    assert_eq!(calls, [format!("{}@a", name(&changed))]);
+    registry.bad.clear();
+    r.set(device.clone());
+    let calls = drive(&mut r, secs(2), |c| registry.answer(c));
+    let mut want = posts_in_order(&all, "a")[1..].to_vec();
+    want.retain(|c| !c.contains(&gone.core().id.to_string()));
+    assert_eq!(calls, want, "each once");
+}
+
 #[test]
 fn a_registry_that_goes_on_refusing_is_asked_ever_less_often() {
     type Refuse = fn(&Call) -> (Answer, Option<String>);
