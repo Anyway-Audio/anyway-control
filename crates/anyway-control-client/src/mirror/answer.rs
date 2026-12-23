@@ -141,8 +141,32 @@ impl Mirror {
         }
         match answer {
             Ok(r) => {
+                // What any session may read of a locked object says
+                // nothing of the lock.
+                let free = self
+                    .objects
+                    .get(&o)
+                    .and_then(|e| e.property(id))
+                    .and_then(|p| p.info.getter)
+                    .is_some_and(|g| super::quiet::READ_UNDER_ANY_LOCK.contains(&g.method));
+                if !free {
+                    self.read_unlocked(o);
+                }
                 self.label_value(o, id, Some(&r.value));
                 self.store(o, id, ValueState::Current(r.value), r.min, r.max);
+            }
+            // Another controller's lock: a value held is kept, as stale,
+            // and what an earlier read found unreadable stays so.
+            Err(e) if super::quiet::is_locked(&e) => {
+                self.read_locked(o);
+                let held = self
+                    .objects
+                    .get(&o)
+                    .and_then(|e| e.property(id))
+                    .is_some_and(|p| !matches!(p.state, ValueState::NotRead));
+                if !held {
+                    self.store(o, id, ValueState::Unreadable(e), None, None);
+                }
             }
             Err(e) => self.store(o, id, ValueState::Unreadable(e), None, None),
         }

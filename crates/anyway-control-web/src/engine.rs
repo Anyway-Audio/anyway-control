@@ -934,6 +934,11 @@ impl Engine {
             Change::Notifications { on } => {
                 o.str("type", "notifications").bool("on", *on);
             }
+            Change::Locked { ono, locked } => {
+                o.str("type", "locked")
+                    .num("ono", ono)
+                    .bool("locked", *locked);
+            }
             Change::Overflow => {
                 o.str("type", "overflow");
             }

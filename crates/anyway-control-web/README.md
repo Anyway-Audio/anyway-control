@@ -19,11 +19,11 @@ small demo page built on it (`crates/anyway-control-net/examples/virtual-amp-pag
 
 ```toml
 [dependencies]
-anyway-control-web = "=0.1.0-beta.7"   # add features = ["wasm"] to build the module
+anyway-control-web = "=0.1.0-beta.8"   # add features = ["wasm"] to build the module
 ```
 
 A pre-release version is not chosen by `^` or `*` requirements, so name it
-as above (`cargo add anyway-control-web@=0.1.0-beta.7`). Building the WebAssembly
+as above (`cargo add anyway-control-web@=0.1.0-beta.8`). Building the WebAssembly
 module needs the `wasm32-unknown-unknown` target and the wasm-bindgen
 command-line tool of the exact version in your `Cargo.lock`.
 
@@ -314,6 +314,13 @@ reach `maxEvents`, so at most 2 × `maxEvents` + 1 of these changes wait
   `property` change each; on: every value is `current` but those being
   read again, which come as `property`. Read again what is shown; what you
   follow with `subscribe` was not told of either.
+- `locked` (`ono`, `locked`): another controller holds, or no longer
+  holds, a lock against reading on the watched object (or on the device
+  manager, which locks every object). While it does the object's values
+  are `stale` (one never read is `unreadable`, error Locked) and the
+  device sends none of its changes; show it as locked by another
+  controller, not as its last value. When it ends the values are read
+  again and come as `property`.
 - `exception` (`ono`), `overflow` (changes were lost: read again what is
   shown), `truncated` (the device has more than the limits let the mirror
   hold), `ended` (the last change after `close()`).

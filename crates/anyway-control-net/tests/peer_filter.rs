@@ -165,7 +165,7 @@ async fn tcp_outside_the_filter_is_closed_unread_inside_is_served() {
     if !second_loopback_works() {
         return;
     }
-    let builder = Server::builder(device())
+    let builder = Server::open_to_everyone(device())
         .tcp((LOCALHOST, 0).into())
         .peer_filter(only_second());
     let (addr, handle, reports) = start(builder).await;
@@ -192,7 +192,7 @@ async fn web_outside_the_filter_is_closed_unanswered() {
     if !second_loopback_works() {
         return;
     }
-    let builder = Server::builder(device())
+    let builder = Server::open_to_everyone(device())
         .web((LOCALHOST, 0).into(), WebOptions::default())
         .peer_filter(only_second());
     let (addr, handle, reports) = start(builder).await;
@@ -222,7 +222,7 @@ async fn web_outside_the_filter_is_closed_unanswered() {
 #[tokio::test]
 async fn loopback_is_served_by_default() {
     for filter in [None, Some(PeerFilter::Loopback), Some(PeerFilter::Any)] {
-        let mut builder = Server::builder(device()).tcp((LOCALHOST, 0).into());
+        let mut builder = Server::open_to_everyone(device()).tcp((LOCALHOST, 0).into());
         if let Some(f) = filter.clone() {
             builder = builder.peer_filter(f);
         }
@@ -242,7 +242,7 @@ async fn ten_thousand_refusals_leave_memory_at_baseline() {
     if !second_loopback_works() {
         return;
     }
-    let builder = Server::builder(device())
+    let builder = Server::open_to_everyone(device())
         .tcp((LOCALHOST, 0).into())
         .peer_filter(only_second());
     let (addr, handle, reports) = start(builder).await;
@@ -369,7 +369,7 @@ fn inside_the_namespace() {
         let ip = |s: &str| -> IpAddr { s.parse().unwrap() };
         for listen in [ip("0.0.0.0"), ip("::")] {
             // No peer_filter call: the default, LocalSubnets.
-            let builder = Server::builder(device()).tcp(SocketAddr::new(listen, 0));
+            let builder = Server::open_to_everyone(device()).tcp(SocketAddr::new(listen, 0));
             let (addr, handle, reports) = start(builder).await;
             let at = |s: &str| SocketAddr::new(ip(s), addr.port());
             let mut same = connect_from(ip("192.0.2.2"), at("192.0.2.1")).await;

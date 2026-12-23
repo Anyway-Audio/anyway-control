@@ -3,8 +3,9 @@
 
 //! Keeping the key and the store in a folder of files.
 
+use super::book::{Book, Mode};
 use super::state::Keeper;
-use super::trust::{BookError, DeviceKey, Mode, PeerBook, Rotation, MAX_BOOK_BYTES};
+use super::trust::{BookError, DeviceKey, Rotation, MAX_BOOK_BYTES};
 use std::fs;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
@@ -34,7 +35,7 @@ pub struct Folder {
 pub(super) struct Loaded {
     pub(super) key: DeviceKey,
     pub(super) rotations: Vec<Rotation>,
-    pub(super) book: PeerBook,
+    pub(super) book: Book,
     pub(super) fault: Option<&'static str>,
 }
 
@@ -167,12 +168,12 @@ impl Folder {
             None => None,
         };
         let secured = |fault| {
-            let mut book = PeerBook::new();
-            book.mode = Mode::Secure;
+            let mut book = Book::default();
+            book.settings.mode = Mode::Secure;
             (book, Some(fault))
         };
         let (book, fault) = match self.read(BOOK, MAX_BOOK_BYTES) {
-            Ok(Some(bytes)) => match PeerBook::from_json(&bytes) {
+            Ok(Some(bytes)) => match Book::from_json(&bytes) {
                 Ok(book) if key.is_none() => {
                     (book, Some("the device's key was gone: it has a new one, and controllers must pair again"))
                 }
@@ -189,7 +190,7 @@ impl Folder {
             Ok(None) if key.is_some() => {
                 secured("the store of approved peers was gone: nobody is approved")
             }
-            Ok(None) => (PeerBook::new(), None),
+            Ok(None) => (Book::default(), None),
             Err(e) => return Err(e),
         };
         let mut rotations = match self.read(ROTATIONS, 4096)? {
@@ -212,7 +213,7 @@ impl Folder {
         {
             rotations.pop();
         }
-        self.save_book(&book.to_json())?;
+        self.save_book(&book.to_json().map_err(io::Error::other)?)?;
         Ok(Loaded {
             key,
             rotations,

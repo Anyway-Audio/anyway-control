@@ -31,7 +31,6 @@ fi
 
 # crate | toolchain | extra? | cargo arguments
 table=(
-    "anyway-trust|1.95.0||"
     "anyway-control-model|1.95.0||"
     "anyway-control-ocp1|1.95.0||--all-features"
     "anyway-control-device|1.95.0||--all-features"

@@ -541,3 +541,41 @@ fn a_refusal_reaches_the_page_typed() {
     assert!(p.e.set_role("root").is_err());
     p.e.set_role("").unwrap();
 }
+
+/// Another controller's LockNoReadWrite on a watched object: a `locked`
+/// change, the value `stale`, and at its end `locked` false and the value
+/// read again.
+#[test]
+fn another_controllers_lock_is_a_change_and_the_value_stale() {
+    use anyway_control_client::generated::calls::oca_root as root;
+    use anyway_control_client::{Connection, Limits};
+    let mut p = Page::live("");
+    let gain = p.ch[0].gain;
+    let ono = gain.ono();
+    p.e.watch(ono.into(), p.now).unwrap();
+    p.drive();
+    let session = p.dev.connect(0).unwrap().session;
+    let mut other = Connection::new(Limits::default(), 0);
+    let mut turn = |p: &mut Page, call| {
+        other.send(call, 0).unwrap();
+        p.dev.receive(session, &other.transmit(), 0);
+        p.drive();
+    };
+    turn(&mut p, root::set_lock_no_read_write(ono));
+    p.dev.with(gain, |g, cx| g.set(cx, -20.0)).unwrap();
+    p.drive();
+    let locked = p.changes_of("locked");
+    assert_eq!(locked.len(), 1, "{:?}", p.changes);
+    assert_eq!(num(locked[0].get("ono")), f64::from(ono));
+    assert_eq!(locked[0].get("locked"), Some(&Json::Bool(true)));
+    let v = json::parse(&p.e.value(ono.into(), "Gain").unwrap()).unwrap();
+    assert_eq!(text(v.get("state")), "stale");
+    assert_eq!(num(v.get("value")), 0.0);
+    turn(&mut p, root::unlock(ono));
+    let locked = p.changes_of("locked");
+    assert_eq!(locked.len(), 2, "{:?}", p.changes);
+    assert_eq!(locked[1].get("locked"), Some(&Json::Bool(false)));
+    let v = json::parse(&p.e.value(ono.into(), "Gain").unwrap()).unwrap();
+    assert_eq!(text(v.get("state")), "current");
+    assert_eq!(num(v.get("value")), -20.0);
+}

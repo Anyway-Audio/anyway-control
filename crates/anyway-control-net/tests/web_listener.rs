@@ -62,7 +62,7 @@ async fn amp(
     let gain = device
         .add(device.root(), "Gain", Gain::new("Gain", -80.0..=12.0, 0.0))
         .unwrap();
-    let (server, handle) = Server::builder(device)
+    let (server, handle) = Server::open_to_everyone(device)
         .tcp(loopback())
         .web(loopback(), WebOptions::new(FILES))
         .start()
@@ -354,7 +354,7 @@ async fn web_with(options: WebOptions) -> SocketAddr {
         DeviceInfo::default(),
         anyway_control_device::Limits::default(),
     );
-    let (server, _) = Server::builder(device)
+    let (server, _) = Server::open_to_everyone(device)
         .web(loopback(), options)
         .start()
         .await
@@ -673,28 +673,28 @@ async fn web_ports_are_held_to_the_rule_unless_private() {
         .rev()
         .find(|&p| std::net::TcpListener::bind(("127.0.0.1", p)).is_ok())
         .expect("a free port below 49152");
-    let e = Server::builder(dev())
+    let e = Server::open_to_everyone(dev())
         .web(at(outside), WebOptions::default())
         .start()
         .await
         .unwrap_err();
     assert_eq!(e.kind(), std::io::ErrorKind::InvalidInput);
     // A refused port is not a reason to fall back.
-    let e = Server::builder(dev())
+    let e = Server::open_to_everyone(dev())
         .web_or(at(outside), loopback(), WebOptions::default())
         .streams_only()
         .start()
         .await
         .unwrap_err();
     assert_eq!(e.kind(), std::io::ErrorKind::InvalidInput);
-    let (server, _) = Server::builder(dev())
+    let (server, _) = Server::open_to_everyone(dev())
         .web(loopback(), WebOptions::default())
         .start()
         .await
         .unwrap();
     assert!(DYNAMIC_PORTS.contains(&server.bound()[0].addr.port()));
     assert!(!server.bound()[0].private);
-    let (server, _) = Server::builder(dev())
+    let (server, _) = Server::open_to_everyone(dev())
         .web(at(outside), WebOptions::default().private())
         .start()
         .await
@@ -708,12 +708,13 @@ async fn web_ports_are_held_to_the_rule_unless_private() {
 async fn web_or_falls_back_when_the_port_is_taken() {
     let taken = in_range();
     let taken_addr = taken.local_addr().unwrap();
-    let (server, _) = Server::builder(Device::new(DeviceInfo::default(), Default::default()))
-        .web_or(taken_addr, loopback(), WebOptions::default())
-        .streams_only()
-        .start()
-        .await
-        .unwrap();
+    let (server, _) =
+        Server::open_to_everyone(Device::new(DeviceInfo::default(), Default::default()))
+            .web_or(taken_addr, loopback(), WebOptions::default())
+            .streams_only()
+            .start()
+            .await
+            .unwrap();
     let [Bound { kind, addr, .. }] = server.bound() else {
         panic!("{:?}", server.bound());
     };
@@ -723,16 +724,17 @@ async fn web_or_falls_back_when_the_port_is_taken() {
 
     // Free: the first address is used.
     let free = in_range().local_addr().unwrap();
-    let (server, _) = Server::builder(Device::new(DeviceInfo::default(), Default::default()))
-        .web_or(free, taken_addr, WebOptions::default())
-        .streams_only()
-        .start()
-        .await
-        .unwrap();
+    let (server, _) =
+        Server::open_to_everyone(Device::new(DeviceInfo::default(), Default::default()))
+            .web_or(free, taken_addr, WebOptions::default())
+            .streams_only()
+            .start()
+            .await
+            .unwrap();
     assert_eq!(server.bound()[0].addr, free);
 
     // Both taken: start fails; web (no fallback) on a taken port fails.
-    let err = Server::builder(Device::new(DeviceInfo::default(), Default::default()))
+    let err = Server::open_to_everyone(Device::new(DeviceInfo::default(), Default::default()))
         .web_or(taken_addr, taken_addr, WebOptions::default())
         .streams_only()
         .start()
@@ -740,7 +742,7 @@ async fn web_or_falls_back_when_the_port_is_taken() {
         .unwrap_err();
     assert_eq!(err.kind(), std::io::ErrorKind::AddrInUse);
     assert!(
-        Server::builder(Device::new(DeviceInfo::default(), Default::default()))
+        Server::open_to_everyone(Device::new(DeviceInfo::default(), Default::default()))
             .web(taken_addr, WebOptions::default())
             .start()
             .await
@@ -792,7 +794,7 @@ async fn an_origin_list_changed_while_serving() {
         .unwrap();
     let list = OriginList::new();
     list.insert("http://10.0.0.7:65080").unwrap();
-    let (server, handle) = Server::builder(device)
+    let (server, handle) = Server::open_to_everyone(device)
         .web(loopback(), WebOptions::new(FILES).listed(list.clone()))
         .start()
         .await
@@ -855,7 +857,7 @@ async fn the_admission_policy_sees_the_origin() {
     );
     let (tx, rx) = std::sync::mpsc::channel();
     let tx = std::sync::Mutex::new(tx);
-    let (server, handle) = Server::builder(device)
+    let (server, handle) = Server::open_to_everyone(device)
         .web(loopback(), WebOptions::new(FILES))
         .admission_policy(move |a: &Admission<'_>| {
             let seen = (

@@ -14,7 +14,7 @@ use anyway_control_device::ocp1::{
     decode_pdu, encode_pdu, Command, Framer, KeepAlive, Params, Pdu,
 };
 use anyway_control_device::{Device, DeviceInfo, Limits};
-use anyway_control_net::device::{serve_tcp, DeviceHandle, Server};
+use anyway_control_net::device::{DeviceHandle, Server};
 use std::net::SocketAddr;
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -42,7 +42,11 @@ fn device(limits: Limits) -> Device {
 /// Starts a server on an ephemeral port of 127.0.0.1, running in its own
 /// task.
 async fn start(limits: Limits) -> (SocketAddr, DeviceHandle) {
-    let (server, handle) = serve_tcp(device(limits), "127.0.0.1:0").await.unwrap();
+    let (server, handle) = Server::open_to_everyone(device(limits))
+        .tcp("127.0.0.1:0".parse().unwrap())
+        .start()
+        .await
+        .unwrap();
     let addr = server.local_addr();
     tokio::spawn(server.run());
     (addr, handle)
@@ -519,7 +523,7 @@ async fn r26_a_small_device_may_keep_no_last_bytes() {
     let mut limits = Limits::default();
     limits.max_sessions = 1;
     limits.min_idle_evict_ms = 0;
-    let (server, _handle) = Server::builder(device(limits))
+    let (server, _handle) = Server::open_to_everyone(device(limits))
         .tcp("127.0.0.1:0".parse().unwrap())
         .closing_limits(2, 0)
         .start()

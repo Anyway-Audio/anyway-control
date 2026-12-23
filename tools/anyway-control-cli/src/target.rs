@@ -87,7 +87,7 @@ mod tests {
     use anyway_control_device::controls::Mute;
     use anyway_control_device::{Block, Device, DeviceInfo};
     use anyway_control_net::controller::{connect_tcp, mirror_tcp, MirrorOptions};
-    use anyway_control_net::device::serve_tcp;
+    use anyway_control_net::device::Server;
     use std::time::Duration;
 
     /// Serves `dev` on an ephemeral port of 127.0.0.1, from a thread of its
@@ -100,7 +100,11 @@ mod tests {
                 .build()
                 .unwrap();
             runtime.block_on(async move {
-                let (server, _handle) = serve_tcp(dev, "127.0.0.1:0").await.unwrap();
+                let (server, _handle) = Server::open_to_everyone(dev)
+                    .tcp("127.0.0.1:0".parse().unwrap())
+                    .start()
+                    .await
+                    .unwrap();
                 tx.send(server.local_addr()).unwrap();
                 server.run().await.unwrap();
             });

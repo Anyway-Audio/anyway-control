@@ -1088,6 +1088,7 @@ impl Device {
         let (full, dropped) = self.subscriptions.deliver(
             events,
             &mut self.sessions,
+            self.tree.locks(),
             self.limits.max_queued_bytes,
             self.clock,
         );

@@ -4,6 +4,7 @@
 //! The subscription table, and delivering raised events to it as
 //! notifications.
 
+use crate::locks::{Locks, Readers};
 use crate::session::{QueueError, Session};
 use crate::{RaisedEvent, SessionId};
 use alloc::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -203,7 +204,34 @@ pub(crate) struct Subscriptions {
     disabler: Option<SessionId>,
     /// The objects that raised events while they were off.
     changed: BTreeSet<u32>,
+    /// The last change of each property that a LockNoReadWrite kept from
+    /// some session, to be sent when the lock lets it read again.
+    withheld: BTreeMap<(u32, PropertyId), Withheld>,
+    withheld_bytes: usize,
     max_per_session: usize,
+}
+
+/// A property change kept from the sessions a lock did not let read.
+#[derive(Debug)]
+struct Withheld {
+    event: RaisedEvent,
+    /// The one session that was sent it (the lockholder), if any.
+    seen: Option<SessionId>,
+}
+
+/// The most bytes of withheld property changes kept, and the most of them.
+/// Past either the change is not kept (and one kept for that property is
+/// dropped, never left to be sent as if it were the latest): the
+/// controllers then learn the value by reading.
+const WITHHELD_MAX_BYTES: usize = 64 * 1024;
+const WITHHELD_MAX: usize = 1024;
+
+/// Which of an event's subscribers it is queued for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Scope {
+    All,
+    Only(SessionId),
+    Except(Option<SessionId>),
 }
 
 impl Subscriptions {
@@ -214,6 +242,8 @@ impl Subscriptions {
             counts: BTreeMap::new(),
             disabler: None,
             changed: BTreeSet::new(),
+            withheld: BTreeMap::new(),
+            withheld_bytes: 0,
             max_per_session,
             datagrams: VecDeque::new(),
             datagram_bytes: 0,
@@ -399,21 +429,34 @@ impl Subscriptions {
     }
 
     /// Whether any subscription, of any session, matches an event
-    /// `event` of `emitter` with data `data` (two lookups).
+    /// `event` of `emitter` with data `data`, or a lock withheld an earlier
+    /// change of the same property (three lookups).
     pub(crate) fn wants(&self, emitter: u32, event: EventId, data: &[u8]) -> bool {
         self.held_back(emitter)
             || self.by_key.contains_key(&(emitter, event, None))
-            || changed_property(event, data)
-                .is_some_and(|p| self.by_key.contains_key(&(emitter, event, Some(p))))
+            || changed_property(event, data).is_some_and(|p| {
+                self.by_key.contains_key(&(emitter, event, Some(p)))
+                    || self.withheld.contains_key(&(emitter, p))
+            })
     }
 
-    /// Whether any subscription matches a change of property `property`
-    /// of `emitter` (two lookups).
+    /// Whether a change of property `property` of `emitter` must be
+    /// raised: a subscription matches it, or a lock withheld an earlier
+    /// change of it, which this one replaces even when nobody is subscribed
+    /// now (three lookups).
     pub(crate) fn wants_change(&self, emitter: u32, property: PropertyId) -> bool {
         let event = oca_root::EVENT_PROPERTY_CHANGED;
         self.held_back(emitter)
             || self.by_key.contains_key(&(emitter, event, None))
             || self.by_key.contains_key(&(emitter, event, Some(property)))
+            || self.withheld.contains_key(&(emitter, property))
+    }
+
+    /// Property `property` of `emitter` changed and the change could not
+    /// be raised (its value did not encode): what a lock withheld of it is
+    /// no longer its latest change.
+    pub(crate) fn change_lost(&mut self, emitter: u32, property: PropertyId) {
+        self.forget_withheld((emitter, property));
     }
 
     /// Queues a notification of each of `events`, in order, for every
@@ -426,6 +469,7 @@ impl Subscriptions {
         &mut self,
         events: &[RaisedEvent],
         sessions: &mut BTreeMap<SessionId, Session>,
+        locks: &Locks,
         max_queued_bytes: usize,
         now: u64,
     ) -> (Vec<SessionId>, u32) {
@@ -437,25 +481,86 @@ impl Subscriptions {
         };
         let mut full = BTreeSet::new();
         let mut dropped: u32 = 0;
+        let mut lock_changed = false;
         for raised in events {
             if self.held_back(raised.emitter) {
                 // Notifications are off: the event is not sent, only noted.
+                // What a lock withheld of that property is no longer its
+                // latest change, and is not to be sent at the lock's end.
                 self.changed.insert(raised.emitter);
+                if let Some(p) = changed_property(raised.event, &raised.data) {
+                    self.forget_withheld((raised.emitter, p));
+                }
                 continue;
             }
-            let plain = Some((raised.emitter, raised.event, None));
-            let filtered = changed_property(raised.event, &raised.data)
-                .map(|p| (raised.emitter, raised.event, Some(p)));
-            for key in [plain, filtered].into_iter().flatten() {
-                if let Some(holders) = self.by_key.get(&key) {
-                    let target = Target {
-                        sessions: &mut *sessions,
-                        full: &mut full,
-                        outbox: &mut outbox,
-                        max_queued_bytes,
-                        now,
-                    };
-                    dropped = dropped.saturating_add(Self::deliver_one(raised, holders, target));
+            let property = changed_property(raised.event, &raised.data);
+            // Under another session's LockNoReadWrite only the lockholder
+            // reads the object, and so only it is sent what the object
+            // raises; but for the lock state, which any session may read
+            // (GetLockState), and whose change says when to read again.
+            let readers = if property == Some(oca_root::PROP_LOCK_STATE) {
+                Readers::All
+            } else {
+                locks.readers(raised.emitter)
+            };
+            match property {
+                Some(oca_root::PROP_LOCK_STATE) => lock_changed = true,
+                // The latest change of the property, for those not sent it.
+                Some(p) => self.keep_withheld(raised, p, readers),
+                // An event that is not a property change is not kept.
+                None => {}
+            }
+            let scope = match readers {
+                Readers::All => Scope::All,
+                Readers::Only(s) => Scope::Only(s),
+                Readers::Nobody => continue,
+            };
+            let target = Target {
+                sessions: &mut *sessions,
+                full: &mut full,
+                outbox: &mut outbox,
+                max_queued_bytes,
+                now,
+            };
+            dropped = dropped.saturating_add(self.deliver_to(raised, property, scope, target));
+        }
+        if lock_changed {
+            // A lock began or ended: what it kept from a session that may
+            // read the object now is sent, after the lock state itself.
+            let keys: Vec<(u32, PropertyId)> = self.withheld.keys().copied().collect();
+            for key in keys {
+                let scope = match (locks.readers(key.0), self.withheld[&key].seen) {
+                    (Readers::All, seen) => Scope::Except(seen),
+                    (Readers::Only(s), seen) if seen != Some(s) => Scope::Only(s),
+                    _ => continue,
+                };
+                if self.held_back(key.0) {
+                    // Notifications are off: noted, and read after.
+                    self.changed.insert(key.0);
+                    self.forget_withheld(key);
+                    continue;
+                }
+                let target = Target {
+                    sessions: &mut *sessions,
+                    full: &mut full,
+                    outbox: &mut outbox,
+                    max_queued_bytes,
+                    now,
+                };
+                let kept = &self.withheld[&key];
+                dropped = dropped.saturating_add(self.deliver_to(
+                    &kept.event,
+                    Some(key.1),
+                    scope,
+                    target,
+                ));
+                match scope {
+                    Scope::Only(s) => {
+                        if let Some(kept) = self.withheld.get_mut(&key) {
+                            kept.seen = Some(s);
+                        }
+                    }
+                    _ => self.forget_withheld(key),
                 }
             }
         }
@@ -465,17 +570,105 @@ impl Subscriptions {
         (full.into_iter().collect(), dropped)
     }
 
+    /// Queues `raised` (a change of `property`, if it is one) for its
+    /// subscribers in `scope`; the number that did not encode.
+    fn deliver_to(
+        &self,
+        raised: &RaisedEvent,
+        property: Option<PropertyId>,
+        scope: Scope,
+        target: Target<'_>,
+    ) -> u32 {
+        let Target {
+            sessions,
+            full,
+            outbox,
+            max_queued_bytes,
+            now,
+        } = target;
+        let plain = Some((raised.emitter, raised.event, None));
+        let filtered = property.map(|p| (raised.emitter, raised.event, Some(p)));
+        let mut dropped: u32 = 0;
+        for key in [plain, filtered].into_iter().flatten() {
+            if let Some(holders) = self.by_key.get(&key) {
+                let target = Target {
+                    sessions: &mut *sessions,
+                    full: &mut *full,
+                    outbox: &mut *outbox,
+                    max_queued_bytes,
+                    now,
+                };
+                dropped =
+                    dropped.saturating_add(Self::deliver_one(raised, (holders, scope), target));
+            }
+        }
+        dropped
+    }
+
+    /// Keeps `raised`, a change of `property`, when `readers` kept it from
+    /// some session; a change every session is sent supersedes what was
+    /// kept.
+    fn keep_withheld(&mut self, raised: &RaisedEvent, property: PropertyId, readers: Readers) {
+        let key = (raised.emitter, property);
+        self.forget_withheld(key);
+        let seen = match readers {
+            Readers::All => return,
+            Readers::Only(s) => Some(s),
+            Readers::Nobody => None,
+        };
+        if self.withheld.len() >= WITHHELD_MAX
+            || self.withheld_bytes.saturating_add(raised.data.len()) > WITHHELD_MAX_BYTES
+        {
+            return;
+        }
+        self.withheld_bytes += raised.data.len();
+        self.withheld.insert(
+            key,
+            Withheld {
+                event: raised.clone(),
+                seen,
+            },
+        );
+    }
+
+    fn forget_withheld(&mut self, key: (u32, PropertyId)) {
+        if let Some(old) = self.withheld.remove(&key) {
+            self.withheld_bytes -= old.event.data.len();
+        }
+    }
+
     /// Queues `raised` for `holders` (all under one key); the number of
     /// notifications that did not encode. A session that is gone or is full is passed over with one jump past its
     /// holders, not a walk through them.
     fn deliver_one(
         raised: &RaisedEvent,
-        holders: &BTreeMap<Holder, Held>,
+        (holders, scope): (&BTreeMap<Holder, Held>, Scope),
         target: Target<'_>,
     ) -> u32 {
         let mut dropped: u32 = 0;
-        let mut rest = holders.range::<Holder, _>(..);
+        // One session's holders are side by side: only they are walked.
+        let only = match scope {
+            Scope::Only(s) => Some(s),
+            _ => None,
+        };
+        let mut rest = match only {
+            Some(s) => holders.range(Holder::first_of(s)..),
+            None => holders.range::<Holder, _>(..),
+        };
         while let Some((holder, held)) = rest.next() {
+            if only.is_some_and(|s| s != holder.session) {
+                break;
+            }
+            if scope == Scope::Except(Some(holder.session)) {
+                // It was sent this when it was raised.
+                match holder.session.0.checked_add(1) {
+                    Some(next) => {
+                        rest = holders.range(Holder::first_of(SessionId(next))..);
+                        continue;
+                    }
+                    None => break,
+                }
+            }
             #[cfg(test)]
             tests::count_visit();
             let session = match target.sessions.get_mut(&holder.session) {
@@ -854,7 +1047,7 @@ mod tests {
             })
             .collect();
         let (v0, c0) = (visits(), comparisons());
-        let (closing, dropped) = t.deliver(&events, &mut sessions, LIMIT, 0);
+        let (closing, dropped) = t.deliver(&events, &mut sessions, &Locks::new(), LIMIT, 0);
         let (spent_visits, spent_comparisons) = (visits() - v0, comparisons() - c0);
         assert_eq!((closing, dropped), (full, 0));
         let mut framer = anyway_control_ocp1::Framer::new(LIMIT);

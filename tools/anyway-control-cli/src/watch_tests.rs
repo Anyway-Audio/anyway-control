@@ -491,6 +491,40 @@ fn notifications_off_and_back_are_told() {
     assert_eq!(lines, ["# notifications back", "Ch 1/Gain.Gain = -7"]);
 }
 
+/// Another controller locks the gain against reading: it is told, nothing
+/// printed for it meanwhile, and the value once the lock has ended.
+#[test]
+fn another_controllers_lock_is_told_and_its_end() {
+    use anyway_control_client::generated::calls::oca_root as root;
+    let mut rig = Rig::new(MirrorLimits::default());
+    let mut run = all();
+    rig.started(&mut run);
+    let session = rig.dev.connect(0).unwrap().session;
+    let mut other = Connection::new(Limits::default(), 0);
+    let mut turn = |rig: &mut Rig, call| {
+        other.send(call, 0).unwrap();
+        rig.dev.receive(session, &other.transmit(), 0);
+    };
+    let gain = rig.gain.ono();
+    turn(&mut rig, root::set_lock_no_read_write(gain));
+    rig.dev.with(rig.gain, |g, cx| g.set(cx, -7.0)).unwrap();
+    rig.pump();
+    let changes = rig.changes();
+    let lines = feed(&mut run, &rig, changes);
+    assert!(
+        lines.contains(&"# locked by another controller: Ch 1/Gain".to_string()),
+        "{lines:?}"
+    );
+    assert!(!lines.iter().any(|l| l.contains("Gain.Gain")), "{lines:?}");
+    turn(&mut rig, root::unlock(gain));
+    rig.pump();
+    let changes = rig.changes();
+    let lines = feed(&mut run, &rig, changes);
+    let ended = lines.iter().position(|l| l == "# lock ended: Ch 1/Gain");
+    let value = lines.iter().position(|l| l == "Ch 1/Gain.Gain = -7");
+    assert!(ended.is_some() && ended < value, "{lines:?}");
+}
+
 /// The device ends the gain's subscription, and lets it be made again.
 #[test]
 fn an_ended_subscription_is_told_and_its_return() {

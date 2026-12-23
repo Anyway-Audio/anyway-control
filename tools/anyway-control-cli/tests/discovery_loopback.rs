@@ -95,7 +95,7 @@ fn amp(engine: AnywayEngine) -> (u16, watch::Receiver<AnnouncementState>) {
                     .add(block, "Level", LevelSensor::new("Level", -120.0..=20.0))
                     .unwrap();
             }
-            let (server, handle) = Server::builder(device)
+            let (server, handle) = Server::open_to_everyone(device)
                 .tcp("127.0.0.1:0".parse().unwrap())
                 .start()
                 .await
