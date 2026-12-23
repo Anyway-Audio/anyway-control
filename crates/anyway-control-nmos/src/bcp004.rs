@@ -633,6 +633,18 @@ impl StreamParams {
         }
         StreamParams(m)
     }
+
+    /// Sets what an SDP says of the packet time: its `a=ptime` and its
+    /// `a=maxptime`, in milliseconds. One the SDP does not give is left
+    /// as it was; a constraint on it then stays not evaluated.
+    pub fn set_packet_times(&mut self, ptime_ms: Option<f64>, maxptime_ms: Option<f64>) {
+        if let Some(t) = ptime_ms {
+            self.0.insert(PACKET_TIME.into(), ParamValue::Number(t));
+        }
+        if let Some(t) = maxptime_ms {
+            self.0.insert(MAX_PACKET_TIME.into(), ParamValue::Number(t));
+        }
+    }
 }
 
 /// Whether a stream satisfies a Receiver's Constraint Sets.
@@ -818,6 +830,29 @@ impl Verdict {
     /// [`Verdict::NotSatisfied`].
     pub fn is_refused(&self) -> bool {
         matches!(self, Verdict::NotSatisfied(_))
+    }
+
+    /// Whether this is the one doubt that reading the stream's SDP
+    /// settles: [`Verdict::Unknown`], nothing failed in the nearest set,
+    /// and all that was not evaluated in it is the packet time
+    /// ([`PACKET_TIME`], [`MAX_PACKET_TIME`]) for want of the stream's
+    /// value. A screen may show this lighter than any other doubt, and
+    /// evaluate again with the packet time once a person asks.
+    ///
+    /// `false` when the list of what was not evaluated is full
+    /// ([`MAX_NOT_EVALUATED`]): something else may have been cut off it.
+    pub fn only_packet_time_unknown(&self) -> bool {
+        match self {
+            Verdict::Unknown { not_evaluated, .. } => {
+                !not_evaluated.is_empty()
+                    && not_evaluated.len() < MAX_NOT_EVALUATED
+                    && not_evaluated.iter().all(|u| {
+                        u.why == Why::NoStreamValue
+                            && (u.parameter == PACKET_TIME || u.parameter == MAX_PACKET_TIME)
+                    })
+            }
+            _ => false,
+        }
     }
 }
 
@@ -1615,6 +1650,59 @@ mod tests {
                 preference: 0
             }
         );
+    }
+
+    #[test]
+    fn only_the_packet_time_not_known_is_a_doubt_of_its_own() {
+        let ptime_sets = || {
+            [ConstraintSet::labelled("p")
+                .sample_rates(&[48000])
+                .packet_times(&[1.0])
+                .with(
+                    MAX_PACKET_TIME,
+                    ParamConstraint::range(None, Some(ParamValue::Number(1.0))),
+                )]
+        };
+        let ptime = ptime_sets();
+        // No SDP read: both packet time constraints wait for it.
+        let v = evaluate(&ptime, &l24(2, 48000, None));
+        assert!(matches!(&v, Verdict::Unknown { not_evaluated, .. } if not_evaluated.len() == 2));
+        assert!(v.only_packet_time_unknown());
+        // With what the SDP says, a yes or a no, and neither is this
+        // doubt.
+        let read = |ptime: f64, maxptime: Option<f64>| {
+            let mut s = l24(2, 48000, None);
+            s.set_packet_times(Some(ptime), maxptime);
+            evaluate(&ptime_sets(), &s)
+        };
+        assert!(read(1.0, Some(1.0)).is_satisfied());
+        assert!(read(4.0, Some(4.0)).is_refused());
+        // An SDP with no `a=maxptime`: that constraint still waits, and
+        // it is still this doubt (nothing else is in the way).
+        let v = read(1.0, None);
+        assert!(matches!(&v, Verdict::Unknown { not_evaluated, .. } if not_evaluated.len() == 1));
+        assert!(v.only_packet_time_unknown());
+        // Something failed besides: a no, not this doubt.
+        assert!(!evaluate(&ptime, &l24(2, 44100, None)).only_packet_time_unknown());
+        // Another doubt beside it (a maker's parameter): the heavy one.
+        let more = [ptime[0].clone().with(
+            "urn:x-example:cap:format:thing",
+            ParamConstraint::any_of([ParamValue::Integer(1)]),
+        )];
+        let v = evaluate(&more, &l24(2, 48000, None));
+        assert!(matches!(v, Verdict::Unknown { .. }) && !v.only_packet_time_unknown());
+        // Another parameter of the stream not known: also the heavy one.
+        let mut s = l24(2, 48000, None);
+        s.0.remove(SAMPLE_RATE);
+        let v = evaluate(&ptime, &s);
+        assert!(matches!(v, Verdict::Unknown { .. }) && !v.only_packet_time_unknown());
+        // A packet time constraint that cannot be read is not settled by
+        // an SDP.
+        let odd = [ConstraintSet::from_json(&serde_json::json!({
+            "urn:x-nmos:cap:transport:packet_time": {"pattern": "x"}
+        }))];
+        let v = evaluate(&odd, &l24(2, 48000, None));
+        assert!(!v.only_packet_time_unknown(), "{v:?}");
     }
 
     #[test]

@@ -36,3 +36,71 @@ pub(crate) fn required<'de, T: serde::Deserialize<'de>, D: serde::Deserializer<'
 ) -> Result<Option<T>, D::Error> {
     <Option<T> as serde::Deserialize>::deserialize(d)
 }
+
+/// The first `N` elements of a list: the others are passed over and
+/// never held.
+#[cfg(feature = "controller")]
+#[derive(Debug)]
+pub(crate) struct First<T, const N: usize>(pub(crate) Vec<T>);
+
+#[cfg(feature = "controller")]
+impl<T, const N: usize> Default for First<T, N> {
+    fn default() -> Self {
+        First(Vec::new())
+    }
+}
+
+#[cfg(feature = "controller")]
+impl<'de, T: serde::Deserialize<'de>, const N: usize> serde::Deserialize<'de> for First<T, N> {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        struct Visit<T, const N: usize>(core::marker::PhantomData<T>);
+        impl<'de, T: serde::Deserialize<'de>, const N: usize> serde::de::Visitor<'de> for Visit<T, N> {
+            type Value = First<T, N>;
+            fn expecting(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+                f.write_str("a list")
+            }
+            fn visit_seq<A: serde::de::SeqAccess<'de>>(
+                self,
+                mut seq: A,
+            ) -> Result<Self::Value, A::Error> {
+                let mut first = Vec::new();
+                while first.len() < N {
+                    match seq.next_element()? {
+                        Some(v) => first.push(v),
+                        None => return Ok(First(first)),
+                    }
+                }
+                while seq.next_element::<serde::de::IgnoredAny>()?.is_some() {}
+                Ok(First(first))
+            }
+        }
+        d.deserialize_seq(Visit(core::marker::PhantomData))
+    }
+}
+
+/// At least the bytes a JSON text takes once read as a tree of
+/// `serde_json::Value`, on a 64-bit machine: a map allocates a node of
+/// 632 bytes for its first entry and one more for every 5 at worst, an
+/// array 4 values of 32 bytes and then doubles.
+#[cfg(feature = "controller")]
+pub(crate) fn weight(text: &str) -> usize {
+    let (mut sum, mut quoted, mut escaped) = (text.len(), false, false);
+    for b in text.bytes() {
+        if quoted {
+            quoted = escaped || b != b'"';
+            escaped = !escaped && b == b'\\';
+            continue;
+        }
+        sum += match b {
+            b'"' => {
+                quoted = true;
+                0
+            }
+            b'{' => 640,
+            b'[' => 128,
+            b',' => 160,
+            _ => 0,
+        };
+    }
+    sum
+}

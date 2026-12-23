@@ -8,6 +8,8 @@
 pub mod api;
 pub mod bcp002;
 pub mod bcp004;
+#[cfg(feature = "controller")]
+pub mod controller;
 pub mod guard;
 pub mod id;
 pub mod is04;
