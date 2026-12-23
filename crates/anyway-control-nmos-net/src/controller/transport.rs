@@ -47,6 +47,8 @@ pub struct Head {
     pub paging_until: Option<String>,
     /// `Location`.
     pub location: Option<String>,
+    /// `Retry-After`: what a busy device (`503`) asks, in seconds.
+    pub retry_after: Option<String>,
 }
 
 /// How an HTTP call ended.

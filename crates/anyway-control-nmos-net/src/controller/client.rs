@@ -125,6 +125,7 @@ fn head(h: &client::Head) -> Head {
         status: h.status,
         paging_until: field("X-Paging-Until"),
         location: field("Location"),
+        retry_after: field("Retry-After"),
     }
 }
 

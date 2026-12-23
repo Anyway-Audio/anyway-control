@@ -4677,3 +4677,295 @@ fn an_undo_to_off_is_judged_by_the_enable_and_the_sender_and_one_to_on_by_all() 
         }
     }
 }
+
+/// What a crowd of Receivers on one device, taken from Senders on one
+/// device (the same one, or another), came to, where a device answers `503`
+/// to the call that would be its ninth at once from one address (as
+/// Anyway's own do), or to every call (`busy`).
+struct Crowd {
+    take: Take,
+    /// How often a device was busy.
+    busy: usize,
+    /// The most calls out to one address at once, of those it took.
+    peak: usize,
+    patches: usize,
+    /// When each change was sent.
+    sent_at: Vec<Duration>,
+    /// When it was over.
+    ended: Duration,
+}
+
+#[derive(Clone, Copy, Default)]
+struct Busy {
+    /// The Senders' device is busy for good.
+    senders: bool,
+    /// The Receivers' device is busy for good, for reads.
+    receivers: bool,
+    /// What `Retry-After` is, if it says: otherwise the answer is a bare `503`.
+    after: Option<Duration>,
+    /// The device takes any number of calls at once.
+    unlimited: bool,
+}
+
+fn crowd(
+    count: usize,
+    same: bool,
+    delay: Duration,
+    config: &Config,
+    when: When,
+    busy: Busy,
+) -> Crowd {
+    let control = node().control();
+    let own = node().addr;
+    let host = if same {
+        "192.0.2.10:3212"
+    } else {
+        "192.0.2.50"
+    };
+    let ids: Vec<Uuid> = (0..count)
+        .map(|n| {
+            let mut id = [3; 16];
+            id[..8].copy_from_slice(&(n as u64).to_be_bytes());
+            Uuid::new_v4(id)
+        })
+        .collect();
+    let senders: Vec<Shown> = (0..count)
+        .map(|k| {
+            let id = Uuid::new_v4([k as u8 + 1; 16]);
+            let text = json!({"id": id, "device_id": Uuid::new_v4([7; 16]),
+                "manifest_href": format!("http://{host}/{k}.sdp")});
+            Shown::read(id, &text.to_string(), "Mic", None, ip("192.0.2.5"), &all).unwrap()
+        })
+        .collect();
+    let entries: Vec<Entry> = ids
+        .iter()
+        .zip(&senders)
+        .map(|(id, s)| Entry {
+            control: control.clone(),
+            side: Side::Receiver,
+            item: Item::connect(*id, s.clone(), SDP),
+        })
+        .collect();
+    let is = |id: Uuid| senders.iter().find(|s| s.sender == id).cloned();
+    let mut take = new_take(entries, when, None, config, &is).unwrap();
+    let (start, mut now) = (secs(10), secs(10));
+    let mut on: BTreeMap<String, Value> = BTreeMap::new();
+    let mut out: Vec<(Duration, Call, bool)> = Vec::new();
+    let (mut refused, mut peak, mut patches) = (0, 0, 0);
+    let mut sent_at = Vec::new();
+    for _ in 0..200_000 {
+        while let Some(call) = take.poll(now) {
+            let at = out.iter().filter(|(_, c, _)| c.addr == call.addr).count();
+            let file = call.target.ends_with(".sdp");
+            let for_good = (call.method == "GET" && !file && busy.receivers && call.addr == own)
+                || (file && busy.senders);
+            let full = (at >= 8 && !busy.unlimited) || for_good;
+            if !full {
+                peak = peak.max(at + 1);
+                if call.method != "GET" {
+                    patches += 1;
+                    sent_at.push(now);
+                }
+            } else {
+                refused += 1;
+            }
+            let ends = now
+                + if full {
+                    Duration::from_millis(2)
+                } else {
+                    delay
+                };
+            out.push((ends, call, full));
+        }
+        if take.is_done() || now > start + secs(900) {
+            break;
+        }
+        let next = out
+            .iter()
+            .map(|(at, ..)| *at)
+            .chain(take.wake_at(now))
+            .min();
+        let next = next.expect("not over, and nothing is awaited");
+        let ended = out.iter().position(|(at, ..)| *at <= next);
+        assert!(next > now || ended.is_some(), "it would spin at {now:?}");
+        now = next;
+        let Some(i) = ended else { continue };
+        let (_, call, full) = out.remove(i);
+        let id = call.target.split('/').nth_back(1).unwrap_or("").to_owned();
+        let yes = |body| Reply::Answer { status: 200, body };
+        let reply = match call.method {
+            _ if full => match busy.after {
+                Some(after) => Reply::Failed(Failure::Busy(after)),
+                None => Reply::Answer {
+                    status: 503,
+                    body: Vec::new(),
+                },
+            },
+            _ if call.target.ends_with(".sdp") => yes(SDP.as_bytes().to_vec()),
+            _ if call.target.ends_with("/single/receivers/") => {
+                let list: Vec<String> = ids.iter().map(|id| format!("{id}/")).collect();
+                yes(json!(list).to_string().into_bytes())
+            }
+            "POST" => {
+                let items: Value = serde_json::from_slice(call.body.as_ref().unwrap()).unwrap();
+                let each = items.as_array().unwrap().iter().map(|i| {
+                    on.insert(
+                        i["id"].as_str().unwrap().to_owned(),
+                        i["params"]["sender_id"].clone(),
+                    );
+                    json!({"id": i["id"], "code": 200})
+                });
+                yes(Value::from_iter(each).to_string().into_bytes())
+            }
+            "PATCH" => {
+                let body: Value = serde_json::from_slice(call.body.as_ref().unwrap()).unwrap();
+                on.insert(id, body["sender_id"].clone());
+                yes(Vec::new())
+            }
+            _ => {
+                let shows = Hall::shows(on.contains_key(&id));
+                let mut shows: Value = serde_json::from_slice(&shows).unwrap();
+                shows["sender_id"] = on.get(&id).cloned().unwrap_or(Value::Null);
+                yes(shows.to_string().into_bytes())
+            }
+        };
+        take.answer(now, call.id, reply);
+    }
+    Crowd {
+        take,
+        busy: refused,
+        peak,
+        patches,
+        sent_at,
+        ended: now - start,
+    }
+}
+
+#[test]
+fn fifty_receivers_of_fifty_senders_on_one_address_are_all_done_where_the_ninth_call_is_refused() {
+    // B-2026-12-23-take15: from 15 Receivers on, part or all was left
+    // undone with "the sender's device did not answer", because a device
+    // that answers eight calls from one address at once says `503` to the
+    // ninth, and a `503` to the read of a Sender's file ended the item.
+    let ms = Duration::from_millis;
+    for same in [false, true] {
+        for count in [10, 15, 30, 50] {
+            for delay in [ms(5), ms(100), ms(400)] {
+                let c = crowd(
+                    count,
+                    same,
+                    delay,
+                    &Config::default(),
+                    When::Now,
+                    Busy::default(),
+                );
+                let report = c.take.report();
+                println!(
+                    "same {same}, {count} receivers, {delay:?}: {} done, {} busy, at most {} at once, {:?}",
+                    report.done.len(),
+                    c.busy,
+                    c.peak,
+                    c.ended
+                );
+                assert_eq!(report.done.len(), count, "{same} {count} {delay:?}");
+                assert_eq!(c.busy, 0, "the bound leaves the device its room");
+                assert!(c.peak <= 6, "{}", c.peak);
+            }
+        }
+    }
+}
+
+#[test]
+fn a_device_that_is_busy_is_waited_for_and_asked_again() {
+    // Without the bound the same device says `503` to the ninth call: every
+    // one that was refused is asked again, and all are done in the end.
+    let ms = Duration::from_millis;
+    let mut config = Config::default();
+    config.per_address = 100;
+    for after in [None, Some(secs(2))] {
+        let busy = Busy {
+            after,
+            ..Busy::default()
+        };
+        let c = crowd(50, true, ms(100), &config, When::Now, busy);
+        let report = c.take.report();
+        println!(
+            "after {after:?}: {} done, {} busy, {:?}",
+            report.done.len(),
+            c.busy,
+            c.ended
+        );
+        assert!(c.busy > 0, "the device was full at times");
+        assert_eq!(report.done.len(), 50, "{after:?}");
+        assert!(report.not_done.is_empty());
+    }
+}
+
+#[test]
+fn a_device_that_is_busy_for_good_ends_the_item_and_says_so() {
+    let ms = Duration::from_millis;
+    for (busy, said) in [
+        (
+            Busy {
+                senders: true,
+                ..Busy::default()
+            },
+            "the sender's device was busy (503); nothing was sent",
+        ),
+        (
+            Busy {
+                receivers: true,
+                ..Busy::default()
+            },
+            "the device was busy (503); nothing was sent",
+        ),
+    ] {
+        let c = crowd(12, false, ms(20), &Config::default(), When::Now, busy);
+        let report = c.take.report();
+        assert_eq!(
+            (report.done.len(), report.not_done.len()),
+            (0, 12),
+            "{said}"
+        );
+        assert_eq!(c.patches, 0, "nothing was sent");
+        for line in &report.not_done {
+            assert_eq!(line.outcome.to_string(), said);
+        }
+        // Nothing to put back.
+        assert!(c.take.undo().entries.is_empty());
+        // Tried often enough to be sure, and not for ever.
+        assert!(c.ended >= secs(10) && c.ended <= secs(120), "{:?}", c.ended);
+    }
+}
+
+#[test]
+fn a_busy_device_is_not_waited_for_past_the_time_of_a_scheduled_take() {
+    let start = secs(10);
+    let due = start + secs(5);
+    let when = When::At { tai: tai(due), due };
+    for busy in [
+        Busy {
+            senders: true,
+            ..Busy::default()
+        },
+        Busy {
+            receivers: true,
+            ..Busy::default()
+        },
+    ] {
+        let c = crowd(
+            12,
+            false,
+            Duration::from_millis(20),
+            &Config::default(),
+            when,
+            busy,
+        );
+        let report = c.take.report();
+        assert_eq!(report.not_done.len(), 12);
+        assert_eq!(c.patches, 0);
+        assert!(c.sent_at.iter().all(|at| *at < due));
+        // Over before its time, and not late.
+        assert!(c.ended <= secs(5), "{:?}", c.ended);
+    }
+}

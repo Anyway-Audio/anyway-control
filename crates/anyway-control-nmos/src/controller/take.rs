@@ -54,6 +54,7 @@ use super::connect::{
     Reply, Side, When, FILE_EVERY,
 };
 use super::link::At;
+use super::mirror::Failure;
 use crate::id::Uuid;
 
 /// One change of a [`Take`].
@@ -214,6 +215,10 @@ pub struct Take {
     /// The operations in the order they are begun, and whose turn it is.
     turns: Vec<usize>,
     next: usize,
+    /// The calls that are out, and to which address: at most
+    /// `per_address` to each, of every kind and of every device together.
+    out: BTreeMap<CallId, IpAddr>,
+    per_address: usize,
 }
 
 /// The call numbers of one operation start at its place times this.
@@ -277,6 +282,8 @@ impl Take {
             order,
             list_age,
             next: 0,
+            out: BTreeMap::new(),
+            per_address: config.per_address.max(1),
         })
     }
 
@@ -338,16 +345,21 @@ impl Take {
         let full = self.places(now) >= DEVICES_AT_ONCE;
         for step in 0..n {
             let turn = (self.next + step) % n;
-            let op = &mut self.operations[self.turns[turn]];
-            if full && !op.is_busy() {
+            let at = self.turns[turn];
+            if full && !self.operations[at].is_busy() {
                 continue;
             }
-            while let Some(call) = match is {
-                Some(is) => op.poll_compared(now, is),
-                None => op.poll(now),
-            } {
+            loop {
+                self.hold_off();
+                let op = &mut self.operations[at];
+                let Some(call) = (match is {
+                    Some(is) => op.poll_compared(now, is),
+                    None => op.poll(now),
+                }) else {
+                    break;
+                };
                 if op.is_file(call.id) {
-                    match self.files.read(now, self.turns[turn], &call) {
+                    match self.files.read(now, at, &call) {
                         // It goes out.
                         Shared::Out => {}
                         // It is out already, for another device.
@@ -363,13 +375,35 @@ impl Take {
                         }
                     }
                 }
+                self.out.insert(call.id, call.addr.addr.ip());
+                self.hold_off();
                 // The next poll begins at the device after: no device
                 // waits for another's calls.
                 self.next = (turn + 1) % n;
                 return Some(call);
             }
         }
+        self.hold_off();
         None
+    }
+
+    /// Tells every device which addresses have all the calls out that
+    /// they may have, so that it asks nothing of them.
+    fn hold_off(&mut self) {
+        let mut each: BTreeMap<IpAddr, usize> = BTreeMap::new();
+        for ip in self.out.values() {
+            *each.entry(*ip).or_default() += 1;
+        }
+        let from = |most: usize| -> BTreeSet<IpAddr> {
+            each.iter()
+                .filter(|(_, n)| **n >= most)
+                .map(|(ip, _)| *ip)
+                .collect()
+        };
+        let (reads, requests) = (from(self.per_address), from(self.per_address + 1));
+        for op in &mut self.operations {
+            op.hold_off(reads.clone(), requests.clone());
+        }
     }
 
     /// How many devices have a place at `now`: those being read or sent
@@ -396,6 +430,8 @@ impl Take {
 
     /// Takes what came of a call.
     pub fn answer(&mut self, now: Duration, id: CallId, reply: Reply) {
+        self.out.remove(&id);
+        self.hold_off();
         for (at, id) in self.files.answered(id, &reply) {
             if let Some(op) = self.operations.get_mut(at) {
                 op.answer(now, id, reply.clone());
@@ -575,7 +611,11 @@ impl Files {
             return Vec::new();
         };
         file.call = None;
-        file.reply = Some(reply.clone());
+        // A busy device's answer is not what the others are told: they ask
+        // again themselves, when it said they may.
+        let busy = matches!(reply, Reply::Failed(Failure::Busy(_)))
+            || matches!(reply, Reply::Answer { status: 503, .. });
+        file.reply = (!busy).then(|| reply.clone());
         core::mem::take(&mut file.waiting)
     }
 }

@@ -293,6 +293,7 @@ impl Transport for Net {
                 status: r.status,
                 paging_until: field("X-Paging-Until"),
                 location: field("Location"),
+                ..Head::default()
             };
             if r.body.len() > call.limit {
                 return HttpEnd::TooLarge(head);
