@@ -18,11 +18,15 @@
 //! - `400` (or another undocumented `4xx`): that request is not tried
 //!   again until the resource changes ([`Event::Rejected`]).
 //! - `404` on a heartbeat: everything is registered again, in order.
-//! - `409`, a `5xx`, no connection or a timeout: the next registry; the
+//! - `409`: the registry holds the Node (or that resource) at another API
+//!   version, which its `Location` names. It is unregistered there and
+//!   registered again at v1.3, once ([`Registrar::answer_at`]). A `409`
+//!   again, or one that names no other version, counts as a failure:
+//! - a `5xx`, no connection or a timeout: the next registry; the
 //!   first call to it is a heartbeat, to learn whether the Node is still
 //!   held (a cluster). When every registry has failed, an exponential
 //!   backoff (1 s doubling to 64 s; IS-04 gives no numbers) until a
-//!   registry answers with something other than a `5xx`. Each wait is
+//!   registry has taken everything (after a `409`, a heartbeat too). Each wait is
 //!   drawn between half and all of that, from a seed (the node ID's by
 //!   default, or [`Registrar::set_seed`]), so nodes that failed together
 //!   do not retry in step.
@@ -31,15 +35,11 @@
 //!   registry answers the first heartbeat with 200.
 //! - Unregistration on shutdown: children before parents, the Node last.
 //!
-//! A `409` means the registry holds the Node at another API version.
-//! IS-04 asks the Node to unregister at that version first; this module
-//! speaks v1.3 only, so it moves on to the next registry instead.
-//!
 //! The caller's loop:
 //! ```text
 //! while let Some(call) = registrar.poll(now) {
 //!     let answer = do_http(call);          // with call.timeout
-//!     registrar.answer(now, answer);
+//!     registrar.answer_at(now, answer, location);  // the header, if any
 //! }
 //! sleep until registrar.wake_at(), or until something changes
 //! ```
@@ -174,8 +174,8 @@ pub enum Event {
         /// The status.
         status: u16,
     },
-    /// The registry already held the Node (`200` on first registration):
-    /// deleting it and registering again.
+    /// The registry already held the Node (`200` on first registration, or
+    /// `409`: at another API version): deleting it and registering again.
     StaleRecord(String),
     /// The registry no longer knows the Node (`404` on a heartbeat):
     /// registering everything again.
@@ -201,6 +201,8 @@ enum Op {
     Heartbeat,
     Post(Uuid),
     Delete(&'static str, Uuid),
+    /// A delete at the API version a `409` said it is held at.
+    Clear(String, &'static str, Uuid),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -237,9 +239,31 @@ pub struct Registrar {
     retry_at: Option<Duration>,
     held_before: bool,
     stale_deleted: bool,
+    /// The API version an old record of the Node is held at, if not ours.
+    stale_version: Option<String>,
+    /// What a `409` had deleted at another version since the last failure or
+    /// the last heartbeat taken: a second `409` is a failure.
+    cleared: BTreeSet<Uuid>,
     stopping: bool,
     stopped: bool,
     events: Vec<Event>,
+}
+
+/// The API version, other than ours, in the `Location` of a `409`. Nothing
+/// else of it is used: the call goes to the same registry and names our own
+/// resource, whatever it says.
+fn held_at(location: &str) -> Option<&str> {
+    let path = match location.split_once("://") {
+        Some((_, rest)) => &rest[rest.find('/')?..],
+        None => location,
+    };
+    let version = path
+        .strip_prefix("/x-nmos/registration/")?
+        .split('/')
+        .next()?;
+    let (major, minor) = version.strip_prefix('v')?.split_once('.')?;
+    let number = |s: &str| matches!(s.len(), 1 | 2) && s.bytes().all(|b| b.is_ascii_digit());
+    (number(major) && number(minor) && version != API_VERSION).then_some(version)
 }
 
 fn seed_of(id: &Uuid) -> u64 {
@@ -288,6 +312,8 @@ impl Registrar {
             retry_at: None,
             held_before: false,
             stale_deleted: false,
+            stale_version: None,
+            cleared: BTreeSet::new(),
             stopping: false,
             stopped: false,
             events: Vec::new(),
@@ -382,6 +408,7 @@ impl Registrar {
         }
         self.stopping = true;
         self.next_heartbeat = None;
+        self.cleared.clear();
         self.queue.clear();
         if self.link == Link::Up {
             let mut regs: Vec<&Registration> = self
@@ -467,7 +494,10 @@ impl Registrar {
                     Op::Post(self.node_id)
                 }
             }
-            Link::Stale => Op::Delete("nodes", self.node_id),
+            Link::Stale => match &self.stale_version {
+                Some(v) => Op::Clear(v.clone(), "nodes", self.node_id),
+                None => Op::Delete("nodes", self.node_id),
+            },
             _ if self.next_heartbeat.is_some_and(|h| now >= h) => Op::Heartbeat,
             _ => self.queue.pop_front()?,
         };
@@ -476,8 +506,18 @@ impl Registrar {
         Some(call)
     }
 
-    /// The answer to the last [`Call`], at time `now`.
+    /// The answer to the last [`Call`], at time `now`, for a caller that does
+    /// not read headers: a `409` then counts as a failure. See
+    /// [`answer_at`](Self::answer_at).
     pub fn answer(&mut self, now: Duration, answer: Answer) {
+        self.answer_at(now, answer, None);
+    }
+
+    /// The answer to the last [`Call`], at time `now`, with its `Location`
+    /// header if it had one: in a `409` it says at which API version the
+    /// registry holds the resource, so that it can be unregistered there
+    /// first (IS-04 "Node Encounters HTTP 409").
+    pub fn answer_at(&mut self, now: Duration, answer: Answer, location: Option<&str>) {
         let Some(op) = self.in_flight.take() else {
             return;
         };
@@ -489,20 +529,23 @@ impl Registrar {
             }
             return;
         };
-        if !matches!(answer, Answer::Status(500..=599) | Answer::Failed) {
-            self.backoff = BACKOFF_FIRST;
-        }
         let status = match answer {
             Answer::Status(s) => s,
             Answer::Failed => 0,
         };
+        let held = location.filter(|_| status == 409).and_then(held_at);
         if self.stopping {
-            self.answer_stopping(op, status);
+            self.answer_stopping(op, status, held);
             return;
+        }
+        if let Some(version) = held {
+            if self.clear(&op, version, &name) {
+                return;
+            }
         }
         match (op, status) {
             (op, 0 | 409 | 500..=599) => {
-                if self.link == Link::Up && !matches!(op, Op::Heartbeat) {
+                if self.link == Link::Up && !matches!(op, Op::Heartbeat | Op::Clear(..)) {
                     self.queue.push_front(op);
                 }
                 self.fail_over(now, name, answer);
@@ -510,7 +553,10 @@ impl Registrar {
             // The first call to a registry after another failed: 200 says
             // it still holds the Node and its resources.
             (Op::Heartbeat, 200) if self.link == Link::New => self.up(now, name, false),
-            (Op::Heartbeat, 200) => self.next_heartbeat = Some(now + self.interval),
+            (Op::Heartbeat, 200) => {
+                self.next_heartbeat = Some(now + self.interval);
+                self.cleared.clear();
+            }
             (Op::Heartbeat, 404) => {
                 if self.link == Link::Up {
                     self.interval = self.interval.min(DEFAULT_HEARTBEAT);
@@ -524,6 +570,7 @@ impl Registrar {
                 if id == self.node_id && self.link == Link::New && !self.stale_deleted =>
             {
                 self.stale_deleted = true;
+                self.stale_version = None;
                 self.link = Link::Stale;
                 self.events.push(Event::StaleRecord(name));
             }
@@ -534,13 +581,14 @@ impl Registrar {
             (Op::Post(id), 200 | 201) => {
                 self.registered.insert(id);
             }
-            (Op::Delete(_, id), _) if self.link == Link::Stale => {
+            (Op::Delete(_, id) | Op::Clear(_, _, id), _) if self.link == Link::Stale => {
                 // Gone (or as gone as this registry will make it): register
                 // again, which should now answer 201.
                 self.registered.remove(&id);
+                self.stale_version = None;
                 self.link = Link::New;
             }
-            (Op::Delete(_, id), s) => {
+            (Op::Delete(_, id) | Op::Clear(_, _, id), s) => {
                 self.registered.remove(&id);
                 if !matches!(s, 200..=299 | 404) {
                     self.events.push(Event::Rejected { id, status: s });
@@ -553,11 +601,54 @@ impl Registrar {
                 self.events.push(Event::Rejected { id, status: s });
             }
         }
+        // Everything is registered: the next trouble starts from the first
+        // wait. Not before, or a registry that takes the Node and never what
+        // follows it would be asked again and again after the shortest one;
+        // and after a `409` not before a heartbeat is taken too, for one that
+        // takes everything and answers `409` to each heartbeat.
+        if self.link == Link::Up && self.queue.is_empty() && self.cleared.is_empty() {
+            self.backoff = BACKOFF_FIRST;
+        }
     }
 
-    fn answer_stopping(&mut self, op: Op, status: u16) {
+    /// After a `409`: `op`'s resource is held at `version`. Plans its delete
+    /// there and `op` again after it. False if that was done already.
+    fn clear(&mut self, op: &Op, version: &str, registry: &str) -> bool {
+        let (plural, id) = match op {
+            Op::Heartbeat => ("nodes", self.node_id),
+            Op::Post(id) => match self.resources.get(id) {
+                Some(r) => (r.plural(), *id),
+                None => return false,
+            },
+            Op::Delete(plural, id) => (*plural, *id),
+            Op::Clear(..) => return false,
+        };
+        if !self.cleared.insert(id) {
+            return false;
+        }
+        if id == self.node_id {
+            // With it goes all below it: everything is registered again.
+            self.events.push(Event::StaleRecord(registry.to_string()));
+            self.reregister();
+            self.link = Link::Stale;
+            self.stale_version = Some(version.to_string());
+            return true;
+        }
+        if matches!(op, Op::Post(_)) {
+            self.queue.push_front(op.clone());
+        }
+        self.queue
+            .push_front(Op::Clear(version.to_string(), plural, id));
+        true
+    }
+
+    fn answer_stopping(&mut self, op: Op, status: u16, held: Option<&str>) {
         match (op, status) {
-            (Op::Delete(_, id), 200..=299 | 404) => {
+            (Op::Delete(plural, id), 409) if held.is_some() && self.cleared.insert(id) => {
+                let version = held.unwrap_or_default().to_string();
+                self.queue.push_front(Op::Clear(version, plural, id));
+            }
+            (Op::Delete(_, id) | Op::Clear(_, _, id), 200..=299 | 404) => {
                 self.registered.remove(&id);
             }
             // A registration that was out when shutdown began: delete it.
@@ -620,9 +711,12 @@ impl Registrar {
         self.held_before = false;
         self.stale_deleted = false;
         self.registered.clear();
+        // Refused, perhaps, since what it belongs to was gone: all of it is
+        // sent again (IS-04 "Node Encounters HTTP 404 On Heartbeat").
+        self.rejected.clear();
         self.next_heartbeat = None;
         self.queue
-            .retain(|op| !matches!(op, Op::Post(_) | Op::Delete(..)));
+            .retain(|op| !matches!(op, Op::Post(_) | Op::Delete(..) | Op::Clear(..)));
     }
 
     fn fail_over(&mut self, now: Duration, name: String, answer: Answer) {
@@ -633,6 +727,10 @@ impl Registrar {
         self.failed.insert(name);
         self.link = Link::New;
         self.stale_deleted = false;
+        // What another version held was this registry's.
+        self.stale_version = None;
+        self.cleared.clear();
+        self.queue.retain(|op| !matches!(op, Op::Clear(..)));
         self.next_heartbeat = None;
         self.current = self.pick();
         if self.current.is_none() && !self.registries.is_empty() {
@@ -695,6 +793,11 @@ impl Registrar {
                     .and_then(|r| serde_json::to_vec(r).ok()),
             ),
             Op::Delete(plural, id) => ("DELETE", format!("{base}/resource/{plural}/{id}"), None),
+            Op::Clear(version, plural, id) => (
+                "DELETE",
+                format!("/x-nmos/registration/{version}/resource/{plural}/{id}"),
+                None,
+            ),
         };
         Call {
             registry,

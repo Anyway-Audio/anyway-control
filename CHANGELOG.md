@@ -9,8 +9,6 @@ note were written under the old names and stay as written.
 
 ## Unreleased
 
-- **Security** (`anyway-control-net`, features `websocket` and `web`): a WebSocket that sends pings, pongs or empty messages without end is closed with 1008. Each ping is answered, so that a few connections could slow every session of a device. A connection has 60 of them when it is new (`ws::IDLE_FRAMES`) and 10 more each second, of which it keeps up to 600: a client that pings ten times a second notices nothing. The same holds for a controller's WebSocket to a device.
-
 ## 0.1.0-beta.11 (2026-12-23), IS-12 status monitoring, IS-08 channel mapping, IS-09 system settings, the controller's side of NMOS (a library, no network client yet)
 
 The nine crates on crates.io move to `0.1.0-beta.11` together, each requiring the others at exactly that version. `anyway-dns`, `anyway-http` and `anyway-trust`, crates of Anyway Base, are now required at `0.1.0-beta.11`.
@@ -44,6 +42,15 @@ Each, in full:
   - `anyway-nmos-registry --system FILE` serves a System API beside the registry, advertised as `_nmos-system._tcp` with `--announce`. `registry::Config` has a field `system`. **Breaking** (`anyway-control-nmos-net`, not published): `announce::start` takes whether to advertise one.
   - `registration::Registrar`: a call is given up after 5 s at most, however long the heartbeat interval, and a registry that forgets the Node under a longer interval is sent heartbeats every 5 s again. `registration::Registry::from_txt`: the first of a repeated TXT key counts (RFC 6763).
 - **Added** (`anyway-control-face`): a stream that is on and that the device does not run, because its limit is reached, has a state of its own: `Fine::Held` (8), `SendFine::Held` (12), and `ErrorHalt` with code 6 in the endpoint's standard status. Before, a device could only report it as disabled. Both enums are `#[non_exhaustive]`, so a new variant breaks no match of yours.
+
+### Fixed
+
+- **Security** (`anyway-control-net`, features `websocket` and `web`): a WebSocket that sends pings, pongs or empty messages without end is closed with 1008. Each ping is answered, so that a few connections could slow every session of a device. A connection has 60 of them when it is new (`ws::IDLE_FRAMES`) and 10 more each second, of which it keeps up to 600: a client that pings ten times a second notices nothing. The same holds for a controller's WebSocket to a device.
+- **Fixed** (`anyway-control-net`): a controller that kept its keep-alive was closed for silence when the server's own turn took over three of its intervals. The server reads each connection once in a turn, then judges silence; it stamped what it read with the time before the reads but judged silence by a later clock, so a turn made long by a flood answered, or by a command that takes long, closed a controller it had just read from. Silence is now judged at the time of the turn's reads; a session really silent is closed one turn later at most. The code is the same in `0.1.0-beta.10` and before, so those have it. Test: `a_long_turn_does_not_close_the_controller_it_has_just_read` (and its other half, `a_really_silent_controller_is_closed_one_turn_after_a_long_one`).
+- **Fixed** (`anyway-control-nmos`): `registration::Registrar` after a `409`. The Node is unregistered at the API version the registry's `Location` names and registered again at v1.3, as IS-04 requires, and so is any resource below it; before, it was never unregistered. Give the header with the new `Registrar::answer_at`; without it a `409` counts as a failure, as before.
+- **Fixed** (`anyway-control-nmos`): `api::Api` names a Receiver in a Sender's IS-04 subscription only for an active unicast Sender, as IS-04 requires; for a multicast one it is null, whatever `receiver_id` IS-05 was given (`/active` shows that).
+- **Fixed** (`anyway-control-nmos`): the wait between rounds of failure grows, to 64 s, for every refusal, until everything is registered (after a `409`, until a heartbeat is taken too). It went back to 1 s after any answer that was not a `5xx`, so a single registry that answered `409` was asked about 4,800 times in an hour.
+- **Fixed** (`anyway-control-nmos`): a resource that changed at a registry that had restarted empty, before the next heartbeat, was refused there (`400`, no parent) and then left out when everything was registered again, until it changed once more. It is registered again with the rest.
 
 ### Changed
 

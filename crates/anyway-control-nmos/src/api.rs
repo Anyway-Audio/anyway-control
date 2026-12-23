@@ -37,9 +37,9 @@ use crate::is04::{
     SenderSubscription, Source,
 };
 use crate::is05::{
-    parse_bulk, ActivationMode, ActivationResponse, ApiVersion, BulkItem, Connection, NmosError,
-    Pending, ReceiverLeg, ReceiverPatch, ReceiverStaged, Response, SenderPatch, SenderStaged,
-    Staging, TransportFile,
+    parse_bulk, ActivationMode, ActivationResponse, ApiVersion, BulkItem, Connection, IpOrAuto,
+    NmosError, Pending, ReceiverLeg, ReceiverPatch, ReceiverStaged, Response, SenderPatch,
+    SenderStaged, Staging, TransportFile,
 };
 use crate::tai::TaiTime;
 
@@ -415,6 +415,18 @@ pub struct Activated {
     pub result: Result<TaiTime, NmosError>,
 }
 
+/// What a Sender's IS-04 subscription names as its Receiver. IS-04
+/// "Behaviour: Nodes": null, but for an active Sender that sends unicast to an
+/// NMOS Receiver; anyone may listen to a multicast one. IS-05's `/active`
+/// shows the `receiver_id` it was given either way.
+fn subscribed(active: &SenderStaged) -> Option<Uuid> {
+    let to = active.transport_params.first()?.destination_ip;
+    let unicast = matches!(to, Some(IpOrAuto::Ip(ip)) if !ip.is_multicast());
+    active
+        .receiver_id
+        .filter(|_| unicast && active.master_enable)
+}
+
 impl Api {
     /// A handler for these resources and CORS policy, with no Connection
     /// API resources yet (add them with [`add_sender`](Self::add_sender)
@@ -558,7 +570,7 @@ impl Api {
     pub fn set_sender_active(&mut self, id: Uuid, params: SenderStaged, now: TaiTime) {
         if let Some(s) = self.senders.get_mut(&id) {
             let sub = SenderSubscription {
-                receiver_id: params.receiver_id,
+                receiver_id: subscribed(&params),
                 active: params.master_enable,
             };
             let differs = s.active.params != params;
@@ -936,7 +948,7 @@ impl Api {
     ) -> Result<TaiTime, NmosError> {
         let Applied { params: active, at } = face.activate_sender(id, params, p.activation_time)?;
         let sub = SenderSubscription {
-            receiver_id: active.receiver_id,
+            receiver_id: subscribed(&active),
             active: active.master_enable,
         };
         if let Some(s) = self.senders.get_mut(&id) {
