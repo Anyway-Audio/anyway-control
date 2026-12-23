@@ -252,9 +252,9 @@ dependencies = [
 
 [[package]]
 name = "anyway-http"
-version = "0.1.0-beta.12"
+version = "0.1.0-beta.14"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "45d4e01fe89ed4df68e31b8530c5c1a3520c1ba13057d92ce8b9d72960debded"
+checksum = "076658872c822636e4ef18ec6f640cf8b41d8fa73110b551bd0cf46918edb476"
 dependencies = [
  "base64ct",
  "httparse",
@@ -262,6 +262,7 @@ dependencies = [
  "ring",
  "socket2",
  "tokio",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]
