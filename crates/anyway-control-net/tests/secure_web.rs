@@ -22,7 +22,7 @@ use anyway_control_net::secure::controller::{ask_over, connect_unverified, prove
 use anyway_control_net::secure::trust::DeviceKey;
 use anyway_control_net::secure::{Book, Memory, Mode, Role, Security};
 use anyway_control_net::web::WebOptions;
-use anyway_control_net::ws::{WsStream, SECURE_SUBPROTOCOL, SUBPROTOCOL};
+use anyway_control_net::ws::{WsStream, MAX_SECURE_MESSAGE_BYTES, SECURE_SUBPROTOCOL, SUBPROTOCOL};
 use futures_util::{SinkExt, StreamExt};
 use std::net::{Ipv4Addr, SocketAddr};
 use std::time::{Duration, Instant};
@@ -245,7 +245,7 @@ async fn the_strict_mode_has_no_page() {
 #[tokio::test]
 async fn messages_are_cut_anywhere() {
     let rig = serve(8).await;
-    for cut in [1, 7, 4096, 65_536] {
+    for cut in [1, 7, 4096, MAX_SECURE_MESSAGE_BYTES] {
         let ws = open(&rig).await;
         let (ours, theirs) = tokio::io::duplex(1 << 16);
         tokio::spawn(async move {
@@ -255,14 +255,13 @@ async fn messages_are_cut_anywhere() {
                 let mut buf = vec![0; 65_536];
                 while let Ok(n @ 1..) = from.read(&mut buf).await {
                     for part in buf[..n].chunks(cut) {
-                        // An empty one and a ping between mean nothing.
                         let part = Bytes::copy_from_slice(part);
-                        for m in [Message::Binary(part), Message::Binary(Bytes::new())] {
-                            if out.send(m).await.is_err() {
-                                return;
-                            }
+                        if out.send(Message::Binary(part)).await.is_err() {
+                            return;
                         }
                     }
+                    // An empty one and a ping between mean nothing.
+                    let _ = out.send(Message::Binary(Bytes::new())).await;
                     let _ = out.send(Message::Ping(Bytes::new())).await;
                 }
             };
@@ -334,6 +333,168 @@ async fn what_is_no_handshake_is_closed() {
         assert!(took < Duration::from_millis(2500), "{took:?}");
     }
     set(&session(&rig, &key()).await, rig.gain).await.unwrap();
+}
+
+/// Pings, which the server would have to answer, and empty messages: a few
+/// while it is no session, then it is closed. A session may send them as it
+/// likes.
+#[tokio::test]
+async fn frames_with_nothing_in_them_do_not_wait() {
+    let rig = serve(8).await;
+    for message in [
+        Message::Ping(Bytes::new()),
+        Message::Pong(Bytes::new()),
+        Message::Binary(Bytes::new()),
+    ] {
+        for (many, stays) in [(8, true), (9, false)] {
+            let mut ws = open(&rig).await;
+            let from = Instant::now();
+            for _ in 0..many {
+                let _ = ws.send(message.clone()).await;
+            }
+            if stays {
+                // Its first message is waited for as before.
+                prove_over(WsStream::new(ws), &key()).await.unwrap();
+            } else {
+                end(&mut ws).await;
+                assert!(from.elapsed() < Duration::from_millis(700), "{message:?}");
+            }
+        }
+    }
+    // In the handshake too: the first message and then pings.
+    let mut ws = open(&rig).await;
+    let from = Instant::now();
+    let mut lent = Lent(&mut ws);
+    // Only begun: what answers it is not read.
+    let _ = timeout(Duration::ZERO, prove_over(&mut lent, &key())).await;
+    for _ in 0..20 {
+        let _ = ws.send(Message::Ping(Bytes::new())).await;
+    }
+    end(&mut ws).await;
+    assert!(
+        from.elapsed() < Duration::from_secs(2),
+        "{:?}",
+        from.elapsed()
+    );
+
+    // A session has what any WebSocket has.
+    let ws = open(&rig).await;
+    let (mut out, inn) = ws.split();
+    let (ours, theirs) = tokio::io::duplex(1 << 16);
+    let (mut from, mut to) = tokio::io::split(theirs);
+    tokio::spawn(async move {
+        let mut inn = inn;
+        while let Some(Ok(m)) = inn.next().await {
+            if let Message::Binary(b) = m {
+                let _ = to.write_all(&b).await;
+            }
+        }
+    });
+    let (tell, mut told) = tokio::sync::mpsc::channel(1);
+    tokio::spawn(async move {
+        let mut buf = vec![0; 4096];
+        loop {
+            tokio::select! {
+                n = from.read(&mut buf) => match n {
+                    Ok(n @ 1..) => {
+                        let part = Bytes::copy_from_slice(&buf[..n]);
+                        let _ = out.send(Message::Binary(part)).await;
+                    }
+                    _ => return,
+                },
+                Some(pings) = told.recv() => for _ in 0..pings {
+                    let _ = out.send(Message::Ping(Bytes::new())).await;
+                },
+            }
+        }
+    });
+    let (tls, _) = prove_over(ours, &key()).await.unwrap();
+    let c = connect_stream(tls, ClientLimits::default());
+    set(&c, rig.gain).await.unwrap();
+    tell.send(50).await.unwrap();
+    sleep(Duration::from_millis(100)).await;
+    set(&c, rig.gain).await.unwrap();
+    tell.send(100).await.unwrap();
+    timeout(PATIENCE, c.closed()).await.expect("still open");
+}
+
+/// What a WebSocket may hold before anybody knows who it is: a message of
+/// 20 KiB, where a plain one may have 64.
+#[tokio::test]
+async fn a_message_has_room_for_a_record() {
+    let rig = serve(8).await;
+    let mut ws = open(&rig).await;
+    let long = vec![0x16; MAX_SECURE_MESSAGE_BYTES + 1];
+    ws.send(Message::Binary(long.into())).await.unwrap();
+    assert_eq!(end(&mut ws).await, None, "closed with no session");
+    // The frame's head is enough: its bytes are not waited for.
+    let mut s = open(&rig).await;
+    let head = [0x82, 0xff, 0, 0, 0, 0, 0, 0, 0x80, 0, 0, 0, 0, 0];
+    let from = Instant::now();
+    s.get_mut().write_all(&head).await.unwrap();
+    end(&mut s).await;
+    assert!(from.elapsed() < Duration::from_millis(700));
+}
+
+/// The mode is turned strict while a WebSocket waits, or runs its
+/// handshake: it is closed, as the plain ones are and as one that comes now.
+#[tokio::test]
+async fn who_waits_when_the_mode_turns_strict_is_closed() {
+    let rig = serve(8).await;
+    let _admin = pair(&rig, &key(), Role::Admin).await;
+    let mut waits = open(&rig).await;
+    let mut runs = open(&rig).await;
+    // Its first message only: what answers that is left.
+    let mut lent = Lent(&mut runs);
+    let _ = timeout(Duration::ZERO, prove_over(&mut lent, &key())).await;
+    sleep(Duration::from_millis(50)).await;
+    let port = TcpStream::connect(rig.secure).await.unwrap();
+    rig.security.set_mode(Mode::SecureStrict).unwrap();
+    let from = Instant::now();
+    end(&mut waits).await;
+    end(&mut runs).await;
+    assert!(
+        from.elapsed() < Duration::from_millis(500),
+        "{:?}",
+        from.elapsed()
+    );
+    // The secure port's are not touched.
+    let (tls, _) = prove_over(port, &key()).await.unwrap();
+    drop(tls);
+}
+
+/// What a host's policy calls the way a secure session came changes nothing:
+/// it can ask to pair, and is known for what it is.
+#[tokio::test]
+async fn a_policy_does_not_say_which_way_it_came() {
+    for named in [Via::WebSocket, Via::Tcp, Via::Other] {
+        let security = Security::new("Rack", key(), Vec::new(), Book::default(), Memory);
+        let security = security.unwrap().trust_this_machine(false);
+        let dev = Device::new(DeviceInfo::default(), Limits::default());
+        let (server, handle) = Server::secured(dev, security)
+            .web((Ipv4Addr::LOCALHOST, 0).into(), WebOptions::default())
+            .secure_tcp((Ipv4Addr::LOCALHOST, 0).into())
+            .admission_policy(move |a| {
+                let mut grant = a.grant(anyway_control_device::Access::Full);
+                grant.via = named;
+                grant
+            })
+            .start()
+            .await
+            .unwrap();
+        let at = |kind| server.bound().iter().find(|b| b.kind == kind).unwrap().addr;
+        let (web, secure) = (at(ListenerKind::WebSocket), at(ListenerKind::Tls));
+        tokio::spawn(server.run());
+        let ws = upgrade(web, SECURE_SUBPROTOCOL, None).await.unwrap();
+        let (tls, channel) = prove_over(WsStream::new(ws), &key()).await.unwrap();
+        let page = ask_over(tls, channel, "Phone", None, ClientLimits::default()).await;
+        let (tls, channel) = connect_unverified(secure, &key()).await.unwrap();
+        let port = ask_over(tls, channel, "Laptop", None, ClientLimits::default()).await;
+        assert!(page.is_ok() && port.is_ok(), "{named:?}");
+        let ways = |d: &mut Device| d.grants().map(|(_, g)| g.via).collect::<Vec<_>>();
+        let ways = handle.with(ways).await.unwrap();
+        assert_eq!(ways, [Via::WebSocketTls, Via::Tls], "{named:?}");
+    }
 }
 
 /// WebSockets and the secure port's connections share the places: one

@@ -91,7 +91,8 @@ enum Stream {
     /// Looked at, and left with the system.
     Tcp(TcpStream),
     /// Read, as a WebSocket's frames cannot be looked at; given to the
-    /// handshake again. Never more than one first record.
+    /// handshake again. Never more than the longest first record, with what
+    /// may follow a shorter one.
     #[cfg(feature = "web")]
     Ws(Box<dyn ByteStream>, Vec<u8>),
 }
@@ -290,7 +291,17 @@ impl Handshakes {
         mut done: impl FnMut(Secured, SocketAddr, Way, Channel),
     ) -> bool {
         let waited = self.waiting.len();
+        // A mode turned strict since they came: closed as a plain one is,
+        // and as one that comes now.
+        let goes = |peer: SocketAddr, way: &Way| {
+            way.close.is_some() && security.drops_plain(peer.ip().to_canonical().is_loopback())
+        };
+        let ran = self.running.len();
+        self.running.retain(|s| !goes(s.peer, &s.way));
         self.waiting.retain_mut(|slot| {
+            if goes(slot.peer, &slot.way) {
+                return false;
+            }
             if slot.step.ready {
                 return true;
             }
@@ -311,7 +322,7 @@ impl Handshakes {
             let _ = slot.timer.as_mut().poll(cx);
             Instant::now() < slot.step.until
         });
-        let mut progressed = self.waiting.len() < waited;
+        let mut progressed = self.waiting.len() < waited || self.running.len() < ran;
         for _ in 0..BEGUN_PER_TURN {
             // One of the addresses known first.
             let ready = self

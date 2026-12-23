@@ -50,6 +50,8 @@ use crate::peer::{report_to_stderr, Gate, Policy, Reporter};
 pub use crate::peer::{Admission, IpPrefix, PeerFilter, PeerInfo, Refused};
 #[cfg(feature = "web")]
 use crate::web::WebOptions;
+#[cfg(feature = "secure")]
+use anyway_control_device::Via;
 use anyway_control_device::{Access, Datagram, Device, Grant, SessionId};
 use std::collections::VecDeque;
 use std::future::{poll_fn, Future};
@@ -1191,9 +1193,9 @@ struct Newcomer<'a> {
     /// What the access policy, or who handed the stream over, grants.
     grant: Grant,
     security: &'a Secured,
-    /// What its handshake proved.
+    /// What its handshake proved, and the way it came.
     #[cfg(feature = "secure")]
-    channel: Option<crate::secure::trust::Channel>,
+    channel: Option<(crate::secure::trust::Channel, Via)>,
     /// The host handed the stream over and said who it is.
     #[cfg(feature = "secure")]
     vouched: bool,
@@ -1445,14 +1447,23 @@ impl State {
                     } = way;
                     let origin = origin.as_deref();
                     let key = Some(channel.peer.0);
+                    let way = match bound.kind {
+                        #[cfg(feature = "web")]
+                        ListenerKind::WebSocket => Via::WebSocketTls,
+                        _ => Via::Tls,
+                    };
                     let who = Newcomer {
-                        channel: Some(channel),
+                        channel: Some((channel, way)),
                         #[cfg(feature = "web")]
                         foreign_page: origin.is_some_and(|o| !crate::secure::is_own_page(o)),
                         ..Newcomer::new(grant_of(policy, from, bound, origin, key), security)
                     };
                     match seat(device, connections, closing, who, now) {
                         Some(session) => {
+                            #[cfg(feature = "web")]
+                            if let Some(close) = &close {
+                                close.session();
+                            }
                             connections.push(Connection::new(session, Box::new(stream), close))
                         }
                         None => {
@@ -1486,14 +1497,17 @@ impl State {
             progressed |= pool.poll(cx, |mut ws, from, origin, secure| {
                 // Not a session yet: it waits in the same places as those of
                 // the secure listener, and is polled at the next turn.
-                #[cfg(feature = "secure")]
-                if let (true, Some(security)) = (secure, security) {
-                    let close = ws.bad_data();
-                    handshakes.offer_ws(Box::new(ws), close, from, bound, origin, security);
+                if secure {
+                    #[cfg(feature = "secure")]
+                    if let Some(security) = security {
+                        ws.waits();
+                        let close = ws.bad_data();
+                        handshakes.offer_ws(Box::new(ws), close, from, bound, origin, security);
+                    }
+                    // Without secure control none is agreed: were one, it
+                    // ends here, and is never a plain session.
                     return;
                 }
-                #[cfg(not(feature = "secure"))]
-                let _ = secure;
                 let who = Newcomer {
                     #[cfg(feature = "secure")]
                     foreign_page: origin.is_some_and(|o| !crate::secure::is_own_page(o)),

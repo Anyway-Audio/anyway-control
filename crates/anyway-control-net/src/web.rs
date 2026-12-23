@@ -1083,11 +1083,15 @@ where
                 );
                 Ok::<Response, ErrorResponse>(response)
             };
-            let handshake = tokio_tungstenite::accept_hdr_async_with_config(
-                replay,
-                callback,
-                Some(server_config()),
-            );
+            #[cfg(feature = "secure")]
+            let config = match protocol == Some(SECURE_SUBPROTOCOL) {
+                true => crate::ws::secure_config(),
+                false => server_config(),
+            };
+            #[cfg(not(feature = "secure"))]
+            let config = server_config();
+            let handshake =
+                tokio_tungstenite::accept_hdr_async_with_config(replay, callback, Some(config));
             match timeout(options.response_timeout, handshake).await {
                 Ok(Ok(ws)) => Some(Opened {
                     ws: WsStream::wrap(ws),

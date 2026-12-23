@@ -9,7 +9,7 @@ note were written under the old names and stay as written.
 
 ## Unreleased
 
-- **Added** (`anyway-control-net`, features `secure` and `web`; docs/design/secure-control.md, "Inside a WebSocket"): a web listener whose server has a `secure::Security` takes the subprotocol `x-anyway-ocp1-tls`, which it refused before, and carries the secure transport in that WebSocket, with the keys, roles and pairing of the secure port. It is the device's side of a control page that can be approved: **no page uses it yet**. Such a session is `Via::WebSocketTls`. Its handshake shares the places, the deadlines and the turns of the secure port's.
+- **Added** (`anyway-control-net`, features `secure` and `web`; docs/design/secure-control.md, "Inside a WebSocket"): a web listener whose server has a `secure::Security` takes the subprotocol `x-anyway-ocp1-tls`, which it refused before, and carries the secure transport in that WebSocket, with the keys, roles and pairing of the secure port. It is the device's side of a control page that can be approved: **no page uses it yet**. Such a session is `Via::WebSocketTls`. Its handshake shares the places, the deadlines and the turns of the secure port's. Its messages are at most 20 KiB (`ws::MAX_SECURE_MESSAGE_BYTES`).
   - A client that offers this subprotocol beside `AES70-OCP.1` now gets the secure one, where it got the plain one.
   - A server with several secure listeners has one set of places for their handshakes, where each listener had its own.
 - **Added** (`anyway-control-net`, features `secure` and `controller`): `secure::controller::prove_over` and `ask_over`, which are `connect_unverified` and `ask_to_pair` over a stream already connected.

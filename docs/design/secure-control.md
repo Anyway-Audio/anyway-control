@@ -189,21 +189,31 @@ peer filter) come first, as for a plain page.
 - **Its first message is read**, up to 4,101 bytes, where a TCP connection's is
   only looked at, and given to the handshake again. What is no TLS handshake
   is closed without an answer.
+- **It may hold and cost little** until it is a session. A message has room for
+  one TLS record (20 KiB; a plain WebSocket's has 64), for as long as it lasts:
+  the page cuts what it sends. It may send 8 pings, pongs or empty messages,
+  and is closed after them; as a session it has the rate that every WebSocket
+  has (`ws::IDLE_FRAMES`). Each ping is answered, and 80 connections that sent
+  5,000 a second each held up an admin's change by 323 ms at the median before
+  that.
 - **Never the plain one by accident.** A client that offers this subprotocol
   beside the plain one gets this. A server without secure control refuses it,
-  or takes the plain one where that is offered too: a page that holds a
-  device's key must offer this one alone, and must not go on in plain when it
-  is refused.
+  or takes the plain one where that is offered too.
+- **A rule for the page: once it holds a device's key it offers this
+  subprotocol alone, always.** When that is refused, or the device proves
+  another key, it changes nothing and says so. It never goes on in plain.
 - **Whose page it is** counts only for "this machine": a page of another host,
   open on the device's own machine, is a stranger until its key is approved.
 - **In the strict mode** the web listener closes the network's connections at
   once, this kind included, page and files, as before. The page belongs to
   the ordinary secure mode; in the strict one an approved phone uses its app,
-  over the secure port.
+  over the secure port. One that waits or runs its handshake when the mode is
+  turned strict is closed too; a session that is open and approved goes on.
 - With no session free it is closed with 1013, after the handshake.
 
-Such a session is `Via::WebSocketTls` in the device's history, and is never
-told anything over UDP, as one of the secure port is not.
+Such a session is `Via::WebSocketTls` in the device's history, whatever the
+host's access policy calls it, and is never told anything over UDP, as one of
+the secure port is not.
 
 ## Pairing
 

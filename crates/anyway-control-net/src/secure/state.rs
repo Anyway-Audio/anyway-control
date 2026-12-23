@@ -967,7 +967,8 @@ impl Security {
         s.book.settings.mode == Mode::SecureStrict && !(this_machine && s.trust_this_machine)
     }
 
-    /// The facts of a session about to open; `vouched`: the host said who
+    /// The facts of a session about to open; `channel`: what its handshake
+    /// proved, and the way it came; `vouched`: the host said who
     /// it is; `foreign_page`: a page that another host may have served
     /// opened it. Such a page in a browser on this machine reaches the
     /// device over loopback (by a `.local` name its server points at
@@ -975,11 +976,16 @@ impl Security {
     /// this machine's than its server is.
     pub(crate) fn facts(
         &self,
-        base: Grant,
-        channel: Option<Channel>,
+        mut base: Grant,
+        channel: Option<(Channel, Via)>,
         vouched: bool,
         foreign_page: bool,
     ) -> Facts {
+        // Whatever the host's policy calls it: the pairing asks by it, and
+        // no session under TLS is told anything in clear (over UDP).
+        if let Some((_, way)) = channel {
+            base.via = way;
+        }
         let here = !foreign_page
             && base
                 .peer
@@ -987,7 +993,7 @@ impl Security {
         Facts {
             trusted: vouched || (here && self.state().trust_this_machine),
             base,
-            channel,
+            channel: channel.map(|(channel, _)| channel),
         }
     }
 
@@ -998,11 +1004,6 @@ impl Security {
         grant.principal = principal;
         grant.role = role;
         grant.assigned = assigned;
-        // Whatever the host's policy called it: the pairing asks by it, and
-        // no session under TLS is told anything in clear (over UDP).
-        if facts.channel.is_some() && grant.via == Via::WebSocket {
-            grant.via = Via::WebSocketTls;
-        }
         Some(grant)
     }
 
