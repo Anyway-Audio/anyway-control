@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use anyway_control_nmos::api::Request;
 use anyway_control_nmos::controller::connect::{
-    control_for, Config as TakeConfig, Item, OperationFault, Outcome, Shown, Side, When,
+    Config as TakeConfig, Item, Now as IsNow, OperationFault, Outcome, Shown, Side, Target, When,
 };
 use anyway_control_nmos::controller::mirror::{Closed, Config, Failure, Freshness};
 use anyway_control_nmos::controller::sources::{Doubt, Found, Limits, Standing};
@@ -21,7 +21,7 @@ use anyway_control_nmos::controller::Kind;
 use anyway_control_nmos::registry::{self, ConnectionId, Now, Registry};
 use anyway_control_nmos::{TaiTime, Uuid};
 use anyway_control_nmos_net::controller::reader::Reader;
-use anyway_control_nmos_net::controller::taker::carry_out;
+use anyway_control_nmos_net::controller::taker::{carry_out, Live};
 use anyway_control_nmos_net::controller::transport::{
     Head, Heard, HttpCall, HttpEnd, Later, Socket, Transport,
 };
@@ -59,6 +59,10 @@ struct World {
     dead: Vec<SocketAddr>,
     /// Another device has this one's address.
     another_at: Option<SocketAddr>,
+    /// What comes next on a WebSocket makes its task panic.
+    socket_panics: Arc<Mutex<bool>>,
+    /// A `PATCH` takes this long.
+    slow_patch: Duration,
 }
 
 #[derive(Clone)]
@@ -81,6 +85,8 @@ impl Net {
                 panics: None,
                 dead: Vec::new(),
                 another_at: None,
+                socket_panics: Arc::default(),
+                slow_patch: Duration::ZERO,
             })),
             start: Instant::now(),
         }
@@ -218,12 +224,17 @@ impl Net {
     }
 }
 
-struct Wire(mpsc::UnboundedReceiver<String>);
+/// `true`: the next look at it panics.
+struct Wire(mpsc::UnboundedReceiver<String>, Arc<Mutex<bool>>);
 
 impl Socket for Wire {
     fn next(&mut self, limit: usize) -> Later<'_, Result<String, Closed>> {
         Box::pin(async move {
-            match self.0.recv().await {
+            let text = self.0.recv().await;
+            if *self.1.lock().unwrap() {
+                panic!("on purpose, in a socket's task");
+            }
+            match text {
                 Some(text) if text.len() <= limit => Ok(text),
                 Some(_) => Err(Closed::TooLarge),
                 None => Err(Closed::Other),
@@ -243,8 +254,15 @@ impl Transport for Net {
                 return HttpEnd::Failed(Failure::Timeout);
             }
             heard();
+            let slow = {
+                let mut w = net.world.lock().unwrap();
+                w.calls.push((call.method.into(), call.target.clone()));
+                w.slow_patch
+            };
+            if call.method == "PATCH" {
+                tokio::time::sleep(slow).await;
+            }
             let mut w = net.world.lock().unwrap();
-            w.calls.push((call.method.into(), call.target.clone()));
             if w.panics.is_some_and(|p| call.target.contains(p)) {
                 drop(w);
                 panic!("on purpose");
@@ -301,7 +319,7 @@ impl Transport for Net {
                 let _ = send.send(o.text);
             }
             w.wires.insert(connection, send);
-            let socket: Box<dyn Socket> = Box::new(Wire(receive));
+            let socket: Box<dyn Socket> = Box::new(Wire(receive, Arc::clone(&w.socket_panics)));
             Some(socket)
         })
     }
@@ -406,6 +424,13 @@ async fn a_task_that_panics_ends_its_call() {
     wait(&net, &r, "live", |r| standing(r) == LIVE).await;
 }
 
+fn live(r: &Reader) -> Live {
+    Live {
+        reader: r.clone(),
+        peers: Arc::new(all),
+    }
+}
+
 /// The Take of the Sender by the Receivers of these devices, as the list
 /// has them.
 fn entries(r: &Reader, devices: &[u32]) -> Vec<Entry> {
@@ -415,10 +440,11 @@ fn entries(r: &Reader, devices: &[u32]) -> Vec<Entry> {
             .iter()
             .map(|n| {
                 let receiver = id(n * 10 + 102);
+                let target = Target::of(s, Side::Receiver, receiver, &all).unwrap();
                 Entry {
-                    control: control_for(s, Side::Receiver, receiver, &all).unwrap(),
+                    control: target.control.clone(),
                     side: Side::Receiver,
-                    item: Item::connect(receiver, sender.clone(), SDP),
+                    item: Item::connect(receiver, sender.clone(), SDP).on(target),
                 }
             })
             .collect()
@@ -432,10 +458,7 @@ async fn a_take_is_carried_out_and_a_dead_device_is_said() {
     let r = reader(&net);
     wait(&net, &r, "live", |r| standing(r) == LIVE).await;
     net.world.lock().unwrap().dead = vec![devices[2]];
-    let is = |r: &Reader| {
-        let r = r.clone();
-        move |id: Uuid| r.with(|s| Shown::of(s, id, &all))
-    };
+    let is = live;
     let take = |r: &Reader, which: &[u32]| {
         let config = TakeConfig::default();
         Take::new(entries(r, which), When::Now, None, &config, &is(r)).unwrap()
@@ -471,16 +494,19 @@ async fn a_take_is_carried_out_and_a_dead_device_is_said() {
     let r = reader(&net);
     wait(&net, &r, "live", |r| standing(r) == LIVE).await;
     let held = take(&r, &[0]);
-    let changed = Mutex::new(0);
-    let is = |id: Uuid| {
-        let mut n = changed.lock().unwrap();
-        *n += 1;
-        let mut shown = r.with(|s| Shown::of(s, id, &all))?;
-        if *n > 2 {
+    /// The Sender's device has another name when the Take begins.
+    struct Changes(Live);
+    impl IsNow for Changes {
+        fn sender(&self, id: Uuid) -> Option<Shown> {
+            let mut shown = self.0.sender(id)?;
             shown.device_label = "Another".into();
+            Some(shown)
         }
-        Some(shown)
-    };
+        fn target(&self, side: Side, id: Uuid) -> Option<Target> {
+            self.0.target(side, id)
+        }
+    }
+    let is = Changes(live(&r));
     let done = carry_out(Arc::new(net.clone()), held, Instant::now(), is, |_| ()).await;
     let report = done.report();
     assert!(
@@ -491,7 +517,7 @@ async fn a_take_is_carried_out_and_a_dead_device_is_said() {
 
     // A task that panics ends the Take too.
     net.world.lock().unwrap().panics = Some("/active");
-    let is = |id: Uuid| r.with(|s| Shown::of(s, id, &all));
+    let is = live(&r);
     let done = carry_out(
         Arc::new(net.clone()),
         take(&r, &[0]),
@@ -511,7 +537,7 @@ async fn somebody_elses_device_at_the_address_is_left_alone() {
     wait(&net, &r, "live", |r| standing(r) == LIVE).await;
     // The addresses were given anew, and the registry does not know yet.
     net.world.lock().unwrap().another_at = Some(devices[1]);
-    let is = |id: Uuid| r.with(|s| Shown::of(s, id, &all));
+    let is = live(&r);
     let config = TakeConfig::default();
     let take = Take::new(entries(&r, &[0, 1]), When::Now, None, &config, &is).unwrap();
     let done = carry_out(Arc::new(net.clone()), take, Instant::now(), is, |_| ()).await;
@@ -537,7 +563,7 @@ async fn nothing_new_is_taken_while_the_registry_is_out() {
     let r = reader(&net);
     wait(&net, &r, "live", |r| standing(r) == LIVE).await;
     let looked = entries(&r, &[0]);
-    let is = |id: Uuid| r.with(|s| Shown::of(s, id, &all));
+    let is = live(&r);
     let make = || Take::new(looked.clone(), When::Now, None, &TakeConfig::default(), &is);
     let under_way = make().unwrap();
     net.down(true);
@@ -545,7 +571,7 @@ async fn nothing_new_is_taken_while_the_registry_is_out() {
     // What the person decided before goes on; what begins now does not.
     assert_eq!(
         make().err(),
-        Some(TakeFault::Operation(OperationFault::SenderInDoubt(
+        Some(TakeFault::Operation(OperationFault::TargetInDoubt(
             id(102),
             Doubt::NotConfirmed
         )))
@@ -553,4 +579,57 @@ async fn nothing_new_is_taken_while_the_registry_is_out() {
     let done = carry_out(Arc::new(net.clone()), under_way, Instant::now(), is, |_| ()).await;
     assert!(done.report().not_done.is_empty(), "{}", done.report());
     assert_eq!(net.world.lock().unwrap().on.get(&device), Some(&true));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_socket_whose_task_panics_is_closed() {
+    let net = Net::new();
+    net.device(0);
+    let r = reader(&net);
+    wait(&net, &r, "live", |r| standing(r) == LIVE).await;
+    // The next message makes the task of its socket panic: the registry
+    // stayed live, and nothing was heard of it any more.
+    let panics = Arc::clone(&net.world.lock().unwrap().socket_panics);
+    *panics.lock().unwrap() = true;
+    net.device(1);
+    wait(&net, &r, "not live", |r| standing(r) != LIVE).await;
+    // It is read again, and has what came meanwhile.
+    *panics.lock().unwrap() = false;
+    wait(&net, &r, "live again", |r| {
+        standing(r) == LIVE && r.with(|s| s.iter(Kind::Receiver).count() == 2)
+    })
+    .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_take_that_is_dropped_begins_nothing_more() {
+    let net = Net::new();
+    let devices: Vec<SocketAddr> = (0..5).map(|n| net.device(n)).collect();
+    let r = reader(&net);
+    wait(&net, &r, "live", |r| standing(r) == LIVE).await;
+    net.world.lock().unwrap().slow_patch = ms(300);
+    let is = live(&r);
+    let all = entries(&r, &[0, 1, 2, 3, 4]);
+    let take = Take::new(all, When::Now, None, &TakeConfig::default(), &is).unwrap();
+    let patches = |net: &Net| {
+        let w = net.world.lock().unwrap();
+        w.calls.iter().filter(|(m, _)| m == "PATCH").count()
+    };
+    let steps = Mutex::new(0);
+    let work = carry_out(Arc::new(net.clone()), take, Instant::now(), is, |_| {
+        *steps.lock().unwrap() += 1;
+    });
+    // Dropped while requests are out and unanswered.
+    assert!(tokio::time::timeout(ms(150), work).await.is_err());
+    let calls = net.world.lock().unwrap().calls.len();
+    let sent = patches(&net);
+    assert!(sent > 0, "a request was out");
+    let stepped = *steps.lock().unwrap();
+    tokio::time::sleep(Duration::from_secs(30)).await;
+    // No call after that, and none that was out goes on (each would have
+    // been carried out here after its 300 ms).
+    let w = net.world.lock().unwrap();
+    assert_eq!(w.calls.len(), calls);
+    assert!(devices.iter().all(|d| w.on.get(d) != Some(&true)));
+    assert_eq!(*steps.lock().unwrap(), stepped);
 }
