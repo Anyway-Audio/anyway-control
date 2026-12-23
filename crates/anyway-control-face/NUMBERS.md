@@ -213,7 +213,8 @@ characters. A reader ignores unknown keys and bits.
 ## Receiver fine states (`fine`) and flags (`flags`)
 
 Fine: 0 disabled, 1 missing, 2 found, 3 receiving, 4 conflict, 5 format
-mismatch, 6 no output device, 7 no outputs.
+mismatch, 6 no output device, 7 no outputs, 8 held: on, and not run, since
+the device's limit is reached.
 
 Flags: 1 unit replaced, 2 renamed, 4 clock holdover, 8 clock changed, 16
 stream clock, 32 second path not played, 64 name conflict, 128 first path
@@ -224,7 +225,7 @@ down, 256 second path down, 512 resyncing.
 Fine: 0 disabled, 1 sending, 2 opening, 3 needs a wired network, 4 no
 network, 5 no PTP clock, 6 no source, 7 source missing, 8 failed, 9
 unsupported format, 10 conflict, 11 halted: another origin announces its
-name.
+name, 12 held: on, and not sent, since the device's limit is reached.
 
 Flags: 1 high latency, 2 own clock, 4 packets failing, 8 serving as the
 PTP leader, 16 another origin announces its name.
@@ -233,7 +234,8 @@ PTP leader, 16 another origin announces its name.
 
 1 name conflict, 2 a format the device cannot play, 3 a send's format the
 device cannot send, 4 a send's address another origin announces, 5 a send
-halted because another origin announces its name.
+halted because another origin announces its name, 6 a receiver or a send
+that is on and held over the device's limit.
 
 ## Device states (`device_state`)
 
