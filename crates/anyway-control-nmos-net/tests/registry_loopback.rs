@@ -590,6 +590,33 @@ async fn a_client_that_pings_and_never_reads_is_closed() {
 /// What was said last arrives, with the client's bytes unread or on their
 /// way: a connection closed with bytes unread is reset, and Windows then
 /// takes from the client what it had not read yet.
+/// Every place taken, then all let go while nobody new comes: the next one
+/// is answered, not refused for connections that are gone.
+#[tokio::test]
+async fn places_let_go_while_nobody_comes_are_free() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let at = listener.local_addr().unwrap();
+    let config = Config::new(Uuid::new_v4([7; 16]));
+    let mut options = Options::default();
+    options.peers = PeerFilter::loopback();
+    options.max_connections = 2;
+    let (_handle, serving) = serve(listener, Registry::new(config).unwrap(), options);
+    tokio::spawn(serving);
+    let path = "/x-nmos/registration/";
+    let mut open = Vec::new();
+    for _ in 0..2 {
+        let mut c = TcpStream::connect(at).await.unwrap();
+        assert_eq!(send(&mut c, at, "GET", path, "", "").await.0, 200);
+        open.push(c);
+    }
+    let mut third = TcpStream::connect(at).await.unwrap();
+    assert_eq!(answer(&mut third).await.0, 503, "both places are taken");
+    drop((open, third));
+    tokio::time::sleep(Duration::from_millis(1_500)).await;
+    let mut c = TcpStream::connect(at).await.unwrap();
+    assert_eq!(send(&mut c, at, "GET", path, "", "").await.0, 200);
+}
+
 #[tokio::test]
 async fn the_last_words_of_a_connection_arrive() {
     use futures_util::SinkExt;

@@ -305,6 +305,8 @@ async fn run(listener: TcpListener, shared: Arc<Shared>) {
                 // Closed unanswered.
                 continue;
             }
+            // Those that ended while this one was waited for, too.
+            while tasks.try_join_next().is_some() {}
             let ip = peer.ip();
             // Those that only wait for their peers to close hold no place.
             let open = tasks.len().saturating_sub(shared.goodbyes.waiting());
