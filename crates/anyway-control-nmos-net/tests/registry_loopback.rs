@@ -549,3 +549,40 @@ async fn a_grain_being_written_to_a_client_that_does_not_read_is_still_counted()
     assert_eq!(handle.waiting_bytes(), 0);
     drop(raw);
 }
+
+/// Sends pings and reads nothing: an answer queued for each would take the
+/// registry's memory (measured on the same loop in another listener: 1.79 GB
+/// in 25 s). The connection must end once it takes no bytes.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_client_that_pings_and_never_reads_is_closed() {
+    let at = start(Cors::default()).await;
+    let mut c = TcpStream::connect(at).await.unwrap();
+    let ask = json!({"max_update_rate_ms": 100, "persist": true, "resource_path": "/nodes", "params": {}});
+    let path = "/x-nmos/query/v1.3/subscriptions";
+    let (_, _, sub) = send(&mut c, at, "POST", path, JSON, &ask.to_string()).await;
+    let href = sub["ws_href"].as_str().unwrap();
+    let path = href.split_once(&at.to_string()).unwrap().1;
+    // Small buffers, so that few answers fill them.
+    let socket = tokio::net::TcpSocket::new_v4().unwrap();
+    socket.set_recv_buffer_size(4096).unwrap();
+    let mut raw = socket.connect(at).await.unwrap();
+    raw.write_all(
+        format!("GET {path} HTTP/1.1\r\nHost: {at}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n")
+            .as_bytes(),
+    )
+    .await
+    .unwrap();
+    // A ping of 125 bytes, its mask zero (RFC 6455 section 5.2).
+    let mut ping = vec![0x89, 0x80 | 125, 0, 0, 0, 0];
+    ping.extend([b'p'; 125]);
+    let pings = ping.repeat(512);
+    let started = std::time::Instant::now();
+    let flood = async { while raw.write_all(&pings).await.is_ok() {} };
+    assert!(
+        tokio::time::timeout(Duration::from_secs(25), flood)
+            .await
+            .is_ok(),
+        "still open after {:?}",
+        started.elapsed()
+    );
+}
