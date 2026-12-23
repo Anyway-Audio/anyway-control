@@ -40,7 +40,7 @@ pub const MAX_LABEL_BYTES: usize = 255;
 /// The most bytes of results in one response message. A command past it is
 /// answered `BufferOverflow` and is not carried out, so that a small
 /// message cannot ask for a very large answer.
-pub const MAX_RESPONSE_BYTES: usize = 1024 * 1024;
+pub const MAX_RESPONSE_BYTES: usize = 256 * 1024;
 
 /// The most notes kept until they are taken.
 const MAX_NOTES: usize = 8;
@@ -144,6 +144,7 @@ pub struct Device {
     labels: BTreeMap<u32, String>,
     sessions: BTreeMap<SessionId, BTreeSet<u32>>,
     next_session: u64,
+    max_response: usize,
     outgoing: Vec<(SessionId, String)>,
     /// What controllers changed, in words, for the program's own record.
     notes: Vec<Note>,
@@ -172,6 +173,7 @@ impl Device {
             labels: BTreeMap::new(),
             sessions: BTreeMap::new(),
             next_session: 1,
+            max_response: MAX_RESPONSE_BYTES,
             outgoing: Vec::new(),
             changes: Vec::new(),
         }
@@ -206,6 +208,13 @@ impl Device {
                 self.operational_state(),
             );
         }
+    }
+
+    /// The bytes of results in one answer, [`MAX_RESPONSE_BYTES`] unless
+    /// told: a command past it is not carried out. The result that passes
+    /// it is still given whole, so an answer may be larger by one result.
+    pub fn set_max_response(&mut self, bytes: usize) {
+        self.max_response = bytes;
     }
 
     /// The Receivers and Senders there are now. One that stays keeps its
@@ -368,7 +377,7 @@ impl Device {
                 let responses: Vec<String> = commands
                     .into_iter()
                     .map(|c| {
-                        let result = if size >= MAX_RESPONSE_BYTES {
+                        let result = if size >= self.max_response {
                             refuse(
                                 Status::BufferOverflow,
                                 "the answer is too large: send fewer commands in one message",

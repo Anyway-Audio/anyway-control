@@ -570,7 +570,7 @@ fn a_small_message_does_not_get_an_endless_answer() {
         &mut NoLabels,
     );
     let out = b.device.take_outgoing();
-    assert!(out[0].1.len() < 1_200_000, "{}", out[0].1.len());
+    assert!(out[0].1.len() < 300_000, "{}", out[0].1.len());
     let v: Value = serde_json::from_str(&out[0].1).unwrap();
     let r = v["responses"].as_array().unwrap();
     assert_eq!(r.len(), MAX_COMMANDS);

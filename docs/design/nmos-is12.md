@@ -145,11 +145,17 @@ or Windows while the address stays.
 | | |
 |---|---|
 | A message from a controller | 64 KiB (413 above, closed above 128 KiB); 256 commands |
-| One answer | 1 MiB of results; commands past it answer 413 and are not carried out |
-| Sessions | 16; 4 from one address. With all 16 taken, a newcomer whose address would have fewer gets the place of the oldest session of the address with the most. The last 2 places are for this computer (loopback) |
+| One answer | 256 KiB of results and the one that passes it; commands after it answer 413 and are not carried out |
+| Sessions | 16; 4 from one address. With all 16 taken, a newcomer whose address would have fewer gets the place of the oldest session of the address with the most. The last 2 places are for this computer (loopback); a quarter of a table of less than 8 |
 | Pings and pongs | 1,000 in a second, then the session is closed |
-| Waiting for a controller that does not read | 64 messages or 4 MiB, then it is closed; 5 s for one write, the answer to a ping included, before anything more is read |
+| Waiting for one controller | 64 messages or 4 MiB, then it is closed; 5 s for one write, the answer to a ping included, before anything more is read |
+| Waiting for all controllers | 12 MiB, never passed: the one with the most waiting is closed first |
 | A silent peer | Pinged every 20 s, closed after 50 s |
+
+The session limits are `ncp::net::Options`, for a program with a smaller
+budget. A session closed for one of them is given the reason in the close
+frame, unless it was ended in the middle of a message it did not read; a
+refused one is answered 503. The program is told of both (`Host::note`).
 
 An unreadable message, or one command with no usable handle, is an `Error`
 message and nothing of the message is done. The connection stays open.
@@ -217,11 +223,13 @@ after the review of the same day: the same counts.
 off for less than a second) never show a dead stream as healthy once one
 delay and one grace are over.
 
-**Memory**, by a counting allocator, on a 64-bit machine: the model 2.8 KB
-for each Receiver with a message in all four statuses; about 0.35 MB once
-for the descriptors, when a controller first asks for them; a session under
-1 KB in the model, 4 KiB of read buffer, and what waits for it. The largest
-answer (1 MiB) takes 5.7 MB while it is made.
+**Memory**, by a counting allocator, on a 64-bit machine. The model holds
+2.8 KB for each Receiver with a message in all four statuses, and about
+0.35 MB once for the descriptors, when a controller first asks for them.
+With every session open, none reading, and each sending large questions
+(`tests/ncp_memory.rs`, which fails past the budget): 23.5 MB at most with
+the default limits (budget 32 MB); 2.3 MB with 4 sessions, 256 KiB for each,
+1 MiB for all and answers of 64 KiB (budget 3 MB).
 
 **Fuzzing**: target `ncp_message`, 284,844 runs in 301 s, no finding.
 

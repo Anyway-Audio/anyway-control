@@ -74,6 +74,10 @@ required-features = ["is12"]
 name = "ncp_loopback"
 required-features = ["is12-net"]
 
+[[test]]
+name = "ncp_memory"
+required-features = ["is12-net"]
+
 [[example]]
 name = "ncp_device"
 required-features = ["is12-net"]

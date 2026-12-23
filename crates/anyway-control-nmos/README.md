@@ -55,7 +55,7 @@ passed in, and answers come back as values.
   says is not measured is never shown as healthy. Feature `is12-net` adds
   the sessions over WebSocket (`ncp::net`), the crate's only I/O (tokio): at
   most 16, 4 from one address; one that does not read (64 messages or 4 MiB
-  waiting) or answers no ping is closed.
+  waiting, 12 MiB for all together) or answers no ping is closed.
 - **A guard on every request** (`guard`): a request that can change state
   is refused when a browser sent it for a page that may not write (its
   `Origin`), when its body is not `application/json`, or when its `Host` is

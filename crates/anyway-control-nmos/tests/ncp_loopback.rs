@@ -26,13 +26,21 @@ fn receiver() -> Uuid {
 }
 
 async fn start(options: Options, access: Access) -> (SocketAddr, Ncp) {
+    start_with(options, access, Box::new(NoLabels)).await
+}
+
+async fn start_with(
+    options: Options,
+    access: Access,
+    host: Box<dyn anyway_control_nmos::ncp::Host + Send>,
+) -> (SocketAddr, Ncp) {
     let mut device = Device::new(Config::default(), "Desk");
     device.set_monitors(&[Monitored {
         id: receiver(),
         direction: Direction::Receiver,
         label: "Out 1-2".into(),
     }]);
-    let ncp = Ncp::new(device, Box::new(NoLabels), options);
+    let ncp = Ncp::new(device, host, options);
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let at = listener.local_addr().unwrap();
     let serving = ncp.clone();
@@ -360,4 +368,81 @@ async fn a_flood_of_pongs_ends_the_session() {
     assert_eq!(ncp.sessions(), 1);
     let _ = raw.write_all(&pong.repeat(3_000)).await;
     until_sessions(&ncp, 0).await;
+}
+
+/// Keeps what the program is told.
+#[derive(Clone, Default)]
+struct Said(std::sync::Arc<std::sync::Mutex<Vec<String>>>);
+
+impl anyway_control_nmos::ncp::Host for Said {
+    fn keep_label(&mut self, _: &[String], _: Option<&str>) -> Result<(), String> {
+        Err("none".into())
+    }
+    fn note(&mut self, _: std::net::IpAddr, what: &str) {
+        self.0.lock().unwrap().push(what.into());
+    }
+}
+
+/// The close code and the reason a server gives.
+async fn closed(ws: &mut Client) -> (u16, String) {
+    let end = async {
+        loop {
+            match ws.next().await {
+                Some(Ok(Message::Close(Some(f)))) => return (f.code.into(), f.reason.to_string()),
+                Some(Ok(_)) => {}
+                other => panic!("no reason: {other:?}"),
+            }
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(10), end)
+        .await
+        .expect("closed")
+}
+
+#[tokio::test]
+async fn a_session_ended_or_refused_for_a_limit_says_so() {
+    let said = Said::default();
+    let mut options = Options::default();
+    options.max_per_peer = 1;
+    let (at, ncp) = start_with(options, Access::Read, Box::new(said.clone())).await;
+    let mut ws = open(at, "").await;
+    assert_eq!(ask(at, PATH, &local("")).await.0, 503);
+    let long = "x".repeat(200_000);
+    ws.send(Message::text(long)).await.unwrap();
+    let (code, reason) = closed(&mut ws).await;
+    assert_eq!((code, reason.as_str()), (1009, "the message is too long"));
+    until_sessions(&ncp, 0).await;
+    // The refusal is told; the close, of the same address within 10 s, is
+    // counted for the next.
+    let lines = said.0.lock().unwrap().clone();
+    assert_eq!(
+        lines,
+        ["a status session was refused: 1 are open, of 16, 1 from one address"]
+    );
+    let mut ws = open(at, "").await;
+    ncp.close();
+    assert_eq!(closed(&mut ws).await, (1001, "the device stops".into()));
+}
+
+#[tokio::test]
+async fn one_that_does_not_read_is_closed_and_told_of() {
+    let said = Said::default();
+    let mut options = Options::default();
+    options.max_waiting_bytes = 300_000;
+    let (at, ncp) = start_with(options, Access::Read, Box::new(said.clone())).await;
+    let mut ws = open(at, "").await;
+    say(&mut ws, json!({"messageType": 3, "subscriptions": [2]})).await;
+    let long = "x".repeat(200_000);
+    for i in 0..200 {
+        ncp.with_device(|d, _| d.set_name(&format!("{i}{long}")));
+        tokio::time::sleep(Duration::from_millis(5)).await;
+        assert!(ncp.waiting_bytes() <= 600_000);
+    }
+    until_sessions(&ncp, 0).await;
+    let lines = said.0.lock().unwrap().clone();
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(
+        lines[0].starts_with("a status session was closed: it does not read what it is sent ("),
+        "{lines:?}"
+    );
 }
