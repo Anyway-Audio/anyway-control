@@ -191,7 +191,11 @@ a fifth session from it is refused unless one of its own sessions sends no
 keep-alive and has been silent for 30 s (`Limits::min_idle_evict_ms`),
 which the newcomer then replaces. The addresses of one IPv6 /64 hold
 together at most three quarters of the sessions, 12 of 16
-(`Limits::max_sessions_per_ipv6_subnet`), under the same rule. Loopback is
+(`Limits::max_sessions_per_ipv6_subnet`), under the same rule. That share
+grows with `Limits::max_sessions`; a site whose controllers are all in one
+IPv6 /64, a common LAN, gets three quarters of the table and no more unless
+it sets that limit (`Some(usize::MAX)` for none) or makes the table a third
+larger. Loopback is
 not counted. `access_policy` and `network_access` are this with today's
 two levels, so nothing changes for a server that sets neither. The device's
 authorizer then decides each command from the grant
