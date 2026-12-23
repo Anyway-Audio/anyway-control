@@ -132,7 +132,10 @@ impl PeerFilter {
     }
 }
 
-/// The prefixes of this machine's interfaces (none if they cannot be read).
+/// The prefixes of this machine's interfaces (none if they cannot be read),
+/// but for link-local IPv6 ones: every interface has that prefix, and who is
+/// in it is not known by it. (`if-addrs` lists them where some crate of the
+/// build turns on its feature `link-local`.)
 fn local_prefixes() -> Vec<Prefix> {
     let Ok(all) = if_addrs::get_if_addrs() else {
         return Vec::new();
@@ -141,6 +144,7 @@ fn local_prefixes() -> Vec<Prefix> {
         .filter(|i| !i.is_loopback())
         .filter_map(|i| match i.addr {
             if_addrs::IfAddr::V4(a) => Prefix::new(IpAddr::V4(a.ip), a.prefixlen),
+            if_addrs::IfAddr::V6(a) if a.is_link_local() => None,
             if_addrs::IfAddr::V6(a) => Prefix::new(IpAddr::V6(a.ip), a.prefixlen),
         })
         .collect()
@@ -192,5 +196,15 @@ mod tests {
         f.allow.push("203.0.113.0/24".parse().unwrap());
         assert!(f.admits("203.0.113.9".parse().unwrap()));
         assert!(!f.admits("198.51.100.1".parse().unwrap()));
+    }
+
+    /// Though this machine's interfaces have such addresses.
+    #[test]
+    fn a_link_local_ipv6_peer_is_not_local_by_its_prefix() {
+        let peer = "fe80::1234".parse().unwrap();
+        assert!(!PeerFilter::default().admits(peer));
+        let mut f = PeerFilter::loopback();
+        f.allow.push("fe80::/10".parse().unwrap());
+        assert!(f.admits(peer), "a person's word is another matter");
     }
 }
