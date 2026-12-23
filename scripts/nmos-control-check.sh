@@ -489,7 +489,7 @@ on 60 "$bin/examples/mock-node" 10.77.0.60:80 Alone --announce >"$work/node60" 2
 sleep 1
 nodes 12a
 sleep 14
-has "$work/12a" 'In 1 on Alone' "a Node that announces itself is read"
+has "$work/12a" '"In 1" on "Alone"' "a Node that announces itself is read"
 kill -KILL $(pgrep -f "^$bin/examples/mock-node 10.77.0.60")
 sleep 0.2
 on 60 python3 -I "$work/stranger.py" >"$work/stranger12a" &
@@ -503,7 +503,7 @@ on 60 "$bin/examples/mock-node" 10.77.0.60:80 Alone --announce >"$work/node60" 2
 sleep 1
 nodes 12b
 sleep 14
-has "$work/12b" 'In 1 on Alone' "the Node is read again"
+has "$work/12b" '"In 1" on "Alone"' "the Node is read again"
 replug hotel 0.1
 wait "$laptop"
 lacks "$work/stranger12" CALLED "and not once after the cable was out for a moment"
