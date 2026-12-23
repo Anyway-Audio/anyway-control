@@ -551,6 +551,9 @@ on 33 "$bin/anyway-nmos-registry" --listen 10.77.0.6:8010 --announce --priority 
 kill $(pgrep -f "^$bin/examples/mock-node 10.77.0.60")
 on 60 "$bin/examples/mock-node" 10.77.0.60:80 Alone --register 10.77.0.6:8010 >"$work/node60" 2>&1 &
 sleep 6
+on 70 timeout 60 "$bin/anyway-nmos-control" --undo-folder "$work/undo70" --wait 5 list >"$work/13g" 2>&1
+has "$work/13g" "nothing is read before you choose" "a wait shorter than the search ends with what there is to do"
+lacks "$work/13g" "no registry and no Node was found" "and does not say that nothing was found"
 {
     echo list
     sleep 1

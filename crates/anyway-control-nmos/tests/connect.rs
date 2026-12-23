@@ -22,7 +22,7 @@ use anyway_control_nmos::controller::connect::{
     ManifestFault, Now, Operation, OperationFault, Outcome, Place, ReadFault, Refusal, Reply,
     Saved, SavedNow, Shown, Side, Stage, Target, View, When,
 };
-use anyway_control_nmos::controller::link::{self, LinkFault, Scheme};
+use anyway_control_nmos::controller::link::{self, Card, LinkFault, Scheme, Via};
 use anyway_control_nmos::controller::sources::{Conflict, Doubt};
 use anyway_control_nmos::controller::take::{Entry, Silent, Take, TakeFault};
 use anyway_control_nmos::is05::{
@@ -1040,6 +1040,79 @@ fn what_is_known_of_who_answers_grows_old() {
     }
 }
 
+fn heard(index: u32, own: &str) -> Via {
+    Via::Heard(Card {
+        index,
+        own: ip(own),
+    })
+}
+
+#[test]
+fn another_way_to_the_same_address_is_not_called_another_address() {
+    let n = node();
+    let was = seen(&n.control(), Side::Receiver, n.receivers[0]);
+    let by = |via| {
+        let mut t = was.clone();
+        t.control.addr.via = via;
+        Box::new(t)
+    };
+    let own = |index| Card {
+        index,
+        own: ip("192.0.2.7"),
+    };
+    for (before, now, words) in [
+        (
+            heard(2, "192.0.2.6"),
+            heard(3, "192.0.2.7"),
+            "controlled through another network card, 192.0.2.7",
+        ),
+        (
+            heard(3, "192.0.2.6"),
+            heard(3, "192.0.2.7"),
+            "controlled through a network card that now has the address 192.0.2.7",
+        ),
+        (
+            Via::Routes,
+            Via::Named(own(3)),
+            "controlled through the network card 192.0.2.7",
+        ),
+        (
+            heard(3, "192.0.2.7"),
+            Via::Routes,
+            "controlled in another way",
+        ),
+        (
+            heard(3, "192.0.2.7"),
+            Via::Named(own(3)),
+            "controlled in another way",
+        ),
+    ] {
+        let said = Outcome::TargetChanged {
+            was: by(before),
+            is: Some(by(now)),
+        }
+        .to_string();
+        assert!(said.ends_with(&format!("({words})")), "{said}");
+    }
+    // A Sender's transport file too.
+    let by = |via| {
+        let from = At {
+            addr: "192.0.2.5:80".parse().unwrap(),
+            via,
+        };
+        let link = link::check("http://192.0.2.44/sdp/mic1", Scheme::Http, from).unwrap();
+        let mut s = saw();
+        s.manifest = Some(link::admit(link, &all).unwrap());
+        s
+    };
+    let said = changed(&by(heard(2, "192.0.2.6")), Some(&by(heard(3, "192.0.2.7"))));
+    let said = said.to_string();
+    assert!(
+        said.ends_with("(through another network card, 192.0.2.7)"),
+        "{said}"
+    );
+}
+
 #[test]
 fn a_change_is_for_exactly_the_receiver_that_was_seen() {
     let now = secs(10);
@@ -1080,6 +1153,11 @@ fn a_change_is_for_exactly_the_receiver_that_was_seen() {
         (
             with(&|t| t.control = elsewhere("192.0.2.11:3212", node_id())),
             format!("{same} (controlled at another address, 192.0.2.11:3212)"),
+        ),
+        // The same address, and another way to it.
+        (
+            with(&|t| t.control.addr.via = heard(3, "192.0.2.7")),
+            format!("{same} (controlled through the network card 192.0.2.7)"),
         ),
         (
             with(&|t| t.control = elsewhere("192.0.2.10:3212", other)),

@@ -76,6 +76,8 @@ const NO_MORE_NODES: Duration = Duration::from_secs(2);
 /// How long after the start a search has had its time: the DNS servers, then
 /// multicast, and what is waited for a second one at the same address.
 const SEARCHED: Duration = Duration::from_secs(6);
+/// Said where nothing is read because a person has to choose first.
+const CHOOSE: &str = "nothing is read before you choose: list says what";
 /// How long a registry that has never answered is asked again before it is
 /// said to be out of reach.
 const ASKED_AGAIN: Duration = Duration::from_secs(4);
@@ -594,7 +596,7 @@ impl Session {
         };
         if tokio::time::timeout(self.wait, wait).await.is_ok() {
             if self.is_asking() {
-                return Err("nothing is read before you choose: list says what".into());
+                return Err(CHOOSE.into());
             }
             // A registry that never answered has given no list to look in.
             let away = self.out_of_reach().filter(|_| self.has_nothing());
@@ -603,6 +605,9 @@ impl Session {
         let any = self.reader.with(|s| s.mirrors().next().is_some());
         Err(if any {
             format!("nothing was read whole in {} s", self.wait.as_secs())
+        } else if self.has_only_choices() {
+            // (The wait was shorter than the search's own time.)
+            CHOOSE.into()
         } else {
             format!(
                 "no registry and no Node was found in {} s; name one with --registry",
@@ -614,9 +619,13 @@ impl Session {
     /// Whether nothing is read, for a person has to choose first: there is no
     /// other registry, and the search has had its time to find one.
     fn is_asking(&self) -> bool {
+        self.start.elapsed() >= SEARCHED && self.has_only_choices()
+    }
+
+    /// Whether all that was found so far waits for a person to choose.
+    fn has_only_choices(&self) -> bool {
         let Some(look) = &self.look else { return false };
-        self.start.elapsed() >= SEARCHED
-            && !look.choices().is_empty()
+        !look.choices().is_empty()
             && look.listed().iter().all(|l| l.registry.not_used.is_some())
             && self.reader.with(|s| s.mirrors().next().is_none())
     }

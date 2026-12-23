@@ -94,7 +94,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 use serde_json::{Map, Value};
 
-use super::link::{self, Admitted, At, LinkFault, PeerFilter, Reached, Scheme};
+use super::link::{self, Admitted, At, LinkFault, PeerFilter, Reached, Scheme, Via};
 use super::mirror::Entry;
 pub use super::mirror::{CallId, Failure};
 use super::sources::{Copied, Doubt, Holds};
@@ -1579,6 +1579,32 @@ impl Outcome {
     }
 }
 
+/// What differs between two ways to one address, in words.
+struct OtherWay(At, At);
+
+impl fmt::Display for OtherWay {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let card = |at: At| match at.via {
+            Via::Routes => None,
+            Via::RoutesBy(card) | Via::Heard(card) | Via::Named(card) => Some(card),
+        };
+        match (card(self.0), card(self.1)) {
+            (None, Some(is)) => write!(f, "through the network card {}", is.own),
+            (Some(was), Some(is)) if was.index != is.index => {
+                write!(f, "through another network card, {}", is.own)
+            }
+            (Some(was), Some(is)) if was.own != is.own => {
+                write!(
+                    f,
+                    "through a network card that now has the address {}",
+                    is.own
+                )
+            }
+            _ => f.write_str("in another way"),
+        }
+    }
+}
+
 impl fmt::Display for Outcome {
     /// For a person, in one line.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -1662,9 +1688,14 @@ impl fmt::Display for Outcome {
                             } else if is.device != was.device {
                                 write!(f, " (another device, {})", is.device)?;
                             } else {
-                                match &is.manifest {
-                                    Some(m) => write!(f, " (at another address, {})", m.addr())?,
-                                    None => f.write_str(" (with no transport file)")?,
+                                match (&was.manifest, &is.manifest) {
+                                    (Some(was), Some(is)) if was.addr().addr == is.addr().addr => {
+                                        write!(f, " ({})", OtherWay(was.addr(), is.addr()))?;
+                                    }
+                                    (_, Some(m)) => {
+                                        write!(f, " (at another address, {})", m.addr())?;
+                                    }
+                                    (_, None) => f.write_str(" (with no transport file)")?,
                                 }
                             }
                         }
@@ -1687,6 +1718,12 @@ impl fmt::Display for Outcome {
                     write!(f, " (another device, {})", is.device)
                 } else if let (Some(node), true) = (node(is), node(is) != node(was)) {
                     write!(f, " (on another node, {node})")
+                } else if is.control.addr.addr == was.control.addr.addr {
+                    write!(
+                        f,
+                        " (controlled {})",
+                        OtherWay(was.control.addr, is.control.addr)
+                    )
                 } else {
                     write!(f, " (controlled at another address, {})", is.control.addr)
                 }
